@@ -1,7 +1,8 @@
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { electronLogger } from './logger'
 import { buildReplayCatalog, replaySettings } from './replayService'
 
 let workspace: string
@@ -53,6 +54,34 @@ describe('Replay workspace boundary', () => {
     expect(await replaySettings(workspace)).toEqual({ enabled: false })
     await rm(join(workspace, 'home/params.toml'))
     expect(await replaySettings(workspace)).toEqual({ enabled: false })
+  })
+
+  it('defaults to disabled before home exists', async () => {
+    await rm(join(workspace, 'home'), { recursive: true })
+    expect(await replaySettings(workspace)).toEqual({ enabled: false })
+  })
+
+  it('retains a replay alongside malformed optional metrics', async () => {
+    await recording('..place')
+    await json(join(workspace, 'home/flow.json'), {
+      steps: [
+        { name: 'place', tool: 'dreamplace', directory: '..place', state: 'Success' },
+        { name: 'harden', tool: 'ecc', state: 'Success' },
+      ],
+    })
+    const analysis = join(workspace, 'harden_ecc/analysis')
+    await mkdir(analysis, { recursive: true })
+    await writeFile(join(analysis, 'qor_metrics.json'), '{')
+    const warn = vi.spyOn(electronLogger, 'warn').mockImplementation(() => {})
+    try {
+      const catalog = JSON.parse(
+        await readFile(await buildReplayCatalog(workspace), 'utf8'),
+      )
+      expect(catalog.steps[1]).toMatchObject({ name: 'harden', metrics: [] })
+      expect(warn).toHaveBeenCalledOnce()
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('preserves intervening steps and uses captured timing without rewriting the flow', async () => {

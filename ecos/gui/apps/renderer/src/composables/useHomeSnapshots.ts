@@ -99,17 +99,22 @@ export function useHomeSnapshots() {
       (artifact) =>
         artifact.stepId && successfulSteps.has(artifact.stepId.trim().toLowerCase()),
     )
-    const geometrySteps = new Set(
-      geometries.map((artifact) => artifact.stepId!.trim().toLowerCase()),
+    const geometryByStep = new Map(
+      geometries.map((artifact) => [artifact.stepId!.trim().toLowerCase(), artifact]),
     )
-    // A native snapshot is usable without a PNG, including analysis-only steps.
+    const imageSteps = new Set(
+      images
+        .filter((image) => image.availability === 'available')
+        .map((image) => image.stepId!.trim().toLowerCase()),
+    )
     const entries = [
-      ...images,
+      ...images.filter(
+        (image) =>
+          image.availability === 'available' ||
+          !geometryByStep.has(image.stepId!.trim().toLowerCase()),
+      ),
       ...geometries.filter(
-        (geometry) =>
-          !images.some(
-            (image) => image.stepId?.toLowerCase() === geometry.stepId?.toLowerCase(),
-          ),
+        (geometry) => !imageSteps.has(geometry.stepId!.trim().toLowerCase()),
       ),
     ]
     loading.value = true
@@ -117,7 +122,8 @@ export function useHomeSnapshots() {
     try {
       const thumbnails = await Promise.all(
         entries.map(async (artifact) => {
-          const step = artifact.stepId!
+          const step = artifact.stepId!.trim()
+          const geometry = geometryByStep.get(step.toLowerCase())
           const thumbnail = (
             url: string | null,
             availability: WorkspaceArtifactDescriptor['availability'] = artifact.availability,
@@ -128,7 +134,7 @@ export function useHomeSnapshots() {
             label: `${step} Layout`,
             step,
             url,
-            hasGeometry: geometrySteps.has(step.trim().toLowerCase()),
+            hasGeometry: !!geometry,
             availability,
             reason,
           })
@@ -137,15 +143,29 @@ export function useHomeSnapshots() {
             artifact.availability !== 'available'
           )
             return thumbnail(null)
+          const readFailed = (reason: string) =>
+            geometry
+              ? {
+                  ...thumbnail(null),
+                  id: geometry.artifactId,
+                  availability: geometry.availability,
+                }
+              : thumbnail(null, 'stale', reason)
           const artifactRevision = artifact.sourceRevision ?? revision
           const cacheId = `${contextId}:${session.generation}:${artifactRevision}:${artifact.artifactId}`
           let url = layoutUrls.get(cacheId)
           if (!url) {
-            const result = await getDesktopApi().backendWorkspace.getArtifact({
-              artifactId: artifact.artifactId,
-              workspaceContextId: contextId,
-              workspaceRevision: artifactRevision,
-            })
+            let result
+            try {
+              result = await getDesktopApi().backendWorkspace.getArtifact({
+                artifactId: artifact.artifactId,
+                workspaceContextId: contextId,
+                workspaceRevision: artifactRevision,
+              })
+            } catch (cause) {
+              if (!geometry) throw cause
+              return readFailed('ARTIFACT_READ_FAILED')
+            }
             if (
               version !== requestVersion ||
               result.workspaceContextId !== contextId ||
@@ -154,17 +174,13 @@ export function useHomeSnapshots() {
               return null
             }
             if (result.artifact.status !== 'ready') {
-              return thumbnail(
-                null,
-                'stale',
-                result.artifact.issues[0]?.code ?? 'ARTIFACT_READ_FAILED',
-              )
+              return readFailed(result.artifact.issues[0]?.code ?? 'ARTIFACT_READ_FAILED')
             }
             if (
               result.artifact.data.artifactId !== artifact.artifactId ||
               !result.artifact.data.bytes
             ) {
-              return null
+              return readFailed('ARTIFACT_READ_FAILED')
             }
             const bytes = result.artifact.data.bytes
             url = URL.createObjectURL(

@@ -133,6 +133,7 @@ import {
 import { electronLogger } from '../services/logger'
 import { setMenuActionEnabled } from '../services/menuService'
 import { runWithWindowScope } from '../services/windowScopeContext'
+import { replaySettings } from '../services/replayService'
 import { normalizeWorkspacePath } from '../services/workspacePath'
 import {
   workspaceWindowRegistry,
@@ -2733,16 +2734,36 @@ export function registerIpc(
   )
 
   handle(desktopApiIpcChannels.chipViewerReplaySettings, async () => {
-    const { replaySettings } = await import('../services/replayService')
     return replaySettings(await services.workspaceService.getProjectRoot())
   })
 
+  async function authorizedViewerRequest(value: unknown): Promise<ChipViewerOpenRequest> {
+    if (
+      !isRecord(value) ||
+      (Object.getPrototypeOf(value) !== Object.prototype &&
+        Object.getPrototypeOf(value) !== null) ||
+      typeof value.projectPath !== 'string' ||
+      !value.projectPath.trim() ||
+      typeof value.step !== 'string' ||
+      !value.step.trim() ||
+      (value.mode !== undefined &&
+        value.mode !== 'view' &&
+        value.mode !== 'edit' &&
+        value.mode !== 'replay')
+    )
+      throw new Error('Invalid Chip Viewer request')
+    const root = await services.workspaceService.getProjectRoot()
+    if ((await realpath(value.projectPath)) !== root)
+      throw new Error('Chip Viewer requires the active workspace')
+    return { projectPath: root, step: value.step.trim(), mode: value.mode }
+  }
+
   handle(desktopApiIpcChannels.chipViewerOpen, async (_event, request) => {
-    return await services.chipViewerService.open(request as ChipViewerOpenRequest)
+    return await services.chipViewerService.open(await authorizedViewerRequest(request))
   })
 
   handle(desktopApiIpcChannels.chipViewerIsOpen, async (_event, request) => {
-    return await services.chipViewerService.isOpen(request as ChipViewerOpenRequest)
+    return await services.chipViewerService.isOpen(await authorizedViewerRequest(request))
   })
 
   handle(desktopApiIpcChannels.workspaceResourcesGetIndex, async () => {

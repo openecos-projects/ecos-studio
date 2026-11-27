@@ -283,6 +283,7 @@ describe('useHomeSnapshots', () => {
   })
 
   it('keeps a stale declared preview visible without requesting its bytes', async () => {
+    testState.session!.projection.data.artifacts.data.items.pop()
     testState.session!.projection.data.artifacts.data.items[0].availability = 'stale'
     const snapshots = scope.run(() => useHomeSnapshots())!
 
@@ -298,7 +299,36 @@ describe('useHomeSnapshots', () => {
     expect(testState.getArtifact).not.toHaveBeenCalled()
   })
 
+  it.each(['stale', 'unreadable', 'rejected'])(
+    'uses matching geometry for a %s preview',
+    async (mode) => {
+      const items = testState.session!.projection.data.artifacts.data.items
+      items[1].stepId = ' Place '
+      if (mode === 'stale') items[0].availability = 'stale'
+      if (mode === 'rejected')
+        testState.getArtifact.mockRejectedValue(new Error('missing PNG'))
+      if (mode === 'unreadable')
+        testState.getArtifact.mockResolvedValue({
+          artifact: { status: 'unavailable', issues: [] },
+          workspaceContextId: 'context-a',
+          workspaceRevision: 9,
+        })
+      const snapshots = scope.run(() => useHomeSnapshots())!
+      await vi.waitFor(() => expect(snapshots.loading.value).toBe(false))
+      expect(snapshots.layoutThumbnails.value).toEqual([
+        expect.objectContaining({
+          id: 'geometry-place',
+          availability: 'available',
+          step: 'Place',
+          url: null,
+          hasGeometry: true,
+        }),
+      ])
+    },
+  )
+
   it('marks a preview stale when its declared bytes cannot be read', async () => {
+    testState.session!.projection.data.artifacts.data.items.pop()
     testState.getArtifact.mockResolvedValue({
       artifact: {
         status: 'unavailable',

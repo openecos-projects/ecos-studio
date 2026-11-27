@@ -11,10 +11,11 @@ const { settings, open, isOpen } = vi.hoisted(() => ({
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({ chipViewer: { replaySettings: settings, open, isOpen } }),
 }))
+const versions = ref({ parameters: 0, all: 0 })
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({
     currentProject: ref({ path: '/work/demo' }),
-    resourceVersions: ref({ parameters: 0, all: 0 }),
+    resourceVersions: versions,
   }),
 }))
 import ReplayControl from './ReplayControl.vue'
@@ -75,6 +76,7 @@ it('explains why an enabled workspace has no capture yet', async () => {
   await wrapper.get('.replay-entry').trigger('click')
   await flushPromises()
   expect(wrapper.get('[role="alert"]').text()).toBe('Enable capture and rerun')
+  expect(wrapper.text()).toContain('Replay becomes available')
 })
 
 it('shows immediate loading feedback and blocks duplicate launches until startup returns', async () => {
@@ -108,6 +110,21 @@ it('replaces the startup dialog with an actionable error on launch failure', asy
   await flushPromises()
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
   expect(wrapper.get('[role="alert"]').text()).toContain('Run cargo build')
+  expect(wrapper.text()).not.toContain('Replay becomes available')
+  let rejectRefresh!: (error: Error) => void
+  settings.mockImplementation(
+    () =>
+      new Promise((_, reject) => {
+        rejectRefresh = reject
+      }),
+  )
+  versions.value.all++
+  await flushPromises()
+  expect(wrapper.find('.replay-entry').exists()).toBe(true)
+  expect(wrapper.get('[role="alert"]').text()).toContain('Run cargo build')
+  rejectRefresh(new Error('Settings temporarily unavailable'))
+  await flushPromises()
+  expect(wrapper.find('.replay-entry').exists()).toBe(true)
 })
 
 it('keeps the same dialog through process startup, frame preparation and first-layout loading', async () => {
@@ -165,6 +182,22 @@ it('stops status polling when the component unmounts', async () => {
   await wrapper.get('.replay-entry').trigger('click')
   await flushPromises()
   wrapper.unmount()
+  const calls = isOpen.mock.calls.length
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(isOpen).toHaveBeenCalledTimes(calls)
+})
+
+it('warns on stalled progress and dismisses the loading dialog', async () => {
+  settings.mockResolvedValue({ enabled: true })
+  isOpen.mockResolvedValue({ open: true, replayLoading: loading })
+  const wrapper = mount(ReplayControl, options)
+  await flushPromises()
+  await wrapper.get('.replay-entry').trigger('click')
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(wrapper.text()).toContain('No new loading progress')
+  await wrapper.get('.replay-dismiss').trigger('click')
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
   const calls = isOpen.mock.calls.length
   await vi.advanceTimersByTimeAsync(1000)
   expect(isOpen).toHaveBeenCalledTimes(calls)

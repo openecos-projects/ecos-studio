@@ -235,7 +235,7 @@ export class WorkspaceResourceService {
 
     if (toolKey === 'yosys') {
       addYosysResources(resources, directory, design, step.name)
-    } else if (step.name.toLowerCase() === 'postroutelec' || toolKey === 'ecc') {
+    } else if (eccFlowStepKey(step.name) === 'postroutelec' || toolKey === 'ecc') {
       addEccLikeResources(resources, directory, design, topModule, step.name)
     } else if (toolKey === 'dreamplace') {
       addEccLikeResources(resources, directory, design, topModule, step.name)
@@ -679,10 +679,7 @@ export class WorkspaceResourceService {
     switch (id) {
       case 'layout':
         if (step.resources.output.geometryManifest?.exists) {
-          return existingResourceRefs([
-            step.resources.output.def,
-            step.resources.output.geometryManifest,
-          ])
+          return [step.resources.output.geometryManifest]
         }
         return existingResourceRefs([
           step.resources.output.def,

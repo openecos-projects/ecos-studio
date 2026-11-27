@@ -54,6 +54,10 @@
         <span>Elapsed {{ elapsed }}s</span>
         <span>Large designs may take longer</span>
       </div>
+      <p v-if="stalled" role="alert">No new loading progress for 30 seconds.</p>
+      <button type="button" class="replay-entry replay-dismiss" @click="dismissLoading">
+        Dismiss
+      </button>
     </div>
   </Dialog>
   <Dialog
@@ -63,7 +67,9 @@
     :style="{ width: '400px' }"
   >
     <p role="alert">{{ error }}</p>
-    <p>Replay becomes available after a run with capture enabled completes.</p>
+    <p v-if="missingCapture">
+      Replay becomes available after a run with capture enabled completes.
+    </p>
   </Dialog>
 </template>
 
@@ -79,6 +85,12 @@ const enabled = ref(false)
 const busy = ref(false)
 const showError = ref(false)
 const error = ref('')
+const missingCapture = computed(() =>
+  /no replay data|replay capture is not enabled|enable capture and rerun/i.test(
+    error.value,
+  ),
+)
+const stalled = ref(false)
 let generation = 0
 let launchGeneration = 0
 let pollTimer: ReturnType<typeof setTimeout> | undefined
@@ -94,11 +106,16 @@ function stopLoading(): void {
   busy.value = false
 }
 
+function dismissLoading(): void {
+  launchGeneration++
+  stopLoading()
+}
+
 watch(
   () => currentProject.value?.path,
   () => {
-    launchGeneration++
-    stopLoading()
+    dismissLoading()
+    enabled.value = false
     showError.value = false
   },
 )
@@ -116,14 +133,12 @@ watch(
   ],
   async () => {
     const version = ++generation
-    enabled.value = false
-    showError.value = false
     if (!currentProject.value?.path) return
     try {
       const settings = await getDesktopApi().chipViewer.replaySettings()
       if (version === generation) enabled.value = settings.enabled
     } catch {
-      /* An unavailable or older runtime has no Replay entry. */
+      // Keep the last confirmed setting for this workspace during a failed refresh.
     }
   },
   { immediate: true },
@@ -139,7 +154,10 @@ async function openReplay(): Promise<void> {
   progressPercent.value = 0
   elapsed.value = 0
   const started = Date.now()
+  stalled.value = false
+  let lastChange = started
   elapsedTimer = setInterval(() => {
+    stalled.value = Date.now() - lastChange >= 30_000
     elapsed.value = Math.floor((Date.now() - started) / 1000)
   }, 1000)
   const request = { projectPath, step: 'replay', mode: 'replay' as const }
@@ -161,6 +179,10 @@ async function openReplay(): Promise<void> {
         throw new Error(
           'Replay closed before loading completed. Check the Chip Viewer log and try again.',
         )
+      if (JSON.stringify(status.replayLoading) !== JSON.stringify(progress.value)) {
+        lastChange = Date.now()
+        stalled.value = false
+      }
       progress.value = status.replayLoading
       const p = progress.value
       if (p?.steps) {
@@ -207,8 +229,7 @@ async function openReplay(): Promise<void> {
   cursor: wait;
 }
 .replay-loading {
-  height: 190px;
-  overflow: hidden;
+  min-height: 190px;
   font-variant-numeric: tabular-nums;
 }
 .replay-loading-heading {

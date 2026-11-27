@@ -3298,28 +3298,63 @@ describe('registerIpc', () => {
     }
   })
 
+  it.each([desktopApiIpcChannels.chipViewerOpen, desktopApiIpcChannels.chipViewerIsOpen])(
+    'rejects Replay requests outside the active workspace on %s',
+    async (channel) => {
+      const { handlers, services } = registerHandlers()
+      await expect(
+        handlers.get(channel)?.(
+          { sender: {} },
+          {
+            mode: 'replay',
+            projectPath: tmpdir(),
+            step: 'replay',
+          },
+        ),
+      ).resolves.toMatchObject({ ok: false })
+      for (const invalid of [
+        null,
+        [],
+        { projectPath: ' ', step: 'a' },
+        { projectPath: '/work/demo', step: ' ' },
+        { projectPath: '/work/demo', step: 'a', mode: 'other' },
+      ])
+        await expect(
+          handlers.get(channel)?.({ sender: {} }, invalid),
+        ).resolves.toMatchObject({ ok: false })
+      expect(services.chipViewerService.open).not.toHaveBeenCalled()
+      expect(services.chipViewerService.isOpen).not.toHaveBeenCalled()
+    },
+  )
+
   it('delegates chip viewer launches to the chip viewer service', async () => {
     const { handlers, services } = registerHandlers()
+    const projectPath = process.cwd()
+    services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
     const event = { sender: { id: 'web-contents' } }
     const request = {
       mode: 'edit',
-      projectPath: '/tmp/project',
+      projectPath,
       step: 'Floorplan',
     }
     services.chipViewerService.open.mockResolvedValue({
-      geometryManifestPath:
-        '/tmp/project/Floorplan_ecc/output/geometry/geometry.manifest',
+      geometryManifestPath: join(
+        projectPath,
+        'Floorplan_ecc/output/geometry/geometry.manifest',
+      ),
       spawned: true,
-      workspaceStepDirectory: '/tmp/project/Floorplan_ecc',
+      workspaceStepDirectory: join(projectPath, 'Floorplan_ecc'),
     })
 
     await expect(
       handlers.get(desktopApiIpcChannels.chipViewerOpen)?.(event, request),
     ).resolves.toEqual({
-      geometryManifestPath:
-        '/tmp/project/Floorplan_ecc/output/geometry/geometry.manifest',
+      geometryManifestPath: join(
+        projectPath,
+        'Floorplan_ecc/output/geometry/geometry.manifest',
+      ),
       spawned: true,
-      workspaceStepDirectory: '/tmp/project/Floorplan_ecc',
+      workspaceStepDirectory: join(projectPath, 'Floorplan_ecc'),
     })
 
     expect(services.chipViewerService.open).toHaveBeenCalledWith(request)
@@ -3327,8 +3362,10 @@ describe('registerIpc', () => {
 
   it('reports whether a step Chip Viewer is still open', async () => {
     const { handlers, services } = registerHandlers()
+    const projectPath = process.cwd()
+    services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
     const event = { sender: { id: 'web-contents' } }
-    const request = { projectPath: '/tmp/project', step: 'Floorplan' }
+    const request = { projectPath, step: 'Floorplan' }
     services.chipViewerService.isOpen.mockReturnValue({ open: true })
 
     await expect(
@@ -3340,8 +3377,10 @@ describe('registerIpc', () => {
 
   it('returns native Replay loading progress through the viewer status channel', async () => {
     const { handlers, services } = registerHandlers()
+    const projectPath = process.cwd()
+    services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
     const event = { sender: { id: 'web-contents' } }
-    const request = { projectPath: '/tmp/project', step: 'replay', mode: 'replay' }
+    const request = { projectPath, step: 'replay', mode: 'replay' }
     const status = {
       open: true,
       replayLoading: {

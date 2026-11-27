@@ -691,8 +691,9 @@ export class EccCliRuntimeService {
   async updateWorkspace(
     request: EccWorkspaceUpdateRequest,
   ): Promise<EccWorkspaceUpdateResult> {
-    this.validateWorkspaceExecution(request.workspaceSpec)
     const session = this.requireSession(request.workspaceHandle)
+    await this.ensureContract()
+    this.validateWorkspaceExecution(request.workspaceSpec)
     this.assertProjectWritable(session.projectRoot)
     const [manifest, snapshot] = await Promise.all([
       readProjectManifest(session.projectRoot),
@@ -771,12 +772,31 @@ export class EccCliRuntimeService {
       const backup = request.retainBackup
         ? await this.copyWorkspaceBackup(session)
         : undefined
-      const revision = request.expectedWorkspaceRevision
+      let revision = snapshot.workspaceRevision
+      if (
+        flow.stepSubprocess !== undefined &&
+        flow.stepSubprocess !== oldFlow.stepSubprocess
+      ) {
+        await this.runWorkspaceMutation(session, [
+          'workspace',
+          'execution',
+          session.workspaceId,
+          '--project',
+          session.projectRoot,
+          ...stepSubprocessArgs(flow.stepSubprocess),
+          '--expected-revision',
+          String(revision),
+          '--command-id',
+          `${request.commandId}:execution`,
+          '--no-wait',
+        ])
+        revision = session.workspaceRevision
+      }
       if (Object.keys(parameters).length)
         await this.applyWorkspaceParameters(
           session,
           parameters,
-          revision!,
+          revision,
           `${request.commandId}:parameters`,
         )
       await this.resetFlow({

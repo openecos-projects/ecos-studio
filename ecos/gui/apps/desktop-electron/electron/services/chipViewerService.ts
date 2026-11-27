@@ -11,9 +11,8 @@ import {
   watch as watchFsDirectoryCallback,
 } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
-  normalizeLocalPath,
   type ChipViewerOpenRequest,
   type ChipViewerOpenResult,
   type ChipViewerOpenStatus,
@@ -535,9 +534,7 @@ function geometryDeltaMessage(geometryDelta: Record<string, unknown>): string {
 }
 
 function isPathInside(rootPath: string, targetPath: string): boolean {
-  const normalizedRoot = normalizeLocalPath(rootPath).replace(/[\\/]+$/, '')
-  const normalizedTarget = normalizeLocalPath(targetPath)
-  return isPathWithinRoot(normalizedTarget, normalizedRoot)
+  return isPathWithinRoot(targetPath, rootPath)
 }
 
 function readStringInfo(result: WorkspaceStepInfoResult, key: string): string | null {
@@ -764,9 +761,10 @@ export class ChipViewerService {
   }
 
   async open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult> {
-    const projectPath = normalizeLocalPath(request.projectPath)
+    const projectPath = resolve(request.projectPath)
     const mode = normalizeChipViewerMode(request.mode)
-    const key = this.viewerKey(projectPath, request.step)
+    const step = mode === 'replay' ? 'replay' : request.step
+    const key = this.viewerKey(projectPath, step)
     const opening = this.openingViewers.get(key)
     if (opening) {
       if (opening.mode !== mode) {
@@ -777,7 +775,7 @@ export class ChipViewerService {
       return opening.promise
     }
 
-    const promise = this.openOnce(request, projectPath, mode)
+    const promise = this.openOnce(step, projectPath, mode)
     this.openingViewers.set(key, { mode, promise })
     void promise.then(
       () => this.openingViewers.delete(key),
@@ -787,7 +785,7 @@ export class ChipViewerService {
   }
 
   private async openOnce(
-    request: ChipViewerOpenRequest,
+    step: string,
     projectPath: string,
     mode: ChipViewerMode,
   ): Promise<ChipViewerOpenResult> {
@@ -803,10 +801,13 @@ export class ChipViewerService {
         editCommandDirectory: '',
         editResultDirectory: '',
       }
+      const binaries = this.resolveBinaries()
+      await this.buildDevelopmentViewer(binaries)
       const session = await ReplayLoadingSession.create()
-      const key = this.viewerKey(projectPath, 'replay')
+      const key = this.viewerKey(projectPath, step)
+      void this.replayLoadingSessions.get(key)?.dispose()
       this.replayLoadingSessions.set(key, session)
-      const releaseViewer = this.trackOpenViewer(projectPath, 'replay')
+      const releaseViewer = this.trackOpenViewer(projectPath, step)
       const release = () => {
         releaseViewer()
         if (this.replayLoadingSessions.get(key) === session) {
@@ -816,7 +817,7 @@ export class ChipViewerService {
       }
       try {
         await this.launchViewer(
-          this.resolveBinaries().viewerPath,
+          binaries.viewerPath,
           [
             '--manifest',
             manifestPath,
@@ -838,14 +839,14 @@ export class ChipViewerService {
         spawned: true,
       }
     }
-    const defView = isDefViewStep(request.step)
+    const defView = isDefViewStep(step)
     if (defView && mode === 'edit') {
       throw new Error('DEF View is read-only and cannot be opened in edit mode.')
     }
     const snapshotInputs = defView
       ? this.resolveDefViewSnapshotInputs(projectPath)
-      : await this.resolveSnapshotInputs(projectPath, request.step)
-    await this.requireSavedGeometry(snapshotInputs, request.step)
+      : await this.resolveSnapshotInputs(projectPath, step, mode)
+    await this.requireSavedGeometry(snapshotInputs, step)
     const binaries = this.resolveBinaries()
     await this.buildDevelopmentViewer(binaries)
 
@@ -859,7 +860,7 @@ export class ChipViewerService {
     if (mode === 'edit') {
       layoutEdit = await this.beginLayoutEdit(
         projectPath,
-        request.step,
+        step,
         snapshotInputs.manifestPath,
       )
       viewerManifestPath = layoutEdit.geometryManifestPath
@@ -887,7 +888,7 @@ export class ChipViewerService {
       await this.ensureDirectory(viewerSnapshotInputs.editResultDirectory)
       editCommandDirectory = viewerSnapshotInputs.editCommandDirectory
       editResultDirectory = viewerSnapshotInputs.editResultDirectory
-      if (isMacroPlacementStep(request.step)) {
+      if (isMacroPlacementStep(step)) {
         const staging = await this.prepareMacroStaging(viewerSnapshotInputs, layoutEdit)
         if ('path' in staging) macroStagingPath = staging.path
         else macroStagingWarning = staging.warning
@@ -926,7 +927,7 @@ export class ChipViewerService {
       }
     }
 
-    const releaseViewer = this.trackOpenViewer(projectPath, request.step)
+    const releaseViewer = this.trackOpenViewer(projectPath, step)
     try {
       await this.launchViewer(
         binaries.viewerPath,
@@ -934,7 +935,7 @@ export class ChipViewerService {
         {
           ...viewerSnapshotInputs,
           manifestPath: viewerManifestPath,
-          viewStep: mode === 'view' && !defView ? request.step : undefined,
+          viewStep: mode === 'view' && !defView ? step : undefined,
         },
         () => {
           releaseViewer()
@@ -955,7 +956,7 @@ export class ChipViewerService {
       editCommandDirectory,
       editResultDirectory,
       geometryManifestPath: viewerManifestPath,
-      ...(mode === 'edit' && isMacroPlacementStep(request.step)
+      ...(mode === 'edit' && isMacroPlacementStep(step)
         ? {
             macroStaging: macroStagingPath
               ? { enabled: true }
@@ -972,10 +973,18 @@ export class ChipViewerService {
     }
   }
 
+  async dispose(): Promise<void> {
+    const sessions = [...this.replayLoadingSessions.values()]
+    this.replayLoadingSessions.clear()
+    await Promise.all(sessions.map((session) => session.dispose()))
+  }
+
   async isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus> {
-    const saving =
-      (this.savingProjectPaths.get(normalizeLocalPath(request.projectPath)) ?? 0) > 0
-    const key = this.viewerKey(request.projectPath, request.step)
+    const saving = (this.savingProjectPaths.get(resolve(request.projectPath)) ?? 0) > 0
+    const key = this.viewerKey(
+      request.projectPath,
+      normalizeChipViewerMode(request.mode) === 'replay' ? 'replay' : request.step,
+    )
     const loading = this.replayLoadingSessions.get(key)
     const replayLoading = loading ? await loading.read() : undefined
     return {
@@ -1006,12 +1015,13 @@ export class ChipViewerService {
   }
 
   private viewerKey(projectPath: string, step: string): string {
-    return `${normalizeLocalPath(projectPath)}\u0000${step.trim()}`
+    return `${resolve(projectPath)}\u0000${step.trim()}`
   }
 
   private async resolveSnapshotInputs(
     projectPath: string,
     step: string,
+    mode: ChipViewerMode,
   ): Promise<SnapshotInputs> {
     const layoutInfo = await this.workspaceResourceService.resolveStepInfo({
       id: 'layout',
@@ -1022,14 +1032,28 @@ export class ChipViewerService {
     const gdsPath = readStringInfo(layoutInfo, 'gds')
     const imagePath = readStringInfo(layoutInfo, 'image')
     const stepLabel = layoutInfo.step || step
-
     if (layoutInfo.response === 'error') {
       throw new Error(
         `Workspace step ${stepLabel} layout resources are unavailable.${workspaceStepDetails(layoutInfo)}`,
       )
     }
+    const declaredManifest = readStringInfo(layoutInfo, 'geometryManifest')
+    const outputFile = defPath || imagePath || gdsPath || dbPath
+    const manifestPath =
+      declaredManifest ||
+      (outputFile && join(dirname(outputFile), 'geometry', 'geometry.manifest'))
+    if (manifestPath && !isPathInside(projectPath, manifestPath))
+      throw new Error(
+        `Workspace step geometry manifest is outside the project path: ${manifestPath}`,
+      )
+    const viewManifest =
+      mode === 'view' && manifestPath && this.fileExists(manifestPath)
+        ? manifestPath
+        : null
+
     if (
       layoutInfo.response === 'missing' &&
+      !viewManifest &&
       (!defPath || layoutInfo.missing.includes(defPath))
     ) {
       throw new Error(
@@ -1037,19 +1061,19 @@ export class ChipViewerService {
       )
     }
 
-    if (!defPath) {
+    if (!defPath && !viewManifest) {
       throw new Error(`Workspace step ${step} does not expose an output DEF.`)
     }
-    if (!dbPath) {
+    if (!dbPath && !viewManifest) {
       throw new Error(`Workspace step ${step} does not expose an output DB path.`)
     }
-    if (!gdsPath) {
+    if (!gdsPath && !viewManifest) {
       throw new Error(`Workspace step ${step} does not expose an output GDS path.`)
     }
-    if (!imagePath) {
+    if (!imagePath && !viewManifest) {
       throw new Error(`Workspace step ${step} does not expose an output image path.`)
     }
-    if (!isPathInside(projectPath, defPath)) {
+    if (defPath && !isPathInside(projectPath, defPath)) {
       throw new Error(`Workspace step DEF is outside the project path: ${defPath}`)
     }
     for (const [label, path] of [
@@ -1057,18 +1081,19 @@ export class ChipViewerService {
       ['GDS', gdsPath],
       ['image', imagePath],
     ] as const) {
-      if (!isPathInside(projectPath, path)) {
+      if (path && !isPathInside(projectPath, path)) {
         throw new Error(`Workspace step ${label} is outside the project path: ${path}`)
       }
     }
-    if (!this.fileExists(defPath)) {
+    if (!viewManifest && defPath && !this.fileExists(defPath)) {
       throw new Error(`Workspace step DEF does not exist: ${defPath}`)
     }
 
-    const outputDirectory = dirname(defPath)
+    const outputDirectory = viewManifest
+      ? dirname(dirname(viewManifest))
+      : dirname(defPath!)
     const workspaceStepDirectory = dirname(outputDirectory)
     const workspaceDirectory = dirname(workspaceStepDirectory)
-    const geometryDir = join(outputDirectory, 'geometry')
     // Geometry is atomically replaced by ECC flow step runs. Keep the live
     // command/result transport outside that published artifact tree.
     const editDirectory = join(workspaceStepDirectory, '.chip-viewer', 'layout-edit')
@@ -1088,16 +1113,16 @@ export class ChipViewerService {
         isPathInside(projectPath, antennaDataPath) && this.fileExists(antennaDataPath)
           ? antennaDataPath
           : undefined,
-      dbPath,
-      defPath,
+      dbPath: dbPath ?? '',
+      defPath: defPath ?? '',
       drcStatisPath:
         isDrcStep && this.fileExists(drcStatisPath) ? drcStatisPath : undefined,
       editCommandDirectory: join(editDirectory, 'commands'),
       editResultDirectory: join(editDirectory, 'results'),
-      gdsPath,
-      imagePath,
+      gdsPath: gdsPath ?? '',
+      imagePath: imagePath ?? '',
       lvsDataPath: isLvsStep && this.fileExists(lvsDataPath) ? lvsDataPath : undefined,
-      manifestPath: join(geometryDir, 'geometry.manifest'),
+      manifestPath: manifestPath!,
       mapRootPath: this.fileExists(mapRootPath) ? mapRootPath : undefined,
       staFeatureDirPath:
         isStaStep && this.fileExists(staFeatureDirPath) ? staFeatureDirPath : undefined,
@@ -1728,7 +1753,7 @@ export class ChipViewerService {
           layoutEdit.workspaceHandle,
           (this.savingWorkspaceHandles.get(layoutEdit.workspaceHandle) ?? 0) + 1,
         )
-        const projectPath = normalizeLocalPath(layoutEdit.projectPath)
+        const projectPath = resolve(layoutEdit.projectPath)
         this.savingProjectPaths.set(
           projectPath,
           (this.savingProjectPaths.get(projectPath) ?? 0) + 1,
@@ -1911,7 +1936,7 @@ export class ChipViewerService {
         if (handleCount <= 1)
           this.savingWorkspaceHandles.delete(layoutEdit.workspaceHandle)
         else this.savingWorkspaceHandles.set(layoutEdit.workspaceHandle, handleCount - 1)
-        const projectPath = normalizeLocalPath(layoutEdit.projectPath)
+        const projectPath = resolve(layoutEdit.projectPath)
         const count = this.savingProjectPaths.get(projectPath) ?? 0
         if (count <= 1) this.savingProjectPaths.delete(projectPath)
         else this.savingProjectPaths.set(projectPath, count - 1)

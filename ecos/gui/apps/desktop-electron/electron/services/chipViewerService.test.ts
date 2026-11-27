@@ -1576,7 +1576,7 @@ describe('ChipViewerService', () => {
   it('rejects unavailable workspace step resources before launching the viewer', async () => {
     const devBinaries = devChipViewerPaths()
     const { execFile, service, spawnProcess } = createService({
-      existingPaths: [devBinaries.cargoManifest, devBinaries.viewer, GEOMETRY_MANIFEST],
+      existingPaths: [devBinaries.cargoManifest, devBinaries.viewer],
       files: {},
       stepInfoResult: {
         id: 'layout',
@@ -1598,6 +1598,37 @@ describe('ChipViewerService', () => {
     ).rejects.toThrow('Workspace step Floorplan layout resources are missing')
     expect(execFile).not.toHaveBeenCalled()
     expect(spawnProcess).not.toHaveBeenCalled()
+  })
+
+  it('opens geometry-only harden output in view mode and requires DEF for editing', async () => {
+    const binaries = devChipViewerPaths()
+    const { service, spawnProcess } = createService({
+      existingPaths: [binaries.cargoManifest, binaries.viewer, GEOMETRY_MANIFEST],
+      includeDefaultDefPath: false,
+      stepInfoResult: {
+        id: 'layout',
+        step: 'harden',
+        info: {
+          geometryManifest: GEOMETRY_MANIFEST,
+          def: DEF_PATH,
+          image: IMAGE_PATH,
+          db: DB_PATH,
+          gds: GDS_PATH,
+        },
+        missing: [],
+        message: [],
+        response: 'available',
+      },
+    })
+    const request = { projectPath: PROJECT_ROOT, step: 'harden' }
+    await expect(service.open({ ...request, mode: 'view' })).resolves.toMatchObject({
+      geometryManifestPath: GEOMETRY_MANIFEST,
+      workspaceStepDirectory: STEP_DIRECTORY,
+    })
+    await expect(service.open({ ...request, mode: 'edit' })).rejects.toThrow(
+      'DEF does not exist',
+    )
+    expect(spawnProcess).toHaveBeenCalledTimes(1)
   })
 
   it('rejects a missing workspace DEF before opening the viewer', async () => {

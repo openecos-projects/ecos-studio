@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, realpath, rename, writeFile } from 'node:fs/promises'
-import { join, relative, isAbsolute } from 'node:path'
+import { join } from 'node:path'
+import { isPathWithinRoot } from './pathScope'
+import { electronLogger } from './logger'
 import { parse } from 'smol-toml'
 import { routeMilestones } from './replayRouteNodes'
 import { workspaceStepDirectoryName } from './workspaceResourceService'
 
 async function inside(root: string, path: string): Promise<string> {
   const resolved = await realpath(path)
-  const rel = relative(root, resolved)
-  if (rel.startsWith('..') || isAbsolute(rel))
-    throw new Error('Replay path escapes Workspace')
+  if (!isPathWithinRoot(resolved, root)) throw new Error('Replay path escapes Workspace')
   return resolved
 }
 
@@ -31,9 +31,9 @@ async function publish(path: string, data: unknown): Promise<void> {
 
 export async function replaySettings(workspace: string): Promise<{ enabled: boolean }> {
   const root = await realpath(workspace)
-  const home = await inside(root, join(root, 'home'))
-  const path = join(home, 'params.toml')
   try {
+    const home = await inside(root, join(root, 'home'))
+    const path = join(home, 'params.toml')
     const params = record(parse(await readFile(await inside(root, path), 'utf8'))).params
     const settings = params && record(params).replay
     if (!settings) return { enabled: false }
@@ -191,7 +191,9 @@ export async function buildReplayCatalog(workspace: string): Promise<string> {
           )
           if (Array.isArray(metrics.metrics)) entry.metrics = metrics.metrics
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+          if (error instanceof SyntaxError)
+            electronLogger.warn(`Ignoring malformed QoR metrics for ${step.name}`, error)
+          else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
         }
     }
     steps.push(entry)

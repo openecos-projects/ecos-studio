@@ -934,6 +934,87 @@ describe('ECC CLI Workspace update transaction', () => {
     return service
   }
 
+  const contract = {
+    exitCode: 0,
+    stderr: '',
+    stdout: JSON.stringify({
+      schema_version: 2,
+      runtime: 'ECC CLI',
+      cli_contract: 1,
+      workspace_execution_config: 1,
+    }),
+  }
+
+  it.each([false, true])(
+    'updates execution in place with parameter changes = %s',
+    async (withParameters) => {
+      const input = request()
+      const oldSpec = {
+        ...input.workspaceSpec,
+        inputs: [],
+        flow: { stepSubprocess: !withParameters },
+      }
+      const workspaceSpec = {
+        ...oldSpec,
+        flow: { stepSubprocess: withParameters },
+        parameters: withParameters ? { 'place.density': 0.5 } : {},
+      }
+      vi.spyOn(await import('./persistedState'), 'readProjectManifest').mockResolvedValue(
+        {
+          workspaces: [{ workspace_id: 'ws_1', workspace_path: '/projects/demo/ws_1' }],
+        } as never,
+      )
+      let revision = 4
+      const run = vi
+        .spyOn(EccCliProcess.prototype, 'run')
+        .mockImplementation(async (args) => {
+          if (args[0] === 'version') return contract
+          expect(args[args.indexOf('--expected-revision') + 1]).toBe(String(revision++))
+          return { exitCode: 0, stderr: '', stdout: '' }
+        })
+      vi.spyOn(
+        await import('./engineeringSnapshotReader'),
+        'readPersistedEngineeringSnapshot',
+      ).mockImplementation(
+        async () =>
+          ({
+            parameters: {},
+            workspaceRevision: revision,
+            workspaceSpec: oldSpec,
+            workspaceBindings: input.workspaceBindings,
+          }) as never,
+      )
+      await serviceWithSession().updateWorkspace({
+        commandId: 'update',
+        workspaceHandle: 'handle-1',
+        expectedWorkspaceRevision: 4,
+        retainBackup: false,
+        workspaceSpec,
+        workspaceBindings: input.workspaceBindings,
+      })
+      const args = run.mock.calls.map(([args]) => args)
+      expect(args[1]).toEqual([
+        'workspace',
+        'execution',
+        'ws_1',
+        '--project',
+        '/projects/demo',
+        withParameters ? '--step-subprocess' : '--no-step-subprocess',
+        '--expected-revision',
+        '4',
+        '--command-id',
+        'update:execution',
+        '--no-wait',
+      ])
+      expect(args.map((args) => args.slice(0, 2))).toEqual([
+        ['version', '--json'],
+        ['workspace', 'execution'],
+        ...(withParameters ? [['param', 'apply']] : []),
+        ['workspace', 'reset-flow'],
+      ])
+    },
+  )
+
   it('refreshes from selected inputs without changing the owning project and registers its backup', async () => {
     const input = request()
     vi.spyOn(await import('./persistedState'), 'readProjectManifest').mockResolvedValue({
@@ -942,6 +1023,7 @@ describe('ECC CLI Workspace update transaction', () => {
     } as never)
     const commands: string[][] = []
     vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args) => {
+      if (args[0] === 'version') return contract
       commands.push([...args])
       if (args[1] === 'refresh') {
         const root = args[args.indexOf('--project') + 1]!

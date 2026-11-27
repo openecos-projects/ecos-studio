@@ -19,11 +19,13 @@ function createService(fail = false) {
     if (fail) throw new Error('Native launch failed')
     return child
   })
+  const execFile = vi.fn(async () => ({ stderr: '', stdout: '' }))
   const service = new ChipViewerService({
     appPath: '/repo/ecos/gui/apps/desktop-electron',
     cwd: '/repo',
     isPackaged: false,
     env: { DISPLAY: ':99' },
+    execFile,
     fileExists: () => true,
     ensureDirectory: async () => undefined,
     openLogFile: () => 11,
@@ -33,7 +35,7 @@ function createService(fail = false) {
     viewerStartupCheckMs: 0,
     workspaceResourceService: { resolveStepInfo: vi.fn() },
   })
-  return { service, child, spawnProcess }
+  return { service, child, spawnProcess, execFile }
 }
 
 const request = { projectPath: '/workspace', step: 'replay', mode: 'replay' as const }
@@ -48,8 +50,17 @@ const progress = {
 }
 
 it('passes an isolated progress file to native and returns progress through isOpen until exit', async () => {
-  const { service, child, spawnProcess } = createService()
-  await service.open(request)
+  const { service, child, spawnProcess, execFile } = createService()
+  await Promise.all([service.open({ ...request, step: 'place' }), service.open(request)])
+  expect(spawnProcess).toHaveBeenCalledTimes(1)
+  expect(execFile).toHaveBeenCalledWith(
+    expect.stringContaining('chip-viewer-native-wrapper.sh'),
+    ['--build-only'],
+  )
+  expect(execFile.mock.invocationCallOrder[0]).toBeLessThan(
+    spawnProcess.mock.invocationCallOrder[0]!,
+  )
+  expect((await service.isOpen({ ...request, step: 'custom' })).open).toBe(true)
   const args = spawnProcess.mock.calls[0][1]
   const path = args[args.indexOf('--replay-progress-file') + 1]
   expect(path).toContain('ecos-replay-')
@@ -77,4 +88,18 @@ it('cleans up progress and open state when launch fails', async () => {
   await vi.waitFor(async () => {
     await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' })
   })
+})
+
+it('removes superseded and active loading sessions', async () => {
+  const { service, spawnProcess } = createService()
+  await service.open(request)
+  await service.open(request)
+  const paths = spawnProcess.mock.calls.map(
+    ([, args]) => args[args.indexOf('--replay-progress-file') + 1],
+  )
+  await vi.waitFor(async () => {
+    await expect(access(paths[0])).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+  await service.dispose()
+  await expect(access(paths[1])).rejects.toMatchObject({ code: 'ENOENT' })
 })
