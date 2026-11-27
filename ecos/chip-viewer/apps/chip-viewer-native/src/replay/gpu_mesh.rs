@@ -22,9 +22,6 @@ pub fn paint(
     format: Option<wgpu::TextureFormat>,
     opacity: f32,
 ) {
-    if mesh.is_empty() || opacity <= 0.0 {
-        return;
-    }
     if let Some(format) = format {
         painter.add(egui_wgpu::Callback::new_paint_callback(
             painter.ctx().screen_rect(),
@@ -37,7 +34,7 @@ pub fn paint(
                 progress: 1.0,
             },
         ));
-    } else {
+    } else if !mesh.is_empty() && opacity > 0.0 {
         let mut painter = painter.clone();
         painter.multiply_opacity(opacity);
         painter.add(egui::Shape::Mesh(mesh));
@@ -51,9 +48,6 @@ pub fn paint_animated(
     format: wgpu::TextureFormat,
     progress: f32,
 ) {
-    if mesh.mesh.is_empty() {
-        return;
-    }
     painter.add(egui_wgpu::Callback::new_paint_callback(
         painter.ctx().screen_rect(),
         Draw {
@@ -159,6 +153,17 @@ impl egui_wgpu::CallbackTrait for Draw {
         _: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        let limit = device.limits().max_buffer_size;
+        if self.mesh.is_empty()
+            || self.opacity <= 0.0
+            || std::mem::size_of_val(self.mesh.vertices.as_slice()) as u64 > limit
+            || std::mem::size_of_val(self.mesh.indices.as_slice()) as u64 > limit
+        {
+            if let Some(resources) = resources.get_mut::<Resources>() {
+                resources.slots[self.slot as usize] = None;
+            }
+            return Vec::new();
+        }
         if resources.get::<Resources>().is_none() {
             resources.insert(Resources::new(device, self.format));
         }
@@ -395,6 +400,10 @@ mod tests {
                 "{format:?}: {red:?}"
             );
             assert_eq!(pixel(70), &[0, 0, 0, 0]);
+            draw.opacity = 0.0;
+            let mut encoder = device.create_command_encoder(&Default::default());
+            draw.prepare(&device, &queue, &screen, &mut encoder, &mut resources);
+            assert!(resources.get::<Resources>().unwrap().slots[0].is_none());
             assert!(pollster::block_on(device.pop_error_scope()).is_none());
         }
     }

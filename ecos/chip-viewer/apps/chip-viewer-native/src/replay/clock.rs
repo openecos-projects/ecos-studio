@@ -121,7 +121,7 @@ impl ClockOverlay {
     pub fn paint(
         &self,
         painter: &Painter,
-        project: impl Fn(i64, i64, Option<u16>) -> Pos2,
+        project: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
         progress: f64,
     ) {
         const COLORS: [Color32; 4] = [
@@ -137,7 +137,8 @@ impl ClockOverlay {
             }
             let color = COLORS[branch.clock as usize % COLORS.len()];
             let mut tip = None;
-            let mut draw = |a: Pos2, b: Pos2, part: f32| {
+            let mut draw = |a: Option<Pos2>, b: Option<Pos2>, part: f32| {
+                let (Some(a), Some(b)) = (a, b) else { return };
                 let end = a.lerp(b, part);
                 painter.line_segment([a, end], Stroke::new(4.0, color.gamma_multiply(0.18)));
                 painter.line_segment([a, end], Stroke::new(1.5, color));

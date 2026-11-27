@@ -300,6 +300,18 @@ impl OrbitCamera {
         let width = (world_max.x - world_min.x).max(1.0);
         let height = (world_max.y - world_min.y).max(1.0);
         self.z_scale = auto_z_scale(width, height, stack_height);
+        self.fit_at_current_scale(world_min, world_max, stack_height, aspect);
+    }
+
+    pub fn fit_at_current_scale(
+        &mut self,
+        world_min: Vec3,
+        world_max: Vec3,
+        stack_height: f32,
+        aspect: f32,
+    ) {
+        let width = (world_max.x - world_min.x).max(1.0);
+        let height = (world_max.y - world_min.y).max(1.0);
         self.target = Vec3::new(
             (world_min.x + world_max.x) * 0.5,
             (world_min.y + world_max.y) * 0.5,

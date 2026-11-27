@@ -613,3 +613,46 @@ fn replay_starts_with_layout_inset_and_native_z_scale_defaults() {
     assert_eq!(app.zoom, 0.82);
     assert_eq!(app.view3d.z_scale, 1.0);
 }
+
+#[test]
+fn empty_analysis_completion_node_stays_paused() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    for name in ["sta", "poweranalysis"] {
+        app.catalog.steps[0].name = name.into();
+        app.select_node(0, 0.0, None);
+        app.finish_loading_for_test();
+        assert_eq!(app.position, app.starts[0] + app.plans[0].seconds);
+        assert!(!app.playing);
+    }
+}
+
+#[test]
+fn automatic_rotation_obeys_playback_and_signoff_visibility() {
+    let fixture = Fixture::new();
+    let mut frame: serde_json::Value = read(&fixture.0.join("attempts/a/frames/0.json")).unwrap();
+    frame["upsert"]["die"] = json!({"kind":"die","bbox":[0,0,1000,1000]});
+    fixture.write("attempts/a/frames/0.json", frame);
+    let mut app = app(&fixture);
+    app.enable_renderer_3d();
+    app.finish_loading_for_test();
+    app.view3d.auto_spin = true;
+    app.view3d.spin_yaw = Some(std::f32::consts::TAU);
+    let ctx = egui::Context::default();
+    let paint = |app: &mut ReplayApp| {
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.canvas3d(ui));
+        });
+        app.view3d.camera.current.yaw
+    };
+    app.playing = false;
+    assert_eq!(paint(&mut app), std::f32::consts::TAU);
+    app.playing = true;
+    let advanced = paint(&mut app);
+    assert!(advanced > 0.0 && advanced < 0.01);
+    app.catalog.steps[0].name = "Harden".into();
+    app.complete = true;
+    app.position = app.plans[0].seconds;
+    app.dashboard = Some(Default::default());
+    assert_eq!(paint(&mut app), advanced);
+}

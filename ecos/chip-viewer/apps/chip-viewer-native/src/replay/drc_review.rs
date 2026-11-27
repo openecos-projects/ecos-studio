@@ -111,7 +111,7 @@ impl DrcReview {
             .or_else(|| item.details.get("layer_name"))
             .or_else(|| item.details.get("layer_id"))?;
         self.layers.iter().position(|layer| match value {
-            serde_json::Value::String(name) => name == &layer.name,
+            serde_json::Value::String(name) => name.eq_ignore_ascii_case(&layer.name),
             serde_json::Value::Number(id) => id.as_u64() == Some(u64::from(layer.id)),
             _ => false,
         })
@@ -120,7 +120,7 @@ impl DrcReview {
     pub fn paint_items(
         &self,
         painter: &egui::Painter,
-        project: &impl Fn(i64, i64, Option<u16>) -> Pos2,
+        project: &impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
         items: &[Item],
         progress: f32,
         selected: Option<usize>,
@@ -137,15 +137,17 @@ impl DrcReview {
             // Unassigned markers remain in 2D/report, never guessed onto a metal.
             for b in &item.bboxes {
                 let id = layer.map(|i| self.layers[i].id);
-                let p = [
+                let [Some(p0), Some(p1), Some(p2), Some(p3)] = [
                     project(b[0], b[1], id),
                     project(b[2], b[1], id),
                     project(b[2], b[3], id),
                     project(b[0], b[3], id),
-                    project(b[0], b[1], id),
-                ];
-                painter.add(egui::Shape::line(
-                    p.to_vec(),
+                ] else {
+                    continue;
+                };
+                let points = vec![p0, p1, p2, p3];
+                painter.add(egui::Shape::closed_line(
+                    points,
                     Stroke::new(1.8, Color32::from_rgb(255, 100, 113)),
                 ));
             }

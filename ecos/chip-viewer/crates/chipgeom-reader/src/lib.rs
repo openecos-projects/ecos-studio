@@ -271,21 +271,14 @@ pub struct GeometrySnapshot {
 
 enum GeometryDeltaStorage {
     Mapped(Mmap),
-    LegacyEmpty(Vec<u8>),
+    LegacyEmpty,
 }
 
 impl GeometryDeltaStorage {
-    fn as_bytes(&self) -> &[u8] {
-        match self {
-            Self::Mapped(mmap) => mmap,
-            Self::LegacyEmpty(bytes) => bytes,
-        }
-    }
-
     fn mapped_len(&self) -> usize {
         match self {
             Self::Mapped(mmap) => mmap.len(),
-            Self::LegacyEmpty(_) => 0,
+            Self::LegacyEmpty => 0,
         }
     }
 }
@@ -326,10 +319,7 @@ impl GeometrySnapshot {
                 GeometryFileKind::Delta,
                 core::mem::size_of::<GeometryDeltaRecord>() as u32,
             )?),
-            None => GeometryDeltaStorage::LegacyEmpty(empty_geometry_file_bytes(
-                GeometryFileKind::Delta,
-                core::mem::size_of::<GeometryDeltaRecord>() as u32,
-            )),
+            None => GeometryDeltaStorage::LegacyEmpty,
         };
         let view = mmap_checked(
             &manifest.view,
@@ -450,7 +440,10 @@ impl GeometrySnapshot {
     }
 
     pub fn delta_records(&self) -> &[GeometryDeltaRecord] {
-        cast_records(self.delta.as_bytes())
+        match &self.delta {
+            GeometryDeltaStorage::Mapped(bytes) => cast_records(bytes),
+            GeometryDeltaStorage::LegacyEmpty => &[],
+        }
     }
 
     pub fn layer_metadata(&self) -> &[LayerMetadata] {
@@ -589,7 +582,11 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         );
     }
 
-    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let base = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let canonical_base = base.canonicalize()?;
     let safe_path = |key: &str, value: &str| -> Result<PathBuf> {
         let relative = Path::new(value);
         if relative.as_os_str().is_empty()
@@ -600,7 +597,7 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
             anyhow::bail!("unsafe {key} snapshot path: {value}");
         }
         let candidate = base.join(relative);
-        if candidate.exists() && !candidate.canonicalize()?.starts_with(base.canonicalize()?) {
+        if candidate.exists() && !candidate.canonicalize()?.starts_with(&canonical_base) {
             anyhow::bail!("{key} snapshot path escapes geometry directory: {value}");
         }
         Ok(candidate)
@@ -618,10 +615,10 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         .into_iter()
         .map(|key| safe_path(key, &values[key]))
         .collect::<Result<Vec<_>>>()?;
-    let required = |key: &'static str| -> Result<String> {
+    let required = |key: &'static str| -> Result<&str> {
         values
             .get(key)
-            .cloned()
+            .map(String::as_str)
             .ok_or_else(|| GeometryReadError::MissingManifestKey(key).into())
     };
     let parse_u64 = |key: &'static str| -> Result<u64> { Ok(required(key)?.parse()?) };
@@ -713,20 +710,38 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         dirty_lod_rebuild_candidate_count: optional_u64("dirty_lod_rebuild_candidate_count")?,
         written_side_file_count: optional_u64("written_side_file_count")?,
         reused_side_file_count: optional_u64("reused_side_file_count")?,
-        meta: base.join(required("meta")?),
-        shapes: base.join(required("shapes")?),
-        owners: base.join(required("owners")?),
-        payload: base.join(required("payload")?),
-        names: base.join(required("names")?),
-        name_index: base.join(required("name_index")?),
-        sidmap: base.join(required("sidmap")?),
-        delta: values.get("delta").map(|value| base.join(value)),
-        view: base.join(required("view")?),
-        layers: values.get("layers").map(|value| base.join(value)),
-        sites: values.get("sites").map(|value| base.join(value)),
-        masters: values.get("masters").map(|value| base.join(value)),
-        vias: values.get("vias").map(|value| base.join(value)),
-        grids: values.get("grids").map(|value| base.join(value)),
+        meta: safe_path("meta", required("meta")?)?,
+        shapes: safe_path("shapes", required("shapes")?)?,
+        owners: safe_path("owners", required("owners")?)?,
+        payload: safe_path("payload", required("payload")?)?,
+        names: safe_path("names", required("names")?)?,
+        name_index: safe_path("name_index", required("name_index")?)?,
+        sidmap: safe_path("sidmap", required("sidmap")?)?,
+        delta: values
+            .get("delta")
+            .map(|value| safe_path("delta", value))
+            .transpose()?,
+        view: safe_path("view", required("view")?)?,
+        layers: values
+            .get("layers")
+            .map(|value| safe_path("layers", value))
+            .transpose()?,
+        sites: values
+            .get("sites")
+            .map(|value| safe_path("sites", value))
+            .transpose()?,
+        masters: values
+            .get("masters")
+            .map(|value| safe_path("masters", value))
+            .transpose()?,
+        vias: values
+            .get("vias")
+            .map(|value| safe_path("vias", value))
+            .transpose()?,
+        grids: values
+            .get("grids")
+            .map(|value| safe_path("grids", value))
+            .transpose()?,
         connectivity: values
             .get("connectivity")
             .map(|value| safe_path("connectivity", value))
@@ -1296,18 +1311,6 @@ fn parse_metadata_bool(value: &str, field: &str, line_index: usize) -> Result<bo
     }
 }
 
-fn empty_geometry_file_bytes(file_kind: GeometryFileKind, record_size: u32) -> Vec<u8> {
-    let header = GeometryFileHeader {
-        magic: GEOMETRY_FILE_MAGIC,
-        schema_version: GEOMETRY_SCHEMA_VERSION,
-        header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
-        file_kind: file_kind as u16,
-        record_size,
-        ..GeometryFileHeader::default()
-    };
-    bytemuck::bytes_of(&header).to_vec()
-}
-
 fn mmap_checked(
     path: &Path,
     expected_kind: GeometryFileKind,
@@ -1340,7 +1343,22 @@ fn mmap_checked(
     if header.record_size != expected_record_size {
         invalid_header(path, "unexpected record size")?;
     }
-    if GEOMETRY_FILE_HEADER_SIZE + header.payload_size as usize != mmap.len() {
+    if expected_record_size == 0
+        || !header
+            .payload_size
+            .is_multiple_of(u64::from(expected_record_size))
+        || header
+            .record_count
+            .checked_mul(u64::from(expected_record_size))
+            != Some(header.payload_size)
+    {
+        invalid_header(path, "invalid record count or payload size")?;
+    }
+    if usize::try_from(header.payload_size)
+        .ok()
+        .and_then(|n| GEOMETRY_FILE_HEADER_SIZE.checked_add(n))
+        != Some(mmap.len())
+    {
         invalid_header(path, "payload size does not match file size")?;
     }
 
@@ -1374,6 +1392,88 @@ mod tests {
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    #[test]
+    fn rejects_inconsistent_binary_record_headers_before_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("records.bin");
+        for (size, count) in [(3, 1), (4, 2), (4, u64::MAX), (u64::MAX, 1)] {
+            let header = GeometryFileHeader {
+                magic: GEOMETRY_FILE_MAGIC,
+                schema_version: GEOMETRY_SCHEMA_VERSION,
+                header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
+                file_kind: GeometryFileKind::Shapes as u16,
+                record_size: 4,
+                record_count: count,
+                payload_size: size,
+                ..Default::default()
+            };
+            let mut bytes = bytemuck::bytes_of(&header).to_vec();
+            bytes.resize(bytes.len() + size.min(4) as usize, 0);
+            std::fs::write(&path, bytes).unwrap();
+            assert!(mmap_checked(&path, GeometryFileKind::Shapes, 4).is_err());
+        }
+    }
+    #[test]
+    fn bare_manifest_path_resolves_existing_side_files() {
+        let mut manifest = tempfile::NamedTempFile::new_in(".").unwrap();
+        for (key, value) in [
+            ("schema_version", "1"),
+            ("shape_count", "0"),
+            ("owner_count", "0"),
+            ("payload_size", "0"),
+        ] {
+            writeln!(manifest, "{key}={value}").unwrap();
+        }
+        for key in [
+            "meta",
+            "shapes",
+            "owners",
+            "payload",
+            "names",
+            "name_index",
+            "sidmap",
+            "view",
+        ] {
+            writeln!(manifest, "{key}=Cargo.toml").unwrap();
+        }
+        let name = Path::new(manifest.path().file_name().unwrap());
+        assert!(read_manifest(name).unwrap().meta.is_file());
+    }
+
+    #[test]
+    fn core_manifest_paths_stay_inside_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_clock_tree_fixture(dir.path());
+        let base = std::fs::read_to_string(&path).unwrap();
+        for key in [
+            "meta",
+            "shapes",
+            "owners",
+            "payload",
+            "names",
+            "name_index",
+            "sidmap",
+            "delta",
+            "view",
+            "layers",
+            "sites",
+            "masters",
+            "vias",
+            "grids",
+        ] {
+            let mut lines: Vec<_> = base
+                .lines()
+                .filter(|line| line.split_once('=').is_none_or(|(k, _)| k != key))
+                .collect();
+            let entry = format!("{key}=../outside");
+            lines.push(&entry);
+            std::fs::write(&path, lines.join("\n")).unwrap();
+            assert!(read_manifest(&path)
+                .unwrap_err()
+                .to_string()
+                .contains(&format!("unsafe {key}")));
+        }
+    }
     #[test]
     fn mapped_bytes_total_includes_every_geometry_file() {
         let mapped = GeometryMappedBytes {

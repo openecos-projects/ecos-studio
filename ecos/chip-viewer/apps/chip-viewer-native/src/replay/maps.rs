@@ -91,11 +91,13 @@ impl ReplayMaps {
         self.selected = Some(index);
         self.active = None;
         if let Some((_, csv, layout)) = self.items.get(index) {
-            self.loader.get_or_insert_with(Default::default).select(
+            if let Err(error) = self.loader.get_or_insert_with(Default::default).select(
                 self.root.clone(),
                 csv.clone(),
                 layout.clone(),
-            );
+            ) {
+                self.error = error;
+            }
         }
     }
 

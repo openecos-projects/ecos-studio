@@ -32,6 +32,7 @@ pub struct HeatmapData {
     rows: usize,
     columns: usize,
     instance_power: bool,
+    matched_instances: usize,
     ir_drop: bool,
     layout: BTreeMap<(usize, usize), Rect32>,
     min: f64,
@@ -134,6 +135,11 @@ impl HeatmapData {
             values,
             rows: dimensions.0,
             columns: dimensions.1,
+            matched_instances: if matches!(kind, GeometryMapKind::Power) {
+                layout.len()
+            } else {
+                0
+            },
             layout,
             instance_power: matches!(kind, GeometryMapKind::Power),
             ir_drop: matches!(kind, GeometryMapKind::Ir),
@@ -157,7 +163,21 @@ impl HeatmapData {
             .and_then(|root| fs::read(root.join("metadata.json")).ok())
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .is_some_and(|value| value["schema"] == "ecos.power.geometry.v1");
+        let matched_instances = if instance_power {
+            layout
+                .keys()
+                .filter(|&&(r, c)| {
+                    values
+                        .get(r)
+                        .and_then(|row| row.get(c))
+                        .is_some_and(Option::is_some)
+                })
+                .count()
+        } else {
+            0
+        };
         Ok(Self {
+            matched_instances,
             rows: values.len(),
             columns: values.first().map_or(0, Vec::len),
             values: values.into_iter().flatten().collect(),
@@ -181,6 +201,7 @@ impl HeatmapData {
             layout,
             min: 0.0,
             max: maximum,
+            matched_instances: 0,
             instance_power: false,
             ir_drop: true,
         }
@@ -200,6 +221,10 @@ impl HeatmapData {
 
     pub fn is_instance_power(&self) -> bool {
         self.instance_power
+    }
+
+    pub fn matched_instances(&self) -> usize {
+        self.matched_instances
     }
 
     pub fn rows(&self) -> usize {
@@ -929,6 +954,7 @@ mod tests {
             })
             .collect::<BTreeMap<_, _>>();
         let zero_x = HeatmapData {
+            matched_instances: 0,
             instance_power: false,
             ir_drop: false,
             values: vec![Some(1.0); 9],

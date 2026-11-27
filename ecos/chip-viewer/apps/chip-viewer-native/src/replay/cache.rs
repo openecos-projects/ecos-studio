@@ -88,6 +88,9 @@ impl DeltaCache {
             }
             return;
         }
+        if let Some(at) = self.entries.iter().position(|(id, _, _)| *id == index) {
+            self.used -= self.entries.remove(at).unwrap().1;
+        }
         while self.used + size > self.limit {
             let Some((_, bytes, _)) = self.entries.pop_front() else {
                 break;
@@ -149,6 +152,11 @@ mod tests {
             limit: std::mem::size_of::<Delta>(),
         };
         cache.insert(0, &delta);
+        cache.limit *= 2;
+        cache.insert(0, &delta);
+        assert_eq!(cache.entries.len(), 1);
+        assert_eq!(cache.used, std::mem::size_of::<Delta>());
+        cache.limit /= 2;
         cache.insert(1, &delta);
         assert!(cache.get(0).is_none());
         assert!(cache.get(1).is_some());

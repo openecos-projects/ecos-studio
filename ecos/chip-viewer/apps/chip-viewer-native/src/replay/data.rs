@@ -46,6 +46,23 @@ pub fn within(root: &Path, path: &Path) -> Result<PathBuf> {
     Ok(resolved)
 }
 
+#[derive(Default)]
+struct GeometryVerification {
+    scopes: usize,
+    manifest: Option<PathBuf>,
+}
+
+#[must_use]
+pub(super) struct GeometryVerificationGuard<'a>(&'a std::cell::RefCell<GeometryVerification>);
+
+impl Drop for GeometryVerificationGuard<'_> {
+    fn drop(&mut self) {
+        let mut cache = self.0.borrow_mut();
+        cache.scopes -= 1;
+        cache.manifest = None;
+    }
+}
+
 pub struct Recording {
     pub manifest: Manifest,
     workspace: PathBuf,
@@ -54,6 +71,7 @@ pub struct Recording {
     pub scene: Scene,
     pub metadata3d: Option<std::sync::Arc<crate::replay::scene3d::Metadata>>,
     cache: std::cell::RefCell<crate::replay::cache::DeltaCache>,
+    verified_geometry: std::cell::RefCell<GeometryVerification>,
     anchor: std::cell::RefCell<Option<Delta>>,
 }
 
@@ -118,7 +136,11 @@ impl Recording {
         if let Some(delta) = self.cache.borrow_mut().get(index) {
             return Ok(delta);
         }
-        let frame = &self.manifest.frames[index];
+        let frame = self
+            .manifest
+            .frames
+            .get(index)
+            .context("Missing Replay frame")?;
         let path = self.asset(&frame.path)?;
         let delta: Delta = match frame.encoding.as_deref().unwrap_or("json") {
             "json" | "json+base" => read(&path)?,
@@ -163,9 +185,20 @@ impl Recording {
         Ok(delta)
     }
 
+    /// Reuse one full shared-geometry verification during a replay load.
+    pub(super) fn cache_verified_geometry(&self) -> GeometryVerificationGuard<'_> {
+        let mut cache = self.verified_geometry.borrow_mut();
+        cache.scopes += 1;
+        cache.manifest = None;
+        GeometryVerificationGuard(&self.verified_geometry)
+    }
+
     pub fn final_geometry_path(&self) -> Result<Option<PathBuf>> {
         if let Some(shared) = &self.manifest.shared_geometry {
             self.check_current()?;
+            if let Some(path) = &self.verified_geometry.borrow().manifest {
+                return Ok(Some(path.clone()));
+            }
             let root = self
                 .root
                 .ancestors()
@@ -179,11 +212,11 @@ impl Recording {
                 shared.files.contains_key(&shared.manifest),
                 "Unindexed geometry manifest"
             );
+            let manifest = within(root, &root.join(&shared.manifest))?;
             for (path, expected) in &shared.files {
                 let path = within(root, &root.join(path))?;
                 crate::replay::integrity::verify(&path, expected)?;
             }
-            let manifest = within(root, &root.join(&shared.manifest))?;
             for path in chipgeom_reader::read_manifest(&manifest)?.side_files() {
                 let path = within(root, path)?;
                 let relative = path
@@ -194,6 +227,10 @@ impl Recording {
                     shared.files.contains_key(&relative),
                     "Unindexed shared geometry side file: {relative}"
                 );
+            }
+            let mut cache = self.verified_geometry.borrow_mut();
+            if cache.scopes > 0 {
+                cache.manifest = Some(manifest.clone());
             }
             return Ok(Some(manifest));
         }
@@ -256,7 +293,11 @@ impl Recording {
             // Older Replay manifests only linked CTS. Other native stage trees
             // can be read from this step's own geometry snapshot if it was
             // written during this exact capture, never from a neighboring step.
-            let Some(started) = self.manifest.started_at_unix_ns else {
+            let Some(started) = self
+                .manifest
+                .capture_started_fs_ns
+                .or(self.manifest.started_at_unix_ns)
+            else {
                 return Ok(None);
             };
             let geometry = self
@@ -331,6 +372,7 @@ impl Recording {
             scene: Scene::default(),
             metadata3d: None,
             cache: Default::default(),
+            verified_geometry: Default::default(),
             anchor: Default::default(),
         };
         result.check_current()?;
@@ -402,14 +444,19 @@ pub(crate) mod tests {
     pub(crate) struct Fixture(pub PathBuf);
     impl Fixture {
         pub(crate) fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "ecos-replay-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+            let root = loop {
+                let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+                let root =
+                    std::env::temp_dir().join(format!("ecos-replay-{}-{id}", std::process::id()));
+                match std::fs::create_dir(&root) {
+                    Ok(()) => break root,
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("creating replay fixture {}: {error}", root.display()),
+                }
+            };
             std::fs::create_dir_all(root.join("attempts/a/frames")).unwrap();
             let fixture = Self(root);
             fixture.write(
@@ -434,6 +481,12 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn invalid_delta_index_returns_an_error() {
+        let fixture = Fixture::new();
+        assert!(fixture.open().delta(usize::MAX).is_err());
     }
 
     #[test]

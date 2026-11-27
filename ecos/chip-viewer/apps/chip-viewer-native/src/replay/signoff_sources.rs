@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 
 pub(super) fn corners(source: &mut Sources<'_>) -> BTreeMap<String, Value> {
     let mut corners = BTreeMap::new();
-    for stage in ["STA", "Synth"] {
+    for stage in ["Synth", "STA"] {
         if let Some(values) = source
             .stages
             .get(stage)
             .and_then(|v| v["corners"].as_object())
         {
-            corners.extend(values.iter().map(|(k, v)| (k.clone(), v.clone())));
+            for (label, payload) in values {
+                merge_corner(&mut corners, label.clone(), payload);
+            }
         }
     }
     let config = source.json("config/sta_ecc.json").unwrap_or_default();
@@ -24,12 +26,16 @@ pub(super) fn corners(source: &mut Sources<'_>) -> BTreeMap<String, Value> {
             else {
                 continue;
             };
-            let temperature = liberty["temperature"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| liberty["temperature"].to_string());
-            let temperature = temperature
-                .trim_end_matches(".0")
+            let temperature = number(&liberty["temperature"])
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| {
+                    liberty["temperature"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("unknown")
+                        .to_owned()
+                })
                 .replace('-', "m")
                 .replace('.', "p");
             let rcs = rcs
@@ -72,7 +78,7 @@ pub(super) fn corners(source: &mut Sources<'_>) -> BTreeMap<String, Value> {
             add_timing_report(&mut payload, &text);
         }
         if payload.as_object().is_some_and(|v| !v.is_empty()) {
-            corners.insert(label, payload);
+            merge_corner(&mut corners, label, &payload);
         }
     }
     if corners.is_empty() {
@@ -90,6 +96,29 @@ pub(super) fn corners(source: &mut Sources<'_>) -> BTreeMap<String, Value> {
         }
     }
     corners
+}
+fn merge_corner(corners: &mut BTreeMap<String, Value>, label: String, payload: &Value) {
+    if let Some(fields) = payload.as_object() {
+        let entry = corners.entry(label).or_insert_with(|| json!({}));
+        if let Some(existing) = entry.as_object_mut() {
+            merge_fields(existing, fields);
+        }
+    }
+}
+fn merge_fields(
+    existing: &mut serde_json::Map<String, Value>,
+    fields: &serde_json::Map<String, Value>,
+) {
+    for (key, value) in fields {
+        if let (Some(old), Some(new)) = (
+            existing.get_mut(key).and_then(Value::as_object_mut),
+            value.as_object(),
+        ) {
+            merge_fields(old, new);
+        } else {
+            existing.insert(key.clone(), value.clone());
+        }
+    }
 }
 fn safe(s: &str) -> String {
     s.trim()
@@ -172,15 +201,15 @@ pub(super) fn power(source: &mut Sources<'_>) {
     for (name, pattern) in [
         (
             "dynamic_power_mw",
-            r"Total Dynamic Power\s*=\s*([\d.e+-]+)\s*([unpµm]?W)",
+            r"Total Dynamic Power\s*=\s*([\d.e+-]+)\s*([unpµμm]?W)",
         ),
         (
             "leakage_power_mw",
-            r"Cell Leakage Power\s*=\s*([\d.e+-]+)\s*([unpµm]?W)",
+            r"Cell Leakage Power\s*=\s*([\d.e+-]+)\s*([unpµμm]?W)",
         ),
         (
             "total_power_mw",
-            r"Total\s+[\d.e+-]+\s*[a-z]+\s+[\d.e+-]+\s*[a-z]+\s+[\d.e+-]+\s*[a-z]+\s+([\d.e+-]+)\s*([unpµm]?W)",
+            r"Total\s+[\d.e+-]+\s*[unpµμm]?W\s+[\d.e+-]+\s*[unpµμm]?W\s+[\d.e+-]+\s*[unpµμm]?W\s+([\d.e+-]+)\s*([unpµμm]?W)",
         ),
     ] {
         let pattern = regex::Regex::new(&format!("(?i){pattern}")).expect("power pattern");
@@ -188,7 +217,7 @@ pub(super) fn power(source: &mut Sources<'_>) {
             if let Ok(n) = c[1].parse::<f64>() {
                 let scale = match c[2].to_ascii_lowercase().as_str() {
                     "w" => 1000.0,
-                    "uw" | "µw" => 0.001,
+                    "uw" | "µw" | "μw" => 0.001,
                     "nw" => 1e-6,
                     "pw" => 1e-9,
                     _ => 1.0,

@@ -6,7 +6,7 @@ impl ReplayApp {
     pub(super) fn overlays3d(
         &self,
         painter: &egui::Painter,
-        project: &impl Fn(i64, i64, f32) -> Pos2,
+        project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
     ) {
         let (Some(record), Some(scene)) = (&self.recording, &self.view3d.scene) else {
             return;
@@ -48,13 +48,12 @@ impl ReplayApp {
             }
         }
         for (start, end) in self.motion.trails(&record.scene) {
-            painter.line_segment(
-                [
-                    project(start[0], start[1], 240.0),
-                    project(end[0], end[1], 240.0),
-                ],
-                Stroke::new(1.0, Color32::from_rgb(237, 179, 198)),
-            );
+            if let (Some(a), Some(b)) = (
+                project(start[0], start[1], 240.0),
+                project(end[0], end[1], 240.0),
+            ) {
+                painter.line_segment([a, b], Stroke::new(1.0, Color32::from_rgb(237, 179, 198)));
+            }
         }
         for id in &self.selected_objects {
             if let Some(object) = record.scene.objects.get(id) {
@@ -115,22 +114,21 @@ impl ReplayApp {
                 }
             }
             if let Some(data) = self.maps.active_data() {
-                for row in 0..data.rows() {
-                    for col in 0..data.columns() {
-                        if let (Some(b), Some(value)) =
-                            (data.bbox(row, col), data.normalized_value(row, col))
-                        {
-                            let [r, g, blue, _] =
-                                crate::map_data::ColormapMode::Turbo.sample(value);
-                            quad(
-                                painter,
-                                project,
-                                [b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()],
-                                0.0,
-                                Color32::from_rgba_unmultiplied(r, g, blue, 155),
-                            );
-                        }
+                let mut mesh = egui::Mesh::default();
+                for ((row, col), b) in data.cells() {
+                    if let Some(value) = data.normalized_value(row, col) {
+                        let [r, g, blue, _] = crate::map_data::ColormapMode::Turbo.sample(value);
+                        append_quad(
+                            &mut mesh,
+                            project,
+                            [b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()],
+                            0.0,
+                            Color32::from_rgba_unmultiplied(r, g, blue, 155),
+                        );
                     }
+                }
+                if !mesh.is_empty() {
+                    painter.add(mesh);
                 }
             }
             if let Some(progress) = self.clock_progress() {
@@ -156,16 +154,48 @@ impl ReplayApp {
 }
 fn quad(
     painter: &egui::Painter,
-    project: &impl Fn(i64, i64, f32) -> Pos2,
+    project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
     b: [i64; 4],
     z: f32,
     color: Color32,
 ) {
     let mut mesh = egui::Mesh::default();
-    for (x, y) in [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])] {
-        mesh.colored_vertex(project(x, y, z), color);
+    append_quad(&mut mesh, project, b, z, color);
+    if !mesh.is_empty() {
+        painter.add(mesh);
     }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    painter.add(egui::Shape::mesh(mesh));
+}
+fn append_quad(
+    mesh: &mut egui::Mesh,
+    project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
+    b: [i64; 4],
+    z: f32,
+    color: Color32,
+) {
+    let [Some(a), Some(b), Some(c), Some(d)] =
+        [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])].map(|(x, y)| project(x, y, z))
+    else {
+        return;
+    };
+    let start = mesh.vertices.len() as u32;
+    for point in [a, b, c, d] {
+        mesh.colored_vertex(point, color);
+    }
+    mesh.add_triangle(start, start + 1, start + 2);
+    mesh.add_triangle(start, start + 2, start + 3);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clipped_cells_leave_no_partial_vertices_in_a_shared_mesh() {
+        let project = |x, y, _| (x >= 0).then(|| Pos2::new(x as f32, y as f32));
+        let mut mesh = egui::Mesh::default();
+        for bounds in [[0, 0, 1, 1], [-1, 0, 3, 1], [1, 0, 2, 1]] {
+            append_quad(&mut mesh, &project, bounds, 0.0, Color32::WHITE);
+        }
+        assert_eq!(mesh.vertices.len(), 8);
+        assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    }
 }

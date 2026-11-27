@@ -234,7 +234,9 @@ impl crate::replay::ReplayApp {
             crate::controls3d::layers(ui, &mut self.view3d.z_cut, false);
             if previous != self.view3d.z_cut {
                 self.view3d.auto_layers = false;
-                self.view3d.epoch = self.view3d.epoch.wrapping_add(1);
+                if !self.view3d.hidden_layers.is_empty() {
+                    self.view3d.epoch = self.view3d.epoch.wrapping_add(1);
+                }
             }
         });
         let layer_transition = self.layer_transition();
@@ -251,20 +253,6 @@ impl crate::replay::ReplayApp {
         );
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(12, 18, 24));
-        let Some(scene) = &self.view3d.scene else {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                if !self.view3d.error.is_empty() {
-                    &self.view3d.error
-                } else {
-                    "Preparing synchronized 3D…"
-                },
-                egui::FontId::proportional(13.0),
-                Color32::LIGHT_GRAY,
-            );
-            return;
-        };
         let Some(record) = &self.recording else {
             return;
         };
@@ -280,6 +268,20 @@ impl crate::replay::ReplayApp {
             );
             return;
         }
+        let Some(scene) = &self.view3d.scene else {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                if !self.view3d.error.is_empty() {
+                    &self.view3d.error
+                } else {
+                    "Preparing synchronized 3D…"
+                },
+                egui::FontId::proportional(13.0),
+                Color32::LIGHT_GRAY,
+            );
+            return;
+        };
         let unit = scene
             .metadata
             .units
@@ -297,7 +299,12 @@ impl crate::replay::ReplayApp {
                 pitch: self.view3d.camera.current.pitch.to_degrees(),
                 yaw: self.view3d.camera.current.yaw.to_degrees(),
             }
-            .camera(scene.world, scene.metadata.height(), aspect);
+            .camera(
+                scene.world,
+                scene.metadata.height(),
+                aspect,
+                self.view3d.z_scale,
+            );
             self.view3d.camera.current = camera;
             self.view3d.camera.target = camera;
             self.view3d.fit_requested = false;
@@ -307,18 +314,31 @@ impl crate::replay::ReplayApp {
                 pitch: 38.0,
                 yaw: 45.0,
             }
-            .camera(scene.world, scene.metadata.height(), aspect);
+            .camera(
+                scene.world,
+                scene.metadata.height(),
+                aspect,
+                self.view3d.z_scale,
+            );
+            let spinning = self.playing && !self.show_harden_signoff();
             let yaw = self.view3d.spin_yaw.get_or_insert(camera.yaw);
-            *yaw +=
-                ui.input(|input| input.stable_dt).clamp(0.0, 0.1) * AUTO_SPIN_RADIANS_PER_SECOND;
+            if spinning {
+                let delta = ui.input(|input| input.stable_dt).clamp(0.0, 0.1)
+                    * AUTO_SPIN_RADIANS_PER_SECOND;
+                *yaw = (*yaw + delta).rem_euclid(std::f32::consts::TAU);
+                ui.ctx().request_repaint();
+            }
             camera.yaw = *yaw;
             self.view3d.camera.current = camera;
             self.view3d.camera.target = camera;
             self.view3d.fit_requested = false;
-            ui.ctx().request_repaint();
         } else if self.view3d.automatic {
-            self.view3d.camera.current =
-                preset.camera(scene.world, scene.metadata.height(), aspect);
+            self.view3d.camera.current = preset.camera(
+                scene.world,
+                scene.metadata.height(),
+                aspect,
+                self.view3d.z_scale,
+            );
             self.view3d.camera.target = self.view3d.camera.current;
         }
         if locate {
@@ -329,7 +349,12 @@ impl crate::replay::ReplayApp {
                     pitch: old.pitch.to_degrees(),
                     yaw: old.yaw.to_degrees(),
                 }
-                .camera(world, scene.metadata.height(), aspect);
+                .camera(
+                    world,
+                    scene.metadata.height(),
+                    aspect,
+                    self.view3d.z_scale,
+                );
                 camera.distance /= self.zoom.max(0.2);
                 self.view3d.camera.current = camera;
                 self.view3d.automatic = false;
@@ -359,7 +384,8 @@ impl crate::replay::ReplayApp {
                 self.view3d.automatic = false;
                 self.view3d.auto_spin = false;
                 self.view3d.spin_yaw = None;
-                self.view3d.camera.current.distance /= zoom;
+                self.view3d.camera.current.distance =
+                    (self.view3d.camera.current.distance / zoom).clamp(1.0, 1.0e12);
             }
         }
         let mut camera = self.view3d.camera.current;
@@ -421,20 +447,19 @@ impl crate::replay::ReplayApp {
                 target_format: state.target_format,
             },
         ));
-        let project = |x: i64, y: i64, z: f32| -> Pos2 {
+        let view_proj = camera.view_proj(aspect);
+        let project = |x: i64, y: i64, z: f32| -> Option<Pos2> {
             let Ok(b) = scene.metadata.rect([x, y, x, y]) else {
-                return Pos2::ZERO;
+                return None;
             };
-            let p = camera.view_proj(aspect).transform_point([
-                b.lx as f32,
-                b.ly as f32,
-                z * camera.z_scale,
-                1.0,
-            ]);
-            Pos2::new(
+            let p = view_proj.transform_point([b.lx as f32, b.ly as f32, z * camera.z_scale, 1.0]);
+            if p[3] <= 1e-5 || !p[3].is_finite() {
+                return None;
+            }
+            Some(Pos2::new(
                 rect.center().x + p[0] / p[3] * rect.width() * 0.5,
                 rect.center().y - p[1] / p[3] * rect.height() * 0.5,
-            )
+            ))
         };
         self.overlays3d(&painter, &project);
         if response.clicked() {
@@ -489,17 +514,20 @@ impl crate::replay::ReplayApp {
 }
 pub fn outline(
     painter: &egui::Painter,
-    project: &impl Fn(i64, i64, f32) -> Pos2,
+    project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
     b: [i64; 4],
     z: f32,
     color: Color32,
     width: f32,
 ) {
-    let points = vec![
+    let [Some(p0), Some(p1), Some(p2), Some(p3)] = [
         project(b[0], b[1], z),
         project(b[2], b[1], z),
         project(b[2], b[3], z),
         project(b[0], b[3], z),
-    ];
+    ] else {
+        return;
+    };
+    let points = vec![p0, p1, p2, p3];
     painter.add(egui::Shape::closed_line(points, Stroke::new(width, color)));
 }

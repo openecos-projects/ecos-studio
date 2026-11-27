@@ -3,9 +3,9 @@ use crate::replay::data::{read, Recording};
 use anyhow::{ensure, Context, Result};
 use chipgeom_format::replay_analysis::Analysis;
 
-/// Helper RCX runs for clock timing are not the owning step's RCX result.
+/// Stage-local reports can appear in geometry snapshots from later steps.
 pub(super) fn belongs_to_step(step: &str, kind: &str) -> bool {
-    kind != "rcx" || step.eq_ignore_ascii_case("RCX")
+    !matches!(kind, "rcx" | "drc") || step.eq_ignore_ascii_case(kind)
 }
 
 pub fn load(record: &Recording) -> Result<Analysis> {
@@ -58,9 +58,55 @@ pub fn expand_references(data: &mut Analysis) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn view_seconds(kind: &str, routing_layers: usize) -> f64 {
+    match kind {
+        "drc" => super::drc_review::duration(routing_layers),
+        "timing" => super::timing::CORNER_SECONDS,
+        "power" | "ir" => 4.0,
+        "rcx" => super::rcx::CORNER_SECONDS,
+        _ => super::plan::MAP_SECONDS,
+    }
+}
+
+pub fn duration(record: &Recording) -> Result<f64> {
+    let Some(path) = &record.manifest.analysis else {
+        return Ok(0.0);
+    };
+    let index: Analysis = read(&record.asset(path)?)?;
+    if index.geometry_display {
+        super::geometry_analysis::duration(record, &index.views)
+    } else {
+        Ok(super::analysis::ReplayAnalysis::open(record).duration())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn geometry_duration_counts_inline_views_and_groups_timing_corners() {
+        let fixture = crate::replay::data::tests::Fixture::new();
+        let mut record = fixture.open();
+        record.manifest.analysis = Some("index.json".into());
+        record.manifest.final_geometry = Some("geometry.manifest".into());
+        record.manifest.step = "sta".into();
+        std::fs::write(fixture.0.join("attempts/a/geometry.manifest"),
+            "schema_version=1\nshape_count=0\nowner_count=0\npayload_size=0\nmeta=m\nshapes=s\nowners=o\npayload=p\nnames=n\nname_index=i\nsidmap=a\nview=v\ndrc=drc.gdisplay\n").unwrap();
+        fixture.write(
+            "attempts/a/index.json",
+            serde_json::json!({"schema":"ecos.replay.analysis.v2","geometry_display":true,"views":[
+                {"label":"fast · setup","kind":"timing","basis":"final","items":[]},
+                {"label":"fast · hold","kind":"timing","basis":"final","items":[]},
+                {"label":"slow · setup","kind":"timing","basis":"final","items":[]}
+            ]}),
+        );
+        let planned = duration(&record).unwrap();
+        assert_eq!(planned, 2.0 * super::super::timing::CORNER_SECONDS);
+        assert_eq!(
+            planned,
+            super::super::analysis::ReplayAnalysis::open(&record).duration()
+        );
+    }
     #[test]
     fn compact_references_preserve_names_and_reject_invalid_ids() {
         let mut data: Analysis = serde_json::from_value(serde_json::json!({
@@ -96,17 +142,5 @@ mod tests {
         record.manifest.step = "filler".into();
         assert!(load(&record).unwrap().views.is_empty());
         assert_eq!(duration(&record).unwrap(), 0.0);
-    }
-}
-
-pub fn duration(record: &Recording) -> Result<f64> {
-    let Some(path) = &record.manifest.analysis else {
-        return Ok(0.0);
-    };
-    let index: Analysis = read(&record.asset(path)?)?;
-    if index.geometry_display {
-        super::geometry_analysis::duration(record)
-    } else {
-        Ok(super::analysis::ReplayAnalysis::open(record).duration())
     }
 }

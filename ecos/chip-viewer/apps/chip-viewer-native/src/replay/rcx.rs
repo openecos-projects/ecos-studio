@@ -89,7 +89,7 @@ impl RcxOverlay {
     pub fn paint(
         &self,
         painter: &Painter,
-        project: impl Fn(i64, i64, Option<u16>) -> Pos2,
+        project: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
         view: usize,
         values: &[chipgeom_format::replay_analysis::Item],
         progress: f32,
@@ -133,13 +133,12 @@ impl RcxOverlay {
                     let x = b[0] + (b[2] - b[0]) / 2;
                     ([x, b[1]], [x, b[3]])
                 };
-                painter.line_segment(
-                    [
-                        project(a[0], a[1], Some(layer)),
-                        project(z[0], z[1], Some(layer)),
-                    ],
-                    Stroke::new(1.8, color),
-                );
+                if let (Some(a), Some(b)) = (
+                    project(a[0], a[1], Some(layer)),
+                    project(z[0], z[1], Some(layer)),
+                ) {
+                    painter.line_segment([a, b], Stroke::new(1.8, color));
+                }
             }
         }
     }
@@ -243,7 +242,7 @@ mod tests {
                     &ctx.layer_painter(egui::LayerId::background()),
                     |x, y, layer| {
                         calls.borrow_mut().push((x, y, layer));
-                        Pos2::new(
+                        Some(Pos2::new(
                             x as f32,
                             y as f32
                                 + if rotated {
@@ -251,7 +250,7 @@ mod tests {
                                 } else {
                                     0.0
                                 },
-                        )
+                        ))
                     },
                     0,
                     &values,

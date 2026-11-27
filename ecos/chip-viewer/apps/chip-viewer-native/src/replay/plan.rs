@@ -89,7 +89,7 @@ impl StepPlan {
                         && frames[clip.frame].subflow == frame.subflow
                         && frames[clip.frame + 1..i]
                             .iter()
-                            .all(|frame| frame.phase == "filler_row")
+                            .all(|f| f.phase == "filler_row" && f.subflow == frame.subflow)
                 }) {
                     clip.frame = i;
                     clip.end = (clip.end + seconds).min(FILLER_SECONDS);
@@ -280,6 +280,7 @@ pub fn prepare(catalog: &Catalog, progress: super::loading::Progress) -> Receive
                 };
                 let result = (|| -> Result<StepPlan> {
                     let recording = Recording::open(&workspace, &path)?;
+                    let _verification = recording.cache_verified_geometry();
                     progress.phase("Reading layer and map catalogs");
                     let maps = ReplayMaps::from_record(&recording)?.len();
                     let mut plan =

@@ -45,6 +45,8 @@ fn builds_cli_sections_without_text_reports_and_preserves_unknowns() {
     assert_eq!(value(&report, "Core Utilization"), "40 %");
     assert_eq!(value(&report, "Total Instances"), "42");
     assert_eq!(value(&report, "Target Clock Period"), "10 ns");
+    assert_eq!(value(&report, "Achieved Fmax"), "—");
+    assert_eq!(value(&report, "Critical Path Delay"), "—");
     assert_eq!(value(&report, "Hold Slack (WNS / TNS)"), "— / —");
     assert_eq!(value(&report, "DRC Status"), "UNRUN");
     assert_eq!(value(&report, "Total Runtime"), "2m 3s");
@@ -56,12 +58,17 @@ fn configured_corners_roll_up_and_ipw_units_match_cli() {
     put(
         &f,
         "config/sta_ecc.json",
-        json!({"liberty":[{"corner":"MIN","temperature":-40}],"signoff":[{"MIN":["Cbest","RCbest"]}]}),
+        json!({"liberty":[{"corner":"MIN","temperature":"-40.00"}],"signoff":[{"MIN":["Cbest","RCbest"]}]}),
+    );
+    put(
+        &f,
+        "18_sta_ecc/analysis/qor_metrics.json",
+        json!({"corners":{"MIN_m40/Cbest":{"summary":{"hold":{"wns":-0.1}}}}}),
     );
     put(
         &f,
         "18_sta_ecc/feature/MIN_m40/Cbest/qor_summary.json",
-        json!({"summary":{"setup":{"wns":2,"tns":0,"nvp":0},"hold":{"wns":-0.1,"tns":-0.2,"nvp":2}}}),
+        json!({"summary":{"setup":{"wns":2,"tns":0,"nvp":0},"hold":{"tns":-0.2,"nvp":2}}}),
     );
     put(
         &f,
@@ -76,7 +83,7 @@ fn configured_corners_roll_up_and_ipw_units_match_cli() {
     put(&f, "19_power_analysis_ecc/report/unused.json", json!({}));
     std::fs::write(
         f.0.join("19_power_analysis_ecc/report/power_analysis.rpt"),
-        "Total Dynamic Power = 500 uW\nCell Leakage Power = 20 nW\n",
+        "Total Dynamic Power = 500 uW\nCell Leakage Power = 20 nW\nTotal 40 µW 0.2 mW 20 nW 510 μW\n",
     )
     .unwrap();
     let report = load(
@@ -96,7 +103,7 @@ fn configured_corners_roll_up_and_ipw_units_match_cli() {
     );
     assert_eq!(value(&report, "Violating Endpoints (Setup/Hold)"), "0 / 2");
     assert_eq!(value(&report, "Dynamic Power"), "0.50 mW");
-    assert_eq!(value(&report, "Total Power"), "0.50 mW");
+    assert_eq!(value(&report, "Total Power"), "0.51 mW");
 }
 #[test]
 fn malformed_metrics_do_not_hide_available_sections() {
@@ -181,5 +188,54 @@ fn existing_workspace_design_is_complete_and_read_only() {
         for f in section.fields {
             println!("{} = {}", f.label, f.value);
         }
+    }
+}
+
+#[test]
+fn cts_report_prefers_clock_cell_count_and_preserves_analysis_metrics() {
+    let f = Fixture::new();
+    let flow = json!({"steps":[{"name":"cts","tool":"ecc","directory":null,"info":{"peak memory (mb)":512}}]});
+    put(
+        &f,
+        "cts_ecc/analysis/qor_metrics.json",
+        json!({"metrics":[
+            {"id":"clock_buffers","value":9},{"id":"cts_buffer_count","value":3},
+            {"id":"clock_inverter_count","value":2},{"id":"skew_ps","display_name":"Clock Skew","value":4}
+        ]}),
+    );
+    put(
+        &f,
+        "cts_ecc/feature/raw.json",
+        json!({"metrics":[],"clock_cell_count":99}),
+    );
+    let report = load(&f.0, Some(&flow), None, &mut DesignSummary::default());
+    assert_eq!(value(&report, "Clock Buffers"), "99 (—)");
+    assert_eq!(value(&report, "Clock Skew"), "4 ps");
+    assert_eq!(value(&report, "Peak Memory Usage"), "512 MB");
+}
+
+#[test]
+fn clock_buffers_fall_back_to_available_counts_in_alias_priority_order() {
+    let flow = json!({"steps":[{"name":"cts","tool":"ecc"}]});
+    for (metrics, expected) in [
+        (
+            json!([
+                {"id":"clock_buffers","value":9},
+                {"id":"cts_buffer_count","value":3},
+                {"id":"clock_inverter_count","value":2}
+            ]),
+            "5 (—)",
+        ),
+        (json!([{"id":"clock_buffers","value":9}]), "9 (—)"),
+        (json!([{"id":"clock_inverter_count","value":2}]), "2 (—)"),
+    ] {
+        let f = Fixture::new();
+        put(
+            &f,
+            "cts_ecc/analysis/qor_metrics.json",
+            json!({"metrics":metrics}),
+        );
+        let report = load(&f.0, Some(&flow), None, &mut DesignSummary::default());
+        assert_eq!(value(&report, "Clock Buffers"), expected, "{metrics}");
     }
 }

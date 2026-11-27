@@ -45,10 +45,9 @@ impl ReplayApp {
                     state.receiver = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ctx.request_repaint();
-                    return;
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
                 }
-                Err(_) => {
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     state.receiver = None;
                 }
             }

@@ -543,15 +543,15 @@ fn main() -> Result<()> {
         if let Some(path) = &args.replay_progress_file {
             replay.prepare_for_launch(path)?;
         }
-        return eframe::run_native(
+        let result = eframe::run_native(
             "Chip Viewer · Replay",
             native_options,
             Box::new(move |cc| {
                 replay.configure_renderer(cc);
                 Ok(Box::new(replay))
             }),
-        )
-        .map_err(|error| anyhow::anyhow!("Replay window failed: {error}"));
+        );
+        return finish_native(result, render_mode);
     }
 
     let manifest = args.manifest.clone();
@@ -569,9 +569,11 @@ fn main() -> Result<()> {
         .parent()
         .map(|p| p.join("ir"))
         .filter(|p| p.join("ir_drop.json").is_file());
-    let map_root = ir_root
-        .or_else(|| crate::map_data::power_map_root(&manifest))
-        .or_else(|| args.map_root.clone());
+    let map_root = args
+        .map_root
+        .clone()
+        .or(ir_root)
+        .or_else(|| crate::map_data::power_map_root(&manifest));
     let sta_feature_dir = args.sta_feature_dir.clone();
 
     let run_result = eframe::run_native(
@@ -619,6 +621,10 @@ fn main() -> Result<()> {
         }),
     );
 
+    finish_native(run_result, render_mode)
+}
+
+fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> anyhow::Result<()> {
     match run_result {
         Ok(()) => Ok(()),
         Err(err) => {

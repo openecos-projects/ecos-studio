@@ -32,7 +32,10 @@ pub fn legend(
                             close = ui.small_button("×").clicked();
                         });
                     });
-                    ui.small(format!("{} instances · power per instance", data.rows()));
+                    ui.small(format!(
+                        "{} instances · power per instance",
+                        data.matched_instances()
+                    ));
                     let (bar, _) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), 8.0),
                         egui::Sense::hover(),

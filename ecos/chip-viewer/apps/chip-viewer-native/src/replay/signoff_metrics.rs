@@ -39,42 +39,39 @@ pub(super) fn nested<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
     })
 }
 pub(super) fn lookup(v: &Value, aliases: &[&str]) -> Option<f64> {
-    // ECC schema 3 arrays take precedence over raw feature keys.
-    for m in array(&v["metrics"]) {
-        if aliases.iter().any(|a| {
-            ["id", "display_name"].iter().any(|k| {
-                m[k].as_str()
-                    .is_some_and(|s| normalized(s) == normalized(a))
-            })
-        }) {
-            if let Some(n) = number(&m["value"]) {
-                return Some(n);
+    lookup_alias(v, aliases).map(|(_, n)| n)
+}
+fn lookup_alias<'a>(v: &'a Value, aliases: &[&'a str]) -> Option<(&'a str, f64)> {
+    aliases.iter().find_map(|&alias| {
+        let key = normalized(alias);
+        if let Some(metric) = array(&v["metrics"]).iter().find_map(|metric| {
+            let id = metric["id"].as_str();
+            let matched = [id, metric["display_name"].as_str()]
+                .into_iter()
+                .flatten()
+                .any(|name| normalized(name) == key);
+            if !matched {
+                return None;
             }
+            // A display name can be unitless while the metric ID carries units.
+            let unit_key = id
+                .filter(|name| name.ends_with("_ps") || name.ends_with("_ns"))
+                .unwrap_or(alias);
+            Some((unit_key, number(&metric["value"])?))
+        }) {
+            return Some(metric);
         }
-    }
-    aliases
-        .iter()
-        .find_map(|a| v.get(*a).and_then(number))
-        .or_else(|| {
-            aliases
-                .iter()
-                .filter(|a| a.contains('.'))
-                .find_map(|a| nested(v, a).and_then(number))
-        })
-        .or_else(|| {
-            v.as_object()?
-                .values()
-                .filter_map(Value::as_object)
-                .find_map(|o| aliases.iter().find_map(|a| o.get(*a).and_then(number)))
-        })
-        .or_else(|| {
-            aliases.iter().find_map(|a| {
+        let n = v
+            .get(alias)
+            .and_then(number)
+            .or_else(|| nested(v, alias).and_then(number))
+            .or_else(|| {
                 v.as_object()?
-                    .iter()
-                    .find(|(k, _)| normalized(k) == normalized(a))
-                    .and_then(|(_, v)| number(v))
-            })
-        })
+                    .values()
+                    .find_map(|o| o.get(alias).and_then(number))
+            })?;
+        Some((alias, n))
+    })
 }
 pub(super) fn stage(name: &str) -> String {
     match crate::replay::step_kind(name).as_str() {
@@ -93,6 +90,13 @@ pub(super) fn stage(name: &str) -> String {
     }
     .into()
 }
+fn merge_metrics(merged: &mut Map<String, Value>, mut payload: Map<String, Value>) {
+    if merged.get("metrics").is_some_and(Value::is_array) {
+        payload.remove("metrics");
+    }
+    merged.extend(payload);
+}
+
 pub(super) struct Sources<'a> {
     root: &'a Path,
     directories: BTreeMap<String, String>,
@@ -170,7 +174,7 @@ impl<'a> Sources<'a> {
                 continue;
             }
             let directory = match step.get("directory") {
-                None => format!("{name}_{tool}"),
+                None | Some(Value::Null) => format!("{name}_{tool}"),
                 Some(Value::String(dir))
                     if !dir.is_empty()
                         && !matches!(dir.as_str(), "." | "..")
@@ -186,7 +190,7 @@ impl<'a> Sources<'a> {
                 if let Some(Value::Object(payload)) =
                     self.json(&format!("{directory}/analysis/{file}"))
                 {
-                    merged.extend(payload);
+                    merge_metrics(&mut merged, payload);
                 }
             }
             let feature = self.root.join(&directory).join("feature");
@@ -204,7 +208,7 @@ impl<'a> Sources<'a> {
                             if let Some(Value::Object(payload)) =
                                 self.json(&relative.to_string_lossy())
                             {
-                                merged.extend(payload);
+                                merge_metrics(&mut merged, payload);
                             }
                         }
                     }
@@ -216,6 +220,9 @@ impl<'a> Sources<'a> {
         }
     }
     pub fn query(&self, label: &str) -> Option<f64> {
+        self.query_alias(label).map(|(_, n)| n)
+    }
+    pub fn query_alias(&self, label: &str) -> Option<(&str, f64)> {
         let rule = &RULES[label];
         let aliases: Vec<_> = array(&rule["aliases"])
             .iter()
@@ -224,7 +231,7 @@ impl<'a> Sources<'a> {
         array(&rule["stages"])
             .iter()
             .filter_map(Value::as_str)
-            .find_map(|s| self.stages.get(s).and_then(|v| lookup(v, &aliases)))
-            .or_else(|| lookup(&self.parameters, &aliases))
+            .find_map(|s| self.stages.get(s).and_then(|v| lookup_alias(v, &aliases)))
+            .or_else(|| lookup_alias(&self.parameters, &aliases))
     }
 }

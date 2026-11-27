@@ -29,6 +29,15 @@ struct Stage {
 
 /// Old captures split setup and hold; regroup by the source file/corner in memory.
 /// Unknown labels remain separate, never merge unrelated sources by a guessed prefix.
+pub(super) fn corner_name(view: &chipgeom_format::replay_analysis::View) -> &str {
+    view.summary["corner"].as_str().unwrap_or_else(|| {
+        view.label
+            .rsplit_once(" · ")
+            .filter(|(_, kind)| matches!(*kind, "setup" | "hold"))
+            .map_or(view.label.as_str(), |(corner, _)| corner)
+    })
+}
+
 pub fn group_corners(data: &mut Analysis) {
     let mut groups = BTreeMap::<String, usize>::new();
     let mut result: Vec<chipgeom_format::replay_analysis::View> = Vec::new();
@@ -37,15 +46,7 @@ pub fn group_corners(data: &mut Analysis) {
             result.push(view);
             continue;
         }
-        let corner = view.summary["corner"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| {
-                view.label
-                    .rsplit_once(" · ")
-                    .filter(|(_, kind)| matches!(*kind, "setup" | "hold"))
-                    .map_or_else(|| view.label.clone(), |(corner, _)| corner.to_owned())
-            });
+        let corner = corner_name(&view).to_owned();
         if let Some(&index) = groups.get(&corner) {
             result[index].items.append(&mut view.items);
         } else {
@@ -154,7 +155,7 @@ impl TimingPath {
     pub fn paint(
         &self,
         painter: &egui::Painter,
-        project: &impl Fn(i64, i64, Option<u16>) -> Pos2,
+        project: &impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
         item: &Item,
         progress: f32,
         occupied: &mut Labels,
@@ -181,6 +182,11 @@ impl TimingPath {
                     let length = stroke.length();
                     let a = project(stroke.a.x, stroke.a.y, Some(stroke.a.layer));
                     let b = project(stroke.b.x, stroke.b.y, Some(stroke.b.layer));
+                    let (Some(a), Some(b)) = (a, b) else {
+                        remaining -= length;
+                        distance += length;
+                        continue;
+                    };
                     if label_at.is_none() && distance + length >= route.length * 0.5 {
                         label_at =
                             Some(a.lerp(b, ((route.length * 0.5 - distance) / length) as f32));
@@ -221,20 +227,27 @@ impl TimingPath {
                     }
                 }
             } else if let Some(b) = stage.cell {
-                let points = vec![
+                let [Some(p0), Some(p1), Some(p2), Some(p3)] = [
                     project(b[0], b[1], None),
                     project(b[2], b[1], None),
                     project(b[2], b[3], None),
                     project(b[0], b[3], None),
-                ];
+                ] else {
+                    continue;
+                };
+                let points = vec![p0, p1, p2, p3];
                 painter.add(egui::Shape::closed_line(
                     points,
                     Stroke::new(1.2, color.gamma_multiply(fraction)),
                 ));
                 if fraction >= 1.0 {
+                    let Some(center) = project(b[0].midpoint(b[2]), b[1].midpoint(b[3]), None)
+                    else {
+                        continue;
+                    };
                     label(
                         painter,
-                        project((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, None),
+                        center,
                         &format!("cell {} ns", number(stage.delay, false)),
                         color,
                         occupied,

@@ -45,6 +45,7 @@ impl ReplayApp {
         }
         while self.pending.is_some() {
             self.poll_loader();
+            anyhow::ensure!(self.error.is_empty(), "{}", self.error);
             self.loading.publish(path, false)?;
             if self.pending.is_some() {
                 std::thread::sleep(Duration::from_millis(100));
@@ -103,6 +104,10 @@ mod tests {
         assert!(!app.first_layout_loading);
         assert!(!app.recording.as_ref().unwrap().scene.objects.is_empty());
         assert_eq!(app.view3d.z_scale, 1.0);
+        app.enable_renderer_3d();
+        assert!(app.pending.is_some() && app.view3d.needs_prepare);
+        app.finish_loading_for_test();
+        assert!(app.view3d.scene.is_some(), "{}", app.view3d.error);
         let progress: Value = read(&path).unwrap();
         assert_eq!(
             progress,

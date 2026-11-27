@@ -48,24 +48,60 @@ impl Default for MapLoader {
 }
 
 impl MapLoader {
-    pub fn select(&mut self, root: PathBuf, csv: MapSource, layout: Option<PathBuf>) {
+    pub fn select(
+        &mut self,
+        root: PathBuf,
+        csv: MapSource,
+        layout: Option<PathBuf>,
+    ) -> Result<(), String> {
         self.cancel();
-        self.pending = self
-            .sender
+        self.sender
             .send((self.generation, root, csv, layout))
-            .is_ok();
+            .map_err(|_| "Replay map loader exited unexpectedly".to_owned())?;
+        self.pending = true;
+        Ok(())
     }
     pub fn cancel(&mut self) {
         self.generation += 1;
         self.pending = false;
     }
     pub fn poll(&mut self) -> Option<Result<Arc<HeatmapData>, String>> {
-        while let Ok((token, result)) = self.receiver.try_recv() {
-            if self.pending && token == self.generation {
+        if !self.pending {
+            return None;
+        }
+        loop {
+            let (token, result) = match self.receiver.try_recv() {
+                Ok(reply) => reply,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pending = false;
+                    return Some(Err("Replay map loader exited unexpectedly".into()));
+                }
+            };
+            if token == self.generation {
                 self.pending = false;
                 return Some(result);
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn worker_exit_finishes_pending_selection_once() {
+        let mut loader = MapLoader {
+            receiver: mpsc::channel().1,
+            pending: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            loader.poll().unwrap().unwrap_err(),
+            "Replay map loader exited unexpectedly"
+        );
+        assert!(!loader.pending);
+        assert!(loader.poll().is_none());
     }
 }

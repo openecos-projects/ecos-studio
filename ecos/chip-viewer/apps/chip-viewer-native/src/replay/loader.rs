@@ -186,10 +186,12 @@ fn prepare(
     anyhow::ensure!(alive(), "Seek superseded");
     #[cfg(test)]
     let reconstructed = std::time::Instant::now();
+    let verification = record.cache_verified_geometry();
+    let mut metadata3d = record.metadata3d.clone();
     let three_d = request.three_d_budget.map(|budget| {
         (|| -> anyhow::Result<_> {
-            if record.metadata3d.is_none() {
-                record.metadata3d = Some(Arc::new(crate::replay::scene3d::Metadata::open(
+            if metadata3d.is_none() {
+                metadata3d = Some(Arc::new(crate::replay::scene3d::Metadata::open(
                     record, alive,
                 )?));
             }
@@ -197,7 +199,7 @@ fn prepare(
                 &record.scene,
                 &motion,
                 &reveal,
-                record.metadata3d.as_ref().unwrap().clone(),
+                metadata3d.as_ref().unwrap().clone(),
                 budget,
                 alive,
             )
@@ -235,6 +237,8 @@ fn prepare(
             tree,
         }
     });
+    drop(verification);
+    record.metadata3d = metadata3d;
     #[cfg(test)]
     let assets = std::time::Instant::now();
     let scene = record.scene.clone();
@@ -266,8 +270,8 @@ impl Loader {
             .map_err(|_| anyhow::anyhow!("Replay loader stopped"))?;
         Ok(token)
     }
-    pub fn poll(&self) -> Option<Loaded> {
-        self.receiver.try_recv().ok()
+    pub fn poll(&self) -> Result<Loaded, mpsc::TryRecvError> {
+        self.receiver.try_recv()
     }
     pub fn cancel(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
@@ -284,6 +288,25 @@ impl Drop for Loader {
 mod tests {
     use super::*;
     use crate::replay::data::tests::Fixture;
+    #[test]
+    fn startup_propagates_reply_channel_disconnect() {
+        use serde_json::json;
+        let fixture = Fixture::new();
+        std::fs::create_dir_all(fixture.0.join("home")).unwrap();
+        fixture.write(
+            "home/flow.json",
+            json!({"steps":[{"name":"place","state":"Success"}]}),
+        );
+        fixture.write("catalog.json",json!({"schema":"ecos.replay.catalog.v1","workspace":fixture.0,
+            "steps":[{"name":"place","seconds":100.0,"manifest":fixture.0.join("attempts/a/manifest.json"),"reason":"","metrics":[],"nodes":[]}]}));
+        let mut app = crate::replay::ReplayApp::open(&fixture.0.join("catalog.json")).unwrap();
+        app.loader.receiver = mpsc::channel().1;
+        let error = app
+            .prepare_for_launch(&fixture.0.join("progress.json"))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Replay loader exited unexpectedly");
+        assert!(app.pending.is_none() && !app.playing);
+    }
     #[test]
     fn animated_load_rejects_invalid_frame_and_stale_attempt_without_losing_worker() {
         let fixture = Fixture::new();

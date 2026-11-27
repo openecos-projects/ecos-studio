@@ -82,15 +82,21 @@ impl ReplayLog {
         analysis_open: &mut bool,
     ) {
         if let Some(receiver) = &self.receiver {
-            if let Ok(result) = receiver.try_recv() {
-                match result {
-                    Ok(log) => self.data = Some(log),
-                    Err(e) => self.error = e,
+            match receiver.try_recv() {
+                Ok(result) => {
+                    match result {
+                        Ok(log) => self.data = Some(log),
+                        Err(e) => self.error = e,
+                    }
+                    self.receiver = None;
                 }
-                self.receiver = None;
-            } else {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(100));
+                Err(std::sync::mpsc::TryRecvError::Empty) => ui
+                    .ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(100)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.receiver = None;
+                    self.error = "Replay log loader exited unexpectedly".into();
+                }
             }
         }
         let mut filter_changed = false;
@@ -149,7 +155,8 @@ impl ReplayLog {
         }
         let row = 14.0 + ui.spacing().item_spacing.y;
         let height = 44.0;
-        let maximum = (count as f32 * row - height).max(0.0);
+        let maximum =
+            ((count as f32 * row - ui.spacing().item_spacing.y).max(0.0) - height).max(0.0);
         if latest {
             self.scroll.offset = maximum;
         }
@@ -165,9 +172,8 @@ impl ReplayLog {
         }
         let before = self.scroll.offset;
         let offset = self.scroll.advance(
-            count,
+            maximum,
             row,
-            height,
             ui.input(|i| i.stable_dt),
             data.synced,
             self.follow,
@@ -197,7 +203,7 @@ impl ReplayLog {
             }
         });
         self.scroll.offset = area.state.offset.y;
-        if self.follow && (self.scroll.offset < maximum || (before - offset).abs() > 0.1) {
+        if self.follow && (self.scroll.offset + 0.5 < maximum || (before - offset).abs() > 0.1) {
             ui.ctx().request_repaint();
         }
         if count == 0 {
@@ -371,6 +377,44 @@ fn clean(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disconnected_log_exits_loading_state() {
+        let mut log = ReplayLog {
+            receiver: Some(mpsc::channel().1),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| log.show(ui, "step", 0, false, &mut false));
+        });
+        assert!(log.receiver.is_none());
+        assert_eq!(log.error, "Replay log loader exited unexpectedly");
+    }
+    #[test]
+    fn follow_stops_requesting_repaint_at_the_last_visible_row() {
+        let ctx = egui::Context::default();
+        let mut log = ReplayLog {
+            data: Some(parse("iteration 1\n".repeat(20).as_bytes(), &[], false)),
+            all: true,
+            ..Default::default()
+        };
+        let mut delay = std::time::Duration::ZERO;
+        for frame in 0..100 {
+            let output = ctx.run(
+                egui::RawInput {
+                    time: Some(frame as f64 * 0.1),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| log.show(ui, "step", 0, true, &mut false));
+                },
+            );
+            delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert!(log.scroll.offset > 0.0 && !delay.is_zero());
+    }
     #[test]
     fn lines_wait_for_complete_bytes_and_seek_does_not_leak_future_lines() {
         let data = b"first\niteration 30\nfinal\n";

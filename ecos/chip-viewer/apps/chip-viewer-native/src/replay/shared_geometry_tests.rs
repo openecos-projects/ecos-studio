@@ -3,8 +3,7 @@ use crate::replay::data::tests::Fixture;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-#[test]
-fn shared_geometry_rejects_changed_content_and_stale_attempts() {
+fn shared_geometry_fixture() -> (Fixture, PathBuf, Recording) {
     let fixture = Fixture::new();
     let geometry = fixture.0.join("step/output/geometry");
     let attempt = geometry.join("replay/attempts/a");
@@ -28,7 +27,13 @@ fn shared_geometry_rejects_changed_content_and_stale_attempts() {
         "step/output/geometry/replay/manifest.json",
         json!({"status":"complete","attempt_id":"a"}),
     );
-    let mut record = Recording::open(&fixture.0, &attempt.join("manifest.json")).unwrap();
+    let record = Recording::open(&fixture.0, &attempt.join("manifest.json")).unwrap();
+    (fixture, geometry, record)
+}
+
+#[test]
+fn shared_geometry_rejects_changed_content_and_stale_attempts() {
+    let (fixture, geometry, mut record) = shared_geometry_fixture();
     assert_eq!(
         record.final_geometry_path().unwrap(),
         Some(geometry.join("geometry.manifest").canonicalize().unwrap())
@@ -69,4 +74,46 @@ fn shared_geometry_rejects_changed_content_and_stale_attempts() {
         .unwrap_err()
         .to_string()
         .contains("invalidated"));
+}
+
+#[test]
+fn shared_geometry_verification_is_scoped_to_one_load() {
+    let (fixture, geometry, record) = shared_geometry_fixture();
+    let manifest = Some(geometry.join("geometry.manifest").canonicalize().unwrap());
+    let nodes = geometry.join("nodes.bin");
+    let modified = nodes.metadata().unwrap().modified().unwrap();
+    assert_eq!(record.final_geometry_path().unwrap(), manifest);
+    std::fs::write(&nodes, b"edit").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&nodes)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let checksum_error = || {
+        assert!(record
+            .final_geometry_path()
+            .unwrap_err()
+            .to_string()
+            .contains("checksum"));
+    };
+    checksum_error();
+
+    let pointer = "step/output/geometry/replay/manifest.json";
+    {
+        let _verification = record.cache_verified_geometry();
+        checksum_error();
+        std::fs::write(&nodes, b"data").unwrap();
+        assert_eq!(record.final_geometry_path().unwrap(), manifest);
+        std::fs::write(&nodes, b"edit").unwrap();
+        assert_eq!(record.final_geometry_path().unwrap(), manifest);
+        fixture.write(pointer, json!({"status":"recording","attempt_id":"b"}));
+        assert!(record
+            .final_geometry_path()
+            .unwrap_err()
+            .to_string()
+            .contains("invalidated"));
+    }
+    fixture.write(pointer, json!({"status":"complete","attempt_id":"a"}));
+    checksum_error();
 }

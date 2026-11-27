@@ -20,12 +20,9 @@ impl DisplayAsset {
     pub fn open(path: &Path) -> Result<Self> {
         let file =
             File::open(path).with_context(|| format!("Open display asset {}", path.display()))?;
-        ensure!(
-            file.metadata()?.len() >= HEADER_SIZE as u64,
-            "Truncated display header"
-        );
         // Geometry publishers use immutable epoch files and publish the manifest last.
         let bytes = Arc::new(unsafe { MmapOptions::new().map(&file)? });
+        ensure!(bytes.len() >= HEADER_SIZE, "Truncated display header");
         ensure!(
             &bytes[..8] == MAGIC && u32_at(&bytes, 8)? == VERSION,
             "Unsupported display schema"

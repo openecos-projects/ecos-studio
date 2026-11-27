@@ -143,7 +143,7 @@ pub fn load(path: &Path) -> Result<Vec<(String, IrDrop)>> {
 pub fn paint(
     data: &HeatmapData,
     painter: &egui::Painter,
-    project: impl Fn(i64, i64) -> Pos2,
+    project: impl Fn(i64, i64) -> Option<Pos2>,
     progress: f32,
 ) {
     let cells: Vec<_> = data
@@ -156,8 +156,14 @@ pub fn paint(
         let [r, g, blue, _] = ColormapMode::Inferno.sample(value);
         let color = Color32::from_rgba_unmultiplied(r, g, blue, 210);
         let start = mesh.vertices.len() as u32;
-        for (x, y) in [(b.lx, b.ly), (b.hx, b.ly), (b.hx, b.hy), (b.lx, b.hy)] {
-            mesh.colored_vertex(project(x.into(), y.into()), color);
+        let [Some(a), Some(b), Some(c), Some(d)] =
+            [(b.lx, b.ly), (b.hx, b.ly), (b.hx, b.hy), (b.lx, b.hy)]
+                .map(|(x, y)| project(x.into(), y.into()))
+        else {
+            continue;
+        };
+        for point in [a, b, c, d] {
+            mesh.colored_vertex(point, color);
         }
         mesh.add_triangle(start, start + 1, start + 2);
         mesh.add_triangle(start, start + 2, start + 3);

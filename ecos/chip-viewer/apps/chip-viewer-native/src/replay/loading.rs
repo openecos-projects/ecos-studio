@@ -104,9 +104,26 @@ impl Progress {
             "step": if state.steps > 0 { state.step + 1 } else { 0 },
             "steps": state.steps, "frame": state.frame, "frames": state.frames,
         });
-        let temporary = path.with_extension("tmp");
+        let mut temporary = path.as_os_str().to_owned();
+        temporary.push(".tmp");
         std::fs::write(&temporary, serde_json::to_vec(&json)?)?;
-        std::fs::rename(temporary, path)?;
+        for attempt in 1..=5 {
+            match std::fs::rename(&temporary, path) {
+                Ok(()) => break,
+                Err(error)
+                    if attempt < 5
+                        && matches!(
+                            error.kind(),
+                            std::io::ErrorKind::PermissionDenied
+                                | std::io::ErrorKind::Interrupted
+                                | std::io::ErrorKind::WouldBlock
+                        ) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(15))
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
         Ok(())
     }
 }
@@ -114,6 +131,20 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn progress_paths_with_tmp_or_no_extension_publish_atomically() {
+        let fixture = crate::replay::data::tests::Fixture::new();
+        for name in ["progress.tmp", "extensionless"] {
+            let path = fixture.0.join(name);
+            let progress = Progress::default();
+            progress.publish(&path, false).unwrap();
+            progress.publish(&path, true).unwrap();
+            let result: serde_json::Value = crate::replay::data::read(&path).unwrap();
+            assert_eq!(result["state"], "ready");
+            assert!(!fixture.0.join(format!("{name}.tmp")).exists());
+        }
+    }
+
     #[test]
     fn progress_tracks_frames_and_resets_for_the_next_stage() {
         let progress = Progress::default();

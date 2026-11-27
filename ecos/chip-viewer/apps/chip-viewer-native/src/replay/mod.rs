@@ -159,10 +159,26 @@ impl ReplayApp {
             if limits.max_storage_buffers_per_shader_stage > 0 {
                 self.gpu_format = Some(state.target_format);
                 self.gpu_animation_limit = limits.max_storage_buffer_binding_size as usize;
-                self.view3d.enabled = true;
+                self.enable_renderer_3d();
                 self.view3d.automatic = false;
                 self.view3d.auto_spin = true;
                 self.view3d.spin_yaw = Some(45.0_f32.to_radians());
+            }
+        }
+    }
+
+    fn enable_renderer_3d(&mut self) {
+        self.view3d.enabled = true;
+        if let Some(recording) = &self.recording {
+            if self.view3d.scene.is_none() {
+                self.view3d.needs_prepare = true;
+                if let Err(error) = self.request_frame(
+                    recording.scene.revision.unwrap_or(0),
+                    self.active_clip,
+                    false,
+                ) {
+                    self.error = error.to_string();
+                }
             }
         }
     }

@@ -86,7 +86,7 @@ fn routed_projection_keeps_via_layers() {
             &painter,
             |x, y, layer| {
                 projected.borrow_mut().push((x, y, layer));
-                Pos2::new(x as f32, y as f32)
+                Some(Pos2::new(x as f32, y as f32))
             },
             1.0,
         );

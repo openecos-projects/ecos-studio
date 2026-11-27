@@ -40,9 +40,10 @@ impl ReplayApp {
             self.zoom = (self.zoom * ui.input(|i| i.zoom_delta())).clamp(0.2, 8.0);
         }
         let [lx, ly, hx, hy] = self.focus.unwrap_or(die.bbox);
-        let scale = ((rect.width() - 60.0) / (hx - lx).max(1) as f32)
-            .min((rect.height() - 60.0) / (hy - ly).max(1) as f32)
-            * self.zoom;
+        let scale = (((rect.width() - 60.0).max(1.0) / hx.saturating_sub(lx).max(1) as f32)
+            .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32)
+            * self.zoom)
+            .max(1e-6);
         let project = |x: i64, y: i64| {
             Pos2::new(
                 rect.center().x + (x as f64 - (lx as f64 + hx as f64) / 2.0) as f32 * scale,
@@ -51,13 +52,13 @@ impl ReplayApp {
         };
         let half_x = (rect.width() as f64 / (2.0 * f64::from(scale))).ceil() as i64;
         let half_y = (rect.height() as f64 / (2.0 * f64::from(scale))).ceil() as i64;
-        let center_x = lx + (hx - lx) / 2;
-        let center_y = ly + (hy - ly) / 2;
+        let center_x = lx.midpoint(hx);
+        let center_y = ly.midpoint(hy);
         let viewport = [
-            center_x - half_x,
-            center_y - half_y,
-            center_x + half_x,
-            center_y + half_y,
+            center_x.saturating_sub(half_x),
+            center_y.saturating_sub(half_y),
+            center_x.saturating_add(half_x),
+            center_y.saturating_add(half_y),
         ];
         if response.clicked() {
             if let Some(pos) = response.interact_pointer_pos() {
@@ -151,7 +152,7 @@ impl ReplayApp {
             .reveal
             .progress()
             .unwrap_or_else(|| self.motion.progress());
-        if let Some(format) = self.gpu_format.filter(|_| self.canvas_cache.gpu_animated) {
+        if let Some(format) = self.gpu_format {
             crate::replay::gpu_mesh::paint_animated(
                 &painter,
                 &self.canvas_cache.animation.geometry,
@@ -204,7 +205,7 @@ impl ReplayApp {
             self.gpu_format,
             1.0,
         );
-        if let Some(format) = self.gpu_format.filter(|_| self.canvas_cache.gpu_animated) {
+        if let Some(format) = self.gpu_format {
             crate::replay::gpu_mesh::paint_animated(
                 &painter,
                 &self.canvas_cache.animation.highlights,
@@ -222,7 +223,7 @@ impl ReplayApp {
         }
         if let Some(progress) = self.clock_progress() {
             self.clock_overlay
-                .paint(&painter, |x, y, _| project(x, y), progress);
+                .paint(&painter, |x, y, _| Some(project(x, y)), progress);
         }
         if let Some(scan) = drc_scan {
             if !scan.restoring {

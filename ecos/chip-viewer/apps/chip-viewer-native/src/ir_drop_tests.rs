@@ -103,7 +103,7 @@ fn ir_drop_reveal_is_seekable_and_projects_all_four_corners() {
             paint(
                 &map.all,
                 &ctx.layer_painter(egui::LayerId::background()),
-                |x, y| Pos2::new((x + y) as f32, (y - x) as f32),
+                |x, y| Some(Pos2::new((x + y) as f32, (y - x) as f32)),
                 progress,
             )
         })

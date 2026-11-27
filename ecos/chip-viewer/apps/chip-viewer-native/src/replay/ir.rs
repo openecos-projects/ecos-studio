@@ -78,7 +78,7 @@ impl IrOverlays {
     pub fn paint(
         &self,
         painter: &egui::Painter,
-        project: impl Fn(i64, i64) -> egui::Pos2,
+        project: impl Fn(i64, i64) -> Option<egui::Pos2>,
         index: usize,
         progress: f32,
     ) {

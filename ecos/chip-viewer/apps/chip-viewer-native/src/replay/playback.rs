@@ -40,6 +40,9 @@ impl ReplayApp {
                 None,
                 None,
             );
+            if self.position >= self.starts[step] + self.plans[step].seconds {
+                self.playing = false;
+            }
             return;
         }
         self.select_at(
@@ -289,7 +292,17 @@ impl ReplayApp {
     }
 
     pub(super) fn poll_loader(&mut self) {
-        while let Some(reply) = self.loader.poll() {
+        loop {
+            let reply = match self.loader.poll() {
+                Ok(reply) => reply,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pending = None;
+                    self.playing = false;
+                    self.error = "Replay loader exited unexpectedly".into();
+                    break;
+                }
+            };
             let Some((token, _, clip)) = self.pending else {
                 continue;
             };
@@ -355,7 +368,7 @@ impl ReplayApp {
     }
 
     #[cfg(test)]
-    fn finish_loading_for_test(&mut self) {
+    pub(super) fn finish_loading_for_test(&mut self) {
         let started = std::time::Instant::now();
         while self.pending.is_some() || self.maps.loading() {
             self.poll_loader();

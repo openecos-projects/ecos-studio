@@ -202,13 +202,7 @@ impl ReplayAnalysis {
     }
 
     fn view_duration(&self, index: usize) -> f64 {
-        match self.data.views[index].kind.as_str() {
-            "drc" => super::drc_review::duration(self.drc.layers.len()),
-            "timing" => timing::CORNER_SECONDS,
-            "power" | "ir" => 4.0,
-            "rcx" => crate::replay::rcx::CORNER_SECONDS,
-            _ => crate::replay::plan::MAP_SECONDS,
-        }
+        super::analysis_data::view_seconds(&self.data.views[index].kind, self.drc.layers.len())
     }
 
     pub fn duration(&self) -> f64 {
@@ -484,13 +478,13 @@ impl ReplayAnalysis {
     }
 
     pub fn paint(&self, painter: &egui::Painter, project: impl Fn(i64, i64) -> Pos2) {
-        self.paint_layers(painter, |x, y, _| project(x, y));
+        self.paint_layers(painter, |x, y, _| Some(project(x, y)));
     }
 
     pub fn paint_layers(
         &self,
         painter: &egui::Painter,
-        project_layer: impl Fn(i64, i64, Option<u16>) -> Pos2,
+        project_layer: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
     ) {
         let project = |x, y| project_layer(x, y, None);
         let Some(index) = self.selected else {
@@ -600,12 +594,15 @@ impl ReplayAnalysis {
             for b in &geometry.boxes {
                 // Preserve the layout plane in either projection. Two projected
                 // corners only describe a screen-aligned bounding rectangle.
-                let points = vec![
+                let [Some(p0), Some(p1), Some(p2), Some(p3)] = [
                     project(b[0], b[1]),
                     project(b[2], b[1]),
                     project(b[2], b[3]),
                     project(b[0], b[3]),
-                ];
+                ] else {
+                    continue;
+                };
+                let points = vec![p0, p1, p2, p3];
                 if !Rect::from_points(&points)
                     .expand(1.0)
                     .intersects(painter.clip_rect())
@@ -639,20 +636,20 @@ impl ReplayAnalysis {
             }
             for pair in geometry.points.windows(2) {
                 if let (Some(a), Some(b)) = (pair[0], pair[1]) {
-                    painter.line_segment(
-                        [project(a[0], a[1]), project(b[0], b[1])],
-                        Stroke::new(2.0, color),
-                    );
+                    if let (Some(a), Some(b)) = (project(a[0], a[1]), project(b[0], b[1])) {
+                        painter.line_segment([a, b], Stroke::new(2.0, color));
+                    }
                 }
             }
             for [a, b] in &geometry.segments {
-                painter.line_segment(
-                    [project(a[0], a[1]), project(b[0], b[1])],
-                    Stroke::new(1.5, color),
-                );
+                if let (Some(a), Some(b)) = (project(a[0], a[1]), project(b[0], b[1])) {
+                    painter.line_segment([a, b], Stroke::new(1.5, color));
+                }
             }
             for point in &geometry.positions {
-                painter.circle_filled(project(point[0], point[1]), 2.0, color);
+                if let Some(pos) = project(point[0], point[1]) {
+                    painter.circle_filled(pos, 2.0, color);
+                }
             }
         }
         if !power_mesh.is_empty() {
@@ -780,6 +777,7 @@ mod tests {
                             },
                             200.0,
                             4.0 / 3.0,
+                            1.0,
                         )
                         .view_proj(4.0 / 3.0)
                 });

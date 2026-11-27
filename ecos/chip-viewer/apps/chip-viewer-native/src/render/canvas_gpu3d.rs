@@ -1268,13 +1268,14 @@ impl<const REPLAY: bool> CanvasGpu3dResources<REPLAY> {
         instances: &[GpuShapeInstance3d],
         key: u64,
     ) {
-        if self.current_key == Some(key) && self.instance_count == instances.len() as u32 {
-            return;
-        }
         let limit = (device.limits().max_storage_buffer_binding_size as u64)
             .min(device.limits().max_buffer_size) as usize
             / std::mem::size_of::<GpuShapeInstance3d>();
-        let required = instances.len().min(MAX_3D_INSTANCES).min(limit).max(1);
+        let count = instances.len().min(MAX_3D_INSTANCES).min(limit);
+        if self.current_key == Some(key) && self.instance_count == count as u32 {
+            return;
+        }
+        let required = count.max(1);
         if required > self.capacity {
             self.uploaded.clear();
             self.capacity = required.next_power_of_two().min(limit);
@@ -1299,8 +1300,7 @@ impl<const REPLAY: bool> CanvasGpu3dResources<REPLAY> {
                 ],
             });
         }
-        if !instances.is_empty() {
-            let count = required;
+        if count > 0 {
             let stride = std::mem::size_of::<GpuShapeInstance3d>();
             let next = bytemuck::cast_slice::<_, u8>(&instances[..count]);
             let previous = bytemuck::cast_slice::<_, u8>(&self.uploaded);

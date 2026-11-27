@@ -199,9 +199,7 @@ pub(super) fn load(
             .filter(|n| *n > 0.0)
             .map(|n| 1000.0 / n)
     });
-    let min_period = period
-        .map(|p| p - setup.unwrap_or(0.0))
-        .filter(|p| *p > 0.0);
+    let min_period = period.zip(setup).map(|(p, s)| p - s).filter(|p| *p > 0.0);
     let fmax = q("Achieved Fmax").or_else(|| min_period.map(|p| 1000.0 / p));
     let mut timing = section(
         "2. TIMING CLOSURE & PERFORMANCE",
@@ -262,20 +260,10 @@ pub(super) fn load(
             .join(" / "),
         ),
     ]);
-    let buffers = q("Clock Buffer Count")
-        .or_else(|| q("Clock Cell Count"))
-        .or_else(|| q("Clock Inverter Count"));
-    let skew = q("Clock Skew").map(|n| {
-        let explicit_ns = [
-            "cts_worst_optimized_skew_ns",
-            "worst_optimized_skew_ns",
-            "cts_worst_skew_ns",
-            "worst_skew_ns",
-        ];
-        let ns = ["CTS", "STA", "Route"]
-            .into_iter()
-            .find_map(|s| source.stages.get(s).and_then(|v| lookup(v, &explicit_ns)));
-        if ns == Some(n) || (n > 0.0 && n < 10.0) {
+    let buffers = q("Clock Cell Count")
+        .or_else(|| sum_optional(q("Clock Buffer Count"), q("Clock Inverter Count")));
+    let skew = source.query_alias("Clock Skew").map(|(alias, n)| {
+        if alias.ends_with("_ns") || (!alias.ends_with("_ps") && n < 10.0) {
             n * 1000.0
         } else {
             n
@@ -426,7 +414,13 @@ pub(super) fn load(
         total = sum_optional(total, seconds);
         let memory = lookup(
             step,
-            &["peak memory (mb)", "peak_memory_mb", "peakMemoryMb"],
+            &[
+                "max_memory_mb",
+                "peak_memory_mb",
+                "info.peak memory (mb)",
+                "peak memory (mb)",
+                "peakMemoryMb",
+            ],
         );
         peak = match (peak, memory) {
             (Some(a), Some(b)) => Some(a.max(b)),

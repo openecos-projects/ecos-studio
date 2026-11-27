@@ -55,9 +55,12 @@ impl Preset {
             yaw: if pitch < 65.0 { 45.0 } else { -90.0 },
         }
     }
-    pub fn camera(self, world: Rect32, height: f32, aspect: f32) -> OrbitCamera {
-        let mut camera = OrbitCamera::default();
-        camera.fit_world_with_aspect(
+    pub fn camera(self, world: Rect32, height: f32, aspect: f32, z_scale: f32) -> OrbitCamera {
+        let mut camera = OrbitCamera {
+            z_scale,
+            ..Default::default()
+        };
+        camera.fit_at_current_scale(
             Vec3::new(world.lx as f32, world.ly as f32, 0.0),
             Vec3::new(world.hx as f32, world.hy as f32, height),
             height,
