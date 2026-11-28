@@ -71,6 +71,7 @@ const wizardMocks = vi.hoisted(() => {
     importedPdks: { value: [] as Array<Record<string, unknown>> },
     loadPdks: vi.fn(async () => undefined),
     importPdk: vi.fn(),
+    importPdkByPath: vi.fn(),
     removePdk: vi.fn(),
     validatePdk: vi.fn(),
     locatePdk: vi.fn(),
@@ -848,6 +849,165 @@ describe('NewProjectWizard behavior', () => {
     expect(wizard.canProceed).toBe(false)
     expect(wrapper.text()).toContain('does not match an available installation')
     wrapper.unmount()
+  })
+
+  describe('PDK selection in an existing project', () => {
+    const installed = {
+      id: 'managed-ics55',
+      name: 'Managed ICS55',
+      pdkId: 'ics55',
+      path: '/managed/ics55',
+      readiness: 'ready',
+      supportsEccDefaults: true,
+      defaultResources: {
+        techLef: '/managed/ics55/tech.lef',
+        cellLefs: ['/managed/ics55/cell.lef'],
+        liberty: ['/managed/ics55/cell.lib'],
+      },
+    }
+    const declaration = {
+      exists: true,
+      pdkName: 'ics55',
+      pdkRoot: '/cli/ics55',
+      externalPaths: ['/project/macros'],
+      overrides: { tech: 'cli-tech.lef' },
+    }
+
+    async function openPdkStep(initialConfig: WorkspaceWizardInitialConfig = {}) {
+      wizardMocks.importedPdks.value = [installed]
+      const wrapper = mount(NewProjectWizard, {
+        props: {
+          initialConfig: {
+            directory: '/projects/demo/ws_0001',
+            lockWorkspaceDirectory: true,
+            project_context: {
+              mode: 'select',
+              project_root: '/projects/demo',
+              project_id: 'proj_demo',
+              project_name: 'demo',
+              project_json_path: '/projects/demo/project.json',
+            },
+            pdk_installation_id: installed.id,
+            rtl_list: ['/rtl/demo.v'],
+            ...initialConfig,
+          },
+        },
+        global: {
+          stubs: {
+            DesignFileTransfer: true,
+            PdkResourcePickerDialog: true,
+            ...primevueStubs,
+          },
+        },
+      })
+      const wizard = wrapper.vm as unknown as {
+        currentStep: number
+        config: { pdk_installation_id: string; pdk_effective_resources?: unknown }
+      }
+      wizard.currentStep = 6
+      await flushPromises()
+      const button = (label: string) => {
+        const found = wrapper
+          .findAll('button')
+          .find((item) => item.text().startsWith(label))
+        if (!found) throw new Error(`Missing button: ${label}`)
+        return found
+      }
+      return { wrapper, wizard, button }
+    }
+
+    it.each([false, true])(
+      'applies PDK locks for a fixed directory with reconfigureWorkspace=%s',
+      async (reconfigure) => {
+        wizardMocks.readProjectEccPdkConfig.mockResolvedValueOnce({
+          ...declaration,
+          pdkRoot: installed.path,
+        })
+        const { wrapper, wizard, button } = await openPdkStep(
+          reconfigure ? { reconfigureWorkspace: true } : {},
+        )
+        const card = button(installed.name)
+        expect(card.element.closest('section')!.hasAttribute('inert')).toBe(reconfigure)
+        expect(card.attributes('disabled')).toBeUndefined()
+        expect(button('Import PDK').attributes('disabled')).toBeUndefined()
+        for (const control of [
+          button('Default Config'),
+          button('Manual Config'),
+          button('Add External Path'),
+          wrapper.get('[title="Remove external PDK path"]'),
+        ]) {
+          expect(control.element.hasAttribute('disabled')).toBe(reconfigure)
+        }
+        wizard.currentStep = 7
+        await flushPromises()
+        expect(
+          button(reconfigure ? 'Rebuild Workspace' : 'Create Workspace').exists(),
+        ).toBe(true)
+        wrapper.unmount()
+      },
+    )
+
+    it('uses the explicitly selected installation and its defaults across step navigation', async () => {
+      wizardMocks.readProjectEccPdkConfig
+        .mockResolvedValueOnce(declaration)
+        .mockResolvedValueOnce(declaration)
+      const { wrapper, wizard, button } = await openPdkStep({ pdk_root: installed.path })
+      expect(button('Continue').element.disabled).toBe(true)
+      expect(wrapper.text()).toContain('does not match an available installation')
+      await button(installed.name).trigger('click')
+      const checkSelection = () => {
+        expect(button('Continue').element.disabled).toBe(false)
+        expect(wrapper.text()).not.toContain('does not match an available installation')
+        expect(wrapper.get('[role="status"]').text()).toContain(declaration.pdkRoot)
+        expect(wrapper.find(`p[title="${installed.path}"]`).exists()).toBe(true)
+        expect(wrapper.text()).toContain(installed.defaultResources.techLef)
+        expect(wrapper.text()).not.toContain('cli-tech.lef')
+        expect(wizard.config.pdk_effective_resources).toBeUndefined()
+      }
+      checkSelection()
+      await button('Back').trigger('click')
+      expect(wizard.currentStep).toBe(5)
+      await button('Continue').trigger('click')
+      await flushPromises()
+      expect(wizard.currentStep).toBe(6)
+      checkSelection()
+      wrapper.unmount()
+    })
+
+    it.each([false, true])(
+      'imports the PDK declared in ecc.toml for derived=%s',
+      async (derived) => {
+        wizardMocks.readProjectEccPdkConfig.mockResolvedValueOnce(declaration)
+        const { wrapper, wizard, button } = await openPdkStep(
+          derived
+            ? {
+                source_context: {
+                  workspaceId: 'source',
+                  workspacePath: '/projects/demo/source',
+                  step: 'route',
+                  startStep: 'filler',
+                },
+              }
+            : {},
+        )
+        const card = button(installed.name)
+        expect(card.element.closest('section')!.hasAttribute('inert')).toBe(false)
+        if (derived) await card.trigger('click')
+        expect(button('Continue').element.disabled).toBe(true)
+        const imported = { ...installed, id: 'cli-ics55', path: declaration.pdkRoot }
+        wizardMocks.importPdkByPath.mockImplementationOnce(async () => {
+          wizardMocks.importedPdks.value.push(imported)
+          return imported
+        })
+        await wrapper.get('[data-testid="import-declared-pdk-button"]').trigger('click')
+        await flushPromises()
+        expect(wizardMocks.importPdkByPath).toHaveBeenCalledWith(declaration.pdkRoot)
+        expect(wizard.config.pdk_installation_id).toBe(imported.id)
+        expect(button('Continue').element.disabled).toBe(false)
+        expect(wrapper.text()).not.toContain('does not match an available installation')
+        wrapper.unmount()
+      },
+    )
   })
 
   it('loads the ECC-backed Workspace Creation Model', async () => {

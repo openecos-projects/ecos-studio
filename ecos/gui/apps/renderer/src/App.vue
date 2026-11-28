@@ -354,16 +354,10 @@ import {
   type ProjectRouteContext,
 } from '@/utils/projectManifestRegistration'
 import {
+  type WorkspaceWizardInitialConfig,
   consumeWorkspaceWizardRequest,
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
-
-type WorkspaceWizardInitialConfig = Partial<WorkspaceConfig> & {
-  managedWorkspaceRoot?: string
-  deriveDirectoryFromDesign?: boolean
-  lockWorkspaceDirectory?: boolean
-  standaloneWorkspace?: boolean
-}
 
 const router = useRouter()
 const themeStore = useThemeStore()

@@ -886,7 +886,7 @@
                           readonly
                           type="text"
                           :placeholder="
-                            lockWorkspaceDirectory && activeDesignInputType === 'sdc'
+                            isReconfiguringWorkspace && activeDesignInputType === 'sdc'
                               ? 'Keep saved workspace timing constraints'
                               : 'No file imported'
                           "
@@ -910,7 +910,7 @@
                         class="mt-3 text-xs text-(--text-secondary)"
                       >
                         {{
-                          lockWorkspaceDirectory && !sdcPath
+                          isReconfiguringWorkspace && !sdcPath
                             ? 'Using the timing constraints saved in this workspace.'
                             : 'ECC timing input template (TOML).'
                         }}
@@ -941,7 +941,7 @@
                   <h2 class="text-xl font-bold text-(--text-primary)">PDK Config</h2>
                   <p class="mt-1 text-xs text-(--text-secondary)">
                     {{
-                      lockWorkspaceDirectory
+                      isReconfiguringWorkspace
                         ? 'This workspace keeps its saved PDK and resource selection.'
                         : 'Select an imported PDK, then use ECC defaults or customize PDK resource files.'
                     }}
@@ -950,7 +950,7 @@
 
                 <div class="grid gap-3">
                   <section
-                    :inert="lockWorkspaceDirectory"
+                    :inert="isReconfiguringWorkspace"
                     class="rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-3"
                   >
                     <div class="mb-3 flex items-center justify-between gap-3">
@@ -988,7 +988,7 @@
                           class="block w-full text-left"
                           :disabled="!isPdkEligible(pdk)"
                           :aria-pressed="selectedPdkId === pdk.id"
-                          @click="selectPdk(pdk)"
+                          @click="selectPdk(pdk, { userInitiated: true })"
                         >
                           <span class="mb-1 flex items-start justify-between gap-3">
                             <span>
@@ -1131,30 +1131,49 @@
                     <div class="mb-3 min-w-0 border-b border-(--border-color) pb-3">
                       <h3 class="text-sm font-bold text-(--text-primary)">PDK Path</h3>
                       <p class="mt-1 text-xs text-(--text-secondary)">
-                        {{
-                          projectEccPdkConfig?.pdkName ||
-                          selectedPdk?.pdkId ||
-                          'No PDK selected'
-                        }}
+                        {{ displayedPdkName || 'No PDK selected' }}
                       </p>
                       <p
                         class="mt-1 font-mono text-xs break-all text-(--text-primary)"
-                        :title="projectEccPdkConfig?.pdkRoot || getCurrentPdkRoot()"
+                        :title="displayedPdkRoot"
                       >
-                        {{
-                          projectEccPdkConfig?.pdkRoot ||
-                          getCurrentPdkRoot() ||
-                          'No PDK path configured.'
-                        }}
+                        {{ displayedPdkRoot || 'No PDK path configured.' }}
                       </p>
                       <p
+                        v-if="isOverridingDeclaredProjectPdk"
+                        role="status"
+                        class="mt-2 text-xs text-(--text-secondary)"
+                      >
+                        Creating the workspace will update ecc.toml from
+                        {{ projectEccPdkConfig?.pdkRoot || projectEccPdkConfig?.pdkName }}
+                        to {{ displayedPdkRoot }}.
+                      </p>
+                      <div
                         v-if="projectPdkMismatch"
                         role="alert"
                         class="mt-2 text-xs text-amber-600"
                       >
                         The PDK in ecc.toml does not match an available installation.
-                        Select or import that PDK to continue.
-                      </p>
+                        {{
+                          canOverrideDeclaredProjectPdk
+                            ? 'Select an installed PDK or import the declared PDK to continue.'
+                            : 'Import the declared PDK to continue.'
+                        }}
+                        <button
+                          v-if="!isReconfiguringWorkspace && declaredProjectPdkRoot"
+                          type="button"
+                          data-testid="import-declared-pdk-button"
+                          :disabled="isImportingDeclaredPdk"
+                          class="mt-1 inline-flex cursor-pointer items-center gap-1 font-semibold text-(--accent-color) hover:underline disabled:cursor-wait disabled:opacity-60"
+                          @click="handleImportDeclaredProjectPdk"
+                        >
+                          {{
+                            isImportingDeclaredPdk
+                              ? 'Importing PDK...'
+                              : 'Import PDK from ecc.toml'
+                          }}
+                        </button>
+                      </div>
                       <p
                         v-if="projectEccPdkError"
                         role="alert"
@@ -1180,7 +1199,7 @@
                         <button
                           type="button"
                           class="shrink-0 cursor-pointer rounded-md border border-(--border-color) bg-(--bg-primary)/75 px-3 py-1.5 text-xs font-semibold text-(--text-primary) transition-colors duration-200 hover:border-(--accent-color)/45"
-                          :disabled="lockWorkspaceDirectory"
+                          :disabled="isReconfiguringWorkspace"
                           @click="handleAddExternalPdkPath"
                         >
                           <i class="ri-add-line mr-1"></i>
@@ -1214,7 +1233,7 @@
                             type="button"
                             class="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-xs text-(--text-secondary) transition-colors duration-200 hover:text-red-500"
                             title="Remove external PDK path"
-                            :disabled="lockWorkspaceDirectory"
+                            :disabled="isReconfiguringWorkspace"
                             @click="handleRemoveExternalPdkPath(path)"
                           >
                             <i class="ri-delete-bin-line"></i>
@@ -1271,7 +1290,7 @@
                               ? 'cursor-pointer border-(--border-color) bg-(--bg-primary)/65 hover:border-(--accent-color)/45'
                               : 'cursor-not-allowed border-(--border-color) bg-(--bg-primary)/40 opacity-65'
                         "
-                        :disabled="lockWorkspaceDirectory || !defaultConfigAvailable"
+                        :disabled="isReconfiguringWorkspace || !defaultConfigAvailable"
                         :title="
                           defaultConfigAvailable
                             ? 'Use ECC defaults for this PDK'
@@ -1310,7 +1329,7 @@
                             : 'border-(--border-color) bg-(--bg-primary)/65 hover:border-(--accent-color)/45'
                         "
                         @click="pdkConfigMode = 'manual'"
-                        :disabled="lockWorkspaceDirectory"
+                        :disabled="isReconfiguringWorkspace"
                       >
                         <span
                           class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
@@ -1425,7 +1444,7 @@
                             </p>
                           </div>
                           <button
-                            v-if="pdkConfigMode === 'manual' && !lockWorkspaceDirectory"
+                            v-if="pdkConfigMode === 'manual' && !isReconfiguringWorkspace"
                             type="button"
                             class="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 text-(--text-secondary) transition-colors duration-200 hover:border-(--accent-color)/45 hover:bg-(--accent-color)/10 hover:text-(--text-primary)"
                             title="Update selection"
@@ -1882,7 +1901,7 @@
                 <i v-if="isCreating" class="ri-loader-4-line animate-spin"></i>
                 <i v-else class="ri-rocket-line"></i>
                 {{
-                  lockWorkspaceDirectory
+                  isReconfiguringWorkspace
                     ? 'Rebuild Workspace'
                     : isCreating
                       ? 'Creating Workspace...'
@@ -1922,6 +1941,7 @@ import { useWorkspace } from '../composables/useWorkspace'
 import { useWorkspaceCreationModel } from '../composables/useWorkspaceCreationModel'
 import { useWorkspaceCreateValidation } from '../composables/useWorkspaceCreateValidation'
 import { getDesktopApi } from '@/platform/desktop'
+import type { WorkspaceWizardInitialConfig } from '@/utils/workspaceNavigation'
 import { loadProjectHistory } from '@/utils/projectHistory'
 import { readProjectManagementManifest } from '@/utils/projectManagementRead'
 import { validateMpcDieArea } from '@/utils/mpcWorkspace'
@@ -1952,15 +1972,6 @@ interface Emits {
   (e: 'close'): void
   (e: 'create', config: WorkspaceConfig): void
   (e: 'select-frontend-project', config: WorkspaceWizardInitialConfig): void
-}
-
-type WorkspaceWizardInitialConfig = Partial<WorkspaceConfig> & {
-  managedWorkspaceRoot?: string
-  deriveDirectoryFromDesign?: boolean
-  lockProjectContext?: boolean
-  lockWorkspaceDirectory?: boolean
-  savedPrimaryClocks?: string
-  standaloneWorkspace?: boolean
 }
 
 interface Props {
@@ -2199,11 +2210,16 @@ const filelistPath = ref(initialFilelistPath)
 const sdcPath = ref(
   props.initialConfig?.sdc ?? props.initialConfig?.source_config?.sdc ?? '',
 )
+const isReconfiguringWorkspace = computed(() =>
+  Boolean(
+    props.initialConfig?.reconfigureWorkspace || props.title === 'Update Workspace',
+  ),
+)
 const timingDefinesClock = computed(() =>
   Boolean(
-    props.initialConfig?.lockWorkspaceDirectory &&
+    isReconfiguringWorkspace.value &&
     (sdcPath.value ||
-      props.initialConfig.savedPrimaryClocks
+      props.initialConfig?.savedPrimaryClocks
         ?.split('\n')
         .some((line) => line.trim() && !line.trimStart().startsWith('#'))),
   ),
@@ -2386,6 +2402,7 @@ const {
   importedPdks,
   loadPdks,
   importPdk: doImportPdk,
+  importPdkByPath,
   removePdk,
   locatePdk,
   validatePdk,
@@ -2861,7 +2878,17 @@ let projectEccPdkLoadGeneration = 0
 let manualPdkEdited = false
 let externalPdkPathsEdited = false
 let loadedEccPdkProjectRoot = ''
-const projectPdkMismatch = computed(() => {
+const userSelectedPdkOverride = ref(false)
+const isImportingDeclaredPdk = ref(false)
+const declaredProjectPdkRoot = computed(() => {
+  const declared = projectEccPdkConfig.value
+  if (!declared?.exists || !declared.pdkRoot) return ''
+  return (
+    canonicalProjectPdkRoot.value ||
+    resolveProjectRelativePath(projectContext.value.project_root, declared.pdkRoot)
+  )
+})
+const declaredProjectPdkDiffers = computed(() => {
   const declared = projectEccPdkConfig.value
   if (!declared?.exists || (!declared.pdkName && !declared.pdkRoot)) return false
   const selected = selectedPdk.value
@@ -2869,11 +2896,35 @@ const projectPdkMismatch = computed(() => {
   return Boolean(
     (declared.pdkName &&
       declared.pdkName.toLowerCase() !== selected.pdkId.toLowerCase()) ||
-    (declared.pdkRoot &&
-      normalizePath(canonicalProjectPdkRoot.value || declared.pdkRoot) !==
-        normalizePath(selected.path)),
+    (declared.pdkRoot && declaredProjectPdkRoot.value !== normalizePath(selected.path)),
   )
 })
+const canOverrideDeclaredProjectPdk = computed(
+  () => !isReconfiguringWorkspace.value && !sourceContext.value,
+)
+const isOverridingDeclaredProjectPdk = computed(
+  () =>
+    canOverrideDeclaredProjectPdk.value &&
+    userSelectedPdkOverride.value &&
+    isPdkEligible(selectedPdk.value) &&
+    declaredProjectPdkDiffers.value,
+)
+const projectPdkMismatch = computed(
+  () => declaredProjectPdkDiffers.value && !isOverridingDeclaredProjectPdk.value,
+)
+const displayedPdkName = computed(
+  () =>
+    (!isOverridingDeclaredProjectPdk.value && projectEccPdkConfig.value?.pdkName) ||
+    selectedPdk.value?.pdkId,
+)
+const displayedPdkRoot = computed(
+  () =>
+    (!isOverridingDeclaredProjectPdk.value && projectEccPdkConfig.value?.pdkRoot) ||
+    getCurrentPdkRoot(),
+)
+const applicablePdkOverrides = computed(() =>
+  declaredProjectPdkDiffers.value ? null : projectEccPdkOverrides.value,
+)
 const effectiveDefaultPdkResources = computed<Record<PdkResourceKey, string[]>>(() => {
   const defaults = selectedPdk.value?.defaultResources
   if (
@@ -2884,7 +2935,7 @@ const effectiveDefaultPdkResources = computed<Record<PdkResourceKey, string[]>>(
   ) {
     return { tech_lef: [], cell_lef: [], liberty: [] }
   }
-  const overrides = projectEccPdkOverrides.value
+  const overrides = applicablePdkOverrides.value
   const root = projectEccPdkConfig.value?.pdkRoot || getCurrentPdkRoot()
   const resolve = (file: string) => resolvePdkFileIn(file, root)
   return {
@@ -2899,7 +2950,7 @@ const effectiveDefaultPdkResources = computed<Record<PdkResourceKey, string[]>>(
   }
 })
 const hasProjectPdkResourceOverrides = computed(() => {
-  const overrides = projectEccPdkOverrides.value
+  const overrides = applicablePdkOverrides.value
   return Boolean(
     overrides &&
     (overrides.tech !== undefined ||
@@ -3067,7 +3118,11 @@ const stepFiveBlockedReason = computed(() => {
   if (currentStep.value !== 6 || canProceed.value) return ''
   if (isLoadingProjectEccPdk.value) return 'Loading the project PDK configuration.'
   if (projectEccPdkError.value) return projectEccPdkError.value
-  if (projectPdkMismatch.value) return 'Select the PDK installation declared in ecc.toml.'
+  if (projectPdkMismatch.value) {
+    return canOverrideDeclaredProjectPdk.value
+      ? 'Select an installed PDK or import the PDK declared in ecc.toml.'
+      : 'Import the PDK declared in ecc.toml.'
+  }
   if (!selectedPdk.value) return 'Select a valid PDK first.'
   if (!isPdkEligible(selectedPdk.value)) {
     return pdkValidationMessage(selectedPdk.value)
@@ -3404,7 +3459,7 @@ async function applyProjectDesignFileDefaults(
     if (
       importedDesignSource.value &&
       selectionUntouched &&
-      !lockWorkspaceDirectory.value
+      !isReconfiguringWorkspace.value
     ) {
       config.value.rtl_list = []
       filelistPath.value = ''
@@ -3991,7 +4046,11 @@ function isPdkEligible(pdk?: import('../types').ImportedPdk): boolean {
   return pdk?.readiness === 'ready' || pdk?.readiness === 'unverified'
 }
 
-function selectPdk(pdk: import('../types').ImportedPdk) {
+function selectPdk(
+  pdk: import('../types').ImportedPdk,
+  options?: { userInitiated?: boolean },
+) {
+  const previousPdkId = selectedPdkId.value
   selectedPdkId.value = pdk.id
   config.value.pdk = pdk.pdkId
   config.value.pdk_root = pdk.path
@@ -4002,8 +4061,21 @@ function selectPdk(pdk: import('../types').ImportedPdk) {
     manualConfig: null,
   }
   manualPdkDetectedFiles.value = pdk.detectedFiles ?? null
+  if (
+    options?.userInitiated &&
+    canOverrideDeclaredProjectPdk.value &&
+    isPdkEligible(pdk)
+  ) {
+    userSelectedPdkOverride.value = true
+  }
   if (pdk.readiness !== 'ready' || !pdk.supportsEccDefaults) {
     pdkConfigMode.value = 'manual'
+  }
+  if (!manualPdkEdited && !isReconfiguringWorkspace.value) {
+    if (previousPdkId !== pdk.id) {
+      pdkSelections.value = { tech_lef: [], cell_lef: [], liberty: [] }
+    }
+    applyEccPdkOverridesToSelections()
   }
   syncWorkspaceConfig()
   void refreshWorkspaceCreationModel()
@@ -4030,7 +4102,22 @@ async function handleValidatePdk(id: string): Promise<void> {
 async function handleImportPdk() {
   const pdk = await doImportPdk()
   if (pdk) {
-    selectPdk(pdk)
+    selectPdk(pdk, { userInitiated: true })
+  }
+}
+
+async function handleImportDeclaredProjectPdk() {
+  const root = declaredProjectPdkRoot.value
+  if (!root || !importPdkByPath || isImportingDeclaredPdk.value) return
+  const generation = projectEccPdkLoadGeneration
+  isImportingDeclaredPdk.value = true
+  try {
+    const imported = await importPdkByPath(root)
+    if (imported && generation === projectEccPdkLoadGeneration) {
+      selectPdk(imported, { userInitiated: true })
+    }
+  } finally {
+    isImportingDeclaredPdk.value = false
   }
 }
 
@@ -4140,7 +4227,7 @@ async function persistExternalPdkPaths(
   externalPaths: string[],
   pdkRoot: string,
 ) {
-  if (!projectRoot || lockWorkspaceDirectory.value) return
+  if (!projectRoot || isReconfiguringWorkspace.value) return
   try {
     await getDesktopApi().projectEccConfig.write({
       projectRoot,
@@ -4183,6 +4270,7 @@ async function selectDeclaredProjectPdk(
   }
   if (generation !== projectEccPdkLoadGeneration) return
   canonicalProjectPdkRoot.value = root
+  if (userSelectedPdkOverride.value && isPdkEligible(selectedPdk.value)) return
   const candidates = pdkOptions.value.filter(
     (pdk) =>
       (!declared.pdkName || pdk.pdkId.toLowerCase() === declared.pdkName.toLowerCase()) &&
@@ -4200,6 +4288,7 @@ async function loadProjectEccPdkConfig() {
   const projectRoot = projectContext.value.project_root
   if (loadedEccPdkProjectRoot !== projectRoot) {
     const initialProjectLoad = loadedEccPdkProjectRoot === ''
+    userSelectedPdkOverride.value = false
     loadedEccPdkProjectRoot = projectRoot
     externalPdkPathsEdited = false
     manualPdkEdited = false
@@ -4222,7 +4311,7 @@ async function loadProjectEccPdkConfig() {
     if (generation !== projectEccPdkLoadGeneration) return
     await ensurePdksLoaded()
     if (generation !== projectEccPdkLoadGeneration) return
-    if (lockWorkspaceDirectory.value && props.initialConfig?.pdk_root) {
+    if (isReconfiguringWorkspace.value && props.initialConfig?.pdk_root) {
       await selectDeclaredProjectPdk(
         {
           ...result,
@@ -4268,7 +4357,7 @@ async function loadProjectEccPdkConfig() {
 }
 
 function applyEccPdkOverridesToSelections() {
-  const overrides = projectEccPdkOverrides.value
+  const overrides = applicablePdkOverrides.value
   if (manualPdkEdited) return
   const hasSelections = (['tech_lef', 'cell_lef', 'liberty'] as PdkResourceKey[]).some(
     (key) => (pdkSelections.value[key] ?? []).length > 0,
@@ -4567,7 +4656,7 @@ function onTopModulePicked(value: string) {
 }
 
 const topModuleIsReadOnly = computed(() => {
-  if (!lockWorkspaceDirectory.value || !committedTopModule) return false
+  if (!isReconfiguringWorkspace.value || !committedTopModule) return false
   return currentDesignInputFingerprint() === initialDesignInputFingerprint
 })
 const topModuleAllowsFreeText = computed(() => {
@@ -4600,6 +4689,7 @@ watch(
   () => projectContext.value.project_root,
   (root, previousRoot) => {
     if (previousRoot && previousRoot !== root) {
+      userSelectedPdkOverride.value = false
       projectEccPdkLoadGeneration += 1
       projectEccPdkConfig.value = null
       projectEccPdkOverrides.value = null

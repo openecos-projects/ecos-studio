@@ -87,6 +87,7 @@ describe('workspaceReconfigureInitialConfig', () => {
     )
 
     expect(result).toMatchObject({
+      reconfigureWorkspace: true,
       pdk: 'ics55',
       pdk_root: '/pdk',
       rtl_list: ['/ws/origin/gcd.v'],

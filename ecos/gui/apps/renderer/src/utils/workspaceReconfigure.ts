@@ -121,6 +121,7 @@ export function workspaceReconfigureInitialConfig(
     directory: workspacePath,
     lockProjectContext: Boolean(projectContext),
     lockWorkspaceDirectory: true,
+    reconfigureWorkspace: true,
     savedPrimaryClocks: text(record(snapshot.parameters.sdc).primary_clocks),
     standaloneWorkspace: !projectContext,
     pdk: text(pdk.familyId) || 'ics55',
