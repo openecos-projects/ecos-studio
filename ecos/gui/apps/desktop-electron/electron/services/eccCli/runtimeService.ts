@@ -1,5 +1,19 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { watch, type FSWatcher } from 'chokidar'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -80,8 +94,8 @@ import {
   rtlImportSelection,
   workspaceCreateCommands,
   workspaceCreateRtlImport,
-  workspaceDraftArgs,
-  workspaceDraftUnsupported,
+  workspacePreviewCommands,
+  workspacePreviewRtlSettings,
   workspaceRtlImport,
 } from './workspaceCreation'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
@@ -180,6 +194,7 @@ export class EccCliRuntimeService {
   private readonly eventListeners = new Set<(event: EccRuntimeEvent) => void>()
   private readonly projectionListeners = new Set<(generation: number) => void>()
   private readonly releasedListeners = new Set<(workspaceHandle: string) => void>()
+  private readonly projectCreateQueues = new Map<string, Promise<void>>()
   private catalog: Record<string, unknown> | null = null
   private contractCheck: Promise<void> | null = null
   private contractRuntimeId = 'ecc-cli-contract-1'
@@ -466,19 +481,34 @@ export class EccCliRuntimeService {
     if (dirname(resolve(request.targetDirectory)) !== requestedRoot) {
       throw new Error('New Workspaces must be direct children of the Project root.')
     }
-    let staging: string | undefined
+    const workspaceId = basename(resolve(request.targetDirectory))
+    const staging = await mkdtemp(join(tmpdir(), 'ecos-workspace-preview-'))
     try {
+      let extraProjectSettings: string[] = []
       if (request.projectMode === 'create') {
-        staging = await mkdtemp(join(tmpdir(), 'ecos-workspace-preview-'))
         const init = projectInitArgs(request, staging)
         if (init) await this.cli.run(init)
+        const rtlImport = workspaceCreateRtlImport(request, staging)
+        if (rtlImport) await this.cli.run(rtlImport, { cwd: staging })
+      } else {
+        const realProjectRoot = await realpath(requestedRoot)
+        await preparePreviewStaging(realProjectRoot, staging, workspaceId)
+        const rtlDryRun = workspaceCreateRtlImport(request, realProjectRoot, {
+          dryRun: true,
+        })
+        if (rtlDryRun) {
+          await this.cli.run(rtlDryRun, { cwd: realProjectRoot })
+          extraProjectSettings = workspacePreviewRtlSettings(request)
+        }
       }
-      const projectRoot = staging ?? (await realpath(requestedRoot))
-      const { stdout } = await this.cli.run(
-        workspaceDraftArgs(request, projectRoot, ['--preview', '--json']),
-        { cwd: projectRoot },
-      )
-      const records: unknown = JSON.parse(stdout)
+
+      const commands = workspacePreviewCommands(request, staging, extraProjectSettings)
+      let previewStdout = ''
+      for (const args of commands) {
+        const result = await this.cli.run(args, { cwd: staging })
+        previewStdout = result.stdout
+      }
+      const records: unknown = JSON.parse(previewStdout)
       const preview = Array.isArray(records) ? records[0] : undefined
       if (
         preview?.record !== 'workspace_preview' ||
@@ -490,15 +520,8 @@ export class EccCliRuntimeService {
         throw new Error('ECC did not return a Workspace preview.')
       }
       return { steps: preview.steps, maxParallelSteps: preview.max_parallel_steps }
-    } catch (error) {
-      if (workspaceDraftUnsupported(error)) {
-        throw new Error(
-          'Flow preview requires an ECC runtime with Workspace draft support.',
-        )
-      }
-      throw error
     } finally {
-      if (staging) await rm(staging, { recursive: true, force: true })
+      await rm(staging, { recursive: true, force: true })
     }
   }
 
@@ -518,8 +541,18 @@ export class EccCliRuntimeService {
     }
     const initArgs = projectInitArgs(request, requestedProjectRoot)
     // Validate the workspace transaction before initialization touches the project.
-    if (request.deriveFrom) workspaceCreateCommands(request, requestedProjectRoot)
-    else workspaceDraftArgs(request, requestedProjectRoot)
+    workspaceCreateRtlImport(request, requestedProjectRoot)
+    workspaceCreateCommands(request, requestedProjectRoot)
+    const projectExistedBeforeInit = initArgs
+      ? await stat(requestedProjectRoot).then(
+          () => true,
+          () => false,
+        )
+      : true
+    const entriesBeforeInit =
+      initArgs && projectExistedBeforeInit
+        ? new Set(await readdir(requestedProjectRoot).catch(() => []))
+        : null
     if (initArgs) await this.cli.run(initArgs)
     const projectRoot = await realpath(requestedProjectRoot)
     await stat(join(projectRoot, 'project.json')).catch((error) => {
@@ -528,30 +561,83 @@ export class EccCliRuntimeService {
       }
       throw error
     })
-    let drafted = false
-    if (!request.deriveFrom) {
-      const flow = requireRecord(request.workspaceSpec.flow)
+    const runCreation = async (): Promise<void> => {
+      const configPath = join(projectRoot, 'ecc.toml')
+      const manifestPath = join(projectRoot, 'project.json')
+      const rtlRoot = join(projectRoot, 'rtl')
+      const shouldRollbackExisting =
+        !request.deriveFrom && request.projectMode !== 'create'
+      const configBackup = shouldRollbackExisting
+        ? await readFile(configPath, 'utf-8').catch(() => null)
+        : null
+      const manifestBackup = shouldRollbackExisting
+        ? await readFile(manifestPath, 'utf-8').catch(() => null)
+        : null
+      const rtlImport = workspaceCreateRtlImport(request, projectRoot)
+      const rtlSnapshot =
+        shouldRollbackExisting && rtlImport
+          ? await snapshotRelativeFiles(rtlRoot)
+          : undefined
       try {
-        await this.cli.run(workspaceDraftArgs(request, projectRoot), { cwd: projectRoot })
-        drafted = true
-      } catch (error) {
-        if (!workspaceDraftUnsupported(error)) throw error
-        if (flow.removeSteps !== undefined || flow.maxParallelSteps !== undefined) {
-          throw new Error(
-            'Removing LEC checks or setting flow concurrency requires an ECC runtime with Workspace draft support.',
-          )
+        if (rtlImport) await this.cli.run(rtlImport, { cwd: projectRoot })
+        for (const args of workspaceCreateCommands(request, projectRoot)) {
+          await this.cli.run(args, { cwd: projectRoot })
         }
+      } catch (error) {
+        if (initArgs) {
+          if (!projectExistedBeforeInit) {
+            await rm(requestedProjectRoot, { recursive: true, force: true }).catch(
+              () => {},
+            )
+          } else if (entriesBeforeInit !== null) {
+            await removeNewDirectoryEntries(
+              requestedProjectRoot,
+              entriesBeforeInit,
+            ).catch(() => {})
+          }
+        } else if (shouldRollbackExisting) {
+          if (configBackup !== null) {
+            await writeFileAtomic(configPath, configBackup).catch(() => {})
+          }
+          if (manifestBackup !== null) {
+            await restoreProjectManifest(manifestPath, manifestBackup).catch(() => {})
+          }
+          if (rtlSnapshot !== undefined) {
+            await restoreRtlDirectory(rtlRoot, rtlSnapshot).catch(() => {})
+          }
+        }
+        throw error
       }
     }
-    if (!drafted) {
-      const rtlImport = workspaceCreateRtlImport(request, projectRoot)
-      if (rtlImport) await this.cli.run(rtlImport, { cwd: projectRoot })
-      for (const args of workspaceCreateCommands(request, projectRoot)) {
-        await this.cli.run(args, { cwd: projectRoot })
-      }
+    if (!request.deriveFrom && request.projectMode !== 'create') {
+      await this.withProjectCreateLock(projectRoot, runCreation)
+    } else {
+      await runCreation()
     }
     this.knownProjectRoots.add(await realpath(projectRoot))
     return await this.openWorkspace({ directory: request.targetDirectory })
+  }
+
+  private async withProjectCreateLock<T>(
+    projectRoot: string,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.projectCreateQueues.get(projectRoot) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolveLock) => {
+      release = resolveLock
+    })
+    const queued = previous.then(() => current)
+    this.projectCreateQueues.set(projectRoot, queued)
+    await previous
+    try {
+      return await task()
+    } finally {
+      release()
+      if (this.projectCreateQueues.get(projectRoot) === queued) {
+        this.projectCreateQueues.delete(projectRoot)
+      }
+    }
   }
 
   async openWorkspace(request: EccWorkspaceOpenRequest): Promise<EccWorkspaceOpenResult> {
@@ -2775,4 +2861,132 @@ async function waitFor(
     await new Promise((resolveWait) => setTimeout(resolveWait, 50))
   }
   throw new Error('Timed out waiting for ECC CLI process registration.')
+}
+
+async function preparePreviewStaging(
+  realProjectRoot: string,
+  staging: string,
+  workspaceId: string,
+): Promise<void> {
+  await copyFile(join(realProjectRoot, 'ecc.toml'), join(staging, 'ecc.toml'))
+  const rawManifest = await readFile(join(realProjectRoot, 'project.json'), 'utf-8')
+  const manifest = JSON.parse(rawManifest) as Record<string, unknown>
+  manifest.root_path = await realpath(staging)
+  await writeFile(
+    join(staging, 'project.json'),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    'utf-8',
+  )
+  for (const name of await readdir(realProjectRoot)) {
+    if (name === 'ecc.toml' || name === 'project.json') continue
+    const source = join(realProjectRoot, name)
+    const target = join(staging, name)
+    if (name === workspaceId) {
+      const info = await lstat(source)
+      if (
+        info.isDirectory() &&
+        !info.isSymbolicLink() &&
+        (await readdir(source)).length === 0
+      ) {
+        await mkdir(target)
+        continue
+      }
+    }
+    await symlink(source, target)
+  }
+}
+
+async function writeFileAtomic(filePath: string, content: string): Promise<void> {
+  const tempPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`
+  await writeFile(tempPath, content, 'utf-8')
+  try {
+    await rename(tempPath, filePath)
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
+async function restoreProjectManifest(
+  manifestPath: string,
+  manifestBackup: string,
+): Promise<void> {
+  const currentText = await readFile(manifestPath, 'utf-8').catch(() => null)
+  if (currentText === null) {
+    await writeFileAtomic(manifestPath, manifestBackup)
+    return
+  }
+  try {
+    const backup = JSON.parse(manifestBackup) as Record<string, unknown>
+    const current = JSON.parse(currentText) as Record<string, unknown>
+    if (
+      JSON.stringify(current.workspaces ?? []) === JSON.stringify(backup.workspaces ?? [])
+    ) {
+      await writeFileAtomic(manifestPath, manifestBackup)
+      return
+    }
+    const merged: Record<string, unknown> = { ...current }
+    if ('design_name' in backup) merged.design_name = backup.design_name
+    if ('base_design' in backup) merged.base_design = backup.base_design
+    await writeFileAtomic(manifestPath, `${JSON.stringify(merged, null, 2)}\n`)
+  } catch {
+    await writeFileAtomic(manifestPath, manifestBackup)
+  }
+}
+
+async function removeNewDirectoryEntries(
+  directory: string,
+  entriesBefore: Set<string>,
+): Promise<void> {
+  for (const name of await readdir(directory)) {
+    if (!entriesBefore.has(name)) {
+      await rm(join(directory, name), { recursive: true, force: true })
+    }
+  }
+}
+
+async function snapshotRelativeFiles(root: string): Promise<Set<string> | null> {
+  const exists = await stat(root).then(
+    (info) => info.isDirectory(),
+    () => false,
+  )
+  if (!exists) return null
+  const files = new Set<string>()
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const rel = prefix ? join(prefix, entry.name) : entry.name
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) await walk(full, rel)
+      else files.add(rel)
+    }
+  }
+  await walk(root, '')
+  return files
+}
+
+async function restoreRtlDirectory(
+  rtlRoot: string,
+  before: Set<string> | null,
+): Promise<void> {
+  if (before === null) {
+    await rm(rtlRoot, { recursive: true, force: true })
+    return
+  }
+  const prune = async (dir: string, prefix: string): Promise<boolean> => {
+    let empty = true
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const rel = prefix ? join(prefix, entry.name) : entry.name
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (await prune(full, rel)) await rm(full, { recursive: true, force: true })
+        else empty = false
+      } else if (!before.has(rel)) {
+        await unlink(full)
+      } else {
+        empty = false
+      }
+    }
+    return empty
+  }
+  await prune(rtlRoot, '')
 }
