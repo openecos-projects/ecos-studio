@@ -11,15 +11,17 @@
       @click.stop="toggle"
     >
       <i class="ri-progress-3-line" aria-hidden="true"></i>
-      <span
-        v-if="taskCount || attentionCount"
-        class="background-tasks-badge"
-        aria-hidden="true"
-      >
-        {{ taskCount ? (taskCount > 99 ? '99+' : taskCount) : '!' }}
-      </span>
+      <Transition name="motion-icon">
+        <span
+          v-if="taskCount || attentionCount"
+          class="background-tasks-badge motion-tabular"
+          aria-hidden="true"
+        >
+          {{ taskCount ? (taskCount > 99 ? '99+' : taskCount) : '!' }}
+        </span>
+      </Transition>
     </button>
-    <Transition name="background-tasks-popover">
+    <Transition name="motion-pop">
       <section
         v-if="open"
         class="background-tasks-popover"

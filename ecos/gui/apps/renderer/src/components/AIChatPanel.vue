@@ -14,24 +14,26 @@
     <p class="composer-sr-status" role="status" aria-live="polite">
       {{ statusLabel }}
     </p>
-    <div
-      v-if="currentOptimizationEpisode && optimizationStatusLabel"
-      class="agent-optimization-status"
-      :data-state="currentOptimizationEpisode.state"
-    >
-      <i
-        :class="
-          optimizationBusy
-            ? 'ri-loader-4-line agent-optimization-status__spinner'
-            : 'ri-sparkling-2-line'
-        "
-        aria-hidden="true"
-      ></i>
-      <div class="agent-optimization-status__copy">
-        <strong>{{ optimizationStatusLabel }}</strong>
-        <span v-if="optimizationStatusDetail">{{ optimizationStatusDetail }}</span>
+    <Transition name="motion-pop">
+      <div
+        v-if="currentOptimizationEpisode && optimizationStatusLabel"
+        class="agent-optimization-status"
+        :data-state="currentOptimizationEpisode.state"
+      >
+        <i
+          :class="
+            optimizationBusy
+              ? 'ri-loader-4-line agent-optimization-status__spinner'
+              : 'ri-sparkling-2-line'
+          "
+          aria-hidden="true"
+        ></i>
+        <div class="agent-optimization-status__copy">
+          <strong>{{ optimizationStatusLabel }}</strong>
+          <span v-if="optimizationStatusDetail">{{ optimizationStatusDetail }}</span>
+        </div>
       </div>
-    </div>
+    </Transition>
     <div
       ref="scrollContainerRef"
       class="custom-scrollbar agent-chat__scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3"
@@ -2976,9 +2978,9 @@ const handleKeyDown = (e: KeyboardEvent) => {
   text-align: left;
   cursor: pointer;
   transition:
-    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .empty-suggestion:hover,
@@ -3071,13 +3073,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 @media (prefers-reduced-motion: no-preference) {
   .agent-optimization-status__spinner {
-    animation: agent-optimization-spin 1s linear infinite;
-  }
-}
-
-@keyframes agent-optimization-spin {
-  to {
-    transform: rotate(1turn);
+    animation: motion-spin var(--motion-spin-duration) linear infinite;
   }
 }
 
@@ -3170,7 +3166,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 .interaction-dock__summary-chevron {
   color: var(--text-secondary);
   font-size: 1.125rem;
-  transition: transform 160ms ease-out;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .interaction-dock[open] .interaction-dock__summary {
@@ -3246,8 +3242,8 @@ const handleKeyDown = (e: KeyboardEvent) => {
   background: color-mix(in srgb, var(--bg-primary) 94%, var(--bg-secondary));
   box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 6%, transparent);
   transition:
-    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .composer-shell:focus-within {
@@ -3303,8 +3299,8 @@ const handleKeyDown = (e: KeyboardEvent) => {
   font-size: 0.875rem;
   cursor: pointer;
   transition:
-    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .stop-btn:hover:not(:disabled) {
@@ -3371,9 +3367,9 @@ const handleKeyDown = (e: KeyboardEvent) => {
   font-size: 0.9375rem;
   cursor: not-allowed;
   transition:
-    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .send-btn:hover:not(:disabled) {

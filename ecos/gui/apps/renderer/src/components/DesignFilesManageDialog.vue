@@ -1,20 +1,27 @@
 <template>
-  <div v-if="modelValue" class="design-files-dialog-overlay" @click.self="handleCancel">
-    <div class="design-files-dialog">
-      <div class="design-files-dialog-header">
-        <div>
-          <h3 class="text-lg font-semibold text-(--text-primary)">
-            Manage RTL Design Files
-          </h3>
-          <p class="mt-1 text-xs text-(--text-secondary)">
-            Browse folders or files, then use the transfer panel to add or remove RTL from
-            this workspace.
-          </p>
+  <Transition name="motion-modal">
+    <div v-if="modelValue" class="design-files-dialog-overlay" @click.self="handleCancel">
+      <div class="design-files-dialog">
+        <div class="design-files-dialog-header">
+          <div>
+            <h3 class="text-lg font-semibold text-(--text-primary)">
+              Manage RTL Design Files
+            </h3>
+            <p class="mt-1 text-xs text-(--text-secondary)">
+              Browse folders or files, then use the transfer panel to add or remove RTL from
+              this workspace.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="dialog-close"
+            title="Close"
+            aria-label="Close"
+            @click="handleCancel"
+          >
+            <i class="ri-close-line" aria-hidden="true"></i>
+          </button>
         </div>
-        <button type="button" class="dialog-close" @click="handleCancel">
-          <i class="ri-close-line"></i>
-        </button>
-      </div>
 
       <div class="design-files-dialog-body">
         <p v-if="loading" class="flex items-center gap-2 text-sm text-(--text-secondary)">
@@ -25,7 +32,7 @@
 
         <template v-else>
           <div
-            class="relative rounded-2xl border-2 border-dashed p-6 text-center transition-colors duration-200"
+            class="relative rounded-2xl border-2 border-dashed p-6 text-center transition-colors"
             :class="
               isDraggingFiles
                 ? 'border-(--accent-color) bg-(--accent-color)/5'
@@ -48,22 +55,25 @@
                 Browse individual HDL files or scan a design folder to populate the
                 transfer panel.
               </p>
-              <div class="relative">
+              <div ref="browseMenuRef" class="relative">
                 <button
                   type="button"
-                  class="inline-flex items-center gap-2 rounded-xl bg-(--accent-color) px-6 py-2.5 font-medium text-white hover:opacity-90"
+                  class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-6 py-2.5 font-medium text-white transition-opacity hover:opacity-90"
+                  :aria-expanded="showBrowseMenu"
                   @click="toggleBrowseMenu"
                 >
                   Browse
                   <i
-                    class="ri-arrow-down-s-line transition-transform duration-200"
-                    :class="{ 'rotate-180': showBrowseMenu }"
+                    class="ri-arrow-down-s-line motion-chevron-down"
+                    :class="{ 'is-open': showBrowseMenu }"
+                    aria-hidden="true"
                   ></i>
                 </button>
-                <div
-                  v-if="showBrowseMenu"
-                  class="absolute top-[calc(100%+0.5rem)] left-1/2 z-20 w-56 -translate-x-1/2 overflow-hidden rounded-xl border border-(--border-color) bg-(--bg-primary) shadow-lg"
-                >
+                <Transition name="motion-pop">
+                  <div
+                    v-if="showBrowseMenu"
+                    class="absolute top-[calc(100%+0.5rem)] left-1/2 z-20 w-56 -translate-x-1/2 overflow-hidden rounded-xl border border-(--border-color) bg-(--bg-primary) shadow-lg"
+                  >
                   <button
                     type="button"
                     class="flex w-full items-center gap-2 px-4 py-3 text-left text-sm text-(--text-primary) hover:bg-(--bg-secondary)/60"
@@ -80,7 +90,8 @@
                     <i class="ri-folder-open-line text-yellow-500/80"></i>
                     Select design folder...
                   </button>
-                </div>
+                  </div>
+                </Transition>
               </div>
 
               <div
@@ -138,7 +149,7 @@
               <div
                 v-for="file in workingPaths"
                 :key="file"
-                class="group flex items-center justify-between rounded-xl border border-(--border-color) bg-(--bg-secondary)/30 px-4 py-3 transition-colors duration-200 hover:bg-(--bg-secondary)/60"
+                class="group flex items-center justify-between rounded-xl border border-(--border-color) bg-(--bg-secondary)/30 px-4 py-3 transition-colors hover:bg-(--bg-secondary)/60"
               >
                 <div class="flex min-w-0 items-center gap-3">
                   <i class="ri-file-code-line shrink-0 text-blue-500"></i>
@@ -222,7 +233,8 @@
         </div>
       </div>
     </div>
-  </div>
+    </div>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -591,9 +603,11 @@ async function handleSave() {
   }
 }
 
+const browseMenuRef = ref<HTMLElement | null>(null)
+
 function handleDocumentClick(event: MouseEvent) {
-  const target = event.target as HTMLElement | null
-  if (target?.closest('.relative')) {
+  const target = event.target as Node | null
+  if (target && browseMenuRef.value?.contains(target)) {
     return
   }
   closeBrowseMenu()

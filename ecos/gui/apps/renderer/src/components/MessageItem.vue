@@ -367,15 +367,15 @@
         >
           <div class="loading-dots flex gap-1">
             <span
-              class="h-2 w-2 animate-bounce rounded-full bg-current"
+              class="motion-decorative h-2 w-2 rounded-full bg-current"
               style="animation-delay: 0ms"
             ></span>
             <span
-              class="h-2 w-2 animate-bounce rounded-full bg-current"
+              class="motion-decorative h-2 w-2 rounded-full bg-current"
               style="animation-delay: 150ms"
             ></span>
             <span
-              class="h-2 w-2 animate-bounce rounded-full bg-current"
+              class="motion-decorative h-2 w-2 rounded-full bg-current"
               style="animation-delay: 300ms"
             ></span>
           </div>
@@ -390,8 +390,8 @@
               <i class="ri-error-warning-line"></i>
             </span>
             <div>
-              <strong>Quick Start 未启动</strong>
-              <span>资源预检失败</span>
+              <strong>Quick Start Didn't Start</strong>
+              <span>Resource preflight failed</span>
             </div>
           </header>
           <ul class="quick-start-preflight-error__detail" aria-live="polite">
@@ -403,20 +403,21 @@
             v-if="quickStartPreflightDetail"
             class="quick-start-preflight-error__hint"
           >
-            <summary>查看检查详情</summary>
+            <summary>View check details</summary>
             <p class="mt-1 wrap-anywhere whitespace-pre-wrap">
               {{ quickStartPreflightDetail }}
             </p>
           </details>
           <p class="quick-start-preflight-error__hint">
-            请在 Resource Manager 安装或修复所需的工具、PDK 和 MPC，再重新检查。
+            Install or repair the required tools, PDK, and MPC in Resource Manager, then
+            check again.
           </p>
           <div class="mt-3 flex flex-wrap gap-x-3 gap-y-2 text-xs">
             <RouterLink
               :to="{ name: 'PluginTools' }"
               class="text-(--accent-color) underline"
             >
-              打开 Resource Manager
+              Open Resource Manager
             </RouterLink>
             <button
               v-if="canRetryQuickStart"
@@ -424,7 +425,7 @@
               class="text-(--accent-color) underline"
               @click="$emit('retry-quick-start')"
             >
-              重新检查并启动
+              Re-check &amp; Start
             </button>
           </div>
         </section>
@@ -445,7 +446,7 @@
         <!-- 流式加载时显示光标 -->
         <span
           v-if="message.status === 'loading' && message.content"
-          class="streaming-cursor ml-0.5 inline-block h-4 w-2 animate-pulse bg-current"
+          class="streaming-cursor motion-decorative ml-0.5 inline-block h-4 w-2 animate-pulse bg-current"
         ></span>
       </div>
     </div>
@@ -1095,9 +1096,9 @@ function csvRows(content: string): string[][] {
   opacity: 0;
   transform: translateY(-2px);
   transition:
-    opacity 0.15s ease,
-    transform 0.15s ease,
-    background-color 0.15s ease;
+    opacity var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .group:hover .image-fs-overlay-btn,

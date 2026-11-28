@@ -256,14 +256,9 @@ const fullIssuesModel = computed<StaCriticalPathsModel | null>(() => {
 }
 
 .sta-issues-state .spin {
-  animation: sta-issues-spin 1s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
-@keyframes sta-issues-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 </style>
 
 <!-- Dialog teleports to body; keep maximize layout rules unscoped. -->

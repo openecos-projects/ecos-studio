@@ -925,12 +925,7 @@ button:disabled {
 }
 
 .spin {
-  animation: spin 0.8s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 </style>

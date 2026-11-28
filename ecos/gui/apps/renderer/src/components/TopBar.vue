@@ -11,6 +11,9 @@
       <div class="menu-items" ref="menuBarRef">
         <div v-for="menu in menus" :key="menu.label" class="menu-wrapper">
           <button
+            type="button"
+            aria-haspopup="menu"
+            :aria-expanded="activeMenu === menu.action"
             @click="toggleMenu(menu.action)"
             @mouseenter="handleMenuHover(menu.action)"
             class="menu-btn"
@@ -19,7 +22,7 @@
             {{ menu.label }}
           </button>
           <!-- 下拉菜单 -->
-          <Transition name="dropdown">
+          <Transition name="motion-pop">
             <div v-if="activeMenu === menu.action && menu.children" class="dropdown-menu">
               <template v-for="(item, idx) in menu.children" :key="idx">
                 <div v-if="item.separator" class="dropdown-separator" />
@@ -110,23 +113,40 @@
       <ShutdownStatusButton />
       <NotificationCenter />
       <button
+        type="button"
         @click="toggleTheme"
         class="window-btn theme-btn"
         :title="isDark ? 'Switch to light theme' : 'Switch to dark theme'"
+        :aria-label="isDark ? 'Switch to light theme' : 'Switch to dark theme'"
       >
-        <i :class="isDark ? 'ri-sun-line' : 'ri-moon-line'" class="text-base"></i>
+        <Transition name="motion-icon-rotate" mode="out-in">
+          <i
+            :key="isDark ? 'sun' : 'moon'"
+            :class="isDark ? 'ri-sun-line' : 'ri-moon-line'"
+            class="text-base"
+            aria-hidden="true"
+          ></i>
+        </Transition>
       </button>
       <template v-if="!overlayVisible">
         <!-- 最小化 -->
-        <button @click="handleMinimize" class="window-btn" aria-label="Minimize window">
+        <button
+          type="button"
+          @click="handleMinimize"
+          class="window-btn"
+          title="Minimize"
+          aria-label="Minimize window"
+        >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <rect x="2" y="5.5" width="8" height="1" fill="currentColor" />
           </svg>
         </button>
         <!-- 最大化 / 还原 -->
         <button
+          type="button"
           @click="handleMaximize"
           class="window-btn"
+          :title="isMaximized ? 'Restore' : 'Maximize'"
           :aria-label="isMaximized ? 'Restore window' : 'Maximize window'"
         >
           <!-- 最大化：单框 -->
@@ -171,8 +191,10 @@
         </button>
         <!-- 关闭 -->
         <button
+          type="button"
           @click="handleClose"
           class="window-btn window-btn-close"
+          title="Close"
           aria-label="Close window"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -188,7 +210,7 @@
     </div>
   </div>
   <Teleport to="body">
-    <Transition name="dropdown">
+    <Transition name="motion-pop">
       <div
         v-if="quickMenuOpen && isWorkspaceRoute"
         class="quick-dropdown-menu"
@@ -360,7 +382,7 @@ const editMenu = computed<Menu>(() => ({
   action: 'edit',
   children: [
     {
-      label: 'Config',
+      label: 'Step Configuration…',
       icon: 'ri-settings-3-line',
       event: 'step-config',
       disabled: !canOpenStepConfig.value,
@@ -741,8 +763,8 @@ const handleClose = async () => {
   align-items: center;
   justify-content: center;
   transition:
-    color 0.15s,
-    background-color 0.15s;
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard);
   border-radius: 4px;
 }
 
@@ -786,7 +808,7 @@ const handleClose = async () => {
   border-radius: 5px;
   cursor: pointer;
   gap: 10px;
-  transition: background-color 0.12s;
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-standard);
   text-align: left;
 }
 
@@ -819,7 +841,7 @@ const handleClose = async () => {
   width: 18px;
   text-align: center;
   flex-shrink: 0;
-  transition: color 0.12s;
+  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .item-label {
@@ -831,20 +853,20 @@ const handleClose = async () => {
   color: var(--text-secondary);
   opacity: 0.6;
   flex-shrink: 0;
-  transition: color 0.12s;
+  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 /* 下拉菜单过渡动画 */
 .dropdown-enter-active {
   transition:
-    opacity 0.15s ease,
-    transform 0.15s ease;
+    opacity var(--motion-duration-fast) var(--motion-ease-enter),
+    transform var(--motion-duration-fast) var(--motion-ease-enter);
 }
 
 .dropdown-leave-active {
   transition:
-    opacity 0.1s ease,
-    transform 0.1s ease;
+    opacity var(--motion-duration-instant) var(--motion-ease-exit),
+    transform var(--motion-duration-instant) var(--motion-ease-exit);
 }
 
 .dropdown-enter-from {
@@ -951,8 +973,8 @@ const handleClose = async () => {
   font-size: 13px;
   text-align: left;
   transition:
-    background-color 0.12s,
-    color 0.12s;
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .quick-dropdown-item:hover {
@@ -985,8 +1007,8 @@ const handleClose = async () => {
   cursor: pointer;
   color: var(--text-secondary);
   transition:
-    background-color 0.15s,
-    color 0.15s;
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .window-btn:hover {

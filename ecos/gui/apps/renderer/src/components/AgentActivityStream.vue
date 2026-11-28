@@ -187,7 +187,7 @@ watch(hasNotice, (unavailable) => {
 
 .activity-stream__spinner {
   color: var(--accent-color);
-  animation: activity-spin 900ms linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 .activity-stream__error-icon {
@@ -197,7 +197,7 @@ watch(hasNotice, (unavailable) => {
 .activity-stream__chevron {
   flex: 0 0 auto;
   color: color-mix(in srgb, var(--text-secondary) 65%, transparent);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .activity-stream__chevron.is-open {
@@ -232,12 +232,6 @@ watch(hasNotice, (unavailable) => {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
-}
-
-@keyframes activity-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

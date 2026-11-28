@@ -5,14 +5,18 @@
   >
     <router-link
       :to="workspaceStageLink('home')"
-      class="group relative mb-1 flex w-full min-w-0 flex-col items-center justify-center px-1 py-4 transition-all"
+      class="group relative mb-1 flex w-full min-w-0 flex-col items-center justify-center px-1 py-4 transition-colors"
       :class="[
         currentStage === 'home' ? 'text-(--accent-color)' : 'text-(--text-secondary)',
       ]"
     >
       <span
-        v-if="currentStage === 'home'"
-        class="absolute top-2 bottom-2 left-0 w-1 rounded-r-full bg-(--accent-color) shadow-[0_0_10px_var(--accent-color)]"
+        class="absolute top-2 bottom-2 left-0 w-1 origin-center rounded-r-full bg-(--accent-color) transition-[opacity,transform] duration-fast ease-enter"
+        :class="
+          currentStage === 'home'
+            ? 'scale-y-100 opacity-100 shadow-[0_0_10px_var(--accent-color)]'
+            : 'scale-y-40 opacity-0'
+        "
         aria-hidden="true"
       />
 
@@ -28,7 +32,7 @@
     </router-link>
     <button
       type="button"
-      class="group relative mb-1 flex w-full min-w-0 cursor-pointer flex-col items-center justify-center px-1 py-4 text-(--text-secondary) transition-all"
+      class="group relative mb-1 flex w-full min-w-0 cursor-pointer flex-col items-center justify-center px-1 py-4 text-(--text-secondary) transition-colors"
       aria-haspopup="dialog"
       @click="showMetrics = true"
     >
@@ -46,14 +50,18 @@
       v-for="stage in insightStages"
       :key="stage.id"
       :to="workspaceStageLink(stage.id)"
-      class="group relative mb-1 flex w-full min-w-0 flex-col items-center justify-center px-1 py-4 transition-all"
+      class="group relative mb-1 flex w-full min-w-0 flex-col items-center justify-center px-1 py-4 transition-colors"
       :class="[
         currentStage === stage.id ? 'text-(--accent-color)' : 'text-(--text-secondary)',
       ]"
     >
       <span
-        v-if="currentStage === stage.id"
-        class="absolute top-2 bottom-2 left-0 w-1 rounded-r-full bg-(--accent-color) shadow-[0_0_10px_var(--accent-color)]"
+        class="absolute top-2 bottom-2 left-0 w-1 origin-center rounded-r-full bg-(--accent-color) transition-[opacity,transform] duration-fast ease-enter"
+        :class="
+          currentStage === stage.id
+            ? 'scale-y-100 opacity-100 shadow-[0_0_10px_var(--accent-color)]'
+            : 'scale-y-40 opacity-0'
+        "
         aria-hidden="true"
       />
 

@@ -59,7 +59,7 @@
       <span v-else><i class="ri-image-2-line" aria-hidden="true" /> No layout</span>
     </button>
     <div class="step-checks">
-      <span :class="`check-${step.checkState}`" :title="`Checklist: ${step.checkState}`">
+      <span :class="`check-${step.checkState}`" :title="`Checklist: ${checkStateLabel}`">
         <i
           :class="
             step.checkState === 'passed'
@@ -70,10 +70,11 @@
           "
           aria-hidden="true"
         />
-        {{ step.checkState }}
+        {{ checkStateLabel }}
       </span>
       <button
         type="button"
+        :title="`${step.label} checklist details`"
         :aria-label="`${step.label} checklist details`"
         @click="$emit('checklist', step)"
       >
@@ -83,12 +84,18 @@
     <footer>
       <button
         type="button"
+        :title="`${step.label} reports`"
         :aria-label="`${step.label} reports`"
         @click="$emit('reports', step)"
       >
         Reports
       </button>
-      <button type="button" :aria-label="`${step.label} log`" @click="$emit('log', step)">
+      <button
+        type="button"
+        :title="`${step.label} log`"
+        :aria-label="`${step.label} log`"
+        @click="$emit('log', step)"
+      >
         Log
       </button>
     </footer>
@@ -106,6 +113,20 @@ import type { DashboardFlowStep } from './flowDashboardData'
 import { isUsableLayoutThumbnail } from './layoutThumbnail'
 
 const props = defineProps<{ step: DashboardFlowStep; waiting?: boolean }>()
+const checkStateLabel = computed(() => {
+  switch (props.step.checkState) {
+    case 'passed':
+      return 'Passed'
+    case 'warning':
+      return 'Warning'
+    case 'blocked':
+      return 'Blocked'
+    case 'unavailable':
+      return 'No checks'
+    default:
+      return props.step.checkState
+  }
+})
 const executionLabel = computed(() => {
   if (props.step.status !== 'queued') return statusLabel(props.step.status)
   return props.waiting ? 'Waiting' : 'Not started'
@@ -151,9 +172,12 @@ const layoutTitle = computed(() => {
   color: var(--text-primary);
   font-size: 12px;
   transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    box-shadow 160ms ease;
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    border-color var(--motion-duration-instant) var(--motion-ease-standard),
+    transform var(--motion-duration-fast) var(--motion-ease-spring);
+}
+.flow-step-card:hover {
+  transform: translateY(-2px);
 }
 header {
   flex: 0 0 24px;

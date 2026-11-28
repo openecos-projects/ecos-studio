@@ -1,5 +1,5 @@
 <template>
-  <Transition name="home-agent-drawer">
+  <Transition name="motion-drawer-right">
     <aside
       v-if="homeAgentOpen"
       class="home-agent-drawer"
@@ -73,20 +73,20 @@ const { panelWidthStyle, onResizePointerDown } = useAgentPanelResize(viewportRef
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 3px;
-  width: 1px;
-  background: transparent;
+  left: 2px;
+  width: 2px;
+  background: var(--accent-color);
+  opacity: 0;
+  transform: scaleX(0.5);
   transition:
-    background-color 120ms ease,
-    width 120ms ease,
-    left 120ms ease;
+    opacity var(--motion-duration-instant) var(--motion-ease-standard),
+    transform var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .agent-panel-resize-handle:hover::before,
 :global(body.agent-panel-resizing) .agent-panel-resize-handle::before {
-  left: 2px;
-  width: 2px;
-  background: var(--accent-color);
+  opacity: 1;
+  transform: scaleX(1);
 }
 
 .home-agent-drawer__body {
@@ -103,18 +103,5 @@ const { panelWidthStyle, onResizePointerDown } = useAgentPanelResize(viewportRef
   flex: 1;
   flex-direction: column;
   overflow: hidden;
-}
-
-.home-agent-drawer-enter-active,
-.home-agent-drawer-leave-active {
-  transition:
-    transform 0.18s ease,
-    opacity 0.18s ease;
-}
-
-.home-agent-drawer-enter-from,
-.home-agent-drawer-leave-to {
-  transform: translateX(12px);
-  opacity: 0;
 }
 </style>

@@ -5,7 +5,7 @@
     <!-- 返回按钮 -->
     <button
       @click="goBack"
-      class="absolute top-6 left-6 z-20 flex cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-3 py-2 text-sm text-(--text-secondary) transition-all duration-200 hover:border-(--accent-color) hover:text-(--accent-color)"
+      class="absolute top-6 left-6 z-20 flex cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-3 py-2 text-sm text-(--text-secondary) transition hover:border-(--accent-color) hover:text-(--accent-color)"
     >
       <i class="ri-arrow-left-line"></i>
       <span>Back to ECOS</span>
@@ -28,8 +28,9 @@
       <!-- 操作按钮 -->
       <div class="mb-16 flex gap-5">
         <button
+          type="button"
           @click="handleOpenProject"
-          class="group flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:scale-[1.02] hover:border-(--accent-color) hover:bg-(--bg-sidebar) hover:shadow-(--accent-color)/5 hover:shadow-lg"
+          class="group flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-[color,background-color,border-color,transform] duration-fast ease-standard hover:-translate-y-0.5 hover:border-(--accent-color) hover:bg-(--bg-sidebar) active:translate-y-0"
         >
           <div
             class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
@@ -42,8 +43,9 @@
         </button>
 
         <button
+          type="button"
           @click="openWizard"
-          class="group flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:scale-[1.02] hover:border-(--accent-color) hover:bg-(--bg-sidebar) hover:shadow-(--accent-color)/5 hover:shadow-lg"
+          class="group flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-[color,background-color,border-color,transform] duration-fast ease-standard hover:-translate-y-0.5 hover:border-(--accent-color) hover:bg-(--bg-sidebar) active:translate-y-0"
         >
           <div
             class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
@@ -97,7 +99,7 @@
           <div
             v-for="project in displayedProjects"
             :key="project.id"
-            class="group flex w-full items-center justify-between rounded-xl border bg-(--bg-secondary) px-5 py-4 text-left transition-all duration-200"
+            class="group flex w-full items-center justify-between rounded-xl border bg-(--bg-secondary) px-5 py-4 text-left transition"
             :class="
               project.workspaceRecognized === false
                 ? 'cursor-default border-(--border-color) opacity-55'
@@ -190,9 +192,11 @@
                 {{ formatDate(project.lastOpened) }}
               </span>
               <button
+                type="button"
                 @click.stop="handleRemoveRecent(project.id)"
-                class="cursor-pointer rounded-lg p-1.5 opacity-0 transition-all group-hover:opacity-100 hover:bg-red-500/10"
+                class="cursor-pointer rounded-lg p-1.5 opacity-45 transition-[color,background-color,opacity] duration-fast group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-red-500/10"
                 title="Remove from list"
+                aria-label="Remove from list"
               >
                 <i
                   class="ri-close-line text-sm text-(--text-secondary) hover:text-red-500"

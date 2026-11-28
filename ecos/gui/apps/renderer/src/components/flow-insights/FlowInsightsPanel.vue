@@ -333,14 +333,8 @@ watch(
   min-height: 0;
 }
 
-@keyframes flow-insights-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .flow-insights-loading .spin {
-  animation: flow-insights-spin 1s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 </style>
 

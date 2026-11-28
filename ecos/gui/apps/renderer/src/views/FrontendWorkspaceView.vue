@@ -50,8 +50,18 @@
           <i :class="runBusy ? 'ri-stop-circle-line' : 'ri-play-circle-line'"></i>
           {{ runBusy ? `Cancel ${runPhaseDisplayLabel(runPhase)}` : 'Run' }}
         </button>
-        <button type="button" class="refresh-btn" :disabled="loading" @click="refresh">
-          <i :class="loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'"></i>
+        <button
+          type="button"
+          class="refresh-btn"
+          title="Refresh step"
+          aria-label="Refresh step"
+          :disabled="loading"
+          @click="refresh"
+        >
+          <i
+            :class="loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'"
+            aria-hidden="true"
+          ></i>
         </button>
       </div>
     </div>
@@ -283,35 +293,40 @@
                 <div
                   v-if="simSuite === 'cpu_tests' && simCpuMode === 'selected'"
                   class="cpu-case-picker-shell"
+                  @keydown.esc.stop="cpuCasePickerOpen = false"
                 >
                   <span class="cpu-case-picker-label">Cases</span>
                   <button
                     type="button"
                     class="cpu-case-dropdown"
+                    :aria-expanded="cpuCasePickerOpen"
                     :disabled="runBusy"
                     @click="cpuCasePickerOpen = !cpuCasePickerOpen"
                   >
                     <span>{{ cpuCaseSelectionLabel }}</span>
                     <i
-                      class="ri-arrow-down-s-line"
-                      :class="{ open: cpuCasePickerOpen }"
+                      class="ri-arrow-down-s-line motion-chevron-down"
+                      :class="{ open: cpuCasePickerOpen, 'is-open': cpuCasePickerOpen }"
+                      aria-hidden="true"
                     ></i>
                   </button>
-                  <div v-if="cpuCasePickerOpen" class="case-picker dropdown">
-                    <button
-                      v-for="name in availableCpuTests"
-                      :key="name"
-                      type="button"
-                      class="case-chip"
-                      :class="{ active: selectedCpuCases.includes(name) }"
-                      @click="toggleCpuCase(name)"
-                    >
-                      {{ name }}
-                    </button>
-                    <span v-if="!availableCpuTests.length" class="case-picker-empty"
-                      >Run Prepare to load CPU tests.</span
-                    >
-                  </div>
+                  <Transition name="motion-pop">
+                    <div v-if="cpuCasePickerOpen" class="case-picker dropdown">
+                      <button
+                        v-for="name in availableCpuTests"
+                        :key="name"
+                        type="button"
+                        class="case-chip"
+                        :class="{ active: selectedCpuCases.includes(name) }"
+                        @click="toggleCpuCase(name)"
+                      >
+                        {{ name }}
+                      </button>
+                      <span v-if="!availableCpuTests.length" class="case-picker-empty"
+                        >Run Prepare to load CPU tests.</span
+                      >
+                    </div>
+                  </Transition>
                 </div>
               </div>
               <button
@@ -5939,7 +5954,7 @@ button:disabled {
   height: 6px !important;
   cursor: row-resize;
   background: transparent;
-  transition: background-color 0.14s ease;
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .frontend-resizable-splitter :deep(.p-splitter-gutter)::after {
@@ -5949,8 +5964,8 @@ button:disabled {
   background: var(--border-color);
   content: '';
   transition:
-    background 0.14s ease,
-    opacity 0.14s ease;
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .frontend-resizable-splitter :deep(.p-splitter-gutter:hover)::after,
@@ -6409,7 +6424,7 @@ button:disabled {
 }
 
 .cpu-case-dropdown i {
-  transition: transform 0.15s ease;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .cpu-case-dropdown i.open {
@@ -8541,8 +8556,8 @@ button:disabled {
   transform: translateX(-50%);
   opacity: 0;
   transition:
-    opacity 0.12s ease,
-    background 0.12s ease;
+    opacity var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .console-resizer:hover::after,

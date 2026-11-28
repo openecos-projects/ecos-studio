@@ -164,7 +164,7 @@ function selectNode(id: string): void {
   overflow: hidden;
   padding: 3px 1px 5px;
   position: relative;
-  transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .flow-status-node::before,

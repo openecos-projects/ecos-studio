@@ -1,10 +1,11 @@
 <template>
-  <section
-    v-show="expanded"
-    ref="terminalPanel"
-    class="ecos-terminal-panel"
-    aria-label="Terminal"
-  >
+  <Transition name="motion-drawer-bottom">
+    <section
+      v-show="expanded"
+      ref="terminalPanel"
+      class="ecos-terminal-panel"
+      aria-label="Terminal"
+    >
     <div
       class="terminal-resize-handle"
       aria-hidden="true"
@@ -37,9 +38,10 @@
           type="button"
           title="Terminal Profiles"
           aria-label="Terminal Profiles"
+          :aria-expanded="showProfilesMenu"
           @click.stop="toggleProfilesMenu"
         >
-          <i class="ri-arrow-down-s-line" aria-hidden="true"></i>
+          <i class="ri-arrow-down-s-line motion-chevron-down" aria-hidden="true"></i>
         </button>
         <button
           class="terminal-icon-button"
@@ -72,27 +74,31 @@
         >
           <i class="ri-close-line" aria-hidden="true"></i>
         </button>
-        <div v-if="showProfilesMenu" class="terminal-menu terminal-profile-menu">
-          <button
-            type="button"
-            class="terminal-menu-item"
-            @click="createAndActivateTerminal"
-          >
-            Default shell
-          </button>
-        </div>
-        <div v-if="showMoreMenu" class="terminal-menu terminal-more-menu">
-          <button
-            type="button"
-            class="terminal-menu-item"
-            @click="toggleMaximizeFromMenu"
-          >
-            {{ maximized ? 'Restore Panel' : 'Maximize Panel' }}
-          </button>
-          <button type="button" class="terminal-menu-item" @click="closePanel">
-            Close Panel
-          </button>
-        </div>
+        <Transition name="motion-pop">
+          <div v-if="showProfilesMenu" class="terminal-menu terminal-profile-menu">
+            <button
+              type="button"
+              class="terminal-menu-item"
+              @click="createAndActivateTerminal"
+            >
+              Default shell
+            </button>
+          </div>
+        </Transition>
+        <Transition name="motion-pop">
+          <div v-if="showMoreMenu" class="terminal-menu terminal-more-menu">
+            <button
+              type="button"
+              class="terminal-menu-item"
+              @click="toggleMaximizeFromMenu"
+            >
+              {{ maximized ? 'Restore Panel' : 'Maximize Panel' }}
+            </button>
+            <button type="button" class="terminal-menu-item" @click="closePanel">
+              Close Panel
+            </button>
+          </div>
+        </Transition>
       </div>
     </div>
     <div ref="terminalBody" class="terminal-body">
@@ -157,7 +163,8 @@
         </div>
       </div>
     </div>
-  </section>
+    </section>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -1039,15 +1046,18 @@ watch(
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 4px;
-  width: 1px;
+  left: 3px;
+  width: 2px;
   background: var(--border-color);
+  transform: scaleX(0.5);
+  transition:
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    transform var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .terminal-session-resize-handle:hover::before,
 :global(body.terminal-session-list-resizing) .terminal-session-resize-handle::before {
-  left: 3px;
-  width: 2px;
+  transform: scaleX(1);
   background: var(--accent-color);
 }
 
@@ -1059,6 +1069,7 @@ watch(
   align-items: center;
   background: transparent;
   color: var(--text-primary);
+  transition: background-color var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .terminal-session-item::before {
@@ -1130,6 +1141,9 @@ watch(
   color: var(--text-primary);
   opacity: 0;
   pointer-events: none;
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-enter),
+    background-color var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .terminal-session-item:hover,

@@ -25,7 +25,7 @@
               <div class="qor-overview">
                 <div class="qor-score-hero" :class="`is-${qorScoreTone}`">
                   <span>QoR v3 score</span>
-                  <div>
+                  <div class="motion-tabular">
                     <strong>{{ qorScoreValue }}</strong>
                     <small v-if="qorScoreValue !== 'NR'">/ 100</small>
                   </div>
@@ -59,7 +59,7 @@
                     <strong class="status-summary-title">{{ checklistTitle }}</strong>
                     <p :title="checklistSummaryLabel">{{ checklistSummaryLabel }}</p>
                   </div>
-                  <dl class="status-count-list">
+                  <dl class="status-count-list motion-tabular">
                     <div v-if="checklistSummary.total" class="is-pass">
                       <dt>Passing</dt>
                       <dd>{{ checklistSummary.passed }}/{{ checklistSummary.total }}</dd>
@@ -739,7 +739,7 @@ async function openLayoutThumbnail(
 }
 
 .layout-thumbnail-cell i {
-  animation: layout-thumbnail-spin 0.8s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
   align-self: center;
   background: color-mix(in srgb, var(--bg-primary) 84%, transparent);
   border-radius: 50%;
@@ -759,12 +759,6 @@ async function openLayoutThumbnail(
   padding-top: 4%;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@keyframes layout-thumbnail-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .dashboard-empty {

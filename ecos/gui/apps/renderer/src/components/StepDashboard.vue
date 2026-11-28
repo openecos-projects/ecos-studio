@@ -76,7 +76,7 @@
                 </dl>
                 <div v-else class="config-summary-state">
                   <i class="ri-file-search-line" aria-hidden="true" />
-                  <span>N/A</span>
+                  <span>No editable configuration for this step</span>
                 </div>
               </div>
               <button
@@ -94,16 +94,15 @@
 
         <section class="step-dashboard-card checklist-card">
           <header class="step-dashboard-header">
-            <div>
+            <div title="Source: checklist.json">
               <i class="ri-list-check-3" aria-hidden="true" />
               <h2>Checklist</h2>
             </div>
-            <span class="dashboard-muted">checklist.json</span>
           </header>
           <div v-if="!data.checklist.total" class="checklist-empty-state">
-            <i class="ri-checkbox-circle-line" aria-hidden="true" />
+            <i class="ri-file-list-3-line" aria-hidden="true" />
             <strong>No Checklist Data</strong>
-            <span>Check Passed</span>
+            <span>Run this step to generate checklist results.</span>
           </div>
           <div v-else class="step-status-card-content">
             <StatusPieChart

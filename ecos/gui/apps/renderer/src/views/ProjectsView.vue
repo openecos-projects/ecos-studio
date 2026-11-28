@@ -20,11 +20,15 @@
           :title="isDialogMaximized ? 'Restore' : 'Maximize'"
           @click="toggleDialogMaximized"
         >
-          <i
-            :class="
-              isDialogMaximized ? 'ri-collapse-diagonal-line' : 'ri-expand-diagonal-line'
-            "
-          ></i>
+          <Transition name="motion-icon" mode="out-in">
+            <i
+              :key="isDialogMaximized ? 'restore' : 'max'"
+              :class="
+                isDialogMaximized ? 'ri-collapse-diagonal-line' : 'ri-expand-diagonal-line'
+              "
+              aria-hidden="true"
+            ></i>
+          </Transition>
         </button>
         <button
           type="button"
@@ -57,13 +61,26 @@
           <div class="project-list-panel" aria-label="Projects">
             <div class="project-list-toolbar">
               <div class="resource-search sidebar-search">
-                <i class="ri-search-line"></i>
+                <i class="ri-search-line" aria-hidden="true"></i>
                 <input
                   v-model="searchQuery"
                   type="text"
                   aria-label="Search projects or workspaces"
                   placeholder="Search project or workspace"
+                  @keydown.esc.stop="searchQuery = ''"
                 />
+                <Transition name="motion-icon">
+                  <button
+                    v-if="searchQuery"
+                    type="button"
+                    class="sidebar-search-clear"
+                    title="Clear search"
+                    aria-label="Clear search"
+                    @click="searchQuery = ''"
+                  >
+                    <i class="ri-close-circle-fill" aria-hidden="true"></i>
+                  </button>
+                </Transition>
               </div>
               <div class="project-list-actions">
                 <button
@@ -86,7 +103,34 @@
               </div>
             </div>
 
-            <div class="project-list" aria-label="Project list">
+            <div
+              v-if="showProjectTypeFilter"
+              class="project-type-filter"
+              role="group"
+              aria-label="Filter projects by type"
+            >
+              <button
+                v-for="option in projectTypeFilterOptions"
+                :key="option.value"
+                type="button"
+                class="project-type-filter-btn"
+                :class="{ active: projectTypeFilter === option.value }"
+                :aria-pressed="projectTypeFilter === option.value"
+                @click="projectTypeFilter = option.value"
+              >
+                <span>{{ option.label }}</span>
+                <span class="project-type-filter-count motion-tabular">{{
+                  option.count
+                }}</span>
+              </button>
+            </div>
+
+            <TransitionGroup
+              name="motion-list"
+              tag="div"
+              class="project-list"
+              aria-label="Project list"
+            >
               <article
                 v-for="project in visibleProjectCards"
                 :key="project.source.id"
@@ -116,11 +160,8 @@
                     @click="toggleProjectWorkspaceList(project.model.id)"
                   >
                     <i
-                      :class="
-                        projectWorkspaceListExpanded(project.model.id)
-                          ? 'ri-arrow-down-s-line'
-                          : 'ri-arrow-right-s-line'
-                      "
+                      class="ri-arrow-right-s-line motion-chevron"
+                      :class="{ 'is-open': projectWorkspaceListExpanded(project.model.id) }"
                       aria-hidden="true"
                     ></i>
                   </button>
@@ -178,42 +219,45 @@
                     >
                       <i class="ri-more-2-fill" aria-hidden="true"></i>
                     </button>
-                    <div
-                      v-if="projectActionMenuId === project.model.id"
-                      class="row-action-menu"
-                      :class="{
-                        'row-action-menu--above': rowActionMenuPlacement === 'above',
-                      }"
-                      role="group"
-                      :aria-label="`More actions for ${project.model.name}`"
-                    >
-                      <button
-                        type="button"
-                        class="row-action-menu-item"
-                        :disabled="mutationsDisabled"
-                        @click="importWorkspaceIntoProject(project.model)"
+                    <Transition name="motion-pop">
+                      <div
+                        v-if="projectActionMenuId === project.model.id"
+                        class="row-action-menu"
+                        :class="{
+                          'row-action-menu--above': rowActionMenuPlacement === 'above',
+                        }"
+                        role="group"
+                        :aria-label="`More actions for ${project.model.name}`"
                       >
-                        <i class="ri-file-add-line" aria-hidden="true"></i>
-                        <span>Import workspace</span>
-                      </button>
-                      <button
-                        v-if="project.model.projectType === 'backend'"
-                        type="button"
-                        class="row-action-menu-item"
-                        @click="checkProjectRegistration(project.source.path)"
-                      >
-                        <i class="ri-shield-check-line" aria-hidden="true"></i>
-                        <span>Check project</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="row-action-menu-item danger"
-                        @click="requestDeleteProject(project.source)"
-                      >
-                        <i class="ri-delete-bin-line" aria-hidden="true"></i>
-                        <span>Remove project</span>
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          class="row-action-menu-item"
+                          :disabled="mutationsDisabled"
+                          @click="importWorkspaceIntoProject(project.model)"
+                        >
+                          <i class="ri-file-add-line" aria-hidden="true"></i>
+                          <span>Import workspace</span>
+                        </button>
+                        <button
+                          v-if="project.model.projectType === 'backend'"
+                          type="button"
+                          class="row-action-menu-item"
+                          @click="checkProjectRegistration(project.source.path)"
+                        >
+                          <i class="ri-shield-check-line" aria-hidden="true"></i>
+                          <span>Check project</span>
+                        </button>
+                        <div class="row-action-menu-divider" aria-hidden="true"></div>
+                        <button
+                          type="button"
+                          class="row-action-menu-item danger"
+                          @click="requestDeleteProject(project.source)"
+                        >
+                          <i class="ri-link-unlink" aria-hidden="true"></i>
+                          <span>Remove project</span>
+                        </button>
+                      </div>
+                    </Transition>
                   </div>
                 </div>
 
@@ -263,12 +307,14 @@
                           project.model.id === selectedProjectId &&
                           workspace.id === selectedWorkspaceId
                         "
+                        title="Click to inspect · Double-click to open"
                         @click="selectWorkspace(project.model.id, workspace.id)"
+                        @dblclick="openWorkspace(project.model, workspace)"
                       >
                         <span class="workspace-tree-copy">
                           <strong>{{ workspace.id }}</strong>
                           <small
-                            >{{ workspace.startStep }} -> {{ workspace.endStep }}</small
+                            >{{ workspace.startStep }} → {{ workspace.endStep }}</small
                           >
                           <em v-if="workspace.sourceWorkspaceId"
                             >from {{ workspace.sourceWorkspaceId }} /
@@ -328,114 +374,127 @@
                         >
                           <i class="ri-more-2-fill" aria-hidden="true"></i>
                         </button>
-                        <div
-                          v-if="
-                            workspaceTargetMatches(
-                              workspaceActionMenuTarget,
-                              project.model.id,
-                              workspace.id,
-                            )
-                          "
-                          class="row-action-menu"
-                          :class="{
-                            'row-action-menu--above': rowActionMenuPlacement === 'above',
-                          }"
-                          role="group"
-                          :aria-label="`More actions for ${workspace.id}`"
-                        >
-                          <button
-                            v-if="project.model.projectType === 'backend'"
-                            type="button"
-                            class="row-action-menu-item workspace-flow-trigger"
-                            @click="
-                              toggleWorkspaceFlowPopover(project.model.id, workspace.id)
+                        <Transition name="motion-pop">
+                          <div
+                            v-if="
+                              workspaceTargetMatches(
+                                workspaceActionMenuTarget,
+                                project.model.id,
+                                workspace.id,
+                              )
                             "
+                            class="row-action-menu"
+                            :class="{
+                              'row-action-menu--above':
+                                rowActionMenuPlacement === 'above',
+                            }"
+                            role="group"
+                            :aria-label="`More actions for ${workspace.id}`"
                           >
-                            <i class="ri-git-branch-line" aria-hidden="true"></i>
-                            <span>Create from output</span>
-                          </button>
-                          <button
-                            type="button"
-                            class="row-action-menu-item danger"
-                            :disabled="mutationsDisabled"
-                            @click="
-                              requestDeleteWorkspace(project.model.id, workspace.id)
-                            "
-                          >
-                            <i class="ri-delete-bin-line" aria-hidden="true"></i>
-                            <span>Delete workspace</span>
-                          </button>
-                        </div>
+                            <button
+                              v-if="project.model.projectType === 'backend'"
+                              type="button"
+                              class="row-action-menu-item workspace-flow-trigger"
+                              @click="
+                                toggleWorkspaceFlowPopover(project.model.id, workspace.id)
+                              "
+                            >
+                              <i class="ri-git-branch-line" aria-hidden="true"></i>
+                              <span>Create from output</span>
+                            </button>
+                            <div
+                              v-if="project.model.projectType === 'backend'"
+                              class="row-action-menu-divider"
+                              aria-hidden="true"
+                            ></div>
+                            <button
+                              type="button"
+                              class="row-action-menu-item danger"
+                              :disabled="mutationsDisabled"
+                              @click="
+                                requestDeleteWorkspace(project.model.id, workspace.id)
+                              "
+                            >
+                              <i class="ri-delete-bin-line" aria-hidden="true"></i>
+                              <span>Delete workspace</span>
+                            </button>
+                          </div>
+                        </Transition>
                       </div>
                     </div>
 
-                    <div
-                      v-if="
-                        workspaceTargetMatches(
-                          popoverWorkspaceTarget,
-                          project.model.id,
-                          workspace.id,
-                        ) && selectedPopoverWorkspace
-                      "
-                      class="workspace-flow-popover workspace-flow-popover--floating"
-                      :class="
-                        workspacePopoverPlacementClass(project.model.id, workspace.id)
-                      "
-                      :style="workspacePopoverStyle"
-                      role="dialog"
-                      aria-label="Workspace Flow Steps"
-                    >
-                      <header>
-                        <strong>Workspace Flow Steps</strong>
-                        <small
-                          >{{ selectedPopoverWorkspace.id }} ·
-                          {{ selectedPopoverWorkspace.startStep }} ->
-                          {{ selectedPopoverWorkspace.endStep }}</small
-                        >
-                      </header>
-                      <p
-                        v-if="popoverBranchRows.status === 'loading'"
-                        class="popover-step-empty"
-                      >
-                        Loading step outputs…
-                      </p>
-                      <p
-                        v-else-if="popoverBranchRows.status === 'error'"
-                        class="popover-step-empty"
-                      >
-                        Step outputs unavailable.
-                        <button
-                          type="button"
-                          class="popover-step-retry"
-                          @click="retryWorkspaceStepOutputs"
-                        >
-                          Retry
-                        </button>
-                      </p>
-                      <p
-                        v-else-if="!popoverBranchRows.rows.length"
-                        class="popover-step-empty"
-                      >
-                        No committed flow steps.
-                      </p>
-                      <button
-                        v-for="row in popoverBranchRows.rows"
-                        :key="`${selectedPopoverWorkspace.id}-${row.step}`"
-                        type="button"
-                        class="popover-step-row"
-                        :disabled="!row.canCreateWorkspace"
-                        @click.stop="
-                          row.canCreateWorkspace &&
-                          startWorkspaceFromPopoverStep(selectedPopoverWorkspace.id, row)
+                    <Transition name="motion-pop">
+                      <div
+                        v-if="
+                          workspaceTargetMatches(
+                            popoverWorkspaceTarget,
+                            project.model.id,
+                            workspace.id,
+                          ) && selectedPopoverWorkspace
                         "
+                        class="workspace-flow-popover workspace-flow-popover--floating"
+                        :class="
+                          workspacePopoverPlacementClass(project.model.id, workspace.id)
+                        "
+                        :style="workspacePopoverStyle"
+                        role="dialog"
+                        aria-label="Workspace Flow Steps"
                       >
-                        <span>{{ row.step }}</span>
-                        <em :class="stepStatusClass(row.status)">{{ row.label }}</em>
-                        <span v-if="row.canCreateWorkspace" class="popover-step-add">
-                          <i class="ri-add-line"></i>
-                        </span>
-                      </button>
-                    </div>
+                        <header>
+                          <strong>Workspace Flow Steps</strong>
+                          <small
+                            >{{ selectedPopoverWorkspace.id }} ·
+                            {{ selectedPopoverWorkspace.startStep }} →
+                            {{ selectedPopoverWorkspace.endStep }}</small
+                          >
+                        </header>
+                        <p
+                          v-if="popoverBranchRows.status === 'loading'"
+                          class="popover-step-empty"
+                        >
+                          Loading step outputs…
+                        </p>
+                        <p
+                          v-else-if="popoverBranchRows.status === 'error'"
+                          class="popover-step-empty"
+                        >
+                          Step outputs unavailable.
+                          <button
+                            type="button"
+                            class="popover-step-retry"
+                            @click="retryWorkspaceStepOutputs"
+                          >
+                            Retry
+                          </button>
+                        </p>
+                        <p
+                          v-else-if="!popoverBranchRows.rows.length"
+                          class="popover-step-empty"
+                        >
+                          No committed flow steps.
+                        </p>
+                        <button
+                          v-for="row in popoverBranchRows.rows"
+                          :key="`${selectedPopoverWorkspace.id}-${row.step}`"
+                          type="button"
+                          class="popover-step-row"
+                          :disabled="!row.canCreateWorkspace"
+                          @click.stop="
+                            row.canCreateWorkspace &&
+                            startWorkspaceFromPopoverStep(
+                              selectedPopoverWorkspace.id,
+                              row,
+                            )
+                          "
+                        >
+                          <span>{{ row.step }}</span>
+                          <em :class="stepStatusClass(row.status)">{{ row.label }}</em>
+                          <span v-if="row.canCreateWorkspace" class="popover-step-add">
+                            <i class="ri-add-line"></i>
+                          </span>
+                        </button>
+                      </div>
+                    </Transition>
                   </div>
                   <button
                     v-if="workspaceListCanToggle(project.model)"
@@ -492,18 +551,21 @@
                 </div>
               </article>
 
-              <div v-if="projectCards.length === 0" class="empty-state">
-                <template v-if="searchQuery.trim()">
+              <div v-if="projectCards.length === 0" key="empty-state" class="empty-state">
+                <template v-if="searchQuery.trim() || projectTypeFilter !== 'all'">
                   <i class="ri-search-line" aria-hidden="true"></i>
                   <strong>No matching projects</strong>
-                  <span>Try another name, or clear the search to see all projects.</span>
+                  <span>Try another name, or clear the filters to see all projects.</span>
                   <div class="empty-state-actions">
                     <button
                       type="button"
                       class="empty-state-action"
-                      @click="searchQuery = ''"
+                      @click="
+                        searchQuery = '';
+                        projectTypeFilter = 'all'
+                      "
                     >
-                      Clear search
+                      Clear filters
                     </button>
                   </div>
                 </template>
@@ -532,7 +594,7 @@
                   </div>
                 </template>
               </div>
-            </div>
+            </TransitionGroup>
             <button
               v-if="projectListCanToggle"
               type="button"
@@ -598,15 +660,16 @@
       </div>
     </section>
 
-    <div v-if="showNewProjectDialog" class="project-modal-scrim" role="presentation">
-      <section
-        ref="newProjectDialog"
-        class="project-modal-dialog new-project-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="new-project-title"
-        @keydown="handleModalKeydown($event, 'new-project')"
-      >
+    <Transition name="motion-modal">
+      <div v-if="showNewProjectDialog" class="project-modal-scrim" role="presentation">
+        <section
+          ref="newProjectDialog"
+          class="project-modal-dialog new-project-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-project-title"
+          @keydown="handleModalKeydown($event, 'new-project')"
+        >
         <button
           type="button"
           class="manager-close modal-close"
@@ -628,6 +691,7 @@
             placeholder="project_name"
             name="project-name"
             data-dialog-initial-focus
+            @input="syncDesignNameFromProjectName"
           />
         </label>
 
@@ -638,6 +702,7 @@
             type="text"
             placeholder="gcd"
             name="design-name"
+            @input="designNameTouched = true"
           />
         </label>
 
@@ -767,14 +832,17 @@
             <span>Create</span>
           </button>
         </footer>
-      </section>
-    </div>
+        </section>
+      </div>
+    </Transition>
 
-    <div
-      v-if="showProjectMpcSelection"
-      class="project-modal-scrim mpc-selection-scrim"
-      role="presentation"
-    >
+    <Transition name="motion-modal">
+      <div
+        v-if="showProjectMpcSelection"
+        class="project-modal-scrim mpc-selection-scrim"
+        role="presentation"
+        @click.self="cancelProjectMpcSelection"
+      >
       <section
         ref="projectMpcSelectionDialog"
         class="project-modal-dialog mpc-selection-dialog"
@@ -815,7 +883,7 @@
             </div>
 
             <div v-if="isLoadingProjectMpcs" class="mpc-selection-dialog__state">
-              <i class="ri-loader-4-line ri-spin" aria-hidden="true"></i>
+              <i class="ri-loader-4-line motion-spin" aria-hidden="true"></i>
               <span>Loading managed MPCs...</span>
             </div>
             <div
@@ -860,7 +928,7 @@
           </section>
 
           <div v-if="isLoadingProjectMpcSpec" class="mpc-selection-dialog__state">
-            <i class="ri-loader-4-line ri-spin" aria-hidden="true"></i>
+            <i class="ri-loader-4-line motion-spin" aria-hidden="true"></i>
             <span>Loading MPC design specification...</span>
           </div>
           <p v-else-if="projectMpcSpecError" class="mpc-selection-dialog__state is-error">
@@ -913,9 +981,16 @@
           </div>
         </footer>
       </section>
-    </div>
+      </div>
+    </Transition>
 
-    <div v-if="branchDraft" class="project-modal-scrim" role="presentation">
+    <Transition name="motion-modal">
+      <div
+        v-if="branchDraft"
+        class="project-modal-scrim"
+        role="presentation"
+        @click.self="closeWorkspaceDraftDialog"
+      >
       <section
         ref="workspaceDraftDialog"
         class="project-modal-dialog branch-draft-dialog"
@@ -977,9 +1052,16 @@
           </button>
         </footer>
       </section>
-    </div>
+      </div>
+    </Transition>
 
-    <div v-if="pendingDeleteWorkspaceId" class="project-modal-scrim" role="presentation">
+    <Transition name="motion-modal">
+      <div
+        v-if="pendingDeleteWorkspaceId"
+        class="project-modal-scrim"
+        role="presentation"
+        @click.self="closeDeleteWorkspaceDialog"
+      >
       <section
         ref="deleteWorkspaceDialog"
         class="project-modal-dialog confirm-dialog"
@@ -1001,7 +1083,7 @@
           <h2 id="delete-workspace-title">Delete Workspace</h2>
         </header>
         <p class="modal-help">
-          Remove {{ pendingDeleteWorkspaceId }} from project.json. Keep workspace data is
+          Remove {{ pendingDeleteWorkspaceId }} from this project? Keep workspace files is
           checked by default.
         </p>
         <label class="workspace-delete-option">
@@ -1011,10 +1093,10 @@
             :disabled="pendingDeleteWorkspaceIsExternal"
           />
           <span>
-            <strong>Keep workspace data</strong>
+            <strong>Keep workspace files</strong>
             <small v-if="pendingDeleteWorkspaceIsExternal">
-              External workspace data cannot be deleted from Project Management. The
-              manifest entry only will be removed.
+              External workspace files cannot be deleted from Project Management. Only the
+              link to this project will be removed.
             </small>
             <small v-else-if="keepWorkspaceDataOnDelete">
               Workspace folder will remain at
@@ -1049,9 +1131,16 @@
           </button>
         </footer>
       </section>
-    </div>
+      </div>
+    </Transition>
 
-    <div v-if="pendingDeleteProject" class="project-modal-scrim" role="presentation">
+    <Transition name="motion-modal">
+      <div
+        v-if="pendingDeleteProject"
+        class="project-modal-scrim"
+        role="presentation"
+        @click.self="closeDeleteProjectDialog"
+      >
       <section
         ref="deleteProjectDialog"
         class="project-modal-dialog confirm-dialog"
@@ -1073,8 +1162,8 @@
           <h2 id="remove-project-title">Remove from Project Management</h2>
         </header>
         <p class="modal-help">
-          Remove {{ pendingDeleteProject.name }} from this list? The project folder and
-          project.json on disk will be kept. Use Import Project to add it back later.
+          Remove {{ pendingDeleteProject.name }} from Project Management? Your project
+          folder and files on disk will be kept. Use Import Project to add it back later.
         </p>
         <footer class="modal-actions">
           <button
@@ -1096,7 +1185,8 @@
           </button>
         </footer>
       </section>
-    </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -1213,7 +1303,14 @@ const mutationsDisabled = computed(() =>
 )
 
 const searchQuery = ref('')
+const projectTypeFilter = ref<'all' | 'backend' | 'frontend'>('all')
+const designNameTouched = ref(false)
 const selectedProjectId = ref<string | null>(null)
+
+function syncDesignNameFromProjectName() {
+  if (designNameTouched.value) return
+  projectRootDraft.value.designName = projectRootDraft.value.name
+}
 const selectedWorkspaceId = ref('')
 const expandedProjectIds = ref<Set<string>>(new Set())
 const workspacePreviewProjectIds = ref<Set<string>>(new Set())
@@ -1380,9 +1477,36 @@ const projectCards = computed<ProjectCard[]>(() => {
       ),
     }))
 
-  if (!query) return cards
-  return cards.filter((project) => projectCardMatchesSearch(project, query))
+  const typeFiltered =
+    projectTypeFilter.value === 'all'
+      ? cards
+      : cards.filter((project) => project.model.projectType === projectTypeFilter.value)
+  if (!query) return typeFiltered
+  return typeFiltered.filter((project) => projectCardMatchesSearch(project, query))
 })
+
+const projectTypeCounts = computed(() => {
+  let backend = 0
+  let frontend = 0
+  for (const project of projects.value) {
+    if (project.projectType === 'frontend') frontend += 1
+    else backend += 1
+  }
+  return { all: projects.value.length, backend, frontend }
+})
+
+const showProjectTypeFilter = computed(
+  () => projectTypeCounts.value.backend > 0 && projectTypeCounts.value.frontend > 0,
+)
+
+const projectTypeFilterOptions = computed(
+  () =>
+    [
+      { value: 'all', label: 'All', count: projectTypeCounts.value.all },
+      { value: 'backend', label: 'Backend', count: projectTypeCounts.value.backend },
+      { value: 'frontend', label: 'Frontend', count: projectTypeCounts.value.frontend },
+    ] as const,
+)
 
 function projectComparisonForProject(projectRoot: string) {
   const comparison = projectComparisonSession.projection.data
@@ -1396,7 +1520,9 @@ function projectExecutionOperations(projectRoot: string, workspaceId: string) {
   )
 }
 
-const searchShowsAll = computed(() => Boolean(searchQuery.value.trim()))
+const searchShowsAll = computed(
+  () => Boolean(searchQuery.value.trim()) || projectTypeFilter.value !== 'all',
+)
 const visibleProjectCards = computed(() =>
   previewList(projectCards.value, {
     limit: PROJECT_PREVIEW_LIMIT,
@@ -1549,13 +1675,13 @@ function branchStepStatus(state: string): ProjectStepStatus {
 
 function branchStepLabel(status: ProjectStepStatus): string {
   const map: Record<ProjectStepStatus, string> = {
-    success: 'S',
-    warning: 'W',
-    reused: 'R',
-    skipped: '-',
-    unstart: 'U',
-    running: '...',
-    failed: '!',
+    success: 'Succeeded',
+    warning: 'Warning',
+    reused: 'Reused',
+    skipped: 'Skipped',
+    unstart: 'Not started',
+    running: 'Running',
+    failed: 'Failed',
   }
   return map[status]
 }
@@ -2660,6 +2786,7 @@ async function removeProjectFromHistory(project: Project) {
 function openNewProjectDialog() {
   closeRowActionMenus()
   projectRootError.value = ''
+  designNameTouched.value = false
   projectRootDraft.value = {
     name: '',
     designName: '',

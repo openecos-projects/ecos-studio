@@ -439,14 +439,4 @@ onBeforeUnmount(() => {
   min-width: 0;
   width: 100%;
 }
-
-.flow-trend-chart.is-running {
-  animation: flow-trend-running 1.6s ease-in-out infinite;
-}
-
-@keyframes flow-trend-running {
-  50% {
-    filter: saturate(1.15);
-  }
-}
 </style>

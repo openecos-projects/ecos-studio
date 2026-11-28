@@ -648,13 +648,7 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 .is-spinning {
-  animation: mpc-spin 0.8s linear infinite;
-}
-
-@keyframes mpc-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 @media (min-width: 1600px) {

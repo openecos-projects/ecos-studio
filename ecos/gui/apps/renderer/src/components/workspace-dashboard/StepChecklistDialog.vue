@@ -20,8 +20,8 @@
         <small>{{ finding.category }}</small>
         <p>{{ finding.summary }}</p>
         <p v-if="finding.reconciled">
-          Reconciled with committed flow: {{ finding.reconciled.previousState }} → pass
-          ({{ finding.reconciled.committedFlowState }})
+          Marked as Pass after committed flow ({{ finding.reconciled.committedFlowState }});
+          previously {{ finding.reconciled.previousState }}.
         </p>
         <button type="button" @click="void toggleFinding(finding.id)">
           {{ expandedFindingId === finding.id ? 'Hide evidence' : 'View evidence' }}

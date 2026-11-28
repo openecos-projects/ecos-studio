@@ -11,6 +11,9 @@
         :project-name="isWelcome ? null : currentProject?.name"
         :workspace-path="currentProject?.path ?? null"
         :has-workspace="Boolean(currentProject?.path)"
+        :mutations-disabled="flowRunning"
+        :workspace-update-disabled="flowRunning"
+        :signoff-export-disabled="flowRunning"
         @menu-action="handleMenuAction"
         @step-config="showStepConfigDialog = true"
       />
@@ -28,7 +31,14 @@
           class="app-content"
           :class="{ 'app-content--terminal-safe-area': terminalExpanded }"
         >
-          <router-view v-if="!route.meta.requiresProject || currentProject?.path" />
+          <router-view
+            v-if="!route.meta.requiresProject || currentProject?.path"
+            v-slot="{ Component }"
+          >
+            <Transition name="motion-swap" mode="out-in">
+              <component :is="Component" />
+            </Transition>
+          </router-view>
           <p v-else class="m-auto p-4 text-sm text-(--text-secondary)" role="status">
             Restoring workspace…
           </p>
@@ -77,12 +87,13 @@
     </div>
 
     <Teleport to="body">
-      <div
-        v-if="showWorkspaceUpdateBackupDialog"
-        class="workspace-update-backup-overlay"
-        role="presentation"
-        @click.self="cancelWorkspaceUpdateBackup"
-      >
+      <Transition name="motion-modal">
+        <div
+          v-if="showWorkspaceUpdateBackupDialog"
+          class="workspace-update-backup-overlay"
+          role="presentation"
+          @click.self="cancelWorkspaceUpdateBackup"
+        >
         <section
           class="workspace-update-backup-dialog"
           role="dialog"
@@ -90,7 +101,7 @@
           aria-labelledby="workspace-update-backup-title"
         >
           <p class="workspace-update-backup-eyebrow">Update Workspace</p>
-          <h2 id="workspace-update-backup-title">Backup Original Workspace?</h2>
+          <h2 id="workspace-update-backup-title">Back Up Workspace Before Updating?</h2>
           <p>Keep a copy of the current workspace before replacing it.</p>
           <div class="workspace-update-backup-actions">
             <button
@@ -105,18 +116,19 @@
               class="workspace-update-backup-secondary"
               @click="runWorkspaceUpdate(false)"
             >
-              Do Not Backup
+              Skip Backup
             </button>
             <button
               type="button"
               class="workspace-update-backup-primary"
               @click="confirmWorkspaceUpdateBackup"
             >
-              Backup Original
+              Back Up &amp; Update
             </button>
           </div>
         </section>
       </div>
+      </Transition>
     </Teleport>
 
     <AboutDialog v-model="showAboutDialog" />
@@ -222,7 +234,13 @@
       :draggable="false"
       @update:visible="runPromptSession = ''"
     >
-      <p>{{ currentProject?.path }}</p>
+      <p class="text-sm text-(--text-primary)">
+        Workspace configuration has been updated. Run the flow now to regenerate design
+        outputs?
+      </p>
+      <p class="mt-2 truncate font-mono text-xs text-(--text-secondary)">
+        {{ currentProject?.path }}
+      </p>
       <div class="workspace-update-backup-actions">
         <button
           type="button"
@@ -392,7 +410,7 @@ const {
   runtimeBackendTitle,
   runtimeBackendSubtitle,
 } = useWorkspace()
-const { runAllFlow } = useFlowRunner()
+const { runAllFlow, isRunning: flowRunning } = useFlowRunner()
 const { loadPdks, pdkNameDialogVisible, pdkNameDraft, confirmPdkName, cancelPdkName } =
   usePdkManager()
 const { loadVersions } = useVersion()
@@ -1320,7 +1338,13 @@ async function showQuickStartProjectDialog(
   if (!createButton || createButton.disabled) {
     throw new Error('Quick Start could not find an enabled Create button.')
   }
-  createButton.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  createButton.scrollIntoView({
+    behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    block: 'center',
+  })
   await delay(350, signal)
   narrate?.('Project 信息已填写，正在提交创建。')
   await clickQuickStartTarget(createButton, signal)
@@ -2006,7 +2030,7 @@ onUnmounted(() => {
   border: 3px solid var(--border-color, rgba(128, 128, 128, 0.35));
   border-top-color: var(--accent-color, #4a9eff);
   border-radius: 50%;
-  animation: runtime-backend-spin 0.75s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 .runtime-backend-title {
@@ -2024,22 +2048,24 @@ onUnmounted(() => {
   line-height: 1.45;
 }
 
-@keyframes runtime-backend-spin {
-  to {
-    transform: rotate(360deg);
-  }
+.runtime-backend-overlay-enter-active {
+  transition: opacity var(--motion-duration-base) var(--motion-ease-enter);
 }
 
-.runtime-backend-overlay-enter-active,
 .runtime-backend-overlay-leave-active {
-  transition: opacity 0.22s ease;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-exit);
 }
 
-.runtime-backend-overlay-enter-active .runtime-backend-panel,
+.runtime-backend-overlay-enter-active .runtime-backend-panel {
+  transition:
+    transform var(--motion-duration-slow) var(--motion-ease-spring),
+    opacity var(--motion-duration-base) var(--motion-ease-enter);
+}
+
 .runtime-backend-overlay-leave-active .runtime-backend-panel {
   transition:
-    transform 0.22s ease,
-    opacity 0.22s ease;
+    transform var(--motion-duration-fast) var(--motion-ease-exit),
+    opacity var(--motion-duration-fast) var(--motion-ease-exit);
 }
 
 .runtime-backend-overlay-enter-from,
@@ -2049,8 +2075,8 @@ onUnmounted(() => {
 
 .runtime-backend-overlay-enter-from .runtime-backend-panel,
 .runtime-backend-overlay-leave-to .runtime-backend-panel {
-  transform: scale(0.96);
-  opacity: 0.85;
+  transform: scale(var(--motion-scale-md));
+  opacity: 0;
 }
 
 /*
@@ -2173,8 +2199,8 @@ onUnmounted(() => {
     drop-shadow(0 3px 5px rgb(0 0 0 / 42%));
   transform: translate(-50%, -50%);
   transition:
-    left 1s cubic-bezier(0.22, 1, 0.36, 1),
-    top 1s cubic-bezier(0.22, 1, 0.36, 1);
+    left 1s var(--motion-ease-standard),
+    top 1s var(--motion-ease-standard);
 }
 
 .quick-start-cursor::after {
@@ -2208,8 +2234,8 @@ onUnmounted(() => {
   outline-offset: 3px;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-color) 24%, transparent);
   transition:
-    outline-color 150ms ease,
-    box-shadow 150ms ease;
+    outline-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 @keyframes quick-start-cursor-press {
@@ -2231,7 +2257,7 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .quick-start-cursor {
-    transition-duration: 100ms;
+    transition-duration: var(--motion-duration-instant);
   }
 
   .quick-start-cursor.is-clicking i,
@@ -2371,10 +2397,10 @@ body.window-maximized .app-container {
   font-weight: 650;
   cursor: pointer;
   transition:
-    background-color 0.15s,
-    border-color 0.15s,
-    color 0.15s,
-    opacity 0.15s;
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .workspace-update-backup-primary {

@@ -41,7 +41,7 @@
       <div class="cli-installer__progress-bar" aria-hidden="true">
         <span
           class="cli-installer__progress-fill"
-          :style="{ width: `${progressPercent}%` }"
+          :style="{ transform: `scaleX(${progressPercent / 100})` }"
         />
       </div>
       <p class="cli-installer__progress-text">{{ progressText }}</p>
@@ -68,7 +68,7 @@
       <button
         v-if="showUninstall"
         type="button"
-        class="cli-installer__action"
+        class="cli-installer__action cli-installer__action--danger"
         :disabled="actionsDisabled"
         @click="runUninstall"
       >
@@ -348,10 +348,12 @@ function emptyState(): CliInstallState {
 
 .cli-installer__progress-fill {
   display: block;
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: var(--accent-color);
-  transition: width 160ms ease;
+  transform-origin: left center;
+  transition: transform var(--motion-duration-progress) var(--motion-ease-standard);
 }
 
 .cli-installer__progress-text {
@@ -393,6 +395,11 @@ function emptyState(): CliInstallState {
   font-weight: 500;
   line-height: 1.3;
   text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-duration-instant) var(--motion-ease-standard),
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    color var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .cli-installer__action:disabled {
@@ -406,7 +413,18 @@ function emptyState(): CliInstallState {
   color: var(--text-primary);
 }
 
-.cli-installer__action:not(:disabled):hover {
+.cli-installer__action--danger {
+  margin-left: auto;
+  border-color: color-mix(in srgb, var(--danger-color) 35%, var(--border-color));
+  color: var(--danger-color);
+}
+
+.cli-installer__action--danger:not(:disabled):hover {
+  border-color: var(--danger-color);
+  background: var(--danger-bg);
+}
+
+.cli-installer__action:not(:disabled, .cli-installer__action--danger):hover {
   border-color: color-mix(in srgb, var(--accent-color) 35%, var(--border-color));
 }
 </style>

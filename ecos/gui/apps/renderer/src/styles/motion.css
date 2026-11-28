@@ -1,0 +1,527 @@
+/*
+ * ECOS Studio motion language.
+ *
+ * One vocabulary for every state change in the renderer. Pick a token by the
+ * kind of change, never by taste:
+ *
+ *   change                         duration   easing      property
+ *   ------------------------------ ---------- ----------- ---------------------------
+ *   press / hover / focus colour   instant    standard    color, background, border
+ *   icon swap, tooltip, small menu fast       enter/exit  opacity + scale(.96)
+ *   popover, dropdown, list item   fast/base  enter/exit  opacity + translate(4px)
+ *   in-place value or size change  base       standard    transform, opacity
+ *   content swap (tab, step, page) base       enter/exit  opacity + translateY(4px)
+ *   drawer, dialog, overlay        slow       spring/exit opacity + translate/scale
+ *
+ * Rules:
+ *   - Enter decelerates (--motion-ease-enter / --motion-ease-spring), exit
+ *     accelerates and is shorter (--motion-ease-exit + one step faster) so
+ *     things leave out of the way.
+ *   - Animate transform and opacity. Never transition `all`, width/height on
+ *     large content, or layout properties on long lists.
+ *   - Direct manipulation (drag, resize) has no transition; it follows the
+ *     pointer. Use CSS transitions (not keyframes) for state so a change in
+ *     flight can be reversed mid-way.
+ *   - Reduced motion collapses every token to an instant change and removes
+ *     travel distance; functional spinners keep turning slowly or stay legible.
+ */
+
+:root {
+  --motion-duration-instant: 120ms;
+  --motion-duration-fast: 180ms;
+  --motion-duration-base: 240ms;
+  --motion-duration-slow: 320ms;
+  --motion-duration-progress: 450ms;
+
+  /* In-place change: quick start, long soft landing. */
+  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* Entering: decelerate smoothly into place (overshoot-free). */
+  --motion-ease-decelerate: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-enter: var(--motion-ease-decelerate);
+  /* Leaving: accelerate briskly away. */
+  --motion-ease-accelerate: cubic-bezier(0.4, 0, 1, 1);
+  --motion-ease-exit: var(--motion-ease-accelerate);
+  /* Sheets, drawers, and modals: overshoot-free macOS/iOS settle curve. */
+  --motion-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --motion-distance-sm: 6px;
+  --motion-distance-md: 12px;
+  --motion-distance-lg: 22px;
+  --motion-scale-sm: 0.95;
+  --motion-scale-md: 0.97;
+  --motion-scale-from: var(--motion-scale-sm);
+  --motion-press-scale: 0.97;
+
+  --motion-spin-duration: 0.8s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-instant: 1ms;
+    --motion-duration-fast: 1ms;
+    --motion-duration-base: 1ms;
+    --motion-duration-slow: 1ms;
+    --motion-duration-progress: 1ms;
+    --motion-distance-sm: 0px;
+    --motion-distance-md: 0px;
+    --motion-distance-lg: 0px;
+    --motion-scale-sm: 1;
+    --motion-scale-md: 1;
+    --motion-scale-from: 1;
+    --motion-press-scale: 1;
+    /* Keep functional spinners subtly legible rather than frozen mid-arc. */
+    --motion-spin-duration: 2.2s;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+
+  .motion-decorative,
+  .animate-bounce,
+  .animate-pulse,
+  .animate-ping {
+    animation: none !important;
+  }
+}
+
+/* One spinner for the whole app. */
+@keyframes motion-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.motion-spin {
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
+}
+
+/* Numbers that update in place never shift their neighbours. */
+.motion-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Tactile press feedback across buttons using the independent CSS `scale`
+ * property so it never clashes with existing `transform: translate(...)`.
+ * Zero-specificity `:where()` lets any component override freely.
+ */
+:where(button, [role='button']):not(:disabled, [aria-disabled='true']) {
+  transition:
+    scale var(--motion-duration-fast) var(--motion-ease-spring),
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    border-color var(--motion-duration-instant) var(--motion-ease-standard),
+    color var(--motion-duration-instant) var(--motion-ease-standard),
+    opacity var(--motion-duration-instant) var(--motion-ease-standard);
+}
+:where(button, [role='button']):not(:disabled, [aria-disabled='true']):active {
+  scale: var(--motion-press-scale);
+}
+
+.motion-press {
+  transition: scale var(--motion-duration-fast) var(--motion-ease-spring);
+}
+.motion-press:not(:disabled, [aria-disabled='true']):active {
+  scale: var(--motion-press-scale);
+}
+
+/* ---------- Shared <Transition> names ---------- */
+
+/* Fade: overlays, scrims, status text, loading -> content handoffs. */
+.motion-fade-enter-active {
+  transition: opacity var(--motion-duration-base) var(--motion-ease-enter);
+}
+.motion-fade-leave-active {
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-exit);
+}
+.motion-fade-enter-from,
+.motion-fade-leave-to {
+  opacity: 0;
+}
+
+/*
+ * Pop: anchored popovers, dropdowns and menus. They grow out of their trigger;
+ * set --motion-origin on the element (default: top center).
+ */
+.motion-pop-enter-active {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-enter),
+    transform var(--motion-duration-base) var(--motion-ease-enter);
+  transform-origin: var(--motion-origin, top center);
+}
+.motion-pop-leave-active {
+  transition:
+    opacity var(--motion-duration-instant) var(--motion-ease-exit),
+    transform var(--motion-duration-instant) var(--motion-ease-exit);
+  transform-origin: var(--motion-origin, top center);
+}
+.motion-pop-enter-from,
+.motion-pop-leave-to {
+  opacity: 0;
+  transform: translateY(calc(var(--motion-distance-sm) * -1)) scale(var(--motion-scale-sm));
+}
+
+/* Pop up: same as pop, for surfaces anchored above their trigger. */
+.motion-pop-up-enter-active {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-enter),
+    transform var(--motion-duration-base) var(--motion-ease-enter);
+  transform-origin: var(--motion-origin, bottom center);
+}
+.motion-pop-up-leave-active {
+  transition:
+    opacity var(--motion-duration-instant) var(--motion-ease-exit),
+    transform var(--motion-duration-instant) var(--motion-ease-exit);
+  transform-origin: var(--motion-origin, bottom center);
+}
+.motion-pop-up-enter-from,
+.motion-pop-up-leave-to {
+  opacity: 0;
+  transform: translateY(var(--motion-distance-sm)) scale(var(--motion-scale-sm));
+}
+
+/* Swap: content replacing content in the same place (use mode="out-in"). */
+.motion-swap-enter-active {
+  transition:
+    opacity var(--motion-duration-base) var(--motion-ease-enter),
+    transform var(--motion-duration-base) var(--motion-ease-enter);
+}
+.motion-swap-leave-active {
+  transition: opacity var(--motion-duration-instant) var(--motion-ease-exit);
+}
+.motion-swap-enter-from {
+  opacity: 0;
+  transform: translateY(var(--motion-distance-sm));
+}
+.motion-swap-leave-to {
+  opacity: 0;
+}
+
+/* Icon swap: one glyph turning into another (copy -> check, play -> stop). */
+.motion-icon-enter-active {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-enter),
+    transform var(--motion-duration-base) var(--motion-ease-enter);
+}
+.motion-icon-leave-active {
+  transition:
+    opacity var(--motion-duration-instant) var(--motion-ease-exit),
+    transform var(--motion-duration-instant) var(--motion-ease-exit);
+}
+.motion-icon-enter-from,
+.motion-icon-leave-to {
+  opacity: 0;
+  transform: scale(0.65);
+}
+
+/* Icon rotate swap: sun <-> moon or directional state toggles. */
+.motion-icon-rotate-enter-active {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-enter),
+    transform var(--motion-duration-base) var(--motion-ease-enter);
+}
+.motion-icon-rotate-leave-active {
+  transition:
+    opacity var(--motion-duration-instant) var(--motion-ease-exit),
+    transform var(--motion-duration-instant) var(--motion-ease-exit);
+}
+.motion-icon-rotate-enter-from {
+  opacity: 0;
+  transform: scale(0.75) rotate(-24deg);
+}
+.motion-icon-rotate-leave-to {
+  opacity: 0;
+  transform: scale(0.75) rotate(24deg);
+}
+
+/* Drawer from the right edge. */
+.motion-drawer-right-enter-active {
+  transition:
+    opacity var(--motion-duration-base) var(--motion-ease-enter),
+    transform var(--motion-duration-slow) var(--motion-ease-spring);
+}
+.motion-drawer-right-leave-active {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-exit),
+    transform var(--motion-duration-fast) var(--motion-ease-exit);
+}
+.motion-drawer-right-enter-from,
+.motion-drawer-right-leave-to {
+  opacity: 0;
+  transform: translateX(var(--motion-distance-lg));
+}
+
+/* Drawer from the left edge. */
+.motion-drawer-left-enter-active {
+  transition:
+    opacity var(--motion-duration-base) var(--motion-ease-enter),
+    transform var(--motion-duration-slow) var(--motion-ease-spring);
+}
+.motion-drawer-left-leave-active {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-exit),
+    transform var(--motion-duration-fast) var(--motion-ease-exit);
+}
+.motion-drawer-left-enter-from,
+.motion-drawer-left-leave-to {
+  opacity: 0;
+  transform: translateX(calc(var(--motion-distance-lg) * -1));
+}
+
+/* Drawer from the bottom edge (e.g. integrated terminal). */
+.motion-drawer-bottom-enter-active {
+  transition:
+    opacity var(--motion-duration-base) var(--motion-ease-enter),
+    transform var(--motion-duration-slow) var(--motion-ease-spring);
+}
+.motion-drawer-bottom-leave-active {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-exit),
+    transform var(--motion-duration-fast) var(--motion-ease-exit);
+}
+.motion-drawer-bottom-enter-from,
+.motion-drawer-bottom-leave-to {
+  opacity: 0;
+  transform: translateY(var(--motion-distance-lg));
+}
+
+/* Custom modal scrim + panel (matches PrimeVue Dialog). */
+.motion-modal-enter-active {
+  transition: opacity var(--motion-duration-base) var(--motion-ease-enter);
+}
+.motion-modal-leave-active {
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-exit);
+}
+.motion-modal-enter-active > * {
+  transition:
+    opacity var(--motion-duration-base) var(--motion-ease-enter),
+    transform var(--motion-duration-slow) var(--motion-ease-spring);
+}
+.motion-modal-leave-active > * {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-exit),
+    transform var(--motion-duration-fast) var(--motion-ease-exit);
+}
+.motion-modal-enter-from,
+.motion-modal-leave-to {
+  opacity: 0;
+}
+.motion-modal-enter-from > * {
+  opacity: 0;
+  transform: translateY(var(--motion-distance-md)) scale(var(--motion-scale-md));
+}
+.motion-modal-leave-to > * {
+  opacity: 0;
+  transform: scale(var(--motion-scale-md));
+}
+
+/* Native <dialog> elements get the same smooth rise-in when opened. */
+dialog {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-exit),
+    transform var(--motion-duration-fast) var(--motion-ease-exit),
+    overlay var(--motion-duration-fast) allow-discrete,
+    display var(--motion-duration-fast) allow-discrete;
+  opacity: 0;
+  transform: translateY(var(--motion-distance-md)) scale(var(--motion-scale-md));
+}
+dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity var(--motion-duration-base) var(--motion-ease-enter),
+    transform var(--motion-duration-slow) var(--motion-ease-spring),
+    overlay var(--motion-duration-slow) allow-discrete,
+    display var(--motion-duration-slow) allow-discrete;
+}
+@starting-style {
+  dialog[open] {
+    opacity: 0;
+    transform: translateY(var(--motion-distance-md)) scale(var(--motion-scale-md));
+  }
+}
+dialog::backdrop {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-exit),
+    overlay var(--motion-duration-fast) allow-discrete,
+    display var(--motion-duration-fast) allow-discrete;
+  opacity: 0;
+}
+dialog[open]::backdrop {
+  opacity: 1;
+  transition:
+    opacity var(--motion-duration-base) var(--motion-ease-enter),
+    overlay var(--motion-duration-base) allow-discrete,
+    display var(--motion-duration-base) allow-discrete;
+}
+@starting-style {
+  dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/*
+ * List items entering and leaving (TransitionGroup).
+ */
+.motion-list-enter-active {
+  transition:
+    opacity var(--motion-duration-base) var(--motion-ease-enter),
+    transform var(--motion-duration-base) var(--motion-ease-enter);
+}
+.motion-list-leave-active {
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-exit),
+    transform var(--motion-duration-fast) var(--motion-ease-exit);
+}
+.motion-list-enter-from {
+  opacity: 0;
+  transform: translateY(calc(var(--motion-distance-sm) * -1));
+}
+.motion-list-leave-to {
+  opacity: 0;
+  transform: scale(var(--motion-scale-sm));
+}
+.motion-list-move {
+  transition: transform var(--motion-duration-base) var(--motion-ease-standard);
+}
+
+/* Disclosure chevrons and caret icons rotate instead of swapping glyphs. */
+.motion-chevron,
+.motion-chevron-down {
+  display: inline-block;
+  transition: transform var(--motion-duration-base) var(--motion-ease-standard);
+}
+.motion-chevron.is-open,
+[aria-expanded='true'] > .motion-chevron {
+  transform: rotate(90deg);
+}
+.motion-chevron-down.is-open,
+[aria-expanded='true'] > .motion-chevron-down {
+  transform: rotate(180deg);
+}
+
+/*
+ * Collapsible region using the grid-rows technique: height animates without
+ * measuring, and the content keeps its natural layout. Use only on small/light
+ * disclosures (never wrap Monaco or long virtualized lists).
+ */
+.motion-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--motion-duration-base) var(--motion-ease-standard),
+    opacity var(--motion-duration-base) var(--motion-ease-standard);
+}
+.motion-collapse > * {
+  min-height: 0;
+  overflow: hidden;
+}
+.motion-collapse.is-collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+/* ---------- PrimeVue overlays share the same language ----------
+ * PrimeVue 4 (Aura) drives overlays with keyframes; retime them with our
+ * tokens and keep animations compositor-only (transform + opacity).
+ */
+
+.p-dialog-enter-active {
+  animation-name: motion-dialog-enter !important;
+  animation-duration: var(--motion-duration-slow) !important;
+  animation-timing-function: var(--motion-ease-spring) !important;
+}
+.p-dialog-leave-active {
+  animation-name: motion-dialog-leave !important;
+  animation-duration: var(--motion-duration-fast) !important;
+  animation-timing-function: var(--motion-ease-exit) !important;
+}
+@keyframes motion-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-distance-md)) scale(var(--motion-scale-md));
+  }
+}
+@keyframes motion-dialog-leave {
+  to {
+    opacity: 0;
+    transform: scale(var(--motion-scale-md));
+  }
+}
+
+.p-anchored-overlay-enter-active {
+  animation-name: motion-anchored-overlay-enter !important;
+  animation-duration: var(--motion-duration-base) !important;
+  animation-timing-function: var(--motion-ease-enter) !important;
+}
+.p-anchored-overlay-leave-active {
+  animation-name: motion-anchored-overlay-leave !important;
+  animation-duration: var(--motion-duration-instant) !important;
+  animation-timing-function: var(--motion-ease-exit) !important;
+}
+@keyframes motion-anchored-overlay-enter {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--motion-distance-sm) * -1)) scale(var(--motion-scale-md));
+  }
+}
+@keyframes motion-anchored-overlay-leave {
+  to {
+    opacity: 0;
+  }
+}
+
+.p-overlay-mask-enter-active {
+  animation-duration: var(--motion-duration-base) !important;
+  animation-timing-function: var(--motion-ease-enter) !important;
+}
+.p-overlay-mask-leave-active {
+  animation-duration: var(--motion-duration-fast) !important;
+  animation-timing-function: var(--motion-ease-exit) !important;
+}
+
+/* Toast: compositor-only slide from edge, faster exit. */
+.p-toast-message-enter-active {
+  animation: motion-toast-enter var(--motion-duration-slow) var(--motion-ease-spring) !important;
+}
+.p-toast-message-leave-active {
+  animation: motion-toast-leave var(--motion-duration-fast) var(--motion-ease-exit) !important;
+}
+@keyframes motion-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateX(var(--motion-distance-lg));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes motion-toast-leave {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(var(--motion-distance-md));
+  }
+}
+
+/* Tooltips appear quickly and quietly. */
+.p-tooltip {
+  animation: motion-tooltip-in var(--motion-duration-fast) var(--motion-ease-enter);
+}
+@keyframes motion-tooltip-in {
+  from {
+    opacity: 0;
+    transform: scale(var(--motion-scale-sm));
+  }
+}
+
+/* PrimeVue progress bars move smoothly between reported values. */
+.p-progressbar-value {
+  transition: width var(--motion-duration-progress) var(--motion-ease-standard) !important;
+}

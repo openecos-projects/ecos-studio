@@ -18,8 +18,8 @@
   background: transparent;
   cursor: pointer;
   transition:
-    background-color 0.15s,
-    color 0.15s;
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .background-tasks-trigger:hover,
@@ -225,22 +225,6 @@
   text-align: center;
 }
 
-.background-tasks-popover-enter-active,
-.background-tasks-popover-leave-active {
-  transition:
-    opacity 0.12s ease,
-    transform 0.12s ease;
-}
-
-.background-tasks-popover-enter-from,
-.background-tasks-popover-leave-to {
-  opacity: 0;
-  transform: translateY(-3px);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .background-tasks-popover-enter-active,
-  .background-tasks-popover-leave-active {
-    transition: none;
-  }
+.background-tasks-popover {
+  --motion-origin: top right;
 }

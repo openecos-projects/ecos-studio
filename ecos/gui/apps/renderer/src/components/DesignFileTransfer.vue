@@ -103,7 +103,7 @@
             v-for="file in selectedFiles"
             :key="file"
             type="button"
-            class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors duration-200"
+            class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors"
             :class="
               rightSelection.includes(file)
                 ? 'border border-(--accent-color)/30 bg-(--accent-color)/10'
@@ -251,9 +251,9 @@ export default {
   background: color-mix(in srgb, var(--bg-secondary) 40%, transparent);
   color: var(--text-primary);
   transition:
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    opacity 0.2s ease;
+    background-color var(--motion-duration-base) var(--motion-ease-standard),
+    border-color var(--motion-duration-base) var(--motion-ease-standard),
+    opacity var(--motion-duration-base) var(--motion-ease-standard);
   cursor: pointer;
 }
 

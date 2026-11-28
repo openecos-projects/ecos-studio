@@ -78,8 +78,8 @@ const emit = defineEmits<{
   font-size: 13px;
   text-align: left;
   transition:
-    background 0.15s ease,
-    color 0.15s ease;
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .resource-nav-item i {

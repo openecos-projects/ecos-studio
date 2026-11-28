@@ -28,7 +28,7 @@
         </div>
         <button
           type="button"
-          class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/60 text-(--text-secondary) transition-colors duration-200 hover:text-(--text-primary)"
+          class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/60 text-(--text-secondary) transition-colors hover:text-(--text-primary)"
           title="Close"
           @click="closeDialog"
         >
@@ -66,7 +66,7 @@
           v-for="(source, index) in sources ?? []"
           :key="source.rootPath"
           type="button"
-          class="cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition-colors duration-200"
+          class="cursor-pointer rounded-full border px-3 py-1 text-xs font-semibold transition-colors"
           :class="
             index === activeSourceIndex
               ? 'border-(--accent-color) bg-(--accent-color)/10 text-(--accent-color)'
@@ -138,7 +138,7 @@
         <div class="flex flex-col items-center justify-center gap-3">
           <button
             type="button"
-            class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-(--accent-color) bg-(--accent-color) text-white shadow-sm transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+            class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-(--accent-color) bg-(--accent-color) text-white shadow-sm transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
             title="Add to selection"
             :disabled="availableSelection.length === 0"
             @click="addSelected"
@@ -147,7 +147,7 @@
           </button>
           <button
             type="button"
-            class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-(--accent-color) bg-(--accent-color) text-white shadow-sm transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+            class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-(--accent-color) bg-(--accent-color) text-white shadow-sm transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
             title="Remove from selection"
             :disabled="selectedSelection.length === 0"
             @click="removeSelected"
@@ -180,7 +180,7 @@
               v-for="file in draftSelectedFiles"
               :key="file"
               type="button"
-              class="flex w-full cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors duration-200"
+              class="flex w-full cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors"
               :class="
                 selectedSelection.includes(file)
                   ? 'border-(--accent-color)/40 bg-(--accent-color)/10'
@@ -209,14 +209,14 @@
       >
         <button
           type="button"
-          class="rounded-md border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2 text-xs font-semibold text-(--text-primary) transition-colors duration-200 hover:border-(--accent-color)/45"
+          class="rounded-md border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2 text-xs font-semibold text-(--text-primary) transition-colors hover:border-(--accent-color)/45"
           @click="closeDialog"
         >
           Cancel
         </button>
         <button
           type="button"
-          class="rounded-md bg-(--accent-color) px-4 py-2 text-xs font-bold text-white transition-opacity duration-200 hover:opacity-90"
+          class="rounded-md bg-(--accent-color) px-4 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90"
           @click="saveSelection"
         >
           Save

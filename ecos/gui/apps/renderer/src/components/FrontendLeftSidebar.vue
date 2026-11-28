@@ -8,7 +8,7 @@
         v-for="stage in sidebarStages"
         :key="stage.path"
         :to="workspaceStageLink(stage.path)"
-        class="group relative mb-1 flex flex-col items-center justify-center py-4 transition-all"
+        class="group relative mb-1 flex flex-col items-center justify-center py-4 transition"
         :class="[
           currentStage === stage.path
             ? 'text-(--accent-color)'
@@ -105,14 +105,14 @@
             <span class="text-[10px] text-(--text-secondary) uppercase"
               >Total Progress</span
             >
-            <strong class="text-[11px] text-(--accent-color)">
+            <strong class="motion-tabular text-[11px] text-(--accent-color)">
               {{ flowStats.success }}/{{ flowStats.total }}
             </strong>
           </div>
           <div class="h-1.5 overflow-hidden rounded-full bg-(--bg-secondary)">
             <div
-              class="h-full rounded-full bg-(--accent-color) transition-all duration-500"
-              :style="{ width: `${flowProgressPercent}%` }"
+              class="h-full w-full origin-left rounded-full bg-(--accent-color) transition-transform duration-(--motion-duration-progress)"
+              :style="{ transform: `scaleX(${flowProgressPercent / 100})` }"
             />
           </div>
         </div>
@@ -137,7 +137,7 @@
             v-for="(stage, index) in runStages"
             :key="stage.path"
             :to="workspaceStageLink(stage.path)"
-            class="group relative flex items-center gap-3 rounded-lg p-2 transition-all hover:bg-(--bg-secondary)/50"
+            class="group relative flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-(--bg-secondary)/50"
             :class="{
               'bg-(--bg-secondary)/30': normalizedState(stage.state) === 'running',
               'bg-(--accent-color)/10': currentStage === stage.path,
@@ -205,7 +205,7 @@
                 </strong>
                 <span
                   v-if="normalizedState(stage.state) === 'running'"
-                  class="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400"
+                  class="motion-decorative h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400"
                   aria-hidden="true"
                 />
               </span>
@@ -249,19 +249,19 @@
             <button
               type="button"
               class="frontend-run-mode__trigger"
+              :aria-expanded="showModeMenu"
               :disabled="flowRunControlBusy"
               @click="showModeMenu = !showModeMenu"
             >
               <i :class="runModes[activeRunMode].icon" aria-hidden="true" />
               <span>{{ runModes[activeRunMode].label }}</span>
               <i
-                class="ri-arrow-down-s-line ml-auto transition-transform"
-                :class="showModeMenu && 'rotate-180'"
+                class="ri-arrow-down-s-line motion-chevron-down ml-auto"
                 aria-hidden="true"
               />
             </button>
 
-            <Transition name="mode-menu">
+            <Transition name="motion-pop-up">
               <div v-if="showModeMenu" class="frontend-run-mode__menu">
                 <button
                   v-for="(mode, key) in runModes"
@@ -564,18 +564,5 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 
 .frontend-run-button:hover:not(:disabled) {
   opacity: 0.85;
-}
-
-.mode-menu-enter-active,
-.mode-menu-leave-active {
-  transition:
-    opacity 0.15s ease-out,
-    transform 0.15s ease-out;
-}
-
-.mode-menu-enter-from,
-.mode-menu-leave-to {
-  opacity: 0;
-  transform: translateY(4px) scale(0.97);
 }
 </style>

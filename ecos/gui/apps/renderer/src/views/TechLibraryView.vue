@@ -639,8 +639,8 @@ h2 {
   cursor: pointer;
   text-align: left;
   transition:
-    background 140ms ease,
-    color 140ms ease;
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .nav-item:hover {
@@ -1018,8 +1018,8 @@ dd {
   cursor: pointer;
   text-align: left;
   transition:
-    background 120ms ease,
-    box-shadow 120ms ease;
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .data-row:hover {
@@ -1152,7 +1152,7 @@ dd {
 }
 
 .spin {
-  animation: spin 0.9s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 @media (max-width: 1180px) {
@@ -1246,9 +1246,4 @@ dd {
   }
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 </style>

@@ -10,15 +10,20 @@
       @click="toggle"
     >
       <i class="ri-notification-3-line" aria-hidden="true" />
-      <span v-if="unreadCount" class="notification-count">{{ unreadCountLabel }}</span>
+      <Transition name="motion-icon">
+        <span v-if="unreadCount" class="notification-count motion-tabular">{{
+          unreadCountLabel
+        }}</span>
+      </Transition>
     </button>
 
-    <section
-      v-if="open"
-      class="notification-panel"
-      role="dialog"
-      aria-label="Notifications"
-    >
+    <Transition name="motion-pop">
+      <section
+        v-if="open"
+        class="notification-panel"
+        role="dialog"
+        aria-label="Notifications"
+      >
       <header class="notification-header">
         <div>
           <p class="notification-eyebrow">Activity</p>
@@ -37,7 +42,7 @@
           </button>
           <button
             type="button"
-            class="notification-icon-button"
+            class="notification-icon-button notification-icon-button--danger"
             aria-label="Clear all notifications"
             title="Clear all"
             :disabled="!notifications.length"
@@ -55,7 +60,7 @@
         <span>No notifications</span>
       </div>
 
-      <ul v-else class="notification-list">
+      <TransitionGroup v-else name="motion-list" tag="ul" class="notification-list">
         <li
           v-for="notification in notifications"
           :key="notification.id"
@@ -117,8 +122,9 @@
             <i class="ri-close-line" aria-hidden="true" />
           </button>
         </li>
-      </ul>
-    </section>
+      </TransitionGroup>
+      </section>
+    </Transition>
   </div>
 </template>
 
@@ -242,9 +248,9 @@ function formatTime(timestamp: number): string {
   color: var(--text-secondary);
   cursor: pointer;
   transition:
-    border-color 140ms ease,
-    color 140ms ease,
-    background 140ms ease;
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .notification-trigger {
@@ -269,6 +275,12 @@ function formatTime(timestamp: number): string {
   background: var(--bg-primary);
 }
 
+.notification-icon-button--danger:hover:not(:disabled) {
+  border-color: var(--danger-color);
+  color: var(--danger-color);
+  background: var(--danger-bg);
+}
+
 .notification-count {
   position: absolute;
   top: 2px;
@@ -287,6 +299,7 @@ function formatTime(timestamp: number): string {
 }
 
 .notification-panel {
+  --motion-origin: top right;
   position: absolute;
   top: 42px;
   right: 0;

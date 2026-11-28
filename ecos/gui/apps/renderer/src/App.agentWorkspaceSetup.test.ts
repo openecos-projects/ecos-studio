@@ -234,9 +234,8 @@ describe('quick start resources', () => {
       'clickQuickStartProjectWorkspaceButton(input.projectName, signal)',
     )
     expect(source).toContain('Loading MPC design specification')
-    expect(source).toContain(
-      "createButton.scrollIntoView({ behavior: 'smooth', block: 'center' })",
-    )
+    expect(source).toContain('createButton.scrollIntoView({')
+    expect(source).toContain("behavior: prefersReducedMotion ? 'auto' : 'smooth'")
     expect(source).toContain('typeQuickStartInput(field, value, signal)')
     expect(source).toContain("await showQuickStartInput('top', 'gcd', signal)")
     expect(source).toContain("await showQuickStartInput('clk', 'clk', signal)")

@@ -7,7 +7,11 @@
       <LeftSidebar v-else-if="showLeftSidebar" />
       <div class="workspace-body">
         <div class="workspace-editor">
-          <router-view />
+          <router-view v-slot="{ Component }">
+            <Transition name="motion-swap" mode="out-in">
+              <component :is="Component" />
+            </Transition>
+          </router-view>
         </div>
       </div>
     </main>

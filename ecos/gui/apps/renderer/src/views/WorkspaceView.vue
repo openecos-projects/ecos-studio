@@ -59,7 +59,9 @@ onUnmounted(() => {
           >
           <FlowRunControl />
         </header>
-        <StepDashboard />
+        <Transition name="motion-swap" mode="out-in">
+          <StepDashboard :key="String(route.params.step || '')" />
+        </Transition>
       </section>
     </template>
   </WorkspaceWorkbench>

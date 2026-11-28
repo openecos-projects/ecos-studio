@@ -485,14 +485,8 @@ function outcomeBadgeClass(outcome: string | null | undefined): string {
 }
 
 .optimization-card__spinner {
-  animation: optimization-card-spin 1s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
   color: var(--accent-color);
-}
-
-@keyframes optimization-card-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .optimization-card__title {
@@ -546,7 +540,7 @@ function outcomeBadgeClass(outcome: string | null | undefined): string {
 
 .optimization-card__chevron {
   margin-left: auto;
-  transition: transform 0.15s ease;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .optimization-card__chevron.is-open {

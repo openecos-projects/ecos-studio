@@ -15,7 +15,7 @@
           :aria-valuetext="`${Math.round(zoom * 100)}%`"
           @input="void setZoom(Number(($event.target as HTMLInputElement).value))"
         />
-        <output>{{ Math.round(zoom * 100) }}%</output></label
+        <output class="motion-tabular">{{ Math.round(zoom * 100) }}%</output></label
       >
       <FlowRunControl />
       <button

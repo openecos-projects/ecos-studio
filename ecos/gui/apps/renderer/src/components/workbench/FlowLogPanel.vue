@@ -17,7 +17,13 @@
           :disabled="!selectedContent"
           @click="copyLog"
         >
-          <i :class="copied ? 'ri-check-line' : 'ri-file-copy-line'" aria-hidden="true" />
+          <Transition name="motion-icon" mode="out-in">
+            <i
+              :key="copied ? 'check' : 'copy'"
+              :class="copied ? 'ri-check-line' : 'ri-file-copy-line'"
+              aria-hidden="true"
+            />
+          </Transition>
         </button>
         <button
           type="button"
@@ -32,10 +38,12 @@
           type="button"
           :title="expanded ? 'Collapse log' : 'Expand log'"
           :aria-label="expanded ? 'Collapse log' : 'Expand log'"
+          :aria-expanded="expanded"
           @click="expanded = !expanded"
         >
           <i
-            :class="expanded ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'"
+            class="ri-arrow-down-s-line motion-chevron-down"
+            :class="{ 'is-open': expanded }"
             aria-hidden="true"
           />
         </button>
@@ -84,10 +92,13 @@
             :disabled="!selectedContent"
             @click="copyLog"
           >
-            <i
-              :class="copied ? 'ri-check-line' : 'ri-file-copy-line'"
-              aria-hidden="true"
-            />
+            <Transition name="motion-icon" mode="out-in">
+              <i
+                :key="copied ? 'check' : 'copy'"
+                :class="copied ? 'ri-check-line' : 'ri-file-copy-line'"
+                aria-hidden="true"
+              />
+            </Transition>
           </button>
         </div>
       </div>
@@ -102,7 +113,13 @@
         :missing="Boolean(selectedSegment.missing)"
         aria-label="Expanded flow step log"
       />
-      <div v-else class="flow-log-message">No log content yet.</div>
+      <div v-else class="flow-log-message">
+        {{
+          selectedNode
+            ? `No log is available for ${selectedNode.label}.`
+            : 'No log is available yet.'
+        }}
+      </div>
     </div>
   </Dialog>
 </template>
@@ -354,8 +371,8 @@ onBeforeUnmount(() => {
   padding: 0;
   width: 1.5rem;
   transition:
-    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .flow-log-actions button:hover:not(:disabled) {

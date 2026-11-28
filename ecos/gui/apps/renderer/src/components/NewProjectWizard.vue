@@ -15,7 +15,7 @@
     >
       <button
         type="button"
-        class="absolute top-5 right-15 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/60 text-(--text-secondary) transition-colors duration-200 hover:bg-(--bg-secondary) hover:text-(--text-primary)"
+        class="absolute top-5 right-15 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/60 text-(--text-secondary) transition-colors hover:bg-(--bg-secondary) hover:text-(--text-primary)"
         :title="isWizardMaximized ? 'Restore window' : 'Maximize window'"
         :aria-label="isWizardMaximized ? 'Restore window' : 'Maximize window'"
         :aria-pressed="isWizardMaximized"
@@ -28,7 +28,7 @@
       </button>
       <button
         @click="closeWizard"
-        class="absolute top-5 right-5 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/60 text-(--text-secondary) transition-colors duration-200 hover:bg-(--bg-secondary) hover:text-(--text-primary)"
+        class="absolute top-5 right-5 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/60 text-(--text-secondary) transition-colors hover:bg-(--bg-secondary) hover:text-(--text-primary)"
         title="Close"
       >
         <i class="ri-close-line text-lg"></i>
@@ -61,7 +61,7 @@
               v-for="step in steps"
               :key="step.id"
               type="button"
-              class="group flex w-full cursor-default items-center gap-3 rounded-lg border px-3 py-3 text-left transition-colors duration-200"
+              class="group flex w-full cursor-default items-center gap-3 rounded-lg border px-3 py-3 text-left transition-colors"
               :class="[
                 currentStep === step.id
                   ? 'border-(--accent-color) bg-(--accent-color)/10 text-(--text-primary)'
@@ -118,7 +118,7 @@
                 Retry
               </button>
             </div>
-            <Transition name="fade-slide" mode="out-in">
+            <Transition name="motion-swap" mode="out-in">
               <div
                 v-if="currentStep === 1"
                 key="project-setup"
@@ -178,7 +178,7 @@
                   >
                     <button
                       type="button"
-                      class="rounded-md px-4 py-2 text-sm font-semibold transition-colors duration-200"
+                      class="rounded-md px-4 py-2 text-sm font-semibold transition-colors"
                       :class="
                         projectContext.mode === 'select'
                           ? 'bg-(--accent-color) text-white'
@@ -190,7 +190,7 @@
                     </button>
                     <button
                       type="button"
-                      class="rounded-md px-4 py-2 text-sm font-semibold transition-colors duration-200"
+                      class="rounded-md px-4 py-2 text-sm font-semibold transition-colors"
                       :class="
                         projectContext.mode === 'create'
                           ? 'bg-(--accent-color) text-white'
@@ -225,7 +225,7 @@
                         <button
                           v-if="!lockProjectContext"
                           type="button"
-                          class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)"
+                          class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--bg-secondary)"
                           @click="selectProjectRoot"
                         >
                           <i class="ri-folder-open-line"></i>
@@ -254,7 +254,7 @@
                           v-for="project in projectHistory"
                           :key="project.path"
                           type="button"
-                          class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors duration-200"
+                          class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors"
                           :class="
                             normalizePath(projectContext.project_root) ===
                             normalizePath(project.path)
@@ -344,7 +344,7 @@
                         />
                         <button
                           type="button"
-                          class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)"
+                          class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--bg-secondary)"
                           @click="selectProjectParentPath"
                         >
                           <i class="ri-folder-open-line"></i>
@@ -439,7 +439,7 @@
                       type="text"
                       placeholder="density_065_from_floorplan"
                       :disabled="lockWorkspaceDirectory"
-                      class="w-full rounded-lg border px-3 py-2.5 text-sm text-(--text-primary) transition-colors duration-200 outline-none"
+                      class="w-full rounded-lg border px-3 py-2.5 text-sm text-(--text-primary) transition-colors outline-none"
                       :class="
                         workspaceNameError
                           ? 'border-red-500 bg-red-500/5'
@@ -526,7 +526,7 @@
                         :disabled="
                           isLoadingWorkspaceCreationModel || flowStepOptions.length === 0
                         "
-                        class="mt-1 w-full cursor-pointer rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-2.5 py-1.5 text-sm font-semibold text-(--text-primary) transition-colors duration-200 outline-none focus:border-(--accent-color)"
+                        class="mt-1 w-full cursor-pointer rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-2.5 py-1.5 text-sm font-semibold text-(--text-primary) transition-colors outline-none focus:border-(--accent-color)"
                         @change="selectFlowStartStep"
                       >
                         <option
@@ -664,7 +664,7 @@
                     >
                       <div
                         :data-flow-step-card="step.name"
-                        class="flex h-full min-h-[104px] flex-col rounded-xl border p-4 transition-colors duration-200"
+                        class="flex h-full min-h-[104px] flex-col rounded-xl border p-4 transition-colors"
                         :class="[
                           isFlowStepLocked(step.name)
                             ? 'cursor-not-allowed border-(--border-color)/60 bg-(--bg-secondary)/25 opacity-45'
@@ -893,7 +893,7 @@
                       v-for="item in designInputTypes"
                       :key="item.key"
                       type="button"
-                      class="mb-2 flex w-full cursor-pointer items-center justify-between rounded-lg border px-3 py-3 text-left transition-colors duration-200"
+                      class="mb-2 flex w-full cursor-pointer items-center justify-between rounded-lg border px-3 py-3 text-left transition-colors"
                       :class="
                         activeDesignInputType === item.key
                           ? 'border-(--accent-color) bg-(--accent-color)/10'
@@ -952,7 +952,7 @@
                         </div>
                         <button
                           type="button"
-                          class="shrink-0 cursor-pointer rounded-lg border border-(--border-color) px-3 py-1.5 text-xs font-semibold text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)/60"
+                          class="shrink-0 cursor-pointer rounded-lg border border-(--border-color) px-3 py-1.5 text-xs font-semibold text-(--text-primary) transition-colors hover:bg-(--bg-secondary)/60"
                           @click="jumpToStep(2)"
                         >
                           Change in Import RTL
@@ -990,7 +990,7 @@
                         />
                         <button
                           type="button"
-                          class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
+                          class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
                           @click="importDesignInput(activeDesignInputType)"
                         >
                           <i class="ri-upload-2-line"></i>
@@ -1052,7 +1052,7 @@
                       </h3>
                       <button
                         type="button"
-                        class="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-(--accent-color) transition-colors duration-200 hover:bg-(--accent-color)/10"
+                        class="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-(--accent-color) transition-colors hover:bg-(--accent-color)/10"
                         @click="handleImportPdk"
                       >
                         <i class="ri-add-line"></i>
@@ -1067,7 +1067,7 @@
                       <div
                         v-for="pdk in pdkOptions"
                         :key="pdk.id"
-                        class="relative rounded-lg border p-3 text-left transition-colors duration-200"
+                        class="group relative rounded-lg border p-3 text-left transition-colors"
                         :class="
                           selectedPdkId === pdk.id
                             ? 'border-(--accent-color) bg-(--accent-color)/10'
@@ -1188,11 +1188,12 @@
                         <button
                           v-if="pdk.source === 'imported' && selectedPdkId !== pdk.id"
                           type="button"
-                          class="absolute top-3 right-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) opacity-0 transition-colors duration-200 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500"
+                          class="absolute top-3 right-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) opacity-45 transition-[color,background-color,opacity] duration-fast group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100"
                           title="Remove PDK"
+                          aria-label="Remove PDK"
                           @click.stop="handleRemovePdk(pdk.id)"
                         >
-                          <i class="ri-delete-bin-line"></i>
+                          <i class="ri-delete-bin-line" aria-hidden="true"></i>
                         </button>
                       </div>
                     </div>
@@ -1209,7 +1210,7 @@
                       <h4 class="font-semibold text-(--text-primary)">No PDK Imported</h4>
                       <button
                         type="button"
-                        class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
+                        class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
                         @click="handleImportPdk"
                       >
                         <i class="ri-folder-add-line"></i>
@@ -1272,7 +1273,7 @@
                         </div>
                         <button
                           type="button"
-                          class="shrink-0 cursor-pointer rounded-md border border-(--border-color) bg-(--bg-primary)/75 px-3 py-1.5 text-xs font-semibold text-(--text-primary) transition-colors duration-200 hover:border-(--accent-color)/45"
+                          class="shrink-0 cursor-pointer rounded-md border border-(--border-color) bg-(--bg-primary)/75 px-3 py-1.5 text-xs font-semibold text-(--text-primary) transition-colors hover:border-(--accent-color)/45"
                           :disabled="lockWorkspaceDirectory"
                           @click="handleAddExternalPdkPath"
                         >
@@ -1305,7 +1306,7 @@
                           >
                           <button
                             type="button"
-                            class="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-xs text-(--text-secondary) transition-colors duration-200 hover:text-red-500"
+                            class="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-xs text-(--text-secondary) transition-colors hover:text-red-500"
                             title="Remove external PDK path"
                             :disabled="lockWorkspaceDirectory"
                             @click="handleRemoveExternalPdkPath(path)"
@@ -1356,7 +1357,7 @@
                     <div class="grid gap-2 md:grid-cols-2">
                       <button
                         type="button"
-                        class="flex items-start gap-3 rounded-lg border p-3 text-left transition-colors duration-200"
+                        class="flex items-start gap-3 rounded-lg border p-3 text-left transition-colors"
                         :class="
                           pdkConfigMode === 'default'
                             ? 'border-(--accent-color) bg-(--accent-color)/10'
@@ -1396,7 +1397,7 @@
 
                       <button
                         type="button"
-                        class="flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-left transition-colors duration-200"
+                        class="flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-left transition-colors"
                         :class="
                           pdkConfigMode === 'manual'
                             ? 'border-(--accent-color) bg-(--accent-color)/10'
@@ -1486,7 +1487,7 @@
                           v-for="item in pdkWizardSteps"
                           :key="item.key"
                           type="button"
-                          class="flex cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-3 text-left transition-colors duration-200"
+                          class="flex cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-3 text-left transition-colors"
                           :class="
                             activePdkWizardStep === item.key
                               ? 'border-(--accent-color) bg-(--accent-color)/10'
@@ -1531,7 +1532,7 @@
                           <button
                             v-if="pdkConfigMode === 'manual' && !lockWorkspaceDirectory"
                             type="button"
-                            class="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 text-(--text-secondary) transition-colors duration-200 hover:border-(--accent-color)/45 hover:bg-(--accent-color)/10 hover:text-(--text-primary)"
+                            class="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 text-(--text-secondary) transition-colors hover:border-(--accent-color)/45 hover:bg-(--accent-color)/10 hover:text-(--text-primary)"
                             title="Update selection"
                             @click="
                               activePdkStep && openPdkResourcePicker(activePdkStep.key)
@@ -1711,7 +1712,7 @@
                       >
                         <button
                           type="button"
-                          class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors duration-200"
+                          class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
                           :class="
                             dieAreaMode === 'width_height'
                               ? 'bg-(--accent-color) text-white'
@@ -1723,7 +1724,7 @@
                         </button>
                         <button
                           type="button"
-                          class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors duration-200"
+                          class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
                           :class="
                             dieAreaMode === 'utilization_margin'
                               ? 'bg-(--accent-color) text-white'
@@ -1854,7 +1855,7 @@
             <button
               v-if="currentStep > 1"
               type="button"
-              class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)"
+              class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--bg-secondary)"
               @click="prevStep"
             >
               <i class="ri-arrow-left-line"></i>
@@ -1879,7 +1880,7 @@
             <div class="flex items-center gap-3">
               <button
                 type="button"
-                class="cursor-pointer rounded-lg px-4 py-2.5 text-sm font-semibold text-(--text-secondary) transition-colors duration-200 hover:bg-(--bg-secondary)/55 hover:text-(--text-primary)"
+                class="cursor-pointer rounded-lg px-4 py-2.5 text-sm font-semibold text-(--text-secondary) transition-colors hover:bg-(--bg-secondary)/55 hover:text-(--text-primary)"
                 @click="closeWizard"
               >
                 Cancel
@@ -1896,7 +1897,7 @@
               <button
                 v-if="currentStep === 7 && topModuleReturnToDesignFiles"
                 type="button"
-                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
+                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
                 @click="jumpToStep(topModuleReturnTargetStep)"
               >
                 Return to {{ startsFromSynthesis ? 'Import RTL' : 'Design Files' }}
@@ -1905,7 +1906,7 @@
               <button
                 v-else-if="currentStep < steps.length"
                 type="button"
-                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 :disabled="!canProceed"
                 :title="
                   currentStep === 6 && !canProceed ? stepFiveBlockedReason : undefined
@@ -1918,7 +1919,7 @@
               <button
                 v-else-if="currentStep === steps.length"
                 type="button"
-                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-bold text-white transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 :disabled="!canProceed || creationPending || previewPending"
                 @click="createWorkspace"
               >
@@ -4779,23 +4780,6 @@ watch(workspaceCreationModel, (model) => {
 
 .new-workspace-wizard-panel {
   contain: layout style paint;
-}
-
-.fade-slide-enter-active,
-.fade-slide-leave-active {
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-}
-
-.fade-slide-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
-}
-
-.fade-slide-leave-to {
-  opacity: 0;
-  transform: translateY(-8px);
 }
 
 .pdk-resource-selected-list {

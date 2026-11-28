@@ -6,7 +6,12 @@
     </div>
 
     <template v-else>
-      <div v-if="rows.length" class="resource-card-grid">
+      <TransitionGroup
+        v-if="rows.length"
+        name="motion-list"
+        tag="div"
+        class="resource-card-grid"
+      >
         <PluginResourceCard
           v-for="row in rows"
           :key="row.id"
@@ -16,7 +21,7 @@
           @install-version="emit('installVersion', row, $event)"
           @homepage="emit('homepage', row)"
         />
-      </div>
+      </TransitionGroup>
 
       <div v-else class="resource-empty">
         <i class="ri-search-2-line" aria-hidden="true"></i>
@@ -120,7 +125,7 @@ const emit = defineEmits<{
   font-size: 12px;
   line-height: 1;
   font-weight: 600;
-  transition: background 0.15s ease;
+  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .clear-filters-btn i {
@@ -135,12 +140,7 @@ const emit = defineEmits<{
 }
 
 .spin {
-  animation: spin 0.8s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 </style>

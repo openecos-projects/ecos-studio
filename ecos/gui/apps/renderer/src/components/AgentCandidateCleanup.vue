@@ -131,6 +131,12 @@ async function confirmCleanup(): Promise<void> {
   border-radius: 0.375rem;
 }
 
+.candidate-cleanup__action:hover:enabled {
+  border-color: var(--danger-color);
+  color: var(--danger-color);
+  background: var(--danger-bg);
+}
+
 .candidate-cleanup__buttons .candidate-cleanup__delete {
   background: #b72832;
   border-color: #b72832;

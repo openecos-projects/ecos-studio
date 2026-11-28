@@ -1,7 +1,12 @@
 <template>
-  <FrontendWorkspaceView v-if="currentProject?.designTool === 'frontend'" />
-  <HomeView v-else-if="isHomeRoute" />
-  <WorkspaceView v-else />
+  <Transition name="motion-swap" mode="out-in">
+    <FrontendWorkspaceView
+      v-if="currentProject?.designTool === 'frontend'"
+      key="frontend"
+    />
+    <HomeView v-else-if="isHomeRoute" key="home" />
+    <WorkspaceView v-else key="step" />
+  </Transition>
 </template>
 
 <script setup lang="ts">

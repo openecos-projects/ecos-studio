@@ -268,7 +268,7 @@ async function openExternal(url: string): Promise<void> {
   flex: 0 0 auto;
   line-height: 1;
   color: color-mix(in srgb, var(--text-secondary) 65%, transparent);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .activity-item[open] .activity-item__chevron {

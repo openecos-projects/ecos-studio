@@ -41,18 +41,22 @@
             @refresh="pluginStore.refresh()"
           />
 
-          <PluginFrontendReadiness
-            v-if="categoryFilter === 'frontend'"
-            :summary="frontendSummary"
-          />
+          <Transition name="motion-pop">
+            <PluginFrontendReadiness
+              v-if="categoryFilter === 'frontend'"
+              :summary="frontendSummary"
+            />
+          </Transition>
 
-          <div
-            v-if="managerErrorText"
-            class="resource-error"
-            :title="pluginStore.error ?? undefined"
-          >
-            {{ managerErrorText }}
-          </div>
+          <Transition name="motion-pop">
+            <div
+              v-if="managerErrorText"
+              class="resource-error"
+              :title="pluginStore.error ?? undefined"
+            >
+              {{ managerErrorText }}
+            </div>
+          </Transition>
 
           <PluginResourceCardGrid
             :rows="filteredRows"
@@ -314,8 +318,8 @@ async function openDocs(): Promise<void> {
   background: transparent;
   cursor: pointer;
   transition:
-    color 0.15s ease,
-    background 0.15s ease;
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .manager-close:hover {

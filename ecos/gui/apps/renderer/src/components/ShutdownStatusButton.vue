@@ -1,26 +1,27 @@
 <template>
-  <div v-if="visible" ref="root" class="shutdown-status">
-    <button
-      ref="trigger"
-      type="button"
-      class="shutdown-status-trigger"
-      :class="{ active: open }"
-      :aria-expanded="open"
-      :aria-label="`Close status: ${triggerLabel}`"
-      title="View close status"
-      @click.stop="toggle"
-    >
-      <i class="ri-shut-down-line" aria-hidden="true"></i>
-      <span>{{ triggerLabel }}</span>
-    </button>
-
-    <Transition name="shutdown-status-popover">
-      <section
-        v-if="open"
-        class="shutdown-status-popover"
-        role="dialog"
-        aria-label="Close status"
+  <Transition name="motion-pop">
+    <div v-if="visible" ref="root" class="shutdown-status">
+      <button
+        ref="trigger"
+        type="button"
+        class="shutdown-status-trigger"
+        :class="{ active: open }"
+        :aria-expanded="open"
+        :aria-label="`Close status: ${triggerLabel}`"
+        title="View close status"
+        @click.stop="toggle"
       >
+        <i class="ri-shut-down-line" aria-hidden="true"></i>
+        <span>{{ triggerLabel }}</span>
+      </button>
+
+      <Transition name="motion-pop">
+        <section
+          v-if="open"
+          class="shutdown-status-popover"
+          role="dialog"
+          aria-label="Close status"
+        >
         <header class="shutdown-status-header">
           <strong>Closing ECOS Studio</strong>
           <span role="status" aria-live="polite">{{ blockerLabel }}</span>
@@ -41,8 +42,9 @@
           </button>
         </div>
       </section>
-    </Transition>
-  </div>
+      </Transition>
+    </div>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -265,23 +267,7 @@ onUnmounted(() => {
   outline: none;
 }
 
-.shutdown-status-popover-enter-active,
-.shutdown-status-popover-leave-active {
-  transition:
-    opacity 0.12s ease,
-    transform 0.12s ease;
-}
-
-.shutdown-status-popover-enter-from,
-.shutdown-status-popover-leave-to {
-  opacity: 0;
-  transform: translateY(-3px);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .shutdown-status-popover-enter-active,
-  .shutdown-status-popover-leave-active {
-    transition: none;
-  }
+.shutdown-status-popover {
+  --motion-origin: top right;
 }
 </style>

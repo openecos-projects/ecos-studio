@@ -212,7 +212,7 @@ watch(
 }
 
 .doctor-spinner {
-  animation: doctor-spin 0.9s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 .doctor-error {
@@ -375,9 +375,4 @@ watch(
   color: var(--text-primary);
 }
 
-@keyframes doctor-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 </style>

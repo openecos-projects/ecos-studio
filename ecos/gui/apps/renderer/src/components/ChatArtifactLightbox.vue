@@ -227,9 +227,12 @@ onUnmounted(() => {
   font-family: inherit;
 }
 
-.lightbox-enter-active,
+.lightbox-enter-active {
+  transition: opacity var(--motion-duration-base) var(--motion-ease-enter);
+}
+
 .lightbox-leave-active {
-  transition: opacity 0.2s ease;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-exit);
 }
 
 .lightbox-enter-from,
@@ -237,13 +240,21 @@ onUnmounted(() => {
   opacity: 0;
 }
 
-.lightbox-enter-active .info-html-lightbox-content,
+.lightbox-enter-active .info-html-lightbox-content {
+  transition:
+    transform var(--motion-duration-slow) var(--motion-ease-spring),
+    opacity var(--motion-duration-base) var(--motion-ease-enter);
+}
+
 .lightbox-leave-active .info-html-lightbox-content {
-  transition: transform 0.2s ease;
+  transition:
+    transform var(--motion-duration-fast) var(--motion-ease-exit),
+    opacity var(--motion-duration-fast) var(--motion-ease-exit);
 }
 
 .lightbox-enter-from .info-html-lightbox-content,
 .lightbox-leave-to .info-html-lightbox-content {
-  transform: scale(0.96);
+  opacity: 0;
+  transform: scale(var(--motion-scale-md));
 }
 </style>

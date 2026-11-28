@@ -1,5 +1,37 @@
 /* Tailwind CSS v4 with PrimeVue CSS Layer Integration */
 @import 'tailwindcss';
+@import './motion.css';
+
+/*
+ * Route Tailwind's transition utilities through the motion tokens so
+ * `transition`, `transition-colors`, `ease-out`, `animate-spin` etc. speak the
+ * same language as hand-written CSS (see motion.css).
+ */
+@theme {
+  --default-transition-duration: var(--motion-duration-instant);
+  --default-transition-timing-function: var(--motion-ease-standard);
+  --ease-standard: var(--motion-ease-standard);
+  --ease-enter: var(--motion-ease-enter);
+  --ease-out: var(--motion-ease-enter);
+  --ease-exit: var(--motion-ease-exit);
+  --ease-in: var(--motion-ease-exit);
+  --ease-in-out: var(--motion-ease-standard);
+  --ease-spring: var(--motion-ease-spring);
+  --animate-spin: motion-spin var(--motion-spin-duration) linear infinite;
+}
+
+@utility duration-instant {
+  transition-duration: var(--motion-duration-instant);
+}
+@utility duration-fast {
+  transition-duration: var(--motion-duration-fast);
+}
+@utility duration-base {
+  transition-duration: var(--motion-duration-base);
+}
+@utility duration-slow {
+  transition-duration: var(--motion-duration-slow);
+}
 
 :root {
   font-family:

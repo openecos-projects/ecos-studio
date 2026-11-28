@@ -312,13 +312,7 @@ function formatTime(timestamp: number): string {
 }
 
 .operation-state .ri-loader-4-line {
-  animation: operation-spin 1s linear infinite;
-}
-
-@keyframes operation-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

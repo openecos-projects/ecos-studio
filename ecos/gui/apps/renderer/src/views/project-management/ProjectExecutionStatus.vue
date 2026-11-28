@@ -60,13 +60,7 @@ function priority(operation: BackendProjectActiveOperation): number {
 }
 
 .execution-spinner {
-  animation: execution-spin 1s linear infinite;
-}
-
-@keyframes execution-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

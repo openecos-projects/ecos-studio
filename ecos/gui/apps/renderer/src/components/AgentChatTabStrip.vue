@@ -1,6 +1,6 @@
 <template>
   <div class="agent-tab-strip" role="tablist" aria-label="Agent chats">
-    <div class="agent-tab-strip__tabs">
+    <TransitionGroup name="motion-list" tag="div" class="agent-tab-strip__tabs">
       <button
         v-for="tab in tabs"
         :key="tab.id"
@@ -26,7 +26,7 @@
           <i class="ri-close-line" aria-hidden="true"></i>
         </span>
       </button>
-    </div>
+    </TransitionGroup>
     <button
       type="button"
       class="agent-tab-strip__new"
@@ -127,6 +127,10 @@ defineEmits<{
   border-radius: 0.25rem;
   opacity: 0;
   color: var(--text-secondary);
+  transition:
+    opacity var(--motion-duration-instant) var(--motion-ease-standard),
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    color var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .agent-tab:hover .agent-tab__close,

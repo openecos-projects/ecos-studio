@@ -338,12 +338,7 @@ async function updateAndRun(): Promise<void> {
 }
 
 .staleness-spinner {
-  animation: staleness-spin 0.8s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
-@keyframes staleness-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 </style>

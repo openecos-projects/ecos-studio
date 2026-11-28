@@ -5,9 +5,11 @@
         <slot name="left" />
       </SplitterPanel>
       <SplitterPanel :size="25" :min-size="25" class="workspace-workbench-right">
-        <div v-if="workspaceAgentOpen" class="workspace-workbench-inspector">
-          <ChatInspectorPanel hide-gui-artifacts />
-        </div>
+        <Transition name="motion-drawer-right">
+          <div v-if="workspaceAgentOpen" class="workspace-workbench-inspector">
+            <ChatInspectorPanel hide-gui-artifacts />
+          </div>
+        </Transition>
       </SplitterPanel>
     </Splitter>
   </div>
@@ -62,6 +64,7 @@ const { workspaceAgentOpen } = storeToRefs(useAgentShellStore())
   background: var(--border-color);
   cursor: col-resize;
   position: relative;
+  transition: background-color var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 :deep(.p-splitter-gutter)::before {
@@ -73,8 +76,12 @@ const { workspaceAgentOpen } = storeToRefs(useAgentShellStore())
   opacity: 0.5;
   position: absolute;
   top: 50%;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scaleY(0.85);
   width: 2px;
+  transition:
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    opacity var(--motion-duration-instant) var(--motion-ease-standard),
+    transform var(--motion-duration-fast) var(--motion-ease-spring);
 }
 
 :deep(.p-splitter-gutter:hover) {
@@ -84,6 +91,7 @@ const { workspaceAgentOpen } = storeToRefs(useAgentShellStore())
 :deep(.p-splitter-gutter:hover)::before {
   background: var(--bg-primary);
   opacity: 1;
+  transform: translate(-50%, -50%) scaleY(1);
 }
 
 :deep(.p-splitter-gutter-handle) {
