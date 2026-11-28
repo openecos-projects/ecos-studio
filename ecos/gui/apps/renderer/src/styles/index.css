@@ -1,5 +1,6 @@
 /* Tailwind CSS v4 with PrimeVue CSS Layer Integration */
 @import 'tailwindcss';
+@import './workspaceReportDialog.css';
 
 :root {
   font-family:

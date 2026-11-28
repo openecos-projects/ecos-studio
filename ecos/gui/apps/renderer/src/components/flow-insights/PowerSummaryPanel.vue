@@ -5,7 +5,7 @@
     <div v-else-if="!summary" class="insight-empty">
       Power analysis has not produced a result for this workspace.
     </div>
-    <template v-else>
+    <section v-else class="power-summary-card">
       <header class="power-summary-header">
         <div>
           <p class="power-summary-eyebrow">powerAnalysis.step.json</p>
@@ -19,7 +19,7 @@
           <dd>{{ formatValue(metric.key) }}</dd>
         </div>
       </dl>
-    </template>
+    </section>
   </div>
 </template>
 
@@ -48,17 +48,11 @@ function formatValue(key: (typeof metrics)[number]['key']): string {
 </script>
 
 <style scoped>
-.power-summary-panel {
-  min-height: 100%;
-  padding: 20px;
-}
-
 .power-summary-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 20px;
 }
 
 .power-summary-header h3,

@@ -72,7 +72,9 @@
     v-model:visible="showMetrics"
     modal
     header="Metrics"
-    :style="{ width: 'min(560px, calc(100vw - 32px))' }"
+    class="workspace-report-dialog workspace-report-dialog--metrics"
+    :style="{ width: 'min(680px, calc(100vw - 40px))' }"
+    :content-style="{ maxHeight: 'min(72vh, 680px)', overflow: 'auto' }"
     :draggable="false"
   >
     <section aria-label="Chip basic info">
@@ -219,9 +221,6 @@ function workspaceStageLink(moduleId: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-section + section {
-  margin-top: 16px;
 }
 h3 {
   color: var(--text-primary);

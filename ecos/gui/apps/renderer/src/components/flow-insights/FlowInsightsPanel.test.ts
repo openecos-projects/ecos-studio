@@ -54,7 +54,20 @@ describe('FlowInsightsPanel', () => {
     expect(wrapper.text()).toContain('LVS')
     expect(wrapper.text()).toContain('Antenna')
     expect(wrapper.text()).not.toContain('Congestion')
-    await wrapper.setProps({ dialogOnly: true, selectedModule: 'timing' })
+    for (const [module, title] of [
+      ['resources', 'Step Trends'],
+      ['db-trends', 'DB Trends'],
+      ['drc', 'DRC'],
+      ['power', 'Power'],
+      ['lvs', 'LVS'],
+      ['antenna', 'Antenna'],
+      ['timing', 'Timing'],
+    ] as const) {
+      await wrapper.setProps({ dialogOnly: true, selectedModule: module })
+      const dialog = wrapper.get('.data-snapshot-dialog.workspace-report-dialog')
+      expect(dialog.attributes('visible')).toBe('true')
+      expect(dialog.attributes('header')).toBe(title)
+    }
     expect(wrapper.find('.data-snapshot-grid').exists()).toBe(false)
     expect(wrapper.find('.flow-insights-header').exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'StaPanel' }).exists()).toBe(true)
