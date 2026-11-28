@@ -16,7 +16,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { watch, type FSWatcher } from 'chokidar'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { stringify as stringifyToml } from 'smol-toml'
 import type {
   EccBackgroundOperationLogResult,
@@ -2869,14 +2869,38 @@ async function preparePreviewStaging(
   workspaceId: string,
 ): Promise<void> {
   await copyFile(join(realProjectRoot, 'ecc.toml'), join(staging, 'ecc.toml'))
-  const rawManifest = await readFile(join(realProjectRoot, 'project.json'), 'utf-8')
-  const manifest = JSON.parse(rawManifest) as Record<string, unknown>
-  manifest.root_path = await realpath(staging)
-  await writeFile(
-    join(staging, 'project.json'),
-    `${JSON.stringify(manifest, null, 2)}\n`,
+  const rawManifest = await readFile(
+    join(realProjectRoot, 'project.json'),
     'utf-8',
-  )
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (rawManifest !== null) {
+    const manifest = JSON.parse(rawManifest) as Record<string, unknown>
+    manifest.root_path = await realpath(staging)
+    if (Array.isArray(manifest.workspaces)) {
+      manifest.workspaces = manifest.workspaces.map((entry) => {
+        if (
+          isRecord(entry) &&
+          typeof entry.workspace_path === 'string' &&
+          entry.workspace_path &&
+          !isAbsolute(entry.workspace_path)
+        ) {
+          return {
+            ...entry,
+            workspace_path: resolve(realProjectRoot, entry.workspace_path),
+          }
+        }
+        return entry
+      })
+    }
+    await writeFile(
+      join(staging, 'project.json'),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+      'utf-8',
+    )
+  }
   for (const name of await readdir(realProjectRoot)) {
     if (name === 'ecc.toml' || name === 'project.json') continue
     const source = join(realProjectRoot, name)

@@ -1053,7 +1053,7 @@ describe('ProjectsView background lifecycle integration', () => {
       const wrapper = await openBranchPopover()
 
       const row = popoverRow(wrapper, 'Floorplan')
-      expect(row.get('em').text()).toBe('!')
+      expect(row.get('em').text()).toBe('Failed')
       expect(row.get('em').classes()).toContain('step-failed')
     })
 
@@ -1075,7 +1075,7 @@ describe('ProjectsView background lifecycle integration', () => {
       await flushPromises()
 
       expect(wrapper.find('.popover-step-retry').exists()).toBe(false)
-      expect(popoverRow(wrapper, 'Synthesis').get('em').text()).toBe('S')
+      expect(popoverRow(wrapper, 'Synthesis').get('em').text()).toBe('Succeeded')
       expect(testState.stepOutputs).toHaveBeenCalledTimes(2)
     })
 

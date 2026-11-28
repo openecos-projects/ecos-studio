@@ -301,10 +301,8 @@ describe('product e2e: repeated workspace creation', () => {
 
             await submitWorkspaceWizard(page)
             const updated = parse(await readFile(configPath, 'utf8'))
-            expect(updated.flow).toMatchObject({
-              insert_steps: [],
-              max_parallel_steps: 2,
-            })
+            expect(updated).not.toHaveProperty('flow.insert_steps')
+            expect(updated).toHaveProperty('flow.max_parallel_steps', 2)
             const third = (await readManifest())!.workspaces[2]!
             expect(
               (

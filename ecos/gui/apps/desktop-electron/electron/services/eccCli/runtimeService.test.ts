@@ -1660,13 +1660,21 @@ describe('ECC CLI Workspace discovery', () => {
     await mkdir(join(root, 'rtl'), { recursive: true })
     await writeFile(join(root, 'rtl', 'gcd.v'), 'module gcd; endmodule\n')
     const originalConfig = '[design]\nname = "gcd"\nrtl = ["rtl/gcd.v"]\n'
-    const originalManifest = `${JSON.stringify({ schema_version: 1, root_path: root, design_name: 'gcd', workspaces: [] })}\n`
+    const projectManifest = {
+      schema_version: 1,
+      root_path: root,
+      design_name: 'gcd',
+      workspaces: [{ workspace_id: 'ws_1', workspace_path: 'ws_1' }],
+    }
+    const originalManifest = `${JSON.stringify(projectManifest)}\n`
+    await mkdir(join(root, 'ws_1'), { recursive: true })
     await writeFile(join(root, 'ecc.toml'), originalConfig)
     await writeFile(join(root, 'project.json'), originalManifest)
 
     const previewCommands: string[][] = []
     let sawLinkedRtl = false
     let previewManifestRoot = ''
+    let previewWorkspacePath = ''
     let expectedStagingRoot = ''
     vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args, options) => {
       if (args[0] === 'version') {
@@ -1688,8 +1696,9 @@ describe('ECC CLI Workspace discovery', () => {
         sawLinkedRtl = rtlContent.includes('module gcd')
         const stagedManifest = JSON.parse(
           await readFile(join(stagingDir, 'project.json'), 'utf-8'),
-        ) as { root_path: string }
+        ) as { root_path: string; workspaces: Array<{ workspace_path: string }> }
         previewManifestRoot = stagedManifest.root_path
+        previewWorkspacePath = stagedManifest.workspaces[0]?.workspace_path ?? ''
         return {
           exitCode: 0,
           stderr: '',
@@ -1717,6 +1726,7 @@ describe('ECC CLI Workspace discovery', () => {
     expect(preview).toEqual({ steps: ['synthesis', 'floorplan'], maxParallelSteps: 2 })
     expect(sawLinkedRtl).toBe(true)
     expect(previewManifestRoot).toBe(expectedStagingRoot)
+    expect(previewWorkspacePath).toBe(join(root, 'ws_1'))
     expect(await readFile(join(root, 'project.json'), 'utf-8')).toBe(originalManifest)
     expect(previewCommands.map((args) => args.slice(0, 2))).toEqual([
       ['project', 'apply'],
@@ -1742,7 +1752,7 @@ describe('ECC CLI Workspace discovery', () => {
         await writeFile(join(root, 'ecc.toml'), `${originalConfig}# mutated\n`)
         await writeFile(
           join(root, 'project.json'),
-          '{"schema_version":1,"mutated":true}\n',
+          `${JSON.stringify({ ...projectManifest, design_name: 'gcd_changed' })}\n`,
         )
       }
       if (args[0] === 'workspace' && args[1] === 'create' && failOnce) {

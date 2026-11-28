@@ -37,7 +37,7 @@ describe('flow step cards', () => {
     const wrapper = mount(FlowStepCard, { props: { step } })
     expect(wrapper.text()).toContain('00:00:42')
     expect(wrapper.text()).toContain('512 MB')
-    expect(wrapper.text()).toContain('unavailable')
+    expect(wrapper.get('.check-unavailable').text()).toBe('No checks')
     for (const [label, event] of [
       ['Place checklist details', 'checklist'],
       ['Place reports', 'reports'],
@@ -108,7 +108,7 @@ describe('flow step card blocked styling', () => {
 
     expect(wrapper.element.matches(blockedSelector)).toBe(expected)
     expect(wrapper.attributes('data-check-state')).toBe('blocked')
-    expect(wrapper.get('.check-blocked').text()).toBe('blocked')
+    expect(wrapper.get('.check-blocked').text()).toBe('Blocked')
     wrapper.unmount()
   })
 

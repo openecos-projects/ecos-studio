@@ -1488,11 +1488,11 @@ const projectCards = computed<ProjectCard[]>(() => {
 const projectTypeCounts = computed(() => {
   let backend = 0
   let frontend = 0
-  for (const project of projects.value) {
+  for (const project of projectSources.value) {
     if (project.projectType === 'frontend') frontend += 1
     else backend += 1
   }
-  return { all: projects.value.length, backend, frontend }
+  return { all: projectSources.value.length, backend, frontend }
 })
 
 const showProjectTypeFilter = computed(
