@@ -55,152 +55,171 @@ export async function buildReplayCatalog(workspace: string): Promise<string> {
   const flow = record(await readJson(await inside(root, join(home, 'flow.json'))))
   if (!Array.isArray(flow.steps) || !flow.steps.length)
     throw new Error('Workspace has no flow steps')
-  const steps = []
-  for (const raw of flow.steps) {
-    const step = record(raw)
-    if (typeof step.name !== 'string' || typeof step.tool !== 'string')
-      throw new Error('Invalid flow step')
-    if (!/^(?:[\w -]+|lec@[\w-]+)$/.test(step.name) || !/^[\w-]+$/.test(step.tool))
-      throw new Error('Invalid flow step identity')
-    if (['Ongoing', 'Running'].includes(String(step.state)))
-      throw new Error('Replay is available after the flow stops')
-    const folder =
-      step.directory === undefined
-        ? workspaceStepDirectoryName(step.name, step.tool)
-        : step.directory
-    if (
-      typeof folder !== 'string' ||
-      !folder ||
-      folder === '.' ||
-      folder === '..' ||
-      /[/\\:]/.test(folder) ||
-      folder.includes('\0')
+  const steps = await Promise.all(flow.steps.map((raw) => inspectStep(root, raw)))
+  if (!steps.some((step) => step.manifest)) {
+    const diagnostic = steps.find((step) =>
+      step.reason.startsWith('Invalid Replay capture'),
+    )?.reason
+    throw new Error(
+      diagnostic
+        ? `No Replay data. ${diagnostic}`
+        : 'No Replay data. Enable capture, then rerun the flow.',
     )
-      throw new Error('Invalid flow step directory')
-    const base = join(root, folder)
-    const runtime =
-      typeof step.runtime === 'string' ? step.runtime.split(':').map(Number) : []
-    const elapsed = step.resource_observation
-      ? record(step.resource_observation).elapsed_seconds
-      : undefined
-    const seconds =
-      typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed >= 0
-        ? elapsed
-        : runtime.length === 3 && runtime.every(Number.isFinite)
-          ? runtime[0]! * 3600 + runtime[1]! * 60 + runtime[2]!
-          : 0
-    const entry: {
-      name: string
-      seconds: number
-      manifest?: string
-      reason: string
-      metrics: unknown[]
-      nodes: { seconds: number; label: string; sequence?: number }[]
-    } = {
-      name: step.name,
-      seconds: Math.max(0, seconds),
-      reason: 'No Replay capture for this run',
-      metrics: [],
-      nodes: [],
-    }
-    if (step.state === 'Success' || step.state === 'Incomplete') {
-      try {
-        const captureRoot = await inside(root, join(base, 'output/geometry/replay'))
-        const pointer = record(
-          await readJson(await inside(captureRoot, join(captureRoot, 'manifest.json'))),
-        )
-        if (
-          (pointer.schema === 'ecos.replay.v1' || pointer.schema === 'ecos.replay.v2') &&
-          (pointer.status === 'complete' || pointer.status === 'diagnostic_only') &&
-          typeof pointer.manifest === 'string'
-        ) {
-          entry.manifest = await inside(captureRoot, join(captureRoot, pointer.manifest))
-          const manifest = record(await readJson(entry.manifest))
-          if (
-            manifest.attempt_id !== pointer.attempt_id ||
-            manifest.status !== pointer.status ||
-            (manifest.status === 'complete' && step.state !== 'Success') ||
-            (manifest.status === 'diagnostic_only' &&
-              (manifest.diagnostic_only !== true ||
-                manifest.flow_state !== 'Incomplete' ||
-                step.state !== 'Incomplete')) ||
-            manifest.schema !== pointer.schema
-          )
-            throw new Error('Replay attempt mismatch')
-          if (
-            typeof manifest.duration_ns !== 'number' ||
-            !Number.isFinite(manifest.duration_ns) ||
-            manifest.duration_ns < 0
-          )
-            throw new Error('Invalid Replay duration')
-          entry.seconds = manifest.duration_ns / 1e9
-          if (Array.isArray(manifest.result_metrics))
-            entry.metrics = manifest.result_metrics
-          if (!Array.isArray(manifest.frames)) throw new Error('Invalid Replay frames')
-          let last = ''
-          for (const item of manifest.frames) {
-            const frame = record(item)
-            if (
-              typeof frame.subflow !== 'string' ||
-              typeof frame.elapsed_ns !== 'number' ||
-              !Number.isFinite(frame.elapsed_ns) ||
-              frame.elapsed_ns < 0 ||
-              frame.elapsed_ns > manifest.duration_ns
-            )
-              throw new Error('Invalid Replay timeline')
-            if (frame.subflow !== last)
-              entry.nodes.push({ seconds: frame.elapsed_ns / 1e9, label: frame.subflow })
-            last = frame.subflow
-          }
-          if (Array.isArray(manifest.subflow_timing) && manifest.subflow_timing.length) {
-            entry.nodes = manifest.subflow_timing.map((item) => {
-              const timing = record(item)
-              if (
-                typeof timing.name !== 'string' ||
-                typeof timing.start_ns !== 'number' ||
-                typeof timing.end_ns !== 'number' ||
-                !Number.isFinite(timing.end_ns) ||
-                !Number.isFinite(timing.start_ns) ||
-                timing.start_ns < 0 ||
-                timing.end_ns < timing.start_ns ||
-                timing.end_ns > Number(manifest.duration_ns)
-              )
-                throw new Error('Invalid Replay subflow timing')
-              const duration = (timing.end_ns - timing.start_ns) / 1e9
-              return {
-                seconds: timing.end_ns / 1e9,
-                label: `${timing.name} · ${duration.toFixed(3)}s`,
-              }
-            })
-          }
-          entry.nodes.push(...routeMilestones(manifest.frames))
-          entry.nodes.sort((a, b) => a.seconds - b.seconds)
-          entry.reason = ''
-        } else
-          entry.reason =
-            typeof pointer.reason === 'string'
-              ? pointer.reason
-              : `Replay ${String(pointer.status)}`
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      }
-      if (!entry.manifest)
-        try {
-          const metrics = record(
-            await readJson(await inside(root, join(base, 'analysis/qor_metrics.json'))),
-          )
-          if (Array.isArray(metrics.metrics)) entry.metrics = metrics.metrics
-        } catch (error) {
-          if (error instanceof SyntaxError)
-            electronLogger.warn(`Ignoring malformed QoR metrics for ${step.name}`, error)
-          else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        }
-    }
-    steps.push(entry)
   }
-  if (!steps.some((step) => step.manifest))
-    throw new Error('No Replay data. Enable capture, then rerun the flow.')
   const path = join(home, 'replay-view.json')
   await publish(path, { schema: 'ecos.replay.catalog.v1', workspace: root, steps })
   return path
+}
+
+async function inspectStep(root: string, raw: unknown) {
+  const step = record(raw)
+  if (typeof step.name !== 'string' || typeof step.tool !== 'string')
+    throw new Error('Invalid flow step')
+  if (!/^(?:[\w -]+|lec@[\w-]+)$/.test(step.name) || !/^[\w-]+$/.test(step.tool))
+    throw new Error('Invalid flow step identity')
+  if (['Ongoing', 'Running'].includes(String(step.state)))
+    throw new Error('Replay is available after the flow stops')
+  const folder =
+    step.directory === undefined
+      ? workspaceStepDirectoryName(step.name, step.tool)
+      : step.directory
+  if (
+    typeof folder !== 'string' ||
+    !folder ||
+    folder === '.' ||
+    folder === '..' ||
+    /[/\\:]/.test(folder) ||
+    folder.includes('\0')
+  )
+    throw new Error('Invalid flow step directory')
+  const base = join(root, folder)
+  const runtime =
+    typeof step.runtime === 'string' ? step.runtime.split(':').map(Number) : []
+  const elapsed = step.resource_observation
+    ? record(step.resource_observation).elapsed_seconds
+    : undefined
+  const seconds =
+    typeof elapsed === 'number' && Number.isFinite(elapsed) && elapsed >= 0
+      ? elapsed
+      : runtime.length === 3 && runtime.every(Number.isFinite)
+        ? runtime[0]! * 3600 + runtime[1]! * 60 + runtime[2]!
+        : 0
+  const entry: {
+    name: string
+    seconds: number
+    manifest?: string
+    reason: string
+    metrics: unknown[]
+    nodes: { seconds: number; label: string; sequence?: number }[]
+  } = {
+    name: step.name,
+    seconds: Math.max(0, seconds),
+    reason: 'No Replay capture for this run',
+    metrics: [],
+    nodes: [],
+  }
+  if (step.state === 'Success' || step.state === 'Incomplete') {
+    try {
+      const captureRoot = await inside(root, join(base, 'output/geometry/replay'))
+      const pointer = record(
+        await readJson(await inside(captureRoot, join(captureRoot, 'manifest.json'))),
+      )
+      if (
+        (pointer.schema === 'ecos.replay.v1' || pointer.schema === 'ecos.replay.v2') &&
+        (pointer.status === 'complete' || pointer.status === 'diagnostic_only') &&
+        typeof pointer.manifest === 'string'
+      ) {
+        const path = await inside(captureRoot, join(captureRoot, pointer.manifest))
+        const manifest = record(await readJson(path))
+        if (
+          manifest.attempt_id !== pointer.attempt_id ||
+          manifest.status !== pointer.status ||
+          (manifest.status === 'complete' && step.state !== 'Success') ||
+          (manifest.status === 'diagnostic_only' &&
+            (manifest.diagnostic_only !== true ||
+              manifest.flow_state !== 'Incomplete' ||
+              step.state !== 'Incomplete')) ||
+          manifest.schema !== pointer.schema
+        )
+          throw new Error('Replay attempt mismatch')
+        if (
+          typeof manifest.duration_ns !== 'number' ||
+          !Number.isFinite(manifest.duration_ns) ||
+          manifest.duration_ns < 0
+        )
+          throw new Error('Invalid Replay duration')
+        let nodes: typeof entry.nodes = []
+        if (!Array.isArray(manifest.frames)) throw new Error('Invalid Replay frames')
+        let last = ''
+        for (const item of manifest.frames) {
+          const frame = record(item)
+          if (
+            typeof frame.subflow !== 'string' ||
+            typeof frame.elapsed_ns !== 'number' ||
+            !Number.isFinite(frame.elapsed_ns) ||
+            frame.elapsed_ns < 0 ||
+            frame.elapsed_ns > manifest.duration_ns
+          )
+            throw new Error('Invalid Replay timeline')
+          if (frame.subflow !== last)
+            nodes.push({ seconds: frame.elapsed_ns / 1e9, label: frame.subflow })
+          last = frame.subflow
+        }
+        if (Array.isArray(manifest.subflow_timing) && manifest.subflow_timing.length) {
+          nodes = manifest.subflow_timing.map((item) => {
+            const timing = record(item)
+            if (
+              typeof timing.name !== 'string' ||
+              typeof timing.start_ns !== 'number' ||
+              typeof timing.end_ns !== 'number' ||
+              !Number.isFinite(timing.end_ns) ||
+              !Number.isFinite(timing.start_ns) ||
+              timing.start_ns < 0 ||
+              timing.end_ns < timing.start_ns ||
+              timing.end_ns > Number(manifest.duration_ns)
+            )
+              throw new Error('Invalid Replay subflow timing')
+            const duration = (timing.end_ns - timing.start_ns) / 1e9
+            return {
+              seconds: timing.end_ns / 1e9,
+              label: `${timing.name} · ${duration.toFixed(3)}s`,
+            }
+          })
+        }
+        nodes.push(...routeMilestones(manifest.frames))
+        nodes.sort((a, b) => a.seconds - b.seconds)
+        return {
+          ...entry,
+          manifest: path,
+          seconds: manifest.duration_ns / 1e9,
+          reason: '',
+          nodes,
+          metrics: Array.isArray(manifest.result_metrics) ? manifest.result_metrics : [],
+        }
+      } else
+        entry.reason =
+          typeof pointer.reason === 'string'
+            ? pointer.reason
+            : `Replay ${String(pointer.status)}`
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        const detail =
+          error instanceof SyntaxError
+            ? 'Malformed JSON'
+            : String(error instanceof Error ? error.message : error).slice(0, 160)
+        entry.reason = `Invalid Replay capture for ${step.name}: ${detail}`
+      }
+    }
+    try {
+      const metrics = record(
+        await readJson(await inside(root, join(base, 'analysis/qor_metrics.json'))),
+      )
+      if (Array.isArray(metrics.metrics)) entry.metrics = metrics.metrics
+    } catch (error) {
+      if (error instanceof SyntaxError)
+        electronLogger.warn(`Ignoring malformed QoR metrics for ${step.name}`, error)
+      else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  return entry
 }

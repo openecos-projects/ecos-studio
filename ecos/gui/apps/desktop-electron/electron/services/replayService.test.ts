@@ -84,6 +84,42 @@ describe('Replay workspace boundary', () => {
     }
   })
 
+  it.each(['truncated', 'invalid timeline'])(
+    'isolates a step with a %s manifest',
+    async (failure) => {
+      const bad = { name: 'route', tool: 'ecc', state: 'Success', runtime: '00:00:08' }
+      const good = { name: 'place', tool: 'dreamplace', state: 'Success' }
+      const flow = join(workspace, 'home/flow.json')
+      await json(flow, { steps: [bad, good] })
+      await recording()
+      const path = join(await recording('route_ecc'), 'attempts/a/manifest.json')
+      if (failure === 'truncated') await writeFile(path, '{')
+      else {
+        const data = JSON.parse(await readFile(path, 'utf8'))
+        data.frames.push({})
+        data.result_metrics = ['partial']
+        await json(path, data)
+      }
+      const catalog = JSON.parse(
+        await readFile(await buildReplayCatalog(workspace), 'utf8'),
+      )
+      expect(catalog.steps[0]).toEqual({
+        name: 'route',
+        seconds: 8,
+        reason: expect.stringContaining('Invalid Replay capture'),
+        nodes: [],
+        metrics: [],
+      })
+      expect(catalog.steps[1]).toMatchObject({
+        name: 'place',
+        manifest: expect.any(String),
+        seconds: 4.5,
+      })
+      await json(flow, { steps: [bad] })
+      await expect(buildReplayCatalog(workspace)).rejects.toThrow('No Replay data')
+    },
+  )
+
   it('preserves intervening steps and uses captured timing without rewriting the flow', async () => {
     const flow = {
       steps: [
