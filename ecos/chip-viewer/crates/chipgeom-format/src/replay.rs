@@ -42,8 +42,25 @@ pub struct Frame {
     #[serde(default)]
     pub logical: Option<String>,
     pub checkpoint: bool,
+    #[serde(default, deserialize_with = "clip_kind_hint")]
+    pub clip_kind: Option<String>,
+    #[serde(default, deserialize_with = "clip_seconds_hint")]
+    pub clip_seconds: Option<f64>,
     #[serde(default)]
     pub metrics: BTreeMap<String, serde_json::Value>,
+}
+
+// Clip summaries are optional hints. A malformed hint falls back to classifying
+// the original frames just as an absent hint does.
+fn clip_kind_hint<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(kind) => Some(kind),
+        _ => None,
+    })
+}
+
+fn clip_seconds_hint<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_f64())
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -120,6 +137,19 @@ pub struct Delta {
     pub remove: Vec<String>,
     #[serde(default)]
     pub translate: BTreeMap<String, [i64; 2]>,
+    #[serde(default)]
+    pub incremental_state: bool,
+    #[serde(default)]
+    pub touched_add: Vec<String>,
+    #[serde(default)]
+    pub deleted_add: BTreeMap<String, Object>,
+    #[serde(default)]
+    pub deleted_remove: Vec<String>,
+    #[serde(default)]
+    pub restored_add: Vec<String>,
+    #[serde(default)]
+    pub restored_remove: Vec<String>,
+    #[serde(default)]
     pub touched: Arc<BTreeSet<String>>,
     #[serde(default)]
     pub deleted: Arc<BTreeMap<String, Object>>,
@@ -226,9 +256,29 @@ impl Scene {
                 }
             }
         }
-        self.touched = delta.touched;
-        self.deleted = delta.deleted;
-        self.restored = delta.restored;
+        if delta.checkpoint || !delta.incremental_state {
+            self.touched = delta.touched;
+            self.deleted = delta.deleted;
+            self.restored = delta.restored;
+        } else {
+            if !delta.touched_add.is_empty() {
+                Arc::make_mut(&mut self.touched).extend(delta.touched_add);
+            }
+            if !delta.deleted_remove.is_empty() || !delta.deleted_add.is_empty() {
+                let deleted = Arc::make_mut(&mut self.deleted);
+                for id in delta.deleted_remove {
+                    deleted.remove(&id);
+                }
+                deleted.extend(delta.deleted_add);
+            }
+            if !delta.restored_remove.is_empty() || !delta.restored_add.is_empty() {
+                let restored = Arc::make_mut(&mut self.restored);
+                for id in delta.restored_remove {
+                    restored.remove(&id);
+                }
+                restored.extend(delta.restored_add);
+            }
+        }
         self.revision = Some(delta.sequence);
         Ok(())
     }
@@ -255,6 +305,12 @@ mod tests {
                     attributes: BTreeMap::new(),
                 }),
             )])),
+            incremental_state: Default::default(),
+            touched_add: Default::default(),
+            deleted_add: Default::default(),
+            deleted_remove: Default::default(),
+            restored_add: Default::default(),
+            restored_remove: Default::default(),
             remove: vec![],
             translate: BTreeMap::new(),
             touched: Arc::new(BTreeSet::from(["a".into()])),
@@ -262,6 +318,50 @@ mod tests {
             restored: Default::default(),
         }
     }
+    #[test]
+    fn incremental_state_matches_full_frames_and_resets_at_checkpoints() {
+        use serde_json::json;
+        let mut incremental = Scene::default();
+        let mut full = Scene::default();
+        let object = json!({"kind":"instance", "bbox":[0,0,5,5]});
+        for (i, (patch, state)) in [
+            (json!({}), json!({"touched":["a"],"restored":["a"]})),
+            (
+                json!({"touched_add":["b"],"deleted_add":{"b":object},"restored_remove":["a"]}),
+                json!({"touched":["a","b"],"deleted":{"b":object}}),
+            ),
+            (
+                json!({"deleted_remove":["b"],"restored_add":["b"]}),
+                json!({"touched":["a","b"],"restored":["b"]}),
+            ),
+            (json!({"touched_add":["ignored"]}), json!({"touched":["c"]})),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let checkpoint = i == 0 || i == 3;
+            let mut frame = json!({"sequence":i,"base_revision":i as i64-1,"checkpoint":checkpoint,"upsert":{},"remove":[]});
+            let mut compact = frame.clone();
+            frame
+                .as_object_mut()
+                .unwrap()
+                .extend(state.as_object().unwrap().clone());
+            if checkpoint {
+                compact = frame.clone();
+            }
+            compact["incremental_state"] = true.into();
+            compact
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            full.apply(serde_json::from_value(frame).unwrap()).unwrap();
+            incremental
+                .apply(serde_json::from_value(compact).unwrap())
+                .unwrap();
+            assert_eq!(incremental, full);
+        }
+    }
+
     #[test]
     fn replay_accepts_native_and_named_orientation_metadata() {
         for (value, expected) in [

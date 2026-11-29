@@ -117,3 +117,17 @@ fn shared_geometry_verification_is_scoped_to_one_load() {
     fixture.write(pointer, json!({"status":"complete","attempt_id":"a"}));
     checksum_error();
 }
+
+#[test]
+fn shared_scene_is_only_required_when_seeking() {
+    let f = Fixture::new();
+    let mut record = f.open();
+    record.manifest.geometry_detail = Some("shared_geometry".into());
+    crate::replay::plan::StepPlan::build(&record, 0).unwrap();
+    assert!(record
+        .seek_frame(0)
+        .unwrap_err()
+        .to_string()
+        .contains("Missing shared geometry"));
+    assert!(record.scene.revision.is_none());
+}

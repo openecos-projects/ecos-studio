@@ -50,6 +50,10 @@ impl DeltaCache {
         let strings = delta
             .remove
             .iter()
+            .chain(delta.touched_add.iter())
+            .chain(delta.deleted_remove.iter())
+            .chain(delta.restored_add.iter())
+            .chain(delta.restored_remove.iter())
             .chain(delta.touched.iter())
             .chain(delta.restored.iter())
             .map(|s| s.capacity() + 96)
@@ -59,6 +63,7 @@ impl DeltaCache {
             .iter()
             .map(|(key, object)| (key, object.as_ref()))
             .chain(delta.deleted.iter())
+            .chain(delta.deleted_add.iter())
             .map(|(key, object)| key.capacity() + object_bytes(object) + 128)
             .sum::<usize>();
         let size = std::mem::size_of::<Delta>()

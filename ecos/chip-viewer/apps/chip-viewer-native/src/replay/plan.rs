@@ -23,7 +23,7 @@ pub enum Kind {
     },
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Clip {
     pub frame: usize,
     pub start: f64,
@@ -67,15 +67,33 @@ impl StepPlan {
         progress: impl Fn(usize, usize),
     ) -> Result<Self> {
         let frames = &recording.manifest.frames;
+        let summaries = frames
+            .iter()
+            .enumerate()
+            .map(|(i, frame)| {
+                let kind = match frame.clip_kind.as_deref()? {
+                    "hold" => Kind::Hold,
+                    "motion" => Kind::Motion,
+                    "reveal" => Kind::Reveal,
+                    "filler" => Kind::Filler { first: i },
+                    _ => return None,
+                };
+                let seconds = frame.clip_seconds?;
+                (seconds.is_finite() && seconds >= 0.0).then_some((kind, seconds))
+            })
+            .collect::<Option<Vec<_>>>();
         let mut scene = Scene::default();
         let mut clips: Vec<Clip> = Vec::new();
         for (i, frame) in frames.iter().enumerate() {
             progress(i, frames.len());
-            let delta = recording.delta(i)?;
-            let (mut kind, mut seconds) = classify(&scene, &delta, frames, i);
-            // Applying every delta also validates revision continuity and bounds.
-            scene.apply(delta).map_err(anyhow::Error::msg)?;
-            debug_assert_eq!(scene.revision, Some(frame.sequence));
+            let (mut kind, mut seconds) = if let Some(items) = &summaries {
+                items[i]
+            } else {
+                let delta = recording.delta(i)?;
+                let clip = classify(&scene, &delta, frames, i);
+                scene.apply(delta).map_err(anyhow::Error::msg)?;
+                clip
+            };
             // Older captures include RCX's helper events used to measure the
             // final clock tree. Apply their deltas, but give them no filler clip.
             if recording.manifest.step.eq_ignore_ascii_case("filler")
@@ -305,6 +323,61 @@ mod tests {
     use super::*;
     use crate::replay::data::{read, tests::Fixture};
     use serde_json::json;
+
+    #[test]
+    fn manifest_plan_matches_fallback_without_delta_files() {
+        let fixture = Fixture::new();
+        let mut record = fixture.open();
+        record.manifest.step = "filler".into();
+        record.manifest.frames[0].subflow = "run rcx".into();
+        for frame in &mut record.manifest.frames[1..] {
+            frame.phase = "filler_row".into();
+        }
+        let legacy = StepPlan::build(&record, 1).unwrap();
+        assert_eq!(legacy.clips.len(), 1);
+        assert_eq!(legacy.clips[0].kind, Kind::Filler { first: 1 });
+        let mut scene = Scene::default();
+        for i in 0..3 {
+            let delta = record.delta(i).unwrap();
+            let (_, seconds) = classify(&scene, &delta, &record.manifest.frames, i);
+            scene.apply(delta).unwrap();
+            record.manifest.frames[i].clip_kind =
+                Some(if i == 0 { "hold" } else { "filler" }.into());
+            record.manifest.frames[i].clip_seconds = Some(seconds);
+            record.manifest.frames[i].path = "absent".into();
+        }
+        // Use a fresh Recording so that its delta and anchor caches are empty.
+        let mut fresh = fixture.open();
+        fresh.manifest = record.manifest;
+        let plan = StepPlan::build(&fresh, 1).unwrap();
+        assert_eq!(plan.clips, legacy.clips);
+        assert_eq!(plan.frame_ends, legacy.frame_ends);
+        assert_eq!(plan.seconds, legacy.seconds);
+        fresh.manifest.frames[2].clip_seconds = Some(-1.0);
+        assert!(StepPlan::build(&fresh, 1).is_err());
+    }
+
+    #[test]
+    fn malformed_hints_fall_back_for_the_entire_step() {
+        let f = Fixture::new();
+        let path = "attempts/a/manifest.json";
+        let mut manifest: serde_json::Value = read(&f.0.join(path)).unwrap();
+        for frame in manifest["frames"].as_array_mut().unwrap() {
+            frame["clip_kind"] = json!("hold");
+            frame["clip_seconds"] = json!(100);
+        }
+        let legacy = StepPlan::build(&f.open(), 0).unwrap();
+        for (kind, seconds) in [
+            (json!(5), json!(10)),
+            (json!("hold"), json!("typo")),
+            (json!("other"), json!(10)),
+        ] {
+            manifest["frames"][2]["clip_kind"] = kind;
+            manifest["frames"][2]["clip_seconds"] = seconds;
+            f.write(path, manifest.clone());
+            assert_eq!(StepPlan::build(&f.open(), 0).unwrap().clips, legacy.clips);
+        }
+    }
 
     #[test]
     fn filler_skips_auxiliary_rcx_clips_but_keeps_final_geometry_and_source_nodes() {

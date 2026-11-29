@@ -10,6 +10,8 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 struct Index {
     schema: String,
     path: String,
+    #[serde(default)]
+    encoding: Option<String>,
     time_basis: String,
     #[serde(default)]
     truncated: bool,
@@ -219,7 +221,7 @@ fn load(workspace: &Path, record: &Recording) -> Result<Log> {
             "Unsupported Replay log index"
         );
         let path = record.asset(&index.path)?;
-        let bytes = bounded_read(&path)?;
+        let bytes = bounded_read(&path, index.encoding.as_deref())?;
         validate(&index.observations, bytes.len() as u64)?;
         let mut log = parse(&bytes, &index.observations, true);
         log.note =
@@ -256,19 +258,24 @@ fn load(workspace: &Path, record: &Recording) -> Result<Log> {
         .ok_or_else(|| {
             anyhow::anyhow!("No primary step log available for this legacy recording")
         })?;
-    let bytes = bounded_read(source)?;
+    let bytes = bounded_read(source, None)?;
     let mut log = parse(&bytes, &[], false);
     log.note =
         "Existing step log has no Replay timing index. Browse only; not synchronized to geometry."
             .into();
     Ok(log)
 }
-fn bounded_read(path: &Path) -> Result<Vec<u8>> {
+fn bounded_read(path: &Path, encoding: Option<&str>) -> Result<Vec<u8>> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)?;
+    let file = std::fs::File::open(path)?;
+    let reader: Box<dyn Read> =
+        if encoding == Some("gzip") || path.extension().is_some_and(|e| e == "gz") {
+            Box::new(flate2::read::GzDecoder::new(file))
+        } else {
+            Box::new(file)
+        };
+    reader.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 <= MAX_BYTES,
         "Log exceeds 64 MiB; open the original log externally"
@@ -377,6 +384,47 @@ fn clean(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gzip_logs_decode_by_extension_or_encoding() {
+        use std::io::Write;
+        let f = crate::replay::data::tests::Fixture::new();
+        let logs = f.0.join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        let path = logs.join("step.log.gz");
+        let mut gzip = flate2::write::GzEncoder::new(
+            std::fs::File::create(&path).unwrap(),
+            flate2::Compression::fast(),
+        );
+        gzip.write_all(b"iteration 30\n").unwrap();
+        gzip.finish().unwrap();
+        assert_eq!(bounded_read(&path, None).unwrap(), b"iteration 30\n");
+        let other = logs.join("step.log");
+        std::fs::rename(path, &other).unwrap();
+        assert_eq!(
+            bounded_read(&other, Some("gzip")).unwrap(),
+            b"iteration 30\n"
+        );
+    }
+
+    #[test]
+    fn gzip_log_limit_applies_to_decompressed_bytes() {
+        use std::io::Read;
+        let f = crate::replay::data::tests::Fixture::new();
+        let dir = f.0.join("logs");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("step.log.gz");
+        let mut gzip = flate2::write::GzEncoder::new(
+            std::fs::File::create(&path).unwrap(),
+            flate2::Compression::fast(),
+        );
+        std::io::copy(&mut std::io::repeat(0).take(MAX_BYTES + 1), &mut gzip).unwrap();
+        gzip.finish().unwrap();
+        assert!(bounded_read(&path, None)
+            .unwrap_err()
+            .to_string()
+            .contains("64 MiB"));
+    }
+
     #[test]
     fn disconnected_log_exits_loading_state() {
         let mut log = ReplayLog {

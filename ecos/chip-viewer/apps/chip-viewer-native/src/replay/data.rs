@@ -72,6 +72,7 @@ pub struct Recording {
     pub metadata3d: Option<std::sync::Arc<crate::replay::scene3d::Metadata>>,
     cache: std::cell::RefCell<crate::replay::cache::DeltaCache>,
     verified_geometry: std::cell::RefCell<GeometryVerification>,
+    shared_scene: std::cell::RefCell<Option<super::shared_scene::Objects>>,
     anchor: std::cell::RefCell<Option<Delta>>,
 }
 
@@ -373,6 +374,7 @@ impl Recording {
             metadata3d: None,
             cache: Default::default(),
             verified_geometry: Default::default(),
+            shared_scene: Default::default(),
             anchor: Default::default(),
         };
         result.check_current()?;
@@ -423,9 +425,35 @@ impl Recording {
         } else {
             (checkpoint, Scene::default())
         };
+        let shared = if self.manifest.geometry_detail.as_deref() == Some("shared_geometry") {
+            if self.shared_scene.borrow().is_none() {
+                ensure!(
+                    self.manifest.shared_geometry.is_some(),
+                    "Missing shared geometry reference"
+                );
+                let path = self
+                    .final_geometry_path()?
+                    .context("Missing shared geometry")?;
+                let objects = super::shared_scene::hydrate(&chip_view_db::ChipViewDb::open(path)?)?;
+                *self.shared_scene.borrow_mut() = Some(objects);
+            }
+            self.shared_scene.borrow().clone()
+        } else {
+            None
+        };
         for i in start..=target {
             ensure!(alive(), "Seek superseded");
-            next.apply(self.delta(i)?).map_err(anyhow::Error::msg)?;
+            let delta = self.delta(i)?;
+            let base = shared.as_ref().filter(|_| delta.upsert.is_empty());
+            let checkpoint = delta.checkpoint;
+            if let Some(objects) = base.filter(|_| !checkpoint) {
+                next.objects = objects.clone();
+            }
+            next.apply(delta).map_err(anyhow::Error::msg)?;
+            if let Some(objects) = base.filter(|_| checkpoint) {
+                // Bounds were validated once at hydration.
+                next.objects = objects.clone();
+            }
         }
         self.scene = next;
         Ok(())

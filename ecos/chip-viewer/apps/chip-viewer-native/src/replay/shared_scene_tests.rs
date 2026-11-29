@@ -1,0 +1,214 @@
+use super::ReplayAnalysis;
+use crate::replay::data::{read, tests::Fixture, Recording};
+use chipgeom_format::*;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path, sync::Arc};
+
+fn write_records<T: bytemuck::Pod>(dir: &Path, name: &str, kind: GeometryFileKind, records: &[T]) {
+    let payload = bytemuck::cast_slice(records);
+    let header = GeometryFileHeader {
+        magic: GEOMETRY_FILE_MAGIC,
+        schema_version: GEOMETRY_SCHEMA_VERSION,
+        header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
+        file_kind: kind as u16,
+        record_size: size_of::<T>() as u32,
+        record_count: records.len() as u64,
+        payload_size: payload.len() as u64,
+        ..Default::default()
+    };
+    fs::write(
+        dir.join(name),
+        [bytemuck::bytes_of(&header), payload].concat(),
+    )
+    .unwrap();
+}
+
+fn snapshot(dir: &Path) {
+    use GeometryFileKind as F;
+    use OwnerType as O;
+    let mut owners = Vec::new();
+    let mut names = Vec::new();
+    let mut index = Vec::new();
+    let mut shapes = Vec::new();
+    let mut sidmap = Vec::new();
+    for (kind, name) in [
+        (O::Die, "die"),
+        (O::Core, "core"),
+        (O::InstanceBBox, "U1"),
+        (O::NetWireSegment, "data"),
+        (O::Via, "data"),
+        (O::SpecialWireSegment, "VDD"),
+        (O::InstancePinPortShape, "A"),
+        (O::Row, "R0"),
+        (O::IoPinPortShape, "IN"),
+        (O::NetWireSegment, "data"),
+    ] {
+        let id = shapes.len() as u64 + 1;
+        let owner_id = if kind == O::Via {
+            (O::NetWireSegment as u64) << 56 | id
+        } else {
+            id
+        };
+        let owner = OwnerRef {
+            owner_type: kind as u8,
+            owner_id,
+            name_id: if kind == O::InstanceBBox { 11 } else { 0 },
+            ..Default::default()
+        };
+        index.push(GeometryNameRecord {
+            owner_type: kind as u8,
+            owner_id,
+            name_offset: names.len() as u64,
+            name_size: name.len() as u32,
+            ..Default::default()
+        });
+        names.extend_from_slice(name.as_bytes());
+        shapes.push(ShapeRecord {
+            id,
+            layer_id: 7,
+            kind: ShapeKind::Rect as u8,
+            state: ShapeState::Alive as u8,
+            owner_index: owners.len() as u32,
+            bbox: Rect32 {
+                lx: 1,
+                ly: 2,
+                hx: 7,
+                hy: 8,
+            },
+            ..Default::default()
+        });
+        sidmap.push(GeometrySidMapRecord {
+            shape_id: id,
+            owner,
+        });
+        owners.push(owner);
+    }
+    let master = b"master:RAM";
+    index.push(GeometryNameRecord {
+        name_offset: names.len() as u64,
+        name_size: master.len() as u32,
+        ..Default::default()
+    });
+    names.extend_from_slice(master);
+    let n = shapes.len() as u64;
+    write_records(
+        dir,
+        "meta",
+        F::Meta,
+        &[GeometryMetaRecord {
+            shape_count: n,
+            owner_count: n,
+            name_record_count: index.len() as u64,
+            name_payload_size: names.len() as u64,
+            next_shape_id: n + 1,
+            ..Default::default()
+        }],
+    );
+    write_records(dir, "owners", F::Owners, &owners);
+    write_records(dir, "shapes", F::Shapes, &shapes);
+    write_records(dir, "names", F::Names, &names);
+    write_records(dir, "name_index", F::NameIndex, &index);
+    write_records(dir, "sidmap", F::SidMap, &sidmap);
+    write_records(dir, "view", F::View, &[GeometryViewTileRecord::default()]);
+    write_records::<u8>(dir, "payload", F::Payload, &[]);
+    fs::write(dir.join("layers"), "7\t1\trouting\tH\t1\t1\t1\tM1\n").unwrap();
+    fs::write(
+        dir.join("masters"),
+        "RAM\tBLOCK\tcore\tX\t0\t0\t6\t6\t1\t0\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("connectivity"),
+        "data\tsignal\tinstance_pin\tU1\tA\tRAM\n",
+    )
+    .unwrap();
+    fs::write(dir.join("geometry.manifest"),format!("schema_version=1\nshape_count={n}\nowner_count={n}\npayload_size=0\nmeta=meta\nshapes=shapes\nowners=owners\npayload=payload\nnames=names\nname_index=name_index\nsidmap=sidmap\nview=view\nlayers=layers\nmasters=masters\nconnectivity=connectivity\n")).unwrap();
+}
+
+#[test]
+fn shared_static_frames_restore_one_native_scene_and_resolve_analysis() {
+    let f = Fixture::new();
+    let dir = f.0.join("step/output/geometry");
+    fs::create_dir_all(&dir).unwrap();
+    snapshot(&dir);
+    let mut files = serde_json::Map::new();
+    for file in dir.read_dir().unwrap() {
+        let file = file.unwrap();
+        let data = fs::read(file.path()).unwrap();
+        files.insert(
+            file.file_name().into_string().unwrap(),
+            json!({"size":data.len(),"sha256":format!("{:x}",Sha256::digest(data))}),
+        );
+    }
+    let replay = dir.join("replay");
+    fs::create_dir(&replay).unwrap();
+    fs::rename(f.0.join("attempts"), replay.join("attempts")).unwrap();
+    fs::rename(f.0.join("manifest.json"), replay.join("manifest.json")).unwrap();
+    let attempt = replay.join("attempts/a");
+    let path = attempt.join("manifest.json");
+    let mut manifest: Value = read(&path).unwrap();
+    manifest["geometry_detail"] = json!("shared_geometry");
+    manifest["shared_geometry"] =
+        json!({"manifest":"geometry.manifest","files":files,"clock_tree":false});
+    manifest["frames"][2]["checkpoint"] = true.into();
+    fs::write(&path, manifest.to_string()).unwrap();
+    for i in 0..3 {
+        fs::write(
+            attempt.join(format!("frames/{i}.json")),
+            json!({"sequence":i,"checkpoint":i!=1,"base_revision":i-1,"upsert":{},"remove":[]})
+                .to_string(),
+        )
+        .unwrap();
+    }
+    let mut record = Recording::open(&f.0, &path).unwrap();
+    record.seek_frame(0).unwrap();
+    let objects = record.scene.objects.clone();
+    for i in [1, 2, 0] {
+        record.seek_frame(i).unwrap();
+        assert!(Arc::ptr_eq(&record.scene.objects, &objects));
+    }
+    let instance = &objects["inst:U1"];
+    assert_eq!(
+        (&*instance.kind, &*instance.name, &*instance.master),
+        ("macro", "U1", "RAM")
+    );
+    assert_eq!(instance.attributes["placed"], true);
+    assert_eq!(
+        instance.attributes["pins"]["A"],
+        json!({"net":"data","position":[4,5]})
+    );
+    assert_eq!(objects["die"].bbox, [1, 2, 7, 8]);
+    assert_eq!(objects["core"].kind, "core");
+    for (kind, name) in [
+        ("wire", "data"),
+        ("via", "data"),
+        ("pdn", "VDD"),
+        ("row", "R0"),
+        ("pin", "IN"),
+    ] {
+        let obj = objects.values().find(|o| o.kind == kind).unwrap();
+        assert_eq!(
+            (&*obj.name, &*obj.layer, obj.bbox),
+            (name, "M1", [1, 2, 7, 8])
+        );
+    }
+    assert_eq!(
+        objects
+            .values()
+            .find(|o| o.kind == "via")
+            .unwrap()
+            .attributes["net_kind"],
+        "signal"
+    );
+    assert!(
+        objects.contains_key("g:wire:8d7ce5df790d544f:0")
+            && objects.contains_key("g:wire:8d7ce5df790d544f:1")
+    );
+    let mut analysis = ReplayAnalysis{data:serde_json::from_value(json!({"schema":"ecos.replay.analysis.v1","views":[{"label":"review","kind":"sta","basis":"final","items":[{"label":"test","instances":["U1"],"nets":["data"],"pins":["U1/A"]}]}]})).unwrap(),..Default::default()};
+    analysis.resolve(&record.scene);
+    let result = &analysis.geometry[0][0];
+    assert_eq!(result.missing, 0);
+    assert_eq!(result.boxes, vec![[1, 2, 7, 8]; 4]);
+    assert_eq!(result.points, vec![Some([4, 5])]);
+}

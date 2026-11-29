@@ -57,6 +57,7 @@ mod rcx;
 mod reveal;
 mod route;
 mod scene3d;
+mod shared_scene;
 mod sidebar;
 mod signoff_cards;
 mod startup;
