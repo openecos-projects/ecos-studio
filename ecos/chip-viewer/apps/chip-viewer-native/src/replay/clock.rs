@@ -154,12 +154,30 @@ impl ClockOverlay {
                 continue;
             }
             let color = COLORS[branch.clock as usize % COLORS.len()];
+            let depth = branch.level as f32 / branch.levels.saturating_sub(1).max(1) as f32;
+            let (width, opacity) = if depth <= 0.5 {
+                (
+                    egui::lerp(2.4..=1.1, depth * 2.0),
+                    egui::lerp(0.95..=0.50, depth * 2.0),
+                )
+            } else {
+                (
+                    egui::lerp(1.1..=0.7, depth * 2.0 - 1.0),
+                    egui::lerp(0.50..=0.24, depth * 2.0 - 1.0),
+                )
+            };
+            let core = color.gamma_multiply(opacity);
             let mut tip = None;
             let mut draw = |a: Option<Pos2>, b: Option<Pos2>, part: f32| {
                 let (Some(a), Some(b)) = (a, b) else { return };
                 let end = a.lerp(b, part);
-                painter.line_segment([a, end], Stroke::new(4.0, color.gamma_multiply(0.18)));
-                painter.line_segment([a, end], Stroke::new(1.5, color));
+                if depth < 0.85 {
+                    painter.line_segment(
+                        [a, end],
+                        Stroke::new(egui::lerp(5.5..=1.7, depth), core.gamma_multiply(0.24)),
+                    );
+                }
+                painter.line_segment([a, end], Stroke::new(width, core));
                 tip = Some(end);
             };
             match &branch.path {
@@ -184,8 +202,9 @@ impl ClockOverlay {
                     }
                 }
             }
-            if let Some(tip) = tip {
-                painter.circle_filled(tip, if fraction < 1.0 { 2.8 } else { 1.7 }, color);
+            if let Some(tip) = tip.filter(|_| fraction < 1.0) {
+                painter.circle_filled(tip, 4.5, color.gamma_multiply(0.38));
+                painter.circle_filled(tip, 1.8, Color32::WHITE);
             }
         }
     }

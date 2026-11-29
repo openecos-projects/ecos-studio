@@ -98,13 +98,44 @@ impl ReplayAnalysis {
         }
     }
 
-    pub fn report(&self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for view in &self.data.views {
-                ui.heading(&view.label);
-                ui.monospace(serde_json::to_string_pretty(&view.summary).unwrap_or_default());
-            }
-        });
+    pub(super) fn report_views(&self) -> &[chipgeom_format::replay_analysis::View] {
+        &self.data.views
+    }
+
+    pub(super) fn select_clip(&mut self, clip: &super::analysis_data::ViewClip, elapsed: f64) {
+        self.selected = self
+            .data
+            .views
+            .iter()
+            .position(|v| v.kind == clip.kind && v.label == clip.label);
+        let reveal = match clip.kind.as_str() {
+            "power" | "rcx" | "ir" => (clip.seconds - 1.0).max(f64::EPSILON),
+            _ => clip.seconds,
+        };
+        self.progress = (elapsed / reveal).clamp(0.0, 1.0) as f32;
+    }
+
+    pub(super) fn clean_gate_ready(&self, step: &str) -> bool {
+        let kind = match super::step_kind(step).as_str() {
+            "lvs" => "lvs",
+            "drc" => "drc",
+            "antennacheck" => "antenna",
+            _ => return false,
+        };
+        let mut views = self
+            .data
+            .views
+            .iter()
+            .filter(|view| view.kind == kind)
+            .peekable();
+        self.error.is_empty()
+            && views.peek().is_some()
+            && views.all(|view| view.items.is_empty())
+            && (kind != "drc"
+                || (self
+                    .selected_description()
+                    .is_some_and(|(kind, _)| kind == "drc")
+                    && self.drc_scan().is_none_or(|scan| scan.restoring)))
     }
 
     pub fn len(&self) -> usize {
@@ -205,6 +236,7 @@ impl ReplayAnalysis {
         super::analysis_data::view_seconds(&self.data.views[index].kind, self.drc.layers.len())
     }
 
+    #[cfg(test)]
     pub fn duration(&self) -> f64 {
         (0..self.len()).map(|i| self.view_duration(i)).sum()
     }
@@ -478,12 +510,23 @@ impl ReplayAnalysis {
     }
 
     pub fn paint(&self, painter: &egui::Painter, project: impl Fn(i64, i64) -> Pos2) {
-        self.paint_layers(painter, |x, y, _| Some(project(x, y)));
+        let clip = painter.clip_rect();
+        let hud = Rect::from_min_size(clip.min, egui::vec2(480.0, 170.0));
+        self.paint_projected(painter, Some(hud), |x, y, _| Some(project(x, y)));
     }
 
     pub fn paint_layers(
         &self,
         painter: &egui::Painter,
+        project_layer: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
+    ) {
+        self.paint_projected(painter, None, project_layer);
+    }
+
+    fn paint_projected(
+        &self,
+        painter: &egui::Painter,
+        hud: Option<Rect>,
         project_layer: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
     ) {
         let project = |x, y| project_layer(x, y, None);
@@ -531,18 +574,32 @@ impl ReplayAnalysis {
             .max(f64::EPSILON);
         if view.kind == "timing" {
             let mut occupied = timing::Labels::default();
-            for (i, g) in geometry.iter().enumerate() {
-                if self.item.is_some_and(|selected| selected != i) {
-                    continue;
-                }
-                if let Some(path) = &g.timing {
+            occupied.hud = hud;
+            let critical = self
+                .item
+                .map_or_else(|| timing::critical_paths(&view.items), |i| vec![i]);
+            let mut endpoints = std::collections::BTreeSet::new();
+            let slack: Vec<_> = critical
+                .iter()
+                .copied()
+                .filter(|&i| endpoints.insert(&view.items[i].label))
+                .take(3)
+                .collect();
+            let ordinary =
+                (0..geometry.len()).filter(|i| self.item.is_none() && !critical.contains(i));
+            for i in ordinary.chain(critical.iter().copied()) {
+                if let Some(path) = geometry.get(i).and_then(|g| g.timing.as_ref()) {
                     path.paint(
                         painter,
                         &project_layer,
                         &view.items[i],
                         self.progress,
                         &mut occupied,
-                        self.item == Some(i),
+                        timing::PathStyle {
+                            emphasized: critical.contains(&i),
+                            details: self.item.is_some(),
+                            slack: self.item.is_none() && slack.contains(&i),
+                        },
                     );
                 }
             }

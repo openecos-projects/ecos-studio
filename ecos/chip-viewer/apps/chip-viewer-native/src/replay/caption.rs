@@ -21,21 +21,21 @@ impl ReplayApp {
             return label.to_owned();
         }
         if self.complete {
+            if let Some(milestone) = self.plans[self.step]
+                .cinema
+                .as_ref()
+                .and_then(|f| f.milestone)
+            {
+                return milestone.into();
+            }
             return "Completed result".into();
         }
         self.recording
             .as_ref()
-            .and_then(|r| r.scene.revision.map(|i| &r.manifest.frames[i]))
-            .map(|f| {
-                if f.subflow.is_empty() {
-                    f.phase.replace('_', " ")
-                } else {
-                    format!(
-                        "{} · {}",
-                        f.subflow.replace('_', " "),
-                        f.phase.replace('_', " ")
-                    )
-                }
+            .and_then(|r| {
+                r.scene
+                    .revision
+                    .map(|i| phase_headline(&r.manifest.frames, i))
             })
             .unwrap_or_else(|| "Recorded progress".into())
     }
@@ -98,7 +98,49 @@ impl ReplayApp {
                 &self.completion_results.metrics,
             );
         }
+        if let Some(badge) = self.signoff_gate() {
+            let text = painter.layout_no_wrap(
+                badge.into(),
+                FontId::proportional(16.0),
+                super::report_stage::EMERALD,
+            );
+            let size = text.size() + egui::vec2(44.0, 12.0);
+            let gate = Rect::from_min_size(egui::pos2(card.left(), card.bottom() + 10.0), size);
+            painter.rect_filled(
+                gate.expand(3.0),
+                14,
+                super::report_stage::EMERALD.gamma_multiply(0.19),
+            );
+            painter.rect_filled(gate, 12, Color32::from_rgb(12, 48, 43));
+            painter.rect_stroke(
+                gate,
+                12,
+                egui::Stroke::new(1.0, super::report_stage::EMERALD),
+                egui::StrokeKind::Inside,
+            );
+            let icon = Rect::from_center_size(
+                egui::pos2(gate.left() + 16.0, gate.center().y),
+                egui::Vec2::splat(15.0),
+            );
+            super::report_stage::paint_check(&painter, icon, super::report_stage::EMERALD);
+            painter.galley(
+                gate.min + egui::vec2(29.0, 6.0),
+                text,
+                super::report_stage::EMERALD,
+            );
+        }
         card
+    }
+
+    fn signoff_gate(&self) -> Option<&'static str> {
+        if !self.complete || self.pending.is_some() || !self.error.is_empty() {
+            return None;
+        }
+        let filter = self.plans[self.step].cinema.as_ref()?;
+        let badge = filter.gate?;
+        self.analysis
+            .clean_gate_ready(&self.catalog.steps[self.step].name)
+            .then_some(badge)
     }
     fn caption_text(&self) -> String {
         if !self.error.is_empty() {
@@ -106,6 +148,14 @@ impl ReplayApp {
         }
         if self.pending.is_some() {
             return "Loading this sample's recorded geometry…".into();
+        }
+        if self.complete
+            && self.plans[self.step]
+                .cinema
+                .as_ref()
+                .is_some_and(|f| f.milestone.is_some())
+        {
+            return "Original floorplan retained".into();
         }
         if self.complete && !self.analysis.error.is_empty() {
             return self.analysis.error.clone();
@@ -131,9 +181,9 @@ impl ReplayApp {
                 .name
                 .eq_ignore_ascii_case("filler")
             {
-                "Cyan: clock network along routed wires and vias"
+                "Clock wavefront follows recorded wires and vias"
             } else {
-                "Cyan: clock connectivity from root to sinks"
+                "Clock wavefront follows recorded root-to-sink connectivity"
             }
             .into();
         }
@@ -160,7 +210,18 @@ impl ReplayApp {
 }
 fn describe(step: &str, phase: &str, complete: bool) -> &'static str {
     if complete {
-        return "Completed layout · highlighted objects changed in this step";
+        return match super::step_kind(step).as_str() {
+            "macroplacement" => "Recorded macro placement result",
+            "lvs" => "Layout compared against the schematic netlist",
+            "drc" => "Recorded design-rule review by routing layer",
+            "antennacheck" => "Recorded antenna-rule results on the routed layout",
+            "rcx" => "Extracted parasitics aligned to the routed layout",
+            "sta" => "Recorded setup and hold paths on routed geometry",
+            "poweranalysis" => "Recorded power results on placed instances",
+            "emir" => "Recorded supply-rail voltage drop and current-density results",
+            "harden" => "Final chip layout and recorded deliverables",
+            _ => "Completed layout · captured final geometry",
+        };
     }
     let phase = phase.to_ascii_lowercase();
     if phase.contains("pdn") || phase.contains("power_grid") {
@@ -198,4 +259,64 @@ fn describe(step: &str, phase: &str, complete: bool) -> &'static str {
         "harden" => "Final design geometry and delivery results",
         _ => "Recorded geometry changes for this workspace step",
     }
+}
+
+fn phase_headline(frames: &[chipgeom_format::replay::Frame], index: usize) -> String {
+    let frame = &frames[index];
+    let iteration = || {
+        frame
+            .metrics
+            .get("iteration")
+            .and_then(serde_json::Value::as_u64)
+    };
+    match frame.phase.as_str() {
+        "pre_optimizer_step" => {
+            let sample = frames[..=index]
+                .iter()
+                .filter(|f| f.phase == frame.phase && f.subflow == frame.subflow)
+                .count();
+            iteration().map_or_else(
+                || format!("Global Placement · Sample {sample}"),
+                |n| format!("Global Placement · Iteration {n}"),
+            )
+        }
+        "detailed_route_iteration" => iteration().map_or_else(
+            || "Detailed Routing · Iteration".into(),
+            |n| format!("Detailed Routing · Pass {n}"),
+        ),
+        "detailed_route_final" => {
+            if frame
+                .metrics
+                .get("violations")
+                .and_then(serde_json::Value::as_u64)
+                == Some(0)
+            {
+                "Detailed Routing · Converged".into()
+            } else {
+                "Detailed Routing · Final Pass".into()
+            }
+        }
+        "pdn_complete" => "Power Grid · Completed Network".into(),
+        "stripes" => "Power Grid · Metal Stripes".into(),
+        "rails" => "Power Grid · Standard Cell Rails".into(),
+        "well_taps" => "Floorplan · Well Tap Array".into(),
+        "die_core_rows" => "Floorplan · Die, Core & Rows".into(),
+        "filler_row" => "Filler Insertion · Spatial Sweep".into(),
+        "sizing_committed" => "Placement · Cell Sizing Committed".into(),
+        "topology_refresh_complete" => "Placement · Netlist Topology Sync".into(),
+        "patternRoute" => "Global Routing · Pattern Routes".into(),
+        phase => title_case(phase),
+    }
+}
+
+pub(super) fn title_case(text: &str) -> String {
+    text.split(['_', '-', ' '])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            let first = chars.next().unwrap();
+            format!("{}{}", first.to_uppercase(), chars.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

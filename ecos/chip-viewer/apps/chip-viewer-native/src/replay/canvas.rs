@@ -79,12 +79,18 @@ impl ReplayApp {
                 ui.ctx().request_repaint();
             }
         }
+        let spotlight = self.spotlight();
         let key = (
             rect,
             [lx, ly, hx, hy],
             self.zoom.to_bits(),
             self.pan_2d,
             scene.revision,
+            if spotlight {
+                super::report_stage::AMBER
+            } else {
+                super::batch::CHANGED_ACCENT
+            },
         );
         if self.canvas_cache.key.as_ref() != Some(&key) {
             self.canvas_cache.prepare(
@@ -136,7 +142,7 @@ impl ReplayApp {
             if self.complete {
                 1.0
             } else {
-                self.route_overlay.context_opacity()
+                self.route_overlay.context_opacity() * if spotlight { 0.32 } else { 1.0 }
             },
         );
         let mut moving = egui::Mesh::default();
@@ -165,7 +171,7 @@ impl ReplayApp {
                 &mut highlights,
                 &item.id,
                 &item.object,
-                item.touched,
+                item.accent,
                 &self.motion,
                 &self.reveal,
                 &project,
@@ -208,10 +214,12 @@ impl ReplayApp {
             );
         }
         painter.add(egui::Shape::mesh(highlights));
-        for (start, end) in self.motion.trails(scene) {
-            painter.line_segment(
-                [project(start[0], start[1]), project(end[0], end[1])],
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(240, 175, 201, 130)),
+        for (start, end, speed) in self.motion.trails(scene) {
+            super::motion::paint_trail(
+                &painter,
+                project(start[0], start[1]),
+                project(end[0], end[1]),
+                speed,
             );
         }
         if let Some(progress) = self.clock_progress() {

@@ -170,7 +170,7 @@ fn real_window_gpu_playback_and_seek_readback() {
         Box::new(move |cc| {
             let gpu = cc.wgpu_render_state.as_ref().expect("wgpu renderer");
             println!("Replay GPU adapter: {:?}", gpu.adapter.get_info());
-            let mut app = ReplayApp::open(std::path::Path::new(&path))?;
+            let mut app = ReplayApp::open_inspect_for_test(std::path::Path::new(&path))?;
             app.configure_renderer(cc);
             if std::env::var_os("ECOS_REPLAY_TEST_3D").is_some() {
                 app.view3d.enabled = true;

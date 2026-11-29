@@ -8,7 +8,7 @@ use crate::{
 };
 use egui::{Color32, Pos2, Sense, Stroke};
 
-const AUTO_SPIN_RADIANS_PER_SECOND: f32 = 4.0_f32.to_radians();
+const AUTO_SPIN_DEGREES_PER_SECOND: f32 = 2.5;
 const DEFAULT_Z_SCALE: f32 = 1.0;
 
 pub struct View3d {
@@ -19,7 +19,9 @@ pub struct View3d {
     pub needs_prepare: bool,
     pub automatic: bool,
     pub auto_spin: bool,
-    pub spin_yaw: Option<f32>,
+    pub(super) yaw_drift: f32,
+    pub(super) stage_pose: Option<Preset>,
+    pub(super) z_scale_manual: bool,
     pub fit_requested: bool,
     pub(super) camera_fitted: bool,
     pub camera: CameraController3d,
@@ -41,7 +43,9 @@ impl Default for View3d {
             needs_prepare: false,
             automatic: true,
             auto_spin: false,
-            spin_yaw: None,
+            yaw_drift: 0.0,
+            stage_pose: None,
+            z_scale_manual: false,
             fit_requested: false,
             camera_fitted: false,
             camera: Default::default(),
@@ -100,9 +104,6 @@ impl crate::replay::ReplayApp {
             })
             .flatten();
         self.view3d.enabled = enabled;
-        self.view3d.auto_spin = enabled;
-        self.view3d.spin_yaw = enabled.then_some(45.0_f32.to_radians());
-        self.view3d.automatic = false;
         self.view3d.scene = None;
         self.view3d.filtered = None;
         self.view3d.error.clear();
@@ -142,7 +143,7 @@ impl crate::replay::ReplayApp {
                 current,
                 ((local
                     - self.plans[self.step].process_seconds
-                    - crate::replay::plan::RESULT_SECONDS)
+                    - self.plans[self.step].result_hold())
                     / 0.4) as f32,
             );
         }
@@ -169,7 +170,31 @@ impl crate::replay::ReplayApp {
         }
     }
     pub(super) fn canvas3d(&mut self, ui: &mut egui::Ui) {
-        let preset = self.camera_preset();
+        let mut preset = self.camera_preset();
+        let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
+        let ease = 1.0 - (-9.0 * dt).exp();
+        if !self.view3d.z_scale_manual {
+            let goal = super::camera_plan::stage_scale(
+                &self.catalog.steps[self.step].name,
+                self.recording
+                    .as_ref()
+                    .and_then(|r| {
+                        r.scene
+                            .revision
+                            .map(|i| r.manifest.frames[i].phase.as_str())
+                    })
+                    .unwrap_or(""),
+            );
+            let delta = goal - self.view3d.z_scale;
+            self.view3d.z_scale += if delta.abs() > 0.002 {
+                delta * ease
+            } else {
+                delta
+            };
+            if delta != 0.0 {
+                ui.ctx().request_repaint();
+            }
+        }
         let mut locate = false;
         ui.horizontal_wrapped(|ui| {
             ui.strong("3D");
@@ -180,9 +205,8 @@ impl crate::replay::ReplayApp {
                 )
                 .clicked()
             {
-                self.view3d.automatic = false;
+                self.view3d.automatic = true;
                 self.view3d.auto_spin = true;
-                self.view3d.spin_yaw = Some(45.0_f32.to_radians());
             }
             for (name, pitch, yaw) in [
                 ("Iso", 38.0, 45.0),
@@ -192,7 +216,8 @@ impl crate::replay::ReplayApp {
                 if ui.button(name).clicked() {
                     self.view3d.automatic = false;
                     self.view3d.auto_spin = false;
-                    self.view3d.spin_yaw = None;
+                    self.view3d.stage_pose = None;
+                    self.view3d.yaw_drift = 0.0;
                     self.view3d.fit_requested |= !self.view3d.camera_fitted;
                     self.view3d.camera.current.pitch = f32::to_radians(pitch);
                     self.view3d.camera.current.yaw = f32::to_radians(yaw);
@@ -232,7 +257,11 @@ impl crate::replay::ReplayApp {
             });
         });
         ui.horizontal_wrapped(|ui| {
+            let scale = self.view3d.z_scale;
             crate::controls3d::scale(ui, &mut self.view3d.z_scale);
+            if (self.view3d.z_scale - scale).abs() > f32::EPSILON {
+                self.view3d.z_scale_manual = true;
+            }
             let previous = self.view3d.z_cut;
             crate::controls3d::layers(ui, &mut self.view3d.z_cut, false);
             if previous != self.view3d.z_cut {
@@ -297,12 +326,26 @@ impl crate::replay::ReplayApp {
             Color32::GRAY,
         );
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.1);
-        let fit = if self.view3d.auto_spin {
-            Some(Preset {
-                pitch: 38.0,
-                yaw: 45.0,
-            })
-        } else if self.view3d.automatic {
+        let fit = if self.view3d.automatic {
+            let pose = if self.camera_exact {
+                preset
+            } else {
+                self.view3d
+                    .stage_pose
+                    .map_or(preset, |previous| blend(previous, preset, ease.sqrt()))
+            };
+            self.view3d.stage_pose = Some(pose);
+            if (preset.pitch - pose.pitch).abs() > 0.01
+                || ((preset.yaw - pose.yaw + 180.0).rem_euclid(360.0) - 180.0).abs() > 0.01
+            {
+                ui.ctx().request_repaint();
+            }
+            if self.view3d.auto_spin && self.playing && !self.show_harden_signoff() {
+                self.view3d.yaw_drift =
+                    (self.view3d.yaw_drift + dt * AUTO_SPIN_DEGREES_PER_SECOND).rem_euclid(360.0);
+            }
+            preset = pose;
+            preset.yaw += self.view3d.yaw_drift;
             Some(preset)
         } else if self.view3d.fit_requested || !self.view3d.camera_fitted {
             Some(Preset {
@@ -313,23 +356,12 @@ impl crate::replay::ReplayApp {
             None
         };
         if let Some(fit) = fit {
-            let mut camera = fit.camera(
+            let camera = fit.camera(
                 scene.world,
                 scene.metadata.height(),
                 aspect,
                 self.view3d.z_scale,
             );
-            if self.view3d.auto_spin {
-                let spinning = self.playing && !self.show_harden_signoff();
-                let yaw = self.view3d.spin_yaw.get_or_insert(camera.yaw);
-                if spinning {
-                    let delta = ui.input(|input| input.stable_dt).clamp(0.0, 0.1)
-                        * AUTO_SPIN_RADIANS_PER_SECOND;
-                    *yaw = (*yaw + delta).rem_euclid(std::f32::consts::TAU);
-                    ui.ctx().request_repaint();
-                }
-                camera.yaw = *yaw;
-            }
             self.view3d.camera.current = camera;
             self.view3d.camera.target = camera;
             self.view3d.fit_requested = false;
@@ -353,13 +385,15 @@ impl crate::replay::ReplayApp {
                 self.view3d.camera.current = camera;
                 self.view3d.automatic = false;
                 self.view3d.auto_spin = false;
-                self.view3d.spin_yaw = None;
+                self.view3d.stage_pose = None;
+                self.view3d.yaw_drift = 0.0;
             }
         }
         if response.dragged() {
             self.view3d.automatic = false;
             self.view3d.auto_spin = false;
-            self.view3d.spin_yaw = None;
+            self.view3d.stage_pose = None;
+            self.view3d.yaw_drift = 0.0;
             let delta = ui.input(|i| i.pointer.delta());
             if response.dragged_by(egui::PointerButton::Secondary)
                 || ui.input(|i| i.modifiers.shift)
@@ -377,7 +411,8 @@ impl crate::replay::ReplayApp {
             if (zoom - 1.0).abs() > 0.0001 {
                 self.view3d.automatic = false;
                 self.view3d.auto_spin = false;
-                self.view3d.spin_yaw = None;
+                self.view3d.stage_pose = None;
+                self.view3d.yaw_drift = 0.0;
                 self.view3d.camera.current.distance =
                     (self.view3d.camera.current.distance / zoom).clamp(1.0, 1.0e12);
             }
@@ -408,6 +443,9 @@ impl crate::replay::ReplayApp {
             progress,
         );
         layer_transition.apply(&mut uniform);
+        if self.spotlight() {
+            uniform.replay_blend[2] = 0.68;
+        }
         if let Some(scan) = self.drc_scan_3d() {
             uniform.replay_blend[1] = scan.glare_reduction();
         }
@@ -462,7 +500,8 @@ impl crate::replay::ReplayApp {
         if response.clicked() {
             self.view3d.automatic = false;
             self.view3d.auto_spin = false;
-            self.view3d.spin_yaw = None;
+            self.view3d.stage_pose = None;
+            self.view3d.yaw_drift = 0.0;
             if let Some(pos) = response.interact_pointer_pos() {
                 if let Some(ray) = camera.ray_from_screen(
                     [pos.x, pos.y],

@@ -12,11 +12,12 @@ impl ReplayApp {
     pub(super) fn accept_plans(&mut self, plans: Vec<StepPlan>) {
         self.plans = plans;
         self.preparation = None;
-        self.total = 0.0;
-        for (i, plan) in self.plans.iter().enumerate() {
-            self.starts[i] = self.total;
-            self.total += plan.seconds;
+        if self.playback_mode == super::PlaybackMode::Cinema {
+            for plan in &mut self.plans {
+                plan.swap_mode();
+            }
         }
+        self.rebuild_timeline();
         self.select(0, 0.0, false);
         self.tick = Instant::now();
     }

@@ -1,6 +1,6 @@
 //! Planar observations projected through the same 3D camera as physical bounds.
 use super::{view3d::outline, ReplayApp};
-use egui::{Color32, Pos2, Stroke};
+use egui::{Color32, Pos2};
 
 impl ReplayApp {
     pub(super) fn overlays3d(
@@ -48,12 +48,12 @@ impl ReplayApp {
                 );
             }
         }
-        for (start, end) in self.motion.trails(&record.scene) {
+        for (start, end, speed) in self.motion.trails(&record.scene) {
             if let (Some(a), Some(b)) = (
                 project(start[0], start[1], 240.0),
                 project(end[0], end[1], 240.0),
             ) {
-                painter.line_segment([a, b], Stroke::new(1.0, Color32::from_rgb(237, 179, 198)));
+                super::motion::paint_trail(painter, a, b, speed);
             }
         }
         for id in &self.selected_objects {

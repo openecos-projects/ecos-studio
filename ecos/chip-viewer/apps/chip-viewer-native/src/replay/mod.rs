@@ -20,6 +20,9 @@ mod batch;
 mod cache;
 mod camera_plan;
 mod canvas;
+mod cinema;
+mod report_stage;
+use cinema::PlaybackMode;
 mod caption;
 mod checklist;
 mod clock;
@@ -114,6 +117,7 @@ pub struct ReplayApp {
     zoom: f32,
     pan_2d: [f64; 2],
     plans: Vec<StepPlan>,
+    playback_mode: PlaybackMode,
     loading: loading::Progress,
     first_layout_loading: bool,
     startup_progress: Option<std::path::PathBuf>,
@@ -157,6 +161,13 @@ impl ReplayApp {
         self.harden_replay_complete() && self.dashboard.as_ref().is_some_and(|data| !data.stale)
     }
 
+    #[cfg(test)]
+    fn open_inspect_for_test(path: &std::path::Path) -> anyhow::Result<Self> {
+        let mut app = Self::open(path)?;
+        app.playback_mode = PlaybackMode::Inspect;
+        Ok(app)
+    }
+
     pub fn configure_renderer(&mut self, cc: &eframe::CreationContext<'_>) {
         self.view3d.configure(cc);
         if let Some(state) = &cc.wgpu_render_state {
@@ -165,9 +176,8 @@ impl ReplayApp {
                 self.gpu_format = Some(state.target_format);
                 self.gpu_animation_limit = limits.max_storage_buffer_binding_size as usize;
                 self.enable_renderer_3d();
-                self.view3d.automatic = false;
+                self.view3d.automatic = true;
                 self.view3d.auto_spin = true;
-                self.view3d.spin_yaw = Some(45.0_f32.to_radians());
             }
         }
     }
@@ -268,6 +278,7 @@ impl ReplayApp {
             zoom: 0.82,
             pan_2d: [0.0; 2],
             plans: Vec::new(),
+            playback_mode: PlaybackMode::default(),
             preparation,
             loading,
             first_layout_loading: true,
@@ -488,6 +499,14 @@ impl eframe::App for ReplayApp {
         egui::TopBottomPanel::top("replay_title").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Layout Replay");
+                ui.group(|ui| {
+                    let mut mode = self.playback_mode;
+                    ui.selectable_value(&mut mode, PlaybackMode::Cinema, "Cinema")
+                        .on_hover_text("Curated showcase (C)");
+                    ui.selectable_value(&mut mode, PlaybackMode::Inspect, "Inspect")
+                        .on_hover_text("Full diagnostic timeline (C)");
+                    self.set_playback_mode(mode);
+                });
                 let mut enabled = self.view3d.enabled;
                 if ui.checkbox(&mut enabled, "Sync 3D").changed() {
                     self.set_three_d(enabled);

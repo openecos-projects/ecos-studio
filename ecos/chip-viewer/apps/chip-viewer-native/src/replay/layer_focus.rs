@@ -236,3 +236,18 @@ impl ReplayApp {
 #[cfg(test)]
 #[path = "layer_focus_tests.rs"]
 mod tests;
+
+impl super::ReplayApp {
+    pub(super) fn spotlight(&self) -> bool {
+        !self.complete
+            && self.active_clip.is_some()
+            && matches!(
+                super::step_kind(&self.catalog.steps[self.step].name).as_str(),
+                "diffsizing" | "timingoptimization" | "preplace"
+            )
+            && self
+                .recording
+                .as_ref()
+                .is_some_and(|r| !r.scene.touched.is_empty())
+    }
+}

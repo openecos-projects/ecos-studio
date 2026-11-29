@@ -78,7 +78,12 @@ impl ReplayApp {
             self.playing = false;
             self.maps.clear_selection();
         }
-        if let Some(time) = self.analysis.requested_time.take() {
+        if let Some(time) = self
+            .analysis
+            .requested_time
+            .take()
+            .filter(|_| self.playback_mode == super::PlaybackMode::Inspect)
+        {
             let position = self.starts[self.step]
                 + self.plans[self.step].process_seconds
                 + crate::replay::plan::RESULT_SECONDS

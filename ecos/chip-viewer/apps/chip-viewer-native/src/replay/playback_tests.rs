@@ -17,7 +17,7 @@ fn app(fixture: &Fixture) -> ReplayApp {
 }
 
 fn open_app(fixture: &Fixture) -> ReplayApp {
-    let mut app = ReplayApp::open(&fixture.0.join("catalog.json")).unwrap();
+    let mut app = ReplayApp::open_inspect_for_test(&fixture.0.join("catalog.json")).unwrap();
     let plans = app
         .preparation
         .take()
@@ -72,36 +72,37 @@ fn manual_camera_fits_first_physical_scene_once() {
 }
 
 #[test]
-fn report_only_logical_heading_starts_below_caption_card() {
+fn report_only_dashboard_uses_the_full_stage_even_with_sync_3d() {
     let fixture = Fixture::new();
     let mut app = app(&fixture);
     app.recording.as_mut().unwrap().manifest.geometry_detail = Some("report_only".into());
     app.logic = Some(Default::default());
-    let output = egui::Context::default().run(Default::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| app.main_views(ui));
-    });
-    let card = output
-        .shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if r.fill == egui::Color32::from_black_alpha(155) => Some(r.rect),
-            _ => None,
-        })
-        .expect("caption card");
-    let heading = output
-        .shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "Logical netlist" => {
-                Some(t.visual_bounding_rect())
-            }
-            _ => None,
-        })
-        .expect("logical heading");
-    assert!(
-        heading.top() > card.bottom(),
-        "{heading:?} overlaps {card:?}"
+    app.view3d.enabled = true;
+    let ctx = egui::Context::default();
+    let output = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..Default::default()
+        },
+        |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.main_views(ui));
+        },
     );
+    let mut hero = None;
+    for shape in &output.shapes {
+        match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == egui::Color32::from_rgb(12, 29, 45) => {
+                hero =
+                    Some(hero.map_or(rect.rect.width(), |width: f32| width.max(rect.rect.width())));
+            }
+            egui::Shape::Text(text) => assert_ne!(text.galley.text(), "3D"),
+            _ => {}
+        }
+    }
+    assert!(hero.expect("report hero") > 1100.0);
 }
 
 #[test]
@@ -415,7 +416,7 @@ fn real_filler_subflow_navigation_preserves_reveal() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
-    let mut app = ReplayApp::open(std::path::Path::new(
+    let mut app = ReplayApp::open_inspect_for_test(std::path::Path::new(
         &std::env::var("ECOS_FILLER_CATALOG").unwrap(),
     ))
     .unwrap();
@@ -657,27 +658,13 @@ fn disabling_three_d_preserves_a_pending_exact_node() {
 }
 
 #[test]
-fn enabling_three_d_starts_slow_iso_rotation_until_manual_control() {
+fn stage_camera_defaults_to_automatic_height() {
     let view = crate::replay::view3d::View3d::default();
-    assert!((view.z_scale - 1.0).abs() < f32::EPSILON);
+    assert_eq!(view.z_scale, 1.0);
+    assert!(view.automatic);
     assert!(!view.auto_spin);
-    assert!(view.spin_yaw.is_none());
+    assert!(!view.z_scale_manual);
     assert!(!view.fit_requested);
-
-    let mut view = view;
-    view.enabled = true;
-    view.auto_spin = true;
-    view.spin_yaw = Some(45.0_f32.to_radians());
-    let start = view.spin_yaw.unwrap();
-    view.spin_yaw = Some(start + 0.5_f32.to_radians());
-    assert!(view.spin_yaw.unwrap() > start);
-
-    view.auto_spin = false;
-    view.spin_yaw = None;
-    view.fit_requested = true;
-    assert!(!view.auto_spin);
-    assert!(view.spin_yaw.is_none());
-    assert!(view.fit_requested);
 }
 
 #[test]
@@ -741,7 +728,6 @@ fn automatic_rotation_obeys_playback_and_signoff_visibility() {
     app.enable_renderer_3d();
     app.finish_loading_for_test();
     app.view3d.auto_spin = true;
-    app.view3d.spin_yaw = Some(std::f32::consts::TAU);
     let ctx = egui::Context::default();
     let paint = |app: &mut ReplayApp| {
         let _ = ctx.run(Default::default(), |ctx| {
@@ -750,15 +736,18 @@ fn automatic_rotation_obeys_playback_and_signoff_visibility() {
         app.view3d.camera.current.yaw
     };
     app.playing = false;
-    assert_eq!(paint(&mut app), std::f32::consts::TAU);
+    let initial = paint(&mut app);
+    assert_eq!(app.view3d.yaw_drift, 0.0);
     app.playing = true;
     let advanced = paint(&mut app);
-    assert!(advanced > 0.0 && advanced < 0.01);
+    assert!(advanced > initial && advanced - initial < 0.01);
+    let drift = app.view3d.yaw_drift;
     app.catalog.steps[0].name = "Harden".into();
     app.complete = true;
     app.position = app.plans[0].seconds;
     app.dashboard = Some(Default::default());
-    assert_eq!(paint(&mut app), advanced);
+    paint(&mut app);
+    assert_eq!(app.view3d.yaw_drift, drift);
 }
 
 fn navigation_app(fixture: &Fixture) -> ReplayApp {
@@ -944,4 +933,23 @@ fn completion_keeps_the_prepared_static_scene() {
         &before,
         &app.recording.as_ref().unwrap().scene.objects,
     ));
+}
+
+#[test]
+fn cinema_switch_preserves_exact_source_nodes_and_restores_inspect_duration() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    let inspect = app.total;
+    let time = app.plans[0].display_at_frame(1).unwrap();
+    app.select_node_frame(0, time, Some((0.0, Some(1))));
+    app.finish_loading_for_test();
+    app.set_playback_mode(crate::replay::PlaybackMode::Cinema);
+    app.finish_loading_for_test();
+    assert!(app.total < inspect);
+    assert!(app.camera_exact && !app.complete);
+    assert_eq!(app.recording.as_ref().unwrap().scene.revision, Some(1));
+    app.set_playback_mode(crate::replay::PlaybackMode::Inspect);
+    app.finish_loading_for_test();
+    assert_eq!(app.total, inspect);
+    assert_eq!(app.recording.as_ref().unwrap().scene.revision, Some(1));
 }

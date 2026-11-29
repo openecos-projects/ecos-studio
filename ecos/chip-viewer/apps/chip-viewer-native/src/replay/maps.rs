@@ -72,6 +72,10 @@ impl ReplayMaps {
             .map_or_else(Self::default, |root| Self::open(&root)))
     }
 
+    pub(super) fn labels(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().map(|item| item.0.as_str())
+    }
+
     pub fn len(&self) -> usize {
         self.items.len()
     }

@@ -163,7 +163,7 @@ fn real_stage_layers_and_drc_screenshots() {
         "Replay layer validation",
         options,
         Box::new(move |cc| {
-            let mut app = ReplayApp::open(Path::new(&path))?;
+            let mut app = ReplayApp::open_inspect_for_test(Path::new(&path))?;
             app.configure_renderer(cc);
             Ok(Box::new(Probe {
                 app,

@@ -713,7 +713,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     if ((inst.flags & 512u) != 0u) {
-        color = mix(color, vec3<f32>(0.93, 0.70, 0.78), 0.7);
+        let highlight = mix(vec3<f32>(0.93, 0.70, 0.78), vec3<f32>(1.0, 0.69, 0.31), step(0.01, u_scene.replay_blend.z));
+        color = mix(color, highlight, 0.7);
+    } else {
+        color *= 1.0 - u_scene.replay_blend.z;
     }
     if inst.animation.z == 1.0 {
         let t = clamp((u_scene.time - inst.animation.x) / inst.animation.y, 0.0, 1.0);

@@ -36,7 +36,9 @@ impl ReplayApp {
             self.playing = true;
             self.select_at(
                 step,
-                self.starts[step] + self.plans[step].process_seconds + RESULT_SECONDS,
+                self.starts[step]
+                    + self.plans[step].process_seconds
+                    + self.plans[step].result_hold(),
                 false,
                 None,
                 None,
@@ -212,7 +214,14 @@ impl ReplayApp {
             self.analysis.resolve(&recording.scene);
         }
         self.analysis.clear();
-        if hold >= RESULT_SECONDS && self.maps.len() + self.analysis.len() > 0 {
+        if let Some(filter) = &self.plans[step].cinema {
+            if completion_node {
+                self.maps.clear_selection();
+                self.analysis.show_drc_result();
+            } else {
+                filter.select(hold - filter.hold, &mut self.maps, &mut self.analysis);
+            }
+        } else if hold >= RESULT_SECONDS && self.maps.len() + self.analysis.len() > 0 {
             let index = ((hold - RESULT_SECONDS) / MAP_SECONDS) as usize;
             if index < self.maps.len() {
                 self.maps.select(index);

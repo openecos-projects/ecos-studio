@@ -12,6 +12,7 @@ const DRAW_FRACTION: f32 = 0.75;
 pub struct Labels {
     occupied: Vec<Rect>,
     shown: BTreeSet<(i32, i32, String)>,
+    pub(super) hud: Option<Rect>,
 }
 
 #[derive(Default)]
@@ -159,14 +160,26 @@ impl TimingPath {
         item: &Item,
         progress: f32,
         occupied: &mut Labels,
-        emphasized: bool,
+        style: PathStyle,
     ) {
         let color = if item.details["analysis_type"] == "hold" {
             Color32::from_rgb(90, 210, 240)
         } else {
             Color32::from_rgb(255, 177, 92)
         };
-        let color = color.gamma_multiply(if emphasized { 1.0 } else { 0.75 });
+        let color = color.gamma_multiply(if style.emphasized { 1.0 } else { 0.18 });
+        let pulse = if style.emphasized && !style.details && progress < 1.0 {
+            let length: f64 = self
+                .stages
+                .iter()
+                .filter_map(|stage| stage.route.as_ref())
+                .map(|route| route.length)
+                .sum();
+            Some((f64::from(progress) * 2.0).fract() * length)
+        } else {
+            None
+        };
+        let mut traversed = 0.0;
         let progress = (progress / DRAW_FRACTION).clamp(0.0, 1.0);
         let mut last_point = None;
         for (i, stage) in self.stages.iter().enumerate() {
@@ -177,6 +190,8 @@ impl TimingPath {
             if let Some(route) = &stage.route {
                 let mut remaining = route.length * fraction as f64;
                 let mut label_at = None;
+                let stage_start = traversed;
+                traversed += route.length;
                 let mut distance = 0.0;
                 for stroke in &route.strokes {
                     let length = stroke.length();
@@ -191,31 +206,38 @@ impl TimingPath {
                         label_at =
                             Some(a.lerp(b, ((route.length * 0.5 - distance) / length) as f32));
                     }
+                    let stroke_start = stage_start + distance;
                     distance += length;
                     if remaining <= 0.0 {
                         continue;
                     }
                     let f = (remaining / length).clamp(0.0, 1.0) as f32;
                     let tip = a.lerp(b, f);
+                    if style.emphasized {
+                        painter
+                            .line_segment([a, tip], Stroke::new(4.5, color.gamma_multiply(0.25)));
+                    }
                     painter.line_segment(
                         [a, tip],
-                        Stroke::new(
-                            if emphasized { 4.5 } else { 3.5 },
-                            color.gamma_multiply(0.18),
-                        ),
-                    );
-                    painter.line_segment(
-                        [a, tip],
-                        Stroke::new(if emphasized { 2.0 } else { 1.35 }, color),
+                        Stroke::new(if style.emphasized { 2.0 } else { 1.0 }, color),
                     );
                     last_point = Some(tip);
-                    if f < 1.0 {
-                        painter.circle_filled(tip, 4.0, color.gamma_multiply(0.4));
-                        painter.circle_filled(tip, 1.8, Color32::WHITE);
+                    if style.emphasized && f < 1.0 {
+                        pulse_bead(painter, tip, color);
+                    }
+                    if let Some(pulse) = pulse.filter(|p| {
+                        length > 0.0
+                            && (stroke_start..stroke_start + length * f64::from(f)).contains(p)
+                    }) {
+                        pulse_bead(
+                            painter,
+                            a.lerp(b, ((pulse - stroke_start) / length) as f32),
+                            color,
+                        );
                     }
                     remaining -= length;
                 }
-                if fraction >= 1.0 {
+                if style.details && fraction >= 1.0 {
                     if let Some(at) = label_at {
                         label(
                             painter,
@@ -240,7 +262,7 @@ impl TimingPath {
                     points,
                     Stroke::new(1.2, color.gamma_multiply(fraction)),
                 ));
-                if fraction >= 1.0 {
+                if style.details && fraction >= 1.0 {
                     let Some(center) = project(b[0].midpoint(b[2]), b[1].midpoint(b[3]), None)
                     else {
                         continue;
@@ -255,7 +277,7 @@ impl TimingPath {
                 }
             }
         }
-        if progress >= 1.0 {
+        if style.details && progress >= 1.0 {
             if let Some(end) = last_point {
                 let d = &item.details;
                 label(
@@ -273,7 +295,64 @@ impl TimingPath {
                 );
             }
         }
+        if style.slack {
+            if let Some((end, slack)) = self
+                .points
+                .last()
+                .copied()
+                .flatten()
+                .and_then(|[x, y]| project(x, y, None))
+                .zip(item.value)
+            {
+                let kind = if item.details["analysis_type"] == "hold" {
+                    "Hold"
+                } else {
+                    "Setup"
+                };
+                label(
+                    painter,
+                    end,
+                    &format!("{kind} {slack:+.2} ns"),
+                    color,
+                    occupied,
+                );
+            }
+        }
     }
+}
+
+pub(super) struct PathStyle {
+    pub emphasized: bool,
+    pub details: bool,
+    pub slack: bool,
+}
+
+fn pulse_bead(painter: &egui::Painter, tip: Pos2, color: Color32) {
+    painter.circle_filled(tip, 4.5, color.gamma_multiply(0.42));
+    painter.circle_filled(tip, 1.8, Color32::WHITE);
+}
+
+pub(super) fn critical_paths(items: &[Item]) -> Vec<usize> {
+    let hold = |index: usize| items[index].details["analysis_type"] == "hold";
+    let mut paths: Vec<_> = (0..items.len())
+        .filter(|&i| items[i].value.is_some())
+        .collect();
+    paths.sort_by(|&a, &b| items[a].value.unwrap().total_cmp(&items[b].value.unwrap()));
+    let mut critical = Vec::new();
+    let mut endpoints = BTreeSet::new();
+    for index in [false, true]
+        .into_iter()
+        .filter_map(|kind| paths.iter().copied().find(|&i| hold(i) == kind))
+        .chain(paths.iter().copied())
+    {
+        if endpoints.insert((hold(index), &items[index].label)) {
+            critical.push(index);
+            if critical.len() == 5 {
+                break;
+            }
+        }
+    }
+    critical
 }
 
 fn number(value: Option<f64>, signed: bool) -> String {
@@ -331,6 +410,7 @@ fn label(painter: &egui::Painter, anchor: Pos2, text: &str, color: Color32, occu
         })
         .find(|r| {
             painter.clip_rect().contains_rect(*r)
+                && occupied.hud.is_none_or(|hud| !hud.intersects(*r))
                 && occupied
                     .occupied
                     .iter()

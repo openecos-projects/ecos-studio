@@ -68,16 +68,64 @@ pub(super) fn view_seconds(kind: &str, routing_layers: usize) -> f64 {
     }
 }
 
-pub fn duration(record: &Recording) -> Result<f64> {
-    let Some(path) = &record.manifest.analysis else {
-        return Ok(0.0);
-    };
-    let index: Analysis = read(&record.asset(path)?)?;
-    if index.geometry_display {
-        super::geometry_analysis::duration(record, &index.views)
-    } else {
-        Ok(super::analysis::ReplayAnalysis::open(record).duration())
+#[derive(Clone)]
+pub(super) struct ViewClip {
+    pub kind: String,
+    pub label: String,
+    pub items: usize,
+    pub proven: bool,
+    pub seconds: f64,
+}
+
+impl ViewClip {
+    pub fn new(kind: &str, label: &str, items: usize, proven: bool, layers: usize) -> Self {
+        Self {
+            kind: kind.into(),
+            label: label.into(),
+            items,
+            proven,
+            seconds: view_seconds(kind, layers),
+        }
     }
+}
+
+pub(super) fn catalog(record: &Recording) -> Result<Vec<ViewClip>> {
+    let Some(path) = &record.manifest.analysis else {
+        return Ok(Vec::new());
+    };
+    let mut index: Analysis = read(&record.asset(path)?)?;
+    if index.geometry_display {
+        return super::geometry_analysis::catalog(record, &index.views);
+    }
+    index
+        .views
+        .retain(|v| belongs_to_step(&record.manifest.step, &v.kind));
+    super::timing::group_corners(&mut index);
+    index.views.sort_by_key(|view| view.kind != "ir");
+    let layers = index
+        .views
+        .iter()
+        .any(|v| v.kind == "drc")
+        .then(|| super::layer_focus::routing_layers(record).map_or(0, |v| v.len()))
+        .unwrap_or_default();
+    Ok(index
+        .views
+        .iter()
+        .map(|v| {
+            ViewClip::new(
+                &v.kind,
+                &v.label,
+                v.items.len(),
+                v.summary["status"] == "proven",
+                layers,
+            )
+        })
+        .collect())
+}
+
+#[cfg(test)]
+pub fn duration(record: &Recording) -> Result<f64> {
+    Ok(catalog(record)?.iter().map(|view| view.seconds).sum())
 }
 
 #[cfg(test)]

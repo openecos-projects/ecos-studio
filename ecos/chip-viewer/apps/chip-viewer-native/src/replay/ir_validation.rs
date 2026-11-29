@@ -209,7 +209,7 @@ fn real_ir_replay_screenshots() {
         "EMIR heatmap validation",
         options,
         Box::new(move |cc| {
-            let mut app = ReplayApp::open(Path::new(&path))?;
+            let mut app = ReplayApp::open_inspect_for_test(Path::new(&path))?;
             app.configure_renderer(cc);
             Ok(Box::new(Probe {
                 app,

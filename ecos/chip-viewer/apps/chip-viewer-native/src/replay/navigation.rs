@@ -60,6 +60,10 @@ impl ReplayApp {
                         self.navigate_subflow(direction);
                     }
                 }
+                Key::C => self.set_playback_mode(match self.playback_mode {
+                    super::PlaybackMode::Cinema => super::PlaybackMode::Inspect,
+                    super::PlaybackMode::Inspect => super::PlaybackMode::Cinema,
+                }),
                 Key::Space => self.toggle_playback(),
                 Key::Home => {
                     self.playing = false;

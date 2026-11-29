@@ -56,7 +56,7 @@ impl Animation {
                 &mut highlights,
                 &item.id,
                 &item.object,
-                item.touched,
+                item.accent,
                 &still,
                 &shown,
                 project,
@@ -152,7 +152,7 @@ mod tests {
         let objects = vec![AnimatedObject {
             id: "cell".into(),
             object: after.objects["cell"].clone(),
-            touched: true,
+            accent: Some(crate::replay::batch::CHANGED_ACCENT),
         }];
         let project = |x, y| Pos2::new(x as f32, y as f32);
         let animation = Animation::build(

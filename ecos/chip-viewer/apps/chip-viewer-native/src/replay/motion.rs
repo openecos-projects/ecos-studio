@@ -8,7 +8,7 @@ const TRANSITION_SECONDS: f64 = 0.3;
 pub struct Motion {
     starts: BTreeMap<String, [i64; 4]>,
     elapsed: f64,
-    trails: Vec<String>,
+    trails: Vec<(String, f32)>,
 }
 
 impl Motion {
@@ -67,21 +67,42 @@ impl Motion {
             })
             .collect::<Vec<_>>();
         distances.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
-        self.trails = distances.into_iter().take(64).map(|(id, _)| id).collect();
+        let max = distances
+            .first()
+            .map_or(1.0, |(_, distance)| *distance)
+            .max(1.0);
+        if distances.len() <= 64 {
+            self.trails = distances
+                .into_iter()
+                .map(|(id, distance)| (id, (distance / max) as f32))
+                .collect();
+        } else {
+            // Keep prominent motion and sample the rest of the recorded
+            // displacement range so small moves remain visible in context.
+            let count = distances.len();
+            self.trails = distances
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, (id, distance))| {
+                    (i < 32 || (i - 32) % (count - 32).div_ceil(32) == 0)
+                        .then_some((id, (distance / max) as f32))
+                })
+                .collect();
+        }
     }
 
     pub fn trails<'a>(
         &'a self,
         scene: &'a Scene,
-    ) -> impl Iterator<Item = ([i64; 2], [i64; 2])> + 'a {
-        self.trails.iter().filter_map(move |id| {
+    ) -> impl Iterator<Item = ([i64; 2], [i64; 2], f32)> + 'a {
+        self.trails.iter().filter_map(move |(id, speed)| {
             if !self.active() {
                 return None;
             }
             let start = self.starts[id];
             let current = self.bounds(id, scene.objects.get(id)?.bbox);
             let center = |b: [i64; 4]| [b[0] + (b[2] - b[0]) / 2, b[1] + (b[3] - b[1]) / 2];
-            Some((center(start), center(current)))
+            Some((center(start), center(current), *speed))
         })
     }
 
@@ -95,6 +116,26 @@ impl Motion {
             (start[i] as f64 + (target[i] as f64 - start[i] as f64) * t).round() as i64
         })
     }
+}
+
+pub(super) fn paint_trail(painter: &egui::Painter, start: egui::Pos2, tip: egui::Pos2, speed: f32) {
+    use egui::{Color32, Rgba, Stroke};
+    let cyan = Rgba::from(Color32::from_rgb(74, 237, 244));
+    let magenta = Rgba::from(Color32::from_rgb(247, 90, 219));
+    let gold = Rgba::from(Color32::from_rgb(255, 201, 102));
+    let (a, b, t) = if speed < 0.5 {
+        (cyan, magenta, speed * 2.0)
+    } else {
+        (magenta, gold, (speed - 0.5) * 2.0)
+    };
+    let color: Color32 = (a * (1.0 - t) + b * t).into();
+    if start.distance_sq(tip) < 0.25 {
+        return;
+    }
+    painter.line_segment([start, tip], Stroke::new(4.5, color.gamma_multiply(0.22)));
+    painter.line_segment([start, tip], Stroke::new(1.35, color));
+    painter.circle_filled(tip, 4.0, color.gamma_multiply(0.30));
+    painter.circle_filled(tip, 1.75, color);
 }
 
 pub fn compatible_frames(a: &Frame, b: &Frame) -> bool {

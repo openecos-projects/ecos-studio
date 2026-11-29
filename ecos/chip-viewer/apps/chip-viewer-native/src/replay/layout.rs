@@ -4,7 +4,13 @@ use egui::Color32;
 
 impl ReplayApp {
     pub(super) fn main_views(&mut self, ui: &mut egui::Ui) {
-        if self.view3d.enabled {
+        if self
+            .recording
+            .as_ref()
+            .is_some_and(|r| r.manifest.geometry_detail.as_deref() == Some("report_only"))
+        {
+            self.report_stage(ui);
+        } else if self.view3d.enabled {
             ui.columns(2, |columns| {
                 self.layout2d(&mut columns[0]);
                 self.layout3d(&mut columns[1]);
@@ -27,26 +33,8 @@ impl ReplayApp {
         });
         ui.separator();
         let rect = ui.available_rect_before_wrap();
-        if self
-            .recording
-            .as_ref()
-            .is_some_and(|r| r.manifest.geometry_detail.as_deref() == Some("report_only"))
-        {
-            let card = self.paint_caption(ui, rect);
-            ui.add_space(card.bottom() - rect.top() + 8.0);
-            if let Some(logic) = &self.logic {
-                logic.show(ui);
-            } else if self.complete {
-                self.analysis.report(ui);
-            } else {
-                ui.centered_and_justified(|ui| {
-                    ui.label("Recorded logical/report progress");
-                });
-            }
-        } else {
-            self.canvas(ui);
-            self.paint_caption(ui, rect);
-        }
+        self.canvas(ui);
+        self.paint_caption(ui, rect);
     }
     fn layout3d(&mut self, ui: &mut egui::Ui) {
         let completed = self.complete && self.pending.is_none() && self.error.is_empty();

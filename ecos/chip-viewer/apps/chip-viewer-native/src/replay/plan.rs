@@ -23,7 +23,7 @@ pub enum Kind {
     },
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
     pub frame: usize,
     pub start: f64,
@@ -37,6 +37,8 @@ pub struct StepPlan {
     pub seconds: f64,
     pub attempt_id: Option<String>,
     pub error: String,
+    pub(super) cinema: Option<super::cinema::Filter>,
+    pub(super) alternate: Option<Box<Self>>,
     frame_ends: Vec<f64>,
     source_ns: Vec<u64>,
     subflow_starts: BTreeMap<String, f64>,
@@ -50,6 +52,8 @@ impl StepPlan {
             seconds: RESULT_SECONDS,
             attempt_id: None,
             error,
+            cinema: None,
+            alternate: None,
             frame_ends: Vec::new(),
             source_ns: Vec::new(),
             subflow_starts: BTreeMap::new(),
@@ -134,7 +138,12 @@ impl StepPlan {
         ))
     }
 
-    fn assemble(mut clips: Vec<Clip>, frames: &[Frame], maps: usize, attempt: String) -> Self {
+    pub(super) fn assemble(
+        mut clips: Vec<Clip>,
+        frames: &[Frame],
+        maps: usize,
+        attempt: String,
+    ) -> Self {
         let mut duration = 0.0;
         for clip in &mut clips {
             clip.start = duration;
@@ -176,6 +185,8 @@ impl StepPlan {
             seconds: duration + RESULT_SECONDS + maps as f64 * MAP_SECONDS,
             attempt_id: Some(attempt),
             error: String::new(),
+            cinema: None,
+            alternate: None,
             frame_ends,
             source_ns: frames.iter().map(|frame| frame.elapsed_ns).collect(),
             subflow_starts,
@@ -300,13 +311,17 @@ pub fn prepare(catalog: &Catalog, progress: super::loading::Progress) -> Receive
                     let recording = Recording::open(&workspace, &path)?;
                     let _verification = recording.cache_verified_geometry();
                     progress.phase("Reading layer and map catalogs");
-                    let maps = ReplayMaps::from_record(&recording)?.len();
+                    let maps = ReplayMaps::from_record(&recording)?;
                     let mut plan =
-                        StepPlan::build_with_progress(&recording, maps, |frame, frames| {
+                        StepPlan::build_with_progress(&recording, maps.len(), |frame, frames| {
                             progress.frame(frame, frames)
                         })?;
                     progress.phase("Preparing result views");
-                    plan.seconds += crate::replay::analysis_data::duration(&recording)?;
+                    let views = super::analysis_data::catalog(&recording)?;
+                    plan.seconds += views.iter().map(|view| view.seconds).sum::<f64>();
+                    plan.alternate = Some(Box::new(super::cinema::curate_step(
+                        &recording, &plan, &maps, &views,
+                    )));
                     Ok(plan)
                 })();
                 result.unwrap_or_else(|error| StepPlan::unavailable(error.to_string()))

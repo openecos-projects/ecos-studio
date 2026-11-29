@@ -13,7 +13,8 @@ impl Preset {
         let phase = phase.to_ascii_lowercase();
         let pitch = if map {
             86.0
-        } else if phase.contains("pdn")
+        } else if step == "pdn"
+            || phase.contains("pdn")
             || phase.contains("power_grid")
             || matches!(
                 phase.as_str(),
@@ -40,13 +41,16 @@ impl Preset {
         } else {
             match step.as_str() {
                 "macroplacement" => 60.0,
-                "placement" | "preplace" | "filler" | "prefloorplan" | "postfloorplan" => 76.0,
+                "placement" => 74.0,
+                "preplace" | "filler" => 76.0,
+                "prefloorplan" | "postfloorplan" => 72.0,
                 "legalization" => 82.0,
                 "diffsizing" | "timingoptimization" => 65.0,
-                "cts" => 55.0,
+                "cts" => 52.0,
                 "drc" | "antennacheck" => 70.0,
-                "poweranalysis" | "emir" => 80.0,
-                "harden" => 38.0,
+                "poweranalysis" => 72.0,
+                "emir" | "sta" => 58.0,
+                "harden" => 36.0,
                 _ => 55.0,
             }
         };
@@ -90,6 +94,23 @@ impl Preset {
         camera
     }
 }
+pub fn stage_scale(step: &str, phase: &str) -> f32 {
+    if matches!(
+        super::step_kind(step).as_str(),
+        "pdn" | "routing" | "sta" | "emir" | "harden"
+    ) || phase.contains("pdn")
+        || phase.contains("power_grid")
+        || matches!(
+            phase,
+            "rails" | "stripes" | "rings" | "layer_macro_connect" | "io_core_connect"
+        )
+    {
+        1.6
+    } else {
+        1.0
+    }
+}
+
 pub fn blend(a: Preset, b: Preset, fraction: f32) -> Preset {
     let t = fraction.clamp(0.0, 1.0);
     let t = t * t * (3.0 - 2.0 * t);
@@ -106,7 +127,7 @@ mod tests {
     fn semantic_phases_choose_cameras_without_requiring_a_full_flow() {
         assert_eq!(
             Preset::for_phase("place", "pre_optimizer_step", false).pitch,
-            76.0
+            74.0
         );
         assert_eq!(
             Preset::for_phase("place", "committed_database", true).pitch,

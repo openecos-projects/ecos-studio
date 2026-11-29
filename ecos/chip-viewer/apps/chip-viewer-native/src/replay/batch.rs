@@ -4,7 +4,9 @@ use chipgeom_format::replay::{Object, Scene};
 use egui::{Color32, Mesh, Pos2, Rect};
 use std::sync::Arc;
 
-type Key = (Rect, [i64; 4], u32, [f64; 2], Option<usize>);
+type Key = (Rect, [i64; 4], u32, [f64; 2], Option<usize>, Color32);
+
+pub(super) const CHANGED_ACCENT: Color32 = Color32::from_rgb(255, 157, 185);
 
 #[derive(Default)]
 pub struct CanvasCache {
@@ -21,7 +23,7 @@ pub struct CanvasCache {
 pub struct AnimatedObject {
     pub id: String,
     pub object: Arc<Object>,
-    pub touched: bool,
+    pub accent: Option<Color32>,
 }
 
 impl CanvasCache {
@@ -53,13 +55,14 @@ impl CanvasCache {
             if object.kind == "track_grid" && f32::from_bits(key.2) < 2.0 && !focused {
                 continue;
             }
-            let touched =
-                matches!(object.kind.as_str(), "instance" | "macro") && scene.touched.contains(id);
+            let accent = (matches!(object.kind.as_str(), "instance" | "macro")
+                && scene.touched.contains(id))
+            .then_some(key.5);
             if motion.contains(id) || reveal.contains(id) {
                 self.dynamic.push(AnimatedObject {
                     id: id.to_owned(),
                     object: object.clone(),
-                    touched,
+                    accent,
                 });
             } else {
                 if object.kind == "via" {
@@ -78,7 +81,7 @@ impl CanvasCache {
                     &mut highlights,
                     id,
                     object,
-                    touched,
+                    accent,
                     motion,
                     reveal,
                     project,
@@ -140,7 +143,7 @@ pub fn paint_object(
     highlights: &mut Mesh,
     id: &str,
     object: &Object,
-    touched: bool,
+    accent: Option<Color32>,
     motion: &Motion,
     reveal: &Reveal,
     project: &impl Fn(i64, i64) -> Pos2,
@@ -205,12 +208,12 @@ pub fn paint_object(
     if !matches!(object.kind.as_str(), "row" | "halo") {
         mesh.add_colored_rect(bounds, color);
     }
-    if touched && matches!(object.kind.as_str(), "instance" | "macro") {
+    if let Some(accent) = accent {
         outline(
             highlights,
             bounds,
             1.2,
-            Color32::from_rgb(255, 157, 185).gamma_multiply(fraction),
+            accent.gamma_multiply(fraction),
             1.0,
         );
     } else if matches!(object.kind.as_str(), "row" | "halo" | "instance" | "macro") {
@@ -302,7 +305,14 @@ mod tests {
         let mut cache = CanvasCache::default();
         for _ in 0..3 {
             cache.prepare(
-                (rect, [0, 0, 100, 100], 1.0_f32.to_bits(), [0.0; 2], None),
+                (
+                    rect,
+                    [0, 0, 100, 100],
+                    1.0_f32.to_bits(),
+                    [0.0; 2],
+                    None,
+                    CHANGED_ACCENT,
+                ),
                 &scene,
                 &index,
                 &Motion::default(),
@@ -355,7 +365,14 @@ mod tests {
         let index = SceneIndex::build(&after, &motion);
         let mut cache = CanvasCache::default();
         let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
-        let key = (rect, [0, 0, 100, 100], 1.0_f32.to_bits(), [0.0; 2], Some(1));
+        let key = (
+            rect,
+            [0, 0, 100, 100],
+            1.0_f32.to_bits(),
+            [0.0; 2],
+            Some(1),
+            CHANGED_ACCENT,
+        );
         cache.prepare(
             key,
             &after,

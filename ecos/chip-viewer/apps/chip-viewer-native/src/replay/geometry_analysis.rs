@@ -185,7 +185,11 @@ fn strings(value: &Value) -> Vec<String> {
 
 // Timeline planning reads only small catalogs. Record decoding waits until this
 // step is selected, so opening Replay does not materialize every analysis twice.
-pub fn duration(record: &Recording, inline: &[View]) -> Result<f64> {
+pub(super) fn catalog(
+    record: &Recording,
+    inline: &[View],
+) -> Result<Vec<super::analysis_data::ViewClip>> {
+    use super::analysis_data::ViewClip;
     let path = record
         .final_geometry_path()?
         .context("Missing analysis geometry")?;
@@ -193,12 +197,11 @@ pub fn duration(record: &Recording, inline: &[View]) -> Result<f64> {
     let step = &record.manifest.step;
     let mut corners = std::collections::BTreeSet::new();
     let layers = std::cell::OnceCell::new();
-    let mut total = 0.0;
-    let mut include = |kind: &str, corner: &str| {
-        if !super::analysis_data::belongs_to_step(step, kind) {
-            return;
-        }
-        if kind == "timing" && !corners.insert(corner.to_owned()) {
+    let mut views = Vec::new();
+    let mut include = |kind: &str, label: &str, items: usize, proven: bool| {
+        if !super::analysis_data::belongs_to_step(step, kind)
+            || (kind == "timing" && !corners.insert(label.to_owned()))
+        {
             return;
         }
         let routing_layers = if kind == "drc" {
@@ -207,29 +210,50 @@ pub fn duration(record: &Recording, inline: &[View]) -> Result<f64> {
         } else {
             0
         };
-        total += super::analysis_data::view_seconds(kind, routing_layers);
+        views.push(ViewClip::new(kind, label, items, proven, routing_layers));
     };
     for view in inline {
-        include(&view.kind, super::timing::corner_name(view));
+        let label = if view.kind == "timing" {
+            super::timing::corner_name(view)
+        } else {
+            &view.label
+        };
+        include(
+            &view.kind,
+            label,
+            view.items.len(),
+            view.summary["status"] == "proven",
+        );
     }
-    if manifest
-        .drc
-        .as_ref()
-        .is_some_and(|p| p.extension().is_some_and(|e| e == "gdisplay"))
-    {
-        include("drc", "");
+    let mut assets = crate::geometry_maps::assets(&path)?;
+    if let Some(drc) = manifest.drc.filter(|p| {
+        step.eq_ignore_ascii_case("drc") && p.extension().is_some_and(|ext| ext == "gdisplay")
+    }) {
+        let asset = DisplayAsset::open(&drc)?;
+        assets.push((drc, asset));
     }
-    for (_, asset) in crate::geometry_maps::assets(&path)? {
+    for (_, asset) in assets {
         let meta = &asset.metadata;
         let kind = meta["kind"].as_str().unwrap_or("");
+        let label = meta["label"].as_str().unwrap_or(kind);
         match kind {
-            "ir" if meta["layer"].as_str().is_none_or(str::is_empty) => include(kind, ""),
-            "timing" if asset.count > 0 => {
-                include(kind, meta["corner"].as_str().unwrap_or("unknown"))
+            "ir" if meta["layer"].as_str().is_none_or(str::is_empty) => {
+                include(kind, label, asset.count, false)
             }
-            "em" | "antenna" | "lvs" | "rcx" | "power" | "drc" => include(kind, ""),
+            "timing" if asset.count > 0 => {
+                include(
+                    kind,
+                    meta["corner"].as_str().unwrap_or("unknown"),
+                    asset.count,
+                    false,
+                );
+            }
+            "em" | "antenna" | "lvs" | "rcx" | "power" | "drc" => {
+                include(kind, label, asset.count, false)
+            }
             _ => {}
         }
     }
-    Ok(total)
+    views.sort_by_key(|view| view.kind != "ir");
+    Ok(views)
 }
