@@ -11,9 +11,9 @@ use std::{
 };
 
 const SAMPLES: [(&str, &str, f64); 7] = [
-    ("postFloorplan", "stripes", 0.6),
-    ("place", "", 0.5),
-    ("route", "detailed_route_final", 0.6),
+    ("post_floorplan", "stripes", 0.6),
+    ("placement", "", 0.5),
+    ("routing", "detailed_route_final", 0.6),
     ("drc", "review", 0.4),
     ("drc", "review", 2.2),
     ("drc", "review", 5.0),
@@ -65,12 +65,13 @@ impl App for Probe {
         self.app.playing = false;
         if self.app.preparation.is_none() && self.app.pending.is_none() && !self.selected {
             let (name, phase, offset) = SAMPLES[sample];
+            let kind = step_kind(name);
             let step = self
                 .app
                 .catalog
                 .steps
                 .iter()
-                .position(|s| s.name.eq_ignore_ascii_case(name))
+                .position(|s| step_kind(&s.name) == kind)
                 .expect(name);
             let plan = &self.app.plans[step];
             assert!(plan.error.is_empty(), "{}", plan.error);

@@ -73,6 +73,7 @@ struct Probe {
     selected: bool,
     settled: usize,
     requested: bool,
+    viewport_3d: Option<egui::Rect>,
 }
 impl App for Probe {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -106,6 +107,26 @@ impl App for Probe {
                 image::ColorType::Rgba8,
             )
             .unwrap();
+            if self.sample == 3 {
+                // Sample the interior of the GPU canvas, excluding labels and controls.
+                let rect = self.viewport_3d.expect("3D viewport in screenshot pixels");
+                let center = egui::Rect::from_center_size(rect.center(), rect.size() * 0.5);
+                let x = center.left() as usize..center.right() as usize;
+                let y = center.top() as usize..center.bottom() as usize;
+                assert!(
+                    x.len() > 0 && y.len() > 0 && x.end <= image.width() && y.end <= image.height()
+                );
+                let first = image[(x.start, y.start)];
+                let distinct = y
+                    .clone()
+                    .flat_map(|row| x.clone().map(move |col| (col, row)))
+                    .filter(|&pos| image[pos] != first)
+                    .count();
+                assert!(
+                    distinct > x.len() * y.len() / 100,
+                    "{name}: flat 3D viewport ({distinct} differing pixels)"
+                );
+            }
             self.sample += 1;
             self.selected = false;
             self.requested = false;
@@ -124,6 +145,7 @@ impl App for Probe {
                 .iter()
                 .position(|s| s.name == "emir")
                 .unwrap();
+            self.app.view3d.automatic = false;
             self.app.view3d.auto_spin = false;
             self.app.view3d.enabled = self.sample == 3;
             self.app.view3d.needs_prepare = true;
@@ -147,6 +169,23 @@ impl App for Probe {
             self.settled += 1;
             if self.settled > 8 {
                 assert!(self.app.analysis.selected_label().is_some());
+                if self.sample == 3 {
+                    // The synchronized 3D view is the GPU callback in the right column.
+                    let middle = ctx.screen_rect().center().x;
+                    let scale = ctx.pixels_per_point();
+                    self.viewport_3d = ctx.graphics(|layers| {
+                        layers
+                            .get(egui::LayerId::background())?
+                            .all_entries()
+                            .find_map(|entry| match &entry.shape {
+                                egui::Shape::Callback(cb) if cb.rect.center().x > middle => {
+                                    Some(cb.rect * scale)
+                                }
+                                _ => None,
+                            })
+                    });
+                    assert!(self.viewport_3d.is_some(), "missing synchronized 3D canvas");
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
                 self.requested = true;
             }
@@ -180,6 +219,7 @@ fn real_ir_replay_screenshots() {
                 selected: false,
                 settled: 0,
                 requested: false,
+                viewport_3d: None,
             }))
         }),
     )
