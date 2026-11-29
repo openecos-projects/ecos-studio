@@ -61,6 +61,8 @@ export interface MacroStagingEntry {
   /** DEF orientation for placed macros, or the saved orientation when restored. */
   orient: string
   placed: boolean
+  xDbu?: number
+  yDbu?: number
   /**
    * Persisted manual placement from `macro_location.tcl` when the step DEF
    * still leaves the macro unplaced. The viewer uses this to restore a saved
@@ -406,14 +408,22 @@ export function parseMasterSizes(
  * standard cells are aggregated into a single count/area entry because their
  * individual positions are not needed for staging.
  */
-export function buildMacroStagingManifest(input: {
-  defComponents: DefComponents
-  mastersText: string
-  savedPlacements?: readonly SavedMacroPlacementEntry[]
-}): MacroStagingManifest {
+export function buildMacroStagingManifest(
+  input: {
+    defComponents: DefComponents
+    savedPlacements?: readonly SavedMacroPlacementEntry[]
+  } & (
+    | { mastersText: string }
+    | {
+        blockMasters: Map<string, BlockMaster>
+        masterSizes: Map<string, Omit<BlockMaster, 'symmetry'>>
+      }
+  ),
+): MacroStagingManifest {
   const parsed = input.defComponents
-  const blockMasters = parseBlockMasters(input.mastersText)
-  const masterSizes = parseMasterSizes(input.mastersText)
+  const legacy = 'mastersText' in input
+  const blockMasters = legacy ? parseBlockMasters(input.mastersText) : input.blockMasters
+  const masterSizes = legacy ? parseMasterSizes(input.mastersText) : input.masterSizes
   const savedPlacements = new Map(
     (input.savedPlacements ?? []).map((placement) => [placement.instance, placement]),
   )
@@ -435,10 +445,10 @@ export function buildMacroStagingManifest(input: {
         heightDbu: master.heightDbu,
         orient: component.placed
           ? DEF_TO_R_ORIENT[component.orient]
-          : canRestoreSavedPlacements
-            ? (saved?.orientation ?? 'R0')
-            : 'R0',
+          : ((canRestoreSavedPlacements ? saved?.orientation : undefined) ??
+            (legacy ? 'R0' : (DEF_TO_R_ORIENT[component.orient] ?? 'R0'))),
         placed: component.placed,
+        ...(legacy ? {} : { xDbu: component.x, yDbu: component.y }),
       }
       if (!component.placed && saved && canRestoreSavedPlacements) {
         const dbuPerMicron = parsed.dbuPerMicron
@@ -453,11 +463,11 @@ export function buildMacroStagingManifest(input: {
       macros.push(entry)
       continue
     }
-    if (component.placed) {
+    const size = masterSizes.get(component.master)
+    if (component.placed || (!legacy && !size)) {
       continue
     }
     stdcellCount += 1
-    const size = masterSizes.get(component.master)
     if (size) {
       stdcellAreaDbu += size.widthDbu * size.heightDbu
     }

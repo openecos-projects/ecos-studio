@@ -16,8 +16,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from ecos_agent.hashing import canonical_sha256, file_sha256
+from ecos_agent.optimization.geometry_eccdb import read_eccdb_geometry
 from ecos_agent.optimization.metrics.contracts import safe_relative_ref
 
+_ECCDB = 'filler_ecc/output/design.edb'
 _MANIFEST = 'filler_ecc/output/geometry/geometry.manifest'
 _HEADER = struct.Struct('<QIIHHIQQQQ')
 _SHAPE = struct.Struct('<QIHBBH2xIQII4i')
@@ -75,11 +77,17 @@ def _checked_records(stack: ExitStack, path: Path, kind: int, record_size: int):
 
 
 def read_terminal_geometry(workspace_root: Path) -> GeometrySnapshot | None:
-    """Missing legacy snapshots return None; present unsafe/invalid evidence fails."""
+    """Prefer Binary v3, returning None when neither snapshot exists."""
     # Reuse the terminal reader's workspace boundary without creating an import cycle.
     from ecos_agent.optimization.observations import _is_file, _safe_file, _workspace_root
 
     root = _workspace_root(workspace_root)
+    if _is_file(root, _ECCDB):
+        dbu, die, core, digest = read_eccdb_geometry(_safe_file(root, _ECCDB))
+        return GeometrySnapshot(
+            dbu_per_micron=dbu, die_bbox=die, core_bbox=core, evidence_refs=(_ECCDB,),
+            evidence_sha256=canonical_sha256({_ECCDB: digest}),
+        )
     if not _is_file(root, _MANIFEST):
         return None
     manifest_path = _safe_file(root, _MANIFEST)

@@ -1,9 +1,12 @@
 """Actual ECC geometry evidence and fixed-outline constraints."""
+from binascii import crc32
 import struct
+import zlib
 from pathlib import Path
 
 import pytest
 
+from ecos_agent.hashing import canonical_sha256, file_sha256
 from ecos_agent.optimization.geometry import read_terminal_geometry, validate_fixed_geometry
 
 HEADER = struct.Struct('<QIIHHIQQQQ')
@@ -95,3 +98,121 @@ def test_terminal_binds_geometry_and_legacy_serialization(frozen_workspace):
     write_snapshot(frozen_workspace, core=(110, 100, 910, 900))
     changed = build_terminal_observation(frozen_workspace)
     assert observation.evidence_manifest_sha256 != changed.evidence_manifest_sha256
+
+
+ECCDB_REF = 'filler_ecc/output/design.edb'
+
+
+def eccdb_snapshot(*, codec=0, core=(100, 100, 900, 900), chunk_type=6):
+    # BinaryV3Schema.h: DesignGlobalPod is 208 B with die/core at 16/32,
+    # followed by 32 category counts and four uint64 totals.
+    raw = struct.pack('<IIii8i32I4Q', 1, 2, 1000, 5, -10, -20, 1000, 1000, *core, *range(36))
+    stored = zlib.compress(raw) if codec == 2 else raw
+    toc = (64 + len(stored) + 7) & ~7
+    header = struct.pack('<8s4H5QI', b'ECCDB\x03\x00\x00', 3, 0, 4, 1, 0, 0, 0, 0, toc, 1)
+    entry = struct.pack('<IHHBBHIQQQ', chunk_type, 1, 0, codec, 0, 208, crc32(stored), 64, len(stored), len(raw))
+    return bytearray(header + struct.pack('<I', crc32(header)) + stored + bytes(toc - 64 - len(stored)) + entry)
+
+
+def write_eccdb(root, data):
+    path = root / ECCDB_REF
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+@pytest.mark.parametrize('codec', [0, 2], ids=['None', 'Zlib'])
+def test_binary_v3_geometry(tmp_path, codec):
+    path = write_eccdb(tmp_path, eccdb_snapshot(codec=codec))
+    geometry = read_terminal_geometry(tmp_path)
+    assert geometry.dbu_per_micron == 1000
+    assert geometry.die_bbox == (-10, -20, 1000, 1000)
+    assert geometry.core_bbox == (100, 100, 900, 900)
+    assert geometry.evidence_refs == (ECCDB_REF,)
+    assert geometry.evidence_sha256 == canonical_sha256({ECCDB_REF: file_sha256(path)})
+    write_eccdb(tmp_path, eccdb_snapshot(codec=2 if codec == 0 else 0))
+    changed = read_terminal_geometry(tmp_path)
+    assert geometry.evidence_sha256 != changed.evidence_sha256
+    validate_fixed_geometry(geometry, changed)
+
+
+def test_binary_v3_precedence_and_legacy_fallback(tmp_path):
+    assert read_terminal_geometry(tmp_path) is None
+    write_snapshot(tmp_path, dbu=2000)
+    legacy = read_terminal_geometry(tmp_path)
+    assert legacy.dbu_per_micron == 2000
+    path = write_eccdb(tmp_path, eccdb_snapshot())
+    assert read_terminal_geometry(tmp_path).dbu_per_micron == 1000
+    path.unlink()
+    assert read_terminal_geometry(tmp_path) == legacy
+
+
+@pytest.mark.parametrize(('mutation', 'message'), [
+    ('magic', 'magic or version'),
+    ('major', 'magic or version'),
+    ('header_crc', 'header CRC32'),
+    ('chunk_crc', 'chunk CRC32'),
+    ('short_header', 'header is truncated'),
+    ('truncated_toc', 'TOC bounds'),
+    ('unaligned_toc', 'TOC bounds or alignment'),
+    ('unaligned_chunk', 'chunk bounds or alignment'),
+    ('overlapping_toc', 'chunk bounds or alignment'),
+    ('missing_global', 'missing DesignGlobalPod'),
+    ('outside', 'core bounds must lie inside die bounds'),
+    ('bad_zlib', 'Zlib stream'),
+    ('unknown_codec', 'unsupported codec'),
+])
+def test_invalid_binary_v3_evidence_fails_closed(tmp_path, mutation, message):
+    write_snapshot(tmp_path)
+    data = eccdb_snapshot(
+        core=(100, 100, 1200, 900) if mutation == 'outside' else (100, 100, 900, 900),
+        chunk_type=5 if mutation == 'missing_global' else 6,
+        codec=2 if mutation == 'bad_zlib' else 7 if mutation == 'unknown_codec' else 0,
+    )
+    toc = struct.unpack_from('<Q', data, 48)[0]
+    if mutation == 'magic':
+        data[0] ^= 1
+    elif mutation == 'major':
+        data[8] = 2
+    elif mutation == 'header_crc':
+        data[60] ^= 1
+    elif mutation == 'chunk_crc':
+        data[64] ^= 1
+    elif mutation == 'short_header':
+        del data[20:]
+    elif mutation == 'truncated_toc':
+        data.pop()
+    elif mutation == 'unaligned_toc':
+        struct.pack_into('<Q', data, 48, toc - 1)
+        struct.pack_into('<I', data, 60, crc32(data[:60]))
+    elif mutation == 'unaligned_chunk':
+        struct.pack_into('<Q', data, toc + 16, 65)
+    elif mutation == 'overlapping_toc':
+        struct.pack_into('<Q', data, toc + 24, toc - 63)
+    elif mutation == 'bad_zlib':
+        data[64] ^= 1
+        stored = struct.unpack_from('<Q', data, toc + 24)[0]
+        struct.pack_into('<I', data, toc + 12, crc32(data[64:64 + stored]))
+    write_eccdb(tmp_path, data)
+    with pytest.raises(ValueError, match=message):
+        read_terminal_geometry(tmp_path)
+
+
+def test_binary_v3_zstd_if_installed(tmp_path):
+    try:
+        import zstandard
+    except ImportError:
+        write_eccdb(tmp_path, eccdb_snapshot(codec=1))
+        with pytest.raises(ValueError, match='unsupported codec Zstd'):
+            read_terminal_geometry(tmp_path)
+        return
+
+    uncompressed = eccdb_snapshot()
+    stored = zstandard.ZstdCompressor().compress(uncompressed[64:272])
+    toc = (64 + len(stored) + 7) & ~7
+    header = uncompressed[:64]
+    struct.pack_into('<Q', header, 48, toc)
+    struct.pack_into('<I', header, 60, crc32(header[:60]))
+    entry = struct.pack('<IHHBBHIQQQ', 6, 1, 0, 1, 0, 208, crc32(stored), 64, len(stored), 208)
+    write_eccdb(tmp_path, header + stored + bytes(toc - 64 - len(stored)) + entry)
+    assert read_terminal_geometry(tmp_path).core_bbox == (100, 100, 900, 900)
