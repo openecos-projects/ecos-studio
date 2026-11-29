@@ -113,7 +113,7 @@ mod tests {
             std::env::var_os("ECOS_COVERAGE_MANIFEST").expect("set ECOS_COVERAGE_MANIFEST");
         let (db, timings) = ChipViewDb::open_with_timings(manifest).unwrap();
         let started = Instant::now();
-        for shape in db.snapshot.shapes() {
+        for shape in db.shape_records() {
             assert_eq!(
                 db.find_shape(shape.id).map(bytemuck::bytes_of),
                 Some(bytemuck::bytes_of(shape))
@@ -121,7 +121,7 @@ mod tests {
         }
         eprintln!(
             "shapes={} direct={} retained_bytes={} index_build_ms={:.3} all_lookups_ms={:.3}",
-            db.snapshot.shapes().len(),
+            db.shape_records().len(),
             db.shape_index.dense_base.is_some(),
             db.shape_index.estimated_heap_bytes(),
             timings.shape_index as f64 / 1000.0,

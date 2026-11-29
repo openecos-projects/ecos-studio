@@ -140,39 +140,52 @@ impl GpuTileWorker {
                     let mut physical_cells = PhysicalCells::default();
                     let mut instances = Vec::new();
                     let mut labels = Vec::new();
-                    let mut counts = BTreeMap::new();
-                    'layers: for &layer in &request.layer_ids {
-                        if !is_current() {
+                    let mut counts = [[0; 32]; 2];
+                    let owners = db.shape_owners();
+                    let geometry_view = db.shape_geometry_view();
+                    for (index, shape) in db.shape_records_by_id(&shape_ids).enumerate() {
+                        if index % 4096 == 0 && !is_current() {
                             break;
                         }
-                        let indices =
-                            special_paths.order_indices(&db, grid.query(layer, request.bbox));
-                        instances.reserve(indices.len());
-                        for (index, &record) in indices.iter().enumerate() {
-                            if index % 4096 == 0 && !is_current() {
-                                break 'layers;
-                            }
-                            let shape = &db.snapshot().shapes()[record];
-                            if request.special_paths.suppressed(&db, shape)
-                                || !is_renderable_shape(shape)
-                            {
-                                continue;
-                            }
-                            let owner = db.owner_for_shape(shape);
-                            let owner_type =
-                                owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-                            if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
-                                continue;
-                            }
-                            let owner_category = owner.and_then(|owner| {
-                                owner_cache.get(request.key.geometry_epoch, &db, owner)
-                            });
-                            let Some(base_style) = request.layers.get_style(shape.layer_id) else {
-                                continue;
-                            };
-                            let style = request.layers.shape_style(
-                                shape.flags,
-                                *base_style,
+                        if !is_renderable_shape(shape) {
+                            continue;
+                        }
+                        let owner = owners.for_shape(shape);
+                        let owner_type =
+                            owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
+                        if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
+                            continue;
+                        }
+                        let owner_category = owner.and_then(|owner| {
+                            owner_cache.get(request.key.geometry_epoch, &db, owner)
+                        });
+                        if shape_uses_layer_visibility(shape, owner_type)
+                            && !request.layers.is_layer_visible(shape.layer_id)
+                        {
+                            continue;
+                        }
+                        let Some(style) =
+                            visible_style_for_shape_fast(shape, owner, owner_type, &request.layers)
+                        else {
+                            continue;
+                        };
+                        let geometry = geometry_view.geometry(shape);
+                        let category = owner_category.map_or(
+                            crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
+                            |category| category as u8,
+                        );
+                        let context_only = owner_type
+                            .is_some_and(|owner_type| is_context_owner_type(owner_type as u8));
+                        // Avoid OwnerNameIndex lookups for shapes whose geometry or owner type
+                        // cannot produce a label (vias, rows, fills, blockages, lines, points).
+                        if matches!(geometry, ShapeGeometry::Rect(_))
+                            && owner
+                                .zip(owner_type)
+                                .and_then(|(owner, owner_type)| shape_label_kind(owner_type, owner))
+                                .is_some()
+                        {
+                            if let Some(mut label) = shape_label_info(
+                                &geometry,
                                 owner,
                                 owner_type,
                                 owner_category,

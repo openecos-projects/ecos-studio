@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
+use chip_model::Rect32;
 use chip_view_db::ChipViewDb;
-use chipgeom_format::Rect32;
 
 fn main() -> Result<()> {
     let mut arguments = std::env::args_os().skip(1);

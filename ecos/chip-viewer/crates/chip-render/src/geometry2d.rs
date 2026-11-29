@@ -1,8 +1,8 @@
 //! Ordered 2D geometry and display policy, independent of a UI or raster backend.
 
 use chip_display::{FillPattern, LayerStyle};
+use chip_model::{Point32, Rect32};
 use chip_view_db::ShapeGeometry;
-use chipgeom_format::{Point32, Rect32};
 use emath::{pos2, vec2, Pos2, Rect, Vec2};
 
 #[path = "geometry2d_patterns.rs"]

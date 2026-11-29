@@ -305,7 +305,7 @@ fn cancelled_warm_label_marker_preserves_db_ordinary_labels_across_selection_ref
             owner: owners[shape.owner_index as usize],
         })
         .collect();
-    let tile = chipgeom_format::GeometryViewTileRecord::default();
+    let tile = chip_model::GeometryViewTileRecord::default();
     for (name, kind, size, bytes) in [
         (
             "meta",
@@ -341,7 +341,7 @@ fn cancelled_warm_label_marker_preserves_db_ordinary_labels_across_selection_ref
         (
             "view",
             GeometryFileKind::View,
-            size_of::<chipgeom_format::GeometryViewTileRecord>(),
+            size_of::<chip_model::GeometryViewTileRecord>(),
             bytemuck::bytes_of(&tile),
         ),
     ] {

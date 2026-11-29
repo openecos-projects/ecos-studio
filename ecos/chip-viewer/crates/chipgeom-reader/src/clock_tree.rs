@@ -10,54 +10,7 @@ use chipgeom_format::{
     GEOMETRY_FILE_HEADER_SIZE, GEOMETRY_FILE_MAGIC, GEOMETRY_SCHEMA_VERSION,
 };
 
-use crate::GeometryManifest;
-
-#[derive(Clone, Debug, Default)]
-pub struct ClockTreeSnapshot {
-    pub meta: ClockTreeMetaRecord,
-    pub clocks: Vec<ClockRecord>,
-    pub nodes: Vec<ClockNodeRecord>,
-    pub edges: Vec<ClockEdgeRecord>,
-    pub timing: Vec<ClockTimingRecord>,
-    pub roots: Vec<u32>,
-    pub strings: Vec<u8>,
-}
-
-impl ClockTreeSnapshot {
-    pub fn stage(&self) -> Option<ClockTreeStage> {
-        ClockTreeStage::from_raw(self.meta.stage)
-    }
-
-    pub fn status(&self) -> Option<ClockTreeStatus> {
-        ClockTreeStatus::from_raw(self.meta.status)
-    }
-
-    pub fn analysis_source(&self) -> Option<ClockTreeAnalysisSource> {
-        ClockTreeAnalysisSource::from_raw(self.meta.analysis_source)
-    }
-
-    pub fn string(&self, offset: u32, size: u32) -> Option<&str> {
-        let begin = offset as usize;
-        let end = begin.checked_add(size as usize)?;
-        std::str::from_utf8(self.strings.get(begin..end)?).ok()
-    }
-
-    pub fn clock_name(&self, clock: &ClockRecord) -> Option<&str> {
-        self.string(clock.name_offset, clock.name_size)
-    }
-
-    pub fn node_instance(&self, node: &ClockNodeRecord) -> Option<&str> {
-        self.string(node.instance_offset, node.instance_size)
-    }
-
-    pub fn node_pin(&self, node: &ClockNodeRecord) -> Option<&str> {
-        self.string(node.pin_offset, node.pin_size)
-    }
-
-    pub fn node_master(&self, node: &ClockNodeRecord) -> Option<&str> {
-        self.string(node.master_offset, node.master_size)
-    }
-}
+use crate::{ClockTreeSnapshot, GeometryManifest};
 
 pub(crate) enum ClockTreeRead {
     Absent,

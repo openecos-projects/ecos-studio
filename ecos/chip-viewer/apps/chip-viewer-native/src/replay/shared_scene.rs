@@ -31,39 +31,16 @@ impl PinAverage {
 
 #[cfg(test)]
 pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
-    hydrate_with_policy(
-        db,
-        &LargeFramePolicy::for_shared_shapes(db.snapshot().shapes().len()),
-        &|| true,
-    )
-    .map(|(objects, _)| objects)
-}
-
-pub(super) fn hydrate_with_policy(
-    db: &ChipViewDb,
-    policy: &LargeFramePolicy,
-    alive: &impl Fn() -> bool,
-) -> Result<(Objects, SamplingSummary)> {
-    ensure!(alive(), "Seek superseded");
-    let mut summary = SamplingSummary::default();
-    let snapshot = db.snapshot();
-    let layers: HashMap<_, _> = snapshot
+    let layers: HashMap<_, _> = db
         .layer_metadata()
         .iter()
         .map(|layer| (layer.layer_id, layer.name.as_str()))
         .collect();
     // ReplayCapture uses the last registered name for each owner, including aliases.
-    let names: HashMap<_, _> = snapshot
-        .name_records()
+    let names: HashMap<_, _> = db
+        .owner_names()
         .iter()
-        .filter(|n| {
-            !policy.strip_instance_pins()
-                || !matches!(
-                    OwnerType::from_raw(n.owner_type),
-                    Some(OwnerType::InstancePinPortShape | OwnerType::Obs)
-                )
-        })
-        .filter_map(|n| Some(((n.owner_type, n.owner_id), snapshot.owner_name(n)?)))
+        .map(|(kind, id, name)| ((kind, id), name))
         .collect();
     let macros: HashSet<_> = db
         .master_metadata()
@@ -89,13 +66,11 @@ pub(super) fn hydrate_with_policy(
     let mut ordinals = HashMap::new();
     let mut objects = BTreeMap::new();
 
-    for (index, shape) in snapshot.shapes().iter().enumerate() {
-        if index % 65_536 == 0 {
-            ensure!(alive(), "Seek superseded");
-        }
-        if shape.state != ShapeState::Alive as u8 {
-            continue;
-        }
+    for shape in db
+        .shape_records()
+        .iter()
+        .filter(|s| s.state == ShapeState::Alive as u8)
+    {
         let owner = db
             .owner_for_shape(shape)
             .context("Missing shared geometry owner")?;

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::mem::size_of;
 
-use chipgeom_format::{GeometryViewTileRecord, Rect32};
+use chip_model::{GeometryViewTileRecord, Rect32};
 use rstar::{RTree, RTreeObject, AABB};
 
 use crate::rect_envelope;

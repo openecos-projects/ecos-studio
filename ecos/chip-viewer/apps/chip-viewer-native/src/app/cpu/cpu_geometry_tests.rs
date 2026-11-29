@@ -1,6 +1,6 @@
 use super::*;
+use chip_model::{LinePayload, PointPayload};
 use chip_render::geometry2d::GeometryPass;
-use chipgeom_format::{LinePayload, PointPayload};
 
 fn tessellator(
     ctx: &egui::Context,

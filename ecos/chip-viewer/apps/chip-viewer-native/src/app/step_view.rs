@@ -163,8 +163,7 @@ impl StepView {
             }
         }
         if candidates.iter().any(|&candidate| candidate) {
-            let mut cache = OwnerCategoryCache::new(db_clock_drivers(db), special_paths);
-            for shape in db.snapshot().shapes() {
+            for shape in db.shape_records() {
                 if shape.layer_id == LAYOUT_GEOMETRY_LAYER
                     || physical_layers.contains(&shape.layer_id)
                 {

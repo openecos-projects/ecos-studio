@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::map_source::{MapKey, MapSource};
-use chipgeom_format::{Point32, Rect32};
+use chip_model::{Point32, Rect32};
 use serde::Deserialize;
 
 #[derive(Clone, Debug)]

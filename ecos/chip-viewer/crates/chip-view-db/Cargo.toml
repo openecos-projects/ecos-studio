@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+chip-model = { path = "../chip-model" }
 anyhow.workspace = true
 bytemuck.workspace = true
 chipgeom-format = { path = "../chipgeom-format" }

@@ -8,14 +8,14 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use chip_display::{FillPattern, LayerRole, LayerStack, LayerStyle};
+use chip_model::{
+    GeometryEditCommand, GeometryEditOp, GeometryEditResult, GeometryEditStatus, LayerId, OwnerRef,
+    OwnerType, Point32, Rect32, ShapeId, ShapeKind, ShapeRecord, ShapeState,
+};
 use chip_render::{RenderCacheStats, RenderPlanCache, ViewTilePlaneCache};
 use chip_view_db::{
     ChipViewDb, ChipViewMemoryStats, ConnectivityMetadata, DeltaStats, GridMetadata, LayerSummary,
     NearestShape, OwnerLocalInfo, ShapeGeometry, SnapshotStats, UnroutedNetGuide,
-};
-use chipgeom_format::{
-    GeometryEditCommand, GeometryEditOp, GeometryEditResult, GeometryEditStatus, LayerId, OwnerRef,
-    OwnerType, Point32, Rect32, ShapeId, ShapeKind, ShapeRecord, ShapeState,
 };
 use eframe::egui;
 use regex::Regex;

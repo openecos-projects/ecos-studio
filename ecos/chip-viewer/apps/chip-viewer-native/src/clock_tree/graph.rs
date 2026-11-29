@@ -39,7 +39,7 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
 
 fn is_leaf(index: &ClockGraphIndex, row: &TreeRow) -> bool {
     let node = &index.nodes[row.node];
-    node.sink || node.kind == chipgeom_format::ClockNodeKind::Sink
+    node.sink || node.kind == chip_model::ClockNodeKind::Sink
 }
 
 fn leaf_visual_size(zoom: f32) -> egui::Vec2 {

@@ -5,4 +5,4 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
-chipgeom-format = { path = "../chipgeom-format" }
+chip-model = { path = "../chip-model" }

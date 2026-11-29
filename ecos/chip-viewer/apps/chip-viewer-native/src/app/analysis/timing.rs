@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use chip_model::{OwnerType, Rect32, ShapeId};
 use chip_view_db::ChipViewDb;
-use chipgeom_format::{OwnerType, Rect32, ShapeId};
 use eframe::egui;
 
 use crate::timing::{TimingAnalysis, TimingAnalysisType, TimingPath, TimingStage};
@@ -163,13 +163,24 @@ pub(super) enum TimingSource {
 
 impl TimingPanelState {
     pub(super) fn load(feature_dir: &Path, db: &ChipViewDb) -> Self {
-        Self::load_with_source(feature_dir, db, TimingSource::Discover)
-    }
-
-    fn load_with_source(feature_dir: &Path, db: &ChipViewDb, source: TimingSource) -> Self {
-        let analysis = match source {
-            TimingSource::Discover => load_discovered_timing(feature_dir, db),
-            TimingSource::Directory => TimingAnalysis::load(feature_dir),
+        let native = crate::geometry_maps::assets(db.source_path()).map(|assets| {
+            assets
+                .into_iter()
+                .filter(|(_, a)| a.metadata["kind"] == "timing")
+                .map(|(p, _)| p)
+                .collect::<Vec<_>>()
+        });
+        let analysis = match native {
+            Ok(files) if !files.is_empty() => TimingAnalysis::load_files(feature_dir, files),
+            Ok(_) => TimingAnalysis::load(feature_dir),
+            Err(error) => {
+                let mut fallback = TimingAnalysis::load(feature_dir);
+                if fallback.paths.is_empty() {
+                    fallback.load_errors.push(error.to_string());
+                    fallback.load_error = Some(error.to_string());
+                }
+                fallback
+            }
         };
         if !analysis.paths.is_empty() {
             db.prewarm_timing_endpoints();
@@ -515,7 +526,7 @@ impl TimingPanelState {
                 .filter_map(|stage| stage.anchor_bbox)
                 .map(|bbox| {
                     world_to_screen_point(
-                        chipgeom_format::Point32 {
+                        chip_model::Point32 {
                             x: bbox.lx.saturating_add(bbox.hx) / 2,
                             y: bbox.ly.saturating_add(bbox.hy) / 2,
                         },
@@ -588,7 +599,7 @@ impl TimingPanelState {
             if let (Some(previous_anchor), Some(current_anchor)) = (previous_anchor, current_anchor)
             {
                 let start = world_to_screen_point(
-                    chipgeom_format::Point32 {
+                    chip_model::Point32 {
                         x: previous_anchor.lx.saturating_add(previous_anchor.hx) / 2,
                         y: previous_anchor.ly.saturating_add(previous_anchor.hy) / 2,
                     },
@@ -598,7 +609,7 @@ impl TimingPanelState {
                     pan,
                 );
                 let end = world_to_screen_point(
-                    chipgeom_format::Point32 {
+                    chip_model::Point32 {
                         x: current_anchor.lx.saturating_add(current_anchor.hx) / 2,
                         y: current_anchor.ly.saturating_add(current_anchor.hy) / 2,
                     },
@@ -626,7 +637,7 @@ impl TimingPanelState {
                 continue;
             };
             let center = world_to_screen_point(
-                chipgeom_format::Point32 {
+                chip_model::Point32 {
                     x: bbox.lx.saturating_add(bbox.hx) / 2,
                     y: bbox.ly.saturating_add(bbox.hy) / 2,
                 },
@@ -678,7 +689,7 @@ impl TimingPanelState {
                     continue;
                 };
                 let center = world_to_screen_point(
-                    chipgeom_format::Point32 {
+                    chip_model::Point32 {
                         x: bbox.lx.saturating_add(bbox.hx) / 2,
                         y: bbox.ly.saturating_add(bbox.hy) / 2,
                     },

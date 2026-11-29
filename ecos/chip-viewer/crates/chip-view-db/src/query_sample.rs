@@ -2,16 +2,6 @@ use super::*;
 
 const FALLBACK_SAMPLES_PER_CANDIDATE: usize = 128;
 
-/// Bounded spatial sample for previews, never an exact query prefix. IDs are
-/// sorted only within the sample so a caller can preserve record paint order.
-/// Before the spatial tree is initialized, a stratified directory sample
-/// avoids building it on callers such as the UI preview path.
-#[derive(Debug)]
-pub struct LayerQuerySample {
-    pub ids: Vec<ShapeId>,
-    pub visited_candidates: usize,
-}
-
 impl LayerShapeIndex {
     pub fn query_layer_intersect_sample(
         &self,
@@ -75,7 +65,7 @@ impl ChipViewDb {
         max_candidates: usize,
     ) -> LayerQuerySample {
         self.layer_index.query_layer_intersect_sample(
-            self.snapshot.shapes(),
+            self.shape_records(),
             layer,
             bbox,
             max_candidates,

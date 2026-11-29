@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use chipgeom_format::{Point32, Rect32};
+use chip_model::{Point32, Rect32};
 
 use crate::macro_ops::{GridSnap, PlannedMacroMove};
 use crate::macro_staging::{rect_fits_inside, MacroPlacementView, MacroSelection, MacroTarget};

@@ -1099,30 +1099,15 @@ impl ObjectVisibility {
     }
 }
 
-fn drawing_shape_category_counts(
-    db: &ChipViewDb,
-    special_paths: Arc<SpecialInstancePaths>,
-) -> DrawingCounts {
-    let mut counts = DrawingCounts::default();
-    let mut cache = OwnerCategoryCache::new(db_clock_drivers(db), special_paths);
-    for shape in db.snapshot().shapes() {
-        if shape.state != chipgeom_format::ShapeState::Alive as u8 {
-            continue;
-        }
-        let owner = db.owner_for_shape(shape);
-        let owner_type = owner.and_then(|o| OwnerType::from_raw(o.owner_type));
-        let category = owner.and_then(|o| cache.get(0, db, o));
-        let layer = shape_uses_layer_visibility(shape, owner_type).then_some(shape.layer_id);
-        *counts
-            .shapes
-            .entry(layer)
-            .or_default()
-            .entry(category)
-            .or_default() += 1;
-        if let Some(category) = category {
-            if special_detail_pin(owner_type, Some(category)).is_none() {
-                *counts.objects.entry(category).or_default() += 1;
-            }
+fn drawing_shape_category_counts(db: &ChipViewDb) -> BTreeMap<DrawingCategory, usize> {
+    let mut counts = [0usize; DrawingCategory::ALL.len()];
+    let owners = db.shape_owners();
+    for shape in db.shape_records() {
+        if let Some(category) = owners
+            .for_shape(shape)
+            .and_then(|owner| drawing_category_for_owner(db, owner))
+        {
+            counts[category as usize] += 1;
         }
     }
     counts
@@ -1149,21 +1134,9 @@ fn drawing_category_counts(
     counts
 }
 
-fn db_clock_drivers(db: &ChipViewDb) -> Arc<std::collections::HashSet<String>> {
-    Arc::new(
-        db.clock_tree()
-            .ok()
-            .flatten()
-            .map(crate::cell_style::clock_tree_driver_instances)
-            .unwrap_or_default(),
-    )
-}
-fn drawing_category_for_owner_with_context(
-    db: &ChipViewDb,
-    owner: &OwnerRef,
-    clock_drivers: Option<&std::collections::HashSet<String>>,
-    special_paths: &SpecialInstancePaths,
-) -> Option<DrawingCategory> {
+/// Maps an owner to its drawing category; instance owners are classified into
+/// the macro / standard-cell / filler classes (see `instance_visibility`).
+fn drawing_category_for_owner(db: &ChipViewDb, owner: &OwnerRef) -> Option<DrawingCategory> {
     let owner_type = OwnerType::from_raw(owner.owner_type)?;
     Some(match owner_type {
         OwnerType::Obs | OwnerType::InstancePinPortShape => {

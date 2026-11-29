@@ -1,6 +1,6 @@
 use super::*;
 use chip_display::ColorTheme;
-use chipgeom_format::{LinePayload, PointPayload};
+use chip_model::{LinePayload, PointPayload};
 
 #[derive(Default)]
 struct RecordingSink(Vec<PaintCommand>);

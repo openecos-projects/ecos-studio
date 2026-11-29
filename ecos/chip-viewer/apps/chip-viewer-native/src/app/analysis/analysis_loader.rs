@@ -1,4 +1,5 @@
 use super::*;
+use chip_model::DrcSource;
 
 #[derive(Clone, Default)]
 pub(super) struct AnalysisPaths {
@@ -113,18 +114,16 @@ impl LoadedViewer {
 
 impl AnalysisPaths {
     pub(super) fn start_for(
-        &mut self,
-        db: &ChipViewDb,
+        &self,
+        db: &Arc<ChipViewDb>,
     ) -> (Option<AnalysisLoader>, Option<String>) {
         let mut paths = self.clone();
-        let manifest = db.snapshot().manifest();
-        paths.report_directory = step_report::step_directory(&manifest.path).map(Path::to_owned);
-        let has_sibling_timing = paths.owns_manifest_sidecar("timing")
-            && manifest.path.with_file_name("timing_paths.json").is_file();
-        paths.manifest =
-            (!manifest.display.is_empty() || has_sibling_timing).then(|| manifest.path.clone());
-        if paths.owns_manifest_sidecar("drc") && !paths.overrides.drc_data {
-            paths.drc_data = manifest.drc.clone().or(paths.drc_data);
+        let source = db.source_path();
+        paths.manifest = (!db.display_paths().is_empty()).then(|| source.to_path_buf());
+        if let (true, Some(DrcSource::Sidecar(path))) =
+            (paths.owns_manifest_sidecar("drc"), db.drc_source())
+        {
+            paths.drc_data = Some(path.to_path_buf());
         }
         self.effective_reports.drc.clone_from(&paths.drc_data);
         // Keep paths discovered by the previous worker until the new worker resolves them.
@@ -137,14 +136,13 @@ impl AnalysisPaths {
             self.effective_reports.lvs.clone_from(&paths.lvs_data);
         }
         paths.fallback_map_roots = [
-            manifest
-                .path
+            source
                 .parent()
                 .map(|parent| parent.join("ir"))
                 .filter(|root| root.join("ir_drop.json").is_file()),
-            crate::map_data::power_map_root(&manifest.path),
+            crate::map_data::power_map_root(source),
         ];
-        match AnalysisLoader::start(paths) {
+        match AnalysisLoader::start(paths, Some(Arc::clone(db))) {
             Ok(loader) => (loader, None),
             Err(error) => (
                 None,
@@ -209,19 +207,8 @@ struct AnalysisData {
 }
 
 impl AnalysisData {
-    fn load(mut paths: AnalysisPaths) -> Self {
-        let manifest_directory = paths.manifest.as_deref().map(|manifest| {
-            manifest
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."))
-        });
-        let mut timing_directory = manifest_directory
-            .filter(|directory| {
-                paths.owns_manifest_sidecar("timing")
-                    && directory.join("timing_paths.json").is_file()
-            })
-            .map(Path::to_path_buf);
+    fn load(mut paths: AnalysisPaths, db: Option<&ChipViewDb>) -> Self {
+        let mut timing_directory = None;
         let maps = paths
             .manifest
             .as_deref()
@@ -255,29 +242,26 @@ impl AnalysisData {
             Ok(None) => {}
             Err(error) => native_error = Some(error.to_string()),
         }
-        let (map_catalog, map_catalog_error) =
-            if !native_maps.is_empty() && !paths.overrides.map_root {
-                (
-                    Some(MapCatalog {
-                        categories: native_maps,
-                        warnings: Vec::new(),
-                    }),
-                    None,
-                )
-            } else {
-                paths.discover_maps(native_error)
-            };
+        let (map_catalog, map_catalog_error) = if !native_maps.is_empty() {
+            (
+                Some(MapCatalog {
+                    categories: native_maps,
+                    warnings: Vec::new(),
+                }),
+                None,
+            )
+        } else {
+            paths.discover_maps(native_error)
+        };
+        let embedded_drc = match db.and_then(ChipViewDb::drc_source) {
+            Some(DrcSource::Violations(violations)) => Some(violations),
+            _ => None,
+        };
         Self {
-            step_report: paths
-                .report_directory
-                .as_deref()
-                .and_then(step_report::StepReport::load),
-            drc_overlay: DrcOverlay::load(paths.drc_data, paths.drc_stats),
-            antenna_overlay: if paths.overrides.antenna_stats || paths.antenna_data.is_some() {
-                AntennaOverlay::load(paths.antenna_data, paths.antenna_stats)
-            } else {
-                None
-            },
+            drc_overlay: DrcOverlay::load(paths.drc_data, paths.drc_stats, embedded_drc),
+            antenna_overlay: paths
+                .antenna_data
+                .and_then(|path| AntennaOverlay::load(Some(path), paths.antenna_stats)),
             lvs_analysis: lvs::LvsAnalysis::load(paths.lvs_data),
             map_catalog,
             map_catalog_error,
@@ -293,8 +277,14 @@ pub(super) struct AnalysisLoader {
 }
 
 impl AnalysisLoader {
-    pub(super) fn start(paths: AnalysisPaths) -> std::io::Result<Option<Self>> {
-        let report_only = [
+    pub(super) fn start(
+        paths: AnalysisPaths,
+        db: Option<Arc<ChipViewDb>>,
+    ) -> std::io::Result<Option<Self>> {
+        if !matches!(
+            db.as_deref().and_then(ChipViewDb::drc_source),
+            Some(DrcSource::Violations(_))
+        ) && [
             &paths.manifest,
             &paths.drc_data,
             &paths.drc_stats,
@@ -313,7 +303,7 @@ impl AnalysisLoader {
         thread::Builder::new()
             .name("chip-viewer-analysis".into())
             .spawn(move || {
-                let _ = sender.send(AnalysisData::load(paths));
+                let _ = sender.send(AnalysisData::load(paths, db.as_deref()));
             })?;
         Ok(Some(Self {
             report_only,
@@ -551,6 +541,7 @@ pub(super) fn write_native_sidecar(directory: &Path, kind: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chip_model::DrcSource;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -571,7 +562,7 @@ mod tests {
             manifest.push_str(&format!("display.{kind}={kind}.gdisplay\n"));
         }
         fs::write(&manifest_path, manifest).unwrap();
-        let db = ChipViewDb::open(&manifest_path).unwrap();
+        let db = Arc::new(ChipViewDb::open(&manifest_path).unwrap());
         for (step, expected) in [
             (None, [true; 4]),
             (Some("20_Harden_ecc"), [false; 4]),
@@ -626,8 +617,8 @@ mod tests {
         .unwrap();
         fs::write(power.join("total_power.csv"), "0.1,0.2\n").unwrap();
 
-        let db = ChipViewDb::open(directory.join("geometry.manifest")).unwrap();
-        let mut paths = AnalysisPaths {
+        let db = Arc::new(ChipViewDb::open(directory.join("geometry.manifest")).unwrap());
+        let paths = AnalysisPaths {
             map_root: Some(feature.clone()),
             ..Default::default()
         };
@@ -682,10 +673,13 @@ mod tests {
         let drc_path = directory.join("drc.json");
         fs::write(&drc_path, r#"{"drc":{"number":0,"distribution":{}}}"#)
             .expect("write DRC report fixture");
-        let loader = AnalysisLoader::start(AnalysisPaths {
-            drc_data: Some(drc_path),
-            ..AnalysisPaths::default()
-        })
+        let loader = AnalysisLoader::start(
+            AnalysisPaths {
+                drc_data: Some(drc_path),
+                ..AnalysisPaths::default()
+            },
+            None,
+        )
         .expect("start analysis worker")
         .expect("DRC path requires a worker");
         let analysis = loader

@@ -22,8 +22,8 @@ fn layered_request_with_spread(
             shapes.push(ShapeRecord {
                 id: (layer as usize * records_per_layer + index + 1) as u64,
                 layer_id: layer,
-                kind: chipgeom_format::ShapeKind::Rect as u8,
-                state: chipgeom_format::ShapeState::Alive as u8,
+                kind: chip_model::ShapeKind::Rect as u8,
+                state: chip_model::ShapeState::Alive as u8,
                 bbox: if spread {
                     let x = (index % 16) as i32 * 8;
                     let y = ((index / 16) % 4) as i32 * 8 + i32::from(layer) * 40;
@@ -77,8 +77,8 @@ fn layered_request_with_spread(
     write_empty_geometry_file(
         &path.join("geometry.view.bin"),
         GeometryFileKind::View,
-        size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
-        bytemuck::bytes_of(&chipgeom_format::GeometryViewTileRecord::default()),
+        size_of::<chip_model::GeometryViewTileRecord>() as u32,
+        bytemuck::bytes_of(&chip_model::GeometryViewTileRecord::default()),
     );
     let manifest = path.join("geometry.manifest");
     fs::write(

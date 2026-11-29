@@ -1,18 +1,64 @@
-//! Independent cell visibility and grouped sidebar controls.
-pub(crate) use crate::cell_style::CellKind as InstanceClass;
-use chip_view_db::ChipViewDb;
-use chipgeom_format::OwnerRef;
-use std::collections::HashSet;
+//! Per-class visibility for layout instances (macro, standard cell, filler).
+//!
+//! The drawing-data sidebar exposes an "Instances" tri-state node whose
+//! children toggle each class independently. Classification is viewer-side:
+//! fillers are recognized by instance/master naming heuristics, macros by
+//! their block masters, and everything else is a standard cell.
+//!
+//! The tri-state tree renderer is shared with the other grouped sidebar
+//! nodes (nets, PDN) so every group behaves identically.
 
-pub fn classify_instance_with_clocks(
-    db: &ChipViewDb,
-    owner: &OwnerRef,
-    clocks: Option<&HashSet<String>>,
-) -> InstanceClass {
-    crate::cell_style::classify_db_instance(db, owner, clocks)
+use chip_model::OwnerRef;
+use chip_view_db::ChipViewDb;
+
+use crate::macro_staging::is_block_master;
+
+/// Instance classes controlled under the "Instances" drawing-data node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum InstanceClass {
+    Macro,
+    StdCell,
+    Filler,
 }
 pub(crate) fn classify_instance(db: &ChipViewDb, owner: &OwnerRef) -> InstanceClass {
-    classify_instance_with_clocks(db, owner, None)
+    let inst_name = db.owner_name(owner);
+    let local = db.owner_local_name(owner);
+    let master = db.instance_master_name(owner);
+    if is_filler_instance(inst_name, local.or(master)) {
+        return InstanceClass::Filler;
+    }
+    match master {
+        Some(master) if db.master_by_name(master).is_some_and(is_block_master) => {
+            InstanceClass::Macro
+        }
+        _ => InstanceClass::StdCell,
+    }
+}
+
+/// True when the instance name or master local info matches filler/decap/tap
+/// naming conventions.
+pub(crate) fn is_filler_instance(inst_name: Option<&str>, master_name: Option<&str>) -> bool {
+    let is_filler_str = |s: &str| -> bool {
+        let s = s.trim();
+        if s.is_empty() {
+            return false;
+        }
+        let lower = s.to_ascii_lowercase();
+        lower.contains("fill")
+            || lower.contains("decap")
+            || lower.contains("tapcell")
+            || lower.contains("welltap")
+            || lower.contains("tapvpwr")
+            || lower.contains("tapvgnd")
+            || lower.contains("endcap")
+            || lower.starts_with("tap_")
+            || (lower.starts_with("tap") && lower.contains('_'))
+            || lower.ends_with("_tap")
+            || lower.contains("__tap")
+            || lower.starts_with("phy_")
+            || lower.starts_with("filler")
+    };
+    inst_name.is_some_and(is_filler_str) || master_name.is_some_and(is_filler_str)
 }
 /// Independent visibility switch per instance class; all visible by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

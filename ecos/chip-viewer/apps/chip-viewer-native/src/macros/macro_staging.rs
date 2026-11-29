@@ -13,8 +13,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use chip_model::{OwnerRef, OwnerType, Point32, Rect32, ShapeRecord};
 use chip_view_db::ChipViewDb;
-use chipgeom_format::{OwnerRef, OwnerType, Point32, Rect32, ShapeId, ShapeRecord};
 use serde::Deserialize;
 
 use crate::macro_ops::{MacroOpQueue, PlacementStatus, PlannedMacroMove};
@@ -800,11 +800,21 @@ fn master_symmetry(db: &ChipViewDb, master: &str) -> MasterSymmetry {
         .unwrap_or_default()
 }
 
-fn instance_master_name(db: &ChipViewDb, shape: &ShapeRecord) -> Option<String> {
+fn instance_symmetry(db: &ChipViewDb, instance: &str) -> MasterSymmetry {
+    instance_master_name(db, instance)
+        .and_then(|master| {
+            db.master_by_name(&master)
+                .map(|metadata| metadata.symmetry.clone())
+        })
+        .map(|symmetry| MasterSymmetry::parse(&symmetry))
+        .unwrap_or_default()
+}
+
+/// Master name for a placed instance.
+pub(crate) fn instance_master_name(db: &ChipViewDb, instance: &str) -> Option<String> {
+    let shape = instance_shape(db, instance)?;
     let owner = db.owner_for_shape(shape)?;
-    let local = db.owner_local_name(owner)?;
-    chip_view_db::OwnerLocalInfo::parse(local)
-        .and_then(|info| info.field("master").map(str::to_owned))
+    db.instance_master_name(owner).map(str::to_owned)
 }
 
 /// The placed `InstanceBBox` shape for an instance name, if any.

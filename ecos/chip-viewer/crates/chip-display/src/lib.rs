@@ -72,7 +72,7 @@ impl LightingPreset {
     }
 }
 
-use chipgeom_format::LayerId;
+use chip_model::LayerId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FillPattern {

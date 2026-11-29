@@ -6,9 +6,9 @@ mod panel;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{mpsc, Arc};
 
+use chip_model::{ClockTreeAnalysisSource, ClockTreeStage, ClockTreeStatus};
 use chip_view_db::clock_tree::{ClockEdge, ClockGraphIndex, ClockNode, ClockTreeView};
 use chip_view_db::ChipViewDb;
-use chipgeom_format::{ClockTreeAnalysisSource, ClockTreeStage, ClockTreeStatus};
 
 use layout::TreeRow;
 

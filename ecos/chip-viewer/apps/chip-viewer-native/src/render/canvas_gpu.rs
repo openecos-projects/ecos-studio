@@ -92,7 +92,7 @@ pub(crate) fn gpu_tile_size_dbu(bbox: chipgeom_format::Rect32, shape_count: usiz
     (target.round() as i32).clamp(MIN_GPU_TILE_SIZE_DBU, MAX_GPU_TILE_SIZE_DBU)
 }
 
-pub fn tile_coords_for_bbox(bbox: chipgeom_format::Rect32, tile_size: i32) -> Vec<(i32, i32)> {
+pub fn tile_coords_for_bbox(bbox: chip_model::Rect32, tile_size: i32) -> Vec<(i32, i32)> {
     if tile_size <= 0 {
         return vec![(0, 0)];
     }
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn test_tile_coords_single_tile() {
-        let bbox = chipgeom_format::Rect32 {
+        let bbox = chip_model::Rect32 {
             lx: 100,
             ly: 100,
             hx: 500,
@@ -579,7 +579,7 @@ mod tests {
 
     #[test]
     fn test_tile_coords_straddle_boundary() {
-        let bbox = chipgeom_format::Rect32 {
+        let bbox = chip_model::Rect32 {
             lx: 800,
             ly: 800,
             hx: 1200,
@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn test_tile_coords_large_bbox() {
-        let bbox = chipgeom_format::Rect32 {
+        let bbox = chip_model::Rect32 {
             lx: 0,
             ly: 0,
             hx: 2500,
@@ -631,7 +631,7 @@ mod tests {
         let instances = build_gpu_instances(
             [
                 (
-                    chip_view_db::ShapeGeometry::Rect(chipgeom_format::Rect32 {
+                    chip_view_db::ShapeGeometry::Rect(chip_model::Rect32 {
                         lx: 0,
                         ly: 0,
                         hx: 10,
@@ -643,7 +643,7 @@ mod tests {
                     127,
                 ),
                 (
-                    chip_view_db::ShapeGeometry::Rect(chipgeom_format::Rect32 {
+                    chip_view_db::ShapeGeometry::Rect(chip_model::Rect32 {
                         lx: 10,
                         ly: 0,
                         hx: 20,

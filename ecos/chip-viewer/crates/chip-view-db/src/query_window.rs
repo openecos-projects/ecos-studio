@@ -133,7 +133,7 @@ impl ChipViewDb {
     /// traversing the spatial index only for newly exposed world rectangles.
     /// This caches record indices, never pixels, styles or approximate geometry.
     pub fn query_cached_layer_intersect(&self, layer: u16, bounds: Rect32) -> Vec<ShapeId> {
-        let shapes = self.snapshot.shapes();
+        let shapes = self.shape_records();
         self.query_cached_layer_record_indices(layer, bounds)
             .iter()
             .map(|index| shapes[*index].id)
@@ -141,7 +141,7 @@ impl ChipViewDb {
     }
 
     pub fn query_cached_layer_record_indices(&self, layer: u16, bounds: Rect32) -> Arc<[usize]> {
-        let shapes = self.snapshot.shapes();
+        let shapes = self.shape_records();
         self.window_queries.query(shapes, layer, bounds, |damage| {
             // Keep the whole-layer fast path used by query_layers_intersect.
             let whole_layer = self.layer_index.layer_bboxes.iter().any(|entry| {

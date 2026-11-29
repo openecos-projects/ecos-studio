@@ -55,7 +55,7 @@ fn real_geometry_ir_matches_retained_solver_json() {
     let legacy: serde_json::Value =
         serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
     let db = chip_view_db::ChipViewDb::open(&manifest).unwrap();
-    assert!(!db.snapshot().connectivity_metadata().is_empty());
+    assert!(!db.connectivity_metadata().is_empty());
     let categories = discover(&manifest).unwrap();
     assert_eq!(categories.len(), 2);
     let mut networks = 0;

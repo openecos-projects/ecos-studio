@@ -668,13 +668,106 @@ impl LoadedViewer {
             if dock_heading(ui, "PHYSICAL LAYERS", self.layers_collapsed).clicked() {
                 self.layers_collapsed = !self.layers_collapsed;
             }
-            ui.small(format!(
-                "{}/{}",
-                visible_layer_count(&self.layers),
-                self.layers.len()
-            ));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.checkbox(&mut self.hide_empty_layers, "Hide empty");
+            ui.separator();
+            let dbu_per_micron = self.db.design_metadata().dbu_per_micron;
+            for unit in [CoordinateUnit::Dbu, CoordinateUnit::Micron] {
+                ui.add_enabled_ui(unit.is_available(dbu_per_micron), |ui| {
+                    ui.selectable_value(&mut self.coordinate_unit, unit, unit.label());
+                });
+            }
+            ui.separator();
+            if ui
+                .add_sized(
+                    egui::vec2(28.0, 26.0),
+                    egui::Button::new(
+                        egui::RichText::new("?")
+                            .strong()
+                            .size(13.0)
+                            .color(ecos_accent()),
+                    )
+                    .selected(self.shortcuts_overlay_visible),
+                )
+                .on_hover_text("Keyboard Shortcuts (?)")
+                .clicked()
+            {
+                self.shortcuts_overlay_visible = !self.shortcuts_overlay_visible;
+            }
+        });
+
+        if self.view_mode == ViewMode::ThreeD {
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("Iso")
+                    .on_hover_text("Isometric camera (Key: 2 / I)")
+                    .clicked()
+                {
+                    self.camera_ctrl_3d.set_iso();
+                }
+                if ui
+                    .small_button("Top")
+                    .on_hover_text("Look down from +Z (Key: 1 / T)")
+                    .clicked()
+                {
+                    self.camera_ctrl_3d.set_top();
+                }
+                if ui
+                    .small_button("Front")
+                    .on_hover_text("Look across the stack (Key: 3)")
+                    .clicked()
+                {
+                    self.camera_ctrl_3d.set_front();
+                }
+                ui.separator();
+                if ui
+                    .selectable_label(self.show_3d_grid, "Grid")
+                    .on_hover_text("Toggle floor grid (Key: G)")
+                    .clicked()
+                {
+                    self.show_3d_grid = !self.show_3d_grid;
+                }
+            });
+
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Shading:")
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+                let mut shading = self.shading_style_3d;
+                egui::ComboBox::from_id_salt("shading_style_combo")
+                    .selected_text(shading.label())
+                    .show_ui(ui, |ui| {
+                        for s in crate::canvas_gpu3d::ShadingStyle::ALL {
+                            ui.selectable_value(&mut shading, *s, s.label());
+                        }
+                    });
+                if shading != self.shading_style_3d {
+                    self.shading_style_3d = shading;
+                    ui.ctx().request_repaint();
+                }
+            });
+
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Lighting:")
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+                let mut lighting = self.lighting_preset_3d;
+                egui::ComboBox::from_id_salt("lighting_preset_combo")
+                    .selected_text(lighting.label())
+                    .show_ui(ui, |ui| {
+                        for l in chip_display::LightingPreset::ALL {
+                            ui.selectable_value(&mut lighting, *l, l.label());
+                        }
+                    });
+                if lighting != self.lighting_preset_3d {
+                    self.lighting_preset_3d = lighting;
+                    ui.ctx().request_repaint();
+                }
             });
         });
         if self.layers_collapsed {
@@ -934,7 +1027,7 @@ impl LoadedViewer {
     fn diagnostics_panel(&mut self, ui: &mut egui::Ui) {
         ui.checkbox(&mut self.show_debug_hud, "Show canvas debug HUD");
         section_heading(ui, "DIAGNOSTICS");
-        for line in design_metadata_lines(self.db.snapshot().manifest()) {
+        for line in design_metadata_lines(self.db.design_metadata()) {
             info_panel_label(ui, line);
         }
         for line in semantic_metadata_lines(
@@ -2115,7 +2208,7 @@ impl LoadedViewer {
             canvas,
             self.zoom,
             self.coordinate_unit,
-            self.db.snapshot().manifest().dbu_per_micron,
+            self.db.design_metadata().dbu_per_micron,
         );
 
         self.paint_box_zoom(&painter);
@@ -2123,8 +2216,10 @@ impl LoadedViewer {
             &painter,
             world,
             canvas,
-            ruler_snap.or(hover_world_point),
-            ruler_snap,
+            self.zoom,
+            self.pan,
+            self.coordinate_unit,
+            self.db.design_metadata().dbu_per_micron,
         );
 
         if self.show_debug_hud {
@@ -2230,7 +2325,7 @@ impl LoadedViewer {
                 &mut self.cursor_readout,
                 point,
                 self.coordinate_unit,
-                self.db.snapshot().manifest().dbu_per_micron,
+                self.db.design_metadata().dbu_per_micron,
                 hover_nearest,
             );
             if self.analysis_tab == AnalysisTab::Map {
@@ -2248,6 +2343,28 @@ impl LoadedViewer {
                     }
                 }
             }
+            painter.text(
+                canvas.left_top() + egui::vec2(10.0, 28.0),
+                egui::Align2::LEFT_TOP,
+                self.status_line_buffer.as_str(),
+                egui::FontId::monospace(12.0),
+                ecos_text_secondary(),
+            );
+        }
+        if let Some(status) = ruler_status_line(
+            &self.ruler_tool.points,
+            ruler_preview,
+            self.ruler_tool.active,
+            self.coordinate_unit,
+            self.db.design_metadata().dbu_per_micron,
+        ) {
+            painter.text(
+                canvas.left_top() + egui::vec2(10.0, 46.0),
+                egui::Align2::LEFT_TOP,
+                status,
+                egui::FontId::monospace(12.0),
+                ecos_info_text(),
+            );
         }
         paint_coordinate_rulers(
             &ruler_painter,
@@ -2257,7 +2374,7 @@ impl LoadedViewer {
             self.zoom,
             self.pan,
             self.coordinate_unit,
-            self.db.snapshot().manifest().dbu_per_micron,
+            self.db.design_metadata().dbu_per_micron,
         );
 
         self.drc_detail_overlay(ui, canvas);
@@ -2708,6 +2825,335 @@ impl LoadedViewer {
             ui.ctx().request_repaint();
         }
 
+        if !self.is_gpu_active() {
+            painter.text(
+                canvas.center(),
+                egui::Align2::CENTER_CENTER,
+                "3D view requires hardware acceleration or GPU canvas (running in CPU fallback mode)",
+                egui::FontId::proportional(14.0),
+                ecos_text_secondary(),
+            );
+        } else {
+            let target_w = ((canvas.width() * pixels_per_point).round() as u32).max(1);
+            let target_h = ((canvas.height() * pixels_per_point).round() as u32).max(1);
+            let bg = self.color_theme.background_rgba();
+            let z_cut_dbu = if self.z_cut_ratio_3d > 0.001 {
+                (self.layer_stack.height() * (1.0 - self.z_cut_ratio_3d)).max(1.0)
+            } else {
+                1.0e9
+            };
+            let elapsed_time = self.start_time.elapsed().as_secs_f32();
+            if is_camera_moving {
+                ui.ctx().request_repaint();
+            }
+            let instances_key = {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                base_key.hash(&mut hasher);
+                (instances.as_ptr() as usize).hash(&mut hasher);
+                instances.len().hash(&mut hasher);
+                hasher.finish()
+            };
+            let target_format = self
+                .gpu_canvas
+                .as_ref()
+                .map(|g| g.target_format)
+                .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
+            let callback = crate::canvas_gpu3d::CanvasGpu3dCallback::<false> {
+                uniform: crate::canvas_gpu3d::CanvasUniform3d::from_camera(
+                    current_camera,
+                    aspect,
+                    bg,
+                    self.show_3d_grid,
+                    true,
+                    z_cut_dbu,
+                    self.shading_style_3d,
+                    self.lighting_preset_3d,
+                    elapsed_time,
+                ),
+                instances,
+                instances_key,
+                target_pixels: [target_w, target_h],
+                target_format,
+            };
+            ui.painter()
+                .add(egui_wgpu::Callback::new_paint_callback(canvas, callback));
+        }
+
+        self.status_line_buffer.clear();
+        use std::fmt::Write as _;
+        let _ = write!(
+            self.status_line_buffer,
+            "3D  {}/{} {}  yaw {:.0}°  pitch {:.0}°  z×{:.1}",
+            drawn,
+            crate::canvas_gpu3d::MAX_3D_INSTANCES,
+            if using_overview_tiles {
+                "tiles"
+            } else {
+                "shapes"
+            },
+            current_camera.yaw.to_degrees(),
+            current_camera.pitch.to_degrees(),
+            current_camera.z_scale
+        );
+        painter.text(
+            canvas.left_top() + egui::vec2(10.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            self.status_line_buffer.as_str(),
+            egui::FontId::proportional(13.0),
+            ecos_text_secondary(),
+        );
+        self.paint_reload_indicator(ui, painter, canvas);
+
+        if let Some(pos) = ui
+            .ctx()
+            .input(|input| input.pointer.hover_pos())
+            .filter(|_| pointer_over_layout)
+        {
+            if let Some(point) = self.hover_world_point_3d(pos, canvas) {
+                self.status_line_buffer.clear();
+                hover_status_line_into(
+                    &mut self.status_line_buffer,
+                    point,
+                    self.coordinate_unit,
+                    self.db.design_metadata().dbu_per_micron,
+                    None,
+                );
+                painter.text(
+                    canvas.left_top() + egui::vec2(10.0, 28.0),
+                    egui::Align2::LEFT_TOP,
+                    self.status_line_buffer.as_str(),
+                    egui::FontId::monospace(12.0),
+                    ecos_text_secondary(),
+                );
+            }
+        }
+
+        if let Some(start) = self.loading_3d_start {
+            let elapsed = start.elapsed().as_secs_f32();
+            const ANIM_DURATION: f32 = 0.70;
+            if elapsed < ANIM_DURATION {
+                ui.ctx().request_repaint();
+                let alpha = if elapsed < 0.12 {
+                    elapsed / 0.12
+                } else if elapsed > 0.48 {
+                    ((ANIM_DURATION - elapsed) / 0.22).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let pill_w = 236.0;
+                let pill_h = 36.0;
+                let center = egui::pos2(canvas.center().x, canvas.top() + 38.0);
+                let pill_rect = egui::Rect::from_center_size(center, egui::vec2(pill_w, pill_h));
+
+                let bg_color =
+                    egui::Color32::from_rgba_unmultiplied(18, 22, 28, (235.0 * alpha) as u8);
+                let stroke_color =
+                    egui::Color32::from_rgba_unmultiplied(0, 180, 255, (220.0 * alpha) as u8);
+                painter.rect_filled(pill_rect, 18.0_f32, bg_color);
+                painter.rect_stroke(
+                    pill_rect,
+                    18.0_f32,
+                    egui::Stroke::new(1.5_f32, stroke_color),
+                    egui::StrokeKind::Inside,
+                );
+
+                let spinner_center = egui::pos2(pill_rect.left() + 22.0, pill_rect.center().y);
+                let spin_angle = elapsed * 9.0;
+                let radius = 7.5;
+                let num_segments = 16;
+                let points: Vec<egui::Pos2> = (0..=num_segments)
+                    .map(|i| {
+                        let a = spin_angle
+                            + (i as f32 / num_segments as f32) * std::f32::consts::PI * 1.5;
+                        egui::pos2(
+                            spinner_center.x + radius * a.cos(),
+                            spinner_center.y + radius * a.sin(),
+                        )
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(
+                    points,
+                    egui::Stroke::new(
+                        2.0_f32,
+                        egui::Color32::from_rgba_unmultiplied(0, 220, 255, (255.0 * alpha) as u8),
+                    ),
+                ));
+
+                let text_color =
+                    egui::Color32::from_rgba_unmultiplied(240, 245, 255, (240.0 * alpha) as u8);
+                painter.text(
+                    egui::pos2(pill_rect.left() + 38.0, pill_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "Pre-rendering Full 3D Stack...",
+                    egui::FontId::proportional(13.0),
+                    text_color,
+                );
+            } else {
+                self.loading_3d_start = None;
+            }
+        }
+
+        self.canvas_info_overlay(ui, canvas);
+        self.drc_detail_overlay(ui, canvas);
+        self.antenna_detail_overlay(ui, canvas);
+        self.map_heatmap_overlay(ui, canvas);
+        self.direction_cube_3d_overlay(ui, canvas, painter);
+    }
+
+    fn direction_cube_3d_overlay(
+        &mut self,
+        ui: &mut egui::Ui,
+        canvas: egui::Rect,
+        painter: &egui::Painter,
+    ) {
+        let center = egui::pos2(canvas.right() - 56.0, canvas.top() + 56.0);
+        let radius = 22.0_f32;
+
+        let yaw = self.camera_ctrl_3d.current.yaw;
+        let pitch = self.camera_ctrl_3d.current.pitch;
+        let cos_y = yaw.cos();
+        let sin_y = yaw.sin();
+        let cos_p = pitch.cos();
+        let sin_p = pitch.sin();
+
+        // Camera basis vectors
+        let forward = [-cos_p * cos_y, -cos_p * sin_y, -sin_p];
+        let right = [-sin_y, cos_y, 0.0];
+        let up = [-sin_p * cos_y, -sin_p * sin_y, cos_p];
+
+        let project = |v: [f32; 3]| -> (egui::Pos2, f32) {
+            let dot_r = v[0] * right[0] + v[1] * right[1] + v[2] * right[2];
+            let dot_u = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+            let dot_f = v[0] * forward[0] + v[1] * forward[1] + v[2] * forward[2];
+            (
+                egui::pos2(center.x + radius * dot_r, center.y - radius * dot_u),
+                -dot_f,
+            )
+        };
+
+        // Draw backdrop circle
+        painter.circle_filled(
+            center,
+            radius * 1.75,
+            egui::Color32::from_rgba_unmultiplied(16, 20, 26, 180),
+        );
+        painter.circle_stroke(
+            center,
+            radius * 1.75,
+            egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(60, 80, 110, 140)),
+        );
+
+        struct CubeFaceDef {
+            normal: [f32; 3],
+            label: &'static str,
+            accent: egui::Color32,
+            target_yaw: f32,
+            target_pitch: f32,
+            verts: [[f32; 3]; 4],
+        }
+
+        let faces = [
+            CubeFaceDef {
+                normal: [0.0, 0.0, 1.0],
+                label: "TOP",
+                accent: egui::Color32::from_rgb(0, 220, 255),
+                target_yaw: -std::f32::consts::FRAC_PI_2,
+                target_pitch: std::f32::consts::FRAC_PI_2 * 0.98,
+                verts: [
+                    [-1.0, -1.0, 1.0],
+                    [1.0, -1.0, 1.0],
+                    [1.0, 1.0, 1.0],
+                    [-1.0, 1.0, 1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [0.0, -1.0, 0.0],
+                label: "FRONT",
+                accent: egui::Color32::from_rgb(80, 220, 140),
+                target_yaw: -std::f32::consts::FRAC_PI_2,
+                target_pitch: 0.08,
+                verts: [
+                    [-1.0, -1.0, -1.0],
+                    [1.0, -1.0, -1.0],
+                    [1.0, -1.0, 1.0],
+                    [-1.0, -1.0, 1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [1.0, 0.0, 0.0],
+                label: "RIGHT",
+                accent: egui::Color32::from_rgb(255, 180, 60),
+                target_yaw: std::f32::consts::PI,
+                target_pitch: 0.08,
+                verts: [
+                    [1.0, -1.0, -1.0],
+                    [1.0, 1.0, -1.0],
+                    [1.0, 1.0, 1.0],
+                    [1.0, -1.0, 1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [0.0, 1.0, 0.0],
+                label: "BACK",
+                accent: egui::Color32::from_rgb(170, 130, 240),
+                target_yaw: std::f32::consts::FRAC_PI_2,
+                target_pitch: 0.08,
+                verts: [
+                    [-1.0, 1.0, -1.0],
+                    [-1.0, 1.0, 1.0],
+                    [1.0, 1.0, 1.0],
+                    [1.0, 1.0, -1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [-1.0, 0.0, 0.0],
+                label: "LEFT",
+                accent: egui::Color32::from_rgb(255, 100, 140),
+                target_yaw: 0.0,
+                target_pitch: 0.08,
+                verts: [
+                    [-1.0, -1.0, -1.0],
+                    [-1.0, -1.0, 1.0],
+                    [-1.0, 1.0, 1.0],
+                    [-1.0, 1.0, -1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [0.0, 0.0, -1.0],
+                label: "BOT",
+                accent: egui::Color32::from_rgb(120, 140, 160),
+                target_yaw: -std::f32::consts::FRAC_PI_2,
+                target_pitch: 0.08,
+                verts: [
+                    [-1.0, -1.0, -1.0],
+                    [-1.0, 1.0, -1.0],
+                    [1.0, 1.0, -1.0],
+                    [1.0, -1.0, -1.0],
+                ],
+            },
+        ];
+
+        let pointer_pos = ui.ctx().input(|input| input.pointer.hover_pos());
+        let pointer_clicked = ui.ctx().input(|input| input.pointer.primary_clicked());
+
+        let point_in_quad = |p: egui::Pos2, quad: &[egui::Pos2; 4]| -> bool {
+            let mut signs = [false, false];
+            for i in 0..4 {
+                let p1 = quad[i];
+                let p2 = quad[(i + 1) % 4];
+                let cross = (p2.x - p1.x) * (p.y - p1.y) - (p2.y - p1.y) * (p.x - p1.x);
+                if cross.abs() > 1e-4 {
+                    if cross > 0.0 {
+                        signs[0] = true;
+                    } else {
+                        signs[1] = true;
+                    }
+                }
+            }
+            !(signs[0] && signs[1])
+        };
+
         if let Some((instances_key, instances)) = scene {
             let target_w = ((canvas.width() * pixels_per_point).round() as u32).max(1);
             let target_h = ((canvas.height() * pixels_per_point).round() as u32).max(1);
@@ -2834,8 +3280,7 @@ impl LoadedViewer {
         let multiple = staging.selected_placed_count() >= 2;
         let dbu_per_micron = self
             .db
-            .snapshot()
-            .manifest()
+            .design_metadata()
             .dbu_per_micron
             .unwrap_or(1000)
             .max(1);
@@ -3903,19 +4348,22 @@ impl LoadedViewer {
     }
 
     fn macro_grid_snap(&self) -> Option<GridSnap> {
-        crate::macro_snap::grid_snap(
-            &self.macro_toolbox_preferences,
-            self.db.site_metadata(),
-            self.macro_staging
-                .as_ref()
-                .and_then(|staging| staging.core_rect),
-            self.db
-                .snapshot()
-                .manifest()
-                .dbu_per_micron
-                .unwrap_or(1)
-                .max(1),
-        )
+        let preferences = &self.macro_toolbox_preferences;
+        if !preferences.snap_enabled {
+            return None;
+        }
+        let dbu_per_micron = self.db.design_metadata().dbu_per_micron.unwrap_or(1).max(1);
+        let origin = self
+            .macro_staging
+            .as_ref()
+            .and_then(|staging| staging.core_rect)
+            .map_or((0, 0), |core| (core.lx, core.ly));
+        Some(GridSnap {
+            origin_x: origin.0,
+            origin_y: origin.1,
+            step_x: crate::macro_toolbar::microns_to_dbu(preferences.snap_x_um, dbu_per_micron),
+            step_y: crate::macro_toolbar::microns_to_dbu(preferences.snap_y_um, dbu_per_micron),
+        })
     }
 
     pub(super) fn macro_toolbar(&mut self, ui: &mut egui::Ui) {
@@ -3959,13 +4407,7 @@ impl LoadedViewer {
             die_target_available: staging.die_rect.is_some()
                 && staging.die_rect == staging.core_rect,
             core_available: staging.core_rect.is_some(),
-            dbu_per_micron: self
-                .db
-                .snapshot()
-                .manifest()
-                .dbu_per_micron
-                .unwrap_or(1)
-                .max(1),
+            dbu_per_micron: self.db.design_metadata().dbu_per_micron.unwrap_or(1).max(1),
             queue_busy: staging.queue.is_busy(),
             queue_status: staging.queue.status(),
             feedback,
@@ -4404,7 +4846,7 @@ impl LoadedViewer {
     }
 
     pub(super) fn reload_snapshot(&mut self, completion: ReloadCompletion) -> Result<(), String> {
-        let manifest_path = self.db.snapshot().manifest().path.clone();
+        let manifest_path = self.db.source_path().to_path_buf();
         self.reload_snapshot_from(&manifest_path, completion)
     }
 
@@ -4416,7 +4858,7 @@ impl LoadedViewer {
         let manifest_path = manifest_path
             .filter(|path| !path.trim().is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| self.db.snapshot().manifest().path.clone());
+            .unwrap_or_else(|| self.db.source_path().to_path_buf());
         self.reload_snapshot_from(&manifest_path, completion)
     }
 
@@ -4815,6 +5257,39 @@ impl LoadedViewer {
                 .find_shape(shape_id)
                 .is_some_and(|shape| self.shape_is_visible(shape))
         });
+    }
+
+    fn pick_shape_at(
+        &self,
+        pos: egui::Pos2,
+        world: Rect32,
+        canvas: egui::Rect,
+        query_layer_ids: &[LayerId],
+    ) -> Option<ShapeId> {
+        let hit = screen_to_world_rect(
+            egui::Rect::from_min_max(pos, pos),
+            world,
+            canvas,
+            self.zoom,
+            self.pan,
+        );
+        let point = chip_model::Point32 {
+            x: hit.lx,
+            y: hit.ly,
+        };
+        if self.edit_enabled {
+            let tolerance = edit_pick_tolerance_dbu(world, canvas, self.zoom);
+            if let Some(shape_id) = self.pick_editable_instance_bbox_at(point, tolerance) {
+                return Some(shape_id);
+            }
+        }
+        self.db
+            .pick_top_shape(query_layer_ids, point)
+            .filter(|shape_id| {
+                self.db.find_shape(*shape_id).is_some_and(|shape| {
+                    self.shape_is_visible(shape) && self.shape_is_drawn_at_current_zoom(shape)
+                })
+            })
     }
 
     fn pick_editable_instance_bbox_at(
