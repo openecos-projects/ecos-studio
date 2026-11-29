@@ -1,0 +1,21 @@
+[package]
+name = "eccdb-reader"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.87"
+license = "MulanPSL-2.0"
+
+[features]
+default = ["zstd"]
+zstd = ["dep:ruzstd"]
+
+[dependencies]
+eccdb-format.workspace = true
+bytemuck.workspace = true
+memmap2.workspace = true
+thiserror.workspace = true
+crc32fast.workspace = true
+flate2.workspace = true
+rstar.workspace = true
+xxhash-rust.workspace = true
+ruzstd = { workspace = true, optional = true }

@@ -136,7 +136,7 @@ fn start_drawing_category_data(
 impl From<ChipViewDb> for PreparedViewer {
     fn from(db: ChipViewDb) -> Self {
         // Stats are cached; category counts and guides prepare off the UI thread.
-        let stats = db.stats();
+        let stats = db.viewport_stats();
         let grid_bounds = stats.die_bbox.or(stats.bbox);
         let drawing_category_counts = BTreeMap::new();
         let snapshot_signature = snapshot_signature_for_db(&db);
@@ -1071,6 +1071,12 @@ impl ObjectVisibility {
 }
 
 fn drawing_shape_category_counts(db: &ChipViewDb) -> BTreeMap<DrawingCategory, usize> {
+    if let Some(counts) = db.precomputed_drawing_category_counts() {
+        return DrawingCategory::ALL.into_iter().zip(counts)
+            .filter(|(_, count)| *count != 0)
+            .map(|(category, count)| (category, usize::try_from(count).unwrap_or(usize::MAX)))
+            .collect();
+    }
     let mut counts = [0usize; DrawingCategory::ALL.len()];
     let owners = db.shape_owners();
     for shape in db.shape_records() {

@@ -76,6 +76,7 @@ impl GpuTileWorker {
                     let mut counts = [[0; 32]; 2];
                     let owners = db.shape_owners();
                     let geometry_view = db.shape_geometry_view();
+                    let packed_categories = db.precomputed_drawing_category_counts().is_some();
                     for (index, shape) in db.shape_records_by_id(&shape_ids).enumerate() {
                         if index % 4096 == 0 && !is_current() {
                             break;
@@ -89,9 +90,6 @@ impl GpuTileWorker {
                         if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
                             continue;
                         }
-                        let owner_category = owner.and_then(|owner| {
-                            owner_cache.get(request.key.geometry_epoch, &db, owner)
-                        });
                         if shape_uses_layer_visibility(shape, owner_type)
                             && !request.layers.is_layer_visible(shape.layer_id)
                         {
@@ -103,12 +101,16 @@ impl GpuTileWorker {
                             continue;
                         };
                         let geometry = geometry_view.geometry(shape);
-                        let category = owner_category.map_or(
-                            crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
-                            |category| category as u8,
-                        );
-                        let context_only = owner_type
-                            .is_some_and(|owner_type| is_context_owner_type(owner_type as u8));
+                        let (category, context_only) = if packed_categories {
+                            ((shape.style_class & 31) as u8, shape.style_class & 32 != 0)
+                        } else {
+                            let category = owner
+                                .and_then(|owner| owner_cache.get(request.key.geometry_epoch, &db, owner))
+                                .map_or(crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY, |c| c as u8);
+                            let context_only = owner_type
+                                .is_some_and(|owner_type| is_context_owner_type(owner_type as u8));
+                            (category, context_only)
+                        };
                         // Avoid OwnerNameIndex lookups for shapes whose geometry or owner type
                         // cannot produce a label (vias, rows, fills, blockages, lines, points).
                         if matches!(geometry, ShapeGeometry::Rect(_))

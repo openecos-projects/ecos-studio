@@ -1,0 +1,139 @@
+use std::sync::Arc;
+
+use chip_model::{DrcSource, OwnerType, Point32, QueryPrefixLimits, Rect32};
+use chip_view_db::{ChipViewBackend, ChipViewDb, EccdbBackend};
+use eccdb_format::{BinaryCodec, RenderDrawingCategory};
+
+#[path = "support/bundle.rs"]
+mod bundle;
+
+fn rect(lx: i32, ly: i32, hx: i32, hy: i32) -> Rect32 {
+    Rect32 { lx, ly, hx, hy }
+}
+
+#[test]
+fn mapped_and_compressed_bundles_share_catalog_packs_and_queries() {
+    for codec in [BinaryCodec::None, BinaryCodec::Zlib, BinaryCodec::Zstd] {
+        let fixture = bundle::bundle(codec);
+        let db = ChipViewDb::open_eccdb(fixture.path()).unwrap();
+        let auto = ChipViewDb::open_auto(fixture.path()).unwrap();
+        assert_eq!(db.design_metadata(), auto.design_metadata());
+        assert_eq!(db.design_metadata().design_name.as_deref(), Some("top"));
+        assert_eq!(db.design_metadata().dbu_per_micron, Some(1000));
+        assert_eq!(db.watch_paths(), [fixture.path()]);
+        assert_eq!(db.instance_count(), 1);
+        assert_eq!(
+            db.layer_summaries()
+                .iter()
+                .map(|l| l.shape_count)
+                .sum::<usize>(),
+            4
+        );
+        assert_eq!(
+            db.precomputed_drawing_category_counts().unwrap()
+                [RenderDrawingCategory::NetSignal.index()],
+            3
+        );
+
+        let whole = rect(-100_000, -100_000, 100_000, 100_000);
+        assert_eq!(
+            db.query_layer_intersect_sample(7, whole, 4096).ids,
+            [2, 3, 4]
+        );
+        assert_eq!(db.initialized_spatial_tree_count(), 0);
+        let left = rect(-10, -10, 12, 12);
+        let first = db.query_cached_layer_record_indices(7, left);
+        assert_eq!(&*first, &[1, 2]);
+        assert!(Arc::ptr_eq(
+            &first,
+            &db.query_cached_layer_record_indices(7, left)
+        ));
+        assert_eq!(
+            db.query_cached_layer_intersect(7, rect(1, 1, 32, 32)),
+            [3, 4]
+        );
+        assert_eq!(db.initialized_spatial_tree_count(), 1);
+
+        let limits = QueryPrefixLimits {
+            max_results: 1,
+            max_candidates: 3,
+        };
+        assert_eq!(
+            auto.try_query_layer_intersect_prefix(7, whole, limits),
+            Some(vec![2])
+        );
+        assert!(auto
+            .try_query_layer_intersect_prefix_with_cancel(7, whole, limits, || false)
+            .is_none());
+        assert_eq!(auto.initialized_spatial_tree_count(), 0);
+
+        let owner = db.owner_for_shape(db.find_shape(1).unwrap()).unwrap();
+        assert_eq!(db.instance_master_name(owner), Some("top"));
+        assert_eq!(db.query_owner_name("spacing"), [1]);
+        assert_eq!(db.site_metadata()[0].name, "top");
+        assert_eq!(db.master_metadata()[0].site, "top");
+        assert_eq!(db.via_metadata()[0].bottom_layer, "M1");
+        assert_eq!(db.grid_metadata()[0].layer_names, ["M1"]);
+        assert_eq!(db.net_metadata()[0].kind, "signal");
+        assert_eq!(db.connectivity_for_net("top")[0].pin_name, "M1");
+        assert_eq!(db.bus_metadata()[0].net_count, 2);
+        assert_eq!(db.group_metadata()[0].instance_names, ["spacing"]);
+        assert_eq!(db.query_owner_name("top"), [2, 3, 4]);
+
+        let tiles = db.query_view_tiles(0, 7, left);
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(
+            db.overview_occupancy(tiles[0]).unwrap().1,
+            [1, 0, 0, 1 << 63]
+        );
+
+        let Some(DrcSource::Violations(violations)) = db.drc_source() else {
+            panic!("embedded DRC pack missing");
+        };
+        assert_eq!(violations[0].drc_type, "spacing");
+        assert_eq!(violations[0].nets, ["top"]);
+        assert_eq!(violations[0].required_size, Some(20));
+        let clock = db.clock_tree().unwrap().unwrap();
+        assert_eq!(clock.clock_name(&clock.clocks[0]), Some("clk"));
+        assert_eq!(clock.nodes[0].x, 120);
+        assert_eq!(clock.roots, [0]);
+    }
+}
+
+#[test]
+fn instance_geometry_stays_out_of_base_shapes_and_expands_in_viewport() {
+    let fixture = bundle::bundle(BinaryCodec::None);
+    let db = ChipViewDb::open_eccdb(fixture.path()).unwrap();
+    let mut geometry = Vec::new();
+    db.visit_instance_geometry(7, rect(30, 40, 40, 50), |bbox, owner| {
+        geometry.push((bbox, owner))
+    });
+    assert_eq!(
+        geometry,
+        [
+            (rect(31, 42, 33, 44), OwnerType::InstancePinPortShape),
+            (rect(33, 44, 38, 49), OwnerType::Obs),
+        ]
+    );
+    db.visit_instance_geometry(7, rect(-20, -20, -1, -1), |_, _| {
+        panic!("offscreen instance")
+    });
+    db.visit_instance_geometry(6, rect(30, 40, 40, 50), |_, _| panic!("wrong layer"));
+    let endpoints = db.resolve_endpoint_pins(&[("spacing", "M1"), ("spacing", "missing")]);
+    assert_eq!(endpoints[0].instance_bbox, Some(rect(30, 40, 40, 50)));
+    assert_eq!(endpoints[0].pin_bbox, Some(rect(31, 42, 33, 44)));
+    assert_eq!(endpoints[1].pin_bbox, None);
+    assert_eq!(db.shape_records().len(), 4);
+
+    let backend = EccdbBackend::open(fixture.path()).unwrap();
+    let ranges = backend.precomputed_layer_ranges().unwrap();
+    assert_eq!(ranges[0].records, 0..1);
+    assert_eq!(ranges[1].records, 1..4);
+    let mut via = Vec::new();
+    backend
+        .visit_tech_via(0, Point32 { x: 5, y: 10 }, 0, |layer, bbox| {
+            via.push((layer, bbox))
+        })
+        .unwrap();
+    assert_eq!(via, [(7, rect(4, 9, 6, 11))]);
+}

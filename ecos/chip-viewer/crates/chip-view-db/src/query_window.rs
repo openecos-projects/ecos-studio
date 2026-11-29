@@ -146,16 +146,16 @@ impl ChipViewDb {
             // Keep the whole-layer fast path used by query_layers_intersect.
             let whole_layer = self.layer_index.layer_bboxes.iter().any(|entry| {
                 entry.layer_id == layer
-                    && damage.lx <= entry.envelope.lower()[0]
-                    && damage.ly <= entry.envelope.lower()[1]
-                    && damage.hx >= entry.envelope.upper()[0]
-                    && damage.hy >= entry.envelope.upper()[1]
+                    && i64::from(damage.lx) <= entry.envelope.lower()[0]
+                    && i64::from(damage.ly) <= entry.envelope.lower()[1]
+                    && i64::from(damage.hx) >= entry.envelope.upper()[0]
+                    && i64::from(damage.hy) >= entry.envelope.upper()[1]
             });
             if whole_layer {
                 self.layer_index
                     .by_layer
                     .get(&layer)
-                    .cloned()
+                    .map(crate::LayerIndices::shared)
                     .unwrap_or_else(|| Arc::from([]))
             } else {
                 Arc::from(

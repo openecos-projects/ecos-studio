@@ -108,8 +108,11 @@ pub(super) fn pixel_overview_lod(
     world: Rect32,
     canvas: egui::Rect,
     pixels_per_point: f32,
+    base_tile_size: i64,
 ) -> u8 {
-    let tile_zero_screen_px = base_tile_screen_px(zoom, world, canvas, pixels_per_point);
+    let tile_zero_screen_px = base_tile_size as f64
+        * f64::from(world_to_screen_scale(world, canvas, zoom))
+        * f64::from(pixels_per_point.max(0.1));
     if tile_zero_screen_px <= 0.0 {
         return 0;
     }
@@ -250,10 +253,47 @@ pub(super) fn overview_tile_rgba(style: LayerStyle, shape_count: u32) -> [u8; 4]
     ]
 }
 
+fn visit_overview_rects(
+    db: &ChipViewDb,
+    tile: &chip_model::GeometryViewTileRecord,
+    lod: u8,
+    mut visit: impl FnMut(Rect32),
+) {
+    let Some((extent, occupancy)) = db.overview_occupancy(tile) else {
+        visit(overview_tile_rect(tile, lod));
+        return;
+    };
+    if occupancy == [0; 4] {
+        visit(tile.bbox);
+        return;
+    }
+    if occupancy == [u64::MAX; 4] {
+        visit(extent);
+        return;
+    }
+    let coordinate = |low: i32, high: i32, cell: u32| {
+        (i64::from(low) + (i64::from(high) - i64::from(low)) * i64::from(cell) / 16) as i32
+    };
+    for y in 0..16 {
+        let mut row = (occupancy[y / 4] >> (16 * (y % 4))) as u16;
+        while row != 0 {
+            let start = row.trailing_zeros();
+            let end = start + (row >> start).trailing_ones();
+            row &= (u32::MAX << end) as u16;
+            visit(Rect32 {
+                lx: coordinate(extent.lx, extent.hx, start),
+                ly: coordinate(extent.ly, extent.hy, y as u32),
+                hx: coordinate(extent.lx, extent.hx, end),
+                hy: coordinate(extent.ly, extent.hy, y as u32 + 1),
+            });
+        }
+    }
+}
+
 fn overview_tile_instance(
     style: LayerStyle,
     tile: &chip_model::GeometryViewTileRecord,
-    lod: u8,
+    rect: Rect32,
 ) -> crate::canvas_gpu::GpuShapeInstance {
     // Pure fill: pattern 1 (solid), shape type 0 (rect), category 31
     // (uncategorized, so the visibility mask never culls it), no context
@@ -261,10 +301,7 @@ fn overview_tile_instance(
     // invisible exactly like the CPU `rect_filled` overview path.
     let pattern_bits = 1 | ((crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY as u32) << 18);
     crate::canvas_gpu::GpuShapeInstance {
-        rect_dbu: {
-            let rect = overview_tile_rect(tile, lod);
-            [rect.lx, rect.ly, rect.hx, rect.hy]
-        },
+        rect_dbu: [rect.lx, rect.ly, rect.hx, rect.hy],
         fill_rgba: crate::canvas_gpu::pack_rgba_u32(overview_tile_rgba(style, tile.shape_count)),
         frame_rgba: 0,
         pattern_bits,
@@ -291,18 +328,16 @@ impl LoadedViewer {
             mesh.vertices.reserve(tiles.len() * 4);
             mesh.indices.reserve(tiles.len() * 6);
             for tile in tiles.iter() {
-                let screen = world_to_screen_rect(
-                    overview_tile_rect(tile, view_lod),
-                    world,
-                    canvas,
-                    self.zoom,
-                    self.pan,
-                );
-                if !screen.is_positive() || !screen.intersects(canvas) {
-                    continue;
-                }
-                mesh.add_colored_rect(screen, overview_tile_color(*style, tile.shape_count));
-                drawn += 1;
+                visit_overview_rects(&self.db, tile, view_lod, |rect| {
+                    let screen = world_to_screen_rect(rect, world, canvas, self.zoom, self.pan);
+                    if screen.is_positive() && screen.intersects(canvas) {
+                        mesh.add_colored_rect(
+                            screen,
+                            overview_tile_color(*style, tile.shape_count),
+                        );
+                        drawn += 1;
+                    }
+                });
             }
         }
         if !mesh.indices.is_empty() {
@@ -386,7 +421,9 @@ impl LoadedViewer {
                     .visible_tiles(&self.db, view_lod, *layer_id, world);
                 instances.reserve(tiles.len());
                 for tile in tiles.iter() {
-                    instances.push(overview_tile_instance(*style, tile, view_lod));
+                    visit_overview_rects(&self.db, tile, view_lod, |rect| {
+                        instances.push(overview_tile_instance(*style, tile, rect));
+                    });
                 }
             }
             let mut category_counts = [[0usize; 32]; 2];
@@ -532,9 +569,9 @@ mod tests {
     fn pixel_overview_lod_tracks_physical_tile_size() {
         let world = test_world();
         let canvas = test_canvas();
-        assert_eq!(pixel_overview_lod(1.0, world, canvas, 1.0), 2);
-        assert_eq!(pixel_overview_lod(0.25, world, canvas, 1.0), 3);
-        assert_eq!(pixel_overview_lod(0.05, world, canvas, 1.0), 3);
+        assert_eq!(pixel_overview_lod(1.0, world, canvas, 1.0, 4096), 2);
+        assert_eq!(pixel_overview_lod(0.25, world, canvas, 1.0, 4096), 3);
+        assert_eq!(pixel_overview_lod(0.05, world, canvas, 1.0, 4096), 3);
     }
 
     #[test]

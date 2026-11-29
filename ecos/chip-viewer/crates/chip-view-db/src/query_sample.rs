@@ -10,6 +10,18 @@ impl LayerShapeIndex {
         bbox: Rect32,
         max_candidates: usize,
     ) -> LayerQuerySample {
+        self.sample_records(layer, bbox, max_candidates, |index| {
+            shapes.get(index).copied()
+        })
+    }
+
+    fn sample_records(
+        &self,
+        layer: u16,
+        bbox: Rect32,
+        max_candidates: usize,
+        record: impl Fn(usize) -> Option<ShapeRecord>,
+    ) -> LayerQuerySample {
         let mut result = LayerQuerySample {
             ids: Vec::new(),
             visited_candidates: 0,
@@ -27,8 +39,8 @@ impl LayerShapeIndex {
                 .take(max_candidates)
             {
                 result.visited_candidates += 1;
-                let shape = &shapes[entry.index];
-                if shape.bbox.intersects(bbox) {
+                if let Some(shape) = record(entry.index).filter(|shape| shape.bbox.intersects(bbox))
+                {
                     result.ids.push(shape.id);
                 }
             }
@@ -44,8 +56,9 @@ impl LayerShapeIndex {
                 }
                 let index = (probe as u128 * indices.len() as u128 / probes as u128) as usize;
                 result.visited_candidates += 1;
-                let shape = &shapes[indices[index]];
-                if shape.bbox.intersects(bbox) {
+                if let Some(shape) =
+                    record(indices.get(index)).filter(|shape| shape.bbox.intersects(bbox))
+                {
                     result.ids.push(shape.id);
                 }
             }
@@ -64,12 +77,10 @@ impl ChipViewDb {
         bbox: Rect32,
         max_candidates: usize,
     ) -> LayerQuerySample {
-        self.layer_index.query_layer_intersect_sample(
-            self.shape_records(),
-            layer,
-            bbox,
-            max_candidates,
-        )
+        self.layer_index
+            .sample_records(layer, bbox, max_candidates, |index| {
+                self.backend.shape_record_at(index)
+            })
     }
 }
 

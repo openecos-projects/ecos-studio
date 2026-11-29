@@ -709,8 +709,13 @@ dependencies = [
  "chip-model",
  "chipgeom-format",
  "chipgeom-reader",
+ "crc32fast",
+ "eccdb-format",
+ "eccdb-reader",
+ "flate2",
  "regex",
  "rstar",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -759,11 +764,17 @@ name = "chipgeom-probe"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "chip-display",
  "chip-model",
  "chip-view-db",
  "clap",
+ "crc32fast",
+ "eccdb-format",
+ "eccdb-reader",
+ "flate2",
  "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -1049,6 +1060,29 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "eccdb-format"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "serde",
+]
+
+[[package]]
+name = "eccdb-reader"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "crc32fast",
+ "eccdb-format",
+ "flate2",
+ "memmap2",
+ "rstar",
+ "ruzstd",
+ "thiserror 2.0.18",
+ "xxhash-rust",
+]
 
 [[package]]
 name = "ecolor"
@@ -2920,6 +2954,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3427,6 +3470,12 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "type-map"
@@ -4285,6 +4334,12 @@ name = "xml-rs"
 version = "0.8.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ae8337f8a065cfc972643663ea4279e04e7256de865aa66fe25cec5fb912d3f"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yoke"

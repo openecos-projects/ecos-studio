@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
   "crates/chip-model",
+  "crates/eccdb-format",
+  "crates/eccdb-reader",
   "crates/chipgeom-format",
   "crates/chipgeom-reader",
   "crates/chip-view-db",
@@ -18,6 +20,12 @@ version = "0.1.0"
 
 [workspace.dependencies]
 anyhow = "1.0"
+crc32fast = "1.5"
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+ruzstd = "0.9"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+eccdb-format = { path = "crates/eccdb-format" }
+eccdb-reader = { path = "crates/eccdb-reader" }
 bytemuck = { version = "1.19", features = ["derive"] }
 clap = { version = "4.5", features = ["derive"] }
 csv = "1.3"

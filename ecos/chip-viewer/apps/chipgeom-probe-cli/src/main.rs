@@ -17,8 +17,11 @@ use serde_json::{json, Value};
 
 #[derive(Debug, Parser)]
 struct Args {
-    #[arg(long)]
-    manifest: PathBuf,
+    #[arg(long, required_unless_present = "eccdb")]
+    manifest: Option<PathBuf>,
+    /// Open a self-contained Binary v3 snapshot.
+    #[arg(long, required_unless_present = "manifest")]
+    eccdb: Option<PathBuf>,
     #[arg(long)]
     json: bool,
     #[arg(long)]
@@ -60,16 +63,83 @@ struct Args {
 }
 
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    let path = args
+        .eccdb
+        .as_ref()
+        .or(args.manifest.as_ref())
+        .expect("validated input path");
     let (db, open_timings) = if args.bench_open {
-        let (db, timings) = ChipViewDb::open_with_timings(&args.manifest)?;
+        let (db, timings) = if args.eccdb.is_some() {
+            ChipViewDb::open_eccdb_with_timings(path)?
+        } else {
+            ChipViewDb::open_auto_with_timings(path)?
+        };
         (db, Some(timings))
     } else {
-        (ChipViewDb::open(&args.manifest)?, None)
+        let db = if args.eccdb.is_some() {
+            ChipViewDb::open_eccdb(path)?
+        } else {
+            ChipViewDb::open_auto(path)?
+        };
+        (db, None)
     };
     if open_timings.is_none() {
         db.prewarm_render_indexes();
     }
+    let bounds = (args.bench_open || args.bench_viewport || args.bench_point)
+        .then(|| db.viewport_stats())
+        .and_then(|stats| stats.die_bbox.or(stats.bbox));
+    if args.bench_viewport || args.bench_point {
+        args.layer = args.layer.or_else(|| {
+            db.layer_catalog()
+                .into_iter()
+                .filter(|layer| layer.shape_count > 0)
+                .max_by_key(|layer| (layer.layer_type == "routing", layer.shape_count))
+                .map(|layer| layer.layer_id)
+        });
+        if let Some(bounds) = bounds {
+            let x = bounds.lx.midpoint(bounds.hx);
+            let y = bounds.ly.midpoint(bounds.hy);
+            if args.bench_viewport && args.bbox.is_none() {
+                args.bbox = Some(vec![
+                    bounds.lx.midpoint(x),
+                    bounds.ly.midpoint(y),
+                    x.midpoint(bounds.hx),
+                    y.midpoint(bounds.hy),
+                ]);
+            }
+            if args.bench_point && args.point.is_none() {
+                args.point = Some(vec![x, y]);
+            }
+        }
+    }
+    let cold_sample = args
+        .bench_open
+        .then(|| {
+            let layer = args.layer.or_else(|| {
+                db.layer_catalog()
+                    .into_iter()
+                    .max_by_key(|layer| layer.shape_count)
+                    .map(|layer| layer.layer_id)
+            })?;
+            let bbox = args
+                .bbox
+                .as_deref()
+                .map(parse_bbox_values)
+                .transpose()
+                .ok()?
+                .or(bounds)?;
+            let start = Instant::now();
+            let sample = db.query_layer_intersect_sample(layer, bbox, 4096);
+            Some((
+                start.elapsed().as_nanos(),
+                sample,
+                db.initialized_spatial_tree_count(),
+            ))
+        })
+        .flatten();
+    let clock_tree = db.clock_tree()?;
     let stats = db.stats();
     let memory_stats = db.memory_stats();
     let delta_stats = db.delta_stats();
@@ -115,6 +185,8 @@ fn main() -> Result<()> {
             &db,
             &stats,
             open_timings.as_ref(),
+            cold_sample.as_ref(),
+            clock_tree,
             layer_query_report.as_ref(),
             point_query_report.as_ref(),
             point_bench_report.as_ref(),
@@ -124,7 +196,20 @@ fn main() -> Result<()> {
     }
     let name_reports = bench_name_reports(&args, &db);
 
-    println!("manifest={}", args.manifest.display());
+    println!("manifest={}", db.source_path().display());
+    println!("instance_count={}", db.instance_count());
+    println!("technology_layer_count={}", db.layer_catalog().len());
+    if let Some((nanos, sample, tree_count)) = &cold_sample {
+        println!("cold_sample.trees_built={tree_count}");
+        println!("cold_sample.ns={nanos}");
+        println!("cold_sample.hits={}", sample.ids.len());
+        println!("cold_sample.candidates={}", sample.visited_candidates);
+    }
+    if let Some(tree) = clock_tree {
+        println!("clock_tree.clocks={}", tree.clocks.len());
+        println!("clock_tree.nodes={}", tree.nodes.len());
+        println!("clock_tree.edges={}", tree.edges.len());
+    }
     if let Some(timings) = &open_timings {
         print_open_timings(timings);
     }
@@ -1193,6 +1278,8 @@ fn print_json(
     db: &ChipViewDb,
     stats: &SnapshotStats,
     open_timings: Option<&OpenTimings>,
+    cold_sample: Option<&(u128, chip_view_db::LayerQuerySample, usize)>,
+    clock_tree: Option<&chip_view_db::ClockTreeSnapshot>,
     layer_query_report: Option<&LayerQueryReport>,
     point_query_report: Option<&PointQueryReport>,
     point_bench_report: Option<&PointBenchReport>,
@@ -1213,7 +1300,20 @@ fn print_json(
         })
         .collect::<serde_json::Map<_, _>>();
     let value = json!({
-        "manifest": args.manifest,
+        "manifest": db.source_path(),
+        "instance_count": db.instance_count(),
+        "technology_layer_count": db.layer_catalog().len(),
+        "cold_sample": cold_sample.map(|(nanos, sample, tree_count)| json!({
+            "trees_built": tree_count,
+            "ns": nanos,
+            "hits": sample.ids.len(),
+            "candidates": sample.visited_candidates,
+        })),
+        "clock_tree": clock_tree.map(|tree| json!({
+            "clocks": tree.clocks.len(),
+            "nodes": tree.nodes.len(),
+            "edges": tree.edges.len(),
+        })),
         "schema_version": db.design_metadata().schema_version,
         "open_ms": open_timings.map(open_timings_json),
         "design": design_metadata_json(db.design_metadata()),

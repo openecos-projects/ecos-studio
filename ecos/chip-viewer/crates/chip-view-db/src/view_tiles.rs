@@ -35,11 +35,11 @@ struct ViewTileGroup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ViewTileEntry {
     index: usize,
-    envelope: AABB<[i32; 2]>,
+    envelope: AABB<[i64; 2]>,
 }
 
 impl RTreeObject for ViewTileEntry {
-    type Envelope = AABB<[i32; 2]>;
+    type Envelope = AABB<[i64; 2]>;
 
     fn envelope(&self) -> Self::Envelope {
         self.envelope

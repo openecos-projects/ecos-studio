@@ -47,8 +47,12 @@ pub enum RenderMode {
 
 #[derive(Debug, Parser)]
 struct Args {
-    #[arg(long)]
-    manifest: PathBuf,
+    #[arg(long, required_unless_present = "eccdb")]
+    manifest: Option<PathBuf>,
+
+    /// Open a self-contained Binary v3 snapshot.
+    #[arg(long, required_unless_present = "manifest")]
+    eccdb: Option<PathBuf>,
 
     #[arg(long, default_value = "view", value_parser = ["view", "edit", "replay"])]
     mode: String,
@@ -554,7 +558,12 @@ fn main() -> Result<()> {
         return finish_native(result, render_mode);
     }
 
-    let manifest = args.manifest.clone();
+    let force_eccdb = args.eccdb.is_some();
+    let manifest = args
+        .eccdb
+        .clone()
+        .or(args.manifest.clone())
+        .expect("validated input path");
     let mode = args.mode.clone();
     let edit_command_dir = args.edit_command_dir.clone();
     let edit_result_dir = args.edit_result_dir.clone();
@@ -592,6 +601,7 @@ fn main() -> Result<()> {
 
             Ok(Box::new(ChipViewerApp::open(
                 manifest,
+                force_eccdb,
                 mode,
                 edit_command_dir,
                 edit_result_dir,

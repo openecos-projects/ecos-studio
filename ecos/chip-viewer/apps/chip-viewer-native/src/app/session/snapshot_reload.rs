@@ -21,7 +21,7 @@ impl PendingReload {
     pub(super) fn start(manifest_path: PathBuf, completion: ReloadCompletion) -> Self {
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
-            let result = ChipViewDb::open(&manifest_path)
+            let result = ChipViewDb::open_auto(&manifest_path)
                 .map(PreparedViewer::from)
                 .map_err(|err| err.to_string());
             let _ = sender.send(result);

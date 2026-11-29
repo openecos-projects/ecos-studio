@@ -1,0 +1,457 @@
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Instant;
+
+use anyhow::{Context, Result};
+use chip_model::*;
+use eccdb_format::{
+    BinaryV3ChunkType as Chunk, PodTable, PointPod, RectPod, RenderLayerHeader, RenderShapePod,
+};
+use eccdb_reader::{EccdbFile, PodTableView};
+
+use super::{
+    eccdb_catalog::Catalog,
+    eccdb_instancing::InstanceIndex,
+    eccdb_owners::{project_owners, Owners},
+    eccdb_packs::{self, Overview},
+    ChipViewBackend, LayerRange,
+};
+
+const FIRST_SHAPE_ID: u64 = 1;
+
+pub struct EccdbBackend {
+    file: EccdbFile,
+    paths: [PathBuf; 1],
+    design: DesignMetadata,
+    catalog: Catalog,
+    ranges: Vec<LayerRange>,
+    counts: [u64; 32],
+    render: RenderLayerHeader,
+    die_bbox: Rect32,
+    instance_count: usize,
+    shapes: OnceLock<Vec<ShapeRecord>>,
+    owners: OnceLock<Owners>,
+    overview: Overview,
+    drc: Option<Vec<DrcViolation>>,
+    clock_tree: OnceLock<Result<ClockTreeSnapshot, eccdb_reader::EccdbError>>,
+    instance_index: OnceLock<InstanceIndex>,
+    endpoint_index: OnceLock<super::eccdb_instancing::EndpointIndex>,
+}
+
+pub(super) fn optional<'a, T>(
+    file: &'a EccdbFile,
+    kind: Chunk,
+    read: impl FnOnce(&'a EccdbFile) -> eccdb_reader::Result<T>,
+) -> Result<Option<T>> {
+    file.entry(kind)
+        .map(|_| read(file))
+        .transpose()
+        .map_err(Into::into)
+}
+
+pub(super) fn rect(value: RectPod) -> Rect32 {
+    Rect32 {
+        lx: value.xl,
+        ly: value.yl,
+        hx: value.xh,
+        hy: value.yh,
+    }
+}
+
+impl EccdbBackend {
+    /// Open an immutable Binary v3 snapshot. Producers should publish updates
+    /// by replacing the file atomically, as for legacy mapped snapshots.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        // The viewer's snapshot contract requires immutable mapped files.
+        let file = unsafe { EccdbFile::open(path) }
+            .with_context(|| format!("open Binary v3 snapshot {}", path.display()))?;
+        let global = *file.design_global()?;
+        let symbols = file.symbols()?;
+        let design = DesignMetadata {
+            schema_version: 3,
+            design_name: symbols.get(global.design_name_sym)?.map(str::to_owned),
+            design_version: symbols.get(global.version_sym)?.map(str::to_owned),
+            dbu_per_micron: u32::try_from(global.dbu_per_micron)
+                .ok()
+                .filter(|&dbu| dbu != 0),
+            manufacture_grid: Some(global.mfg_grid).filter(|&grid| grid > 0),
+            ..Default::default()
+        };
+        let view = file.render()?;
+        let bytes = file.chunk_bytes(Chunk::RenderLayerShapesPod)?;
+        let render =
+            *bytemuck::from_bytes::<RenderLayerHeader>(&bytes[..size_of::<RenderLayerHeader>()]);
+        let mut ranges = Vec::with_capacity(view.layers().len());
+        let mut next = 0;
+        for layer in view.layers() {
+            let end = next + layer.shapes.len();
+            ranges.push(LayerRange {
+                layer_id: layer
+                    .directory
+                    .layer_id
+                    .try_into()
+                    .context("Binary v3 layer ID exceeds viewer layer ID width")?,
+                records: next..end,
+                bbox: rect(layer.directory.layer_bbox),
+            });
+            next = end;
+        }
+        anyhow::ensure!(
+            u64::from(render.owners.count) * 3 <= u64::from(u32::MAX),
+            "Binary v3 render owner table exceeds viewer owner index width"
+        );
+        let catalog = Catalog::read(&file, symbols)?;
+        let overview = eccdb_packs::overview(&file)?;
+        let drc = eccdb_packs::drc(&file, &catalog.nets)?;
+        Ok(Self {
+            file,
+            paths: [path.to_path_buf()],
+            design,
+            catalog,
+            ranges,
+            counts: global.category_counts.map(u64::from),
+            render,
+            die_bbox: rect(global.die_bbox),
+            instance_count: global.instance_count.try_into()?,
+            shapes: OnceLock::new(),
+            owners: OnceLock::new(),
+            overview,
+            drc,
+            clock_tree: OnceLock::new(),
+            instance_index: OnceLock::new(),
+            endpoint_index: OnceLock::new(),
+        })
+    }
+
+    /// Expand a placed technology via using its dense technology table index.
+    pub fn visit_tech_via(
+        &self,
+        via_index: u32,
+        origin: Point32,
+        orientation: u8,
+        mut visit: impl FnMut(u16, Rect32),
+    ) -> Result<()> {
+        super::eccdb_instancing::visit_tech_via(
+            &self.file,
+            via_index,
+            origin,
+            orientation,
+            &mut visit,
+        )
+    }
+
+    fn table<T: bytemuck::Pod>(&self, table: PodTable) -> PodTableView<'_, T> {
+        // The directory and these tables were validated together at open.
+        let std::borrow::Cow::Borrowed(bytes) = self
+            .file
+            .chunk_bytes(Chunk::RenderLayerShapesPod)
+            .expect("validated render chunk")
+        else {
+            unreachable!("reader retains mapped and decompressed chunks")
+        };
+        PodTableView::new(bytes, table).expect("validated render table")
+    }
+
+    fn project_shape(&self, layer: u16, index: usize, row: &RenderShapePod) -> ShapeRecord {
+        let mut owner_index = row.owner_index;
+        if owner_index >= self.render.owners.count {
+            owner_index = u32::MAX;
+        } else if row.kind() == 4 {
+            owner_index += self.render.owners.count;
+        } else if row.owner_type() == 7 && row.category_index() == 3 {
+            owner_index += 2 * self.render.owners.count;
+        }
+        ShapeRecord {
+            // Via boxes can share a source shape ID. Assign one stable
+            // viewer ID to each render record so each box remains addressable.
+            id: FIRST_SHAPE_ID + index as u64,
+            layer_id: layer,
+            kind: match row.kind() {
+                1 => ShapeKind::Line,
+                2 => ShapeKind::Point,
+                _ => ShapeKind::Rect,
+            } as u8,
+            state: ShapeState::Alive as u8,
+            flags: row.flags() as u16,
+            owner_index,
+            payload_offset: row.payload_or_aux,
+            style_class: u32::from(row.category_index()) | (u32::from(row.context_only()) << 5),
+            bbox: rect(row.bbox),
+            ..Default::default()
+        }
+    }
+}
+
+impl ChipViewBackend for EccdbBackend {
+    fn design_metadata(&self) -> &DesignMetadata {
+        &self.design
+    }
+    fn source_path(&self) -> &Path {
+        &self.paths[0]
+    }
+    fn watch_paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+    fn precomputed_layer_ranges(&self) -> Option<&[LayerRange]> {
+        Some(&self.ranges)
+    }
+    fn dense_shape_id_base(&self) -> Option<ShapeId> {
+        Some(FIRST_SHAPE_ID)
+    }
+    fn precomputed_instance_count(&self) -> Option<usize> {
+        Some(self.instance_count)
+    }
+    fn precomputed_viewport_stats(&self) -> Option<SnapshotStats> {
+        Some(SnapshotStats {
+            shape_count: self.render.shapes.count as usize,
+            bbox: self
+                .ranges
+                .iter()
+                .map(|layer| layer.bbox)
+                .reduce(crate::union_rect),
+            die_bbox: Some(self.die_bbox),
+            ..Default::default()
+        })
+    }
+    fn precomputed_drawing_category_counts(&self) -> Option<[u64; 32]> {
+        Some(self.counts)
+    }
+    fn shape_record_at(&self, index: usize) -> Option<ShapeRecord> {
+        if let Some(shapes) = self.shapes.get() {
+            return shapes.get(index).copied();
+        }
+        let row = self
+            .table::<RenderShapePod>(self.render.shapes)
+            .get(index)?;
+        let layer = self.ranges.get(
+            self.ranges
+                .partition_point(|layer| layer.records.end <= index),
+        )?;
+        Some(self.project_shape(layer.layer_id, index, row))
+    }
+    fn shapes(&self) -> &[ShapeRecord] {
+        self.shapes.get_or_init(|| {
+            let table = self.table::<RenderShapePod>(self.render.shapes);
+            self.ranges
+                .iter()
+                .flat_map(|layer| {
+                    layer.records.clone().map(move |index| {
+                        self.project_shape(
+                            layer.layer_id,
+                            index,
+                            table.get(index).expect("validated range"),
+                        )
+                    })
+                })
+                .collect()
+        })
+    }
+    fn owners(&self) -> &[OwnerRef] {
+        &self
+            .owners
+            .get_or_init(|| project_owners(&self.file, self.table(self.render.owners)))
+            .records
+    }
+    fn owner_names(&self) -> OwnerNames<'_> {
+        let owners = self
+            .owners
+            .get_or_init(|| project_owners(&self.file, self.table(self.render.owners)));
+        OwnerNames::new(&owners.names, &owners.strings)
+    }
+    fn shape_geometry(&self) -> ShapeGeometryView<'_> {
+        ShapeGeometryView::Provider(self)
+    }
+    fn instance_master_name(&self, owner: &OwnerRef) -> Option<&str> {
+        if !matches!(
+            OwnerType::from_raw(owner.owner_type),
+            Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo)
+        ) {
+            return None;
+        }
+        let instance = self
+            .file
+            .instances()
+            .ok()?
+            .records
+            .get(owner.path0 as usize)?;
+        if instance.id != owner.owner_id {
+            return None;
+        }
+        Some(&self.catalog.masters.get(instance.master_idx as usize)?.name)
+    }
+    fn endpoint_pins(&self, requests: &[(&str, &str)]) -> Option<Vec<EndpointPinGeometry>> {
+        Some(
+            self.endpoint_index
+                .get_or_init(|| super::eccdb_instancing::EndpointIndex::build(&self.file))
+                .resolve(&self.file, requests),
+        )
+    }
+
+    fn view_tile_records(&self) -> &[GeometryViewTileRecord] {
+        &self.overview.tiles
+    }
+    fn overview_base_tile_size(&self) -> Option<i64> {
+        self.overview.base_tile_size
+    }
+
+    fn overview_occupancy(&self, tile: &GeometryViewTileRecord) -> Option<(Rect32, [u64; 4])> {
+        self.overview.occupancy(tile)
+    }
+    fn layer_metadata(&self) -> &[LayerMetadata] {
+        &self.catalog.layers
+    }
+    fn site_metadata(&self) -> &[SiteMetadata] {
+        &self.catalog.sites
+    }
+    fn master_metadata(&self) -> &[MasterMetadata] {
+        &self.catalog.masters
+    }
+    fn via_metadata(&self) -> &[ViaMetadata] {
+        &self.catalog.vias
+    }
+    fn grid_metadata(&self) -> &[GridMetadata] {
+        &self.catalog.grids
+    }
+    fn connectivity_metadata(&self) -> &[ConnectivityMetadata] {
+        &self.catalog.endpoints
+    }
+    fn net_metadata(&self) -> &[NetMetadata] {
+        &self.catalog.nets
+    }
+    fn bus_metadata(&self) -> &[BusMetadata] {
+        &self.catalog.buses
+    }
+    fn group_metadata(&self) -> &[GroupMetadata] {
+        &self.catalog.groups
+    }
+    fn drc_source(&self) -> Option<DrcSource<'_>> {
+        self.drc.as_deref().map(DrcSource::Violations)
+    }
+    fn has_clock_tree(&self) -> bool {
+        self.file.entry(Chunk::PackClockTreePod).is_some()
+    }
+    fn clock_tree(&self) -> Result<Option<&ClockTreeSnapshot>> {
+        if !self.has_clock_tree() {
+            return Ok(None);
+        }
+        self.clock_tree
+            .get_or_init(|| eccdb_packs::clock_tree(&self.file))
+            .as_ref()
+            .map(Some)
+            .map_err(|err| anyhow::anyhow!("{err}"))
+    }
+    fn visit_instance_geometry(&self, bbox: Rect32, visit: &mut dyn FnMut(u16, Rect32, OwnerType)) {
+        self.instance_index
+            .get_or_init(|| InstanceIndex::build(&self.file))
+            .visit(&self.file, bbox, visit);
+    }
+    fn mapped_bytes(&self) -> GeometryMappedBytes {
+        let shapes = self
+            .file
+            .entry(Chunk::RenderLayerShapesPod)
+            .map_or(0, |entry| entry.stored_bytes as usize);
+        let view = self
+            .file
+            .entry(Chunk::OverviewTilesPod)
+            .map_or(0, |entry| entry.stored_bytes as usize);
+        GeometryMappedBytes {
+            meta: self.file.mapped_bytes().len() - shapes - view,
+            shapes,
+            view,
+            ..Default::default()
+        }
+    }
+}
+
+impl ShapeGeometryProvider for EccdbBackend {
+    fn geometry(&self, shape: &ShapeRecord) -> ShapeGeometry {
+        if shape.kind == ShapeKind::Point as u8 {
+            return ShapeGeometry::Point(PointPayload {
+                point: Point32 {
+                    x: shape.bbox.lx.midpoint(shape.bbox.hx),
+                    y: shape.bbox.ly.midpoint(shape.bbox.hy),
+                },
+                flags: shape.flags.into(),
+                ..Default::default()
+            });
+        }
+        if shape.kind == ShapeKind::Line as u8 {
+            let points = self.table::<PointPod>(self.render.points);
+            if let Some((first, last)) = points
+                .subrange(
+                    shape.payload_offset as u32,
+                    (shape.payload_offset >> 32) as u32,
+                )
+                .ok()
+                .and_then(|points| Some((points.get(0)?, points.get(1)?)))
+            {
+                return ShapeGeometry::Line(LinePayload {
+                    begin: Point32 {
+                        x: first.x,
+                        y: first.y,
+                    },
+                    end: Point32 {
+                        x: last.x,
+                        y: last.y,
+                    },
+                    width: if first.x == last.x {
+                        shape.bbox.hx.saturating_sub(shape.bbox.lx)
+                    } else {
+                        shape.bbox.hy.saturating_sub(shape.bbox.ly)
+                    },
+                    flags: shape.flags.into(),
+                });
+            }
+        }
+        ShapeGeometry::Rect(shape.bbox)
+    }
+}
+
+impl crate::ChipViewDb {
+    pub fn open_eccdb(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_eccdb_with_timings(path).map(|(db, _)| db)
+    }
+
+    /// Measure production startup. Layer trees remain cold.
+    pub fn open_eccdb_with_timings(path: impl AsRef<Path>) -> Result<(Self, OpenTimings)> {
+        let start = Instant::now();
+        let backend = EccdbBackend::open(path)?;
+        Ok(Self::build(
+            Box::new(backend),
+            false,
+            start,
+            start.elapsed(),
+        ))
+    }
+
+    pub fn open_auto(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        if Self::is_eccdb(path)? {
+            Self::open_eccdb(path)
+        } else {
+            Self::open(path)
+        }
+    }
+
+    pub fn open_auto_with_timings(path: impl AsRef<Path>) -> Result<(Self, OpenTimings)> {
+        let path = path.as_ref();
+        if Self::is_eccdb(path)? {
+            Self::open_eccdb_with_timings(path)
+        } else {
+            Self::open_internal(path, false)
+        }
+    }
+
+    fn is_eccdb(path: &Path) -> Result<bool> {
+        let mut magic = [0; eccdb_format::MAGIC.len()];
+        let mut file =
+            std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+        match file.read_exact(&mut magic) {
+            Ok(()) => Ok(magic == eccdb_format::MAGIC),
+            Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+            Err(err) => Err(err.into()),
+        }
+    }
+}

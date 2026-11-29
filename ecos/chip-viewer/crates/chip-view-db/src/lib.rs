@@ -21,8 +21,10 @@ use regex::Regex;
 use rstar::{RTree, RTreeObject, AABB};
 
 mod backend;
-pub use backend::ChipViewBackend;
+pub use backend::{ChipViewBackend, EccdbBackend, LayerRange};
+mod layer_ranges;
 use backend::LegacyEcgeomBackend;
+use layer_ranges::LayerIndices;
 
 mod view_tiles;
 pub use view_tiles::ViewTileIndex;
@@ -55,7 +57,7 @@ pub struct ChipViewDb {
 
 #[derive(Clone, Debug, Default)]
 pub struct LayerShapeIndex {
-    by_layer: BTreeMap<u16, Arc<[usize]>>,
+    by_layer: BTreeMap<u16, LayerIndices>,
     spatial_by_layer: BTreeMap<u16, OnceLock<RTree<LayerSpatialEntry>>>,
     layer_bboxes: RTree<LayerBBoxEntry>,
 }
@@ -104,11 +106,11 @@ struct EndpointPinLookup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct LayerSpatialEntry {
     index: usize,
-    envelope: AABB<[i32; 2]>,
+    envelope: AABB<[i64; 2]>,
 }
 
 impl RTreeObject for LayerSpatialEntry {
-    type Envelope = AABB<[i32; 2]>;
+    type Envelope = AABB<[i64; 2]>;
 
     fn envelope(&self) -> Self::Envelope {
         self.envelope
@@ -120,11 +122,11 @@ impl RTreeObject for LayerSpatialEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct LayerBBoxEntry {
     layer_id: u16,
-    envelope: AABB<[i32; 2]>,
+    envelope: AABB<[i64; 2]>,
 }
 
 impl RTreeObject for LayerBBoxEntry {
-    type Envelope = AABB<[i32; 2]>;
+    type Envelope = AABB<[i64; 2]>;
 
     fn envelope(&self) -> Self::Envelope {
         self.envelope
@@ -237,7 +239,7 @@ impl LayerShapeIndex {
         }
         let by_layer = by_layer
             .into_iter()
-            .map(|(layer_id, indices)| (layer_id, Arc::from(indices)))
+            .map(|(layer_id, indices)| (layer_id, LayerIndices::Sparse(Arc::from(indices))))
             .collect::<BTreeMap<_, _>>();
         let spatial_by_layer = by_layer
             .keys()
@@ -248,7 +250,7 @@ impl LayerShapeIndex {
             .into_iter()
             .map(|(layer_id, [lx, ly, hx, hy])| LayerBBoxEntry {
                 layer_id,
-                envelope: AABB::from_corners([lx, ly], [hx, hy]),
+                envelope: AABB::from_corners([lx.into(), ly.into()], [hx.into(), hy.into()]),
             })
             .collect();
         let layer_bboxes = RTree::bulk_load(layer_bbox_entries);
@@ -280,11 +282,7 @@ impl LayerShapeIndex {
             + self
                 .by_layer
                 .values()
-                .map(|indices| {
-                    size_of::<u16>()
-                        + size_of::<Arc<[usize]>>()
-                        + indices.len() * size_of::<usize>()
-                })
+                .map(|indices| size_of::<u16>() + size_of::<LayerIndices>() + indices.heap_bytes())
                 .sum::<usize>()
             + self
                 .spatial_by_layer
@@ -331,16 +329,16 @@ impl LayerShapeIndex {
             };
             let mut layer_hits: Vec<_> = if bbox.lx <= bbox.hx
                 && bbox.ly <= bbox.hy
-                && bbox.lx <= envelope.lower()[0]
-                && bbox.ly <= envelope.lower()[1]
-                && bbox.hx >= envelope.upper()[0]
-                && bbox.hy >= envelope.upper()[1]
+                && i64::from(bbox.lx) <= envelope.lower()[0]
+                && i64::from(bbox.ly) <= envelope.lower()[1]
+                && i64::from(bbox.hx) >= envelope.upper()[0]
+                && i64::from(bbox.hy) >= envelope.upper()[1]
             {
                 self.by_layer
                     .get(layer_id)
                     .into_iter()
                     .flat_map(|indices| indices.iter())
-                    .map(|index| shapes[*index].id)
+                    .map(|index| shapes[index].id)
                     .collect()
             } else {
                 self.query_layer_intersect(shapes, *layer_id, bbox)
@@ -372,7 +370,7 @@ impl LayerShapeIndex {
         let tree = self.spatial_by_layer.get(&layer_id)?.get_or_init(|| {
             let entries = indices
                 .iter()
-                .map(|&index| LayerSpatialEntry {
+                .map(|index| LayerSpatialEntry {
                     index,
                     envelope: rect_envelope(shapes[index].bbox),
                 })
@@ -411,7 +409,6 @@ impl LayerShapeIndex {
         })
     }
 
-    #[cfg(test)]
     fn initialized_spatial_tree_count(&self) -> usize {
         self.spatial_by_layer
             .values()
@@ -495,7 +492,7 @@ impl LayerShapeIndex {
                     self.by_layer
                         .get(layer_id)
                         .into_iter()
-                        .flat_map(|indices| indices.iter().copied())
+                        .flat_map(|indices| indices.iter())
                 })
                 .collect::<Vec<_>>()
         };
@@ -1305,10 +1302,10 @@ fn is_pickable_shape_kind(kind: u8) -> bool {
     kind == ShapeKind::Rect as u8 || kind == ShapeKind::Line as u8 || kind == ShapeKind::Point as u8
 }
 
-pub(crate) fn rect_envelope(rect: Rect32) -> AABB<[i32; 2]> {
+pub(crate) fn rect_envelope(rect: Rect32) -> AABB<[i64; 2]> {
     AABB::from_corners(
-        [rect.lx.min(rect.hx), rect.ly.min(rect.hy)],
-        [rect.lx.max(rect.hx), rect.ly.max(rect.hy)],
+        [rect.lx.min(rect.hx).into(), rect.ly.min(rect.hy).into()],
+        [rect.lx.max(rect.hx).into(), rect.ly.max(rect.hy).into()],
     )
 }
 
@@ -1873,14 +1870,25 @@ impl ChipViewDb {
             });
             let layers = scope.spawn(|| {
                 timed(|| {
-                    let index = LayerShapeIndex::from_shapes(backend.shapes());
+                    let index = match backend.precomputed_layer_ranges() {
+                        Some(ranges) => LayerShapeIndex::from_ranges(ranges),
+                        None => LayerShapeIndex::from_shapes(backend.shapes()),
+                    };
                     if build_auxiliary_indexes {
                         index.prewarm_spatial_indexes(backend.shapes());
                     }
                     index
                 })
             });
-            let shapes = scope.spawn(|| timed(|| ShapeIdIndex::from_shapes(backend.shapes())));
+            let shapes = scope.spawn(|| {
+                timed(|| match backend.dense_shape_id_base() {
+                    Some(base) => ShapeIdIndex {
+                        dense_base: Some(base),
+                        ..Default::default()
+                    },
+                    None => ShapeIdIndex::from_shapes(backend.shapes()),
+                })
+            });
             let names = build_auxiliary_indexes
                 .then(|| timed(|| OwnerNameIndex::from_backend(backend.as_ref())));
             let optional = (
@@ -1970,6 +1978,11 @@ impl ChipViewDb {
         });
     }
 
+    /// Number of layer spatial trees materialized by queries or prewarming.
+    pub fn initialized_spatial_tree_count(&self) -> usize {
+        self.layer_index.initialized_spatial_tree_count()
+    }
+
     /// Build the spatial query trees after the exact initial scene is visible.
     /// Whole-layer startup queries do not need these indexes.
     pub fn prewarm_spatial_indexes(&self) {
@@ -1984,6 +1997,28 @@ impl ChipViewDb {
 
     pub fn has_clock_tree_manifest(&self) -> bool {
         self.backend.has_clock_tree()
+    }
+
+    /// Bounds and counts used for initial camera and overview selection.
+    pub fn viewport_stats(&self) -> SnapshotStats {
+        self.backend
+            .precomputed_viewport_stats()
+            .unwrap_or_else(|| self.stats())
+    }
+
+    /// Count instances from the design header or from distinct legacy instance owners.
+    pub fn instance_count(&self) -> usize {
+        self.backend
+            .precomputed_instance_count()
+            .unwrap_or_else(|| {
+                self.backend
+                    .owners()
+                    .iter()
+                    .filter(|owner| owner.owner_type == OwnerType::InstanceBBox as u8)
+                    .map(|owner| owner.owner_id)
+                    .collect::<HashSet<_>>()
+                    .len()
+            })
     }
 
     pub fn stats(&self) -> SnapshotStats {
@@ -2056,6 +2091,23 @@ impl ChipViewDb {
     }
 
     pub fn layer_summaries(&self) -> Vec<LayerSummary> {
+        if let Some(ranges) = self.backend.precomputed_layer_ranges() {
+            let mut summaries = self.layer_catalog();
+            summaries.retain(|summary| summary.shape_count > 0);
+            for range in ranges.iter().filter(|range| !range.records.is_empty()) {
+                if !summaries
+                    .iter()
+                    .any(|summary| summary.layer_id == range.layer_id)
+                {
+                    summaries.push(LayerSummary {
+                        shape_count: range.records.len(),
+                        ..layer_summary_defaults(range.layer_id)
+                    });
+                }
+            }
+            summaries.sort_by_key(|summary| (summary.order, summary.layer_id));
+            return summaries;
+        }
         layer_summaries_from_shapes_and_metadata(
             self.backend.shapes(),
             self.backend.layer_metadata(),
@@ -2209,6 +2261,9 @@ impl ChipViewDb {
     /// endpoints. The lookup scans shapes twice per batch instead of once per
     /// endpoint, which keeps timing-path overlay resolution bounded.
     pub fn resolve_endpoint_pins(&self, requests: &[(&str, &str)]) -> Vec<EndpointPinGeometry> {
+        if let Some(geometry) = self.backend.endpoint_pins(requests) {
+            return geometry;
+        }
         resolve_endpoint_pins_from_parts(
             self.backend.shapes(),
             self.backend.owners(),
@@ -2635,7 +2690,7 @@ mod tests {
         assert_eq!(memory.index_bytes.connectivity_index_bytes, 0);
         assert_eq!(memory.index_bytes.view_index_bytes, 0);
 
-        let layer_indices = Arc::clone(db.layer_index.by_layer.get(&1).unwrap());
+        let layer_indices = db.layer_index.by_layer.get(&1).unwrap().shared();
         let viewport = db.stats().bbox.unwrap();
         let queried_indices = db.query_cached_layer_record_indices(1, viewport);
         assert!(Arc::ptr_eq(&layer_indices, &queried_indices));

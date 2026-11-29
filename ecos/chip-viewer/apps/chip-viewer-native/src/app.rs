@@ -143,6 +143,7 @@ include!("app/state.rs");
 impl ChipViewerApp {
     pub fn open(
         manifest: PathBuf,
+        force_eccdb: bool,
         mode: String,
         edit_command_dir: Option<PathBuf>,
         edit_result_dir: Option<PathBuf>,
@@ -162,7 +163,12 @@ impl ChipViewerApp {
         let (sender, receiver) = mpsc::channel();
         let load_manifest = manifest.clone();
         thread::spawn(move || {
-            let result = ChipViewDb::open(&load_manifest)
+            let open = if force_eccdb {
+                |path| ChipViewDb::open_eccdb(path)
+            } else {
+                |path| ChipViewDb::open_auto(path)
+            };
+            let result = open(load_manifest)
                 .map(|db| {
                     let mut prepared = PreparedViewer::from(db);
                     if !edit_enabled

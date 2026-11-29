@@ -1001,6 +1001,7 @@ fn viewer_installs_analysis_after_geometry_loads() {
     fs::write(&report, r#"{"drc":{"number":0,"distribution":{}}}"#).unwrap();
     let mut app = ChipViewerApp::open(
         dir.join("geometry.manifest"),
+        false,
         "view".into(),
         None,
         None,

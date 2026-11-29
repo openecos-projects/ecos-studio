@@ -11,3 +11,11 @@ chip-display = { path = "../../crates/chip-display" }
 chip-view-db = { path = "../../crates/chip-view-db" }
 clap.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+crc32fast.workspace = true
+flate2.workspace = true
+xxhash-rust.workspace = true
+bytemuck.workspace = true
+eccdb-format.workspace = true
+eccdb-reader.workspace = true
