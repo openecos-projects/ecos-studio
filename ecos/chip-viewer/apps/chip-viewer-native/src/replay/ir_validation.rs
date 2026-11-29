@@ -17,21 +17,35 @@ fn real_ir_values_and_seek_match_structured_solver_nodes() {
         .unwrap();
     let record = Recording::open(&catalog.workspace, step.manifest.as_ref().unwrap()).unwrap();
     let data = crate::replay::analysis_data::load(&record).unwrap();
-    for view in data.views.iter().filter(|v| v.kind == "ir") {
-        let map = crate::ir_drop::IrDrop::from_view(view).unwrap();
-        let expected = view
-            .items
-            .iter()
-            .filter_map(|i| i.value)
-            .fold(0.0, f64::max)
-            * 1000.0;
+    let overlays = ir::IrOverlays::load(&data, &record).unwrap();
+    let mut networks = 0;
+    for (index, view) in data
+        .views
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.kind == "ir")
+    {
+        let map = overlays.map(index).unwrap();
+        let expected = if view.summary["geometry_network"].is_string() {
+            view.summary["maximum"].as_f64().unwrap()
+        } else {
+            assert_eq!(map.samples, view.items.len());
+            view.items
+                .iter()
+                .map(|item| item.value.unwrap())
+                .reduce(f64::max)
+                .unwrap()
+        } * 1000.0;
+        assert!(map.samples > 0);
         let actual = map
             .all
             .cells()
             .filter_map(|((r, c), _)| map.all.value(r, c))
-            .fold(0.0, f64::max);
+            .reduce(f64::max)
+            .unwrap();
         assert_eq!(expected, actual);
         assert_eq!(map.layers.len(), 5);
+        networks += 1;
         println!(
             "{}: {} nodes, {} layers, max {:.12} mV",
             view.label,
@@ -40,6 +54,7 @@ fn real_ir_values_and_seek_match_structured_solver_nodes() {
             actual
         );
     }
+    assert!(networks > 0);
     let mut analysis = crate::replay::analysis::ReplayAnalysis::open(&record);
     assert!(analysis.error.is_empty(), "{}", analysis.error);
     analysis.auto_select_time(1.5);

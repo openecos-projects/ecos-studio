@@ -53,6 +53,11 @@ impl IrOverlays {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn map(&self, index: usize) -> Option<&IrDrop> {
+        self.maps.get(&index)
+    }
+
     pub fn controls(&mut self, ui: &mut egui::Ui, index: usize) -> bool {
         let Some(map) = self.maps.get(&index) else {
             return false;

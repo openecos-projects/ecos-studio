@@ -115,7 +115,19 @@ fn real_geometry_rcx_matches_structured_spef_values() {
         for i in 0..asset.count {
             let item: chipgeom_format::replay_analysis::Item = asset.record(i).unwrap();
             assert_eq!(item.label, view["items"][i]["label"].as_str().unwrap());
-            assert_eq!(item.value, view["items"][i]["value"].as_f64());
+            let expected = view["items"][i]["value"].as_f64();
+            assert_eq!(item.value.is_some(), expected.is_some());
+            if let (Some(native), Some(spef)) = (item.value, expected) {
+                // SPEF rounds fF to six decimals. Allow half a last digit plus one
+                // floating-point rounding allowance for the parsed decimal.
+                let tolerance = 0.5e-6 + f64::EPSILON * spef.abs();
+                assert!(
+                    (native - spef).abs() <= tolerance,
+                    "{} / {}: native {native} fF, SPEF {spef} fF",
+                    view["label"],
+                    item.label
+                );
+            }
             assert_eq!(item.nets, vec![item.label.clone()]);
             nets += 1;
         }
