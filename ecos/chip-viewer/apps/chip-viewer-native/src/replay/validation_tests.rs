@@ -131,3 +131,48 @@ fn real_workspace_decode_profile() {
         }
     }
 }
+
+#[test]
+#[ignore = "set ECOS_REPLAY_TEST_CATALOG to the minidemo routing regression capture"]
+fn real_routing_frames_stay_inside_3d_budget() {
+    use super::{
+        reveal::Reveal,
+        scene3d::{Metadata, Scene3d},
+    };
+    use std::sync::Arc;
+
+    let path = std::env::var("ECOS_REPLAY_TEST_CATALOG").unwrap();
+    let catalog: Catalog = read(Path::new(&path)).unwrap();
+    let routing = catalog
+        .steps
+        .iter()
+        .find(|step| super::step_kind(&step.name) == "routing")
+        .unwrap();
+    let mut record =
+        Recording::open(&catalog.workspace, routing.manifest.as_ref().unwrap()).unwrap();
+    let metadata = Arc::new(Metadata::open(&record, &|| true).unwrap());
+    let budget = 500_000;
+    for frame in [5, 6, 11] {
+        record.seek_frame(frame - 1).unwrap();
+        let before = record.scene.clone();
+        record.seek_frame(frame).unwrap();
+        let mut reveal = Reveal::default();
+        reveal.begin(&before, &record.scene, &record.manifest.frames);
+        let scene = Scene3d::build(
+            &record.scene,
+            &Motion::default(),
+            &reveal,
+            metadata.clone(),
+            budget,
+            &|| true,
+        )
+        .unwrap();
+        assert!(scene.simplified, "frame {frame}");
+        assert!(scene.active_band.is_some(), "frame {frame}");
+        assert!(!scene.instances.is_empty() && scene.instances.len() <= budget);
+        println!(
+            "Routing frame {frame}: {} GPU instances",
+            scene.instances.len()
+        );
+    }
+}

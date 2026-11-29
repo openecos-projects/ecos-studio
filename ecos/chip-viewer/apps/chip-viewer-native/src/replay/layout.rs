@@ -22,9 +22,7 @@ impl ReplayApp {
                 "2D"
             });
             if ui.small_button("Fit").clicked() {
-                self.zoom = 1.0;
-                self.focus = None;
-                self.selected_objects.clear();
+                self.fit_2d();
             }
         });
         ui.separator();

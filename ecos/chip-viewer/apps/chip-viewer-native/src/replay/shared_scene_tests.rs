@@ -24,7 +24,7 @@ fn write_records<T: bytemuck::Pod>(dir: &Path, name: &str, kind: GeometryFileKin
     .unwrap();
 }
 
-fn snapshot(dir: &Path) {
+fn snapshot(dir: &Path, die: Rect32) {
     use GeometryFileKind as F;
     use OwnerType as O;
     let mut owners = Vec::new();
@@ -70,11 +70,15 @@ fn snapshot(dir: &Path) {
             kind: ShapeKind::Rect as u8,
             state: ShapeState::Alive as u8,
             owner_index: owners.len() as u32,
-            bbox: Rect32 {
-                lx: 1,
-                ly: 2,
-                hx: 7,
-                hy: 8,
+            bbox: if kind == O::Die {
+                die
+            } else {
+                Rect32 {
+                    lx: 1,
+                    ly: 2,
+                    hx: 7,
+                    hy: 8,
+                }
             },
             ..Default::default()
         });
@@ -126,12 +130,11 @@ fn snapshot(dir: &Path) {
     fs::write(dir.join("geometry.manifest"),format!("schema_version=1\nshape_count={n}\nowner_count={n}\npayload_size=0\nmeta=meta\nshapes=shapes\nowners=owners\npayload=payload\nnames=names\nname_index=name_index\nsidmap=sidmap\nview=view\nlayers=layers\nmasters=masters\nconnectivity=connectivity\n")).unwrap();
 }
 
-#[test]
-fn shared_static_frames_restore_one_native_scene_and_resolve_analysis() {
+fn shared_recording(die: Rect32) -> (Fixture, std::path::PathBuf, Recording) {
     let f = Fixture::new();
     let dir = f.0.join("step/output/geometry");
     fs::create_dir_all(&dir).unwrap();
-    snapshot(&dir);
+    snapshot(&dir, die);
     let mut files = serde_json::Map::new();
     for file in dir.read_dir().unwrap() {
         let file = file.unwrap();
@@ -161,7 +164,44 @@ fn shared_static_frames_restore_one_native_scene_and_resolve_analysis() {
         )
         .unwrap();
     }
-    let mut record = Recording::open(&f.0, &path).unwrap();
+    let record = Recording::open(&f.0, &path).unwrap();
+    (f, attempt, record)
+}
+
+#[test]
+fn shared_3d_metadata_reads_large_off_origin_die_without_decoding_frames() {
+    let (_fixture, attempt, mut record) = shared_recording(Rect32 {
+        lx: 2_000_000,
+        ly: 3_000_000,
+        hx: 7_000_000,
+        hy: 8_000_000,
+    });
+    let load = |record: &Recording| {
+        let metadata = crate::replay::scene3d::Metadata::open(record, &|| {
+            panic!("3D metadata scanned a frame")
+        })
+        .unwrap();
+        assert_eq!(
+            (metadata.origin, metadata.divisor),
+            ([2_000_000, 3_000_000], 5.0)
+        );
+        assert_eq!(metadata.layers.keys().next().unwrap(), "M1");
+    };
+    fs::remove_file(attempt.join("frames/2.json")).unwrap();
+    assert!(record.scene.objects.is_empty());
+    load(&record);
+    record.seek_frame(0).unwrap();
+    load(&record);
+}
+
+#[test]
+fn shared_static_frames_restore_one_native_scene_and_resolve_analysis() {
+    let (_fixture, _, mut record) = shared_recording(Rect32 {
+        lx: 1,
+        ly: 2,
+        hx: 7,
+        hy: 8,
+    });
     record.seek_frame(0).unwrap();
     let objects = record.scene.objects.clone();
     for i in [1, 2, 0] {

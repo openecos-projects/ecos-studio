@@ -92,6 +92,17 @@ impl GeometryManifest {
             self.buses.as_ref(),
             self.groups.as_ref(),
             self.drc.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(PathBuf::as_path)
+        .chain(self.display.iter().map(PathBuf::as_path))
+        .chain(self.clock_tree_side_files())
+    }
+
+    /// Files read by the clock-tree extension without accessing physical geometry.
+    pub fn clock_tree_side_files(&self) -> impl Iterator<Item = &Path> {
+        [
             self.clock_tree_meta.as_ref(),
             self.clock_tree_nodes.as_ref(),
             self.clock_tree_edges.as_ref(),
@@ -101,7 +112,6 @@ impl GeometryManifest {
         .into_iter()
         .flatten()
         .map(PathBuf::as_path)
-        .chain(self.display.iter().map(PathBuf::as_path))
     }
 }
 
@@ -562,6 +572,41 @@ impl GeometrySnapshot {
         }
         Ok(())
     }
+}
+
+/// Read and validate the optional clock-tree extension without opening the shape buffers.
+pub fn read_clock_tree(manifest: &GeometryManifest) -> Result<Option<ClockTreeSnapshot>> {
+    match clock_tree::load(manifest) {
+        ClockTreeRead::Absent => Ok(None),
+        ClockTreeRead::Available(snapshot) => Ok(Some(snapshot)),
+        ClockTreeRead::Invalid(message) => anyhow::bail!("{message}"),
+    }
+}
+
+/// Read the first live die rectangle using only the memory-mapped shape and owner tables.
+pub fn read_die_bounds(manifest: &GeometryManifest) -> Result<Option<chipgeom_format::Rect32>> {
+    use chipgeom_format::{OwnerRef, OwnerType, ShapeRecord, ShapeState};
+
+    let shapes = mmap_checked(
+        &manifest.shapes,
+        GeometryFileKind::Shapes,
+        size_of::<ShapeRecord>() as u32,
+    )?;
+    let owners = mmap_checked(
+        &manifest.owners,
+        GeometryFileKind::Owners,
+        size_of::<OwnerRef>() as u32,
+    )?;
+    let owners = cast_records::<OwnerRef>(&owners);
+    Ok(cast_records::<ShapeRecord>(&shapes)
+        .iter()
+        .find(|shape| {
+            shape.state == ShapeState::Alive as u8
+                && owners
+                    .get(shape.owner_index as usize)
+                    .is_some_and(|owner| owner.owner_type == OwnerType::Die as u8)
+        })
+        .map(|shape| shape.bbox))
 }
 
 /// Read only geometry metadata, without opening shape buffers.

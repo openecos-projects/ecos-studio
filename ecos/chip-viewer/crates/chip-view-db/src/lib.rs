@@ -35,10 +35,13 @@ mod shape_lookup;
 pub use search::BoundedShapeSearch;
 
 pub mod clock_tree;
+mod endpoint_shapes;
+use endpoint_shapes::EndpointShapes;
 
 pub struct ChipViewDb {
     connectivity_index: OnceLock<ConnectivityIndex>,
     layer_index: LayerShapeIndex,
+    endpoint_shapes: OnceLock<EndpointShapes>,
     name_index: OnceLock<OwnerNameIndex>,
     net_guides: OnceLock<Vec<UnroutedNetGuide>>,
     net_index: OnceLock<NetMetadataIndex>,
@@ -1801,80 +1804,6 @@ fn pin_name_matches(requested: &str, owner_name: &str) -> bool {
     })
 }
 
-fn query_endpoint_pin_shape_ids_from_parts(
-    shapes: &[ShapeRecord],
-    owners: &[OwnerRef],
-    name_index: &OwnerNameIndex,
-    instance_name: &str,
-    pin_name: &str,
-) -> Vec<ShapeId> {
-    if instance_name.is_empty() {
-        let mut pin_names = lookup_name_variants(pin_name);
-        if let Some((_, local_pin_name)) = pin_name.rsplit_once('/') {
-            pin_names.extend(lookup_name_variants(local_pin_name));
-        }
-        let pin_names = pin_names.into_iter().collect::<BTreeSet<_>>();
-        return shapes
-            .iter()
-            .filter(|shape| shape.state == ShapeState::Alive as u8)
-            .filter(|shape| {
-                let Some(owner) = owners.get(shape.owner_index as usize) else {
-                    return false;
-                };
-                matches!(
-                    OwnerType::from_raw(owner.owner_type),
-                    Some(OwnerType::IoPinPortShape | OwnerType::PinPortShape)
-                ) && name_index
-                    .name_for_owner(owner.owner_type, owner.owner_id)
-                    .is_some_and(|name| pin_names.contains(name.trim()))
-            })
-            .map(|shape| shape.id)
-            .collect();
-    }
-
-    let instance_names = lookup_name_variants(instance_name)
-        .into_iter()
-        .collect::<BTreeSet<_>>();
-    let instance_paths = shapes
-        .iter()
-        .filter(|shape| shape.state == ShapeState::Alive as u8)
-        .filter_map(|shape| owners.get(shape.owner_index as usize))
-        .filter(|owner| {
-            matches!(
-                OwnerType::from_raw(owner.owner_type),
-                Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo)
-            ) && name_index
-                .name_for_owner(owner.owner_type, owner.owner_id)
-                .is_some_and(|name| instance_names.contains(name.trim()))
-        })
-        .map(|owner| owner.path0)
-        .collect::<BTreeSet<_>>();
-    if instance_paths.is_empty() {
-        return Vec::new();
-    }
-
-    let qualified = format!("{instance_name}/{pin_name}");
-    let pin_names = lookup_name_variants(&qualified)
-        .into_iter()
-        .chain(lookup_name_variants(pin_name))
-        .collect::<BTreeSet<_>>();
-    shapes
-        .iter()
-        .filter(|shape| shape.state == ShapeState::Alive as u8)
-        .filter(|shape| {
-            let Some(owner) = owners.get(shape.owner_index as usize) else {
-                return false;
-            };
-            OwnerType::from_raw(owner.owner_type) == Some(OwnerType::InstancePinPortShape)
-                && instance_paths.contains(&owner.path0)
-                && name_index
-                    .name_for_owner(owner.owner_type, owner.owner_id)
-                    .is_some_and(|name| pin_names.contains(name.trim()))
-        })
-        .map(|shape| shape.id)
-        .collect()
-}
-
 fn endpoint_matches_pin(endpoint: &ConnectivityMetadata, pin_name: &str) -> bool {
     if let Some((instance_name, local_pin_name)) = pin_name.rsplit_once('/') {
         endpoint.instance_name == instance_name && endpoint.pin_name == local_pin_name
@@ -2183,6 +2112,7 @@ impl ChipViewDb {
         let db = Self {
             connectivity_index: OnceLock::new(),
             layer_index,
+            endpoint_shapes: OnceLock::new(),
             name_index: OnceLock::new(),
             net_guides: OnceLock::new(),
             net_index: OnceLock::new(),
@@ -2458,13 +2388,15 @@ impl ChipViewDb {
     }
 
     pub fn query_endpoint_pin_name(&self, instance_name: &str, pin_name: &str) -> Vec<ShapeId> {
-        query_endpoint_pin_shape_ids_from_parts(
-            self.snapshot.shapes(),
-            self.snapshot.owners(),
-            self.name_index(),
-            instance_name,
-            pin_name,
-        )
+        self.endpoint_shapes
+            .get_or_init(|| {
+                EndpointShapes::new(
+                    self.snapshot.shapes(),
+                    self.snapshot.owners(),
+                    self.name_index(),
+                )
+            })
+            .query(instance_name, pin_name)
     }
 
     /// Resolves instance and pin bounding boxes for a batch of timing
@@ -4329,8 +4261,18 @@ mod tests {
                 owner_id: 22,
                 ..OwnerRef::default()
             },
+            OwnerRef {
+                owner_type: OwnerType::InstancePinPortShape as u8,
+                owner_id: 23,
+                path0: 3,
+                ..OwnerRef::default()
+            },
         ];
         let shapes = [
+            ShapeRecord {
+                owner_index: 5,
+                ..shape(9, 2)
+            },
             ShapeRecord {
                 owner_index: 0,
                 ..shape(1, 1)
@@ -4361,29 +4303,20 @@ mod tests {
                 (OwnerType::InstancePinPortShape as u8, 21, "A".to_string()),
                 (OwnerType::InstancePinPortShape as u8, 31, "A".to_string()),
                 (OwnerType::IoPinPortShape as u8, 22, "CLK".to_string()),
+                (
+                    OwnerType::InstancePinPortShape as u8,
+                    23,
+                    "u0/A".to_string(),
+                ),
             ],
         );
 
-        assert_eq!(
-            query_endpoint_pin_shape_ids_from_parts(&shapes, &owners, &name_index, "u0", "A"),
-            vec![3]
-        );
-        assert_eq!(
-            query_endpoint_pin_shape_ids_from_parts(&shapes, &owners, &name_index, "u1", "A"),
-            vec![4]
-        );
-        assert_eq!(
-            query_endpoint_pin_shape_ids_from_parts(&shapes, &owners, &name_index, "", "CLK"),
-            vec![5]
-        );
-        assert!(query_endpoint_pin_shape_ids_from_parts(
-            &shapes,
-            &owners,
-            &name_index,
-            "missing",
-            "A"
-        )
-        .is_empty());
+        let lookup = EndpointShapes::new(&shapes, &owners, &name_index);
+        assert_eq!(lookup.query("u0", "A"), vec![9, 3]);
+        assert_eq!(lookup.query("u1", "A"), vec![4]);
+        assert_eq!(lookup.query("", "CLK"), vec![5]);
+        assert_eq!(lookup.query("", "top/CLK"), vec![5]);
+        assert!(lookup.query("missing", "A").is_empty());
     }
 
     #[test]

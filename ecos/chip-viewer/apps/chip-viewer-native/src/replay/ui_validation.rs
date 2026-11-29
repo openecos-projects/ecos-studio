@@ -12,7 +12,7 @@ struct Measurements {
     seek_readback_ms: Vec<f64>,
     seek_ready_ms: Vec<f64>,
     seek_update_ms: Vec<f64>,
-    prepare_ms: [Vec<f64>; 4],
+    prepare_ms: [Vec<f64>; 3],
     finished: bool,
 }
 
@@ -215,5 +215,5 @@ fn real_window_gpu_playback_and_seek_readback() {
     let ready = p95(&mut results.seek_ready_ms);
     let update = p95(&mut results.seek_update_ms);
     let phases = results.prepare_ms.each_mut().map(|samples| p95(samples));
-    println!("Replay seek phases P95: ready={ready:.1}ms, update-with-first-mesh={update:.1}ms, reconstruct={:.1}ms, index={:.1}ms, assets={:.1}ms, handoff-clone={:.1}ms", phases[0], phases[1], phases[2], phases[3]);
+    println!("Replay seek phases P95: ready={ready:.1}ms, update-with-first-mesh={update:.1}ms, reconstruct={:.1}ms, geometry={:.1}ms, results={:.1}ms", phases[0], phases[1], phases[2]);
 }

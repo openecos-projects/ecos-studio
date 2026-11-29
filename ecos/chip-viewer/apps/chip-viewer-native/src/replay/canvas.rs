@@ -1,10 +1,10 @@
-use super::ReplayApp;
+use super::{viewport2d::Viewport2d, ReplayApp};
 use crate::replay::gpu_mesh::{paint, Slot};
-use egui::{Color32, Pos2, Rect, Sense, Stroke};
+use egui::{Color32, Rect, Sense, Stroke};
 
 impl ReplayApp {
     pub(super) fn canvas(&mut self, ui: &mut egui::Ui) {
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(12, 18, 24));
         let Some(recording) = &self.recording else {
@@ -44,28 +44,15 @@ impl ReplayApp {
             .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32)
             * self.zoom)
             .max(1e-6);
-        let project = |x: i64, y: i64| {
-            Pos2::new(
-                rect.center().x + (x as f64 - (lx as f64 + hx as f64) / 2.0) as f32 * scale,
-                rect.center().y - (y as f64 - (ly as f64 + hy as f64) / 2.0) as f32 * scale,
-            )
-        };
-        let half_x = (rect.width() as f64 / (2.0 * f64::from(scale))).ceil() as i64;
-        let half_y = (rect.height() as f64 / (2.0 * f64::from(scale))).ceil() as i64;
-        let center_x = lx.midpoint(hx);
-        let center_y = ly.midpoint(hy);
-        let viewport = [
-            center_x.saturating_sub(half_x),
-            center_y.saturating_sub(half_y),
-            center_x.saturating_add(half_x),
-            center_y.saturating_add(half_y),
-        ];
+        if response.dragged() {
+            Viewport2d::pan(&mut self.pan_2d, response.drag_delta(), scale);
+        }
+        let transform = Viewport2d::new(rect, [lx, ly, hx, hy], self.pan_2d, scale);
+        let project = |x, y| transform.project(x, y);
+        let viewport = transform.bounds();
         if response.clicked() {
             if let Some(pos) = response.interact_pointer_pos() {
-                let x = (center_x as f64 + f64::from(pos.x - rect.center().x) / f64::from(scale))
-                    .round() as i64;
-                let y = (center_y as f64 - f64::from(pos.y - rect.center().y) / f64::from(scale))
-                    .round() as i64;
+                let [x, y] = transform.pick(pos);
                 let hit = self
                     .scene_index
                     .visible([x, y, x, y])
@@ -92,7 +79,13 @@ impl ReplayApp {
                 ui.ctx().request_repaint();
             }
         }
-        let key = (rect, [lx, ly, hx, hy], self.zoom.to_bits(), scene.revision);
+        let key = (
+            rect,
+            [lx, ly, hx, hy],
+            self.zoom.to_bits(),
+            self.pan_2d,
+            scene.revision,
+        );
         if self.canvas_cache.key.as_ref() != Some(&key) {
             self.canvas_cache.prepare(
                 key,
@@ -230,7 +223,7 @@ impl ReplayApp {
                 painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));
                 self.analysis
                     .drc
-                    .paint_2d(&painter, &project, &self.scene_index, viewport, scan);
+                    .paint_2d(&painter, transform, &self.scene_index, scan);
             }
             self.analysis.paint(&painter, project);
         }
@@ -252,6 +245,7 @@ impl ReplayApp {
 mod benchmarks {
     use super::*;
     use crate::replay::data::Recording;
+    use egui::Pos2;
     use std::{path::Path, time::Instant};
 
     #[test]

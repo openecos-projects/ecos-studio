@@ -61,9 +61,7 @@ impl ReplayApp {
                 self.analysis_controls(ui);
                 ui.separator();
                 if self.focus.is_some() && ui.button("Show full layout").clicked() {
-                    self.focus = None;
-                    self.zoom = 1.0;
-                    self.selected_objects.clear();
+                    self.fit_2d();
                 }
                 ui.strong("Performance metrics");
                 self.result_metrics(ui);

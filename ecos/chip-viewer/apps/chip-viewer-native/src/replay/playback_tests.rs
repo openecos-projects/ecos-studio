@@ -13,6 +13,10 @@ fn app(fixture: &Fixture) -> ReplayApp {
         "steps":[{"name":"place", "seconds":3600.0,
             "manifest":fixture.0.join("attempts/a/manifest.json"),"reason":"","metrics":[],"nodes":[]}]
     }));
+    open_app(fixture)
+}
+
+fn open_app(fixture: &Fixture) -> ReplayApp {
     let mut app = ReplayApp::open(&fixture.0.join("catalog.json")).unwrap();
     let plans = app
         .preparation
@@ -20,7 +24,10 @@ fn app(fixture: &Fixture) -> ReplayApp {
         .unwrap()
         .recv_timeout(std::time::Duration::from_secs(5))
         .unwrap();
-    app.total = plans.iter().map(|plan| plan.seconds).sum();
+    for (start, plan) in app.starts.iter_mut().zip(&plans) {
+        *start = app.total;
+        app.total += plan.seconds;
+    }
     app.plans = plans;
     app.select(0, 0.0, false);
     app.finish_loading_for_test();
@@ -458,10 +465,37 @@ fn real_filler_subflow_navigation_preserves_reveal() {
         "Verified {} real filler cells reveal progressively",
         fractions.len()
     );
+    let final_hold = app.plans[0].clips.last().unwrap();
+    assert_eq!(final_hold.kind, Kind::Hold);
+    app.select(0, final_hold.start, false);
+    finish_real_loading(&mut app);
+
+    let completing = std::time::Instant::now();
     app.select(0, app.total, true);
     finish_real_loading(&mut app);
     assert!(app.error.is_empty(), "{}", app.error);
     assert!(app.complete && app.clock_tree.is_some());
+    assert_eq!(app.clock_overlay.len(), 0);
+    assert!(app.clock_load.is_some());
+    println!(
+        "Filler completed in {:?}; clock overlay still pending",
+        completing.elapsed()
+    );
+
+    let ctx = egui::Context::default();
+    while app.clock_load.is_some() {
+        app.poll_clock_overlay(&ctx);
+        assert!(
+            completing.elapsed().as_secs() < 120,
+            "Clock routing timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(
+        app.clock_overlay.error.is_empty(),
+        "{}",
+        app.clock_overlay.error
+    );
     assert!(app.clock_overlay.len() > 0);
     assert!(app.analysis.selected_description().is_none());
     assert_eq!(app.current_phase(), "Completed result");
@@ -725,4 +759,189 @@ fn automatic_rotation_obeys_playback_and_signoff_visibility() {
     app.position = app.plans[0].seconds;
     app.dashboard = Some(Default::default());
     assert_eq!(paint(&mut app), advanced);
+}
+
+fn navigation_app(fixture: &Fixture) -> ReplayApp {
+    std::fs::create_dir_all(fixture.0.join("home")).unwrap();
+    fixture.write(
+        "home/flow.json",
+        json!({"steps":[{"name":"place","state":"Success"},{"name":"route","state":"Success"}]}),
+    );
+    let steps = ["place", "route"].map(|name| json!({
+        "name":name, "seconds":3600.0,
+        "manifest":fixture.0.join("attempts/a/manifest.json"), "reason":"", "metrics":[],
+        "nodes":[{"seconds":3600.0,"label":"save results"},{"seconds":3600.0,"label":"export results"}]
+    }));
+    fixture.write(
+        "catalog.json",
+        json!({
+            "schema":"ecos.replay.catalog.v1", "workspace":fixture.0, "steps":steps
+        }),
+    );
+    open_app(fixture)
+}
+
+#[test]
+fn completed_subflow_loads_preserve_the_cursor_in_both_directions() {
+    use super::super::navigation::Direction::{Next, Previous};
+
+    let fixture = Fixture::new();
+    let mut app = navigation_app(&fixture);
+    for (direction, expected, loads) in [
+        (Next, (0, 0), true),
+        (Next, (0, 1), false),
+        (Next, (1, 0), true),
+        (Next, (1, 1), false),
+        (Previous, (1, 0), false),
+        (Previous, (0, 1), true),
+        (Previous, (0, 0), false),
+    ] {
+        app.navigate_subflow(direction);
+        assert!(app.complete);
+        assert_eq!(app.pending.is_some(), loads);
+        app.finish_loading_for_test();
+        assert_eq!(app.navigation_node, Some(expected));
+    }
+}
+
+#[test]
+fn replay_shortcuts_cover_playback_navigation_speed_fit_and_escape() {
+    use egui::{Key, Modifiers};
+    let fixture = Fixture::new();
+    let mut app = navigation_app(&fixture);
+    let ctx = egui::Context::default();
+    let press = |app: &mut ReplayApp, key, modifiers, focused| {
+        let _ = ctx.run(
+            egui::RawInput {
+                modifiers,
+                events: [true, false]
+                    .map(|pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    })
+                    .into(),
+                ..Default::default()
+            },
+            |ctx| {
+                if focused {
+                    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("editable")));
+                }
+                app.keyboard_shortcuts(ctx);
+            },
+        );
+        ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::new("editable")));
+    };
+    let key = |app: &mut ReplayApp, k| press(app, k, Modifiers::NONE, false);
+    let shift = |app: &mut ReplayApp, k| press(app, k, Modifiers::SHIFT, false);
+    key(&mut app, Key::Space);
+    assert!(app.playing);
+    key(&mut app, Key::Space);
+    assert!(!app.playing);
+    press(&mut app, Key::Space, Modifiers::NONE, true);
+    assert!(!app.playing);
+
+    key(&mut app, Key::ArrowRight);
+    app.finish_loading_for_test();
+    assert_eq!(app.navigation_node, Some((0, 0)));
+    key(&mut app, Key::ArrowRight);
+    assert_eq!(app.navigation_node, Some((0, 1)));
+    key(&mut app, Key::ArrowLeft);
+    assert_eq!(app.navigation_node, Some((0, 0)));
+
+    app.pan_2d = [5.0, 7.0];
+    shift(&mut app, Key::ArrowRight);
+    assert_eq!(
+        (app.step, app.position, app.pan_2d),
+        (1, app.starts[1], [0.0; 2])
+    );
+    shift(&mut app, Key::ArrowLeft);
+    assert_eq!((app.step, app.position), (0, 0.0));
+
+    key(&mut app, Key::End);
+    assert_eq!((app.step, app.position), (1, app.total));
+    assert!(app.complete);
+    key(&mut app, Key::Home);
+    assert_eq!((app.step, app.position), (0, 0.0));
+    key(&mut app, Key::End);
+    key(&mut app, Key::Space);
+    assert_eq!((app.step, app.position, app.playing), (0, 0.0, true));
+
+    shift(&mut app, Key::Plus);
+    assert_eq!(app.speed, 2.0);
+    for speed in [4.0, 8.0, 32.0, 64.0, 64.0] {
+        key(&mut app, Key::Equals);
+        assert_eq!(app.speed, speed);
+    }
+    for speed in [32.0, 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.25] {
+        key(&mut app, Key::Minus);
+        assert_eq!(app.speed, speed);
+    }
+
+    let dirty_view = |app: &mut ReplayApp| {
+        app.focus = Some([10, 20, 30, 40]);
+        app.zoom = 3.0;
+        app.pan_2d = [5.0, 7.0];
+        app.selected_objects.insert("inst:a".into());
+        app.view3d.fit_requested = false;
+    };
+    for keyboard in [false, true] {
+        dirty_view(&mut app);
+        if keyboard {
+            key(&mut app, Key::F);
+        } else {
+            app.fit_views();
+        }
+        assert_eq!((app.focus, app.zoom, app.pan_2d), (None, 1.0, [0.0; 2]));
+        assert!(app.selected_objects.is_empty() && app.view3d.fit_requested);
+    }
+    dirty_view(&mut app);
+    app.focus_bounds([0, 0, 5, 5]);
+    assert_eq!(app.pan_2d, [0.0; 2]);
+    dirty_view(&mut app);
+    app.analysis_open = true;
+    key(&mut app, Key::Escape);
+    assert!(!app.analysis_open && app.focus.is_some());
+    assert!(!app.selected_objects.is_empty());
+    key(&mut app, Key::Escape);
+    assert_eq!((app.focus, app.zoom, app.pan_2d), (None, 3.0, [0.0; 2]));
+    assert!(app.selected_objects.is_empty() && !app.view3d.fit_requested);
+
+    key(&mut app, Key::Num3);
+    assert!(!app.view3d.enabled, "3D stays disabled without GPU support");
+}
+
+#[test]
+fn completion_keeps_the_prepared_static_scene() {
+    let fixture = Fixture::new();
+    let manifest_path = "attempts/a/manifest.json";
+    let mut manifest: serde_json::Value = read(&fixture.0.join(manifest_path)).unwrap();
+    manifest["frames"][2]["phase"] = json!("committed_database");
+    fixture.write(manifest_path, manifest);
+    fixture.write(
+        "attempts/a/frames/2.json",
+        json!({"sequence":2,"base_revision":1,"checkpoint":false,"upsert":{},"remove":[]}),
+    );
+    let mut app = app(&fixture);
+    app.enable_renderer_3d();
+    app.finish_loading_for_test();
+    let plan = &app.plans[0];
+    let last_hold = plan.clips.last().unwrap();
+    assert_eq!(last_hold.kind, Kind::Hold);
+    assert!(last_hold.start < plan.process_seconds);
+    app.select(0, last_hold.start, false);
+    app.finish_loading_for_test();
+    let epoch = app.view3d.epoch;
+    let before = app.recording.as_ref().unwrap().scene.objects.clone();
+    app.select(0, app.plans[0].process_seconds, false);
+    assert!(app.complete && app.pending.is_some());
+    app.finish_loading_for_test();
+    assert!(app.clock_tree_attempted);
+    assert_eq!(app.view3d.epoch, epoch);
+    assert!(std::sync::Arc::ptr_eq(
+        &before,
+        &app.recording.as_ref().unwrap().scene.objects,
+    ));
 }

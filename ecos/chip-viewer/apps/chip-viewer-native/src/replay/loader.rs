@@ -12,6 +12,7 @@ use std::sync::{
 };
 
 pub struct Request {
+    pub step: usize,
     pub workspace: PathBuf,
     pub manifest: PathBuf,
     pub attempt: String,
@@ -19,17 +20,19 @@ pub struct Request {
     pub kind: Kind,
     pub animate: bool,
     pub results: bool,
+    pub reuse_frame: bool,
     pub three_d_budget: Option<usize>,
 }
 
 pub struct ResultAssets {
+    pub clock_load: Option<super::clock_loader::ClockLoad>,
     pub clock_overlay: crate::replay::clock::ClockOverlay,
     pub maps: crate::replay::maps::ReplayMaps,
     pub analysis: crate::replay::analysis::ReplayAnalysis,
     pub tree: Result<Option<crate::clock_tree::ClockTreePanel>, String>,
 }
 
-pub struct Prepared {
+pub struct FrameAssets {
     pub scene: Scene,
     pub three_d: Option<Result<crate::replay::scene3d::Scene3d, String>>,
     pub route_overlay: crate::replay::route::RouteOverlay,
@@ -37,9 +40,13 @@ pub struct Prepared {
     pub reveal: Reveal,
     pub index: SceneIndex,
     pub logic: Option<crate::replay::logic::Logic>,
+}
+
+pub struct Prepared {
+    pub frame: Option<FrameAssets>,
     pub results: Option<ResultAssets>,
     #[cfg(test)]
-    pub timings_ms: [f64; 4],
+    pub timings_ms: [f64; 3],
 }
 
 pub struct Loaded {
@@ -188,28 +195,20 @@ fn prepare(
     let reconstructed = std::time::Instant::now();
     let verification = record.cache_verified_geometry();
     let mut metadata3d = record.metadata3d.clone();
-    let three_d = request.three_d_budget.map(|budget| {
-        (|| -> anyhow::Result<_> {
-            if metadata3d.is_none() {
-                metadata3d = Some(Arc::new(crate::replay::scene3d::Metadata::open(
-                    record, alive,
-                )?));
-            }
-            crate::replay::scene3d::Scene3d::build(
-                &record.scene,
-                &motion,
-                &reveal,
-                metadata3d.as_ref().unwrap().clone(),
-                budget,
-                alive,
-            )
-        })()
-        .map_err(|error| error.to_string())
-    });
-    let index = SceneIndex::build(&record.scene, &motion);
+    let frame = if request.reuse_frame {
+        None
+    } else {
+        Some(prepare_frame(
+            record,
+            request,
+            alive,
+            motion,
+            reveal,
+            &mut metadata3d,
+        )?)
+    };
     #[cfg(test)]
-    let indexed = std::time::Instant::now();
-    let logic = crate::replay::logic::load(record)?;
+    let geometry_ready = std::time::Instant::now();
     let results = request.results.then(|| {
         let maps = crate::replay::maps::ReplayMaps::from_record(record).unwrap_or_else(|error| {
             let mut maps = crate::replay::maps::ReplayMaps::default();
@@ -220,17 +219,24 @@ fn prepare(
         analysis.resolve(&record.scene);
         analysis.resolve_routes(record);
         let mut clock_overlay = crate::replay::clock::ClockOverlay::default();
+        let mut clock_load = None;
         let tree = record
             .clock_tree()
             .and_then(|tree| {
                 tree.map(|tree| {
-                    clock_overlay = crate::replay::clock::ClockOverlay::load(record, &tree);
-                    crate::clock_tree::ClockTreePanel::from_snapshot(&tree)
+                    let panel = crate::clock_tree::ClockTreePanel::from_snapshot(&tree)?;
+                    if tree.stage() == Some(chipgeom_format::ClockTreeStage::Filler) {
+                        clock_load = Some(super::clock_loader::ClockLoad::spawn(request, tree));
+                    } else {
+                        clock_overlay = crate::replay::clock::ClockOverlay::load(record, &tree);
+                    }
+                    Ok::<_, anyhow::Error>(panel)
                 })
                 .transpose()
             })
             .map_err(|error| error.to_string());
         ResultAssets {
+            clock_load,
             clock_overlay,
             maps,
             analysis,
@@ -241,24 +247,51 @@ fn prepare(
     record.metadata3d = metadata3d;
     #[cfg(test)]
     let assets = std::time::Instant::now();
-    let scene = record.scene.clone();
-    let route_overlay = crate::replay::route::RouteOverlay::from_scene(&scene);
     Ok(Prepared {
-        three_d,
-        route_overlay,
-        scene,
-        motion,
-        reveal,
-        index,
-        logic,
+        frame,
         results,
         #[cfg(test)]
         timings_ms: [
             (reconstructed - started).as_secs_f64() * 1000.0,
-            (indexed - reconstructed).as_secs_f64() * 1000.0,
-            (assets - indexed).as_secs_f64() * 1000.0,
-            assets.elapsed().as_secs_f64() * 1000.0,
+            (geometry_ready - reconstructed).as_secs_f64() * 1000.0,
+            (assets - geometry_ready).as_secs_f64() * 1000.0,
         ],
+    })
+}
+
+fn prepare_frame(
+    record: &Recording,
+    request: &Request,
+    alive: &impl Fn() -> bool,
+    motion: Motion,
+    reveal: Reveal,
+    metadata3d: &mut Option<Arc<super::scene3d::Metadata>>,
+) -> anyhow::Result<FrameAssets> {
+    let three_d = request.three_d_budget.map(|budget| {
+        (|| -> anyhow::Result<_> {
+            if metadata3d.is_none() {
+                *metadata3d = Some(Arc::new(super::scene3d::Metadata::open(record, alive)?));
+            }
+            super::scene3d::Scene3d::build(
+                &record.scene,
+                &motion,
+                &reveal,
+                metadata3d.as_ref().unwrap().clone(),
+                budget,
+                alive,
+            )
+        })()
+        .map_err(|error| error.to_string())
+    });
+    let scene = record.scene.clone();
+    Ok(FrameAssets {
+        three_d,
+        route_overlay: super::route::RouteOverlay::from_scene(&scene),
+        index: SceneIndex::build(&scene, &motion),
+        logic: super::logic::load(record)?,
+        scene,
+        motion,
+        reveal,
     })
 }
 
@@ -312,6 +345,7 @@ mod tests {
         let fixture = Fixture::new();
         let loader = Loader::default();
         let request = |frame| Request {
+            step: 0,
             workspace: fixture.0.clone(),
             manifest: fixture.0.join("attempts/a/manifest.json"),
             attempt: "a".into(),
@@ -319,6 +353,7 @@ mod tests {
             kind: Kind::Motion,
             animate: true,
             results: false,
+            reuse_frame: false,
             three_d_budget: None,
         };
         let receive = || {
@@ -330,7 +365,10 @@ mod tests {
         loader.submit(request(99)).unwrap();
         assert!(receive().result.is_err());
         loader.submit(request(1)).unwrap();
-        assert_eq!(receive().result.unwrap().scene.revision, Some(1));
+        assert_eq!(
+            receive().result.unwrap().frame.unwrap().scene.revision,
+            Some(1)
+        );
         fixture.write(
             "manifest.json",
             serde_json::json!({
@@ -345,6 +383,7 @@ mod tests {
         let fixture = Fixture::new();
         let loader = Loader::default();
         let request = |frame| Request {
+            step: 0,
             workspace: fixture.0.clone(),
             manifest: fixture.0.join("attempts/a/manifest.json"),
             attempt: "a".into(),
@@ -352,6 +391,7 @@ mod tests {
             kind: Kind::Hold,
             animate: false,
             results: false,
+            reuse_frame: false,
             three_d_budget: None,
         };
         loader.submit(request(2)).unwrap();
@@ -362,7 +402,7 @@ mod tests {
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap();
             if reply.generation == latest {
-                let scene = reply.result.unwrap().scene;
+                let scene = reply.result.unwrap().frame.unwrap().scene;
                 assert_eq!(scene.revision, Some(0));
                 assert_eq!(scene.objects["inst:a"].bbox, [0, 0, 5, 5]);
                 break;

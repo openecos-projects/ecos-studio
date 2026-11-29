@@ -4,7 +4,7 @@ use chipgeom_format::replay::{Object, Scene};
 use egui::{Color32, Mesh, Pos2, Rect};
 use std::sync::Arc;
 
-type Key = (Rect, [i64; 4], u32, Option<usize>);
+type Key = (Rect, [i64; 4], u32, [f64; 2], Option<usize>);
 
 #[derive(Default)]
 pub struct CanvasCache {
@@ -302,7 +302,7 @@ mod tests {
         let mut cache = CanvasCache::default();
         for _ in 0..3 {
             cache.prepare(
-                (rect, [0, 0, 100, 100], 1.0_f32.to_bits(), None),
+                (rect, [0, 0, 100, 100], 1.0_f32.to_bits(), [0.0; 2], None),
                 &scene,
                 &index,
                 &Motion::default(),
@@ -355,7 +355,7 @@ mod tests {
         let index = SceneIndex::build(&after, &motion);
         let mut cache = CanvasCache::default();
         let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
-        let key = (rect, [0, 0, 100, 100], 1.0_f32.to_bits(), Some(1));
+        let key = (rect, [0, 0, 100, 100], 1.0_f32.to_bits(), [0.0; 2], Some(1));
         cache.prepare(
             key,
             &after,

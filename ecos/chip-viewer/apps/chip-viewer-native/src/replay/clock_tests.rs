@@ -29,7 +29,11 @@ fn branches_expand_in_parallel_without_cell_or_disconnected_lines() {
         .collect(),
         ..Default::default()
     };
-    let overlay = ClockOverlay::from_tree(&tree, |_, _| Some(Path::Flyline([0, 0], [100, 100])));
+    let overlay = ClockOverlay::from_tree(
+        &tree,
+        || false,
+        |_, _| Some(Path::Flyline([0, 0], [100, 100])),
+    );
     assert_eq!((overlay.len(), overlay.missing), (3, 1));
     let fractions = |p| {
         overlay

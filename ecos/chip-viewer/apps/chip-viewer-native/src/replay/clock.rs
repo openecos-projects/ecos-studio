@@ -1,5 +1,4 @@
-//! Completion-only clock networks. Routing is resolved on the loader thread,
-//! against the current attempt's frozen geometry, never against another step.
+//! Completion-only clock networks resolved against the current attempt’s frozen geometry.
 use crate::{replay::data::Recording, timing_route};
 use chipgeom_format::{ClockEdgeKind, ClockNodeRecord, ClockTreeStage, CLOCK_NODE_POSITION_VALID};
 use chipgeom_reader::ClockTreeSnapshot;
@@ -26,6 +25,17 @@ enum Path {
 
 impl ClockOverlay {
     pub fn load(record: &Recording, tree: &ClockTreeSnapshot) -> Self {
+        Self::load_until_cancelled(record, tree, || false)
+    }
+
+    pub(super) fn load_until_cancelled(
+        record: &Recording,
+        tree: &ClockTreeSnapshot,
+        cancelled: impl Fn() -> bool,
+    ) -> Self {
+        if cancelled() {
+            return Self::default();
+        }
         let routed = match tree.stage() {
             Some(ClockTreeStage::PostFloorplan | ClockTreeStage::Cts) => false,
             Some(ClockTreeStage::Filler) => true,
@@ -36,12 +46,16 @@ impl ClockOverlay {
                 let path = record
                     .final_geometry_path()?
                     .ok_or_else(|| anyhow::anyhow!("No frozen geometry for routed clock nets"))?;
-                Ok(timing_route::Resolver::new(chip_view_db::ChipViewDb::open(
-                    path,
-                )?))
+                if cancelled() {
+                    return Ok(None);
+                }
+                Ok(Some(timing_route::Resolver::new(
+                    chip_view_db::ChipViewDb::open(path)?,
+                )))
             })();
             match opened {
-                Ok(resolver) => Some(resolver),
+                Ok(Some(resolver)) => Some(resolver),
+                Ok(None) => return Self::default(),
                 Err(error) => {
                     return Self {
                         error: error.to_string(),
@@ -52,7 +66,7 @@ impl ClockOverlay {
         } else {
             None
         };
-        Self::from_tree(tree, |a, b| {
+        Self::from_tree(tree, cancelled, |a, b| {
             if let Some(resolver) = &mut resolver {
                 let a_instance = tree.node_instance(a)?;
                 let b_instance = tree.node_instance(b)?;
@@ -76,6 +90,7 @@ impl ClockOverlay {
 
     fn from_tree(
         tree: &ClockTreeSnapshot,
+        cancelled: impl Fn() -> bool,
         mut path: impl FnMut(&ClockNodeRecord, &ClockNodeRecord) -> Option<Path>,
     ) -> Self {
         let nodes: BTreeMap<_, _> = tree.nodes.iter().map(|n| (n.node_id, n)).collect();
@@ -83,6 +98,9 @@ impl ClockOverlay {
         let mut overlay = Self::default();
         let mut max_level = BTreeMap::<u32, u32>::new();
         for edge in &tree.edges {
+            if cancelled() {
+                return Self::default();
+            }
             if edge.kind != ClockEdgeKind::Net as u8 {
                 continue;
             }

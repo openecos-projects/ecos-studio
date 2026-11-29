@@ -1,5 +1,5 @@
 use anyhow::{ensure, Context, Result};
-use chipgeom_format::replay::{Delta, Manifest, Scene, SCHEMA, SCHEMA_V2};
+use chipgeom_format::replay::{Delta, Manifest, Scene, SharedGeometry, SCHEMA, SCHEMA_V2};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -200,34 +200,18 @@ impl Recording {
             if let Some(path) = &self.verified_geometry.borrow().manifest {
                 return Ok(Some(path.clone()));
             }
-            let root = self
-                .root
-                .ancestors()
-                .nth(3)
-                .context("Missing step geometry directory")?;
-            ensure!(
-                root.ends_with("output/geometry"),
-                "Invalid shared geometry root"
-            );
+            let root = self.shared_geometry_root()?;
+            let manifest = within(root, &root.join(&shared.manifest))?;
             ensure!(
                 shared.files.contains_key(&shared.manifest),
                 "Unindexed geometry manifest"
             );
-            let manifest = within(root, &root.join(&shared.manifest))?;
             for (path, expected) in &shared.files {
                 let path = within(root, &root.join(path))?;
                 crate::replay::integrity::verify(&path, expected)?;
             }
             for path in chipgeom_reader::read_manifest(&manifest)?.side_files() {
-                let path = within(root, path)?;
-                let relative = path
-                    .strip_prefix(root.canonicalize()?)?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                ensure!(
-                    shared.files.contains_key(&relative),
-                    "Unindexed shared geometry side file: {relative}"
-                );
+                shared_fingerprint(root, path, shared)?;
             }
             let mut cache = self.verified_geometry.borrow_mut();
             if cache.scopes > 0 {
@@ -248,6 +232,42 @@ impl Recording {
             .transpose()
     }
 
+    fn shared_geometry_root(&self) -> Result<&Path> {
+        let root = self
+            .root
+            .ancestors()
+            .nth(3)
+            .context("Missing step geometry directory")?;
+        ensure!(
+            root.ends_with("output/geometry"),
+            "Invalid shared geometry root"
+        );
+        Ok(root)
+    }
+
+    fn shared_clock_tree(
+        &self,
+        shared: &SharedGeometry,
+    ) -> Result<Option<chipgeom_reader::ClockTreeSnapshot>> {
+        if !shared.clock_tree {
+            return Ok(None);
+        }
+        self.check_current()?;
+        let root = self.shared_geometry_root()?;
+        let manifest_path = within(root, &root.join(&shared.manifest))?;
+        let expected = shared
+            .files
+            .get(&shared.manifest)
+            .context("Unindexed geometry manifest")?;
+        crate::replay::integrity::verify(&manifest_path, expected)?;
+        let manifest = chipgeom_reader::read_manifest(&manifest_path)?;
+        for path in manifest.clock_tree_side_files() {
+            let (path, expected) = shared_fingerprint(root, path, shared)?;
+            crate::replay::integrity::verify(&path, expected)?;
+        }
+        chipgeom_reader::read_clock_tree(&manifest)
+    }
+
     pub fn map_root(&self) -> Result<Option<PathBuf>> {
         self.manifest
             .maps
@@ -260,6 +280,9 @@ impl Recording {
     }
 
     pub fn clock_tree(&self) -> Result<Option<chipgeom_reader::ClockTreeSnapshot>> {
+        if let Some(shared) = &self.manifest.shared_geometry {
+            return self.shared_clock_tree(shared);
+        }
         let Some(manifest_path) = self.clock_tree_path()? else {
             return Ok(None);
         };
@@ -268,13 +291,6 @@ impl Recording {
     }
 
     fn clock_tree_path(&self) -> Result<Option<PathBuf>> {
-        if let Some(shared) = &self.manifest.shared_geometry {
-            return if shared.clock_tree {
-                self.final_geometry_path()
-            } else {
-                Ok(None)
-            };
-        }
         if let Some(path) = &self.manifest.frozen_clock_tree {
             self.verify_folder(
                 std::path::Path::new(path)
@@ -458,6 +474,23 @@ impl Recording {
         self.scene = next;
         Ok(())
     }
+}
+
+fn shared_fingerprint<'a>(
+    root: &Path,
+    path: &Path,
+    shared: &'a SharedGeometry,
+) -> Result<(PathBuf, &'a chipgeom_format::replay::Fingerprint)> {
+    let path = within(root, path)?;
+    let relative = path
+        .strip_prefix(root.canonicalize()?)?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let expected = shared
+        .files
+        .get(relative.as_str())
+        .with_context(|| format!("Unindexed shared geometry side file: {relative}"))?;
+    Ok((path, expected))
 }
 
 #[cfg(test)]

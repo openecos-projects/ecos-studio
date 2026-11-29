@@ -51,7 +51,7 @@ impl Transition {
         uniform.replay_classes_to = self.to.classes;
         uniform.replay_band_from = self.from.band;
         uniform.replay_band_to = self.to.band;
-        uniform.replay_blend = [self.fraction, 0.0, 0.0, 0.0];
+        uniform.replay_blend[0] = self.fraction;
     }
     pub fn coverage(self, instance: &GpuShapeInstance3d) -> f32 {
         let z = (instance.z0 + instance.z1) * 0.5;
@@ -167,11 +167,7 @@ impl ReplayApp {
         if !self.view3d.auto_layers || self.completion_node_selected {
             return Transition::default();
         }
-        if let Some(scan) = self
-            .analysis
-            .drc_scan()
-            .filter(|_| self.complete && self.pending.is_none())
-        {
+        if let Some(scan) = self.drc_scan_3d() {
             return scan.transition;
         }
         let Some(record) = &self.recording else {

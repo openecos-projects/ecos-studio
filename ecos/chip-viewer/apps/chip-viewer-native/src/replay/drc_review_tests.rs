@@ -37,7 +37,7 @@ fn review_follows_physical_order_and_seeks_deterministically() {
         assert_eq!(scan.transition.to.coverage(2, 1600.0), 0.0);
         assert_eq!(scan.transition.to.coverage(2, review.layers[index].z1), 1.0);
         if index > 0 {
-            assert_eq!(scan.transition.to.coverage(2, 550.0), 0.18);
+            assert_eq!(scan.transition.to.coverage(2, 550.0), 0.12);
         }
     }
     let scan = review
@@ -69,4 +69,20 @@ fn markers_use_recorded_layers_and_do_not_invent_missing_associations() {
             expected
         );
     }
+}
+
+#[test]
+fn glare_reduction_fades_in_and_releases_with_the_scan() {
+    let review = review();
+    let scan_at = |t| {
+        review
+            .scan((t / duration(3)) as f32)
+            .unwrap()
+            .glare_reduction()
+    };
+    assert_eq!(scan_at(0.0), 0.0);
+    assert_eq!(scan_at(0.4), 0.30);
+    assert_eq!(scan_at(1.3), 0.30);
+    assert!((0.0..0.30).contains(&scan_at(duration(3) - 0.75)));
+    assert_eq!(scan_at(duration(3) - 0.2), 0.0);
 }

@@ -408,6 +408,9 @@ impl crate::replay::ReplayApp {
             progress,
         );
         layer_transition.apply(&mut uniform);
+        if let Some(scan) = self.drc_scan_3d() {
+            uniform.replay_blend[1] = scan.glare_reduction();
+        }
         if !self.view3d.auto_layers
             && self.view3d.filtered.is_none()
             && !self.view3d.hidden_layers.is_empty()
@@ -455,7 +458,7 @@ impl crate::replay::ReplayApp {
                 rect.center().y - p[1] / p[3] * rect.height() * 0.5,
             ))
         };
-        self.overlays3d(&painter, &project);
+        self.overlays3d(&painter, rect, &project);
         if response.clicked() {
             self.view3d.automatic = false;
             self.view3d.auto_spin = false;
@@ -496,11 +499,13 @@ impl crate::replay::ReplayApp {
             }
         }
         if scene.simplified {
-            painter.text(
-                rect.left_top() + egui::vec2(8.0, 8.0),
-                egui::Align2::LEFT_TOP,
-                "Simplified background · zoom 2D to inspect",
-                egui::FontId::proportional(12.0),
+            use super::overlays3d::{caption3d, CaptionCorner, SIMPLIFIED_BANNER};
+            caption3d(
+                &painter,
+                rect,
+                CaptionCorner::Right,
+                SIMPLIFIED_BANNER,
+                12.0,
                 Color32::LIGHT_YELLOW,
             );
         }

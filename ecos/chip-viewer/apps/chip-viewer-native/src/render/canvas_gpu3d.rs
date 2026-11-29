@@ -54,6 +54,7 @@ pub struct CanvasUniform3d {
     pub replay_classes_to: [f32; 4],
     pub replay_band_from: [f32; 4],
     pub replay_band_to: [f32; 4],
+    /// Layer transition fraction, DRC glare reduction, two unused components.
     pub replay_blend: [f32; 4],
 }
 
@@ -718,7 +719,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let t = clamp((u_scene.time - inst.animation.x) / inst.animation.y, 0.0, 1.0);
         alpha *= t * t * (3.0 - 2.0 * t);
     }
-    color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+    color = clamp(color * (1.0 - u_scene.replay_blend.y), vec3<f32>(0.0), vec3<f32>(1.0));
 
     return vec4<f32>(color, alpha);
 }

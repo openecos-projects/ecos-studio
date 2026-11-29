@@ -38,7 +38,7 @@ fn shared_geometry_rejects_changed_content_and_stale_attempts() {
         record.final_geometry_path().unwrap(),
         Some(geometry.join("geometry.manifest").canonicalize().unwrap())
     );
-    assert!(record.clock_tree_path().unwrap().is_none());
+    assert!(record.clock_tree().unwrap().is_none());
     let saved = record
         .manifest
         .shared_geometry
@@ -130,4 +130,38 @@ fn shared_scene_is_only_required_when_seeking() {
         .to_string()
         .contains("Missing shared geometry"));
     assert!(record.scene.revision.is_none());
+}
+
+#[test]
+fn shared_clock_tree_verifies_clock_files_without_reading_shape_buffers() {
+    let (_fixture, geometry, mut record) = shared_geometry_fixture();
+    let clock = b"broken clock file";
+    std::fs::write(geometry.join("clock.bin"), clock).unwrap();
+    let manifest_path = geometry.join("geometry.manifest");
+    let mut manifest = std::fs::read_to_string(&manifest_path).unwrap();
+    manifest.push_str(&format!(
+        "clock_tree_schema_version={}\n",
+        chipgeom_format::CLOCK_TREE_SCHEMA_VERSION
+    ));
+    for side in ["meta", "nodes", "edges", "timing", "strings"] {
+        manifest.push_str(&format!("clock_tree_{side}=clock.bin\n"));
+    }
+    std::fs::write(&manifest_path, &manifest).unwrap();
+    let fingerprint = |bytes: &[u8]| chipgeom_format::replay::Fingerprint {
+        size: bytes.len() as u64,
+        sha256: format!("{:x}", Sha256::digest(bytes)),
+    };
+    let shared = record.manifest.shared_geometry.as_mut().unwrap();
+    shared.clock_tree = true;
+    shared
+        .files
+        .insert("geometry.manifest".into(), fingerprint(manifest.as_bytes()));
+    shared.files.insert("clock.bin".into(), fingerprint(clock));
+
+    std::fs::remove_file(geometry.join("nodes.bin")).unwrap();
+    let error = record.clock_tree().unwrap_err().to_string();
+    assert!(error.contains("clock.bin"), "{error}");
+    std::fs::write(geometry.join("clock.bin"), b"changed clockfile").unwrap();
+    let error = record.clock_tree().unwrap_err().to_string();
+    assert!(error.contains("checksum"), "{error}");
 }

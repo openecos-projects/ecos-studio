@@ -6,6 +6,7 @@ impl ReplayApp {
     pub(super) fn overlays3d(
         &self,
         painter: &egui::Painter,
+        canvas: egui::Rect,
         project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
     ) {
         let (Some(record), Some(scene)) = (&self.recording, &self.view3d.scene) else {
@@ -85,33 +86,32 @@ impl ReplayApp {
             });
         }
         if self.complete && self.pending.is_none() {
-            if self.view3d.auto_layers {
-                if let Some(scan) = self.analysis.drc_scan().filter(|scan| !scan.restoring) {
-                    if let Some(die) = record.scene.objects.get("die") {
-                        quad(
-                            painter,
-                            project,
-                            die.bbox,
-                            scan.height,
-                            Color32::from_rgba_unmultiplied(83, 206, 237, 16),
-                        );
-                        outline(
-                            painter,
-                            project,
-                            die.bbox,
-                            scan.height,
-                            Color32::from_rgb(83, 206, 237),
-                            1.2,
-                        );
-                    }
-                    painter.text(
-                        painter.clip_rect().left_top() + egui::vec2(10.0, 10.0),
-                        egui::Align2::LEFT_TOP,
-                        self.analysis.drc.caption(scan),
-                        egui::FontId::proportional(13.0),
-                        Color32::from_rgb(139, 221, 240),
+            if let Some(scan) = self.drc_scan_3d().filter(|scan| !scan.restoring) {
+                if let Some(die) = record.scene.objects.get("die") {
+                    quad(
+                        painter,
+                        project,
+                        die.bbox,
+                        scan.height,
+                        Color32::from_rgba_unmultiplied(83, 206, 237, 8),
+                    );
+                    outline(
+                        painter,
+                        project,
+                        die.bbox,
+                        scan.height,
+                        Color32::from_rgba_unmultiplied(83, 206, 237, 145),
+                        0.9,
                     );
                 }
+                caption3d(
+                    painter,
+                    canvas,
+                    CaptionCorner::Left,
+                    self.analysis.drc.caption(scan),
+                    13.0,
+                    Color32::from_rgb(139, 221, 240),
+                );
             }
             if let Some(data) = self.maps.active_data() {
                 let mut mesh = egui::Mesh::default();
@@ -197,5 +197,96 @@ mod tests {
         }
         assert_eq!(mesh.vertices.len(), 8);
         assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    }
+}
+
+pub(super) const SIMPLIFIED_BANNER: &str = "Simplified background · zoom 2D to inspect";
+
+pub(super) enum CaptionCorner {
+    Left,
+    Right,
+}
+
+pub(super) fn caption3d(
+    painter: &egui::Painter,
+    canvas: egui::Rect,
+    corner: CaptionCorner,
+    text: impl Into<String>,
+    font_size: f32,
+    color: Color32,
+) -> egui::Rect {
+    let (align, anchor, share) = match corner {
+        CaptionCorner::Left => (
+            egui::Align2::LEFT_TOP,
+            canvas.left_top() + egui::vec2(10.0, 10.0),
+            0.44,
+        ),
+        CaptionCorner::Right => (
+            egui::Align2::RIGHT_TOP,
+            canvas.right_top() + egui::vec2(-10.0, 10.0),
+            0.56,
+        ),
+    };
+    let padding = egui::vec2(5.0, 3.0);
+    let max_width = canvas.width() * share - 2.0 * padding.x - 12.0;
+    if max_width <= 0.0 {
+        return egui::Rect::NOTHING;
+    }
+    let mut job = egui::text::LayoutJob::simple(
+        text.into(),
+        egui::FontId::proportional(font_size),
+        color,
+        max_width,
+    );
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = painter.layout_job(job);
+    let size = egui::vec2(galley.size().x.min(max_width), galley.size().y);
+    let pill = align.anchor_size(anchor, size + 2.0 * padding);
+    painter.rect_filled(pill, 5.0, Color32::from_black_alpha(150));
+    painter
+        .with_clip_rect(pill)
+        .galley(pill.min + padding, galley, color);
+    pill
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::*;
+
+    #[test]
+    fn drc_caption_and_simplified_banner_have_disjoint_pills() {
+        for [width, height] in [[1440.0, 900.0], [1280.0, 860.0]] {
+            let _ = egui::Context::default().run(Default::default(), |ctx| {
+                // Check both a full-width pane and a narrow synchronized pane.
+                for pane_width in [width, width / 3.0, 120.0] {
+                    let canvas =
+                        egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(pane_width, height));
+                    let painter = ctx.layer_painter(egui::LayerId::background());
+                    let drc = caption3d(
+                        &painter,
+                        canvas,
+                        CaptionCorner::Left,
+                        "DRC layer review · METAL10 · 10/10",
+                        13.0,
+                        Color32::WHITE,
+                    );
+                    let banner = caption3d(
+                        &painter,
+                        canvas,
+                        CaptionCorner::Right,
+                        SIMPLIFIED_BANNER,
+                        12.0,
+                        Color32::LIGHT_YELLOW,
+                    );
+                    assert!(!drc.intersects(banner), "{drc:?} overlaps {banner:?}");
+                    assert_eq!(drc.left_top(), canvas.left_top() + egui::vec2(10.0, 10.0));
+                    assert_eq!(
+                        banner.right_top(),
+                        canvas.right_top() + egui::vec2(-10.0, 10.0)
+                    );
+                }
+            });
+        }
     }
 }

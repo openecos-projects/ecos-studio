@@ -22,9 +22,18 @@ impl Metadata {
     pub fn open(record: &Recording, alive: &impl Fn() -> bool) -> Result<Self> {
         let mut layers = BTreeMap::new();
         let mut units = None;
+        let mut die = None;
         if let Some(file) = record.final_geometry_path()? {
             let manifest = chipgeom_reader::read_manifest(&file)?;
             units = manifest.dbu_per_micron;
+            if record.manifest.geometry_detail.as_deref() == Some("shared_geometry") {
+                die = if let Some(object) = record.scene.objects.get("die") {
+                    Some(object.bbox)
+                } else {
+                    chipgeom_reader::read_die_bounds(&manifest)?
+                        .map(|b| [b.lx, b.ly, b.hx, b.hy].map(i64::from))
+                };
+            }
             if let Some(layer_path) = manifest.layers {
                 let verified = crate::replay::data::within(file.parent().unwrap(), &layer_path)?;
                 for layer in chipgeom_reader::read_layer_metadata(Some(&verified))? {
@@ -39,27 +48,28 @@ impl Metadata {
                 }
             }
         }
-        let mut die = None;
         // For legacy captures collect the complete layer vocabulary, not the
         // layers visible in one frame. Heights must not jump as routing appears.
         let legacy = layers.is_empty();
         let mut names = std::collections::BTreeSet::new();
-        for i in 0..record.manifest.frames.len() {
-            ensure!(alive(), "Seek superseded");
-            let delta = record.delta(i)?;
-            if die.is_none() {
-                die = delta.upsert.get("die").map(|o| o.bbox);
-            }
-            if legacy {
-                names.extend(
-                    delta
-                        .upsert
-                        .values()
-                        .filter(|o| !o.layer.is_empty())
-                        .map(|o| o.layer.clone()),
-                );
-            } else if die.is_some() {
-                break;
+        if legacy || die.is_none() {
+            for i in 0..record.manifest.frames.len() {
+                ensure!(alive(), "Seek superseded");
+                let delta = record.delta(i)?;
+                if die.is_none() {
+                    die = delta.upsert.get("die").map(|o| o.bbox);
+                }
+                if legacy {
+                    names.extend(
+                        delta
+                            .upsert
+                            .values()
+                            .filter(|o| !o.layer.is_empty())
+                            .map(|o| o.layer.clone()),
+                    );
+                } else if die.is_some() {
+                    break;
+                }
             }
         }
         for (i, name) in names.into_iter().enumerate() {
@@ -146,28 +156,29 @@ impl Scene3d {
         let mut instances = Vec::new();
         let mut active_band: Option<[f32; 2]> = None;
         let mut ids = Vec::new();
-        let mut overflow: BTreeMap<(String, String, i32, i32), Object> = BTreeMap::new();
+        let mut overflow: BTreeMap<(&str, &str, i64, i64), Object> = BTreeMap::new();
         let cell = ((world.hx as i64 - world.lx as i64).max(world.hy as i64 - world.ly as i64)
             / 24)
             .max(1);
         let mut simplified = false;
-        // Reserve aggregation space; changed objects receive the first slots.
-        let direct = budget.saturating_sub(budget / 3).max(1);
-        for important in [true, false] {
+        let overflow_budget = budget / 3;
+        let direct = budget - overflow_budget;
+        // Preserve important physical geometry before spending slots on markers
+        // or static context. Die and other boundaries have their own outline pass.
+        for pass in [Priority::Physical, Priority::Animated, Priority::Background] {
             for (id, object) in scene.objects.iter() {
                 ensure!(alive(), "Seek superseded");
-                if !supported(object)
-                    || (scene.touched.contains(id) || motion.contains(id) || reveal.contains(id))
-                        != important
-                {
+                if !supported(object) || Priority::of(scene, motion, reveal, id, object) != pass {
                     continue;
                 }
+                if pass != Priority::Background
+                    && matches!(super::layer_focus::class(object), 2 | 3)
+                {
+                    let (lo, hi, _, _) = metadata.band(object);
+                    active_band =
+                        Some(active_band.map_or([lo, hi], |b| [b[0].min(lo), b[1].max(hi)]));
+                }
                 if instances.len() < direct {
-                    if important && matches!(super::layer_focus::class(object), 2 | 3) {
-                        let (lo, hi, _, _) = metadata.band(object);
-                        active_band =
-                            Some(active_band.map_or([lo, hi], |b| [b[0].min(lo), b[1].max(hi)]));
-                    }
                     instances.push(instance(
                         id,
                         object,
@@ -178,37 +189,33 @@ impl Scene3d {
                     )?);
                     ids.push(Some(id.clone()));
                 } else {
-                    ensure!(
-                        !important,
-                        "Too many animated objects for 3D GPU budget; use 2D for this sample"
-                    );
                     simplified = true;
-                    let b = metadata.rect(object.bbox)?;
-                    let key = (
-                        object.kind.clone(),
-                        object.layer.clone(),
-                        (i64::from(b.lx) / cell) as i32,
-                        (i64::from(b.ly) / cell) as i32,
-                    );
-                    if let Some(previous) = overflow.get_mut(&key) {
-                        previous.bbox = union(previous.bbox, object.bbox);
-                    } else {
-                        ensure!(
-                            overflow.len() < budget.saturating_sub(direct),
-                            "3D overview exceeds GPU budget; use 2D for this sample"
+                    if overflow_budget > 0 {
+                        let b = metadata.rect(object.bbox)?;
+                        let key = (
+                            object.kind.as_str(),
+                            object.layer.as_str(),
+                            i64::from(b.lx).div_euclid(cell),
+                            i64::from(b.ly).div_euclid(cell),
                         );
-                        overflow.insert(key, (**object).clone());
+                        if let Some(previous) = overflow.get_mut(&key) {
+                            previous.bbox = union(previous.bbox, object.bbox);
+                        } else if overflow.len() < overflow_budget {
+                            overflow.insert(key, (**object).clone());
+                        }
                     }
                 }
             }
         }
+        let static_motion = Motion::default();
+        let static_reveal = Reveal::default();
         for object in overflow.values() {
             instances.push(instance(
                 "",
                 object,
                 false,
-                &Motion::default(),
-                &Reveal::default(),
+                &static_motion,
+                &static_reveal,
                 &metadata,
             )?);
             ids.push(None);
@@ -229,6 +236,28 @@ impl Scene3d {
         })
     }
 }
+#[derive(PartialEq, Eq)]
+enum Priority {
+    Physical,
+    Animated,
+    Background,
+}
+
+impl Priority {
+    fn of(scene: &Scene, motion: &Motion, reveal: &Reveal, id: &str, object: &Object) -> Self {
+        if !(scene.touched.contains(id) || motion.contains(id) || reveal.contains(id)) {
+            Self::Background
+        } else if matches!(
+            object.kind.as_str(),
+            "macro" | "wire" | "via" | "pdn" | "route" | "route_patch"
+        ) {
+            Self::Physical
+        } else {
+            Self::Animated
+        }
+    }
+}
+
 fn supported(object: &Object) -> bool {
     object.attributes.get("placed").and_then(|v| v.as_bool()) != Some(false)
         && matches!(
@@ -371,6 +400,64 @@ mod tests {
         )
         .is_err());
     }
+    #[test]
+    fn important_objects_spill_within_budget_and_keep_the_active_band() {
+        let fixture = Fixture::new();
+        let mut metadata = Metadata::open(&fixture.open(), &|| true).unwrap();
+        metadata.layers = BTreeMap::from([
+            ("M1".into(), (1, LayerRole::Metal { level: 1 }, 1)),
+            ("M8".into(), (8, LayerRole::Metal { level: 8 }, 2)),
+        ]);
+        metadata.stack = chip_display::heuristic_layer_stack(metadata.layers.values().copied());
+        let metadata = Arc::new(metadata);
+        let objects = [
+            ("die", "die", "", [0, 0, 1000, 1000]),
+            ("a-pin", "pin", "M1", [10, 10, 20, 20]),
+            ("b-wire", "wire", "M1", [20, 20, 30, 30]),
+            ("c-macro", "macro", "", [40, 40, 50, 50]),
+            ("d-wire", "wire", "M8", [100, 100, 110, 110]),
+            ("e-wire", "wire", "M8", [120, 120, 130, 130]),
+            ("f-wire", "wire", "M8", [400, 400, 410, 410]),
+            ("g-static", "wire", "M1", [500, 500, 510, 510]),
+        ];
+        let mut scene = Scene::default();
+        for (id, kind, layer, bbox) in objects {
+            let object =
+                serde_json::from_value(json!({"kind":kind, "layer":layer, "bbox":bbox})).unwrap();
+            Arc::make_mut(&mut scene.objects).insert(id.into(), Arc::new(object));
+            if id != "g-static" {
+                Arc::make_mut(&mut scene.touched).insert(id.into());
+            }
+        }
+        let build = |budget| {
+            Scene3d::build(
+                &scene,
+                &Motion::default(),
+                &Reveal::default(),
+                metadata.clone(),
+                budget,
+                &|| true,
+            )
+            .unwrap()
+        };
+        let (lo, _, _, _) = metadata.band(&scene.objects["b-wire"]);
+        let (_, hi, _, _) = metadata.band(&scene.objects["d-wire"]);
+        let small = build(3);
+        assert!(small.simplified);
+        assert_eq!(small.instances.len(), 3);
+        assert_eq!(
+            small.ids,
+            [Some("b-wire".into()), Some("c-macro".into()), None]
+        );
+        assert_eq!(small.instances[2].rect_dbu, [100, 100, 130, 130]);
+        assert_eq!(small.active_band, Some([lo, hi]));
+        assert_eq!(small.boundaries[0].0, "die");
+
+        let empty = build(0);
+        assert!(empty.simplified && empty.instances.is_empty());
+        assert_eq!(empty.active_band, small.active_band);
+    }
+
     #[test]
     fn legacy_layer_heights_do_not_depend_on_current_revision_and_large_origins_are_safe() {
         let fixture = Fixture::new();

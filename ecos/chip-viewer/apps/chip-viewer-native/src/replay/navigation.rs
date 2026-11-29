@@ -1,7 +1,9 @@
 //! Timeline controls and exact navigation between recorded flow boundaries.
 use super::ReplayApp;
-use egui::{Color32, Pos2, Stroke, Ui};
+use egui::{Color32, Event, Key, Pos2, Stroke, Ui};
 use std::time::Instant;
+
+const SPEEDS: [f64; 8] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 32.0, 64.0];
 
 #[derive(Clone, Copy)]
 pub(super) enum Direction {
@@ -10,6 +12,99 @@ pub(super) enum Direction {
 }
 
 impl ReplayApp {
+    pub(super) fn keyboard_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let shortcuts = ctx.input(|input| {
+            input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        repeat,
+                        modifiers,
+                        ..
+                    } if !modifiers.alt
+                        && !modifiers.ctrl
+                        && !modifiers.command
+                        && (!repeat
+                            || matches!(
+                                key,
+                                Key::ArrowLeft
+                                    | Key::ArrowRight
+                                    | Key::Plus
+                                    | Key::Equals
+                                    | Key::Minus
+                            )) =>
+                    {
+                        Some((*key, modifiers.shift))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        for (key, shift) in shortcuts {
+            match key {
+                Key::ArrowLeft | Key::ArrowRight => {
+                    let direction = if key == Key::ArrowLeft {
+                        Direction::Previous
+                    } else {
+                        Direction::Next
+                    };
+                    if shift {
+                        self.navigate_step(direction);
+                    } else {
+                        self.navigate_subflow(direction);
+                    }
+                }
+                Key::Space => self.toggle_playback(),
+                Key::Home => {
+                    self.playing = false;
+                    self.select(0, 0.0, false);
+                }
+                Key::End => {
+                    self.playing = false;
+                    self.select(self.plans.len() - 1, self.total, true);
+                }
+                Key::Plus | Key::Equals => {
+                    if let Some(speed) = SPEEDS.into_iter().find(|speed| *speed > self.speed) {
+                        self.speed = speed;
+                    }
+                }
+                Key::Minus => {
+                    if let Some(speed) = SPEEDS.into_iter().rev().find(|speed| *speed < self.speed)
+                    {
+                        self.speed = speed;
+                    }
+                }
+                Key::F => self.fit_views(),
+                Key::Num3 => self.set_three_d(!self.view3d.enabled),
+                Key::Escape => {
+                    if self.analysis_open {
+                        self.analysis_open = false;
+                    } else {
+                        self.set_focus(None);
+                        self.selected_objects.clear();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn toggle_playback(&mut self) {
+        let playing = !self.playing || self.position >= self.total;
+        if self.position >= self.total {
+            self.select(0, 0.0, false);
+        }
+        self.navigation_node = None;
+        self.playing = playing;
+        self.tick = Instant::now();
+    }
+
     pub(super) fn navigate_step(&mut self, direction: Direction) {
         let step = match direction {
             Direction::Previous => self.step.saturating_sub(1),
@@ -98,12 +193,7 @@ impl ReplayApp {
             })
             .clicked()
         {
-            if self.position >= self.total {
-                self.select(0, 0.0, false);
-            }
-            self.navigation_node = None;
-            self.playing = !self.playing;
-            self.tick = Instant::now();
+            self.toggle_playback();
         }
         if icon(&mut controls, true, false, "Next subflow") {
             self.navigate_subflow(Direction::Next);
@@ -115,7 +205,7 @@ impl ReplayApp {
             egui::ComboBox::from_id_salt("speed")
                 .selected_text(format!("{}×", value))
                 .show_ui(ui, |ui| {
-                    for speed in [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 32.0, 64.0] {
+                    for speed in SPEEDS {
                         ui.selectable_value(value, speed, format!("{speed}×"));
                     }
                 })

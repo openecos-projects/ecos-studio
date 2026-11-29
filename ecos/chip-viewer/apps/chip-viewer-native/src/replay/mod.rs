@@ -23,6 +23,7 @@ mod canvas;
 mod caption;
 mod checklist;
 mod clock;
+mod clock_loader;
 mod dashboard;
 pub(crate) mod data;
 mod drc_review;
@@ -69,6 +70,7 @@ mod ui_validation;
 mod validation_tests;
 #[path = "canvas3d.rs"]
 mod view3d;
+mod viewport2d;
 mod widgets;
 use crate::replay::data::{read, Catalog, Recording};
 use crate::replay::maps::ReplayMaps;
@@ -100,6 +102,7 @@ pub struct ReplayApp {
     completion_node_selected: bool,
     recording: Option<Recording>,
     clock_overlay: crate::replay::clock::ClockOverlay,
+    clock_load: Option<clock_loader::ClockLoad>,
     clock_tree: Option<crate::clock_tree::ClockTreePanel>,
     checklist: Option<Result<crate::replay::checklist::Checklist, String>>,
     clock_tree_error: String,
@@ -109,6 +112,7 @@ pub struct ReplayApp {
     speed: f64,
     tick: Instant,
     zoom: f32,
+    pan_2d: [f64; 2],
     plans: Vec<StepPlan>,
     loading: loading::Progress,
     first_layout_loading: bool,
@@ -119,7 +123,7 @@ pub struct ReplayApp {
     loader: crate::replay::loader::Loader,
     pending: Option<(u64, usize, Option<usize>)>,
     #[cfg(test)]
-    prepare_timings_ms: [f64; 4],
+    prepare_timings_ms: [f64; 3],
     checked: Instant,
     maps: ReplayMaps,
     analysis: crate::replay::analysis::ReplayAnalysis,
@@ -252,6 +256,7 @@ impl ReplayApp {
             completion_node_selected: false,
             recording: None,
             clock_overlay: Default::default(),
+            clock_load: None,
             clock_tree: None,
             checklist: None,
             clock_tree_error: String::new(),
@@ -261,6 +266,7 @@ impl ReplayApp {
             speed: 1.0,
             tick: Instant::now(),
             zoom: 0.82,
+            pan_2d: [0.0; 2],
             plans: Vec::new(),
             preparation,
             loading,
@@ -271,7 +277,7 @@ impl ReplayApp {
             loader: Default::default(),
             pending: None,
             #[cfg(test)]
-            prepare_timings_ms: [0.0; 4],
+            prepare_timings_ms: [0.0; 3],
             checked: Instant::now(),
             maps: ReplayMaps::default(),
             analysis: Default::default(),
@@ -472,7 +478,9 @@ impl eframe::App for ReplayApp {
                 }
             }
         }
+        self.poll_clock_overlay(ctx);
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        self.keyboard_shortcuts(ctx);
         if self.playing {
             self.advance_playback(delta);
             ctx.request_repaint();
@@ -485,7 +493,7 @@ impl eframe::App for ReplayApp {
                     self.set_three_d(enabled);
                 }
                 if ui.button("Fit").clicked() {
-                    self.zoom = 1.0;
+                    self.fit_views();
                 }
                 if !self.view3d.enabled && !self.view3d.error.is_empty() {
                     ui.small(&self.view3d.error);

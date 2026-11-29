@@ -3,9 +3,25 @@ use super::ReplayApp;
 use crate::clock_tree::LayoutTarget;
 
 impl ReplayApp {
+    pub(super) fn set_focus(&mut self, focus: Option<[i64; 4]>) {
+        self.focus = focus;
+        self.pan_2d = [0.0; 2];
+    }
+
+    pub(super) fn fit_2d(&mut self) {
+        self.zoom = 1.0;
+        self.set_focus(None);
+        self.selected_objects.clear();
+    }
+
+    pub(super) fn fit_views(&mut self) {
+        self.fit_2d();
+        self.view3d.fit_requested = true;
+    }
+
     pub(super) fn focus_bounds(&mut self, [lx, ly, hx, hy]: [i64; 4]) {
         let margin = ((hx - lx).max(hy - ly) / 4).max(1000);
-        self.focus = Some([lx - margin, ly - margin, hx + margin, hy + margin]);
+        self.set_focus(Some([lx - margin, ly - margin, hx + margin, hy + margin]));
         self.zoom = 1.0;
         self.playing = false;
     }
@@ -55,11 +71,8 @@ impl ReplayApp {
                 });
             }
         }
-        if let Some([lx, ly, hx, hy]) = bounds.or_else(|| point.map(|[x, y]| [x, y, x, y])) {
-            let margin = ((hx - lx).max(hy - ly) / 4).max(1000);
-            self.focus = Some([lx - margin, ly - margin, hx + margin, hy + margin]);
-            self.zoom = 1.0;
-            self.playing = false;
+        if let Some(bounds) = bounds.or_else(|| point.map(|[x, y]| [x, y, x, y])) {
+            self.focus_bounds(bounds);
         }
     }
 }

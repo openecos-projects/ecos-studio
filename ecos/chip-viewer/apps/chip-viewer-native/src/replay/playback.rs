@@ -10,6 +10,7 @@ impl ReplayApp {
         self.view3d.scene = None;
         self.loader.cancel();
         self.pending = None;
+        self.clock_load = None;
         self.motion.clear();
         self.reveal.clear();
         self.active_clip = None;
@@ -92,7 +93,7 @@ impl ReplayApp {
             self.loader.cancel();
             self.pending = None;
             self.step = step;
-            self.focus = None;
+            self.set_focus(None);
             self.selected_objects.clear();
             self.clear_animation();
             self.clock_tree = None;
@@ -183,7 +184,16 @@ impl ReplayApp {
         if self.pending.is_some() {
             return;
         }
-        if self.complete && self.error.is_empty() && self.checklist.is_none() {
+        if self.complete {
+            self.refresh_complete_state();
+        }
+    }
+
+    fn refresh_complete_state(&mut self) {
+        let step = self.step;
+        let completion_node = self.completion_node_selected;
+        let local = self.position - self.starts[step];
+        if self.error.is_empty() && self.checklist.is_none() {
             self.checklist = self.recording.as_ref().map(|recording| {
                 crate::replay::checklist::Checklist::from_recording(
                     recording,
@@ -193,35 +203,29 @@ impl ReplayApp {
                 .map_err(|error| error.to_string())
             });
         }
-        if self.complete {
-            let hold = if completion_node {
-                0.0
-            } else {
-                local - self.plans[step].process_seconds
-            };
-            if let Some(recording) = &self.recording {
-                self.analysis.resolve(&recording.scene);
-            }
-            self.analysis.clear();
-            if hold >= RESULT_SECONDS && self.maps.len() + self.analysis.len() > 0 {
-                let index = ((hold - RESULT_SECONDS) / MAP_SECONDS) as usize;
-                if index < self.maps.len() {
-                    self.maps.select(index);
-                } else {
-                    self.maps.clear_selection();
-                    self.analysis.auto_select_time(
-                        hold - RESULT_SECONDS - self.maps.len() as f64 * MAP_SECONDS,
-                    );
-                }
+        let hold = if completion_node {
+            0.0
+        } else {
+            local - self.plans[step].process_seconds
+        };
+        if let Some(recording) = &self.recording {
+            self.analysis.resolve(&recording.scene);
+        }
+        self.analysis.clear();
+        if hold >= RESULT_SECONDS && self.maps.len() + self.analysis.len() > 0 {
+            let index = ((hold - RESULT_SECONDS) / MAP_SECONDS) as usize;
+            if index < self.maps.len() {
+                self.maps.select(index);
             } else {
                 self.maps.clear_selection();
-                if completion_node && self.catalog.steps[step].name.eq_ignore_ascii_case("drc") {
-                    self.analysis.show_drc_result();
-                }
+                self.analysis
+                    .auto_select_time(hold - RESULT_SECONDS - self.maps.len() as f64 * MAP_SECONDS);
             }
         } else {
             self.maps.clear_selection();
-            self.analysis.clear();
+            if completion_node && self.catalog.steps[step].name.eq_ignore_ascii_case("drc") {
+                self.analysis.show_drc_result();
+            }
         }
     }
 
@@ -268,14 +272,28 @@ impl ReplayApp {
             return Ok(());
         }
         let kind = clip.map_or(Kind::Hold, |index| self.plans[self.step].clips[index].kind);
+        let results = self.complete && !self.clock_tree_attempted;
+        // The final hold has already prepared the static geometry. Completion
+        // only needs the result sidecars when the displayed revision matches.
+        let reuse_frame = results
+            && !exact
+            && self.pending.is_none()
+            && !self.view3d.needs_prepare
+            && (!self.view3d.enabled || self.view3d.scene.is_some())
+            && recording.scene.revision == Some(frame)
+            && self
+                .active_clip
+                .is_none_or(|index| self.plans[self.step].clips[index].kind == Kind::Hold);
         let token = self.loader.submit(crate::replay::loader::Request {
+            step: self.step,
             workspace: self.catalog.workspace.clone(),
             manifest: self.catalog.steps[self.step].manifest.clone().unwrap(),
             attempt: recording.manifest.attempt_id.clone(),
             frame,
             kind,
             animate: self.smooth && !exact && clip.is_some(),
-            results: self.complete && !self.clock_tree_attempted,
+            results,
+            reuse_frame,
             three_d_budget: self.view3d.enabled.then_some(self.view3d.budget),
         })?;
         self.pending = Some((token, frame, clip));
@@ -312,15 +330,8 @@ impl ReplayApp {
             self.pending = None;
             match reply.result {
                 Ok(prepared) => {
-                    self.canvas_cache = Default::default();
                     let crate::replay::loader::Prepared {
-                        scene,
-                        three_d,
-                        mut route_overlay,
-                        motion,
-                        reveal,
-                        index,
-                        logic,
+                        frame,
                         results,
                         #[cfg(test)]
                         timings_ms,
@@ -329,11 +340,22 @@ impl ReplayApp {
                     {
                         self.prepare_timings_ms = timings_ms;
                     }
-                    self.view3d.accept(three_d);
-                    route_overlay.inherit_selection(&self.route_overlay);
-                    self.route_overlay = route_overlay;
-                    self.logic = logic;
+                    if let Some(frame) = frame {
+                        self.canvas_cache = Default::default();
+                        self.view3d.accept(frame.three_d);
+                        let mut route_overlay = frame.route_overlay;
+                        route_overlay.inherit_selection(&self.route_overlay);
+                        self.route_overlay = route_overlay;
+                        self.logic = frame.logic;
+                        if let Some(recording) = &mut self.recording {
+                            recording.scene = frame.scene;
+                        }
+                        self.scene_index = frame.index;
+                        self.motion = frame.motion;
+                        self.reveal = frame.reveal;
+                    }
                     if let Some(results) = results {
+                        self.clock_load = results.clock_load;
                         self.clock_overlay = results.clock_overlay;
                         self.maps = results.maps;
                         self.analysis = results.analysis;
@@ -343,16 +365,10 @@ impl ReplayApp {
                             Err(error) => self.clock_tree_error = error,
                         }
                     }
-                    if let Some(recording) = &mut self.recording {
-                        recording.scene = scene;
-                    }
-                    self.scene_index = index;
-                    self.motion = motion;
-                    self.reveal = reveal;
                     self.active_clip = clip;
                     self.update_progress(self.position - self.starts[self.step]);
                     if self.complete {
-                        self.select(self.step, self.position, self.completion_node_selected);
+                        self.refresh_complete_state();
                     }
                 }
                 Err(error) => {

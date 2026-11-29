@@ -3,6 +3,7 @@ use super::{
     data::Recording,
     index::SceneIndex,
     layer_focus::{self, RoutingLayer, Style, Transition},
+    viewport2d::Viewport2d,
 };
 use chipgeom_format::replay_analysis::Item;
 use egui::{Color32, Pos2, Rect, Stroke};
@@ -16,13 +17,40 @@ pub struct Scan {
     pub restoring: bool,
 }
 
+impl Scan {
+    pub(super) fn glare_reduction(self) -> f32 {
+        let fraction = if self.restoring {
+            1.0 - self.transition.fraction
+        } else if self.layer == 0 {
+            self.transition.fraction
+        } else {
+            1.0
+        };
+        0.30 * fraction
+    }
+}
+
+impl super::ReplayApp {
+    pub(super) fn drc_scan_3d(&self) -> Option<Scan> {
+        if self.view3d.auto_layers
+            && self.complete
+            && self.pending.is_none()
+            && !self.completion_node_selected
+        {
+            self.analysis.drc_scan()
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct DrcReview {
     pub layers: Vec<RoutingLayer>,
     mesh: RefCell<Option<LayerMesh>>,
 }
 struct LayerMesh {
-    key: (usize, Rect, [i64; 4]),
+    key: (usize, Viewport2d),
     mesh: Arc<egui::Mesh>,
     limited: bool,
 }
@@ -56,9 +84,10 @@ impl DrcReview {
         } else {
             self.layers[index - 1].z1 + 0.01
         };
+        const BELOW_SCAN: f32 = 0.12;
         let focused = Style {
-            classes: [0.3, 0.15, 1.0, 1.0],
-            band: [lower, layer.z1, 0.18, 0.0],
+            classes: [0.25, 0.12, 1.0, 1.0],
+            band: [lower, layer.z1, BELOW_SCAN, 0.0],
         };
         if seconds >= sweep {
             return Some(Scan {
@@ -85,7 +114,7 @@ impl DrcReview {
                         self.layers[index - 2].z1 + 0.01
                     },
                     prior.z1,
-                    0.18,
+                    BELOW_SCAN,
                     0.0,
                 ],
             }
@@ -154,25 +183,24 @@ impl DrcReview {
         }
     }
 
-    pub fn paint_2d(
+    pub(super) fn paint_2d(
         &self,
         painter: &egui::Painter,
-        project: &impl Fn(i64, i64) -> Pos2,
+        transform: Viewport2d,
         scene: &SceneIndex,
-        viewport: [i64; 4],
         scan: Scan,
     ) {
         if scan.restoring {
             return;
         }
         let layer = &self.layers[scan.layer];
-        let key = (scan.layer, painter.clip_rect(), viewport);
+        let key = (scan.layer, transform);
         let mut cached = self.mesh.borrow_mut();
         if cached.as_ref().is_none_or(|m| m.key != key) {
             let mut mesh = egui::Mesh::default();
             let mut count = 0;
             let numeric = layer.id.to_string();
-            for (_, object) in scene.visible(viewport).filter(|(_, o)| {
+            for (_, object) in scene.visible(transform.bounds()).filter(|(_, o)| {
                 (o.layer == layer.name || o.layer == numeric)
                     && matches!(layer_focus::class(o), 2 | 3)
             }) {
@@ -180,7 +208,10 @@ impl DrcReview {
                     break;
                 }
                 let b = object.bbox;
-                let r = Rect::from_two_pos(project(b[0], b[1]), project(b[2], b[3]));
+                let r = Rect::from_two_pos(
+                    transform.project(b[0], b[1]),
+                    transform.project(b[2], b[3]),
+                );
                 mesh.add_colored_rect(r.expand(0.35), Color32::from_rgb(89, 204, 232));
                 count += 1;
             }
