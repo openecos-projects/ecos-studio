@@ -57,18 +57,13 @@ import { parseMacroLocationTcl } from './chipViewerMacroLocationTcl'
 import { buildReplayCatalog } from './replayService'
 import { ReplayLoadingSession } from './replayLoadingSession'
 import {
-  assertContainedPath,
-  parseGeometryManifestText,
-  resolveManifestPath,
-} from './chipViewer/chipViewerManifest'
-import {
-  ChipViewerSnapshotResolver,
-  isDefViewStep,
-  snapshotPaths,
-  type SnapshotInputs,
-} from './chipViewer/chipViewerSnapshotInputs'
-import { ChipViewerSessions } from './chipViewer/chipViewerSessions'
-import type { ViewerServerFactory } from './chipViewer/chipViewerProcessRegistry'
+  EccdbMacroSourceUnavailable,
+  findEccdbSnapshot,
+  readEccdbMacroSource,
+  resolveSnapshotFile,
+  validateEccdbSnapshot,
+} from './eccdbSnapshotReader'
+import { parseExportedMacroStaging } from './chipViewerMacroStagingExport'
 
 const BUILD_HINT =
   'Build them with: cd ecos/chip-viewer && cargo build --release -p chip-viewer-native; then build the ECC CLI package.'
@@ -259,6 +254,25 @@ export interface ChipViewerServiceOptions {
   }
 }
 
+interface SnapshotInputs {
+  antennaDataPath?: string
+  dbPath: string
+  defPath: string
+  drcDataPath?: string
+  drcStatisPath?: string
+  eccdbPath?: string
+  editCommandDirectory: string
+  editResultDirectory: string
+  gdsPath: string
+  imagePath: string
+  lvsDataPath?: string
+  manifestPath: string
+  mapRootPath?: string
+  viewStep?: string
+  staFeatureDirPath?: string
+  workspaceStepDirectory: string
+}
+
 type ChipViewerMode = NonNullable<ChipViewerOpenRequest['mode']>
 
 type MacroStagingResult = { path: string } | { warning: string }
@@ -325,17 +339,6 @@ function defaultWatchDirectory(
 
 function executableName(baseName: string, platform: NodeJS.Platform): string {
   return platform === 'win32' ? `${baseName}.exe` : baseName
-}
-
-function packagedRuntimePayloadPaths(
-  binaryDir: string,
-  platform: NodeJS.Platform,
-): string[] {
-  if (platform !== 'linux') {
-    return []
-  }
-  const eccToolsPackageDir = join(binaryDir, '_internal', 'ecc_tools_bin')
-  return [eccToolsPackageDir, join(eccToolsPackageDir, 'lib')]
 }
 
 function ancestorPaths(startPath: string, maxDepth = 12): string[] {
@@ -791,16 +794,16 @@ export class ChipViewerService {
       }
     }
     const defView = isDefViewStep(step)
-    const editDomain = mode === 'view' ? 'none' : resolveChipViewerEditDomain(step, mode)
-    const snapshotInputs = await this.snapshotResolver.resolveSaved(
-      projectPath,
-      step,
-      'view',
-    )
+    if (defView && mode === 'edit') {
+      throw new Error('DEF View is read-only and cannot be opened in edit mode.')
+    }
+    const snapshotInputs = defView
+      ? await this.resolveDefViewSnapshotInputs(projectPath)
+      : await this.resolveSnapshotInputs(projectPath, step, mode)
+    await this.requireSavedGeometry(snapshotInputs, step, projectPath)
     const { viewerPath, env, repoRoot } = await this.prepareViewer()
 
-    let handleEdit: ViewerEditHandler | undefined
-    let viewerManifestPath = snapshotInputs.manifestPath
+    let viewerManifestPath = snapshotInputs.eccdbPath ?? snapshotInputs.manifestPath
     let editCommandDirectory: string | undefined
     let editResultDirectory: string | undefined
     let layoutEdit: LayoutEditContext | undefined
@@ -811,7 +814,8 @@ export class ChipViewerService {
       layoutEdit = await this.beginLayoutEdit(
         projectPath,
         step,
-        snapshotInputs.manifestPath,
+        viewerManifestPath,
+        snapshotInputs.eccdbPath === undefined,
       )
       // Only the legacy placement RPC invokes layout-image directly.
       const eccPath = layoutEdit.legacyRpc ? this.resolveBinary('ecc', env, repoRoot) : ''
@@ -861,7 +865,15 @@ export class ChipViewerService {
       handleEdit = this.editIpcHandler({ eccPath, env }, viewerSnapshotInputs, layoutEdit)
     }
 
-    const viewerArgs = ['--manifest', viewerManifestPath, '--mode', mode]
+    const viewerArgs = [
+      snapshotInputs.eccdbPath ? '--eccdb' : '--manifest',
+      viewerManifestPath,
+      '--mode',
+      mode,
+    ]
+    if (snapshotInputs.drcDataPath) {
+      viewerArgs.push('--drc-data', snapshotInputs.drcDataPath)
+    }
     if (snapshotInputs.drcStatisPath) {
       viewerArgs.push('--drc-statis', snapshotInputs.drcStatisPath)
     }
@@ -1089,6 +1101,169 @@ export class ChipViewerService {
     return `${resolve(projectPath)}\u0000${step.trim()}`
   }
 
+  private async resolveSnapshotInputs(
+    projectPath: string,
+    step: string,
+    mode: ChipViewerMode,
+  ): Promise<SnapshotInputs> {
+    const layoutInfo = await this.workspaceResourceService.resolveStepInfo({
+      id: 'layout',
+      step,
+    })
+    const dbPath = readStringInfo(layoutInfo, 'db')
+    const defPath = readStringInfo(layoutInfo, 'def')
+    const gdsPath = readStringInfo(layoutInfo, 'gds')
+    const imagePath = readStringInfo(layoutInfo, 'image')
+    const stepLabel = layoutInfo.step || step
+    if (layoutInfo.response === 'error') {
+      throw new Error(
+        `Workspace step ${stepLabel} layout resources are unavailable.${workspaceStepDetails(layoutInfo)}`,
+      )
+    }
+    const declaredManifest = readStringInfo(layoutInfo, 'geometryManifest')
+    const outputFile = defPath || imagePath || gdsPath || dbPath
+    const manifestPath =
+      declaredManifest ||
+      (outputFile && join(dirname(outputFile), 'geometry', 'geometry.manifest'))
+    if (manifestPath) {
+      await assertContainedPath(
+        projectPath,
+        manifestPath,
+        this.realPath,
+        'Geometry manifest',
+      )
+    }
+    const viewManifest =
+      mode === 'view' && manifestPath && this.fileExists(manifestPath)
+        ? manifestPath
+        : null
+
+    const outputDirectory = viewManifest
+      ? dirname(dirname(viewManifest))
+      : outputFile && dirname(outputFile)
+    const eccdbPath = outputDirectory
+      ? await findEccdbSnapshot(outputDirectory, projectPath)
+      : undefined
+    if (
+      !eccdbPath &&
+      layoutInfo.response === 'missing' &&
+      !viewManifest &&
+      (!defPath || layoutInfo.missing.includes(defPath))
+    ) {
+      throw new Error(
+        `Workspace step ${stepLabel} layout resources are missing.${workspaceStepDetails(layoutInfo)}`,
+      )
+    }
+
+    if (!defPath && !viewManifest && !eccdbPath) {
+      throw new Error(`Workspace step ${step} does not expose an output DEF.`)
+    }
+    if (!dbPath && !viewManifest && !eccdbPath) {
+      throw new Error(`Workspace step ${step} does not expose an output DB path.`)
+    }
+    if (!gdsPath && !viewManifest && !eccdbPath) {
+      throw new Error(`Workspace step ${step} does not expose an output GDS path.`)
+    }
+    if (!imagePath && !viewManifest && !eccdbPath) {
+      throw new Error(`Workspace step ${step} does not expose an output image path.`)
+    }
+    for (const [label, path] of [
+      ['DEF', defPath],
+      ['DB', dbPath],
+      ['GDS', gdsPath],
+      ['image', imagePath],
+    ] as const) {
+      if (path) {
+        await assertContainedPath(
+          projectPath,
+          path,
+          this.realPath,
+          `Workspace step ${label}`,
+        )
+      }
+    }
+    if (!eccdbPath && !viewManifest && defPath && !this.fileExists(defPath)) {
+      throw new Error(`Workspace step DEF does not exist: ${defPath}`)
+    }
+
+    if (!outputDirectory)
+      throw new Error(`Workspace step ${step} has no output directory.`)
+    const workspaceStepDirectory = dirname(outputDirectory)
+    await assertContainedPath(
+      projectPath,
+      workspaceStepDirectory,
+      this.realPath,
+      'Workspace step directory',
+    )
+    // Geometry is atomically replaced by ECC flow step runs. Keep the live
+    // command/result transport outside that published artifact tree.
+    const editDirectory = join(workspaceStepDirectory, '.chip-viewer', 'layout-edit')
+    const drcStatisPath = join(workspaceStepDirectory, 'analysis', 'drc_statis.csv')
+    const mapRootPath = join(workspaceStepDirectory, 'feature')
+    await assertContainedPath(
+      projectPath,
+      mapRootPath,
+      this.realPath,
+      'Step feature directory',
+    )
+    const isAntennaStep = isAntennaWorkspaceStep(step, stepLabel, workspaceStepDirectory)
+    const antennaDataPath = isAntennaStep
+      ? ([
+          readStringInfo(layoutInfo, 'antenna'),
+          join(mapRootPath, 'antenna_check.step.json'),
+          join(mapRootPath, 'antennaCheck.step.json'),
+        ].find(
+          (candidate) =>
+            candidate &&
+            isPathInside(projectPath, candidate) &&
+            this.fileExists(candidate),
+        ) ?? undefined)
+      : undefined
+    const isDrcStep = isDrcWorkspaceStep(step, stepLabel, workspaceStepDirectory)
+    const lvsDataPath = join(workspaceStepDirectory, 'feature', 'lvs.step.json')
+    const isLvsStep = isLvsWorkspaceStep(step, stepLabel, workspaceStepDirectory)
+    const staFeatureDirPath = join(workspaceStepDirectory, 'feature')
+    const isStaStep = isStaWorkspaceStep(step, stepLabel, workspaceStepDirectory)
+
+    return {
+      antennaDataPath,
+      dbPath: dbPath ?? '',
+      defPath: defPath ?? '',
+      eccdbPath,
+      drcStatisPath:
+        isDrcStep && this.fileExists(drcStatisPath) ? drcStatisPath : undefined,
+      editCommandDirectory: join(editDirectory, 'commands'),
+      editResultDirectory: join(editDirectory, 'results'),
+      gdsPath: gdsPath ?? '',
+      imagePath: imagePath ?? '',
+      lvsDataPath: isLvsStep && this.fileExists(lvsDataPath) ? lvsDataPath : undefined,
+      manifestPath: manifestPath!,
+      mapRootPath: (await hasStepMapData(mapRootPath)) ? mapRootPath : undefined,
+      staFeatureDirPath:
+        isStaStep && this.fileExists(staFeatureDirPath) ? staFeatureDirPath : undefined,
+      workspaceStepDirectory,
+    }
+  }
+
+  private async resolveDefViewSnapshotInputs(
+    projectPath: string,
+  ): Promise<SnapshotInputs> {
+    const workspaceStepDirectory = join(projectPath, DEF_VIEW_STEP)
+    const outputDirectory = join(workspaceStepDirectory, 'output')
+    const editDirectory = join(workspaceStepDirectory, '.chip-viewer', 'layout-edit')
+    return {
+      dbPath: join(outputDirectory, 'defview_db'),
+      defPath: join(outputDirectory, 'defview.def'),
+      eccdbPath: await findEccdbSnapshot(outputDirectory, projectPath),
+      editCommandDirectory: join(editDirectory, 'commands'),
+      editResultDirectory: join(editDirectory, 'results'),
+      gdsPath: join(outputDirectory, 'defview.gds'),
+      imagePath: join(outputDirectory, 'defview.png'),
+      manifestPath: join(outputDirectory, 'geometry', 'geometry.manifest'),
+      workspaceStepDirectory,
+    }
+  }
+
   private async launchViewer(
     viewerPath: string,
     env: NodeJS.ProcessEnv,
@@ -1234,6 +1409,7 @@ export class ChipViewerService {
     projectPath: string,
     step: string,
     geometryManifestPath: string,
+    allowLegacyRpc: boolean,
   ): Promise<LayoutEditContext> {
     if (!this.layoutEditRuntime) {
       throw new Error('ECC layout edit runtime is not configured')
@@ -1242,7 +1418,7 @@ export class ChipViewerService {
       directory: projectPath,
     })
     const legacyBegin = this.layoutEditRuntime.layoutEditBegin
-    if (legacyBegin && resolveChipViewerEditDomain(step) === 'macro') {
+    if (allowLegacyRpc && legacyBegin) {
       const editSession = await legacyBegin({
         step,
         workspaceHandle: workspace.workspaceHandle,
@@ -1317,41 +1493,10 @@ export class ChipViewerService {
     layoutEdit: LayoutEditContext,
   ): Promise<MacroStagingResult> {
     try {
-      await assertContainedPath(
-        layoutEdit.projectPath,
-        layoutEdit.geometryManifestPath,
-        this.realPath,
-        'Geometry manifest',
+      const { defComponents, manifest } = await this.readMacroStaging(
+        snapshotInputs,
+        layoutEdit,
       )
-      const manifestValues = parseGeometryManifestText(
-        await this.readTextFile(layoutEdit.geometryManifestPath),
-      )
-      const mastersKey = manifestValues.get('masters')
-      if (!mastersKey) {
-        throw new Error('geometry manifest is missing the masters side file')
-      }
-      const mastersPath = await resolveManifestPath(
-        layoutEdit.geometryManifestPath,
-        mastersKey,
-        this.realPath,
-      )
-      const defComponents = await readDefComponents(
-        snapshotInputs.defPath,
-        this.readBinaryFile,
-      )
-      const macroLocationPath = join(
-        layoutEdit.projectPath,
-        'config',
-        'macro_location.tcl',
-      )
-      const savedPlacements = this.fileExists(macroLocationPath)
-        ? parseMacroLocationTcl(await this.readTextFile(macroLocationPath))
-        : []
-      const manifest = buildMacroStagingManifest({
-        defComponents,
-        mastersText: await this.readTextFile(mastersPath),
-        savedPlacements,
-      })
       const stagingPath = join(snapshotInputs.editCommandDirectory, 'macro-staging.json')
       const temporaryPath = `${stagingPath}.tmp`
       await this.writeTextFile(temporaryPath, serializeMacroStagingManifest(manifest))
@@ -1364,6 +1509,65 @@ export class ChipViewerService {
       return {
         warning: `Macro placement data could not be prepared (${message}); the viewer opened in move-only mode.`,
       }
+    }
+  }
+
+  private async readMacroStaging(snapshot: SnapshotInputs, edit: LayoutEditContext) {
+    const macroLocationPath = join(edit.projectPath, 'config', 'macro_location.tcl')
+    const savedPlacements = this.fileExists(macroLocationPath)
+      ? parseMacroLocationTcl(await this.readTextFile(macroLocationPath))
+      : []
+    if (snapshot.eccdbPath) {
+      const readDef = this.fileExists(snapshot.defPath)
+        ? async () =>
+            readDefComponents(
+              await resolveSnapshotFile(snapshot.defPath, edit.projectPath),
+              this.readBinaryFile,
+            )
+        : undefined
+      try {
+        const source = await readEccdbMacroSource(snapshot.eccdbPath, readDef)
+        return {
+          defComponents: source.defComponents,
+          manifest: buildMacroStagingManifest({ ...source, savedPlacements }),
+        }
+      } catch (error) {
+        if (!(error instanceof EccdbMacroSourceUnavailable)) throw error
+        const exportPath = join(
+          snapshot.workspaceStepDirectory,
+          'output',
+          'macro-staging.json',
+        )
+        if (this.fileExists(exportPath)) {
+          return parseExportedMacroStaging(
+            await this.readTextFile(
+              await resolveSnapshotFile(exportPath, edit.projectPath),
+            ),
+          )
+        }
+        if (!readDef || !this.fileExists(snapshot.manifestPath)) throw error
+      }
+    }
+
+    const manifestPath = snapshot.eccdbPath ? snapshot.manifestPath : edit.geometryManifestPath
+    await assertContainedPath(edit.projectPath, manifestPath, this.realPath, 'Geometry manifest')
+    const manifestValues = parseGeometryManifestText(
+      await this.readTextFile(manifestPath),
+    )
+    const mastersKey = manifestValues.get('masters')
+    if (!mastersKey) throw new Error('geometry manifest is missing the masters side file')
+    const mastersPath = await resolveManifestPath(manifestPath, mastersKey, this.realPath)
+    const defComponents = await readDefComponents(
+      snapshot.defPath,
+      this.readBinaryFile,
+    )
+    return {
+      defComponents,
+      manifest: buildMacroStagingManifest({
+        defComponents,
+        mastersText: await this.readTextFile(mastersPath),
+        savedPlacements,
+      }),
     }
   }
 
@@ -2234,16 +2438,14 @@ export class ChipViewerService {
   }
 
   private resolveCommandFromPath(command: string, env: NodeJS.ProcessEnv): string | null {
-    const pathValue = env.PATH ?? ''
+    const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path')
+    const pathValue = pathKey ? (env[pathKey] ?? '') : ''
     const separator = this.platform === 'win32' ? ';' : ':'
 
     for (const directory of pathValue.split(separator).filter(Boolean)) {
       const commandPath = join(directory, executableName(command, this.platform))
-      if (this.fileExists(commandPath)) {
-        return commandPath
-      }
+      if (this.fileExists(commandPath)) return commandPath
     }
-
     return null
   }
 
@@ -2257,5 +2459,129 @@ export class ChipViewerService {
     }
 
     return null
+  }
+
+  private async findInvalidSnapshotManifest(
+    manifestPath: string,
+    requireDrc: boolean = false,
+  ): Promise<string | null> {
+    let values: Map<string, string>
+    try {
+      values = parseGeometryManifestText(await this.readTextFile(manifestPath))
+    } catch (error) {
+      return `manifest cannot be read: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    }
+
+    if (values.size === 0) {
+      return `manifest has no key/value entries: ${manifestPath}`
+    }
+
+    const schemaVersion = values.get('schema_version')
+    if (schemaVersion === undefined || schemaVersion.length === 0) {
+      return 'manifest is missing schema_version'
+    }
+    if (!/^[0-9]+$/.test(schemaVersion)) {
+      return `manifest schema_version is not a non-negative integer: ${schemaVersion}`
+    }
+    if (Number(schemaVersion) !== GEOMETRY_SCHEMA_VERSION) {
+      return `manifest schema_version ${schemaVersion} is unsupported; expected ${GEOMETRY_SCHEMA_VERSION}`
+    }
+
+    if (requireDrc && !values.get('drc')) {
+      return 'manifest is missing drc'
+    }
+
+    for (const key of REQUIRED_GEOMETRY_MANIFEST_NUMBER_KEYS) {
+      const invalidNumber = invalidManifestNumber(values, key)
+      if (invalidNumber) {
+        return invalidNumber
+      }
+    }
+    for (const key of OPTIONAL_GEOMETRY_MANIFEST_NUMBER_KEYS) {
+      if (!values.has(key)) {
+        continue
+      }
+      const invalidNumber = invalidManifestNumber(values, key)
+      if (invalidNumber) {
+        return invalidNumber
+      }
+    }
+
+    for (const key of [
+      ...REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS,
+      ...OPTIONAL_GEOMETRY_MANIFEST_FILE_KEYS,
+    ]) {
+      const value = values.get(key)
+      if (!value) {
+        if (REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS.some((required) => required === key)) {
+          return `manifest is missing ${key}`
+        }
+        continue
+      }
+      try {
+        const path = await resolveManifestPath(manifestPath, value, this.realPath)
+        if (!this.fileExists(path)) {
+          return `manifest ${key} file does not exist: ${path}`
+        }
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+    }
+
+    return null
+  }
+
+  private async requireSavedGeometry(
+    snapshotInputs: SnapshotInputs,
+    step: string,
+    projectPath: string,
+  ): Promise<void> {
+    const unavailable = (reason: string): never => {
+      throw new Error(
+        `No saved layout data is available for ${step}: ${reason}. Run this step again to generate layout data before opening Chip Viewer.`,
+      )
+    }
+
+    const requireDrc = isDrcWorkspaceStep(
+      step,
+      step,
+      snapshotInputs.workspaceStepDirectory,
+    )
+    if (snapshotInputs.eccdbPath) {
+      const { hasDrc } = await validateEccdbSnapshot(snapshotInputs.eccdbPath).catch(
+        (error: unknown) =>
+          unavailable(error instanceof Error ? error.message : String(error)),
+      )
+      if (requireDrc && !hasDrc) {
+        const sidecar = join(
+          snapshotInputs.workspaceStepDirectory,
+          'feature',
+          'drc.step.json',
+        )
+        if (!this.fileExists(sidecar)) unavailable('EccDB snapshot is missing DRC data')
+        snapshotInputs.drcDataPath = await resolveSnapshotFile(sidecar, projectPath)
+      }
+      return
+    }
+
+    await assertContainedPath(
+      projectPath,
+      snapshotInputs.manifestPath,
+      this.realPath,
+      'Geometry manifest',
+    )
+    if (!this.fileExists(snapshotInputs.manifestPath)) {
+      unavailable('geometry manifest is missing')
+    }
+
+    const invalidManifest = await this.findInvalidSnapshotManifest(
+      snapshotInputs.manifestPath,
+      requireDrc,
+    )
+    if (invalidManifest) {
+      unavailable(invalidManifest)
+    }
   }
 }
