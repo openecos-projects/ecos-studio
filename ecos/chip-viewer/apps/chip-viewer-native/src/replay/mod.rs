@@ -407,7 +407,7 @@ impl eframe::App for ReplayApp {
             ctx.request_repaint();
         }
         self.command_header(ctx);
-        self.transport(ctx);
+        self.transport_panel(ctx);
         self.update_completion_results(ctx);
         self.telemetry_drawer(ctx);
         let display = egui::CentralPanel::default()

@@ -2,7 +2,7 @@
 use super::{console_style::*, layout::ViewMode, step_kind, Catalog, PlaybackMode, ReplayApp};
 use egui::{pos2, vec2, Align, Color32, Layout, Rect, RichText, Ui, UiBuilder};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Chapter {
     Rtl,
     Floorplan,
@@ -27,7 +27,7 @@ impl Chapter {
             Self::Rtl => "RTL",
             Self::Floorplan => "Floorplan",
             Self::Placement => "Placement",
-            Self::Clock => "Clock",
+            Self::Clock => "Clock & Opt",
             Self::Routing => "Routing",
             Self::Signoff => "Signoff",
         }
@@ -48,9 +48,10 @@ impl Chapter {
         Some(match step_kind(name).as_str() {
             "synthesis" => Self::Rtl,
             "prefloorplan" | "macroplacement" | "postfloorplan" | "pdn" => Self::Floorplan,
-            "preplace" | "placement" | "diffopt" | "diffsizing" | "diffbuffering"
-            | "legalization" | "timingoptimization" => Self::Placement,
-            "cts" => Self::Clock,
+            "preplace" | "placement" | "diffopt" | "diffsizing" | "diffbuffering" => {
+                Self::Placement
+            }
+            "cts" | "legalization" | "timingoptimization" => Self::Clock,
             "routing" | "filler" => Self::Routing,
             "lvs" | "drc" | "antennacheck" | "postroutelec" | "lec" | "rcx" | "sta"
             | "poweranalysis" | "emir" | "harden" => Self::Signoff,
@@ -347,4 +348,64 @@ impl ReplayApp {
 fn chapter_label(index: usize, chapter: Chapter) -> String {
     // Reserve room for the painted status icon regardless of chapter state.
     format!("    {:02} {}", index + 1, chapter.name())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::replay::data::Step;
+
+    #[test]
+    fn standard_flow_has_one_contiguous_segment_per_chapter() {
+        let names = [
+            "synthesis",
+            "pre_floorplan",
+            "macro_placement",
+            "post_floorplan",
+            "preplace",
+            "placement",
+            "diff_sizing",
+            "cts",
+            "legalization",
+            "timing_optimization",
+            "routing",
+            "filler",
+            "lvs",
+            "drc",
+            "antenna_check",
+            "post_route_lec",
+            "rcx",
+            "sta",
+            "power_analysis",
+            "emir",
+            "harden",
+        ];
+        let catalog = Catalog {
+            schema: "ecos.replay.catalog.v1".into(),
+            workspace: Default::default(),
+            steps: names
+                .into_iter()
+                .map(|name| Step {
+                    name: name.into(),
+                    seconds: 1.0,
+                    manifest: None,
+                    reason: String::new(),
+                    metrics: Vec::new(),
+                    nodes: Vec::new(),
+                })
+                .collect(),
+        };
+        let chapters = Chapter::catalog(&catalog);
+        let segments: Vec<_> = chapters
+            .chunk_by(|left, right| left == right)
+            .map(|segment| (segment[0], segment.len()))
+            .collect();
+        assert_eq!(
+            segments,
+            Chapter::ALL
+                .into_iter()
+                .zip([1, 3, 3, 3, 2, 9])
+                .collect::<Vec<_>>()
+        );
+    }
 }

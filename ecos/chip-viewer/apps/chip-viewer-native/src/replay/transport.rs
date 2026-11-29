@@ -6,7 +6,7 @@ use super::{
 use egui::{pos2, vec2, Align, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, Ui};
 
 impl ReplayApp {
-    pub(super) fn transport(&mut self, ctx: &egui::Context) {
+    pub(super) fn transport_panel(&mut self, ctx: &egui::Context) {
         let expand = ctx.animate_bool(egui::Id::new("replay_log_expanded"), self.log_expanded);
         egui::TopBottomPanel::bottom("replay_transport")
             .exact_height(96.0 + 132.0 * expand)
@@ -15,22 +15,26 @@ impl ReplayApp {
                 style(ui);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let action = self.log_strip(ui);
-                self.timeline(ui);
-                self.playback_controls(ui);
                 if expand > 0.0 {
-                    let clip = ui.available_rect_before_wrap();
+                    let height = 130.0 * expand;
+                    let clip =
+                        Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
                     ui.scope(|ui| {
                         ui.set_clip_rect(ui.clip_rect().intersect(clip));
+                        ui.set_height(height);
                         let time = self.log_time();
                         self.log.show(
                             ui,
                             time,
                             self.complete && self.pending.is_none(),
-                            clip.height().clamp(0.0, 130.0),
+                            height,
                             action,
                         );
                     });
                 }
+                ui.separator();
+                self.timeline(ui);
+                self.playback_controls(ui);
             });
     }
 
