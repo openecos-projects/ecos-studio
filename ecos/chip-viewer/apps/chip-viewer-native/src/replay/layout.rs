@@ -34,6 +34,8 @@ impl ReplayApp {
             .as_ref()
             .is_some_and(|r| r.manifest.geometry_detail.as_deref() == Some("report_only"))
         {
+            let card = self.paint_caption(ui, rect);
+            ui.add_space(card.bottom() - rect.top() + 8.0);
             if let Some(logic) = &self.logic {
                 logic.show(ui);
             } else if self.complete {
@@ -45,8 +47,8 @@ impl ReplayApp {
             }
         } else {
             self.canvas(ui);
+            self.paint_caption(ui, rect);
         }
-        self.paint_caption(ui, rect);
     }
     fn layout3d(&mut self, ui: &mut egui::Ui) {
         let completed = self.complete && self.pending.is_none() && self.error.is_empty();

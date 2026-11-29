@@ -28,6 +28,76 @@ fn app(fixture: &Fixture) -> ReplayApp {
 }
 
 #[test]
+fn manual_camera_fits_first_physical_scene_once() {
+    let fixture = Fixture::new();
+    let path = "attempts/a/frames/0.json";
+    let mut frame: serde_json::Value = read(&fixture.0.join(path)).unwrap();
+    frame["upsert"]["die"] = json!({"kind":"die", "bbox":[0,0,1000,800]});
+    fixture.write(path, frame);
+    let mut app = app(&fixture);
+    let ctx = egui::Context::default();
+    let render = |app: &mut ReplayApp| {
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.canvas3d(ui));
+        });
+    };
+    app.view3d.automatic = false;
+    app.view3d.auto_spin = false;
+    app.view3d.camera.current.pitch = 12_f32.to_radians();
+    app.view3d.camera.current.yaw = -90_f32.to_radians();
+    render(&mut app);
+    assert!(!app.view3d.camera_fitted);
+
+    app.enable_renderer_3d();
+    app.finish_loading_for_test();
+    render(&mut app);
+    let fitted = app.view3d.camera.current;
+    assert!(fitted.distance > 100.0);
+    assert_eq!((fitted.target.x, fitted.target.y), (500.0, 400.0));
+    assert!((fitted.pitch.to_degrees() - 12.0).abs() < 0.001);
+    assert_eq!(fitted.yaw.to_degrees(), -90.0);
+    assert_eq!(app.view3d.camera.target, fitted);
+
+    app.view3d.camera.current.distance *= 0.5;
+    let zoomed = app.view3d.camera.current;
+    render(&mut app);
+    assert_eq!(app.view3d.camera.current, zoomed);
+}
+
+#[test]
+fn report_only_logical_heading_starts_below_caption_card() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    app.recording.as_mut().unwrap().manifest.geometry_detail = Some("report_only".into());
+    app.logic = Some(Default::default());
+    let output = egui::Context::default().run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.main_views(ui));
+    });
+    let card = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == egui::Color32::from_black_alpha(155) => Some(r.rect),
+            _ => None,
+        })
+        .expect("caption card");
+    let heading = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Logical netlist" => {
+                Some(t.visual_bounding_rect())
+            }
+            _ => None,
+        })
+        .expect("logical heading");
+    assert!(
+        heading.top() > card.bottom(),
+        "{heading:?} overlaps {card:?}"
+    );
+}
+
+#[test]
 fn harden_signoff_follows_completion_seek_errors_and_report_freshness() {
     let fixture = Fixture::new();
     let mut app = app(&fixture);

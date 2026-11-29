@@ -21,6 +21,7 @@ pub struct View3d {
     pub auto_spin: bool,
     pub spin_yaw: Option<f32>,
     pub fit_requested: bool,
+    pub(super) camera_fitted: bool,
     pub camera: CameraController3d,
     pub state: Option<egui_wgpu::RenderState>,
     pub z_cut: f32,
@@ -42,6 +43,7 @@ impl Default for View3d {
             auto_spin: false,
             spin_yaw: None,
             fit_requested: false,
+            camera_fitted: false,
             camera: Default::default(),
             state: None,
             z_cut: 1.0,
@@ -191,6 +193,7 @@ impl crate::replay::ReplayApp {
                     self.view3d.automatic = false;
                     self.view3d.auto_spin = false;
                     self.view3d.spin_yaw = None;
+                    self.view3d.fit_requested |= !self.view3d.camera_fitted;
                     self.view3d.camera.current.pitch = f32::to_radians(pitch);
                     self.view3d.camera.current.yaw = f32::to_radians(yaw);
                     self.view3d.camera.target = self.view3d.camera.current;
@@ -294,52 +297,43 @@ impl crate::replay::ReplayApp {
             Color32::GRAY,
         );
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.1);
-        if self.view3d.fit_requested && !self.view3d.auto_spin {
-            let camera = Preset {
-                pitch: self.view3d.camera.current.pitch.to_degrees(),
-                yaw: self.view3d.camera.current.yaw.to_degrees(),
-            }
-            .camera(
-                scene.world,
-                scene.metadata.height(),
-                aspect,
-                self.view3d.z_scale,
-            );
-            self.view3d.camera.current = camera;
-            self.view3d.camera.target = camera;
-            self.view3d.fit_requested = false;
-        }
-        if self.view3d.auto_spin {
-            let mut camera = Preset {
+        let fit = if self.view3d.auto_spin {
+            Some(Preset {
                 pitch: 38.0,
                 yaw: 45.0,
-            }
-            .camera(
+            })
+        } else if self.view3d.automatic {
+            Some(preset)
+        } else if self.view3d.fit_requested || !self.view3d.camera_fitted {
+            Some(Preset {
+                pitch: self.view3d.camera.current.pitch.to_degrees(),
+                yaw: self.view3d.camera.current.yaw.to_degrees(),
+            })
+        } else {
+            None
+        };
+        if let Some(fit) = fit {
+            let mut camera = fit.camera(
                 scene.world,
                 scene.metadata.height(),
                 aspect,
                 self.view3d.z_scale,
             );
-            let spinning = self.playing && !self.show_harden_signoff();
-            let yaw = self.view3d.spin_yaw.get_or_insert(camera.yaw);
-            if spinning {
-                let delta = ui.input(|input| input.stable_dt).clamp(0.0, 0.1)
-                    * AUTO_SPIN_RADIANS_PER_SECOND;
-                *yaw = (*yaw + delta).rem_euclid(std::f32::consts::TAU);
-                ui.ctx().request_repaint();
+            if self.view3d.auto_spin {
+                let spinning = self.playing && !self.show_harden_signoff();
+                let yaw = self.view3d.spin_yaw.get_or_insert(camera.yaw);
+                if spinning {
+                    let delta = ui.input(|input| input.stable_dt).clamp(0.0, 0.1)
+                        * AUTO_SPIN_RADIANS_PER_SECOND;
+                    *yaw = (*yaw + delta).rem_euclid(std::f32::consts::TAU);
+                    ui.ctx().request_repaint();
+                }
+                camera.yaw = *yaw;
             }
-            camera.yaw = *yaw;
             self.view3d.camera.current = camera;
             self.view3d.camera.target = camera;
             self.view3d.fit_requested = false;
-        } else if self.view3d.automatic {
-            self.view3d.camera.current = preset.camera(
-                scene.world,
-                scene.metadata.height(),
-                aspect,
-                self.view3d.z_scale,
-            );
-            self.view3d.camera.target = self.view3d.camera.current;
+            self.view3d.camera_fitted = true;
         }
         if locate {
             let bounds = self.focus.unwrap_or(record.scene.objects["die"].bbox);

@@ -39,7 +39,7 @@ impl ReplayApp {
             })
             .unwrap_or_else(|| "Recorded progress".into())
     }
-    pub(super) fn paint_caption(&self, ui: &egui::Ui, rect: Rect) {
+    pub(super) fn paint_caption(&self, ui: &egui::Ui, rect: Rect) -> Rect {
         let text = self.caption_text();
         let width = (rect.width() - 32.0).clamp(80.0, 470.0);
         let painter = ui.painter().with_clip_rect(rect);
@@ -79,11 +79,8 @@ impl ReplayApp {
         } else {
             0.0
         };
-        painter.rect_filled(
-            Rect::from_min_size(origin, egui::vec2(width, height + extra)),
-            6.0,
-            Color32::from_black_alpha(155),
-        );
+        let card = Rect::from_min_size(origin, egui::vec2(width, height + extra));
+        painter.rect_filled(card, 6.0, Color32::from_black_alpha(155));
         let mut at = origin + egui::vec2(10.0, 6.0);
         for galley in [title, phase, detail] {
             let h = galley.size().y;
@@ -101,6 +98,7 @@ impl ReplayApp {
                 &self.completion_results.metrics,
             );
         }
+        card
     }
     fn caption_text(&self) -> String {
         if !self.error.is_empty() {
