@@ -64,18 +64,12 @@ pub enum RenderMode {
 
 #[derive(Debug, Parser)]
 struct Args {
-    #[arg(long)]
-    manifest: PathBuf,
-    /// Studio-owned TCP port on 127.0.0.1 for view and edit sessions.
-    #[arg(long)]
-    ipc_port: Option<u16>,
+    #[arg(long, required_unless_present = "eccdb")]
+    manifest: Option<PathBuf>,
 
-    /// Session token echoed in the Studio IPC hello event. Defaults to ECOS_CHIP_VIEWER_IPC_TOKEN.
-    #[arg(long)]
-    ipc_token: Option<String>,
-
-    #[arg(long, value_enum, default_value = "dark")]
-    theme: app::UiTheme,
+    /// Open a self-contained Binary v3 snapshot.
+    #[arg(long, required_unless_present = "manifest")]
+    eccdb: Option<PathBuf>,
 
     #[arg(long, default_value = "view", value_parser = ["view", "edit", "replay"])]
     mode: String,
@@ -597,9 +591,13 @@ fn main() -> Result<()> {
         return finish_native(result, render_mode, None);
     }
 
-    let ipc_token_for_fallback = ipc_token.clone();
-    let manifest = args.manifest.clone();
-    let edit_domain = EditDomain::launch(&args.mode, args.edit_domain);
+    let force_eccdb = args.eccdb.is_some();
+    let manifest = args
+        .eccdb
+        .clone()
+        .or(args.manifest.clone())
+        .expect("validated input path");
+    let mode = args.mode.clone();
     let edit_command_dir = args.edit_command_dir.clone();
     let edit_result_dir = args.edit_result_dir.clone();
     let edit_dirty = args.edit_dirty;
@@ -634,32 +632,27 @@ fn main() -> Result<()> {
                 RenderMode::EguiOnly => RenderMode::EguiOnly,
             };
 
-            app::install_cjk_fonts(&_cc.egui_ctx);
-            Ok(Box::new(
-                ChipViewerApp::open(
-                    manifest,
-                    edit_domain,
-                    args.readonly_while_running,
-                    edit_command_dir,
-                    edit_result_dir,
-                    edit_dirty,
-                    macro_staging_file,
-                    drc_data,
-                    drc_statis,
-                    antenna_data,
-                    antenna_statis,
-                    lvs_data,
-                    map_root,
-                    sta_feature_dir,
-                    _cc.wgpu_render_state
-                        .as_ref()
-                        .map(|s| s.target_format)
-                        .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
-                    actual_render_mode,
-                )
-                .with_theme(args.theme)
-                .with_studio_ipc(args.ipc_port, ipc_token, &_cc.egui_ctx),
-            ))
+            Ok(Box::new(ChipViewerApp::open(
+                manifest,
+                force_eccdb,
+                mode,
+                edit_command_dir,
+                edit_result_dir,
+                edit_dirty,
+                macro_staging_file,
+                drc_data,
+                drc_statis,
+                antenna_data,
+                antenna_statis,
+                lvs_data,
+                map_root,
+                sta_feature_dir,
+                _cc.wgpu_render_state
+                    .as_ref()
+                    .map(|s| s.target_format)
+                    .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
+                actual_render_mode,
+            )))
         }),
     );
 

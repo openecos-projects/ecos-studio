@@ -46,6 +46,8 @@ pub(super) use wire_edit::WireTools;
 
 use super::*;
 
+mod instance_geometry;
+
 impl LoadedViewer {
     #[expect(
         clippy::too_many_arguments,
@@ -1866,6 +1868,16 @@ impl LoadedViewer {
                 }
                 paint_duration += paint_started.elapsed();
             }
+        }
+        if !overview_visible && !cpu_scene_pending {
+            drawn += self.paint_instance_geometry(
+                &painter,
+                viewport,
+                world,
+                canvas,
+                &visible_layers,
+                is_interacting,
+            );
         }
         let geometry_drawn_shapes =
             drawn.saturating_sub(cpu_scene.as_ref().map_or(0, |scene| scene.overlay_drawn));
@@ -3768,6 +3780,16 @@ impl LoadedViewer {
             self.camera_ctrl_3d.snap_to_target();
             self.view3d_fitted = true;
         }
+
+        self.visit_3d_instance_geometry(world, viewport, layer_index, |shape| {
+            if prepared.len() < total_budget {
+                prepared.push(shape);
+            }
+        });
+        let mut instances =
+            crate::canvas_gpu3d::build_gpu_instances_3d_with_flags(prepared.into_iter());
+        instances.push(crate::canvas_gpu3d::ground_grid_instance(world));
+        instances
     }
 
     pub(super) fn rebuild_layer_stack(&mut self) {
@@ -3831,7 +3853,13 @@ impl LoadedViewer {
     }
 
     fn view_lod_level(&self, world: Rect32, canvas: egui::Rect, pixels_per_point: f32) -> u8 {
-        gpu_overview::pixel_overview_lod(self.zoom, world, canvas, pixels_per_point)
+        gpu_overview::pixel_overview_lod(
+            self.zoom,
+            world,
+            canvas,
+            pixels_per_point,
+            self.db.overview_base_tile_size().unwrap_or(4096),
+        )
     }
 
     fn focus_pending_shape(&mut self, ctx: &egui::Context, world: Rect32, canvas: egui::Rect) {

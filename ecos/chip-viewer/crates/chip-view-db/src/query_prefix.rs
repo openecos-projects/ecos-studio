@@ -10,16 +10,22 @@ impl LayerShapeIndex {
         bbox: Rect32,
         limits: QueryPrefixLimits,
     ) -> Option<Vec<ShapeId>> {
-        self.try_query_layer_intersect_prefix_with_cancel(shapes, layer_id, bbox, limits, || true)
+        self.try_query_prefix_records(
+            layer_id,
+            bbox,
+            limits,
+            || true,
+            |index| shapes.get(index).copied(),
+        )
     }
 
-    fn try_query_layer_intersect_prefix_with_cancel(
+    fn try_query_prefix_records(
         &self,
-        shapes: &[ShapeRecord],
         layer_id: u16,
         bbox: Rect32,
         limits: QueryPrefixLimits,
         is_current: impl Fn() -> bool,
+        record: impl Fn(usize) -> Option<ShapeRecord>,
     ) -> Option<Vec<ShapeId>> {
         if !is_current() {
             return None;
@@ -27,36 +33,60 @@ impl LayerShapeIndex {
         if limits.max_results == 0 {
             return Some(Vec::new());
         }
-        let whole_layer = self.layer_bboxes.iter().any(|entry| {
-            entry.layer_id == layer_id
-                && bbox.lx <= entry.envelope.lower()[0]
-                && bbox.ly <= entry.envelope.lower()[1]
-                && bbox.hx >= entry.envelope.upper()[0]
-                && bbox.hy >= entry.envelope.upper()[1]
-        });
+        let viewport = rect_envelope(bbox);
+        let Some(layer) = self
+            .layer_bboxes
+            .locate_in_envelope_intersecting(viewport)
+            .find(|entry| entry.layer_id == layer_id)
+        else {
+            return Some(Vec::new());
+        };
+        let whole_layer = {
+            let entry = layer;
+            i64::from(bbox.lx) <= entry.envelope.lower()[0]
+                && i64::from(bbox.ly) <= entry.envelope.lower()[1]
+                && i64::from(bbox.hx) >= entry.envelope.upper()[0]
+                && i64::from(bbox.hy) >= entry.envelope.upper()[1]
+        };
+        let indices = self.by_layer.get(&layer_id)?;
         let mut ids = Vec::new();
         if whole_layer {
-            let Some(indices) = self.by_layer.get(&layer_id) else {
-                return Some(ids);
-            };
             if indices.len() > limits.max_candidates {
                 return None;
             }
-            for chunk in indices.chunks(4096) {
+            for (visited, index) in indices.iter().enumerate() {
+                if visited % 4096 == 0 && !is_current() {
+                    return None;
+                }
+                ids.push(record(index)?.id);
+            }
+        } else {
+            let slot = self.spatial_by_layer.get(&layer_id)?;
+            if slot.get().is_none() {
+                let mut entries = Vec::with_capacity(indices.len());
+                for (visited, index) in indices.iter().enumerate() {
+                    if visited % 4096 == 0 && !is_current() {
+                        return None;
+                    }
+                    entries.push(LayerSpatialEntry {
+                        index,
+                        envelope: rect_envelope(record(index)?.bbox),
+                    });
+                }
                 if !is_current() {
                     return None;
                 }
-                ids.extend(chunk.iter().map(|index| shapes[*index].id));
+                slot.get_or_init(|| RTree::bulk_load(entries));
             }
-        } else if let Some(tree) = self.spatial_tree(shapes, layer_id) {
-            for (visited, entry) in tree
-                .locate_in_envelope_intersecting(rect_envelope(bbox))
+            for (visited, entry) in slot
+                .get()?
+                .locate_in_envelope_intersecting(viewport)
                 .enumerate()
             {
                 if visited == limits.max_candidates || (visited % 4096 == 0 && !is_current()) {
                     return None;
                 }
-                let shape = &shapes[entry.index];
+                let shape = record(entry.index)?;
                 if shape.bbox.intersects(bbox) {
                     ids.push(shape.id);
                 }
@@ -76,12 +106,7 @@ impl ChipViewDb {
         bbox: Rect32,
         limits: QueryPrefixLimits,
     ) -> Option<Vec<ShapeId>> {
-        self.layer_index.try_query_layer_intersect_prefix(
-            self.shape_records(),
-            layer_id,
-            bbox,
-            limits,
-        )
+        self.try_query_layer_intersect_prefix_with_cancel(layer_id, bbox, limits, || true)
     }
     /// Returns no prefix when the candidate budget or the caller's cancellation
     /// check stops the query. The check runs before querying and between batches.
@@ -93,13 +118,9 @@ impl ChipViewDb {
         is_current: impl Fn() -> bool,
     ) -> Option<Vec<ShapeId>> {
         self.layer_index
-            .try_query_layer_intersect_prefix_with_cancel(
-                self.shape_records(),
-                layer_id,
-                bbox,
-                limits,
-                is_current,
-            )
+            .try_query_prefix_records(layer_id, bbox, limits, is_current, |index| {
+                self.backend.shape_record_at(index)
+            })
     }
 }
 

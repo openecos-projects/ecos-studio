@@ -8,7 +8,22 @@ use chip_model::{
     SiteMetadata, ViaMetadata,
 };
 
+mod eccdb;
+mod eccdb_catalog;
+mod eccdb_instancing;
+mod eccdb_owners;
+mod eccdb_packs;
 mod legacy_ecgeom;
+
+pub use eccdb::EccdbBackend;
+
+/// A contiguous range of live records in a backend's shape table.
+#[derive(Clone, Debug)]
+pub struct LayerRange {
+    pub layer_id: u16,
+    pub records: std::ops::Range<usize>,
+    pub bbox: chip_model::Rect32,
+}
 
 #[cfg(test)]
 mod tests;
@@ -34,6 +49,34 @@ pub trait ChipViewBackend: Send + Sync {
     fn watch_paths(&self) -> &[PathBuf];
 
     fn shapes(&self) -> &[ShapeRecord];
+    /// Returns precomputed live-record ranges and their enclosing bounds.
+    fn precomputed_layer_ranges(&self) -> Option<&[LayerRange]> {
+        None
+    }
+
+    /// Base shape ID when the backend guarantees sequential record IDs.
+    fn dense_shape_id_base(&self) -> Option<chip_model::ShapeId> {
+        None
+    }
+
+    /// Read one record for bounded queries without materializing the slice.
+    fn shape_record_at(&self, index: usize) -> Option<ShapeRecord> {
+        self.shapes().get(index).copied()
+    }
+
+    fn precomputed_viewport_stats(&self) -> Option<chip_model::SnapshotStats> {
+        None
+    }
+
+    fn precomputed_instance_count(&self) -> Option<usize> {
+        None
+    }
+
+    /// Counts in Binary v3 drawing category order.
+    fn precomputed_drawing_category_counts(&self) -> Option<[u64; 32]> {
+        None
+    }
+
     fn owners(&self) -> &[OwnerRef];
 
     /// Borrow geometry decoding data for one shape or a whole render batch.
@@ -51,8 +94,36 @@ pub trait ChipViewBackend: Send + Sync {
         None
     }
 
+    /// Resolve endpoints from typed connectivity and placement, if available.
+    fn endpoint_pins(
+        &self,
+        _requests: &[(&str, &str)],
+    ) -> Option<Vec<chip_model::EndpointPinGeometry>> {
+        None
+    }
+
     fn view_tile_records(&self) -> &[GeometryViewTileRecord] {
         &[]
+    }
+
+    fn overview_base_tile_size(&self) -> Option<i64> {
+        None
+    }
+
+    /// Full tile extent and 16×16 occupancy, when present in the source.
+    fn overview_occupancy(
+        &self,
+        _tile: &GeometryViewTileRecord,
+    ) -> Option<(chip_model::Rect32, [u64; 4])> {
+        None
+    }
+
+    /// Visit viewport-local library geometry excluded from the base shape table.
+    fn visit_instance_geometry(
+        &self,
+        _bbox: chip_model::Rect32,
+        _visit: &mut dyn FnMut(u16, chip_model::Rect32, chip_model::OwnerType),
+    ) {
     }
 
     fn layer_metadata(&self) -> &[LayerMetadata] {
@@ -117,6 +188,42 @@ pub trait ChipViewBackend: Send + Sync {
 impl crate::ChipViewDb {
     pub fn design_metadata(&self) -> &DesignMetadata {
         self.backend.design_metadata()
+    }
+
+    pub fn precomputed_drawing_category_counts(&self) -> Option<[u64; 32]> {
+        self.backend.precomputed_drawing_category_counts()
+    }
+
+    pub fn overview_base_tile_size(&self) -> Option<i64> {
+        self.backend.overview_base_tile_size()
+    }
+
+    pub fn overview_occupancy(
+        &self,
+        tile: &GeometryViewTileRecord,
+    ) -> Option<(chip_model::Rect32, [u64; 4])> {
+        self.backend.overview_occupancy(tile)
+    }
+
+    pub fn visit_instance_geometry(
+        &self,
+        layer: u16,
+        bbox: chip_model::Rect32,
+        mut visit: impl FnMut(chip_model::Rect32, chip_model::OwnerType),
+    ) {
+        self.visit_visible_instance_geometry(bbox, |id, bbox, owner| {
+            if id == layer {
+                visit(bbox, owner);
+            }
+        });
+    }
+
+    pub fn visit_visible_instance_geometry(
+        &self,
+        bbox: chip_model::Rect32,
+        mut visit: impl FnMut(u16, chip_model::Rect32, chip_model::OwnerType),
+    ) {
+        self.backend.visit_instance_geometry(bbox, &mut visit);
     }
 
     pub fn source_path(&self) -> &Path {

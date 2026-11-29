@@ -5,6 +5,8 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+eccdb-format.workspace = true
+eccdb-reader.workspace = true
 chip-model = { path = "../chip-model" }
 anyhow.workspace = true
 bytemuck.workspace = true
@@ -12,3 +14,8 @@ chipgeom-format = { path = "../chipgeom-format" }
 chipgeom-reader = { path = "../chipgeom-reader" }
 rstar.workspace = true
 regex.workspace = true
+
+[dev-dependencies]
+crc32fast.workspace = true
+flate2.workspace = true
+xxhash-rust.workspace = true
