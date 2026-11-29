@@ -3,7 +3,7 @@ use super::ReplayApp;
 use egui::{Color32, FontId, Rect};
 
 #[path = "caption_metrics.rs"]
-mod metrics;
+pub(super) mod metrics;
 
 impl ReplayApp {
     pub(super) fn current_phase(&self) -> String {
@@ -40,7 +40,10 @@ impl ReplayApp {
             .unwrap_or_else(|| "Recorded progress".into())
     }
     pub(super) fn paint_caption(&self, ui: &egui::Ui, rect: Rect) -> Rect {
-        let text = self.caption_text();
+        let mut text = self.caption_text();
+        if let Some(summary) = self.analysis.ir_summary() {
+            text.push_str(&format!(" · {summary}"));
+        }
         let width = (rect.width() - 32.0).clamp(80.0, 470.0);
         let painter = ui.painter().with_clip_rect(rect);
         let title = painter.layout(
@@ -67,7 +70,8 @@ impl ReplayApp {
         );
         let origin = rect.left_top() + egui::vec2(12.0, 12.0);
         let height = title.size().y + phase.size().y + detail.size().y + 24.0;
-        let show_metrics = self.complete
+        let show_metrics = !self.completion_results.metrics.is_empty()
+            && self.complete
             && self.pending.is_none()
             && self.error.is_empty()
             && self

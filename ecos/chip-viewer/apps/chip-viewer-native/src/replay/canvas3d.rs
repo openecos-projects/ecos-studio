@@ -86,13 +86,7 @@ impl View3d {
 }
 impl crate::replay::ReplayApp {
     pub(super) fn set_three_d(&mut self, enabled: bool) {
-        if enabled
-            && self
-                .view3d
-                .state
-                .as_ref()
-                .is_none_or(|s| s.device.limits().max_storage_buffers_per_shader_stage == 0)
-        {
+        if enabled && !self.three_d_supported() {
             self.view3d.error = "3D needs a GPU with storage-buffer support".into();
             return;
         }
@@ -195,90 +189,8 @@ impl crate::replay::ReplayApp {
                 ui.ctx().request_repaint();
             }
         }
-        let mut locate = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("3D");
-            if ui
-                .selectable_label(
-                    self.view3d.automatic || self.view3d.auto_spin,
-                    "Stage camera",
-                )
-                .clicked()
-            {
-                self.view3d.automatic = true;
-                self.view3d.auto_spin = true;
-            }
-            for (name, pitch, yaw) in [
-                ("Iso", 38.0, 45.0),
-                ("Top", 88.0, -90.0),
-                ("Front", 12.0, -90.0),
-            ] {
-                if ui.button(name).clicked() {
-                    self.view3d.automatic = false;
-                    self.view3d.auto_spin = false;
-                    self.view3d.stage_pose = None;
-                    self.view3d.yaw_drift = 0.0;
-                    self.view3d.fit_requested |= !self.view3d.camera_fitted;
-                    self.view3d.camera.current.pitch = f32::to_radians(pitch);
-                    self.view3d.camera.current.yaw = f32::to_radians(yaw);
-                    self.view3d.camera.target = self.view3d.camera.current;
-                }
-            }
-            if ui.button("Fit").clicked() {
-                self.view3d.fit_requested = true;
-            }
-            locate = ui.button("2D region").clicked();
-
-            if ui
-                .selectable_label(self.view3d.auto_layers, "Auto layers")
-                .on_hover_text("Follow the step's purpose; manual layer edits suspend this mode")
-                .clicked()
-            {
-                self.view3d.auto_layers = !self.view3d.auto_layers;
-                self.view3d.epoch = self.view3d.epoch.wrapping_add(1);
-            }
-
-            ui.menu_button("Layers", |ui| {
-                if let Some(scene) = &self.view3d.scene {
-                    for (name, (id, _, _)) in &scene.metadata.layers {
-                        let mut visible = !self.view3d.hidden_layers.contains(id);
-                        if ui.checkbox(&mut visible, name).changed() {
-                            self.view3d.auto_layers = false;
-                            if visible {
-                                self.view3d.hidden_layers.remove(id);
-                            } else {
-                                self.view3d.hidden_layers.insert(*id);
-                            }
-                            self.view3d.filtered = None;
-                            self.view3d.epoch = self.view3d.epoch.wrapping_add(1);
-                        }
-                    }
-                }
-            });
-        });
-        ui.horizontal_wrapped(|ui| {
-            let scale = self.view3d.z_scale;
-            crate::controls3d::scale(ui, &mut self.view3d.z_scale);
-            if (self.view3d.z_scale - scale).abs() > f32::EPSILON {
-                self.view3d.z_scale_manual = true;
-            }
-            let previous = self.view3d.z_cut;
-            crate::controls3d::layers(ui, &mut self.view3d.z_cut, false);
-            if previous != self.view3d.z_cut {
-                self.view3d.auto_layers = false;
-                if !self.view3d.hidden_layers.is_empty() {
-                    self.view3d.epoch = self.view3d.epoch.wrapping_add(1);
-                }
-            }
-        });
+        let locate = self.viewport3d_controls(ui);
         let layer_transition = self.layer_transition();
-        ui.small(if self.view3d.automatic {
-            "Stage camera · schematic layer heights"
-        } else if self.view3d.auto_spin {
-            "Iso camera · slow rotation · click or drag to control"
-        } else {
-            "Manual camera · click Stage camera to resume"
-        });
         let (rect, response) = ui.allocate_exact_size(
             ui.available_size().max(egui::vec2(1.0, 1.0)),
             Sense::click_and_drag(),
@@ -346,6 +258,11 @@ impl crate::replay::ReplayApp {
             }
             preset = pose;
             preset.yaw += self.view3d.yaw_drift;
+            if self.view3d.auto_spin && self.show_harden_signoff() {
+                let elapsed = super::signoff_cards::animation_elapsed(ui.ctx());
+                preset.yaw += (elapsed * 2.0).rem_euclid(360.0) as f32;
+                ui.ctx().request_repaint();
+            }
             Some(preset)
         } else if self.view3d.fit_requested || !self.view3d.camera_fitted {
             Some(Preset {
@@ -368,6 +285,10 @@ impl crate::replay::ReplayApp {
             self.view3d.camera_fitted = true;
         }
         if locate {
+            if self.effective_view_mode() == super::layout::ViewMode::ThreeD {
+                self.view_mode = super::layout::ViewMode::Split;
+            }
+
             let bounds = self.focus.unwrap_or(record.scene.objects["die"].bbox);
             if let Ok(world) = scene.metadata.rect(bounds) {
                 let old = self.view3d.camera.current;
@@ -547,6 +468,11 @@ impl crate::replay::ReplayApp {
                 12.0,
                 Color32::LIGHT_YELLOW,
             );
+        }
+        if self.effective_view_mode() == super::layout::ViewMode::ThreeD
+            && !self.show_harden_signoff()
+        {
+            self.paint_caption(ui, rect);
         }
     }
 }

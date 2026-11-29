@@ -55,6 +55,30 @@ impl Default for ReplayLog {
         }
     }
 }
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum ScrollAction {
+    #[default]
+    Keep,
+    Latest,
+    Reset,
+}
+
+impl Log {
+    fn visible_end(&self, time: u64, complete: bool) -> usize {
+        // Binary search before filtering: a seek never reveals future output.
+        if complete || !self.synced {
+            self.lines.len()
+        } else {
+            self.lines.partition_point(|line| line.time <= time)
+        }
+    }
+
+    fn key_end(&self, visible_end: usize) -> usize {
+        self.key_indices
+            .partition_point(|index| *index < visible_end)
+    }
+}
+
 impl ReplayLog {
     pub fn open(workspace: &Path, manifest: &Path) -> Self {
         let (sender, receiver) = mpsc::channel();
@@ -75,14 +99,7 @@ impl ReplayLog {
             ..Self::default()
         }
     }
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        step: &str,
-        time: u64,
-        complete: bool,
-        analysis_open: &mut bool,
-    ) {
+    pub(super) fn poll(&mut self, ctx: &egui::Context) {
         if let Some(receiver) = &self.receiver {
             match receiver.try_recv() {
                 Ok(result) => {
@@ -92,71 +109,95 @@ impl ReplayLog {
                     }
                     self.receiver = None;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => ui
-                    .ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(100)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100))
+                }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.receiver = None;
                     self.error = "Replay log loader exited unexpectedly".into();
                 }
             }
         }
-        let mut filter_changed = false;
-        let mut latest = false;
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(format!("{step} · LOG"))
-                    .strong()
-                    .color(Color32::from_rgb(116, 221, 211)),
-            );
-            if let Some(data) = &self.data {
-                ui.weak(if data.synced {
-                    "Follows captured progress"
-                } else {
-                    "Log browsing · not synchronized"
-                })
-                .on_hover_text(&data.note);
+    }
+
+    pub(super) fn ticker(&self, time: u64, complete: bool) -> (&str, Color32) {
+        use super::console_style::MUTED;
+        if let Some(data) = &self.data {
+            if !data.synced && !complete {
+                return ("Unsynchronized log · open Log to browse", MUTED);
             }
-            filter_changed = ui.toggle_value(&mut self.all, "All lines").changed();
-            ui.toggle_value(
-                &mut self.follow,
-                if self.data.as_ref().is_some_and(|d| d.synced) {
-                    "Follow playback"
-                } else {
-                    "Auto-scroll"
-                },
-            );
-            latest = ui.small_button("Latest").clicked();
-            if ui.small_button("Analysis / metrics").clicked() {
-                *analysis_open = !*analysis_open;
+            let end = data.key_end(data.visible_end(time, complete));
+            if let Some(line) = end.checked_sub(1).map(|i| &data.lines[data.key_indices[i]]) {
+                return (&line.text, line.color);
             }
-        });
-        let Some(data) = &self.data else {
-            ui.weak(if self.receiver.is_some() {
-                "Loading step log…"
-            } else if self.error.is_empty() {
-                "No step log recorded"
+            return ("Awaiting a captured key line", MUTED);
+        }
+        (self.empty_message(), MUTED)
+    }
+
+    fn empty_message(&self) -> &str {
+        if self.receiver.is_some() {
+            "Loading step log…"
+        } else if self.error.is_empty() {
+            "No step log recorded"
+        } else {
+            &self.error
+        }
+    }
+
+    pub(super) fn controls(&mut self, ui: &mut egui::Ui) -> ScrollAction {
+        let mut changed = ui
+            .selectable_value(&mut self.all, false, "Key lines")
+            .changed();
+        changed |= ui
+            .selectable_value(&mut self.all, true, "All lines")
+            .changed();
+        ui.toggle_value(
+            &mut self.follow,
+            if self.data.as_ref().is_some_and(|data| data.synced) {
+                "Follow playback"
             } else {
-                &self.error
-            });
+                "Auto-scroll"
+            },
+        );
+        if let Some(data) = self.data.as_ref().filter(|data| !data.synced) {
+            ui.weak("Unsynchronized").on_hover_text(&data.note);
+        }
+        if ui.small_button("Latest").clicked() {
+            ScrollAction::Latest
+        } else if changed {
+            ScrollAction::Reset
+        } else {
+            ScrollAction::Keep
+        }
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        time: u64,
+        complete: bool,
+        height: f32,
+        action: ScrollAction,
+    ) {
+        self.poll(ui.ctx());
+        let filter_changed = action == ScrollAction::Reset;
+        let latest = action == ScrollAction::Latest;
+        let Some(data) = &self.data else {
+            ui.weak(self.empty_message());
             return;
         };
-        // Binary search before filtering: a seek never reveals future output.
-        let end = if complete || !data.synced {
-            data.lines.len()
-        } else {
-            data.lines.partition_point(|l| l.time <= time)
-        };
-        let count = if self.all {
-            end
-        } else {
-            data.key_indices.partition_point(|index| *index < end)
-        };
+        let end = data.visible_end(time, complete);
+        let count = if self.all { end } else { data.key_end(end) };
+        if count == 0 {
+            ui.weak("No log lines at this captured position");
+            return;
+        }
         if filter_changed {
             self.scroll.reset();
         }
         let row = 14.0 + ui.spacing().item_spacing.y;
-        let height = 44.0;
+        let height = height.max(0.0);
         let maximum =
             ((count as f32 * row - ui.spacing().item_spacing.y).max(0.0) - height).max(0.0);
         if latest {
@@ -207,9 +248,6 @@ impl ReplayLog {
         self.scroll.offset = area.state.offset.y;
         if self.follow && (self.scroll.offset + 0.5 < maximum || (before - offset).abs() > 0.1) {
             ui.ctx().request_repaint();
-        }
-        if count == 0 {
-            ui.weak("No log lines at this captured position");
         }
     }
 }
@@ -311,28 +349,35 @@ fn parse(bytes: &[u8], observations: &[Observation], synced: bool) -> Log {
         let lower = text.to_ascii_lowercase();
         let warn = lower.contains("warn");
         let error = lower.contains("error") || lower.contains("fatal");
-        let key = warn
-            || error
-            || [
-                "iteration",
-                "overflow",
-                "wns",
-                "tns",
-                "hpwl",
-                "slack",
-                "complete",
-                "success",
-                "summary",
-                "start",
-                "finish",
-                "elapsed",
-                "power",
-                "violation",
-                "wirelength",
-                "converg",
-            ]
-            .iter()
-            .any(|k| lower.contains(k));
+        let pin_noise = lower.contains("idbpin error")
+            && ["vpw", "vnw", "set_grid_coordinate"]
+                .iter()
+                .any(|s| lower.contains(s));
+        let key = !pin_noise
+            && (warn
+                || error
+                || [
+                    "iteration",
+                    "overflow",
+                    "wns",
+                    "tns",
+                    "hpwl",
+                    "slack",
+                    "complete",
+                    "success",
+                    "summary",
+                    "start",
+                    "finish",
+                    "elapsed",
+                    "power",
+                    "violation",
+                    "wirelength",
+                    "drc",
+                    "write def",
+                    "converg",
+                ]
+                .iter()
+                .any(|k| lower.contains(k)));
         let color = if error {
             Color32::from_rgb(245, 120, 120)
         } else if warn {
@@ -434,7 +479,7 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(Default::default(), |ctx| {
             egui::CentralPanel::default()
-                .show(ctx, |ui| log.show(ui, "step", 0, false, &mut false));
+                .show(ctx, |ui| log.show(ui, 0, false, 44.0, ScrollAction::Keep));
         });
         assert!(log.receiver.is_none());
         assert_eq!(log.error, "Replay log loader exited unexpectedly");
@@ -456,13 +501,29 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default()
-                        .show(ctx, |ui| log.show(ui, "step", 0, true, &mut false));
+                        .show(ctx, |ui| log.show(ui, 0, true, 44.0, ScrollAction::Keep));
                 },
             );
             delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         }
         assert!(log.scroll.offset > 0.0 && !delay.is_zero());
     }
+    #[test]
+    fn pin_grid_noise_stays_in_all_lines_without_replacing_the_ticker() {
+        let data = parse(b"iteration 1 HPWL 88\nIdbPin Error VPW set_grid_coordinate\nIdbPin Error VNW\nWrite DEF\n", &[
+            Observation { end_byte: 74, elapsed_ns: 1 },
+            Observation { end_byte: 84, elapsed_ns: 2 },
+        ], true);
+        assert_eq!(data.lines.len(), 4);
+        assert_eq!(data.key_indices, vec![0, 3]);
+        let log = ReplayLog {
+            data: Some(data),
+            ..Default::default()
+        };
+        assert_eq!(log.ticker(1, false).0, "iteration 1 HPWL 88");
+        assert_eq!(log.ticker(2, false).0, "Write DEF");
+    }
+
     #[test]
     fn lines_wait_for_complete_bytes_and_seek_does_not_leak_future_lines() {
         let data = b"first\niteration 30\nfinal\n";

@@ -14,12 +14,17 @@ impl ReplayApp {
             self.completion_results = Default::default();
             return;
         }
-        let Some(record) = &self.recording else {
-            return;
-        };
-        if self.pending.is_some() || !self.error.is_empty() || record.manifest.diagnostic_only {
+        if self.pending.is_some() {
             return;
         }
+        let Some(record) = self
+            .recording
+            .as_ref()
+            .filter(|r| self.error.is_empty() && !r.manifest.diagnostic_only)
+        else {
+            self.completion_results = Default::default();
+            return;
+        };
         let step_name = &self.catalog.steps[self.step].name;
         let key = (self.step, record.manifest.attempt_id.clone());
         let state = &mut self.completion_results;

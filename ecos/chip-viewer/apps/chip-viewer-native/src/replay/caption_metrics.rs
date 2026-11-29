@@ -3,11 +3,7 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke};
 use serde_json::Value;
 
 pub fn height(metrics: &[Value]) -> f32 {
-    if metrics.is_empty() {
-        46.0
-    } else {
-        25.0 + metrics.len().div_ceil(3) as f32 * 44.0
-    }
+    25.0 + metrics.len().div_ceil(3) as f32 * 44.0
 }
 pub fn paint(ui: &egui::Ui, rect: Rect, metrics: &[Value]) {
     let painter = ui.painter().with_clip_rect(rect);
@@ -23,16 +19,6 @@ pub fn paint(ui: &egui::Ui, rect: Rect, metrics: &[Value]) {
         FontId::proportional(10.0),
         accent,
     );
-    if metrics.is_empty() {
-        painter.text(
-            rect.min + egui::vec2(0.0, 24.0),
-            Align2::LEFT_TOP,
-            "No key metrics recorded",
-            FontId::proportional(11.0),
-            Color32::GRAY,
-        );
-        return;
-    }
     let width = rect.width() / 3.0;
     for (i, metric) in metrics.iter().enumerate() {
         let at = rect.min + egui::vec2((i % 3) as f32 * width, 24.0 + (i / 3) as f32 * 44.0);
@@ -76,7 +62,7 @@ pub fn paint(ui: &egui::Ui, rect: Rect, metrics: &[Value]) {
         .on_hover_text(serde_json::to_string_pretty(metric).unwrap_or_default());
     }
 }
-fn value(metric: &Value) -> String {
+pub(in crate::replay) fn value(metric: &Value) -> String {
     let mut unit = metric["unit"].as_str().unwrap_or("").to_string();
     let value = if let Some(n) = metric["value"].as_f64() {
         if unit == "ratio" {

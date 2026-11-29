@@ -43,6 +43,21 @@ impl ReplayAnalysis {
             .map(|v| (v.kind.as_str(), v.label.as_str()))
     }
 
+    pub(super) fn ir_summary(&self) -> Option<String> {
+        let index = self.selected?;
+        let map = self.ir.map(index)?;
+        let max_mv = map.all.max();
+        let digits = map.samples.to_string();
+        let mut count = String::new();
+        for (i, digit) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i) % 3 == 0 {
+                count.push(',');
+            }
+            count.push(digit);
+        }
+        Some(format!("{count} nodes · max {max_mv:.3} mV"))
+    }
+
     pub fn open(recording: &Recording) -> Self {
         let loaded = (|| -> anyhow::Result<Analysis> {
             let data = crate::replay::analysis_data::load(recording)?;

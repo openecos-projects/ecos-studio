@@ -27,10 +27,12 @@ mod caption;
 mod checklist;
 mod clock;
 mod clock_loader;
+mod console_style;
 mod dashboard;
 pub(crate) mod data;
 mod drc_review;
 mod events;
+mod flow_stepper;
 mod focus;
 mod geometry_analysis;
 mod gpu_animation;
@@ -55,6 +57,8 @@ mod metrics;
 mod motion;
 mod navigation;
 mod overlays3d;
+#[cfg(all(test, target_os = "linux"))]
+mod phase3_visual_test;
 mod plan;
 mod playback;
 mod rcx;
@@ -66,7 +70,9 @@ mod sidebar;
 mod signoff_cards;
 mod startup;
 mod step_metrics;
+mod telemetry_drawer;
 mod timing;
+mod transport;
 #[cfg(all(test, target_os = "linux"))]
 mod ui_validation;
 #[cfg(test)]
@@ -74,6 +80,7 @@ mod validation_tests;
 #[path = "canvas3d.rs"]
 mod view3d;
 mod viewport2d;
+mod viewport3d_controls;
 mod widgets;
 use crate::replay::data::{read, Catalog, Recording};
 use crate::replay::maps::ReplayMaps;
@@ -81,7 +88,6 @@ use crate::replay::motion::Motion;
 use crate::replay::plan::StepPlan;
 use crate::replay::reveal::Reveal;
 use anyhow::{ensure, Context, Result};
-use egui::{Color32, Pos2, Sense, Stroke};
 use std::path::Path;
 use std::time::Instant;
 
@@ -95,7 +101,11 @@ pub struct ReplayApp {
     log: crate::replay::log::ReplayLog,
     maximize_on_open: bool,
     analysis_open: bool,
-    auxiliary_open: bool,
+    drawer_open: bool,
+    drawer_tab: telemetry_drawer::DrawerTab,
+    log_expanded: bool,
+    chapters: Vec<flow_stepper::Chapter>,
+    view_mode: layout::ViewMode,
     starts: Vec<f64>,
     total: f64,
     step: usize,
@@ -247,7 +257,11 @@ impl ReplayApp {
             log: Default::default(),
             maximize_on_open: true,
             analysis_open: false,
-            auxiliary_open: true,
+            drawer_open: true,
+            drawer_tab: Default::default(),
+            log_expanded: false,
+            chapters: flow_stepper::Chapter::catalog(&catalog),
+            view_mode: layout::ViewMode::Split,
             catalog,
             focus: None,
             scene_index: Default::default(),
@@ -299,110 +313,6 @@ impl ReplayApp {
             reveal: Reveal::default(),
         };
         Ok(app)
-    }
-
-    fn timeline(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let (rect, response) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width().max(40.0), 40.0),
-                Sense::click_and_drag(),
-            );
-            let y = rect.center().y;
-            let total = self.total;
-            let x = |t: f64| rect.left() + (t / total.max(0.001)) as f32 * rect.width();
-            ui.painter().line_segment(
-                [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-                Stroke::new(4.0, Color32::from_gray(65)),
-            );
-            ui.painter().line_segment(
-                [Pos2::new(rect.left(), y), Pos2::new(x(self.position), y)],
-                Stroke::new(4.0, Color32::from_rgb(251, 114, 153)),
-            );
-            let mut nodes = Vec::new();
-            for (i, step) in self.catalog.steps.iter().enumerate() {
-                nodes.push((
-                    self.starts[i] + self.plans[i].seconds,
-                    i,
-                    None,
-                    format!(
-                        "{} · completed · display {:.1}s · execution {:.3}s",
-                        step.name, self.plans[i].seconds, step.seconds
-                    ),
-                ));
-                for node in &step.nodes {
-                    nodes.push((
-                        self.starts[i]
-                            + node
-                                .sequence
-                                .and_then(|frame| self.plans[i].display_at_frame(frame))
-                                .unwrap_or_else(|| self.plans[i].display_at_source(node.seconds)),
-                        i,
-                        Some((node.seconds, node.sequence)),
-                        format!("{} · {}", step.name, node.label),
-                    ));
-                }
-                if x(self.starts[i] + self.plans[i].seconds) - x(self.starts[i]) > 70.0 {
-                    ui.painter().text(
-                        Pos2::new(x(self.starts[i] + self.plans[i].seconds / 2.0), y + 16.0),
-                        egui::Align2::CENTER_CENTER,
-                        &step.name,
-                        egui::FontId::proportional(10.0),
-                        Color32::LIGHT_GRAY,
-                    );
-                }
-            }
-            for (time, _, source, _) in &nodes {
-                let center = Pos2::new(x(*time), y);
-                ui.painter().circle_filled(
-                    center,
-                    if source.is_none() { 5.5 } else { 2.5 },
-                    Color32::from_rgb(237, 179, 198),
-                );
-            }
-            ui.painter()
-                .circle_filled(Pos2::new(x(self.position), y), 4.0, Color32::WHITE);
-            // Overlapping zero-duration nodes remain individually reachable.
-            response.context_menu(|ui| {
-                for (time, step, source, label) in &nodes {
-                    if ui.button(label).clicked() {
-                        self.playing = false;
-                        self.select_node_frame(*step, *time, *source);
-                        ui.close_menu();
-                    }
-                }
-            });
-            if response.dragged() || response.clicked() {
-                if let Some(pos) = response.interact_pointer_pos() {
-                    if let Some((time, step, source, _)) = nodes
-                        .iter()
-                        .filter(|(t, _, _, _)| (x(*t) - pos.x).abs() <= 6.0)
-                        .min_by(|a, b| (x(a.0) - pos.x).abs().total_cmp(&(x(b.0) - pos.x).abs()))
-                    {
-                        self.playing = false;
-                        self.select_node_frame(*step, *time, *source);
-                    } else {
-                        let t = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64
-                            * self.total;
-                        let i = self
-                            .starts
-                            .iter()
-                            .rposition(|start| *start <= t)
-                            .unwrap_or(0);
-                        self.playing = false;
-                        self.select(i, t, t >= self.total);
-                    }
-                }
-            }
-            if let Some(pos) = response.hover_pos() {
-                if let Some((_, _, _, label)) = nodes
-                    .iter()
-                    .min_by(|a, b| (x(a.0) - pos.x).abs().total_cmp(&(x(b.0) - pos.x).abs()))
-                {
-                    response.on_hover_text(label);
-                }
-            }
-        });
-        self.playback_controls(ui);
     }
 }
 
@@ -496,59 +406,16 @@ impl eframe::App for ReplayApp {
             self.advance_playback(delta);
             ctx.request_repaint();
         }
-        egui::TopBottomPanel::top("replay_title").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("Layout Replay");
-                ui.group(|ui| {
-                    let mut mode = self.playback_mode;
-                    ui.selectable_value(&mut mode, PlaybackMode::Cinema, "Cinema")
-                        .on_hover_text("Curated showcase (C)");
-                    ui.selectable_value(&mut mode, PlaybackMode::Inspect, "Inspect")
-                        .on_hover_text("Full diagnostic timeline (C)");
-                    self.set_playback_mode(mode);
-                });
-                let mut enabled = self.view3d.enabled;
-                if ui.checkbox(&mut enabled, "Sync 3D").changed() {
-                    self.set_three_d(enabled);
-                }
-                if ui.button("Fit").clicked() {
-                    self.fit_views();
-                }
-                if !self.view3d.enabled && !self.view3d.error.is_empty() {
-                    ui.small(&self.view3d.error);
-                }
-                if self.recording.is_some() {
-                    if ui
-                        .checkbox(&mut self.smooth, "Animate captured changes")
-                        .changed()
-                    {
-                        self.active_clip = None;
-                        self.select(self.step, self.position, false);
-                    }
-                }
-                if self.recording.is_some() && ui.button("Play from step start").clicked() {
-                    self.select(self.step, self.starts[self.step], false);
-                    self.playing = true;
-                    self.tick = Instant::now();
-                }
-            });
-        });
-        egui::TopBottomPanel::bottom("replay_time")
-            .exact_height(160.0)
-            .resizable(false)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("replay_live_information")
-                    .min_scrolled_height(0.0)
-                    .max_height(68.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.live_information(ui));
-                ui.separator();
-                self.timeline(ui);
-            });
+        self.command_header(ctx);
+        self.transport(ctx);
         self.update_completion_results(ctx);
-        self.result_sidebar(ctx);
-        let display = egui::CentralPanel::default().show(ctx, |ui| self.main_views(ui));
+        self.telemetry_drawer(ctx);
+        let display = egui::CentralPanel::default()
+            .frame(console_style::panel())
+            .show(ctx, |ui| {
+                console_style::style(ui);
+                self.main_views(ui);
+            });
         if self.show_harden_signoff() {
             if let Some(data) = &self.dashboard {
                 data.show_signoff_cards(ctx, display.response.rect);
@@ -556,7 +423,6 @@ impl eframe::App for ReplayApp {
         } else {
             signoff_cards::reset_animation(ctx);
         }
-        self.analysis_window(ctx);
         self.finish_startup(ctx);
         if self.first_layout_loading && self.pending.is_some() && self.error.is_empty() {
             self.loading.show(ctx, Some("Loading the first layout"));

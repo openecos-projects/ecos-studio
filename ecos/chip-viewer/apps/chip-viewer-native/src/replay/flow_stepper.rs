@@ -1,0 +1,350 @@
+//! Catalog chapters, stage navigation and the Replay command header.
+use super::{console_style::*, layout::ViewMode, step_kind, Catalog, PlaybackMode, ReplayApp};
+use egui::{pos2, vec2, Align, Color32, Layout, Rect, RichText, Ui, UiBuilder};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Chapter {
+    Rtl,
+    Floorplan,
+    Placement,
+    Clock,
+    Routing,
+    Signoff,
+}
+
+impl Chapter {
+    const ALL: [Self; 6] = [
+        Self::Rtl,
+        Self::Floorplan,
+        Self::Placement,
+        Self::Clock,
+        Self::Routing,
+        Self::Signoff,
+    ];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Rtl => "RTL",
+            Self::Floorplan => "Floorplan",
+            Self::Placement => "Placement",
+            Self::Clock => "Clock",
+            Self::Routing => "Routing",
+            Self::Signoff => "Signoff",
+        }
+    }
+
+    pub(super) fn color(self) -> Color32 {
+        match self {
+            Self::Rtl => Color32::from_rgb(56, 189, 248),
+            Self::Floorplan => Color32::from_rgb(245, 158, 11),
+            Self::Placement => Color32::from_rgb(167, 139, 250),
+            Self::Clock => Color32::from_rgb(34, 211, 238),
+            Self::Routing => Color32::from_rgb(52, 211, 153),
+            Self::Signoff => Color32::from_rgb(251, 113, 133),
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        Some(match step_kind(name).as_str() {
+            "synthesis" => Self::Rtl,
+            "prefloorplan" | "macroplacement" | "postfloorplan" | "pdn" => Self::Floorplan,
+            "preplace" | "placement" | "diffopt" | "diffsizing" | "diffbuffering"
+            | "legalization" | "timingoptimization" => Self::Placement,
+            "cts" => Self::Clock,
+            "routing" | "filler" => Self::Routing,
+            "lvs" | "drc" | "antennacheck" | "postroutelec" | "lec" | "rcx" | "sta"
+            | "poweranalysis" | "emir" | "harden" => Self::Signoff,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn catalog(catalog: &Catalog) -> Vec<Self> {
+        let mut chapter = catalog
+            .steps
+            .iter()
+            .find_map(|step| Self::parse(&step.name))
+            .unwrap_or(Self::Rtl);
+        catalog
+            .steps
+            .iter()
+            .map(|step| {
+                chapter = Self::parse(&step.name).unwrap_or(chapter);
+                chapter
+            })
+            .collect()
+    }
+}
+
+pub(super) fn stage_name(name: &str) -> String {
+    match step_kind(name).as_str() {
+        "prefloorplan" => "Pre Floorplan",
+        "postfloorplan" => "Post Floorplan",
+        "diffopt" => "Diff Opt",
+        "diffsizing" => "Sizing",
+        "legalization" => "Legalize",
+        "timingoptimization" => "Timing Opt",
+        "postroutelec" => "Post-route LEC",
+        "cts" => "CTS",
+        "pdn" => "PDN",
+        "drc" => "DRC",
+        "lvs" => "LVS",
+        "rcx" => "RCX",
+        "sta" => "STA",
+        "lec" => return name.replacen("lec", "LEC", 1),
+        "emir" => "EMIR",
+        _ => return super::caption::title_case(name),
+    }
+    .into()
+}
+
+impl ReplayApp {
+    pub(super) fn jump_to_step(&mut self, step: usize) {
+        self.playing = false;
+        self.select(step, self.starts[step], false);
+    }
+
+    pub(super) fn command_header(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("replay_console")
+            .frame(panel().stroke(egui::Stroke::new(1.0, BORDER)))
+            .show(ctx, |ui| {
+                style(ui);
+                let stage = format!(
+                    "{:02} · {}",
+                    self.step + 1,
+                    stage_name(&self.catalog.steps[self.step].name)
+                );
+                let chapter = self.chapters[self.step];
+                let wide = ui.available_width() >= 1320.0;
+                if wide {
+                    let (row, _) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), 24.0),
+                        egui::Sense::hover(),
+                    );
+                    let mut left = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(row)
+                            .layout(Layout::left_to_right(Align::Center)),
+                    );
+                    self.design_badges(&mut left, &stage, chapter.color());
+
+                    let width = self.chapter_width(ui);
+                    let start = (row.center().x - width / 2.0).max(left.min_rect().right() + 14.0);
+                    let center = Rect::from_min_max(pos2(start, row.top()), row.max);
+                    let mut ribbon = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(center)
+                            .layout(Layout::left_to_right(Align::Center)),
+                    );
+                    self.chapter_controls(&mut ribbon);
+
+                    let controls =
+                        Rect::from_min_max(pos2(row.right() - 360.0, row.top()), row.max);
+                    let mut right = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(controls)
+                            .layout(Layout::left_to_right(Align::Center)),
+                    );
+                    self.command_controls(&mut right);
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        self.design_badges(ui, &stage, chapter.color());
+                        self.command_controls(ui);
+                    });
+                    ui.horizontal_wrapped(|ui| self.chapter_controls(ui));
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(chapter.name().to_uppercase())
+                            .size(10.0)
+                            .strong()
+                            .color(chapter.color()),
+                    );
+                    for step in 0..self.chapters.len() {
+                        if self.chapters[step] != chapter {
+                            continue;
+                        }
+                        let entry = &self.catalog.steps[step];
+                        let active = step == self.step;
+                        let no_change =
+                            entry.manifest.is_none() || self.plans[step].clips.is_empty();
+                        let mut label = stage_name(&entry.name);
+                        if no_change {
+                            label += " ·";
+                        }
+                        if pill(
+                            ui,
+                            &label,
+                            if active { chapter.color() } else { MUTED },
+                            active,
+                        )
+                        .on_hover_text(if no_change && !entry.reason.is_empty() {
+                            &entry.reason
+                        } else {
+                            &entry.name
+                        })
+                        .clicked()
+                        {
+                            self.jump_to_step(step);
+                        }
+                    }
+                });
+            });
+    }
+
+    fn design_badges(&self, ui: &mut Ui, stage: &str, accent: Color32) {
+        badge(ui, "ECOS REPLAY", CYAN);
+        let design = self
+            .dashboard
+            .as_ref()
+            .map(|d| d.signoff.design.name.as_str())
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| self.catalog.workspace.file_name().and_then(|n| n.to_str()))
+            .unwrap_or("Design");
+        ui.allocate_ui(vec2(0.0, 22.0), |ui| {
+            ui.set_max_width(138.0);
+            badge(ui, design, TEXT);
+        })
+        .response
+        .on_hover_text(design);
+        ui.allocate_ui(vec2(0.0, 22.0), |ui| {
+            ui.set_max_width(160.0);
+            badge(ui, stage, accent);
+        })
+        .response
+        .on_hover_text(stage);
+    }
+
+    fn chapter_width(&self, ui: &Ui) -> f32 {
+        Chapter::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(_, chapter)| self.chapters.contains(chapter))
+            .map(|(index, chapter)| {
+                ui.painter()
+                    .layout_no_wrap(
+                        chapter_label(index, chapter),
+                        egui::FontId::proportional(12.0),
+                        TEXT,
+                    )
+                    .size()
+                    .x
+                    + 2.0 * ui.spacing().button_padding.x
+                    + 11.0
+            })
+            .sum()
+    }
+
+    fn chapter_controls(&mut self, ui: &mut Ui) {
+        let mut previous = false;
+        let old_spacing = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (index, chapter) in Chapter::ALL.into_iter().enumerate() {
+            let mut steps = self
+                .chapters
+                .iter()
+                .enumerate()
+                .filter(|(_, ch)| **ch == chapter);
+            let Some((first, _)) = steps.next() else {
+                continue;
+            };
+            let last = steps.last().map_or(first, |(i, _)| i);
+            let active = self.chapters[self.step] == chapter;
+            let done = last < self.step || last == self.step && self.complete;
+            let accent = if active {
+                chapter.color()
+            } else if done {
+                EMERALD
+            } else {
+                MUTED
+            };
+            if previous {
+                let (r, _) = ui.allocate_exact_size(vec2(7.0, 22.0), egui::Sense::hover());
+                ui.painter()
+                    .hline(r.x_range(), r.center().y, egui::Stroke::new(1.0, BORDER));
+            }
+            previous = true;
+            let response = pill(ui, &chapter_label(index, chapter), accent, active || done);
+            let center = pos2(response.rect.left() + 10.0, response.rect.center().y);
+            if done && !active {
+                super::report_stage::paint_check(
+                    ui.painter(),
+                    Rect::from_center_size(center, vec2(11.0, 11.0)),
+                    EMERALD,
+                );
+            } else {
+                ui.painter().circle_filled(center, 2.3, accent);
+            }
+            if response
+                .on_hover_text("Jump to the first stage in this chapter")
+                .clicked()
+            {
+                self.jump_to_step(first);
+            }
+        }
+        ui.spacing_mut().item_spacing.x = old_spacing;
+    }
+
+    fn command_controls(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (mode, name) in [
+            (PlaybackMode::Cinema, "Cinema"),
+            (PlaybackMode::Inspect, "Inspect"),
+        ] {
+            let selected = self.playback_mode == mode;
+            if pill(ui, name, if selected { CYAN } else { MUTED }, selected)
+                .on_hover_text("Switch playback mode (C)")
+                .clicked()
+            {
+                self.set_playback_mode(mode);
+            }
+        }
+        ui.separator();
+        for (mode, name, key) in [
+            (ViewMode::TwoD, "2D", 1),
+            (ViewMode::Split, "Split", 2),
+            (ViewMode::ThreeD, "3D", 3),
+        ] {
+            let selected = self.effective_view_mode() == mode;
+            let response = ui
+                .add_enabled_ui(mode == ViewMode::TwoD || self.three_d_supported(), |ui| {
+                    pill(ui, name, if selected { CYAN } else { MUTED }, selected)
+                })
+                .inner;
+            if response
+                .on_hover_text(format!("{name} viewport ({key})"))
+                .on_disabled_hover_text("3D needs a GPU with storage-buffer support")
+                .clicked()
+            {
+                self.set_view_mode(mode);
+            }
+        }
+        ui.separator();
+        if pill(ui, "Fit", TEXT, false)
+            .on_hover_text("Fit viewports (F)")
+            .clicked()
+        {
+            self.fit_views();
+        }
+        if pill(ui, "Panel", TEXT, self.drawer_open)
+            .on_hover_text("Toggle Live Telemetry (P)")
+            .clicked()
+        {
+            self.drawer_open = !self.drawer_open;
+        }
+        ui.menu_button("Options", |ui| {
+            if ui
+                .checkbox(&mut self.smooth, "Animate captured changes")
+                .changed()
+                && self.recording.is_some()
+            {
+                self.active_clip = None;
+                self.select(self.step, self.position, false);
+            }
+        });
+    }
+}
+
+fn chapter_label(index: usize, chapter: Chapter) -> String {
+    // Reserve room for the painted status icon regardless of chapter state.
+    format!("    {:02} {}", index + 1, chapter.name())
+}

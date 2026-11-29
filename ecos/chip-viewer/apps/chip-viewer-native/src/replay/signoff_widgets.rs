@@ -75,11 +75,15 @@ pub fn row(ui: &mut egui::Ui, label: &str, value: &str, color: Color32) {
                 ui.add(
                     egui::Label::new(
                         RichText::new(super::widgets::value(value))
-                            .size(17.0)
+                            .size(if label == "Die Area" { 15.0 } else { 17.0 })
                             .strong()
                             .color(color),
                     )
-                    .wrap(),
+                    .wrap_mode(if label == "Die Area" {
+                        egui::TextWrapMode::Extend
+                    } else {
+                        egui::TextWrapMode::Wrap
+                    }),
                 );
             },
         );

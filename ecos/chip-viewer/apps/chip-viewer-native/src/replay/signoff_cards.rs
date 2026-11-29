@@ -149,7 +149,7 @@ const REVEAL_GAP_SECONDS: f64 = 0.1;
 const ENTRANCE_SECONDS: f64 = 3.0 * REVEAL_SECONDS + 2.0 * REVEAL_GAP_SECONDS;
 
 // A wall-clock entrance keeps animating after playback stops at the final node.
-fn animation_elapsed(ctx: &egui::Context) -> f64 {
+pub(super) fn animation_elapsed(ctx: &egui::Context) -> f64 {
     let now = ctx.input(|i| i.time);
     let start = ctx.data_mut(|data| {
         *data.get_temp_mut_or_insert_with(Id::new("signoff_entrance_start"), || now)
@@ -207,8 +207,9 @@ fn card(
     header: impl FnOnce(&mut egui::Ui),
     body: impl FnOnce(&mut egui::Ui),
 ) {
+    let glass = Color32::from_rgba_unmultiplied(12, 29, 45, 238);
     let frame = egui::Frame::NONE
-        .fill(Color32::from_rgba_unmultiplied(12, 29, 45, 238))
+        .fill(glass)
         .stroke(Stroke::new(1.0, Color32::from_rgb(75, 116, 137)))
         .corner_radius(12)
         .inner_margin(18);
@@ -232,8 +233,8 @@ fn card(
                 );
                 ui.separator();
                 header(ui);
-                let body_height = (height - margins.y - (ui.cursor().top() - top) - 26.0).max(0.0);
-                egui::ScrollArea::vertical()
+                let body_height = (height - margins.y - (ui.cursor().top() - top) - 33.0).max(0.0);
+                let report = egui::ScrollArea::vertical()
                     .id_salt(title)
                     .auto_shrink([false, false])
                     .max_height(body_height)
@@ -241,7 +242,29 @@ fn card(
                     .show(ui, |ui| {
                         ui.set_width(width - margins.x - 12.0);
                         body(ui);
+                        ui.add_space(8.0);
                     });
+                if report.content_size.y - report.state.offset.y > report.inner_rect.height() {
+                    let end = report.inner_rect.bottom();
+                    let fade_end = end - 8.0;
+                    let mut fade = egui::Mesh::default();
+                    let shade = Color32::from_rgb(12, 29, 45);
+                    let bounds = report.inner_rect;
+                    for (y, color) in [
+                        (end - 24.0, Color32::TRANSPARENT),
+                        (fade_end, shade),
+                        (end, shade),
+                    ] {
+                        fade.colored_vertex(egui::pos2(bounds.left(), y), color);
+                        fade.colored_vertex(egui::pos2(bounds.right(), y), color);
+                    }
+                    fade.add_triangle(0, 1, 2);
+                    fade.add_triangle(1, 3, 2);
+                    fade.add_triangle(2, 3, 4);
+                    fade.add_triangle(3, 5, 4);
+                    ui.painter().add(egui::Shape::mesh(fade));
+                }
+                ui.add_space(5.0);
                 text(ui, "Scroll for full report details", 13.0, LABEL);
             });
         });

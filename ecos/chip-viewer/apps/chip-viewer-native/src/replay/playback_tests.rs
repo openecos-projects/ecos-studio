@@ -898,6 +898,21 @@ fn replay_shortcuts_cover_playback_navigation_speed_fit_and_escape() {
     assert_eq!((app.focus, app.zoom, app.pan_2d), (None, 3.0, [0.0; 2]));
     assert!(app.selected_objects.is_empty() && !app.view3d.fit_requested);
 
+    assert!(app.drawer_open && !app.log_expanded);
+    key(&mut app, Key::P);
+    key(&mut app, Key::L);
+    assert!(!app.drawer_open && app.log_expanded);
+    key(&mut app, Key::P);
+    key(&mut app, Key::L);
+    assert!(app.drawer_open && !app.log_expanded);
+    key(&mut app, Key::R);
+    assert_eq!((app.step, app.position, app.playing), (0, 0.0, true));
+
+    key(&mut app, Key::Num2);
+    assert!(
+        !app.view3d.enabled,
+        "Split stays disabled without GPU support"
+    );
     key(&mut app, Key::Num3);
     assert!(!app.view3d.enabled, "3D stays disabled without GPU support");
 }

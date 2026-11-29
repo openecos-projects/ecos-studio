@@ -1,8 +1,6 @@
 //! Final QoR and flow-wide checklist, loaded once outside the render thread.
 use crate::replay::checklist::{Checklist, Item};
 use crate::replay::data::{read, within, Catalog, Recording};
-use crate::replay::widgets::{CheckMark, SelectionFollow};
-use egui::{Color32, RichText};
 use serde_json::Value;
 #[path = "signoff_design.rs"]
 mod signoff_design;
@@ -25,7 +23,6 @@ pub struct Dashboard {
     watches: Vec<Watch>,
     pub stale: bool,
     unavailable_steps: BTreeSet<usize>,
-    follow: SelectionFollow,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -262,125 +259,18 @@ impl Dashboard {
         data.check_current();
         data
     }
-    pub fn show(&mut self, ui: &mut egui::Ui, step: usize, complete: bool, last: bool) {
-        let invalid = self.stale;
-        let follow = self
-            .follow
-            .changed(ui.id(), (step, complete, last, invalid));
-        let current = self
-            .groups
-            .iter()
-            .rposition(|g| g.step.is_some_and(|i| i <= step));
-        ui.horizontal(|ui| {
-            ui.strong("QoR SCORE");
-            ui.weak("FINAL");
-        });
-        ui.horizontal(|ui| {
-            let text = if invalid {
-                "—".into()
-            } else {
-                self.score.map_or("—".into(), |s| format!("{s:.1}"))
-            };
-            ui.label(
-                RichText::new(text)
-                    .size(34.0)
-                    .color(Color32::from_rgb(119, 219, 203)),
-            );
-            ui.weak("/ 100");
-        });
-        ui.small(if invalid {
-            "Results changed. Reopen Replay."
-        } else if self.score.is_none() {
-            "Final score unavailable"
-        } else {
-            "Final workspace score · fixed during replay"
-        });
-        if !self.score_status.is_empty() && !invalid {
-            ui.small(&self.score_status);
-        }
-        ui.separator();
-        let total: usize = self.groups.iter().map(|g| g.items.len()).sum();
-        let revealed: usize = self
-            .groups
-            .iter()
-            .filter(|g| {
-                !invalid
-                    && !g.step.is_some_and(|i| self.unavailable_steps.contains(&i))
-                    && g.revealed(step, complete, last)
-            })
-            .map(|g| g.items.len())
-            .sum();
-        ui.horizontal(|ui| {
-            ui.strong("Checklist");
-            ui.weak(format!("{revealed} / {total}"));
-        });
-        egui::ScrollArea::vertical()
-            .id_salt("replay_all_checks")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if total == 0 {
-                    ui.weak("No checklist items recorded");
-                }
-                for (index, group) in self.groups.iter().enumerate() {
-                    let unavailable = group
-                        .step
-                        .is_some_and(|i| self.unavailable_steps.contains(&i));
-                    let ready = !invalid && !unavailable && group.revealed(step, complete, last);
-                    let active = current == Some(index);
-                    let response = egui::CollapsingHeader::new(
-                        RichText::new(format!(
-                            "{} · {}/{}",
-                            group.name,
-                            if ready { group.items.len() } else { 0 },
-                            group.items.len()
-                        ))
-                        .color(if active {
-                            Color32::from_rgb(119, 219, 203)
-                        } else {
-                            ui.visuals().text_color()
-                        }),
-                    )
-                    .id_salt(("check_module", index))
-                    .default_open(true)
-                    .open((follow && active).then_some(true))
-                    .show(ui, |ui| {
-                        for item in &group.items {
-                            let mark = CheckMark::for_item(item, ready);
-                            let color = mark.color();
-                            let response = ui
-                                .horizontal_top(|ui| {
-                                    mark.paint(ui);
-                                    ui.colored_label(color, &item.title)
-                                })
-                                .inner;
-                            if ready {
-                                response.on_hover_text(&item.summary);
-                                ui.label(RichText::new(&item.state).small().color(color));
-                            } else {
-                                ui.weak(if invalid {
-                                    "Result no longer current"
-                                } else if group.step == Some(step) {
-                                    "Awaiting completion"
-                                } else {
-                                    "Not reached"
-                                });
-                            }
-                        }
-                    });
-                    if follow && active {
-                        response
-                            .header_response
-                            .scroll_to_me(Some(egui::Align::Min));
-                    }
-                }
-                if !self.errors.is_empty() {
-                    ui.collapsing("Unavailable reports", |ui| {
-                        for error in &self.errors {
-                            ui.small(error);
-                        }
-                    });
-                }
-            });
+    pub(super) fn group_ready(
+        &self,
+        group: &Group,
+        step: usize,
+        complete: bool,
+        last: bool,
+    ) -> bool {
+        !self.stale
+            && !group
+                .step
+                .is_some_and(|i| self.unavailable_steps.contains(&i))
+            && group.revealed(step, complete, last)
     }
 
     pub fn show_signoff_cards(&self, ctx: &egui::Context, bounds: egui::Rect) {

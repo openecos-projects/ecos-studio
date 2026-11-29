@@ -126,7 +126,7 @@ impl Logic {
                 for edge in connections.iter().take(14) {
                     row(
                         ui,
-                        &format!("{} → {}", edge.source, edge.target),
+                        &format!("{} -> {}", edge.source, edge.target),
                         &edge.count.to_string(),
                         edge.count as f32 / max as f32,
                         AMBER,

@@ -53,7 +53,6 @@ impl IrOverlays {
         })
     }
 
-    #[cfg(test)]
     pub(super) fn map(&self, index: usize) -> Option<&IrDrop> {
         self.maps.get(&index)
     }
