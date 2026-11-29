@@ -98,20 +98,22 @@ fn routed_projection_keeps_via_layers() {
 #[ignore = "set ECOS_REPLAY_TEST_CATALOG to real clock-bearing steps"]
 fn real_clock_networks_resolve() {
     let path = std::env::var("ECOS_REPLAY_TEST_CATALOG").unwrap();
-    let catalog: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let workspace = std::path::Path::new(catalog["workspace"].as_str().unwrap());
-    for step in catalog["steps"].as_array().unwrap() {
-        let record = Recording::open(
-            workspace,
-            std::path::Path::new(step["manifest"].as_str().unwrap()),
-        )
-        .unwrap();
-        let tree = record.clock_tree().unwrap().expect("clock tree");
+    let catalog: crate::replay::data::Catalog =
+        crate::replay::data::read(std::path::Path::new(&path)).unwrap();
+    let mut verified = 0;
+    for step in &catalog.steps {
+        let Some(manifest) = &step.manifest else {
+            continue;
+        };
+        let record = Recording::open(&catalog.workspace, manifest).unwrap();
+        let Some(tree) = record.clock_tree().unwrap() else {
+            continue;
+        };
         let started = std::time::Instant::now();
         let overlay = ClockOverlay::load(&record, &tree);
         println!(
             "{}: {} branches, {} missing, {:?}, error={}",
-            step["name"],
+            step.name,
             overlay.len(),
             overlay.missing,
             started.elapsed(),
@@ -134,5 +136,7 @@ fn real_clock_networks_resolve() {
                 }
             }
         }
+        verified += 1;
     }
+    assert!(verified > 0);
 }

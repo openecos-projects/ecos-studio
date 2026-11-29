@@ -10,7 +10,7 @@ fn real_power_values_reuse_final_instance_geometry() {
     let step = catalog
         .steps
         .iter()
-        .find(|s| s.name == "powerAnalysis")
+        .find(|s| super::super::step_kind(&s.name) == "poweranalysis")
         .unwrap();
     let mut record = Recording::open(&catalog.workspace, step.manifest.as_ref().unwrap()).unwrap();
     record.seek_frame(record.manifest.frames.len() - 1).unwrap();
@@ -18,13 +18,19 @@ fn real_power_values_reuse_final_instance_geometry() {
     assert!(analysis.error.is_empty(), "{}", analysis.error);
     assert_eq!(analysis.data.schema, "ecos.replay.analysis.v2");
     assert_eq!(analysis.len(), 4);
-    assert!(analysis
-        .data
+    // Native display cells supply bounds during loading. Check for duplicated
+    // geometry in the saved overlay index before those cells are materialized.
+    let index = record
+        .asset(record.manifest.analysis.as_ref().unwrap())
+        .unwrap();
+    let saved: Analysis = read(&index).unwrap();
+    assert!(saved
         .views
         .iter()
         .flat_map(|v| &v.items)
         .all(|i| i.bboxes.is_empty() && i.positions.is_empty() && i.segments.is_empty()));
     analysis.resolve(&record.scene);
+    assert_eq!(analysis.geometry.len(), analysis.len());
     for (view, geometry) in analysis.data.views.iter().zip(&analysis.geometry) {
         assert_eq!(
             geometry.iter().map(|g| g.missing).sum::<usize>(),
@@ -33,10 +39,22 @@ fn real_power_values_reuse_final_instance_geometry() {
             view.label
         );
         assert!(geometry.iter().all(|g| g.boxes.len() == 1));
+        assert_eq!(view.kind, "power");
+        assert!(!view.items.is_empty());
         assert_eq!(geometry.len(), view.items.len());
+        for (item, resolved) in view.items.iter().zip(geometry) {
+            let id = format!("inst:{}", item.label);
+            let instance = record
+                .scene
+                .objects
+                .get(&id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(matches!(instance.kind.as_str(), "instance" | "macro"));
+            assert_eq!(resolved.boxes[0], instance.bbox, "{}: {id}", view.label);
+        }
     }
     println!(
-        "Power: 4 components, {} instances per view, no duplicated saved rectangles",
+        "Power: 4 components, {} instances per view, boxes match final scene instances",
         analysis.geometry[0].len()
     );
 }

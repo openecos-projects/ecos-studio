@@ -265,7 +265,7 @@ mod benchmarks {
             .catalog
             .steps
             .iter()
-            .find(|s| s.name == "place")
+            .find(|s| crate::replay::step_kind(&s.name) == "placement")
             .unwrap();
         let mut record =
             Recording::open(&app.catalog.workspace, step.manifest.as_ref().unwrap()).unwrap();

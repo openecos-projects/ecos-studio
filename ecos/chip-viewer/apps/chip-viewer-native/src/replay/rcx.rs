@@ -186,7 +186,11 @@ mod tests {
         let path = std::env::var("ECOS_REPLAY_TEST_CATALOG").unwrap();
         let catalog: crate::replay::data::Catalog =
             crate::replay::data::read(std::path::Path::new(&path)).unwrap();
-        let step = catalog.steps.iter().find(|s| s.name == "RCX").unwrap();
+        let step = catalog
+            .steps
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case("rcx"))
+            .unwrap();
         let record = Recording::open(&catalog.workspace, step.manifest.as_ref().unwrap()).unwrap();
         let data = crate::replay::analysis_data::load(&record).unwrap();
         assert_eq!(data.schema, "ecos.replay.analysis.v2");
