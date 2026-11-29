@@ -15,6 +15,16 @@ describe('workspace report dialog stylesheet', () => {
     expect(tokens).toContain('--report-scrim:')
   })
 
+  it('paints sticky body cells with the opaque row surface, including on hover', () => {
+    expect(css).toMatch(
+      /& tbody tr\s*\{\s*background: var\(--report-row-bg, var\(--report-card-bg\)\)/,
+    )
+    expect(css).toMatch(
+      /& tbody tr:hover\s*\{\s*background: color-mix\(\s*in srgb,\s*var\(--report-cyan\) 6%,\s*var\(--report-row-bg, var\(--report-card-bg\)\)/,
+    )
+    expect(css).toMatch(/& tbody tr > :where\(:first-child\)\s*\{\s*background: inherit;/)
+  })
+
   it('keeps maximized reports full height with a scrolling body', () => {
     expect(css).toMatch(
       /\.workspace-report-dialog\.p-dialog-maximized\s*\{[^}]*height: 100vh/,

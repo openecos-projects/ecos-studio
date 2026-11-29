@@ -365,6 +365,10 @@
     color: var(--report-label);
   }
 
+  & .timing-path-stages {
+    --report-row-bg: var(--report-tile-bg);
+  }
+
   & .timing-path-stages td {
     color: var(--report-text);
   }
@@ -385,14 +389,27 @@
     & :is(td, th) {
       border-color: var(--report-divider);
     }
+    & tbody tr {
+      background: var(--report-row-bg, var(--report-card-bg));
+    }
     & tbody tr:hover {
-      background: color-mix(in srgb, var(--report-cyan) 6%, transparent);
+      background: color-mix(
+        in srgb,
+        var(--report-cyan) 6%,
+        var(--report-row-bg, var(--report-card-bg))
+      );
     }
     & tr > :first-child {
-      background: var(--report-tile-bg);
       position: sticky;
       left: 0;
       z-index: 1;
+    }
+    & tbody tr > :where(:first-child) {
+      background: inherit;
+    }
+    & tbody tr.is-missing > :first-child {
+      color: color-mix(in srgb, var(--report-label) 50%, transparent);
+      opacity: 1;
     }
     & thead th {
       background: var(--report-tile-bg);
