@@ -74,7 +74,7 @@ fn compact_fan_spacing(columns: usize) -> f32 {
 
 fn is_terminal_leaf(index: &ClockGraphIndex, node: usize) -> bool {
     let node = &index.nodes[node];
-    node.sink || node.kind == chipgeom_format::ClockNodeKind::Sink
+    node.sink || node.kind == chip_model::ClockNodeKind::Sink
 }
 
 pub(super) fn delay_axis_bounds(index: &ClockGraphIndex) -> Option<(f64, f64)> {
@@ -470,8 +470,8 @@ fn build_spatial_index(rows: Vec<TreeRow>, axis: Option<TreeAxis>) -> TreeLayout
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chip_model::{ClockEdgeTransition, ClockNodeKind};
     use chip_view_db::clock_tree::{ClockInfo, ClockNode, ClockSubtreeStats};
-    use chipgeom_format::{ClockEdgeTransition, ClockNodeKind};
     use std::collections::HashMap;
 
     fn test_index(children: Vec<Vec<usize>>) -> ClockGraphIndex {

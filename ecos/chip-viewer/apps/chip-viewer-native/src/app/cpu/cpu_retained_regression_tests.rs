@@ -4,7 +4,7 @@
 use super::*;
 use crate::app::cpu_scene::{offscreen::OffscreenRenderer, tests::Fixture};
 use chip_display::{ColorTheme, FillPattern};
-use chipgeom_format::{Point32, PointPayload};
+use chip_model::{Point32, PointPayload};
 use eframe::glow::HasContext as _;
 
 #[derive(Clone, Copy)]

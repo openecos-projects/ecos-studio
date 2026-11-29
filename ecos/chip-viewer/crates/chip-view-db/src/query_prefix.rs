@@ -1,12 +1,5 @@
 use super::*;
 
-/// Bounds both returned IDs and spatial candidates visited by a prefix query.
-#[derive(Clone, Copy, Debug)]
-pub struct QueryPrefixLimits {
-    pub max_results: usize,
-    pub max_candidates: usize,
-}
-
 impl LayerShapeIndex {
     /// Returns the exact sorted layer-query prefix, or `None` when the candidate
     /// budget is exhausted. Exhaustion never returns an approximate prefix.
@@ -17,6 +10,20 @@ impl LayerShapeIndex {
         bbox: Rect32,
         limits: QueryPrefixLimits,
     ) -> Option<Vec<ShapeId>> {
+        self.try_query_layer_intersect_prefix_with_cancel(shapes, layer_id, bbox, limits, || true)
+    }
+
+    fn try_query_layer_intersect_prefix_with_cancel(
+        &self,
+        shapes: &[ShapeRecord],
+        layer_id: u16,
+        bbox: Rect32,
+        limits: QueryPrefixLimits,
+        is_current: impl Fn() -> bool,
+    ) -> Option<Vec<ShapeId>> {
+        if !is_current() {
+            return None;
+        }
         if limits.max_results == 0 {
             return Some(Vec::new());
         }
@@ -35,13 +42,18 @@ impl LayerShapeIndex {
             if indices.len() > limits.max_candidates {
                 return None;
             }
-            ids.extend(indices.iter().map(|index| shapes[*index].id));
+            for chunk in indices.chunks(4096) {
+                if !is_current() {
+                    return None;
+                }
+                ids.extend(chunk.iter().map(|index| shapes[*index].id));
+            }
         } else if let Some(tree) = self.spatial_tree(shapes, layer_id) {
             for (visited, entry) in tree
                 .locate_in_envelope_intersecting(rect_envelope(bbox))
                 .enumerate()
             {
-                if visited == limits.max_candidates {
+                if visited == limits.max_candidates || (visited % 4096 == 0 && !is_current()) {
                     return None;
                 }
                 let shape = &shapes[entry.index];
@@ -52,7 +64,7 @@ impl LayerShapeIndex {
         }
         ids.sort_unstable();
         ids.truncate(limits.max_results);
-        Some(ids)
+        is_current().then_some(ids)
     }
 }
 
@@ -65,11 +77,29 @@ impl ChipViewDb {
         limits: QueryPrefixLimits,
     ) -> Option<Vec<ShapeId>> {
         self.layer_index.try_query_layer_intersect_prefix(
-            self.snapshot.shapes(),
+            self.shape_records(),
             layer_id,
             bbox,
             limits,
         )
+    }
+    /// Returns no prefix when the candidate budget or the caller's cancellation
+    /// check stops the query. The check runs before querying and between batches.
+    pub fn try_query_layer_intersect_prefix_with_cancel(
+        &self,
+        layer_id: u16,
+        bbox: Rect32,
+        limits: QueryPrefixLimits,
+        is_current: impl Fn() -> bool,
+    ) -> Option<Vec<ShapeId>> {
+        self.layer_index
+            .try_query_layer_intersect_prefix_with_cancel(
+                self.shape_records(),
+                layer_id,
+                bbox,
+                limits,
+                is_current,
+            )
     }
 }
 

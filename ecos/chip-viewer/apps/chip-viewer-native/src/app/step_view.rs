@@ -102,7 +102,7 @@ impl StepView {
             }
         }
         if candidates.iter().any(|&candidate| candidate) {
-            for shape in db.snapshot().shapes() {
+            for shape in db.shape_records() {
                 if shape.layer_id == LAYOUT_GEOMETRY_LAYER
                     || physical_layers.contains(&shape.layer_id)
                 {

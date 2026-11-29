@@ -418,7 +418,7 @@ impl OrbitCamera {
         pos: [f32; 2],
         canvas_min: [f32; 2],
         canvas_size: [f32; 2],
-        world: chipgeom_format::Rect32,
+        world: chip_model::Rect32,
         stack_height: f32,
     ) -> Option<Vec3> {
         let ray = self.ray_from_screen(pos, canvas_min, canvas_size)?;
@@ -468,8 +468,8 @@ impl OrbitCamera {
         self,
         aspect: f32,
         stack_height: f32,
-        world: chipgeom_format::Rect32,
-    ) -> chipgeom_format::Rect32 {
+        world: chip_model::Rect32,
+    ) -> chip_model::Rect32 {
         if self.pitch < 30.0_f32.to_radians() {
             return world;
         }
@@ -545,7 +545,7 @@ impl OrbitCamera {
         let hx = (clamped_max_x + pad_x).ceil().min(world.hx as f32) as i32;
         let hy = (clamped_max_y + pad_y).ceil().min(world.hy as f32) as i32;
 
-        chipgeom_format::Rect32 {
+        chip_model::Rect32 {
             lx: lx.min(hx),
             ly: ly.min(hy),
             hx: hx.max(lx),
@@ -677,7 +677,7 @@ mod tests {
 
     #[test]
     fn visible_ground_rect_tightens_when_zoomed_in() {
-        let world = chipgeom_format::Rect32 {
+        let world = chip_model::Rect32 {
             lx: 0,
             ly: 0,
             hx: 100_000,
@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn cursor_pivot_is_finite_and_contained_from_front_view() {
-        let world = chipgeom_format::Rect32 {
+        let world = chip_model::Rect32 {
             lx: 0,
             ly: 0,
             hx: 100_000,

@@ -87,13 +87,13 @@ fn gpu_tile_worker_returns_current_geometry_without_blocking_ui() {
 
 #[test]
 fn world_to_screen_rect_flips_y_and_fits_canvas() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
         hy: 50,
     };
-    let shape = chipgeom_format::Rect32 {
+    let shape = chip_model::Rect32 {
         lx: 10,
         ly: 10,
         hx: 30,
@@ -111,14 +111,14 @@ fn world_to_screen_rect_flips_y_and_fits_canvas() {
 
 #[test]
 fn shape_screen_primitive_for_line_uses_payload_endpoints_not_bbox() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
         hy: 100,
     };
     let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
-    let line = chipgeom_format::LinePayload {
+    let line = chip_model::LinePayload {
         begin: Point32 { x: 10, y: 20 },
         end: Point32 { x: 80, y: 90 },
         width: 3,
@@ -346,14 +346,14 @@ fn drc_detail_lines_include_core_violation_context() {
 
 #[test]
 fn shape_screen_primitive_for_point_uses_payload_point() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
         hy: 100,
     };
     let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
-    let point = chipgeom_format::PointPayload {
+    let point = chip_model::PointPayload {
         point: Point32 { x: 25, y: 75 },
         symbol_id: 0,
         flags: 0,
@@ -379,14 +379,14 @@ fn shape_screen_primitive_for_point_uses_payload_point() {
 
 #[test]
 fn shape_overlay_primitive_uses_line_payload_geometry() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
         hy: 100,
     };
     let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
-    let line = chipgeom_format::LinePayload {
+    let line = chip_model::LinePayload {
         begin: Point32 { x: 10, y: 20 },
         end: Point32 { x: 80, y: 90 },
         width: 1,
@@ -406,7 +406,7 @@ fn shape_overlay_primitive_uses_line_payload_geometry() {
 
 #[test]
 fn screen_to_world_delta_flips_y() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
@@ -446,7 +446,7 @@ fn format_distance_i64_handles_dbu_and_microns() {
 
 #[test]
 fn screen_to_world_rect_inverts_canvas_transform() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
@@ -462,7 +462,7 @@ fn screen_to_world_rect_inverts_canvas_transform() {
 
 #[test]
 fn screen_to_world_point_inverts_canvas_transform() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
@@ -520,7 +520,7 @@ fn hover_status_line_appends_nearest_shape_when_available() {
 
 #[test]
 fn hover_nearest_radius_uses_screen_pixel_distance() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 1000,
@@ -566,7 +566,7 @@ fn scroll_zoom_factor_keeps_directional_zoom() {
 
 #[test]
 fn zoom_at_screen_pos_keeps_cursor_world_position_fixed() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
@@ -574,7 +574,7 @@ fn zoom_at_screen_pos_keeps_cursor_world_position_fixed() {
     };
     let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
     let cursor = egui::pos2(150.0, 50.0);
-    let marker = chipgeom_format::Rect32 {
+    let marker = chip_model::Rect32 {
         lx: 75,
         ly: 75,
         hx: 75,
@@ -590,7 +590,7 @@ fn zoom_at_screen_pos_keeps_cursor_world_position_fixed() {
 
 #[test]
 fn translate_rect_moves_all_edges() {
-    let rect = chipgeom_format::Rect32 {
+    let rect = chip_model::Rect32 {
         lx: 1,
         ly: 2,
         hx: 3,
@@ -599,7 +599,7 @@ fn translate_rect_moves_all_edges() {
 
     assert_eq!(
         translate_rect(rect, 10, -2),
-        chipgeom_format::Rect32 {
+        chip_model::Rect32 {
             lx: 11,
             ly: 0,
             hx: 13,
@@ -611,7 +611,7 @@ fn translate_rect_moves_all_edges() {
 #[test]
 fn small_fitted_view_uses_exact_shapes() {
     let canvas = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1000.0, 800.0));
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 1000,
@@ -708,13 +708,13 @@ fn canvas_cursor_icon_uses_hand_at_rest_and_move_while_panning() {
 #[test]
 fn edit_mode_keeps_precise_shapes_at_far_zoom() {
     let canvas = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1000.0, 800.0));
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 1000,
         hy: 1000,
     };
-    let overview_viewport = chipgeom_format::Rect32 {
+    let overview_viewport = chip_model::Rect32 {
         lx: -1000,
         ly: -1000,
         hx: 2000,
@@ -749,13 +749,13 @@ fn edit_mode_keeps_precise_shapes_at_far_zoom() {
 #[test]
 fn overview_uses_view_tiles_when_far_even_with_exact_overlay() {
     let canvas = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1000.0, 800.0));
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 1000,
         hy: 1000,
     };
-    let overview_viewport = chipgeom_format::Rect32 {
+    let overview_viewport = chip_model::Rect32 {
         lx: -1000,
         ly: -1000,
         hx: 2000,
@@ -781,7 +781,7 @@ fn overview_uses_view_tiles_when_far_even_with_exact_overlay() {
 fn overview_tile_query_falls_back_when_preferred_lod_is_missing() {
     let dir = temp_snapshot_dir("3d-overview-lod-fallback");
     write_empty_snapshot(&dir, false);
-    let tile = chipgeom_format::GeometryViewTileRecord {
+    let tile = chip_model::GeometryViewTileRecord {
         lod_level: 2,
         layer_id: 4,
         shape_count: 12,
@@ -791,12 +791,12 @@ fn overview_tile_query_falls_back_when_preferred_lod_is_missing() {
             hx: 110,
             hy: 220,
         },
-        ..chipgeom_format::GeometryViewTileRecord::default()
+        ..chip_model::GeometryViewTileRecord::default()
     };
     write_empty_geometry_file(
         &dir.join("geometry.view.bin"),
         chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
+        core::mem::size_of::<chip_model::GeometryViewTileRecord>() as u32,
         any_as_bytes(&tile),
     );
     let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
@@ -817,7 +817,7 @@ fn overview_tile_query_falls_back_when_preferred_lod_is_missing() {
 fn three_d_overview_extrudes_snapshot_tiles_instead_of_full_die_slabs() {
     let dir = temp_snapshot_dir("3d-overview-tiles");
     write_empty_snapshot(&dir, false);
-    let tile = chipgeom_format::GeometryViewTileRecord {
+    let tile = chip_model::GeometryViewTileRecord {
         lod_level: 3,
         layer_id: 1,
         shape_count: 32,
@@ -827,12 +827,12 @@ fn three_d_overview_extrudes_snapshot_tiles_instead_of_full_die_slabs() {
             hx: 1_400,
             hy: 1_800,
         },
-        ..chipgeom_format::GeometryViewTileRecord::default()
+        ..chip_model::GeometryViewTileRecord::default()
     };
     write_empty_geometry_file(
         &dir.join("geometry.view.bin"),
         chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
+        core::mem::size_of::<chip_model::GeometryViewTileRecord>() as u32,
         any_as_bytes(&tile),
     );
     let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
@@ -885,14 +885,14 @@ fn three_d_fit_prefers_detailed_tiles_over_full_die_panels() {
         hx: 10_000,
         hy: 8_000,
     };
-    let coarse = chipgeom_format::GeometryViewTileRecord {
+    let coarse = chip_model::GeometryViewTileRecord {
         lod_level: 3,
         layer_id: 1,
         shape_count: 80,
         bbox: world,
-        ..chipgeom_format::GeometryViewTileRecord::default()
+        ..chip_model::GeometryViewTileRecord::default()
     };
-    let fine = chipgeom_format::GeometryViewTileRecord {
+    let fine = chip_model::GeometryViewTileRecord {
         lod_level: 0,
         layer_id: 1,
         shape_count: 6,
@@ -902,7 +902,7 @@ fn three_d_fit_prefers_detailed_tiles_over_full_die_panels() {
             hx: 900,
             hy: 1_100,
         },
-        ..chipgeom_format::GeometryViewTileRecord::default()
+        ..chip_model::GeometryViewTileRecord::default()
     };
     let mut payload = Vec::new();
     payload.extend_from_slice(any_as_bytes(&coarse));
@@ -910,7 +910,7 @@ fn three_d_fit_prefers_detailed_tiles_over_full_die_panels() {
     write_empty_geometry_file(
         &dir.join("geometry.view.bin"),
         chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
+        core::mem::size_of::<chip_model::GeometryViewTileRecord>() as u32,
         &payload,
     );
     let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
@@ -1044,7 +1044,7 @@ fn viewer_installs_analysis_after_geometry_loads() {
 
 #[test]
 fn selection_detail_lines_include_shape_bbox_and_owner_context() {
-    let shape = chipgeom_format::ShapeRecord {
+    let shape = chip_model::ShapeRecord {
         id: 42,
         version: 3,
         layer_id: 7,
@@ -1063,7 +1063,7 @@ fn selection_detail_lines_include_shape_bbox_and_owner_context() {
             hy: 40,
         },
     };
-    let owner = chipgeom_format::OwnerRef {
+    let owner = chip_model::OwnerRef {
         owner_type: OwnerType::NetWireSegment as u8,
         flags: 0x0020,
         owner_id: 123,
@@ -1072,7 +1072,7 @@ fn selection_detail_lines_include_shape_bbox_and_owner_context() {
         path2: 3,
         path3: 4,
         name_id: 8,
-        ..chipgeom_format::OwnerRef::default()
+        ..chip_model::OwnerRef::default()
     };
 
     assert_eq!(
@@ -1097,22 +1097,22 @@ fn selection_detail_lines_include_shape_bbox_and_owner_context() {
 
 #[test]
 fn selection_detail_lines_expand_rich_via_local_info() {
-    let shape = chipgeom_format::ShapeRecord {
+    let shape = chip_model::ShapeRecord {
         id: 42,
         version: 3,
         layer_id: 7,
-        kind: chipgeom_format::ShapeKind::Rect as u8,
-        state: chipgeom_format::ShapeState::Alive as u8,
+        kind: chip_model::ShapeKind::Rect as u8,
+        state: chip_model::ShapeState::Alive as u8,
         flags: 0x0010,
-        bbox: chipgeom_format::Rect32 {
+        bbox: chip_model::Rect32 {
             lx: 10,
             ly: 20,
             hx: 30,
             hy: 40,
         },
-        ..chipgeom_format::ShapeRecord::default()
+        ..chip_model::ShapeRecord::default()
     };
-    let owner = chipgeom_format::OwnerRef {
+    let owner = chip_model::OwnerRef {
         owner_type: OwnerType::Via as u8,
         flags: 0x0020,
         owner_id: 123,
@@ -1121,7 +1121,7 @@ fn selection_detail_lines_expand_rich_via_local_info() {
         path2: 3,
         path3: 4,
         name_id: 8,
-        ..chipgeom_format::OwnerRef::default()
+        ..chip_model::OwnerRef::default()
     };
     let lines = selection_detail_lines(
             &shape,
@@ -1231,7 +1231,7 @@ fn diagnostics_lines_report_empty_delta_log_without_latest_record() {
 
 #[test]
 fn design_metadata_lines_report_manifest_context_when_available() {
-    let manifest = chip_view_db::GeometryManifest {
+    let manifest = chip_model::DesignMetadata {
         design_name: Some("uart_top".to_string()),
         design_version: Some("5.8".to_string()),
         dbu_per_micron: Some(2000),
@@ -1240,7 +1240,7 @@ fn design_metadata_lines_report_manifest_context_when_available() {
         dirty_lod_rebuild_candidate_count: Some(11),
         written_side_file_count: Some(13),
         reused_side_file_count: Some(5),
-        ..chip_view_db::GeometryManifest::default()
+        ..chip_model::DesignMetadata::default()
     };
 
     assert_eq!(
@@ -1256,7 +1256,7 @@ fn design_metadata_lines_report_manifest_context_when_available() {
             "reused side files: 5",
         ]
     );
-    assert!(design_metadata_lines(&chip_view_db::GeometryManifest::default()).is_empty());
+    assert!(design_metadata_lines(&chip_model::DesignMetadata::default()).is_empty());
 }
 
 #[test]
@@ -1847,8 +1847,8 @@ fn search_mode_filters_net_and_instance_owner_types() {
         SearchMode::Net.owner_types(),
         Some(
             &[
-                chipgeom_format::OwnerType::NetWireSegment,
-                chipgeom_format::OwnerType::SpecialWireSegment,
+                chip_model::OwnerType::NetWireSegment,
+                chip_model::OwnerType::SpecialWireSegment,
             ][..]
         )
     );
@@ -1856,8 +1856,8 @@ fn search_mode_filters_net_and_instance_owner_types() {
         SearchMode::Instance.owner_types(),
         Some(
             &[
-                chipgeom_format::OwnerType::InstanceBBox,
-                chipgeom_format::OwnerType::InstanceHalo,
+                chip_model::OwnerType::InstanceBBox,
+                chip_model::OwnerType::InstanceHalo,
             ][..]
         )
     );
@@ -3007,13 +3007,13 @@ fn visible_style_for_shape_skips_shapes_from_invisible_layers() {
             LayerStyle::default_for_layer(4, chip_display::ColorTheme::Vivid),
         ),
     ]);
-    let visible_shape = chipgeom_format::ShapeRecord {
+    let visible_shape = chip_model::ShapeRecord {
         layer_id: 3,
-        ..chipgeom_format::ShapeRecord::default()
+        ..chip_model::ShapeRecord::default()
     };
-    let hidden_shape = chipgeom_format::ShapeRecord {
+    let hidden_shape = chip_model::ShapeRecord {
         layer_id: 4,
-        ..chipgeom_format::ShapeRecord::default()
+        ..chip_model::ShapeRecord::default()
     };
     let hidden_instance = OwnerRef {
         owner_type: OwnerType::InstanceBBox as u8,
@@ -3231,7 +3231,7 @@ fn external_snapshot_refresh_records_reopened_manifest_file_set() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    assert!(loaded.db.snapshot().manifest().delta.is_some());
+    assert!(loaded.db.watch_paths().contains(&delta_path));
     assert!(loaded.snapshot_signature.files.contains_key(&delta_path));
 
     let _ = fs::remove_dir_all(&dir);
@@ -3288,7 +3288,7 @@ fn failed_reload_keeps_existing_database() {
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::Gpu,
     );
-    let original_manifest = loaded.db.snapshot().manifest().path.clone();
+    let original_manifest = loaded.db.source_path().to_path_buf();
     fs::remove_file(&original_manifest).unwrap();
 
     loaded
@@ -3307,7 +3307,7 @@ fn failed_reload_keeps_existing_database() {
         .last_edit_result
         .as_deref()
         .is_some_and(|message| message.starts_with("failed to reload geometry")));
-    assert_eq!(loaded.db.snapshot().manifest().path, original_manifest);
+    assert_eq!(loaded.db.source_path(), original_manifest);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -3464,13 +3464,13 @@ fn loaded_viewer_falls_back_to_cpu_when_wgpu_unavailable() {
 #[test]
 fn instance_move_allows_only_instance_bounding_boxes() {
     assert!(instance_move_is_allowed(
-        chipgeom_format::OwnerType::InstanceBBox as u8
+        chip_model::OwnerType::InstanceBBox as u8
     ));
     assert!(!instance_move_is_allowed(
-        chipgeom_format::OwnerType::NetWireSegment as u8
+        chip_model::OwnerType::NetWireSegment as u8
     ));
     assert!(!instance_move_is_allowed(
-        chipgeom_format::OwnerType::PinPortShape as u8
+        chip_model::OwnerType::PinPortShape as u8
     ));
 }
 
@@ -3606,10 +3606,10 @@ fn editable_instance_hit_accepts_near_miss_within_tolerance() {
 
 #[test]
 fn edit_capability_lines_report_supported_tools_and_read_only_reasons() {
-    let shape = chipgeom_format::ShapeRecord {
+    let shape = chip_model::ShapeRecord {
         kind: ShapeKind::Rect as u8,
         state: ShapeState::Alive as u8,
-        ..chipgeom_format::ShapeRecord::default()
+        ..chip_model::ShapeRecord::default()
     };
     let instance_owner = OwnerRef {
         owner_type: OwnerType::InstanceBBox as u8,
@@ -3738,7 +3738,7 @@ fn edit_result(status: GeometryEditStatus) -> GeometryEditResult {
         shape_id: 7,
         new_version: 3,
         status,
-        committed_bbox: chipgeom_format::Rect32 {
+        committed_bbox: chip_model::Rect32 {
             lx: 0,
             ly: 0,
             hx: 10,
@@ -3826,7 +3826,7 @@ pub(super) fn write_empty_snapshot(path: &Path, include_delta: bool) {
     write_empty_geometry_file(
         &path.join("geometry.name_index.bin"),
         chipgeom_format::GeometryFileKind::NameIndex,
-        core::mem::size_of::<chipgeom_format::GeometryNameRecord>() as u32,
+        core::mem::size_of::<chip_model::GeometryNameRecord>() as u32,
         &[],
     );
     write_empty_geometry_file(
@@ -3838,7 +3838,7 @@ pub(super) fn write_empty_snapshot(path: &Path, include_delta: bool) {
     write_empty_geometry_file(
         &path.join("geometry.view.bin"),
         chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
+        core::mem::size_of::<chip_model::GeometryViewTileRecord>() as u32,
         &[],
     );
     fs::write(

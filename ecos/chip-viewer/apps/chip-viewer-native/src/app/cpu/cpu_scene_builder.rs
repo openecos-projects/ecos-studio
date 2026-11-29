@@ -155,7 +155,7 @@ fn build_chunk(
     is_current: &(impl Fn() -> bool + Sync),
     output: geometry::GeometryOutput,
 ) -> Option<CpuScene> {
-    let shapes = ids.iter().filter_map(|id| request.db.find_shape(*id));
+    let shapes = request.db.shape_records_by_id(ids);
     build_chunk_from_shapes(request, shapes, is_current, output)
 }
 
@@ -165,9 +165,7 @@ pub(super) fn build_chunk_indices(
     is_current: &(impl Fn() -> bool + Sync),
     output: geometry::GeometryOutput,
 ) -> Option<CpuScene> {
-    let shapes = indices
-        .iter()
-        .filter_map(|index| request.db.snapshot().shapes().get(*index));
+    let shapes = request.db.shape_records_at(indices);
     build_chunk_from_shapes(request, shapes, is_current, output)
 }
 
@@ -206,7 +204,7 @@ fn build_chunk_sink<Sink: SceneSink>(
     is_current: &(impl Fn() -> bool + Sync),
     sink: Sink,
 ) -> Option<(CpuScene, Sink)> {
-    let shapes = ids.iter().filter_map(|id| request.db.find_shape(*id));
+    let shapes = request.db.shape_records_by_id(ids);
     build_chunk_sink_records(request, shapes, is_current, sink)
 }
 
@@ -216,9 +214,7 @@ pub(super) fn build_chunk_sink_indices<Sink: SceneSink>(
     is_current: &(impl Fn() -> bool + Sync),
     sink: Sink,
 ) -> Option<(CpuScene, Sink)> {
-    let shapes = indices
-        .iter()
-        .filter_map(|index| request.db.snapshot().shapes().get(*index));
+    let shapes = request.db.shape_records_at(indices);
     build_chunk_sink_records(request, shapes, is_current, sink)
 }
 
@@ -232,6 +228,8 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
     let filter_started = Instant::now();
     let mut owner_cache = OwnerCategoryCache::default();
     let mut shapes = Vec::new();
+    let owners = request.db.shape_owners();
+    let geometry_view = request.db.shape_geometry_view();
     for (index, shape) in records.enumerate() {
         if index % 1024 == 0 && !is_current() {
             return None;
@@ -239,7 +237,7 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         if !is_renderable_shape(shape) {
             continue;
         }
-        let owner = request.db.owner_for_shape(shape);
+        let owner = owners.for_shape(shape);
         let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
         if !request.zoom_rules.is_drawn_at_zoom(owner_type, key.zoom) {
             continue;
@@ -262,7 +260,7 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         else {
             continue;
         };
-        shapes.push((shape, owner, request.db.shape_geometry(shape), style));
+        shapes.push((shape, owner, geometry_view.geometry(shape), style));
     }
     let mut scene = empty_scene(key, Arc::clone(&request.pattern_textures));
     if sink.capture_priority() {

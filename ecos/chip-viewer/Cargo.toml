@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/chip-model",
   "crates/chipgeom-format",
   "crates/chipgeom-reader",
   "crates/chip-view-db",

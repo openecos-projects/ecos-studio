@@ -1,4 +1,5 @@
 use super::*;
+use chip_model::DrcSource;
 
 #[derive(Clone, Default)]
 pub(super) struct AnalysisPaths {
@@ -14,22 +15,26 @@ pub(super) struct AnalysisPaths {
 }
 
 impl AnalysisPaths {
-    pub(super) fn start_for(&self, db: &ChipViewDb) -> (Option<AnalysisLoader>, Option<String>) {
+    pub(super) fn start_for(
+        &self,
+        db: &Arc<ChipViewDb>,
+    ) -> (Option<AnalysisLoader>, Option<String>) {
         let mut paths = self.clone();
-        let manifest = db.snapshot().manifest();
-        paths.manifest = (!manifest.display.is_empty()).then(|| manifest.path.clone());
-        if paths.owns_manifest_sidecar("drc") {
-            paths.drc_data = manifest.drc.clone().or(paths.drc_data);
+        let source = db.source_path();
+        paths.manifest = (!db.display_paths().is_empty()).then(|| source.to_path_buf());
+        if let (true, Some(DrcSource::Sidecar(path))) =
+            (paths.owns_manifest_sidecar("drc"), db.drc_source())
+        {
+            paths.drc_data = Some(path.to_path_buf());
         }
         paths.fallback_map_roots = [
-            manifest
-                .path
+            source
                 .parent()
                 .map(|parent| parent.join("ir"))
                 .filter(|root| root.join("ir_drop.json").is_file()),
-            crate::map_data::power_map_root(&manifest.path),
+            crate::map_data::power_map_root(source),
         ];
-        match AnalysisLoader::start(paths) {
+        match AnalysisLoader::start(paths, Some(Arc::clone(db))) {
             Ok(loader) => (loader, None),
             Err(error) => (
                 None,
@@ -93,7 +98,7 @@ struct AnalysisData {
 }
 
 impl AnalysisData {
-    fn load(mut paths: AnalysisPaths) -> Self {
+    fn load(mut paths: AnalysisPaths, db: Option<&ChipViewDb>) -> Self {
         let mut timing_directory = None;
         let maps = paths
             .manifest
@@ -138,8 +143,12 @@ impl AnalysisData {
         } else {
             paths.discover_maps(native_error)
         };
+        let embedded_drc = match db.and_then(ChipViewDb::drc_source) {
+            Some(DrcSource::Violations(violations)) => Some(violations),
+            _ => None,
+        };
         Self {
-            drc_overlay: DrcOverlay::load(paths.drc_data, paths.drc_stats),
+            drc_overlay: DrcOverlay::load(paths.drc_data, paths.drc_stats, embedded_drc),
             antenna_overlay: paths
                 .antenna_data
                 .and_then(|path| AntennaOverlay::load(Some(path), paths.antenna_stats)),
@@ -156,8 +165,14 @@ pub(super) struct AnalysisLoader {
 }
 
 impl AnalysisLoader {
-    pub(super) fn start(paths: AnalysisPaths) -> std::io::Result<Option<Self>> {
-        if [
+    pub(super) fn start(
+        paths: AnalysisPaths,
+        db: Option<Arc<ChipViewDb>>,
+    ) -> std::io::Result<Option<Self>> {
+        if !matches!(
+            db.as_deref().and_then(ChipViewDb::drc_source),
+            Some(DrcSource::Violations(_))
+        ) && [
             &paths.manifest,
             &paths.drc_data,
             &paths.drc_stats,
@@ -175,7 +190,7 @@ impl AnalysisLoader {
         thread::Builder::new()
             .name("chip-viewer-analysis".into())
             .spawn(move || {
-                let _ = sender.send(AnalysisData::load(paths));
+                let _ = sender.send(AnalysisData::load(paths, db.as_deref()));
             })?;
         Ok(Some(Self { receiver }))
     }
@@ -266,6 +281,7 @@ impl LoadedViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chip_model::DrcSource;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn write_native_sidecar(directory: &Path, kind: &str) {
@@ -305,7 +321,7 @@ mod tests {
             manifest.push_str(&format!("display.{kind}={kind}.gdisplay\n"));
         }
         fs::write(&manifest_path, manifest).unwrap();
-        let db = ChipViewDb::open(&manifest_path).unwrap();
+        let db = Arc::new(ChipViewDb::open(&manifest_path).unwrap());
         for (step, expected) in [
             (None, [true; 4]),
             (Some("20_Harden_ecc"), [false; 4]),
@@ -360,7 +376,7 @@ mod tests {
         .unwrap();
         fs::write(power.join("total_power.csv"), "0.1,0.2\n").unwrap();
 
-        let db = ChipViewDb::open(directory.join("geometry.manifest")).unwrap();
+        let db = Arc::new(ChipViewDb::open(directory.join("geometry.manifest")).unwrap());
         let paths = AnalysisPaths {
             map_root: Some(feature.clone()),
             ..Default::default()
@@ -416,10 +432,13 @@ mod tests {
         let drc_path = directory.join("drc.json");
         fs::write(&drc_path, r#"{"drc":{"number":0,"distribution":{}}}"#)
             .expect("write DRC report fixture");
-        let loader = AnalysisLoader::start(AnalysisPaths {
-            drc_data: Some(drc_path),
-            ..AnalysisPaths::default()
-        })
+        let loader = AnalysisLoader::start(
+            AnalysisPaths {
+                drc_data: Some(drc_path),
+                ..AnalysisPaths::default()
+            },
+            None,
+        )
         .expect("start analysis worker")
         .expect("DRC path requires a worker");
         let analysis = loader

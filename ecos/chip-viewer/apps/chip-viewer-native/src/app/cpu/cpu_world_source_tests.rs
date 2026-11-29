@@ -214,8 +214,8 @@ fn world_source_capture_requires_complete_bounds_and_rejects_partial_or_surrogat
     }
     for geometry in [
         ShapeGeometry::Rect(rect(2)),
-        ShapeGeometry::Line(chipgeom_format::LinePayload::default()),
-        ShapeGeometry::Point(chipgeom_format::PointPayload::default()),
+        ShapeGeometry::Line(chip_model::LinePayload::default()),
+        ShapeGeometry::Point(chip_model::PointPayload::default()),
     ] {
         let mut capture = Builder::new(&base).unwrap();
         assert!(capture.push(rect(0), ShapeGeometry::Rect(rect(0)), styles()[0]));

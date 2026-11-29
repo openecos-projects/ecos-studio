@@ -1,13 +1,13 @@
 use std::collections::{HashMap, VecDeque};
 
 use anyhow::{ensure, Result};
-use chipgeom_format::{
+use chip_model::ClockTreeSnapshot;
+use chip_model::{
     ClockEdgeKind, ClockEdgeTransition, ClockNodeKind, ClockNodeRecord, ClockTimingRecord,
     ClockTreeAnalysisSource, ClockTreeMetaRecord, ClockTreeStage, ClockTreeStatus,
     CLOCK_NODE_OWNER_VALID, CLOCK_NODE_POSITION_VALID, CLOCK_NODE_ROOT, CLOCK_NODE_SINK,
     CLOCK_TIMING_ARRIVAL_VALID, CLOCK_TIMING_PREDECESSOR_VALID, CLOCK_TIMING_SLEW_VALID,
 };
-use chipgeom_reader::ClockTreeSnapshot;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClockSubtreeStats {
@@ -539,7 +539,7 @@ fn topological_order(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chipgeom_format::{ClockEdgeRecord, ClockRecord};
+    use chip_model::{ClockEdgeRecord, ClockRecord};
 
     fn timed_clock_snapshot() -> ClockTreeSnapshot {
         ClockTreeSnapshot {

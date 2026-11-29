@@ -1072,8 +1072,12 @@ impl ObjectVisibility {
 
 fn drawing_shape_category_counts(db: &ChipViewDb) -> BTreeMap<DrawingCategory, usize> {
     let mut counts = [0usize; DrawingCategory::ALL.len()];
-    for shape in db.snapshot().shapes() {
-        if let Some(category) = drawing_category_for_shape(db, shape) {
+    let owners = db.shape_owners();
+    for shape in db.shape_records() {
+        if let Some(category) = owners
+            .for_shape(shape)
+            .and_then(|owner| drawing_category_for_owner(db, owner))
+        {
             counts[category as usize] += 1;
         }
     }
@@ -1102,11 +1106,6 @@ fn drawing_category_counts(
     let mut counts = drawing_shape_category_counts(db);
     add_unrouted_net_guide_counts(&mut counts, guides);
     counts
-}
-
-fn drawing_category_for_shape(db: &ChipViewDb, shape: &ShapeRecord) -> Option<DrawingCategory> {
-    db.owner_for_shape(shape)
-        .and_then(|owner| drawing_category_for_owner(db, owner))
 }
 
 /// Maps an owner to its drawing category; instance owners are classified into

@@ -49,7 +49,7 @@ fn lod3_tile_screen_px(zoom: f32, world: Rect32, canvas: egui::Rect) -> f32 {
     VIEW_TILE_LOD3_SIZE_DBU * world_to_screen_scale(world, canvas, zoom)
 }
 
-fn overview_tile_rect(tile: &chipgeom_format::GeometryViewTileRecord, lod: u8) -> Rect32 {
+fn overview_tile_rect(tile: &chip_model::GeometryViewTileRecord, lod: u8) -> Rect32 {
     let tile_size = 4096_i64 << lod;
     let span_x = i64::from(tile.bbox.hx).div_euclid(tile_size)
         - i64::from(tile.bbox.lx).div_euclid(tile_size)
@@ -252,7 +252,7 @@ pub(super) fn overview_tile_rgba(style: LayerStyle, shape_count: u32) -> [u8; 4]
 
 fn overview_tile_instance(
     style: LayerStyle,
-    tile: &chipgeom_format::GeometryViewTileRecord,
+    tile: &chip_model::GeometryViewTileRecord,
     lod: u8,
 ) -> crate::canvas_gpu::GpuShapeInstance {
     // Pure fill: pattern 1 (solid), shape type 0 (rect), category 31
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn regular_tile_uses_its_grid_cell_while_a_large_shape_keeps_its_bounds() {
-        let regular = chipgeom_format::GeometryViewTileRecord {
+        let regular = chip_model::GeometryViewTileRecord {
             tile_x: -1,
             tile_y: 2,
             shape_count: 20,
@@ -561,7 +561,7 @@ mod tests {
             }
         );
 
-        let large = chipgeom_format::GeometryViewTileRecord {
+        let large = chip_model::GeometryViewTileRecord {
             shape_count: 1,
             bbox: Rect32 {
                 hx: 500_000,

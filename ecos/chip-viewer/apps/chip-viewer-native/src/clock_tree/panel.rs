@@ -49,10 +49,10 @@ impl ClockTreePanel {
             &data.view.liberty_corner
         };
         let model = match data.view.analysis_source {
-            Some(chipgeom_format::ClockTreeAnalysisSource::CtsFastSta) => {
+            Some(chip_model::ClockTreeAnalysisSource::CtsFastSta) => {
                 "Committed CTS FastSTA estimate; not signoff timing.".to_string()
             }
-            Some(chipgeom_format::ClockTreeAnalysisSource::IstaTypical) => {
+            Some(chip_model::ClockTreeAnalysisSource::IstaTypical) => {
                 "iSTA propagated clock timing from extracted parasitics.".to_string()
             }
             _ => "Hierarchy only; insertion timing is not available.".to_string(),

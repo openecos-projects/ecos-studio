@@ -74,17 +74,16 @@ impl GpuTileWorker {
                     let mut instances = Vec::with_capacity(shape_ids.len());
                     let mut labels = Vec::new();
                     let mut counts = [[0; 32]; 2];
-                    for (index, shape_id) in shape_ids.into_iter().enumerate() {
+                    let owners = db.shape_owners();
+                    let geometry_view = db.shape_geometry_view();
+                    for (index, shape) in db.shape_records_by_id(&shape_ids).enumerate() {
                         if index % 4096 == 0 && !is_current() {
                             break;
                         }
-                        let Some(shape) = db.find_shape(shape_id) else {
-                            continue;
-                        };
                         if !is_renderable_shape(shape) {
                             continue;
                         }
-                        let owner = db.owner_for_shape(shape);
+                        let owner = owners.for_shape(shape);
                         let owner_type =
                             owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
                         if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
@@ -103,7 +102,7 @@ impl GpuTileWorker {
                         else {
                             continue;
                         };
-                        let geometry = db.shape_geometry(shape);
+                        let geometry = geometry_view.geometry(shape);
                         let category = owner_category.map_or(
                             crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
                             |category| category as u8,

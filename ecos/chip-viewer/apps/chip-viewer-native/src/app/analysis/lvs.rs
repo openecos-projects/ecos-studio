@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chipgeom_format::Rect32;
+use chip_model::Rect32;
 use eframe::egui;
 use serde_json::Value;
 

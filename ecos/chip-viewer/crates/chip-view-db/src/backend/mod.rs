@@ -1,0 +1,183 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use chip_model::{
+    BusMetadata, ClockTreeSnapshot, ConnectivityMetadata, DeltaStats, DesignMetadata, DrcSource,
+    GeometryMappedBytes, GeometryViewTileRecord, GridMetadata, GroupMetadata, LayerMetadata,
+    MasterMetadata, NetMetadata, OwnerNames, OwnerRef, ShapeGeometryView, ShapeRecord,
+    SiteMetadata, ViaMetadata,
+};
+
+mod legacy_ecgeom;
+
+#[cfg(test)]
+mod tests;
+pub(super) use legacy_ecgeom::LegacyEcgeomBackend;
+
+/// Immutable geometry source for a chip view.
+///
+/// Record and owner slices must remain stable for the lifetime of the
+/// backend. Shape indices are offsets in `shapes()`, and owner indices
+/// address `owners()`. The database retains shape indices between viewport
+/// queries and uses the borrowed slices directly to filter and merge hits.
+/// Implementations should serve slices from existing storage and must not
+/// allocate or decode the full design on each access.
+pub trait ChipViewBackend: Send + Sync {
+    fn design_metadata(&self) -> &DesignMetadata;
+    fn source_path(&self) -> &Path;
+
+    fn display_paths(&self) -> &[PathBuf] {
+        &[]
+    }
+
+    /// Files whose changes should trigger the viewer's reload check.
+    fn watch_paths(&self) -> &[PathBuf];
+
+    fn shapes(&self) -> &[ShapeRecord];
+    fn owners(&self) -> &[OwnerRef];
+
+    /// Borrow geometry decoding data for one shape or a whole render batch.
+    fn shape_geometry(&self) -> ShapeGeometryView<'_> {
+        ShapeGeometryView::BoundingBoxes
+    }
+
+    /// Names and aliases in source order. Owner name IDs are one-based offsets.
+    fn owner_names(&self) -> OwnerNames<'_> {
+        OwnerNames::default()
+    }
+
+    /// Resolve the master of an instance owner from structured or local data.
+    fn instance_master_name(&self, _owner: &OwnerRef) -> Option<&str> {
+        None
+    }
+
+    fn view_tile_records(&self) -> &[GeometryViewTileRecord] {
+        &[]
+    }
+
+    fn layer_metadata(&self) -> &[LayerMetadata] {
+        &[]
+    }
+
+    fn site_metadata(&self) -> &[SiteMetadata] {
+        &[]
+    }
+
+    fn master_metadata(&self) -> &[MasterMetadata] {
+        &[]
+    }
+
+    fn via_metadata(&self) -> &[ViaMetadata] {
+        &[]
+    }
+
+    fn grid_metadata(&self) -> &[GridMetadata] {
+        &[]
+    }
+
+    fn connectivity_metadata(&self) -> &[ConnectivityMetadata] {
+        &[]
+    }
+
+    fn net_metadata(&self) -> &[NetMetadata] {
+        &[]
+    }
+
+    fn bus_metadata(&self) -> &[BusMetadata] {
+        &[]
+    }
+
+    fn group_metadata(&self) -> &[GroupMetadata] {
+        &[]
+    }
+
+    fn drc_source(&self) -> Option<DrcSource<'_>> {
+        None
+    }
+
+    /// Reports whether the source declares clock-tree data without loading it.
+    fn has_clock_tree(&self) -> bool {
+        false
+    }
+
+    /// Return the clock tree, loading it lazily when necessary.
+    fn clock_tree(&self) -> Result<Option<&ClockTreeSnapshot>> {
+        Ok(None)
+    }
+
+    fn mapped_bytes(&self) -> GeometryMappedBytes {
+        GeometryMappedBytes::default()
+    }
+
+    fn delta_stats(&self) -> DeltaStats {
+        DeltaStats::default()
+    }
+}
+
+impl crate::ChipViewDb {
+    pub fn design_metadata(&self) -> &DesignMetadata {
+        self.backend.design_metadata()
+    }
+
+    pub fn source_path(&self) -> &Path {
+        self.backend.source_path()
+    }
+
+    pub fn watch_paths(&self) -> &[PathBuf] {
+        self.backend.watch_paths()
+    }
+
+    pub fn display_paths(&self) -> &[PathBuf] {
+        self.backend.display_paths()
+    }
+
+    pub fn layer_metadata(&self) -> &[LayerMetadata] {
+        self.backend.layer_metadata()
+    }
+
+    pub fn owner_names(&self) -> OwnerNames<'_> {
+        self.backend.owner_names()
+    }
+
+    pub fn drc_source(&self) -> Option<DrcSource<'_>> {
+        self.backend.drc_source()
+    }
+
+    pub fn instance_master_name(&self, owner: &OwnerRef) -> Option<&str> {
+        self.backend.instance_master_name(owner)
+    }
+
+    /// Borrow all geometry records in backend order, including deleted records.
+    pub fn shape_records(&self) -> &[ShapeRecord] {
+        self.backend.shapes()
+    }
+
+    /// Resolve indices obtained from this database without copying records.
+    pub fn shape_records_at<'a>(
+        &'a self,
+        indices: &'a [usize],
+    ) -> impl Iterator<Item = &'a ShapeRecord> + 'a {
+        let shapes = self.shape_records();
+        indices.iter().filter_map(|&index| shapes.get(index))
+    }
+
+    /// Borrow the geometry decoder once for a batch of records.
+    pub fn shape_geometry_view(&self) -> ShapeGeometryView<'_> {
+        self.backend.shape_geometry()
+    }
+
+    /// Borrow the owner table once for a batch of shape lookups.
+    pub fn shape_owners(&self) -> chip_model::ShapeOwners<'_> {
+        chip_model::ShapeOwners::new(self.backend.owners())
+    }
+
+    /// Borrow the shape table once for a batch of ID lookups.
+    pub fn shape_records_by_id<'a>(
+        &'a self,
+        ids: &'a [chip_model::ShapeId],
+    ) -> impl Iterator<Item = &'a ShapeRecord> + 'a {
+        let shapes = self.shape_records();
+        ids.iter()
+            .filter_map(|&id| self.shape_index.find(shapes, id))
+    }
+}

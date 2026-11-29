@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+use chip_model::{GeometryViewTileRecord, Rect32, ShapeId};
 use chip_view_db::ChipViewDb;
-use chipgeom_format::{GeometryViewTileRecord, Rect32, ShapeId};
 
 pub mod geometry2d;
 
@@ -499,11 +499,11 @@ mod tests {
 
         let first = cache.get_or_insert_with(key, || {
             calls += 1;
-            vec![chipgeom_format::GeometryViewTileRecord {
+            vec![chip_model::GeometryViewTileRecord {
                 lod_level: 2,
                 layer_id: 3,
                 shape_count: 4,
-                ..chipgeom_format::GeometryViewTileRecord::default()
+                ..chip_model::GeometryViewTileRecord::default()
             }]
         });
         assert_eq!(first.len(), 1);
@@ -542,25 +542,25 @@ mod tests {
         );
 
         assert_eq!(
-            cache.get_or_insert_with(first, || vec![chipgeom_format::GeometryViewTileRecord {
+            cache.get_or_insert_with(first, || vec![chip_model::GeometryViewTileRecord {
                 layer_id: 1,
-                ..chipgeom_format::GeometryViewTileRecord::default()
+                ..chip_model::GeometryViewTileRecord::default()
             }])[0]
                 .layer_id,
             1
         );
         assert_eq!(
-            cache.get_or_insert_with(second, || vec![chipgeom_format::GeometryViewTileRecord {
+            cache.get_or_insert_with(second, || vec![chip_model::GeometryViewTileRecord {
                 layer_id: 2,
-                ..chipgeom_format::GeometryViewTileRecord::default()
+                ..chip_model::GeometryViewTileRecord::default()
             }])[0]
                 .layer_id,
             2
         );
         assert_eq!(
-            cache.get_or_insert_with(first, || vec![chipgeom_format::GeometryViewTileRecord {
+            cache.get_or_insert_with(first, || vec![chip_model::GeometryViewTileRecord {
                 layer_id: 3,
-                ..chipgeom_format::GeometryViewTileRecord::default()
+                ..chip_model::GeometryViewTileRecord::default()
             }])[0]
                 .layer_id,
             3
@@ -585,9 +585,9 @@ mod tests {
         );
 
         assert_eq!(
-            cache.get_or_insert_with(key, || vec![chipgeom_format::GeometryViewTileRecord {
+            cache.get_or_insert_with(key, || vec![chip_model::GeometryViewTileRecord {
                 layer_id: 3,
-                ..chipgeom_format::GeometryViewTileRecord::default()
+                ..chip_model::GeometryViewTileRecord::default()
             }])[0]
                 .layer_id,
             3
@@ -695,9 +695,9 @@ mod tests {
         );
 
         let first = cache.get_or_insert_with(key, || {
-            vec![chipgeom_format::GeometryViewTileRecord {
+            vec![chip_model::GeometryViewTileRecord {
                 layer_id: 3,
-                ..chipgeom_format::GeometryViewTileRecord::default()
+                ..chip_model::GeometryViewTileRecord::default()
             }]
         });
         let second = cache.get_or_insert_with(key, || Vec::new());

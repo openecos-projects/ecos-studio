@@ -8,8 +8,8 @@
 //! The tri-state tree renderer is shared with the other grouped sidebar
 //! nodes (nets, PDN) so every group behaves identically.
 
-use chip_view_db::{ChipViewDb, OwnerLocalInfo};
-use chipgeom_format::OwnerRef;
+use chip_model::OwnerRef;
+use chip_view_db::ChipViewDb;
 
 use crate::macro_staging::is_block_master;
 
@@ -37,14 +37,12 @@ impl InstanceClass {
 pub(crate) fn classify_instance(db: &ChipViewDb, owner: &OwnerRef) -> InstanceClass {
     let inst_name = db.owner_name(owner);
     let local = db.owner_local_name(owner);
-    if is_filler_instance(inst_name, local) {
+    let master = db.instance_master_name(owner);
+    if is_filler_instance(inst_name, local.or(master)) {
         return InstanceClass::Filler;
     }
-    let master = local
-        .and_then(OwnerLocalInfo::parse)
-        .and_then(|info| info.field("master").map(str::to_owned));
     match master {
-        Some(master) if db.master_by_name(&master).is_some_and(is_block_master) => {
+        Some(master) if db.master_by_name(master).is_some_and(is_block_master) => {
             InstanceClass::Macro
         }
         _ => InstanceClass::StdCell,

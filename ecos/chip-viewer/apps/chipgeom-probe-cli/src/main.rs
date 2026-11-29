@@ -5,12 +5,12 @@ use std::time::Instant;
 
 use anyhow::Result;
 use chip_display::LayerRole;
+use chip_model::{
+    OwnerRef, OwnerType, Point32, Rect32, ShapeId, ShapeKind, ShapeRecord, ShapeState,
+};
 use chip_view_db::{
     ChipViewDb, ChipViewMemoryStats, DeltaStats, NearestShape, OpenTimings, OwnerLocalInfo,
     ShapeGeometry, SnapshotStats,
-};
-use chipgeom_format::{
-    OwnerRef, OwnerType, Point32, Rect32, ShapeId, ShapeKind, ShapeRecord, ShapeState,
 };
 use clap::Parser;
 use serde_json::{json, Value};
@@ -128,31 +128,30 @@ fn main() -> Result<()> {
     if let Some(timings) = &open_timings {
         print_open_timings(timings);
     }
-    println!("schema_version={}", db.snapshot().manifest().schema_version);
-    if let Some(name) = db.snapshot().manifest().design_name.as_deref() {
+    let design = db.design_metadata();
+    println!("schema_version={}", design.schema_version);
+    if let Some(name) = design.design_name.as_deref() {
         println!("design.name={name}");
     }
-    if let Some(version) = db.snapshot().manifest().design_version.as_deref() {
+    if let Some(version) = design.design_version.as_deref() {
         println!("design.version={version}");
     }
-    if let Some(dbu_per_micron) = db.snapshot().manifest().dbu_per_micron {
+    if let Some(dbu_per_micron) = design.dbu_per_micron {
         println!("design.dbu_per_micron={dbu_per_micron}");
     }
-    if let Some(manufacture_grid) = db.snapshot().manifest().manufacture_grid {
+    if let Some(manufacture_grid) = design.manufacture_grid {
         println!("design.manufacture_grid={manufacture_grid}");
     }
-    if let Some(dirty_lod_tile_count) = db.snapshot().manifest().dirty_lod_tile_count {
+    if let Some(dirty_lod_tile_count) = design.dirty_lod_tile_count {
         println!("dirty_lod_tile_count={dirty_lod_tile_count}");
     }
-    if let Some(dirty_lod_rebuild_candidate_count) =
-        db.snapshot().manifest().dirty_lod_rebuild_candidate_count
-    {
+    if let Some(dirty_lod_rebuild_candidate_count) = design.dirty_lod_rebuild_candidate_count {
         println!("dirty_lod_rebuild_candidate_count={dirty_lod_rebuild_candidate_count}");
     }
-    if let Some(written_side_file_count) = db.snapshot().manifest().written_side_file_count {
+    if let Some(written_side_file_count) = design.written_side_file_count {
         println!("written_side_file_count={written_side_file_count}");
     }
-    if let Some(reused_side_file_count) = db.snapshot().manifest().reused_side_file_count {
+    if let Some(reused_side_file_count) = design.reused_side_file_count {
         println!("reused_side_file_count={reused_side_file_count}");
     }
     println!("shape_count={}", stats.shape_count);
@@ -419,8 +418,9 @@ fn main() -> Result<()> {
         } else {
             let mut count = 0usize;
             let mut first_shape = None;
-            for shape in db.snapshot().shapes() {
-                let Some(owner) = db.owner_for_shape(shape) else {
+            let owners = db.shape_owners();
+            for shape in db.shape_records() {
+                let Some(owner) = owners.for_shape(shape) else {
                     continue;
                 };
                 if ChipViewDb::owner_type_label(owner.owner_type) == owner_type {
@@ -984,7 +984,7 @@ fn delta_stats_json(stats: &DeltaStats) -> Value {
     })
 }
 
-fn design_metadata_json(manifest: &chip_view_db::GeometryManifest) -> Value {
+fn design_metadata_json(manifest: &chip_model::DesignMetadata) -> Value {
     json!({
         "name": manifest.design_name.as_deref(),
         "version": manifest.design_version.as_deref(),
@@ -993,7 +993,7 @@ fn design_metadata_json(manifest: &chip_view_db::GeometryManifest) -> Value {
     })
 }
 
-fn snapshot_write_metadata_json(manifest: &chip_view_db::GeometryManifest) -> Value {
+fn snapshot_write_metadata_json(manifest: &chip_model::DesignMetadata) -> Value {
     json!({
         "dirty_lod_tile_count": manifest.dirty_lod_tile_count,
         "dirty_lod_rebuild_candidate_count": manifest.dirty_lod_rebuild_candidate_count,
@@ -1011,7 +1011,7 @@ fn bbox_json(bbox: Rect32) -> Value {
     })
 }
 
-fn point_json(point: chipgeom_format::Point32) -> Value {
+fn point_json(point: chip_model::Point32) -> Value {
     json!({
         "x": point.x,
         "y": point.y,
@@ -1214,10 +1214,10 @@ fn print_json(
         .collect::<serde_json::Map<_, _>>();
     let value = json!({
         "manifest": args.manifest,
-        "schema_version": db.snapshot().manifest().schema_version,
+        "schema_version": db.design_metadata().schema_version,
         "open_ms": open_timings.map(open_timings_json),
-        "design": design_metadata_json(db.snapshot().manifest()),
-        "snapshot_write": snapshot_write_metadata_json(db.snapshot().manifest()),
+        "design": design_metadata_json(db.design_metadata()),
+        "snapshot_write": snapshot_write_metadata_json(db.design_metadata()),
         "shape_count": stats.shape_count,
         "owner_count": stats.owner_count,
         "name_count": stats.name_count,
@@ -1487,7 +1487,7 @@ mod tests {
     fn parse_bbox_values_requires_exactly_four_coordinates() {
         assert_eq!(
             parse_bbox_values(&[1, 2, 3, 4]).unwrap(),
-            chipgeom_format::Rect32 {
+            chip_model::Rect32 {
                 lx: 1,
                 ly: 2,
                 hx: 3,
@@ -1501,7 +1501,7 @@ mod tests {
     fn parse_point_values_requires_exactly_two_coordinates() {
         assert_eq!(
             parse_point_values(&[10, 20]).unwrap(),
-            chipgeom_format::Point32 { x: 10, y: 20 }
+            chip_model::Point32 { x: 10, y: 20 }
         );
         assert!(parse_point_values(&[1]).is_err());
     }
@@ -1576,12 +1576,12 @@ mod tests {
 
     #[test]
     fn design_metadata_json_reports_optional_manifest_fields() {
-        let manifest = chip_view_db::GeometryManifest {
+        let manifest = chip_model::DesignMetadata {
             design_name: Some("uart_top".to_string()),
             design_version: Some("5.8".to_string()),
             dbu_per_micron: Some(2000),
             manufacture_grid: Some(5),
-            ..chip_view_db::GeometryManifest::default()
+            ..chip_model::DesignMetadata::default()
         };
 
         let value = design_metadata_json(&manifest);
@@ -1594,12 +1594,12 @@ mod tests {
 
     #[test]
     fn snapshot_write_metadata_json_reports_optional_manifest_fields() {
-        let manifest = chip_view_db::GeometryManifest {
+        let manifest = chip_model::DesignMetadata {
             dirty_lod_tile_count: Some(7),
             dirty_lod_rebuild_candidate_count: Some(11),
             written_side_file_count: Some(13),
             reused_side_file_count: Some(5),
-            ..chip_view_db::GeometryManifest::default()
+            ..chip_model::DesignMetadata::default()
         };
 
         let value = snapshot_write_metadata_json(&manifest);
@@ -1612,29 +1612,29 @@ mod tests {
 
     #[test]
     fn shape_query_json_reports_shape_owner_and_missing_shapes() {
-        let shape = chipgeom_format::ShapeRecord {
+        let shape = chip_model::ShapeRecord {
             id: 42,
             version: 3,
             layer_id: 7,
-            kind: chipgeom_format::ShapeKind::Rect as u8,
-            state: chipgeom_format::ShapeState::Alive as u8,
-            bbox: chipgeom_format::Rect32 {
+            kind: chip_model::ShapeKind::Rect as u8,
+            state: chip_model::ShapeState::Alive as u8,
+            bbox: chip_model::Rect32 {
                 lx: 1,
                 ly: 2,
                 hx: 3,
                 hy: 4,
             },
-            ..chipgeom_format::ShapeRecord::default()
+            ..chip_model::ShapeRecord::default()
         };
-        let owner = chipgeom_format::OwnerRef {
-            owner_type: chipgeom_format::OwnerType::InstanceBBox as u8,
+        let owner = chip_model::OwnerRef {
+            owner_type: chip_model::OwnerType::InstanceBBox as u8,
             owner_id: 9001,
             path0: 5,
             path1: 6,
             path2: 7,
             path3: 8,
             name_id: 11,
-            ..chipgeom_format::OwnerRef::default()
+            ..chip_model::OwnerRef::default()
         };
 
         let value = shape_query_json(
@@ -1680,23 +1680,23 @@ mod tests {
 
     #[test]
     fn shape_query_json_reports_line_geometry_payload() {
-        let shape = chipgeom_format::ShapeRecord {
+        let shape = chip_model::ShapeRecord {
             id: 42,
             version: 3,
             layer_id: 7,
-            kind: chipgeom_format::ShapeKind::Line as u8,
-            state: chipgeom_format::ShapeState::Alive as u8,
-            bbox: chipgeom_format::Rect32 {
+            kind: chip_model::ShapeKind::Line as u8,
+            state: chip_model::ShapeState::Alive as u8,
+            bbox: chip_model::Rect32 {
                 lx: 1,
                 ly: 2,
                 hx: 30,
                 hy: 40,
             },
-            ..chipgeom_format::ShapeRecord::default()
+            ..chip_model::ShapeRecord::default()
         };
-        let geometry = chip_view_db::ShapeGeometry::Line(chipgeom_format::LinePayload {
-            begin: chipgeom_format::Point32 { x: 10, y: 20 },
-            end: chipgeom_format::Point32 { x: 30, y: 40 },
+        let geometry = chip_view_db::ShapeGeometry::Line(chip_model::LinePayload {
+            begin: chip_model::Point32 { x: 10, y: 20 },
+            end: chip_model::Point32 { x: 30, y: 40 },
             width: 5,
             flags: 7,
         });
@@ -1712,16 +1712,16 @@ mod tests {
 
     #[test]
     fn shape_query_json_reports_point_geometry_payload() {
-        let shape = chipgeom_format::ShapeRecord {
+        let shape = chip_model::ShapeRecord {
             id: 43,
             version: 1,
             layer_id: 8,
-            kind: chipgeom_format::ShapeKind::Point as u8,
-            state: chipgeom_format::ShapeState::Alive as u8,
-            ..chipgeom_format::ShapeRecord::default()
+            kind: chip_model::ShapeKind::Point as u8,
+            state: chip_model::ShapeState::Alive as u8,
+            ..chip_model::ShapeRecord::default()
         };
-        let geometry = chip_view_db::ShapeGeometry::Point(chipgeom_format::PointPayload {
-            point: chipgeom_format::Point32 { x: 11, y: 22 },
+        let geometry = chip_view_db::ShapeGeometry::Point(chip_model::PointPayload {
+            point: chip_model::Point32 { x: 11, y: 22 },
             symbol_id: 3,
             flags: 4,
         });
@@ -1737,7 +1737,7 @@ mod tests {
     #[test]
     fn layer_query_json_reports_bbox_hits_and_shape_ids() {
         let report = LayerQueryReport {
-            bbox: chipgeom_format::Rect32 {
+            bbox: chip_model::Rect32 {
                 lx: 10,
                 ly: 20,
                 hx: 30,
@@ -1767,7 +1767,7 @@ mod tests {
                 shape_id: 9,
                 distance_squared: 25,
             }),
-            point: chipgeom_format::Point32 { x: 10, y: 20 },
+            point: chip_model::Point32 { x: 10, y: 20 },
             radius: 5,
             shape_ids: vec![7, 9],
         });
@@ -1794,7 +1794,7 @@ mod tests {
             }),
             p50_ns: 100,
             p95_ns: 250,
-            point: chipgeom_format::Point32 { x: 30, y: 40 },
+            point: chip_model::Point32 { x: 30, y: 40 },
             radius: 10,
         });
 

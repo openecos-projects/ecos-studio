@@ -14,8 +14,11 @@ use thiserror::Error;
 
 mod clock_tree;
 pub mod display;
+pub use chip_model::{
+    BusMetadata, ClockTreeSnapshot, ConnectivityMetadata, GeometryMappedBytes, GridMetadata,
+    GroupMetadata, LayerMetadata, MasterMetadata, NetMetadata, SiteMetadata, ViaMetadata,
+};
 use clock_tree::ClockTreeRead;
-pub use clock_tree::ClockTreeSnapshot;
 
 #[derive(Debug, Error)]
 pub enum GeometryReadError {
@@ -112,147 +115,6 @@ impl GeometryManifest {
         .into_iter()
         .flatten()
         .map(PathBuf::as_path)
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LayerMetadata {
-    pub layer_id: u16,
-    pub order: u32,
-    pub name: String,
-    pub layer_type: String,
-    pub direction: String,
-    pub width: i32,
-    pub pitch_x: i32,
-    pub pitch_y: i32,
-    pub min_spacing: i32,
-    pub min_area: i32,
-    pub min_step: i32,
-    pub cut_spacing: i32,
-    pub enclosure_below: String,
-    pub enclosure_above: String,
-    pub lef58_rule_count: u32,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SiteMetadata {
-    pub name: String,
-    pub site_class: String,
-    pub symmetry: String,
-    pub orient: String,
-    pub width: i32,
-    pub height: i32,
-    pub is_overlap: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MasterMetadata {
-    pub name: String,
-    pub master_type: String,
-    pub site: String,
-    pub symmetry: String,
-    pub origin_x: i64,
-    pub origin_y: i64,
-    pub width: u32,
-    pub height: u32,
-    pub term_count: u32,
-    pub obs_count: u32,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ViaMetadata {
-    pub name: String,
-    pub master_name: String,
-    pub via_type: String,
-    pub rule_name: String,
-    pub bottom_layer: String,
-    pub cut_layer: String,
-    pub top_layer: String,
-    pub cut_width: i32,
-    pub cut_height: i32,
-    pub cut_spacing_x: i32,
-    pub cut_spacing_y: i32,
-    pub enclosure_bottom_x: i32,
-    pub enclosure_bottom_y: i32,
-    pub enclosure_top_x: i32,
-    pub enclosure_top_y: i32,
-    pub rows: i32,
-    pub cols: i32,
-    pub is_default: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GridMetadata {
-    pub grid_type: String,
-    pub index: u32,
-    pub direction: String,
-    pub start: i64,
-    pub step: i64,
-    pub count: u32,
-    pub width: i32,
-    pub layer_names: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-pub struct ConnectivityMetadata {
-    pub net_name: String,
-    pub net_kind: String,
-    pub endpoint_type: String,
-    pub instance_name: String,
-    pub pin_name: String,
-    pub master_name: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-pub struct NetMetadata {
-    pub name: String,
-    pub kind: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-pub struct BusMetadata {
-    pub name: String,
-    pub bus_type: String,
-    pub left: u32,
-    pub right: u32,
-    pub net_count: u32,
-    pub pin_count: u32,
-    pub net_names: Vec<String>,
-    pub pin_names: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
-pub struct GroupMetadata {
-    pub name: String,
-    pub region_name: String,
-    pub instance_count: u32,
-    pub instance_names: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GeometryMappedBytes {
-    pub meta: usize,
-    pub shapes: usize,
-    pub owners: usize,
-    pub payload: usize,
-    pub names: usize,
-    pub name_index: usize,
-    pub sidmap: usize,
-    pub delta: usize,
-    pub view: usize,
-}
-
-impl GeometryMappedBytes {
-    pub fn total(self) -> usize {
-        self.meta
-            + self.shapes
-            + self.owners
-            + self.payload
-            + self.names
-            + self.name_index
-            + self.sidmap
-            + self.delta
-            + self.view
     }
 }
 
@@ -527,18 +389,15 @@ impl GeometrySnapshot {
     }
 
     pub fn owner_name(&self, record: &GeometryNameRecord) -> Option<&str> {
-        let begin = record.name_offset as usize;
-        let end = begin.checked_add(record.name_size as usize)?;
-        std::str::from_utf8(self.name_bytes().get(begin..end)?).ok()
+        self.owner_names().resolve(record)
     }
 
     pub fn name_by_id(&self, name_id: NameId) -> Option<&str> {
-        if name_id == 0 {
-            return None;
-        }
-        self.name_records()
-            .get(name_id.saturating_sub(1) as usize)
-            .and_then(|record| self.owner_name(record))
+        self.owner_names().get(name_id)
+    }
+
+    pub fn owner_names(&self) -> chip_model::OwnerNames<'_> {
+        chip_model::OwnerNames::new(self.name_records(), self.name_bytes())
     }
 
     fn validate_manifest_counts(&self) -> Result<()> {

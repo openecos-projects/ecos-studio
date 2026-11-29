@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use chipgeom_format::Rect32;
+use chip_model::Rect32;
 use serde::{Deserialize, Serialize};
 
 use crate::macro_orient::MacroOrientation;

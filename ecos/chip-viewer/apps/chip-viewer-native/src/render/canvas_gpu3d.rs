@@ -195,7 +195,7 @@ pub fn build_gpu_instances_3d_with_flags(
 }
 
 pub fn slab_instance(
-    rect: chipgeom_format::Rect32,
+    rect: chip_model::Rect32,
     z0: f32,
     z1: f32,
     rgba: [u8; 4],
@@ -254,7 +254,7 @@ fn geometry_to_instance(geometry: chip_view_db::ShapeGeometry) -> Option<([i32; 
     }
 }
 
-fn line_to_rect_dbu(line: chipgeom_format::LinePayload) -> [i32; 4] {
+fn line_to_rect_dbu(line: chip_model::LinePayload) -> [i32; 4] {
     let width = line.width.abs().max(80);
     let half = (width / 2).max(40);
     if line.begin.y == line.end.y {
@@ -291,7 +291,7 @@ pub const FLAG_OVERVIEW_TILE: u32 = 64;
 pub const FLAG_CLOCK_TREE_PARENT: u32 = 128;
 pub const FLAG_CLOCK_TREE_CHILD: u32 = 256;
 
-pub fn ground_grid_instance(world: chipgeom_format::Rect32) -> GpuShapeInstance3d {
+pub fn ground_grid_instance(world: chip_model::Rect32) -> GpuShapeInstance3d {
     let diag = die_diagonal(world);
     let pad = (diag * 2.5).max(100_000.0) as i32;
     GpuShapeInstance3d {
@@ -1485,9 +1485,9 @@ impl<const REPLAY: bool> egui_wgpu::CallbackTrait for CanvasGpu3dCallback<REPLAY
 
 pub fn query_rect_for_camera(
     camera: OrbitCamera,
-    world: chipgeom_format::Rect32,
+    world: chip_model::Rect32,
     aspect: f32,
-) -> chipgeom_format::Rect32 {
+) -> chip_model::Rect32 {
     let eye = camera.eye();
     let target = camera.target;
     let mut lx = eye.x.min(target.x);
@@ -1536,7 +1536,7 @@ pub fn query_rect_for_camera(
     let pad_x = (hx - lx) * 0.20;
     let pad_y = (hy - ly) * 0.20;
 
-    chipgeom_format::Rect32 {
+    chip_model::Rect32 {
         lx: ((lx - pad_x).floor() as i32).max(world.lx),
         ly: ((ly - pad_y).floor() as i32).max(world.ly),
         hx: ((hx + pad_x).ceil() as i32).min(world.hx).max(world.lx + 1),
@@ -1544,18 +1544,18 @@ pub fn query_rect_for_camera(
     }
 }
 
-pub fn die_diagonal(world: chipgeom_format::Rect32) -> f32 {
+pub fn die_diagonal(world: chip_model::Rect32) -> f32 {
     let width = (world.hx - world.lx).max(1) as f32;
     let height = (world.hy - world.ly).max(1) as f32;
     width.hypot(height)
 }
 
-pub fn use_overview_slabs(camera: OrbitCamera, world: chipgeom_format::Rect32) -> bool {
+pub fn use_overview_slabs(camera: OrbitCamera, world: chip_model::Rect32) -> bool {
     camera.distance > die_diagonal(world) * 3.5
 }
 
 #[cfg(test)]
-fn overview_blend_factor(camera: OrbitCamera, world: chipgeom_format::Rect32) -> f32 {
+fn overview_blend_factor(camera: OrbitCamera, world: chip_model::Rect32) -> f32 {
     let diag = die_diagonal(world).max(1.0);
     let d_min = diag * 1.8;
     let d_max = diag * 4.2;
@@ -1566,7 +1566,7 @@ fn overview_blend_factor(camera: OrbitCamera, world: chipgeom_format::Rect32) ->
 
 pub const OVERVIEW_INSTANCE_BUDGET: usize = 48_000;
 
-pub fn overview_lod_level(camera: OrbitCamera, world: chipgeom_format::Rect32) -> u8 {
+pub fn overview_lod_level(camera: OrbitCamera, world: chip_model::Rect32) -> u8 {
     let ratio = camera.distance / die_diagonal(world).max(1.0);
     if ratio > 6.0 {
         3
@@ -1577,7 +1577,7 @@ pub fn overview_lod_level(camera: OrbitCamera, world: chipgeom_format::Rect32) -
     }
 }
 
-pub fn tile_is_full_die(bbox: chipgeom_format::Rect32, world: chipgeom_format::Rect32) -> bool {
+pub fn tile_is_full_die(bbox: chip_model::Rect32, world: chip_model::Rect32) -> bool {
     let tile_w = i64::from((bbox.hx - bbox.lx).max(1));
     let tile_h = i64::from((bbox.hy - bbox.ly).max(1));
     let world_w = i64::from((world.hx - world.lx).max(1));
@@ -1602,7 +1602,7 @@ pub fn choose_overview_lod(
     fallback
 }
 
-pub fn hash_bbox_u32(bbox: chipgeom_format::Rect32) -> u32 {
+pub fn hash_bbox_u32(bbox: chip_model::Rect32) -> u32 {
     let mut h = 0x811c9dc5u32;
     for val in [bbox.lx, bbox.ly, bbox.hx, bbox.hy] {
         for b in val.to_le_bytes() {
@@ -1615,7 +1615,7 @@ pub fn hash_bbox_u32(bbox: chipgeom_format::Rect32) -> u32 {
 
 pub fn overview_tile_rgba_3d(
     style: &chip_display::LayerStyle,
-    bbox: chipgeom_format::Rect32,
+    bbox: chip_model::Rect32,
     shape_count: u32,
 ) -> [u8; 4] {
     let [r, g, b, _] = layer_style_rgba_3d(style, 1.0);
@@ -1650,7 +1650,7 @@ pub fn overview_tile_rgba_3d(
 
 pub fn push_overview_tile_instance(
     instances: &mut Vec<GpuShapeInstance3d>,
-    bbox: chipgeom_format::Rect32,
+    bbox: chip_model::Rect32,
     shape_count: u32,
     z0: f32,
     z1: f32,
@@ -1841,9 +1841,9 @@ mod tests {
     #[test]
     fn line_instances_use_axis_aligned_thickness() {
         let instances = build_gpu_instances_3d(std::iter::once((
-            chip_view_db::ShapeGeometry::Line(chipgeom_format::LinePayload {
-                begin: chipgeom_format::Point32 { x: 0, y: 10 },
-                end: chipgeom_format::Point32 { x: 100, y: 10 },
+            chip_view_db::ShapeGeometry::Line(chip_model::LinePayload {
+                begin: chip_model::Point32 { x: 0, y: 10 },
+                end: chip_model::Point32 { x: 100, y: 10 },
                 width: 8,
                 flags: 0,
             }),
@@ -1877,8 +1877,8 @@ mod tests {
         assert_eq!(&rgba[..3], &style.rgba[..3]);
     }
 
-    fn test_world() -> chipgeom_format::Rect32 {
-        chipgeom_format::Rect32 {
+    fn test_world() -> chip_model::Rect32 {
+        chip_model::Rect32 {
             lx: 0,
             ly: 0,
             hx: 10_000,
@@ -1903,7 +1903,7 @@ mod tests {
         let world = test_world();
         assert!(tile_is_full_die(world, world));
         assert!(!tile_is_full_die(
-            chipgeom_format::Rect32 {
+            chip_model::Rect32 {
                 lx: 100,
                 ly: 100,
                 hx: 400,
@@ -1938,7 +1938,7 @@ mod tests {
             chip_display::ColorTheme::Vivid,
         );
         let mut instances = Vec::new();
-        let occupied = chipgeom_format::Rect32 {
+        let occupied = chip_model::Rect32 {
             lx: 100,
             ly: 200,
             hx: 1_400,
@@ -1955,7 +1955,7 @@ mod tests {
         ));
         assert!(!push_overview_tile_instance(
             &mut instances,
-            chipgeom_format::Rect32 {
+            chip_model::Rect32 {
                 lx: 0,
                 ly: 0,
                 hx: 10,
@@ -1987,7 +1987,7 @@ mod tests {
             1,
             chip_display::ColorTheme::Vivid,
         );
-        let bbox = chipgeom_format::Rect32 {
+        let bbox = chip_model::Rect32 {
             lx: 0,
             ly: 0,
             hx: 1000,
@@ -2033,7 +2033,7 @@ mod tests {
                 from_rect: [0.0; 4],
                 animation: [0.0; 4],
             },
-            ground_grid_instance(chipgeom_format::Rect32 {
+            ground_grid_instance(chip_model::Rect32 {
                 lx: -5000,
                 ly: -5000,
                 hx: 5000,

@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use chipgeom_format::Rect32;
+pub(super) use chip_model::DrcViolation;
+use chip_model::Rect32;
 
 use super::display_data;
 use super::{json_i32, json_i64, json_string_vec, json_string_vec_or_single, json_usize};
@@ -13,17 +14,6 @@ pub(super) struct DrcTypeState {
     pub(super) total_count: usize,
     pub(super) layer_counts: BTreeMap<String, usize>,
     pub(super) visible: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct DrcViolation {
-    pub(super) id: usize,
-    pub(super) drc_type: String,
-    pub(super) layer: String,
-    pub(super) bbox: Rect32,
-    pub(super) required_size: Option<i64>,
-    pub(super) nets: Vec<String>,
-    pub(super) insts: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,13 +92,17 @@ pub(super) struct AntennaOverlay {
 }
 
 impl DrcOverlay {
-    pub(super) fn load(data_path: Option<PathBuf>, statis_path: Option<PathBuf>) -> Option<Self> {
-        if data_path.is_none() && statis_path.is_none() {
+    pub(super) fn load(
+        data_path: Option<PathBuf>,
+        statis_path: Option<PathBuf>,
+        embedded: Option<&[DrcViolation]>,
+    ) -> Option<Self> {
+        if data_path.is_none() && statis_path.is_none() && embedded.is_none() {
             return None;
         }
 
         let mut load_error = None;
-        let mut violations = Vec::new();
+        let mut violations = embedded.unwrap_or_default().to_vec();
         let mut counts = BTreeMap::new();
 
         if let Some(path) = data_path.as_deref() {

@@ -3125,7 +3125,7 @@ pub(super) fn overview_lod_candidates(preferred_lod: u8) -> [u8; 4] {
 }
 
 pub(super) fn tile_is_useful_overview(
-    tile: &chipgeom_format::GeometryViewTileRecord,
+    tile: &chip_model::GeometryViewTileRecord,
     world: Rect32,
 ) -> bool {
     tile.shape_count > 0 && !crate::canvas_gpu3d::tile_is_full_die(tile.bbox, world)
@@ -3161,7 +3161,7 @@ pub(super) fn overview_tiles_for_layer<'a>(
     layer_id: LayerId,
     viewport: Rect32,
     world: Rect32,
-) -> Vec<&'a chipgeom_format::GeometryViewTileRecord> {
+) -> Vec<&'a chip_model::GeometryViewTileRecord> {
     for lod in overview_lod_candidates(preferred_lod) {
         let tiles: Vec<_> = db
             .query_view_tiles(lod, layer_id, viewport)
@@ -3188,46 +3188,7 @@ pub(super) fn edit_poll_repaint_interval(has_pending_command: bool) -> Option<Du
 }
 
 pub(super) fn snapshot_signature_for_db(db: &ChipViewDb) -> SnapshotFileSignature {
-    let manifest = db.snapshot().manifest();
-    let mut paths = vec![
-        manifest.path.clone(),
-        manifest.meta.clone(),
-        manifest.shapes.clone(),
-        manifest.owners.clone(),
-        manifest.payload.clone(),
-        manifest.names.clone(),
-        manifest.name_index.clone(),
-        manifest.sidmap.clone(),
-        manifest.view.clone(),
-    ];
-    if let Some(layers) = &manifest.layers {
-        paths.push(layers.clone());
-    }
-    if let Some(sites) = &manifest.sites {
-        paths.push(sites.clone());
-    }
-    if let Some(masters) = &manifest.masters {
-        paths.push(masters.clone());
-    }
-    if let Some(vias) = &manifest.vias {
-        paths.push(vias.clone());
-    }
-    if let Some(grids) = &manifest.grids {
-        paths.push(grids.clone());
-    }
-    if let Some(connectivity) = &manifest.connectivity {
-        paths.push(connectivity.clone());
-    }
-    if let Some(buses) = &manifest.buses {
-        paths.push(buses.clone());
-    }
-    if let Some(groups) = &manifest.groups {
-        paths.push(groups.clone());
-    }
-    if let Some(delta) = &manifest.delta {
-        paths.push(delta.clone());
-    }
-    snapshot_file_signature(paths)
+    snapshot_file_signature(db.watch_paths().iter().cloned())
 }
 
 pub(super) fn snapshot_file_signature(
@@ -3372,7 +3333,7 @@ pub(super) fn diagnostics_lines(
     lines
 }
 
-pub(super) fn design_metadata_lines(manifest: &chip_view_db::GeometryManifest) -> Vec<String> {
+pub(super) fn design_metadata_lines(manifest: &chip_model::DesignMetadata) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(name) = manifest.design_name.as_deref() {
         lines.push(format!("design: {name}"));
@@ -3600,7 +3561,7 @@ pub(super) fn object_visibility_needs_layout_layer(visibility: ObjectVisibility)
         || visibility.regions
 }
 
-pub(super) fn is_renderable_shape(shape: &chipgeom_format::ShapeRecord) -> bool {
+pub(super) fn is_renderable_shape(shape: &chip_model::ShapeRecord) -> bool {
     shape.state == ShapeState::Alive as u8 && is_renderable_shape_kind(shape.kind)
 }
 

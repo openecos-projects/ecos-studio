@@ -193,11 +193,11 @@ impl Fixture {
                 bytes,
             );
         }
-        let tile = chipgeom_format::GeometryViewTileRecord::default();
+        let tile = chip_model::GeometryViewTileRecord::default();
         write_empty_geometry_file(
             &path.join("geometry.view.bin"),
             GeometryFileKind::View,
-            size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
+            size_of::<chip_model::GeometryViewTileRecord>() as u32,
             bytemuck::bytes_of(&tile),
         );
         let manifest_path = path.join("geometry.manifest");

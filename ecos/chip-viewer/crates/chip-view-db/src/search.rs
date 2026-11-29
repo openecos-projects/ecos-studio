@@ -3,13 +3,6 @@ use std::borrow::Cow;
 use super::*;
 
 /// Unique matching shape IDs, capped at the requested limit.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BoundedShapeSearch {
-    pub shape_ids: Vec<ShapeId>,
-    /// At least one additional matching shape was found.
-    pub truncated: bool,
-}
-
 impl ChipViewDb {
     /// Searches owner names, including aliases. Returns `None` when cancelled.
     pub fn query_owner_name_pattern_bounded(
@@ -175,22 +168,23 @@ impl ChipViewDb {
             // Query the mapped data directly while the optional lookup is cold.
             // Its full build sorts and copies live shape IDs, which would delay cancellation.
             let mut matching_owners = HashSet::new();
-            for (index, record) in self.snapshot.name_records().iter().enumerate() {
+            let names = self.backend.owner_names();
+            for (index, record) in names.records().iter().enumerate() {
                 check_current(index, is_current)?;
                 if record.owner_type != OwnerType::None as u8
-                    && self
-                        .snapshot
-                        .owner_name(record)
+                    && names
+                        .resolve(record)
                         .is_some_and(|name| search.matches(name))
                 {
                     matching_owners.insert((record.owner_type, record.owner_id));
                 }
             }
             if !matching_owners.is_empty() {
-                for (index, shape) in self.snapshot.shapes().iter().enumerate() {
+                let owners = self.shape_owners();
+                for (index, shape) in self.shape_records().iter().enumerate() {
                     check_current(index, is_current)?;
                     if shape.state == ShapeState::Alive as u8
-                        && self.owner_for_shape(shape).is_some_and(|owner| {
+                        && owners.for_shape(shape).is_some_and(|owner| {
                             matching_owners.contains(&(owner.owner_type, owner.owner_id))
                         })
                         && allows_shape(shape.id)

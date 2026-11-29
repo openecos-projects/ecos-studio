@@ -794,7 +794,7 @@ impl LoadedViewer {
                 self.pan_drag.reset();
             }
             ui.separator();
-            let dbu_per_micron = self.db.snapshot().manifest().dbu_per_micron;
+            let dbu_per_micron = self.db.design_metadata().dbu_per_micron;
             for unit in [CoordinateUnit::Dbu, CoordinateUnit::Micron] {
                 ui.add_enabled_ui(unit.is_available(dbu_per_micron), |ui| {
                     ui.selectable_value(&mut self.coordinate_unit, unit, unit.label());
@@ -1523,7 +1523,7 @@ impl LoadedViewer {
 
     fn diagnostics_panel(&mut self, ui: &mut egui::Ui) {
         section_heading(ui, "DIAGNOSTICS");
-        for line in design_metadata_lines(self.db.snapshot().manifest()) {
+        for line in design_metadata_lines(self.db.design_metadata()) {
             info_panel_label(ui, line);
         }
         for line in semantic_metadata_lines(
@@ -2637,7 +2637,7 @@ impl LoadedViewer {
             canvas,
             self.zoom,
             self.coordinate_unit,
-            self.db.snapshot().manifest().dbu_per_micron,
+            self.db.design_metadata().dbu_per_micron,
         );
 
         let ruler_preview = ruler_snap
@@ -2653,7 +2653,7 @@ impl LoadedViewer {
             self.zoom,
             self.pan,
             self.coordinate_unit,
-            self.db.snapshot().manifest().dbu_per_micron,
+            self.db.design_metadata().dbu_per_micron,
         );
 
         self.status_line_buffer.clear();
@@ -2754,7 +2754,7 @@ impl LoadedViewer {
                 &mut self.status_line_buffer,
                 point,
                 self.coordinate_unit,
-                self.db.snapshot().manifest().dbu_per_micron,
+                self.db.design_metadata().dbu_per_micron,
                 hover_nearest,
             );
             if self.analysis_tab == AnalysisTab::Map {
@@ -2785,7 +2785,7 @@ impl LoadedViewer {
             ruler_preview,
             self.ruler_tool.active,
             self.coordinate_unit,
-            self.db.snapshot().manifest().dbu_per_micron,
+            self.db.design_metadata().dbu_per_micron,
         ) {
             painter.text(
                 canvas.left_top() + egui::vec2(10.0, 46.0),
@@ -2803,7 +2803,7 @@ impl LoadedViewer {
             self.zoom,
             self.pan,
             self.coordinate_unit,
-            self.db.snapshot().manifest().dbu_per_micron,
+            self.db.design_metadata().dbu_per_micron,
         );
         self.canvas_info_overlay(ui, canvas);
         self.drc_detail_overlay(ui, canvas);
@@ -3480,7 +3480,7 @@ impl LoadedViewer {
                     &mut self.status_line_buffer,
                     point,
                     self.coordinate_unit,
-                    self.db.snapshot().manifest().dbu_per_micron,
+                    self.db.design_metadata().dbu_per_micron,
                     None,
                 );
                 painter.text(
@@ -3840,8 +3840,7 @@ impl LoadedViewer {
         let multiple = staging.selected_placed_count() >= 2;
         let dbu_per_micron = self
             .db
-            .snapshot()
-            .manifest()
+            .design_metadata()
             .dbu_per_micron
             .unwrap_or(1000)
             .max(1);
@@ -5142,13 +5141,7 @@ impl LoadedViewer {
         if !preferences.snap_enabled {
             return None;
         }
-        let dbu_per_micron = self
-            .db
-            .snapshot()
-            .manifest()
-            .dbu_per_micron
-            .unwrap_or(1)
-            .max(1);
+        let dbu_per_micron = self.db.design_metadata().dbu_per_micron.unwrap_or(1).max(1);
         let origin = self
             .macro_staging
             .as_ref()
@@ -5187,13 +5180,7 @@ impl LoadedViewer {
             die_target_available: staging.die_rect.is_some()
                 && staging.die_rect == staging.core_rect,
             core_available: staging.core_rect.is_some(),
-            dbu_per_micron: self
-                .db
-                .snapshot()
-                .manifest()
-                .dbu_per_micron
-                .unwrap_or(1)
-                .max(1),
+            dbu_per_micron: self.db.design_metadata().dbu_per_micron.unwrap_or(1).max(1),
             queue_busy: staging.queue.is_busy(),
             queue_status: staging.queue.status(),
             feedback,
@@ -6097,7 +6084,7 @@ impl LoadedViewer {
     }
 
     pub(super) fn reload_snapshot(&mut self, completion: ReloadCompletion) -> Result<(), String> {
-        let manifest_path = self.db.snapshot().manifest().path.clone();
+        let manifest_path = self.db.source_path().to_path_buf();
         self.reload_snapshot_from(&manifest_path, completion)
     }
 
@@ -6109,7 +6096,7 @@ impl LoadedViewer {
         let manifest_path = manifest_path
             .filter(|path| !path.trim().is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| self.db.snapshot().manifest().path.clone());
+            .unwrap_or_else(|| self.db.source_path().to_path_buf());
         self.reload_snapshot_from(&manifest_path, completion)
     }
 
@@ -6465,7 +6452,7 @@ impl LoadedViewer {
             self.zoom,
             self.pan,
         );
-        let point = chipgeom_format::Point32 {
+        let point = chip_model::Point32 {
             x: hit.lx,
             y: hit.ly,
         };

@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use chip_model::{OwnerType, Rect32, ShapeId};
 use chip_view_db::ChipViewDb;
-use chipgeom_format::{OwnerType, Rect32, ShapeId};
 use eframe::egui;
 
 use crate::timing::{TimingAnalysis, TimingAnalysisType, TimingPath, TimingStage};
@@ -145,7 +145,7 @@ pub(super) struct TimingPanelState {
 
 impl TimingPanelState {
     pub(super) fn load(feature_dir: &Path, db: &ChipViewDb) -> Self {
-        let native = crate::geometry_maps::assets(&db.snapshot().manifest().path).map(|assets| {
+        let native = crate::geometry_maps::assets(db.source_path()).map(|assets| {
             assets
                 .into_iter()
                 .filter(|(_, a)| a.metadata["kind"] == "timing")
@@ -776,7 +776,7 @@ impl TimingPanelState {
                 .filter_map(|stage| stage.anchor_bbox)
                 .map(|bbox| {
                     world_to_screen_point(
-                        chipgeom_format::Point32 {
+                        chip_model::Point32 {
                             x: bbox.lx.saturating_add(bbox.hx) / 2,
                             y: bbox.ly.saturating_add(bbox.hy) / 2,
                         },
@@ -849,7 +849,7 @@ impl TimingPanelState {
             if let (Some(previous_anchor), Some(current_anchor)) = (previous_anchor, current_anchor)
             {
                 let start = world_to_screen_point(
-                    chipgeom_format::Point32 {
+                    chip_model::Point32 {
                         x: previous_anchor.lx.saturating_add(previous_anchor.hx) / 2,
                         y: previous_anchor.ly.saturating_add(previous_anchor.hy) / 2,
                     },
@@ -859,7 +859,7 @@ impl TimingPanelState {
                     pan,
                 );
                 let end = world_to_screen_point(
-                    chipgeom_format::Point32 {
+                    chip_model::Point32 {
                         x: current_anchor.lx.saturating_add(current_anchor.hx) / 2,
                         y: current_anchor.ly.saturating_add(current_anchor.hy) / 2,
                     },
@@ -886,7 +886,7 @@ impl TimingPanelState {
                 continue;
             };
             let center = world_to_screen_point(
-                chipgeom_format::Point32 {
+                chip_model::Point32 {
                     x: bbox.lx.saturating_add(bbox.hx) / 2,
                     y: bbox.ly.saturating_add(bbox.hy) / 2,
                 },
@@ -932,7 +932,7 @@ impl TimingPanelState {
                     continue;
                 };
                 let center = world_to_screen_point(
-                    chipgeom_format::Point32 {
+                    chip_model::Point32 {
                         x: bbox.lx.saturating_add(bbox.hx) / 2,
                         y: bbox.ly.saturating_add(bbox.hy) / 2,
                     },

@@ -29,17 +29,16 @@ impl PinAverage {
 }
 
 pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
-    let snapshot = db.snapshot();
-    let layers: HashMap<_, _> = snapshot
+    let layers: HashMap<_, _> = db
         .layer_metadata()
         .iter()
         .map(|layer| (layer.layer_id, layer.name.as_str()))
         .collect();
     // ReplayCapture uses the last registered name for each owner, including aliases.
-    let names: HashMap<_, _> = snapshot
-        .name_records()
+    let names: HashMap<_, _> = db
+        .owner_names()
         .iter()
-        .filter_map(|n| Some(((n.owner_type, n.owner_id), snapshot.owner_name(n)?)))
+        .map(|(kind, id, name)| ((kind, id), name))
         .collect();
     let macros: HashSet<_> = db
         .master_metadata()
@@ -62,8 +61,8 @@ pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
     let mut ordinals = HashMap::new();
     let mut objects = BTreeMap::new();
 
-    for shape in snapshot
-        .shapes()
+    for shape in db
+        .shape_records()
         .iter()
         .filter(|s| s.state == ShapeState::Alive as u8)
     {

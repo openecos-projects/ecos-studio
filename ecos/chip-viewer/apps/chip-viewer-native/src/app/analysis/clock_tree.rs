@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use super::{focus_target_for_shape_ids, LoadedViewer, PendingFocus};
 use crate::clock_tree::{ClockTreeSelection, LayoutTarget};
+use chip_model::{ClockNodeKind, OwnerType, Point32, Rect32, ShapeId};
 use chip_view_db::clock_tree::ClockNode;
-use chipgeom_format::{ClockNodeKind, OwnerType, Point32, Rect32, ShapeId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ClockTreeHighlightRole {
@@ -283,8 +283,7 @@ impl LoadedViewer {
         } else if let Some(bbox) = fallback {
             let margin = self
                 .db
-                .snapshot()
-                .manifest()
+                .design_metadata()
                 .dbu_per_micron
                 .unwrap_or(1000)
                 .min(i32::MAX as u32) as i32;
