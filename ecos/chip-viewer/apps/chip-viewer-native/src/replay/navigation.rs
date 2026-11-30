@@ -110,13 +110,13 @@ impl ReplayApp {
             self.select(0, 0.0, false);
         }
         self.navigation_node = None;
-        self.playing = playing;
+        self.playing = playing && self.error.is_empty();
         self.tick = Instant::now();
     }
 
     pub(super) fn restart_step(&mut self) {
         self.select(self.step, self.starts[self.step], false);
-        self.playing = true;
+        self.playing = self.error.is_empty();
         self.tick = Instant::now();
     }
 

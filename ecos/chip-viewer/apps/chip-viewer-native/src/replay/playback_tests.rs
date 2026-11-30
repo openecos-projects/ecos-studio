@@ -1334,3 +1334,18 @@ fn focus_and_reveal_keep_extreme_boxes_in_range() {
         assert_ne!(part, full);
     }
 }
+
+#[test]
+fn playback_controls_stay_paused_after_failed_restart() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    app.recording = None;
+    app.plans[0].error = "Recording unavailable".into();
+    app.position = app.total;
+    app.toggle_playback();
+    assert_eq!(app.error, "Recording unavailable");
+    assert!(!app.playing);
+    app.restart_step();
+    assert_eq!(app.error, "Recording unavailable");
+    assert!(!app.playing);
+}
