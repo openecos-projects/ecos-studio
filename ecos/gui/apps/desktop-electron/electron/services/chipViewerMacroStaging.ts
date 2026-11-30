@@ -482,7 +482,7 @@ export function buildMacroStagingManifest(
   }
 }
 
-function macroCoordinateToDbu(
+export function macroCoordinateToDbu(
   value: number,
   dbuPerMicron: number,
   instance: string,

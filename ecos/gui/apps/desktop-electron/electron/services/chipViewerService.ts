@@ -313,7 +313,7 @@ interface ViewerLogPaths {
 
 interface ViewerLaunchContext {
   args: string[]
-  manifestPath: string
+  snapshotPath: string
   stderrLogPath: string
   stdoutLogPath: string
   viewerPath: string
@@ -759,7 +759,7 @@ function viewerLaunchFailureMessage(
   lines.push(
     `Viewer binary: ${context.viewerPath}`,
     `Arguments: ${context.args.join(' ')}`,
-    `Manifest: ${context.manifestPath}`,
+    `Snapshot: ${context.snapshotPath}`,
     `stdout log: ${context.stdoutLogPath}`,
     `stderr log: ${context.stderrLogPath}`,
   )
@@ -1329,12 +1329,13 @@ export class ChipViewerService {
     const viewerEnv = createChipViewerProcessEnv(env)
     if (snapshotInputs.viewStep) viewerEnv.ECOS_CHIP_VIEWER_STEP = snapshotInputs.viewStep
     else delete viewerEnv.ECOS_CHIP_VIEWER_STEP
+    const snapshotPath = snapshotInputs.eccdbPath ?? snapshotInputs.manifestPath
     if (this.platform === 'linux' && !hasLinuxDisplayEnvironment(viewerEnv)) {
       throw new Error(
         [
           'Chip viewer cannot start because no Linux display environment is available.',
           'Set DISPLAY, WAYLAND_DISPLAY, or WAYLAND_SOCKET before launching ECOS Studio.',
-          `Manifest: ${snapshotInputs.manifestPath}`,
+          `Snapshot: ${snapshotPath}`,
         ].join('\n'),
       )
     }
@@ -1347,7 +1348,7 @@ export class ChipViewerService {
     )
     const launchContext: ViewerLaunchContext = {
       args: viewerArgs,
-      manifestPath: snapshotInputs.manifestPath,
+      snapshotPath,
       stderrLogPath: logPaths.stderr,
       stdoutLogPath: logPaths.stdout,
       viewerPath,
@@ -1594,6 +1595,7 @@ export class ChipViewerService {
             await this.readTextFile(
               await resolveSnapshotFile(exportPath, edit.projectPath),
             ),
+            savedPlacements,
           )
         }
         if (!readDef || !this.fileExists(snapshot.manifestPath)) throw error

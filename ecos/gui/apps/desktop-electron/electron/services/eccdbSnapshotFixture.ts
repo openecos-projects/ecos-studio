@@ -1,5 +1,5 @@
 // Binary v3 fixture using BinaryV3Schema.h POD sizes and tag values.
-import { crc32, deflateSync } from 'node:zlib'
+import { crc32, deflateSync, zstdCompressSync } from 'node:zlib'
 
 function table(headerSize: number, count: number, stride: number, extra = 0): Buffer {
   const bytes = Buffer.alloc(headerSize + count * stride + extra)
@@ -15,6 +15,7 @@ export function eccdbSnapshot(
     codecFor?: number
     drc?: boolean
     omit?: number
+    symmetry?: number
   } = {},
 ): Buffer {
   const names = ['', 'SRAM_64x32', 'BUFX1', 'u_sram01', 'u_core_cell']
@@ -43,7 +44,7 @@ export function eccdbSnapshot(
   masters.writeInt32LE(-40, 112)
   masters.writeInt32LE(39_960, 120)
   masters.writeInt32LE(30_000, 124)
-  masters.writeUInt32LE(4 | (3 << 8), 144)
+  masters.writeUInt32LE(4 | ((options.symmetry ?? 3) << 8), 144)
   masters.writeUInt32LE(2, 176)
   masters.writeInt32LE(400, 192)
   masters.writeInt32LE(300, 196)
@@ -77,7 +78,8 @@ export function eccdbSnapshot(
       options.codecFor === undefined || options.codecFor === kind
         ? (options.codec ?? 0)
         : 0
-    const stored = codec === 2 ? deflateSync(raw) : raw
+    const stored =
+      codec === 1 ? zstdCompressSync(raw) : codec === 2 ? deflateSync(raw) : raw
     const row = 40 * index
     entries.writeUInt32LE(kind, row)
     entries.writeUInt16LE(1, row + 4)
