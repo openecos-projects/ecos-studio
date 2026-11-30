@@ -1220,3 +1220,45 @@ fn log_clock_interpolates_hold_and_collapsed_cinema_during_playback_and_rewind()
         assert_eq!(app.log_time(), expected);
     }
 }
+
+#[test]
+fn pending_frame_is_replaced_when_results_renderer_or_animation_change() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    let frame = 2;
+    let clip = Some(app.plans[0].clips.len() - 1);
+    app.request_frame(frame, clip, false).unwrap();
+    let first = app.pending.unwrap();
+    app.request_frame(frame, clip, false).unwrap();
+    assert_eq!(app.pending.unwrap().token, first.token);
+
+    app.complete = true;
+    app.request_frame(frame, clip, false).unwrap();
+    let results = app.pending.unwrap();
+    assert!(results.results && results.token != first.token);
+
+    app.enable_renderer_3d();
+    let three_d = app.pending.unwrap();
+    assert_eq!((three_d.frame, three_d.clip), (frame, clip));
+    assert!(three_d.three_d.is_some() && three_d.token != results.token);
+
+    app.view3d.needs_prepare = false;
+    app.smooth = !app.smooth;
+    app.request_frame(frame, clip, false).unwrap();
+    let animated = app.pending.unwrap();
+    assert_ne!(animated.animate, three_d.animate);
+    assert_ne!(animated.token, three_d.token);
+}
+
+#[test]
+fn changing_animation_keeps_the_completion_node_selected() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    app.select(0, app.total, true);
+    let old = app.pending.unwrap().token;
+    app.smooth = !app.smooth;
+    app.refresh_animation_preference();
+    assert!(app.complete && app.completion_node_selected && app.camera_exact);
+    assert_ne!(app.pending.unwrap().token, old);
+    assert!(app.prefetched_key.is_none());
+}

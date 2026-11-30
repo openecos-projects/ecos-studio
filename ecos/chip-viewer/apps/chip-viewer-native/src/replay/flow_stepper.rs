@@ -338,10 +338,15 @@ impl ReplayApp {
                 .changed()
                 && self.recording.is_some()
             {
-                self.active_clip = None;
-                self.select(self.step, self.position, false);
+                self.refresh_animation_preference();
             }
         });
+    }
+    pub(super) fn refresh_animation_preference(&mut self) {
+        self.invalidate_prefetch();
+        self.pending = None;
+        self.active_clip = None;
+        self.select(self.step, self.position, self.completion_node_selected);
     }
 }
 

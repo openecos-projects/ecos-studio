@@ -152,7 +152,7 @@ pub struct ReplayApp {
     preparation: Option<std::sync::mpsc::Receiver<Vec<StepPlan>>>,
     active_clip: Option<usize>,
     loader: crate::replay::loader::Loader,
-    pending: Option<(u64, usize, Option<usize>)>,
+    pending: Option<playback::PendingLoad>,
     #[cfg(test)]
     prepare_timings_ms: [f64; 3],
     checked: Instant,
@@ -214,11 +214,12 @@ impl ReplayApp {
         if let Some(recording) = &self.recording {
             if self.view3d.scene.is_none() {
                 self.view3d.needs_prepare = true;
-                if let Err(error) = self.request_frame(
-                    recording.scene.revision.unwrap_or(0),
-                    self.active_clip,
-                    false,
-                ) {
+                let (frame, clip) = self.pending.map_or(
+                    (recording.scene.revision.unwrap_or(0), self.active_clip),
+                    |pending| (pending.frame, pending.clip),
+                );
+                let exact = self.camera_exact && !self.completion_node_selected;
+                if let Err(error) = self.request_frame(frame, clip, exact) {
                     self.fail_display(error.to_string());
                 }
             }

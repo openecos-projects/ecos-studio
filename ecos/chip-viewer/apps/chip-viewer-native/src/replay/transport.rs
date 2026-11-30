@@ -54,10 +54,11 @@ impl ReplayApp {
         let manifest = &record.manifest;
         let plan = &self.plans[self.step];
         let local = self.position - self.starts[self.step];
-        let (frame, clip) = self.pending.map_or(
-            (record.scene.revision, self.active_clip),
-            |(_, frame, clip)| (Some(frame), clip),
-        );
+        let (frame, clip) = self
+            .pending
+            .map_or((record.scene.revision, self.active_clip), |pending| {
+                (Some(pending.frame), pending.clip)
+            });
         if !self.camera_exact
             && self.playback_mode == PlaybackMode::Cinema
             && matches!(

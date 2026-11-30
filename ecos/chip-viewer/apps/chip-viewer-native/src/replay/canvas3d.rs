@@ -93,7 +93,7 @@ impl crate::replay::ReplayApp {
         let exact_frame = (self.camera_exact && !self.completion_node_selected)
             .then(|| {
                 self.pending
-                    .map(|(_, frame, _)| frame)
+                    .map(|pending| pending.frame)
                     .or_else(|| self.recording.as_ref().and_then(|r| r.scene.revision))
             })
             .flatten();

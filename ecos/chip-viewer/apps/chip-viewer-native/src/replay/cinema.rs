@@ -470,7 +470,7 @@ impl ReplayApp {
         let local = self.position - self.starts[self.step];
         let frame = self
             .pending
-            .map(|(_, frame, _)| frame)
+            .map(|pending| pending.frame)
             .or_else(|| self.recording.as_ref().and_then(|r| r.scene.revision));
         let source = frame.filter(|_| self.camera_exact && !self.completion_node_selected);
         let completed = self.completion_node_selected;

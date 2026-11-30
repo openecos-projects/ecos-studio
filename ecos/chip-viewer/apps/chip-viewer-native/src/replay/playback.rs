@@ -5,6 +5,16 @@ use crate::replay::maps::ReplayMaps;
 use crate::replay::plan::{Kind, MAP_SECONDS};
 use anyhow::{ensure, Result};
 
+#[derive(Clone, Copy)]
+pub(super) struct PendingLoad {
+    pub token: u64,
+    pub frame: usize,
+    pub clip: Option<usize>,
+    pub results: bool,
+    pub three_d: Option<usize>,
+    pub animate: bool,
+}
+
 impl ReplayApp {
     pub(super) fn clear_animation(&mut self) {
         self.canvas_cache = Default::default();
@@ -303,24 +313,31 @@ impl ReplayApp {
         let Some(recording) = &self.recording else {
             return Ok(());
         };
+        let results = self.complete && !self.clock_tree_attempted;
+        let mut request = self
+            .frame_request(self.step, frame, clip, exact, results)
+            .ok_or_else(|| anyhow::anyhow!("Missing Replay attempt"))?;
         if !exact
-            && self
-                .pending
-                .as_ref()
-                .is_some_and(|(_, target, pending_clip)| *target == frame && *pending_clip == clip)
+            && !self.view3d.needs_prepare
+            && self.pending.is_some_and(|pending| {
+                pending.frame == frame
+                    && pending.clip == clip
+                    && pending.results == results
+                    && pending.three_d == request.three_d_budget
+                    && pending.animate == request.animate
+            })
         {
             return Ok(());
         }
         if self.pending.is_none()
             && !self.view3d.needs_prepare
             && !exact
-            && !(self.complete && !self.clock_tree_attempted)
+            && !results
             && recording.scene.revision == Some(frame)
             && self.active_clip == clip
         {
             return Ok(());
         }
-        let results = self.complete && !self.clock_tree_attempted;
         // The final hold has already prepared the static geometry. Completion
         // only needs the result sidecars when the displayed revision matches.
         let reuse_frame = results
@@ -333,13 +350,19 @@ impl ReplayApp {
             && self
                 .active_clip
                 .is_none_or(|index| self.plans[self.step].clips[index].kind == Kind::Hold);
-        let mut request = self
-            .frame_request(self.step, frame, clip, exact, results)
-            .ok_or_else(|| anyhow::anyhow!("Missing Replay attempt"))?;
         request.reuse_frame = reuse_frame;
         self.prefetched_key = None;
+        let three_d = request.three_d_budget;
+        let animate = request.animate;
         let token = self.loader.submit(request)?;
-        self.pending = Some((token, frame, clip));
+        self.pending = Some(PendingLoad {
+            token,
+            frame,
+            clip,
+            results,
+            three_d,
+            animate,
+        });
         if self.retained.is_some() && self.pending_since.is_none() {
             self.pending_since = Some(std::time::Instant::now());
         }
@@ -391,7 +414,7 @@ impl ReplayApp {
                     break;
                 }
             };
-            let Some((token, _, clip)) = self.pending else {
+            let Some(PendingLoad { token, clip, .. }) = self.pending else {
                 continue;
             };
             if token != reply.generation {
