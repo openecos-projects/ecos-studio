@@ -3,7 +3,13 @@ use crate::replay::data::{read, within, Recording};
 use anyhow::{ensure, Result};
 use egui::Color32;
 use serde::Deserialize;
-use std::{path::Path, sync::mpsc};
+use std::{
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+};
 
 const ROW_HEIGHT: f32 = 14.0;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -36,8 +42,25 @@ struct Log {
     note: String,
 }
 
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn check_cancelled(cancel: &AtomicBool) -> Result<()> {
+    ensure!(
+        !cancel.load(Ordering::Relaxed),
+        "Replay log load superseded"
+    );
+    Ok(())
+}
+
 pub struct ReplayLog {
     receiver: Option<mpsc::Receiver<Result<Log, String>>>,
+    cancel: Option<CancelOnDrop>,
     data: Option<Log>,
     error: String,
     all: bool,
@@ -48,6 +71,7 @@ impl Default for ReplayLog {
     fn default() -> Self {
         Self {
             receiver: None,
+            cancel: None,
             data: None,
             error: String::new(),
             all: false,
@@ -81,14 +105,23 @@ impl Log {
 }
 
 impl ReplayLog {
-    pub fn open(workspace: &Path, manifest: &Path) -> Self {
+    pub fn open(workspace: &Path, manifest: &Path, attempt: &str) -> Self {
         let (sender, receiver) = mpsc::channel();
         let workspace = workspace.to_owned();
         let manifest = manifest.to_owned();
+        let attempt = attempt.to_owned();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
         std::thread::spawn(move || {
             let result = (|| {
+                check_cancelled(&worker_cancel)?;
                 let record = Recording::open(&workspace, &manifest)?;
-                let data = load(&workspace, &record)?;
+                ensure!(
+                    record.manifest.attempt_id == attempt,
+                    "Replay log attempt changed"
+                );
+                let data = load(&workspace, &record, &worker_cancel)?;
+                check_cancelled(&worker_cancel)?;
                 record.check_current()?;
                 Ok(data)
             })()
@@ -97,6 +130,7 @@ impl ReplayLog {
         });
         Self {
             receiver: Some(receiver),
+            cancel: Some(CancelOnDrop(cancel)),
             ..Self::default()
         }
     }
@@ -109,12 +143,14 @@ impl ReplayLog {
                         Err(e) => self.error = e,
                     }
                     self.receiver = None;
+                    self.cancel = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(100))
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.receiver = None;
+                    self.cancel = None;
                     self.error = "Replay log loader exited unexpectedly".into();
                 }
             }
@@ -261,7 +297,8 @@ impl ReplayLog {
         scrolling
     }
 }
-fn load(workspace: &Path, record: &Recording) -> Result<Log> {
+fn load(workspace: &Path, record: &Recording, cancel: &AtomicBool) -> Result<Log> {
+    check_cancelled(cancel)?;
     if let Some(index) = &record.manifest.log_index {
         let index: Index = read(&record.asset(index)?)?;
         ensure!(
@@ -269,9 +306,9 @@ fn load(workspace: &Path, record: &Recording) -> Result<Log> {
             "Unsupported Replay log index"
         );
         let path = record.asset(&index.path)?;
-        let bytes = bounded_read(&path, index.encoding.as_deref())?;
+        let bytes = bounded_read(&path, index.encoding.as_deref(), cancel)?;
         validate(&index.observations, bytes.len() as u64)?;
-        let mut log = parse(&bytes, &index.observations, true);
+        let mut log = parse(&bytes, &index.observations, true, cancel)?;
         log.note =
             "Times indicate observation of flushed tool output; tool buffering can delay lines."
                 .into();
@@ -306,15 +343,20 @@ fn load(workspace: &Path, record: &Recording) -> Result<Log> {
         .ok_or_else(|| {
             anyhow::anyhow!("No primary step log available for this legacy recording")
         })?;
-    let bytes = bounded_read(source, None)?;
-    let mut log = parse(&bytes, &[], false);
+    let bytes = bounded_read(source, None, cancel)?;
+    let mut log = parse(&bytes, &[], false, cancel)?;
     log.note =
         "Existing step log has no Replay timing index. Browse only; not synchronized to geometry."
             .into();
     Ok(log)
 }
-fn bounded_read(path: &Path, encoding: Option<&str>) -> Result<Vec<u8>> {
+fn bounded_read(path: &Path, encoding: Option<&str>, cancel: &AtomicBool) -> Result<Vec<u8>> {
     use std::io::Read;
+    check_cancelled(cancel)?;
+    ensure!(
+        path.metadata()?.is_file(),
+        "Replay log must be a regular file"
+    );
     let mut bytes = Vec::new();
     let file = std::fs::File::open(path)?;
     let reader: Box<dyn Read> =
@@ -323,7 +365,16 @@ fn bounded_read(path: &Path, encoding: Option<&str>) -> Result<Vec<u8>> {
         } else {
             Box::new(file)
         };
-    reader.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    let mut reader = reader.take(MAX_BYTES + 1);
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        check_cancelled(cancel)?;
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+    }
     ensure!(
         bytes.len() as u64 <= MAX_BYTES,
         "Log exceeds 64 MiB; open the original log externally"
@@ -345,10 +396,17 @@ fn validate(observations: &[Observation], size: u64) -> Result<()> {
     );
     Ok(())
 }
-fn parse(bytes: &[u8], observations: &[Observation], synced: bool) -> Log {
+fn parse(
+    bytes: &[u8],
+    observations: &[Observation],
+    synced: bool,
+    cancel: &AtomicBool,
+) -> Result<Log> {
+    check_cancelled(cancel)?;
     let mut offset = 0;
     let mut lines = Vec::new();
     for raw in bytes.split_inclusive(|b| *b == b'\n') {
+        check_cancelled(cancel)?;
         offset += raw.len() as u64;
         let index = observations.partition_point(|o| o.end_byte < offset);
         let time = observations.get(index).map_or(0, |o| o.elapsed_ns);
@@ -424,12 +482,12 @@ fn parse(bytes: &[u8], observations: &[Observation], synced: bool) -> Log {
         .enumerate()
         .filter_map(|(i, l)| l.key.then_some(i))
         .collect();
-    Log {
+    Ok(Log {
         key_indices,
         lines,
         synced,
         note: String::new(),
-    }
+    })
 }
 fn clean(text: &str) -> String {
     let mut out = String::new();
@@ -456,6 +514,43 @@ fn clean(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn parse(bytes: &[u8], observations: &[Observation], synced: bool) -> Log {
+        super::parse(bytes, observations, synced, &AtomicBool::new(false)).unwrap()
+    }
+
+    #[test]
+    fn canceled_logs_stop_reading_and_parsing() {
+        let fixture = crate::replay::data::tests::Fixture::new();
+        let path = fixture.0.join("manifest.json");
+        let manifest = fixture.0.join("attempts/a/manifest.json");
+        let log = ReplayLog::open(&fixture.0, &manifest, "a");
+        let flag = Arc::clone(&log.cancel.as_ref().unwrap().0);
+        drop(log);
+        assert!(flag.load(Ordering::Relaxed));
+        let error = bounded_read(&path, None, &flag).unwrap_err();
+        assert!(error.to_string().contains("superseded"));
+        let error = super::parse(b"iteration 1", &[], false, &flag)
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("superseded"));
+    }
+
+    #[test]
+    fn log_worker_rejects_an_unexpected_attempt() {
+        let fixture = crate::replay::data::tests::Fixture::new();
+        let manifest = fixture.0.join("attempts/a/manifest.json");
+        let log = ReplayLog::open(&fixture.0, &manifest, "b");
+        let error = log
+            .receiver
+            .as_ref()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap()
+            .err()
+            .unwrap();
+        assert!(error.contains("attempt changed"));
+    }
+
     #[test]
     fn gzip_logs_decode_by_extension_or_encoding() {
         use std::io::Write;
@@ -469,11 +564,14 @@ mod tests {
         );
         gzip.write_all(b"iteration 30\n").unwrap();
         gzip.finish().unwrap();
-        assert_eq!(bounded_read(&path, None).unwrap(), b"iteration 30\n");
+        assert_eq!(
+            bounded_read(&path, None, &AtomicBool::new(false)).unwrap(),
+            b"iteration 30\n"
+        );
         let other = logs.join("step.log");
         std::fs::rename(path, &other).unwrap();
         assert_eq!(
-            bounded_read(&other, Some("gzip")).unwrap(),
+            bounded_read(&other, Some("gzip"), &AtomicBool::new(false)).unwrap(),
             b"iteration 30\n"
         );
     }
@@ -491,7 +589,7 @@ mod tests {
         );
         std::io::copy(&mut std::io::repeat(0).take(MAX_BYTES + 1), &mut gzip).unwrap();
         gzip.finish().unwrap();
-        assert!(bounded_read(&path, None)
+        assert!(bounded_read(&path, None, &AtomicBool::new(false))
             .unwrap_err()
             .to_string()
             .contains("64 MiB"));
@@ -589,12 +687,12 @@ mod tests {
         .unwrap();
         fixture.write("attempts/a/logs/index.json",serde_json::json!({"schema":"ecos.replay.log.v1","path":"logs/step.log","time_basis":"observed_monotonic","observations":[{"elapsed_ns":12,"end_byte":13}]}));
         let record = fixture.open();
-        let log = load(&fixture.0, &record).unwrap();
+        let log = load(&fixture.0, &record, &AtomicBool::new(false)).unwrap();
         assert!(log.synced);
         assert_eq!(log.lines[0].text, "iteration 30");
         assert_eq!(log.lines[0].time, 12);
         fixture.write("attempts/a/logs/index.json",serde_json::json!({"schema":"ecos.replay.log.v1","path":"../../../outside.log","time_basis":"observed_monotonic","observations":[]}));
-        assert!(load(&fixture.0, &record).is_err());
+        assert!(load(&fixture.0, &record, &AtomicBool::new(false)).is_err());
     }
 
     #[test]

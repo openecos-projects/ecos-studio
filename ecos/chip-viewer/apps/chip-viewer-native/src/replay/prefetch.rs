@@ -41,10 +41,13 @@ impl ReplayApp {
                 .as_ref()
                 .is_none_or(|(index, _)| *index != step)
             {
-                if let Some(manifest) = &self.catalog.steps[step].manifest {
+                if let (Some(manifest), Some(attempt)) = (
+                    &self.catalog.steps[step].manifest,
+                    next.attempt_id.as_deref(),
+                ) {
                     self.prefetched_log = Some((
                         step,
-                        super::log::ReplayLog::open(&self.catalog.workspace, manifest),
+                        super::log::ReplayLog::open(&self.catalog.workspace, manifest, attempt),
                     ));
                 }
             }

@@ -186,7 +186,11 @@ impl ReplayApp {
                         Ok(recording) => {
                             self.log = match self.prefetched_log.take() {
                                 Some((index, log)) if index == step => log,
-                                _ => super::log::ReplayLog::open(&self.catalog.workspace, path),
+                                _ => super::log::ReplayLog::open(
+                                    &self.catalog.workspace,
+                                    path,
+                                    &recording.manifest.attempt_id,
+                                ),
                             };
                             self.recording = Some(recording);
                         }
