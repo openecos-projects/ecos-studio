@@ -61,6 +61,46 @@ pub fn paint_animated(
     ));
 }
 
+pub(super) fn release_resources(state: &egui_wgpu::RenderState) {
+    state
+        .renderer
+        .write()
+        .callback_resources
+        .remove::<Resources>();
+}
+
+fn mesh_fits(mesh: &Mesh, max_buffer_size: u64) -> bool {
+    std::mem::size_of_val(mesh.vertices.as_slice()) as u64 <= max_buffer_size
+        && std::mem::size_of_val(mesh.indices.as_slice()) as u64 <= max_buffer_size
+}
+
+fn motion_fits(
+    mesh: &Mesh,
+    motion: &[VertexMotion],
+    max_buffer_size: u64,
+    max_binding_size: usize,
+) -> bool {
+    let bytes = std::mem::size_of_val(motion);
+    motion.len() >= mesh.vertices.len()
+        && bytes <= max_binding_size
+        && bytes as u64 <= max_buffer_size
+}
+
+pub(super) fn animation_fits(
+    animated: &AnimatedMesh,
+    max_buffer_size: u64,
+    max_binding_size: usize,
+) -> bool {
+    animated.mesh.is_empty()
+        || (mesh_fits(&animated.mesh, max_buffer_size)
+            && motion_fits(
+                &animated.mesh,
+                &animated.motion,
+                max_buffer_size,
+                max_binding_size,
+            ))
+}
+
 struct Draw {
     mesh: Arc<Mesh>,
     slot: Slot,
@@ -71,12 +111,14 @@ struct Draw {
 }
 struct Buffers {
     mesh: Arc<Mesh>,
+    animation: Option<Arc<Vec<VertexMotion>>>,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
 }
 struct Resources {
+    format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     slots: [Option<Buffers>; 6],
@@ -137,6 +179,7 @@ impl Resources {
             multiview: None, cache: None,
         });
         Self {
+            format,
             pipeline,
             layout,
             slots: std::array::from_fn(|_| None),
@@ -153,26 +196,43 @@ impl egui_wgpu::CallbackTrait for Draw {
         _: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        let limit = device.limits().max_buffer_size;
+        let limits = device.limits();
         if self.mesh.is_empty()
             || self.opacity <= 0.0
-            || std::mem::size_of_val(self.mesh.vertices.as_slice()) as u64 > limit
-            || std::mem::size_of_val(self.mesh.indices.as_slice()) as u64 > limit
+            || screen.size_in_pixels.contains(&0)
+            || !screen.pixels_per_point.is_finite()
+            || screen.pixels_per_point <= 0.0
+            || !mesh_fits(&self.mesh, limits.max_buffer_size)
+            || self.animation.as_ref().is_some_and(|motion| {
+                !motion_fits(
+                    &self.mesh,
+                    motion,
+                    limits.max_buffer_size,
+                    limits.max_storage_buffer_binding_size as usize,
+                )
+            })
         {
             if let Some(resources) = resources.get_mut::<Resources>() {
                 resources.slots[self.slot as usize] = None;
             }
             return Vec::new();
         }
-        if resources.get::<Resources>().is_none() {
+        if resources
+            .get::<Resources>()
+            .is_none_or(|cached| cached.format != self.format)
+        {
             resources.insert(Resources::new(device, self.format));
         }
         let resources = resources.get_mut::<Resources>().unwrap();
         let slot = &mut resources.slots[self.slot as usize];
-        if !slot
-            .as_ref()
-            .is_some_and(|buffers| Arc::ptr_eq(&buffers.mesh, &self.mesh))
-        {
+        if !slot.as_ref().is_some_and(|buffers| {
+            Arc::ptr_eq(&buffers.mesh, &self.mesh)
+                && match (&buffers.animation, &self.animation) {
+                    (Some(cached), Some(current)) => Arc::ptr_eq(cached, current),
+                    (None, None) => true,
+                    _ => false,
+                }
+        }) {
             let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("replay mesh vertices"),
                 contents: bytemuck::cast_slice(&self.mesh.vertices),
@@ -213,6 +273,7 @@ impl egui_wgpu::CallbackTrait for Draw {
             });
             *slot = Some(Buffers {
                 mesh: self.mesh.clone(),
+                animation: self.animation.clone(),
                 vertices,
                 indices,
                 uniform,
@@ -263,6 +324,28 @@ mod tests {
     use egui_wgpu::CallbackTrait;
 
     #[test]
+    fn animation_budget_checks_each_buffer_and_requires_motion_per_vertex() {
+        let mut mesh = Mesh::default();
+        mesh.add_colored_rect(
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(5.0)),
+            egui::Color32::RED,
+        );
+        let vertex_bytes = std::mem::size_of_val(mesh.vertices.as_slice()) as u64;
+        let mut animated = AnimatedMesh {
+            motion: Arc::new(vec![VertexMotion::default(); mesh.vertices.len()]),
+            mesh: Arc::new(mesh),
+        };
+        let motion_bytes = std::mem::size_of_val(animated.motion.as_slice());
+        assert!(animation_fits(&animated, vertex_bytes, motion_bytes));
+        assert!(!animation_fits(&animated, vertex_bytes - 1, motion_bytes));
+        assert!(!animation_fits(&animated, vertex_bytes, motion_bytes - 1));
+        Arc::make_mut(&mut animated.mesh).indices.resize(100, 0);
+        assert!(!animation_fits(&animated, vertex_bytes, motion_bytes));
+        animated.motion = Arc::new(vec![VertexMotion::default()]);
+        assert!(!animation_fits(&animated, 1024, 1024));
+    }
+
+    #[test]
     fn gpu_mesh_upload_and_both_color_targets_validate() {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let Some(adapter) = pollster::block_on(instance.request_adapter(&Default::default()))
@@ -274,13 +357,12 @@ mod tests {
         else {
             return;
         };
+        let mut resources = egui_wgpu::CallbackResources::default();
         for format in [
             wgpu::TextureFormat::Bgra8Unorm,
             wgpu::TextureFormat::Bgra8UnormSrgb,
         ] {
             device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let mut resources = egui_wgpu::CallbackResources::default();
-            resources.insert(Resources::new(&device, format));
             let mut mesh = Mesh::default();
             mesh.add_colored_rect(
                 egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(20.0, 10.0)),
@@ -305,9 +387,9 @@ mod tests {
                 .unwrap();
             assert!(Arc::ptr_eq(&cached.mesh, &draw.mesh));
             assert_eq!(cached.indices.size(), 6 * 4);
+            assert_eq!(resources.get::<Resources>().unwrap().format, format);
             // Render an interpolated move and inspect actual GPU pixels. The
             // rectangle moves right by 10 points at t=.5, with 2x pixel scaling.
-            draw.mesh = Arc::new(draw.mesh.as_ref().clone());
             draw.animation = Some(Arc::new(vec![
                 VertexMotion {
                     offset: [20.0, 0.0],
@@ -400,9 +482,16 @@ mod tests {
                 "{format:?}: {red:?}"
             );
             assert_eq!(pixel(70), &[0, 0, 0, 0]);
-            draw.opacity = 0.0;
+            draw.animation = Some(Arc::new(Vec::new()));
             let mut encoder = device.create_command_encoder(&Default::default());
             draw.prepare(&device, &queue, &screen, &mut encoder, &mut resources);
+            assert!(resources.get::<Resources>().unwrap().slots[0].is_none());
+            draw.animation = None;
+            let empty_screen = egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [0, 100],
+                ..screen
+            };
+            draw.prepare(&device, &queue, &empty_screen, &mut encoder, &mut resources);
             assert!(resources.get::<Resources>().unwrap().slots[0].is_none());
             assert!(pollster::block_on(device.pop_error_scope()).is_none());
         }

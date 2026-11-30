@@ -167,6 +167,7 @@ pub struct ReplayApp {
     canvas_cache: crate::replay::batch::CanvasCache,
     gpu_format: Option<wgpu::TextureFormat>,
     gpu_animation_limit: usize,
+    gpu_max_buffer_size: u64,
     view3d: view3d::View3d,
     camera_exact: bool,
     selected_objects: std::collections::BTreeSet<String>,
@@ -201,6 +202,7 @@ impl ReplayApp {
             if limits.max_storage_buffers_per_shader_stage > 0 {
                 self.gpu_format = Some(state.target_format);
                 self.gpu_animation_limit = limits.max_storage_buffer_binding_size as usize;
+                self.gpu_max_buffer_size = limits.max_buffer_size;
                 self.enable_renderer_3d();
                 self.view3d.automatic = true;
                 self.view3d.auto_spin = true;
@@ -287,6 +289,7 @@ impl ReplayApp {
             canvas_cache: Default::default(),
             gpu_format: None,
             gpu_animation_limit: 0,
+            gpu_max_buffer_size: 0,
             selected_objects: Default::default(),
             view3d: Default::default(),
             camera_exact: false,

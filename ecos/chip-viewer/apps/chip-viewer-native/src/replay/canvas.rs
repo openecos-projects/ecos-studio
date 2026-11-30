@@ -123,14 +123,15 @@ impl ReplayApp {
                     Rect::EVERYTHING,
                 );
                 let animation = &self.canvas_cache.animation;
-                let largest = animation
-                    .geometry
-                    .motion
-                    .len()
-                    .max(animation.highlights.motion.len());
-                self.canvas_cache.gpu_animated = largest
-                    * std::mem::size_of::<crate::replay::gpu_animation::VertexMotion>()
-                    <= self.gpu_animation_limit;
+                self.canvas_cache.gpu_animated = [&animation.geometry, &animation.highlights]
+                    .into_iter()
+                    .all(|mesh| {
+                        super::gpu_mesh::animation_fits(
+                            mesh,
+                            self.gpu_max_buffer_size,
+                            self.gpu_animation_limit,
+                        )
+                    });
                 if !self.canvas_cache.gpu_animated {
                     self.canvas_cache.animation = Default::default();
                 }

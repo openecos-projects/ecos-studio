@@ -33,6 +33,11 @@ impl ReplayApp {
             self.set_three_d(enabled);
         }
         if self.view3d.enabled == enabled {
+            if mode == ViewMode::ThreeD && self.view_mode != mode {
+                if let Some(state) = &self.view3d.state {
+                    super::gpu_mesh::release_resources(state);
+                }
+            }
             self.view_mode = mode;
         }
     }
