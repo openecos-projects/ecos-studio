@@ -8,7 +8,6 @@ use super::{
 };
 
 const RESULT_SECONDS: f64 = 1.4;
-const MAP_SECONDS: f64 = 2.5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlaybackMode {
@@ -17,17 +16,24 @@ pub enum PlaybackMode {
     Inspect,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct MapClip {
+    pub index: usize,
+    pub label: String,
+    pub seconds: f64,
+}
+
 pub(super) struct Filter {
     pub hold: f64,
-    pub map: Option<usize>,
+    pub maps: Vec<MapClip>,
     pub views: Vec<ViewClip>,
     pub milestone: Option<&'static str>,
     pub gate: Option<&'static str>,
 }
 
 impl Filter {
-    fn map_seconds(&self) -> f64 {
-        self.map.map_or(0.0, |_| MAP_SECONDS)
+    pub(super) fn map_seconds(&self) -> f64 {
+        self.maps.iter().map(|clip| clip.seconds).sum()
     }
 
     pub fn view_offset(&self, kind: &str, label: &str) -> Option<f64> {
@@ -55,15 +61,28 @@ impl Filter {
         maps: &mut ReplayMaps,
         analysis: &mut super::analysis::ReplayAnalysis,
     ) {
-        if let Some(index) = self.map.filter(|_| {
-            position >= start && (position < start + MAP_SECONDS || self.views.is_empty())
-        }) {
-            maps.select(index);
-            return;
+        let mut offset = 0.0;
+        if position >= start {
+            for (index, clip) in self.maps.iter().enumerate() {
+                let end = offset + clip.seconds;
+                if position < start + end || (self.views.is_empty() && index + 1 == self.maps.len())
+                {
+                    // A seek into a blend uses the preceding clip, even if it was never drawn.
+                    if maps.selected != Some(clip.index) {
+                        if let Some(previous) = index.checked_sub(1).map(|i| &self.maps[i]) {
+                            maps.select_morph(previous.index, previous.seconds);
+                        } else {
+                            maps.clear_selection();
+                        }
+                    }
+                    maps.select_morph(clip.index, position - (start + offset));
+                    return;
+                }
+                offset = end;
+            }
         }
         maps.clear_selection();
-        let mut offset = self.map_seconds();
-        if position < start + offset {
+        if position < start {
             return;
         }
         // Compare absolute boundaries so seeking to a clip's offset selects it
@@ -89,8 +108,12 @@ pub(super) fn curate_step(
     let step = super::step_kind(&manifest.step);
     let has_mutations = inspect.clips.iter().any(|clip| clip.kind != Kind::Hold);
     let mut filter = Filter {
-        hold: RESULT_SECONDS,
-        map: None,
+        hold: match step.as_str() {
+            "cts" => 2.6,
+            "filler" => 2.8,
+            _ => RESULT_SECONDS,
+        },
+        maps: Vec::new(),
         views: views.to_vec(),
         milestone: None,
         gate: None,
@@ -165,16 +188,7 @@ pub(super) fn curate_step(
             }
             _ => filter.views,
         };
-        if step == "placement" && maps.len() != 0 {
-            filter.map = Some(
-                maps.labels()
-                    .position(|label| {
-                        let label = label.to_ascii_lowercase();
-                        label.contains("density") || label.contains("congestion")
-                    })
-                    .unwrap_or(0),
-            );
-        }
+        filter.maps = map_reel(&step, maps);
     }
 
     let shared = manifest.geometry_detail.as_deref() == Some("shared_geometry");
@@ -219,6 +233,79 @@ pub(super) fn curate_step(
         + filter.views.iter().map(|v| v.seconds).sum::<f64>();
     plan.cinema = Some(filter);
     plan
+}
+
+fn map_reel(step: &str, maps: &ReplayMaps) -> Vec<MapClip> {
+    if !matches!(step, "placement" | "diffsizing" | "cts") {
+        return Vec::new();
+    }
+    let mut ordered: Vec<_> = maps
+        .labels()
+        .enumerate()
+        .filter(|&(index, _)| maps.is_non_empty(index))
+        .map(|(index, label)| (map_family_order(label), index, label))
+        .collect();
+    ordered.sort_by_key(|&(order, ..)| order);
+
+    let seconds = if step == "placement" {
+        if ordered.len() > 30 {
+            (11.5 / ordered.len() as f64).clamp(0.35, 0.55)
+        } else {
+            0.55
+        }
+    } else {
+        // The shorter sizing/CTS reel covers these five map families.
+        ordered.retain(|&((family, _), ..)| matches!(family, 0 | 1 | 3 | 4 | 5));
+        ordered.dedup_by_key(|&mut ((family, _), ..)| family);
+        0.65
+    };
+    ordered
+        .into_iter()
+        .map(|(_, index, label)| MapClip {
+            index,
+            label: label.into(),
+            seconds,
+        })
+        .collect()
+}
+
+fn map_family_order(label: &str) -> (u8, u8) {
+    let label = label.to_ascii_lowercase();
+    let families: &[&[&str]] = &[
+        &["allcell_density", "stdcell_density", "macro_density"],
+        &[
+            "allcell_pin_density",
+            "stdcell_pin_density",
+            "macro_pin_density",
+        ],
+        &["allnet_density", "global_net_density", "local_net_density"],
+        &[
+            "rudy_union",
+            "rudy_horizontal",
+            "rudy_vertical",
+            "lut_rudy_union",
+            "lut_rudy_horizontal",
+            "lut_rudy_vertical",
+        ],
+        &[
+            "egr_union_overflow",
+            "egr_horizontal_overflow",
+            "egr_vertical_overflow",
+        ],
+        &["union_margin", "horizontal_margin", "vertical_margin"],
+    ];
+    for (family, variants) in families.iter().enumerate() {
+        // Match complete suffixes after the recorded stage prefix.
+        if let Some(variant) = variants.iter().rposition(|name| {
+            label == *name
+                || label
+                    .strip_suffix(name)
+                    .is_some_and(|prefix| prefix.ends_with('_'))
+        }) {
+            return (family as u8, variant as u8);
+        }
+    }
+    (6, 0)
 }
 
 fn corner_priority(label: &str) -> u8 {
@@ -532,10 +619,14 @@ mod tests {
             );
             assert_eq!(plan.seconds, filter.hold + seconds * order.len() as f64);
             assert_eq!(filter.view_offset(kind, labels[order[0]]), Some(0.0));
-            filter.map = Some(0);
+            filter.maps.push(MapClip {
+                index: 0,
+                label: "Density".into(),
+                seconds: 0.55,
+            });
             assert_eq!(
                 filter.view_offset(kind, labels[order[1]]),
-                Some(MAP_SECONDS + seconds)
+                Some(0.55 + seconds)
             );
             assert_eq!(filter.view_duration(kind, labels[order[1]]), Some(seconds));
             assert_eq!(filter.view_offset("lvs", "Unrelated"), None);

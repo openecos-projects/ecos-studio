@@ -17,8 +17,20 @@ impl ReplayApp {
         {
             return self.analysis.drc.caption(scan);
         }
-        if let Some(label) = self.maps.selected_label() {
-            return format!("Map · {label}");
+        if let Some((index, label)) = self.maps.selected.zip(self.maps.selected_label()) {
+            let progress = if let Some(filter) = &self.plans[self.step].cinema {
+                filter
+                    .maps
+                    .iter()
+                    .position(|clip| clip.index == index)
+                    .map(|pos| (pos + 1, filter.maps.len(), filter.maps[pos].label.as_str()))
+            } else {
+                Some((index + 1, self.maps.len(), label))
+            };
+            return match progress {
+                Some((pos, total, label)) if total > 1 => format!("Map {pos}/{total} · {label}"),
+                _ => format!("Map · {label}"),
+            };
         }
         if let Some((kind, label)) = self.analysis.selected_description() {
             return self.analysis_phase(kind, label);
@@ -154,7 +166,16 @@ impl ReplayApp {
             .as_ref()
             .map_or(0.0, |(text, ..)| text.size().y + 12.0);
         let header_height = title.as_ref().map_or(16.0, |text| text.size().y + 24.0);
-        let height = header_height + phase.size().y + detail.size().y + badge_height;
+        let range = self
+            .retained_display()
+            .is_none()
+            .then(|| self.maps.active_range())
+            .flatten();
+        let height = header_height
+            + phase.size().y
+            + detail.size().y
+            + badge_height
+            + range.map_or(0.0, |_| 26.0);
         let show_metrics = !compact_hud
             && !self.completion_results.metrics.is_empty()
             && self.complete
@@ -204,6 +225,37 @@ impl ReplayApp {
                 );
                 super::report_stage::paint_check(&painter, icon, ink);
             }
+        }
+        if let Some((min, max)) = range {
+            let strip = Rect::from_min_size(
+                egui::pos2(card.left() + 10.0, origin.y + height - 25.0),
+                egui::vec2(width - 20.0, 6.0),
+            );
+            for step in 0..32 {
+                let left = step as f32 / 32.0;
+                let right = (step + 1) as f32 / 32.0;
+                let [r, g, b, _] =
+                    crate::map_data::ColormapMode::Turbo.sample((left + right) * 0.5);
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        egui::pos2(strip.left() + strip.width() * left, strip.top()),
+                        egui::pos2(strip.left() + strip.width() * right, strip.bottom()),
+                    ),
+                    0.0,
+                    Color32::from_rgb(r, g, b),
+                );
+            }
+            let mut endpoints = format!("{min:.2} — {max:.2}");
+            if min != max && format!("{min:.2}") == format!("{max:.2}") {
+                endpoints = format!("{min:.2e} — {max:.2e}");
+            }
+            painter.text(
+                strip.center_bottom() + egui::vec2(0.0, 3.0),
+                egui::Align2::CENTER_TOP,
+                endpoints,
+                FontId::monospace(11.0),
+                super::console_style::TEXT,
+            );
         }
         if show_metrics {
             let metric_rect = Rect::from_min_size(

@@ -65,6 +65,11 @@ impl ReplayApp {
                     })
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        if self.stage_complete()
+                            && (self.analysis_open || self.drawer_tab == DrawerTab::Live)
+                        {
+                            self.clock_evolution_card(ui);
+                        }
                         if self.analysis_open {
                             self.stage_views(ui);
                         } else if self.drawer_tab == DrawerTab::Live {

@@ -11,8 +11,8 @@ impl Preset {
     pub fn for_phase(step: &str, phase: &str, map: bool) -> Self {
         let step = super::step_kind(step);
         let phase = phase.to_ascii_lowercase();
-        let pitch = if map {
-            86.0
+        let pitch = if map || (step == "filler" && phase == "committed_database") {
+            58.0
         } else if step == "pdn"
             || phase.contains("pdn")
             || phase.contains("power_grid")
@@ -147,7 +147,7 @@ mod tests {
         );
         assert_eq!(
             Preset::for_phase("place", "committed_database", true).pitch,
-            86.0
+            58.0
         );
         assert_eq!(
             Preset::for_phase("route", "pin_access_candidates", false).pitch,

@@ -36,55 +36,56 @@ impl ClockOverlay {
         if cancelled() {
             return Self::default();
         }
-        let routed = match tree.stage() {
-            Some(ClockTreeStage::PostFloorplan | ClockTreeStage::Cts) => false,
-            Some(ClockTreeStage::Filler) => true,
-            _ => return Self::default(),
-        };
-        let mut resolver = if routed {
-            let opened = (|| -> anyhow::Result<_> {
-                let path = record
-                    .final_geometry_path()?
-                    .ok_or_else(|| anyhow::anyhow!("No frozen geometry for routed clock nets"))?;
-                if cancelled() {
-                    return Ok(None);
-                }
-                Ok(Some(timing_route::Resolver::new(
-                    chip_view_db::ChipViewDb::open(path)?,
-                )))
-            })();
-            match opened {
-                Ok(Some(resolver)) => Some(resolver),
-                Ok(None) => return Self::default(),
-                Err(error) => {
-                    return Self {
-                        error: error.to_string(),
-                        ..Self::default()
-                    }
-                }
+        match tree.stage() {
+            Some(ClockTreeStage::PostFloorplan | ClockTreeStage::Cts) => {
+                return Self::flylines(tree, cancelled);
             }
-        } else {
-            None
+            Some(ClockTreeStage::Filler) => {}
+            _ => return Self::default(),
+        }
+        let opened = (|| -> anyhow::Result<_> {
+            let path = record
+                .final_geometry_path()?
+                .ok_or_else(|| anyhow::anyhow!("No frozen geometry for routed clock nets"))?;
+            if cancelled() {
+                return Ok(None);
+            }
+            Ok(Some(timing_route::Resolver::new(
+                chip_view_db::ChipViewDb::open(path)?,
+            )))
+        })();
+        let mut resolver = match opened {
+            Ok(Some(resolver)) => resolver,
+            Ok(None) => return Self::default(),
+            Err(error) => {
+                return Self {
+                    error: error.to_string(),
+                    ..Self::default()
+                };
+            }
         };
         Self::from_tree(tree, cancelled, |a, b| {
-            if let Some(resolver) = &mut resolver {
-                let a_instance = tree.node_instance(a)?;
-                let b_instance = tree.node_instance(b)?;
-                let a_pin = full_pin(a_instance, tree.node_pin(a)?);
-                let b_pin = full_pin(b_instance, tree.node_pin(b)?);
-                resolver
-                    .route((&a_pin, a_instance), (&b_pin, b_instance))
-                    .map(Path::Routed)
-            } else if a.flags & CLOCK_NODE_POSITION_VALID != 0
-                && b.flags & CLOCK_NODE_POSITION_VALID != 0
-            {
-                Some(Path::Flyline(
+            let a_instance = tree.node_instance(a)?;
+            let b_instance = tree.node_instance(b)?;
+            let a_pin = full_pin(a_instance, tree.node_pin(a)?);
+            let b_pin = full_pin(b_instance, tree.node_pin(b)?);
+            resolver
+                .route((&a_pin, a_instance), (&b_pin, b_instance))
+                .map(Path::Routed)
+        })
+    }
+
+    pub(super) fn from_flylines(tree: &ClockTreeSnapshot) -> Self {
+        Self::flylines(tree, || false)
+    }
+
+    fn flylines(tree: &ClockTreeSnapshot, cancelled: impl Fn() -> bool) -> Self {
+        Self::from_tree(tree, cancelled, |a, b| {
+            (a.flags & CLOCK_NODE_POSITION_VALID != 0 && b.flags & CLOCK_NODE_POSITION_VALID != 0)
+                .then_some(Path::Flyline(
                     [a.x.into(), a.y.into()],
                     [b.x.into(), b.y.into()],
                 ))
-            } else {
-                None
-            }
         })
     }
 
@@ -142,6 +143,17 @@ impl ClockOverlay {
         project: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
         progress: f64,
     ) {
+        self.paint_tinted(painter, project, progress, None, 1.0);
+    }
+
+    pub(super) fn paint_tinted(
+        &self,
+        painter: &Painter,
+        project: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
+        progress: f64,
+        tint: Option<Color32>,
+        opacity_scale: f32,
+    ) {
         const COLORS: [Color32; 4] = [
             Color32::from_rgb(74, 237, 244),
             Color32::from_rgb(255, 210, 98),
@@ -153,7 +165,7 @@ impl ClockOverlay {
             if fraction <= 0.0 {
                 continue;
             }
-            let color = COLORS[branch.clock as usize % COLORS.len()];
+            let color = tint.unwrap_or(COLORS[branch.clock as usize % COLORS.len()]);
             let depth = branch.level as f32 / branch.levels.saturating_sub(1).max(1) as f32;
             let (width, opacity) = if depth <= 0.5 {
                 (
@@ -166,7 +178,7 @@ impl ClockOverlay {
                     egui::lerp(0.50..=0.24, depth * 2.0 - 1.0),
                 )
             };
-            let core = color.gamma_multiply(opacity);
+            let core = color.gamma_multiply(opacity * opacity_scale);
             let mut tip = None;
             let mut draw = |a: Option<Pos2>, b: Option<Pos2>, part: f32| {
                 let (Some(a), Some(b)) = (a, b) else { return };
@@ -203,8 +215,12 @@ impl ClockOverlay {
                 }
             }
             if let Some(tip) = tip.filter(|_| fraction < 1.0) {
-                painter.circle_filled(tip, 4.5, color.gamma_multiply(0.38));
-                painter.circle_filled(tip, 1.8, Color32::WHITE);
+                painter.circle_filled(tip, 4.5, color.gamma_multiply(0.38 * opacity_scale));
+                painter.circle_filled(
+                    tip,
+                    1.8,
+                    tint.unwrap_or(COLORS[1]).gamma_multiply(opacity_scale),
+                );
             }
         }
     }
@@ -228,7 +244,7 @@ fn full_pin(instance: &str, pin: &str) -> String {
 
 /// Zero/one breadth-first traversal: cell arcs carry connectivity but do not
 /// invent internal routing. Multiple roots and cycles are handled deterministically.
-fn levels(tree: &ClockTreeSnapshot) -> BTreeMap<u32, u32> {
+pub(super) fn levels(tree: &ClockTreeSnapshot) -> BTreeMap<u32, u32> {
     let mut outgoing = BTreeMap::<u32, Vec<(u32, u32)>>::new();
     for edge in &tree.edges {
         let weight = match ClockEdgeKind::from_raw(edge.kind) {

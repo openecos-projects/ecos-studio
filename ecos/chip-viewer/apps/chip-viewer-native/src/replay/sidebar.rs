@@ -5,6 +5,7 @@ impl ReplayApp {
     pub(super) fn analysis_controls(&mut self, ui: &mut egui::Ui) {
         if self.maps.controls(ui) {
             self.playing = false;
+            self.analysis.clear();
         }
         let plan = &self.plans[self.step];
         let cinema = plan.cinema.as_ref();

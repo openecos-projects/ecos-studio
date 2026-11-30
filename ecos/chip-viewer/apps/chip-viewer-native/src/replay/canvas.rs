@@ -246,10 +246,7 @@ impl ReplayApp {
                 speed,
             );
         }
-        if let Some(progress) = self.clock_progress() {
-            self.clock_overlay
-                .paint(&painter, |x, y, _| Some(project(x, y)), progress);
-        }
+        self.paint_clock_evolution(&painter, |x, y, _| Some(project(x, y)));
         if let Some(scan) = drc_scan {
             if !scan.restoring {
                 painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));

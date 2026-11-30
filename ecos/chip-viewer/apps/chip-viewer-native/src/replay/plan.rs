@@ -326,7 +326,13 @@ pub fn prepare(catalog: &Catalog, progress: super::loading::Progress) -> Receive
                     let recording = Recording::open(&workspace, &path)?;
                     let _verification = recording.cache_verified_geometry();
                     progress.phase("Reading layer and map catalogs");
-                    let maps = ReplayMaps::from_record(&recording)?;
+                    let mut maps = ReplayMaps::from_record(&recording)?;
+                    if matches!(
+                        super::step_kind(&recording.manifest.step).as_str(),
+                        "placement" | "diffsizing" | "cts"
+                    ) {
+                        maps.preload(|| true);
+                    }
                     let mut plan =
                         StepPlan::build_with_progress(&recording, maps.len(), |frame, frames| {
                             progress.frame(frame, frames)

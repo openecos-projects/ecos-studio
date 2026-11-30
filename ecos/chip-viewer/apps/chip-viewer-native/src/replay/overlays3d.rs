@@ -117,36 +117,26 @@ impl ReplayApp {
                     Color32::from_rgb(139, 221, 240),
                 );
             }
-            if let Some(data) = self.maps.active_data() {
-                let mut mesh = egui::Mesh::default();
-                for ((row, col), b) in data.cells() {
-                    if let Some(value) = data.normalized_value(row, col) {
-                        let [r, g, blue, _] = crate::map_data::ColormapMode::Turbo.sample(value);
-                        append_quad(
-                            &mut mesh,
-                            project,
-                            [b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()],
-                            0.0,
-                            Color32::from_rgba_unmultiplied(r, g, blue, 155),
-                        );
-                    }
-                }
-                if !mesh.is_empty() {
-                    painter.add(mesh);
-                }
-            }
-            if let Some(progress) = self.clock_progress() {
-                self.clock_overlay.paint(
-                    painter,
-                    |x, y, layer| {
-                        let z = layer
-                            .and_then(|id| meta.stack.band(id))
-                            .map_or(300.0, |band| band.z1 + 300.0);
-                        project(x, y, z)
-                    },
-                    progress,
+            let mut mesh = egui::Mesh::default();
+            for (b, value) in self.maps.morphed_cells() {
+                let [r, g, blue, _] = crate::map_data::ColormapMode::Turbo.sample(value);
+                append_quad(
+                    &mut mesh,
+                    project,
+                    [b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()],
+                    225.0 + value * 165.0,
+                    Color32::from_rgba_unmultiplied(r, g, blue, 195),
                 );
             }
+            if !mesh.is_empty() {
+                painter.add(mesh);
+            }
+            self.paint_clock_evolution(painter, |x, y, layer| {
+                let z = layer
+                    .and_then(|id| meta.stack.band(id))
+                    .map_or(300.0, |band| band.z1 + 300.0);
+                project(x, y, z)
+            });
             self.analysis.paint_layers(painter, |x, y, layer| {
                 let z = layer
                     .and_then(|id| meta.stack.band(id))

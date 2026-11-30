@@ -1,17 +1,41 @@
 use crate::map_data::{ColormapMode, HeatmapData, MapCatalog};
 use crate::map_source::MapSource;
+use chipgeom_format::Rect32;
 use egui::{Color32, Painter, Pos2, Rect};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-#[derive(Default)]
+const MORPH_SECONDS: f64 = 0.18;
+
 pub struct ReplayMaps {
     root: PathBuf,
     items: Vec<(String, MapSource, Option<PathBuf>)>,
     pub selected: Option<usize>,
-    active: Option<std::sync::Arc<HeatmapData>>,
-    loader: Option<crate::replay::map_loader::MapLoader>,
+    active: Option<Arc<HeatmapData>>,
+    cache: BTreeMap<usize, Arc<HeatmapData>>,
+    previous: Option<Arc<HeatmapData>>,
+    morph: f32,
     follow: crate::replay::widgets::SelectionFollow,
     pub error: String,
+}
+
+impl Default for ReplayMaps {
+    fn default() -> Self {
+        Self {
+            root: Default::default(),
+            items: Vec::new(),
+            selected: None,
+            active: None,
+            cache: BTreeMap::new(),
+            previous: None,
+            morph: 1.0,
+            follow: Default::default(),
+            error: String::new(),
+        }
+    }
 }
 
 impl ReplayMaps {
@@ -20,8 +44,8 @@ impl ReplayMaps {
             .and_then(|i| self.items.get(i))
             .map(|item| item.0.as_str())
     }
-    pub fn active_data(&self) -> Option<&HeatmapData> {
-        self.active.as_deref()
+    pub fn active_range(&self) -> Option<(f64, f64)> {
+        self.active.as_ref().map(|data| (data.min(), data.max()))
     }
     pub fn open(root: &Path) -> Self {
         let mut result = Self {
@@ -80,51 +104,71 @@ impl ReplayMaps {
         self.items.len()
     }
 
-    pub fn clear_selection(&mut self) {
-        if let Some(loader) = &mut self.loader {
-            loader.cancel();
+    // Called by the plan and result workers before handing maps to playback.
+    pub(super) fn preload(&mut self, alive: impl Fn() -> bool) {
+        use super::data::within;
+
+        for (index, (label, source, layout)) in self.items.iter().enumerate() {
+            if !alive() {
+                return;
+            }
+            let loaded = (|| {
+                within(&self.root, source.path()).map_err(|err| err.to_string())?;
+                let layout = layout
+                    .as_deref()
+                    .map(|path| within(&self.root, path).map_err(|err| err.to_string()))
+                    .transpose()?;
+                source.load(layout.as_deref())
+            })();
+            match loaded {
+                Ok(data) => {
+                    self.cache.insert(index, Arc::new(data));
+                }
+                Err(error) => {
+                    if !self.error.is_empty() {
+                        self.error.push('\n');
+                    }
+                    self.error.push_str(&format!("{label} · {error}"));
+                }
+            }
         }
+    }
+
+    pub fn is_non_empty(&self, index: usize) -> bool {
+        self.cache.get(&index).is_some_and(|data| data.max() > 0.0)
+    }
+
+    pub fn clear_selection(&mut self) {
         self.selected = None;
         self.active = None;
+        self.previous = None;
+        self.morph = 1.0;
     }
 
-    pub fn select(&mut self, index: usize) {
-        if self.selected == Some(index) {
-            return;
+    pub fn select_morph(&mut self, index: usize, elapsed: f64) {
+        if self.selected != Some(index) {
+            let Some(data) = self.cache.get(&index) else {
+                return;
+            };
+            self.previous = self.active.replace(Arc::clone(data));
+            self.selected = Some(index);
         }
-        self.selected = Some(index);
-        self.active = None;
-        if let Some((_, csv, layout)) = self.items.get(index) {
-            if let Err(error) = self.loader.get_or_insert_with(Default::default).select(
-                self.root.clone(),
-                csv.clone(),
-                layout.clone(),
-            ) {
-                self.error = error;
-            }
+        if self.previous.is_some() {
+            let t = (elapsed / MORPH_SECONDS).clamp(0.0, 1.0) as f32;
+            self.morph = t * t * (3.0 - 2.0 * t);
+        } else {
+            self.morph = 1.0;
         }
     }
 
-    pub fn loading(&self) -> bool {
-        self.loader.as_ref().is_some_and(|loader| loader.pending)
-    }
-
-    pub fn poll(&mut self) {
-        if let Some(result) = self.loader.as_mut().and_then(|loader| loader.poll()) {
-            match result {
-                Ok(data) => self.active = Some(data),
-                Err(error) => self.error = error,
-            }
-        }
+    fn select(&mut self, index: usize) {
+        self.select_morph(index, MORPH_SECONDS);
     }
 
     /// Returns true when a user chooses a map; callers pause automatic cycling.
     pub fn controls(&mut self, ui: &mut egui::Ui) -> bool {
-        if self.loading() {
-            ui.spinner();
-            ui.ctx().request_repaint();
-        }
         let mut choice = self.selected;
+        let mut clicked_map = false;
         let follow = self.follow.changed(ui.id(), self.selected);
         if !self.items.is_empty() {
             ui.strong("Placement maps");
@@ -136,6 +180,7 @@ impl ReplayMaps {
                     ui.selectable_value(&mut choice, None, "Layout");
                     for (i, (label, _, _)) in self.items.iter().enumerate() {
                         let response = ui.selectable_value(&mut choice, Some(i), label);
+                        clicked_map |= response.clicked();
                         if follow && self.selected == Some(i) {
                             response.scroll_to_me(None);
                         }
@@ -148,7 +193,7 @@ impl ReplayMaps {
                 ui.small(format!("{:.3} — {:.3}", data.min(), data.max()));
             }
         }
-        let changed = choice != self.selected;
+        let changed = clicked_map || choice != self.selected;
         if changed {
             if let Some(index) = choice {
                 self.select(index);
@@ -162,26 +207,97 @@ impl ReplayMaps {
         changed
     }
 
+    pub fn morphed_cells(&self) -> impl Iterator<Item = (Rect32, f32)> + '_ {
+        self.active.iter().flat_map(move |data| {
+            let previous = self.previous.as_ref().filter(|previous| {
+                self.morph < 0.999
+                    && previous.rows() == data.rows()
+                    && previous.columns() == data.columns()
+            });
+            data.cells().filter_map(move |((row, col), bounds)| {
+                let next = data.normalized_value(row, col)?;
+                let value = previous
+                    .filter(|previous| previous.bbox(row, col) == Some(bounds))
+                    .and_then(|previous| previous.normalized_value(row, col))
+                    .map_or(next, |prev| egui::lerp(prev..=next, self.morph));
+                Some((bounds, value))
+            })
+        })
+    }
+
     pub fn paint(&self, painter: &Painter, project: impl Fn(i64, i64) -> Pos2) {
-        let Some(data) = &self.active else {
-            return;
-        };
-        for row in 0..data.rows() {
-            for col in 0..data.columns() {
-                if let (Some(b), Some(value)) =
-                    (data.bbox(row, col), data.normalized_value(row, col))
-                {
-                    let [r, g, bcolor, _] = ColormapMode::Turbo.sample(value);
-                    painter.rect_filled(
-                        Rect::from_two_pos(
-                            project(b.lx.into(), b.ly.into()),
-                            project(b.hx.into(), b.hy.into()),
-                        ),
-                        0.0,
-                        Color32::from_rgba_unmultiplied(r, g, bcolor, 155),
-                    );
-                }
-            }
+        for (bounds, value) in self.morphed_cells() {
+            let [r, g, b, _] = ColormapMode::Turbo.sample(value);
+            painter.rect_filled(
+                Rect::from_two_pos(
+                    project(bounds.lx.into(), bounds.ly.into()),
+                    project(bounds.hx.into(), bounds.hy.into()),
+                ),
+                0.0,
+                Color32::from_rgba_unmultiplied(r, g, b, 155),
+            );
         }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::map_data::GeometryMapKind;
+
+    pub(in crate::replay) fn maps_with_values(items: &[(&str, [f64; 2])]) -> ReplayMaps {
+        let mut maps = ReplayMaps::default();
+        let layout: BTreeMap<_, _> = (0..2)
+            .map(|col| {
+                (
+                    (0, col),
+                    Rect32 {
+                        lx: col as i32 * 10,
+                        ly: 0,
+                        hx: (col as i32 + 1) * 10,
+                        hy: 10,
+                    },
+                )
+            })
+            .collect();
+        for (index, &(label, values)) in items.iter().enumerate() {
+            maps.items
+                .push((label.to_owned(), MapSource::Geometry(PathBuf::new()), None));
+            maps.cache.insert(
+                index,
+                Arc::new(HeatmapData::geometry(
+                    (1, 2),
+                    values.map(Some).to_vec(),
+                    layout.clone(),
+                    GeometryMapKind::Grid,
+                    (values[0].min(values[1]), values[0].max(values[1])),
+                )),
+            );
+        }
+        maps
+    }
+
+    #[test]
+    fn cell_morph_keeps_the_grid_visible_and_blends_normalized_values() {
+        let mut maps = maps_with_values(&[("one", [0.0, 2.0]), ("two", [6.0, 0.0])]);
+        let values = |maps: &ReplayMaps| {
+            maps.morphed_cells()
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+        };
+        maps.select_morph(0, 0.0);
+        assert_eq!(values(&maps), [0.0, 1.0]);
+        maps.select_morph(1, 0.0);
+        assert_eq!(maps.active_range(), Some((0.0, 6.0)));
+        assert_eq!(values(&maps), [0.0, 1.0]);
+        maps.select_morph(1, 0.045);
+        assert_eq!(values(&maps), [0.15625, 0.84375]);
+        maps.select_morph(1, 0.09);
+        assert_eq!(values(&maps), [0.5, 0.5]);
+        maps.select_morph(1, 0.18);
+        assert_eq!(values(&maps), [1.0, 0.0]);
+        maps.select_morph(0, 0.02);
+        maps.select(0);
+        assert_eq!(values(&maps), [0.0, 1.0]);
     }
 }

@@ -299,12 +299,14 @@ fn prepare(
     let results = request
         .results
         .then(|| -> anyhow::Result<_> {
-            let maps =
+            let mut maps =
                 crate::replay::maps::ReplayMaps::from_record(record).unwrap_or_else(|error| {
                     let mut maps = crate::replay::maps::ReplayMaps::default();
                     maps.error = error.to_string();
                     maps
                 });
+            anyhow::ensure!(alive(), "Seek superseded");
+            maps.preload(&alive);
             anyhow::ensure!(alive(), "Seek superseded");
             let mut analysis = crate::replay::analysis::ReplayAnalysis::open(record);
             analysis.resolve(&record.scene);

@@ -84,8 +84,10 @@ impl ReplayApp {
         Some(if self.completion_node_selected {
             1.0
         } else {
-            ((self.position - self.starts[self.step] - self.plans[self.step].process_seconds) / 1.4)
-                .clamp(0.0, 1.0)
+            let plan = &self.plans[self.step];
+            ((self.position - (self.starts[self.step] + plan.process_seconds))
+                / plan.result_hold().max(f64::EPSILON))
+            .clamp(0.0, 1.0)
         })
     }
 
@@ -124,6 +126,7 @@ impl ReplayApp {
             self.clock_load = None;
             self.pending = None;
             self.step = step;
+            self.clock_compare_view = Default::default();
             #[cfg(test)]
             {
                 self.step_open_cache_hit = None;
@@ -255,8 +258,13 @@ impl ReplayApp {
         } else if !completion_node && self.position >= start {
             let views_start = start + self.maps.len() as f64 * MAP_SECONDS;
             if self.position < views_start {
+                let elapsed = self.position - start;
+                let index = (elapsed / MAP_SECONDS) as usize;
+                if self.maps.selected != Some(index) && index > 0 {
+                    self.maps.select_morph(index - 1, MAP_SECONDS);
+                }
                 self.maps
-                    .select(((self.position - start) / MAP_SECONDS) as usize);
+                    .select_morph(index, elapsed - index as f64 * MAP_SECONDS);
             } else {
                 self.maps.clear_selection();
                 self.analysis.auto_select_time(self.position, views_start);
@@ -465,16 +473,15 @@ impl ReplayApp {
     #[cfg(test)]
     pub(super) fn finish_loading_for_test(&mut self) {
         let started = std::time::Instant::now();
-        while self.pending.is_some() || self.maps.loading() {
+        while self.pending.is_some() {
             self.poll_loader();
-            self.maps.poll();
             assert!(started.elapsed().as_secs() < 5, "Replay seek timed out");
             std::thread::yield_now();
         }
     }
 
     pub(super) fn advance_playback(&mut self, delta: f64) {
-        if !self.playing || self.pending.is_some() || self.maps.loading() {
+        if !self.playing || self.pending.is_some() {
             return;
         }
         // All transitions, result holds and maps use this same display clock.

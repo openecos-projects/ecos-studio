@@ -28,6 +28,7 @@ use cinema::PlaybackMode;
 mod caption;
 mod checklist;
 mod clock;
+mod clock_evolution;
 mod clock_loader;
 mod console_style;
 mod dashboard;
@@ -53,7 +54,6 @@ mod loading;
 mod log;
 mod log_scroll;
 mod logic;
-mod map_loader;
 mod maps;
 mod metrics;
 mod motion;
@@ -128,6 +128,8 @@ pub struct ReplayApp {
     step_open_cache_hit: Option<bool>,
     clock_overlay: crate::replay::clock::ClockOverlay,
     clock_load: Option<clock_loader::ClockLoad>,
+    clock_evolution: clock_evolution::ClockEvolution,
+    clock_compare_view: clock_evolution::ClockCompareView,
     clock_tree: Option<crate::clock_tree::ClockTreePanel>,
     checklist: Option<Result<crate::replay::checklist::Checklist, String>>,
     clock_tree_error: String,
@@ -274,6 +276,8 @@ impl ReplayApp {
             log_expanded: false,
             chapters: flow_stepper::Chapter::catalog(&catalog),
             view_mode: layout::ViewMode::Split,
+            clock_evolution: clock_evolution::ClockEvolution::load_async(&catalog),
+            clock_compare_view: Default::default(),
             catalog,
             focus: None,
             scene_index: Default::default(),
@@ -383,8 +387,7 @@ impl eframe::App for ReplayApp {
         if self.pending.is_none() {
             self.first_layout_loading = false;
         }
-        self.maps.poll();
-        if self.pending.is_some() || self.maps.loading() {
+        if self.pending.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
         let now = Instant::now();
@@ -400,6 +403,7 @@ impl eframe::App for ReplayApp {
             }
         }
         self.poll_clock_overlay(ctx);
+        self.clock_evolution.poll(ctx);
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         self.keyboard_shortcuts(ctx);
         if self.playing {

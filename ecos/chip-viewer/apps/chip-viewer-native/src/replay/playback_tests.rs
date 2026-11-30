@@ -578,9 +578,8 @@ fn real_filler_subflow_navigation_preserves_reveal() {
     use crate::replay::navigation::Direction;
     fn finish_real_loading(app: &mut ReplayApp) {
         let started = std::time::Instant::now();
-        while app.pending.is_some() || app.maps.loading() {
+        while app.pending.is_some() {
             app.poll_loader();
-            app.maps.poll();
             assert!(
                 started.elapsed().as_secs() < 120,
                 "Real workspace seek timed out"
@@ -844,13 +843,14 @@ fn clock_reveal_is_completion_only_and_obeys_seek_pause_and_speed() {
     let fixture = Fixture::new();
     let mut app = app(&fixture);
     let process = app.plans[0].process_seconds;
+    let hold = app.plans[0].result_hold();
     assert_eq!(app.clock_progress(), None);
     app.select(0, process, false);
     app.finish_loading_for_test();
     assert_eq!(app.clock_progress(), Some(0.0));
     app.playing = true;
     app.speed = 2.0;
-    app.advance_playback(0.35);
+    app.advance_playback(hold / 4.0);
     app.finish_loading_for_test();
     assert!((app.clock_progress().unwrap() - 0.5).abs() < 1e-9);
     app.playing = false;
@@ -862,7 +862,7 @@ fn clock_reveal_is_completion_only_and_obeys_seek_pause_and_speed() {
     app.select(0, process - 0.1, false);
     app.finish_loading_for_test();
     assert_eq!(app.clock_progress(), None);
-    app.select(0, process + 0.35, false);
+    app.select(0, process + hold / 4.0, false);
     app.finish_loading_for_test();
     assert!((app.clock_progress().unwrap() - 0.25).abs() < 1e-9);
     app.error = "Replay attempt replaced".into();

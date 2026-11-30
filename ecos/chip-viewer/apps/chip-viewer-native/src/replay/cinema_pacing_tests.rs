@@ -83,3 +83,51 @@ fn routing_pacing_reserves_the_whole_layer_weave_and_each_convergence_pass() {
     }
     assert!(clips[2].end <= 3.0);
 }
+
+#[test]
+fn placement_orders_all_non_empty_maps_and_sizing_cts_take_family_representatives() {
+    let maps = super::super::maps::tests::maps_with_values(&[
+        ("place_horizontal_margin", [1.0, 2.0]),
+        ("place_macro_density", [0.0, 0.0]),
+        ("place_lut_rudy_union", [1.0, 2.0]),
+        ("place_stdcell_pin_density", [1.0, 2.0]),
+        ("place_allnet_density", [1.0, 2.0]),
+        ("place_stdcell_density", [1.0, 2.0]),
+        ("place_egr_union_overflow", [1.0, 2.0]),
+        ("place_rudy_union", [1.0, 2.0]),
+        ("place_allcell_density", [1.0, 2.0]),
+        ("place_allcell_pin_density", [1.0, 2.0]),
+        ("place_union_margin", [1.0, 2.0]),
+        ("place_macro_pin_density", [0.0, 0.0]),
+    ]);
+    let reel = |step| {
+        map_reel(step, &maps)
+            .into_iter()
+            .map(|clip| (clip.index, clip.seconds))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        reel("placement"),
+        [8, 5, 9, 3, 4, 7, 2, 6, 10, 0].map(|i| (i, 0.55))
+    );
+    for step in ["diffsizing", "cts"] {
+        assert_eq!(reel(step), [8, 9, 7, 6, 10].map(|i| (i, 0.65)));
+    }
+    assert_eq!(maps.len(), 12);
+}
+
+#[test]
+fn short_reel_uses_a_recorded_fallback_and_omits_missing_families() {
+    let maps = super::super::maps::tests::maps_with_values(&[
+        ("cts_allcell_density", [0.0, 0.0]),
+        ("cts_stdcell_density", [0.0, 1.0]),
+        ("cts_rudy_union", [0.0, 1.0]),
+    ]);
+    assert_eq!(
+        map_reel("cts", &maps)
+            .iter()
+            .map(|clip| clip.label.as_str())
+            .collect::<Vec<_>>(),
+        ["cts_stdcell_density", "cts_rudy_union"],
+    );
+}
