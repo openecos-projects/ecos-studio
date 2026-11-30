@@ -581,6 +581,10 @@ function invalidManifestNumber(values: Map<string, string>, key: string): string
   return null
 }
 
+function stripStepNumberPrefix(value: string): string {
+  return value.replace(/^\d+_/, '')
+}
+
 function isDrcWorkspaceStep(
   step: string,
   stepLabel: string,
@@ -588,7 +592,7 @@ function isDrcWorkspaceStep(
 ): boolean {
   const candidates = [step, stepLabel, basename(stepDirectory)]
   return candidates.some((candidate) => {
-    const normalized = candidate.toLowerCase()
+    const normalized = stripStepNumberPrefix(candidate).toLowerCase()
     return (
       normalized === 'drc' || normalized === 'drc_ecc' || normalized.startsWith('drc_')
     )
@@ -602,7 +606,7 @@ function isLvsWorkspaceStep(
 ): boolean {
   const candidates = [step, stepLabel, basename(stepDirectory)]
   return candidates.some((candidate) => {
-    const normalized = candidate.toLowerCase()
+    const normalized = stripStepNumberPrefix(candidate).toLowerCase()
     return (
       normalized === 'lvs' || normalized === 'lvs_ecc' || normalized.startsWith('lvs_')
     )
@@ -616,10 +620,23 @@ function isStaWorkspaceStep(
 ): boolean {
   const candidates = [step, stepLabel, basename(stepDirectory)]
   return candidates.some((candidate) => {
-    const normalized = candidate.toLowerCase()
+    const normalized = stripStepNumberPrefix(candidate).toLowerCase()
     return (
       normalized === 'sta' || normalized === 'sta_ecc' || normalized.startsWith('sta_')
     )
+  })
+}
+
+function isAntennaWorkspaceStep(
+  step: string,
+  stepLabel: string,
+  stepDirectory: string,
+): boolean {
+  return [step, stepLabel, basename(stepDirectory)].some((candidate) => {
+    const normalized = stripStepNumberPrefix(candidate.trim().toLowerCase())
+      .replace(/_ecc$/, '')
+      .replace(/[\s_]/g, '')
+    return normalized === 'antennacheck' || normalized === 'antenna'
   })
 }
 
@@ -1093,15 +1110,24 @@ export class ChipViewerService {
       ? dirname(dirname(viewManifest))
       : dirname(defPath!)
     const workspaceStepDirectory = dirname(outputDirectory)
-    const workspaceDirectory = dirname(workspaceStepDirectory)
     // Geometry is atomically replaced by ECC flow step runs. Keep the live
     // command/result transport outside that published artifact tree.
     const editDirectory = join(workspaceStepDirectory, '.chip-viewer', 'layout-edit')
     const drcStatisPath = join(workspaceStepDirectory, 'analysis', 'drc_statis.csv')
-    const antennaDataPath =
-      readStringInfo(layoutInfo, 'antenna') ||
-      join(workspaceDirectory, 'antennaCheck_ecc', 'feature', 'antennaCheck.step.json')
     const mapRootPath = join(workspaceStepDirectory, 'feature')
+    const isAntennaStep = isAntennaWorkspaceStep(step, stepLabel, workspaceStepDirectory)
+    const antennaDataPath = isAntennaStep
+      ? ([
+          readStringInfo(layoutInfo, 'antenna'),
+          join(mapRootPath, 'antenna_check.step.json'),
+          join(mapRootPath, 'antennaCheck.step.json'),
+        ].find(
+          (candidate) =>
+            candidate &&
+            isPathInside(projectPath, candidate) &&
+            this.fileExists(candidate),
+        ) ?? undefined)
+      : undefined
     const isDrcStep = isDrcWorkspaceStep(step, stepLabel, workspaceStepDirectory)
     const lvsDataPath = join(workspaceStepDirectory, 'feature', 'lvs.step.json')
     const isLvsStep = isLvsWorkspaceStep(step, stepLabel, workspaceStepDirectory)
@@ -1109,10 +1135,7 @@ export class ChipViewerService {
     const isStaStep = isStaWorkspaceStep(step, stepLabel, workspaceStepDirectory)
 
     return {
-      antennaDataPath:
-        isPathInside(projectPath, antennaDataPath) && this.fileExists(antennaDataPath)
-          ? antennaDataPath
-          : undefined,
+      antennaDataPath,
       dbPath: dbPath ?? '',
       defPath: defPath ?? '',
       drcStatisPath:

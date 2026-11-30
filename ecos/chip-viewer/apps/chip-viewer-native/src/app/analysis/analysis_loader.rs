@@ -89,7 +89,9 @@ impl AnalysisData {
         };
         Self {
             drc_overlay: DrcOverlay::load(paths.drc_data, paths.drc_stats),
-            antenna_overlay: AntennaOverlay::load(paths.antenna_data, paths.antenna_stats),
+            antenna_overlay: paths
+                .antenna_data
+                .and_then(|path| AntennaOverlay::load(Some(path), paths.antenna_stats)),
             lvs_analysis: lvs::LvsAnalysis::load(paths.lvs_data),
             map_catalog,
             map_catalog_error,
@@ -109,7 +111,6 @@ impl AnalysisLoader {
             &paths.drc_data,
             &paths.drc_stats,
             &paths.antenna_data,
-            &paths.antenna_stats,
             &paths.lvs_data,
             &paths.map_root,
         ]

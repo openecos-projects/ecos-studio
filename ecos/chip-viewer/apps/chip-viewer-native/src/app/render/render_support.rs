@@ -1104,6 +1104,14 @@ pub(super) fn paint_render_stats_overlay(
         egui::StrokeKind::Outside,
     );
 
+    let mut analysis_counts = format!(
+        "Labels: {} | DRC: {}",
+        stats.label_count, stats.visible_drc_count
+    );
+    if stats.visible_antenna_count > 0 {
+        analysis_counts.push_str(&format!(" | Antenna: {}", stats.visible_antenna_count));
+    }
+
     let lines = [
         format!(
             "Frame: {:.2} ms | Paint: {:.2} ms | Labels: {:.2} ms",
@@ -1127,10 +1135,7 @@ pub(super) fn paint_render_stats_overlay(
             "Shapes: {} | Est Primitives: {}",
             stats.drawn_shapes, stats.estimated_primitives
         ),
-        format!(
-            "Labels: {} | DRC: {} | Antenna: {}",
-            stats.label_count, stats.visible_drc_count, stats.visible_antenna_count
-        ),
+        analysis_counts,
     ];
 
     let font_id = egui::FontId::monospace(11.0);

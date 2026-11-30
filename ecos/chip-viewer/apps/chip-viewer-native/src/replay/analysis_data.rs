@@ -5,7 +5,11 @@ use chipgeom_format::replay_analysis::Analysis;
 
 /// Stage-local reports can appear in geometry snapshots from later steps.
 pub(super) fn belongs_to_step(step: &str, kind: &str) -> bool {
-    !matches!(kind, "rcx" | "drc") || step.eq_ignore_ascii_case(kind)
+    match kind {
+        "antenna" => super::step_kind(step) == "antennacheck",
+        "rcx" | "drc" => step.eq_ignore_ascii_case(kind),
+        _ => true,
+    }
 }
 
 pub fn load(record: &Recording) -> Result<Analysis> {
@@ -131,6 +135,16 @@ pub fn duration(record: &Recording) -> Result<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antenna_report_belongs_to_antenna_check_only() {
+        assert!(belongs_to_step("antenna_check", "antenna"));
+        assert!(belongs_to_step("Antenna Check", "antenna"));
+        for step in ["floorplan", "routing", "filler", "drc", "sta", "harden"] {
+            assert!(!belongs_to_step(step, "antenna"));
+        }
+    }
+
     #[test]
     fn geometry_duration_counts_inline_views_and_groups_timing_corners() {
         let fixture = crate::replay::data::tests::Fixture::new();

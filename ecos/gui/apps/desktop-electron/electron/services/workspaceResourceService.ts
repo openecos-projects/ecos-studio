@@ -109,10 +109,8 @@ export class WorkspaceResourceService {
 
       const stepInfoResult = await this.buildStepInfoResponse(request.id, step)
       const info = stepInfoResult.info
-      if (request.id === 'layout') {
-        const antenna = index.flow.steps.find(
-          (candidate) => eccFlowStepKey(candidate.name) === 'antennacheck',
-        )?.resources.feature.step
+      if (request.id === 'layout' && stepKey === 'antennacheck') {
+        const antenna = step.resources.feature.step
         if (antenna?.exists) info.antenna = antenna.path
       }
       const requiredFiles = this.requiredFilesForStepInfo(request.id, step)

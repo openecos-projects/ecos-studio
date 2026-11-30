@@ -33,12 +33,10 @@ const DRC_DATA_PATH = join(STEP_DIRECTORY, 'feature', 'drc.step.json')
 const DRC_STATIS_PATH = join(STEP_DIRECTORY, 'analysis', 'drc_statis.csv')
 const LVS_DATA_PATH = join(STEP_DIRECTORY, 'feature', 'lvs.step.json')
 const MAP_ROOT_PATH = join(STEP_DIRECTORY, 'feature')
-const ANTENNA_DATA_PATH = join(
-  PROJECT_ROOT,
-  'antennaCheck_ecc',
-  'feature',
-  'antennaCheck.step.json',
-)
+const ANTENNA_REPORTS = [
+  ['antennaCheck_ecc', 'antennaCheck.step.json'],
+  ['15_antenna_check_ecc', 'antenna_check.step.json'],
+] as const
 const EDIT_ROOT_DIR = join(STEP_DIRECTORY, '.chip-viewer', 'layout-edit')
 const EDIT_COMMAND_DIR = join(EDIT_ROOT_DIR, 'commands')
 const EDIT_RESULT_DIR = join(EDIT_ROOT_DIR, 'results')
@@ -643,39 +641,99 @@ describe('ChipViewerService', () => {
     )
   })
 
-  it('passes the workspace Antenna report to the native viewer', async () => {
-    const devBinaries = devChipViewerPaths()
-    const { service, spawnProcess } = createService({
-      existingPaths: [
-        devBinaries.cargoManifest,
+  it.each(['Floorplan', 'STA', 'Routing'])(
+    'does not pass Antenna data when opening %s',
+    async (step) => {
+      const devBinaries = devChipViewerPaths()
+      const reports = ANTENNA_REPORTS.map(([directory, report]) =>
+        join(PROJECT_ROOT, 'workspace', directory, 'feature', report),
+      )
+      const geometry = join(
+        PROJECT_ROOT,
+        'workspace',
+        `${step}_ecc`,
+        'output',
+        'geometry',
+      )
+      const manifest = join(geometry, 'geometry.manifest')
+      const { service, spawnProcess } = createService({
+        existingPaths: [
+          devBinaries.cargoManifest,
+          devBinaries.viewer,
+          ...reports,
+          ...DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
+            join(geometry, 'epochs', '1', basename(path)),
+          ),
+        ],
+        files: { [manifest]: geometryManifest() },
+        stepInfoResult: {
+          id: 'layout',
+          info: {
+            geometryManifest: manifest,
+            // Defend against stale layout info as well as sibling reports.
+            ...(step === 'STA' ? { antenna: reports[1] } : {}),
+          },
+          message: [],
+          missing: [],
+          response: 'available',
+          step,
+        },
+      })
+
+      await service.open({ projectPath: PROJECT_ROOT, step })
+
+      expect(spawnProcess).toHaveBeenCalledWith(
         devBinaries.viewer,
-        GEOMETRY_MANIFEST,
-        ANTENNA_DATA_PATH,
-      ],
-    })
+        ['--manifest', manifest, '--mode', 'view'],
+        expect.any(Object),
+      )
+    },
+  )
 
-    await service.open({
-      projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
-    })
+  it.each(ANTENNA_REPORTS)(
+    'passes the local Antenna report in %s',
+    async (directory, report) => {
+      const devBinaries = devChipViewerPaths()
+      const stepDirectory = join(PROJECT_ROOT, 'workspace', directory)
+      const antennaDataPath = join(stepDirectory, 'feature', report)
+      const geometry = join(stepDirectory, 'output', 'geometry')
+      const manifest = join(geometry, 'geometry.manifest')
+      const { service, spawnProcess } = createService({
+        existingPaths: [
+          devBinaries.cargoManifest,
+          devBinaries.viewer,
+          antennaDataPath,
+          ...DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
+            join(geometry, 'epochs', '1', basename(path)),
+          ),
+        ],
+        files: { [manifest]: geometryManifest() },
+        stepInfoResult: {
+          id: 'layout',
+          info: { geometryManifest: manifest },
+          message: [],
+          missing: [],
+          response: 'available',
+          step: 'Antenna Check',
+        },
+      })
 
-    expect(spawnProcess).toHaveBeenCalledWith(
-      devBinaries.viewer,
-      [
-        '--manifest',
-        GEOMETRY_MANIFEST,
-        '--mode',
-        'view',
-        '--antenna-data',
-        ANTENNA_DATA_PATH,
-      ],
-      expect.objectContaining({
-        env: expect.objectContaining({ ECOS_CHIP_VIEWER_STEP: STEP_NAME }),
-        detached: true,
-        stdio: ['ignore', expect.any(Number), expect.any(Number)],
-      }),
-    )
-  })
+      await service.open({
+        projectPath: PROJECT_ROOT,
+        step: 'Antenna Check',
+      })
+
+      expect(spawnProcess).toHaveBeenCalledWith(
+        devBinaries.viewer,
+        ['--manifest', manifest, '--mode', 'view', '--antenna-data', antennaDataPath],
+        expect.objectContaining({
+          env: expect.objectContaining({ ECOS_CHIP_VIEWER_STEP: 'Antenna Check' }),
+          detached: true,
+          stdio: ['ignore', expect.any(Number), expect.any(Number)],
+        }),
+      )
+    },
+  )
 
   it('loads DRC data via geometry when the workspace step directory is drc_ecc', async () => {
     const devBinaries = devChipViewerPaths()

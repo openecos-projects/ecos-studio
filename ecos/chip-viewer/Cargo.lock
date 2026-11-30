@@ -726,6 +726,7 @@ dependencies = [
  "log",
  "pollster",
  "regex",
+ "rmp-serde",
  "rstar",
  "serde",
  "serde_json",

@@ -136,6 +136,7 @@ pub(super) struct TimingPanelState {
     analysis: TimingAnalysis,
     corner: String,
     filter: TimingViewFilter,
+    violations_only: bool,
     selected_path: Option<usize>,
     selected_stage: Option<usize>,
     overlay_mode: TimingOverlayMode,
@@ -172,6 +173,7 @@ impl TimingPanelState {
             analysis,
             corner,
             filter: TimingViewFilter::All,
+            violations_only: false,
             selected_path: None,
             selected_stage: None,
             overlay_mode: TimingOverlayMode::Both,
@@ -181,7 +183,7 @@ impl TimingPanelState {
         state
     }
 
-    pub(super) fn has_violations(&self) -> bool {
+    pub(super) fn has_paths(&self) -> bool {
         !self.analysis.paths.is_empty()
     }
 
@@ -195,12 +197,12 @@ impl TimingPanelState {
 
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui, db: &ChipViewDb) -> Option<Rect32> {
         ui.add_space(6.0);
-        section_heading(ui, "STA TIMING VIOLATIONS");
+        section_heading(ui, "STA TIMING PATHS");
 
         if self.analysis.corners.is_empty() {
             ui.add_space(6.0);
             ui.label(
-                egui::RichText::new("No negative-slack timing paths")
+                egui::RichText::new("No STA timing paths")
                     .size(13.0)
                     .color(ecos_text_secondary()),
             );
@@ -234,12 +236,17 @@ impl TimingPanelState {
                 .width((ui.available_width() - 8.0).max(120.0))
                 .show_ui(ui, |ui| {
                     for corner in &self.analysis.corners {
+                        let status = if corner.violation_count > 0 {
+                            format!("{} viol", corner.violation_count)
+                        } else {
+                            "clean".to_string()
+                        };
                         ui.selectable_value(
                             &mut next_corner,
                             corner.name.clone(),
                             format!(
-                                "{}  ·  {} violations  ·  {:.4} ns",
-                                corner.name, corner.violation_count, corner.worst_slack_ns
+                                "{}  ·  {} paths ({status})  ·  {:+.4} ns",
+                                corner.name, corner.path_count, corner.worst_slack_ns
                             ),
                         );
                     }
@@ -262,31 +269,49 @@ impl TimingPanelState {
             }
         });
 
-        let mut requested_path = None;
-        let selected_path = self.selected_path;
+        let mut next_violations_only = self.violations_only;
         let corner_summary = self
             .analysis
             .corners
             .iter()
-            .find(|corner| corner.name == self.corner);
+            .find(|corner| corner.name == next_corner);
         if let Some(summary) = corner_summary {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} setup · {} hold · worst {:.4} ns",
-                        summary.setup_count, summary.hold_count, summary.worst_slack_ns
+                        "{} setup · {} hold · {} viol · worst {:+.4} ns",
+                        summary.setup_count,
+                        summary.hold_count,
+                        summary.violation_count,
+                        summary.worst_slack_ns
                     ))
                     .small()
                     .color(ecos_text_secondary()),
                 );
             });
+            if summary.violation_count > 0 {
+                ui.checkbox(&mut next_violations_only, "Violations only");
+            } else {
+                next_violations_only = false;
+            }
         }
 
+        let selection_changed = next_corner != self.corner
+            || next_filter != self.filter
+            || next_violations_only != self.violations_only;
+        if selection_changed {
+            self.corner = next_corner;
+            self.filter = next_filter;
+            self.violations_only = next_violations_only;
+            self.ensure_selection(db);
+        }
+
+        let mut requested_path = None;
         let visible_paths = self.visible_path_indices();
         if visible_paths.is_empty() {
             ui.add_space(8.0);
             ui.label(
-                egui::RichText::new("No violations for this corner/filter")
+                egui::RichText::new("No timing paths for this corner/filter")
                     .size(13.0)
                     .color(ecos_text_secondary()),
             );
@@ -299,7 +324,7 @@ impl TimingPanelState {
                         if timing_path_card(
                             ui,
                             &self.analysis.paths[path_index],
-                            selected_path == Some(path_index),
+                            self.selected_path == Some(path_index),
                         ) {
                             requested_path = Some(path_index);
                         }
@@ -313,18 +338,11 @@ impl TimingPanelState {
             ui.colored_label(ecos_warning(), error);
         }
 
-        if next_corner != self.corner {
-            self.corner = next_corner;
-            self.ensure_selection(db);
-            return self.selected_bbox();
-        }
-        if next_filter != self.filter {
-            self.filter = next_filter;
-            self.ensure_selection(db);
-            return self.selected_bbox();
-        }
         if let Some(path_index) = requested_path {
             return self.select_path(path_index, db);
+        }
+        if selection_changed {
+            return self.selected_bbox();
         }
         None
     }
@@ -355,12 +373,7 @@ impl TimingPanelState {
                     .strong()
                     .color(path_color),
             );
-            ui.label(
-                egui::RichText::new(format!("{:+.6} ns", path.slack_ns))
-                    .small()
-                    .strong()
-                    .color(path_color),
-            );
+            timing_slack_status(ui, &path, 6);
             ui.label(
                 egui::RichText::new(format!("{} stages", path.stages.len()))
                     .small()
@@ -968,8 +981,13 @@ impl TimingPanelState {
     }
 
     fn visible_path_indices(&self) -> Vec<usize> {
-        self.analysis
-            .paths_for(&self.corner, self.filter.analysis_type())
+        let mut paths = self
+            .analysis
+            .paths_for(&self.corner, self.filter.analysis_type());
+        if self.violations_only {
+            paths.retain(|&index| self.analysis.paths[index].is_violation());
+        }
+        paths
     }
 }
 
@@ -999,7 +1017,7 @@ impl LoadedViewer {
             match receiver.try_recv() {
                 Ok(timing) => {
                     self.timing_loading = None;
-                    if timing.has_violations() {
+                    if timing.has_paths() {
                         self.analysis_tab = super::AnalysisTab::Timing;
                     }
                     if let Some(bbox) = timing.selected_bbox() {
@@ -1645,6 +1663,20 @@ fn paint_timing_clock_endpoint_marker(
     );
 }
 
+fn timing_slack_status(ui: &mut egui::Ui, path: &TimingPath, precision: usize) {
+    let (status, color) = if path.is_violation() {
+        ("VIOL", egui::Color32::from_rgb(255, 92, 110))
+    } else {
+        ("MET", egui::Color32::from_rgb(74, 222, 128))
+    };
+    ui.label(egui::RichText::new(status).small().strong().color(color));
+    ui.label(
+        egui::RichText::new(format!("{:+.precision$} ns", path.slack_ns))
+            .strong()
+            .color(color),
+    );
+}
+
 fn timing_path_card(ui: &mut egui::Ui, path: &TimingPath, selected: bool) -> bool {
     let color = timing_path_color(path.analysis_type);
     let response = egui::Frame::NONE
@@ -1665,11 +1697,7 @@ fn timing_path_card(ui: &mut egui::Ui, path: &TimingPath, selected: bool) -> boo
                         .strong()
                         .color(color),
                 );
-                ui.label(
-                    egui::RichText::new(format!("{:+.4} ns", path.slack_ns))
-                        .strong()
-                        .color(color),
-                );
+                timing_slack_status(ui, path, 4);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         egui::RichText::new(format!("{} stages", path.stages.len()))
@@ -1941,6 +1969,52 @@ fn abbreviate_timing_name(name: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_timing_panel_selects_the_tightest_path() {
+        use crate::app::tests::{temp_snapshot_dir, write_empty_snapshot};
+
+        let directory = temp_snapshot_dir("clean_timing_panel");
+        write_empty_snapshot(&directory, false);
+        let db = ChipViewDb::open(directory.join("geometry.manifest")).unwrap();
+        let path = |id: &str, slack| {
+            serde_json::json!({
+                "path_id": id,
+                "analysis_type": "setup",
+                "path_group": "clk",
+                "start_point": "in",
+                "end_point": "out",
+                "launch_clock": "clk",
+                "capture_clock": "clk",
+                "check_type": "setup",
+                "slack_ns": slack,
+                "stages": []
+            })
+        };
+        std::fs::write(
+            directory.join("timing_paths.json"),
+            serde_json::json!({
+                "schema_version": 1,
+                "corner": "typical",
+                "paths": [path("wide", 0.5), path("tight", 0.001)]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let state = TimingPanelState::load(&directory, &db);
+        assert!(state.has_paths());
+        assert_eq!(state.analysis.corners.len(), 1);
+        assert_eq!(state.analysis.corners[0].path_count, 2);
+        assert_eq!(state.analysis.corners[0].violation_count, 0);
+        assert_eq!(state.visible_path_indices().len(), 2);
+        assert_eq!(
+            state.analysis.paths[state.selected_path.unwrap()].path_id,
+            "tight"
+        );
+        drop(db);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn timeline_scale_maps_delay_to_vertical_axis() {
