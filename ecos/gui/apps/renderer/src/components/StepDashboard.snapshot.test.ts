@@ -205,9 +205,22 @@ describe('StepDashboard committed Snapshot rendering', () => {
     expect(dashboardSource).toMatch(/\.data-highlights\s*{[^}]*align-content: start/s)
   })
 
-  it.each(['preFloorplan', 'macroPlacement'])(
-    'opens the macro placement edit session from %s geometry',
-    async (step) => {
+  it.each([
+    ['preFloorplan', 'preFloorplan', 'Place Macros', 'edit'],
+    ['macroPlacement', 'macroPlacement', 'Place Macros', 'edit'],
+    ['pre_floorplan', 'preFloorplan', 'Place Macros', 'edit'],
+    ['macro_placement', 'macroPlacement', 'Place Macros', 'edit'],
+    ['pre_floorplan', 'preFloorplan', 'Open Chip Viewer', 'view'],
+    ['post_floorplan', 'postFloorplan', 'Open Chip Viewer', 'view'],
+    ['placement', 'place', 'Open Chip Viewer', 'view'],
+    ['diff_sizing', 'diff_sizing', 'Open Chip Viewer', 'view'],
+    ['cts', 'CTS', 'Open Chip Viewer', 'view'],
+    ['routing', 'route', 'Open Chip Viewer', 'view'],
+    ['filler', 'filler', 'Open Chip Viewer', 'view'],
+    ['drc', 'drc', 'Open Chip Viewer', 'view'],
+  ])(
+    'launches Chip Viewer for %s as %s using %s',
+    async (step, requestStep, button, mode) => {
       const layoutDetail = detail()
       layoutDetail.step = {
         stepId: step,
@@ -219,7 +232,7 @@ describe('StepDashboard committed Snapshot rendering', () => {
         artifactId: `geometry-${step}`,
         availability: 'available',
         kind: 'layout_geometry',
-        name: `gcd_${step}`,
+        name: 'design.edb',
         stepId: step,
       })
       testState.dashboard = {
@@ -248,14 +261,14 @@ describe('StepDashboard committed Snapshot rendering', () => {
         },
       })
 
-      const placeMacrosButton = wrapper.get('[aria-label="Place Macros"]')
-      await placeMacrosButton.trigger('click')
+      await wrapper.get(`[aria-label="${button}"]`).trigger('click')
 
       expect(testState.chipViewerOpen).toHaveBeenCalledWith({
-        mode: 'edit',
+        mode,
         projectPath: '/project/ws-a',
-        step,
+        step: requestStep,
       })
+      wrapper.unmount()
     },
   )
 

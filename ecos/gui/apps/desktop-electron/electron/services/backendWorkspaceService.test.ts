@@ -1620,16 +1620,19 @@ describe('BackendWorkspaceService', () => {
     })
   })
 
-  it('reads a declared layout Artifact by identity and Snapshot revision', async () => {
+  it.each([
+    ['layout_image', 'gcd_Place.png'],
+    ['layout_thumbnail', 'thumbnail.png'],
+  ])('reads %s by artifact ID and Snapshot revision', async (kind, name) => {
     const snapshot = engineeringSnapshot()
     snapshot.workspaceRevision = 2
     snapshot.artifacts = [
       {
         artifactId: 'layout-place',
         availability: 'available',
-        kind: 'layout_image',
-        name: 'gcd_Place.png',
-        reference: 'Place_ecc/output/gcd_Place.png',
+        kind,
+        name,
+        reference: `Place_ecc/output/${name}`,
         sizeBytes: 3,
         stepId: 'Place',
       },
@@ -1669,7 +1672,7 @@ describe('BackendWorkspaceService', () => {
 
     expect(projectManagementReadService.readVerifiedArtifact).toHaveBeenCalledWith({
       artifact: {
-        reference: 'Place_ecc/output/gcd_Place.png',
+        reference: `Place_ecc/output/${name}`,
       },
       projectRoot: '/project',
       workspacePath: '/project/ws-a',
@@ -1694,7 +1697,7 @@ describe('BackendWorkspaceService', () => {
     )
     expect(projectManagementReadService.readVerifiedArtifact).toHaveBeenLastCalledWith({
       artifact: {
-        reference: 'Place_ecc/output/gcd_Place.png',
+        reference: `Place_ecc/output/${name}`,
       },
       projectRoot: '/project',
       workspacePath: '/project/ws-a',

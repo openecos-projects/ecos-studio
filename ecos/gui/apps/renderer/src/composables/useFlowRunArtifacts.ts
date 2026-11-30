@@ -30,6 +30,7 @@ import {
   onWorkspaceRerunPrepared,
 } from './homeRunArtifacts'
 import { registerRuntimeStepRenderTask } from './runtimeStepRenderSync'
+import { preferredSnapshotLayoutImage } from './snapshotLayoutImage'
 
 const MAX_STEP_REPORTS = 10
 
@@ -67,14 +68,12 @@ async function readBackendLayoutBlobUrl(stepName: string): Promise<string | null
   ) {
     return null
   }
-  const layout = artifacts.data.items.find(
-    (artifact) =>
-      artifact.kind === 'layout_image' &&
-      artifact.availability === 'available' &&
-      artifact.stepId &&
-      sameCapturedFlowStep(artifact.stepId, stepName),
+  const layout = preferredSnapshotLayoutImage(
+    artifacts.data.items.filter(
+      (artifact) => artifact.stepId && sameCapturedFlowStep(artifact.stepId, stepName),
+    ),
   )
-  if (!layout) return null
+  if (layout?.availability !== 'available') return null
   const workspaceRevision = layout.sourceRevision ?? revision.data.workspaceRevision
   const result = await api.getArtifact({
     artifactId: layout.artifactId,

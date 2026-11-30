@@ -61,6 +61,35 @@ describe('flow step cards', () => {
     wrapper.unmount()
   })
 
+  it.each(['blob:filler', null])('opens EccDB geometry with preview %s', async (url) => {
+    const filler: DashboardFlowStep = {
+      ...step,
+      id: 'filler',
+      label: 'Filler',
+      thumbnail: {
+        id: 'filler-layout',
+        step: 'filler',
+        kind: 'layout',
+        label: 'Filler Layout',
+        url,
+        hasGeometry: true,
+        availability: 'available',
+        reason: null,
+      },
+    }
+    const wrapper = mount(FlowStepCard, { props: { step: filler } })
+    const button = wrapper.get('button.step-layout')
+    expect(button.attributes('disabled')).toBeUndefined()
+    if (url) {
+      expect(button.get('img').attributes('src')).toBe(url)
+    } else {
+      expect(button.text()).toBe('Open layout')
+    }
+    await button.trigger('click')
+    expect(wrapper.emitted('layout')).toEqual([[filler]])
+    wrapper.unmount()
+  })
+
   it('opens a checker snapshot without requiring a preview image', async () => {
     const checker: DashboardFlowStep = {
       ...step,

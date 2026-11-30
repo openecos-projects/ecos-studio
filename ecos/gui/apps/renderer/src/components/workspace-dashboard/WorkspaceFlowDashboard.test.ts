@@ -124,7 +124,7 @@ describe('workspace flow diagram', () => {
       kind: 'layout' as const,
       label: 'Pre Floorplan Layout',
       step: 'preFloorplan',
-      url: 'blob:preFloorplan',
+      url: null,
       hasGeometry: true,
       availability: 'available' as const,
       reason: null,

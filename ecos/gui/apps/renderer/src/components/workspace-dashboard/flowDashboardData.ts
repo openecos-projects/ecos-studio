@@ -1,4 +1,8 @@
-import type { ChecklistFinding, FlowStepSummary } from '@ecos-studio/shared'
+import {
+  eccFlowStepKey,
+  type ChecklistFinding,
+  type FlowStepSummary,
+} from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { checklistStatusSummary } from '@/components/home/dashboardData'
@@ -62,8 +66,9 @@ export function dashboardFlowSteps(
                 ? 'passed'
                 : stepCheckState(checklist),
         thumbnail:
-          thumbnails.find((thumbnail) => sameFlowStepName(thumbnail.step, step.stepId)) ??
-          null,
+          thumbnails.find(
+            (thumbnail) => eccFlowStepKey(thumbnail.step) === eccFlowStepKey(step.stepId),
+          ) ?? null,
         macroPlacementSource: macroPlacementSourceThumbnail(step.stepId, thumbnails),
       }
     })

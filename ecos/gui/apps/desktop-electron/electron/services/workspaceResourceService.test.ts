@@ -43,6 +43,7 @@ async function writeWorkspace(
   steps: Array<{
     name: string
     tool: string
+    directory?: string
     state?: string
     runtime?: string
     info?: Record<string, unknown>
@@ -58,6 +59,7 @@ async function writeWorkspace(
     steps: steps.map((step) => ({
       name: step.name,
       tool: step.tool,
+      directory: step.directory,
       state: step.state ?? 'Success',
       runtime: step.runtime ?? '',
       info: step.info ?? {},
@@ -611,6 +613,38 @@ describe('WorkspaceResourceService', () => {
       join(root, 'place_dreamplace', 'output', 'gcd_place_view'),
     )
   })
+
+  it.each(['thumbnail.png', 'gcd_pre_floorplan.png', null])(
+    'resolves EccDB layout geometry with preview %s',
+    async (imageName) => {
+      const root = await tempWorkspace()
+      const directory = '02_pre_floorplan_ecc'
+      await writeWorkspace(root, [{ name: 'pre_floorplan', tool: 'ecc', directory }])
+      const output = join(root, directory, 'output')
+      await mkdir(join(output, 'geometry'), { recursive: true })
+      await writeFile(join(output, 'geometry', 'geometry.manifest'), 'legacy')
+      await writeFile(join(output, 'design.edb'), 'bundle')
+      if (imageName) {
+        await writeFile(join(output, 'thumbnail.png'), 'thumbnail')
+        await writeFile(join(output, imageName), 'preview')
+      }
+
+      const service = new WorkspaceResourceService({
+        projectScopeProvider: provider(root),
+      })
+      const index = await service.getIndex()
+      expect(index.flow.steps[0]?.resources.output).toMatchObject({
+        image: {
+          exists: imageName !== null,
+          path: join(output, imageName ?? 'gcd_pre_floorplan.png'),
+        },
+        geometryManifest: { exists: true, path: join(output, 'design.edb') },
+      })
+      await expect(
+        service.resolveStepInfo({ step: 'preFloorplan', id: 'layout' }),
+      ).resolves.toMatchObject({ response: 'available', missing: [] })
+    },
+  )
 
   it.each([
     ['Floorplan', 'ecc'],

@@ -10,6 +10,7 @@ import { onWorkspaceRerunPrepared } from '@/composables/homeRunArtifacts'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { getDesktopApi } from '@/platform/desktop'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { preferredSnapshotLayoutImage } from './snapshotLayoutImage'
 import {
   snapshotStepDashboardData,
   applyTimingArtifacts,
@@ -304,11 +305,8 @@ export function useStepDashboardData() {
         }
         return url
       }
-      const layout = artifacts.find(
-        (artifact) =>
-          artifact.kind === 'layout_image' && artifact.availability === 'available',
-      )
-      if (layout) {
+      const layout = preferredSnapshotLayoutImage(artifacts)
+      if (layout?.availability === 'available') {
         next.layoutUrl = await readImage(layout.artifactId)
         if (!next.layoutUrl && version === requestVersion) {
           next.layoutAvailability = 'stale'

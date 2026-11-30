@@ -169,6 +169,63 @@ describe('useHomeSnapshots', () => {
     expect(testState.getArtifact).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['available', 'available', 'named-image'],
+    ['missing', 'available', 'thumbnail'],
+    ['missing', 'missing', null],
+  ] as const)(
+    'projects EccDB geometry with %s named image and %s thumbnail',
+    async (imageAvailability, thumbnailAvailability, expectedImage) => {
+      const stepId = 'diff_sizing'
+      const projection = testState.session!.projection.data
+      projection.flow.data.steps = [{ stepId, state: 'succeeded' }]
+      projection.artifacts.data.items = [
+        {
+          artifactId: 'thumbnail',
+          availability: thumbnailAvailability,
+          kind: 'layout_thumbnail',
+          name: 'thumbnail.png',
+          stepId,
+        },
+        {
+          artifactId: 'named-image',
+          availability: imageAvailability,
+          kind: 'layout_image',
+          name: 'gcd_diff_sizing.png',
+          stepId,
+        },
+        {
+          artifactId: 'geometry',
+          availability: 'available',
+          kind: 'layout_geometry',
+          name: 'design.edb',
+          stepId,
+        },
+      ]
+      testState.getArtifact.mockImplementation(async ({ artifactId }) => ({
+        artifact: {
+          status: 'ready',
+          data: { artifactId, bytes: new Uint8Array([1, 2, 3]), mimeType: 'image/png' },
+        },
+        workspaceContextId: 'context-a',
+        workspaceRevision: 9,
+      }))
+
+      const snapshots = scope.run(() => useHomeSnapshots())!
+      await vi.waitFor(() => expect(snapshots.layoutThumbnails.value).toHaveLength(1))
+      expect(snapshots.layoutThumbnails.value[0]).toMatchObject({
+        id: expectedImage ?? 'geometry',
+        step: stepId,
+        hasGeometry: true,
+        availability: 'available',
+        url: expectedImage ? 'blob:layout-place' : null,
+      })
+      expect(
+        testState.getArtifact.mock.calls.map(([request]) => request.artifactId),
+      ).toEqual(expectedImage ? [expectedImage] : [])
+    },
+  )
+
   it('reads stale layout bytes using the artifact source Revision', async () => {
     testState.session!.projection.data.artifacts.data.items[0].sourceRevision = 8
     testState.session!.projection.data.flow.data.steps[0].state = 'not-started'
@@ -257,6 +314,7 @@ describe('useHomeSnapshots', () => {
 
   it('does not count a missing stale layout reference as a layout', async () => {
     testState.session!.projection.data.artifacts.data.items[0].availability = 'missing'
+    testState.session!.projection.data.artifacts.data.items[1].availability = 'missing'
     testState.session!.projection.data.artifacts.data.items[0].sourceRevision = 8
     testState.session!.projection.data.flow.data.steps[0].state = 'not-started'
     const snapshots = scope.run(() => useHomeSnapshots())!

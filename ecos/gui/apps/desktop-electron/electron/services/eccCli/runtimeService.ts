@@ -1240,16 +1240,17 @@ export class EccCliRuntimeService {
         { cwd: session.projectRoot },
       )
       const directory = join(session.directory, 'defview')
-      const geometryManifestPath = join(
-        directory,
-        'output',
-        'geometry',
-        'geometry.manifest',
-      )
-      const manifest = await stat(geometryManifestPath).catch(() => null)
+      const bundlePath = join(directory, 'output', 'design.edb')
+      const bundle = await stat(bundlePath).catch(() => null)
+      const geometryManifestPath = bundle?.isFile()
+        ? bundlePath
+        : join(directory, 'output', 'geometry', 'geometry.manifest')
+      const manifest = bundle?.isFile()
+        ? bundle
+        : await stat(geometryManifestPath).catch(() => null)
       if (!manifest?.isFile()) {
         throw new Error(
-          `DEF View did not generate a geometry manifest: ${geometryManifestPath}`,
+          `DEF View did not generate layout geometry: ${bundlePath} or ${geometryManifestPath}`,
         )
       }
       return {

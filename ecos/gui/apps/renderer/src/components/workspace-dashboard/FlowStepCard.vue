@@ -115,19 +115,20 @@ defineEmits<{
 const ownLayout = computed(() =>
   isUsableLayoutThumbnail(props.step.thumbnail) ? props.step.thumbnail : null,
 )
-const ownLayoutAvailable = computed(() => ownLayout.value !== null)
 const macroPlacementSourceAvailable = computed(
   () =>
-    !ownLayoutAvailable.value && isUsableLayoutThumbnail(props.step.macroPlacementSource),
+    !ownLayout.value && isUsableLayoutThumbnail(props.step.macroPlacementSource),
 )
 const layoutAvailable = computed(
-  () => ownLayoutAvailable.value || macroPlacementSourceAvailable.value,
+  () => ownLayout.value || macroPlacementSourceAvailable.value,
 )
 const layoutTitle = computed(() => {
   if (macroPlacementSourceAvailable.value) {
     return 'Open the preFloorplan layout to place macros'
   }
-  return props.step.thumbnail?.reason ?? `Open ${props.step.label} in Chip Viewer`
+  return ownLayout.value
+    ? `Open ${props.step.label} in Chip Viewer`
+    : (props.step.thumbnail?.reason ?? 'No layout geometry available')
 })
 </script>
 

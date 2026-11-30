@@ -771,6 +771,7 @@ export async function readWorkspaceArtifact(
     artifact.availability !== 'available' ||
     ![
       'layout_image',
+      'layout_thumbnail',
       'sta_timing_issues',
       'timing_paths',
       'timing_summary',
@@ -836,7 +837,9 @@ export async function readWorkspaceArtifact(
           ? 'text/plain'
           : 'application/json',
       name: artifact.name,
-      ...(artifact.kind === 'layout_image' ? { bytes: read.bytes } : {}),
+      ...(artifact.kind === 'layout_image' || artifact.kind === 'layout_thumbnail'
+        ? { bytes: read.bytes }
+        : {}),
       ...(text === undefined ? {} : { text }),
       ...(parsedQorHotspots ? { hotspots: parsedQorHotspots } : {}),
       ...(parsedQorSummary ? { summary: parsedQorSummary } : {}),
