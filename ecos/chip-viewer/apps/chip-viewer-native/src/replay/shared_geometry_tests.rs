@@ -165,3 +165,27 @@ fn shared_clock_tree_verifies_clock_files_without_reading_shape_buffers() {
     let error = record.clock_tree().unwrap_err().to_string();
     assert!(error.contains("checksum"), "{error}");
 }
+
+#[test]
+fn shallow_attempt_cannot_use_an_external_pointer() {
+    let (fixture, geometry, record) = shared_geometry_fixture();
+    let workspace = geometry.join("replay/attempts");
+    let path = workspace.join("a/manifest.json");
+    assert!(path.is_file());
+    assert!(record.current_pointer().is_file());
+    let error = Recording::open(&workspace, &path).err().unwrap();
+    assert!(error.to_string().contains("escapes its root"));
+    drop(fixture);
+}
+
+#[test]
+fn shared_geometry_cannot_resolve_above_workspace() {
+    let (_fixture, geometry, _) = shared_geometry_fixture();
+    let workspace = geometry.join("replay");
+    let record = Recording::open(&workspace, &workspace.join("attempts/a/manifest.json")).unwrap();
+    assert!(geometry.join("geometry.manifest").is_file());
+    assert_eq!(
+        record.final_geometry_path().unwrap_err().to_string(),
+        "Invalid shared geometry root"
+    );
+}

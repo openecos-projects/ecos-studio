@@ -239,7 +239,7 @@ impl Recording {
             .nth(3)
             .context("Missing step geometry directory")?;
         ensure!(
-            root.ends_with("output/geometry"),
+            root.starts_with(&self.workspace) && root.ends_with("output/geometry"),
             "Invalid shared geometry root"
         );
         Ok(root)
@@ -339,7 +339,8 @@ impl Recording {
     }
 
     pub fn open(workspace: &Path, path: &Path) -> Result<Self> {
-        let path = within(workspace, path)?;
+        let canonical_workspace = workspace.canonicalize()?;
+        let path = within(&canonical_workspace, path)?;
         let root = path
             .parent()
             .context("Missing attempt directory")?
@@ -381,9 +382,10 @@ impl Recording {
             .and_then(Path::parent)
             .context("Invalid attempt path")?
             .join("manifest.json");
+        let pointer = within(&canonical_workspace, &pointer)?;
         let result = Self {
             manifest,
-            workspace: workspace.canonicalize()?,
+            workspace: canonical_workspace,
             root,
             pointer,
             scene: Scene::default(),
