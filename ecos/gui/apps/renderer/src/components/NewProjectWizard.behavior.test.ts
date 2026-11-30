@@ -1538,6 +1538,47 @@ describe('NewProjectWizard behavior', () => {
     wrapper.unmount()
   })
 
+  it.each(['toml', 'tcl', 'sdc', 'sdc.gz'])(
+    'imports timing constraints with a %s extension from the picker',
+    async (extension) => {
+      const wrapper = mount(NewProjectWizard, {
+        props: { initialConfig: { standaloneWorkspace: true } },
+        global: {
+          stubs: {
+            DesignFileTransfer: true,
+            PdkResourcePickerDialog: true,
+            ...primevueStubs,
+          },
+        },
+      })
+      const wizard = wrapper.vm as unknown as {
+        currentStep: number
+        config: { sdc?: string }
+      }
+      await flushPromises()
+      wizard.currentStep = 5
+      await flushPromises()
+      const button = wrapper
+        .findAll('button')
+        .find((item) => item.text() === 'Import Timing Constraints')!
+      wizardMocks.pickFiles.mockResolvedValueOnce(['/constraints/clocks.pdf'])
+      await button.trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain(
+        'Please select a TOML, TCL, or SDC timing constraints file.',
+      )
+      const path = `/constraints/clocks.${extension}`
+      wizardMocks.pickFiles.mockResolvedValueOnce([path])
+      await button.trigger('click')
+      await flushPromises()
+      expect(wizard.config.sdc).toBe(path)
+      expect(wrapper.text()).not.toContain(
+        'Please select a TOML, TCL, or SDC timing constraints file.',
+      )
+      wrapper.unmount()
+    },
+  )
+
   it('accepts an extensionless filelist picked from the dialog', async () => {
     const wrapper = mount(NewProjectWizard, {
       props: { initialConfig: { standaloneWorkspace: true } },

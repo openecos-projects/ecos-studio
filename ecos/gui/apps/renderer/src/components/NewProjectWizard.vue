@@ -3914,7 +3914,10 @@ async function importDesignInput(type: DesignInputKey) {
   if (!file) return
 
   if (!isAllowedDesignInputPath(type, file)) {
-    designFileError.value = `Please select a supported ${type.toUpperCase()} file.`
+    designFileError.value =
+      type === 'sdc'
+        ? 'Please select a TOML, TCL, or SDC timing constraints file.'
+        : `Please select a supported ${type.toUpperCase()} file.`
     return
   }
 
@@ -3958,7 +3961,7 @@ function isAllowedDesignInputPath(type: DesignInputKey, path: string) {
         lowerPath.endsWith(`.${extension}`) || lowerPath.endsWith(`.${extension}.gz`),
     )
 
-  if (type === 'sdc') return matches(['sdc'])
+  if (type === 'sdc') return matches(['toml', 'tcl', 'sdc'])
   if (type === 'def') return matches(['def'])
   if (type === 'verilog') return matches(['v', 'sv', 'vg'])
   return false
