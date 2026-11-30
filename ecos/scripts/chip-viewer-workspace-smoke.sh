@@ -20,7 +20,7 @@ usage() {
   cat <<'EOF'
 Usage: chip-viewer-workspace-smoke.sh --workspace <path> [options]
 
-Open existing geometry manifests from an ECOS workspace with chipgeom-probe.
+Open existing layout snapshots from an ECOS workspace with chipgeom-probe.
 This validates that step geometry snapshots are readable without launching the GUI.
 
 Options:
@@ -154,7 +154,7 @@ resolve_step_dir() {
 step_dirs=()
 if [ "${#STEPS[@]}" -eq 0 ]; then
   while IFS= read -r candidate; do
-    if [ -f "$candidate/output/geometry/geometry.manifest" ]; then
+    if [ -f "$candidate/output/design.edb" ] || [ -f "$candidate/output/geometry/geometry.manifest" ]; then
       step_dirs+=("$candidate")
     fi
   done < <(
@@ -167,9 +167,8 @@ else
       echo "step directory not found: $step" >&2
       exit 1
     fi
-    manifest="$step_dir/output/geometry/geometry.manifest"
-    if [ ! -f "$manifest" ]; then
-      echo "step geometry manifest does not exist: $manifest" >&2
+    if [ ! -f "$step_dir/output/design.edb" ] && [ ! -f "$step_dir/output/geometry/geometry.manifest" ]; then
+      echo "step layout snapshot does not exist: $step_dir/output" >&2
       exit 1
     fi
     step_dirs+=("$step_dir")
@@ -177,7 +176,7 @@ else
 fi
 
 if [ "${#step_dirs[@]}" -eq 0 ]; then
-  echo "no step geometry manifests found under: $WORKSPACE" >&2
+  echo "no step layout snapshots found under: $WORKSPACE" >&2
   exit 1
 fi
 
@@ -189,15 +188,20 @@ fi
 
 for step_dir in "${step_dirs[@]}"; do
   step_name="$(basename "$step_dir")"
-  manifest="$step_dir/output/geometry/geometry.manifest"
+  snapshot="$step_dir/output/design.edb"
+  snapshot_flag=--eccdb
+  if [ ! -f "$snapshot" ]; then
+    snapshot="$step_dir/output/geometry/geometry.manifest"
+    snapshot_flag=--manifest
+  fi
   report="$OUT_DIR/${step_name}.chipgeom-probe.json"
   bench_report="$OUT_DIR/${step_name}.chipgeom-probe.bench.json"
 
   if [ "$DRY_RUN" = true ]; then
-    echo "cd $CHIP_VIEWER_DIR && cargo run -p chipgeom-probe -- --manifest $manifest --json > $report"
+    echo "cd $CHIP_VIEWER_DIR && cargo run -p chipgeom-probe -- $snapshot_flag $snapshot --json > $report"
     if [ "$BENCH_VIEWPORT" = true ]; then
       if [ "$LAYER_ID" != "auto" ] && [ "${#BBOX[@]}" -eq 4 ]; then
-        echo "cd $CHIP_VIEWER_DIR && cargo run -p chipgeom-probe -- --manifest $manifest --json --bench-viewport --layer $LAYER_ID --bbox ${BBOX[*]} --iterations $ITERATIONS > $bench_report"
+        echo "cd $CHIP_VIEWER_DIR && cargo run -p chipgeom-probe -- $snapshot_flag $snapshot --json --bench-viewport --layer $LAYER_ID --bbox ${BBOX[*]} --iterations $ITERATIONS > $bench_report"
       else
         echo "derive benchmark viewport from $report, then run chipgeom-probe --bench-viewport --layer $LAYER_ID --iterations $ITERATIONS > $bench_report"
       fi
@@ -210,7 +214,7 @@ for step_dir in "${step_dirs[@]}"; do
 
   (
     cd "$CHIP_VIEWER_DIR"
-    cargo run -p chipgeom-probe -- --manifest "$manifest" --json
+    cargo run -p chipgeom-probe -- "$snapshot_flag" "$snapshot" --json
   ) > "$report"
 
   if [ "$BENCH_VIEWPORT" = true ]; then
@@ -280,7 +284,7 @@ PY
     (
       cd "$CHIP_VIEWER_DIR"
       cargo run -p chipgeom-probe -- \
-        --manifest "$manifest" \
+        "$snapshot_flag" "$snapshot" \
         --json \
         --bench-viewport \
         --layer "$bench_layer" \
@@ -295,7 +299,7 @@ PY
     "$report" \
     "$bench_report" \
     "$step_name" \
-    "$manifest" \
+    "$snapshot" \
     "$OUT_DIR/summary.jsonl" \
     "$MAX_VIEWPORT_P95_NS" \
     "$MAX_MAPPED_PLUS_INDEX_BYTES" \
@@ -306,7 +310,7 @@ import sys
 report_path = sys.argv[1]
 bench_report_path = sys.argv[2]
 step_name = sys.argv[3]
-manifest_path = sys.argv[4]
+snapshot_path = sys.argv[4]
 summary_path = sys.argv[5]
 max_viewport_p95_ns = int(sys.argv[6])
 max_mapped_plus_index_bytes = int(sys.argv[7])
@@ -361,7 +365,7 @@ if bench is not None and max_viewport_p95_ns > 0:
 
 summary = {
     "step": step_name,
-    "manifest": manifest_path,
+    "snapshot": snapshot_path,
     "report": report_path,
     "schema_version": schema_version,
     "shape_count": shape_count,
@@ -376,6 +380,9 @@ summary = {
         "reused_side_file_count": snapshot_write.get("reused_side_file_count"),
     },
 }
+if snapshot_path.endswith("/geometry.manifest"):
+    summary["manifest"] = snapshot_path
+
 
 if bench is not None:
     summary["bench_report"] = bench_report_path

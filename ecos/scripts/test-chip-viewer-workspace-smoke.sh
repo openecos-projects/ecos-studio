@@ -40,6 +40,17 @@ for expected in "cargo run -p chipgeom-probe" "place_dreamplace" "geometry.manif
   fi
 done
 
+mkdir -p "$workspace/12_filler_ecc/output/geometry"
+touch "$workspace/12_filler_ecc/output/design.edb"
+touch "$workspace/12_filler_ecc/output/geometry/geometry.manifest"
+dry_run_output="$(bash "$SMOKE_SCRIPT" --workspace "$workspace" --dry-run)"
+if [[ "$dry_run_output" != *"--eccdb $workspace/12_filler_ecc/output/design.edb"* ||
+      "$dry_run_output" == *"--manifest $workspace/12_filler_ecc/"* ||
+      "$dry_run_output" != *"--manifest $workspace/place_dreamplace/"* ]]; then
+  echo "expected Binary v3 preference and legacy fallback: $dry_run_output" >&2
+  exit 1
+fi
+
 set +e
 missing_workspace_output="$(bash "$SMOKE_SCRIPT" --dry-run 2>&1)"
 missing_workspace_status=$?
