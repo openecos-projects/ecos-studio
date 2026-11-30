@@ -165,6 +165,20 @@ impl MapCatalog {
 }
 
 impl HeatmapData {
+    pub(crate) fn estimated_heap_bytes(&self) -> usize {
+        // B-tree nodes also store child links and unused slots. Budget twice
+        // the payload per cell plus space for links.
+        let layout = self
+            .layout
+            .len()
+            .saturating_mul(2 * std::mem::size_of::<((usize, usize), Rect32)>() + 16);
+        self.values
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Option<f64>>())
+            .saturating_add(layout)
+            .saturating_add(std::mem::size_of::<Self>() + 64)
+    }
+
     pub fn geometry(
         dimensions: (usize, usize),
         values: Vec<Option<f64>>,
@@ -289,7 +303,10 @@ impl HeatmapData {
         if row >= self.rows || column >= self.columns {
             return None;
         }
-        self.values[row * self.columns + column]
+        self.values
+            .get(row * self.columns + column)
+            .copied()
+            .flatten()
     }
 
     pub fn bbox(&self, row: usize, column: usize) -> Option<Rect32> {

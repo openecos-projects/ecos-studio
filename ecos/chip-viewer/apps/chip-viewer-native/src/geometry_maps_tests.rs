@@ -137,3 +137,31 @@ fn real_geometry_rcx_matches_structured_spef_values() {
     assert!(corners > 0 && nets > 0);
     println!("RCX verified {corners} corners, {nets} net capacitances and identities");
 }
+
+pub(crate) fn write_empty_map(path: &Path, metadata: serde_json::Value) {
+    let meta = serde_json::to_vec(&metadata).unwrap();
+    let mut bytes = MAGIC.to_vec();
+    for value in [VERSION, CELLS, meta.len() as u32, CELL_SIZE as u32] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0u64.to_le_bytes());
+    bytes.extend(0u64.to_le_bytes());
+    bytes.extend(meta);
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn empty_large_grid_does_not_allocate_dense_storage() {
+    let fixture = crate::replay::data::tests::Fixture::new();
+    let path = fixture.0.join("empty.gdisplay");
+    write_empty_map(
+        &path,
+        json!({"kind":"map","key":"empty","label":"Empty","rows":4096,"columns":4096}),
+    );
+    let grid = load(&path).unwrap();
+    assert!(grid.estimated_heap_bytes() < 1024);
+    assert_eq!(
+        (grid.rows(), grid.columns(), grid.value(4095, 4095)),
+        (4096, 4096, None)
+    );
+}

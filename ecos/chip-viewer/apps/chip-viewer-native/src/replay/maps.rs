@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+const PRELOAD_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const MORPH_SECONDS: f64 = 0.18;
 
 pub struct ReplayMaps {
@@ -106,11 +107,21 @@ impl ReplayMaps {
 
     // Called by the plan and result workers before handing maps to playback.
     pub(super) fn preload(&mut self, alive: impl Fn() -> bool) {
+        self.preload_with_budget(PRELOAD_CACHE_BYTES, alive);
+    }
+
+    fn preload_with_budget(&mut self, mut remaining: usize, alive: impl Fn() -> bool) {
         use super::data::within;
 
+        for data in self.cache.values() {
+            remaining = remaining.saturating_sub(data.estimated_heap_bytes());
+        }
         for (index, (label, source, layout)) in self.items.iter().enumerate() {
             if !alive() {
                 return;
+            }
+            if self.cache.contains_key(&index) {
+                continue;
             }
             let loaded = (|| {
                 within(&self.root, source.path()).map_err(|err| err.to_string())?;
@@ -122,6 +133,12 @@ impl ReplayMaps {
             })();
             match loaded {
                 Ok(data) => {
+                    let Some(budget) = remaining.checked_sub(data.estimated_heap_bytes()) else {
+                        self.error
+                            .push_str("\nReplay map preload memory budget reached");
+                        break;
+                    };
+                    remaining = budget;
                     self.cache.insert(index, Arc::new(data));
                 }
                 Err(error) => {
@@ -275,6 +292,31 @@ pub(super) mod tests {
             );
         }
         maps
+    }
+
+    #[test]
+    fn preloading_stops_at_the_cache_budget() {
+        let fixture = super::super::data::tests::Fixture::new();
+        let category = fixture.0.join("placement_map");
+        std::fs::create_dir(&category).unwrap();
+        std::fs::write(
+            category.join("layout.csv"),
+            "pixel_row,pixel_col,lx,ly,ux,uy\n0,0,0,0,1,1\n",
+        )
+        .unwrap();
+        for name in ["one", "two"] {
+            std::fs::write(category.join(format!("{name}.csv")), "1").unwrap();
+        }
+        let mut maps = ReplayMaps::open(&fixture.0);
+        assert_eq!(maps.len(), 2);
+        let (_, source, layout) = &maps.items[0];
+        let budget = source
+            .load(layout.as_deref())
+            .unwrap()
+            .estimated_heap_bytes();
+        maps.preload_with_budget(budget, || true);
+        assert_eq!(maps.cache.keys().copied().collect::<Vec<_>>(), [0]);
+        assert!(maps.error.contains("memory budget"));
     }
 
     #[test]

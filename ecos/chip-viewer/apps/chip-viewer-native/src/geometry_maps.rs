@@ -101,7 +101,18 @@ pub fn load(path: &Path) -> Result<HeatmapData> {
     } else {
         1.0
     };
-    let mut values = vec![None; rows * cols];
+    let cells = rows * cols;
+    // Small sparse grids (including IR layers) are normal. Large grids must
+    // have enough records to justify their dense value storage.
+    ensure!(
+        asset.count == 0 || cells <= asset.count.saturating_mul(8).max(65_536),
+        "Map grid is too sparse"
+    );
+    let mut values = if asset.count == 0 {
+        Vec::new()
+    } else {
+        vec![None; cells]
+    };
     let mut layout = BTreeMap::new();
     let mut minimum = f64::INFINITY;
     let mut maximum = f64::NEG_INFINITY;
