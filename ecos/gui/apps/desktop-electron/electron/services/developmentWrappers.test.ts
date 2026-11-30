@@ -51,11 +51,12 @@ describe('development wrappers', () => {
       })
       return { stderr: '', stdout: '' }
     })
-    const chipViewerChild = new EventEmitter() as EventEmitter & {
-      unref: () => void
-    }
     const chipUnref = vi.fn(() => undefined)
-    chipViewerChild.unref = chipUnref
+    const chipViewerChild = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      signalCode: null,
+      unref: chipUnref,
+    })
     const chipSpawnProcess = vi.fn(() => {
       launchOrder.push('spawn')
       return chipViewerChild

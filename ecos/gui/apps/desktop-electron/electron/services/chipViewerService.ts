@@ -106,14 +106,14 @@ type WatchDirectory = (
 ) => DirectoryWatcher
 interface SpawnedViewerProcess {
   pid?: number
+  exitCode: number | null
+  signalCode: string | null
   unref(): void
-  once(event: 'error', listener: (error: Error) => void): this
+  on(event: 'error', listener: (error: Error) => void): this
   once(
     event: 'exit',
     listener: (code: number | null, signal: string | null) => void,
   ): this
-  off(event: 'error', listener: (error: Error) => void): this
-  off(event: 'exit', listener: (code: number | null, signal: string | null) => void): this
 }
 type SpawnProcess = (
   file: string,
@@ -1211,14 +1211,15 @@ export class ChipViewerService {
         env: viewerEnv,
         stdio: ['ignore', stdoutFd, stderrFd],
       })
+      const startup = this.waitForViewerStartup(child, onExit)
       this.closeOpenLogFile(stdoutFd)
       stdoutFd = null
       this.closeOpenLogFile(stderrFd)
       stderrFd = null
 
-      await this.waitForViewerStartup(child)
-      if (onExit) {
-        child.once('exit', onExit)
+      await startup
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error('native viewer exited as startup completed')
       }
       child.unref()
     } catch (error) {
@@ -1261,43 +1262,41 @@ export class ChipViewerService {
     }
   }
 
-  private waitForViewerStartup(child: SpawnedViewerProcess): Promise<void> {
+  private waitForViewerStartup(
+    child: SpawnedViewerProcess,
+    onViewerExit?: () => void,
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
-      let settled = false
-      let timer: ReturnType<typeof setTimeout>
-      const cleanup = () => {
-        clearTimeout(timer)
-        child.off('error', onError)
-        child.off('exit', onExit)
-      }
-      const resolveOnce = () => {
-        if (settled) return
-        settled = true
-        cleanup()
-        resolve()
-      }
-      const rejectOnce = (error: Error) => {
-        if (settled) return
-        settled = true
-        cleanup()
-        reject(error)
-      }
-      const onError = (error: Error) => {
-        rejectOnce(new Error(error.message || String(error)))
-      }
+      let startupResolved = false
       const onExit = (code: number | null, signal: string | null) => {
+        clearTimeout(timer)
+        if (startupResolved) {
+          onViewerExit?.()
+          return
+        }
         const codeText = code === null ? 'none' : String(code)
         const signalText = signal ? `, signal: ${signal}` : ''
-        rejectOnce(
+        reject(
           new Error(
             `native viewer exited during startup (exit code: ${codeText}${signalText})`,
           ),
         )
       }
 
-      child.once('error', onError)
+      child.on('error', (error) => {
+        if (!startupResolved) {
+          clearTimeout(timer)
+          reject(error)
+        }
+      })
       child.once('exit', onExit)
-      timer = setTimeout(resolveOnce, Math.max(0, this.viewerStartupCheckMs))
+      const timer = setTimeout(
+        () => {
+          startupResolved = true
+          resolve()
+        },
+        Math.max(0, this.viewerStartupCheckMs),
+      )
     })
   }
 

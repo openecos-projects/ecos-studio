@@ -110,9 +110,13 @@ function macroEditCommand(commandId: number, expectedVersion: number, lx: number
 function createSpawnedViewerProcess() {
   const child = new EventEmitter() as EventEmitter & {
     pid: number
+    exitCode: number | null
+    signalCode: string | null
     unref: () => void
   }
   child.pid = 123
+  child.exitCode = null
+  child.signalCode = null
   child.unref = vi.fn(() => undefined)
   return child
 }
@@ -1004,6 +1008,50 @@ describe('ChipViewerService', () => {
       editSessionId: EDIT_SESSION_ID,
       workspaceHandle: 'workspace-handle-1',
     })
+  })
+
+  it('releases a viewer that exits at the end of the startup timer', async () => {
+    vi.useFakeTimers()
+    try {
+      const { viewer, cargoManifest } = devChipViewerPaths()
+      const child = createSpawnedViewerProcess()
+      const spawnProcess = vi.fn(() => child)
+      const { service } = createService({
+        existingPaths: [viewer, cargoManifest, GEOMETRY_MANIFEST],
+        spawnProcess,
+        viewerStartupCheckMs: 800,
+      })
+      const request = { projectPath: PROJECT_ROOT, step: STEP_NAME }
+      const opening = service.open(request).catch((error: unknown) => error)
+      await vi.waitFor(() => expect(spawnProcess).toHaveBeenCalledOnce())
+      vi.advanceTimersByTime(800)
+      child.signalCode = 'SIGTERM'
+      child.emit('exit', null, 'SIGTERM')
+
+      expect(await opening).toMatchObject({
+        message: expect.stringContaining('native viewer exited as startup completed'),
+      })
+      expect(child.unref).not.toHaveBeenCalled()
+      expect(await service.isOpen(request)).toEqual({ open: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('handles child errors after startup and tracks the eventual exit', async () => {
+    const { viewer, cargoManifest } = devChipViewerPaths()
+    const child = createSpawnedViewerProcess()
+    const { service } = createService({
+      existingPaths: [viewer, cargoManifest, GEOMETRY_MANIFEST],
+      spawnProcess: () => child,
+    })
+    const request = { projectPath: PROJECT_ROOT, step: STEP_NAME }
+    await service.open(request)
+
+    expect(() => child.emit('error', new Error('Child process error'))).not.toThrow()
+    expect(await service.isOpen(request)).toEqual({ open: true })
+    child.emit('exit', 1, null)
+    expect(await service.isOpen(request)).toEqual({ open: false })
   })
 
   it('diagnoses missing libxkbcommon-x11 dependency and provides installation guidance', async () => {

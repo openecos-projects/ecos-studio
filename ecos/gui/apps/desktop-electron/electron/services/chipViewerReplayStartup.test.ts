@@ -13,7 +13,12 @@ afterEach(() => {
 })
 
 function createService(fail = false) {
-  const child = Object.assign(new EventEmitter(), { pid: 123, unref: vi.fn() })
+  const child = Object.assign(new EventEmitter(), {
+    pid: 123,
+    exitCode: null,
+    signalCode: null,
+    unref: vi.fn(),
+  })
   children.push(child)
   const spawnProcess = vi.fn((_file: string, _args: string[]) => {
     if (fail) throw new Error('Native launch failed')
