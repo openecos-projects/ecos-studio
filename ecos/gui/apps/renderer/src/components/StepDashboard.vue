@@ -997,9 +997,7 @@ import { chipViewerActions } from '@/composables/useChipViewerBridge'
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
-import { useI18n } from '@/i18n'
-import ChipViewerLayoutActions from './step-dashboard/ChipViewerLayoutActions.vue'
-import { formatStepToolName, StepEnum } from '@/api/type'
+import { formatStepToolName, getStepMetadata, StepEnum } from '@/api/type'
 import { useStepDashboardData } from '@/composables/useStepDashboardData'
 import { useStepConfigInfo } from '@/composables/useStepConfigInfo'
 import { useStepReportDialog } from '@/composables/useStepReportDialog'
@@ -1087,11 +1085,7 @@ const showStepConfiguration = ref(false)
 const dataSummaryFocusId = ref<string | null>(null)
 const imagePreview = ref({ label: '', url: '', visible: false })
 
-const chipViewerStep = computed(() =>
-  Object.values(StepEnum).find(
-    (step) => step.trim().toLowerCase() === currentStep.value.trim().toLowerCase(),
-  ),
-)
+const chipViewerStep = computed(() => getStepMetadata(currentStep.value)?.path)
 const chipViewerAvailable = computed(() =>
   canOpenChipViewer({
     chipViewerBusy: chipViewerBusy.value,

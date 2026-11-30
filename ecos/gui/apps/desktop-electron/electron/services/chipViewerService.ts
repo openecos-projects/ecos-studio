@@ -1139,7 +1139,7 @@ export class ChipViewerService {
         : null
 
     const outputDirectory = viewManifest
-      ? dirname(dirname(viewManifest))
+      ? dirname(viewManifest.toLowerCase().endsWith('.edb') ? viewManifest : dirname(viewManifest))
       : outputFile && dirname(outputFile)
     const eccdbPath = outputDirectory
       ? await findEccdbSnapshot(outputDirectory, projectPath)

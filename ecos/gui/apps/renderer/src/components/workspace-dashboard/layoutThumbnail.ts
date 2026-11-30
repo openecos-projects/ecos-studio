@@ -8,7 +8,7 @@ export function isMacroPlacementLayoutStep(step: string): boolean {
   )
 }
 
-/** True when a flow card can open this thumbnail in Chip Viewer. */
+/** True when a flow card has geometry to open in Chip Viewer. */
 export function isUsableLayoutThumbnail(
   thumbnail: HomeLayoutThumbnail | null | undefined,
 ): thumbnail is HomeLayoutThumbnail {
