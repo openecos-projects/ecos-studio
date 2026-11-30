@@ -106,17 +106,21 @@ async function readToc(file: FileHandle): Promise<Map<number, Chunk>> {
   }
   const toc = header.readBigUInt64LE(48)
   const count = header.readUInt32LE(56)
+  const tocSize = BigInt(count) * BigInt(ENTRY_SIZE)
   if (
     toc % 8n ||
     toc < BigInt(HEADER_SIZE) ||
-    toc + BigInt(count * ENTRY_SIZE) !== stat.size
+    toc + tocSize !== stat.size ||
+    tocSize > BigInt(bufferConstants.MAX_LENGTH)
   ) {
     throw new Error('EccDB Binary v3 TOC bounds or alignment are invalid')
   }
+  const tocBytes =
+    count > 0 ? await readExactly(file, Number(tocSize), Number(toc)) : Buffer.alloc(0)
   const chunks = new Map<number, Chunk>()
   let previousEnd = BigInt(HEADER_SIZE)
   for (let index = 0; index < count; index += 1) {
-    const entry = await readExactly(file, ENTRY_SIZE, Number(toc) + index * ENTRY_SIZE)
+    const entry = tocBytes.subarray(index * ENTRY_SIZE, (index + 1) * ENTRY_SIZE)
     const kind = entry.readUInt32LE(0)
     const offset = entry.readBigUInt64LE(16)
     const storedSize = entry.readBigUInt64LE(24)

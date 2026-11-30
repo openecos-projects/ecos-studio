@@ -29,20 +29,24 @@ fn zlib(stored: &[u8], raw_size: usize) -> DecodeResult<Vec<AlignedBytes>> {
         if finished {
             return Ok(0);
         }
-        let input = decoder.total_in() as usize;
-        let output = decoder.total_out();
-        let status = decoder
-            .decompress(&stored[input..], buf, FlushDecompress::None)
-            .map_err(|_| "invalid zlib stream")?;
-        let written = (decoder.total_out() - output) as usize;
-        finished = status == Status::StreamEnd;
-        if finished && decoder.total_in() != stored.len() as u64 {
-            return Err("trailing bytes in zlib stream");
+        loop {
+            let input = decoder.total_in() as usize;
+            let output = decoder.total_out();
+            let status = decoder
+                .decompress(&stored[input..], buf, FlushDecompress::None)
+                .map_err(|_| "invalid zlib stream")?;
+            let written = (decoder.total_out() - output) as usize;
+            finished = status == Status::StreamEnd;
+            if finished && decoder.total_in() != stored.len() as u64 {
+                return Err("trailing bytes in zlib stream");
+            }
+            if !finished && written == 0 && decoder.total_in() == input as u64 {
+                return Err("truncated zlib stream");
+            }
+            if finished || written != 0 {
+                return Ok(written);
+            }
         }
-        if !finished && written == 0 {
-            return Err("truncated zlib stream");
-        }
-        Ok(written)
     })
 }
 

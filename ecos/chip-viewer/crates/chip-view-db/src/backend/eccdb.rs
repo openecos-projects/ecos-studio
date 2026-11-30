@@ -357,7 +357,12 @@ impl ChipViewBackend for EccdbBackend {
             .entry(Chunk::OverviewTilesPod)
             .map_or(0, |entry| entry.stored_bytes as usize);
         GeometryMappedBytes {
-            meta: self.file.mapped_bytes().len() - shapes - view,
+            meta: self
+                .file
+                .mapped_bytes()
+                .len()
+                .saturating_sub(shapes)
+                .saturating_sub(view),
             shapes,
             view,
             ..Default::default()
