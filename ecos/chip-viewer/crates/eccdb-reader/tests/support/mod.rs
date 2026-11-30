@@ -23,8 +23,10 @@ impl TestFile {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         loop {
             let counter = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
-                .join(format!("eccdb-test-{}-{counter}.edb", std::process::id()));
+            let directory = option_env!("CARGO_TARGET_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            let path = directory.join(format!("eccdb-test-{}-{counter}.edb", std::process::id()));
             match OpenOptions::new().create_new(true).write(true).open(&path) {
                 Ok(mut file) => {
                     let test = Self(path);
@@ -200,6 +202,10 @@ impl Sections {
 }
 
 pub fn fixture() -> Vec<Chunk> {
+    fixture_with_analysis("M1", Some(2), 120)
+}
+
+pub fn fixture_with_analysis(layer_name: &str, drc_type: Option<u32>, clock_x: i32) -> Vec<Chunk> {
     use BinaryV3ChunkType as Kind;
 
     let mut symbols = Sections::new::<SymbolTableHeader>();
@@ -218,13 +224,13 @@ pub fn fixture() -> Vec<Chunk> {
             },
             SymbolRange {
                 offset: 10,
-                length: 2,
+                length: layer_name.len() as u32,
                 reserved: 0,
             },
         ],
         8,
     );
-    let arena = symbols.add(b"topspacingM1");
+    let arena = symbols.add(format!("topspacing{layer_name}").as_bytes());
     let symbols = symbols.finish(SymbolTableHeader {
         ranges,
         arena,
@@ -307,15 +313,16 @@ pub fn fixture() -> Vec<Chunk> {
     });
 
     let mut drc = Sections::new::<DrcHeader>();
-    let violations = drc.table(&[DrcViolationPod {
+    let violation = drc_type.map(|type_sym| DrcViolationPod {
         bbox: rect(10, 20, 40, 50),
-        type_sym: 2,
+        type_sym,
         layer_sym: 3,
         net_first: 0,
         net_count: 2,
         required_size: 20,
         flags: 1,
-    }]);
+    });
+    let violations = drc.table(violation.as_slice());
     let net_indices = drc.table(&[-1i32, 0]);
     let drc = drc.finish(DrcHeader {
         violations,
@@ -326,7 +333,7 @@ pub fn fixture() -> Vec<Chunk> {
     let mut clock_row = ClockRecord::zeroed();
     clock_row.name_size = 3;
     let mut node = ClockNodeRecord::zeroed();
-    node.x = 120;
+    node.x = clock_x;
     clock.table(&[clock_row]);
     clock.table(&[0u32]);
     clock.table(&[node]);

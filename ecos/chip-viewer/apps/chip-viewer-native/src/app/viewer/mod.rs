@@ -48,6 +48,9 @@ use super::*;
 
 mod instance_geometry;
 
+#[cfg(test)]
+mod snapshot_analysis_tests;
+
 impl LoadedViewer {
     #[expect(
         clippy::too_many_arguments,
@@ -2009,20 +2012,6 @@ impl LoadedViewer {
             }
         }
 
-        let hidden_drc_layer_names = self.hidden_drc_layer_names();
-
-        let visible_drc_types: std::collections::HashSet<&str> = self
-            .drc_overlay
-            .as_ref()
-            .map(|o| {
-                o.type_states
-                    .iter()
-                    .filter(|s| s.visible)
-                    .map(|s| s.name.as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
-
         let visible_antenna_types: std::collections::HashSet<&str> = self
             .antenna_overlay
             .as_ref()
@@ -2038,28 +2027,20 @@ impl LoadedViewer {
         let viewport_aabb =
             rstar::AABB::from_corners([viewport.lx, viewport.ly], [viewport.hx, viewport.hy]);
 
-        if let Some(overlay) = &self.drc_overlay {
-            for node in overlay.rtree.locate_in_envelope_intersecting(viewport_aabb) {
-                let violation = &overlay.violations[node.index];
-                if !hidden_drc_layer_names.contains(&violation.layer)
-                    && visible_drc_types.contains(violation.drc_type.as_str())
-                {
-                    visible_drc_count += 1;
-                    if paint_drc_violation_overlay(
-                        &painter,
-                        violation,
-                        world,
-                        canvas,
-                        self.zoom,
-                        self.pan,
-                        self.selected_drc == Some(violation.id),
-                    ) {
-                        drawn += 1;
-                    }
-                }
+        for violation in self.visible_drc_violations(viewport) {
+            visible_drc_count += 1;
+            if paint_drc_violation_overlay(
+                &painter,
+                violation,
+                world,
+                canvas,
+                self.zoom,
+                self.pan,
+                self.selected_drc == Some(violation.id),
+            ) {
+                drawn += 1;
             }
         }
-
         if let Some(overlay) = &self.antenna_overlay {
             for node in overlay.rtree.locate_in_envelope_intersecting(viewport_aabb) {
                 let violation = &overlay.violations[node.index];
@@ -2151,11 +2132,22 @@ impl LoadedViewer {
                 .and_then(|highlight| highlight.role_for(*shape_id))
             {
                 paint_clock_tree_highlight_overlay(
-                    &painter, geometry, world, canvas, self.zoom, self.pan, role,
+                    &painter,
+                    geometry.clone(),
+                    world,
+                    canvas,
+                    self.zoom,
+                    self.pan,
+                    role,
                 );
             } else if self.highlighted.contains(shape_id) {
                 paint_search_highlight_overlay(
-                    &painter, geometry, world, canvas, self.zoom, self.pan,
+                    &painter,
+                    geometry.clone(),
+                    world,
+                    canvas,
+                    self.zoom,
+                    self.pan,
                 );
             }
             if self.selected == Some(*shape_id) {
@@ -4974,18 +4966,14 @@ impl LoadedViewer {
         self.step_catalog = step_catalog;
         self.navigation.switch_design(&db);
         self.db = db;
-        self.snapshot_epoch += 1;
-        self.net_selection.clear();
-        let graph_open =
-            !self.switching_analysis && self.clock_tree.as_ref().is_some_and(|tree| tree.is_open());
-        self.clock_tree = crate::clock_tree::ClockTreePanel::new(Arc::clone(&self.db));
-        if let Some(tree) = self.clock_tree.as_mut().filter(|_| graph_open) {
-            tree.open_graph();
-        }
-        self.refresh_display_data();
-        if self.clock_tree.is_none() && self.analysis_tab == AnalysisTab::ClockTree {
-            self.analysis_tab = self.default_analysis_tab();
-            self.analysis_tab_user_selected = false;
+        self.reload_snapshot_analysis();
+        self.gpu_tile_worker = GpuTileWorker::new(std::sync::Arc::clone(&self.db));
+        let guide_db = std::sync::Arc::clone(&self.db);
+        if let Err(err) = thread::Builder::new()
+            .name("chip-viewer-net-guides".to_string())
+            .spawn(move || guide_db.prewarm_unrouted_net_guides())
+        {
+            log::warn!("could not start unrouted-net guide prewarm: {err}");
         }
         self.gpu_tile_worker =
             GpuTileWorker::new(Arc::clone(&self.db), Arc::clone(&self.special_paths));
@@ -5359,6 +5347,33 @@ impl LoadedViewer {
         )
     }
 
+    fn visible_drc_violations(&self, viewport: Rect32) -> impl Iterator<Item = &DrcViolation> {
+        self.drc_overlay.iter().flat_map(move |overlay| {
+            let hidden_layers: std::collections::HashSet<_> = self
+                .layers
+                .iter()
+                .filter(|layer| !layer.visible)
+                .map(|layer| layer.name.to_ascii_lowercase())
+                .collect();
+            let visible_types: std::collections::HashSet<_> = overlay
+                .type_states
+                .iter()
+                .filter(|state| state.visible)
+                .map(|state| state.name.as_str())
+                .collect();
+            let area =
+                rstar::AABB::from_corners([viewport.lx, viewport.ly], [viewport.hx, viewport.hy]);
+            overlay
+                .rtree
+                .locate_in_envelope_intersecting(area)
+                .map(|node| &overlay.violations[node.index])
+                .filter(move |violation| {
+                    !hidden_layers.contains(&violation.layer)
+                        && visible_types.contains(violation.drc_type.as_str())
+                })
+        })
+    }
+
     fn pick_drc_violation_at(
         &self,
         pos: egui::Pos2,
@@ -5366,40 +5381,14 @@ impl LoadedViewer {
         canvas: egui::Rect,
         viewport: Rect32,
     ) -> Option<usize> {
-        let overlay = self.drc_overlay.as_ref()?;
-
-        let hidden_drc_layer_names = self.hidden_drc_layer_names();
-
-        let visible_drc_types: std::collections::HashSet<&str> = overlay
-            .type_states
-            .iter()
-            .filter(|s| s.visible)
-            .map(|s| s.name.as_str())
-            .collect();
-
-        let vp_aabb =
-            rstar::AABB::from_corners([viewport.lx, viewport.ly], [viewport.hx, viewport.hy]);
-
-        let mut best_match: Option<usize> = None;
-        for node in overlay.rtree.locate_in_envelope_intersecting(vp_aabb) {
-            let violation = &overlay.violations[node.index];
-            if !hidden_drc_layer_names.contains(violation.layer.as_str())
-                && visible_drc_types.contains(violation.drc_type.as_str())
-            {
-                let screen =
-                    drc_violation_screen_rect(violation, world, canvas, self.zoom, self.pan);
-                if screen.expand(5.0).contains(pos) {
-                    if let Some(current_best) = best_match {
-                        if violation.id > current_best {
-                            best_match = Some(violation.id);
-                        }
-                    } else {
-                        best_match = Some(violation.id);
-                    }
-                }
-            }
-        }
-        best_match
+        self.visible_drc_violations(viewport)
+            .filter(|violation| {
+                drc_violation_screen_rect(violation, world, canvas, self.zoom, self.pan)
+                    .expand(5.0)
+                    .contains(pos)
+            })
+            .map(|violation| violation.id)
+            .max()
     }
 
     fn pick_antenna_violation_at(

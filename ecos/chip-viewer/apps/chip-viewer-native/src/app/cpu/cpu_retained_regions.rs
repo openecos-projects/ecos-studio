@@ -111,7 +111,7 @@ impl RegionModel {
         let _ = commands;
         self.records.push(Record {
             bbox,
-            geometry,
+            geometry: geometry.clone(),
             style,
             #[cfg(test)]
             recomposable: matches!(geometry, ShapeGeometry::Rect(_))

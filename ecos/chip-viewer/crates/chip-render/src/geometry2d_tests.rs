@@ -58,7 +58,7 @@ fn clipped_fill_and_unclipped_inside_frame_keep_their_order() {
         hx: 80,
         hy: 120,
     });
-    assert_eq!(pass().draw(geometry, &style, &mut sink), 2);
+    assert_eq!(pass().draw(geometry.clone(), &style, &mut sink), 2);
     assert_eq!(
         sink.0,
         vec![
@@ -86,7 +86,7 @@ fn repeated_translucent_shapes_are_not_unioned() {
     });
     for _ in 0..2 {
         assert_eq!(
-            pass().draw(geometry, &style(FillPattern::Solid), &mut sink),
+            pass().draw(geometry.clone(), &style(FillPattern::Solid), &mut sink),
             2
         );
     }
@@ -103,7 +103,7 @@ fn pattern_phase_comes_from_clipped_visible_bounds() {
         hx: 80,
         hy: 120,
     });
-    pass().draw(geometry, &style(FillPattern::SparseDots), &mut sink);
+    pass().draw(geometry.clone(), &style(FillPattern::SparseDots), &mut sink);
     assert_eq!(
         sink.0[0],
         PaintCommand::PatternRect {
@@ -153,7 +153,7 @@ fn small_patterned_rectangles_emit_texture_commands_without_changing_frame_fade(
         hy: 50,
     });
 
-    assert_eq!(pass().draw(geometry, &style, &mut sink), 2);
+    assert_eq!(pass().draw(geometry.clone(), &style, &mut sink), 2);
     assert_eq!(
         sink.0,
         vec![
@@ -253,7 +253,7 @@ fn tiny_patterned_shapes_keep_the_legacy_frame_policy() {
         hy: 50,
     });
     assert_eq!(
-        pass().draw(geometry, &style(FillPattern::Grid), &mut sink),
+        pass().draw(geometry.clone(), &style(FillPattern::Grid), &mut sink),
         1
     );
     assert_eq!(

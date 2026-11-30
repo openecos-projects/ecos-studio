@@ -155,10 +155,16 @@ fn streaming_kernel_matches_legacy_painter_for_every_style_and_camera() {
                             line_width_px: (index % 5) as u8,
                             ..LayerStyle::default_for_layer(1, chip_display::ColorTheme::default())
                         };
-                        for geometry in geometries {
-                            actual_count += pass.draw(geometry, &style, &mut sink);
+                        for geometry in &geometries {
+                            actual_count += pass.draw(geometry.clone(), &style, &mut sink);
                             paint_styled_shape_geometry(
-                                &painter, geometry, world, canvas, zoom, pan, &style,
+                                &painter,
+                                geometry.clone(),
+                                world,
+                                canvas,
+                                zoom,
+                                pan,
+                                &style,
                             );
                         }
                     }
@@ -219,7 +225,7 @@ fn streaming_batches_preserve_large_ordered_translucent_scenes() {
                     frame_rgba: [200, 70, 40, 131],
                     ..LayerStyle::default_for_layer(1, chip_display::ColorTheme::default())
                 };
-                pass.draw(geometry, &style, &mut sink);
+                pass.draw(geometry.clone(), &style, &mut sink);
                 paint_styled_shape_geometry(
                     &painter,
                     geometry,

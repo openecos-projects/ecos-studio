@@ -33,7 +33,7 @@ impl Plan {
             }
             commands.0.clear();
             if record.bbox.intersects(key.viewport) {
-                pass.draw(record.geometry, &record.style, &mut commands);
+                pass.draw(record.geometry.clone(), &record.style, &mut commands);
             }
             for &command in &commands.0 {
                 let supported = match command {

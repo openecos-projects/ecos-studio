@@ -253,7 +253,7 @@ impl AnalysisData {
         } else {
             paths.discover_maps(native_error)
         };
-        let embedded_drc = match db.and_then(ChipViewDb::drc_source) {
+        let embedded_drc = match db.filter(|_| paths.drc_data.is_none()).and_then(ChipViewDb::drc_source) {
             Some(DrcSource::Violations(violations)) => Some(violations),
             _ => None,
         };
@@ -376,21 +376,9 @@ impl ReportSelections {
 }
 
 impl LoadedViewer {
-    pub(super) fn reset_report_selections_for_manifest(&mut self) {
-        self.analysis_paths.effective_reports = EffectiveReportPaths::default();
-        self.analysis_loader = None;
+    pub(super) fn reload_snapshot_analysis(&mut self) {
+        self.clock_tree = crate::clock_tree::ClockTreePanel::new(Arc::clone(&self.db));
         self.selected_drc = None;
-        self.selected_antenna = None;
-        self.selected_lvs_group = None;
-    }
-
-    pub(super) fn refresh_display_data(&mut self) {
-        // A superseded loader owns the identities captured before the overlays were dropped.
-        let mut selections = self.analysis_loader.take().map_or_else(
-            || ReportSelections::capture(self),
-            |loader| loader.selections,
-        );
-        selections.retain_active(self);
         (self.analysis_loader, self.analysis_load_error) = self.analysis_paths.start_for(&self.db);
         self.map_loading = None;
         self.active_heatmap = None;
@@ -408,6 +396,9 @@ impl LoadedViewer {
             ReportSelections::default().restore(self);
         }
         self.refresh_timing();
+        if !self.analysis_tab_user_selected && self.analysis_tab != AnalysisTab::Timing {
+            self.analysis_tab = self.default_analysis_tab();
+        }
     }
 
     pub(super) fn update_step_dock(&mut self) {

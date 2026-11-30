@@ -92,7 +92,7 @@ pub(super) fn drc(file: &EccdbFile, nets: &[NetMetadata]) -> Result<Option<Vec<D
         violations.push(DrcViolation {
             id,
             drc_type: kind.unwrap_or_default().to_string(),
-            layer: layer.unwrap_or_default().to_string(),
+            layer: layer.unwrap_or_default().to_ascii_lowercase(),
             bbox: rect(violation.bbox),
             required_size: (violation.required_size >= 0).then_some(violation.required_size.into()),
             nets,

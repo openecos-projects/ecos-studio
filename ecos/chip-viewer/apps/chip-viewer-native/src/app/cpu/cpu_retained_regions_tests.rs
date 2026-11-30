@@ -85,7 +85,7 @@ fn project(records: &[(Rect32, ShapeGeometry, LayerStyle)], key: &SceneKey) -> V
     let mut commands = Commands::default();
     for (bbox, geometry, style) in records {
         if bbox.intersects(key.viewport) {
-            pass.draw(*geometry, style, &mut commands);
+            pass.draw(geometry.clone(), style, &mut commands);
         }
     }
     commands.0
@@ -229,8 +229,8 @@ fn retained_regions_match_fresh_gl_at_every_declared_pixel_after_interrupted_pan
         let mut commands = Commands::default();
         for (bbox, geometry, style) in &records {
             commands.0.clear();
-            pass.draw(*geometry, style, &mut commands);
-            assert!(model.push(*bbox, *geometry, *style, &commands.0));
+            pass.draw(geometry.clone(), style, &mut commands);
+            assert!(model.push(*bbox, geometry.clone(), *style, &commands.0));
         }
         let source_commands = project(&records, &request.key);
         let source_meshes = managed_meshes(&request, &source_commands);
@@ -313,7 +313,7 @@ fn retained_rectangles_and_patterns_recompose_without_using_old_rgba() {
     let all_records = records();
     let mut records = all_records
         .iter()
-        .copied()
+        .cloned()
         .filter(|(bbox, _, style)| {
             (bbox.lx >= 50
                 && bbox.ly >= 50
@@ -346,8 +346,8 @@ fn retained_rectangles_and_patterns_recompose_without_using_old_rgba() {
     let mut commands = Commands::default();
     for (bbox, geometry, style) in &records {
         commands.0.clear();
-        source_pass.draw(*geometry, style, &mut commands);
-        assert!(model.push(*bbox, *geometry, *style, &commands.0));
+        source_pass.draw(geometry.clone(), style, &mut commands);
+        assert!(model.push(*bbox, geometry.clone(), *style, &commands.0));
     }
     assert!(model.is_recomposable());
 

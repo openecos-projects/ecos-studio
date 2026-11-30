@@ -256,7 +256,7 @@ mod tests {
                     hy: 300 + index as i32 % 11 * 13,
                 });
                 if let Some(candidate) = shape_label_candidate(
-                    geometry,
+                    geometry.clone(),
                     Some(owner),
                     Some(name),
                     false,
@@ -268,7 +268,7 @@ mod tests {
                 ) {
                     original.insert(candidate);
                 }
-                reuse.observe(geometry, Some(owner), Some(name), &request.key);
+                reuse.observe(geometry.clone(), Some(owner), Some(name), &request.key);
                 compact.observe(geometry, Some(owner), Some(name), &request.key);
             }
             assert!(reuse.winners.len() <= 4);

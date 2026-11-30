@@ -731,7 +731,10 @@ dependencies = [
  "chipgeom-format",
  "chipgeom-reader",
  "clap",
+ "crc32fast",
  "csv",
+ "eccdb-format",
+ "eccdb-reader",
  "eframe",
  "egui",
  "egui-wgpu",
@@ -748,6 +751,7 @@ dependencies = [
  "sha2",
  "wgpu",
  "winit",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -756,6 +760,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "chip-model",
+ "serde",
  "serde_json",
 ]
 

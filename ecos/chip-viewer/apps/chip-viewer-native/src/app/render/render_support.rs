@@ -1414,7 +1414,7 @@ pub(super) fn shape_screen_primitive(
     pan: egui::Vec2,
 ) -> ScreenShapePrimitive {
     match geometry {
-        ShapeGeometry::Rect(rect) => {
+        ShapeGeometry::Rect(rect) | ShapeGeometry::Polygon { bbox: rect, .. } => {
             ScreenShapePrimitive::Rect(shape_screen_rect(rect, world, canvas, zoom, pan))
         }
         ShapeGeometry::Line(line) => {
@@ -1562,7 +1562,7 @@ pub(super) fn paint_clock_tree_highlight_overlay(
     role: clock_tree::ClockTreeHighlightRole,
 ) -> bool {
     let (outer, inner) = clock_tree_highlight_strokes(role);
-    paint_shape_overlay(painter, geometry, world, canvas, zoom, pan, outer)
+    paint_shape_overlay(painter, geometry.clone(), world, canvas, zoom, pan, outer)
         | paint_shape_overlay(painter, geometry, world, canvas, zoom, pan, inner)
 }
 
@@ -1576,7 +1576,7 @@ pub(super) fn paint_search_highlight_overlay(
 ) -> bool {
     let outer = paint_shape_overlay(
         painter,
-        geometry,
+        geometry.clone(),
         world,
         canvas,
         zoom,
@@ -3518,6 +3518,44 @@ pub(super) fn overlay_shape_ids(
         overlay.insert(shape_id);
     }
     overlay
+}
+
+pub(super) fn shape_xy_rect(geometry: ShapeGeometry) -> Option<Rect32> {
+    match geometry {
+        ShapeGeometry::Rect(rect) | ShapeGeometry::Polygon { bbox: rect, .. } => Some(rect),
+        ShapeGeometry::Line(line) => {
+            let width = line.width.abs().max(80);
+            let half = (width / 2).max(40);
+            if line.begin.y == line.end.y {
+                Some(Rect32 {
+                    lx: line.begin.x.min(line.end.x),
+                    ly: line.begin.y.saturating_sub(half),
+                    hx: line.begin.x.max(line.end.x),
+                    hy: line.begin.y.saturating_add(half),
+                })
+            } else if line.begin.x == line.end.x {
+                Some(Rect32 {
+                    lx: line.begin.x.saturating_sub(half),
+                    ly: line.begin.y.min(line.end.y),
+                    hx: line.begin.x.saturating_add(half),
+                    hy: line.begin.y.max(line.end.y),
+                })
+            } else {
+                Some(Rect32 {
+                    lx: line.begin.x.min(line.end.x).saturating_sub(half),
+                    ly: line.begin.y.min(line.end.y).saturating_sub(half),
+                    hx: line.begin.x.max(line.end.x).saturating_add(half),
+                    hy: line.begin.y.max(line.end.y).saturating_add(half),
+                })
+            }
+        }
+        ShapeGeometry::Point(point) => Some(Rect32 {
+            lx: point.point.x.saturating_sub(80),
+            ly: point.point.y.saturating_sub(80),
+            hx: point.point.x.saturating_add(80),
+            hy: point.point.y.saturating_add(80),
+        }),
+    }
 }
 
 pub(super) fn selection_detail_lines(

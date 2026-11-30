@@ -239,7 +239,8 @@ pub(crate) fn geometry_to_instance(
     geometry: chip_view_db::ShapeGeometry,
 ) -> Option<([i32; 4], u32)> {
     match geometry {
-        chip_view_db::ShapeGeometry::Rect(rect) => {
+        chip_view_db::ShapeGeometry::Rect(rect)
+        | chip_view_db::ShapeGeometry::Polygon { bbox: rect, .. } => {
             if rect.hx <= rect.lx || rect.hy <= rect.ly {
                 return None;
             }

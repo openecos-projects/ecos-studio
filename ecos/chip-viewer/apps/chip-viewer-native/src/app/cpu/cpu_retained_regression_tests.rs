@@ -7,7 +7,7 @@ use chip_display::{ColorTheme, FillPattern};
 use chip_model::{Point32, PointPayload};
 use eframe::glow::HasContext as _;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Input {
     bbox: Rect32,
     geometry: ShapeGeometry,
@@ -73,11 +73,11 @@ fn request(
     request
 }
 
-fn commands(input: Input, key: &SceneKey) -> Vec<PaintCommand> {
+fn commands(input: &Input, key: &SceneKey) -> Vec<PaintCommand> {
     let mut commands = Commands::default();
     if input.bbox.intersects(key.viewport) {
         GeometryPass::new(key.world, key.canvas, key.zoom, key.pan).draw(
-            input.geometry,
+            input.geometry.clone(),
             &input.style,
             &mut commands,
         );
@@ -95,7 +95,7 @@ fn fresh(renderer: &mut OffscreenRenderer, request: &SceneRequest, inputs: &[Inp
         request.key.pixels_per_point,
         Arc::clone(&request.pattern_textures),
     );
-    for &input in inputs {
+    for input in inputs {
         for command in commands(input, &request.key) {
             sink.paint(command);
         }
@@ -134,9 +134,14 @@ fn check_pan_at_scale(
     let mut request = request(&fixture, inputs, zoom, source_pan, scale);
     let mut model =
         RegionModel::new(&request).expect("source must cover the complete input bounds");
-    for &input in inputs {
+    for input in inputs {
         let source_commands = commands(input, &request.key);
-        assert!(model.push(input.bbox, input.geometry, input.style, &source_commands));
+        assert!(model.push(
+            input.bbox,
+            input.geometry.clone(),
+            input.style,
+            &source_commands
+        ));
     }
     let source = fresh(&mut renderer, &request, inputs);
     request.key.pan += delta;
@@ -198,7 +203,7 @@ fn check_pan_at_scale(
     // Every solid-only scene remains byte exact, including translucent solids.
     let patterns = inputs
         .iter()
-        .flat_map(|&input| commands(input, &request.key))
+        .flat_map(|input| commands(input, &request.key))
         .filter_map(|command| match command {
             PaintCommand::PatternRect { rect, .. } => Some(rect),
             _ => None,
@@ -249,7 +254,7 @@ fn check_pan_at_scale(
             .unwrap();
     let supported_foreground = inputs
         .iter()
-        .flat_map(|&input| commands(input, &request.key))
+        .flat_map(|input| commands(input, &request.key))
         .any(|command| match command {
             PaintCommand::PatternRect { rgba, .. } => rgba[3] > 0,
             PaintCommand::FillRect { rgba, .. } | PaintCommand::FrameRect { rgba, .. } => {

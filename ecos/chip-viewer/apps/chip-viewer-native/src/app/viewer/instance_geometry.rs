@@ -79,6 +79,8 @@ impl LoadedViewer {
     ) -> usize {
         use crate::canvas_gpu::{build_gpu_instances, CanvasGpuCallback, GpuBufferKey};
 
+        // TODO: Cache an expanded query region and reuse it while it contains
+        // the viewport. Quantizing this key alone would omit newly visible instances.
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         [viewport.lx, viewport.ly, viewport.hx, viewport.hy].hash(&mut hasher);
         let viewport_hash = hasher.finish();
