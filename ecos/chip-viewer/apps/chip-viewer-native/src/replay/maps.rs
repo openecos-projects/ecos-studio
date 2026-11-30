@@ -47,12 +47,12 @@ impl ReplayMaps {
     pub fn active_range(&self) -> Option<(f64, f64)> {
         self.active.as_ref().map(|data| (data.min(), data.max()))
     }
-    pub fn open(root: &Path) -> Self {
+    fn open(root: &Path) -> Self {
         let mut result = Self {
             root: root.into(),
             ..Self::default()
         };
-        match MapCatalog::discover(root) {
+        match MapCatalog::discover_csv(root) {
             Ok(catalog) => {
                 result.error = catalog.warnings.join("; ");
                 for category in catalog.categories {

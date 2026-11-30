@@ -110,21 +110,20 @@ impl IrDrop {
     }
 }
 
-pub fn load(path: &Path) -> Result<Vec<(String, IrDrop)>> {
-    let document: Document = crate::replay::data::read(path)?;
+pub fn load(root: &Path, path: &Path) -> Result<Vec<(String, IrDrop)>> {
+    let document: Document = serde_json::from_slice(&crate::map_data::read_map_file(root, path)?)?;
     if let Some(sha256) = document.geometry_manifest_sha256 {
-        let manifest = path
+        use sha2::{Digest, Sha256};
+        let snapshot = root
             .parent()
-            .and_then(Path::parent)
-            .context("Missing IR snapshot root")?
-            .join("geometry.manifest");
-        crate::replay::integrity::verify(
-            &manifest,
-            &chipgeom_format::replay::Fingerprint {
-                size: manifest.metadata()?.len(),
-                sha256,
-            },
-        )?;
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let manifest =
+            crate::map_data::read_map_file(snapshot, &snapshot.join("geometry.manifest"))?;
+        ensure!(
+            format!("{:x}", Sha256::digest(&manifest)) == sha256,
+            "IR geometry manifest checksum mismatch"
+        );
     }
     ensure!(
         document.schema == "ecos.emir.ir.v1"

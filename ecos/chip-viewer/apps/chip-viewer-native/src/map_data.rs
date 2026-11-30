@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::map_source::{MapKey, MapSource};
@@ -55,8 +56,52 @@ pub fn power_map_root(manifest: &Path) -> Option<PathBuf> {
     root.join("power_map/layout.csv").is_file().then_some(root)
 }
 
+const MAP_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAP_CELLS: usize = 16_777_216;
+
+pub(crate) fn check_map_file_size(path: &Path, size: u64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        size <= MAP_FILE_BYTES,
+        "Map input exceeds 64 MiB: {}",
+        path.display()
+    );
+    Ok(())
+}
+
+pub(crate) fn read_map_file(root: &Path, path: &Path) -> anyhow::Result<Vec<u8>> {
+    let path = crate::replay::data::within(root, path)?;
+    let metadata = path.metadata()?;
+    anyhow::ensure!(
+        metadata.is_file(),
+        "Map input must be a regular file: {}",
+        path.display()
+    );
+    check_map_file_size(&path, metadata.len())?;
+    let mut bytes = Vec::new();
+    fs::File::open(&path)?
+        .take(MAP_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAP_FILE_BYTES,
+        "Map input exceeds 64 MiB"
+    );
+    Ok(bytes)
+}
+
 impl MapCatalog {
     pub fn discover(root: &Path) -> Result<Self, String> {
+        let mut catalog = Self::discover_csv(root)?;
+        match crate::map_source::discover_ir(root) {
+            Ok(mut ir) => {
+                ir.append(&mut catalog.categories);
+                catalog.categories = ir;
+            }
+            Err(error) => catalog.warnings.insert(0, error),
+        }
+        Ok(catalog)
+    }
+
+    pub(crate) fn discover_csv(root: &Path) -> Result<Self, String> {
         let entries = fs::read_dir(root)
             .map_err(|err| format!("failed to read map root {}: {err}", root.display()))?;
         let mut category_directories = entries
@@ -72,12 +117,8 @@ impl MapCatalog {
 
         let mut categories = Vec::new();
         let mut warnings = Vec::new();
-        match crate::map_source::discover_ir(root) {
-            Ok(ir) => categories.extend(ir),
-            Err(error) => warnings.push(error),
-        }
         for (id, directory) in category_directories {
-            match discover_category(&id, &directory) {
+            match discover_category(root, &id, &directory) {
                 Ok(category) if !category.items.is_empty() => categories.push(category),
                 Ok(_) => {}
                 Err(err) => warnings.push(err),
@@ -148,8 +189,16 @@ impl HeatmapData {
         }
     }
     pub fn load(csv_path: &Path, layout_path: &Path) -> Result<Self, String> {
-        let values = read_value_matrix(csv_path)?;
-        let layout = read_layout(layout_path)?;
+        let category = csv_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let root = category
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(category);
+        let values = read_value_matrix(&map_bytes(root, csv_path)?, csv_path)?;
+        let layout = read_layout(&map_bytes(root, layout_path)?, layout_path)?;
         let mut finite_values = values.iter().flatten().filter_map(|value| *value);
         let first = finite_values
             .next()
@@ -157,12 +206,13 @@ impl HeatmapData {
         let (min, max) = finite_values.fold((first, first), |(min, max), value| {
             (min.min(value), max.max(value))
         });
-        let instance_power = csv_path
-            .parent()
-            .and_then(Path::parent)
-            .and_then(|root| fs::read(root.join("metadata.json")).ok())
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .is_some_and(|value| value["schema"] == "ecos.power.geometry.v1");
+        let metadata = root.join("metadata.json");
+        let instance_power = match metadata.symlink_metadata() {
+            Ok(_) => serde_json::from_slice::<serde_json::Value>(&map_bytes(root, &metadata)?)
+                .is_ok_and(|value| value["schema"] == "ecos.power.geometry.v1"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.to_string()),
+        };
         let matched_instances = if instance_power {
             layout
                 .keys()
@@ -607,7 +657,7 @@ fn colormap_plasma(x: f32) -> (f32, f32, f32) {
     (r, g, b)
 }
 
-fn discover_category(id: &str, directory: &Path) -> Result<MapCategory, String> {
+fn discover_category(root: &Path, id: &str, directory: &Path) -> Result<MapCategory, String> {
     let entries = fs::read_dir(directory)
         .map_err(|err| format!("failed to read map category {}: {err}", directory.display()))?;
     let mut csv_paths = entries
@@ -628,6 +678,13 @@ fn discover_category(id: &str, directory: &Path) -> Result<MapCategory, String> 
             .unwrap_or_default()
     });
 
+    let layout_path = directory.join("layout.csv");
+    for path in csv_paths
+        .iter()
+        .chain(layout_path.exists().then_some(&layout_path))
+    {
+        crate::replay::data::within(root, path).map_err(|error| error.to_string())?;
+    }
     let items = csv_paths
         .into_iter()
         .filter_map(|csv_path| {
@@ -645,7 +702,6 @@ fn discover_category(id: &str, directory: &Path) -> Result<MapCategory, String> 
             })
         })
         .collect();
-    let layout_path = directory.join("layout.csv");
     Ok(MapCategory {
         id: id.to_string(),
         label: humanize_category(id),
@@ -654,12 +710,15 @@ fn discover_category(id: &str, directory: &Path) -> Result<MapCategory, String> 
     })
 }
 
-fn read_value_matrix(path: &Path) -> Result<Vec<Vec<Option<f64>>>, String> {
+fn map_bytes(root: &Path, path: &Path) -> Result<Vec<u8>, String> {
+    read_map_file(root, path).map_err(|err| format!("{}: {err:#}", path.display()))
+}
+
+fn read_value_matrix(bytes: &[u8], path: &Path) -> Result<Vec<Vec<Option<f64>>>, String> {
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
-        .from_path(path)
-        .map_err(|err| format!("failed to open map CSV {}: {err}", path.display()))?;
+        .from_reader(bytes);
     let mut values = Vec::new();
     let mut expected_columns = None;
     for (row_index, record) in reader.records().enumerate() {
@@ -686,6 +745,12 @@ fn read_value_matrix(path: &Path) -> Result<Vec<Vec<Option<f64>>>, String> {
         } else {
             expected_columns = Some(record.len());
         }
+        if values.len() >= MAP_CELLS / record.len() {
+            return Err(format!(
+                "map CSV exceeds {MAP_CELLS} cells: {}",
+                path.display()
+            ));
+        }
         let mut row = Vec::with_capacity(record.len());
         for (column_index, field) in record.iter().enumerate() {
             let field = field.trim();
@@ -711,9 +776,8 @@ fn read_value_matrix(path: &Path) -> Result<Vec<Vec<Option<f64>>>, String> {
     Ok(values)
 }
 
-fn read_layout(path: &Path) -> Result<BTreeMap<(usize, usize), Rect32>, String> {
-    let mut reader = csv::Reader::from_path(path)
-        .map_err(|err| format!("failed to open map layout {}: {err}", path.display()))?;
+fn read_layout(bytes: &[u8], path: &Path) -> Result<BTreeMap<(usize, usize), Rect32>, String> {
+    let mut reader = csv::Reader::from_reader(bytes);
     let mut layout = BTreeMap::new();
 
     for record in reader.deserialize::<LayoutRecord>() {
@@ -768,6 +832,50 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("chip-viewer-{name}-{unique}"));
         fs::create_dir_all(&directory).unwrap();
         directory
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn map_inputs_reject_symlink_escapes() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = crate::replay::data::tests::Fixture::new();
+        let root = fixture.0.join("maps");
+        let category = root.join("placement_map");
+        fs::create_dir_all(&category).unwrap();
+        let layout = category.join("layout.csv");
+        let values = category.join("values.csv");
+        fs::write(&layout, "pixel_row,pixel_col,lx,ly,ux,uy\n0,0,0,0,1,1\n").unwrap();
+        fs::write(fixture.0.join("decoy"), "1").unwrap();
+        symlink(fixture.0.join("decoy"), &values).unwrap();
+        assert!(HeatmapData::load(&values, &layout)
+            .unwrap_err()
+            .contains("escapes"));
+        assert!(MapCatalog::discover_csv(&root).unwrap().warnings[0].contains("escapes"));
+        fs::remove_file(&values).unwrap();
+        fs::write(&values, "1").unwrap();
+        symlink(fixture.0.join("decoy"), root.join("metadata.json")).unwrap();
+        assert!(HeatmapData::load(&values, &layout)
+            .unwrap_err()
+            .contains("escapes"));
+        symlink(fixture.0.join("decoy"), root.join("ir_drop.json")).unwrap();
+        assert!(crate::map_source::discover_ir(&root)
+            .unwrap_err()
+            .contains("escapes"));
+    }
+
+    #[test]
+    fn map_inputs_reject_oversized_files() {
+        let fixture = crate::replay::data::tests::Fixture::new();
+        let path = fixture.0.join("oversized.csv");
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(MAP_FILE_BYTES + 1)
+            .unwrap();
+        assert!(read_map_file(&fixture.0, &path)
+            .unwrap_err()
+            .to_string()
+            .contains("64 MiB"));
     }
 
     #[test]
@@ -973,7 +1081,7 @@ mod tests {
         let values = root.join("density.csv");
         fs::write(&values, "0.0,0.5\n1.0\n").unwrap();
 
-        let error = read_value_matrix(&values).unwrap_err();
+        let error = read_value_matrix(&fs::read(&values).unwrap(), &values).unwrap_err();
 
         assert!(error.contains("expected 2"));
         fs::remove_dir_all(root).unwrap();

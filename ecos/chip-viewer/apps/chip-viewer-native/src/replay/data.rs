@@ -82,22 +82,55 @@ impl Recording {
     }
 
     pub fn asset(&self, path: &str) -> Result<PathBuf> {
-        let resolved = within(&self.root, &self.root.join(path))?;
-        if let Some(expected) = self.manifest.files.get(path) {
+        self.verify_asset(Path::new(path))
+    }
+
+    fn verify_asset(&self, path: &Path) -> Result<PathBuf> {
+        let relative = normalized_relative(path)?;
+        let resolved = within(&self.root, &self.root.join(&relative))?;
+        if let Some(expected) = self.fingerprint(&relative) {
             crate::replay::integrity::verify(&resolved, expected)?;
         } else {
-            ensure!(self.manifest.files.is_empty(), "Unindexed Replay asset");
+            ensure!(
+                self.manifest.files.is_empty(),
+                "Unindexed Replay asset: {}",
+                relative.display()
+            );
         }
         Ok(resolved)
     }
 
-    fn verify_folder(&self, folder: &str) -> Result<()> {
-        for path in self.manifest.files.keys() {
-            if std::path::Path::new(path).starts_with(folder) {
-                self.asset(path)?;
+    fn fingerprint(&self, relative: &Path) -> Option<&chipgeom_format::replay::Fingerprint> {
+        let files = &self.manifest.files;
+        let key = relative.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+        files.get(&key).or_else(|| {
+            files.iter().find_map(|(indexed, expected)| {
+                (normalized_relative(Path::new(indexed)).ok().as_deref() == Some(relative))
+                    .then_some(expected)
+            })
+        })
+    }
+
+    fn verify_folder(&self, folder: &Path) -> Result<()> {
+        let folder = normalized_relative(folder)?;
+        for (path, expected) in &self.manifest.files {
+            let path = normalized_relative(Path::new(path))?;
+            if path.starts_with(&folder) {
+                let resolved = within(&self.root, &self.root.join(path))?;
+                crate::replay::integrity::verify(&resolved, expected)?;
             }
         }
         Ok(())
+    }
+
+    fn verify_geometry(&self, path: &str) -> Result<PathBuf> {
+        let manifest = self.asset(path)?;
+        if !self.manifest.files.is_empty() {
+            for side in chipgeom_reader::read_manifest(&manifest)?.side_files() {
+                self.verify_asset(side.strip_prefix(&self.root)?)?;
+            }
+        }
+        Ok(manifest)
     }
 
     pub fn delta(&self, index: usize) -> Result<Delta> {
@@ -226,8 +259,8 @@ impl Recording {
                 let folder = Path::new(path)
                     .parent()
                     .context("Missing geometry folder")?;
-                self.verify_folder(folder.to_str().context("Invalid geometry folder")?)?;
-                self.asset(path)
+                self.verify_folder(folder)?;
+                self.verify_geometry(path)
             })
             .transpose()
     }
@@ -273,8 +306,39 @@ impl Recording {
             .maps
             .as_ref()
             .map(|path| {
-                self.verify_folder(path)?;
-                within(&self.root, &self.root.join(path))
+                let folder = normalized_relative(Path::new(path))?;
+                let declared = self.root.join(&folder);
+                let root = within(&self.root, &declared)?;
+                if !self.manifest.files.is_empty() {
+                    let mut indexed = std::collections::BTreeSet::new();
+                    for (path, expected) in &self.manifest.files {
+                        let path = normalized_relative(Path::new(path))?;
+                        if path.starts_with(&folder) {
+                            let resolved = within(&root, &self.root.join(&path))?;
+                            crate::map_data::check_map_file_size(&resolved, expected.size)?;
+                            crate::replay::integrity::verify(&resolved, expected)?;
+                            indexed.insert(path);
+                        }
+                    }
+                    let mut directories = vec![declared];
+                    while let Some(directory) = directories.pop() {
+                        for entry in std::fs::read_dir(directory)? {
+                            let entry = entry?;
+                            let path = entry.path();
+                            if entry.file_type()?.is_dir() {
+                                directories.push(path);
+                            } else {
+                                let relative = path.strip_prefix(&self.root)?;
+                                ensure!(
+                                    indexed.contains(relative),
+                                    "Unindexed Replay asset: {}",
+                                    relative.display()
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(root)
             })
             .transpose()
     }
@@ -295,11 +359,9 @@ impl Recording {
             self.verify_folder(
                 std::path::Path::new(path)
                     .parent()
-                    .context("Missing tree folder")?
-                    .to_str()
-                    .context("Invalid tree path")?,
+                    .context("Missing tree folder")?,
             )?;
-            return Ok(Some(self.asset(path)?));
+            return Ok(Some(self.verify_geometry(path)?));
         }
         if self.manifest.results_frozen {
             return Ok(None);
@@ -476,6 +538,21 @@ impl Recording {
         self.scene = next;
         Ok(())
     }
+}
+
+fn normalized_relative(path: &Path) -> Result<PathBuf> {
+    use std::path::Component;
+
+    path.components()
+        .filter_map(|component| match component {
+            Component::CurDir => None,
+            Component::Normal(name) => Some(Ok(name)),
+            _ => Some(Err(anyhow::anyhow!(
+                "Invalid relative Replay path: {}",
+                path.display()
+            ))),
+        })
+        .collect()
 }
 
 fn shared_fingerprint<'a>(

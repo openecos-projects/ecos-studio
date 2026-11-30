@@ -55,7 +55,8 @@ pub fn discover_ir(root: &Path) -> Result<Vec<crate::map_data::MapCategory>, Str
     if !file.is_file() {
         return Ok(Vec::new());
     }
-    let views = crate::ir_drop::load(&file).map_err(|err| format!("IR spatial data: {err:#}"))?;
+    let views =
+        crate::ir_drop::load(root, &file).map_err(|err| format!("IR spatial data: {err:#}"))?;
     Ok(views
         .into_iter()
         .enumerate()

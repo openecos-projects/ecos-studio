@@ -166,10 +166,13 @@ fn ir_drop_catalog_rejects_stale_snapshot_and_keeps_network_layer_choices() {
         assert_eq!(item.source.load(None).unwrap().max(), 0.02);
     }
     std::fs::write(&manifest, "dbu_per_micron=2000\n").unwrap();
-    assert!(load(&path).unwrap_err().to_string().contains("mismatch"));
+    assert!(load(path.parent().unwrap(), &path)
+        .unwrap_err()
+        .to_string()
+        .contains("mismatch"));
     payload["geometry_manifest_sha256"] = serde_json::Value::Null;
     payload["coordinate_unit"] = json!("um");
     std::fs::write(&path, serde_json::to_vec(&payload).unwrap()).unwrap();
-    assert!(load(&path).is_err());
+    assert!(load(path.parent().unwrap(), &path).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }

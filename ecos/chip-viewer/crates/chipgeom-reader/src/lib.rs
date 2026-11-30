@@ -611,8 +611,23 @@ pub fn read_die_bounds(manifest: &GeometryManifest) -> Result<Option<chipgeom_fo
 
 /// Read only geometry metadata, without opening shape buffers.
 pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
-    let content = std::fs::read_to_string(path)
+    use std::io::Read;
+
+    const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+    let metadata = path.metadata()?;
+    anyhow::ensure!(
+        metadata.is_file() && metadata.len() <= MAX_MANIFEST_BYTES,
+        "Geometry manifest must be a regular file of at most 64 MiB"
+    );
+    let mut content = String::new();
+    std::fs::File::open(path)?
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_string(&mut content)
         .with_context(|| format!("failed to read {}", path.display()))?;
+    anyhow::ensure!(
+        content.len() as u64 <= MAX_MANIFEST_BYTES,
+        "Geometry manifest exceeds 64 MiB"
+    );
     let mut values = HashMap::new();
     for line in content.lines() {
         let Some((key, value)) = line.split_once('=') else {

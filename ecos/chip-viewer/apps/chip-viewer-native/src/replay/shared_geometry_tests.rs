@@ -189,3 +189,63 @@ fn shared_geometry_cannot_resolve_above_workspace() {
         "Invalid shared geometry root"
     );
 }
+
+#[test]
+fn indexed_frozen_geometry_checks_every_side_file() {
+    let (fixture, geometry, mut record) = shared_geometry_fixture();
+    let source = geometry.join("geometry.manifest");
+    let native = std::fs::read(source).unwrap();
+    std::fs::write(record.root.join("geometry.manifest"), &native).unwrap();
+    std::fs::copy(geometry.join("nodes.bin"), record.root.join("nodes.bin")).unwrap();
+    let shared = record.manifest.shared_geometry.take().unwrap();
+    record.manifest.files.insert(
+        "./geometry.manifest".into(),
+        shared.files["geometry.manifest"].clone(),
+    );
+    record.manifest.final_geometry = Some("geometry.manifest".into());
+    record.manifest.frozen_clock_tree = Some("geometry.manifest".into());
+    for result in [record.final_geometry_path(), record.clock_tree_path()] {
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Unindexed Replay asset: nodes.bin"));
+    }
+    record.manifest.files.extend(shared.files);
+    assert_eq!(
+        record.final_geometry_path().unwrap(),
+        record.clock_tree_path().unwrap()
+    );
+    drop(fixture);
+}
+
+#[test]
+fn maps_check_curdir_index_entries_and_unindexed_files() {
+    let fixture = Fixture::new();
+    let mut record = fixture.open();
+    let folder = record.root.join("maps");
+    std::fs::create_dir(&folder).unwrap();
+    let values = folder.join("values.csv");
+    std::fs::write(&values, b"1").unwrap();
+    record.manifest.maps = Some("maps".into());
+    record.manifest.files.insert(
+        "./maps/values.csv".into(),
+        chipgeom_format::replay::Fingerprint {
+            size: 1,
+            sha256: format!("{:x}", Sha256::digest(b"1")),
+        },
+    );
+    assert_eq!(record.map_root().unwrap(), Some(folder.clone()));
+    std::fs::write(&values, b"2").unwrap();
+    assert!(record
+        .map_root()
+        .unwrap_err()
+        .to_string()
+        .contains("checksum"));
+    std::fs::write(&values, b"1").unwrap();
+    std::fs::write(folder.join("metadata.json"), b"{}").unwrap();
+    assert!(record
+        .map_root()
+        .unwrap_err()
+        .to_string()
+        .contains("Unindexed"));
+}
