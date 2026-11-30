@@ -4,6 +4,9 @@ use crate::replay::plan::RESULT_SECONDS;
 use crate::replay::PlaybackMode;
 use serde_json::json;
 
+#[path = "hud_tests.rs"]
+mod hud_tests;
+
 fn app(fixture: &Fixture) -> ReplayApp {
     stage_app(fixture, "place")
 }

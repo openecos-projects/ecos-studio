@@ -5,6 +5,7 @@ use super::{
 };
 use egui::{RichText, Ui};
 use serde_json::Value;
+use std::collections::HashSet;
 
 #[derive(Default, PartialEq, Eq)]
 // Views uses ReplayApp::analysis_open so Escape can return to the prior tab.
@@ -80,8 +81,11 @@ impl ReplayApp {
     }
 
     fn has_stage_views(&self) -> bool {
-        self.stage_complete()
-            && (self.analysis.len() > 0 || self.maps.len() > 0 || self.clock_tree.is_some())
+        self.stage_complete() && self.stage_view_count() > 0
+    }
+
+    fn stage_view_count(&self) -> usize {
+        self.analysis.len() + self.maps.len() + usize::from(self.clock_tree.is_some())
     }
 
     fn stage_views(&mut self, ui: &mut Ui) {
@@ -119,6 +123,7 @@ impl ReplayApp {
     fn live_telemetry(&mut self, ui: &mut Ui) {
         let step = &self.catalog.steps[self.step];
         let color = self.chapters[self.step].color();
+        let has_views = self.has_stage_views();
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             let (line, _) =
@@ -151,80 +156,95 @@ impl ReplayApp {
                     .strong()
                     .color(TEXT),
             );
-            ui.label(RichText::new(self.current_phase()).size(13.0).color(color));
+            if has_views {
+                let count = self.stage_view_count();
+                let noun = if count == 1 { "view" } else { "views" };
+                ui.label(
+                    RichText::new(format!("Completed · {count} recorded {noun}"))
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            }
         });
         ui.add_space(9.0);
         if self.stage_complete() && self.step + 1 == self.catalog.steps.len() {
             self.final_score(ui);
         }
-        heading(ui, "LIVE FLOW TELEMETRY");
-        ui.add_space(3.0);
-        if let Some(summary) = self.analysis.ir_summary() {
-            badge(ui, &summary, CYAN);
-            ui.add_space(4.0);
-        }
-        let mut count = 0;
-        let mut shown = Vec::new();
-        for (label, ids) in KPIS {
-            if let Some((stage, metric)) = self.latest_metric(ids) {
-                let label = match metric["id"].as_str() {
-                    Some("instance_count") => "Instances",
-                    Some("route_dr_total_violation_count") => "Route violations",
-                    _ => label,
-                };
-                self.metric_card(ui, label, stage, metric);
-                if let Some(id) = metric["id"].as_str() {
-                    shown.push(id);
-                }
-                count += 1;
-            }
-        }
+        let mut shown = HashSet::new();
+        let mut current = false;
         if self.stage_complete() && !self.dashboard.as_ref().is_some_and(|d| d.stale) {
-            for metric in &self.completion_results.metrics {
-                if metric["id"].as_str().is_some_and(|id| !shown.contains(&id)) {
+            let summary = self.analysis.ir_summary();
+            let metrics = &self.completion_results.metrics;
+            current = summary.is_some() || !metrics.is_empty();
+            if current {
+                heading(ui, "CURRENT STAGE");
+                ui.add_space(3.0);
+                if let Some(summary) = summary {
+                    badge(ui, &summary, CYAN);
+                    ui.add_space(4.0);
+                }
+                for metric in metrics {
+                    if metric["id"].as_str().is_some_and(|id| !shown.insert(id)) {
+                        continue;
+                    }
                     self.metric_card(
                         ui,
-                        metric["display_name"].as_str().unwrap_or("Metric"),
+                        metric["display_name"]
+                            .as_str()
+                            .or(metric["id"].as_str())
+                            .unwrap_or("Metric"),
                         self.step,
                         metric,
                     );
-                    count += 1;
                 }
             }
         }
-        if count == 0 {
-            ui.weak("Awaiting recorded stage results");
-        }
-        if self.has_stage_views() && pill(ui, "Open recorded views", CYAN, false).clicked() {
+        if has_views && pill(ui, "Open recorded views", CYAN, false).clicked() {
             self.analysis_open = true;
+        }
+
+        let mut cumulative = false;
+        for (label, ids) in KPIS {
+            let Some((stage, metric)) = self.latest_metric(ids) else {
+                continue;
+            };
+            let id = metric["id"].as_str();
+            if id.is_some_and(|id| !shown.insert(id)) {
+                continue;
+            }
+            if !cumulative {
+                if current || has_views {
+                    ui.add_space(7.0);
+                }
+                heading(ui, "FLOW CUMULATIVE");
+                ui.add_space(3.0);
+                cumulative = true;
+            }
+            let label = match id {
+                Some("instance_count") => "Instances",
+                Some("route_dr_total_violation_count") => "Route violations",
+                _ => label,
+            };
+            self.metric_card(ui, label, stage, metric);
+        }
+        if !current && !cumulative {
+            ui.weak("Awaiting recorded stage results");
         }
     }
 
     fn latest_metric(&self, ids: &[&str]) -> Option<(usize, &Value)> {
-        let matches = |metric: &&Value| metric["id"].as_str().is_some_and(|id| ids.contains(&id));
-        if self.error.is_empty() && !self.dashboard.as_ref().is_some_and(|d| d.stale) {
-            let completed = self.stage_complete();
-            if completed {
-                if let Some(m) = self.completion_results.metrics.iter().find(matches) {
-                    return Some((self.step, m));
-                }
-            }
-            let has_result = completed
-                && self
-                    .recording
-                    .as_ref()
-                    .is_some_and(|r| !r.manifest.diagnostic_only);
-            let end = self.step + usize::from(has_result);
-            for (index, step) in self.catalog.steps[..end].iter().enumerate().rev() {
-                if let Some(metric) = ids
-                    .iter()
-                    .find_map(|id| step.metrics.iter().find(|m| m["id"] == *id))
-                {
-                    return Some((index, metric));
-                }
-            }
+        if !self.error.is_empty() || self.dashboard.as_ref().is_some_and(|d| d.stale) {
+            return None;
         }
-        None
+        self.catalog.steps[..self.step]
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(stage, step)| {
+                ids.iter()
+                    .find_map(|id| step.metrics.iter().find(|metric| metric["id"] == *id))
+                    .map(|metric| (stage, metric))
+            })
     }
 
     fn metric_card(&self, ui: &mut Ui, label: &str, stage: usize, metric: &Value) {

@@ -80,37 +80,42 @@ impl ReplayApp {
     }
 
     pub(super) fn paint_caption(&self, ui: &egui::Ui, rect: Rect) -> Rect {
+        let compact_hud = self.drawer_open && !self.show_harden_signoff();
         let mut text = self.caption_text();
-        if let Some(summary) = self.analysis.ir_summary() {
-            text.push_str(&format!(" · {summary}"));
+        if !compact_hud {
+            if let Some(summary) = self.analysis.ir_summary() {
+                text.push_str(&format!(" · {summary}"));
+            }
         }
-        let width = (rect.width() - 32.0).clamp(80.0, 470.0);
+        let max_width = (rect.width() - 32.0).clamp(80.0, if compact_hud { 380.0 } else { 470.0 });
         let painter = ui.painter().with_clip_rect(rect);
-        let title = painter.layout(
-            format!(
-                "{} / {}",
-                self.catalog.steps[self.displayed_step()].name,
-                if self.displayed_complete() {
-                    "RESULT"
-                } else {
-                    "REPLAY"
-                }
-            ),
-            FontId::proportional(13.0),
-            Color32::from_rgb(180, 198, 215),
-            width - 20.0,
-        );
+        let title = (!compact_hud).then(|| {
+            painter.layout(
+                format!(
+                    "{} / {}",
+                    self.catalog.steps[self.displayed_step()].name,
+                    if self.displayed_complete() {
+                        "RESULT"
+                    } else {
+                        "REPLAY"
+                    }
+                ),
+                FontId::proportional(13.0),
+                Color32::from_rgb(180, 198, 215),
+                max_width - 20.0,
+            )
+        });
         let phase = painter.layout(
             self.current_phase(),
-            FontId::proportional(17.0),
+            FontId::proportional(if compact_hud { 15.5 } else { 17.0 }),
             Color32::from_rgb(229, 236, 244),
-            width - 20.0,
+            max_width - 20.0,
         );
         let detail = painter.layout(
             text,
-            FontId::proportional(12.0),
+            FontId::proportional(if compact_hud { 11.5 } else { 12.0 }),
             Color32::from_rgb(111, 223, 209),
-            width - 20.0,
+            max_width - 20.0,
         );
         let badge = self
             .routing_frame()
@@ -121,24 +126,37 @@ impl ReplayApp {
                 } else {
                     (super::report_stage::AMBER, Color32::from_rgb(75, 32, 30))
                 };
+                let padding = if clean { 34.0 } else { 18.0 };
                 (
                     painter.layout(
                         text,
                         FontId::proportional(13.0),
                         ink,
-                        width - if clean { 56.0 } else { 40.0 },
+                        max_width - 20.0 - padding,
                     ),
                     ink,
                     fill,
                     clean,
+                    padding,
                 )
             });
+        let width = if compact_hud {
+            let badge_width = badge
+                .as_ref()
+                .map_or(0.0, |(text, _, _, _, padding)| text.size().x + padding);
+            (phase.size().x.max(detail.size().x).max(badge_width) + 20.0)
+                .clamp(120.0_f32.min(max_width), max_width)
+        } else {
+            max_width
+        };
         let origin = rect.left_top() + egui::vec2(12.0, 12.0);
         let badge_height = badge
             .as_ref()
             .map_or(0.0, |(text, ..)| text.size().y + 12.0);
-        let height = title.size().y + phase.size().y + detail.size().y + 24.0 + badge_height;
-        let show_metrics = !self.completion_results.metrics.is_empty()
+        let header_height = title.as_ref().map_or(16.0, |text| text.size().y + 24.0);
+        let height = header_height + phase.size().y + detail.size().y + badge_height;
+        let show_metrics = !compact_hud
+            && !self.completion_results.metrics.is_empty()
             && self.complete
             && self.pending.is_none()
             && self.error.is_empty()
@@ -152,16 +170,25 @@ impl ReplayApp {
             0.0
         };
         let card = Rect::from_min_size(origin, egui::vec2(width, height + extra));
-        painter.rect_filled(card, 6.0, Color32::from_black_alpha(155));
+        if compact_hud {
+            painter.rect(
+                card,
+                7.0,
+                Color32::from_rgba_unmultiplied(11, 17, 24, 175),
+                egui::Stroke::new(1.0, super::console_style::BORDER),
+                egui::StrokeKind::Inside,
+            );
+        } else {
+            painter.rect_filled(card, 6.0, Color32::from_black_alpha(155));
+        }
         let mut at = origin + egui::vec2(10.0, 6.0);
-        for galley in [title, phase, detail] {
+        for galley in title.into_iter().chain([phase, detail]) {
             let h = galley.size().y;
             painter.galley(at, galley, Color32::WHITE);
             at.y += h + 4.0;
         }
-        if let Some((text, ink, fill, clean)) = badge {
-            let width = if clean { 34.0 } else { 18.0 };
-            let pill = Rect::from_min_size(at, text.size() + egui::vec2(width, 6.0));
+        if let Some((text, ink, fill, clean, padding)) = badge {
+            let pill = Rect::from_min_size(at, text.size() + egui::vec2(padding, 6.0));
             painter.rect_filled(pill, 8.0, fill);
             painter.rect_stroke(
                 pill,
@@ -257,13 +284,11 @@ impl ReplayApp {
         if self.maps.selected.is_some() {
             return "Spatial heatmap aligned to the completed layout".into();
         }
-        if let Some((kind, label)) = self.analysis.selected_description() {
+        if let Some((kind, _)) = self.analysis.selected_description() {
             return match kind {
-                "timing" => format!("{label} · parallel paths along routed wires and vias"),
+                "timing" => "Parallel paths along routed wires and vias".into(),
                 "power" => "Per-instance power mapped to physical layout positions".into(),
-                "ir" => {
-                    format!("{label} · static result · spatial reveal · brighter = larger drop")
-                }
+                "ir" => "Static IR map · spatial reveal · brighter = larger drop".into(),
                 "rcx" => {
                     "SPEF extraction result replay · native nets · color = net capacitance".into()
                 }
