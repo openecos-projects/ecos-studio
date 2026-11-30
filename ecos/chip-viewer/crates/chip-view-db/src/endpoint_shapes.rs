@@ -58,6 +58,7 @@ impl EndpointShapes {
                         .or_default()
                         .push((ordinal, shape.id));
                 }
+                Some(OwnerType::PinPortShape) if owner.path0 != 0 => {}
                 Some(OwnerType::IoPinPortShape | OwnerType::PinPortShape) => {
                     index
                         .ports
@@ -101,5 +102,47 @@ impl EndpointShapes {
         shapes.sort_unstable();
         shapes.dedup();
         shapes.into_iter().map(|(_, id)| id).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_pin_port_requires_the_top_level_path() {
+        let owners = [
+            (OwnerType::PinPortShape, 0),
+            (OwnerType::PinPortShape, 9),
+            (OwnerType::IoPinPortShape, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (kind, path0))| OwnerRef {
+            owner_type: kind as u8,
+            owner_id: (i + 1) as u64,
+            path0,
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+        let names = OwnerNameIndex::from_names(
+            owners
+                .iter()
+                .map(|owner| (owner.owner_type, owner.owner_id, "OUT")),
+        );
+        let shapes = owners
+            .iter()
+            .enumerate()
+            .map(|(i, owner)| ShapeRecord {
+                id: owner.owner_id,
+                owner_index: i as u32,
+                state: ShapeState::Alive as u8,
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            EndpointShapes::new(&shapes, &owners, &names).query("", "OUT"),
+            [1, 3]
+        );
     }
 }
