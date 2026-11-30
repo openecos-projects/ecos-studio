@@ -165,3 +165,17 @@ fn empty_large_grid_does_not_allocate_dense_storage() {
         (4096, 4096, None)
     );
 }
+
+#[test]
+fn geometry_catalog_rejects_absent_and_non_string_dataset_keys() {
+    let fixture = crate::replay::data::tests::Fixture::new();
+    let manifest = fixture.0.join("geometry.manifest");
+    std::fs::write(&manifest, "schema_version=1\nshape_count=0\nowner_count=0\npayload_size=0\nmeta=side\nshapes=side\nowners=side\npayload=side\nnames=side\nname_index=side\nsidmap=side\nview=side\ndisplay.test=test.gdisplay\n").unwrap();
+    for metadata in [json!({}), json!({"key": 42})] {
+        write_empty_map(&fixture.0.join("test.gdisplay"), metadata);
+        assert_eq!(
+            discover(&manifest).unwrap_err().to_string(),
+            "Missing geometry dataset key"
+        );
+    }
+}

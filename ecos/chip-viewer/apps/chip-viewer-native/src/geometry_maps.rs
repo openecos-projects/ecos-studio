@@ -19,7 +19,12 @@ pub fn assets(manifest: &Path) -> Result<Vec<(PathBuf, DisplayAsset)>> {
         .map(|path| {
             let data = DisplayAsset::open(&path)?;
             ensure!(
-                identities.insert(data.metadata["key"].as_str().unwrap().to_owned()),
+                identities.insert(
+                    data.metadata["key"]
+                        .as_str()
+                        .context("Missing geometry dataset key")?
+                        .to_owned()
+                ),
                 "Duplicate geometry dataset identity"
             );
             if let Some(units) = data.metadata["dbu_per_micron"].as_u64() {

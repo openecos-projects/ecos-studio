@@ -77,7 +77,11 @@ impl DisplayAsset {
         }
         let metadata: Value = serde_json::from_slice(&bytes[HEADER_SIZE..data])?;
         ensure!(metadata.is_object(), "Display metadata must be an object");
-        for field in ["kind", "key", "label"] {
+        ensure!(
+            metadata["key"].as_str().is_some_and(|key| !key.is_empty()),
+            "Missing geometry dataset key"
+        );
+        for field in ["kind", "label"] {
             ensure!(
                 metadata[field].as_str().is_some_and(|s| !s.is_empty()),
                 "Missing display {field}"
