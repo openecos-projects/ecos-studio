@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, realpath, rename, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, realpath, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isPathWithinRoot } from './pathScope'
 import { electronLogger } from './logger'
@@ -7,14 +8,46 @@ import { parse } from 'smol-toml'
 import { routeMilestones } from './replayRouteNodes'
 import { workspaceStepDirectoryName } from './workspaceResourceService'
 
+const MAX_REPLAY_DOCUMENT_BYTES = 16 * 1024 * 1024
+
+class ReplayPathEscapeError extends Error {}
+
 async function inside(root: string, path: string): Promise<string> {
   const resolved = await realpath(path)
-  if (!isPathWithinRoot(resolved, root)) throw new Error('Replay path escapes Workspace')
+  if (!isPathWithinRoot(resolved, root))
+    throw new ReplayPathEscapeError('Replay path escapes Workspace')
   return resolved
 }
 
+async function readReplayDocument(path: string): Promise<string> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
+  try {
+    const stats = await file.stat()
+    if (!stats.isFile()) throw new Error('Replay document is not a regular file')
+    const tooLarge = () =>
+      new Error(`Replay document exceeds ${MAX_REPLAY_DOCUMENT_BYTES} bytes`)
+    if (stats.size > MAX_REPLAY_DOCUMENT_BYTES) throw tooLarge()
+    const buffer = Buffer.alloc(stats.size + 1)
+    let offset = 0
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(
+        buffer,
+        offset,
+        buffer.length - offset,
+        offset,
+      )
+      if (!bytesRead) return buffer.toString('utf8', 0, offset)
+      offset += bytesRead
+    }
+    if (offset > MAX_REPLAY_DOCUMENT_BYTES) throw tooLarge()
+    throw new Error('Replay document grew while being read')
+  } finally {
+    await file.close()
+  }
+}
+
 async function readJson(path: string): Promise<unknown> {
-  return JSON.parse(await readFile(path, 'utf8'))
+  return JSON.parse(await readReplayDocument(path))
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -25,8 +58,18 @@ function record(value: unknown): Record<string, unknown> {
 
 async function publish(path: string, data: unknown): Promise<void> {
   const tmp = `${path}.${randomUUID()}.tmp`
-  await writeFile(tmp, JSON.stringify(data), { flag: 'wx' })
-  await rename(tmp, path)
+  const file = await open(tmp, 'wx')
+  try {
+    try {
+      await file.writeFile(JSON.stringify(data))
+    } finally {
+      await file.close()
+    }
+    await rename(tmp, path)
+  } catch (error) {
+    await unlink(tmp).catch(() => undefined)
+    throw error
+  }
 }
 
 export async function replaySettings(workspace: string): Promise<{ enabled: boolean }> {
@@ -34,7 +77,9 @@ export async function replaySettings(workspace: string): Promise<{ enabled: bool
   try {
     const home = await inside(root, join(root, 'home'))
     const path = join(home, 'params.toml')
-    const params = record(parse(await readFile(await inside(root, path), 'utf8'))).params
+    const params = record(
+      parse(await readReplayDocument(await inside(root, path))),
+    ).params
     const settings = params && record(params).replay
     if (!settings) return { enabled: false }
     const enabled = record(settings).enabled
@@ -216,9 +261,13 @@ async function inspectStep(root: string, raw: unknown) {
       )
       if (Array.isArray(metrics.metrics)) entry.metrics = metrics.metrics
     } catch (error) {
-      if (error instanceof SyntaxError)
-        electronLogger.warn(`Ignoring malformed QoR metrics for ${step.name}`, error)
-      else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      if (error instanceof ReplayPathEscapeError) throw error
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        electronLogger.warn(
+          `Ignoring unreadable or malformed QoR metrics for ${step.name}`,
+          error,
+        )
+      }
     }
   }
   return entry

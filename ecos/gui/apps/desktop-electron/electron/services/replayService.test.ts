@@ -1,4 +1,13 @@
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -61,27 +70,81 @@ describe('Replay workspace boundary', () => {
     expect(await replaySettings(workspace)).toEqual({ enabled: false })
   })
 
-  it('retains a replay alongside malformed optional metrics', async () => {
-    await recording('..place')
-    await json(join(workspace, 'home/flow.json'), {
-      steps: [
-        { name: 'place', tool: 'dreamplace', directory: '..place', state: 'Success' },
-        { name: 'harden', tool: 'ecc', state: 'Success' },
-      ],
-    })
-    const analysis = join(workspace, 'harden_ecc/analysis')
-    await mkdir(analysis, { recursive: true })
-    await writeFile(join(analysis, 'qor_metrics.json'), '{')
-    const warn = vi.spyOn(electronLogger, 'warn').mockImplementation(() => {})
+  it.each(['{', 'null', '[]', 'directory'])(
+    'retains a replay alongside optional metrics containing %s',
+    async (contents) => {
+      await recording('..place')
+      await json(join(workspace, 'home/flow.json'), {
+        steps: [
+          { name: 'place', tool: 'dreamplace', directory: '..place', state: 'Success' },
+          { name: 'harden', tool: 'ecc', state: 'Success' },
+        ],
+      })
+      const analysis = join(workspace, 'harden_ecc/analysis')
+      await mkdir(analysis, { recursive: true })
+      const metrics = join(analysis, 'qor_metrics.json')
+      if (contents === 'directory') await mkdir(metrics)
+      else await writeFile(metrics, contents)
+      const warn = vi.spyOn(electronLogger, 'warn').mockImplementation(() => {})
+      try {
+        const catalog = JSON.parse(
+          await readFile(await buildReplayCatalog(workspace), 'utf8'),
+        )
+        expect(catalog.steps[1]).toMatchObject({ name: 'harden', metrics: [] })
+        expect(warn).toHaveBeenCalledOnce()
+      } finally {
+        warn.mockRestore()
+      }
+    },
+  )
+
+  it('rejects oversized settings and flow documents before parsing', async () => {
+    const flow = join(workspace, 'home/flow.json')
+    const params = join(workspace, 'home/params.toml')
+    await json(flow, { steps: [] })
+    await truncate(flow, 16 * 1024 * 1024 + 1)
+    await expect(buildReplayCatalog(workspace)).rejects.toThrow('Replay document exceeds')
+    await truncate(params, 16 * 1024 * 1024 + 1)
+    await expect(replaySettings(workspace)).rejects.toThrow('Replay document exceeds')
+  })
+
+  it('rejects optional metrics whose real path escapes the workspace', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'ecos-replay-outside-'))
     try {
-      const catalog = JSON.parse(
-        await readFile(await buildReplayCatalog(workspace), 'utf8'),
+      const metrics = join(outside, 'qor_metrics.json')
+      await json(metrics, { metrics: [] })
+      await recording()
+      await json(join(workspace, 'home/flow.json'), {
+        steps: [
+          { name: 'place', tool: 'dreamplace', state: 'Success' },
+          { name: 'harden', tool: 'ecc', state: 'Success' },
+        ],
+      })
+      const analysis = join(workspace, 'harden_ecc/analysis')
+      await mkdir(analysis, { recursive: true })
+      await symlink(metrics, join(analysis, 'qor_metrics.json'))
+      await expect(buildReplayCatalog(workspace)).rejects.toThrow(
+        'Replay path escapes Workspace',
       )
-      expect(catalog.steps[1]).toMatchObject({ name: 'harden', metrics: [] })
-      expect(warn).toHaveBeenCalledOnce()
     } finally {
-      warn.mockRestore()
+      await rm(outside, { recursive: true, force: true })
     }
+  })
+
+  it('cleans up its temporary catalog after a failed publish', async () => {
+    await recording()
+    const home = join(workspace, 'home')
+    await json(join(home, 'flow.json'), {
+      steps: [{ name: 'place', tool: 'dreamplace', state: 'Success' }],
+    })
+    await mkdir(join(home, 'replay-view.json'))
+
+    await expect(buildReplayCatalog(workspace)).rejects.toThrow(/rename/)
+    expect((await readdir(home)).sort()).toEqual([
+      'flow.json',
+      'params.toml',
+      'replay-view.json',
+    ])
   })
 
   it.each(['truncated', 'invalid timeline'])(
