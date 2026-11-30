@@ -19,8 +19,9 @@ from ecos_agent.hashing import canonical_sha256, file_sha256
 from ecos_agent.optimization.geometry_eccdb import read_eccdb_geometry
 from ecos_agent.optimization.metrics.contracts import safe_relative_ref
 
-_ECCDB = 'filler_ecc/output/design.edb'
-_MANIFEST = 'filler_ecc/output/geometry/geometry.manifest'
+_FILLER = 'filler_ecc'
+_ECCDB = 'output/design.edb'
+_MANIFEST = 'output/geometry/geometry.manifest'
 _HEADER = struct.Struct('<QIIHHIQQQQ')
 _SHAPE = struct.Struct('<QIHBBH2xIQII4i')
 _OWNER_SIZE = 40
@@ -77,20 +78,35 @@ def _checked_records(stack: ExitStack, path: Path, kind: int, record_size: int):
 
 
 def read_terminal_geometry(workspace_root: Path) -> GeometrySnapshot | None:
-    """Prefer Binary v3, returning None when neither snapshot exists."""
+    """Read the latest numbered Filler snapshot, with the unnumbered step as fallback."""
     # Reuse the terminal reader's workspace boundary without creating an import cycle.
     from ecos_agent.optimization.observations import _is_file, _safe_file, _workspace_root
 
     root = _workspace_root(workspace_root)
-    if _is_file(root, _ECCDB):
-        dbu, die, core, digest = read_eccdb_geometry(_safe_file(root, _ECCDB))
-        return GeometrySnapshot(
-            dbu_per_micron=dbu, die_bbox=die, core_bbox=core, evidence_refs=(_ECCDB,),
-            evidence_sha256=canonical_sha256({_ECCDB: digest}),
-        )
-    if not _is_file(root, _MANIFEST):
-        return None
-    manifest_path = _safe_file(root, _MANIFEST)
+    numbered = sorted(
+        (step.name for step in root.glob(f'*_{_FILLER}')
+         if re.fullmatch(rf'[0-9]+_{_FILLER}', step.name)),
+        key=lambda name: (int(name.split('_', 1)[0]), name),
+        reverse=True,
+    )
+    for step in (*numbered, _FILLER):
+        ref = f'{step}/{_ECCDB}'
+        if _is_file(root, ref):
+            dbu, die, core, digest = read_eccdb_geometry(_safe_file(root, ref))
+            return GeometrySnapshot(
+                dbu_per_micron=dbu, die_bbox=die, core_bbox=core, evidence_refs=(ref,),
+                evidence_sha256=canonical_sha256({ref: digest}),
+            )
+        manifest_ref = f'{step}/{_MANIFEST}'
+        if _is_file(root, manifest_ref):
+            return _read_legacy_geometry(root, manifest_ref)
+    return None
+
+
+def _read_legacy_geometry(root: Path, manifest_ref: str) -> GeometrySnapshot:
+    from ecos_agent.optimization.observations import _safe_file
+
+    manifest_path = _safe_file(root, manifest_ref)
     if manifest_path.stat().st_size > 65536:
         raise ValueError('geometry manifest is too large')
     entries: dict[str, str] = {}
@@ -104,13 +120,13 @@ def read_terminal_geometry(workspace_root: Path) -> GeometrySnapshot | None:
     for key in ('dbu_per_micron', 'shape_count', 'owner_count'):
         if not re.fullmatch(r'[1-9][0-9]*', entries.get(key, '')):
             raise ValueError('geometry manifest counts or units are invalid')
-    refs = [_MANIFEST]
+    refs = [manifest_ref]
     paths = []
     for key in ('shapes', 'owners'):
         relative = entries.get(key, '')
         if not safe_relative_ref(relative):
             raise ValueError('geometry binary reference is unsafe')
-        ref = f'{Path(_MANIFEST).parent.as_posix()}/{relative}'
+        ref = f'{Path(manifest_ref).parent.as_posix()}/{relative}'
         paths.append(_safe_file(root, ref))
         refs.append(ref)
     bounds = {}

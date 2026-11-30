@@ -155,6 +155,32 @@ jobs:
           ECOS_ELECTRON_DISABLE_GPU: '1'
         run: xvfb-run --auto-servernum pnpm run desktop:smoke
 
+  agent-checks:
+    name: Agent Checks
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    needs: changes
+    if: ${{ needs.changes.outputs.build == 'true' || needs.changes.outputs.ci == 'true' }}
+    defaults:
+      run:
+        working-directory: ecos/agent
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set Up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: 0.11.12
+
+      - name: Run Agent Optimization Tests
+        run: uv run --locked pytest -q tests/optimization
+
   chip-viewer-rust:
     name: Chip Viewer Rust Checks
     runs-on: ubuntu-22.04
@@ -441,7 +467,7 @@ jobs:
             cmake ninja-build tcl-dev
             libgflags-dev libgoogle-glog-dev libboost-all-dev libgtest-dev
             flex libeigen3-dev libunwind-dev libmetis-dev libgmp-dev bison
-            libhwloc-dev libcurl4-openssl-dev libtbb-dev
+            libhwloc-dev libcurl4-openssl-dev libtbb-dev libxxhash-dev libzstd-dev
             patchelf jq wget
 
       - name: Set Up Node.js

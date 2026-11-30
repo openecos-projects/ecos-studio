@@ -46,7 +46,7 @@ install-apt-deps:
 	    cmake ninja-build tcl-dev \
 	    libgflags-dev libgoogle-glog-dev libboost-all-dev libgtest-dev \
 	    flex libeigen3-dev libunwind-dev libmetis-dev libgmp-dev bison \
-	    libhwloc-dev libcurl4-openssl-dev libtbb-dev \
+	    libhwloc-dev libcurl4-openssl-dev libtbb-dev libxxhash-dev libzstd-dev \
 	    patchelf jq wget
 
 install-tools:

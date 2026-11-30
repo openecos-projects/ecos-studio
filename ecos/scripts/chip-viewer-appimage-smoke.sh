@@ -2,9 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-DEFAULT_APPIMAGE="$ROOT/ecos/gui/apps/desktop-electron/release/ECOS-Studio_0.1.0-alpha.6_x86_64.AppImage"
-
-APPIMAGE="${CHIP_VIEWER_APPIMAGE:-$DEFAULT_APPIMAGE}"
+APPIMAGE="${CHIP_VIEWER_APPIMAGE:-}"
 OUT_DIR="${CHIP_VIEWER_APPIMAGE_SMOKE_OUT:-/tmp/chip_viewer_appimage_smoke}"
 DRY_RUN=false
 
@@ -70,6 +68,11 @@ while [ "$#" -gt 0 ]; do
 done
 
 LIST_REPORT="$OUT_DIR/appimage-files.txt"
+
+if [ -z "$APPIMAGE" ]; then
+  version="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])' < "$ROOT/ecos/gui/package.json")"
+  APPIMAGE="$ROOT/ecos/gui/apps/desktop-electron/release/ECOS-Studio_${version}_x86_64.AppImage"
+fi
 
 if [ "$DRY_RUN" = true ]; then
   echo "$APPIMAGE --appimage-offset"

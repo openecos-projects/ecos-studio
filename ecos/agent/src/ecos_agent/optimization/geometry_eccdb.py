@@ -7,6 +7,8 @@ from pathlib import Path
 import struct
 import zlib
 
+import zstandard
+
 _HEADER = struct.Struct('<8s4H5Q2I')  # BinaryV3FileHeader, 64 bytes
 _CHUNK = struct.Struct('<IHHBBHIQQQ')  # BinaryV3ChunkEntry, 40 bytes
 _DESIGN_GLOBAL = 0x0006
@@ -62,10 +64,6 @@ def _decode_global(payload: memoryview, codec: int, raw_size: int) -> bytes:
             raise ValueError('EccDB DesignGlobalPod Zlib stream or size is invalid')
         return raw
     if codec == 1:
-        try:
-            import zstandard
-        except ImportError as exc:
-            raise ValueError('EccDB DesignGlobalPod has unsupported codec Zstd (1)') from exc
         try:
             content_size = zstandard.frame_content_size(payload)
             if content_size not in (raw_size, zstandard.CONTENTSIZE_UNKNOWN, -1):

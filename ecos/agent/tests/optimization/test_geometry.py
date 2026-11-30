@@ -5,6 +5,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+import zstandard
 
 from ecos_agent.hashing import canonical_sha256, file_sha256
 from ecos_agent.optimization.geometry import read_terminal_geometry, validate_fixed_geometry
@@ -14,8 +15,8 @@ SHAPE = struct.Struct('<QIHBBH2xIQII4i')
 OWNER = struct.Struct('<BBH4xQIIIII4x')
 
 
-def write_snapshot(root: Path, *, die=(0, 0, 1000, 1000), core=(100, 100, 900, 900), dbu=1000):
-    directory = root / 'filler_ecc/output/geometry'
+def write_snapshot(root: Path, *, die=(0, 0, 1000, 1000), core=(100, 100, 900, 900), dbu=1000, step='filler_ecc'):
+    directory = root / step / 'output/geometry'
     directory.mkdir(parents=True, exist_ok=True)
     for name, kind, record, values in (
         ('shapes', 2, SHAPE, [SHAPE.pack(i + 1, 1, 0, 3, 1, 0, i, 0, 0, 0, *bbox) for i, bbox in enumerate((die, core))]),
@@ -108,7 +109,12 @@ def eccdb_snapshot(*, codec=0, core=(100, 100, 900, 900), chunk_type=6, raw_size
     # followed by 32 category counts and four uint64 totals.
     raw = struct.pack('<IIii8i32I4Q', 1, 2, 1000, 5, -10, -20, 1000, 1000, *core, *range(36))
     raw = raw[:raw_size].ljust(raw_size, b'\xa5')
-    stored = zlib.compress(raw) if codec == 2 else raw
+    if codec == 1:
+        stored = zstandard.ZstdCompressor().compress(raw)
+    elif codec == 2:
+        stored = zlib.compress(raw)
+    else:
+        stored = raw
     toc = (64 + len(stored) + 7) & ~7
     header = struct.pack('<8s4H5QI', b'ECCDB\x03\x00\x00', 3, 0, 4, 1, 0, 0, 0, 0, toc, 1)
     entry = struct.pack(
@@ -118,14 +124,14 @@ def eccdb_snapshot(*, codec=0, core=(100, 100, 900, 900), chunk_type=6, raw_size
     return bytearray(header + struct.pack('<I', crc32(header)) + stored + bytes(toc - 64 - len(stored)) + entry)
 
 
-def write_eccdb(root, data):
-    path = root / ECCDB_REF
+def write_eccdb(root, data, *, step='filler_ecc'):
+    path = root / step / 'output/design.edb'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return path
 
 
-@pytest.mark.parametrize('codec', [0, 2], ids=['None', 'Zlib'])
+@pytest.mark.parametrize('codec', [0, 1, 2], ids=['None', 'Zstd', 'Zlib'])
 @pytest.mark.parametrize('raw_size', [208, 224])
 def test_binary_v3_geometry(tmp_path, codec, raw_size):
     path = write_eccdb(tmp_path, eccdb_snapshot(codec=codec, raw_size=raw_size))
@@ -141,7 +147,7 @@ def test_binary_v3_geometry(tmp_path, codec, raw_size):
     validate_fixed_geometry(geometry, changed)
 
 
-@pytest.mark.parametrize('codec', [0, 2], ids=['None', 'Zlib'])
+@pytest.mark.parametrize('codec', [0, 1, 2], ids=['None', 'Zstd', 'Zlib'])
 def test_binary_v3_rejects_short_design_global(tmp_path, codec):
     write_eccdb(tmp_path, eccdb_snapshot(codec=codec, raw_size=207))
     with pytest.raises(ValueError, match='DesignGlobalPod schema or size'):
@@ -224,21 +230,25 @@ def test_invalid_binary_v3_evidence_fails_closed(tmp_path, mutation, message):
         read_terminal_geometry(tmp_path)
 
 
-def test_binary_v3_zstd_if_installed(tmp_path):
-    try:
-        import zstandard
-    except ImportError:
-        write_eccdb(tmp_path, eccdb_snapshot(codec=1))
-        with pytest.raises(ValueError, match='unsupported codec Zstd'):
-            read_terminal_geometry(tmp_path)
-        return
+def test_numbered_filler_binary_preferred(tmp_path):
+    write_eccdb(tmp_path, eccdb_snapshot())
+    write_eccdb(tmp_path, eccdb_snapshot(), step='9_filler_ecc')
+    path = write_eccdb(
+        tmp_path, eccdb_snapshot(codec=1, core=(110, 110, 890, 890)), step='12_filler_ecc',
+    )
+    geometry = read_terminal_geometry(tmp_path)
+    ref = path.relative_to(tmp_path).as_posix()
+    assert geometry.core_bbox == (110, 110, 890, 890)
+    assert geometry.evidence_refs == (ref,)
+    assert geometry.evidence_sha256 == canonical_sha256({ref: file_sha256(path)})
 
-    uncompressed = eccdb_snapshot()
-    stored = zstandard.ZstdCompressor().compress(uncompressed[64:272])
-    toc = (64 + len(stored) + 7) & ~7
-    header = uncompressed[:64]
-    struct.pack_into('<Q', header, 48, toc)
-    struct.pack_into('<I', header, 60, crc32(header[:60]))
-    entry = struct.pack('<IHHBBHIQQQ', 6, 1, 0, 1, 0, 208, crc32(stored), 64, len(stored), 208)
-    write_eccdb(tmp_path, header + stored + bytes(toc - 64 - len(stored)) + entry)
-    assert read_terminal_geometry(tmp_path).core_bbox == (100, 100, 900, 900)
+
+def test_numbered_filler_legacy_fallback(tmp_path):
+    write_eccdb(tmp_path, eccdb_snapshot())
+    directory = write_snapshot(tmp_path, dbu=2000, step='12_filler_ecc')
+    geometry = read_terminal_geometry(tmp_path)
+    assert geometry.dbu_per_micron == 2000
+    assert geometry.evidence_refs == tuple(
+        (directory / name).relative_to(tmp_path).as_posix()
+        for name in ('geometry.manifest', 'shapes.bin', 'owners.bin')
+    )
