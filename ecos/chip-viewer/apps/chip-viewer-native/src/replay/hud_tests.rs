@@ -161,3 +161,62 @@ fn drawer_renders_stage_results_before_deduplicated_flow_kpis() {
     assert!(!labels(&output).any(|label| names.contains(&label)));
     assert!(labels(&output).any(|label| label == "Awaiting recorded stage results"));
 }
+
+#[test]
+fn harden_signoff_hides_2d_caption_and_disables_panel_controls() {
+    let fixture = Fixture::new();
+    let mut app = stage_app(&fixture, "harden");
+    app.select(0, app.total, true);
+    app.finish_loading_for_test();
+    app.dashboard = Some(Default::default());
+    assert!(app.show_harden_signoff());
+    let initial = app.drawer_open;
+    let ctx = egui::Context::default();
+    let mut draw = |raw| {
+        ctx.run(raw, |ctx| {
+            app.keyboard_shortcuts(ctx);
+            app.command_header(ctx);
+            egui::CentralPanel::default().show(ctx, |ui| app.main_views(ui));
+        })
+    };
+    let output = draw(input(1280.0));
+    assert!(!labels(&output).any(|label| matches!(label, "harden / RESULT" | "Completed result")));
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            Shape::Text(text) if text.galley.text() == "Panel" => {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+        .expect("Panel button");
+    let mut raw = input(1280.0);
+    raw.events.extend([
+        Event::PointerMoved(pos),
+        Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    let _ = draw(raw);
+    assert_eq!(app.drawer_open, initial);
+    let mut raw = input(1280.0);
+    raw.events.push(Event::Key {
+        key: Key::P,
+        physical_key: Some(Key::P),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    let _ = ctx.run(raw, |ctx| app.keyboard_shortcuts(ctx));
+    assert_eq!(app.drawer_open, initial);
+}

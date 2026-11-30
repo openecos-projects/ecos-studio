@@ -66,7 +66,7 @@ impl ReplayApp {
             |ui| super::console_style::heading(ui, "2D LAYOUT"),
         );
         let rect = ui.available_rect_before_wrap();
-        let hud = Some(self.paint_caption(ui, rect));
+        let hud = (!self.show_harden_signoff()).then(|| self.paint_caption(ui, rect));
         self.canvas(ui, hud);
     }
     pub(super) fn clock_dock(&mut self, ui: &mut egui::Ui) {

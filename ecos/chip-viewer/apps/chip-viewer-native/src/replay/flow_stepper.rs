@@ -347,7 +347,11 @@ impl ReplayApp {
         {
             self.fit_views();
         }
-        if pill(ui, "Panel", TEXT, self.drawer_open)
+        if ui
+            .add_enabled_ui(!self.show_harden_signoff(), |ui| {
+                pill(ui, "Panel", TEXT, self.drawer_open)
+            })
+            .inner
             .on_hover_text("Toggle Live Telemetry (P)")
             .clicked()
         {

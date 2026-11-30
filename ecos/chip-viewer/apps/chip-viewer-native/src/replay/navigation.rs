@@ -88,7 +88,7 @@ impl ReplayApp {
                 Key::Num1 => self.set_view_mode(ViewMode::TwoD),
                 Key::Num2 => self.set_view_mode(ViewMode::Split),
                 Key::Num3 => self.set_view_mode(ViewMode::ThreeD),
-                Key::P => self.drawer_open = !self.drawer_open,
+                Key::P if !self.show_harden_signoff() => self.drawer_open = !self.drawer_open,
                 Key::L => self.log_expanded = !self.log_expanded,
                 Key::R => self.restart_step(),
                 Key::Escape => {
