@@ -2309,7 +2309,7 @@ describe('ChipViewerService', () => {
       'Chip viewer failed to launch: native viewer exited during startup',
     )
     expect(message).toContain(`Viewer binary: ${devBinaries.viewer}`)
-    expect(message).toContain(`Manifest: ${GEOMETRY_MANIFEST}`)
+    expect(message).toContain(`Snapshot: ${GEOMETRY_MANIFEST}`)
     expect(message).toContain('stdout log: /viewer-logs/')
     expect(message).toContain('stderr log: /viewer-logs/')
     expect(child.unref).not.toHaveBeenCalled()
@@ -4546,6 +4546,7 @@ describe('ChipViewerService Binary v3 snapshots', () => {
 
   it.each([
     { codec: 0, label: 'None' },
+    { codec: 1, label: 'Zstd' },
     { codec: 2, label: 'Zlib' },
   ])(
     'stages Binary v3 macros and standard-cell area from $label chunks without masters TSV or DEF',
@@ -4584,9 +4585,9 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     },
   )
 
-  it('falls back to an external DEF when the instance table uses Zstd', async () => {
+  it('falls back to an external DEF when the instance table uses an unsupported codec', async () => {
     const { projectPath, step, service, defPath, writeTextFile } = await prepareWorkspace(
-      eccdbSnapshot({ codec: 1, codecFor: 0x0008 }),
+      eccdbSnapshot({ codec: 3, codecFor: 0x0008 }),
     )
     await writeFile(
       defPath,
@@ -4610,9 +4611,9 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     })
   })
 
-  it('falls back to a schema-1 JSON export when the master table uses Zstd', async () => {
+  it('falls back to a schema-1 JSON export when the master table uses an unsupported codec', async () => {
     const { projectPath, step, service, output, writeTextFile } = await prepareWorkspace(
-      eccdbSnapshot({ codec: 1, codecFor: 0x0005 }),
+      eccdbSnapshot({ codec: 3, codecFor: 0x0005 }),
     )
     const manifest = {
       schema: 1,

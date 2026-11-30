@@ -1,7 +1,9 @@
 import {
   DEF_TO_R_ORIENT,
+  macroCoordinateToDbu,
   type DefComponents,
   type MacroStagingManifest,
+  type SavedMacroPlacementEntry,
 } from './chipViewerMacroStaging'
 
 function object(value: unknown): Record<string, unknown> {
@@ -35,7 +37,10 @@ function name(value: unknown): string {
 }
 
 /** A schema-1 output/macro-staging.json can supply macro data for unsupported EccDB codecs. */
-export function parseExportedMacroStaging(raw: string): {
+export function parseExportedMacroStaging(
+  raw: string,
+  savedPlacements: readonly SavedMacroPlacementEntry[] = [],
+): {
   defComponents: DefComponents
   manifest: MacroStagingManifest
 } {
@@ -56,6 +61,9 @@ export function parseExportedMacroStaging(raw: string): {
   }
   const defComponents: DefComponents = { dbuPerMicron, dieArea, components: [] }
   const names = new Set<string>()
+  const placements = new Map(
+    savedPlacements.map((placement) => [placement.instance, placement]),
+  )
   const macros = source.macros.map((record: unknown) => {
     const macro = object(record)
     const instance = name(macro.name)
@@ -77,20 +85,27 @@ export function parseExportedMacroStaging(raw: string): {
       x,
       y,
     })
-    const saved =
+    const exported =
       macro.savedPlacement === undefined ? undefined : object(macro.savedPlacement)
+    const saved = macro.placed ? undefined : placements.get(instance)
+    const savedPlacement = exported
+      ? { xDbu: coordinate(exported.xDbu), yDbu: coordinate(exported.yDbu) }
+      : undefined
     return {
       name: instance,
       master,
-      orient: orientation[1],
+      orient: saved?.orientation ?? orientation[1],
       placed: macro.placed,
       xDbu: x,
       yDbu: y,
       widthDbu: integer(macro.widthDbu, 1),
       heightDbu: integer(macro.heightDbu, 1),
       savedPlacement: saved
-        ? { xDbu: coordinate(saved.xDbu), yDbu: coordinate(saved.yDbu) }
-        : undefined,
+        ? {
+            xDbu: macroCoordinateToDbu(saved.x, dbuPerMicron, instance, 'x'),
+            yDbu: macroCoordinateToDbu(saved.y, dbuPerMicron, instance, 'y'),
+          }
+        : savedPlacement,
     }
   })
   const stdcells =

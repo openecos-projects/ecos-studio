@@ -2,7 +2,7 @@ import { constants as bufferConstants } from 'node:buffer'
 import { open, readdir, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { crc32, inflate } from 'node:zlib'
+import * as zlib from 'node:zlib'
 import type { BlockMaster, DefComponents } from './chipViewerMacroStaging'
 import { isPathWithinRoot } from './pathScope'
 
@@ -18,7 +18,7 @@ const INSTANCES = 0x0008
 const RENDER = 0x000c
 const DRC = 0x000e
 const DEF_ORIENTATIONS = ['N', 'S', 'E', 'W', 'FN', 'FS', 'FE', 'FW']
-const inflateChunk = promisify(inflate)
+const inflateChunk = promisify(zlib.inflate)
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 interface Chunk {
@@ -101,7 +101,7 @@ async function readToc(file: FileHandle): Promise<Map<number, Chunk>> {
   if (!header.subarray(0, 8).equals(MAGIC) || header.readUInt16LE(8) !== 3) {
     throw new Error('EccDB Binary v3 header magic or version is invalid')
   }
-  if (crc32(header.subarray(0, 60)) !== header.readUInt32LE(60)) {
+  if (zlib.crc32(header.subarray(0, 60)) !== header.readUInt32LE(60)) {
     throw new Error('EccDB Binary v3 header CRC32 mismatch')
   }
   const toc = header.readBigUInt64LE(48)
@@ -182,10 +182,14 @@ async function readChunk(
       `EccDB macro staging chunk 0x${kind.toString(16)} is unavailable`,
     )
   }
-  if (entry.codec !== 0 && entry.codec !== 2) {
-    const codec = entry.codec === 1 ? 'Zstd' : String(entry.codec)
+  if (entry.codec === 1 && typeof zlib.zstdDecompressSync !== 'function') {
     throw new EccdbMacroSourceUnavailable(
-      `EccDB macro staging does not decode ${codec} chunks`,
+      'EccDB Zstd chunks require a Node.js runtime with Zstd support',
+    )
+  }
+  if (entry.codec > 2) {
+    throw new EccdbMacroSourceUnavailable(
+      `EccDB macro staging does not decode codec ${entry.codec} chunks`,
     )
   }
   if (
@@ -196,9 +200,13 @@ async function readChunk(
     throw new Error('EccDB macro staging chunk size is invalid')
   }
   const stored = await readExactly(file, entry.storedSize, entry.offset)
-  if (crc32(stored) !== entry.checksum) throw new Error('EccDB chunk CRC32 mismatch')
+  if (zlib.crc32(stored) !== entry.checksum) throw new Error('EccDB chunk CRC32 mismatch')
   if (entry.codec === 0) return stored
-  const raw = await inflateChunk(stored, { maxOutputLength: Number(entry.rawSize) })
+  const options = { maxOutputLength: Number(entry.rawSize) }
+  const raw =
+    entry.codec === 1
+      ? zlib.zstdDecompressSync(stored, options)
+      : await inflateChunk(stored, options)
   if (BigInt(raw.length) !== entry.rawSize)
     throw new Error('EccDB chunk raw size does not match')
   return raw
@@ -261,7 +269,11 @@ export async function readEccdbMacroSource(
       if (type >= 4 && type <= 6) {
         if (widthDbu <= 0 || heightDbu <= 0)
           throw new Error(`EccDB block master ${name} has invalid dimensions`)
-        blockMasters.set(name, { widthDbu, heightDbu, symmetry: '' })
+        const bits = masterBytes.readUInt32LE(row + 48) >>> 8
+        const symmetry = ['X', 'Y', 'R90']
+          .filter((_, index) => (bits & (1 << index)) !== 0)
+          .join(' ')
+        blockMasters.set(name, { widthDbu, heightDbu, symmetry })
       } else if (type >= 14 && type <= 20) {
         if (widthDbu < 0 || heightDbu < 0)
           throw new Error(`EccDB standard cell ${name} has invalid dimensions`)
