@@ -1,6 +1,6 @@
 //! Versioned, sampled physical-bounds replay contract. No synthetic frames.
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 pub const SCHEMA: &str = "ecos.replay.v1";
@@ -186,8 +186,13 @@ impl Scene {
         if delta.checkpoint && !delta.translate.is_empty() {
             return Err("Checkpoint cannot contain translations");
         }
+        let removals = if delta.translate.is_empty() || delta.remove.is_empty() {
+            HashSet::new()
+        } else {
+            delta.remove.iter().map(String::as_str).collect()
+        };
         for (id, [dx, dy]) in &delta.translate {
-            if delta.upsert.contains_key(id) || delta.remove.contains(id) {
+            if delta.upsert.contains_key(id) || removals.contains(id.as_str()) {
                 return Err("Conflicting Replay translation");
             }
             let object = self
@@ -318,6 +323,26 @@ mod tests {
             restored: Default::default(),
         }
     }
+    #[test]
+    fn translation_checks_removal_conflicts_without_mutating_the_scene() {
+        let mut scene = Scene::default();
+        scene.apply(delta(0, true, 0)).unwrap();
+        let before = scene.clone();
+        let mut update = delta(1, false, 0);
+        update.upsert = Default::default();
+        update.translate.insert("a".into(), [1, 0]);
+        update.remove = (0..1000).map(|i| format!("removed:{i}")).collect();
+        update.remove.push("a".into());
+        assert_eq!(
+            scene.apply(update.clone()),
+            Err("Conflicting Replay translation")
+        );
+        assert_eq!(scene, before);
+        update.remove.pop();
+        scene.apply(update).unwrap();
+        assert_eq!(scene.objects["a"].bbox, [1, 0, 11, 10]);
+    }
+
     #[test]
     fn incremental_state_matches_full_frames_and_resets_at_checkpoints() {
         use serde_json::json;
