@@ -181,12 +181,14 @@ const primevueStubs = {
 
 describe('NewProjectWizard behavior', () => {
   it.each([true, false])(
-    'preserves execution mode %s across Flow Setup edits',
+    'preserves execution mode %s across Flow Setup edits and submission',
     async (mode) => {
       const wrapper = mount(NewProjectWizard, {
         props: {
           initialConfig: {
             standaloneWorkspace: true,
+            rtl_list: ['/rtl/gcd.v'],
+            parameters: { design: 'gcd', clock: 'clk' },
             flow_config: {
               start_step: 'Synthesis',
               end_step: 'Harden',
@@ -206,6 +208,7 @@ describe('NewProjectWizard behavior', () => {
       await flushPromises()
       const wizard = wrapper.vm as unknown as {
         currentStep: number
+        steps: unknown[]
         config: {
           flow_config: { step_subprocess?: boolean }
           parameters: Record<string, unknown>
@@ -220,6 +223,20 @@ describe('NewProjectWizard behavior', () => {
       await wrapper.get('[data-flow-step-card="postFloorplan"] button').trigger('click')
       expect(wizard.config.flow_config.step_subprocess).toBe(!mode)
       expect(wizard.config.parameters).not.toHaveProperty('step_subprocess')
+      wizard.currentStep = wizard.steps.length
+      await flushPromises()
+      const submit = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Create Workspace')
+      expect(submit?.attributes('disabled')).toBeUndefined()
+      await submit?.trigger('click')
+      expect(wrapper.emitted('create')).toEqual([
+        [
+          expect.objectContaining({
+            flow_config: expect.objectContaining({ step_subprocess: !mode }),
+          }),
+        ],
+      ])
       wrapper.unmount()
     },
   )

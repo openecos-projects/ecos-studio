@@ -4726,6 +4726,7 @@ function createConfig(): WorkspaceConfig {
   return {
     ...config.value,
     flow_config: {
+      ...config.value.flow_config,
       start_step: stepId(flowStartStep.value),
       end_step: stepId(flowEndStep.value),
       steps: selectedFlowSteps.value.map(stepId),
