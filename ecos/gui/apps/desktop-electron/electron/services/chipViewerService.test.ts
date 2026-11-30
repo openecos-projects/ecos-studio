@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { access } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { WorkspaceStepInfoResult } from '@ecos-studio/shared'
@@ -832,32 +833,60 @@ describe('ChipViewerService', () => {
     expect(spawnProcess).not.toHaveBeenCalled()
   })
 
-  it('passes the current step feature directory when map data may be available', async () => {
-    const devBinaries = devChipViewerPaths()
-    const { service, spawnProcess } = createService({
-      existingPaths: [
-        devBinaries.cargoManifest,
-        devBinaries.viewer,
-        GEOMETRY_MANIFEST,
-        MAP_ROOT_PATH,
-      ],
-      files: {},
-    })
-
-    await service.open({
-      projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
-    })
-
-    expect(spawnProcess).toHaveBeenCalledWith(
-      devBinaries.viewer,
-      ['--manifest', GEOMETRY_MANIFEST, '--mode', 'view', '--map-root', MAP_ROOT_PATH],
-      expect.objectContaining({
-        detached: true,
-        stdio: ['ignore', expect.any(Number), expect.any(Number)],
-      }),
-    )
-  })
+  it.each([
+    { name: 'power_map', directory: true, passesMapRoot: true },
+    { name: 'ir_drop.json', directory: false, passesMapRoot: true },
+    { name: 'layout.csv', directory: false, passesMapRoot: true },
+    { name: 'powerAnalysis.step.json', directory: false, passesMapRoot: false },
+    { name: 'power_map', directory: false, passesMapRoot: false },
+  ])(
+    'scopes the map root to real map data ($name, directory: $directory)',
+    async ({ name, directory, passesMapRoot }) => {
+      const projectPath = await mkdtemp(join(tmpdir(), 'ecos-viewer-maps-'))
+      try {
+        const stepDirectory = join(projectPath, 'powerAnalysis_ecc')
+        const feature = join(stepDirectory, 'feature')
+        const manifest = join(stepDirectory, 'output/geometry/geometry.manifest')
+        await mkdir(feature, { recursive: true })
+        const entry = join(feature, name)
+        if (directory) await mkdir(entry)
+        else await writeFile(entry, '')
+        const { cargoManifest, viewer } = devChipViewerPaths()
+        const { service, spawnProcess } = createService({
+          existingPaths: [
+            cargoManifest,
+            viewer,
+            ...DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
+              path.replace(GEOMETRY_DIR, join(stepDirectory, 'output/geometry')),
+            ),
+          ],
+          files: { [manifest]: geometryManifest() },
+          stepInfoResult: {
+            id: 'layout',
+            info: { geometryManifest: manifest },
+            message: [],
+            missing: [],
+            response: 'available',
+            step: 'powerAnalysis',
+          },
+        })
+        await service.open({ projectPath, step: 'powerAnalysis' })
+        expect(spawnProcess).toHaveBeenCalledWith(
+          viewer,
+          [
+            '--manifest',
+            manifest,
+            '--mode',
+            'view',
+            ...(passesMapRoot ? ['--map-root', feature] : []),
+          ],
+          expect.anything(),
+        )
+      } finally {
+        await rm(projectPath, { force: true, recursive: true })
+      }
+    },
+  )
 
   it('passes the LVS anomaly report for the LVS stage', async () => {
     const devBinaries = devChipViewerPaths()
@@ -937,8 +966,6 @@ describe('ChipViewerService', () => {
         GEOMETRY_MANIFEST,
         '--mode',
         'view',
-        '--map-root',
-        MAP_ROOT_PATH,
         '--sta-feature-dir',
         MAP_ROOT_PATH,
       ],
@@ -967,7 +994,7 @@ describe('ChipViewerService', () => {
     })
 
     const viewerArgs = vi.mocked(spawnProcess).mock.calls[0]?.[1]
-    expect(viewerArgs).toContain('--map-root')
+    expect(viewerArgs).not.toContain('--map-root')
     expect(viewerArgs).not.toContain('--sta-feature-dir')
   })
 

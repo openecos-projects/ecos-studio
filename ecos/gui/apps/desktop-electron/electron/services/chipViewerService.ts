@@ -10,7 +10,7 @@ import {
   type FSWatcher,
   watch as watchFsDirectoryCallback,
 } from 'node:fs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   type ChipViewerOpenRequest,
@@ -535,6 +535,15 @@ function geometryDeltaMessage(geometryDelta: Record<string, unknown>): string {
 
 function isPathInside(rootPath: string, targetPath: string): boolean {
   return isPathWithinRoot(targetPath, rootPath)
+}
+
+async function hasStepMapData(directory: string): Promise<boolean> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+  return entries.some((entry) =>
+    entry.isDirectory()
+      ? entry.name.toLowerCase().endsWith('_map')
+      : entry.isFile() && ['ir_drop.json', 'layout.csv'].includes(entry.name),
+  )
 }
 
 function readStringInfo(result: WorkspaceStepInfoResult, key: string): string | null {
@@ -1149,7 +1158,7 @@ export class ChipViewerService {
       imagePath: imagePath ?? '',
       lvsDataPath: isLvsStep && this.fileExists(lvsDataPath) ? lvsDataPath : undefined,
       manifestPath: manifestPath!,
-      mapRootPath: this.fileExists(mapRootPath) ? mapRootPath : undefined,
+      mapRootPath: (await hasStepMapData(mapRootPath)) ? mapRootPath : undefined,
       staFeatureDirPath:
         isStaStep && this.fileExists(staFeatureDirPath) ? staFeatureDirPath : undefined,
       workspaceStepDirectory,
