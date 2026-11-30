@@ -54,7 +54,17 @@ fn result_hold_and_late_overlay_share_a_continuous_fade() {
     let target = for_phase("routing", "detailed_route", Some([400.0, 800.0]));
     let opaque = Style::default();
     let ir = for_result_overlay(Some("ir"), false, false);
-    let sample = |kind, elapsed| result_transition(target, kind, false, false, elapsed, 1.4);
+    let early = std::cell::Cell::default();
+    let sample = |kind, elapsed| {
+        result_transition(
+            target,
+            opaque,
+            for_result_overlay(kind, false, false),
+            elapsed,
+            1.4,
+            &early,
+        )
+    };
     assert_eq!(sample(None, 0.0), Transition::between(target, opaque, 0.0));
     assert_eq!(sample(None, 1.39), Transition::between(target, opaque, 1.0));
     assert_eq!(
@@ -69,6 +79,36 @@ fn result_hold_and_late_overlay_share_a_continuous_fade() {
         sample(Some("ir"), 2.0),
         Transition::between(opaque, ir, 1.0)
     );
+}
+
+#[test]
+fn an_already_active_overlay_does_not_restore_opaque_layers_at_result_hold() {
+    let opaque = Style::default();
+    let mut power = GpuShapeInstance3d::zeroed();
+    power._pad[1] = 3;
+    for overlay in [
+        for_result_overlay(Some("power"), false, false),
+        for_result_overlay(None, true, false),
+    ] {
+        for hold in [0.2, 1.4] {
+            let early = std::cell::Cell::default();
+            let mut previous = 1.0;
+            for tick in 0..=1800 {
+                let elapsed = f64::from(tick) / 1000.0;
+                let opacity = result_transition(opaque, opaque, overlay, elapsed, hold, &early)
+                    .coverage(&power);
+                assert!(
+                    opacity <= previous + 1e-6,
+                    "coverage increased at {elapsed} (hold {hold})"
+                );
+                if elapsed == hold {
+                    assert!(opacity < 1.0);
+                }
+                previous = opacity;
+            }
+            assert!((previous - overlay.classes[3]).abs() < 1e-6);
+        }
+    }
 }
 
 #[test]

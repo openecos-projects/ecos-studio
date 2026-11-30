@@ -145,15 +145,17 @@ fn band_for_label(metadata: &Metadata, label: &str) -> Option<[f32; 2]> {
 
 fn result_transition(
     target: Style,
-    view_kind: Option<&str>,
-    has_map: bool,
-    has_clock: bool,
+    base: Style,
+    result: Style,
     elapsed: f64,
     result_hold: f64,
+    early_overlay: &std::cell::Cell<bool>,
 ) -> Transition {
-    let base = for_result_overlay(None, false, has_clock);
-    let result = for_result_overlay(view_kind, has_map, has_clock);
-    if result != base && elapsed >= result_hold {
+    if result == base {
+        early_overlay.set(false);
+    } else if elapsed < result_hold {
+        early_overlay.set(true);
+    } else if !early_overlay.get() {
         let start = result_hold.max(0.45);
         if elapsed >= start {
             return Transition::between(base, result, ((elapsed - start) / 0.45) as f32);
@@ -214,6 +216,9 @@ pub fn routing_layers(record: &Recording) -> anyhow::Result<Vec<RoutingLayer>> {
 
 impl ReplayApp {
     pub(super) fn layer_transition(&self) -> Transition {
+        if !self.complete || self.completion_node_selected {
+            self.early_result_overlay.set(false);
+        }
         if !self.view3d.auto_layers || self.completion_node_selected {
             return Transition::default();
         }
@@ -253,13 +258,19 @@ impl ReplayApp {
         let local = self.position - self.starts[self.step];
         if self.complete {
             let plan = &self.plans[self.step];
-            return result_transition(
-                target,
+            let has_clock = self.clock_overlay.len() > 0 && self.clock_progress().is_some();
+            let result = for_result_overlay(
                 self.analysis.selected_description().map(|(kind, _)| kind),
                 self.maps.selected.is_some(),
-                self.clock_overlay.len() > 0 && self.clock_progress().is_some(),
+                has_clock,
+            );
+            return result_transition(
+                target,
+                for_result_overlay(None, false, has_clock),
+                result,
                 local - plan.process_seconds,
                 plan.result_hold(),
+                &self.early_result_overlay,
             );
         }
         if self.camera_exact {

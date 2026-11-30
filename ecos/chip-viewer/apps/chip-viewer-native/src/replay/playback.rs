@@ -135,6 +135,7 @@ impl ReplayApp {
             self.active_clip = None;
             self.clock_load = None;
             self.pending = None;
+            self.early_result_overlay.set(false);
             self.step = step;
             self.clock_compare_view = Default::default();
             #[cfg(test)]
