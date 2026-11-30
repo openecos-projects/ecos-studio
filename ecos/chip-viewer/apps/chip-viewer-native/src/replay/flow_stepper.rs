@@ -98,6 +98,10 @@ pub(super) fn stage_name(name: &str) -> String {
     .into()
 }
 
+const DESIGN_BADGES_WIDTH: f32 = 420.0;
+const COMMAND_CONTROLS_WIDTH: f32 = 425.0;
+const HEADER_GAP: f32 = 10.0;
+
 impl ReplayApp {
     pub(super) fn jump_to_step(&mut self, step: usize) {
         self.playing = false;
@@ -115,22 +119,41 @@ impl ReplayApp {
                     stage_name(&self.catalog.steps[self.step].name)
                 );
                 let chapter = self.chapters[self.step];
-                let wide = ui.available_width() >= 1320.0;
+                let chapter_width = self.chapter_width(ui);
+                let wide = ui.available_width()
+                    >= DESIGN_BADGES_WIDTH
+                        + chapter_width
+                        + COMMAND_CONTROLS_WIDTH
+                        + 2.0 * HEADER_GAP;
                 if wide {
                     let (row, _) = ui.allocate_exact_size(
                         vec2(ui.available_width(), 24.0),
                         egui::Sense::hover(),
                     );
+                    let left_bounds = Rect::from_min_max(
+                        row.min,
+                        pos2(row.left() + DESIGN_BADGES_WIDTH, row.bottom()),
+                    );
                     let mut left = ui.new_child(
                         UiBuilder::new()
-                            .max_rect(row)
+                            .max_rect(left_bounds)
                             .layout(Layout::left_to_right(Align::Center)),
                     );
                     self.design_badges(&mut left, &stage, chapter.color());
 
-                    let width = self.chapter_width(ui);
-                    let start = (row.center().x - width / 2.0).max(left.min_rect().right() + 14.0);
-                    let center = Rect::from_min_max(pos2(start, row.top()), row.max);
+                    let controls = Rect::from_min_max(
+                        pos2(row.right() - COMMAND_CONTROLS_WIDTH, row.top()),
+                        row.max,
+                    );
+                    let start = (row.center().x - chapter_width / 2.0).clamp(
+                        left_bounds.right() + HEADER_GAP,
+                        (controls.left() - HEADER_GAP - chapter_width)
+                            .max(left_bounds.right() + HEADER_GAP),
+                    );
+                    let center = Rect::from_min_max(
+                        pos2(start, row.top()),
+                        pos2(controls.left() - HEADER_GAP, row.bottom()),
+                    );
                     let mut ribbon = ui.new_child(
                         UiBuilder::new()
                             .max_rect(center)
@@ -138,8 +161,6 @@ impl ReplayApp {
                     );
                     self.chapter_controls(&mut ribbon);
 
-                    let controls =
-                        Rect::from_min_max(pos2(row.right() - 360.0, row.top()), row.max);
                     let mut right = ui.new_child(
                         UiBuilder::new()
                             .max_rect(controls)
@@ -359,6 +380,97 @@ fn chapter_label(index: usize, chapter: Chapter) -> String {
 mod tests {
     use super::*;
     use crate::replay::data::Step;
+
+    #[test]
+    fn header_chapters_and_command_controls_fit_at_breakpoints() {
+        use crate::replay::data::tests::Fixture;
+        let fixture = Fixture::new();
+        fixture.write(
+            "catalog.json",
+            serde_json::json!({
+                "schema":"ecos.replay.catalog.v1", "workspace":fixture.0,
+                "steps": (["synthesis", "pre_floorplan", "placement", "cts", "routing", "harden"]
+                    .map(|name| serde_json::json!({"name":name, "seconds":1.0, "reason":"", "metrics":[], "nodes":[]})))
+            }),
+        );
+        let mut app = ReplayApp::open(&fixture.0.join("catalog.json")).unwrap();
+        let mut saw_one_row = false;
+        let mut saw_wrapped = false;
+        for (width, height) in [
+            (1280.0, 720.0),
+            (1320.0, 800.0),
+            (1440.0, 900.0),
+            (1600.0, 960.0),
+        ] {
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, height));
+            let ctx = egui::Context::default();
+            let mut draw = || {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ctx| app.command_header(ctx),
+                )
+            };
+            let _ = draw(); // Let the top panel measure its height.
+            let output = draw();
+            let labels = [
+                "ECOS REPLAY",
+                "01 RTL",
+                "02 Floorplan",
+                "03 Placement",
+                "04 Clock & Opt",
+                "05 Routing",
+                "06 Signoff",
+                "Cinema",
+                "Inspect",
+                "2D",
+                "Split",
+                "3D",
+                "Fit",
+                "Panel",
+                "Options",
+            ];
+            let mut rects = Vec::new();
+            for label in labels {
+                let (rect, clip) = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text().trim() == label => Some((
+                            text.galley.rect.translate(text.pos.to_vec2()),
+                            shape.clip_rect,
+                        )),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| {
+                        let painted: Vec<_> = output
+                            .shapes
+                            .iter()
+                            .filter_map(|shape| match &shape.shape {
+                                egui::Shape::Text(text) => Some(text.galley.text()),
+                                _ => None,
+                            })
+                            .collect();
+                        panic!("missing {label} at {width}: {painted:?}");
+                    });
+                assert!(
+                    screen.contains_rect(rect) && clip.contains_rect(rect),
+                    "{label} clipped at {width}: {rect:?}"
+                );
+                assert!(
+                    rects.iter().all(|prior: &Rect| !prior.intersects(rect)),
+                    "{label} overlaps at {width}: {rect:?}"
+                );
+                rects.push(rect);
+            }
+            let one_row = (rects[6].center().y - rects[7].center().y).abs() < 3.0;
+            saw_one_row |= one_row;
+            saw_wrapped |= !one_row;
+        }
+        assert!(saw_one_row && saw_wrapped);
+    }
 
     #[test]
     fn standard_flow_has_one_contiguous_segment_per_chapter() {
