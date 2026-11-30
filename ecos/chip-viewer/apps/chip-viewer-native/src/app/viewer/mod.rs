@@ -988,7 +988,7 @@ impl LoadedViewer {
             ui.add_space(2.0);
             crate::controls3d::scale(ui, &mut self.camera_ctrl_3d.target.z_scale);
             ui.add_space(2.0);
-            crate::controls3d::layers(ui, &mut self.z_cut_ratio_3d, true);
+            crate::controls3d::z_cut(ui, &mut self.z_cut_ratio_3d);
         }
     }
 
