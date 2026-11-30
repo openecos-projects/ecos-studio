@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events'
-import { access, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ChipViewerService } from './chipViewerService'
+import { ChipViewerService, type ChipViewerServiceOptions } from './chipViewerService'
 
 vi.mock('./replayService', () => ({
   buildReplayCatalog: vi.fn(async () => '/workspace/replay/catalog.json'),
@@ -12,7 +14,7 @@ afterEach(() => {
   children.splice(0).forEach((child) => child.emit('exit', 0, null))
 })
 
-function createService(fail = false) {
+function createService(fail = false, options: Partial<ChipViewerServiceOptions> = {}) {
   const child = Object.assign(new EventEmitter(), {
     pid: 123,
     kill: vi.fn(() => true),
@@ -40,6 +42,7 @@ function createService(fail = false) {
     spawnProcess,
     viewerStartupCheckMs: 0,
     workspaceResourceService: { resolveStepInfo: vi.fn() },
+    ...options,
   })
   return { service, child, spawnProcess, execFile }
 }
@@ -112,3 +115,26 @@ it('allows a new Replay after the previous viewer exits', async () => {
   )
   await expect(access(paths[1])).resolves.toBeUndefined()
 })
+
+it.skipIf(process.platform === 'win32')(
+  'allows a development build to emit more than 1 MiB on stderr',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ecos-replay-build-'))
+    try {
+      const wrapper = join(root, 'ecos/scripts/chip-viewer-native-wrapper.sh')
+      await mkdir(dirname(wrapper), { recursive: true })
+      await writeFile(wrapper, '#!/bin/sh\nhead -c 2097152 /dev/zero >&2\n', {
+        mode: 0o700,
+      })
+      const { service, spawnProcess } = createService(false, {
+        appPath: root,
+        cwd: root,
+        execFile: undefined,
+      })
+      await expect(service.open(request)).resolves.toMatchObject({ spawned: true })
+      expect(spawnProcess).toHaveBeenCalledOnce()
+    } finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  },
+)

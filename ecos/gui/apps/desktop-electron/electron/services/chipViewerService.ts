@@ -323,16 +323,21 @@ function defaultExecFile(
   env: NodeJS.ProcessEnv,
 ): Promise<ExecFileResult> {
   return new Promise((resolve, reject) => {
-    execFileCallback(file, args, { encoding: 'utf8', env }, (error, stdout, stderr) => {
-      if (error) {
-        reject(Object.assign(error, { stderr, stdout }))
-        return
-      }
-      resolve({
-        stderr,
-        stdout,
-      })
-    })
+    execFileCallback(
+      file,
+      args,
+      { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) {
+          reject(Object.assign(error, { stderr, stdout }))
+          return
+        }
+        resolve({
+          stderr,
+          stdout,
+        })
+      },
+    )
   })
 }
 

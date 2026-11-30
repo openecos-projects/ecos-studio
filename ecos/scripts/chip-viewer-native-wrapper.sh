@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ -n "${CARGO_TARGET_DIR:-}" && "$CARGO_TARGET_DIR" != /* ]]; then
+  export CARGO_TARGET_DIR="$PWD/$CARGO_TARGET_DIR"
+fi
+
 cd "$(dirname "${BASH_SOURCE[0]}")/../../ecos/chip-viewer"
 if [[ "${1:-}" == "--build-only" ]]; then
   shift
