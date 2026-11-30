@@ -595,18 +595,22 @@ impl ReplayAnalysis {
         (changed, focus)
     }
 
-    pub fn paint(&self, painter: &egui::Painter, project: impl Fn(i64, i64) -> Pos2) {
-        let clip = painter.clip_rect();
-        let hud = Rect::from_min_size(clip.min, egui::vec2(480.0, 170.0));
-        self.paint_projected(painter, Some(hud), true, |x, y, _| Some(project(x, y)));
+    pub fn paint(
+        &self,
+        painter: &egui::Painter,
+        hud: Option<Rect>,
+        project: impl Fn(i64, i64) -> Pos2,
+    ) {
+        self.paint_projected(painter, hud, true, |x, y, _| Some(project(x, y)));
     }
 
     pub fn paint_layers(
         &self,
         painter: &egui::Painter,
+        hud: Option<Rect>,
         project_layer: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
     ) {
-        self.paint_projected(painter, None, false, project_layer);
+        self.paint_projected(painter, hud, false, project_layer);
     }
 
     fn paint_projected(
@@ -1024,6 +1028,67 @@ mod tests {
     }
 
     #[test]
+    fn power_label_avoids_a_tall_completion_hud_in_both_projections() {
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let hud = Rect::from_min_max(Pos2::new(12.0, 12.0), Pos2::new(482.0, 260.0));
+        let bbox = [190, 248, 210, 256];
+        let analysis = ReplayAnalysis {
+            data: serde_json::from_value(serde_json::json!({
+                "schema": "ecos.replay.analysis.v1",
+                "views": [{"label":"Total", "kind":"power", "basis":"final",
+                    "items":[{"label":"U1", "value":0.000007}]}]
+            }))
+            .unwrap(),
+            geometry: vec![vec![Geometry {
+                boxes: vec![bbox],
+                ..Default::default()
+            }]],
+            power_peaks: vec![Some(PowerPeak {
+                index: 0,
+                value: 7e-6,
+                bbox,
+            })],
+            selected: Some(0),
+            progress: 1.0,
+            ..Default::default()
+        };
+        for is_3d in [false, true] {
+            let ctx = egui::Context::default();
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    let painter = ctx
+                        .layer_painter(egui::LayerId::background())
+                        .with_clip_rect(screen);
+                    let project = |x, y| Pos2::new(x as f32, y as f32);
+                    if is_3d {
+                        analysis.paint_layers(&painter, Some(hud), |x, y, _| Some(project(x, y)));
+                    } else {
+                        analysis.paint(&painter, Some(hud), project);
+                    }
+                },
+            );
+            let label = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text().starts_with("Peak ") => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .expect("power peak label");
+            assert!(
+                screen.contains_rect(label) && !hud.intersects(label),
+                "{label:?}"
+            );
+        }
+    }
+
+    #[test]
     fn analysis_boxes_follow_all_four_projected_corners_in_2d_and_rotated_3d() {
         let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
         for kind in ["em", "sta"] {
@@ -1070,7 +1135,13 @@ mod tests {
                         screen_rect: Some(screen),
                         ..Default::default()
                     },
-                    |ctx| analysis.paint(&ctx.layer_painter(egui::LayerId::background()), project),
+                    |ctx| {
+                        analysis.paint(
+                            &ctx.layer_painter(egui::LayerId::background()),
+                            None,
+                            project,
+                        )
+                    },
                 );
                 assert_eq!(output.shapes.len(), 1);
                 let egui::Shape::Path(path) = &output.shapes[0].shape else {

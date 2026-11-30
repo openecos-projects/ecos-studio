@@ -3,7 +3,7 @@ use crate::replay::gpu_mesh::{paint, Slot};
 use egui::{Color32, Rect, Sense, Stroke};
 
 impl ReplayApp {
-    pub(super) fn canvas(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn canvas(&mut self, ui: &mut egui::Ui, hud: Option<Rect>) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(12, 18, 24));
@@ -208,7 +208,7 @@ impl ReplayApp {
         if self.show_result_overlays() {
             self.maps.paint(&painter, project);
             if drc_scan.is_none() {
-                self.analysis.paint(&painter, project);
+                self.analysis.paint(&painter, hud, project);
             }
         }
         paint(
@@ -273,7 +273,7 @@ impl ReplayApp {
                     .drc
                     .paint_2d(&painter, transform, &self.scene_index, scan);
             }
-            self.analysis.paint(&painter, project);
+            self.analysis.paint(&painter, hud, project);
         }
         for id in &self.selected_objects {
             if let Some(obj) = scene.objects.get(id) {
@@ -336,7 +336,7 @@ mod benchmarks {
                     ..Default::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| app.canvas(ui));
+                    egui::CentralPanel::default().show(ctx, |ui| app.canvas(ui, None));
                 },
             );
             let _ = ctx.tessellate(output.shapes, output.pixels_per_point);

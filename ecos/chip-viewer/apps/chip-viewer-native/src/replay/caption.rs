@@ -100,7 +100,20 @@ impl ReplayApp {
         label.to_owned()
     }
 
-    pub(super) fn paint_caption(&self, ui: &egui::Ui, rect: Rect) -> Rect {
+    pub(super) fn paint_caption(&self, ui: &mut egui::Ui, rect: Rect) -> Rect {
+        // Analysis overlays need the measured rectangle before they paint.
+        // Keep the card on top of their dimming and geometry passes.
+        let layer = ui.layer_id();
+        let hud_layer = egui::LayerId::new(layer.order, ui.id().with("replay_caption"));
+        ui.ctx().set_sublayer(layer, hud_layer);
+        let mut hud_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("replay_caption")
+                .max_rect(rect)
+                .layer_id(hud_layer),
+        );
+        hud_ui.set_clip_rect(ui.clip_rect().intersect(rect));
+        let ui = &hud_ui;
         let compact_hud = self.drawer_open && !self.show_harden_signoff();
         let mut text = self.caption_text();
         if !compact_hud {
@@ -341,7 +354,7 @@ impl ReplayApp {
                 super::report_stage::EMERALD,
             );
         }
-        card
+        card.intersect(rect)
     }
 
     fn sizing_frame(&self) -> Option<&chipgeom_format::replay::Frame> {

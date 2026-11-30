@@ -7,6 +7,7 @@ impl ReplayApp {
         &self,
         painter: &egui::Painter,
         canvas: egui::Rect,
+        hud: Option<egui::Rect>,
         project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
     ) {
         let (Some(record), Some(scene)) = (self.displayed_recording(), &self.view3d.scene) else {
@@ -124,14 +125,16 @@ impl ReplayApp {
                         1.8,
                     );
                 }
-                caption3d(
-                    painter,
-                    canvas,
-                    CaptionCorner::Left,
-                    self.analysis.drc.caption(scan),
-                    13.0,
-                    Color32::from_rgb(139, 221, 240),
-                );
+                if self.effective_view_mode() != super::layout::ViewMode::ThreeD {
+                    caption3d(
+                        painter,
+                        canvas,
+                        CaptionCorner::Left,
+                        self.analysis.drc.caption(scan),
+                        13.0,
+                        Color32::from_rgb(139, 221, 240),
+                    );
+                }
             }
             if let Some(scan) = self.drc_scan_3d() {
                 self.analysis.drc.paint_layer_strip(painter, canvas, scan);
@@ -156,7 +159,7 @@ impl ReplayApp {
                     .map_or(300.0, |band| band.z1 + 300.0);
                 project(x, y, z)
             });
-            self.analysis.paint_layers(painter, |x, y, layer| {
+            self.analysis.paint_layers(painter, hud, |x, y, layer| {
                 let z = layer
                     .and_then(|id| meta.stack.band(id))
                     .map_or(240.0, |band| band.z1 + 300.0);

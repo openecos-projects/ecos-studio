@@ -432,7 +432,10 @@ impl crate::replay::ReplayApp {
                 rect.center().y - p[1] / p[3] * rect.height() * 0.5,
             ))
         };
-        self.overlays3d(&painter, rect, &project);
+        let hud = (self.effective_view_mode() == super::layout::ViewMode::ThreeD
+            && !self.show_harden_signoff())
+        .then(|| self.paint_caption(ui, rect));
+        self.overlays3d(&painter, rect, hud, &project);
         if response.clicked() {
             self.view3d.automatic = false;
             self.view3d.auto_spin = false;
@@ -483,11 +486,6 @@ impl crate::replay::ReplayApp {
                 12.0,
                 Color32::LIGHT_YELLOW,
             );
-        }
-        if self.effective_view_mode() == super::layout::ViewMode::ThreeD
-            && !self.show_harden_signoff()
-        {
-            self.paint_caption(ui, rect);
         }
     }
 }
