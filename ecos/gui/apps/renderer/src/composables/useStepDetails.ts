@@ -1,12 +1,9 @@
-import {
-  useWorkspaceJsonFile,
-  workspaceStepFeaturePath,
-} from '@/composables/useWorkspaceJsonFile'
+import { useWorkspaceJsonFile } from '@/composables/useWorkspaceJsonFile'
 import { parseStepDetails } from '@/components/flow-insights/stepDetails'
 
 function useStepDetails(stepId: string, invalidMessage: string) {
   const { data, loading, error, refresh } = useWorkspaceJsonFile(
-    (workspace) => workspaceStepFeaturePath(workspace, stepId),
+    { stepId },
     parseStepDetails,
     invalidMessage,
   )
