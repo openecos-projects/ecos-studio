@@ -298,7 +298,7 @@ impl crate::replay::ReplayApp {
                 self.view_mode = super::layout::ViewMode::Split;
             }
 
-            let bounds = self.focus.unwrap_or(die);
+            let bounds = panned_bounds(self.focus.unwrap_or(die), self.pan_2d);
             if let Ok(world) = scene.metadata.rect(bounds) {
                 let old = self.view3d.camera.current;
                 let mut camera = Preset {
@@ -489,6 +489,25 @@ impl crate::replay::ReplayApp {
         }
     }
 }
+fn panned_bounds(bounds: [i64; 4], pan: [f64; 2]) -> [i64; 4] {
+    std::array::from_fn(|i| bounds[i].saturating_add(pan[i % 2].round() as i64))
+}
+
+#[cfg(test)]
+#[test]
+fn region_framing_uses_the_panned_2d_center() {
+    let bounds = [1000, 2000, 1200, 2100];
+    let pan = [-15.0, 60.0];
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+    let viewport = super::viewport2d::Viewport2d::new(rect, bounds, pan, 2.0);
+    let [lx, ly, hx, hy] = panned_bounds(bounds, pan);
+    assert_eq!([lx, ly, hx, hy], [985, 2060, 1185, 2160]);
+    assert_eq!(
+        [lx.midpoint(hx), ly.midpoint(hy)],
+        viewport.pick(rect.center())
+    );
+}
+
 pub fn outline(
     painter: &egui::Painter,
     project: &impl Fn(i64, i64, f32) -> Option<Pos2>,

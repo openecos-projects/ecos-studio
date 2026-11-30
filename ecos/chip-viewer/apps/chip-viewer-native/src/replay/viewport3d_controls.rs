@@ -15,6 +15,7 @@ impl ReplayApp {
             {
                 self.view3d.automatic = true;
                 self.view3d.auto_spin = true;
+                self.view3d.z_scale_manual = false;
             }
             for (name, pitch, yaw) in [
                 ("Iso", 38.0_f32, 45.0_f32),
@@ -33,7 +34,7 @@ impl ReplayApp {
                 }
             }
             locate = pill(ui, "2D region", TEXT, false)
-                .on_hover_text("Locate the visible 3D region in the 2D layout")
+                .on_hover_text("Frame the visible 2D region in the 3D viewport")
                 .clicked();
             let auto = self.view3d.auto_layers;
             if pill(ui, "Auto layers", if auto { CYAN } else { MUTED }, auto)
@@ -100,4 +101,64 @@ impl ReplayApp {
         });
         locate
     }
+}
+
+#[cfg(test)]
+#[test]
+fn stage_camera_button_and_fit_restore_automatic_z_scale() {
+    use super::data::tests::Fixture;
+    let fixture = Fixture::new();
+    fixture.write(
+        "catalog.json",
+        serde_json::json!({
+            "schema":"ecos.replay.catalog.v1", "workspace":fixture.0,
+            "steps":[{"name":"routing", "seconds":1.0, "reason":"", "metrics":[]}]
+        }),
+    );
+    let mut app = ReplayApp::open(&fixture.0.join("catalog.json")).unwrap();
+    app.view3d.z_scale_manual = true;
+    let ctx = egui::Context::default();
+    let mut draw = |events| {
+        ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.viewport3d_controls(ui));
+            },
+        )
+    };
+    let output = draw(Vec::new());
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Stage camera" => {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+        .expect("Stage camera button");
+    let _ = draw(vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    assert!(app.view3d.automatic && app.view3d.auto_spin);
+    assert!(!app.view3d.z_scale_manual);
+
+    app.view3d.z_scale_manual = true;
+    app.fit_views();
+    assert!(app.view3d.fit_requested && !app.view3d.z_scale_manual);
 }

@@ -17,6 +17,7 @@ impl ReplayApp {
     pub(super) fn fit_views(&mut self) {
         self.fit_2d();
         self.view3d.fit_requested = true;
+        self.view3d.z_scale_manual = false;
     }
 
     pub(super) fn focus_bounds(&mut self, [lx, ly, hx, hy]: [i64; 4]) {
