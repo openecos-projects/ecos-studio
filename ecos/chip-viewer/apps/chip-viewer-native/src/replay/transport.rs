@@ -42,7 +42,14 @@ impl ReplayApp {
                     paint_log_fade(&viewport, rect);
                 }
                 ui.add(egui::Separator::default().spacing(SEPARATOR_HEIGHT));
-                [strip, rect, self.timeline(ui), self.playback_controls(ui)]
+                let timeline = self.timeline(ui);
+                let (row, groups) = self.playback_controls(ui);
+                [
+                    strip,
+                    rect,
+                    timeline,
+                    groups.into_iter().fold(row, Rect::union),
+                ]
             })
             .inner
     }
@@ -300,10 +307,10 @@ impl ReplayApp {
         rect
     }
 
-    fn playback_controls(&mut self, ui: &mut Ui) -> Rect {
+    fn playback_controls(&mut self, ui: &mut Ui) -> (Rect, [Rect; 3]) {
         let (row, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), CONTROLS_HEIGHT), Sense::hover());
-        let wide = row.width() >= 650.0;
+        let wide = row.width() >= 760.0;
         let mut left = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(row)
@@ -418,9 +425,7 @@ impl ReplayApp {
                 }
             }
         }
-        row.union(left.min_rect())
-            .union(middle.min_rect())
-            .union(right.min_rect())
+        (row, [left.min_rect(), middle.min_rect(), right.min_rect()])
     }
 }
 
@@ -534,4 +539,45 @@ fn icon(ui: &mut Ui, icon: Icon, tooltip: &str) -> bool {
         }
     }
     response.clicked()
+}
+
+#[cfg(test)]
+#[test]
+fn playback_control_groups_fit_at_narrow_and_wide_breakpoints() {
+    use super::data::tests::Fixture;
+    let fixture = Fixture::new();
+    fixture.write(
+        "catalog.json",
+        serde_json::json!({
+            "schema":"ecos.replay.catalog.v1", "workspace":fixture.0,
+            "steps":[{"name":"routing", "seconds":1.0, "reason":"", "metrics":[]}]
+        }),
+    );
+    let mut app = ReplayApp::open(&fixture.0.join("catalog.json")).unwrap();
+    app.speed = 64.0;
+    for width in [600.0, 650.0, 700.0, 760.0, 1280.0] {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 100.0));
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        let (row, [left, middle, right]) = app.playback_controls(ui);
+                        assert_eq!(row.width(), width);
+                        for group in [left, middle, right] {
+                            assert!(row.contains_rect(group), "{group:?} outside {row:?}");
+                        }
+                        assert!(
+                            left.right() < middle.left() && middle.right() < right.left(),
+                            "control groups overlap at {width}: {left:?} {middle:?} {right:?}"
+                        );
+                    });
+            },
+        );
+    }
 }
