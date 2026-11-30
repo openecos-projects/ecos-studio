@@ -1295,3 +1295,27 @@ fn incoming_logical_scene_or_die_less_results_replace_retained_display() {
         assert_eq!(app.show_result_overlays(), !logical);
     }
 }
+
+#[test]
+fn inspect_rewind_to_first_map_starts_without_a_previous_map() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    app.maps = crate::replay::maps::tests::maps_with_values(&[
+        ("first", [0.0, 2.0]),
+        ("second", [2.0, 0.0]),
+    ]);
+    let start = app.plans[0].process_seconds + app.plans[0].result_hold();
+    app.position = start + MAP_SECONDS;
+    app.refresh_complete_state();
+    assert_eq!(app.maps.selected, Some(1));
+    app.position = start;
+    app.refresh_complete_state();
+    assert_eq!(app.maps.selected, Some(0));
+    assert_eq!(
+        app.maps
+            .morphed_cells()
+            .map(|(_, value)| value)
+            .collect::<Vec<_>>(),
+        [0.0, 1.0]
+    );
+}

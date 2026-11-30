@@ -269,9 +269,13 @@ impl ReplayApp {
             let views_start = start + self.maps.len() as f64 * MAP_SECONDS;
             if self.position < views_start {
                 let elapsed = self.position - start;
-                let index = (elapsed / MAP_SECONDS) as usize;
-                if self.maps.selected != Some(index) && index > 0 {
-                    self.maps.select_morph(index - 1, MAP_SECONDS);
+                let index = ((elapsed / MAP_SECONDS) as usize).min(self.maps.len() - 1);
+                if self.maps.selected != Some(index) {
+                    if index == 0 {
+                        self.maps.clear_selection();
+                    } else {
+                        self.maps.select_morph(index - 1, MAP_SECONDS);
+                    }
                 }
                 self.maps
                     .select_morph(index, elapsed - index as f64 * MAP_SECONDS);
