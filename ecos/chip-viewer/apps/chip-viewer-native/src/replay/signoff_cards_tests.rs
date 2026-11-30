@@ -403,3 +403,42 @@ fn narrow_windows_can_scroll_to_the_complete_checklist_card() {
         "horizontal scrolling reveals the full third card heading"
     );
 }
+
+#[test]
+fn signoff_centers_on_the_viewport_and_handles_tiny_bounds() {
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1100.0, 900.0));
+    let bounds = egui::Rect::from_min_max(egui::pos2(25.0, 130.0), egui::pos2(925.0, 720.0));
+    let summary = summary();
+    let mut response = egui::Rect::NOTHING;
+    for frame in 0..4 {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(f64::from(frame)),
+                ..Default::default()
+            },
+            |ctx| {
+                response = show(ctx, &summary, bounds).rect;
+            },
+        );
+    }
+    assert!(bounds.contains_rect(response), "{response:?}");
+    assert!(
+        (response.center() - bounds.center()).length() <= 1.0,
+        "{response:?}"
+    );
+
+    let ctx = egui::Context::default();
+    let tiny = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(30.0, 16.0));
+    let _ = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(tiny),
+            ..Default::default()
+        },
+        |ctx| {
+            let rect = show(ctx, &summary, tiny).rect;
+            assert!(!rect.is_negative() && tiny.contains_rect(rect), "{rect:?}");
+        },
+    );
+}

@@ -19,7 +19,14 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
     let elapsed = animation_elapsed(ctx);
     // The caller supplies the central display rect after reserving playback controls.
     let bounds = bounds.intersect(ctx.screen_rect());
-    let available = bounds.shrink2(Vec2::new(24.0, 12.0));
+    let fits_card_margins = bounds.width() > 48.0 && bounds.height() > 24.0;
+    let available = if fits_card_margins {
+        bounds.shrink2(Vec2::new(24.0, 12.0))
+    } else if bounds.is_negative() {
+        egui::Rect::from_center_size(ctx.screen_rect().center(), Vec2::ZERO)
+    } else {
+        bounds
+    };
     let width = available.width().clamp(1.0, 1800.0);
     let max_height = available.height().max(1.0);
     ctx.layer_painter(egui::LayerId::new(
@@ -29,10 +36,14 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
     .rect_filled(bounds, 0.0, scrim_color());
     egui::Area::new(Id::new("replay_signoff_cards"))
         .order(Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .pivot(Align2::CENTER_CENTER)
+        .fixed_pos(available.center())
         .constrain_to(available)
         .default_size(Vec2::new(width, max_height))
         .show(ctx, |ui| {
+            if !fits_card_margins {
+                return;
+            }
             ui.set_width(width);
             ui.visuals_mut().override_text_color = Some(TEXT);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 5.0);

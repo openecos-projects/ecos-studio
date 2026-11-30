@@ -197,6 +197,20 @@ pub(super) fn power(source: &mut Sources<'_>) {
     let Some(text) = text else {
         return;
     };
+    let values = power_values(&text);
+    if values.is_empty() {
+        return;
+    }
+    source
+        .stages
+        .entry("Power".into())
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .unwrap()
+        .extend(values);
+}
+
+fn power_values(text: &str) -> serde_json::Map<String, Value> {
     let mut values = serde_json::Map::new();
     for (name, pattern) in [
         (
@@ -213,9 +227,9 @@ pub(super) fn power(source: &mut Sources<'_>) {
         ),
     ] {
         let pattern = regex::Regex::new(&format!("(?i){pattern}")).expect("power pattern");
-        if let Some(c) = pattern.captures(&text) {
+        if let Some(c) = pattern.captures(text) {
             if let Ok(n) = c[1].parse::<f64>() {
-                let scale = match c[2].to_ascii_lowercase().as_str() {
+                let scale = match c[2].to_lowercase().as_str() {
                     "w" => 1000.0,
                     "uw" | "µw" | "μw" => 0.001,
                     "nw" => 1e-6,
@@ -236,14 +250,19 @@ pub(super) fn power(source: &mut Sources<'_>) {
             json!((total * 10000.0).round() / 10000.0),
         );
     }
-    if values.is_empty() {
-        return;
+    values
+}
+
+#[cfg(test)]
+#[test]
+fn power_reports_normalize_unicode_micro_watt_units_to_milliwatts() {
+    for unit in ["μW", "ΜW", "µW", "uW"] {
+        let report = format!(
+            "Total Dynamic Power = 42 {unit}\nCell Leakage Power = 2 mW\nTotal 1 W 2 mW 3 nW 42 {unit}"
+        );
+        let values = power_values(&report);
+        assert_eq!(values["dynamic_power_mw"], json!(0.042));
+        assert_eq!(values["leakage_power_mw"], json!(2.0));
+        assert_eq!(values["total_power_mw"], json!(0.042));
     }
-    source
-        .stages
-        .entry("Power".into())
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .unwrap()
-        .extend(values);
 }
