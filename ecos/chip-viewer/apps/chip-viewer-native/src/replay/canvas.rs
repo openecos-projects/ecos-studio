@@ -148,8 +148,17 @@ impl ReplayApp {
             self.canvas_cache.base.clone(),
             Slot::Base,
             self.gpu_format,
-            if complete {
+            if complete
+                || self.routing_frame().is_some_and(|f| {
+                    matches!(
+                        f.phase.as_str(),
+                        "detailed_route_final" | "committed_database"
+                    )
+                })
+            {
                 1.0
+            } else if self.reroute_spotlight() {
+                super::route::REROUTE_CONTEXT_OPACITY
             } else {
                 self.route_overlay.context_opacity() * if spotlight { 0.32 } else { 1.0 }
             },
@@ -223,6 +232,12 @@ impl ReplayApp {
             );
         }
         painter.add(egui::Shape::mesh(highlights));
+        if !complete {
+            self.route_overlay
+                .paint_violations(&painter, self.route_progress(), |_, x, y| {
+                    Some(project(x, y))
+                });
+        }
         for (start, end, speed) in self.motion.trails(scene) {
             super::motion::paint_trail(
                 &painter,

@@ -718,6 +718,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         color *= 1.0 - u_scene.replay_blend.z;
     }
+    // Routing checkpoints can omit touched flags. Their reveal intervals
+    // identify the changed routing geometry from the two actual scenes.
+    if inst.animation.z != 1.0 || inst._pad1 != 2u {
+        color *= 1.0 - u_scene.replay_blend.w;
+    }
     if inst.animation.z == 1.0 {
         let t = clamp((u_scene.time - inst.animation.x) / inst.animation.y, 0.0, 1.0);
         alpha *= t * t * (3.0 - 2.0 * t);

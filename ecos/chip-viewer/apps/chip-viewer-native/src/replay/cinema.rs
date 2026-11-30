@@ -178,6 +178,10 @@ pub(super) fn curate_step(
     }
 
     let shared = manifest.geometry_detail.as_deref() == Some("shared_geometry");
+    let first_dr = manifest
+        .frames
+        .iter()
+        .position(|f| f.phase == "detailed_route_iteration");
     let mut clips: Vec<_> = inspect
         .clips
         .iter()
@@ -187,7 +191,18 @@ pub(super) fn curate_step(
             }
             let mut clip = clip.clone();
             clip.end = (clip.end - clip.start).min(match clip.kind {
+                Kind::Reveal
+                    if step == "routing"
+                        && (Some(clip.frame) == first_dr
+                            || matches!(
+                                manifest.frames[clip.frame].phase.as_str(),
+                                "patternRoute" | "track_assignment_complete"
+                            )) =>
+                {
+                    3.0
+                }
                 Kind::Reveal => 2.0,
+                Kind::Motion if step == "placement" => 1.5,
                 Kind::Filler { .. } => 2.4,
                 _ => f64::INFINITY,
             });
@@ -260,35 +275,53 @@ fn pace_process(
         "prefloorplan" => 3.0,
         "postfloorplan" => 5.25,
         "preplace" => 1.75,
-        "placement" => 6.0,
-        "diffsizing" => 2.5,
+        "placement" => 14.5,
+        "diffsizing" => 4.5,
         "cts" => 2.4,
-        "legalization" => 3.0,
-        "timingoptimization" => 5.6,
-        "routing" => 6.3,
+        "legalization" => 4.5,
+        "timingoptimization" => 6.5,
+        "routing" => 13.5,
         _ => return,
     };
+    let first_dr = frames
+        .iter()
+        .position(|f| f.phase == "detailed_route_iteration");
     let reserved = |clip: &super::plan::Clip| {
-        let keyframe: f64 = match frames[clip.frame].phase.as_str() {
-            "pdn_complete" | "clock_instantiation_committed" | "final_sizing_applied" => 1.1,
-            "detailed_route_final" => 0.75,
-            _ => 0.0,
-        };
-        clip.end.min(match clip.kind {
-            Kind::Motion | Kind::Filler { .. } => clip.end,
-            Kind::Reveal => keyframe.max(0.20),
-            Kind::Hold => keyframe.max(0.02),
-        })
+        let phase = frames[clip.frame].phase.as_str();
+        match (step, phase) {
+            ("placement", "initial_working_state") => 1.1,
+            ("placement" | "diffsizing" | "timingoptimization", "sizing_committed") => 1.2,
+            ("placement" | "legalization", "after_legalization" | "after_detailed_placement") => {
+                1.4
+            }
+            ("placement", "committed_database") => 0.9,
+            ("routing", "patternRoute") => 2.0,
+            ("routing", "track_assignment_complete") => 1.8,
+            ("routing", "detailed_route_iteration") if Some(clip.frame) == first_dr => 2.6,
+            ("routing", "detailed_route_iteration") => 1.3,
+            ("routing", "detailed_route_final") => 0.9,
+            ("routing", "committed_database") => 1.0,
+            (_, "pdn_complete" | "clock_instantiation_committed" | "final_sizing_applied") => {
+                clip.end.min(1.1)
+            }
+            _ => match clip.kind {
+                Kind::Motion => 0.75,
+                Kind::Filler { .. } => clip.end,
+                Kind::Reveal => clip.end.min(0.20),
+                Kind::Hold => clip.end.min(0.02),
+            },
+        }
     };
-    let total: f64 = clips.iter().map(|clip| clip.end).sum();
-    if total <= budget {
-        return;
-    }
     let floor: f64 = clips.iter().map(reserved).sum();
-    let scale = ((budget - floor) / (total - floor).max(f64::EPSILON)).max(0.0);
+    let flexible: f64 = clips
+        .iter()
+        .map(|clip| (clip.end - reserved(clip)).max(0.0))
+        .sum();
+    // Dense recordings can exceed the target when the milestone floors alone require it.
+    let scale = ((budget - floor) / flexible.max(f64::EPSILON)).clamp(0.0, 1.0);
     for clip in clips {
         let keep = reserved(clip);
-        clip.end = keep + (clip.end - keep) * scale;
+        clip.end = keep + (clip.end - keep).max(0.0) * scale;
     }
 }
 
@@ -510,3 +543,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "cinema_pacing_tests.rs"]
+mod pacing_tests;

@@ -78,12 +78,20 @@ impl StepPlan {
                 let kind = match frame.clip_kind.as_deref()? {
                     "hold" => Kind::Hold,
                     "motion" => Kind::Motion,
+                    // Older summaries predate motion during legalization and refinement.
+                    "reveal" if i > 0 && compatible_frames(&frames[i - 1], frame) => Kind::Motion,
                     "reveal" => Kind::Reveal,
                     "filler" => Kind::Filler { first: i },
                     _ => return None,
                 };
-                let seconds = frame.clip_seconds?;
-                (seconds.is_finite() && seconds >= 0.0).then_some((kind, seconds))
+                let seconds = frame.clip_seconds.filter(|s| s.is_finite() && *s >= 0.0)?;
+                let seconds =
+                    if kind == Kind::Motion && frame.clip_kind.as_deref() == Some("reveal") {
+                        seconds.min(1.5)
+                    } else {
+                        seconds
+                    };
+                Some((kind, seconds))
             })
             .collect::<Option<Vec<_>>>();
         let mut scene = Scene::default();
@@ -236,7 +244,8 @@ fn classify(scene: &Scene, delta: &Delta, frames: &[Frame], i: usize) -> (Kind, 
                 .objects
                 .keys()
                 .any(|id| !delta.upsert.contains_key(id)));
-    let mut motion = !removed && i > 0 && compatible_frames(&frames[i - 1], frame);
+    let placement_move = i > 0 && compatible_frames(&frames[i - 1], frame);
+    let mut motion = false;
     let mut groups = BTreeMap::new();
     let mut largest_move = 0.0_f64;
     for (id, object) in delta.upsert.iter() {
@@ -244,7 +253,8 @@ fn classify(scene: &Scene, delta: &Delta, frames: &[Frame], i: usize) -> (Kind, 
         if old == Some(object) {
             continue;
         }
-        motion &= old.is_some_and(|old| compatible_objects(old, object));
+        motion |= placement_move
+            && old.is_some_and(|old| old.bbox != object.bbox && compatible_objects(old, object));
         if let Some(old) = old {
             let dx = (object.bbox[0] - old.bbox[0]) as f64;
             let dy = (object.bbox[1] - old.bbox[1]) as f64;
@@ -256,6 +266,7 @@ fn classify(scene: &Scene, delta: &Delta, frames: &[Frame], i: usize) -> (Kind, 
     }
     for (id, [dx, dy]) in &delta.translate {
         if let Some(object) = scene.objects.get(id) {
+            motion |= placement_move && [*dx, *dy] != [0, 0] && compatible_objects(object, object);
             largest_move = largest_move.max((*dx as f64).hypot(*dy as f64));
             if let Some(key) = group(object) {
                 *groups.entry(key).or_insert(0usize) += 1;

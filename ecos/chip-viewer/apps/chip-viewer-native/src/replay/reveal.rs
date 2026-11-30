@@ -212,7 +212,7 @@ pub fn group(object: &Object) -> Option<(u8, u32, String)> {
         "pin" => (4, "IO pins".into()),
         "halo" => (5, "Macro halos".into()),
         "instance" | "macro" => (6, format!("Cells · {}", object.master)),
-        "pdn" | "wire" | "via" | "route" => (
+        "pdn" | "wire" | "via" | "route" | "route_patch" => (
             7,
             if object.kind == "pdn" && object.layer.is_empty() {
                 "PDN · connections".into()
@@ -224,7 +224,7 @@ pub fn group(object: &Object) -> Option<(u8, u32, String)> {
         ),
         _ => (8, format!("{} · {}", object.kind, object.layer)),
     };
-    let layer = if matches!(object.kind.as_str(), "pdn" | "wire" | "via") {
+    let layer = if matches!(object.kind.as_str(), "pdn" | "wire" | "via" | "route_patch") {
         numeric_layer(&object.layer)
     } else {
         0

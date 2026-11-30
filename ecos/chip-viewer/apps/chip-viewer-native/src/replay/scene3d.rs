@@ -161,7 +161,11 @@ impl Scene3d {
             / 24)
             .max(1);
         let mut simplified = false;
-        let overflow_budget = budget / 3;
+        let overflow_budget = if scene.objects.len() > budget {
+            budget / 3
+        } else {
+            0
+        };
         let direct = budget - overflow_budget;
         // Preserve important physical geometry before spending slots on markers
         // or static context. Die and other boundaries have their own outline pass.

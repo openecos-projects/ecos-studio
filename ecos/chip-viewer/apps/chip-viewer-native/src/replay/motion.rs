@@ -2,12 +2,13 @@
 use chipgeom_format::replay::{Frame, Scene};
 use std::collections::BTreeMap;
 
-const TRANSITION_SECONDS: f64 = 0.3;
+const TRAIL_LIMIT: usize = 128;
+const LONGEST_TRAILS: usize = TRAIL_LIMIT / 2;
 
 #[derive(Default)]
 pub struct Motion {
     starts: BTreeMap<String, [i64; 4]>,
-    elapsed: f64,
+    progress: f64,
     trails: Vec<(String, f32)>,
 }
 
@@ -16,7 +17,7 @@ impl Motion {
         self.starts.get(id).copied()
     }
     pub fn progress(&self) -> f32 {
-        (self.elapsed / TRANSITION_SECONDS).clamp(0.0, 1.0) as f32
+        self.progress as f32
     }
     pub fn contains(&self, id: &str) -> bool {
         self.starts.contains_key(id)
@@ -24,15 +25,15 @@ impl Motion {
     pub fn clear(&mut self) {
         self.starts.clear();
         self.trails.clear();
-        self.elapsed = 0.0;
+        self.progress = 0.0;
     }
 
     pub fn active(&self) -> bool {
-        !self.starts.is_empty() && self.elapsed < TRANSITION_SECONDS
+        !self.starts.is_empty() && self.progress < 1.0
     }
 
     pub fn set_progress(&mut self, fraction: f64) {
-        self.elapsed = fraction.clamp(0.0, 1.0) * TRANSITION_SECONDS;
+        self.progress = fraction.clamp(0.0, 1.0);
     }
 
     pub fn begin(&mut self, before: &Scene, after: &Scene, frames: &[Frame]) {
@@ -44,8 +45,6 @@ impl Motion {
             return;
         }
         let (a, b) = (&frames[a], &frames[b]);
-        // Legalization, rollback, commits and phase boundaries remain exact.
-        // Only adjacent optimizer samples describe the same continuous phase.
         if !compatible_frames(a, b) {
             return;
         }
@@ -71,24 +70,22 @@ impl Motion {
             .first()
             .map_or(1.0, |(_, distance)| *distance)
             .max(1.0);
-        if distances.len() <= 64 {
-            self.trails = distances
-                .into_iter()
-                .map(|(id, distance)| (id, (distance / max) as f32))
-                .collect();
-        } else {
-            // Keep prominent motion and sample the rest of the recorded
-            // displacement range so small moves remain visible in context.
-            let count = distances.len();
-            self.trails = distances
-                .into_iter()
-                .enumerate()
-                .filter_map(|(i, (id, distance))| {
-                    (i < 32 || (i - 32) % (count - 32).div_ceil(32) == 0)
-                        .then_some((id, (distance / max) as f32))
-                })
-                .collect();
-        }
+        let count = distances.len();
+        let remaining = count.saturating_sub(LONGEST_TRAILS);
+        let mut ranks = (0..LONGEST_TRAILS)
+            .map(|stratum| LONGEST_TRAILS + stratum * remaining / LONGEST_TRAILS)
+            .peekable();
+        self.trails = distances
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, (id, distance))| {
+                if count <= TRAIL_LIMIT || i < LONGEST_TRAILS || ranks.next_if_eq(&i).is_some() {
+                    Some((id, (distance / max) as f32))
+                } else {
+                    None
+                }
+            })
+            .collect();
     }
 
     pub fn trails<'a>(
@@ -110,7 +107,7 @@ impl Motion {
         let Some(start) = self.starts.get(id) else {
             return target;
         };
-        let t = (self.elapsed / TRANSITION_SECONDS).clamp(0.0, 1.0);
+        let t = self.progress;
         let t = t * t * (3.0 - 2.0 * t);
         std::array::from_fn(|i| {
             (start[i] as f64 + (target[i] as f64 - start[i] as f64) * t).round() as i64
@@ -139,9 +136,14 @@ pub(super) fn paint_trail(painter: &egui::Painter, start: egui::Pos2, tip: egui:
 }
 
 pub fn compatible_frames(a: &Frame, b: &Frame) -> bool {
-    a.phase == "pre_optimizer_step"
-        && b.phase == a.phase
-        && a.subflow == b.subflow
+    matches!(
+        (a.phase.as_str(), b.phase.as_str()),
+        (
+            "initial_working_state" | "pre_optimizer_step",
+            "pre_optimizer_step" | "after_legalization"
+        ) | ("after_legalization", "after_detailed_placement")
+            | ("after_detailed_placement", "placement_end")
+    ) && a.subflow == b.subflow
         && a.state_domain == "algorithm_state"
         && b.state_domain == a.state_domain
 }
@@ -192,21 +194,33 @@ mod tests {
 
     #[test]
     fn smooth_translation_preserves_samples_and_lands_exactly() {
-        let (before, after, frames) = fixture();
-        let original = after.clone();
-        let target = after.objects["inst:a"].bbox;
-        let mut motion = Motion::default();
-        motion.begin(&before, &after, &frames);
-        assert_eq!(
-            motion.bounds("inst:a", target),
-            before.objects["inst:a"].bbox
-        );
-        motion.set_progress(0.5);
-        assert_eq!(motion.bounds("inst:a", target), [50, 20, 60, 30]);
-        motion.set_progress(1.0);
-        assert_eq!(motion.bounds("inst:a", target), target);
-        assert!(!motion.active());
-        assert_eq!(after, original);
+        for (from, to) in [
+            ("initial_working_state", "pre_optimizer_step"),
+            ("pre_optimizer_step", "pre_optimizer_step"),
+            ("initial_working_state", "after_legalization"),
+            ("pre_optimizer_step", "after_legalization"),
+            ("after_legalization", "after_detailed_placement"),
+            ("after_detailed_placement", "placement_end"),
+        ] {
+            let (before, after, mut frames) = fixture();
+            frames[0].phase = from.into();
+            frames[1].phase = to.into();
+            let original = after.clone();
+            let target = after.objects["inst:a"].bbox;
+            let mut motion = Motion::default();
+            motion.begin(&before, &after, &frames);
+            assert!(motion.active(), "{from} → {to}");
+            assert_eq!(
+                motion.bounds("inst:a", target),
+                before.objects["inst:a"].bbox
+            );
+            motion.set_progress(0.5);
+            assert_eq!(motion.bounds("inst:a", target), [50, 20, 60, 30]);
+            motion.set_progress(1.0);
+            assert_eq!(motion.bounds("inst:a", target), target);
+            assert!(!motion.active());
+            assert_eq!(after, original);
+        }
     }
 
     #[test]
@@ -217,24 +231,27 @@ mod tests {
         motion.begin(&before, &after, &frames);
         motion.clear();
         assert_eq!(motion.bounds("inst:a", target), target);
-        std::sync::Arc::make_mut(
+        for structural in [
+            serde_json::json!({"kind":"instance", "bbox":[100,40,110,50], "master":"BUF", "orient":"N"}),
+            serde_json::json!({"kind":"instance", "bbox":[100,40,115,50], "master":"INV", "orient":"N"}),
+            serde_json::json!({"kind":"instance", "bbox":[100,40,110,50], "master":"INV", "orient":"FS"}),
+        ] {
             std::sync::Arc::make_mut(&mut after.objects)
-                .get_mut("inst:a")
-                .unwrap(),
-        )
-        .master = "BUF".into();
-        motion.begin(&before, &after, &frames);
-        assert!(!motion.active());
-        std::sync::Arc::make_mut(
-            std::sync::Arc::make_mut(&mut after.objects)
-                .get_mut("inst:a")
-                .unwrap(),
-        )
-        .master = "INV".into();
-        frames[1].phase = "after_legalization".into();
-        motion.begin(&before, &after, &frames);
-        assert!(!motion.active());
+                .insert("inst:a".into(), serde_json::from_value(structural).unwrap());
+            motion.begin(&before, &after, &frames);
+            assert!(!motion.active());
+        }
+        let (_, after, _) = fixture();
+        for phase in ["sizing_committed", "committed_database", "rollback"] {
+            frames[1].phase = phase.into();
+            motion.begin(&before, &after, &frames);
+            assert!(!motion.active(), "{phase}");
+        }
         frames[1].phase = "pre_optimizer_step".into();
+        frames[1].state_domain = "native_committed".into();
+        motion.begin(&before, &after, &frames);
+        assert!(!motion.active());
+        frames[1].state_domain = "algorithm_state".into();
         motion.begin(&after, &before, &frames);
         assert!(!motion.active());
     }

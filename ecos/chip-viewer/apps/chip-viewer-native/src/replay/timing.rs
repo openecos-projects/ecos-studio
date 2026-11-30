@@ -5,6 +5,10 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+#[path = "timing_effects.rs"]
+mod effects;
+use effects::{anchors, comet, pulse_bead, ClockRoutes};
+
 pub const CORNER_SECONDS: f64 = 6.0;
 const DRAW_FRACTION: f32 = 0.75;
 
@@ -19,6 +23,8 @@ pub struct Labels {
 pub struct TimingPath {
     pub points: Vec<Option<[i64; 2]>>,
     stages: Vec<Stage>,
+    clocks: ClockRoutes,
+    route_length: f64,
     pub routed: usize,
     pub unresolved: usize,
 }
@@ -68,9 +74,9 @@ pub fn group_corners(data: &mut Analysis) {
                     }
                 };
                 order(a).cmp(&order(b)).then_with(|| {
-                    a.value
+                    slack(a)
                         .unwrap_or(f64::INFINITY)
-                        .total_cmp(&b.value.unwrap_or(f64::INFINITY))
+                        .total_cmp(&slack(b).unwrap_or(f64::INFINITY))
                 })
             });
             view.summary["reported_paths"] = view.items.len().into();
@@ -89,7 +95,10 @@ pub fn lookup_pin(name: &str, pins: &BTreeMap<String, [i64; 2]>) -> Option<[i64;
 
 impl TimingPath {
     pub fn resolve(item: &Item, resolver: &mut Resolver) -> Self {
-        let mut path = Self::default();
+        let mut path = Self {
+            clocks: ClockRoutes::resolve(item, |a, b| resolver.route(a, b)),
+            ..Self::default()
+        };
         let Some(stages) = item.details["stages"].as_array() else {
             path.unresolved = 1;
             return path;
@@ -100,15 +109,9 @@ impl TimingPath {
             .position(|s| s["pin"].as_str() == start)
             .unwrap_or(0);
         let stages = &stages[first..];
-        let endpoint = |s: &serde_json::Value| -> (String, String) {
-            (
-                s["pin"].as_str().unwrap_or_default().to_owned(),
-                s["instance"].as_str().unwrap_or_default().to_owned(),
-            )
-        };
         for (i, s) in stages.iter().enumerate() {
             let (pin, instance) = endpoint(s);
-            let geometry = resolver.pin(&pin, &instance);
+            let geometry = resolver.pin(pin, instance);
             path.points.push(geometry.center);
             if i == 0 {
                 continue;
@@ -121,10 +124,10 @@ impl TimingPath {
             let (previous, previous_instance) = endpoint(&stages[i - 1]);
             match s["kind"].as_str() {
                 Some("net_arc") => {
-                    stage.route =
-                        resolver.route((&previous, &previous_instance), (&pin, &instance));
-                    if stage.route.is_some() {
+                    stage.route = resolver.route((previous, previous_instance), (pin, instance));
+                    if let Some(route) = &stage.route {
                         path.routed += 1;
+                        path.route_length += route.length;
                     } else {
                         path.unresolved += 1;
                     }
@@ -145,6 +148,21 @@ impl TimingPath {
         path
     }
 
+    pub(super) fn paint_clock(
+        &self,
+        painter: &egui::Painter,
+        project: &impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
+        progress: f32,
+        shown: &mut BTreeSet<*const Route>,
+    ) {
+        self.clocks.paint(painter, project, progress, shown);
+    }
+
+    #[cfg(test)]
+    pub fn clock_routes(&self) -> usize {
+        self.clocks.count()
+    }
+
     #[cfg(test)]
     pub fn routed_strokes(&self) -> impl Iterator<Item = &crate::timing_route::Stroke> {
         self.stages
@@ -162,28 +180,41 @@ impl TimingPath {
         occupied: &mut Labels,
         style: PathStyle,
     ) {
-        let color = if item.details["analysis_type"] == "hold" {
-            Color32::from_rgb(90, 210, 240)
+        if progress <= 0.0 && !style.details {
+            return;
+        }
+        let color = path_color(item);
+        let (core, glow, glow_alpha) = if style.emphasized {
+            (2.4, 5.8, 0.28)
         } else {
-            Color32::from_rgb(255, 177, 92)
+            (1.35, 3.2, 0.18)
         };
-        let color = color.gamma_multiply(if style.emphasized { 1.0 } else { 0.18 });
-        let pulse = if style.emphasized && !style.details && progress < 1.0 {
-            let length: f64 = self
-                .stages
-                .iter()
-                .filter_map(|stage| stage.route.as_ref())
-                .map(|route| route.length)
-                .sum();
-            Some((f64::from(progress) * 2.0).fract() * length)
-        } else {
-            None
-        };
+        let ink = color.gamma_multiply(if style.emphasized { 1.0 } else { 0.60 });
+        let draw = (progress / DRAW_FRACTION).clamp(0.0, 1.0);
+        let drawn: f64 = self
+            .stages
+            .iter()
+            .enumerate()
+            .filter_map(|(index, stage)| {
+                Some(
+                    stage.route.as_ref()?.length
+                        * f64::from(segment_progress(draw, self.stages.len(), index)),
+                )
+            })
+            .sum();
+        let pulse = (!style.details && progress < 1.0).then(|| {
+            if draw < 1.0 {
+                drawn
+            } else {
+                let sweep = (progress - DRAW_FRACTION) / (1.0 - DRAW_FRACTION);
+                f64::from(sweep) * self.route_length
+            }
+        });
+        let tail = self.route_length * 0.08;
         let mut traversed = 0.0;
-        let progress = (progress / DRAW_FRACTION).clamp(0.0, 1.0);
         let mut last_point = None;
         for (i, stage) in self.stages.iter().enumerate() {
-            let fraction = segment_progress(progress, self.stages.len(), i);
+            let fraction = segment_progress(draw, self.stages.len(), i);
             if fraction <= 0.0 {
                 break;
             }
@@ -213,27 +244,35 @@ impl TimingPath {
                     }
                     let f = (remaining / length).clamp(0.0, 1.0) as f32;
                     let tip = a.lerp(b, f);
-                    if style.emphasized {
-                        painter
-                            .line_segment([a, tip], Stroke::new(4.5, color.gamma_multiply(0.25)));
-                    }
                     painter.line_segment(
                         [a, tip],
-                        Stroke::new(if style.emphasized { 2.0 } else { 1.0 }, color),
+                        Stroke::new(glow, color.gamma_multiply(glow_alpha)),
                     );
+                    painter.line_segment([a, tip], Stroke::new(core, ink));
                     last_point = Some(tip);
-                    if style.emphasized && f < 1.0 {
-                        pulse_bead(painter, tip, color);
-                    }
-                    if let Some(pulse) = pulse.filter(|p| {
-                        length > 0.0
-                            && (stroke_start..stroke_start + length * f64::from(f)).contains(p)
-                    }) {
-                        pulse_bead(
-                            painter,
-                            a.lerp(b, ((pulse - stroke_start) / length) as f32),
-                            color,
-                        );
+                    if let Some(pulse) = pulse {
+                        let start = stroke_start;
+                        let end = stroke_start + remaining.min(length);
+                        if style.emphasized {
+                            comet(painter, [a, b], start..=end, length, pulse, tail, color);
+                        } else {
+                            for bead in [
+                                Some(pulse),
+                                (draw < 1.0).then(|| drawn * f64::from((progress * 3.0).fract())),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            {
+                                if start < bead && bead <= end {
+                                    pulse_bead(
+                                        painter,
+                                        a.lerp(b, ((bead - start) / length) as f32),
+                                        ink,
+                                        false,
+                                    );
+                                }
+                            }
+                        }
                     }
                     remaining -= length;
                 }
@@ -277,7 +316,10 @@ impl TimingPath {
                 }
             }
         }
-        if style.details && progress >= 1.0 {
+        if style.emphasized && !style.details {
+            anchors(painter, project, &self.points, ink, progress, DRAW_FRACTION);
+        }
+        if style.details && draw >= 1.0 {
             if let Some(end) = last_point {
                 let d = &item.details;
                 label(
@@ -295,28 +337,35 @@ impl TimingPath {
                 );
             }
         }
-        if style.slack {
-            if let Some((end, slack)) = self
-                .points
-                .last()
-                .copied()
-                .flatten()
-                .and_then(|[x, y]| project(x, y, None))
-                .zip(item.value)
-            {
-                let kind = if item.details["analysis_type"] == "hold" {
-                    "Hold"
-                } else {
-                    "Setup"
-                };
-                label(
-                    painter,
-                    end,
-                    &format!("{kind} {slack:+.2} ns"),
-                    color,
-                    occupied,
-                );
-            }
+    }
+
+    pub(super) fn paint_slack(
+        &self,
+        painter: &egui::Painter,
+        project: &impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
+        item: &Item,
+        occupied: &mut Labels,
+    ) {
+        if let Some((end, slack)) = self
+            .points
+            .last()
+            .copied()
+            .flatten()
+            .and_then(|[x, y]| project(x, y, None))
+            .zip(slack(item))
+        {
+            let kind = if analysis_type(item) == "hold" {
+                "Hold"
+            } else {
+                "Setup"
+            };
+            label(
+                painter,
+                end,
+                &format!("{kind} {slack:+.2} ns"),
+                path_color(item),
+                occupied,
+            );
         }
     }
 }
@@ -324,35 +373,106 @@ impl TimingPath {
 pub(super) struct PathStyle {
     pub emphasized: bool,
     pub details: bool,
-    pub slack: bool,
 }
 
-fn pulse_bead(painter: &egui::Painter, tip: Pos2, color: Color32) {
-    painter.circle_filled(tip, 4.5, color.gamma_multiply(0.42));
-    painter.circle_filled(tip, 1.8, Color32::WHITE);
+fn path_color(item: &Item) -> Color32 {
+    if analysis_type(item) == "hold" {
+        Color32::from_rgb(90, 210, 240)
+    } else {
+        Color32::from_rgb(255, 177, 92)
+    }
+}
+
+fn analysis_type(item: &Item) -> &str {
+    item.details["analysis_type"].as_str().unwrap_or("")
+}
+
+fn slack(item: &Item) -> Option<f64> {
+    item.details["slack_ns"]
+        .as_f64()
+        .or(item.value)
+        .filter(|v| v.is_finite())
+}
+
+fn endpoint_key(item: &Item) -> &str {
+    item.details["end_point"]
+        .as_str()
+        .filter(|pin| !pin.is_empty())
+        .unwrap_or(&item.label)
 }
 
 pub(super) fn critical_paths(items: &[Item]) -> Vec<usize> {
-    let hold = |index: usize| items[index].details["analysis_type"] == "hold";
-    let mut paths: Vec<_> = (0..items.len())
-        .filter(|&i| items[i].value.is_some())
-        .collect();
-    paths.sort_by(|&a, &b| items[a].value.unwrap().total_cmp(&items[b].value.unwrap()));
-    let mut critical = Vec::new();
+    let select = |kind| {
+        let mut paths: Vec<_> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| analysis_type(item) == kind)
+            .filter_map(|(index, item)| Some((index, slack(item)?)))
+            .collect();
+        paths.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut endpoints = BTreeSet::new();
+        paths
+            .into_iter()
+            .filter_map(move |(i, _)| endpoints.insert(endpoint_key(&items[i])).then_some(i))
+            .take(3)
+    };
+    interleave(select("setup"), select("hold")).collect()
+}
+
+pub(super) fn slack_paths(items: &[Item], critical: &[usize]) -> Vec<usize> {
     let mut endpoints = BTreeSet::new();
-    for index in [false, true]
-        .into_iter()
-        .filter_map(|kind| paths.iter().copied().find(|&i| hold(i) == kind))
-        .chain(paths.iter().copied())
-    {
-        if endpoints.insert((hold(index), &items[index].label)) {
-            critical.push(index);
-            if critical.len() == 5 {
-                break;
-            }
-        }
-    }
+    let mut counts = BTreeMap::new();
     critical
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let item = &items[i];
+            let count = counts.entry(analysis_type(item)).or_insert(0);
+            if *count < 2 && endpoints.insert(endpoint_key(item)) {
+                *count += 1;
+                true
+            } else {
+                false
+            }
+        })
+        .collect()
+}
+
+pub(super) fn wave_order(items: &[Item], critical: &[usize]) -> Vec<usize> {
+    let ordinary = (0..items.len()).filter(|i| !critical.contains(i));
+    critical
+        .iter()
+        .copied()
+        .chain(interleave(
+            ordinary
+                .clone()
+                .filter(|&i| analysis_type(&items[i]) != "hold"),
+            ordinary.filter(|&i| analysis_type(&items[i]) == "hold"),
+        ))
+        .collect()
+}
+
+fn interleave<T>(
+    mut a: impl Iterator<Item = T>,
+    mut b: impl Iterator<Item = T>,
+) -> impl Iterator<Item = T> {
+    std::iter::from_fn(move || match (a.next(), b.next()) {
+        (None, None) => None,
+        (a, b) => Some([a, b].into_iter().flatten()),
+    })
+    .flatten()
+}
+
+pub(super) fn wave_progress(progress: f32, rank: usize, count: usize) -> f32 {
+    let delay = 0.28 * rank as f32 / count.saturating_sub(1).max(1) as f32;
+    ((progress - delay) / (1.0 - delay)).clamp(0.0, 1.0)
+}
+
+fn endpoint(stage: &serde_json::Value) -> (&str, &str) {
+    (
+        stage["pin"].as_str().unwrap_or_default(),
+        stage["instance"].as_str().unwrap_or_default(),
+    )
 }
 
 fn number(value: Option<f64>, signed: bool) -> String {
@@ -453,6 +573,37 @@ mod tests {
         );
         assert_eq!(CORNER_SECONDS, 6.0);
     }
+    #[test]
+    fn critical_paths_balance_types_and_skip_duplicate_endpoints() {
+        let items: Vec<_> = [
+            ("hold", "h4", -0.3), ("setup", "s3", 5.0), ("hold", "h1", -0.9),
+            ("setup", "s1", 2.0), ("hold", "h2", -0.8), ("setup", "s2", 4.0),
+            ("hold", "h3", -0.7), ("setup", "s1", 1.0), ("setup", "s4", 6.0),
+        ].into_iter().map(|(kind, endpoint, slack)| Item {
+            label: format!("{kind} {slack}"),
+            value: Some(0.0),
+            details: serde_json::json!({"analysis_type":kind, "end_point":endpoint, "slack_ns":slack}),
+            ..Item::default()
+        }).collect();
+        let critical = critical_paths(&items);
+        assert_eq!(critical, [7, 2, 5, 4, 1, 6]);
+        assert_eq!(slack_paths(&items, &critical), [7, 2, 5, 4]);
+        assert_eq!(wave_order(&items, &critical), [7, 2, 5, 4, 1, 6, 3, 0, 8]);
+    }
+
+    #[test]
+    fn full_wave_starts_with_critical_paths_and_finishes_every_recorded_path() {
+        assert_eq!(wave_progress(0.2, 0, 40), 0.2);
+        assert_eq!(wave_progress(0.27, 39, 40), 0.0);
+        assert_eq!(wave_progress(0.28, 39, 40), 0.0);
+        assert!(wave_progress(0.281, 39, 40) > 0.0);
+        for rank in 0..40 {
+            assert!(wave_progress(0.83, rank, 40) >= DRAW_FRACTION);
+            assert_eq!(wave_progress(1.0, rank, 40), 1.0);
+        }
+        assert_eq!(wave_progress(0.5, 0, 1), 0.5);
+    }
+
     #[test]
     fn segment_tip_is_continuous_and_unknown_delay_is_not_zero() {
         assert!((segment_progress(0.21, 4, 0) - 0.84).abs() < 1e-6);

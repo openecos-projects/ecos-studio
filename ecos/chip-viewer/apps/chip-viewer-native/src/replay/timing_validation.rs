@@ -76,6 +76,7 @@ fn real_sta_corner_routes_follow_frozen_native_geometry() {
     assert!(analysis.error.is_empty(), "{}", analysis.error);
     let mut total = 0;
     let mut unresolved = 0;
+    let mut clocks = 0;
     for (view, geometry) in analysis.data.views.iter().zip(&analysis.geometry) {
         if view.kind != "timing" {
             continue;
@@ -100,6 +101,7 @@ fn real_sta_corner_routes_follow_frozen_native_geometry() {
             .iter()
             .any(|i| i.details["analysis_type"] == "hold"));
         for path in geometry.iter().filter_map(|g| g.timing.as_ref()) {
+            clocks += path.clock_routes();
             for stroke in path.routed_strokes() {
                 if stroke.a.layer == stroke.b.layer {
                     assert!(
@@ -127,5 +129,20 @@ fn real_sta_corner_routes_follow_frozen_native_geometry() {
         analysis.duration() <= 60.0,
         "Corner playback must not scale with path count"
     );
-    println!("Total duration: {} s", analysis.duration());
+    if analysis.data.views.iter().flat_map(|v| &v.items).any(|i| {
+        ["launch_clock_path", "capture_clock_path"].iter().any(|k| {
+            i.details[k]
+                .as_array()
+                .is_some_and(|stages| stages.len() > 1)
+        })
+    }) {
+        assert!(
+            clocks > 0,
+            "Recorded clocks should resolve against routed geometry"
+        );
+    }
+    println!(
+        "Total duration: {} s, {clocks} resolved clock arcs",
+        analysis.duration()
+    );
 }

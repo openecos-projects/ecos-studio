@@ -84,6 +84,10 @@ impl ReplayApp {
                     outline(painter, project, object.bbox, z, color, 1.0);
                 }
             });
+            self.route_overlay
+                .paint_violations(painter, self.route_progress(), |object, x, y| {
+                    project(x, y, meta.band(object).1)
+                });
         }
         if self.complete && self.pending.is_none() {
             if let Some(scan) = self.drc_scan_3d().filter(|scan| !scan.restoring) {

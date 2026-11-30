@@ -214,3 +214,6 @@ fn real_vulkan_cinema_views_and_transport() {
     )
     .unwrap();
 }
+
+#[path = "choreography_visual_test.rs"]
+mod choreography;

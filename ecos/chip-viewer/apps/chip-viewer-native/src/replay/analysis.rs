@@ -620,20 +620,9 @@ impl ReplayAnalysis {
         if view.kind == "timing" {
             let mut occupied = timing::Labels::default();
             occupied.hud = hud;
-            let critical = self
-                .item
-                .map_or_else(|| timing::critical_paths(&view.items), |i| vec![i]);
-            let mut endpoints = std::collections::BTreeSet::new();
-            let slack: Vec<_> = critical
-                .iter()
-                .copied()
-                .filter(|&i| endpoints.insert(&view.items[i].label))
-                .take(3)
-                .collect();
-            let ordinary =
-                (0..geometry.len()).filter(|i| self.item.is_none() && !critical.contains(i));
-            for i in ordinary.chain(critical.iter().copied()) {
-                if let Some(path) = geometry.get(i).and_then(|g| g.timing.as_ref()) {
+            let path = |i: usize| geometry.get(i).and_then(|g| g.timing.as_ref());
+            if let Some(i) = self.item {
+                if let Some(path) = path(i) {
                     path.paint(
                         painter,
                         &project_layer,
@@ -641,11 +630,45 @@ impl ReplayAnalysis {
                         self.progress,
                         &mut occupied,
                         timing::PathStyle {
-                            emphasized: critical.contains(&i),
-                            details: self.item.is_some(),
-                            slack: self.item.is_none() && slack.contains(&i),
+                            emphasized: true,
+                            details: true,
                         },
                     );
+                }
+                return;
+            }
+            let critical = timing::critical_paths(&view.items);
+            let mut clocks = std::collections::BTreeSet::new();
+            for &i in &critical {
+                if let Some(path) = path(i) {
+                    path.paint_clock(painter, &project_layer, self.progress, &mut clocks);
+                }
+            }
+            let wave = timing::wave_order(&view.items, &critical);
+            let clip = wave.iter().copied().enumerate();
+            // Paint the critical strokes above the rest of the corner.
+            for (rank, i) in clip
+                .clone()
+                .skip(critical.len())
+                .chain(clip.take(critical.len()))
+            {
+                if let Some(path) = path(i) {
+                    path.paint(
+                        painter,
+                        &project_layer,
+                        &view.items[i],
+                        timing::wave_progress(self.progress, rank, wave.len()),
+                        &mut occupied,
+                        timing::PathStyle {
+                            emphasized: rank < critical.len(),
+                            details: false,
+                        },
+                    );
+                }
+            }
+            for i in timing::slack_paths(&view.items, &critical) {
+                if let Some(path) = path(i) {
+                    path.paint_slack(painter, &project_layer, &view.items[i], &mut occupied);
                 }
             }
             return;

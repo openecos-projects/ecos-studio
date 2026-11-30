@@ -262,7 +262,12 @@ fn prepare(
         let before = record.scene.clone();
         record.seek_frame_if(request.frame, alive)?;
         match request.kind {
-            Kind::Motion => motion.begin(&before, &record.scene, &record.manifest.frames),
+            Kind::Motion => {
+                motion.begin(&before, &record.scene, &record.manifest.frames);
+                if !motion.active() {
+                    reveal.begin(&before, &record.scene, &record.manifest.frames);
+                }
+            }
             Kind::Reveal => reveal.begin(&before, &record.scene, &record.manifest.frames),
             Kind::Filler { .. } => {
                 reveal.begin_filler(&before, &record.scene, &record.manifest.frames)

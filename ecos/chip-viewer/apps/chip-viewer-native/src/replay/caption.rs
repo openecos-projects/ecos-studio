@@ -112,8 +112,32 @@ impl ReplayApp {
             Color32::from_rgb(111, 223, 209),
             width - 20.0,
         );
+        let badge = self
+            .routing_frame()
+            .and_then(routing_badge)
+            .map(|(text, clean)| {
+                let (ink, fill) = if clean {
+                    (super::report_stage::EMERALD, Color32::from_rgb(12, 48, 43))
+                } else {
+                    (super::report_stage::AMBER, Color32::from_rgb(75, 32, 30))
+                };
+                (
+                    painter.layout(
+                        text,
+                        FontId::proportional(13.0),
+                        ink,
+                        width - if clean { 56.0 } else { 40.0 },
+                    ),
+                    ink,
+                    fill,
+                    clean,
+                )
+            });
         let origin = rect.left_top() + egui::vec2(12.0, 12.0);
-        let height = title.size().y + phase.size().y + detail.size().y + 24.0;
+        let badge_height = badge
+            .as_ref()
+            .map_or(0.0, |(text, ..)| text.size().y + 12.0);
+        let height = title.size().y + phase.size().y + detail.size().y + 24.0 + badge_height;
         let show_metrics = !self.completion_results.metrics.is_empty()
             && self.complete
             && self.pending.is_none()
@@ -134,6 +158,25 @@ impl ReplayApp {
             let h = galley.size().y;
             painter.galley(at, galley, Color32::WHITE);
             at.y += h + 4.0;
+        }
+        if let Some((text, ink, fill, clean)) = badge {
+            let width = if clean { 34.0 } else { 18.0 };
+            let pill = Rect::from_min_size(at, text.size() + egui::vec2(width, 6.0));
+            painter.rect_filled(pill, 8.0, fill);
+            painter.rect_stroke(
+                pill,
+                8.0,
+                egui::Stroke::new(1.0, ink.gamma_multiply(0.62)),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(at + egui::vec2(9.0, 3.0), text, ink);
+            if clean {
+                let icon = Rect::from_center_size(
+                    egui::pos2(pill.right() - 14.0, pill.center().y),
+                    egui::Vec2::splat(11.0),
+                );
+                super::report_stage::paint_check(&painter, icon, ink);
+            }
         }
         if show_metrics {
             let metric_rect = Rect::from_min_size(
@@ -241,6 +284,30 @@ impl ReplayApp {
         if self.motion.active() {
             return "Recorded cell positions · interpolated movement and trails".into();
         }
+        if let Some(frame) = self.routing_frame() {
+            let label = self.reveal.label();
+            let detail = if self.reveal.active() && !label.is_empty() {
+                let label = label.split_once(" · ").map_or_else(
+                    || label.to_owned(),
+                    |(group, layer)| format!("{} · {layer}", title_case(group)),
+                );
+                if self.reroute_spotlight() {
+                    format!("Rip-up & reroute · {label}")
+                } else {
+                    format!("Building · {label}")
+                }
+            } else {
+                describe("routing", &frame.phase, false).into()
+            };
+            if let Some(n) = frame
+                .metrics
+                .get("routed_nets")
+                .and_then(serde_json::Value::as_u64)
+            {
+                return format!("{detail} · {n} routed nets");
+            }
+            return detail;
+        }
         if self.reveal.active() {
             return format!(
                 "{} · staged reveal of captured changes",
@@ -258,6 +325,30 @@ impl ReplayApp {
         )
         .into()
     }
+}
+
+fn routing_badge(frame: &chipgeom_format::replay::Frame) -> Option<(String, bool)> {
+    let stage = match frame.phase.as_str() {
+        "detailed_route_iteration" => "Detailed Route",
+        "detailed_route_final" => "DR Final",
+        "routing_check_complete" => "Routing Check",
+        _ => return None,
+    };
+    let count = frame.metrics.get("violations")?.as_u64()?;
+    let stage = frame
+        .metrics
+        .get("iteration")
+        .and_then(serde_json::Value::as_u64)
+        .map_or_else(
+            || stage.to_owned(),
+            |iteration| format!("DR Iter {iteration}"),
+        );
+    let noun = if count == 1 {
+        "violation"
+    } else {
+        "violations"
+    };
+    Some((format!("{stage} · {count} {noun}"), count == 0))
 }
 
 fn view_progress<'a>(
@@ -386,4 +477,38 @@ pub(super) fn title_case(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn routing_badge_uses_only_captured_metrics() {
+        let mut frame: chipgeom_format::replay::Frame = serde_json::from_value(json!({
+            "sequence": 0, "elapsed_ns": 0, "checkpoint": false, "path": "frame.json",
+            "phase": "detailed_route_iteration", "subflow": "run routing", "state_domain": "algorithm_state",
+            "metrics": {"iteration": 1, "violations": 192, "routed_nets": 10405}
+        })).unwrap();
+        assert_eq!(
+            routing_badge(&frame),
+            Some(("DR Iter 1 · 192 violations".into(), false))
+        );
+        frame.metrics.insert("iteration".into(), 5.into());
+        frame.metrics.insert("violations".into(), 0.into());
+        frame.phase = "detailed_route_final".into();
+        assert_eq!(
+            routing_badge(&frame),
+            Some(("DR Iter 5 · 0 violations".into(), true))
+        );
+        frame.metrics.remove("iteration");
+        frame.phase = "routing_check_complete".into();
+        assert_eq!(
+            routing_badge(&frame),
+            Some(("Routing Check · 0 violations".into(), true))
+        );
+        frame.metrics.remove("violations");
+        assert_eq!(routing_badge(&frame), None);
+    }
 }

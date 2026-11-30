@@ -65,7 +65,7 @@ impl View3d {
         if let Some(state) = &self.state {
             self.budget = ((state.device.limits().max_storage_buffer_binding_size as usize)
                 / std::mem::size_of::<crate::canvas_gpu3d::GpuShapeInstance3d>())
-            .min(500_000);
+            .min(600_000);
         }
     }
     pub fn accept(&mut self, value: Option<Result<Scene3d, String>>) {
@@ -370,6 +370,8 @@ impl crate::replay::ReplayApp {
         layer_transition.apply(&mut uniform);
         if spotlight {
             uniform.replay_blend[2] = 0.68;
+        } else if self.reroute_spotlight() {
+            uniform.replay_blend[3] = 1.0 - super::route::REROUTE_CONTEXT_OPACITY;
         }
         if let Some(scan) = self.drc_scan_3d() {
             uniform.replay_blend[1] = scan.glare_reduction();
