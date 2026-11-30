@@ -1,8 +1,11 @@
 import { EventEmitter } from 'node:events'
+import { access } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { WorkspaceStepInfoResult } from '@ecos-studio/shared'
 import { ChipViewerService, type ChipViewerServiceOptions } from './chipViewerService'
+
+import * as replayService from './replayService'
 
 interface ExecFileResult {
   stdout: string
@@ -1008,6 +1011,47 @@ describe('ChipViewerService', () => {
       editSessionId: EDIT_SESSION_ID,
       workspaceHandle: 'workspace-handle-1',
     })
+  })
+
+  it('preserves the active Replay progress file until its viewer exits', async () => {
+    const catalog = vi
+      .spyOn(replayService, 'buildReplayCatalog')
+      .mockResolvedValue(GEOMETRY_MANIFEST)
+    const { viewer, cargoManifest } = devChipViewerPaths()
+    const child = createSpawnedViewerProcess()
+    const spawnProcess = vi.fn<NonNullable<ChipViewerServiceOptions['spawnProcess']>>(
+      () => child,
+    )
+    const { service } = createService({
+      existingPaths: [viewer, cargoManifest],
+      spawnProcess,
+    })
+    const request = { projectPath: PROJECT_ROOT, step: 'replay', mode: 'replay' as const }
+    const alreadyOpen = 'Replay is already opening or open for this workspace'
+    try {
+      const opening = service.open(request)
+      await expect(service.open(request)).rejects.toThrow(alreadyOpen)
+      await opening
+      const args = spawnProcess.mock.calls[0]![1]
+      const progressPath = args[args.indexOf('--replay-progress-file') + 1]!
+      await expect(service.open(request)).rejects.toThrow(alreadyOpen)
+      await expect(access(progressPath)).resolves.toBeUndefined()
+      expect(await service.isOpen(request)).toMatchObject({
+        open: true,
+        replayLoading: { state: 'loading' },
+      })
+      expect(spawnProcess).toHaveBeenCalledOnce()
+      expect(catalog).toHaveBeenCalledOnce()
+
+      child.emit('exit', 0, null)
+      expect(await service.isOpen(request)).toEqual({ open: false })
+      await vi.waitFor(() =>
+        expect(access(progressPath)).rejects.toMatchObject({ code: 'ENOENT' }),
+      )
+    } finally {
+      child.emit('exit', 0, null)
+      catalog.mockRestore()
+    }
   })
 
   it('releases a viewer that exits at the end of the startup timer', async () => {

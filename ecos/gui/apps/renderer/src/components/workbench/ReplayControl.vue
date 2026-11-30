@@ -14,7 +14,7 @@
     {{ busy ? 'Opening Replay…' : 'Replay' }}
   </button>
   <Dialog
-    :visible="busy"
+    :visible="showLoading"
     modal
     :closable="false"
     :close-on-escape="false"
@@ -83,6 +83,7 @@ import { getDesktopApi } from '@/platform/desktop'
 const { currentProject, resourceVersions } = useWorkspace()
 const enabled = ref(false)
 const busy = ref(false)
+const showLoading = ref(false)
 const showError = ref(false)
 const error = ref('')
 const missingCapture = computed(() =>
@@ -104,17 +105,18 @@ function stopLoading(): void {
   clearTimeout(pollTimer)
   clearInterval(elapsedTimer)
   busy.value = false
+  showLoading.value = false
 }
 
 function dismissLoading(): void {
-  launchGeneration++
-  stopLoading()
+  showLoading.value = false
 }
 
 watch(
   () => currentProject.value?.path,
   () => {
-    dismissLoading()
+    launchGeneration++
+    stopLoading()
     enabled.value = false
     showError.value = false
   },
@@ -149,6 +151,7 @@ async function openReplay(): Promise<void> {
   if (!projectPath || busy.value) return
   const version = ++launchGeneration
   busy.value = true
+  showLoading.value = true
   showError.value = false
   progress.value = undefined
   progressPercent.value = 0

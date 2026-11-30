@@ -783,6 +783,11 @@ export class ChipViewerService {
     const step = mode === 'replay' ? 'replay' : request.step
     const key = this.viewerKey(projectPath, step)
     const opening = this.openingViewers.get(key)
+    if (mode === 'replay' && (opening || this.replayLoadingSessions.has(key))) {
+      throw new Error(
+        'Replay is already opening or open for this workspace. Close the Chip Viewer window before starting another Replay.',
+      )
+    }
     if (opening) {
       if (opening.mode !== mode) {
         return Promise.reject(
@@ -822,14 +827,12 @@ export class ChipViewerService {
       await this.buildDevelopmentViewer(binaries)
       const session = await ReplayLoadingSession.create()
       const key = this.viewerKey(projectPath, step)
-      void this.replayLoadingSessions.get(key)?.dispose()
       this.replayLoadingSessions.set(key, session)
       const releaseViewer = this.trackOpenViewer(projectPath, step)
       const release = () => {
         releaseViewer()
-        if (this.replayLoadingSessions.get(key) === session) {
-          this.replayLoadingSessions.delete(key)
-        }
+        if (this.replayLoadingSessions.get(key) !== session) return
+        this.replayLoadingSessions.delete(key)
         void session.dispose()
       }
       try {

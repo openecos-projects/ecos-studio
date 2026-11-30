@@ -56,7 +56,9 @@ const progress = {
 
 it('passes an isolated progress file to native and returns progress through isOpen until exit', async () => {
   const { service, child, spawnProcess, execFile } = createService()
-  await Promise.all([service.open({ ...request, step: 'place' }), service.open(request)])
+  const opening = service.open({ ...request, step: 'place' })
+  await expect(service.open(request)).rejects.toThrow('Replay is already opening or open')
+  await opening
   expect(spawnProcess).toHaveBeenCalledTimes(1)
   expect(execFile).toHaveBeenCalledWith(
     expect.stringContaining('chip-viewer-native-wrapper.sh'),
@@ -95,16 +97,17 @@ it('cleans up progress and open state when launch fails', async () => {
   })
 })
 
-it('removes superseded and active loading sessions', async () => {
-  const { service, spawnProcess } = createService()
+it('allows a new Replay after the previous viewer exits', async () => {
+  const { service, child, spawnProcess } = createService()
   await service.open(request)
+  child.emit('exit', 0, null)
   await service.open(request)
   const paths = spawnProcess.mock.calls.map(
     ([, args]) => args[args.indexOf('--replay-progress-file') + 1],
   )
-  await vi.waitFor(async () => {
-    await expect(access(paths[0])).rejects.toMatchObject({ code: 'ENOENT' })
-  })
-  await service.dispose()
-  await expect(access(paths[1])).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(paths[0]).not.toBe(paths[1])
+  await vi.waitFor(() =>
+    expect(access(paths[0])).rejects.toMatchObject({ code: 'ENOENT' }),
+  )
+  await expect(access(paths[1])).resolves.toBeUndefined()
 })
