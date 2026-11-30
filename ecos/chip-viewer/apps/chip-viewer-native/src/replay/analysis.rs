@@ -16,6 +16,29 @@ struct Geometry {
     timing: Option<TimingPath>,
 }
 
+fn reveal_progress(kind: &str, seconds: f64, elapsed: f64) -> f32 {
+    let reveal = match kind {
+        "power" | "rcx" | "ir" => (seconds - (seconds * 0.25).min(1.0)).max(f64::EPSILON),
+        _ => seconds,
+    };
+    (elapsed / reveal).clamp(0.0, 1.0) as f32
+}
+
+#[cfg(test)]
+#[test]
+fn animated_overlays_reserve_a_proportional_settle_capped_at_one_second() {
+    for (kind, seconds, reveal) in [
+        ("rcx", 2.0, 1.5),
+        ("power", 2.5, 1.875),
+        ("ir", 3.5, 2.625),
+        ("rcx", 4.0, 3.0),
+    ] {
+        assert_eq!(reveal_progress(kind, seconds, reveal / 2.0), 0.5);
+        assert_eq!(reveal_progress(kind, seconds, reveal), 1.0);
+        assert_eq!(reveal_progress(kind, seconds, seconds), 1.0);
+    }
+}
+
 #[derive(Default)]
 pub struct ReplayAnalysis {
     pub(super) drc: super::drc_review::DrcReview,
@@ -32,10 +55,9 @@ pub struct ReplayAnalysis {
 }
 
 impl ReplayAnalysis {
+    #[cfg(test)]
     pub fn selected_label(&self) -> Option<&str> {
-        self.selected
-            .and_then(|i| self.data.views.get(i))
-            .map(|v| v.label.as_str())
+        self.selected_description().map(|(_, label)| label)
     }
     pub fn selected_description(&self) -> Option<(&str, &str)> {
         self.selected
@@ -123,11 +145,7 @@ impl ReplayAnalysis {
             .views
             .iter()
             .position(|v| v.kind == clip.kind && v.label == clip.label);
-        let reveal = match clip.kind.as_str() {
-            "power" | "rcx" | "ir" => (clip.seconds - 1.0).max(f64::EPSILON),
-            _ => clip.seconds,
-        };
-        self.progress = (elapsed / reveal).clamp(0.0, 1.0) as f32;
+        self.progress = reveal_progress(&clip.kind, clip.seconds, elapsed);
     }
 
     pub(super) fn clean_gate_ready(&self, step: &str) -> bool {
@@ -273,22 +291,22 @@ impl ReplayAnalysis {
         (0..index).map(|i| self.view_duration(i)).sum()
     }
 
-    pub fn auto_select_time(&mut self, mut seconds: f64) {
+    pub fn auto_select_time(&mut self, position: f64, start: f64) {
         self.clear();
+        let mut offset = 0.0;
         for index in 0..self.len() {
             let duration = self.view_duration(index);
-            if seconds < duration || index + 1 == self.len() {
+            let end = offset + duration;
+            if position < start + end || index + 1 == self.len() {
                 self.selected = Some(index);
-                let reveal =
-                    if matches!(self.data.views[index].kind.as_str(), "power" | "rcx" | "ir") {
-                        duration - 1.0
-                    } else {
-                        duration
-                    };
-                self.progress = (seconds / reveal).clamp(0.0, 1.0) as f32;
+                self.progress = reveal_progress(
+                    &self.data.views[index].kind,
+                    duration,
+                    position - (start + offset),
+                );
                 return;
             }
-            seconds -= duration;
+            offset = end;
         }
     }
 
@@ -324,14 +342,19 @@ impl ReplayAnalysis {
         }
     }
 
-    /// Timing and power selections request a seek; diagnostic items request layout focus.
-    pub fn controls(&mut self, ui: &mut egui::Ui) -> (bool, Option<[i64; 4]>) {
+    /// Animated views request a seek. Diagnostic items can request layout focus.
+    pub fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        cinema: Option<&super::cinema::Filter>,
+    ) -> (bool, Option<[i64; 4]>) {
         if self.len() == 0 && self.error.is_empty() && self.data.unavailable.is_empty() {
             return (false, None);
         }
         ui.strong("Result views");
         let follow = self.follow.changed(ui.id(), self.selected);
         let mut selected = self.selected;
+        let mut seek = None;
         let list = egui::ScrollArea::vertical()
             .id_salt("replay_analysis_views")
             .max_height(130.0)
@@ -339,6 +362,14 @@ impl ReplayAnalysis {
                 ui.selectable_value(&mut selected, None, "Layout");
                 for (i, view) in self.data.views.iter().enumerate() {
                     let response = ui.selectable_value(&mut selected, Some(i), &view.label);
+                    if response.clicked()
+                        && matches!(
+                            view.kind.as_str(),
+                            "timing" | "power" | "rcx" | "ir" | "drc"
+                        )
+                    {
+                        seek = Some(i);
+                    }
                     if follow && self.selected == Some(i) {
                         response.scroll_to_me(None);
                     }
@@ -347,19 +378,12 @@ impl ReplayAnalysis {
         if follow && self.selected.is_some() {
             ui.scroll_to_rect(list.inner_rect, None);
         }
-        let mut changed = selected != self.selected;
+        let mut changed = selected != self.selected || seek.is_some();
         if changed {
             self.selected = selected;
             self.item = None;
             self.progress = 1.0;
-            if let Some(index) = selected {
-                if matches!(
-                    self.data.views[index].kind.as_str(),
-                    "timing" | "power" | "rcx" | "ir" | "drc"
-                ) {
-                    self.requested_time = Some(self.offset(index));
-                }
-            }
+            self.requested_time = seek.map(|index| self.offset(index));
         }
         let mut focus = None;
         if let Some(index) = self.selected {
@@ -408,7 +432,13 @@ impl ReplayAnalysis {
                 ui.small(format!("0 — {maximum:.3e} W · power per instance"));
             }
             if view.kind == "timing" {
-                ui.small("All paths in this corner · 6 s");
+                let seconds = match cinema {
+                    Some(filter) => filter.view_duration(&view.kind, &view.label),
+                    None => Some(self.view_duration(index)),
+                };
+                if let Some(seconds) = seconds {
+                    ui.small(format!("All paths in this corner · {seconds} s"));
+                }
                 ui.small("Routed wires and vias · click a path to inspect");
                 ui.horizontal(|ui| {
                     ui.colored_label(Color32::from_rgb(255, 177, 92), "Setup");
@@ -900,22 +930,22 @@ mod tests {
             ]})).unwrap(),..Default::default()
         };
         assert_eq!(analysis.duration(), 16.0);
-        analysis.auto_select_time(3.0);
+        analysis.auto_select_time(3.0, 0.0);
         assert_eq!(
             (analysis.selected, analysis.item, analysis.progress),
             (Some(0), None, 0.5)
         );
-        analysis.auto_select_time(6.0);
+        analysis.auto_select_time(6.0, 0.0);
         assert_eq!(
             (analysis.selected, analysis.item, analysis.progress),
             (Some(1), None, 0.0)
         );
-        analysis.auto_select_time(13.5);
+        analysis.auto_select_time(13.5, 0.0);
         assert_eq!(
             (analysis.selected, analysis.item, analysis.progress),
             (Some(2), None, 0.5)
         );
-        analysis.auto_select_time(3.0);
+        analysis.auto_select_time(3.0, 0.0);
         assert_eq!(
             (analysis.selected, analysis.item, analysis.progress),
             (Some(0), None, 0.5)

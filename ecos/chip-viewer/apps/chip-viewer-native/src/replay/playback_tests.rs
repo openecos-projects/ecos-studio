@@ -1,16 +1,22 @@
 use super::*;
 use crate::replay::data::{read, tests::Fixture};
+use crate::replay::plan::RESULT_SECONDS;
+use crate::replay::PlaybackMode;
 use serde_json::json;
 
 fn app(fixture: &Fixture) -> ReplayApp {
+    stage_app(fixture, "place")
+}
+
+fn stage_app(fixture: &Fixture, step: &str) -> ReplayApp {
     std::fs::create_dir_all(fixture.0.join("home")).unwrap();
     fixture.write(
         "home/flow.json",
-        json!({"steps":[{"name":"place","state":"Success"}]}),
+        json!({"steps":[{"name":step,"state":"Success"}]}),
     );
     fixture.write("catalog.json", json!({
         "schema":"ecos.replay.catalog.v1", "workspace":fixture.0,
-        "steps":[{"name":"place", "seconds":3600.0,
+        "steps":[{"name":step, "seconds":3600.0,
             "manifest":fixture.0.join("attempts/a/manifest.json"),"reason":"","metrics":[],"nodes":[]}]
     }));
     open_app(fixture)
@@ -32,6 +38,169 @@ fn open_app(fixture: &Fixture) -> ReplayApp {
     app.select(0, 0.0, false);
     app.finish_loading_for_test();
     app
+}
+
+#[test]
+fn transport_rows_fit_both_window_sizes_with_log_collapsed_and_expanded() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    for size in [egui::vec2(1600.0, 960.0), egui::vec2(1280.0, 720.0)] {
+        for expanded in [false, true] {
+            app.log_expanded = expanded;
+            let ctx = egui::Context::default();
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ctx| {
+                    let screen = ctx.screen_rect();
+                    let [strip, log, timeline, controls] = app.transport_panel(ctx);
+                    for row in [strip, log, timeline, controls] {
+                        assert!(screen.shrink(1.0).contains_rect(row), "{expanded}: {row:?}");
+                    }
+                    assert_eq!(log.height(), if expanded { 158.0 } else { 52.0 });
+                    assert!(controls.bottom() <= screen.bottom() - 4.0, "{controls:?}");
+                },
+            );
+        }
+    }
+}
+
+fn recorded_views_app(fixture: &Fixture, step: &str, views: &[(&str, &str)]) -> ReplayApp {
+    let path = "attempts/a/manifest.json";
+    let mut manifest: serde_json::Value = read(&fixture.0.join(path)).unwrap();
+    manifest["step"] = json!(step);
+    manifest["analysis"] = json!("views.json");
+    fixture.write(path, manifest);
+    let views: Vec<_> = views
+        .iter()
+        .map(|(kind, label)| json!({"kind":kind, "label":label, "basis":"final", "items":[]}))
+        .collect();
+    fixture.write(
+        "attempts/a/views.json",
+        json!({"schema":"ecos.replay.analysis.v2", "views":views}),
+    );
+    stage_app(fixture, step)
+}
+
+#[test]
+fn cinema_phase_counts_only_matching_views_in_playback_order() {
+    for (step, kind, inputs, expected) in [
+        ("sta", "timing", ["MIN", "TYP"], "Corner 2/2 · MIN"),
+        ("rcx", "rcx", ["Cbest", "TYPICAL"], "Corner 2/2 · Cbest"),
+        (
+            "power_analysis",
+            "power",
+            ["total power", "internal power"],
+            "View 2/2 · total power",
+        ),
+        (
+            "emir",
+            "ir",
+            ["VSS · IR drop", "VDD · IR drop"],
+            "Rail 2/2 · VSS · IR drop",
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let mut app = recorded_views_app(
+            &fixture,
+            step,
+            &[(kind, inputs[0]), (kind, inputs[1]), ("lvs", "Extra")],
+        );
+        app.set_playback_mode(PlaybackMode::Cinema);
+        let plan = &app.plans[0];
+        let filter = plan.cinema.as_ref().unwrap();
+        let position =
+            plan.process_seconds + filter.hold + filter.view_offset(kind, inputs[0]).unwrap();
+        app.select(0, position, false);
+        app.finish_loading_for_test();
+        assert_eq!(app.current_phase(), expected);
+    }
+}
+
+#[test]
+fn clicking_result_views_replays_the_corner_with_the_current_mode_pacing() {
+    let fixture = Fixture::new();
+    let mut app = recorded_views_app(
+        &fixture,
+        "sta",
+        &[
+            ("timing", "MIN"),
+            ("timing", "TYP"),
+            ("power", "Internal power"),
+            ("power", "Total power"),
+        ],
+    );
+    for (mode, seconds, offset, phase) in [
+        (PlaybackMode::Cinema, 3, 3.0, "Corner 2/2 · MIN"),
+        (PlaybackMode::Inspect, 6, 0.0, "Corner 1/2 · MIN"),
+    ] {
+        app.set_playback_mode(mode);
+        let plan = &app.plans[0];
+        // Exercise seeks into a stage after earlier stages on the global clock.
+        app.starts[0] = 32.0;
+        app.total = app.starts[0] + plan.seconds;
+        app.select(
+            0,
+            app.starts[0] + plan.process_seconds + plan.result_hold() + 0.1,
+            false,
+        );
+        app.finish_loading_for_test();
+        let ctx = egui::Context::default();
+        let draw = |app: &mut ReplayApp, events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.analysis_controls(ui));
+                },
+            )
+        };
+        let click = |app: &mut ReplayApp, label| {
+            let output = draw(app, vec![]);
+            let point = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.pos + text.galley.size() / 2.0)
+                    }
+                    _ => None,
+                })
+                .expect(label);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: point,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(app, vec![egui::Event::PointerMoved(point), button(true)]);
+            draw(app, vec![button(false)]);
+        };
+        click(&mut app, "MIN");
+        app.finish_loading_for_test();
+        let plan = &app.plans[0];
+        assert_eq!(
+            app.position,
+            app.starts[0] + plan.process_seconds + plan.result_hold() + offset
+        );
+        assert!(app.playing && !app.camera_exact);
+        assert_eq!(app.current_phase(), phase);
+        let duration = format!("All paths in this corner · {seconds} s");
+        assert!(draw(&mut app, vec![]).shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == duration)
+        }));
+        if mode == PlaybackMode::Cinema {
+            let position = app.position;
+            click(&mut app, "Total power");
+            assert_eq!(app.position, position);
+            assert!(!app.playing);
+            assert_eq!(app.current_phase(), "View 2/2 · Total power");
+        }
+    }
 }
 
 #[test]
@@ -709,7 +878,7 @@ fn replay_starts_with_layout_inset_and_native_z_scale_defaults() {
 fn empty_analysis_completion_node_stays_paused() {
     let fixture = Fixture::new();
     let mut app = app(&fixture);
-    for name in ["sta", "poweranalysis"] {
+    for name in ["rcx", "sta", "poweranalysis"] {
         app.catalog.steps[0].name = name.into();
         app.select_node(0, 0.0, None);
         app.finish_loading_for_test();

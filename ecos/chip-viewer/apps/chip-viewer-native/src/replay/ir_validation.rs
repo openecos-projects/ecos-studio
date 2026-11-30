@@ -57,11 +57,11 @@ fn real_ir_values_and_seek_match_structured_solver_nodes() {
     assert!(networks > 0);
     let mut analysis = crate::replay::analysis::ReplayAnalysis::open(&record);
     assert!(analysis.error.is_empty(), "{}", analysis.error);
-    analysis.auto_select_time(1.5);
+    analysis.auto_select_time(1.5, 0.0);
     let first = analysis.selected_label().unwrap().to_owned();
-    analysis.auto_select_time(4.0);
+    analysis.auto_select_time(4.0, 0.0);
     assert_ne!(analysis.selected_label(), Some(first.as_str()));
-    analysis.auto_select_time(1.5);
+    analysis.auto_select_time(1.5, 0.0);
     assert_eq!(analysis.selected_label(), Some(first.as_str()));
 }
 

@@ -20,8 +20,8 @@ impl ReplayApp {
         if let Some(label) = self.maps.selected_label() {
             return format!("Map · {label}");
         }
-        if let Some(label) = self.analysis.selected_label() {
-            return label.to_owned();
+        if let Some((kind, label)) = self.analysis.selected_description() {
+            return self.analysis_phase(kind, label);
         }
         if self.complete {
             if let Some(milestone) = self.plans[self.step]
@@ -42,6 +42,43 @@ impl ReplayApp {
             })
             .unwrap_or_else(|| "Recorded progress".into())
     }
+
+    fn analysis_phase(&self, kind: &str, label: &str) -> String {
+        let unit = match kind {
+            "timing" | "rcx" => "Corner",
+            "power" => "View",
+            "ir" => "Rail",
+            _ => return label.to_owned(),
+        };
+        let progress = self.plans[self.step]
+            .cinema
+            .as_ref()
+            .and_then(|filter| {
+                view_progress(
+                    filter
+                        .views
+                        .iter()
+                        .filter(|view| view.kind == kind)
+                        .map(|view| view.label.as_str()),
+                    label,
+                )
+            })
+            .or_else(|| {
+                view_progress(
+                    self.analysis
+                        .report_views()
+                        .iter()
+                        .filter(|view| view.kind == kind)
+                        .map(|view| view.label.as_str()),
+                    label,
+                )
+            });
+        if let Some((position, total)) = progress.filter(|(_, total)| *total > 1) {
+            return format!("{unit} {position}/{total} · {label}");
+        }
+        label.to_owned()
+    }
+
     pub(super) fn paint_caption(&self, ui: &egui::Ui, rect: Rect) -> Rect {
         let mut text = self.caption_text();
         if let Some(summary) = self.analysis.ir_summary() {
@@ -222,6 +259,22 @@ impl ReplayApp {
         .into()
     }
 }
+
+fn view_progress<'a>(
+    labels: impl Iterator<Item = &'a str>,
+    selected: &str,
+) -> Option<(usize, usize)> {
+    let mut position = None;
+    let mut total = 0;
+    for label in labels {
+        total += 1;
+        if position.is_none() && label == selected {
+            position = Some(total);
+        }
+    }
+    position.map(|position| (position, total))
+}
+
 fn describe(step: &str, phase: &str, complete: bool) -> &'static str {
     if complete {
         return match super::step_kind(step).as_str() {

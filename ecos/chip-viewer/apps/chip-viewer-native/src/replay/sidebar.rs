@@ -1,29 +1,34 @@
 //! Recorded stage controls shared by the telemetry drawer.
-use super::ReplayApp;
+use super::{PlaybackMode, ReplayApp};
 
 impl ReplayApp {
     pub(super) fn analysis_controls(&mut self, ui: &mut egui::Ui) {
         if self.maps.controls(ui) {
             self.playing = false;
         }
-        let (changed, focus) = self.analysis.controls(ui);
+        let plan = &self.plans[self.step];
+        let cinema = plan.cinema.as_ref();
+        let (changed, focus) = self.analysis.controls(ui, cinema);
         if changed {
             self.playing = false;
             self.maps.clear_selection();
-        }
-        if let Some(time) = self
-            .analysis
-            .requested_time
-            .take()
-            .filter(|_| self.playback_mode == super::PlaybackMode::Inspect)
-        {
-            let position = self.starts[self.step]
-                + self.plans[self.step].process_seconds
-                + crate::replay::plan::RESULT_SECONDS
-                + self.maps.len() as f64 * crate::replay::plan::MAP_SECONDS
-                + time;
-            self.select(self.step, position, false);
-            self.playing = true;
+            if let Some(inspect_time) = self.analysis.requested_time.take() {
+                let start = self.starts[self.step] + plan.process_seconds + plan.result_hold();
+                let position = match self.playback_mode {
+                    PlaybackMode::Inspect => Some(
+                        start + self.maps.len() as f64 * super::plan::MAP_SECONDS + inspect_time,
+                    ),
+                    PlaybackMode::Cinema => self
+                        .analysis
+                        .selected_description()
+                        .and_then(|(kind, label)| cinema?.view_offset(kind, label))
+                        .map(|offset| start + offset),
+                };
+                if let Some(position) = position {
+                    self.select(self.step, position, false);
+                    self.playing = self.error.is_empty();
+                }
+            }
         }
         if let Some(bounds) = focus {
             self.focus_bounds(bounds);

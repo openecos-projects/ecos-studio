@@ -5,30 +5,46 @@ use super::{
 };
 use egui::{pos2, vec2, Align, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, Ui};
 
+const LOG_STRIP_HEIGHT: f32 = 24.0;
+const SEPARATOR_HEIGHT: f32 = 6.0;
+const TIMELINE_HEIGHT: f32 = 28.0;
+const CONTROLS_HEIGHT: f32 = 26.0;
+const ROW_SPACING: f32 = 2.0;
+
 impl ReplayApp {
-    pub(super) fn transport_panel(&mut self, ctx: &egui::Context) {
+    pub(super) fn transport_panel(&mut self, ctx: &egui::Context) -> [Rect; 4] {
         let expand = ctx.animate_bool(egui::Id::new("replay_log_expanded"), self.log_expanded);
+        let log_height = 52.0 + 106.0 * expand;
+        let frame = panel().stroke(Stroke::new(1.0, BORDER));
+        // Bottom panels clip to their allocated rectangle on the first frame
+        // and throughout height changes, so reserve space for every row.
+        let height = frame.total_margin().sum().y
+            + LOG_STRIP_HEIGHT
+            + log_height
+            + SEPARATOR_HEIGHT
+            + TIMELINE_HEIGHT
+            + CONTROLS_HEIGHT
+            + 4.0 * ROW_SPACING;
         egui::TopBottomPanel::bottom("replay_transport")
-            .exact_height(134.0 + 106.0 * expand)
-            .frame(panel().stroke(Stroke::new(1.0, BORDER)))
+            .exact_height(height)
+            .frame(frame)
             .show(ctx, |ui| {
                 style(ui);
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let action = self.log_strip(ui);
-                let height = 48.0 + 106.0 * expand;
+                ui.spacing_mut().item_spacing.y = ROW_SPACING;
+                let (strip, action) = self.log_strip(ui);
                 let (rect, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+                    ui.allocate_exact_size(vec2(ui.available_width(), log_height), Sense::hover());
                 let mut viewport = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 viewport.set_clip_rect(ui.clip_rect().intersect(rect));
-                viewport.set_height(height);
+                viewport.set_height(log_height);
                 let time = self.log_time();
-                if self.log.show(&mut viewport, time, height, action) && expand == 0.0 {
+                if self.log.show(&mut viewport, time, log_height, action) && expand == 0.0 {
                     paint_log_fade(&viewport, rect);
                 }
-                ui.separator();
-                self.timeline(ui);
-                self.playback_controls(ui);
-            });
+                ui.add(egui::Separator::default().spacing(SEPARATOR_HEIGHT));
+                [strip, rect, self.timeline(ui), self.playback_controls(ui)]
+            })
+            .inner
     }
 
     pub(super) fn log_time(&self) -> u64 {
@@ -79,10 +95,10 @@ impl ReplayApp {
         frame.map_or(0, |i| manifest.frames[i].elapsed_ns)
     }
 
-    fn log_strip(&mut self, ui: &mut Ui) -> ScrollAction {
+    fn log_strip(&mut self, ui: &mut Ui) -> (Rect, ScrollAction) {
         let mut action = ScrollAction::Keep;
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 24.0),
+        let row = ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), LOG_STRIP_HEIGHT),
             Layout::left_to_right(Align::Center),
             |ui| {
                 let label = format!(
@@ -115,12 +131,14 @@ impl ReplayApp {
                 });
             },
         );
-        action
+        (row.response.rect, action)
     }
 
-    fn timeline(&mut self, ui: &mut Ui) {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click_and_drag());
+    fn timeline(&mut self, ui: &mut Ui) -> Rect {
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(ui.available_width(), TIMELINE_HEIGHT),
+            Sense::click_and_drag(),
+        );
         let track = rect.shrink2(vec2(6.0, 0.0));
         let y = track.top() + 8.0;
         let x = |t: f64| {
@@ -278,10 +296,12 @@ impl ReplayApp {
             self.playing = false;
             self.select(step, time, time >= self.total);
         }
+        rect
     }
 
-    fn playback_controls(&mut self, ui: &mut Ui) {
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    fn playback_controls(&mut self, ui: &mut Ui) -> Rect {
+        let (row, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), CONTROLS_HEIGHT), Sense::hover());
         let wide = row.width() >= 650.0;
         let mut left = ui.new_child(
             egui::UiBuilder::new()
@@ -397,6 +417,9 @@ impl ReplayApp {
                 }
             }
         }
+        row.union(left.min_rect())
+            .union(middle.min_rect())
+            .union(right.min_rect())
     }
 }
 

@@ -21,6 +21,8 @@ mod cache;
 mod camera_plan;
 mod canvas;
 mod cinema;
+#[cfg(all(test, target_os = "linux"))]
+mod cinema_visual_test;
 mod report_stage;
 use cinema::PlaybackMode;
 mod caption;

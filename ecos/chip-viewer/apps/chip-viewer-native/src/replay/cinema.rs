@@ -26,32 +26,55 @@ pub(super) struct Filter {
 }
 
 impl Filter {
+    fn map_seconds(&self) -> f64 {
+        self.map.map_or(0.0, |_| MAP_SECONDS)
+    }
+
+    pub fn view_offset(&self, kind: &str, label: &str) -> Option<f64> {
+        let mut offset = self.map_seconds();
+        for clip in &self.views {
+            if clip.kind == kind && clip.label == label {
+                return Some(offset);
+            }
+            offset += clip.seconds;
+        }
+        None
+    }
+
+    pub fn view_duration(&self, kind: &str, label: &str) -> Option<f64> {
+        self.views
+            .iter()
+            .find(|clip| clip.kind == kind && clip.label == label)
+            .map(|clip| clip.seconds)
+    }
+
     pub fn select(
         &self,
-        mut time: f64,
+        position: f64,
+        start: f64,
         maps: &mut ReplayMaps,
         analysis: &mut super::analysis::ReplayAnalysis,
     ) {
-        if let Some(index) = self
-            .map
-            .filter(|_| time >= 0.0 && (time < MAP_SECONDS || self.views.is_empty()))
-        {
+        if let Some(index) = self.map.filter(|_| {
+            position >= start && (position < start + MAP_SECONDS || self.views.is_empty())
+        }) {
             maps.select(index);
             return;
         }
         maps.clear_selection();
-        if self.map.is_some() {
-            time -= MAP_SECONDS;
-        }
-        if time < 0.0 {
+        let mut offset = self.map_seconds();
+        if position < start + offset {
             return;
         }
+        // Compare absolute boundaries so seeking to a clip's offset selects it
+        // even when subtracting the stage start would round just below it.
         for (index, clip) in self.views.iter().enumerate() {
-            if time < clip.seconds || index + 1 == self.views.len() {
-                analysis.select_clip(clip, time);
+            let end = offset + clip.seconds;
+            if position < start + end || index + 1 == self.views.len() {
+                analysis.select_clip(clip, position - (start + offset));
                 break;
             }
-            time -= clip.seconds;
+            offset = end;
         }
     }
 }
@@ -111,51 +134,31 @@ pub(super) fn curate_step(
         filter.views.clear();
     } else {
         let selected = |kind: &'static str| views.iter().filter(move |view| view.kind == kind);
-        let choose = |kind, matches: fn(&str) -> bool, seconds| {
-            selected(kind)
-                .find(|v| matches(&v.label.to_ascii_lowercase()))
-                .or_else(|| selected(kind).next())
-                .map(|view| paced(view, seconds))
-                .into_iter()
-                .collect()
+        let ordered = |kind, priority: fn(&str) -> u8, pace: fn(usize) -> f64| {
+            let mut views: Vec<_> = selected(kind).collect();
+            views.sort_by_key(|view| priority(&view.label));
+            let seconds = pace(views.len());
+            views.into_iter().map(|view| paced(view, seconds)).collect()
         };
         filter.views = match step.as_str() {
-            "rcx" => choose("rcx", |label| label.contains("typ"), 3.5),
-            "sta" => {
-                let mut corners: Vec<_> = selected("timing").collect();
-                corners.sort_by_key(|v| {
-                    let name = v.label.to_ascii_lowercase();
-                    if name.contains("typ") {
-                        0
-                    } else if name.contains("min") {
-                        1
+            "rcx" => ordered(
+                "rcx",
+                |label| u8::from(corner_priority(label) != 0),
+                |count| if count > 4 { 2.0 } else { 2.8 },
+            ),
+            "sta" => ordered(
+                "timing",
+                corner_priority,
+                |count| {
+                    if count > 6 {
+                        2.5
                     } else {
-                        2
+                        3.0
                     }
-                });
-                if let Some(hold) = corners
-                    .iter()
-                    .position(|v| v.label.to_ascii_lowercase().contains("min"))
-                {
-                    if hold > 1 {
-                        corners.swap(1, hold);
-                    }
-                }
-                corners.into_iter().take(2).map(|v| paced(v, 4.5)).collect()
-            }
-            "poweranalysis" => choose("power", |label| label.contains("total power"), 3.5),
-            "emir" => ["VDD", "VSS"]
-                .into_iter()
-                .filter_map(|rail| {
-                    selected("ir")
-                        .find(|v| {
-                            v.label
-                                .split_once('·')
-                                .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(rail))
-                        })
-                        .map(|v| paced(v, 3.5))
-                })
-                .collect(),
+                },
+            ),
+            "poweranalysis" => ordered("power", power_priority, |_| 2.5),
+            "emir" => ordered("ir", rail_priority, |_| 3.5),
             "drc" if filter.gate.is_some() => {
                 filter.hold = 0.0;
                 selected("drc").take(1).map(|v| paced(v, 4.5)).collect()
@@ -197,10 +200,53 @@ pub(super) fn curate_step(
     let mut plan = StepPlan::assemble(clips, &manifest.frames, 0, manifest.attempt_id.clone());
     plan.seconds = plan.process_seconds
         + filter.hold
-        + filter.map.map_or(0.0, |_| MAP_SECONDS)
+        + filter.map_seconds()
         + filter.views.iter().map(|v| v.seconds).sum::<f64>();
     plan.cinema = Some(filter);
     plan
+}
+
+fn corner_priority(label: &str) -> u8 {
+    label
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|word| match word.to_ascii_lowercase().as_str() {
+            "typ" | "typical" => 0,
+            "max" | "maximum" => 1,
+            "min" | "minimum" => 2,
+            _ => 3,
+        })
+        .min()
+        .unwrap_or(3)
+}
+
+fn power_priority(label: &str) -> u8 {
+    let label = label.to_ascii_lowercase();
+    if label.contains("total power") {
+        4
+    } else if label.contains("internal") {
+        0
+    } else if label.contains("switching") {
+        1
+    } else if label.contains("leakage") {
+        2
+    } else {
+        3
+    }
+}
+
+fn rail_priority(label: &str) -> u8 {
+    match label
+        .split('·')
+        .next()
+        .unwrap_or(label)
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "vdd" => 0,
+        "vss" => 1,
+        _ => 2,
+    }
 }
 
 // Keep every physical change in the playback clock. Longer recordings give
@@ -347,6 +393,120 @@ impl ReplayApp {
         for (start, plan) in self.starts.iter_mut().zip(&self.plans) {
             *start = self.total;
             self.total += plan.seconds;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::replay::data::tests::Fixture;
+
+    #[test]
+    fn cinema_keeps_all_analysis_views_in_stable_order_with_stage_pacing() {
+        let fixture = Fixture::new();
+        let mut record = fixture.open();
+        let cases: &[(&str, &str, &[&str], &[usize], f64, f64)] = &[
+            (
+                "sta",
+                "timing",
+                &["MIN_1", "MAX_1", "other1", "TYP_1", "MAX_2", "TYP_2"],
+                &[3, 5, 1, 4, 0, 2],
+                3.0,
+                6.0,
+            ),
+            (
+                "sta",
+                "timing",
+                &[
+                    "MIN_1", "MAX_1", "other1", "TYP_1", "MAX_2", "other2", "MIN_2",
+                ],
+                &[3, 1, 4, 0, 6, 2, 5],
+                2.5,
+                6.0,
+            ),
+            (
+                "rcx",
+                "rcx",
+                &["RCbest", "design_TYPICAL_25C", "Cworst", "RCworst"],
+                &[1, 0, 2, 3],
+                2.8,
+                4.0,
+            ),
+            (
+                "rcx",
+                "rcx",
+                &["RCbest", "design_TYPICAL_25C", "Cworst", "RCworst", "Cbest"],
+                &[1, 0, 2, 3, 4],
+                2.0,
+                4.0,
+            ),
+            (
+                "power_analysis",
+                "power",
+                &[
+                    "total power [W]",
+                    "other",
+                    "leakage power [W]",
+                    "internal power [W]",
+                    "switching power [W]",
+                ],
+                &[3, 4, 2, 1, 0],
+                2.5,
+                4.0,
+            ),
+            (
+                "emir",
+                "ir",
+                &[
+                    "VDDA · IR drop",
+                    "VSS · IR drop",
+                    "VDD · IR drop",
+                    "VSS_IO · IR drop",
+                ],
+                &[2, 1, 0, 3],
+                3.5,
+                4.0,
+            ),
+        ];
+        for &(step, kind, labels, order, seconds, inspect_seconds) in cases {
+            record.manifest.step = step.into();
+            let inspect = StepPlan::assemble(
+                Vec::new(),
+                &record.manifest.frames,
+                0,
+                record.manifest.attempt_id.clone(),
+            );
+            let mut views: Vec<_> = labels
+                .iter()
+                .map(|label| ViewClip::new(kind, label, 0, false, 0))
+                .collect();
+            assert!(views.iter().all(|view| view.seconds == inspect_seconds));
+            views.push(ViewClip::new("lvs", "Unrelated", 0, false, 0));
+            let plan = curate_step(&record, &inspect, &ReplayMaps::default(), &views);
+            let mut filter = plan.cinema.unwrap();
+            assert_eq!(
+                filter
+                    .views
+                    .iter()
+                    .map(|view| (view.label.as_str(), view.seconds))
+                    .collect::<Vec<_>>(),
+                order
+                    .iter()
+                    .map(|&i| (labels[i], seconds))
+                    .collect::<Vec<_>>(),
+                "{step}"
+            );
+            assert_eq!(plan.seconds, filter.hold + seconds * order.len() as f64);
+            assert_eq!(filter.view_offset(kind, labels[order[0]]), Some(0.0));
+            filter.map = Some(0);
+            assert_eq!(
+                filter.view_offset(kind, labels[order[1]]),
+                Some(MAP_SECONDS + seconds)
+            );
+            assert_eq!(filter.view_duration(kind, labels[order[1]]), Some(seconds));
+            assert_eq!(filter.view_offset("lvs", "Unrelated"), None);
+            assert_eq!(filter.view_duration("lvs", "Unrelated"), None);
         }
     }
 }

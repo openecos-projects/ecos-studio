@@ -2,7 +2,7 @@ use super::ReplayApp;
 use crate::replay::data::Recording;
 use crate::replay::loader::Request;
 use crate::replay::maps::ReplayMaps;
-use crate::replay::plan::{Kind, MAP_SECONDS, RESULT_SECONDS};
+use crate::replay::plan::{Kind, MAP_SECONDS};
 use anyhow::{ensure, Result};
 
 impl ReplayApp {
@@ -50,7 +50,7 @@ impl ReplayApp {
         if source.is_none()
             && matches!(
                 super::step_kind(&self.catalog.steps[step].name).as_str(),
-                "sta" | "poweranalysis"
+                "rcx" | "sta" | "poweranalysis"
             )
         {
             self.playing = true;
@@ -229,7 +229,6 @@ impl ReplayApp {
     fn refresh_complete_state(&mut self) {
         let step = self.step;
         let completion_node = self.completion_node_selected;
-        let local = self.position - self.starts[step];
         if self.error.is_empty() && self.checklist.is_none() {
             self.checklist = self.recording.as_ref().map(|recording| {
                 crate::replay::checklist::Checklist::from_recording(
@@ -240,30 +239,27 @@ impl ReplayApp {
                 .map_err(|error| error.to_string())
             });
         }
-        let hold = if completion_node {
-            0.0
-        } else {
-            local - self.plans[step].process_seconds
-        };
         if let Some(recording) = &self.recording {
             self.analysis.resolve(&recording.scene);
         }
         self.analysis.clear();
-        if let Some(filter) = &self.plans[step].cinema {
+        let plan = &self.plans[step];
+        let start = self.starts[step] + plan.process_seconds + plan.result_hold();
+        if let Some(filter) = &plan.cinema {
             if completion_node {
                 self.maps.clear_selection();
                 self.analysis.show_drc_result();
             } else {
-                filter.select(hold - filter.hold, &mut self.maps, &mut self.analysis);
+                filter.select(self.position, start, &mut self.maps, &mut self.analysis);
             }
-        } else if hold >= RESULT_SECONDS && self.maps.len() + self.analysis.len() > 0 {
-            let index = ((hold - RESULT_SECONDS) / MAP_SECONDS) as usize;
-            if index < self.maps.len() {
-                self.maps.select(index);
+        } else if !completion_node && self.position >= start {
+            let views_start = start + self.maps.len() as f64 * MAP_SECONDS;
+            if self.position < views_start {
+                self.maps
+                    .select(((self.position - start) / MAP_SECONDS) as usize);
             } else {
                 self.maps.clear_selection();
-                self.analysis
-                    .auto_select_time(hold - RESULT_SECONDS - self.maps.len() as f64 * MAP_SECONDS);
+                self.analysis.auto_select_time(self.position, views_start);
             }
         } else {
             self.maps.clear_selection();
