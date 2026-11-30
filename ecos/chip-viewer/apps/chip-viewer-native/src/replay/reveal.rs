@@ -1,6 +1,6 @@
 //! Staged display of a captured Floorplan batch, not per-object EDA timestamps.
 use chipgeom_format::replay::{Frame, Object, Scene};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 struct Entry {
     start: f64,
@@ -10,6 +10,17 @@ struct Entry {
 enum Pattern {
     ByType,
     FillerRows,
+    Reroute,
+}
+
+type RoutedShape<'a> = (&'a str, &'a str, &'a str, &'a [i64; 4]);
+
+fn routed_shape(object: &Object) -> Option<RoutedShape<'_>> {
+    matches!(
+        object.kind.as_str(),
+        "wire" | "via" | "route" | "route_patch"
+    )
+    .then_some((&object.kind, &object.layer, &object.name, &object.bbox))
 }
 
 #[derive(Default)]
@@ -80,7 +91,12 @@ impl Reveal {
         {
             return;
         }
-        self.begin_changes(before, after, Pattern::ByType);
+        let pattern = if super::route::is_reroute_pass(&frames[b]) {
+            Pattern::Reroute
+        } else {
+            Pattern::ByType
+        };
+        self.begin_changes(before, after, pattern);
     }
 
     pub fn begin_filler(&mut self, before: &Scene, after: &Scene, frames: &[Frame]) {
@@ -103,18 +119,44 @@ impl Reveal {
     }
 
     fn begin_changes(&mut self, before: &Scene, after: &Scene, pattern: Pattern) {
+        // Reroute checkpoints can renumber shapes. Match the remaining captured
+        // shapes by geometry and net after exact ID matches, counting duplicates.
+        let mut replacements = HashMap::<RoutedShape<'_>, [usize; 2]>::new();
+        if matches!(pattern, Pattern::Reroute) {
+            for (side, (scene, other)) in [(before, after), (after, before)].into_iter().enumerate()
+            {
+                for (id, object) in scene.objects.iter() {
+                    if let Some(shape) =
+                        routed_shape(object).filter(|_| other.objects.get(id) != Some(object))
+                    {
+                        replacements.entry(shape).or_default()[side] += 1;
+                    }
+                }
+            }
+        }
+        let mut consume_match = |object, other_side: usize| {
+            if let Some(counts) = routed_shape(object)
+                .and_then(|shape| replacements.get_mut(&shape))
+                .filter(|counts| counts[other_side] > 0)
+            {
+                counts[other_side] -= 1;
+                return true;
+            }
+            false
+        };
         for (id, old) in before.objects.iter() {
             if !matches!(
                 old.kind.as_str(),
                 "route_congestion" | "route_violation" | "route_region"
             ) && after.objects.get(id) != Some(old)
+                && !consume_match(old, 1)
             {
                 self.ghosts.push(old.clone());
             }
         }
         let mut groups: BTreeMap<(u8, u32, String), Vec<(&String, &Object)>> = BTreeMap::new();
         for (id, object) in after.objects.iter() {
-            if before.objects.get(id) == Some(object) {
+            if before.objects.get(id) == Some(object) || consume_match(object, 0) {
                 continue;
             }
             let Some(mut key) = group(object) else {
@@ -130,7 +172,7 @@ impl Reveal {
         for ((_, _, name), mut objects) in groups {
             // A deterministic left-to-right presentation within each type/layer.
             objects.sort_by_key(|(id, object)| match pattern {
-                Pattern::ByType => (object.bbox[0], object.bbox[1], *id),
+                Pattern::ByType | Pattern::Reroute => (object.bbox[0], object.bbox[1], *id),
                 Pattern::FillerRows => (object.bbox[1], object.bbox[0], *id),
             });
             let start = self.duration;
@@ -183,7 +225,7 @@ impl Reveal {
             }
         } else if matches!(
             object.kind.as_str(),
-            "pdn" | "wire" | "via" | "route" | "row" | "track_grid"
+            "pdn" | "wire" | "via" | "route" | "route_patch" | "guide" | "row" | "track_grid"
         ) {
             let axis = if bounds[2] - bounds[0] >= bounds[3] - bounds[1] {
                 0
@@ -212,7 +254,7 @@ pub fn group(object: &Object) -> Option<(u8, u32, String)> {
         "pin" => (4, "IO pins".into()),
         "halo" => (5, "Macro halos".into()),
         "instance" | "macro" => (6, format!("Cells · {}", object.master)),
-        "pdn" | "wire" | "via" | "route" | "route_patch" => (
+        "pdn" | "wire" | "via" | "route" | "route_patch" | "guide" => (
             7,
             if object.kind == "pdn" && object.layer.is_empty() {
                 "PDN · connections".into()
@@ -224,7 +266,7 @@ pub fn group(object: &Object) -> Option<(u8, u32, String)> {
         ),
         _ => (8, format!("{} · {}", object.kind, object.layer)),
     };
-    let layer = if matches!(object.kind.as_str(), "pdn" | "wire" | "via" | "route_patch") {
+    let layer = if rank == 7 {
         numeric_layer(&object.layer)
     } else {
         0
@@ -248,6 +290,74 @@ fn numeric_layer(layer: &str) -> u32 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reroute_checkpoints_only_animate_changes_to_net_geometry() {
+        let scene = |objects| Scene {
+            objects: serde_json::from_value(objects).unwrap(),
+            ..Scene::default()
+        };
+        let before = scene(json!({
+            "old_id": {"kind":"wire","layer":"MET4","bbox":[0,0,80,5],"name":"unchanged"},
+            "via": {"kind":"via","layer":"VIA3","bbox":[0,0,5,5],"name":"same"},
+            "reused_id": {"kind":"wire","layer":"MET1","bbox":[0,0,40,5],"name":"old_net"}
+        }));
+        let after = scene(json!({
+            "new_id": {"kind":"wire","layer":"MET4","bbox":[0,0,80,5],"name":"unchanged"},
+            "new_id_duplicate": {"kind":"wire","layer":"MET4","bbox":[0,0,80,5],"name":"unchanged"},
+            "via": {"kind":"via","layer":"VIA3","bbox":[0,0,5,5],"name":"same"},
+            "reused_id": {"kind":"wire","layer":"MET1","bbox":[0,0,40,5],"name":"new_net"}
+        }));
+        let mut reveal = Reveal::default();
+        reveal.begin_changes(&before, &after, Pattern::Reroute);
+        assert!(!reveal.contains("new_id"));
+        assert!(!reveal.contains("via"));
+        assert!(reveal.contains("new_id_duplicate"));
+        assert!(reveal.contains("reused_id"));
+        assert_eq!(reveal.ghosts, [before.objects["reused_id"].clone()]);
+    }
+
+    #[test]
+    fn routing_guides_wires_and_patches_grow_in_numeric_layer_order() {
+        let after = Scene {
+            objects: serde_json::from_value(json!({
+                "guide10": {"kind":"guide","layer":"MET10","bbox":[0,2,80,6]},
+                "patch2": {"kind":"route_patch","layer":"MET2","bbox":[4,0,8,80]},
+                "guide1": {"kind":"guide","layer":"MET1","bbox":[0,2,80,6]},
+                "wire3": {"kind":"wire","layer":"MET3","bbox":[0,2,80,6]},
+                "route4": {"kind":"route","layer":"MET4","bbox":[0,2,80,6]},
+                "via5": {"kind":"via","layer":"VIA5","bbox":[0,0,5,5]}
+            }))
+            .unwrap(),
+            ..Scene::default()
+        };
+        let mut reveal = Reveal::default();
+        reveal.begin_changes(&Scene::default(), &after, Pattern::ByType);
+        assert_eq!(
+            reveal
+                .groups
+                .iter()
+                .map(|(_, name)| name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "guide · MET1",
+                "route_patch · MET2",
+                "wire · MET3",
+                "route · MET4",
+                "via · VIA5",
+                "guide · MET10"
+            ]
+        );
+        for (id, start, half) in [
+            ("guide1", [0, 2, 0, 6], [0, 2, 40, 6]),
+            ("patch2", [4, 0, 8, 0], [4, 0, 8, 40]),
+        ] {
+            let object = &after.objects[id];
+            assert_eq!(Reveal::bounds_at(object, 0.0), start);
+            assert_eq!(Reveal::bounds_at(object, 0.5), half);
+            assert_eq!(Reveal::bounds_at(object, 1.0), object.bbox);
+        }
+    }
 
     #[test]
     fn revealed_odd_negative_bounds_land_on_the_exact_captured_geometry() {

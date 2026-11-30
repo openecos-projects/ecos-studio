@@ -1,5 +1,5 @@
 //! Display-only layer policy. All transitions are functions of the replay cursor.
-use super::{data::Recording, ReplayApp};
+use super::{data::Recording, scene3d::Metadata, ReplayApp};
 use crate::canvas_gpu3d::{CanvasUniform3d, GpuShapeInstance3d};
 use chip_display::LayerRole;
 use chipgeom_format::replay::Object;
@@ -91,7 +91,8 @@ pub fn for_phase(step: &str, phase: &str, active_band: Option<[f32; 2]>) -> Styl
     } else if step == "routing" {
         style.classes = [1.0, 0.3, 1.0, 0.0];
         if let Some([lo, hi]) = active_band {
-            style.band = [lo, hi, 0.25, 0.0];
+            style.classes = [1.0, 0.28, 1.0, 0.0];
+            style.band = [lo, hi, 0.52, 0.0];
         }
     } else if matches!(
         step.as_str(),
@@ -111,6 +112,55 @@ pub fn for_phase(step: &str, phase: &str, active_band: Option<[f32; 2]>) -> Styl
         style.classes = [1.0, 1.0, 0.0, 0.0];
     }
     style
+}
+
+pub fn for_result_overlay(view_kind: Option<&str>, has_map: bool, has_clock: bool) -> Style {
+    let classes = match view_kind {
+        Some("ir") => [0.45, 0.24, 0.04, 0.14],
+        Some("power") => [0.50, 0.72, 0.04, 0.06],
+        Some("timing") => [0.55, 0.34, 0.14, 0.08],
+        Some("rcx") => [0.50, 0.25, 0.14, 0.08],
+        _ if has_map => [0.60, 0.55, 0.04, 0.08],
+        _ if has_clock => [0.50, 0.36, 0.14, 0.08],
+        _ => return Style::default(),
+    };
+    Style {
+        classes,
+        ..Style::default()
+    }
+}
+
+fn band_for_label(metadata: &Metadata, label: &str) -> Option<[f32; 2]> {
+    let (kind, name) = label.split_once(" · ")?;
+    if !["pdn", "wire", "via", "route", "route_patch", "guide"]
+        .iter()
+        .any(|candidate| kind.eq_ignore_ascii_case(candidate))
+    {
+        return None;
+    }
+    let &(id, _, _) = metadata.layer(name)?;
+    let band = metadata.stack.band(id)?;
+    Some([band.z0 + 300.0, band.z1 + 300.0])
+}
+
+fn result_transition(
+    target: Style,
+    view_kind: Option<&str>,
+    has_map: bool,
+    has_clock: bool,
+    elapsed: f64,
+    result_hold: f64,
+) -> Transition {
+    let base = for_result_overlay(None, false, has_clock);
+    let result = for_result_overlay(view_kind, has_map, has_clock);
+    if result != base && elapsed >= result_hold {
+        let start = result_hold.max(0.45);
+        if elapsed >= start {
+            return Transition::between(base, result, ((elapsed - start) / 0.45) as f32);
+        }
+        return Transition::between(target, base, (elapsed / 0.45) as f32);
+    }
+    Transition::between(target, result, (elapsed / 0.45) as f32)
 }
 
 #[derive(Clone, Debug)]
@@ -170,6 +220,13 @@ impl ReplayApp {
         if let Some(scan) = self.drc_scan_3d() {
             return scan.transition;
         }
+        if self.reroute_spotlight() {
+            let style = Style {
+                classes: [1.0, 0.25, 1.0, 0.0],
+                ..Style::default()
+            };
+            return Transition::between(style, style, 1.0);
+        }
         let Some(record) = &self.recording else {
             return Transition::default();
         };
@@ -180,26 +237,13 @@ impl ReplayApp {
             return Transition::default();
         };
         let step = &self.catalog.steps[self.step].name;
-        let band_for_label = |label: &str| {
-            self.view3d.scene.as_ref().and_then(|scene| {
-                let (kind, name) = label.split_once(" · ")?;
-                matches!(kind, "PDN" | "wire" | "via" | "route")
-                    .then_some(name)
-                    .and_then(|name| {
-                        scene.metadata.layers.get(name).or_else(|| {
-                            let id = name.parse::<u16>().ok()?;
-                            scene
-                                .metadata
-                                .layers
-                                .values()
-                                .find(|(layer_id, _, _)| *layer_id == id)
-                        })
-                    })
-                    .and_then(|(id, _, _)| scene.metadata.stack.band(*id))
-                    .map(|band| [band.z0 + 300.0, band.z1 + 300.0])
-            })
+        let label_band = |label: &str| {
+            self.view3d
+                .scene
+                .as_ref()
+                .and_then(|scene| band_for_label(&scene.metadata, label))
         };
-        let band = band_for_label(self.reveal.label()).or_else(|| {
+        let band = label_band(self.reveal.label()).or_else(|| {
             self.view3d
                 .scene
                 .as_ref()
@@ -208,18 +252,22 @@ impl ReplayApp {
         let target = for_phase(step, &frame.phase, band);
         let local = self.position - self.starts[self.step];
         if self.complete {
-            return Transition::between(
+            let plan = &self.plans[self.step];
+            return result_transition(
                 target,
-                Style::default(),
-                ((local - self.plans[self.step].process_seconds) / 0.45) as f32,
+                self.analysis.selected_description().map(|(kind, _)| kind),
+                self.maps.selected.is_some(),
+                self.clock_overlay.len() > 0 && self.clock_progress().is_some(),
+                local - plan.process_seconds,
+                plan.result_hold(),
             );
         }
         if self.camera_exact {
             return Transition::between(target, target, 1.0);
         }
         if let Some((current, previous, fraction)) = self.reveal.group_transition() {
-            if band_for_label(current).is_some() && target.band != Style::default().band {
-                let prior = previous.and_then(band_for_label).or(band);
+            if label_band(current).is_some() && target.band != Style::default().band {
+                let prior = previous.and_then(label_band).or(band);
                 return Transition::between(for_phase(step, &frame.phase, prior), target, fraction);
             }
         }

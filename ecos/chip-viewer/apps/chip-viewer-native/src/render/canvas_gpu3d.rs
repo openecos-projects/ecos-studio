@@ -562,10 +562,20 @@ fn replay_coverage(inst: Instance3d, classes: vec4<f32>, band: vec4<f32>) -> f32
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let inst = s_instances[in.instance_idx];
-    let coverage = mix(
+    var coverage = mix(
         replay_coverage(inst, u_scene.replay_classes_from, u_scene.replay_band_from),
         replay_coverage(inst, u_scene.replay_classes_to, u_scene.replay_band_to),
         u_scene.replay_blend.x);
+    // Reveal intervals identify changed routing even when touched flags are absent.
+    let is_active_route = inst.animation.z == 1.0 && inst._pad1 == 2u;
+    let reroute = u_scene.replay_blend.w;
+    if reroute > 0.01 {
+        if is_active_route {
+            coverage = 1.0;
+        } else {
+            coverage *= mix(1.0, 0.22, reroute);
+        }
+    }
     // Coverage fade also removes depth samples, so hidden power metal cannot
     // occlude cells. Stable screen-space dithering needs neither sorted copies
     // of the scene nor a wall-clock animation; the target is supersampled.
@@ -718,13 +728,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         color *= 1.0 - u_scene.replay_blend.z;
     }
-    // Routing checkpoints can omit touched flags. Their reveal intervals
-    // identify the changed routing geometry from the two actual scenes.
-    if inst.animation.z != 1.0 || inst._pad1 != 2u {
-        color *= 1.0 - u_scene.replay_blend.w;
-    }
     if inst.animation.z == 1.0 {
-        let t = clamp((u_scene.time - inst.animation.x) / inst.animation.y, 0.0, 1.0);
+        let t = clamp((u_scene.time - inst.animation.x) / max(inst.animation.y, 0.0001), 0.0, 1.0);
+        if is_active_route {
+            if reroute > 0.01 {
+                color = mix(color, vec3<f32>(1.0, 0.78, 0.32), 0.32 * reroute);
+            }
+            if t > 0.0 && t < 1.0 {
+                let growth = vec2<f32>(inst.rect_dbu.zw) - inst.from_rect.zw;
+                let along_x = growth.x >= growth.y;
+                let to_front = abs(pos_xy - bounds.zw);
+                let distance = select(to_front.y, to_front.x, along_x);
+                let front = 1.0 - smoothstep(0.0, max(pixel_size_dbu, 1.0) * 5.0, distance);
+                let spark = sin(t * 3.14159265) * (1.0 - 0.35 * t);
+                color = mix(color, vec3<f32>(0.48, 0.96, 1.0) * 1.18, spark * front * 0.62);
+            }
+        }
         alpha *= t * t * (3.0 - 2.0 * t);
     }
     color = clamp(color * (1.0 - u_scene.replay_blend.y), vec3<f32>(0.0), vec3<f32>(1.0));

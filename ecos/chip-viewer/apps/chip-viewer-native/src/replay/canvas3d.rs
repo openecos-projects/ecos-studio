@@ -167,9 +167,14 @@ impl crate::replay::ReplayApp {
         let retained = self.retained_display();
         let mut preset = retained.map_or_else(|| self.camera_preset(), |frame| frame.camera);
         let retained_scale = retained.map(|frame| frame.z_scale);
-        let layer_transition =
-            retained.map_or_else(|| self.layer_transition(), |frame| frame.layers);
+        let layer_transition = if self.view3d.auto_layers {
+            retained.map_or_else(|| self.layer_transition(), |frame| frame.layers)
+        } else {
+            Default::default()
+        };
         let spotlight = retained.map_or_else(|| self.spotlight(), |frame| frame.spotlight);
+        let reroute_spotlight = self.view3d.auto_layers
+            && retained.map_or_else(|| self.reroute_spotlight(), |frame| frame.reroute_spotlight);
         let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
         let ease = 1.0 - (-9.0 * dt).exp();
         if !self.view3d.z_scale_manual {
@@ -370,8 +375,8 @@ impl crate::replay::ReplayApp {
         layer_transition.apply(&mut uniform);
         if spotlight {
             uniform.replay_blend[2] = 0.68;
-        } else if self.reroute_spotlight() {
-            uniform.replay_blend[3] = 1.0 - super::route::REROUTE_CONTEXT_OPACITY;
+        } else if reroute_spotlight {
+            uniform.replay_blend[3] = 1.0;
         }
         if let Some(scan) = self.drc_scan_3d() {
             uniform.replay_blend[1] = scan.glare_reduction();

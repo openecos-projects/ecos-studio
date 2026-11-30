@@ -16,6 +16,7 @@ pub(super) struct RetainedFrame {
     pub z_scale: f32,
     pub layers: Transition,
     pub spotlight: bool,
+    pub reroute_spotlight: bool,
 }
 
 impl ReplayApp {
@@ -35,6 +36,7 @@ impl ReplayApp {
             .unwrap_or_else(|| self.camera_preset());
         let layers = self.layer_transition();
         let spotlight = self.spotlight();
+        let reroute_spotlight = self.reroute_spotlight();
         self.motion.set_progress(1.0);
         self.reveal.set_progress(1.0);
         let phase = self.current_phase();
@@ -52,6 +54,7 @@ impl ReplayApp {
             z_scale: self.view3d.z_scale,
             layers,
             spotlight,
+            reroute_spotlight,
         });
         self.pending_since = Some(Instant::now());
     }

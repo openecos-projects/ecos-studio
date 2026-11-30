@@ -1,9 +1,18 @@
 //! Frame-local router observations, separate from completion-only analysis.
-use chipgeom_format::replay::{Object, Scene};
+use chipgeom_format::replay::{Frame, Object, Scene};
 use egui::{Color32, Painter, Pos2, Rect, Stroke};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) const REROUTE_CONTEXT_OPACITY: f32 = 0.42;
+
+pub(super) fn is_reroute_pass(frame: &Frame) -> bool {
+    frame.phase == "detailed_route_iteration"
+        && frame
+            .metrics
+            .get("iteration")
+            .and_then(serde_json::Value::as_u64)
+            .is_some_and(|n| n >= 2)
+}
 
 #[derive(Default)]
 pub struct RouteOverlay {
@@ -332,14 +341,7 @@ impl super::ReplayApp {
     }
 
     pub(super) fn reroute_spotlight(&self) -> bool {
-        self.reveal.active()
-            && self.routing_frame().is_some_and(|f| {
-                f.phase == "detailed_route_iteration"
-                    && f.metrics
-                        .get("iteration")
-                        .and_then(serde_json::Value::as_u64)
-                        .is_some_and(|n| n > 1)
-            })
+        self.reveal.active() && self.routing_frame().is_some_and(is_reroute_pass)
     }
 
     pub(super) fn route_progress(&self) -> f32 {

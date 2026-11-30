@@ -110,17 +110,19 @@ impl Metadata {
     pub fn height(&self) -> f32 {
         self.stack.height().max(1000.0) + 400.0
     }
+    pub(super) fn layer(&self, name: &str) -> Option<&(u16, LayerRole, u32)> {
+        // Early captures recorded the native layer ID as text. Match it to the
+        // frozen layer catalog so the base mesh and routed overlays share Z.
+        self.layers.get(name).or_else(|| {
+            let id = name.parse::<u16>().ok()?;
+            self.layers.values().find(|(layer, _, _)| *layer == id)
+        })
+    }
     pub fn band(&self, object: &Object) -> (f32, f32, LayerRole, u16) {
         if matches!(object.kind.as_str(), "instance" | "macro") {
             return (20.0, 220.0, LayerRole::Overlap, 0);
         }
-        // Early captures recorded the native layer ID as text. Match it to the
-        // frozen layer catalog so the base mesh and routed overlays share Z.
-        let layer = self.layers.get(&object.layer).or_else(|| {
-            let id = object.layer.parse::<u16>().ok()?;
-            self.layers.values().find(|(layer, _, _)| *layer == id)
-        });
-        if let Some(&(id, role, _)) = layer {
+        if let Some(&(id, role, _)) = self.layer(&object.layer) {
             if let Some(band) = self.stack.band(id) {
                 return (band.z0 + 300.0, band.z1 + 300.0, role, id);
             }
@@ -311,7 +313,10 @@ fn instance(
         color = [237, 179, 198, 255];
     }
     if object.kind == "guide" {
-        color = [100, 155, 225, 160];
+        for (channel, cyan) in color[..3].iter_mut().zip([74.0, 224.0, 245.0]) {
+            *channel = (f32::from(*channel) * 0.55 + cyan * 0.45).round() as u8;
+        }
+        color[3] = 160;
     }
     let mut rect = meta.rect(object.bbox)?;
     // Points need visible marker geometry; keep their captured center.

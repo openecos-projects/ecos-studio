@@ -2,7 +2,7 @@
 use crate::map_data::{ColormapMode, HeatmapData};
 use anyhow::{ensure, Context, Result};
 use chipgeom_format::{replay_analysis::View, Rect32};
-use egui::{Color32, Pos2};
+use egui::{Align2, Color32, FontId, Pos2, Stroke};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
@@ -148,13 +148,19 @@ pub fn paint(
 ) {
     let cells: Vec<_> = data
         .cells()
-        .filter_map(|((r, c), b)| data.normalized_value(r, c).map(|v| (b, v)))
+        .filter_map(|((r, c), b)| Some((b, data.normalized_value(r, c)?, data.value(r, c)?)))
         .collect();
     let count = (cells.len() as f32 * progress.clamp(0.0, 1.0)).ceil() as usize;
+    // Compare the solved values before colormap normalization or rounding.
+    let peak = cells
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a.2.total_cmp(&b.2))
+        .filter(|(index, _)| *index < count);
     let mut mesh = egui::Mesh::default();
-    for (b, value) in cells.into_iter().take(count) {
+    for &(b, value, _) in cells.iter().take(count) {
         let [r, g, blue, _] = ColormapMode::Inferno.sample(value);
-        let color = Color32::from_rgba_unmultiplied(r, g, blue, 210);
+        let color = Color32::from_rgba_unmultiplied(r, g, blue, 228);
         let start = mesh.vertices.len() as u32;
         let [Some(a), Some(b), Some(c), Some(d)] =
             [(b.lx, b.ly), (b.hx, b.ly), (b.hx, b.hy), (b.lx, b.hy)]
@@ -170,6 +176,55 @@ pub fn paint(
     }
     if !mesh.is_empty() {
         painter.add(egui::Shape::mesh(mesh));
+    }
+    if let Some((_, (b, _, millivolts))) = peak {
+        let x = (i64::from(b.lx) + i64::from(b.hx)).div_euclid(2);
+        let y = (i64::from(b.ly) + i64::from(b.hy)).div_euclid(2);
+        if let Some(center) = project(x, y).filter(|p| painter.clip_rect().contains(*p)) {
+            paint_peak(painter, center, *millivolts);
+        }
+    }
+}
+
+fn paint_peak(painter: &egui::Painter, center: Pos2, millivolts: f64) {
+    let phase = (painter.ctx().input(|input| input.time) / 1.45).fract() as f32;
+    let amber = Color32::from_rgb(255, 209, 132);
+    let white = Color32::from_rgb(255, 247, 227);
+    let ink = Color32::from_rgb(29, 20, 23);
+    painter.circle_stroke(
+        center,
+        6.0 + 8.0 * phase,
+        Stroke::new(1.3, amber.gamma_multiply(0.76 * (1.0 - phase))),
+    );
+    painter.circle(center, 3.8, white, Stroke::new(1.2, ink));
+    painter
+        .ctx()
+        .request_repaint_after(std::time::Duration::from_millis(33));
+
+    let label = painter.layout_no_wrap(
+        format!("Peak {millivolts:.3} mV"),
+        FontId::proportional(12.0),
+        white,
+    );
+    let size = label.size() + egui::vec2(14.0, 8.0);
+    for (anchor, offset) in [
+        (Align2::LEFT_CENTER, egui::vec2(17.0, 0.0)),
+        (Align2::RIGHT_CENTER, egui::vec2(-17.0, 0.0)),
+        (Align2::CENTER_BOTTOM, egui::vec2(0.0, -17.0)),
+        (Align2::CENTER_TOP, egui::vec2(0.0, 17.0)),
+    ] {
+        let pill = anchor.anchor_size(center + offset, size);
+        if painter.clip_rect().contains_rect(pill) {
+            painter.rect(
+                pill,
+                8.0,
+                ink,
+                Stroke::new(1.0, amber.gamma_multiply(0.75)),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(pill.center() - label.size() / 2.0, label, white);
+            break;
+        }
     }
 }
 

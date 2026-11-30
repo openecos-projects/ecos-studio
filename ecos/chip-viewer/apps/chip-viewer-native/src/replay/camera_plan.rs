@@ -26,15 +26,18 @@ impl Preset {
             if phase.contains("pin_access") {
                 72.0
             } else if phase.contains("track_assignment") {
-                46.0
+                40.0
+            } else if phase.contains("committed") {
+                38.0
             } else if phase.contains("detailed")
                 || phase.contains("patch")
                 || phase.contains("repair")
                 || phase.contains("best_route")
                 || phase.contains("routing_check")
-                || phase.contains("committed")
             {
-                36.0
+                35.0
+            } else if is_routing_build(&phase) {
+                44.0
             } else {
                 60.0
             }
@@ -94,14 +97,27 @@ impl Preset {
         camera
     }
 }
+fn is_routing_build(phase: &str) -> bool {
+    phase.contains("patternroute")
+        || phase.contains("global_route")
+        || phase.contains("track_assignment")
+        || phase.contains("detailed_route")
+}
+
 pub fn stage_scale(step: &str, phase: &str) -> f32 {
-    if matches!(
-        super::step_kind(step).as_str(),
-        "pdn" | "routing" | "sta" | "emir" | "harden"
-    ) || phase.contains("pdn")
+    let step = super::step_kind(step);
+    let phase = phase.to_ascii_lowercase();
+    if step == "routing" && is_routing_build(&phase) {
+        return 1.8;
+    }
+    if matches!(step.as_str(), "rcx" | "poweranalysis") {
+        return 1.4;
+    }
+    if matches!(step.as_str(), "pdn" | "routing" | "sta" | "emir" | "harden")
+        || phase.contains("pdn")
         || phase.contains("power_grid")
         || matches!(
-            phase,
+            phase.as_str(),
             "rails" | "stripes" | "rings" | "layer_macro_connect" | "io_core_connect"
         )
     {
@@ -139,7 +155,7 @@ mod tests {
         );
         assert_eq!(
             Preset::for_phase("route", "detailed_route_wave", false).pitch,
-            36.0
+            35.0
         );
         assert_eq!(
             Preset::for_phase("custom", "pdn_stripes", false).pitch,

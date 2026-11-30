@@ -590,7 +590,7 @@ impl ReplayAnalysis {
             return;
         }
         if view.kind == "ir" {
-            painter.rect_filled(painter.clip_rect(), 0.0, Color32::from_black_alpha(155));
+            painter.rect_filled(painter.clip_rect(), 0.0, Color32::from_black_alpha(110));
             self.ir.paint(painter, project, index, self.progress);
             return;
         }
