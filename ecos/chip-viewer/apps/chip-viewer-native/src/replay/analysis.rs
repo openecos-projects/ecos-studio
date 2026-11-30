@@ -239,7 +239,7 @@ impl ReplayAnalysis {
                     let b = object.bbox;
                     pins.insert(
                         object.name.clone(),
-                        [b[0] + (b[2] - b[0]) / 2, b[1] + (b[3] - b[1]) / 2],
+                        [b[0].midpoint(b[2]), b[1].midpoint(b[3])],
                     );
                 }
                 "wire" | "via" | "route_patch" | "pdn" => {

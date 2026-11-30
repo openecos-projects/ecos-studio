@@ -339,13 +339,13 @@ struct ActiveHeatmap {
     instances: std::cell::OnceCell<std::sync::Arc<Vec<crate::canvas_gpu::GpuShapeInstance>>>,
 }
 
-fn heatmap_core_cell(rect: Rect32, pitch: Option<(i32, i32)>) -> bool {
+fn heatmap_core_cell(rect: Rect32, pitch: Option<(i64, i64)>) -> bool {
     let Some((px, py)) = pitch else { return true };
     // The irregular boundary ring extends beyond the core. Allow the grid
     // writer's rounding of interior cells within the existing 5% tolerance.
-    let within_pitch = |lo: i32, hi: i32, step: i32| {
+    let within_pitch = |lo: i32, hi: i32, step: i64| {
         let width = (i64::from(hi) - i64::from(lo)).abs();
-        (width - i64::from(step)).abs() * 20 <= i64::from(step)
+        (width - step).abs() * 20 <= step
     };
     within_pitch(rect.lx, rect.hx, px) && within_pitch(rect.ly, rect.hy, py)
 }

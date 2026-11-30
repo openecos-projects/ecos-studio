@@ -513,7 +513,7 @@ impl HeatmapData {
     /// (`pixel_row` steps x, `pixel_col` steps y), so each axis takes the
     /// larger step of the two neighbor directions; a zero result means the
     /// pitch is unknown and callers must keep every cell.
-    pub fn core_pitch(&self) -> Option<(i32, i32)> {
+    pub fn core_pitch(&self) -> Option<(i64, i64)> {
         if self.ir_drop {
             return None;
         } // IR grids have no synthetic placement boundary ring.
@@ -527,8 +527,9 @@ impl HeatmapData {
         let a = self.layout.get(&(r, c))?;
         let b = self.layout.get(&(r, c + 1))?;
         let d = self.layout.get(&(r + 1, c))?;
-        let pitch_x = (b.lx - a.lx).abs().max((d.lx - a.lx).abs());
-        let pitch_y = (b.ly - a.ly).abs().max((d.ly - a.ly).abs());
+        let distance = |a: i32, b: i32| (i64::from(a) - i64::from(b)).abs();
+        let pitch_x = distance(b.lx, a.lx).max(distance(d.lx, a.lx));
+        let pitch_y = distance(b.ly, a.ly).max(distance(d.ly, a.ly));
         if pitch_x <= 0 || pitch_y <= 0 {
             return None;
         }
@@ -580,8 +581,8 @@ impl HeatmapData {
             if point.x >= bbox.lx && point.x <= bbox.hx && point.y >= bbox.ly && point.y <= bbox.hy
             {
                 if let Some((px, py)) = pitch {
-                    let w = bbox.hx - bbox.lx;
-                    let h = bbox.hy - bbox.ly;
+                    let w = i64::from(bbox.hx) - i64::from(bbox.lx);
+                    let h = i64::from(bbox.hy) - i64::from(bbox.ly);
                     if (w - px).abs() * 4 > px || (h - py).abs() * 4 > py {
                         continue;
                     }
@@ -852,6 +853,45 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn map_pitch_and_hit_testing_accept_full_coordinate_range() {
+        let full = Rect32 {
+            lx: i32::MIN,
+            ly: i32::MIN,
+            hx: i32::MAX,
+            hy: i32::MAX,
+        };
+        let layout = BTreeMap::from([
+            ((1, 1), full),
+            (
+                (1, 2),
+                Rect32 {
+                    lx: i32::MAX,
+                    ..full
+                },
+            ),
+            (
+                (2, 1),
+                Rect32 {
+                    ly: i32::MAX,
+                    ..full
+                },
+            ),
+        ]);
+        let grid = HeatmapData::geometry(
+            (3, 3),
+            vec![Some(1.0); 9],
+            layout,
+            GeometryMapKind::Grid,
+            (1.0, 1.0),
+        );
+        assert_eq!(grid.core_pitch(), Some((4_294_967_295, 4_294_967_295)));
+        assert_eq!(
+            grid.cell_at_world_point(Point32 { x: 0, y: 0 }),
+            Some((1, 1))
+        );
+    }
+
     #[test]
     fn map_inputs_reject_symlink_escapes() {
         use std::os::unix::fs::symlink;

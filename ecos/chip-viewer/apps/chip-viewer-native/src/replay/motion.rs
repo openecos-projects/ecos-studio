@@ -61,7 +61,8 @@ impl Motion {
             .iter()
             .map(|(id, b)| {
                 let target = after.objects[id].bbox;
-                let distance = ((target[0] - b[0]) as f64).hypot((target[1] - b[1]) as f64);
+                let distance = ((i128::from(target[0]) - i128::from(b[0])) as f64)
+                    .hypot((i128::from(target[1]) - i128::from(b[1])) as f64);
                 (id.clone(), distance)
             })
             .collect::<Vec<_>>();
@@ -98,7 +99,7 @@ impl Motion {
             }
             let start = self.starts[id];
             let current = self.bounds(id, scene.objects.get(id)?.bbox);
-            let center = |b: [i64; 4]| [b[0] + (b[2] - b[0]) / 2, b[1] + (b[3] - b[1]) / 2];
+            let center = |b: [i64; 4]| [b[0].midpoint(b[2]), b[1].midpoint(b[3])];
             Some((center(start), center(current), *speed))
         })
     }
@@ -157,8 +158,10 @@ pub fn compatible_objects(
         && old.master == new.master
         && old.orient == new.orient
         && old.layer == new.layer
-        && old.bbox[2] - old.bbox[0] == new.bbox[2] - new.bbox[0]
-        && old.bbox[3] - old.bbox[1] == new.bbox[3] - new.bbox[1]
+        && i128::from(old.bbox[2]) - i128::from(old.bbox[0])
+            == i128::from(new.bbox[2]) - i128::from(new.bbox[0])
+        && i128::from(old.bbox[3]) - i128::from(old.bbox[1])
+            == i128::from(new.bbox[3]) - i128::from(new.bbox[1])
 }
 
 #[cfg(test)]
@@ -190,6 +193,37 @@ mod tests {
             "subflow":"run placement","state_domain":"algorithm_state","path":"frame.json","checkpoint":i==0
         })).unwrap()).collect();
         (before, after, frames)
+    }
+
+    #[test]
+    fn motion_handles_extreme_coordinate_differences_and_extents() {
+        let (mut before, mut after, frames) = fixture();
+        for scene in [&mut before, &mut after] {
+            let object = std::sync::Arc::make_mut(&mut scene.objects)
+                .values_mut()
+                .next()
+                .unwrap();
+            std::sync::Arc::make_mut(object).bbox = [i64::MIN, i64::MIN, i64::MAX, i64::MAX];
+        }
+        let object = std::sync::Arc::make_mut(&mut after.objects)
+            .values_mut()
+            .next()
+            .unwrap();
+        std::sync::Arc::make_mut(object).bbox = [i64::MIN, i64::MIN + 1, i64::MAX, i64::MAX];
+        let mut motion = Motion::default();
+        motion.begin(&before, &after, &frames);
+        let object = std::sync::Arc::make_mut(&mut after.objects)
+            .values_mut()
+            .next()
+            .unwrap();
+        std::sync::Arc::make_mut(object).bbox = [i64::MAX - 1, i64::MAX - 1, i64::MAX, i64::MAX];
+        let object = std::sync::Arc::make_mut(&mut before.objects)
+            .values_mut()
+            .next()
+            .unwrap();
+        std::sync::Arc::make_mut(object).bbox = [i64::MIN, i64::MIN, i64::MIN + 1, i64::MIN + 1];
+        motion.begin(&before, &after, &frames);
+        assert_eq!(motion.trails(&after).count(), 1);
     }
 
     #[test]

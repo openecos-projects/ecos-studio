@@ -20,8 +20,15 @@ impl ReplayApp {
     }
 
     pub(super) fn focus_bounds(&mut self, [lx, ly, hx, hy]: [i64; 4]) {
-        let margin = ((hx - lx).max(hy - ly) / 4).max(1000);
-        self.set_focus(Some([lx - margin, ly - margin, hx + margin, hy + margin]));
+        let width = i128::from(hx) - i128::from(lx);
+        let height = i128::from(hy) - i128::from(ly);
+        let margin = (width.max(height) / 4).max(1000) as i64;
+        self.set_focus(Some([
+            lx.saturating_sub(margin),
+            ly.saturating_sub(margin),
+            hx.saturating_add(margin),
+            hy.saturating_add(margin),
+        ]));
         self.zoom = 1.0;
         self.playing = false;
     }

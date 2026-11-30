@@ -1319,3 +1319,18 @@ fn inspect_rewind_to_first_map_starts_without_a_previous_map() {
         [0.0, 1.0]
     );
 }
+
+#[test]
+fn focus_and_reveal_keep_extreme_boxes_in_range() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    let full = [i64::MIN, i64::MIN, i64::MAX, i64::MAX];
+    app.focus_bounds(full);
+    assert_eq!(app.focus, Some(full));
+    for kind in ["macro", "wire"] {
+        let object = serde_json::from_value(json!({"kind":kind,"bbox":full})).unwrap();
+        let part = crate::replay::reveal::Reveal::bounds_at(&object, 0.5);
+        assert!(part[0] < part[2] && part[1] < part[3]);
+        assert_ne!(part, full);
+    }
+}

@@ -256,8 +256,8 @@ fn classify(scene: &Scene, delta: &Delta, frames: &[Frame], i: usize) -> (Kind, 
         motion |= placement_move
             && old.is_some_and(|old| old.bbox != object.bbox && compatible_objects(old, object));
         if let Some(old) = old {
-            let dx = (object.bbox[0] - old.bbox[0]) as f64;
-            let dy = (object.bbox[1] - old.bbox[1]) as f64;
+            let dx = (i128::from(object.bbox[0]) - i128::from(old.bbox[0])) as f64;
+            let dy = (i128::from(object.bbox[1]) - i128::from(old.bbox[1])) as f64;
             largest_move = largest_move.max(dx.hypot(dy));
         }
         if let Some(key) = group(object) {
@@ -276,8 +276,8 @@ fn classify(scene: &Scene, delta: &Delta, frames: &[Frame], i: usize) -> (Kind, 
     if !groups.is_empty() || removed {
         if motion {
             let extent = scene.objects.get("die").map_or(1.0, |die| {
-                ((die.bbox[2] - die.bbox[0]) as f64)
-                    .hypot((die.bbox[3] - die.bbox[1]) as f64)
+                ((i128::from(die.bbox[2]) - i128::from(die.bbox[0])) as f64)
+                    .hypot((i128::from(die.bbox[3]) - i128::from(die.bbox[1])) as f64)
                     .max(1.0)
             });
             return (

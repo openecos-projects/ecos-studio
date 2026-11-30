@@ -215,27 +215,25 @@ impl Reveal {
         if fraction >= 1.0 {
             return object.bbox;
         }
-        let t = f64::from(fraction);
+        let t = f64::from(fraction).max(0.0);
         let mut bounds = object.bbox;
         if matches!(object.kind.as_str(), "instance" | "macro") {
             for axis in 0..2 {
-                let extent = bounds[axis + 2] - bounds[axis];
-                let visible = (extent as f64 * t).round() as i64;
-                let center = bounds[axis] + extent / 2;
-                bounds[axis] = center - visible / 2;
-                bounds[axis + 2] = center + (visible + 1) / 2;
+                let low = i128::from(bounds[axis]);
+                let extent = i128::from(bounds[axis + 2]) - low;
+                let visible = ((extent as f64 * t).round() as i128).min(extent);
+                let center = low + extent / 2;
+                bounds[axis] = (center - visible / 2) as i64;
+                bounds[axis + 2] = (center + (visible + 1) / 2) as i64;
             }
         } else if matches!(
             object.kind.as_str(),
             "pdn" | "wire" | "via" | "route" | "route_patch" | "guide" | "row" | "track_grid"
         ) {
-            let axis = if bounds[2] - bounds[0] >= bounds[3] - bounds[1] {
-                0
-            } else {
-                1
-            };
-            bounds[axis + 2] =
-                bounds[axis] + ((bounds[axis + 2] - bounds[axis]) as f64 * t).round() as i64;
+            let extent = |axis: usize| i128::from(bounds[axis + 2]) - i128::from(bounds[axis]);
+            let axis = if extent(0) >= extent(1) { 0 } else { 1 };
+            let visible = ((extent(axis) as f64 * t).round() as i128).min(extent(axis));
+            bounds[axis + 2] = (i128::from(bounds[axis]) + visible) as i64;
         }
         bounds
     }
