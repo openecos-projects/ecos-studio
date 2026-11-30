@@ -86,3 +86,30 @@ fn glare_reduction_fades_in_and_releases_with_the_scan() {
     assert!((0.0..0.30).contains(&scan_at(duration(3) - 0.75)));
     assert_eq!(scan_at(duration(3) - 0.2), 0.0);
 }
+
+#[test]
+fn scan_keeps_unassigned_markers_only_in_2d() {
+    let review = review();
+    let items: Vec<_> = ["m1", "M2", "poly"]
+        .into_iter()
+        .map(|name| Item {
+            details: serde_json::json!({"layer": name}),
+            bboxes: vec![[0, 0, 10, 10]],
+            ..Item::default()
+        })
+        .collect();
+    let ctx = egui::Context::default();
+    for (show_unassigned, expected) in [(true, 2), (false, 1)] {
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            review.paint_items(
+                &ctx.layer_painter(egui::LayerId::background()),
+                &|x, y, _| Some(egui::pos2(x as f32, y as f32)),
+                &items,
+                0.1,
+                None,
+                show_unassigned,
+            );
+        });
+        assert_eq!(output.shapes.len(), expected);
+    }
+}

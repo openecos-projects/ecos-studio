@@ -598,7 +598,7 @@ impl ReplayAnalysis {
     pub fn paint(&self, painter: &egui::Painter, project: impl Fn(i64, i64) -> Pos2) {
         let clip = painter.clip_rect();
         let hud = Rect::from_min_size(clip.min, egui::vec2(480.0, 170.0));
-        self.paint_projected(painter, Some(hud), |x, y, _| Some(project(x, y)));
+        self.paint_projected(painter, Some(hud), true, |x, y, _| Some(project(x, y)));
     }
 
     pub fn paint_layers(
@@ -606,13 +606,14 @@ impl ReplayAnalysis {
         painter: &egui::Painter,
         project_layer: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
     ) {
-        self.paint_projected(painter, None, project_layer);
+        self.paint_projected(painter, None, false, project_layer);
     }
 
     fn paint_projected(
         &self,
         painter: &egui::Painter,
         hud: Option<Rect>,
+        show_unassigned: bool,
         project_layer: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
     ) {
         let project = |x, y| project_layer(x, y, None);
@@ -627,6 +628,7 @@ impl ReplayAnalysis {
                 &view.items,
                 self.progress,
                 self.item,
+                show_unassigned,
             );
             return;
         }

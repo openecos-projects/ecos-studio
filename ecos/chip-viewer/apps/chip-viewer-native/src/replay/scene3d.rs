@@ -113,10 +113,17 @@ impl Metadata {
     pub(super) fn layer(&self, name: &str) -> Option<&(u16, LayerRole, u32)> {
         // Early captures recorded the native layer ID as text. Match it to the
         // frozen layer catalog so the base mesh and routed overlays share Z.
-        self.layers.get(name).or_else(|| {
-            let id = name.parse::<u16>().ok()?;
-            self.layers.values().find(|(layer, _, _)| *layer == id)
-        })
+        self.layers
+            .get(name)
+            .or_else(|| {
+                self.layers
+                    .iter()
+                    .find_map(|(key, layer)| key.eq_ignore_ascii_case(name).then_some(layer))
+            })
+            .or_else(|| {
+                let id = name.parse::<u16>().ok()?;
+                self.layers.values().find(|(layer, _, _)| *layer == id)
+            })
     }
     pub fn band(&self, object: &Object) -> (f32, f32, LayerRole, u16) {
         if matches!(object.kind.as_str(), "instance" | "macro") {
@@ -572,4 +579,20 @@ mod metadata_tests {
         let record = fixture.open();
         assert!(Metadata::open(&record, &|| true).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn recorded_layer_names_resolve_to_the_same_3d_band_across_casing() {
+    let layers = BTreeMap::from([("Metal1".into(), (7, LayerRole::Metal { level: 1 }, 1))]);
+    let meta = Metadata {
+        stack: chip_display::heuristic_layer_stack(layers.values().copied()),
+        layers,
+        origin: [0, 0],
+        divisor: 1.0,
+        units: None,
+    };
+    assert_eq!(meta.layer("METAL1"), meta.layer("Metal1"));
+    assert_eq!(meta.layer("metal1"), meta.layer("7"));
+    assert_eq!(meta.layer("METAL1").unwrap().0, 7);
 }

@@ -153,6 +153,7 @@ impl DrcReview {
         items: &[Item],
         progress: f32,
         selected: Option<usize>,
+        show_unassigned: bool,
     ) {
         let scan = self.scan(progress);
         for (i, item) in items.iter().enumerate() {
@@ -160,7 +161,11 @@ impl DrcReview {
                 continue;
             }
             let layer = self.layer_for_item(item);
-            if scan.is_some_and(|s| !s.restoring && layer != Some(s.layer)) {
+            let visible = match layer {
+                Some(layer) => scan.is_none_or(|s| s.restoring || s.layer == layer),
+                None => show_unassigned,
+            };
+            if !visible {
                 continue;
             }
             // Unassigned markers remain in 2D/report, never guessed onto a metal.
@@ -201,7 +206,7 @@ impl DrcReview {
             let mut count = 0;
             let numeric = layer.id.to_string();
             for (_, object) in scene.visible(transform.bounds()).filter(|(_, o)| {
-                (o.layer == layer.name || o.layer == numeric)
+                (o.layer.eq_ignore_ascii_case(&layer.name) || o.layer == numeric)
                     && matches!(layer_focus::class(o), 2 | 3)
             }) {
                 if count == 80_000 {
