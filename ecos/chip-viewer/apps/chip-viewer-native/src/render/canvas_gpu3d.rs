@@ -561,6 +561,7 @@ fn replay_coverage(inst: Instance3d, classes: vec4<f32>, band: vec4<f32>) -> f32
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let pixel_size_dbu = max(fwidth(in.world_position.x), fwidth(in.world_position.y));
     let inst = s_instances[in.instance_idx];
     var coverage = mix(
         replay_coverage(inst, u_scene.replay_classes_from, u_scene.replay_band_from),
@@ -576,6 +577,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             coverage *= mix(1.0, 0.22, reroute);
         }
     }
+    let staged_reveal = inst.animation.z == 1.0;
+    let reveal_t = clamp((u_scene.time - inst.animation.x) / max(inst.animation.y, 0.0001), 0.0, 1.0);
+    if staged_reveal {
+        coverage *= smoothstep(0.0, 1.0, reveal_t);
+    }
     // Coverage fade also removes depth samples, so hidden power metal cannot
     // occlude cells. Stable screen-space dithering needs neither sorted copies
     // of the scene nor a wall-clock animation; the target is supersampled.
@@ -584,10 +590,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let pixel = vec2<u32>(in.clip_position.xy) % vec2<u32>(4u);
     if coverage <= bayer[pixel.y * 4u + pixel.x] / 16.0 { discard; }
 
-
-    if inst.animation.z == 1.0 && u_scene.time <= inst.animation.x {
-        discard;
-    }
     if ((inst.flags & 4u) != 0u) {
         discard;
     }
@@ -610,7 +612,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_via_mat = (mat.material_kind == 6u || mat.role_id == 2u || (mat.role_id >= 50u && mat.role_id <= 80u));
     let contact_ao = select(1.0, 0.82, is_via_mat && is_sidewall > 0.8);
 
-    let pixel_size_dbu = max(fwidth(in.world_position.x), fwidth(in.world_position.y));
     let feature_w_px = f32(inst.rect_dbu.z - inst.rect_dbu.x) / max(pixel_size_dbu, 1.0);
     let feature_h_px = f32(inst.rect_dbu.w - inst.rect_dbu.y) / max(pixel_size_dbu, 1.0);
     let min_feature_px = min(feature_w_px, feature_h_px);
@@ -733,8 +734,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         color *= 1.0 - u_scene.replay_blend.z;
     }
-    if inst.animation.z == 1.0 {
-        let t = clamp((u_scene.time - inst.animation.x) / max(inst.animation.y, 0.0001), 0.0, 1.0);
+    if staged_reveal {
+        let t = reveal_t;
         if is_active_route {
             if reroute > 0.01 {
                 color = mix(color, vec3<f32>(1.0, 0.78, 0.32), 0.32 * reroute);
@@ -753,7 +754,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let spark = sin(t * 3.14159265) * (1.0 - 0.35 * t);
             color = mix(color, vec3<f32>(1.0, 0.84, 0.36) * 1.18, spark * 0.58);
         }
-        alpha *= t * t * (3.0 - 2.0 * t);
+        alpha = 1.0;
     }
     color = clamp(color * (1.0 - u_scene.replay_blend.y), vec3<f32>(0.0), vec3<f32>(1.0));
 
@@ -1689,6 +1690,151 @@ mod tests {
         valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
             .validate(&module)
             .unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "render-pixel-tests"), ignore)]
+    fn staged_reveal_preserves_background_at_uncovered_samples_in_both_draw_orders() {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&Default::default()))
+        else {
+            return;
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default(), None)).unwrap();
+        let mut resources =
+            CanvasGpu3dResources::<true>::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb)
+                .unwrap();
+        const SIZE: u32 = 64;
+        resources.ensure_offscreen(&device, SIZE, SIZE);
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("reveal regression resolve target"),
+            size: wgpu::Extent3d {
+                width: SIZE,
+                height: SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target_view = target.create_view(&Default::default());
+        let mut uniform = CanvasUniform3d::from_camera(
+            OrbitCamera::default(),
+            1.0,
+            [0.0; 4],
+            false,
+            false,
+            100.0,
+            ShadingStyle::Cartoon,
+            chip_display::LightingPreset::Laboratory,
+            0.5,
+        );
+        uniform.view_proj = [
+            [0.01, 0.0, 0.0, 0.0],
+            [0.0, 0.01, 0.0, 0.0],
+            [0.0, 0.0, 0.01, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        uniform.z_scale = 1.0;
+        queue.write_buffer(&resources.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
+        let back = GpuShapeInstance3d {
+            rect_dbu: [-100, -100, 100, 100],
+            z0: 65.0,
+            z1: 70.0,
+            fill_rgba: pack_rgba_u32([0, 255, 0, 255]),
+            material_params: 0,
+            semantic_info: 0,
+            flags: 0,
+            _pad: [0, 0],
+            from_rect: [0.0; 4],
+            animation: [0.0; 4],
+        };
+        let front = GpuShapeInstance3d {
+            z0: 10.0,
+            z1: 15.0,
+            fill_rgba: pack_rgba_u32([255, 0, 0, 255]),
+            from_rect: [-100.0, -100.0, 100.0, 100.0],
+            animation: [0.0, 1.0, 1.0, 0.0],
+            ..back
+        };
+        let mut render = |instances: [GpuShapeInstance3d; 2], key| {
+            resources.ensure_scene(&device, &queue, &instances, key);
+            let offscreen = resources.offscreen.as_ref().unwrap();
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("revealing slab over opaque background"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &offscreen.msaa_color_view,
+                        resolve_target: Some(&target_view),
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Discard,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &offscreen.msaa_depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                pass.set_pipeline(&resources.scene_pipeline);
+                pass.set_bind_group(0, &resources.scene_bind_group, &[]);
+                pass.draw(0..36, 0..2);
+            }
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(SIZE * SIZE * 4),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                target.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(SIZE * 4),
+                        rows_per_image: None,
+                    },
+                },
+                target.size(),
+            );
+            queue.submit([encoder.finish()]);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    sender.send(result).unwrap()
+                });
+            device.poll(wgpu::Maintain::Wait);
+            receiver.recv().unwrap().unwrap();
+            let pixels = buffer.slice(..).get_mapped_range().to_vec();
+            pixels
+        };
+        let front_first = render([front, back], 1);
+        let back_first = render([back, front], 2);
+        assert!(
+            front_first == back_first,
+            "staged reveal depends on draw order"
+        );
+        let row = (SIZE * SIZE / 2 * 4) as usize;
+        let pixels = front_first[row + 16..row + 48].chunks_exact(4);
+        assert!(pixels
+            .clone()
+            .any(|p| p[0] > 180 && p[1] < 150 && p[3] == 255));
+        assert!(pixels
+            .clone()
+            .any(|p| p[1] > 180 && p[0] < 150 && p[3] == 255));
+        assert!(pixels.clone().all(|p| p[0].max(p[1]) > 180 && p[3] == 255));
     }
 
     #[test]
