@@ -51,9 +51,10 @@ SOURCE_PATHS = {
     "ista.graph_builder": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iSTA/source/module/graph_builder/GraphBuilder.cpp",
     "ista.propagator": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iSTA/source/module/timing_propagator/TimingPropagator.cpp",
     "ista.analyzer": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iSTA/source/module/timing_analyzer/TimingAnalyzer.cpp",
-    "ista.characterizer": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iSTA/source/module/timing_characterizer/TimingCharacterizer.cpp",
-    "idb.python": "ecc/chipcompiler/thirdparty/ecc-tools/src/interface/python/py_idb/py_db.cpp",
-    "idb.builder": "ecc/chipcompiler/thirdparty/ecc-tools/src/database/manager/builder/builder.cpp",
+    "ecc.harden": "ecc/chipcompiler/tools/ecc/harden.py",
+    "eccdb.module": "ecc/chipcompiler/tools/ecc/eccdb_module.py",
+    "eccdb.abstract_lef": "ecc/chipcompiler/thirdparty/ecc-tools/src/database/eccdb/io/lef/AbstractLefExporter.cpp",
+    "eccdb.gds": "ecc/chipcompiler/thirdparty/ecc-tools/src/database/eccdb/io/gds/GdsDesignExporter.cpp",
 }
 
 
@@ -357,27 +358,27 @@ ALGORITHM_DETAILS: dict[str, tuple[AlgorithmDetail, ...]] = {
     "harden": (
         (
             "delivery_input_selection",
-            ("harden delivery input selection", "harden first signoff item"),
-            "**Input and state:** Harden resolves the STA signoff matrix and deliberately selects its first item, which supplies Liberty, SDC, and SPEF inputs for the timing-model extraction.\n\n**Algorithm:** It emits abstract LEF, timing-model LIB, and hardened GDS in that order. An empty signoff matrix terminates before any package artifact is generated.\n\n**Boundary:** This is a deterministic packaging choice, not multi-corner model merging; the selected first item must remain visible in provenance.",
-            ("ecc.runner",),
+            ("harden delivery input selection", "harden typical signoff item"),
+            "**Input and state:** Harden requires a TYP/TYPICAL item in the configured STA signoff matrix and uses each item's Liberty, SDC, and SPEF inputs for timing-model extraction.\n\n**Algorithm:** It generates max and min Liberty models for each scenario, exports abstract LEF and GDS, and copies the TYP/TYPICAL max model to the default Liberty output. The timing-model manifest records the scenario and inputs for each model.",
+            ("ecc.harden",),
         ),
         (
             "abstract_lef_generation",
-            ("harden abstract lef generation", "idb save lef macro abstraction"),
-            "**Input and state:** The current in-memory iDB design and declared LEF output path are passed through the Python binding to native `saveLef()`.\n\n**Algorithm:** The native database writer serializes the block's LEF macro abstraction from the current physical database. There is no placement or routing optimization in this export.\n\n**Stop and output:** Native writer success yields the abstract LEF; package completion still requires the separate LIB and GDS artifacts.",
-            ("idb.python",),
+            ("harden abstract lef generation", "eccdb write abstract lef macro"),
+            "**Input and state:** The EccDB Python API passes the live design, technology, library, and declared LEF path to `AbstractLefExporter::write()`.\n\n**Algorithm:** The exporter writes the block's macro dimensions, pin geometry, and obstructions to abstract LEF.\n\n**Stop and output:** The delivery package also requires the separate LIB and GDS artifacts.",
+            ("eccdb.module", "eccdb.abstract_lef"),
         ),
         (
             "timing_model_characterization",
             ("harden timing model characterization", "ista extract lib timing characterizer"),
-            "**Input and state:** The selected Liberty, SDC, SPEF, STA configuration, design name, and output directory initialize native STA for timing-model extraction.\n\n**Algorithm:** `extractLib()` builds and propagates the timing graph, analyzes timing, then `TimingCharacterizer::characterize()` writes the derived model. The wrapper locates the generated analysis-mode LIB and copies it to the Harden output.\n\n**Failure boundary:** Missing or ambiguous generated source LIB raises an error; an empty generated model receives only the implementation's minimal fallback library shell.",
-            ("ecc.module", "ista.interface", "ista.characterizer"),
+            "**Input and state:** The scenario's Liberty, SDC, and SPEF inputs, along with the workspace STA configuration, initialize STA for timing-model extraction.\n\n**Algorithm:** The EccDB adapter runs STA with `extract_lib=True` and copies the generated max and min Liberty files to the per-scenario delivery directory.\n\n**Failure boundary:** A missing or empty generated model raises an error.",
+            ("ecc.harden", "eccdb.module", "ista.interface"),
         ),
         (
             "hardened_gds_export",
-            ("harden hardened gds export", "idb write hardened db"),
-            "**Input and state:** The current DEF/iDB layout and declared GDS path are passed to `gds_save(..., is_harden=True)`.\n\n**Algorithm:** The native builder initializes the DEF writer, constructs `Def2GdsWrite`, and selects `writeHardenedDb()` rather than the ordinary `writeDb()` path.\n\n**Stop and output:** Writer initialization failure returns false; successful GDS export alone is insufficient because delivery completion also checks the LEF and LIB package members.",
-            ("idb.builder",),
+            ("harden hardened gds export", "eccdb write gds layer map"),
+            "**Input and state:** Harden passes the declared GDS output path and the PDK layer map to the EccDB adapter.\n\n**Algorithm:** The adapter calls `Database.write_gds()`, which streams the live technology, library, and design through `GdsDesignExporter`.\n\n**Stop and output:** The export requires a layer map, and delivery completion also checks the LEF and LIB package members.",
+            ("ecc.harden", "eccdb.module", "eccdb.gds"),
         ),
     ),
 }

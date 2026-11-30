@@ -7,4 +7,4 @@
 
 **Boundary:** This is package-path completeness only: it does not validate GDS/LEF/LIB contents, multi-corner timing correctness, or final QoR closure.
 
-**Source evidence:** **ecc.runner**, **ecc.module**, **ecc.metrics**, **gui.step_metrics**, **gui.qor_trend**, **gui.qor_data**
+**Source evidence:** **ecc.runner**, **ecc.harden**, **eccdb.module**, **ecc.metrics**, **gui.step_metrics**, **gui.qor_trend**, **gui.qor_data**

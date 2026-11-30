@@ -84,10 +84,10 @@ FAILURE_DETAILS = {
     ),
     "harden": (
         ("engine", ("harden ECC unavailable", "harden load data failed"), "Without an ECC module, abstract LEF, timing-model LIB, and hardened GDS are not generated."),
-        ("signoff_config", ("harden sta config missing", "harden signoff input missing"), "Harden returns before artifact generation when the STA signoff matrix is empty or the workspace STA config path is unavailable."),
-        ("lef", ("harden lef writer failed", "harden lef missing"), "A native abstract-LEF writer failure can leave the subflow marked successful; the declared LEF path must be checked independently."),
-        ("lib", ("harden timing model failed", "harden lib missing"), "Timing-model extraction can fail or produce no unambiguous generated Liberty source; a missing output LIB makes the delivery package incomplete."),
-        ("gds", ("harden gds writer failed", "harden gds missing"), "The hardened GDS writer may return failure while the wrapper continues to analysis; GDS existence is required for package completion."),
+        ("signoff_config", ("harden sta config missing", "harden signoff input missing"), "Harden requires a TYP/TYPICAL signoff item and the workspace STA config path before exporting delivery artifacts."),
+        ("lef", ("harden lef writer failed", "harden lef missing"), "An exception from the EccDB abstract LEF exporter stops Harden before the run is marked successful."),
+        ("lib", ("harden timing model failed", "harden lib missing"), "A missing or empty max or min Liberty model stops Harden before export of the physical views."),
+        ("gds", ("harden gds writer failed", "harden gds missing"), "A missing PDK layer map or a GDS export exception stops Harden before completion."),
         ("delivery", ("harden artifact missing", "harden package incomplete"), "The final missing-artifact metric counts absent GDS, LEF, or LIB. It is a package-completeness gate, not a substitute for checking their contents."),
     ),
 }
@@ -112,5 +112,5 @@ FAILURE_NATIVE_SOURCE_IDS = {
     "filler": ("imj.filler",),
     "rcx": ("ircx.topo", "ircx.env", "ircx.var_processor", "ircx.res_extractor", "ircx.cap_extractor", "ircx.spef_writer"),
     "sta": ("ista.interface", "ista.graph_builder", "ista.propagator", "ista.analyzer"),
-    "harden": ("idb.python", "idb.builder", "ista.interface", "ista.characterizer"),
+    "harden": ("ecc.harden", "eccdb.module", "eccdb.abstract_lef", "eccdb.gds", "ista.interface"),
 }

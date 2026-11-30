@@ -47,7 +47,7 @@ SEMANTIC_WORK = {
     "filler": ("reject a non-positive minimum filler width and retain only site-width-multiple core filler masters", "convert clipped blockages to unavailable site ranges, then scan contiguous placement gaps"),
     "rcx": ("normalize local nodes and edges from regular-net segments and vias into one global pool", "accumulate wire-edge overlap with sheet resistance, plus via shape-area resistance"),
     "sta": ("enumerate every Liberty corner with its listed RCX corners and SPEF path before timing runs", "back-propagate from endpoints and retain worst setup/hold WNS and TNS across loaded corners"),
-    "harden": ("select the first STA signoff record to provide Liberty, SDC, and SPEF inputs", "serialize the current iDB physical database through `saveLef()` to the declared LEF path"),
+    "harden": ("generate timing models from each STA signoff scenario and publish the TYP/TYPICAL max model as the default Liberty output", "serialize the live EccDB design as a LEF macro with pin geometry and obstructions"),
 }
 SEMANTIC_WORK_ZH = {
     "synthesis": ("将 Verilog 或 Slang 源读入 RTLIL 模块，并在 mapping 前清除死逻辑", "只有 `check -mapped` 通过且声明的 final Verilog 已生成时才接受本次运行"),
@@ -61,7 +61,7 @@ SEMANTIC_WORK_ZH = {
     "filler": ("非正 minimum filler width 应被拒绝，只保留宽度为 site-width 整数倍的 core filler masters", "将 clipped blockages 标成 unavailable site ranges，再扫描连续的 placement gaps"),
     "rcx": ("把 regular-net segments 与 vias 的局部 nodes/edges 规范化到同一个 global pool", "用 sheet resistance 累积 wire-edge overlap，并加入由 via shape area 得到的电阻"),
     "sta": ("在 timing runs 前枚举每个 Liberty corner、其 RCX corners 和 SPEF path", "从 endpoints 向后推导 timing，并跨已加载 corners 保留最差 setup/hold WNS、TNS"),
-    "harden": ("选择第一条 STA signoff record 作为 Liberty、SDC、SPEF 输入", "通过 `saveLef()` 将当前 iDB physical database 写入声明的 LEF path"),
+    "harden": ("为每个 STA signoff 场景生成 timing model，并将 TYP/TYPICAL max model 作为默认 Liberty 输出", "将 live EccDB design 导出为包含 pin geometry 和 obstructions 的 LEF macro"),
 }
 EN_TEMPLATES = (
     "During chip implementation, which ECOS phase should {work}?",

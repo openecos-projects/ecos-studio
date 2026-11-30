@@ -10,7 +10,7 @@ SOURCE_PATHS = {
     "ecc.sta_qor": "ecc/chipcompiler/tools/ecc/sta_qor.py",
     "ecc.feature.summary": "ecc/chipcompiler/thirdparty/ecc-tools/src/feature/parser/feature_parser_summary.cpp",
     "ecc.feature.tools": "ecc/chipcompiler/thirdparty/ecc-tools/src/feature/parser/feature_parser_tools.cpp",
-    "ecc.feature.builder": "ecc/chipcompiler/thirdparty/ecc-tools/src/feature/builder/feature_builder.cpp",
+    "eccdb.report_summary": "ecc/chipcompiler/thirdparty/ecc-tools/src/interface/python/py_eccdb/py_design_api.cpp",
     "icts.qor": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iCTS/source/module/evaluation/qor/QOREvaluation.cc",
     "icts.qor_metrics": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iCTS/source/module/evaluation/qor/QOREvaluationMetrics.cc",
     "gui.qor_trend": "ecos/gui/apps/desktop-electron/electron/services/qorAnalysis.ts",

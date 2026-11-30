@@ -3,9 +3,9 @@
 
 **Meaning:** The Liberty-corner inventory reused by Harden.
 
-**Role:** Harden takes the selected signoff item's Liberty files to derive its timing-model LIB.
+**Role:** Harden uses each signoff item's Liberty files to derive its timing models.
 
-**Source evidence:** **ecc.runner**, **ecc.module**, **config.harden**
+**Source evidence:** **ecc.runner**, **ecc.harden**, **eccdb.module**, **config.harden**
 
 <a id="parameter.harden.max_parallel_corners"></a>
 ## parameter.harden.max_parallel_corners
@@ -14,13 +14,13 @@
 
 **Role:** It is parsed by the underlying stage tool and has effect only when that tool consumes the field.
 
-**Source evidence:** **ecc.runner**, **ecc.module**, **config.harden**
+**Source evidence:** **ecc.runner**, **ecc.harden**, **eccdb.module**, **config.harden**
 
 <a id="parameter.harden.signoff"></a>
 ## parameter.harden.signoff
 
 **Meaning:** The STA-to-RCX corner matrix reused by Harden.
 
-**Role:** Harden requires the first resolved signoff item to locate the SDC and SPEF inputs for LIB generation.
+**Role:** Harden resolves SDC and SPEF inputs for each item and uses the TYP/TYPICAL max model as the default LIB.
 
-**Source evidence:** **ecc.runner**, **ecc.module**, **config.harden**
+**Source evidence:** **ecc.runner**, **ecc.harden**, **eccdb.module**, **config.harden**

@@ -204,10 +204,11 @@ STAGES = (
         "harden",
         "Harden",
         ("harden", "hardening", "harden stage", "交付阶段"),
-        "The ECC runner loads the database, requires at least one configured STA signoff item, writes an abstract LEF, writes a timing-model LIB from the selected signoff inputs, exports hardened GDS, and then runs final package analysis. Native writer return values are not wrapper gates; the runner marks the harden subflow successful and relies on package analysis to expose missing outputs.",
-        "Without an ECC module, a configured STA signoff item, or a workspace STA config path the runner returns failure before delivery. LEF/LIB/GDS writer errors can still leave a successful subflow record, so final evidence requires all generated package artifacts and their completeness metric.",
+        "The ECC runner loads the EccDB design and requires a TYP/TYPICAL STA signoff item. It publishes per-scenario Liberty timing models, abstract LEF, hardened GDS, and a Binary v3 snapshot before marking Harden successful and running package analysis.",
+        "Harden requires a loaded database, a TYP/TYPICAL signoff item, a workspace STA config path, and a PDK GDS layer map. Missing timing models or export failures prevent successful delivery.",
         "ECC checks hardened GDS, LEF, and LIB existence and publishes the count of missing required delivery artifacts.",
-        "ecc/chipcompiler/tools/ecc/configs/sta_ecc.json",
+        "ecc/chipcompiler/tools/ecc/configs/defaults/sta_ecc.json",
+        ("ecc.runner", "ecc.harden", "eccdb.module"),
     ),
 )
 
@@ -283,8 +284,8 @@ PARAMETER_DETAILS = {
         "signoff": ("The STA-to-RCX corner signoff matrix.", "It expands each Liberty corner into the RCX corners that must be analyzed."),
     },
     "harden": {
-        "liberty": ("The Liberty-corner inventory reused by Harden.", "Harden takes the selected signoff item's Liberty files to derive its timing-model LIB."),
-        "signoff": ("The STA-to-RCX corner matrix reused by Harden.", "Harden requires the first resolved signoff item to locate the SDC and SPEF inputs for LIB generation."),
+        "liberty": ("The Liberty-corner inventory reused by Harden.", "Harden uses each signoff item's Liberty files to derive its timing models."),
+        "signoff": ("The STA-to-RCX corner matrix reused by Harden.", "Harden resolves SDC and SPEF inputs for each item and uses the TYP/TYPICAL max model as the default LIB."),
     },
 }
 
@@ -562,10 +563,10 @@ def _add_artifacts(
         return
     if stage.slug == "harden":
         _add_artifact_records(stage, entries, documents, (
-            ("outputs", tuple(f"{alias} artifacts" for alias in aliases), "The final Harden delivery package: abstract LEF, timing-model LIB, hardened GDS, and package-completeness metrics.", "The runner writes all three implementation artifacts from the selected signoff item before final analysis."),
+            ("outputs", tuple(f"{alias} artifacts" for alias in aliases), "The final Harden delivery package includes abstract LEF, timing-model Liberty files, hardened GDS, and package-completeness metrics.", "The runner writes the EccDB physical views and the per-scenario timing models before final analysis."),
             ("output_lef", ("harden abstract lef", "harden lef"), "The abstract LEF describing the hardened block for integration.", "`write_abstract_lef` serializes the abstract physical interface to `step.output.lef`."),
-            ("output_lib", ("harden timing lib", "harden lib"), "The timing-model Liberty file for the hardened block.", "`write_timing_model` uses the selected signoff Liberty, SDC, and SPEF inputs to write `step.output.lib`."),
-            ("output_gds", ("harden gds", "harden output gds"), "The hardened GDS layout stream.", "The runner calls `gds_save(..., is_harden=True)` for `step.output.gds`."),
+            ("output_lib", ("harden timing lib", "harden lib"), "The default timing-model Liberty file for the hardened block.", "The runner copies the TYP/TYPICAL max model to `step.output.lib` and records the per-scenario models in `timing_models/manifest.json`."),
+            ("output_gds", ("harden gds", "harden output gds"), "The hardened GDS layout stream.", "The runner exports EccDB layout to `step.output.gds` using the PDK layer map."),
             ("package_metrics", ("harden package metrics", "harden artifact completeness"), "The package-completeness QoR record for the required GDS, LEF, and LIB outputs.", "The harden metric builder checks each declared path and sums absent artifacts."),
         ), evidence)
         return
