@@ -98,6 +98,7 @@ pub struct Loader {
 struct WorkerProbe {
     before_prefetch: Option<Box<dyn Fn(&dyn Fn() -> bool) + Send>>,
     prefetched: Option<mpsc::Sender<PrefetchKey>>,
+    duplicate_prefetch: Option<Box<dyn Fn(&dyn Fn() -> bool) + Send>>,
 }
 
 impl Default for Loader {
@@ -172,6 +173,13 @@ fn run_worker(
             }
         }
         let key = request.prefetch_key();
+        if speculative && prefetched.as_ref().is_some_and(|(saved, _)| *saved == key) {
+            #[cfg(test)]
+            if let Some(duplicate) = &probe.duplicate_prefetch {
+                duplicate(&alive);
+            }
+            continue;
+        }
         let mut cache_hit = false;
         let result = (|| -> anyhow::Result<Prepared> {
             anyhow::ensure!(alive(), "Seek superseded");
@@ -182,9 +190,6 @@ fn run_worker(
                 return Ok(prefetched.take().unwrap().1);
             }
             if speculative {
-                if prefetched.as_ref().is_some_and(|(saved, _)| *saved == key) {
-                    return Ok(prefetched.take().unwrap().1);
-                }
                 prefetched = None;
             }
             prepare(record, &request, &alive)
@@ -503,6 +508,33 @@ mod tests {
     }
 
     #[test]
+    fn foreground_load_can_take_the_warm_entry_after_duplicate_prefetch() {
+        let fixture = Fixture::new();
+        let timeout = std::time::Duration::from_secs(5);
+        let (published, warm) = mpsc::channel();
+        let (started, pending) = mpsc::channel();
+        let loader = Loader::spawn(WorkerProbe {
+            prefetched: Some(published),
+            duplicate_prefetch: Some(Box::new(move |alive| {
+                started.send(()).unwrap();
+                let deadline = std::time::Instant::now() + timeout;
+                while alive() && std::time::Instant::now() < deadline {
+                    std::thread::yield_now();
+                }
+            })),
+            ..Default::default()
+        });
+        loader.prefetch(request(&fixture));
+        warm.recv_timeout(timeout).unwrap();
+        loader.prefetch(request(&fixture));
+        pending.recv_timeout(timeout).unwrap();
+        let generation = loader.submit(request(&fixture)).unwrap();
+        let loaded = loader.receiver.recv_timeout(timeout).unwrap();
+        assert_eq!(loaded.generation, generation);
+        assert!(loaded.cache_hit && loaded.result.is_ok());
+    }
+
+    #[test]
     fn foreground_submit_preempts_running_prefetch() {
         let foreground = Fixture::new();
         let background = Fixture::new();
@@ -518,6 +550,7 @@ mod tests {
                 }
             })),
             prefetched: Some(done),
+            ..Default::default()
         });
         loader.prefetch(request(&background));
         active.recv_timeout(timeout).unwrap();
