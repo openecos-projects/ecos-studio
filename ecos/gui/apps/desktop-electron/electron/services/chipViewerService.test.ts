@@ -124,11 +124,13 @@ function createSpawnedViewerProcess() {
     pid: number
     exitCode: number | null
     signalCode: string | null
+    kill: (signal: NodeJS.Signals) => boolean
     unref: () => void
   }
   child.pid = 123
   child.exitCode = null
   child.signalCode = null
+  child.kill = vi.fn(() => true)
   child.unref = vi.fn(() => undefined)
   return child
 }
@@ -1161,6 +1163,46 @@ describe('ChipViewerService', () => {
       )
     } finally {
       child.emit('exit', 0, null)
+      catalog.mockRestore()
+    }
+  })
+
+  it('closes edit bridges and waits for a loading Replay to exit before cleanup', async () => {
+    const catalog = vi
+      .spyOn(replayService, 'buildReplayCatalog')
+      .mockResolvedValue(GEOMETRY_MANIFEST)
+    const { viewer, cargoManifest } = devChipViewerPaths()
+    const editChild = createSpawnedViewerProcess()
+    const replayChild = createSpawnedViewerProcess()
+    const spawnProcess = vi
+      .fn<NonNullable<ChipViewerServiceOptions['spawnProcess']>>()
+      .mockReturnValueOnce(editChild)
+      .mockReturnValueOnce(replayChild)
+    const { service, layoutEditRuntime, watchDirectory } = createService({
+      existingPaths: [viewer, cargoManifest, GEOMETRY_MANIFEST],
+      spawnProcess,
+    })
+    try {
+      await service.open({ projectPath: PROJECT_ROOT, step: STEP_NAME, mode: 'edit' })
+      await service.open({ projectPath: PROJECT_ROOT, step: 'replay', mode: 'replay' })
+      const args = spawnProcess.mock.calls[1]![1]
+      const progressPath = args[args.indexOf('--replay-progress-file') + 1]!
+      const shuttingDown = service.dispose()
+
+      expect(watchDirectory.mock.results[0]?.value.close).toHaveBeenCalledOnce()
+      expect(layoutEditRuntime.layoutEditDiscard).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(replayChild.kill).toHaveBeenCalledWith('SIGKILL'))
+      expect(editChild.kill).not.toHaveBeenCalled()
+      await expect(access(progressPath)).resolves.toBeUndefined()
+
+      replayChild.emit('exit', null, 'SIGKILL')
+      await shuttingDown
+      await expect(access(progressPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      editChild.emit('exit', 0, null)
+      expect(layoutEditRuntime.layoutEditDiscard).toHaveBeenCalledOnce()
+    } finally {
+      editChild.emit('exit', 0, null)
+      replayChild.emit('exit', 0, null)
       catalog.mockRestore()
     }
   })

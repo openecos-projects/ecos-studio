@@ -15,6 +15,7 @@ afterEach(() => {
 function createService(fail = false) {
   const child = Object.assign(new EventEmitter(), {
     pid: 123,
+    kill: vi.fn(() => true),
     exitCode: null,
     signalCode: null,
     unref: vi.fn(),

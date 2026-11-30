@@ -117,6 +117,7 @@ interface SpawnedViewerProcess {
   pid?: number
   exitCode: number | null
   signalCode: string | null
+  kill(signal: NodeJS.Signals): boolean
   unref(): void
   on(event: 'error', listener: (error: Error) => void): this
   once(
@@ -124,6 +125,12 @@ interface SpawnedViewerProcess {
     listener: (code: number | null, signal: string | null) => void,
   ): this
 }
+interface ReplayViewerSession {
+  child?: SpawnedViewerProcess
+  finished: Promise<void>
+  progress: ReplayLoadingSession
+}
+
 type SpawnProcess = (
   file: string,
   args: string[],
@@ -798,7 +805,8 @@ export class ChipViewerService {
     { mode: ChipViewerMode; promise: Promise<ChipViewerOpenResult> }
   >()
   private readonly openViewerCounts = new Map<string, number>()
-  private readonly replayLoadingSessions = new Map<string, ReplayLoadingSession>()
+  private readonly replayLoadingSessions = new Map<string, ReplayViewerSession>()
+  private disposed = false
   private readonly processedEditCommands = new Set<string>()
   private nextEditBridgeId = 1
 
@@ -837,6 +845,7 @@ export class ChipViewerService {
   }
 
   async open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult> {
+    if (this.disposed) throw new Error('Chip Viewer is shutting down.')
     const projectPath = resolve(request.projectPath)
     const mode = normalizeChipViewerMode(request.mode)
     const step = mode === 'replay' ? 'replay' : request.step
@@ -884,15 +893,20 @@ export class ChipViewerService {
       }
       const binaries = this.resolveBinaries()
       await this.buildDevelopmentViewer(binaries)
-      const session = await ReplayLoadingSession.create()
+      const progress = await ReplayLoadingSession.create()
+      let finish!: () => void
+      const finished = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      const session: ReplayViewerSession = { finished, progress }
       const key = this.viewerKey(projectPath, step)
       this.replayLoadingSessions.set(key, session)
       const releaseViewer = this.trackOpenViewer(projectPath, step)
       const release = () => {
-        releaseViewer()
         if (this.replayLoadingSessions.get(key) !== session) return
+        releaseViewer()
         this.replayLoadingSessions.delete(key)
-        void session.dispose()
+        void progress.dispose().finally(finish)
       }
       try {
         await this.launchViewer(
@@ -903,13 +917,15 @@ export class ChipViewerService {
             '--mode',
             'replay',
             '--replay-progress-file',
-            session.path,
+            progress.path,
           ],
           snapshotInputs,
           release,
+          session,
         )
       } catch (error) {
         release()
+        await finished
         throw error
       }
       return {
@@ -1064,9 +1080,37 @@ export class ChipViewerService {
   }
 
   async dispose(): Promise<void> {
-    const sessions = [...this.replayLoadingSessions.values()]
-    this.replayLoadingSessions.clear()
-    await Promise.all(sessions.map((session) => session.dispose()))
+    if (this.disposed) return
+    this.disposed = true
+    await Promise.allSettled([
+      ...[...this.layoutEditContexts.keys()].map((directory) =>
+        this.releaseLayoutEditBridge(directory),
+      ),
+      ...[...this.replayLoadingSessions.values()].map((session) =>
+        this.stopLoadingReplay(session),
+      ),
+    ])
+  }
+
+  private async stopLoadingReplay(session: ReplayViewerSession): Promise<void> {
+    const { child, progress, finished } = session
+    if (!child || (await progress.read()).state === 'ready') return
+    if (child.exitCode === null && child.signalCode === null && !child.kill('SIGKILL')) {
+      return
+    }
+    // The exit handler owns cleanup. If killing the child fails or the exit
+    // event is delayed, leave the directory available to the detached process.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        finished,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 1000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   async isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus> {
@@ -1076,7 +1120,7 @@ export class ChipViewerService {
       normalizeChipViewerMode(request.mode) === 'replay' ? 'replay' : request.step,
     )
     const loading = this.replayLoadingSessions.get(key)
-    const replayLoading = loading ? await loading.read() : undefined
+    const replayLoading = loading ? await loading.progress.read() : undefined
     return {
       open: this.openingViewers.has(key) || (this.openViewerCounts.get(key) ?? 0) > 0,
       ...(saving ? { saving: true } : {}),
@@ -1266,7 +1310,9 @@ export class ChipViewerService {
     viewerArgs: string[],
     snapshotInputs: SnapshotInputs,
     onExit?: () => void,
+    replay?: ReplayViewerSession,
   ): Promise<void> {
+    if (this.disposed) throw new Error('Chip Viewer is shutting down.')
     const viewerEnv = createChipViewerProcessEnv(this.env)
     if (snapshotInputs.viewStep) viewerEnv.ECOS_CHIP_VIEWER_STEP = snapshotInputs.viewStep
     else delete viewerEnv.ECOS_CHIP_VIEWER_STEP
@@ -1281,6 +1327,7 @@ export class ChipViewerService {
     }
 
     await this.ensureDirectory(this.viewerLogDirectory)
+    if (this.disposed) throw new Error('Chip Viewer is shutting down.')
     const logPaths = createViewerLogPaths(
       this.viewerLogDirectory,
       basename(snapshotInputs.workspaceStepDirectory),
@@ -1304,6 +1351,7 @@ export class ChipViewerService {
         stdio: ['ignore', stdoutFd, stderrFd],
       })
       const startup = this.waitForViewerStartup(child, onExit)
+      if (replay) replay.child = child
       this.closeOpenLogFile(stdoutFd)
       stdoutFd = null
       this.closeOpenLogFile(stderrFd)

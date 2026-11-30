@@ -53,6 +53,7 @@ describe('development wrappers', () => {
     })
     const chipUnref = vi.fn(() => undefined)
     const chipViewerChild = Object.assign(new EventEmitter(), {
+      kill: vi.fn(() => true),
       exitCode: null,
       signalCode: null,
       unref: chipUnref,
