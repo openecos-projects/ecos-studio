@@ -152,7 +152,12 @@ impl ReplayMaps {
     }
 
     pub fn is_non_empty(&self, index: usize) -> bool {
-        self.cache.get(&index).is_some_and(|data| data.max() > 0.0)
+        self.cache.get(&index).is_some_and(|data| {
+            (data.min() != 0.0 || data.max() != 0.0)
+                && data
+                    .cells()
+                    .any(|((row, col), _)| data.value(row, col).is_some_and(|value| value != 0.0))
+        })
     }
 
     pub fn clear_selection(&mut self) {
@@ -292,6 +297,14 @@ pub(super) mod tests {
             );
         }
         maps
+    }
+
+    #[test]
+    fn negative_margin_maps_remain_in_the_cinema_reel() {
+        let maps = maps_with_values(&[("margin", [-3.0, -1.0]), ("zero", [0.0, 0.0])]);
+        assert!(maps.is_non_empty(0));
+        assert!(!maps.is_non_empty(1));
+        assert!(!maps.is_non_empty(2));
     }
 
     #[test]
