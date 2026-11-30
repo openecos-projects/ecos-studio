@@ -26,7 +26,7 @@ impl ReplayApp {
         let drc_scan = self
             .analysis
             .drc_scan()
-            .filter(|_| complete && self.pending.is_none());
+            .filter(|_| self.show_result_overlays());
         let Some(die) = scene.objects.get("die") else {
             painter.text(
                 rect.center(),
@@ -157,7 +157,10 @@ impl ReplayApp {
                 })
             {
                 1.0
-            } else if self.reroute_spotlight() {
+            } else if self
+                .retained_display()
+                .map_or_else(|| self.reroute_spotlight(), |frame| frame.reroute_spotlight)
+            {
                 super::route::REROUTE_CONTEXT_OPACITY
             } else {
                 self.route_overlay.context_opacity() * if spotlight { 0.32 } else { 1.0 }
@@ -201,7 +204,7 @@ impl ReplayApp {
         if !complete {
             self.route_overlay.paint(&painter, &project);
         }
-        if complete && self.pending.is_none() {
+        if self.show_result_overlays() {
             self.maps.paint(&painter, project);
             if drc_scan.is_none() {
                 self.analysis.paint(&painter, project);
@@ -244,7 +247,9 @@ impl ReplayApp {
                 }
             }
         }
-        self.paint_verification_sweep(&painter, die.bbox, |x, y| Some(project(x, y)));
+        if self.retained.is_none() {
+            self.paint_verification_sweep(&painter, die.bbox, |x, y| Some(project(x, y)));
+        }
         if !complete {
             self.route_overlay
                 .paint_violations(&painter, self.route_progress(), |_, x, y| {

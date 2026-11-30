@@ -1262,3 +1262,36 @@ fn changing_animation_keeps_the_completion_node_selected() {
     assert_ne!(app.pending.unwrap().token, old);
     assert!(app.prefetched_key.is_none());
 }
+
+#[test]
+fn incoming_logical_scene_or_die_less_results_replace_retained_display() {
+    for logical in [false, true] {
+        let fixture = Fixture::new();
+        if logical {
+            let path = "attempts/a/manifest.json";
+            let mut manifest: serde_json::Value = read(&fixture.0.join(path)).unwrap();
+            manifest["frames"][0]["logical"] = json!("logic.json");
+            fixture.write(path, manifest);
+            fixture.write(
+                "attempts/a/logic.json",
+                json!({
+                    "cell_count":1,"net_count":1,"cell_types":{},"connections":[]
+                }),
+            );
+        }
+        let mut app = navigation_app(&fixture);
+        app.recording.as_mut().unwrap().manifest.geometry_detail = Some("report_only".into());
+        let start = app.starts[1];
+        let completion = start + app.plans[1].process_seconds;
+        app.select(1, if logical { start } else { completion }, !logical);
+        assert!(app.retained.is_some());
+        assert!(!app.show_result_overlays());
+        app.finish_loading_for_test();
+        assert!(app.retained.is_none());
+        assert_eq!(app.displayed_step(), 1);
+        assert!(!app.displayed_scene().unwrap().objects.contains_key("die"));
+        assert_eq!(app.logic.is_some(), logical);
+        assert_eq!(app.clock_tree_attempted, !logical);
+        assert_eq!(app.show_result_overlays(), !logical);
+    }
+}

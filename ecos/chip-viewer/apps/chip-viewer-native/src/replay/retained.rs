@@ -23,10 +23,10 @@ impl ReplayApp {
     pub(super) fn retain_display(&mut self) {
         if self.retained.is_some()
             || !self.error.is_empty()
-            || !self
-                .recording
-                .as_ref()
-                .is_some_and(|r| r.scene.revision.is_some() && Self::can_display(r, &r.scene))
+            || !self.recording.as_ref().is_some_and(|r| {
+                r.scene.revision.is_some()
+                    && (self.logic.is_some() || self.complete || Self::can_display(r, &r.scene))
+            })
         {
             return;
         }
@@ -72,6 +72,10 @@ impl ReplayApp {
         self.retained
             .as_ref()
             .filter(|_| self.is_step_transition_pending())
+    }
+
+    pub(super) fn show_result_overlays(&self) -> bool {
+        self.complete && self.pending.is_none() && self.retained.is_none()
     }
 
     pub(super) fn displayed_complete(&self) -> bool {

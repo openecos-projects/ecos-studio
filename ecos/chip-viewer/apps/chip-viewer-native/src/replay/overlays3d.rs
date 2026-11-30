@@ -97,7 +97,7 @@ impl ReplayApp {
                     project(x, y, meta.band(object).1)
                 });
         }
-        if self.complete && self.pending.is_none() {
+        if self.show_result_overlays() {
             if let Some(scan) = self.drc_scan_3d().filter(|scan| !scan.restoring) {
                 if let Some(die) = record.scene.objects.get("die") {
                     quad(

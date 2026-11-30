@@ -88,7 +88,7 @@ impl ReplayApp {
     }
 
     pub(super) fn clock_progress(&self) -> Option<f64> {
-        if !self.complete || self.pending.is_some() || !self.error.is_empty() {
+        if !self.show_result_overlays() || !self.error.is_empty() {
             return None;
         }
         Some(if self.completion_node_selected {
@@ -439,7 +439,7 @@ impl ReplayApp {
                         self.prepare_timings_ms = timings_ms;
                     }
                     if let Some(frame) = frame {
-                        self.accept_frame(frame);
+                        self.accept_frame(frame, results.is_some());
                     }
                     if let Some(results) = results {
                         self.clock_load = results.clock_load;
@@ -454,7 +454,7 @@ impl ReplayApp {
                     }
                     self.active_clip = clip;
                     self.update_progress(self.position - self.starts[self.step]);
-                    if self.complete {
+                    if self.complete && self.retained.is_none() {
                         self.refresh_complete_state();
                     }
                 }
@@ -463,7 +463,7 @@ impl ReplayApp {
         }
     }
 
-    fn accept_frame(&mut self, frame: super::loader::FrameAssets) {
+    fn accept_frame(&mut self, frame: super::loader::FrameAssets, has_results: bool) {
         let Some(recording) = &mut self.recording else {
             return;
         };
@@ -471,7 +471,10 @@ impl ReplayApp {
         // die yet. Advance its source revision and clock while keeping the old
         // viewport until the first drawable capture. No geometry is borrowed
         // from a later frame of the incoming step.
-        let drawable = Self::can_display(recording, &frame.scene);
+        let drawable = frame.logic.is_some()
+            || self.complete
+            || has_results
+            || Self::can_display(recording, &frame.scene);
         recording.scene = frame.scene;
         if self.retained.is_some() && !drawable {
             return;
