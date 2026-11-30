@@ -9,6 +9,8 @@ pub(super) struct AnalysisPaths {
     pub(super) antenna_stats: Option<PathBuf>,
     pub(super) lvs_data: Option<PathBuf>,
     pub(super) map_root: Option<PathBuf>,
+    pub(super) step: Option<String>,
+    pub(super) fallback_map_roots: [Option<PathBuf>; 2],
 }
 
 impl AnalysisPaths {
@@ -16,7 +18,17 @@ impl AnalysisPaths {
         let mut paths = self.clone();
         let manifest = db.snapshot().manifest();
         paths.manifest = (!manifest.display.is_empty()).then(|| manifest.path.clone());
-        paths.drc_data = manifest.drc.clone().or(paths.drc_data);
+        if paths.owns_manifest_sidecar("drc") {
+            paths.drc_data = manifest.drc.clone().or(paths.drc_data);
+        }
+        paths.fallback_map_roots = [
+            manifest
+                .path
+                .parent()
+                .map(|parent| parent.join("ir"))
+                .filter(|root| root.join("ir_drop.json").is_file()),
+            crate::map_data::power_map_root(&manifest.path),
+        ];
         match AnalysisLoader::start(paths) {
             Ok(loader) => (loader, None),
             Err(error) => (
@@ -24,6 +36,50 @@ impl AnalysisPaths {
                 Some(format!("Failed to start analysis data loader: {error}")),
             ),
         }
+    }
+
+    fn owns_manifest_sidecar(&self, kind: &str) -> bool {
+        let Some(step) = self.step.as_deref() else {
+            return true;
+        };
+        let step = step.trim().to_ascii_lowercase();
+        let name = step
+            .split_once('_')
+            .filter(|(prefix, _)| !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(step.as_str(), |(_, name)| name);
+        if kind == "antenna" {
+            let name = name
+                .strip_suffix("_ecc")
+                .unwrap_or(name)
+                .replace([' ', '_', '-'], "");
+            return matches!(name.as_str(), "antenna" | "antennacheck");
+        }
+        let owner = if kind == "timing" { "sta" } else { kind };
+        name == owner
+            || name
+                .strip_prefix(owner)
+                .is_some_and(|suffix| suffix.starts_with('_'))
+    }
+
+    fn discover_maps(&self, native_error: Option<String>) -> (Option<MapCatalog>, Option<String>) {
+        let roots = self
+            .map_root
+            .iter()
+            .chain(self.fallback_map_roots.iter().flatten());
+        let mut root_error = None;
+        for root in roots {
+            match MapCatalog::discover(root) {
+                Ok(catalog) if !catalog.is_empty() => return (Some(catalog), native_error),
+                Ok(catalog) if !catalog.warnings.is_empty() => {
+                    root_error.get_or_insert_with(|| catalog.warnings.join("; "));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    root_error.get_or_insert(error);
+                }
+            }
+        }
+        (None, root_error.or(native_error))
     }
 }
 
@@ -50,9 +106,13 @@ impl AnalysisData {
             Ok(Some(assets)) => {
                 for (path, asset) in &assets {
                     match asset.metadata["kind"].as_str() {
-                        Some("antenna") => paths.antenna_data = Some(path.clone()),
-                        Some("lvs") => paths.lvs_data = Some(path.clone()),
-                        Some("timing") => {
+                        Some(kind @ "antenna") if paths.owns_manifest_sidecar(kind) => {
+                            paths.antenna_data = Some(path.clone());
+                        }
+                        Some(kind @ "lvs") if paths.owns_manifest_sidecar(kind) => {
+                            paths.lvs_data = Some(path.clone());
+                        }
+                        Some(kind @ "timing") if paths.owns_manifest_sidecar(kind) => {
                             timing_directory = paths
                                 .manifest
                                 .as_deref()
@@ -75,17 +135,8 @@ impl AnalysisData {
                 }),
                 None,
             )
-        } else if let Some(root) = paths.map_root.as_deref() {
-            match MapCatalog::discover(root) {
-                Ok(catalog) if !catalog.is_empty() => (Some(catalog), native_error),
-                Ok(catalog) if !catalog.warnings.is_empty() => {
-                    (None, Some(catalog.warnings.join("; ")))
-                }
-                Ok(_) => (None, native_error),
-                Err(error) => (None, Some(error)),
-            }
         } else {
-            (None, native_error)
+            paths.discover_maps(native_error)
         };
         Self {
             drc_overlay: DrcOverlay::load(paths.drc_data, paths.drc_stats),
@@ -116,6 +167,7 @@ impl AnalysisLoader {
         ]
         .into_iter()
         .all(Option::is_none)
+            && paths.fallback_map_roots.iter().all(Option::is_none)
         {
             return Ok(None);
         }
@@ -215,6 +267,140 @@ impl LoadedViewer {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn write_native_sidecar(directory: &Path, kind: &str) {
+        use chipgeom_format::display::{HEADER_SIZE, MAGIC, RECORDS, VERSION};
+        let metadata = serde_json::to_vec(&serde_json::json!({
+            "key": kind, "kind": kind, "label": kind,
+        }))
+        .unwrap();
+        let mut asset = Vec::new();
+        asset.extend(MAGIC);
+        asset.extend(VERSION.to_le_bytes());
+        asset.extend(RECORDS.to_le_bytes());
+        asset.extend((metadata.len() as u32).to_le_bytes());
+        asset.extend(0_u32.to_le_bytes()); // Fixed record size.
+        asset.extend(0_u64.to_le_bytes()); // Number of records.
+        asset.extend(((HEADER_SIZE + metadata.len()) as u64).to_le_bytes());
+        asset.extend(metadata);
+        asset.extend(0_u64.to_le_bytes()); // First and last index.
+        fs::write(directory.join(format!("{kind}.gdisplay")), asset).unwrap();
+    }
+
+    #[test]
+    fn manifest_sidecars_are_scoped_to_their_steps_and_available_to_standalone() {
+        use crate::app::tests::{temp_snapshot_dir, write_empty_snapshot};
+        let directory = temp_snapshot_dir("stage_analysis");
+        write_empty_snapshot(&directory, false);
+        let manifest_path = directory.join("geometry.manifest");
+        let mut manifest = fs::read_to_string(&manifest_path).unwrap();
+        manifest.push_str("\ndrc=drc.json\n");
+        fs::write(
+            directory.join("drc.json"),
+            r#"{"drc":{"number":0,"distribution":{}}}"#,
+        )
+        .unwrap();
+        for kind in ["antenna", "lvs", "timing"] {
+            write_native_sidecar(&directory, kind);
+            manifest.push_str(&format!("display.{kind}={kind}.gdisplay\n"));
+        }
+        fs::write(&manifest_path, manifest).unwrap();
+        let db = ChipViewDb::open(&manifest_path).unwrap();
+        for (step, expected) in [
+            (None, [true; 4]),
+            (Some("20_Harden_ecc"), [false; 4]),
+            (Some("14_DRC_ecc"), [true, false, false, false]),
+            (Some("antenna_check"), [false, true, false, false]),
+            (Some("lvs"), [false, false, true, false]),
+            (Some("STA_ecc"), [false, false, false, true]),
+        ] {
+            let paths = AnalysisPaths {
+                step: step.map(str::to_owned),
+                ..Default::default()
+            };
+            let (loader, error) = paths.start_for(&db);
+            assert!(error.is_none());
+            let data = loader
+                .unwrap()
+                .receiver
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            assert_eq!(
+                [
+                    data.drc_overlay.is_some(),
+                    data.antenna_overlay.is_some(),
+                    data.lvs_analysis.is_some(),
+                    data.timing_directory.is_some(),
+                ],
+                expected,
+                "{step:?}"
+            );
+        }
+        drop(db);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn empty_feature_map_root_falls_back_to_geometry_side_ir_and_power_maps() {
+        use crate::app::tests::{temp_snapshot_dir, write_empty_snapshot};
+        let directory = temp_snapshot_dir("fallback_analysis_maps");
+        write_empty_snapshot(&directory, false);
+        let manifest_path = directory.join("geometry.manifest");
+        let mut manifest = fs::read_to_string(&manifest_path).unwrap();
+        manifest.push_str("dbu_per_micron=1000\n");
+        fs::write(&manifest_path, &manifest).unwrap();
+        let feature = directory.join("feature");
+        fs::create_dir(&feature).unwrap();
+        let power = directory.join("power/power_map");
+        fs::create_dir_all(&power).unwrap();
+        fs::write(
+            power.join("layout.csv"),
+            "pixel_row,pixel_col,lx,ly,ux,uy\n",
+        )
+        .unwrap();
+        fs::write(power.join("total_power.csv"), "0.1,0.2\n").unwrap();
+
+        let db = ChipViewDb::open(directory.join("geometry.manifest")).unwrap();
+        let paths = AnalysisPaths {
+            map_root: Some(feature.clone()),
+            ..Default::default()
+        };
+        let load = || {
+            paths
+                .start_for(&db)
+                .0
+                .unwrap()
+                .receiver
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+        };
+        let catalog = load().map_catalog.unwrap();
+        assert_eq!(catalog.categories[0].id, "power_map");
+        let ir = directory.join("ir");
+        fs::create_dir(&ir).unwrap();
+        use sha2::{Digest, Sha256};
+        let digest = format!("{:x}", Sha256::digest(manifest.as_bytes()));
+        let report = serde_json::json!({
+            "schema": "ecos.emir.ir.v1",
+            "coordinate_unit": "dbu",
+            "dbu_per_micron": 1000,
+            "geometry_manifest_sha256": digest,
+            "views": [{"label": "VSS", "kind": "ir", "basis": "final", "unit": "V",
+                "items": [{"value": 0.00001, "bboxes": [[2,3,2,3]], "details": {"layer": "MET1"}}]
+            }]
+        });
+        fs::write(ir.join("ir_drop.json"), report.to_string()).unwrap();
+        let catalog = load().map_catalog.unwrap();
+        assert_eq!(catalog.categories[0].id, "ir_0");
+
+        let density = feature.join("density_map");
+        fs::create_dir(&density).unwrap();
+        fs::write(density.join("density.csv"), "0.5,0.7\n").unwrap();
+        let catalog = load().map_catalog.unwrap();
+        assert_eq!(catalog.categories[0].id, "density_map");
+        drop(db);
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn analysis_report_is_parsed_and_delivered_through_background_channel() {

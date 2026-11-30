@@ -565,15 +565,7 @@ fn main() -> Result<()> {
     let antenna_data = args.antenna_data.clone();
     let antenna_statis = args.antenna_statis.clone();
     let lvs_data = args.lvs_data.clone();
-    let ir_root = manifest
-        .parent()
-        .map(|p| p.join("ir"))
-        .filter(|p| p.join("ir_drop.json").is_file());
-    let map_root = args
-        .map_root
-        .clone()
-        .or(ir_root)
-        .or_else(|| crate::map_data::power_map_root(&manifest));
+    let map_root = args.map_root.clone();
     let sta_feature_dir = args.sta_feature_dir.clone();
 
     let run_result = eframe::run_native(

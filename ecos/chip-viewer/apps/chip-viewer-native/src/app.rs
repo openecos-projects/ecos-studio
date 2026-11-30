@@ -128,6 +128,7 @@ const RULER_EDGE_SNAP_RADIUS_PX: f32 = 10.0;
 const REDUCED_MOTION_ENV: &str = "ECOS_REDUCED_MOTION";
 const RENDER_STATS_ENV: &str = "ECOS_RENDER_STATS";
 const RENDER_STATS_LOG_ENV: &str = "ECOS_RENDER_STATS_LOG";
+const CHIP_VIEWER_STEP_ENV: &str = "ECOS_CHIP_VIEWER_STEP";
 const PERF_ALL_VISIBLE_ENV: &str = "ECOS_PERF_ALL_VISIBLE";
 const PERF_BENCHMARK_ENV: &str = "ECOS_PERF_BENCHMARK";
 const PERF_BENCHMARK_MS_ENV: &str = "ECOS_PERF_BENCHMARK_MS";
@@ -167,7 +168,7 @@ impl ChipViewerApp {
                     if !edit_enabled
                         && !env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref())
                     {
-                        prepared.step_view = std::env::var("ECOS_CHIP_VIEWER_STEP")
+                        prepared.step_view = std::env::var(CHIP_VIEWER_STEP_ENV)
                             .ok()
                             .and_then(|step| step_view::StepView::prepare(&prepared.db, &step));
                     }
@@ -274,6 +275,7 @@ impl ChipViewerApp {
                             antenna_stats: loading.antenna_statis_path.take(),
                             lvs_data: loading.lvs_data_path.take(),
                             map_root: loading.map_root_path.take(),
+                            step: std::env::var(CHIP_VIEWER_STEP_ENV).ok(),
                             ..Default::default()
                         },
                         loading.target_format,
