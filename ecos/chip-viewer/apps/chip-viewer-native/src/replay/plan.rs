@@ -193,6 +193,10 @@ impl StepPlan {
         }
     }
 
+    pub(super) fn final_frame(&self) -> Option<usize> {
+        self.source_ns.len().checked_sub(1)
+    }
+
     pub fn clip_at(&self, seconds: f64) -> Option<usize> {
         let index = self.clips.partition_point(|clip| clip.end <= seconds);
         (index < self.clips.len()).then_some(index)

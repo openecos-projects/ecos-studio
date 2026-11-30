@@ -32,7 +32,7 @@ pub(super) fn pill(ui: &mut Ui, text: &str, color: Color32) {
 
 impl ReplayApp {
     pub(super) fn report_stage(&self, ui: &mut Ui) {
-        let Some(record) = &self.recording else {
+        let Some(record) = self.displayed_recording() else {
             return;
         };
         egui::ScrollArea::vertical()
@@ -64,7 +64,9 @@ impl ReplayApp {
                         ui.heading(title);
                         if !self.analysis.error.is_empty() {
                             ui.colored_label(AMBER, &self.analysis.error);
-                        } else if self.pending.is_some() || !self.complete {
+                        } else if !self.displayed_complete()
+                            || (self.pending.is_some() && !self.is_step_transition_pending())
+                        {
                             ui.weak("Loading recorded report progress…");
                         } else if self.analysis.report_views().is_empty() {
                             ui.weak("Recorded report unavailable");

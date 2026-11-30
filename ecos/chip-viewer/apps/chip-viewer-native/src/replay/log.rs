@@ -5,6 +5,7 @@ use egui::Color32;
 use serde::Deserialize;
 use std::{path::Path, sync::mpsc};
 
+const ROW_HEIGHT: f32 = 14.0;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 #[derive(Deserialize)]
 struct Index {
@@ -64,9 +65,9 @@ pub(super) enum ScrollAction {
 }
 
 impl Log {
-    fn visible_end(&self, time: u64, complete: bool) -> usize {
+    fn visible_end(&self, time: u64) -> usize {
         // Binary search before filtering: a seek never reveals future output.
-        if complete || !self.synced {
+        if !self.synced {
             self.lines.len()
         } else {
             self.lines.partition_point(|line| line.time <= time)
@@ -120,19 +121,20 @@ impl ReplayLog {
         }
     }
 
-    pub(super) fn ticker(&self, time: u64, complete: bool) -> (&str, Color32) {
-        use super::console_style::MUTED;
-        if let Some(data) = &self.data {
-            if !data.synced && !complete {
-                return ("Unsynchronized log · open Log to browse", MUTED);
-            }
-            let end = data.key_end(data.visible_end(time, complete));
-            if let Some(line) = end.checked_sub(1).map(|i| &data.lines[data.key_indices[i]]) {
-                return (&line.text, line.color);
-            }
-            return ("Awaiting a captured key line", MUTED);
-        }
-        (self.empty_message(), MUTED)
+    #[cfg(test)]
+    pub(super) fn latest_key_line(&self, time: u64) -> Option<&str> {
+        let data = self.data.as_ref()?;
+        let index = data.key_end(data.visible_end(time)).checked_sub(1)?;
+        Some(&data.lines[data.key_indices[index]].text)
+    }
+
+    pub(super) fn unsynchronized(&self) -> bool {
+        self.data.as_ref().is_some_and(|data| !data.synced)
+    }
+
+    #[cfg(test)]
+    pub(super) fn scroll_offset(&self) -> f32 {
+        self.scroll.offset
     }
 
     fn empty_message(&self) -> &str {
@@ -176,27 +178,27 @@ impl ReplayLog {
         &mut self,
         ui: &mut egui::Ui,
         time: u64,
-        complete: bool,
         height: f32,
         action: ScrollAction,
-    ) {
+    ) -> bool {
         self.poll(ui.ctx());
         let filter_changed = action == ScrollAction::Reset;
         let latest = action == ScrollAction::Latest;
         let Some(data) = &self.data else {
             ui.weak(self.empty_message());
-            return;
+            return false;
         };
-        let end = data.visible_end(time, complete);
+        let end = data.visible_end(time);
         let count = if self.all { end } else { data.key_end(end) };
         if count == 0 {
+            self.scroll.reset();
             ui.weak("No log lines at this captured position");
-            return;
+            return false;
         }
         if filter_changed {
             self.scroll.reset();
         }
-        let row = 14.0 + ui.spacing().item_spacing.y;
+        let row = ROW_HEIGHT + ui.spacing().item_spacing.y;
         let height = height.max(0.0);
         let maximum =
             ((count as f32 * row - ui.spacing().item_spacing.y).max(0.0) - height).max(0.0);
@@ -213,7 +215,7 @@ impl ReplayLog {
         if manual {
             self.follow = false;
         }
-        let before = self.scroll.offset;
+        let rewind = self.scroll.offset > maximum;
         let offset = self.scroll.advance(
             maximum,
             row,
@@ -226,29 +228,37 @@ impl ReplayLog {
             .min_scrolled_height(0.0)
             .max_height(height)
             .auto_shrink([false, false]);
-        let scroll = if self.follow || filter_changed || latest {
+        let scroll = if self.follow || filter_changed || latest || rewind {
             scroll.vertical_scroll_offset(offset)
         } else {
             scroll
         };
-        let area = scroll.show_rows(ui, 14.0, count, |ui, range| {
+        let area = scroll.show_rows(ui, ROW_HEIGHT, count, |ui, range| {
             for i in range {
                 let line = &data.lines[if self.all { i } else { data.key_indices[i] }];
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&line.text)
-                            .monospace()
-                            .size(11.0)
-                            .color(line.color),
-                    )
-                    .truncate(),
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ROW_HEIGHT),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&line.text)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(line.color),
+                            )
+                            .truncate(),
+                        )
+                    },
                 );
             }
         });
         self.scroll.offset = area.state.offset.y;
-        if self.follow && (self.scroll.offset + 0.5 < maximum || (before - offset).abs() > 0.1) {
+        let scrolling = self.follow && self.scroll.offset < maximum - 0.5;
+        if scrolling {
             ui.ctx().request_repaint();
         }
+        scrolling
     }
 }
 fn load(workspace: &Path, record: &Recording) -> Result<Log> {
@@ -359,6 +369,22 @@ fn parse(bytes: &[u8], observations: &[Observation], synced: bool) -> Log {
                 || [
                     "iteration",
                     "overflow",
+                    "density",
+                    "clock",
+                    "buffer",
+                    "route",
+                    "routing",
+                    "filler",
+                    "antenna",
+                    "spef",
+                    "equiv",
+                    "proven",
+                    "write",
+                    "stage",
+                    "phase",
+                    "mapping",
+                    "cells",
+                    "nets",
                     "wns",
                     "tns",
                     "hpwl",
@@ -372,12 +398,13 @@ fn parse(bytes: &[u8], observations: &[Observation], synced: bool) -> Log {
                     "power",
                     "violation",
                     "wirelength",
-                    "drc",
-                    "write def",
                     "converg",
                 ]
                 .iter()
-                .any(|k| lower.contains(k)));
+                .any(|k| lower.contains(k))
+                || lower
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|word| matches!(word, "via" | "vias" | "drc" | "lvs" | "ir" | "abc")));
         let color = if error {
             Color32::from_rgb(245, 120, 120)
         } else if warn {
@@ -478,8 +505,7 @@ mod tests {
         };
         let ctx = egui::Context::default();
         let _ = ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default()
-                .show(ctx, |ui| log.show(ui, 0, false, 44.0, ScrollAction::Keep));
+            egui::CentralPanel::default().show(ctx, |ui| log.show(ui, 0, 44.0, ScrollAction::Keep));
         });
         assert!(log.receiver.is_none());
         assert_eq!(log.error, "Replay log loader exited unexpectedly");
@@ -501,7 +527,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default()
-                        .show(ctx, |ui| log.show(ui, 0, true, 44.0, ScrollAction::Keep));
+                        .show(ctx, |ui| log.show(ui, 0, 44.0, ScrollAction::Keep));
                 },
             );
             delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
@@ -509,7 +535,7 @@ mod tests {
         assert!(log.scroll.offset > 0.0 && !delay.is_zero());
     }
     #[test]
-    fn pin_grid_noise_stays_in_all_lines_without_replacing_the_ticker() {
+    fn pin_grid_noise_stays_in_all_lines_without_replacing_key_lines() {
         let data = parse(b"iteration 1 HPWL 88\nIdbPin Error VPW set_grid_coordinate\nIdbPin Error VNW\nWrite DEF\n", &[
             Observation { end_byte: 74, elapsed_ns: 1 },
             Observation { end_byte: 84, elapsed_ns: 2 },
@@ -520,8 +546,8 @@ mod tests {
             data: Some(data),
             ..Default::default()
         };
-        assert_eq!(log.ticker(1, false).0, "iteration 1 HPWL 88");
-        assert_eq!(log.ticker(2, false).0, "Write DEF");
+        assert_eq!(log.latest_key_line(1), Some("iteration 1 HPWL 88"));
+        assert_eq!(log.latest_key_line(2), Some("Write DEF"));
     }
 
     #[test]

@@ -52,102 +52,77 @@ pub struct Prepared {
 pub struct Loaded {
     pub generation: u64,
     pub result: Result<Prepared, String>,
+    #[cfg(test)]
+    pub cache_hit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrefetchKey {
+    manifest: PathBuf,
+    attempt: String,
+    frame: usize,
+    kind: Kind,
+    animate: bool,
+    results: bool,
+    three_d_budget: Option<usize>,
+}
+
+impl Request {
+    pub fn prefetch_key(&self) -> PrefetchKey {
+        PrefetchKey {
+            manifest: self.manifest.clone(),
+            attempt: self.attempt.clone(),
+            frame: self.frame,
+            kind: self.kind,
+            animate: self.animate,
+            results: self.results,
+            three_d_budget: self.three_d_budget,
+        }
+    }
+}
+
+enum Work {
+    Load(u64, Request),
+    Prefetch(u64, Request),
+    Invalidate,
 }
 
 pub struct Loader {
-    sender: mpsc::Sender<(u64, Request)>,
+    sender: mpsc::Sender<Work>,
     receiver: mpsc::Receiver<Loaded>,
     generation: Arc<AtomicU64>,
 }
 
+#[cfg(test)]
+#[derive(Default)]
+struct WorkerProbe {
+    before_prefetch: Option<Box<dyn Fn(&dyn Fn() -> bool) + Send>>,
+    prefetched: Option<mpsc::Sender<PrefetchKey>>,
+}
+
 impl Default for Loader {
     fn default() -> Self {
-        let (sender, requests) = mpsc::channel::<(u64, Request)>();
+        Self::spawn(
+            #[cfg(test)]
+            WorkerProbe::default(),
+        )
+    }
+}
+
+impl Loader {
+    fn spawn(#[cfg(test)] probe: WorkerProbe) -> Self {
+        let (sender, requests) = mpsc::channel();
         let (replies, receiver) = mpsc::channel();
         let generation = Arc::new(AtomicU64::new(0));
         let current = generation.clone();
         std::thread::spawn(move || {
-            let mut recording: Option<(PathBuf, Recording)> = None;
-            let mut prefetched: Option<(PathBuf, String, usize, Prepared)> = None;
-            while let Ok((mut token, mut request)) = requests.recv() {
-                while let Ok((new_token, new_request)) = requests.try_recv() {
-                    token = new_token;
-                    request = new_request;
-                }
-                let alive = || current.load(Ordering::Acquire) == token;
-                if !alive() {
-                    continue;
-                }
-                let result = (|| -> anyhow::Result<Prepared> {
-                    if !recording.as_ref().is_some_and(|(path, record)| {
-                        path == &request.manifest && record.manifest.attempt_id == request.attempt
-                    }) {
-                        let record = Recording::open(&request.workspace, &request.manifest)?;
-                        anyhow::ensure!(
-                            record.manifest.attempt_id == request.attempt,
-                            "Replay attempt changed"
-                        );
-                        recording = Some((request.manifest.clone(), record));
-                    }
-                    let record = &mut recording.as_mut().unwrap().1;
-                    record.check_current()?;
-                    if let Some((path, attempt, frame, prepared)) = prefetched.take() {
-                        if path == request.manifest
-                            && attempt == request.attempt
-                            && frame == request.frame
-                            && request.animate
-                            && request.kind == Kind::Motion
-                            && !request.results
-                            && request.three_d_budget.is_none()
-                        {
-                            return Ok(prepared);
-                        }
-                    }
-                    prepare(record, &request, &alive)
-                })()
-                .map_err(|error| error.to_string());
-                let loaded = result.is_ok();
-                if alive()
-                    && replies
-                        .send(Loaded {
-                            generation: token,
-                            result,
-                        })
-                        .is_err()
-                {
-                    break;
-                }
-                // Warm only the next compatible movement. One predicted scene
-                // overlaps the current animation; a user seek always takes priority.
-                if loaded
-                    && request.animate
-                    && request.kind == Kind::Motion
-                    && !request.results
-                    && request.three_d_budget.is_none()
-                    && alive()
-                {
-                    if let Some((path, record)) = &mut recording {
-                        let next = request.frame + 1;
-                        if record.manifest.frames.get(next).is_some_and(|frame| {
-                            crate::replay::motion::compatible_frames(
-                                &record.manifest.frames[request.frame],
-                                frame,
-                            )
-                        }) {
-                            let next_request = Request {
-                                frame: next,
-                                ..request
-                            };
-                            if let Ok(prepared) = prepare(record, &next_request, &alive) {
-                                if alive() {
-                                    prefetched =
-                                        Some((path.clone(), next_request.attempt, next, prepared));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            run_worker(
+                requests,
+                replies,
+                &current,
+                #[cfg(test)]
+                probe,
+            )
         });
         Self {
             sender,
@@ -155,6 +130,113 @@ impl Default for Loader {
             generation,
         }
     }
+}
+
+fn run_worker(
+    requests: mpsc::Receiver<Work>,
+    replies: mpsc::Sender<Loaded>,
+    current: &AtomicU64,
+    #[cfg(test)] probe: WorkerProbe,
+) {
+    let mut recordings = Vec::<(PathBuf, Recording)>::with_capacity(2);
+    let mut prefetched: Option<(PrefetchKey, Prepared)> = None;
+    while let Ok(first) = requests.recv() {
+        let mut load = None;
+        let mut prefetch = None;
+        for work in std::iter::once(first).chain(requests.try_iter()) {
+            match work {
+                Work::Load(token, request) => load = Some((token, request)),
+                Work::Prefetch(token, request) => prefetch = Some((token, request)),
+                Work::Invalidate => {
+                    prefetched = None;
+                    prefetch = None;
+                }
+            }
+        }
+        let generation = current.load(Ordering::Acquire);
+        let load = load.filter(|(token, _)| *token == generation);
+        let speculative = load.is_none();
+        let Some((token, request)) =
+            load.or_else(|| prefetch.filter(|(token, _)| *token == generation))
+        else {
+            continue;
+        };
+        let alive = || current.load(Ordering::Acquire) == token;
+        if !alive() {
+            continue;
+        }
+        #[cfg(test)]
+        if speculative {
+            if let Some(before_prefetch) = &probe.before_prefetch {
+                before_prefetch(&alive);
+            }
+        }
+        let key = request.prefetch_key();
+        let mut cache_hit = false;
+        let result = (|| -> anyhow::Result<Prepared> {
+            anyhow::ensure!(alive(), "Seek superseded");
+            let record = cached_recording(&mut recordings, &request)?;
+            record.check_current()?;
+            if !speculative && prefetched.as_ref().is_some_and(|(saved, _)| *saved == key) {
+                cache_hit = true;
+                return Ok(prefetched.take().unwrap().1);
+            }
+            if speculative {
+                if prefetched.as_ref().is_some_and(|(saved, _)| *saved == key) {
+                    return Ok(prefetched.take().unwrap().1);
+                }
+                prefetched = None;
+            }
+            prepare(record, &request, &alive)
+        })();
+        if !alive() {
+            continue;
+        }
+        if speculative {
+            if let Ok(prepared) = result {
+                #[cfg(test)]
+                if let Some(sender) = &probe.prefetched {
+                    let _ = sender.send(key.clone());
+                }
+                prefetched = Some((key, prepared));
+            }
+        } else if replies
+            .send(Loaded {
+                generation: token,
+                result: result.map_err(|error| error.to_string()),
+                #[cfg(test)]
+                cache_hit,
+            })
+            .is_err()
+        {
+            break;
+        }
+        #[cfg(not(test))]
+        let _ = cache_hit;
+    }
+}
+
+fn cached_recording<'a>(
+    recordings: &'a mut Vec<(PathBuf, Recording)>,
+    request: &Request,
+) -> anyhow::Result<&'a mut Recording> {
+    let item = if let Some(index) = recordings.iter().position(|(path, record)| {
+        path == &request.manifest && record.manifest.attempt_id == request.attempt
+    }) {
+        recordings.remove(index)
+    } else {
+        let record = Recording::open(&request.workspace, &request.manifest)?;
+        anyhow::ensure!(
+            record.manifest.attempt_id == request.attempt,
+            "Replay attempt changed"
+        );
+        if recordings.len() == 2 {
+            recordings.remove(0);
+        }
+        (request.manifest.clone(), record)
+    };
+    recordings.push(item);
+    Ok(&mut recordings.last_mut().unwrap().1)
 }
 
 fn prepare(
@@ -209,40 +291,47 @@ fn prepare(
     };
     #[cfg(test)]
     let geometry_ready = std::time::Instant::now();
-    let results = request.results.then(|| {
-        let maps = crate::replay::maps::ReplayMaps::from_record(record).unwrap_or_else(|error| {
-            let mut maps = crate::replay::maps::ReplayMaps::default();
-            maps.error = error.to_string();
-            maps
-        });
-        let mut analysis = crate::replay::analysis::ReplayAnalysis::open(record);
-        analysis.resolve(&record.scene);
-        analysis.resolve_routes(record);
-        let mut clock_overlay = crate::replay::clock::ClockOverlay::default();
-        let mut clock_load = None;
-        let tree = record
-            .clock_tree()
-            .and_then(|tree| {
-                tree.map(|tree| {
-                    let panel = crate::clock_tree::ClockTreePanel::from_snapshot(&tree)?;
-                    if tree.stage() == Some(chipgeom_format::ClockTreeStage::Filler) {
-                        clock_load = Some(super::clock_loader::ClockLoad::spawn(request, tree));
-                    } else {
-                        clock_overlay = crate::replay::clock::ClockOverlay::load(record, &tree);
-                    }
-                    Ok::<_, anyhow::Error>(panel)
+    let results = request
+        .results
+        .then(|| -> anyhow::Result<_> {
+            let maps =
+                crate::replay::maps::ReplayMaps::from_record(record).unwrap_or_else(|error| {
+                    let mut maps = crate::replay::maps::ReplayMaps::default();
+                    maps.error = error.to_string();
+                    maps
+                });
+            anyhow::ensure!(alive(), "Seek superseded");
+            let mut analysis = crate::replay::analysis::ReplayAnalysis::open(record);
+            analysis.resolve(&record.scene);
+            analysis.resolve_routes(record);
+            anyhow::ensure!(alive(), "Seek superseded");
+            let mut clock_overlay = crate::replay::clock::ClockOverlay::default();
+            let mut clock_load = None;
+            let tree = record
+                .clock_tree()
+                .and_then(|tree| {
+                    tree.map(|tree| {
+                        let panel = crate::clock_tree::ClockTreePanel::from_snapshot(&tree)?;
+                        if tree.stage() == Some(chipgeom_format::ClockTreeStage::Filler) {
+                            clock_load = Some(super::clock_loader::ClockLoad::spawn(request, tree));
+                        } else {
+                            clock_overlay = crate::replay::clock::ClockOverlay::load(record, &tree);
+                        }
+                        Ok::<_, anyhow::Error>(panel)
+                    })
+                    .transpose()
                 })
-                .transpose()
+                .map_err(|error| error.to_string());
+            Ok(ResultAssets {
+                clock_load,
+                clock_overlay,
+                maps,
+                analysis,
+                tree,
             })
-            .map_err(|error| error.to_string());
-        ResultAssets {
-            clock_load,
-            clock_overlay,
-            maps,
-            analysis,
-            tree,
-        }
-    });
+        })
+        .transpose()?;
+    anyhow::ensure!(alive(), "Seek superseded");
     drop(verification);
     record.metadata3d = metadata3d;
     #[cfg(test)]
@@ -283,6 +372,7 @@ fn prepare_frame(
         })()
         .map_err(|error| error.to_string())
     });
+    anyhow::ensure!(alive(), "Seek superseded");
     let scene = record.scene.clone();
     Ok(FrameAssets {
         three_d,
@@ -299,15 +389,22 @@ impl Loader {
     pub fn submit(&self, request: Request) -> anyhow::Result<u64> {
         let token = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.sender
-            .send((token, request))
+            .send(Work::Load(token, request))
             .map_err(|_| anyhow::anyhow!("Replay loader stopped"))?;
         Ok(token)
     }
+    pub fn prefetch(&self, request: Request) {
+        debug_assert!(!request.reuse_frame);
+        let token = self.generation.load(Ordering::Acquire);
+        let _ = self.sender.send(Work::Prefetch(token, request));
+    }
+
     pub fn poll(&self) -> Result<Loaded, mpsc::TryRecvError> {
         self.receiver.try_recv()
     }
     pub fn cancel(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
+        let _ = self.sender.send(Work::Invalidate);
     }
 }
 
@@ -321,6 +418,112 @@ impl Drop for Loader {
 mod tests {
     use super::*;
     use crate::replay::data::tests::Fixture;
+    fn request(fixture: &Fixture) -> Request {
+        Request {
+            step: 0,
+            workspace: fixture.0.clone(),
+            manifest: fixture.0.join("attempts/a/manifest.json"),
+            attempt: "a".into(),
+            frame: 0,
+            kind: Kind::Hold,
+            animate: true,
+            results: true,
+            reuse_frame: false,
+            three_d_budget: Some(250_000),
+        }
+    }
+
+    #[test]
+    fn cross_step_prefetch_reuses_3d_and_results_and_rechecks_the_attempt() {
+        let current = Fixture::new();
+        let next = Fixture::new();
+        let (sender, cached) = mpsc::channel();
+        let loader = Loader::spawn(WorkerProbe {
+            prefetched: Some(sender),
+            ..Default::default()
+        });
+        let timeout = std::time::Duration::from_secs(5);
+        let next_step = || Request {
+            step: 1,
+            ..request(&next)
+        };
+
+        loader.submit(request(&current)).unwrap();
+        assert!(loader
+            .receiver
+            .recv_timeout(timeout)
+            .unwrap()
+            .result
+            .is_ok());
+        loader.prefetch(next_step());
+        assert_eq!(
+            cached.recv_timeout(timeout).unwrap(),
+            next_step().prefetch_key()
+        );
+
+        // Loading the current step's completion must preserve the warmed opening.
+        loader
+            .submit(Request {
+                frame: 2,
+                ..request(&current)
+            })
+            .unwrap();
+        assert!(loader
+            .receiver
+            .recv_timeout(timeout)
+            .unwrap()
+            .result
+            .is_ok());
+        loader.submit(next_step()).unwrap();
+        let loaded = loader.receiver.recv_timeout(timeout).unwrap();
+        assert!(loaded.cache_hit);
+        let prepared = loaded.result.unwrap();
+        assert!(prepared.results.is_some());
+        let frame = prepared.frame.unwrap();
+        assert_eq!(frame.scene.revision, Some(0));
+        assert!(frame.three_d.unwrap().is_ok());
+
+        loader.prefetch(next_step());
+        cached.recv_timeout(timeout).unwrap();
+        next.write(
+            "manifest.json",
+            serde_json::json!({"status":"complete","attempt_id":"b"}),
+        );
+        loader.submit(next_step()).unwrap();
+        let stale = loader.receiver.recv_timeout(timeout).unwrap();
+        assert!(!stale.cache_hit);
+        assert!(stale.result.err().unwrap().contains("invalidated"));
+    }
+
+    #[test]
+    fn foreground_submit_preempts_running_prefetch() {
+        let foreground = Fixture::new();
+        let background = Fixture::new();
+        let (started, active) = mpsc::channel();
+        let (done, cached) = mpsc::channel();
+        let timeout = std::time::Duration::from_secs(5);
+        let loader = Loader::spawn(WorkerProbe {
+            before_prefetch: Some(Box::new(move |alive| {
+                let deadline = std::time::Instant::now() + timeout;
+                started.send(()).unwrap();
+                while alive() && std::time::Instant::now() < deadline {
+                    std::thread::yield_now();
+                }
+            })),
+            prefetched: Some(done),
+        });
+        loader.prefetch(request(&background));
+        active.recv_timeout(timeout).unwrap();
+        let generation = loader.submit(request(&foreground)).unwrap();
+        let reply = loader
+            .receiver
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(reply.generation, generation);
+        assert!(reply.result.is_ok());
+        assert!(cached.try_recv().is_err());
+    }
+
     #[test]
     fn startup_propagates_reply_channel_disconnect() {
         use serde_json::json;

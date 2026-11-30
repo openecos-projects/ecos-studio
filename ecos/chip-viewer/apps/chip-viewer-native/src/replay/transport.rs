@@ -1,4 +1,4 @@
-//! Display-clock scrub track, playback controls and synchronized log ticker.
+//! Display-clock scrub track, playback controls and synchronized log feed.
 use super::{
     console_style::*, flow_stepper::stage_name, log::ScrollAction, navigation::Direction,
     PlaybackMode, ReplayApp,
@@ -9,28 +9,21 @@ impl ReplayApp {
     pub(super) fn transport_panel(&mut self, ctx: &egui::Context) {
         let expand = ctx.animate_bool(egui::Id::new("replay_log_expanded"), self.log_expanded);
         egui::TopBottomPanel::bottom("replay_transport")
-            .exact_height(96.0 + 132.0 * expand)
+            .exact_height(134.0 + 106.0 * expand)
             .frame(panel().stroke(Stroke::new(1.0, BORDER)))
             .show(ctx, |ui| {
                 style(ui);
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let action = self.log_strip(ui);
-                if expand > 0.0 {
-                    let height = 130.0 * expand;
-                    let clip =
-                        Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
-                    ui.scope(|ui| {
-                        ui.set_clip_rect(ui.clip_rect().intersect(clip));
-                        ui.set_height(height);
-                        let time = self.log_time();
-                        self.log.show(
-                            ui,
-                            time,
-                            self.complete && self.pending.is_none(),
-                            height,
-                            action,
-                        );
-                    });
+                let height = 48.0 + 106.0 * expand;
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+                let mut viewport = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                viewport.set_clip_rect(ui.clip_rect().intersect(rect));
+                viewport.set_height(height);
+                let time = self.log_time();
+                if self.log.show(&mut viewport, time, height, action) && expand == 0.0 {
+                    paint_log_fade(&viewport, rect);
                 }
                 ui.separator();
                 self.timeline(ui);
@@ -38,29 +31,55 @@ impl ReplayApp {
             });
     }
 
-    fn log_time(&self) -> u64 {
-        self.recording
-            .as_ref()
-            .and_then(|record| {
-                record.scene.revision.map(|i| {
-                    let end = record.manifest.frames[i].elapsed_ns;
-                    if (self.motion.active() || self.reveal.active()) && i > 0 {
-                        let start = record.manifest.frames[i - 1].elapsed_ns;
-                        let fraction = self
-                            .reveal
-                            .progress()
-                            .unwrap_or_else(|| self.motion.progress());
-                        start + ((end - start) as f64 * f64::from(fraction)) as u64
-                    } else {
-                        end
-                    }
-                })
-            })
-            .unwrap_or(0)
+    pub(super) fn log_time(&self) -> u64 {
+        let Some(record) = &self.recording else {
+            return 0;
+        };
+        let manifest = &record.manifest;
+        let plan = &self.plans[self.step];
+        let local = self.position - self.starts[self.step];
+        let (frame, clip) = self.pending.map_or(
+            (record.scene.revision, self.active_clip),
+            |(_, frame, clip)| (Some(frame), clip),
+        );
+        if !self.camera_exact
+            && self.playback_mode == PlaybackMode::Cinema
+            && matches!(
+                manifest.geometry_detail.as_deref(),
+                Some("shared_geometry" | "report_only")
+            )
+        {
+            // Some analysis stages start directly on the result hold. Use that
+            // hold to expose observations over display time without moving the views.
+            let process = if plan.process_seconds > 0.0 {
+                plan.process_seconds
+            } else {
+                plan.result_hold()
+            };
+            if process > 0.0 {
+                return interpolate_ns(0, manifest.duration_ns, local / process);
+            }
+        }
+        if let Some(index) = clip {
+            let clip = &plan.clips[index];
+            let previous = clip
+                .frame
+                .checked_sub(1)
+                .map_or(0, |i| manifest.frames[i].elapsed_ns);
+            let end = manifest.frames[clip.frame].elapsed_ns;
+            return interpolate_ns(
+                previous,
+                end,
+                (local - clip.start) / (clip.end - clip.start),
+            );
+        }
+        if self.complete {
+            return manifest.duration_ns;
+        }
+        frame.map_or(0, |i| manifest.frames[i].elapsed_ns)
     }
 
     fn log_strip(&mut self, ui: &mut Ui) -> ScrollAction {
-        self.log.poll(ui.ctx());
         let mut action = ScrollAction::Keep;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 24.0),
@@ -89,17 +108,8 @@ impl ReplayApp {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         if self.log_expanded {
                             action = self.log.controls(ui);
-                        } else {
-                            let (text, color) = self
-                                .log
-                                .ticker(self.log_time(), self.complete && self.pending.is_none());
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(text).monospace().size(11.0).color(color),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(text);
+                        } else if self.log.unsynchronized() {
+                            ui.weak("Unsynchronized log");
                         }
                     });
                 });
@@ -388,6 +398,26 @@ impl ReplayApp {
             }
         }
     }
+}
+
+fn interpolate_ns(start: u64, end: u64, fraction: f64) -> u64 {
+    start + (((end - start) as f64 * fraction.clamp(0.0, 1.0)) as u64).min(end - start)
+}
+
+fn paint_log_fade(ui: &Ui, rect: Rect) {
+    let mut mesh = egui::Mesh::default();
+    let shade = OBSIDIAN.gamma_multiply(0.72);
+    for (position, color) in [
+        (rect.left_top(), shade),
+        (rect.right_top(), shade),
+        (rect.left_top() + vec2(0.0, 10.0), Color32::TRANSPARENT),
+        (rect.right_top() + vec2(0.0, 10.0), Color32::TRANSPARENT),
+    ] {
+        mesh.colored_vertex(position, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(2, 1, 3);
+    ui.painter().add(mesh);
 }
 
 fn timecode(seconds: f64) -> String {

@@ -109,7 +109,7 @@ impl crate::replay::ReplayApp {
             }
         }
         self.view3d.needs_prepare = true;
-        self.loader.cancel();
+        self.invalidate_prefetch();
         self.pending = None;
         self.active_clip = None;
         if let Some(frame) = exact_frame {
@@ -164,21 +164,28 @@ impl crate::replay::ReplayApp {
         }
     }
     pub(super) fn canvas3d(&mut self, ui: &mut egui::Ui) {
-        let mut preset = self.camera_preset();
+        let retained = self.retained_display();
+        let mut preset = retained.map_or_else(|| self.camera_preset(), |frame| frame.camera);
+        let retained_scale = retained.map(|frame| frame.z_scale);
+        let layer_transition =
+            retained.map_or_else(|| self.layer_transition(), |frame| frame.layers);
+        let spotlight = retained.map_or_else(|| self.spotlight(), |frame| frame.spotlight);
         let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
         let ease = 1.0 - (-9.0 * dt).exp();
         if !self.view3d.z_scale_manual {
-            let goal = super::camera_plan::stage_scale(
-                &self.catalog.steps[self.step].name,
-                self.recording
-                    .as_ref()
-                    .and_then(|r| {
-                        r.scene
-                            .revision
-                            .map(|i| r.manifest.frames[i].phase.as_str())
-                    })
-                    .unwrap_or(""),
-            );
+            let goal = retained_scale.unwrap_or_else(|| {
+                super::camera_plan::stage_scale(
+                    &self.catalog.steps[self.step].name,
+                    self.recording
+                        .as_ref()
+                        .and_then(|r| {
+                            r.scene
+                                .revision
+                                .map(|i| r.manifest.frames[i].phase.as_str())
+                        })
+                        .unwrap_or(""),
+                )
+            });
             let delta = goal - self.view3d.z_scale;
             self.view3d.z_scale += if delta.abs() > 0.002 {
                 delta * ease
@@ -190,19 +197,16 @@ impl crate::replay::ReplayApp {
             }
         }
         let locate = self.viewport3d_controls(ui);
-        let layer_transition = self.layer_transition();
         let (rect, response) = ui.allocate_exact_size(
             ui.available_size().max(egui::vec2(1.0, 1.0)),
             Sense::click_and_drag(),
         );
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(12, 18, 24));
-        let Some(record) = &self.recording else {
+        let Some(display) = self.displayed_scene() else {
             return;
         };
-        if record.manifest.geometry_detail.as_deref() == Some("report_only")
-            || !record.scene.objects.contains_key("die")
-        {
+        let Some(die) = display.objects.get("die").map(|die| die.bbox) else {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -211,7 +215,7 @@ impl crate::replay::ReplayApp {
                 Color32::GRAY,
             );
             return;
-        }
+        };
         let Some(scene) = &self.view3d.scene else {
             painter.text(
                 rect.center(),
@@ -289,7 +293,7 @@ impl crate::replay::ReplayApp {
                 self.view_mode = super::layout::ViewMode::Split;
             }
 
-            let bounds = self.focus.unwrap_or(record.scene.objects["die"].bbox);
+            let bounds = self.focus.unwrap_or(die);
             if let Ok(world) = scene.metadata.rect(bounds) {
                 let old = self.view3d.camera.current;
                 let mut camera = Preset {
@@ -364,7 +368,7 @@ impl crate::replay::ReplayApp {
             progress,
         );
         layer_transition.apply(&mut uniform);
-        if self.spotlight() {
+        if spotlight {
             uniform.replay_blend[2] = 0.68;
         }
         if let Some(scan) = self.drc_scan_3d() {

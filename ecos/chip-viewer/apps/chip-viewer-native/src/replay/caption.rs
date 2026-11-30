@@ -7,6 +7,9 @@ pub(super) mod metrics;
 
 impl ReplayApp {
     pub(super) fn current_phase(&self) -> String {
+        if let Some(frame) = self.retained_display() {
+            return frame.phase.clone();
+        }
         if let Some(scan) = self
             .analysis
             .drc_scan()
@@ -49,8 +52,12 @@ impl ReplayApp {
         let title = painter.layout(
             format!(
                 "{} / {}",
-                self.catalog.steps[self.step].name,
-                if self.complete { "RESULT" } else { "REPLAY" }
+                self.catalog.steps[self.displayed_step()].name,
+                if self.displayed_complete() {
+                    "RESULT"
+                } else {
+                    "REPLAY"
+                }
             ),
             FontId::proportional(13.0),
             Color32::from_rgb(180, 198, 215),
@@ -146,7 +153,10 @@ impl ReplayApp {
             .clean_gate_ready(&self.catalog.steps[self.step].name)
             .then_some(badge)
     }
-    fn caption_text(&self) -> String {
+    pub(super) fn caption_text(&self) -> String {
+        if let Some(frame) = self.retained_display() {
+            return frame.caption.clone();
+        }
         if !self.error.is_empty() {
             return self.error.clone();
         }

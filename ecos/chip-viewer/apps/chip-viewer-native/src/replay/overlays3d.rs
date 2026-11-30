@@ -9,7 +9,7 @@ impl ReplayApp {
         canvas: egui::Rect,
         project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
     ) {
-        let (Some(record), Some(scene)) = (&self.recording, &self.view3d.scene) else {
+        let (Some(record), Some(scene)) = (self.displayed_recording(), &self.view3d.scene) else {
             return;
         };
         let meta = &scene.metadata;
@@ -71,7 +71,7 @@ impl ReplayApp {
                 }
             }
         }
-        if !self.complete {
+        if !self.displayed_complete() {
             self.route_overlay.visit_3d(|object, color, filled| {
                 let z = if object.kind == "route_region" {
                     0.0

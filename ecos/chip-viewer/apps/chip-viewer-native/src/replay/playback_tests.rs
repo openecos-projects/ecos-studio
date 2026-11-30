@@ -968,3 +968,83 @@ fn cinema_switch_preserves_exact_source_nodes_and_restores_inspect_duration() {
     assert_eq!(app.total, inspect);
     assert_eq!(app.recording.as_ref().unwrap().scene.revision, Some(1));
 }
+
+#[test]
+fn cross_step_seek_retains_front_buffer_until_atomic_swap_and_clears_it_on_error() {
+    let fixture = Fixture::new();
+    fixture.write("attempts/a/frames/2.json", json!({
+        "sequence":2,"base_revision":1,"checkpoint":false,"upsert":{"die":{"kind":"die","bbox":[0,0,100,100]}},
+        "remove":[]
+    }));
+    let mut app = navigation_app(&fixture);
+    let old = app.displayed_scene().unwrap().clone();
+    app.enable_renderer_3d();
+    app.finish_loading_for_test();
+    app.recording.as_mut().unwrap().manifest.geometry_detail = Some("report_only".into());
+    app.logic = Some(Default::default());
+    let epoch = app.view3d.epoch;
+    app.select(1, app.starts[1], false);
+    assert!(app.pending.is_some() && app.is_step_transition_pending());
+    app.finish_loading_for_test();
+    assert!(app.pending.is_none() && app.is_step_transition_pending());
+    assert_eq!(app.recording.as_ref().unwrap().scene.revision, Some(0));
+    assert_eq!(app.displayed_scene(), Some(&old));
+    assert!(app.is_report_only_display());
+    assert!(app.logic.is_some() && app.view3d.scene.is_some());
+    assert_eq!(app.view3d.epoch, epoch);
+    app.select(1, app.starts[1] + app.plans[1].process_seconds, false);
+    app.finish_loading_for_test();
+    assert!(!app.is_step_transition_pending() && app.pending_since.is_none());
+    assert_eq!(app.displayed_scene().unwrap().revision, Some(2));
+    assert!(!app.is_report_only_display());
+    assert_ne!(app.view3d.epoch, epoch);
+
+    app.select(0, app.starts[0], false);
+    assert_eq!(app.displayed_scene().unwrap().revision, Some(2));
+    let error = "Replay invalidated by a rerun";
+    app.fail_display(error.into());
+    assert_eq!(app.error, error);
+    assert!(app.retained.is_none() && app.displayed_scene().is_none());
+    assert!(app.logic.is_none() && app.view3d.scene.is_none());
+}
+
+#[test]
+fn log_clock_interpolates_hold_and_collapsed_cinema_during_playback_and_rewind() {
+    let fixture = Fixture::new();
+    let mut app = app(&fixture);
+    let start = 1_000_000_000;
+    let end = 2_000_000_000;
+    app.plans[0].clips = vec![super::super::plan::Clip {
+        frame: 2,
+        start: 0.0,
+        end: 2.0,
+        kind: Kind::Hold,
+    }];
+    app.plans[0].process_seconds = 2.0;
+    app.plans[0].seconds = 4.0;
+    app.playing = true;
+    for (position, expected) in [
+        (0.0, start),
+        (0.5, 1_250_000_000),
+        (1.0, 1_500_000_000),
+        (0.0, start),
+    ] {
+        app.select(0, position, false);
+        app.finish_loading_for_test();
+        assert_eq!(app.log_time(), expected);
+        assert!(app.log_time() < end);
+    }
+
+    app.playback_mode = super::super::PlaybackMode::Cinema;
+    app.recording.as_mut().unwrap().manifest.geometry_detail = Some("shared_geometry".into());
+    for (position, expected) in [
+        (0.0, 0),
+        (0.5, 750_000_000),
+        (1.0, 1_500_000_000),
+        (2.0, 3_000_000_000),
+    ] {
+        app.select(0, position, false);
+        app.finish_loading_for_test();
+        assert_eq!(app.log_time(), expected);
+    }
+}

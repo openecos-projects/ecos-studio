@@ -1,5 +1,6 @@
 use super::ReplayApp;
 use crate::replay::data::Recording;
+use crate::replay::loader::Request;
 use crate::replay::maps::ReplayMaps;
 use crate::replay::plan::{Kind, MAP_SECONDS, RESULT_SECONDS};
 use anyhow::{ensure, Result};
@@ -8,12 +9,31 @@ impl ReplayApp {
     pub(super) fn clear_animation(&mut self) {
         self.canvas_cache = Default::default();
         self.view3d.scene = None;
-        self.loader.cancel();
+        self.invalidate_prefetch();
         self.pending = None;
         self.clock_load = None;
         self.motion.clear();
         self.reveal.clear();
         self.active_clip = None;
+        self.retained = None;
+        self.pending_since = None;
+        self.scene_index = Default::default();
+        self.route_overlay = Default::default();
+        self.logic = None;
+    }
+
+    pub(super) fn fail_display(&mut self, error: String) {
+        self.error = error;
+        self.recording = None;
+        self.clock_tree = None;
+        self.clock_overlay = Default::default();
+        self.clock_tree_error.clear();
+        self.clock_tree_attempted = false;
+        self.maps = Default::default();
+        self.analysis = Default::default();
+        self.log = Default::default();
+        self.playing = false;
+        self.clear_animation();
     }
 
     #[cfg(test)]
@@ -81,6 +101,14 @@ impl ReplayApp {
         source: Option<f64>,
         sequence: Option<usize>,
     ) {
+        let changed_step = self.step != step;
+        if changed_step {
+            if let Err(error) = self.check_display_current() {
+                self.fail_display(error.to_string());
+                return;
+            }
+            self.retain_display();
+        }
         self.navigation_node = None;
         self.completion_node_selected = completion_node;
         self.camera_exact = source.is_some() || completion_node;
@@ -91,22 +119,26 @@ impl ReplayApp {
         let local = self.position - self.starts[step];
         self.complete =
             source.is_none() && (completion_node || local >= self.plans[step].process_seconds);
-        if self.step != step || self.recording.is_none() {
-            self.loader.cancel();
+        if changed_step || self.recording.is_none() {
+            self.active_clip = None;
+            self.clock_load = None;
             self.pending = None;
             self.step = step;
+            #[cfg(test)]
+            {
+                self.step_open_cache_hit = None;
+            }
             self.set_focus(None);
             self.selected_objects.clear();
-            self.clear_animation();
+            if self.retained.is_none() {
+                self.analysis = Default::default();
+            }
             self.clock_tree = None;
             self.clock_overlay = Default::default();
             self.clock_tree_error.clear();
             self.clock_tree_attempted = false;
             self.checklist = None;
             self.maps = ReplayMaps::default();
-            self.analysis = Default::default();
-            self.route_overlay = Default::default();
-            self.logic = None;
             self.log = Default::default();
             self.recording = None;
             self.error.clone_from(&self.plans[step].error);
@@ -139,14 +171,26 @@ impl ReplayApp {
                     })();
                     match opened {
                         Ok(recording) => {
-                            self.log =
-                                crate::replay::log::ReplayLog::open(&self.catalog.workspace, path);
+                            self.log = match self.prefetched_log.take() {
+                                Some((index, log)) if index == step => log,
+                                _ => super::log::ReplayLog::open(&self.catalog.workspace, path),
+                            };
                             self.recording = Some(recording);
                         }
                         Err(error) => self.error = error.to_string(),
                     }
+                } else {
+                    self.error = self.catalog.steps[step].reason.clone();
+                    if self.error.is_empty() {
+                        self.error = "No recording for this stage".into();
+                    }
                 }
             }
+        }
+        if !self.error.is_empty() {
+            let error = std::mem::take(&mut self.error);
+            self.fail_display(error);
+            return;
         }
         let sample = if let Some(source) = source {
             // Exact nodes submit only their own sample, never a speculative
@@ -154,8 +198,6 @@ impl ReplayApp {
             // Keep the previous rendered frame while the exact target loads.
             // Clearing its mesh here would rebuild it only to discard it again
             // when the worker returns the requested scene.
-            self.loader.cancel();
-            self.pending = None;
             if let Some(frame) = sequence.or_else(|| self.plans[step].frame_at_source(source)) {
                 self.request_frame(frame, None, true)
             } else {
@@ -169,17 +211,10 @@ impl ReplayApp {
             self.sample(local)
         };
         if let Err(error) = sample {
-            self.error = error.to_string();
-            self.recording = None;
-            self.clock_tree = None;
-            self.clock_overlay = Default::default();
-            self.playing = false;
-            self.clear_animation();
+            self.fail_display(error.to_string());
+            return;
         }
-        if !self.error.is_empty() {
-            self.playing = false;
-        }
-        if !self.complete {
+        if !self.complete && self.retained.is_none() {
             self.maps.clear_selection();
             self.analysis.clear();
         }
@@ -264,10 +299,11 @@ impl ReplayApp {
         let Some(recording) = &self.recording else {
             return Ok(());
         };
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|(_, target, pending_clip)| *target == frame && *pending_clip == clip)
+        if !exact
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|(_, target, pending_clip)| *target == frame && *pending_clip == clip)
         {
             return Ok(());
         }
@@ -280,11 +316,11 @@ impl ReplayApp {
         {
             return Ok(());
         }
-        let kind = clip.map_or(Kind::Hold, |index| self.plans[self.step].clips[index].kind);
         let results = self.complete && !self.clock_tree_attempted;
         // The final hold has already prepared the static geometry. Completion
         // only needs the result sidecars when the displayed revision matches.
         let reuse_frame = results
+            && self.retained.is_none()
             && !exact
             && self.pending.is_none()
             && !self.view3d.needs_prepare
@@ -293,23 +329,46 @@ impl ReplayApp {
             && self
                 .active_clip
                 .is_none_or(|index| self.plans[self.step].clips[index].kind == Kind::Hold);
-        let token = self.loader.submit(crate::replay::loader::Request {
-            step: self.step,
-            workspace: self.catalog.workspace.clone(),
-            manifest: self.catalog.steps[self.step].manifest.clone().unwrap(),
-            attempt: recording.manifest.attempt_id.clone(),
-            frame,
-            kind,
-            animate: self.smooth && !exact && clip.is_some(),
-            results,
-            reuse_frame,
-            three_d_budget: self.view3d.enabled.then_some(self.view3d.budget),
-        })?;
+        let mut request = self
+            .frame_request(self.step, frame, clip, exact, results)
+            .ok_or_else(|| anyhow::anyhow!("Missing Replay attempt"))?;
+        request.reuse_frame = reuse_frame;
+        self.prefetched_key = None;
+        let token = self.loader.submit(request)?;
         self.pending = Some((token, frame, clip));
+        if self.retained.is_some() && self.pending_since.is_none() {
+            self.pending_since = Some(std::time::Instant::now());
+        }
         Ok(())
     }
 
+    pub(super) fn frame_request(
+        &self,
+        step: usize,
+        frame: usize,
+        clip: Option<usize>,
+        exact: bool,
+        results: bool,
+    ) -> Option<Request> {
+        let plan = &self.plans[step];
+        Some(Request {
+            step,
+            workspace: self.catalog.workspace.clone(),
+            manifest: self.catalog.steps[step].manifest.clone()?,
+            attempt: plan.attempt_id.clone()?,
+            frame,
+            kind: clip.map_or(Kind::Hold, |index| plan.clips[index].kind),
+            animate: self.smooth && !exact && clip.is_some(),
+            results,
+            reuse_frame: false,
+            three_d_budget: self.view3d.enabled.then_some(self.view3d.budget),
+        })
+    }
+
     fn update_progress(&mut self, local: f64) {
+        if self.retained.is_some() {
+            return;
+        }
         if let Some(index) = self.active_clip {
             let clip = &self.plans[self.step].clips[index];
             let progress = ((local - clip.start) / (clip.end - clip.start)).clamp(0.0, 1.0);
@@ -324,9 +383,7 @@ impl ReplayApp {
                 Ok(reply) => reply,
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    self.playing = false;
-                    self.error = "Replay loader exited unexpectedly".into();
+                    self.fail_display("Replay loader exited unexpectedly".into());
                     break;
                 }
             };
@@ -337,6 +394,11 @@ impl ReplayApp {
                 continue;
             }
             self.pending = None;
+            self.pending_since = None;
+            #[cfg(test)]
+            if self.retained.is_some() && self.step_open_cache_hit.is_none() {
+                self.step_open_cache_hit = Some(reply.cache_hit);
+            }
             match reply.result {
                 Ok(prepared) => {
                     let crate::replay::loader::Prepared {
@@ -350,18 +412,7 @@ impl ReplayApp {
                         self.prepare_timings_ms = timings_ms;
                     }
                     if let Some(frame) = frame {
-                        self.canvas_cache = Default::default();
-                        self.view3d.accept(frame.three_d);
-                        let mut route_overlay = frame.route_overlay;
-                        route_overlay.inherit_selection(&self.route_overlay);
-                        self.route_overlay = route_overlay;
-                        self.logic = frame.logic;
-                        if let Some(recording) = &mut self.recording {
-                            recording.scene = frame.scene;
-                        }
-                        self.scene_index = frame.index;
-                        self.motion = frame.motion;
-                        self.reveal = frame.reveal;
+                        self.accept_frame(frame);
                     }
                     if let Some(results) = results {
                         self.clock_load = results.clock_load;
@@ -380,16 +431,39 @@ impl ReplayApp {
                         self.refresh_complete_state();
                     }
                 }
-                Err(error) => {
-                    self.recording = None;
-                    self.clock_tree = None;
-                    self.clock_overlay = Default::default();
-                    self.error = error;
-                    self.playing = false;
-                    self.clear_animation();
-                }
+                Err(error) => self.fail_display(error),
             }
         }
+    }
+
+    fn accept_frame(&mut self, frame: super::loader::FrameAssets) {
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        // A physical step can start with a captured logical input that has no
+        // die yet. Advance its source revision and clock while keeping the old
+        // viewport until the first drawable capture. No geometry is borrowed
+        // from a later frame of the incoming step.
+        let drawable = Self::can_display(recording, &frame.scene);
+        recording.scene = frame.scene;
+        if self.retained.is_some() && !drawable {
+            return;
+        }
+        let replacing_step = self.retained.take().is_some();
+        if replacing_step {
+            self.analysis = Default::default();
+        }
+        self.canvas_cache = Default::default();
+        self.view3d.accept(frame.three_d);
+        let mut route_overlay = frame.route_overlay;
+        if !replacing_step {
+            route_overlay.inherit_selection(&self.route_overlay);
+        }
+        self.route_overlay = route_overlay;
+        self.logic = frame.logic;
+        self.scene_index = frame.index;
+        self.motion = frame.motion;
+        self.reveal = frame.reveal;
     }
 
     #[cfg(test)]

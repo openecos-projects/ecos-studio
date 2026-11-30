@@ -7,7 +7,7 @@ impl ReplayApp {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(12, 18, 24));
-        let Some(recording) = &self.recording else {
+        let Some(scene) = self.displayed_scene().cloned() else {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -21,11 +21,12 @@ impl ReplayApp {
             );
             return;
         };
-        let scene = &recording.scene;
+        let scene = &scene;
+        let complete = self.displayed_complete();
         let drc_scan = self
             .analysis
             .drc_scan()
-            .filter(|_| self.complete && self.pending.is_none());
+            .filter(|_| complete && self.pending.is_none());
         let Some(die) = scene.objects.get("die") else {
             painter.text(
                 rect.center(),
@@ -36,21 +37,27 @@ impl ReplayApp {
             );
             return;
         };
-        if response.hovered() {
+        if response.hovered() && !self.is_step_transition_pending() {
             self.zoom = (self.zoom * ui.input(|i| i.zoom_delta())).clamp(0.2, 8.0);
         }
-        let [lx, ly, hx, hy] = self.focus.unwrap_or(die.bbox);
+        let (focus, held_pan, zoom) = self
+            .retained_display()
+            .map_or((self.focus, None, self.zoom), |frame| {
+                (frame.focus, Some(frame.pan_2d), frame.zoom)
+            });
+        let [lx, ly, hx, hy] = focus.unwrap_or(die.bbox);
         let scale = (((rect.width() - 60.0).max(1.0) / hx.saturating_sub(lx).max(1) as f32)
             .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32)
-            * self.zoom)
+            * zoom)
             .max(1e-6);
-        if response.dragged() {
+        if response.dragged() && held_pan.is_none() {
             Viewport2d::pan(&mut self.pan_2d, response.drag_delta(), scale);
         }
-        let transform = Viewport2d::new(rect, [lx, ly, hx, hy], self.pan_2d, scale);
+        let pan = held_pan.unwrap_or(self.pan_2d);
+        let transform = Viewport2d::new(rect, [lx, ly, hx, hy], pan, scale);
         let project = |x, y| transform.project(x, y);
         let viewport = transform.bounds();
-        if response.clicked() {
+        if response.clicked() && held_pan.is_none() {
             if let Some(pos) = response.interact_pointer_pos() {
                 let [x, y] = transform.pick(pos);
                 let hit = self
@@ -79,12 +86,14 @@ impl ReplayApp {
                 ui.ctx().request_repaint();
             }
         }
-        let spotlight = self.spotlight();
+        let spotlight = self
+            .retained_display()
+            .map_or_else(|| self.spotlight(), |f| f.spotlight);
         let key = (
             rect,
             [lx, ly, hx, hy],
-            self.zoom.to_bits(),
-            self.pan_2d,
+            zoom.to_bits(),
+            pan,
             scene.revision,
             if spotlight {
                 super::report_stage::AMBER
@@ -100,7 +109,7 @@ impl ReplayApp {
                 &self.motion,
                 &self.reveal,
                 viewport,
-                self.focus.is_some(),
+                focus.is_some(),
                 &project,
                 scale,
             );
@@ -139,7 +148,7 @@ impl ReplayApp {
             self.canvas_cache.base.clone(),
             Slot::Base,
             self.gpu_format,
-            if self.complete {
+            if complete {
                 1.0
             } else {
                 self.route_overlay.context_opacity() * if spotlight { 0.32 } else { 1.0 }
@@ -180,10 +189,10 @@ impl ReplayApp {
             );
         }
         painter.add(egui::Shape::mesh(moving));
-        if !self.complete {
+        if !complete {
             self.route_overlay.paint(&painter, &project);
         }
-        if self.complete && self.pending.is_none() {
+        if complete && self.pending.is_none() {
             self.maps.paint(&painter, project);
             if drc_scan.is_none() {
                 self.analysis.paint(&painter, project);

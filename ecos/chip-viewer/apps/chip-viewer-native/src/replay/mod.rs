@@ -61,7 +61,9 @@ mod overlays3d;
 mod phase3_visual_test;
 mod plan;
 mod playback;
+mod prefetch;
 mod rcx;
+mod retained;
 mod reveal;
 mod route;
 mod scene3d;
@@ -72,6 +74,8 @@ mod startup;
 mod step_metrics;
 mod telemetry_drawer;
 mod timing;
+#[cfg(all(test, target_os = "linux"))]
+mod transition_visual_test;
 mod transport;
 #[cfg(all(test, target_os = "linux"))]
 mod ui_validation;
@@ -114,6 +118,12 @@ pub struct ReplayApp {
     complete: bool,
     completion_node_selected: bool,
     recording: Option<Recording>,
+    retained: Option<retained::RetainedFrame>,
+    pending_since: Option<Instant>,
+    prefetched_key: Option<loader::PrefetchKey>,
+    prefetched_log: Option<(usize, log::ReplayLog)>,
+    #[cfg(test)]
+    step_open_cache_hit: Option<bool>,
     clock_overlay: crate::replay::clock::ClockOverlay,
     clock_load: Option<clock_loader::ClockLoad>,
     clock_tree: Option<crate::clock_tree::ClockTreePanel>,
@@ -202,7 +212,7 @@ impl ReplayApp {
                     self.active_clip,
                     false,
                 ) {
-                    self.error = error.to_string();
+                    self.fail_display(error.to_string());
                 }
             }
         }
@@ -279,6 +289,12 @@ impl ReplayApp {
             complete: false,
             completion_node_selected: false,
             recording: None,
+            retained: None,
+            pending_since: None,
+            prefetched_key: None,
+            prefetched_log: None,
+            #[cfg(test)]
+            step_open_cache_hit: None,
             clock_overlay: Default::default(),
             clock_load: None,
             clock_tree: None,
@@ -377,26 +393,8 @@ impl eframe::App for ReplayApp {
             if let Some(data) = &mut self.dashboard {
                 data.check_current();
             }
-            if let Err(error) = self.check_flow() {
-                self.error = error.to_string();
-                self.recording = None;
-                self.clock_tree = None;
-                self.clock_overlay = Default::default();
-                self.clock_tree_attempted = false;
-                self.playing = false;
-                self.clear_animation();
-            }
-            if let Some(recording) = &self.recording {
-                if let Err(error) = recording.check_current() {
-                    self.error = error.to_string();
-                    self.recording = None;
-                    self.clock_tree = None;
-                    self.clock_overlay = Default::default();
-                    self.clock_tree_error.clear();
-                    self.clock_tree_attempted = false;
-                    self.playing = false;
-                    self.clear_animation();
-                }
+            if let Err(error) = self.check_display_current() {
+                self.fail_display(error.to_string());
             }
         }
         self.poll_clock_overlay(ctx);
@@ -406,6 +404,7 @@ impl eframe::App for ReplayApp {
             self.advance_playback(delta);
             ctx.request_repaint();
         }
+        self.prefetch_playback(ctx);
         self.command_header(ctx);
         self.transport_panel(ctx);
         self.update_completion_results(ctx);
@@ -414,7 +413,9 @@ impl eframe::App for ReplayApp {
             .frame(console_style::panel())
             .show(ctx, |ui| {
                 console_style::style(ui);
+                let viewport = ui.available_rect_before_wrap();
                 self.main_views(ui);
+                self.paint_loading_stage(ui, viewport);
             });
         if self.show_harden_signoff() {
             if let Some(data) = &self.dashboard {

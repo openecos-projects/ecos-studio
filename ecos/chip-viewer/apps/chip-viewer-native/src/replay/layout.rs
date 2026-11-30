@@ -40,11 +40,7 @@ impl ReplayApp {
 
 impl ReplayApp {
     pub(super) fn main_views(&mut self, ui: &mut egui::Ui) {
-        if self
-            .recording
-            .as_ref()
-            .is_some_and(|r| r.manifest.geometry_detail.as_deref() == Some("report_only"))
-        {
+        if self.is_report_only_display() {
             self.report_stage(ui);
         } else {
             match self.effective_view_mode() {

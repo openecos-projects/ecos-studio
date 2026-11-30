@@ -330,7 +330,7 @@ impl ReplayApp {
                 .find(|clip| Some(clip.frame) == frame)
                 .map_or(end, |clip| clip.start + fraction * (clip.end - clip.start))
         };
-        self.loader.cancel();
+        self.invalidate_prefetch();
         self.pending = None;
         self.active_clip = None;
         let seconds = self.starts[self.step] + offset;

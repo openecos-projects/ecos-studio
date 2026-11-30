@@ -246,10 +246,7 @@ impl App for Capture {
                 }
                 if name == "22-log-expanded" {
                     assert!(self.app.complete);
-                    assert_ne!(
-                        self.app.log.ticker(u64::MAX, true).0,
-                        "Awaiting a captured key line"
-                    );
+                    assert!(self.app.log.latest_key_line(u64::MAX).is_some());
                 }
                 assert_eq!(self.app.view3d.enabled, mode != TwoD);
                 if mode == ThreeD {
