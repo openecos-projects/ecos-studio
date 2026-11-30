@@ -18,7 +18,7 @@ fn probe_runs_binary_v3_query_and_benchmark_modes() {
                 "--layer",
                 "7",
                 "--bbox",
-                "1",
+                "-1",
                 "1",
                 "25",
                 "25",

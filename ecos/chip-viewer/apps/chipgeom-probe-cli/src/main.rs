@@ -50,7 +50,7 @@ struct Args {
     bench_open: bool,
     #[arg(long)]
     layer: Option<u16>,
-    #[arg(long, num_args = 4, value_names = ["LX", "LY", "HX", "HY"])]
+    #[arg(long, num_args = 4, value_names = ["LX", "LY", "HX", "HY"], allow_negative_numbers = true)]
     bbox: Option<Vec<i32>>,
     #[arg(long, num_args = 2, value_names = ["X", "Y"])]
     point: Option<Vec<i32>>,
