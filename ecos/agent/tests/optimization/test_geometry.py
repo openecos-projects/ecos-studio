@@ -103,14 +103,18 @@ def test_terminal_binds_geometry_and_legacy_serialization(frozen_workspace):
 ECCDB_REF = 'filler_ecc/output/design.edb'
 
 
-def eccdb_snapshot(*, codec=0, core=(100, 100, 900, 900), chunk_type=6):
+def eccdb_snapshot(*, codec=0, core=(100, 100, 900, 900), chunk_type=6, raw_size=208):
     # BinaryV3Schema.h: DesignGlobalPod is 208 B with die/core at 16/32,
     # followed by 32 category counts and four uint64 totals.
     raw = struct.pack('<IIii8i32I4Q', 1, 2, 1000, 5, -10, -20, 1000, 1000, *core, *range(36))
+    raw = raw[:raw_size].ljust(raw_size, b'\xa5')
     stored = zlib.compress(raw) if codec == 2 else raw
     toc = (64 + len(stored) + 7) & ~7
     header = struct.pack('<8s4H5QI', b'ECCDB\x03\x00\x00', 3, 0, 4, 1, 0, 0, 0, 0, toc, 1)
-    entry = struct.pack('<IHHBBHIQQQ', chunk_type, 1, 0, codec, 0, 208, crc32(stored), 64, len(stored), len(raw))
+    entry = struct.pack(
+        '<IHHBBHIQQQ', chunk_type, 1, int(raw_size > 208), codec, 0,
+        max(208, raw_size), crc32(stored), 64, len(stored), len(raw),
+    )
     return bytearray(header + struct.pack('<I', crc32(header)) + stored + bytes(toc - 64 - len(stored)) + entry)
 
 
@@ -122,8 +126,9 @@ def write_eccdb(root, data):
 
 
 @pytest.mark.parametrize('codec', [0, 2], ids=['None', 'Zlib'])
-def test_binary_v3_geometry(tmp_path, codec):
-    path = write_eccdb(tmp_path, eccdb_snapshot(codec=codec))
+@pytest.mark.parametrize('raw_size', [208, 224])
+def test_binary_v3_geometry(tmp_path, codec, raw_size):
+    path = write_eccdb(tmp_path, eccdb_snapshot(codec=codec, raw_size=raw_size))
     geometry = read_terminal_geometry(tmp_path)
     assert geometry.dbu_per_micron == 1000
     assert geometry.die_bbox == (-10, -20, 1000, 1000)
@@ -134,6 +139,27 @@ def test_binary_v3_geometry(tmp_path, codec):
     changed = read_terminal_geometry(tmp_path)
     assert geometry.evidence_sha256 != changed.evidence_sha256
     validate_fixed_geometry(geometry, changed)
+
+
+@pytest.mark.parametrize('codec', [0, 2], ids=['None', 'Zlib'])
+def test_binary_v3_rejects_short_design_global(tmp_path, codec):
+    write_eccdb(tmp_path, eccdb_snapshot(codec=codec, raw_size=207))
+    with pytest.raises(ValueError, match='DesignGlobalPod schema or size'):
+        read_terminal_geometry(tmp_path)
+
+
+@pytest.mark.parametrize(('raw_size', 'message'), [
+    (208, 'Zlib stream or size'),
+    (225, 'Zlib stream or size'),
+    ((1 << 20) + 1, 'DesignGlobalPod schema or size'),
+])
+def test_binary_v3_rejects_invalid_zlib_raw_size(tmp_path, raw_size, message):
+    data = eccdb_snapshot(codec=2, raw_size=224)
+    toc = struct.unpack_from('<Q', data, 48)[0]
+    struct.pack_into('<Q', data, toc + 32, raw_size)
+    write_eccdb(tmp_path, data)
+    with pytest.raises(ValueError, match=message):
+        read_terminal_geometry(tmp_path)
 
 
 def test_binary_v3_precedence_and_legacy_fallback(tmp_path):
