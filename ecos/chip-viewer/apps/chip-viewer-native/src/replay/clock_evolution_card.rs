@@ -41,7 +41,9 @@ impl ReplayApp {
                 }
             });
             ui.add_space(7.0);
-            metrics(ui, stages);
+            egui::ScrollArea::horizontal()
+                .id_salt("clock_evolution_grid")
+                .show(ui, |ui| metrics(ui, stages));
             ui.add_space(8.0);
             if let Some(histogram) = &self.clock_evolution.comparison.histograms[stages.len() - 1] {
                 histogram.paint(ui);
@@ -76,12 +78,18 @@ fn skew_delta(delta: f64) -> egui::Label {
     .wrap_mode(egui::TextWrapMode::Extend)
 }
 
-fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) {
+fn metric_value(text: String) -> egui::Label {
+    egui::Label::new(RichText::new(text).size(10.0).monospace())
+        .wrap_mode(egui::TextWrapMode::Extend)
+}
+
+fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) -> Rect {
     egui::Grid::new("clock_evolution_metrics")
-        .spacing(vec2(7.0, 4.0))
+        .spacing(vec2(4.0, 4.0))
+        .min_col_width(0.0)
         .striped(true)
         .show(ui, |ui| {
-            for name in ["Stage", "Depth", "Buf", "Skew", "Max Delay"] {
+            for name in ["Stage", "Depth", "Buf", "Skew", "Max (ns)"] {
                 ui.label(RichText::new(name).size(10.0).strong().color(MUTED));
             }
             ui.end_row();
@@ -92,7 +100,7 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) {
                     ui.add(
                         egui::Label::new(
                             RichText::new(stage.label)
-                                .size(11.0)
+                                .size(10.0)
                                 .strong()
                                 .color(stage.kind.color()),
                         )
@@ -111,28 +119,16 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) {
                         );
                     }
                 });
-                ui.label(
-                    RichText::new(stage.max_level.to_string())
-                        .size(11.0)
-                        .monospace(),
-                );
-                ui.label(
-                    RichText::new(stage.buffers.to_string())
-                        .size(11.0)
-                        .monospace(),
-                );
+                ui.add(metric_value(stage.max_level.to_string()));
+                ui.add(metric_value(stage.buffers.to_string()));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.label(
-                        RichText::new(timing_text(stage.skew_ns))
-                            .size(11.0)
-                            .monospace(),
-                    )
-                    .on_hover_text(if stage.skew_ns.is_some() {
-                        "Sink skew (ns)"
-                    } else {
-                        "Topology only"
-                    });
+                    ui.add(metric_value(timing_text(stage.skew_ns)))
+                        .on_hover_text(if stage.skew_ns.is_some() {
+                            "Sink skew (ns)"
+                        } else {
+                            "Topology only"
+                        });
                     if let Some((current, previous)) = stage.skew_ns.zip(previous_skew) {
                         let delta = current - previous;
                         let color = if delta < 0.0 {
@@ -145,7 +141,7 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) {
                         egui::Frame::NONE
                             .fill(GLASS.lerp_to_gamma(color, 0.15))
                             .corner_radius(3)
-                            .inner_margin(egui::Margin::symmetric(3, 0))
+                            .inner_margin(egui::Margin::symmetric(2, 0))
                             .show(ui, |ui| {
                                 ui.visuals_mut().override_text_color = Some(color);
                                 ui.add(skew_delta(delta))
@@ -153,20 +149,14 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) {
                             });
                     }
                 });
-                ui.label(
-                    RichText::new(
-                        stage
-                            .max_arrival_ns
-                            .map_or_else(|| "—".into(), |v| format!("{v:.3} ns")),
-                    )
-                    .size(11.0)
-                    .monospace(),
-                )
-                .on_hover_text("Maximum sink arrival (ns)");
+                ui.add(metric_value(timing_text(stage.max_arrival_ns)))
+                    .on_hover_text("Maximum sink arrival (ns)");
                 ui.end_row();
                 previous_skew = stage.skew_ns;
             }
-        });
+        })
+        .response
+        .rect
 }
 
 impl Histogram {
@@ -242,6 +232,82 @@ impl Histogram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_metrics_fit_inside_a_260_point_drawer() {
+        use super::super::ClockStageKind;
+        let stages = [
+            ClockStageKind::PreCts,
+            ClockStageKind::PostCts,
+            ClockStageKind::PostRoute,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, kind)| ClockStageSummary {
+            kind,
+            step_index: i,
+            label: kind.label(),
+            sinks: 12345,
+            buffers: 7890,
+            max_level: 12,
+            min_arrival_ns: Some(0.001),
+            max_arrival_ns: Some(12.345),
+            skew_ns: (i > 0).then_some(1.133 / i.max(1) as f64),
+            max_slew_ns: Some(0.567),
+            sink_arrivals_ns: Vec::new(),
+            flyline_overlay: None,
+            attempt: String::new(),
+        })
+        .collect::<Vec<_>>();
+        for stages in [&stages[..2], &stages[..]] {
+            let ctx = egui::Context::default();
+            let drawer = Rect::from_min_size(egui::Pos2::ZERO, vec2(260.0, 720.0));
+            let mut inner = Rect::NOTHING;
+            let mut grid = Rect::NOTHING;
+            let mut draw = || {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(drawer),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(panel())
+                            .show(ctx, |ui| {
+                                card().show(ui, |ui| {
+                                    inner = ui.available_rect_before_wrap();
+                                    grid = metrics(ui, stages);
+                                });
+                            });
+                    },
+                )
+            };
+            let _ = draw();
+            let output = draw();
+            assert!(
+                inner.contains_rect(grid),
+                "grid {grid:?} outside card {inner:?}"
+            );
+            for label in ["Max (ns)", "1.133", "12.345"] {
+                let text = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        Shape::Text(text) if text.galley.text() == label => Some(text),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"));
+                assert!(
+                    !text.galley.elided && text.galley.rows.len() == 1,
+                    "{label}"
+                );
+                assert!(
+                    inner.contains_rect(text.galley.rect.translate(text.pos.to_vec2())),
+                    "{label}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn skew_delta_keeps_its_sign_and_stays_on_one_line_in_a_narrow_cell() {
