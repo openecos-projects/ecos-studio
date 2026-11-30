@@ -18,6 +18,10 @@ vi.mock('@/composables/useWorkspace', () => ({
     resourceVersions: versions,
   }),
 }))
+const session = ref({ generation: 0 })
+vi.mock('@/stores/backendWorkspaceSession', () => ({
+  useBackendWorkspaceSession: () => session.value,
+}))
 import ReplayControl from './ReplayControl.vue'
 
 const options = {
@@ -185,6 +189,44 @@ it('stops status polling when the component unmounts', async () => {
   const calls = isOpen.mock.calls.length
   await vi.advanceTimersByTimeAsync(1000)
   expect(isOpen).toHaveBeenCalledTimes(calls)
+})
+
+it('retries an initial settings failure when the workspace session advances', async () => {
+  settings.mockRejectedValueOnce(new Error('Workspace is still opening'))
+  settings.mockResolvedValue({ enabled: true })
+  const wrapper = mount(ReplayControl, options)
+  await flushPromises()
+  expect(wrapper.find('.replay-entry').exists()).toBe(false)
+  session.value.generation++
+  await flushPromises()
+  expect(wrapper.get('.replay-entry').text()).toBe('Replay')
+  expect(settings).toHaveBeenCalledTimes(2)
+})
+
+it('starts the stall timer once native progress polling begins', async () => {
+  settings.mockResolvedValue({ enabled: true })
+  isOpen.mockResolvedValue({ open: true, replayLoading: loading })
+  let finish!: () => void
+  open.mockReturnValue(
+    new Promise<void>((resolve) => {
+      finish = resolve
+    }),
+  )
+  const wrapper = mount(ReplayControl, options)
+  await flushPromises()
+  await wrapper.get('.replay-entry').trigger('click')
+
+  await vi.advanceTimersByTimeAsync(35_000)
+  expect(wrapper.text()).toContain('Elapsed 35s')
+  expect(wrapper.text()).not.toContain('No new loading progress')
+  expect(isOpen).not.toHaveBeenCalled()
+
+  finish()
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(29_000)
+  expect(wrapper.text()).not.toContain('No new loading progress')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(wrapper.text()).toContain('No new loading progress')
 })
 
 it('warns on stalled progress and dismisses the loading dialog', async () => {

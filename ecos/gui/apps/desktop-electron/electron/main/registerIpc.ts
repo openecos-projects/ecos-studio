@@ -71,6 +71,7 @@ import {
   type DesktopShutdownStatus,
   type ChipViewerOpenRequest,
   type ChipViewerOpenResult,
+  type ChipViewerOpenStatus,
   type DesktopAgentEvent,
   type DesktopAgentOptimizationEpisodeControlRequest,
   type DesktopAgentOptimizationEpisodeProjection,
@@ -461,7 +462,7 @@ export interface DesktopBridgeServices {
   }
   chipViewerService: {
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
-    isOpen(request: ChipViewerOpenRequest): Promise<{ open: boolean }>
+    isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
     isWorkspaceMutationBusy?(workspaceHandle: string): boolean
     onWorkspaceRevisionChanged?: (
       notification: ChipViewerWorkspaceRevisionNotification,
@@ -747,7 +748,9 @@ function shouldSilenceIpcError(channel: string, error: unknown): boolean {
   // refresh in flight.
   if (
     (channel === desktopApiIpcChannels.backendWorkspaceGetOverview ||
-      channel === desktopApiIpcChannels.backendWorkspaceRefreshOverview) &&
+      channel === desktopApiIpcChannels.backendWorkspaceRefreshOverview ||
+      channel === desktopApiIpcChannels.chipViewerReplaySettings ||
+      channel === desktopApiIpcChannels.chipViewerIsOpen) &&
     isNodeErrorWithCode(error, 'PROJECT_ROOT_NOT_REGISTERED')
   ) {
     return true
@@ -2753,7 +2756,8 @@ export function registerIpc(
     )
       throw new Error('Invalid Chip Viewer request')
     const root = await services.workspaceService.getProjectRoot()
-    if ((await realpath(value.projectPath)) !== root)
+    const requestedRoot = await realpath(value.projectPath).catch(() => null)
+    if (requestedRoot !== root)
       throw new Error('Chip Viewer requires the active workspace')
     return { projectPath: root, step: value.step.trim(), mode: value.mode }
   }

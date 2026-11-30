@@ -6,6 +6,7 @@ import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
   desktopMenuEventIds,
+  type ChipViewerOpenStatus,
   type EccRuntimeEvent,
   type EccBackgroundOperationProjection,
   type DesktopShutdownStatus,
@@ -29,6 +30,7 @@ const {
   showOpenDialog,
   showSaveDialog,
   mkdirMock,
+  realpathMock,
   statMock,
 } = vi.hoisted(() => ({
   fromWebContents: vi.fn(),
@@ -36,6 +38,7 @@ const {
   mkdirMock: vi.fn(),
   openExternal: vi.fn(),
   openPath: vi.fn(),
+  realpathMock: vi.fn<typeof import('node:fs/promises').realpath>(),
   showMessageBox: vi.fn(),
   showOpenDialog: vi.fn(),
   showSaveDialog: vi.fn(),
@@ -47,6 +50,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     mkdir: mkdirMock,
+    realpath: realpathMock.mockImplementation(actual.realpath),
     stat: statMock,
   }
 })
@@ -367,7 +371,7 @@ function registerHandlers(
       write: vi.fn(),
     },
     chipViewerService: {
-      isOpen: vi.fn(),
+      isOpen: vi.fn<DesktopBridgeServices['chipViewerService']['isOpen']>(),
       onWorkspaceRevisionChanged:
         undefined as DesktopBridgeServices['chipViewerService']['onWorkspaceRevisionChanged'],
       open: vi.fn(),
@@ -3327,6 +3331,51 @@ describe('registerIpc', () => {
     },
   )
 
+  it.each(['ENOENT', 'EACCES'])(
+    'uses a uniform viewer authorization error for %s',
+    async (code) => {
+      const { handlers, services } = registerHandlers()
+      const request = {
+        projectPath: '/work/private/path',
+        step: 'replay',
+        mode: 'replay',
+      }
+      realpathMock.mockRejectedValueOnce(
+        Object.assign(new Error(`${code}: ${request.projectPath}`), { code }),
+      )
+
+      await expect(
+        handlers.get(desktopApiIpcChannels.chipViewerOpen)?.({ sender: {} }, request),
+      ).resolves.toEqual({
+        error: { message: 'Chip Viewer requires the active workspace', name: 'Error' },
+        ok: false,
+      })
+      expect(services.chipViewerService.open).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    desktopApiIpcChannels.chipViewerReplaySettings,
+    desktopApiIpcChannels.chipViewerIsOpen,
+  ])('silences workspace teardown warnings on %s', async (channel) => {
+    const { handlers, services } = registerHandlers()
+    services.workspaceService.getProjectRoot.mockRejectedValue(
+      Object.assign(new Error('Project root is not registered'), {
+        code: 'PROJECT_ROOT_NOT_REGISTERED',
+      }),
+    )
+    await expect(
+      handlers.get(channel)?.(
+        { sender: {} },
+        { projectPath: '/work/demo', step: 'replay', mode: 'replay' },
+      ),
+    ).resolves.toMatchObject({
+      error: { code: 'PROJECT_ROOT_NOT_REGISTERED' },
+      ok: false,
+    })
+    expect(electronLogger.warn).not.toHaveBeenCalled()
+  })
+
   it('delegates chip viewer launches to the chip viewer service', async () => {
     const { handlers, services } = registerHandlers()
     const projectPath = process.cwd()
@@ -3366,7 +3415,7 @@ describe('registerIpc', () => {
     services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
     const event = { sender: { id: 'web-contents' } }
     const request = { projectPath, step: 'Floorplan' }
-    services.chipViewerService.isOpen.mockReturnValue({ open: true })
+    services.chipViewerService.isOpen.mockResolvedValue({ open: true })
 
     await expect(
       handlers.get(desktopApiIpcChannels.chipViewerIsOpen)?.(event, request),
@@ -3381,8 +3430,9 @@ describe('registerIpc', () => {
     services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
     const event = { sender: { id: 'web-contents' } }
     const request = { projectPath, step: 'replay', mode: 'replay' }
-    const status = {
+    const status: ChipViewerOpenStatus = {
       open: true,
+      saving: true,
       replayLoading: {
         state: 'loading',
         phase: 'Finding layout changes',

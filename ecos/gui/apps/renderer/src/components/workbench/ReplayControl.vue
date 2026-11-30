@@ -79,9 +79,12 @@ import type { ReplayLoadingProgress } from '@ecos-studio/shared'
 import Dialog from 'primevue/dialog'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { getDesktopApi } from '@/platform/desktop'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 
 const { currentProject, resourceVersions } = useWorkspace()
+const session = useBackendWorkspaceSession()
 const enabled = ref(false)
+let settingsLoaded = false
 const busy = ref(false)
 const showLoading = ref(false)
 const showError = ref(false)
@@ -118,6 +121,7 @@ watch(
     launchGeneration++
     stopLoading()
     enabled.value = false
+    settingsLoaded = false
     showError.value = false
   },
 )
@@ -127,23 +131,34 @@ onBeforeUnmount(() => {
   stopLoading()
 })
 
+async function refreshSettings(): Promise<void> {
+  const version = ++generation
+  if (!currentProject.value?.path) return
+  try {
+    const settings = await getDesktopApi().chipViewer.replaySettings()
+    if (version === generation) {
+      enabled.value = settings.enabled
+      settingsLoaded = true
+    }
+  } catch {
+    // Keep the last confirmed setting for this workspace during a failed refresh.
+  }
+}
+
 watch(
   () => [
     currentProject.value?.path,
     resourceVersions.value.parameters,
     resourceVersions.value.all,
   ],
-  async () => {
-    const version = ++generation
-    if (!currentProject.value?.path) return
-    try {
-      const settings = await getDesktopApi().chipViewer.replaySettings()
-      if (version === generation) enabled.value = settings.enabled
-    } catch {
-      // Keep the last confirmed setting for this workspace during a failed refresh.
-    }
-  },
+  refreshSettings,
   { immediate: true },
+)
+watch(
+  () => session.generation,
+  () => {
+    if (!settingsLoaded) void refreshSettings()
+  },
 )
 
 async function openReplay(): Promise<void> {
@@ -158,9 +173,9 @@ async function openReplay(): Promise<void> {
   elapsed.value = 0
   const started = Date.now()
   stalled.value = false
-  let lastChange = started
+  let lastChange: number | undefined
   elapsedTimer = setInterval(() => {
-    stalled.value = Date.now() - lastChange >= 30_000
+    stalled.value = lastChange !== undefined && Date.now() - lastChange >= 30_000
     elapsed.value = Math.floor((Date.now() - started) / 1000)
   }, 1000)
   const request = { projectPath, step: 'replay', mode: 'replay' as const }
@@ -204,7 +219,9 @@ async function openReplay(): Promise<void> {
   }
   try {
     await getDesktopApi().chipViewer.open(request)
-    if (version === launchGeneration) await poll()
+    if (version !== launchGeneration) return
+    lastChange = Date.now()
+    await poll()
   } catch (cause) {
     fail(cause)
   }
