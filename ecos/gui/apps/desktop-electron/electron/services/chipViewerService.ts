@@ -10,8 +10,17 @@ import {
   type FSWatcher,
   watch as watchFsDirectoryCallback,
 } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   type ChipViewerOpenRequest,
   type ChipViewerOpenResult,
@@ -250,6 +259,7 @@ export interface ChipViewerServiceOptions {
   platform?: NodeJS.Platform
   readBinaryFile?: ReadBinaryFile
   readTextFile?: ReadTextFile
+  realPath?: (path: string) => Promise<string>
   renameFile?: RenameFile
   resourcesPath?: string
   spawnProcess?: SpawnProcess
@@ -575,8 +585,46 @@ function parseGeometryManifestText(raw: string): Map<string, string> {
   return values
 }
 
-function resolveManifestPath(manifestPath: string, value: string): string {
-  return isAbsolute(value) ? value : join(dirname(manifestPath), value)
+async function assertContainedPath(
+  root: string,
+  path: string,
+  realPath: (path: string) => Promise<string>,
+  label: string,
+): Promise<void> {
+  const outside = () => new Error(`${label} is outside ${root}: ${path}`)
+  if (!isAbsolute(path) || !isPathInside(root, path)) throw outside()
+
+  const canonicalRoot = await realPath(root)
+  let candidate = root
+  for (const segment of relative(root, path).split(sep).filter(Boolean)) {
+    candidate = join(candidate, segment)
+    try {
+      const canonical = await realPath(candidate)
+      if (!isPathInside(canonicalRoot, canonical)) throw outside()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      const entry = await lstat(candidate).catch((cause: NodeJS.ErrnoException) => {
+        if (cause.code !== 'ENOENT') throw cause
+      })
+      // A dangling symlink is different from an output that has yet to be written.
+      if (entry) throw outside()
+      return
+    }
+  }
+}
+
+async function resolveManifestPath(
+  manifestPath: string,
+  value: string,
+  realPath: (path: string) => Promise<string>,
+): Promise<string> {
+  const directory = dirname(manifestPath)
+  if (isAbsolute(value) || value.split(/[/\\]/).includes('..')) {
+    throw new Error(`manifest sidecar is outside ${directory}: ${value}`)
+  }
+  const path = join(directory, value)
+  await assertContainedPath(directory, path, realPath, 'manifest sidecar')
+  return path
 }
 
 function invalidManifestNumber(values: Map<string, string>, key: string): string | null {
@@ -731,6 +779,7 @@ export class ChipViewerService {
   private readonly openLogFile: OpenLogFile
   private readonly platform: NodeJS.Platform
   private readonly readBinaryFile: ReadBinaryFile
+  private readonly realPath: (path: string) => Promise<string>
   private readonly readTextFile: ReadTextFile
   private readonly renameFile: RenameFile
   private readonly resourcesPath?: string
@@ -772,6 +821,7 @@ export class ChipViewerService {
     this.openLogFile = options.openLogFile ?? openSync
     this.platform = options.platform ?? process.platform
     this.readBinaryFile = options.readBinaryFile ?? readFile
+    this.realPath = options.realPath ?? realpath
     this.readTextFile = options.readTextFile ?? defaultReadTextFile
     this.renameFile = options.renameFile ?? rename
     this.resourcesPath = options.resourcesPath
@@ -875,7 +925,7 @@ export class ChipViewerService {
     const snapshotInputs = defView
       ? this.resolveDefViewSnapshotInputs(projectPath)
       : await this.resolveSnapshotInputs(projectPath, step, mode)
-    await this.requireSavedGeometry(snapshotInputs, step)
+    await this.requireSavedGeometry(snapshotInputs, step, projectPath)
     const binaries = this.resolveBinaries()
     await this.buildDevelopmentViewer(binaries)
 
@@ -905,6 +955,17 @@ export class ChipViewerService {
           layoutEdit.editSessionId,
           layoutEdit.bridgeId,
         ),
+      }
+      for (const directory of [
+        viewerSnapshotInputs.editCommandDirectory,
+        viewerSnapshotInputs.editResultDirectory,
+      ]) {
+        await assertContainedPath(
+          projectPath,
+          directory,
+          this.realPath,
+          'Layout edit bridge',
+        )
       }
       // Bridge directories can survive crashes or reuse deterministic ids in
       // tests, so remove stale commands/results before starting the watcher.
@@ -1071,10 +1132,14 @@ export class ChipViewerService {
     const manifestPath =
       declaredManifest ||
       (outputFile && join(dirname(outputFile), 'geometry', 'geometry.manifest'))
-    if (manifestPath && !isPathInside(projectPath, manifestPath))
-      throw new Error(
-        `Workspace step geometry manifest is outside the project path: ${manifestPath}`,
+    if (manifestPath) {
+      await assertContainedPath(
+        projectPath,
+        manifestPath,
+        this.realPath,
+        'Geometry manifest',
       )
+    }
     const viewManifest =
       mode === 'view' && manifestPath && this.fileExists(manifestPath)
         ? manifestPath
@@ -1102,16 +1167,19 @@ export class ChipViewerService {
     if (!imagePath && !viewManifest) {
       throw new Error(`Workspace step ${step} does not expose an output image path.`)
     }
-    if (defPath && !isPathInside(projectPath, defPath)) {
-      throw new Error(`Workspace step DEF is outside the project path: ${defPath}`)
-    }
     for (const [label, path] of [
+      ['DEF', defPath],
       ['DB', dbPath],
       ['GDS', gdsPath],
       ['image', imagePath],
     ] as const) {
-      if (path && !isPathInside(projectPath, path)) {
-        throw new Error(`Workspace step ${label} is outside the project path: ${path}`)
+      if (path) {
+        await assertContainedPath(
+          projectPath,
+          path,
+          this.realPath,
+          `Workspace step ${label}`,
+        )
       }
     }
     if (!viewManifest && defPath && !this.fileExists(defPath)) {
@@ -1122,11 +1190,23 @@ export class ChipViewerService {
       ? dirname(dirname(viewManifest))
       : dirname(defPath!)
     const workspaceStepDirectory = dirname(outputDirectory)
+    await assertContainedPath(
+      projectPath,
+      workspaceStepDirectory,
+      this.realPath,
+      'Workspace step directory',
+    )
     // Geometry is atomically replaced by ECC flow step runs. Keep the live
     // command/result transport outside that published artifact tree.
     const editDirectory = join(workspaceStepDirectory, '.chip-viewer', 'layout-edit')
     const drcStatisPath = join(workspaceStepDirectory, 'analysis', 'drc_statis.csv')
     const mapRootPath = join(workspaceStepDirectory, 'feature')
+    await assertContainedPath(
+      projectPath,
+      mapRootPath,
+      this.realPath,
+      'Step feature directory',
+    )
     const isAntennaStep = isAntennaWorkspaceStep(step, stepLabel, workspaceStepDirectory)
     const antennaDataPath = isAntennaStep
       ? ([
@@ -1402,6 +1482,12 @@ export class ChipViewerService {
     layoutEdit: LayoutEditContext,
   ): Promise<MacroStagingResult> {
     try {
+      await assertContainedPath(
+        layoutEdit.projectPath,
+        layoutEdit.geometryManifestPath,
+        this.realPath,
+        'Geometry manifest',
+      )
       const manifestValues = parseGeometryManifestText(
         await this.readTextFile(layoutEdit.geometryManifestPath),
       )
@@ -1409,7 +1495,11 @@ export class ChipViewerService {
       if (!mastersKey) {
         throw new Error('geometry manifest is missing the masters side file')
       }
-      const mastersPath = resolveManifestPath(layoutEdit.geometryManifestPath, mastersKey)
+      const mastersPath = await resolveManifestPath(
+        layoutEdit.geometryManifestPath,
+        mastersKey,
+        this.realPath,
+      )
       const defComponents = await readDefComponents(
         snapshotInputs.defPath,
         this.readBinaryFile,
@@ -1808,7 +1898,7 @@ export class ChipViewerService {
           if (!saved.saved || saved.dirty) {
             throw new Error('ECC did not confirm that dirty layout edits were published')
           }
-          await this.verifyPublishedLayoutArtifacts(saved)
+          await this.verifyPublishedLayoutArtifacts(saved, layoutEdit.projectPath)
           layoutEdit.revision = saved.revision
           let revisionNotificationRequired = false
           if (typeof saved.workspaceRevision === 'number') {
@@ -2013,6 +2103,7 @@ export class ChipViewerService {
 
   private async verifyPublishedLayoutArtifacts(
     saved: EccLayoutEditSaveResult,
+    projectPath: string,
   ): Promise<void> {
     const artifacts = [
       ['DEF', saved.artifacts.defPath],
@@ -2020,6 +2111,9 @@ export class ChipViewerService {
       ['GDS', saved.artifacts.gdsPath],
       ['geometry manifest', saved.artifacts.geometryManifestPath],
     ]
+    for (const [label, path] of artifacts) {
+      if (path.trim()) await assertContainedPath(projectPath, path, this.realPath, label)
+    }
     const missing = artifacts
       .filter(([, path]) => !path.trim() || !this.fileExists(path))
       .map(([label]) => label)
@@ -2286,25 +2380,24 @@ export class ChipViewerService {
       }
     }
 
-    for (const key of REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS) {
+    for (const key of [
+      ...REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS,
+      ...OPTIONAL_GEOMETRY_MANIFEST_FILE_KEYS,
+    ]) {
       const value = values.get(key)
-      if (value === undefined || value.length === 0) {
-        return `manifest is missing ${key}`
-      }
-      const path = resolveManifestPath(manifestPath, value)
-      if (!this.fileExists(path)) {
-        return `manifest ${key} file does not exist: ${path}`
-      }
-    }
-
-    for (const key of OPTIONAL_GEOMETRY_MANIFEST_FILE_KEYS) {
-      const value = values.get(key)
-      if (value === undefined || value.length === 0) {
+      if (!value) {
+        if (REQUIRED_GEOMETRY_MANIFEST_FILE_KEYS.some((required) => required === key)) {
+          return `manifest is missing ${key}`
+        }
         continue
       }
-      const path = resolveManifestPath(manifestPath, value)
-      if (!this.fileExists(path)) {
-        return `manifest ${key} file does not exist: ${path}`
+      try {
+        const path = await resolveManifestPath(manifestPath, value, this.realPath)
+        if (!this.fileExists(path)) {
+          return `manifest ${key} file does not exist: ${path}`
+        }
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
       }
     }
 
@@ -2314,6 +2407,7 @@ export class ChipViewerService {
   private async requireSavedGeometry(
     snapshotInputs: SnapshotInputs,
     step: string,
+    projectPath: string,
   ): Promise<void> {
     const unavailable = (reason: string): never => {
       throw new Error(
@@ -2321,6 +2415,12 @@ export class ChipViewerService {
       )
     }
 
+    await assertContainedPath(
+      projectPath,
+      snapshotInputs.manifestPath,
+      this.realPath,
+      'Geometry manifest',
+    )
     if (!this.fileExists(snapshotInputs.manifestPath)) {
       unavailable('geometry manifest is missing')
     }

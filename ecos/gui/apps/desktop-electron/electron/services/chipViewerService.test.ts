@@ -1,5 +1,13 @@
 import { EventEmitter } from 'node:events'
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -142,6 +150,7 @@ function createService(options: {
   openLogFile?: (path: string, flags: string) => number
   readBinaryFile?: ChipViewerServiceOptions['readBinaryFile']
   readTextFile?: ChipViewerServiceOptions['readTextFile']
+  realPath?: ChipViewerServiceOptions['realPath']
   resourcesPath?: string
   spawnProcess?: ChipViewerServiceOptions['spawnProcess']
   stepInfoResult?: WorkspaceStepInfoResult
@@ -290,6 +299,7 @@ function createService(options: {
         }
         return text
       }),
+    realPath: options.realPath ?? (async (path) => path),
     renameFile,
     resourcesPath: options.resourcesPath,
     spawnProcess,
@@ -887,6 +897,80 @@ describe('ChipViewerService', () => {
       }
     },
   )
+
+  it.each(['absolute', 'parent traversal', 'symlink'])(
+    'rejects a %s sidecar before probing it for existence',
+    async (kind) => {
+      const fixture = await mkdtemp(join(tmpdir(), 'ecos-viewer-scope-'))
+      try {
+        const projectPath = join(fixture, 'workspace')
+        const geometry = join(projectPath, 'route_ecc/output/geometry')
+        const manifest = join(geometry, 'geometry.manifest')
+        const outside = join(fixture, 'outside.bin')
+        const linked = join(geometry, 'linked.bin')
+        await mkdir(geometry, { recursive: true })
+        await writeFile(outside, 'fixture')
+        await symlink(outside, linked)
+        const meta =
+          kind === 'absolute'
+            ? outside
+            : kind === 'parent traversal'
+              ? '../../../../outside.bin'
+              : 'linked.bin'
+        await writeFile(manifest, geometryManifest({ meta }))
+        const fileExists = vi.fn(() => false)
+        const { service, spawnProcess } = createService({
+          realPath: realpath,
+          files: { [manifest]: geometryManifest({ meta }) },
+          fileExists,
+          stepInfoResult: {
+            id: 'layout',
+            info: { geometryManifest: manifest },
+            message: [],
+            missing: [],
+            response: 'available',
+            step: 'route',
+          },
+        })
+
+        await expect(service.open({ projectPath, step: 'route' })).rejects.toThrow(
+          'manifest sidecar is outside',
+        )
+        expect(fileExists).not.toHaveBeenCalledWith(outside)
+        expect(fileExists).not.toHaveBeenCalledWith(linked)
+        expect(spawnProcess).not.toHaveBeenCalled()
+      } finally {
+        await rm(fixture, { force: true, recursive: true })
+      }
+    },
+  )
+
+  it('rejects a manifest whose derived step directory is above the workspace', async () => {
+    const projectPath = await mkdtemp(join(tmpdir(), 'ecos-viewer-step-'))
+    try {
+      const manifest = join(projectPath, 'geometry.manifest')
+      await writeFile(manifest, geometryManifest())
+      const { service, spawnProcess } = createService({
+        realPath: realpath,
+        files: { [manifest]: geometryManifest() },
+        stepInfoResult: {
+          id: 'layout',
+          info: { geometryManifest: manifest },
+          message: [],
+          missing: [],
+          response: 'available',
+          step: 'route',
+        },
+      })
+
+      await expect(service.open({ projectPath, step: 'route' })).rejects.toThrow(
+        'Workspace step directory is outside',
+      )
+      expect(spawnProcess).not.toHaveBeenCalled()
+    } finally {
+      await rm(projectPath, { force: true, recursive: true })
+    }
+  })
 
   it('passes the LVS anomaly report for the LVS stage', async () => {
     const devBinaries = devChipViewerPaths()

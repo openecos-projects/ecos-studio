@@ -107,6 +107,7 @@ describe('development wrappers', () => {
       isPackaged: false,
       openLogFile: vi.fn(() => 11),
       platform: 'linux',
+      realPath: async (path) => path,
       readTextFile: async (path) => {
         if (path === chipManifestPath) {
           return chipGeometryManifest
