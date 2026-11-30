@@ -11,6 +11,9 @@ use std::sync::mpsc::{self, Receiver};
 pub const RESULT_SECONDS: f64 = 2.0;
 pub const MAP_SECONDS: f64 = 2.0;
 const FILLER_SECONDS: f64 = 4.0;
+// Captured clip hints control on-screen pacing. Reject implausible durations
+// before using them in timeline arithmetic or accumulating multiple clips.
+const MAX_CLIP_SECONDS: f64 = 3600.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -84,7 +87,9 @@ impl StepPlan {
                     "filler" => Kind::Filler { first: i },
                     _ => return None,
                 };
-                let seconds = frame.clip_seconds.filter(|s| s.is_finite() && *s >= 0.0)?;
+                let seconds = frame
+                    .clip_seconds
+                    .filter(|s| (0.0..=MAX_CLIP_SECONDS).contains(s))?;
                 let seconds =
                     if kind == Kind::Motion && frame.clip_kind.as_deref() == Some("reveal") {
                         seconds.min(1.5)
@@ -154,9 +159,16 @@ impl StepPlan {
     ) -> Self {
         let mut duration = 0.0;
         for clip in &mut clips {
+            if !(0.0..=MAX_CLIP_SECONDS).contains(&clip.end) {
+                return Self::unavailable("Invalid Replay clip duration".into());
+            }
             clip.start = duration;
             duration += clip.end;
             clip.end = duration;
+        }
+        let seconds = duration + RESULT_SECONDS + maps as f64 * MAP_SECONDS;
+        if !seconds.is_finite() {
+            return Self::unavailable("Invalid Replay timeline duration".into());
         }
         let mut frame_ends = vec![0.0; frames.len()];
         let mut cursor = 0;
@@ -190,7 +202,7 @@ impl StepPlan {
         Self {
             clips,
             process_seconds: duration,
-            seconds: duration + RESULT_SECONDS + maps as f64 * MAP_SECONDS,
+            seconds,
             attempt_id: Some(attempt),
             error: String::new(),
             cinema: None,
@@ -361,6 +373,24 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn assembling_extreme_clips_reports_an_unavailable_timeline() {
+        let fixture = Fixture::new();
+        let record = fixture.open();
+        let clips = (0..2)
+            .map(|frame| Clip {
+                frame,
+                start: 0.0,
+                end: 1e308,
+                kind: Kind::Hold,
+            })
+            .collect();
+        let plan = StepPlan::assemble(clips, &record.manifest.frames, 0, "a".into());
+        assert!(plan.clips.is_empty());
+        assert_eq!((plan.process_seconds, plan.seconds), (0.0, RESULT_SECONDS));
+        assert_eq!(plan.error, "Invalid Replay clip duration");
+    }
+
+    #[test]
     fn manifest_plan_matches_fallback_without_delta_files() {
         let fixture = Fixture::new();
         let mut record = fixture.open();
@@ -407,6 +437,7 @@ mod tests {
             (json!(5), json!(10)),
             (json!("hold"), json!("typo")),
             (json!("other"), json!(10)),
+            (json!("hold"), json!(1e308)),
         ] {
             manifest["frames"][2]["clip_kind"] = kind;
             manifest["frames"][2]["clip_seconds"] = seconds;

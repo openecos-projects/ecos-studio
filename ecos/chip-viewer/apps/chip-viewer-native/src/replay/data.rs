@@ -30,11 +30,21 @@ pub struct Catalog {
 }
 
 pub fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    use std::io::Read;
+
+    const LIMIT: u64 = 256 * 1024 * 1024;
     ensure!(
-        path.metadata()?.len() <= 256 * 1024 * 1024,
-        "Replay file exceeds 256 MiB"
+        path.metadata()?.is_file(),
+        "Replay input must be a regular file"
     );
-    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+    let stream = std::fs::File::open(path)?;
+    let metadata = stream.metadata()?;
+    ensure!(metadata.is_file(), "Replay input must be a regular file");
+    ensure!(metadata.len() <= LIMIT, "Replay file exceeds 256 MiB");
+    let mut bytes = Vec::new();
+    stream.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= LIMIT, "Replay file exceeds 256 MiB");
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 pub fn within(root: &Path, path: &Path) -> Result<PathBuf> {
@@ -620,6 +630,24 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn replay_json_rejects_oversized_and_non_file_inputs() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("large.json");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(256 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(read::<serde_json::Value>(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("256 MiB"));
+        assert!(read::<serde_json::Value>(&fixture.0)
+            .unwrap_err()
+            .to_string()
+            .contains("regular file"));
     }
 
     #[test]
