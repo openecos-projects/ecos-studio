@@ -155,13 +155,14 @@ impl TimingPanelState {
         let analysis = match native {
             Ok(files) if !files.is_empty() => TimingAnalysis::load_files(feature_dir, files),
             Ok(_) => TimingAnalysis::load(feature_dir),
-            Err(error) => TimingAnalysis {
-                feature_dir: feature_dir.to_path_buf(),
-                corners: Vec::new(),
-                paths: Vec::new(),
-                load_errors: vec![error.to_string()],
-                load_error: Some(error.to_string()),
-            },
+            Err(error) => {
+                let mut fallback = TimingAnalysis::load(feature_dir);
+                if fallback.paths.is_empty() {
+                    fallback.load_errors.push(error.to_string());
+                    fallback.load_error = Some(error.to_string());
+                }
+                fallback
+            }
         };
         let corner = analysis
             .paths
@@ -991,6 +992,10 @@ impl TimingPanelState {
     }
 }
 
+fn timing_may_take_focus(tab: super::AnalysisTab, user_selected: bool) -> bool {
+    !user_selected || tab == super::AnalysisTab::Timing
+}
+
 impl LoadedViewer {
     pub(super) fn refresh_timing(&mut self) {
         if let Some(timing) = &self.timing {
@@ -1017,15 +1022,17 @@ impl LoadedViewer {
             match receiver.try_recv() {
                 Ok(timing) => {
                     self.timing_loading = None;
-                    if timing.has_paths() {
+                    if timing.has_paths()
+                        && timing_may_take_focus(self.analysis_tab, self.analysis_tab_user_selected)
+                    {
                         self.analysis_tab = super::AnalysisTab::Timing;
-                    }
-                    if let Some(bbox) = timing.selected_bbox() {
-                        self.pending_focus = Some(PendingFocus {
-                            bbox: contextual_map_focus_bbox(bbox),
-                            select_shape_id: None,
-                            transition: FocusTransition::Immediate,
-                        });
+                        if let Some(bbox) = timing.selected_bbox() {
+                            self.pending_focus = Some(PendingFocus {
+                                bbox: contextual_map_focus_bbox(bbox),
+                                select_shape_id: None,
+                                transition: FocusTransition::Immediate,
+                            });
+                        }
                     }
                     self.timing = Some(timing);
                 }
@@ -1971,11 +1978,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clean_timing_panel_selects_the_tightest_path() {
+    fn timing_panel_falls_back_to_the_tightest_path_when_native_display_is_invalid() {
         use crate::app::tests::{temp_snapshot_dir, write_empty_snapshot};
 
         let directory = temp_snapshot_dir("clean_timing_panel");
         write_empty_snapshot(&directory, false);
+        let manifest_path = directory.join("geometry.manifest");
+        let mut manifest = std::fs::read_to_string(&manifest_path).unwrap();
+        manifest.push_str("\ndisplay.broken=broken.gdisplay\n");
+        std::fs::write(&manifest_path, manifest).unwrap();
+        std::fs::write(directory.join("broken.gdisplay"), b"broken").unwrap();
         let db = ChipViewDb::open(directory.join("geometry.manifest")).unwrap();
         let path = |id: &str, slack| {
             serde_json::json!({
@@ -2003,7 +2015,9 @@ mod tests {
         .unwrap();
 
         let state = TimingPanelState::load(&directory, &db);
+        assert!(crate::geometry_maps::assets(&manifest_path).is_err());
         assert!(state.has_paths());
+        assert!(state.analysis.load_error.is_none());
         assert_eq!(state.analysis.corners.len(), 1);
         assert_eq!(state.analysis.corners[0].path_count, 2);
         assert_eq!(state.analysis.corners[0].violation_count, 0);
@@ -2014,6 +2028,14 @@ mod tests {
         );
         drop(db);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn timing_completion_respects_the_selected_tab() {
+        use super::super::AnalysisTab;
+        assert!(timing_may_take_focus(AnalysisTab::Map, false));
+        assert!(timing_may_take_focus(AnalysisTab::Timing, true));
+        assert!(!timing_may_take_focus(AnalysisTab::Drc, true));
     }
 
     #[test]
