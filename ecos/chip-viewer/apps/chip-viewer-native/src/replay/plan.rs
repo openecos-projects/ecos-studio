@@ -101,7 +101,7 @@ impl StepPlan {
             let (mut kind, mut seconds) = if let Some(items) = &summaries {
                 items[i]
             } else {
-                let delta = recording.delta(i)?;
+                let delta = recording.scene_delta(i)?;
                 let clip = classify(&scene, &delta, frames, i);
                 scene.apply(delta).map_err(anyhow::Error::msg)?;
                 clip

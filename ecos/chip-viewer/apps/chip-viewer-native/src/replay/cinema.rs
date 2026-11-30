@@ -430,7 +430,7 @@ fn no_hard_macros(record: &Recording) -> bool {
     for index in 0..record.manifest.frames.len() {
         let before = scene.objects.clone();
         if record
-            .delta(index)
+            .scene_delta(index)
             .and_then(|delta| scene.apply(delta).map_err(anyhow::Error::msg))
             .is_err()
             || (index > 0 && scene.objects != before)
@@ -522,6 +522,18 @@ impl ReplayApp {
 mod tests {
     use super::*;
     use crate::replay::data::tests::Fixture;
+
+    #[test]
+    fn shared_native_macro_prevents_empty_macro_caption() {
+        let (_fixture, _, record) =
+            super::super::analysis::shared_scene_tests::shared_recording(chipgeom_format::Rect32 {
+                lx: 1,
+                ly: 2,
+                hx: 7,
+                hy: 8,
+            });
+        assert!(!no_hard_macros(&record));
+    }
 
     #[test]
     fn cinema_keeps_all_analysis_views_in_stable_order_with_stage_pacing() {

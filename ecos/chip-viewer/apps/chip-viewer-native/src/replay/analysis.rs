@@ -1146,4 +1146,4 @@ mod routed_validation;
 
 #[cfg(test)]
 #[path = "shared_scene_tests.rs"]
-mod shared_scene_tests;
+pub(super) mod shared_scene_tests;

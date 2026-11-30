@@ -486,6 +486,29 @@ impl Recording {
         self.seek_frame_if(target, || true)
     }
 
+    pub(super) fn scene_delta(&self, index: usize) -> Result<Delta> {
+        let mut delta = self.delta(index)?;
+        if delta.checkpoint
+            && delta.upsert.is_empty()
+            && self.manifest.geometry_detail.as_deref() == Some("shared_geometry")
+        {
+            if self.shared_scene.borrow().is_none() {
+                let path = self
+                    .final_geometry_path()?
+                    .context("Missing shared geometry")?;
+                let objects = super::shared_scene::hydrate(&chip_view_db::ChipViewDb::open(path)?)?;
+                *self.shared_scene.borrow_mut() = Some(objects);
+            }
+            delta.upsert = self
+                .shared_scene
+                .borrow()
+                .as_ref()
+                .context("Missing shared scene")?
+                .clone();
+        }
+        Ok(delta)
+    }
+
     pub fn seek_frame_if(&mut self, target: usize, alive: impl Fn() -> bool) -> Result<()> {
         self.check_current()?;
         ensure!(target < self.manifest.frames.len(), "Missing Replay frame");
@@ -505,35 +528,10 @@ impl Recording {
         } else {
             (checkpoint, Scene::default())
         };
-        let shared = if self.manifest.geometry_detail.as_deref() == Some("shared_geometry") {
-            if self.shared_scene.borrow().is_none() {
-                ensure!(
-                    self.manifest.shared_geometry.is_some(),
-                    "Missing shared geometry reference"
-                );
-                let path = self
-                    .final_geometry_path()?
-                    .context("Missing shared geometry")?;
-                let objects = super::shared_scene::hydrate(&chip_view_db::ChipViewDb::open(path)?)?;
-                *self.shared_scene.borrow_mut() = Some(objects);
-            }
-            self.shared_scene.borrow().clone()
-        } else {
-            None
-        };
         for i in start..=target {
             ensure!(alive(), "Seek superseded");
-            let delta = self.delta(i)?;
-            let base = shared.as_ref().filter(|_| delta.upsert.is_empty());
-            let checkpoint = delta.checkpoint;
-            if let Some(objects) = base.filter(|_| !checkpoint) {
-                next.objects = objects.clone();
-            }
-            next.apply(delta).map_err(anyhow::Error::msg)?;
-            if let Some(objects) = base.filter(|_| checkpoint) {
-                // Bounds were validated once at hydration.
-                next.objects = objects.clone();
-            }
+            next.apply(self.scene_delta(i)?)
+                .map_err(anyhow::Error::msg)?;
         }
         self.scene = next;
         Ok(())

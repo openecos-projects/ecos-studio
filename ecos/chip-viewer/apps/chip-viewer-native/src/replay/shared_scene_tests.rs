@@ -130,7 +130,7 @@ fn snapshot(dir: &Path, die: Rect32) {
     fs::write(dir.join("geometry.manifest"),format!("schema_version=1\nshape_count={n}\nowner_count={n}\npayload_size=0\nmeta=meta\nshapes=shapes\nowners=owners\npayload=payload\nnames=names\nname_index=name_index\nsidmap=sidmap\nview=view\nlayers=layers\nmasters=masters\nconnectivity=connectivity\n")).unwrap();
 }
 
-fn shared_recording(die: Rect32) -> (Fixture, std::path::PathBuf, Recording) {
+pub(in crate::replay) fn shared_recording(die: Rect32) -> (Fixture, std::path::PathBuf, Recording) {
     let f = Fixture::new();
     let dir = f.0.join("step/output/geometry");
     fs::create_dir_all(&dir).unwrap();
@@ -251,4 +251,40 @@ fn shared_static_frames_restore_one_native_scene_and_resolve_analysis() {
     assert_eq!(result.missing, 0);
     assert_eq!(result.boxes, vec![[1, 2, 7, 8]; 4]);
     assert_eq!(result.points, vec![Some([4, 5])]);
+}
+
+#[test]
+fn shared_checkpoint_mutations_survive_empty_non_checkpoint_frames() {
+    let (_fixture, attempt, mut record) = shared_recording(Rect32 {
+        lx: 1,
+        ly: 2,
+        hx: 7,
+        hy: 8,
+    });
+    record.manifest.frames[0].phase = "initial_working_state".into();
+    record.manifest.frames[1].phase = "after_legalization".into();
+    record.manifest.frames[2].checkpoint = false;
+    fs::write(
+        attempt.join("frames/1.json"),
+        json!({
+            "sequence":1,"base_revision":0,"checkpoint":false,"upsert":{},
+            "translate":{"inst:U1":[10,20]},"remove":["core"]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        attempt.join("frames/2.json"),
+        json!({
+            "sequence":2,"base_revision":1,"checkpoint":false,"upsert":{},"remove":[]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    record.seek_frame(2).unwrap();
+    assert_eq!(record.scene.objects["inst:U1"].bbox, [11, 22, 17, 28]);
+    assert!(!record.scene.objects.contains_key("core"));
+    let plan = crate::replay::plan::StepPlan::build(&record, 0).unwrap();
+    assert_eq!(plan.clips[1].kind, crate::replay::plan::Kind::Motion);
+    assert_eq!(plan.clips[2].kind, crate::replay::plan::Kind::Hold);
 }
