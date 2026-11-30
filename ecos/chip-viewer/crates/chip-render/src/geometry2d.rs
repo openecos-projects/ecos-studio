@@ -107,7 +107,7 @@ impl GeometryPass {
 
     pub fn project(&self, geometry: ShapeGeometry) -> ScreenPrimitive {
         match geometry {
-            ShapeGeometry::Rect(rect) => {
+            ShapeGeometry::Rect(rect) | ShapeGeometry::Polygon { bbox: rect, .. } => {
                 let rect = Rect::from_min_max(
                     self.point(Point32 {
                         x: rect.lx,

@@ -276,8 +276,8 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         if let Some(priority) = &mut scene.priority_collector {
             priority.observe(shape.id, shape.bbox, *style);
         }
-        sink.begin_shape(shape.bbox, *geometry, *style);
-        let primitives = pass.draw(*geometry, style, &mut sink);
+        sink.begin_shape(shape.bbox, geometry.clone(), *style);
+        let primitives = pass.draw(geometry.clone(), style, &mut sink);
         sink.end_shape();
         if primitives == 0 {
             continue;
@@ -287,7 +287,7 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         if !sink.collect_labels() {
             continue;
         }
-        label_candidates.observe_visible(*geometry, *owner, &request.db, key);
+        label_candidates.observe_visible(geometry.clone(), *owner, &request.db, key);
     }
     if !is_current() {
         return None;

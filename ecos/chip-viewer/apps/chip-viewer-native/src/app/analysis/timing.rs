@@ -735,7 +735,15 @@ impl TimingPanelState {
                     egui::Color32::from_rgba_unmultiplied(8, 12, 18, 210),
                 );
                 let inner = egui::Stroke::new(1.25_f32, color);
-                if paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, outer) {
+                if paint_shape_overlay(
+                    painter,
+                    shape_geometry.clone(),
+                    world,
+                    canvas,
+                    zoom,
+                    pan,
+                    outer,
+                ) {
                     drawn += 1;
                 }
                 paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, inner);
@@ -757,8 +765,15 @@ impl TimingPanelState {
                         egui::Color32::from_rgba_unmultiplied(8, 12, 18, 220),
                     );
                     let inner = egui::Stroke::new(1.5_f32, clock_color);
-                    if paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, outer)
-                    {
+                    if paint_shape_overlay(
+                        painter,
+                        shape_geometry.clone(),
+                        world,
+                        canvas,
+                        zoom,
+                        pan,
+                        outer,
+                    ) {
                         drawn += 1;
                     }
                     paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, inner);
@@ -825,7 +840,7 @@ impl TimingPanelState {
                     let shape_geometry = db.shape_geometry(shape);
                     paint_shape_overlay(
                         painter,
-                        shape_geometry,
+                        shape_geometry.clone(),
                         world,
                         canvas,
                         zoom,

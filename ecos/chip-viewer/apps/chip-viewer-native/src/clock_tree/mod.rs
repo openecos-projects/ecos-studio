@@ -174,6 +174,11 @@ impl ClockTreePanel {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn snapshot_db(&self) -> &ChipViewDb {
+        &self.db
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.open
     }

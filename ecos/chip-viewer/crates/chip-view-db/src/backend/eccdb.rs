@@ -13,7 +13,7 @@ use eccdb_reader::{EccdbFile, PodTableView};
 use super::{
     eccdb_catalog::Catalog,
     eccdb_instancing::InstanceIndex,
-    eccdb_owners::{project_owners, Owners},
+    eccdb_owners::{project_owners, OwnerVariant, Owners},
     eccdb_packs::{self, Overview},
     ChipViewBackend, LayerRange,
 };
@@ -98,10 +98,6 @@ impl EccdbBackend {
             });
             next = end;
         }
-        anyhow::ensure!(
-            u64::from(render.owners.count) * 3 <= u64::from(u32::MAX),
-            "Binary v3 render owner table exceeds viewer owner index width"
-        );
         let catalog = Catalog::read(&file, symbols)?;
         let overview = eccdb_packs::overview(&file)?;
         let drc = eccdb_packs::drc(&file, &catalog.nets)?;
@@ -154,15 +150,26 @@ impl EccdbBackend {
         PodTableView::new(bytes, table).expect("validated render table")
     }
 
+    fn projected_owners(&self) -> &Owners {
+        self.owners.get_or_init(|| {
+            project_owners(
+                &self.file,
+                self.table(self.render.owners),
+                self.table(self.render.shapes),
+            )
+        })
+    }
+
     fn project_shape(&self, layer: u16, index: usize, row: &RenderShapePod) -> ShapeRecord {
-        let mut owner_index = row.owner_index;
-        if owner_index >= self.render.owners.count {
-            owner_index = u32::MAX;
-        } else if row.kind() == 4 {
-            owner_index += self.render.owners.count;
-        } else if row.owner_type() == 7 && row.category_index() == 3 {
-            owner_index += 2 * self.render.owners.count;
-        }
+        let owner_index = if row.owner_index >= self.render.owners.count {
+            u32::MAX
+        } else {
+            let variant = OwnerVariant::for_shape(row);
+            match variant {
+                OwnerVariant::Base => row.owner_index,
+                _ => self.projected_owners().index(row.owner_index, variant),
+            }
+        };
         ShapeRecord {
             // Via boxes can share a source shape ID. Assign one stable
             // viewer ID to each render record so each box remains addressable.
@@ -171,6 +178,7 @@ impl EccdbBackend {
             kind: match row.kind() {
                 1 => ShapeKind::Line,
                 2 => ShapeKind::Point,
+                3 => ShapeKind::Polygon,
                 _ => ShapeKind::Rect,
             } as u8,
             state: ShapeState::Alive as u8,
@@ -249,15 +257,10 @@ impl ChipViewBackend for EccdbBackend {
         })
     }
     fn owners(&self) -> &[OwnerRef] {
-        &self
-            .owners
-            .get_or_init(|| project_owners(&self.file, self.table(self.render.owners)))
-            .records
+        &self.projected_owners().records
     }
     fn owner_names(&self) -> OwnerNames<'_> {
-        let owners = self
-            .owners
-            .get_or_init(|| project_owners(&self.file, self.table(self.render.owners)));
+        let owners = self.projected_owners();
         OwnerNames::new(&owners.names, &owners.strings)
     }
     fn shape_geometry(&self) -> ShapeGeometryView<'_> {
@@ -408,6 +411,28 @@ impl ShapeGeometryProvider for EccdbBackend {
                     },
                     flags: shape.flags.into(),
                 });
+            }
+        }
+        if shape.kind == ShapeKind::Polygon as u8 {
+            let points = self.table::<PointPod>(self.render.points);
+            if let Some(vertices) = points
+                .subrange(
+                    shape.payload_offset as u32,
+                    (shape.payload_offset >> 32) as u32,
+                )
+                .ok()
+                .filter(|vertices| vertices.len() >= 3)
+            {
+                return ShapeGeometry::Polygon {
+                    bbox: shape.bbox,
+                    vertices: vertices
+                        .iter()
+                        .map(|point| Point32 {
+                            x: point.x,
+                            y: point.y,
+                        })
+                        .collect(),
+                };
             }
         }
         ShapeGeometry::Rect(shape.bbox)

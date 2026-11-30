@@ -82,7 +82,7 @@ pub(in crate::app::cpu_scene) fn build_command_stream(
             let consumed_at = Instant::now();
             for (bbox, geometry, style) in commands.records {
                 if let Some(model) = &mut retained {
-                    if !model.push(bbox, geometry, style, &[]) {
+                    if !model.push(bbox, geometry.clone(), style, &[]) {
                         retained = None;
                     }
                 }

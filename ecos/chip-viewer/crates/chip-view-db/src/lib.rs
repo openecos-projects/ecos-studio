@@ -1299,7 +1299,10 @@ fn saturating_square_u64(value: i64) -> u64 {
 }
 
 fn is_pickable_shape_kind(kind: u8) -> bool {
-    kind == ShapeKind::Rect as u8 || kind == ShapeKind::Line as u8 || kind == ShapeKind::Point as u8
+    kind == ShapeKind::Rect as u8
+        || kind == ShapeKind::Line as u8
+        || kind == ShapeKind::Point as u8
+        || kind == ShapeKind::Polygon as u8
 }
 
 pub(crate) fn rect_envelope(rect: Rect32) -> AABB<[i64; 2]> {

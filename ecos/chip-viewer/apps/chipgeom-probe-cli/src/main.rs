@@ -1109,6 +1109,10 @@ fn shape_geometry_json(geometry: ShapeGeometry) -> Value {
             "kind": "rect",
             "rect": bbox_json(rect),
         }),
+        ShapeGeometry::Polygon { vertices, .. } => json!({
+            "kind": "polygon",
+            "vertices": vertices.iter().copied().map(point_json).collect::<Vec<_>>(),
+        }),
         ShapeGeometry::Line(line) => json!({
             "kind": "line",
             "begin": point_json(line.begin),
@@ -1131,6 +1135,13 @@ fn print_shape_geometry_text(shape_id: ShapeId, geometry: ShapeGeometry) {
             "shape.{}.geometry=rect {} {} {} {}",
             shape_id, rect.lx, rect.ly, rect.hx, rect.hy
         ),
+        ShapeGeometry::Polygon { vertices, .. } => {
+            print!("shape.{shape_id}.geometry=polygon");
+            for point in vertices.iter() {
+                print!(" {} {}", point.x, point.y);
+            }
+            println!();
+        }
         ShapeGeometry::Line(line) => println!(
             "shape.{}.geometry=line {} {} {} {} {} {}",
             shape_id, line.begin.x, line.begin.y, line.end.x, line.end.y, line.width, line.flags
@@ -1563,6 +1574,7 @@ fn shape_kind_label(kind: u8) -> &'static str {
         value if value == ShapeKind::Point as u8 => "point",
         value if value == ShapeKind::Line as u8 => "line",
         value if value == ShapeKind::Rect as u8 => "rect",
+        value if value == ShapeKind::Polygon as u8 => "polygon",
         _ => "unknown",
     }
 }

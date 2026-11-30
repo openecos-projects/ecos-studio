@@ -205,7 +205,7 @@ fn drc_json_parser_extracts_violations_and_counts() {
     assert_eq!(violations[0].nets, vec!["clk"]);
     assert_eq!(violations[0].insts, vec!["u0"]);
     assert_eq!(counts["MetalShort"].total_count, 2);
-    assert_eq!(counts["MetalShort"].layer_counts["MET1"], 2);
+    assert_eq!(counts["MetalShort"].layer_counts["met1"], 2);
 }
 
 #[test]
@@ -230,10 +230,10 @@ fn drc_statis_csv_parser_extracts_type_layer_counts() {
     );
 
     assert_eq!(counts["MetalShort"].total_count, 5);
-    assert_eq!(counts["MetalShort"].layer_counts["MET1"], 2);
-    assert_eq!(counts["MetalShort"].layer_counts["MET2"], 3);
+    assert_eq!(counts["MetalShort"].layer_counts["met1"], 2);
+    assert_eq!(counts["MetalShort"].layer_counts["met2"], 3);
     assert_eq!(counts["Spacing"].total_count, 1);
-    assert_eq!(counts["Spacing"].layer_counts["VIA1"], 1);
+    assert_eq!(counts["Spacing"].layer_counts["via1"], 1);
     assert!(!counts.contains_key("total"));
 }
 

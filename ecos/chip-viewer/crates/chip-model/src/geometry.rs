@@ -48,6 +48,7 @@ pub enum ShapeKind {
     Point = 1,
     Line = 2,
     Rect = 3,
+    Polygon = 4,
 }
 
 #[repr(u8)]
@@ -259,11 +260,15 @@ impl OwnerLocalInfo {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShapeGeometry {
     Rect(Rect32),
     Line(LinePayload),
     Point(PointPayload),
+    Polygon {
+        bbox: Rect32,
+        vertices: std::sync::Arc<[Point32]>,
+    },
 }
 
 /// Borrowed name directory and its UTF-8 storage.

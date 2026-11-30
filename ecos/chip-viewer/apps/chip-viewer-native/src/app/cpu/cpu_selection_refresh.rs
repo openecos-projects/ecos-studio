@@ -73,7 +73,7 @@ pub(in crate::app::cpu_scene) fn promoted(request: &SceneRequest) -> ShapeLabelC
             continue;
         };
         let geometry = request.db.shape_geometry(shape);
-        if pass.draw(geometry, &style, &mut sink) == 0 {
+        if pass.draw(geometry.clone(), &style, &mut sink) == 0 {
             continue;
         }
         if let Some(label) = shape_label_candidate(

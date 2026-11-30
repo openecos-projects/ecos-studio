@@ -143,7 +143,7 @@ impl AnalysisData {
         } else {
             paths.discover_maps(native_error)
         };
-        let embedded_drc = match db.and_then(ChipViewDb::drc_source) {
+        let embedded_drc = match db.filter(|_| paths.drc_data.is_none()).and_then(ChipViewDb::drc_source) {
             Some(DrcSource::Violations(violations)) => Some(violations),
             _ => None,
         };
@@ -197,7 +197,9 @@ impl AnalysisLoader {
 }
 
 impl LoadedViewer {
-    pub(super) fn refresh_display_data(&mut self) {
+    pub(super) fn reload_snapshot_analysis(&mut self) {
+        self.clock_tree = crate::clock_tree::ClockTreePanel::new(Arc::clone(&self.db));
+        self.selected_drc = None;
         (self.analysis_loader, self.analysis_load_error) = self.analysis_paths.start_for(&self.db);
         self.map_loading = None;
         self.active_heatmap = None;
@@ -207,6 +209,9 @@ impl LoadedViewer {
         self.antenna_overlay = None;
         self.lvs_analysis = None;
         self.refresh_timing();
+        if !self.analysis_tab_user_selected && self.analysis_tab != AnalysisTab::Timing {
+            self.analysis_tab = self.default_analysis_tab();
+        }
     }
 
     pub(super) fn poll_analysis(&mut self, ctx: &egui::Context) {

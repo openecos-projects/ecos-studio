@@ -324,7 +324,7 @@ fn world_source_full_commands_and_counts_match_production_ordered_stream() {
                 continue;
             };
             let geometry = base.db.shape_geometry(shape);
-            assert!(capture.push(shape.bbox, geometry, style));
+            assert!(capture.push(shape.bbox, geometry.clone(), style));
             source_records.push((shape.bbox, geometry, style));
         }
     }

@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use chip_model::{DrcSource, OwnerType, Point32, QueryPrefixLimits, Rect32};
+use chip_model::{
+    DrcSource, OwnerType, Point32, QueryPrefixLimits, Rect32, ShapeGeometry, ShapeKind,
+};
 use chip_view_db::{ChipViewBackend, ChipViewDb, EccdbBackend};
 use eccdb_format::{BinaryCodec, RenderDrawingCategory};
 
@@ -136,4 +138,52 @@ fn instance_geometry_stays_out_of_base_shapes_and_expands_in_viewport() {
         })
         .unwrap();
     assert_eq!(via, [(7, rect(4, 9, 6, 11))]);
+}
+
+#[test]
+fn binary_v3_preserves_polygon_vertices() {
+    let fixture = bundle::bundle(BinaryCodec::None);
+    let db = ChipViewDb::open_eccdb(fixture.path()).unwrap();
+    let shape = db.find_shape(3).unwrap();
+    assert_eq!(shape.kind, ShapeKind::Polygon as u8);
+    assert_eq!(
+        db.shape_geometry(shape),
+        ShapeGeometry::Polygon {
+            bbox: rect(10, 10, 20, 20),
+            vertices: [
+                Point32 { x: 10, y: 10 },
+                Point32 { x: 20, y: 10 },
+                Point32 { x: 20, y: 14 },
+                Point32 { x: 14, y: 14 },
+                Point32 { x: 14, y: 20 },
+                Point32 { x: 10, y: 20 },
+            ]
+            .into(),
+        }
+    );
+}
+
+#[test]
+fn binary_v3_projects_only_used_owner_variants() {
+    let plain = bundle::bundle(BinaryCodec::None);
+    let db = ChipViewDb::open_eccdb(plain.path()).unwrap();
+    let stats = db.stats();
+    assert_eq!((stats.owner_count, stats.name_count), (2, 2));
+
+    let variants = bundle::owner_variants_bundle();
+    let db = ChipViewDb::open_eccdb(variants.path()).unwrap();
+    let stats = db.stats();
+    assert_eq!((stats.owner_count, stats.name_count), (3, 3));
+    for (shape_id, kind, name) in [
+        (1, OwnerType::InstanceHalo, "spacing"),
+        (2, OwnerType::NetWireSegment, "top"),
+        (3, OwnerType::NetWireSegment, "top"),
+        (4, OwnerType::Via, "top"),
+    ] {
+        let owner = db
+            .owner_for_shape(db.find_shape(shape_id).unwrap())
+            .unwrap();
+        assert_eq!(OwnerType::from_raw(owner.owner_type), Some(kind));
+        assert_eq!(db.owner_name(owner), Some(name));
+    }
 }

@@ -92,7 +92,7 @@ fn retained_camera_reprojection_cost() {
             let geometry = db.shape_geometry(shape);
             let start = source.rectangles.len();
             source.supported = true;
-            pass.draw(geometry, &style, &mut source);
+            pass.draw(geometry.clone(), &style, &mut source);
             shapes.push(RetainedShape {
                 bbox: shape.bbox,
                 geometry,
@@ -116,7 +116,7 @@ fn retained_camera_reprojection_cost() {
                 for shape in &shapes {
                     current.reset();
                     if shape.bbox.intersects(target) {
-                        pass.draw(shape.geometry, &shape.style, &mut current);
+                        pass.draw(shape.geometry.clone(), &shape.style, &mut current);
                     }
                     let old = &source.rectangles[shape.source.clone()];
                     unchanged += usize::from(
@@ -180,15 +180,15 @@ fn check_regions(
     let mut commands = Commands::default();
     for shape in shapes {
         commands.0.clear();
-        pass.draw(shape.geometry, &shape.style, &mut commands);
-        assert!(model.push(shape.bbox, shape.geometry, shape.style, &commands.0));
+        pass.draw(shape.geometry.clone(), &shape.style, &mut commands);
+        assert!(model.push(shape.bbox, shape.geometry.clone(), shape.style, &commands.0));
     }
     let mut renderer = std::env::var_os("ECOS_RETAINED_PIXEL_ORACLE")
         .map(|_| coverage_blend_tests::renderer().expect("required llvmpipe context"));
     let source = renderer.as_mut().map(|renderer| {
         commands.0.clear();
         for shape in shapes {
-            pass.draw(shape.geometry, &shape.style, &mut commands);
+            pass.draw(shape.geometry.clone(), &shape.style, &mut commands);
         }
         let source_meshes = meshes(
             &fixture,
@@ -239,7 +239,7 @@ fn check_regions(
                 let pass = chip_render::geometry2d::GeometryPass::new(world, canvas, zoom, pan);
                 for shape in shapes {
                     if shape.bbox.intersects(key.viewport) {
-                        pass.draw(shape.geometry, &shape.style, &mut commands);
+                        pass.draw(shape.geometry.clone(), &shape.style, &mut commands);
                     }
                 }
                 let mut current = fixture.request(zoom, 1.0);

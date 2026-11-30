@@ -10,7 +10,24 @@ use fixture::{rect, Chunk, Sections};
 pub use fixture::TestFile;
 
 pub fn bundle(codec: BinaryCodec) -> TestFile {
-    let mut chunks = fixture::fixture();
+    build_bundle(codec, fixture::fixture(), false)
+}
+
+#[allow(dead_code)]
+pub fn analysis_bundle(drc_type: Option<u32>, clock_x: i32) -> TestFile {
+    build_bundle(
+        BinaryCodec::None,
+        fixture::fixture_with_analysis("MET1", drc_type, clock_x),
+        false,
+    )
+}
+
+#[allow(dead_code)]
+pub fn owner_variants_bundle() -> TestFile {
+    build_bundle(BinaryCodec::None, fixture::fixture(), true)
+}
+
+fn build_bundle(codec: BinaryCodec, mut chunks: Vec<Chunk>, owner_variants: bool) -> TestFile {
     let mut global = DesignGlobalPod::zeroed();
     global.design_name_sym = 1;
     global.dbu_per_micron = 1000;
@@ -210,12 +227,35 @@ pub fn bundle(codec: BinaryCodec) -> TestFile {
         payload_or_aux: 0,
     };
     let shapes = section.table(&[
-        shape(80, rect(30, 40, 40, 50), 7, 0, 1),
+        shape(
+            80,
+            rect(30, 40, 40, 50),
+            7,
+            0,
+            if owner_variants { 3 } else { 1 },
+        ),
         shape(91, rect(-100_000, -100_000, 0, 0), 2, 1, 4),
-        shape(92, rect(10, 10, 20, 20), 2, 1, 4),
-        shape(93, rect(30, 30, 100_000, 100_000), 2, 1, 4),
+        RenderShapePod {
+            packed_meta: 3 | (2 << 3) | (4 << 8),
+            payload_or_aux: 6 << 32,
+            ..shape(92, rect(10, 10, 20, 20), 2, 1, 4)
+        },
+        RenderShapePod {
+            packed_meta: (if owner_variants { 4 } else { 0 }) | (2 << 3) | (4 << 8),
+            ..shape(93, rect(30, 30, 100_000, 100_000), 2, 1, 4)
+        },
     ]);
-    let points = section.table::<PointPod>(&[]);
+    let points = section.strided(
+        &[
+            PointPod { x: 10, y: 10 },
+            PointPod { x: 20, y: 10 },
+            PointPod { x: 20, y: 14 },
+            PointPod { x: 14, y: 14 },
+            PointPod { x: 14, y: 20 },
+            PointPod { x: 10, y: 20 },
+        ],
+        8,
+    );
     let owners = section.table(&[
         RenderOwnerPod {
             entity_id: 81,

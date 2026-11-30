@@ -103,7 +103,7 @@ pub struct GridMetadata {
     pub layer_names: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct ConnectivityMetadata {
     pub net_name: String,
     pub net_kind: String,
@@ -113,13 +113,13 @@ pub struct ConnectivityMetadata {
     pub master_name: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct NetMetadata {
     pub name: String,
     pub kind: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct BusMetadata {
     pub name: String,
     pub bus_type: String,
@@ -131,7 +131,7 @@ pub struct BusMetadata {
     pub pin_names: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct GroupMetadata {
     pub name: String,
     pub region_name: String,

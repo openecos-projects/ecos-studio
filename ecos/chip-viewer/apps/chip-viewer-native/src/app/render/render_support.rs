@@ -1466,7 +1466,7 @@ pub(super) fn shape_screen_primitive(
     pan: egui::Vec2,
 ) -> ScreenShapePrimitive {
     match geometry {
-        ShapeGeometry::Rect(rect) => {
+        ShapeGeometry::Rect(rect) | ShapeGeometry::Polygon { bbox: rect, .. } => {
             ScreenShapePrimitive::Rect(shape_screen_rect(rect, world, canvas, zoom, pan))
         }
         ShapeGeometry::Line(line) => {
@@ -1614,7 +1614,7 @@ pub(super) fn paint_clock_tree_highlight_overlay(
     role: clock_tree::ClockTreeHighlightRole,
 ) -> bool {
     let (outer, inner) = clock_tree_highlight_strokes(role);
-    paint_shape_overlay(painter, geometry, world, canvas, zoom, pan, outer)
+    paint_shape_overlay(painter, geometry.clone(), world, canvas, zoom, pan, outer)
         | paint_shape_overlay(painter, geometry, world, canvas, zoom, pan, inner)
 }
 
@@ -1628,7 +1628,7 @@ pub(super) fn paint_search_highlight_overlay(
 ) -> bool {
     let outer = paint_shape_overlay(
         painter,
-        geometry,
+        geometry.clone(),
         world,
         canvas,
         zoom,
@@ -3582,7 +3582,7 @@ pub(super) fn overlay_shape_ids(
 
 pub(super) fn shape_xy_rect(geometry: ShapeGeometry) -> Option<Rect32> {
     match geometry {
-        ShapeGeometry::Rect(rect) => Some(rect),
+        ShapeGeometry::Rect(rect) | ShapeGeometry::Polygon { bbox: rect, .. } => Some(rect),
         ShapeGeometry::Line(line) => {
             let width = line.width.abs().max(80);
             let half = (width / 2).max(40);

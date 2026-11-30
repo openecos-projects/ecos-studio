@@ -196,7 +196,10 @@ pub(super) fn parse_drc_json_text(
             for (layer, layer_node) in layers {
                 let layer_count = json_usize(layer_node.get("number")).unwrap_or(0);
                 if layer_count > 0 {
-                    type_counts.layer_counts.insert(layer.clone(), layer_count);
+                    *type_counts
+                        .layer_counts
+                        .entry(layer.to_ascii_lowercase())
+                        .or_default() += layer_count;
                 }
                 if let Some(list) = layer_node.get("list").and_then(|node| node.as_array()) {
                     for item in list {
@@ -273,7 +276,10 @@ pub(super) fn parse_drc_statis_csv(text: &str) -> BTreeMap<String, DrcTypeCounts
             if header.eq_ignore_ascii_case("total") {
                 type_counts.total_count = value;
             } else if value > 0 {
-                type_counts.layer_counts.insert(header.clone(), value);
+                *type_counts
+                    .layer_counts
+                    .entry(header.to_ascii_lowercase())
+                    .or_default() += value;
             }
         }
         if type_counts.total_count == 0 {
