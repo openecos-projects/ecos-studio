@@ -150,7 +150,6 @@ impl ReplayApp {
             self.clock_overlay = Default::default();
             self.clock_tree_error.clear();
             self.clock_tree_attempted = false;
-            self.checklist = None;
             self.maps = ReplayMaps::default();
             self.log = Default::default();
             self.recording = None;
@@ -246,16 +245,6 @@ impl ReplayApp {
     fn refresh_complete_state(&mut self) {
         let step = self.step;
         let completion_node = self.completion_node_selected;
-        if self.error.is_empty() && self.checklist.is_none() {
-            self.checklist = self.recording.as_ref().map(|recording| {
-                crate::replay::checklist::Checklist::from_recording(
-                    recording,
-                    &self.catalog.workspace,
-                    &self.catalog.steps[step].name,
-                )
-                .map_err(|error| error.to_string())
-            });
-        }
         if let Some(recording) = &self.recording {
             self.analysis.resolve(&recording.scene);
         }

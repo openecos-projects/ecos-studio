@@ -482,6 +482,7 @@ impl Recording {
     }
 
     /// Restore by identity, including distinct samples with equal timestamps.
+    #[cfg(test)]
     pub fn seek_frame(&mut self, target: usize) -> Result<()> {
         self.seek_frame_if(target, || true)
     }
