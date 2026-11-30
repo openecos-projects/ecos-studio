@@ -3,16 +3,32 @@ use crate::replay::data::{read, within, Recording};
 use serde_json::{json, Value};
 use std::{path::Path, sync::mpsc};
 
-pub fn prepare(workspace: &Path, manifest: &Path, step: &str) -> mpsc::Receiver<Vec<Value>> {
+pub fn prepare(
+    workspace: &Path,
+    manifest: &Path,
+    step: &str,
+    attempt: &str,
+) -> mpsc::Receiver<Vec<Value>> {
     let (sender, receiver) = mpsc::channel();
     let workspace = workspace.to_owned();
     let manifest = manifest.to_owned();
     let step = step.to_owned();
+    let attempt = attempt.to_owned();
     std::thread::spawn(move || {
         let result = (|| -> anyhow::Result<Vec<Value>> {
+            anyhow::ensure!(
+                !step.is_empty() && !step.contains(['/', '\\']) && !step.contains(".."),
+                "Invalid Replay step name"
+            );
             let record = Recording::open(&workspace, &manifest)?;
+            anyhow::ensure!(
+                record.manifest.attempt_id == attempt,
+                "Replay attempt changed"
+            );
             let mut metrics = record.manifest.result_metrics.clone();
-            let files = if record.manifest.result_feature_files.is_empty() {
+            let legacy =
+                !record.manifest.results_frozen && record.manifest.result_feature_files.is_empty();
+            let files = if legacy {
                 let owner = record
                     .current_pointer()
                     .ancestors()
@@ -31,17 +47,16 @@ pub fn prepare(workspace: &Path, manifest: &Path, step: &str) -> mpsc::Receiver<
                     .collect::<anyhow::Result<Vec<_>>>()?
             };
             for path in files {
-                if record.manifest.result_feature_files.is_empty() {
+                if legacy {
                     let started = record
                         .manifest
                         .capture_started_fs_ns
                         .or(record.manifest.started_at_unix_ns);
-                    let modified = path
-                        .metadata()?
-                        .modified()?
-                        .duration_since(std::time::UNIX_EPOCH)?
-                        .as_nanos();
-                    if started.is_none_or(|start| modified < u128::from(start)) {
+                    let modified = path.metadata()?.modified()?;
+                    let published = manifest.metadata()?.modified()?;
+                    let stamp = modified.duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+                    if modified > published || started.is_none_or(|start| stamp < u128::from(start))
+                    {
                         continue;
                     }
                 }
@@ -263,6 +278,62 @@ pub fn select(step: &str, metrics: &[Value]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_feature_reports_require_the_expected_attempt_and_capture_window() {
+        use crate::replay::data::tests::Fixture;
+        use std::{
+            fs,
+            time::{Duration, UNIX_EPOCH},
+        };
+
+        let fixture = Fixture::new();
+        let manifest = "step/output/geometry/replay/attempts/a/manifest.json";
+        let pointer = "step/output/geometry/replay/manifest.json";
+        fs::create_dir_all(fixture.0.join(manifest).parent().unwrap()).unwrap();
+        fs::create_dir_all(fixture.0.join("step/feature")).unwrap();
+        fs::copy(fixture.0.join("manifest.json"), fixture.0.join(pointer)).unwrap();
+        let mut contents: Value = read(&fixture.0.join("attempts/a/manifest.json")).unwrap();
+        contents["capture_started_fs_ns"] = json!(10_000_000_000u64);
+        let feature = "step/feature/preFloorplan.db.json";
+        fixture.write(feature, json!({"Design Layout":{"die_area":37}}));
+        let stamp = |name: &str, time: u64| {
+            fs::File::options()
+                .write(true)
+                .open(fixture.0.join(name))
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(time))
+                .unwrap();
+        };
+        let metrics = |step, attempt| {
+            prepare(&fixture.0, &fixture.0.join(manifest), step, attempt)
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+        };
+        fixture.write(manifest, contents.clone());
+        stamp(manifest, 20);
+        stamp(feature, 15);
+        assert_eq!(metrics("preFloorplan", "a")[0]["value"], 37.0);
+        assert!(metrics("preFloorplan", "b").is_empty());
+        for name in [
+            "../preFloorplan",
+            "dir/preFloorplan",
+            "dir\\preFloorplan",
+            "a..b",
+        ] {
+            assert!(metrics(name, "a").is_empty());
+        }
+        for time in [9, 21] {
+            stamp(feature, time);
+            assert!(metrics("preFloorplan", "a").is_empty());
+        }
+
+        contents["results_frozen"] = json!(true);
+        fixture.write(manifest, contents);
+        stamp(manifest, 20);
+        stamp(feature, 15);
+        assert!(metrics("preFloorplan", "a").is_empty());
+    }
+
     #[test]
     fn sta_and_route_do_not_pick_generic_primary_clock_area() {
         let metrics = vec![

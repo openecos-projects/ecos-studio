@@ -38,7 +38,12 @@ impl ReplayApp {
             };
             state.metrics = crate::replay::step_metrics::select(step_name, source);
             state.receiver = self.catalog.steps[self.step].manifest.as_ref().map(|path| {
-                crate::replay::step_metrics::prepare(&self.catalog.workspace, path, step_name)
+                crate::replay::step_metrics::prepare(
+                    &self.catalog.workspace,
+                    path,
+                    step_name,
+                    &record.manifest.attempt_id,
+                )
             });
         }
         if let Some(receiver) = &state.receiver {
