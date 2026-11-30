@@ -91,7 +91,10 @@ impl RcxOverlay {
         painter: &Painter,
         project: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
         view: usize,
-        values: &[chipgeom_format::replay_analysis::Item],
+        (values, cap_range): (
+            &[chipgeom_format::replay_analysis::Item],
+            Option<(f64, f64)>,
+        ),
         progress: f32,
         selected: Option<usize>,
     ) {
@@ -102,18 +105,14 @@ impl RcxOverlay {
             || window(progress, nets.len()),
             |i| i..i.saturating_add(1).min(nets.len()),
         );
-        let maximum = values
-            .iter()
-            .filter_map(|i| i.value)
-            .fold(0.0, f64::max)
-            .max(f64::EPSILON);
-        for i in range.clone() {
-            let fraction = (values[i].value.unwrap_or(0.0) / maximum).clamp(0.0, 1.0) as f32;
-            let color = Color32::from_rgb(
-                (80.0 + 175.0 * fraction) as u8,
-                (210.0 - 140.0 * fraction) as u8,
-                150,
-            );
+        let (minimum, maximum) = cap_range.unwrap_or_default();
+        let span = (maximum - minimum).max(f64::EPSILON);
+        let leading = range.end - range.len().div_ceil(8);
+        let sweep = selected.is_none() && progress < 0.99;
+        for i in range {
+            let fraction =
+                ((values[i].value.unwrap_or(minimum) - minimum) / span).clamp(0.0, 1.0) as f32;
+            let color = cap_color(fraction);
             let fade = if selected.is_some() {
                 1.0
             } else {
@@ -137,11 +136,34 @@ impl RcxOverlay {
                     project(a[0], a[1], Some(layer)),
                     project(z[0], z[1], Some(layer)),
                 ) {
+                    if sweep && i >= leading {
+                        let glow = Color32::from_rgba_unmultiplied(120, 245, 255, 85);
+                        painter.line_segment([a, b], Stroke::new(3.2, glow.gamma_multiply(fade)));
+                    }
                     painter.line_segment([a, b], Stroke::new(1.8, color));
                 }
             }
         }
     }
+}
+
+pub(super) fn cap_range(view: &chipgeom_format::replay_analysis::View) -> Option<(f64, f64)> {
+    if view.kind != "rcx" {
+        return None;
+    }
+    let mut values = view.items.iter().filter_map(|item| item.value);
+    let first = values.next()?;
+    Some(values.fold((first, first), |(min, max), value| {
+        (min.min(value), max.max(value))
+    }))
+}
+
+pub(super) fn cap_color(fraction: f32) -> Color32 {
+    Color32::from_rgb(
+        (80.0 + 175.0 * fraction) as u8,
+        (210.0 - 140.0 * fraction) as u8,
+        150,
+    )
 }
 
 // SPEF names can carry repeated escaping of hierarchy/bus punctuation. Resolve
@@ -257,7 +279,7 @@ mod tests {
                         ))
                     },
                     0,
-                    &values,
+                    (&values, None),
                     1.0,
                     None,
                 )

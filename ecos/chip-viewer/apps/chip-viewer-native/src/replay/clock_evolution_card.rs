@@ -67,6 +67,15 @@ fn timing_text(value: Option<f64>) -> String {
     value.map_or_else(|| "—".into(), |v| format!("{v:.3}"))
 }
 
+fn skew_delta(delta: f64) -> egui::Label {
+    egui::Label::new(
+        RichText::new(format!("Δ {delta:+.2}"))
+            .size(9.0)
+            .monospace(),
+    )
+    .wrap_mode(egui::TextWrapMode::Extend)
+}
+
 fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) {
     egui::Grid::new("clock_evolution_metrics")
         .spacing(vec2(7.0, 4.0))
@@ -138,13 +147,9 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) {
                             .corner_radius(3)
                             .inner_margin(egui::Margin::symmetric(3, 0))
                             .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(format!("Δ {delta:+.3}"))
-                                        .size(9.0)
-                                        .monospace()
-                                        .color(color),
-                                )
-                                .on_hover_text("Skew change from the previous stage (ns)");
+                                ui.visuals_mut().override_text_color = Some(color);
+                                ui.add(skew_delta(delta))
+                                    .on_hover_text("Skew change from the previous stage (ns)");
                             });
                     }
                 });
@@ -230,6 +235,26 @@ impl Histogram {
                     ui.label(RichText::new(kind.label()).size(10.0).color(kind.color()));
                 });
             }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skew_delta_keeps_its_sign_and_stays_on_one_line_in_a_narrow_cell() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.allocate_ui(egui::vec2(15.0, 32.0), |ui| {
+                    ui.set_width(15.0);
+                    let (_, galley, _) = skew_delta(-0.127).layout_in_ui(ui);
+                    assert_eq!(galley.text(), "Δ -0.13");
+                    assert_eq!(galley.rows.len(), 1);
+                });
+            });
         });
     }
 }

@@ -232,6 +232,19 @@ impl ReplayApp {
             );
         }
         painter.add(egui::Shape::mesh(highlights));
+        if self.pin_arrivals_active() {
+            for item in &self.canvas_cache.dynamic {
+                if item.object.kind == "pin" {
+                    super::verification_effects::paint_pin_arrival(
+                        &painter,
+                        item.object.bbox,
+                        self.reveal.fraction(&item.id),
+                        |x, y| Some(project(x, y)),
+                    );
+                }
+            }
+        }
+        self.paint_verification_sweep(&painter, die.bbox, |x, y| Some(project(x, y)));
         if !complete {
             self.route_overlay
                 .paint_violations(&painter, self.route_progress(), |_, x, y| {

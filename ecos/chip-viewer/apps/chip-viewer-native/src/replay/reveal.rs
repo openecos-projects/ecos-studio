@@ -170,10 +170,12 @@ impl Reveal {
             groups.entry(key).or_default().push((id, object));
         }
         for ((_, _, name), mut objects) in groups {
-            // A deterministic left-to-right presentation within each type/layer.
-            objects.sort_by_key(|(id, object)| match pattern {
-                Pattern::ByType | Pattern::Reroute => (object.bbox[0], object.bbox[1], *id),
-                Pattern::FillerRows => (object.bbox[1], object.bbox[0], *id),
+            objects.sort_by_key(|(id, object)| {
+                let [x, y, ..] = object.bbox;
+                match pattern {
+                    Pattern::ByType | Pattern::Reroute => (x, y, 0, *id),
+                    Pattern::FillerRows => (x.saturating_add(y), y, x, *id),
+                }
             });
             let start = self.duration;
             self.groups.push((start, name));
@@ -290,6 +292,25 @@ fn numeric_layer(layer: &str) -> u32 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn filler_tiles_reveal_diagonally_with_stable_ties() {
+        let after = Scene {
+            objects: serde_json::from_value(json!({
+                "east": {"kind":"instance","bbox":[30,0,31,1]},
+                "north": {"kind":"instance","bbox":[0,20,1,21]},
+                "middle": {"kind":"instance","bbox":[10,10,11,11]},
+                "origin": {"kind":"instance","bbox":[0,0,1,1]}
+            }))
+            .unwrap(),
+            ..Scene::default()
+        };
+        let mut reveal = Reveal::default();
+        reveal.begin_changes(&Scene::default(), &after, Pattern::FillerRows);
+        assert!(["origin", "middle", "north", "east"]
+            .windows(2)
+            .all(|ids| reveal.interval(ids[0]).unwrap().0 < reveal.interval(ids[1]).unwrap().0));
+    }
 
     #[test]
     fn reroute_checkpoints_only_animate_changes_to_net_geometry() {

@@ -41,6 +41,7 @@ impl Logic {
         ui: &mut egui::Ui,
         frame: Option<&chipgeom_format::replay::Frame>,
         results: &[serde_json::Value],
+        progress: f32,
     ) {
         let phase = frame.map_or("", |f| f.phase.as_str());
         let metric = |name: &str| frame.and_then(|f| f.metrics.get(name));
@@ -75,20 +76,47 @@ impl Logic {
             ui.label(RichText::new("RTL-to-Gate Synthesis").size(28.0).strong());
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
-                for (id, label) in [
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let stages = [
                     ("generic_synthesis", "Generic Synthesis"),
                     ("technology_mapping", "Technology Mapping"),
                     ("final_netlist", "Final Netlist"),
-                ] {
-                    pill(ui, label, if phase == id { TEAL } else { Color32::GRAY });
+                ];
+                let active = stages.iter().position(|(id, _)| *id == phase);
+                for (index, (_, label)) in stages.into_iter().enumerate() {
+                    let reached = active.is_some_and(|active| index <= active);
+                    if index > 0 {
+                        let (track, _) =
+                            ui.allocate_exact_size(Vec2::new(26.0, 2.0), egui::Sense::hover());
+                        ui.painter().rect_filled(
+                            track,
+                            1.0,
+                            if reached {
+                                TEAL
+                            } else {
+                                Color32::from_rgb(44, 67, 82)
+                            },
+                        );
+                    }
+                    pill(ui, label, if reached { TEAL } else { Color32::GRAY });
                 }
             });
         });
         ui.add_space(10.0);
+        let count = |value: usize| {
+            if progress >= 0.70 {
+                value
+            } else {
+                (value as f64 * f64::from(ease_out(progress / 0.70))).round() as usize
+            }
+            .to_string()
+        };
+        let cells_count = count(self.cell_count);
+        let nets_count = count(self.net_count);
         ui.columns(4, |columns| {
             for (column, (key, value)) in columns.iter_mut().zip([
-                ("Cells", self.cell_count.to_string()),
-                ("Nets", self.net_count.to_string()),
+                ("Cells", cells_count),
+                ("Nets", nets_count),
                 ("Ports", ports.unwrap_or_else(|| "Unavailable".into())),
                 ("Area", area.unwrap_or_else(|| "Unavailable".into())),
             ]) {
@@ -108,13 +136,13 @@ impl Logic {
                 ui.heading("Top Cell Types");
                 ui.add_space(6.0);
                 let max = cells.first().map_or(1, |(_, count)| **count).max(1);
-                for (name, count) in cells.iter().take(14) {
+                for (i, (name, count)) in cells.iter().take(14).enumerate() {
                     let share = 100.0 * **count as f64 / self.cell_count.max(1) as f64;
                     row(
                         ui,
                         name,
                         &format!("{count} · {share:.1}%"),
-                        **count as f32 / max as f32,
+                        **count as f32 / max as f32 * bar_growth(progress, i),
                         TEAL,
                     );
                 }
@@ -123,18 +151,26 @@ impl Logic {
                 ui.heading("Top Interconnect Families");
                 ui.add_space(6.0);
                 let max = connections.first().map_or(1, |edge| edge.count).max(1);
-                for edge in connections.iter().take(14) {
+                for (i, edge) in connections.iter().take(14).enumerate() {
                     row(
                         ui,
                         &format!("{} -> {}", edge.source, edge.target),
                         &edge.count.to_string(),
-                        edge.count as f32 / max as f32,
+                        edge.count as f32 / max as f32 * bar_growth(progress, i),
                         AMBER,
                     );
                 }
             });
         });
     }
+}
+
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+fn bar_growth(progress: f32, row: usize) -> f32 {
+    ease_out(((progress * 1.35 - row as f32 * 0.025) / 0.65).clamp(0.0, 1.0))
 }
 
 fn row(ui: &mut egui::Ui, name: &str, value: &str, fraction: f32, color: Color32) {
@@ -149,18 +185,17 @@ fn row(ui: &mut egui::Ui, name: &str, value: &str, fraction: f32, color: Color32
     });
     let (track, _) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), egui::Sense::hover());
-    let progress = ui
-        .ctx()
-        .animate_value_with_time(ui.id().with(name), fraction, 0.2);
     let fill = egui::Rect::from_min_size(
         track.min,
-        Vec2::new(track.width() * progress, track.height()),
+        Vec2::new(track.width() * fraction, track.height()),
     );
     ui.painter()
         .rect_filled(track, 2, Color32::from_rgb(28, 51, 67));
-    ui.painter()
-        .rect_filled(fill.expand(1.0), 2, color.gamma_multiply(0.22));
-    ui.painter()
-        .rect_filled(fill, 2, color.gamma_multiply(0.75));
+    if fraction > 0.0 {
+        ui.painter()
+            .rect_filled(fill.expand(1.0), 2, color.gamma_multiply(0.22));
+        ui.painter()
+            .rect_filled(fill, 2, color.gamma_multiply(0.75));
+    }
     ui.add_space(3.0);
 }

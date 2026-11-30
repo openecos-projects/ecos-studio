@@ -7,6 +7,14 @@ mod content;
 mod widgets;
 use widgets::*;
 
+fn scrim_color() -> Color32 {
+    Color32::from_rgba_unmultiplied(5, 12, 22, 64)
+}
+
+fn card_glass() -> Color32 {
+    Color32::from_rgba_unmultiplied(12, 29, 45, 199)
+}
+
 pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -> egui::Response {
     let elapsed = animation_elapsed(ctx);
     // The caller supplies the central display rect after reserving playback controls.
@@ -18,7 +26,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
         Order::Middle,
         Id::new("replay_signoff_scrim"),
     ))
-    .rect_filled(bounds, 0.0, Color32::from_rgba_unmultiplied(5, 12, 22, 100));
+    .rect_filled(bounds, 0.0, scrim_color());
     egui::Area::new(Id::new("replay_signoff_cards"))
         .order(Order::Foreground)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -207,7 +215,7 @@ fn card(
     header: impl FnOnce(&mut egui::Ui),
     body: impl FnOnce(&mut egui::Ui),
 ) {
-    let glass = Color32::from_rgba_unmultiplied(12, 29, 45, 238);
+    let glass = card_glass();
     let frame = egui::Frame::NONE
         .fill(glass)
         .stroke(Stroke::new(1.0, Color32::from_rgb(75, 116, 137)))
@@ -215,11 +223,16 @@ fn card(
         .inner_margin(18);
     let margins = frame.total_margin().sum();
     // Reserve the complete card throughout the animation so text never reflows.
-    let rect = egui::Rect::from_min_size(ui.next_widget_position(), Vec2::new(width, height));
+    let slot = egui::Rect::from_min_size(ui.next_widget_position(), Vec2::new(width, height));
+    let offset = (1.0 - progress).powi(3) * 14.0;
+    let rect = slot.translate(egui::vec2(0.0, offset));
     let mut reveal = rect;
     reveal.max.y = rect.top() + height * progress;
-    ui.scope(|ui| {
-        ui.set_clip_rect(ui.clip_rect().intersect(reveal));
+    let mut card_ui = ui.new_child(egui::UiBuilder::new().id_salt(title).max_rect(rect));
+    let ui_clip = card_ui.clip_rect();
+    card_ui.set_clip_rect(ui_clip.intersect(reveal));
+    {
+        let ui = &mut card_ui;
         if progress == 0.0 {
             ui.set_invisible();
         }
@@ -279,7 +292,8 @@ fn card(
             ui.painter()
                 .line_segment(edge, Stroke::new(1.0, accent.gamma_multiply(0.45 * glow)));
         }
-    });
+    }
+    ui.advance_cursor_after_rect(slot);
 }
 
 #[cfg(test)]

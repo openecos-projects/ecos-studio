@@ -2,7 +2,7 @@
 use crate::map_data::{ColormapMode, HeatmapData};
 use anyhow::{ensure, Context, Result};
 use chipgeom_format::{replay_analysis::View, Rect32};
-use egui::{Align2, Color32, FontId, Pos2, Stroke};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
@@ -181,12 +181,12 @@ pub fn paint(
         let x = (i64::from(b.lx) + i64::from(b.hx)).div_euclid(2);
         let y = (i64::from(b.ly) + i64::from(b.hy)).div_euclid(2);
         if let Some(center) = project(x, y).filter(|p| painter.clip_rect().contains(*p)) {
-            paint_peak(painter, center, *millivolts);
+            paint_peak(painter, center, format!("Peak {millivolts:.3} mV"), None);
         }
     }
 }
 
-fn paint_peak(painter: &egui::Painter, center: Pos2, millivolts: f64) {
+pub(crate) fn paint_peak(painter: &egui::Painter, center: Pos2, text: String, avoid: Option<Rect>) {
     let phase = (painter.ctx().input(|input| input.time) / 1.45).fract() as f32;
     let amber = Color32::from_rgb(255, 209, 132);
     let white = Color32::from_rgb(255, 247, 227);
@@ -201,11 +201,7 @@ fn paint_peak(painter: &egui::Painter, center: Pos2, millivolts: f64) {
         .ctx()
         .request_repaint_after(std::time::Duration::from_millis(33));
 
-    let label = painter.layout_no_wrap(
-        format!("Peak {millivolts:.3} mV"),
-        FontId::proportional(12.0),
-        white,
-    );
+    let label = painter.layout_no_wrap(text, FontId::proportional(12.0), white);
     let size = label.size() + egui::vec2(14.0, 8.0);
     for (anchor, offset) in [
         (Align2::LEFT_CENTER, egui::vec2(17.0, 0.0)),
@@ -214,7 +210,9 @@ fn paint_peak(painter: &egui::Painter, center: Pos2, millivolts: f64) {
         (Align2::CENTER_TOP, egui::vec2(0.0, 17.0)),
     ] {
         let pill = anchor.anchor_size(center + offset, size);
-        if painter.clip_rect().contains_rect(pill) {
+        if painter.clip_rect().contains_rect(pill)
+            && avoid.is_none_or(|area| !area.intersects(pill))
+        {
             painter.rect(
                 pill,
                 8.0,

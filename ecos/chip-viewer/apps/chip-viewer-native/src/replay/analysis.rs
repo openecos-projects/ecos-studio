@@ -44,6 +44,8 @@ pub struct ReplayAnalysis {
     pub(super) drc: super::drc_review::DrcReview,
     data: Analysis,
     geometry: Vec<Vec<Geometry>>,
+    power_peaks: Vec<Option<PowerPeak>>,
+    cap_ranges: Vec<Option<(f64, f64)>>,
     rcx: crate::replay::rcx::RcxOverlay,
     ir: crate::replay::ir::IrOverlays,
     pub selected: Option<usize>,
@@ -63,6 +65,15 @@ impl ReplayAnalysis {
         self.selected
             .and_then(|i| self.data.views.get(i))
             .map(|v| (v.kind.as_str(), v.label.as_str()))
+    }
+
+    pub fn active_cap_range(&self) -> Option<(f64, f64)> {
+        self.cap_ranges.get(self.selected?).copied().flatten()
+    }
+
+    pub(super) fn active_cap_unit(&self) -> Option<&str> {
+        let view = self.data.views.get(self.selected?)?;
+        (view.kind == "rcx").then_some(view.unit.as_str())
     }
 
     pub(super) fn ir_summary(&self) -> Option<String> {
@@ -117,8 +128,10 @@ impl ReplayAnalysis {
                         format!("IR heatmap unavailable: {error:#}"),
                     ),
                 };
+                let cap_ranges = data.views.iter().map(super::rcx::cap_range).collect();
                 Self {
                     data,
+                    cap_ranges,
                     ir,
                     error: match &drc {
                         Ok(_) => error,
@@ -139,13 +152,22 @@ impl ReplayAnalysis {
         &self.data.views
     }
 
-    pub(super) fn select_clip(&mut self, clip: &super::analysis_data::ViewClip, elapsed: f64) {
-        self.selected = self
-            .data
-            .views
-            .iter()
-            .position(|v| v.kind == clip.kind && v.label == clip.label);
+    pub(super) fn select_clip(
+        &mut self,
+        clip: &super::analysis_data::ViewClip,
+        previous: Option<&super::analysis_data::ViewClip>,
+        elapsed: f64,
+    ) {
+        let index = |clip: &super::analysis_data::ViewClip| {
+            self.data
+                .views
+                .iter()
+                .position(|v| v.kind == clip.kind && v.label == clip.label)
+        };
+        self.selected = index(clip);
         self.progress = reveal_progress(&clip.kind, clip.seconds, elapsed);
+        self.ir
+            .select(self.selected, previous.and_then(index), elapsed);
     }
 
     pub(super) fn clean_gate_ready(&self, step: &str) -> bool {
@@ -258,11 +280,23 @@ impl ReplayAnalysis {
                 }
             }
         }
+        self.power_peaks = self
+            .data
+            .views
+            .iter()
+            .zip(&self.geometry)
+            .map(|(view, geometry)| {
+                (view.kind == "power")
+                    .then(|| power_peak(&view.items, geometry))
+                    .flatten()
+            })
+            .collect();
     }
 
     pub fn clear(&mut self) {
         self.selected = None;
         self.item = None;
+        self.ir.select(None, None, 0.0);
     }
 
     fn view_duration(&self, index: usize) -> f64 {
@@ -299,6 +333,11 @@ impl ReplayAnalysis {
             let end = offset + duration;
             if position < start + end || index + 1 == self.len() {
                 self.selected = Some(index);
+                self.ir.select(
+                    self.selected,
+                    index.checked_sub(1),
+                    position - (start + offset),
+                );
                 self.progress = reveal_progress(
                     &self.data.views[index].kind,
                     duration,
@@ -381,6 +420,7 @@ impl ReplayAnalysis {
         let mut changed = selected != self.selected || seek.is_some();
         if changed {
             self.selected = selected;
+            self.ir.select(selected, None, 0.0);
             self.item = None;
             self.progress = 1.0;
             self.requested_time = seek.map(|index| self.offset(index));
@@ -391,6 +431,7 @@ impl ReplayAnalysis {
             if view.kind == "ir" {
                 if self.ir.controls(ui, index) {
                     self.progress = 1.0;
+                    self.ir.select(Some(index), None, 0.0);
                     changed = true;
                 }
                 if !self.error.is_empty() {
@@ -602,7 +643,7 @@ impl ReplayAnalysis {
                 painter,
                 project_layer,
                 index,
-                &view.items,
+                (&view.items, self.active_cap_range()),
                 self.progress,
                 self.item,
             );
@@ -611,12 +652,6 @@ impl ReplayAnalysis {
         if matches!(view.kind.as_str(), "timing" | "power") {
             painter.rect_filled(painter.clip_rect(), 0.0, Color32::from_black_alpha(135));
         }
-        let maximum = view
-            .items
-            .iter()
-            .filter_map(|item| item.value)
-            .fold(0.0_f64, f64::max)
-            .max(f64::EPSILON);
         if view.kind == "timing" {
             let mut occupied = timing::Labels::default();
             occupied.hud = hud;
@@ -673,18 +708,18 @@ impl ReplayAnalysis {
             }
             return;
         }
+        let maximum = view
+            .items
+            .iter()
+            .filter_map(|item| item.value)
+            .fold(f64::EPSILON, f64::max);
         let mut power_mesh = egui::Mesh::default();
         for (i, geometry) in geometry.iter().enumerate() {
             if self.item.is_some_and(|selected| selected != i) {
                 continue;
             }
             let fade = if view.kind == "power" && self.item.is_none() {
-                // Overlapping smooth fades form a spatial sweep, not a sequence
-                // of sudden static snapshots. Keep values and scale fixed.
-                let t = (self.progress * 1.2 - i as f32 / self.geometry[index].len().max(1) as f32)
-                    / 0.2;
-                let t = t.clamp(0.0, 1.0);
-                t * t * (3.0 - 2.0 * t)
+                power_fade(self.progress, i, self.geometry[index].len())
             } else {
                 if i as f32 >= self.geometry[index].len() as f32 * self.progress
                     && self.item.is_none()
@@ -780,7 +815,50 @@ impl ReplayAnalysis {
         if !power_mesh.is_empty() {
             painter.add(power_mesh);
         }
+        let peak = self
+            .power_peaks
+            .get(index)
+            .copied()
+            .flatten()
+            .filter(|peak| {
+                self.item.is_none() && power_fade(self.progress, peak.index, geometry.len()) > 0.5
+            });
+        if let Some(peak) = peak {
+            let [lx, ly, hx, hy] = peak.bbox;
+            if let Some(center) = project(lx.midpoint(hx), ly.midpoint(hy))
+                .filter(|point| painter.clip_rect().contains(*point))
+            {
+                crate::ir_drop::paint_peak(
+                    painter,
+                    center,
+                    format!("Peak {:.2e} W", peak.value),
+                    hud,
+                );
+            }
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PowerPeak {
+    index: usize,
+    value: f64,
+    bbox: [i64; 4],
+}
+
+fn power_peak(items: &[Item], geometry: &[Geometry]) -> Option<PowerPeak> {
+    let (index, value) = items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| Some((index, item.value?)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let bbox = *geometry.get(index)?.boxes.first()?;
+    Some(PowerPeak { index, value, bbox })
+}
+
+fn power_fade(progress: f32, index: usize, count: usize) -> f32 {
+    let t = ((progress * 1.2 - index as f32 / count.max(1) as f32) / 0.2).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn resolve(
@@ -870,6 +948,78 @@ fn bounds(geometry: &Geometry) -> Option<[i64; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_cap_range_uses_selected_corner_values_only() {
+        let data: Analysis = serde_json::from_value(serde_json::json!({
+            "schema": "ecos.replay.analysis.v2",
+            "views": [
+                {"kind": "rcx", "label": "typical", "basis": "final", "unit": "fF",
+                 "items": [{"value": 0.3}, {"value": null}, {"value": 0.04}]},
+                {"kind": "rcx", "label": "slow", "basis": "final", "unit": "fF",
+                 "items": [{"value": 0.5}]},
+                {"kind": "power", "label": "Total", "basis": "final",
+                 "items": [{"value": 8.0}]}
+            ]
+        }))
+        .unwrap();
+        let mut analysis = ReplayAnalysis {
+            cap_ranges: data
+                .views
+                .iter()
+                .map(super::super::rcx::cap_range)
+                .collect(),
+            data,
+            ..Default::default()
+        };
+        for (selection, range) in [
+            (None, None),
+            (Some(0), Some((0.04, 0.3))),
+            (Some(1), Some((0.5, 0.5))),
+            (Some(2), None),
+        ] {
+            analysis.selected = selection;
+            assert_eq!(analysis.active_cap_range(), range);
+        }
+    }
+
+    #[test]
+    fn power_peak_uses_the_largest_recorded_value_and_its_resolved_instance() {
+        let items = [
+            Item {
+                value: Some(2e-6),
+                instances: vec!["a".into()],
+                ..Default::default()
+            },
+            Item {
+                value: None,
+                ..Default::default()
+            },
+            Item {
+                value: Some(7e-6),
+                instances: vec!["b".into()],
+                ..Default::default()
+            },
+        ];
+        let bbox = [100, 200, 130, 255];
+        let instances = BTreeMap::from([("a", [0, 0, 10, 10]), ("b", bbox)]);
+        let mut geometry: Vec<_> = items
+            .iter()
+            .map(|item| resolve(item, &instances, &BTreeMap::new(), &BTreeMap::new()))
+            .collect();
+        assert_eq!(
+            power_peak(&items, &geometry),
+            Some(PowerPeak {
+                index: 2,
+                value: 7e-6,
+                bbox
+            })
+        );
+        assert!(power_fade(0.5, 2, 3) <= 0.5);
+        assert!(power_fade(0.85, 2, 3) > 0.5);
+        geometry[2].boxes.clear();
+        assert_eq!(power_peak(&items, &geometry), None);
+    }
 
     #[test]
     fn analysis_boxes_follow_all_four_projected_corners_in_2d_and_rotated_3d() {

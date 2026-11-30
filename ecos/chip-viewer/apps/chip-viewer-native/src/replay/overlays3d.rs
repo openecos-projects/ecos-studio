@@ -13,27 +13,35 @@ impl ReplayApp {
             return;
         };
         let meta = &scene.metadata;
-        for (id, object) in &scene.boundaries {
-            if matches!(object.kind.as_str(), "die" | "core" | "row" | "halo") {
-                let fraction = self.reveal.fraction(id);
-                if fraction <= 0.0 {
-                    continue;
-                }
-                let color = match object.kind.as_str() {
-                    "die" => Color32::from_rgb(131, 193, 234),
-                    "core" => Color32::from_rgb(218, 175, 107),
-                    _ => Color32::from_rgba_unmultiplied(100, 145, 155, 90),
-                }
-                .gamma_multiply(fraction);
-                outline(
+        if self.pin_arrivals_active() {
+            for (id, object) in &scene.pins {
+                super::verification_effects::paint_pin_arrival(
                     painter,
-                    project,
-                    self.reveal.bounds(id, object),
-                    0.0,
-                    color,
-                    0.7,
+                    object.bbox,
+                    self.reveal.fraction(id),
+                    |x, y| project(x, y, meta.band(object).1),
                 );
             }
+        }
+        for (id, object) in &scene.boundaries {
+            let fraction = self.reveal.fraction(id);
+            if fraction <= 0.0 {
+                continue;
+            }
+            let color = match object.kind.as_str() {
+                "die" => Color32::from_rgb(131, 193, 234),
+                "core" => Color32::from_rgb(218, 175, 107),
+                _ => Color32::from_rgba_unmultiplied(100, 145, 155, 90),
+            }
+            .gamma_multiply(fraction);
+            outline(
+                painter,
+                project,
+                self.reveal.bounds(id, object),
+                0.0,
+                color,
+                0.7,
+            );
         }
         for old in &self.reveal.ghosts {
             let opacity = self.reveal.ghost_opacity();
@@ -104,8 +112,16 @@ impl ReplayApp {
                         project,
                         die.bbox,
                         scan.height,
-                        Color32::from_rgba_unmultiplied(83, 206, 237, 145),
-                        0.9,
+                        Color32::from_rgba_unmultiplied(95, 240, 255, 45),
+                        5.0,
+                    );
+                    outline(
+                        painter,
+                        project,
+                        die.bbox,
+                        scan.height,
+                        Color32::from_rgb(95, 240, 255),
+                        1.8,
                     );
                 }
                 caption3d(
@@ -116,6 +132,9 @@ impl ReplayApp {
                     13.0,
                     Color32::from_rgb(139, 221, 240),
                 );
+            }
+            if let Some(scan) = self.drc_scan_3d() {
+                self.analysis.drc.paint_layer_strip(painter, canvas, scan);
             }
             let mut mesh = egui::Mesh::default();
             for (b, value) in self.maps.morphed_cells() {
@@ -143,6 +162,11 @@ impl ReplayApp {
                     .map_or(240.0, |band| band.z1 + 300.0);
                 project(x, y, if layer.is_some() { z } else { 0.0 })
             });
+            if let Some(die) = record.scene.objects.get("die") {
+                self.paint_verification_sweep(painter, die.bbox, |x, y| {
+                    project(x, y, meta.height())
+                });
+            }
         }
     }
 }

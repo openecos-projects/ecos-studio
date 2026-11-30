@@ -368,7 +368,11 @@ impl crate::replay::ReplayApp {
                 } else {
                     self.view3d.z_cut
                 },
-            ShadingStyle::Normal,
+            if self.show_harden_signoff() {
+                ShadingStyle::Iridescent
+            } else {
+                ShadingStyle::Normal
+            },
             chip_display::LightingPreset::Studio,
             progress,
         );

@@ -724,7 +724,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     if ((inst.flags & 512u) != 0u) {
         let highlight = mix(vec3<f32>(0.93, 0.70, 0.78), vec3<f32>(1.0, 0.69, 0.31), step(0.01, u_scene.replay_blend.z));
-        color = mix(color, highlight, 0.7);
+        if u_scene.replay_blend.z > 0.01 {
+            let pulse = 0.88 + 0.12 * sin(u_scene.time * 6.28318);
+            color = mix(color, highlight * pulse, 0.72);
+        } else {
+            color = mix(color, highlight, 0.7);
+        }
     } else {
         color *= 1.0 - u_scene.replay_blend.z;
     }
@@ -743,6 +748,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 let spark = sin(t * 3.14159265) * (1.0 - 0.35 * t);
                 color = mix(color, vec3<f32>(0.48, 0.96, 1.0) * 1.18, spark * front * 0.62);
             }
+        }
+        if inst._pad1 == 3u {
+            let spark = sin(t * 3.14159265) * (1.0 - 0.35 * t);
+            color = mix(color, vec3<f32>(1.0, 0.84, 0.36) * 1.18, spark * 0.58);
         }
         alpha *= t * t * (3.0 - 2.0 * t);
     }
@@ -1672,6 +1681,15 @@ pub fn push_overview_tile_instance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_shader_parses_and_validates_with_naga() {
+        use wgpu::naga::{front::wgsl, valid};
+        let module = wgsl::parse_str(WGSL_SCENE_SHADER).unwrap();
+        valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
+            .validate(&module)
+            .unwrap();
+    }
 
     #[test]
     fn line_instances_use_axis_aligned_thickness() {

@@ -1,5 +1,5 @@
 //! Concise descriptions of what is actually visible at the current sample.
-use super::ReplayApp;
+use super::{clock_evolution::ClockCompareView, ReplayApp};
 use egui::{Color32, FontId, Rect};
 
 #[path = "caption_metrics.rs"]
@@ -34,6 +34,15 @@ impl ReplayApp {
         }
         if let Some((kind, label)) = self.analysis.selected_description() {
             return self.analysis_phase(kind, label);
+        }
+        if self.maps.selected.is_none()
+            && self.analysis.selected.is_none()
+            && self.clock_progress().is_some()
+        {
+            let step = super::step_kind(&self.catalog.steps[self.step].name);
+            if let Some(headline) = clock_headline(self.clock_compare_view, &step) {
+                return headline.into();
+            }
         }
         if self.complete {
             if let Some(milestone) = self.plans[self.step]
@@ -129,12 +138,15 @@ impl ReplayApp {
             Color32::from_rgb(111, 223, 209),
             max_width - 20.0,
         );
-        let badge = self
-            .routing_frame()
-            .and_then(routing_badge)
+        let sizing = self.sizing_frame().and_then(sizing_badge);
+        let sizing_badge = sizing.is_some();
+        let badge = sizing
+            .or_else(|| self.routing_frame().and_then(routing_badge))
             .map(|(text, clean)| {
                 let (ink, fill) = if clean {
                     (super::report_stage::EMERALD, Color32::from_rgb(12, 48, 43))
+                } else if sizing_badge {
+                    (super::report_stage::AMBER, Color32::from_rgb(55, 38, 22))
                 } else {
                     (super::report_stage::AMBER, Color32::from_rgb(75, 32, 30))
                 };
@@ -162,20 +174,29 @@ impl ReplayApp {
             max_width
         };
         let origin = rect.left_top() + egui::vec2(12.0, 12.0);
-        let badge_height = badge
-            .as_ref()
-            .map_or(0.0, |(text, ..)| text.size().y + 12.0);
+        let badge_height = if sizing_badge {
+            0.0
+        } else {
+            badge
+                .as_ref()
+                .map_or(0.0, |(text, ..)| text.size().y + 12.0)
+        };
         let header_height = title.as_ref().map_or(16.0, |text| text.size().y + 24.0);
         let range = self
             .retained_display()
             .is_none()
-            .then(|| self.maps.active_range())
+            .then(|| {
+                self.analysis
+                    .active_cap_range()
+                    .map(|(min, max)| (min, max, self.analysis.active_cap_unit()))
+                    .or_else(|| self.maps.active_range().map(|(min, max)| (min, max, None)))
+            })
             .flatten();
         let height = header_height
             + phase.size().y
             + detail.size().y
             + badge_height
-            + range.map_or(0.0, |_| 26.0);
+            + range.map_or(0.0, |(_, _, unit)| if unit.is_some() { 39.0 } else { 26.0 });
         let show_metrics = !compact_hud
             && !self.completion_results.metrics.is_empty()
             && self.complete
@@ -209,6 +230,9 @@ impl ReplayApp {
             at.y += h + 4.0;
         }
         if let Some((text, ink, fill, clean, padding)) = badge {
+            if sizing_badge {
+                at = card.left_bottom() + egui::vec2(0.0, 6.0);
+            }
             let pill = Rect::from_min_size(at, text.size() + egui::vec2(padding, 6.0));
             painter.rect_filled(pill, 8.0, fill);
             painter.rect_stroke(
@@ -226,28 +250,46 @@ impl ReplayApp {
                 super::report_stage::paint_check(&painter, icon, ink);
             }
         }
-        if let Some((min, max)) = range {
+        if let Some((min, max, unit)) = range {
             let strip = Rect::from_min_size(
                 egui::pos2(card.left() + 10.0, origin.y + height - 25.0),
                 egui::vec2(width - 20.0, 6.0),
             );
+            if unit.is_some() {
+                painter.text(
+                    strip.left_top() - egui::vec2(0.0, 3.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    "Capacitance",
+                    FontId::proportional(11.0),
+                    super::console_style::TEXT,
+                );
+            }
             for step in 0..32 {
                 let left = step as f32 / 32.0;
                 let right = (step + 1) as f32 / 32.0;
-                let [r, g, b, _] =
-                    crate::map_data::ColormapMode::Turbo.sample((left + right) * 0.5);
+                let t = (left + right) * 0.5;
+                let color = if unit.is_some() {
+                    super::rcx::cap_color(t)
+                } else {
+                    let [r, g, b, _] = crate::map_data::ColormapMode::Turbo.sample(t);
+                    Color32::from_rgb(r, g, b)
+                };
                 painter.rect_filled(
                     Rect::from_min_max(
                         egui::pos2(strip.left() + strip.width() * left, strip.top()),
                         egui::pos2(strip.left() + strip.width() * right, strip.bottom()),
                     ),
                     0.0,
-                    Color32::from_rgb(r, g, b),
+                    color,
                 );
             }
             let mut endpoints = format!("{min:.2} — {max:.2}");
             if min != max && format!("{min:.2}") == format!("{max:.2}") {
                 endpoints = format!("{min:.2e} — {max:.2e}");
+            }
+            if let Some(unit) = unit.filter(|unit| !unit.is_empty()) {
+                endpoints.push(' ');
+                endpoints.push_str(unit);
             }
             painter.text(
                 strip.center_bottom() + egui::vec2(0.0, 3.0),
@@ -302,7 +344,20 @@ impl ReplayApp {
         card
     }
 
-    fn signoff_gate(&self) -> Option<&'static str> {
+    fn sizing_frame(&self) -> Option<&chipgeom_format::replay::Frame> {
+        if self.displayed_complete()
+            || !matches!(
+                super::step_kind(&self.catalog.steps[self.displayed_step()].name).as_str(),
+                "diffsizing" | "timingoptimization" | "placement" | "preplace"
+            )
+        {
+            return None;
+        }
+        let record = self.displayed_recording()?;
+        record.manifest.frames.get(record.scene.revision?)
+    }
+
+    pub(super) fn signoff_gate(&self) -> Option<&'static str> {
         if !self.complete || self.pending.is_some() || !self.error.is_empty() {
             return None;
         }
@@ -402,6 +457,38 @@ impl ReplayApp {
         )
         .into()
     }
+}
+
+fn clock_headline(view: ClockCompareView, step: &str) -> Option<&'static str> {
+    Some(match view {
+        ClockCompareView::PreCts => "Clock Network · Pre-CTS",
+        ClockCompareView::PostCts => "Clock Tree · Post-CTS",
+        ClockCompareView::PostRoute => "Clock Tree · Post-Route",
+        ClockCompareView::Auto => match step {
+            "cts" => "Clock Evolution · Pre-CTS → Post-CTS",
+            "filler" => "Clock Wavefront · Post-Route",
+            "postfloorplan" => "Clock Network · Pre-CTS",
+            _ => return None,
+        },
+    })
+}
+
+fn sizing_badge(frame: &chipgeom_format::replay::Frame) -> Option<(String, bool)> {
+    if let Some(count) = frame
+        .metrics
+        .get("accepted_count")
+        .and_then(serde_json::Value::as_u64)
+    {
+        return Some((format!("Sized {count} cells"), false));
+    }
+    let label = match frame.phase.as_str() {
+        "final_sizing_applied" => "Sizing Applied",
+        "design_repair_complete" => "Design Repair",
+        "hold_repair_complete" => "Hold Repair",
+        "legalization_complete" => "Legalized",
+        _ => return None,
+    };
+    Some((label.into(), true))
 }
 
 fn routing_badge(frame: &chipgeom_format::replay::Frame) -> Option<(String, bool)> {
@@ -560,6 +647,63 @@ pub(super) fn title_case(text: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn clock_headlines_follow_manual_views_and_auto_stage() {
+        for (view, step, expected) in [
+            (
+                ClockCompareView::Auto,
+                "postfloorplan",
+                "Clock Network · Pre-CTS",
+            ),
+            (
+                ClockCompareView::Auto,
+                "cts",
+                "Clock Evolution · Pre-CTS → Post-CTS",
+            ),
+            (
+                ClockCompareView::Auto,
+                "filler",
+                "Clock Wavefront · Post-Route",
+            ),
+            (
+                ClockCompareView::PreCts,
+                "filler",
+                "Clock Network · Pre-CTS",
+            ),
+            (ClockCompareView::PostCts, "filler", "Clock Tree · Post-CTS"),
+            (
+                ClockCompareView::PostRoute,
+                "filler",
+                "Clock Tree · Post-Route",
+            ),
+        ] {
+            assert_eq!(clock_headline(view, step), Some(expected));
+        }
+        assert_eq!(clock_headline(ClockCompareView::Auto, "routing"), None);
+    }
+
+    #[test]
+    fn sizer_badges_use_recorded_counts_and_milestones() {
+        let mut frame: chipgeom_format::replay::Frame = serde_json::from_value(json!({
+            "sequence": 0, "elapsed_ns": 0, "checkpoint": false, "path": "frame.json",
+            "phase": "sizing_iteration", "subflow": "sizer", "state_domain": "algorithm_state",
+            "metrics": {"accepted_count": 14}
+        }))
+        .unwrap();
+        assert_eq!(sizing_badge(&frame), Some(("Sized 14 cells".into(), false)));
+        frame.metrics.clear();
+        assert_eq!(sizing_badge(&frame), None);
+        for (phase, label) in [
+            ("final_sizing_applied", "Sizing Applied"),
+            ("design_repair_complete", "Design Repair"),
+            ("hold_repair_complete", "Hold Repair"),
+            ("legalization_complete", "Legalized"),
+        ] {
+            frame.phase = phase.into();
+            assert_eq!(sizing_badge(&frame), Some((label.into(), true)));
+        }
+    }
 
     #[test]
     fn routing_badge_uses_only_captured_metrics() {

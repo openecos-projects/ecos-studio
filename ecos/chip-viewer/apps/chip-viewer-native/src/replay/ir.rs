@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 pub struct IrOverlays {
     maps: BTreeMap<usize, IrDrop>,
     layers: BTreeMap<usize, Option<String>>,
+    previous: Option<usize>,
+    crossfade: f32,
 }
 
 impl IrOverlays {
@@ -79,6 +81,16 @@ impl IrOverlays {
         previous != *layer
     }
 
+    pub(super) fn select(&mut self, current: Option<usize>, previous: Option<usize>, elapsed: f64) {
+        self.previous = previous.filter(|index| {
+            Some(*index) != current
+                && self.maps.contains_key(index)
+                && current.is_some_and(|current| self.maps.contains_key(&current))
+        });
+        let t = (elapsed / 0.20).clamp(0.0, 1.0) as f32;
+        self.crossfade = t * t * (3.0 - 2.0 * t);
+    }
+
     pub fn paint(
         &self,
         painter: &egui::Painter,
@@ -86,10 +98,19 @@ impl IrOverlays {
         index: usize,
         progress: f32,
     ) {
-        let Some(map) = self.maps.get(&index) else {
-            return;
+        let paint = |index, opacity, progress| {
+            if let Some(map) = self.maps.get(&index) {
+                let layer = self.layers.get(&index).and_then(|v| v.as_deref());
+                let mut painter = painter.clone();
+                painter.multiply_opacity(opacity);
+                crate::ir_drop::paint(map.data(layer), &painter, &project, progress);
+            }
         };
-        let layer = self.layers.get(&index).and_then(|v| v.as_deref());
-        crate::ir_drop::paint(map.data(layer), painter, project, progress);
+        if let Some(previous) = self.previous.filter(|_| self.crossfade < 1.0) {
+            paint(previous, 1.0 - self.crossfade, 1.0);
+            paint(index, self.crossfade, progress);
+        } else {
+            paint(index, 1.0, progress);
+        }
     }
 }

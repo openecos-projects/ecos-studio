@@ -83,10 +83,13 @@ mod transport;
 mod ui_validation;
 #[cfg(test)]
 mod validation_tests;
+mod verification_effects;
 #[path = "canvas3d.rs"]
 mod view3d;
 mod viewport2d;
 mod viewport3d_controls;
+#[cfg(all(test, target_os = "linux"))]
+mod wave2_visual_test;
 mod widgets;
 use crate::replay::data::{read, Catalog, Recording};
 use crate::replay::maps::ReplayMaps;

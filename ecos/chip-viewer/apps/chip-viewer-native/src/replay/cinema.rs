@@ -90,7 +90,8 @@ impl Filter {
         for (index, clip) in self.views.iter().enumerate() {
             let end = offset + clip.seconds;
             if position < start + end || index + 1 == self.views.len() {
-                analysis.select_clip(clip, position - (start + offset));
+                let previous = index.checked_sub(1).map(|i| &self.views[i]);
+                analysis.select_clip(clip, previous, position - (start + offset));
                 break;
             }
             offset = end;

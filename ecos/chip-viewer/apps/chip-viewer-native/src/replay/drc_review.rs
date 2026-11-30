@@ -234,6 +234,77 @@ impl DrcReview {
         }
     }
 
+    pub(super) fn paint_layer_strip(&self, painter: &egui::Painter, canvas: Rect, scan: Scan) {
+        let first = scan.layer.saturating_sub(9);
+        let layers = self.layers.iter().enumerate().skip(first).take(10);
+        let capacity = (canvas.width() - 24.0).max(0.0);
+        let muted = Color32::from_rgb(145, 167, 188);
+        let cyan = Color32::from_rgb(95, 240, 255);
+        let emerald = super::report_stage::EMERALD;
+        for size in [12.0, 10.0, 8.0] {
+            let gap = size * 1.1;
+            let entries: Vec<_> = layers
+                .clone()
+                .map(|(index, layer)| {
+                    let color = if index < scan.layer || scan.restoring {
+                        emerald
+                    } else if index == scan.layer {
+                        cyan
+                    } else {
+                        muted
+                    };
+                    let name = painter.layout_no_wrap(
+                        layer.name.clone(),
+                        egui::FontId::monospace(size),
+                        color,
+                    );
+                    let mark_width = if color == muted { 0.0 } else { size };
+                    (name, color, mark_width)
+                })
+                .collect();
+            let width: f32 = entries
+                .iter()
+                .map(|(name, _, mark)| name.size().x + mark)
+                .sum();
+            let width = width + gap * entries.len().saturating_sub(1) as f32;
+            if width > capacity || entries.is_empty() {
+                continue;
+            }
+            let height = entries[0].0.size().y;
+            let pill = Rect::from_center_size(
+                egui::pos2(canvas.center().x, canvas.bottom() - 28.0),
+                egui::vec2(width + 16.0, height + 8.0),
+            );
+            painter.rect(
+                pill,
+                9.0,
+                Color32::from_rgba_unmultiplied(9, 22, 34, 218),
+                Stroke::new(1.0, Color32::from_rgb(57, 110, 135)),
+                egui::StrokeKind::Inside,
+            );
+            let mut x = pill.left() + 8.0;
+            let y = pill.center().y;
+            for (i, (name, color, mark_width)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    painter.circle_filled(egui::pos2(x + gap * 0.5, y), 1.05, muted);
+                    x += gap;
+                }
+                let name_width = name.size().x;
+                painter.galley(egui::pos2(x, y - height * 0.5), name, color);
+                x += name_width;
+                let center = egui::pos2(x + mark_width * 0.6, y);
+                if color == emerald {
+                    let bounds = Rect::from_center_size(center, egui::Vec2::splat(size * 0.75));
+                    super::report_stage::paint_check(painter, bounds, color);
+                } else if color == cyan {
+                    painter.circle_filled(center, size * 0.20, color);
+                }
+                x += mark_width;
+            }
+            break;
+        }
+    }
+
     pub fn caption(&self, scan: Scan) -> String {
         if scan.restoring {
             "DRC result review · restoring all layers".into()

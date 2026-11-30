@@ -105,7 +105,11 @@ fn cards_fit_above_playback_controls_and_text_wraps_without_overflow() {
             "{screen:?}: {rect:?}"
         );
         let mut rendered = Vec::new();
-        let scrim = output.shapes.iter().position(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.fill == Color32::from_rgba_unmultiplied(5,12,22,100))).expect("background scrim");
+        let scrim = output
+            .shapes
+            .iter()
+            .position(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.fill == scrim_color()))
+            .expect("background scrim");
         let first_text = output
             .shapes
             .iter()
@@ -250,7 +254,7 @@ fn target_frequency_uses_the_same_two_column_alignment_as_other_metrics() {
 }
 
 #[test]
-fn reveal_moves_down_each_fixed_card_without_sliding_or_reflow() {
+fn cards_reveal_and_slide_up_in_order_without_reflow() {
     let ctx = egui::Context::default();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1440.0, 900.0));
     let mut snapshots = Vec::new();
@@ -275,9 +279,7 @@ fn reveal_moves_down_each_fixed_card_without_sliding_or_reflow() {
         let mut cards = Vec::new();
         for shape in output.shapes {
             if let egui::Shape::Rect(rect) = shape.shape {
-                if rect.fill == Color32::from_rgba_unmultiplied(12, 29, 45, 238)
-                    && shape.clip_rect.intersects(rect.rect)
-                {
+                if rect.fill == card_glass() && shape.clip_rect.intersects(rect.rect) {
                     cards.push((rect.rect, shape.clip_rect.intersect(rect.rect)));
                 }
             }
@@ -291,7 +293,12 @@ fn reveal_moves_down_each_fixed_card_without_sliding_or_reflow() {
         let cards = &snapshots[sample];
         assert_eq!(cards.len(), index + 1, "later cards stay hidden");
         for (i, (rect, clip)) in cards.iter().enumerate() {
-            assert_eq!(*rect, complete[i].0, "fixed card position and height");
+            let offset = if i == index {
+                14.0 * 0.5_f32.powi(3)
+            } else {
+                0.0
+            };
+            assert_eq!(*rect, complete[i].0.translate(egui::vec2(0.0, offset)));
             assert!((clip.top() - rect.top()).abs() < 0.5);
             let expected = if i == index { 0.5 } else { 1.0 };
             assert!(

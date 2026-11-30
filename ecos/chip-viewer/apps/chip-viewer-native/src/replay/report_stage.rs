@@ -35,6 +35,26 @@ impl ReplayApp {
         let Some(record) = self.displayed_recording() else {
             return;
         };
+        let plan = &self.plans[self.step];
+        let local = self.position - self.starts[self.step];
+        let exact = self.camera_exact || self.retained_display().is_some();
+        let progress = if self.displayed_complete() || exact || !self.playing {
+            1.0
+        } else {
+            self.active_clip
+                .and_then(|i| plan.clips.get(i))
+                .map_or(1.0, |clip| {
+                    ((local - clip.start) / (clip.end - clip.start)).clamp(0.0, 1.0) as f32
+                })
+        };
+        let hold_progress = if exact {
+            1.0
+        } else {
+            ((local - plan.process_seconds) / plan.result_hold().max(0.001)).clamp(0.0, 1.0) as f32
+        };
+        if self.playing && (progress < 1.0 || hold_progress < 1.0) {
+            ui.ctx().request_repaint();
+        }
         egui::ScrollArea::vertical()
             .id_salt("report_stage")
             .show(ui, |ui| {
@@ -46,14 +66,14 @@ impl ReplayApp {
                         } else {
                             &[]
                         };
-                    logic.show(ui, frame, results);
+                    logic.show(ui, frame, results, progress);
                 } else if let Some(formal) = self
                     .analysis
                     .report_views()
                     .iter()
                     .find(|view| view.kind == "formal")
                 {
-                    formal_dashboard(ui, &formal.summary);
+                    formal_dashboard(ui, &formal.summary, hold_progress);
                 } else {
                     panel(ui, |ui| {
                         let title = if super::step_kind(&record.manifest.step) == "postroutelec" {
@@ -81,7 +101,7 @@ impl ReplayApp {
     }
 }
 
-fn formal_dashboard(ui: &mut Ui, summary: &Value) {
+fn formal_dashboard(ui: &mut Ui, summary: &Value, hold_progress: f32) {
     let status = summary["status"].as_str();
     let (verdict, color, mark) = match status {
         Some("proven") => ("EQUIVALENCE PROVEN".to_owned(), EMERALD, Some(true)),
@@ -104,6 +124,14 @@ fn formal_dashboard(ui: &mut Ui, summary: &Value) {
                 let (bounds, _) =
                     ui.allocate_exact_size(egui::Vec2::splat(25.0), egui::Sense::hover());
                 if passed {
+                    let glow = 0.5 + 0.5 * (std::f32::consts::PI * hold_progress).sin();
+                    for radius in (10..=24).rev().step_by(2) {
+                        ui.painter().circle_filled(
+                            bounds.center(),
+                            radius as f32,
+                            color.gamma_multiply(0.015 * glow),
+                        );
+                    }
                     paint_check(ui.painter(), bounds, color);
                 } else {
                     let stroke = Stroke::new(2.5, color);
@@ -114,6 +142,20 @@ fn formal_dashboard(ui: &mut Ui, summary: &Value) {
                 }
             }
         });
+        if mark == Some(true) {
+            ui.add_space(6.0);
+            let (track, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 3.0), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(track, 2.0, color.gamma_multiply(0.16));
+            if hold_progress > 0.0 {
+                let mut fill = track;
+                fill.max.x = egui::lerp(track.left()..=track.right(), hold_progress);
+                ui.painter()
+                    .rect_filled(fill.expand(1.0), 2.0, color.gamma_multiply(0.20));
+                ui.painter().rect_filled(fill, 2.0, color);
+            }
+        }
         if let Some(report) = basename(&summary["status_report"]) {
             ui.add_space(4.0);
             ui.label(format!("Status report · {report}"));

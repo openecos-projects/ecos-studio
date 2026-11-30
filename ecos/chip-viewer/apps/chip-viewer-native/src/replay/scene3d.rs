@@ -139,6 +139,7 @@ pub struct Scene3d {
     pub world: Rect32,
     pub simplified: bool,
     pub boundaries: Vec<(String, Arc<Object>)>,
+    pub(super) pins: Vec<(String, Arc<Object>)>,
 }
 impl Scene3d {
     pub fn build(
@@ -237,6 +238,12 @@ impl Scene3d {
                 .objects
                 .iter()
                 .filter(|(_, o)| matches!(o.kind.as_str(), "die" | "core" | "row" | "halo"))
+                .map(|(id, o)| (id.clone(), o.clone()))
+                .collect(),
+            pins: scene
+                .objects
+                .iter()
+                .filter(|(id, o)| o.kind == "pin" && reveal.contains(id))
                 .map(|(id, o)| (id.clone(), o.clone()))
                 .collect(),
         })
