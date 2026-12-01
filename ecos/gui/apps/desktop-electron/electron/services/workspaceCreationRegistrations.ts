@@ -28,18 +28,21 @@ export async function captureRegistrationOwnership(
   projectRoot: string,
   targetDirectory: string,
   projectId?: string,
+  newProject = false,
 ): Promise<
   Pick<CreationJournalRecord, 'applicationRegistration' | 'manifestRegistration'>
 > {
   const managed =
     normalizeCreationPath(projectRoot) !== normalizeCreationPath(targetDirectory)
-  const manifestBefore = managed
-    ? await options.projectManifestService.inspectWorkspaceRegistration(
-        projectRoot,
-        targetDirectory,
-        projectId,
-      )
-    : null
+  // ECC's manifest read can reconcile and leave a lock file in an empty root.
+  const manifestBefore =
+    managed && !newProject
+      ? await options.projectManifestService.inspectWorkspaceRegistration(
+          projectRoot,
+          targetDirectory,
+          projectId,
+        )
+      : null
   const recentBefore = await recentWorkspaceEntry(options, targetDirectory)
   return {
     applicationRegistration: {

@@ -124,6 +124,7 @@ export class WorkspaceCreationJournal {
       projectRoot,
       targetDirectory,
       request.projectId,
+      request.projectMode === 'create',
     )
     const record: CreationJournalRecord = {
       ...registrations,

@@ -374,6 +374,7 @@ describe('WorkspaceCreationJournal', () => {
       workspaceBindings: {},
       workspaceSpec: {},
     })
+    expect(projectManifestService.inspectWorkspaceRegistration).not.toHaveBeenCalled()
     await service.markWorkspaceCreated(
       record.creationId,
       await inspectWorkspaceIdentity(),
