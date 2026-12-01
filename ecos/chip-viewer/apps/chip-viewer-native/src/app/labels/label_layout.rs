@@ -108,6 +108,61 @@ impl ShapeLabelCollector {
         self.candidates.is_empty()
     }
 
+    pub(super) fn insert_cached_if_winning(
+        &mut self,
+        key: &ShapeLabelKey,
+        anchor_rect: egui::Rect,
+        text: &str,
+        kind: ShapeLabelKind,
+        rank_area: f32,
+        selected: bool,
+        highlighted: bool,
+    ) {
+        if !selected
+            && !highlighted
+            && self
+                .dormant
+                .binary_search_by(|(other, _)| other.cmp(key))
+                .ok()
+                .is_some_and(|index| self.dormant[index].1 >= rank_area)
+        {
+            return;
+        }
+        if let Some(current) = self.candidates.get_mut(key) {
+            let incoming_wins = selected != current.selected && selected
+                || selected == current.selected
+                    && highlighted != current.highlighted
+                    && highlighted
+                || selected == current.selected
+                    && highlighted == current.highlighted
+                    && rank_area > current.rank_area;
+            if incoming_wins {
+                current.anchor_rect = anchor_rect;
+                if current.text != text {
+                    current.text.clear();
+                    current.text.push_str(text);
+                }
+                current.kind = kind;
+                current.rank_area = rank_area;
+                current.selected = selected;
+                current.highlighted = highlighted;
+            }
+            return;
+        }
+        self.candidates.insert(
+            key.clone(),
+            ShapeLabelCandidate {
+                key: key.clone(),
+                anchor_rect,
+                text: text.to_owned(),
+                kind,
+                rank_area,
+                selected,
+                highlighted,
+            },
+        );
+    }
+
     pub(super) fn insert(&mut self, candidate: ShapeLabelCandidate) {
         if !candidate.selected
             && !candidate.highlighted
@@ -361,18 +416,19 @@ where
     }
 
     let ellipsis = '…';
-    let mut fitted = String::new();
+    let mut candidate = String::with_capacity(text.len().min(64) + ellipsis.len_utf8());
     for character in text.chars() {
-        let mut candidate = fitted.clone();
+        let prev_len = candidate.len();
         candidate.push(character);
         candidate.push(ellipsis);
         if measure.measure(&candidate, font_size).x > max_width {
+            candidate.truncate(prev_len);
             break;
         }
-        fitted.push(character);
+        candidate.truncate(prev_len + character.len_utf8());
     }
-    fitted.push(ellipsis);
-    fitted
+    candidate.push(ellipsis);
+    candidate
 }
 
 fn rectangles_overlap(left: egui::Rect, right: egui::Rect) -> bool {
@@ -863,5 +919,48 @@ mod tests {
                 ShapeLabelKind::Instance,
             ]
         );
+    }
+
+    #[test]
+    fn insert_cached_if_winning_matches_insert_semantics() {
+        let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(500.0, 400.0));
+        let small = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(40.0, 20.0));
+        let large = egui::Rect::from_min_size(egui::pos2(60.0, 10.0), egui::vec2(120.0, 40.0));
+        let key = ShapeLabelKey::Named {
+            kind: ShapeLabelKind::Net,
+            text: "clk".to_string(),
+        };
+
+        let mut via_insert = ShapeLabelCollector::default();
+        let mut via_cached = ShapeLabelCollector::default();
+        for (rect, area, selected, highlighted) in [
+            (large, large.area(), false, false),
+            (small, small.area(), false, false),
+            (small, small.area(), false, true),
+            (small, small.area(), true, false),
+        ] {
+            via_insert.insert(ShapeLabelCandidate {
+                key: key.clone(),
+                anchor_rect: rect,
+                text: "clk".to_string(),
+                kind: ShapeLabelKind::Net,
+                rank_area: area,
+                selected,
+                highlighted,
+            });
+            via_cached.insert_cached_if_winning(
+                &key,
+                rect,
+                "clk",
+                ShapeLabelKind::Net,
+                area,
+                selected,
+                highlighted,
+            );
+            assert_eq!(
+                via_cached.resolve(canvas, measure),
+                via_insert.resolve(canvas, measure)
+            );
+        }
     }
 }

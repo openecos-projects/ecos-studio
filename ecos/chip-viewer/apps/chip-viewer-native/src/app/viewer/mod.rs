@@ -2207,15 +2207,15 @@ impl LoadedViewer {
                                 shape_screen_rect(label.rect, world, canvas, self.zoom, self.pan);
                             let visible_rect = screen_rect.intersect(canvas);
                             if screen_rect.is_positive() && visible_rect.is_positive() {
-                                self.label_collector.insert(ShapeLabelCandidate {
-                                    key: label.key.clone(),
-                                    anchor_rect: screen_rect,
-                                    text: label.text.clone(),
-                                    kind: label.kind,
-                                    rank_area: visible_rect.area(),
-                                    selected: self.selected == Some(label.shape_id),
-                                    highlighted: self.highlighted.contains(&label.shape_id),
-                                });
+                                self.label_collector.insert_cached_if_winning(
+                                    &label.key,
+                                    screen_rect,
+                                    &label.text,
+                                    label.kind,
+                                    visible_rect.area(),
+                                    self.selected == Some(label.shape_id),
+                                    self.highlighted.contains(&label.shape_id),
+                                );
                             }
                         }
                     }

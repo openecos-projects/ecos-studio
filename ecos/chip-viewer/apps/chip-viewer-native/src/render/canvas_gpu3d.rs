@@ -165,7 +165,8 @@ pub fn build_gpu_instances_3d_with_flags(
         ),
     >,
 ) -> Vec<GpuShapeInstance3d> {
-    let mut instances = Vec::new();
+    let capacity = shapes.size_hint().0.min(MAX_3D_INSTANCES);
+    let mut instances = Vec::with_capacity(capacity);
     for (geometry, style, role, material, z0, z1, extra_flags) in shapes {
         if instances.len() >= MAX_3D_INSTANCES {
             break;

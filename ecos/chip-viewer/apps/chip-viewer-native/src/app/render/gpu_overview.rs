@@ -285,11 +285,12 @@ impl LoadedViewer {
         let mut mesh = egui::Mesh::default();
         let mut drawn = 0;
         for (layer_id, style) in visible_layers {
-            for tile in self
+            let tiles = self
                 .view_tile_cache
-                .visible_tiles(&self.db, view_lod, *layer_id, viewport)
-                .iter()
-            {
+                .visible_tiles(&self.db, view_lod, *layer_id, viewport);
+            mesh.vertices.reserve(tiles.len() * 4);
+            mesh.indices.reserve(tiles.len() * 6);
+            for tile in tiles.iter() {
                 let screen = world_to_screen_rect(
                     overview_tile_rect(tile, view_lod),
                     world,
@@ -380,11 +381,11 @@ impl LoadedViewer {
         if !self.gpu_tile_instances.contains_key(&buffer_key) {
             let mut instances = Vec::new();
             for (layer_id, style) in visible_layers {
-                for tile in self
+                let tiles = self
                     .view_tile_cache
-                    .visible_tiles(&self.db, view_lod, *layer_id, world)
-                    .iter()
-                {
+                    .visible_tiles(&self.db, view_lod, *layer_id, world);
+                instances.reserve(tiles.len());
+                for tile in tiles.iter() {
                     instances.push(overview_tile_instance(*style, tile, view_lod));
                 }
             }
