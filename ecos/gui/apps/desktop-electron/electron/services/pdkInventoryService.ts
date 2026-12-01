@@ -11,6 +11,7 @@ import type {
   PdkInstallationRecord,
   PdkInstallationSnapshot,
   PdkLocateRequest,
+  PdkRequirement,
   PdkResolveBindingRequest,
   PdkWorkspaceValidationRequest,
 } from '@ecos-studio/shared'
@@ -202,67 +203,28 @@ export class PdkInventoryService {
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId = requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
-      const existing = inventory.bindings.find(
-        (binding) =>
-          binding.projectId === projectId && binding.projectRoot === projectRoot,
+      const resolution = await this.bindingResolution(
+        inventory,
+        projectId,
+        projectRoot,
+        request.requirement,
       )
-      if (existing?.installationId) {
-        if (isDeepStrictEqual(existing.requirement, request.requirement)) {
-          return publicBinding(existing)
-        }
-        const bound = inventory.installations.find(
-          (candidate) => candidate.id === existing.installationId,
-        )
-        if (
-          bound &&
-          installationSatisfiesRequirement(
-            await this.snapshot(bound),
-            request.requirement,
-          )
-        ) {
-          // The Requirement drifted but the bound Installation still satisfies
-          // it; sync the stored Requirement instead of failing validation later.
-          existing.requirement = request.requirement
-          await this.writeInventory(inventory)
-          return publicBinding(existing)
-        }
-        // The bound Installation no longer satisfies the Requirement; fall
-        // through and try to re-resolve a unique replacement. The stale
-        // Binding is replaced only when exactly one match exists.
-      } else if (
-        existing &&
-        isDeepStrictEqual(existing.requirement, request.requirement)
-      ) {
-        return null
+      if (!resolution) return null
+      if (resolution.action === 'keep') return publicBinding(resolution.binding)
+      if (resolution.action === 'sync') {
+        // The Requirement drifted but the bound Installation still satisfies
+        // it; sync the stored Requirement instead of failing validation later.
+        resolution.binding.requirement = request.requirement
+        await this.writeInventory(inventory)
+        return publicBinding(resolution.binding)
       }
-
-      const matching: PdkInstallationRecord[] = []
-      for (const installation of inventory.installations) {
-        if (installation.familyId !== request.requirement.familyId) continue
-        const snapshot = await this.snapshot(installation)
-        if (!installationSatisfiesRequirement(snapshot, request.requirement)) {
-          continue
-        }
-        const { readiness } = snapshot
-        if (
-          readiness === 'ready' ||
-          readiness === 'unverified' ||
-          (readiness === 'invalid' && request.requirement.manualConfig)
-        ) {
-          matching.push(installation)
-        }
-      }
-      if (matching.length !== 1) return null
-
-      if (existing) {
-        inventory.bindings = inventory.bindings.filter(
-          (candidate) => candidate !== existing,
-        )
-      }
+      inventory.bindings = inventory.bindings.filter(
+        (candidate) => candidate !== resolution.replaces,
+      )
       const binding: PdkInventoryBinding = {
         projectId,
         projectRoot,
-        installationId: matching[0].id,
+        installationId: resolution.installation.id,
         requirement: request.requirement,
       }
       inventory.bindings.push(binding)
@@ -276,23 +238,11 @@ export class PdkInventoryService {
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId = requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
-      const installation = inventory.installations.find(
-        (candidate) => candidate.id === request.installationId,
+      const installation = await this.bindableInstallation(
+        inventory,
+        request.installationId,
+        request.requirement,
       )
-      if (!installation) throw new Error('PDK Installation was not found')
-      const snapshot = await this.snapshot(installation)
-      if (!installationSatisfiesRequirement(snapshot, request.requirement)) {
-        throw new Error(
-          `PDK Installation does not satisfy the Project Requirement (${describeRequirementMismatch(snapshot, request.requirement)})`,
-        )
-      }
-      const { readiness } = snapshot
-      if (
-        readiness === 'missing' ||
-        (readiness === 'invalid' && !request.requirement.manualConfig)
-      ) {
-        throw new Error('PDK Installation is not eligible for Binding')
-      }
       const binding: PdkInventoryBinding = {
         projectId,
         projectRoot,
@@ -321,33 +271,175 @@ export class PdkInventoryService {
           candidate.projectRoot === projectRoot,
       )
       if (!binding?.installationId) throw new Error('Project PDK Requirement is unbound')
-      const installation = inventory.installations.find(
-        (candidate) => candidate.id === binding.installationId,
+      return await this.workspaceInstallation(
+        inventory,
+        binding.installationId,
+        request.requirement,
       )
-      if (!installation) throw new Error('Bound PDK Installation was not found')
-      const snapshot = await this.snapshot(installation)
-      if (!installationSatisfiesRequirement(snapshot, request.requirement)) {
-        throw new Error(
-          `Bound PDK Installation does not satisfy the Project Requirement (${describeRequirementMismatch(snapshot, request.requirement)})`,
-        )
-      }
-      if (
-        snapshot.readiness === 'missing' ||
-        (snapshot.readiness === 'invalid' && !request.requirement.manualConfig)
-      ) {
-        throw new Error(snapshot.reason ?? 'Bound PDK Installation is not usable')
-      }
-      if (snapshot.readiness === 'unverified' && !request.requirement.manualConfig) {
-        throw new Error('Manual PDK Configuration is required')
-      }
-      if (request.requirement.manualConfig) {
-        await assertManualPdkConfiguration(
-          installation.root,
-          request.requirement.manualConfig,
-        )
-      }
-      return snapshot
     })
+  }
+
+  /**
+   * The Installation workspace creation would use: what `bindInstallation`
+   * (with `installationId`) or `resolveBinding` would bind, checked as
+   * `validateWorkspace` checks it, without writing the inventory. Throws the
+   * error creation would stop with.
+   */
+  async previewWorkspaceInstallation(
+    request: PdkWorkspaceValidationRequest & {
+      installationId?: string
+      newProject?: boolean
+    },
+  ): Promise<PdkInstallationSnapshot> {
+    return await this.withLock(async () => {
+      const projectRoot = await normalizedProjectRoot(request.projectRoot)
+      const projectId = request.newProject
+        ? null
+        : requiredText(request.projectId, 'Project ID')
+      const inventory = await this.readInventory()
+      const installationId = request.installationId?.trim()
+      if (installationId) {
+        await this.bindableInstallation(inventory, installationId, request.requirement)
+        return await this.workspaceInstallation(
+          inventory,
+          installationId,
+          request.requirement,
+        )
+      }
+      const resolution = await this.bindingResolution(
+        inventory,
+        projectId,
+        projectRoot,
+        request.requirement,
+      )
+      if (!resolution) throw new Error('Project PDK Requirement is unbound')
+      return await this.workspaceInstallation(
+        inventory,
+        resolution.action === 'bind'
+          ? resolution.installation.id
+          : requiredText(resolution.binding.installationId ?? '', 'PDK Installation ID'),
+        request.requirement,
+      )
+    })
+  }
+
+  /**
+   * How `resolveBinding` resolves a Requirement for a Project, without
+   * writing: keep the Binding, keep it and sync its stored Requirement, bind
+   * the one eligible Installation (replacing `replaces`), or nothing.
+   */
+  private async bindingResolution(
+    inventory: PdkInventoryFile,
+    projectId: string | null,
+    projectRoot: string,
+    requirement: PdkRequirement,
+  ): Promise<
+    | { action: 'keep'; binding: PdkInventoryBinding }
+    | { action: 'sync'; binding: PdkInventoryBinding }
+    | {
+        action: 'bind'
+        installation: PdkInstallationRecord
+        replaces: PdkInventoryBinding | undefined
+      }
+    | null
+  > {
+    const existing = inventory.bindings.find(
+      (binding) => binding.projectId === projectId && binding.projectRoot === projectRoot,
+    )
+    if (existing?.installationId) {
+      if (isDeepStrictEqual(existing.requirement, requirement)) {
+        return { action: 'keep', binding: existing }
+      }
+      const bound = inventory.installations.find(
+        (candidate) => candidate.id === existing.installationId,
+      )
+      if (
+        bound &&
+        installationSatisfiesRequirement(await this.snapshot(bound), requirement)
+      ) {
+        return { action: 'sync', binding: existing }
+      }
+      // The bound Installation no longer satisfies the Requirement; fall
+      // through and try to re-resolve a unique replacement. The stale
+      // Binding is replaced only when exactly one match exists.
+    } else if (existing && isDeepStrictEqual(existing.requirement, requirement)) {
+      return null
+    }
+
+    const matching: PdkInstallationRecord[] = []
+    for (const installation of inventory.installations) {
+      if (installation.familyId !== requirement.familyId) continue
+      const snapshot = await this.snapshot(installation)
+      if (!installationSatisfiesRequirement(snapshot, requirement)) {
+        continue
+      }
+      const { readiness } = snapshot
+      if (
+        readiness !== 'missing' &&
+        (readiness !== 'invalid' || requirement.manualConfig)
+      ) {
+        matching.push(installation)
+      }
+    }
+    if (matching.length !== 1) return null
+    return { action: 'bind', installation: matching[0]!, replaces: existing }
+  }
+
+  /** The Installation `bindInstallation` binds, after its eligibility checks. */
+  private async bindableInstallation(
+    inventory: PdkInventoryFile,
+    installationId: string,
+    requirement: PdkRequirement,
+  ): Promise<PdkInstallationRecord> {
+    const installation = inventory.installations.find(
+      (candidate) => candidate.id === installationId,
+    )
+    if (!installation) throw new Error('PDK Installation was not found')
+    const snapshot = await this.snapshot(installation)
+    if (!installationSatisfiesRequirement(snapshot, requirement)) {
+      throw new Error(
+        `PDK Installation does not satisfy the Project Requirement (${describeRequirementMismatch(snapshot, requirement)})`,
+      )
+    }
+    const { readiness } = snapshot
+    if (
+      readiness === 'missing' ||
+      (readiness === 'invalid' && !requirement.manualConfig)
+    ) {
+      throw new Error('PDK Installation is not eligible for Binding')
+    }
+    return installation
+  }
+
+  /** The bound Installation after the checks of `validateWorkspace`. */
+  private async workspaceInstallation(
+    inventory: PdkInventoryFile,
+    installationId: string,
+    requirement: PdkRequirement,
+  ): Promise<PdkInstallationSnapshot> {
+    const installation = inventory.installations.find(
+      (candidate) => candidate.id === installationId,
+    )
+    if (!installation) throw new Error('Bound PDK Installation was not found')
+    const snapshot = await this.snapshot(installation)
+    if (!installationSatisfiesRequirement(snapshot, requirement)) {
+      throw new Error(
+        `Bound PDK Installation does not satisfy the Project Requirement (${describeRequirementMismatch(snapshot, requirement)})`,
+      )
+    }
+    if (
+      snapshot.readiness === 'missing' ||
+      (snapshot.readiness === 'invalid' && !requirement.manualConfig)
+    ) {
+      throw new Error(snapshot.reason ?? 'Bound PDK Installation is not usable')
+    }
+    if (snapshot.readiness === 'unverified' && !requirement.manualConfig) {
+      throw new Error('Manual PDK Configuration is required')
+    }
+    if (requirement.manualConfig) {
+      await assertManualPdkConfiguration(installation.root, requirement.manualConfig)
+    }
+    return snapshot
   }
 
   async locateInstallation(request: PdkLocateRequest): Promise<PdkInstallationSnapshot> {

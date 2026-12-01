@@ -87,7 +87,13 @@ async function openConfiguredWorkspaceWizard(
   if (timingTemplate) {
     await panel.getByRole('button', { name: /Import\s*Timing Inputs/ }).click()
     await expect
-      .poll(() => panel.getByPlaceholder('No file imported').inputValue())
+      .poll(() =>
+        panel
+          .getByRole('button', { name: /Import\s*Timing Inputs/ })
+          .locator('..')
+          .getByRole('textbox')
+          .inputValue(),
+      )
       .toBe(timingTemplate)
     await shot?.('timing-template-imported')
   }
@@ -271,10 +277,7 @@ describe('product e2e: repeated workspace creation', () => {
             const manifestPath = join(design.projectRoot, 'project.json')
             const before = await readFile(configPath, 'utf8')
             const manifestBefore = await readFile(manifestPath, 'utf8')
-            await panel.getByRole('button', { name: 'Preview flow', exact: true }).click()
-            const preview = panel
-              .getByRole('status')
-              .filter({ hasText: 'Maximum 2 in parallel' })
+            const preview = panel.getByTestId('workspace-create-check-plan')
             await preview.waitFor()
             expect(await preview.innerText()).not.toContain('lec@synthesis')
             expect(await readFile(configPath, 'utf8')).toBe(before)

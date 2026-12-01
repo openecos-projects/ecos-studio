@@ -1822,6 +1822,93 @@
                     </p>
                   </div>
                 </div>
+
+                <section
+                  v-if="createCheckState !== 'idle'"
+                  class="mt-5 space-y-3 rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-5 text-sm"
+                  data-testid="workspace-create-check"
+                  role="status"
+                >
+                  <h3 class="font-semibold text-(--text-primary)">
+                    ECC pre-creation check
+                  </h3>
+                  <p
+                    v-if="createCheckState === 'checking'"
+                    class="text-(--text-secondary)"
+                  >
+                    <i class="ri-loader-4-line mr-1 animate-spin" aria-hidden="true"></i>
+                    Running Create's ECC commands on a temporary copy of the Project...
+                  </p>
+                  <p
+                    v-else-if="createCheckState === 'failed'"
+                    class="text-xs text-(--text-secondary)"
+                  >
+                    <i class="ri-information-line mr-1" aria-hidden="true"></i>
+                    ECC could not check this Workspace now. Create still runs every ECC
+                    check.
+                  </p>
+                  <p
+                    v-else-if="createCheck?.availability === 'unavailable'"
+                    class="text-xs text-(--text-secondary)"
+                    data-testid="workspace-create-check-unavailable"
+                  >
+                    <i class="ri-information-line mr-1" aria-hidden="true"></i>
+                    {{
+                      createCheck.reason ||
+                      'ECC checks this Workspace when it is created.'
+                    }}
+                  </p>
+                  <template v-else-if="createCheck">
+                    <ul v-if="createErrors.length" class="space-y-2">
+                      <li
+                        v-for="(issue, index) in createErrors"
+                        :key="`error-${index}`"
+                        class="rounded-lg border border-red-300/60 bg-red-500/5 px-3 py-2 text-xs leading-5 text-red-600"
+                        data-testid="workspace-create-check-error"
+                      >
+                        <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
+                        <span class="font-semibold">{{ issue.code }}</span>
+                        <span v-if="issueReason(issue)">: {{ issueReason(issue) }}</span>
+                        <span class="block text-(--text-secondary)"
+                          >ecc {{ issue.path }}</span
+                        >
+                      </li>
+                    </ul>
+                    <ul v-if="createWarnings.length" class="space-y-2">
+                      <li
+                        v-for="(issue, index) in createWarnings"
+                        :key="`warning-${index}`"
+                        class="rounded-lg border border-amber-300/60 bg-amber-500/5 px-3 py-2 text-xs leading-5 text-amber-700"
+                        data-testid="workspace-create-check-warning"
+                      >
+                        <i class="ri-alert-line mr-1" aria-hidden="true"></i>
+                        <span class="font-semibold">{{ issue.code }}</span>
+                        <span v-if="issueReason(issue)">: {{ issueReason(issue) }}</span>
+                        <span class="block text-(--text-secondary)"
+                          >ecc {{ issue.path }}</span
+                        >
+                      </li>
+                    </ul>
+                    <p
+                      v-if="!createErrors.length && !createWarnings.length"
+                      class="text-xs text-green-600"
+                    >
+                      <i class="ri-checkbox-circle-fill mr-1" aria-hidden="true"></i>
+                      ECC found no problems with this Workspace.
+                    </p>
+                    <p
+                      v-if="createCheck.plan"
+                      class="text-xs text-(--text-secondary)"
+                      data-testid="workspace-create-check-plan"
+                    >
+                      ECC steps: {{ createCheck.plan.steps.join(' → ') }}
+                    </p>
+                    <p class="text-xs text-(--text-secondary)">
+                      Checked by running Create's ECC commands on a temporary copy of the
+                      Project; the Project itself was not changed.
+                    </p>
+                  </template>
+                </section>
               </div>
             </Transition>
           </section>
@@ -1835,20 +1922,6 @@
           >
             {{ submissionError }}
           </p>
-          <div
-            v-if="currentStep === steps.length && supportsFlowDraft"
-            role="status"
-            class="px-6"
-          >
-            <p v-if="flowPreview" class="max-h-32 overflow-auto py-3 text-sm">
-              {{ flowPreview.steps.length }} steps · Maximum
-              {{ flowPreview.maxParallelSteps }} in parallel
-              <span class="block text-xs text-(--text-secondary)">{{
-                flowPreview.steps.join(' → ')
-              }}</span>
-            </p>
-          </div>
-
           <footer
             class="flex shrink-0 items-center justify-between border-t border-(--border-color) bg-(--bg-primary) px-6 py-4 md:px-8"
           >
@@ -1886,15 +1959,6 @@
                 Cancel
               </button>
               <button
-                v-if="currentStep === steps.length && supportsFlowDraft"
-                type="button"
-                class="rounded-lg border border-(--border-color) px-4 py-2.5 text-sm font-semibold disabled:opacity-45"
-                :disabled="!canProceed || creationPending || previewPending"
-                @click="previewFlow"
-              >
-                {{ previewPending ? 'Checking flow…' : 'Preview flow' }}
-              </button>
-              <button
                 v-if="currentStep === 7 && topModuleReturnToDesignFiles"
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
@@ -1920,7 +1984,7 @@
                 v-else-if="currentStep === steps.length"
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
-                :disabled="!canProceed || creationPending || previewPending"
+                :disabled="!canProceed || creationPending || createBlocked"
                 @click="createWorkspace"
               >
                 <i
@@ -1962,6 +2026,7 @@ import type { Project, WorkspaceConfig } from '../types'
 import { usePdkManager } from '../composables/usePdkManager'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useWorkspaceCreationModel } from '../composables/useWorkspaceCreationModel'
+import { useWorkspaceCreateValidation } from '../composables/useWorkspaceCreateValidation'
 import { getDesktopApi } from '@/platform/desktop'
 import { loadProjectHistory } from '@/utils/projectHistory'
 import { readProjectManagementManifest } from '@/utils/projectManagementRead'
@@ -1987,9 +2052,6 @@ import {
 } from './topModuleConfirmation'
 import type { HdlModuleDiscoveryResult, PdkRequirement } from '@ecos-studio/shared'
 import { toDesktopBridgeData } from '@/api/desktopPayload'
-import { previewWorkspaceCreation } from '@/api/workspace'
-import { loadWorkspaceParameterDisplayIndex } from '@/api/workspaceParameterCatalog'
-import type { EccWorkspaceCreationPreview } from '@ecos-studio/shared'
 
 interface Emits {
   (e: 'close'): void
@@ -2057,7 +2119,9 @@ interface SourceContext {
 
 const emit = defineEmits<Emits>()
 const props = defineProps<Props>()
-const editedParameterFields = new Set(Object.keys(props.initialConfig?.parameters ?? {}))
+const editedParameterFields = reactive(
+  new Set(Object.keys(props.initialConfig?.parameters ?? {})),
+)
 const wizardTitle = computed(() => props.title || 'New Workspace')
 const standaloneWorkspace = computed(() =>
   Boolean(props.initialConfig?.standaloneWorkspace),
@@ -2082,10 +2146,7 @@ onBeforeUnmount(() => {
 const currentStep = ref(1)
 const highestStep = ref(1)
 const isWizardMaximized = ref(false)
-const previewPending = ref(false)
-const flowPreview = ref<EccWorkspaceCreationPreview>()
-const previewError = ref('')
-const submissionError = computed(() => props.creationError || previewError.value)
+const submissionError = computed(() => props.creationError)
 const submissionErrorElement = ref<HTMLElement>()
 watch(submissionError, async (error) => {
   if (!error) return
@@ -4401,39 +4462,7 @@ function syncWorkspaceConfig() {
   if (projectDesignName.value) {
     config.value.parameters.design = projectDesignName.value
   }
-  config.value.flow_config = {
-    start_step: flowStartStep.value,
-    end_step: flowEndStep.value,
-    steps: selectedFlowSteps.value,
-    ...(sourceContext.value || standaloneWorkspace.value
-      ? {}
-      : {
-          enable_steps: [...flowStepChoices]
-            .filter(
-              ([step, enabled]) => enabled && selectedFlowSteps.value.includes(step),
-            )
-            .map(([step]) => step),
-          disable_steps: [...flowStepChoices]
-            .filter(
-              ([step, enabled]) =>
-                !enabled &&
-                selectedFlowSteps.value.includes(step) &&
-                step !== flowStartStep.value &&
-                step !== flowEndStep.value,
-            )
-            .map(([step]) => step),
-          insert_steps:
-            lecInsertion.value && runnableFlowSteps.value.includes(lecInsertion.value)
-              ? [`lec@${lecInsertion.value}`]
-              : [],
-          remove_steps: [...removedLecChecks].filter(
-            (check) => check !== `lec@${lecInsertion.value}`,
-          ),
-          ...(typeof maxParallelSteps.value === 'number'
-            ? { max_parallel_steps: maxParallelSteps.value }
-            : {}),
-        }),
-  }
+  config.value.flow_config = workspaceFlowConfig()
   config.value.pdk_config = {
     mode: pdkConfigMode.value,
     tech_lef: pdkSelections.value.tech_lef,
@@ -4710,54 +4739,75 @@ watch(
   },
 )
 
-function workspaceDraft() {
-  syncWorkspaceConfig()
+function workspaceFlowConfig(): WorkspaceConfig['flow_config'] {
+  const ids = new Map(discoveredFlowStepIds.value?.map((id) => [wizardStepName(id), id]))
+  const stepId = (name: string) => ids.get(name) ?? name
+  return {
+    start_step: stepId(flowStartStep.value),
+    end_step: stepId(flowEndStep.value),
+    steps: selectedFlowSteps.value.map(stepId),
+    ...(sourceContext.value || standaloneWorkspace.value
+      ? {}
+      : {
+          enable_steps: [...flowStepChoices]
+            .filter(
+              ([step, enabled]) => enabled && selectedFlowSteps.value.includes(step),
+            )
+            .map(([step]) => step),
+          disable_steps: [...flowStepChoices]
+            .filter(
+              ([step, enabled]) =>
+                !enabled &&
+                selectedFlowSteps.value.includes(step) &&
+                step !== flowStartStep.value &&
+                step !== flowEndStep.value,
+            )
+            .map(([step]) => step),
+          insert_steps:
+            lecInsertion.value && runnableFlowSteps.value.includes(lecInsertion.value)
+              ? [`lec@${lecInsertion.value}`]
+              : [],
+          remove_steps: [...removedLecChecks].filter(
+            (check) => check !== `lec@${lecInsertion.value}`,
+          ),
+          ...(typeof maxParallelSteps.value === 'number'
+            ? { max_parallel_steps: maxParallelSteps.value }
+            : {}),
+        }),
+  }
+}
+
+function workspaceDraft(): WorkspaceConfig {
   return {
     ...config.value,
     parameter_override_fields: [...editedParameterFields],
+    flow_config: workspaceFlowConfig(),
   }
 }
 
-let previewGeneration = 0
-watch(
-  [
-    config,
-    flowStartStep,
-    flowEndStep,
-    flowStepChoices,
-    lecInsertion,
-    removedLecChecks,
-    maxParallelSteps,
-  ],
-  () => {
-    previewGeneration += 1
-    flowPreview.value = undefined
-    previewError.value = ''
-  },
-  { deep: true, flush: 'sync' },
+const {
+  blocksCreate: createBlocked,
+  errors: createErrors,
+  result: createCheck,
+  state: createCheckState,
+  warnings: createWarnings,
+} = useWorkspaceCreateValidation(() =>
+  currentStep.value === steps.length &&
+  supportsFlowDraft.value &&
+  !props.initialConfig?.replaceExistingWorkspace &&
+  specReady()
+    ? workspaceDraft()
+    : null,
 )
 
-async function previewFlow() {
-  if (!specReady() || previewPending.value) return
-  const draft = workspaceDraft()
-  const generation = previewGeneration
-  previewError.value = ''
-  previewPending.value = true
-  try {
-    const index = await loadWorkspaceParameterDisplayIndex()
-    const preview = await previewWorkspaceCreation(draft, index)
-    if (generation === previewGeneration) flowPreview.value = preview
-  } catch (error) {
-    if (generation === previewGeneration) {
-      previewError.value = error instanceof Error ? error.message : String(error)
-    }
-  } finally {
-    previewPending.value = false
-  }
+function issueReason(issue: { details: Record<string, unknown> }): string {
+  const { path, reason } = issue.details
+  return [reason, path].filter((value) => typeof value === 'string').join(' ')
 }
 
 function createWorkspace() {
-  if (!specReady() || props.creationPending || previewPending.value) return
+  if (!specReady() || props.creationPending || createBlocked.value) return
+  syncWorkspaceConfig()
   emit('create', workspaceDraft())
 }
 

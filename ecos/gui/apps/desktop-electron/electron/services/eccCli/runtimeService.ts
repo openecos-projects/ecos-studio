@@ -1,8 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import {
-  copyFile,
-  lstat,
-  mkdir,
   mkdtemp,
   readdir,
   readFile,
@@ -10,13 +7,12 @@ import {
   rename,
   rm,
   stat,
-  symlink,
   unlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { watch, type FSWatcher } from 'chokidar'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { stringify as stringifyToml } from 'smol-toml'
 import type {
   EccBackgroundOperationLogResult,
@@ -39,7 +35,6 @@ import type {
   EccWorkspaceCloseResult,
   EccWorkspaceConfigurationUpdateRequest,
   EccWorkspaceCreateRequest,
-  EccWorkspaceCreationPreview,
   EccWorkspaceCreateResult,
   EccWorkspaceDeriveRequest,
   EccWorkspaceDeriveResult,
@@ -57,6 +52,8 @@ import type {
   EccWorkspaceRefreshConfigResult,
   EccWorkspaceResetFlowResult,
   EccWorkspaceRuntimeSnapshot,
+  EccWorkspaceCreateValidationRequest,
+  EccWorkspaceCreateValidationResult,
   EccWorkspaceStepConfigurationReadRequest,
   EccWorkspaceStepConfigurationReadResult,
   EccWorkspaceStepConfigurationUpdateRequest,
@@ -69,6 +66,7 @@ import type {
 } from '@ecos-studio/shared'
 import { eccFlowStepKey } from '@ecos-studio/shared'
 import { electronLogger } from '../logger'
+import { isPathWithinRoot } from '../pathScope'
 import { normalizeWorkspacePath } from '../workspacePath'
 import { calibrationReplayId, releaseCalibrationReplay } from './calibrationReplay'
 import { readPersistedEngineeringSnapshot } from './engineeringSnapshotReader'
@@ -94,10 +92,14 @@ import {
   rtlImportSelection,
   workspaceCreateCommands,
   workspaceCreateRtlImport,
-  workspacePreviewCommands,
-  workspacePreviewRtlSettings,
   workspaceRtlImport,
 } from './workspaceCreation'
+import {
+  createdProjectRoot,
+  projectRootBeforeInit,
+  removeCreatedProjectRoot,
+  type CreatedProjectRoot,
+} from './createdProjectRoot'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
 import { blockedFlowStep, failedRunSteps, terminalState } from './operationOutcome'
 import { CandidateOperations, isCandidateOperationId } from './candidateOperations'
@@ -121,6 +123,7 @@ import {
   type PersistedFlow,
   readStepWorkerFailure,
 } from './persistedState'
+import { rehearseWorkspaceCreate } from './workspaceCreateRehearsal'
 import {
   watchWorkspaceOperationFiles,
   type WorkspaceOperationFileWatcher,
@@ -188,6 +191,8 @@ export class EccCliRuntimeService {
   private readonly activeLeases = new Map<string, number>()
   private readonly pendingWorkspaceCloses = new Set<string>()
   private readonly knownProjectRoots = new Set<string>()
+  private createChecks: Promise<unknown> = Promise.resolve()
+  private readonly rtlImportRetries = new Map<string, string>()
   private readonly operations = new Map<string, TrackedOperation>()
   private readonly defViewsInFlight = new Set<string>()
   private readonly outcomes: TrackedOperation[] = []
@@ -470,59 +475,80 @@ export class EccCliRuntimeService {
     }
   }
 
-  async previewWorkspaceCreation(
-    request: EccWorkspaceCreateRequest,
-  ): Promise<EccWorkspaceCreationPreview> {
-    await this.ensureContract()
-    if (!request.projectRoot?.trim() || request.deriveFrom) {
-      throw new Error('Preview requires a Project and a new Workspace.')
+  /**
+   * Check `createWorkspace` by running its ECC commands on a temporary copy
+   * of the Project (or a temporary new Project), without changing anything.
+   */
+  async validateWorkspaceCreate(
+    request: EccWorkspaceCreateValidationRequest,
+  ): Promise<EccWorkspaceCreateValidationResult> {
+    if (request.deriveFrom) {
+      throw new Error('A derived Workspace cannot be checked before it is created.')
     }
-    const requestedRoot = resolve(request.projectRoot)
-    if (dirname(resolve(request.targetDirectory)) !== requestedRoot) {
-      throw new Error('New Workspaces must be direct children of the Project root.')
+    if (!request.projectRoot?.trim()) {
+      throw new Error('Workspace creation requires an existing Project root.')
     }
-    const workspaceId = basename(resolve(request.targetDirectory))
-    const staging = await mkdtemp(join(tmpdir(), 'ecos-workspace-preview-'))
     try {
-      let extraProjectSettings: string[] = []
-      if (request.projectMode === 'create') {
-        const init = projectInitArgs(request, staging)
-        if (init) await this.cli.run(init)
-        const rtlImport = workspaceCreateRtlImport(request, staging)
-        if (rtlImport) await this.cli.run(rtlImport, { cwd: staging })
-      } else {
-        const realProjectRoot = await realpath(requestedRoot)
-        await preparePreviewStaging(realProjectRoot, staging, workspaceId)
-        const rtlDryRun = workspaceCreateRtlImport(request, realProjectRoot, {
-          dryRun: true,
-        })
-        if (rtlDryRun) {
-          await this.cli.run(rtlDryRun, { cwd: realProjectRoot })
-          extraProjectSettings = workspacePreviewRtlSettings(request)
-        }
-      }
-
-      const commands = workspacePreviewCommands(request, staging, extraProjectSettings)
-      let previewStdout = ''
-      for (const args of commands) {
-        const result = await this.cli.run(args, { cwd: staging })
-        previewStdout = result.stdout
-      }
-      const records: unknown = JSON.parse(previewStdout)
-      const preview = Array.isArray(records) ? records[0] : undefined
-      if (
-        preview?.record !== 'workspace_preview' ||
-        !Array.isArray(preview.steps) ||
-        !preview.steps.every((step: unknown) => typeof step === 'string') ||
-        !Number.isSafeInteger(preview.max_parallel_steps) ||
-        preview.max_parallel_steps < 1
-      ) {
-        throw new Error('ECC did not return a Workspace preview.')
-      }
-      return { steps: preview.steps, maxParallelSteps: preview.max_parallel_steps }
-    } finally {
-      await rm(staging, { recursive: true, force: true })
+      await this.ensureContract()
+    } catch (error) {
+      return unavailableCreateCheck(error)
     }
+    // The copy holds the target at the same place below the Project root.
+    const targetPath = relative(
+      resolve(request.projectRoot),
+      resolve(request.targetDirectory),
+    )
+    if (
+      !targetPath ||
+      !isPathWithinRoot(resolve(request.targetDirectory), resolve(request.projectRoot))
+    ) {
+      return unavailableCreateCheck(
+        new Error('The Workspace target is not inside the Project root.'),
+      )
+    }
+    const newProject = request.projectMode === 'create'
+    const createRequest = { ...request, commandId: randomUUID() }
+    let projectRoot: string
+    try {
+      projectRoot = newProject
+        ? resolve(request.projectRoot)
+        : await this.initializedProjectRoot(request.projectRoot)
+      workspaceCreateRtlImport(createRequest, projectRoot)
+    } catch (error) {
+      // The Project is missing, uninitialized, or read-only, or the request
+      // cannot become Create's commands; Create would stop here too.
+      return unavailableCreateCheck(error)
+    }
+    const check = this.createChecks.then(() =>
+      this.withProjectCreateLock(projectRoot, () =>
+        rehearseWorkspaceCreate(this.cli, {
+          newProject,
+          projectRoot,
+          targetDirectory: resolve(request.targetDirectory),
+          targetPath,
+          commands: (scratchRoot) => {
+            const scratchRequest = {
+              ...createRequest,
+              projectRoot: scratchRoot,
+              targetDirectory: join(scratchRoot, targetPath),
+            }
+            const init = projectInitArgs(scratchRequest, scratchRoot)
+            const rtlImport = workspaceCreateRtlImport(scratchRequest, scratchRoot)
+            const retry =
+              !newProject &&
+              this.retryableRtlImport(createRequest, projectRoot)?.includes('--force')
+            return [
+              ...(init ? [init] : []),
+              ...(rtlImport ? [retry ? [...rtlImport, '--force'] : rtlImport] : []),
+              ...workspaceCreateCommands(scratchRequest, scratchRoot),
+            ]
+          },
+        }),
+      ),
+    )
+    // One check at a time: each one copies the Project.
+    this.createChecks = check.catch(() => undefined)
+    return await check
   }
 
   async createWorkspace(
@@ -535,87 +561,127 @@ export class EccCliRuntimeService {
     const requestedProjectRoot = resolve(request.projectRoot)
     if (
       !request.deriveFrom &&
-      dirname(resolve(request.targetDirectory)) !== requestedProjectRoot
+      (resolve(request.targetDirectory) === requestedProjectRoot ||
+        !isPathWithinRoot(resolve(request.targetDirectory), requestedProjectRoot))
     ) {
-      throw new Error('New Workspaces must be direct children of the Project root.')
+      throw new Error('The Workspace target is not inside the Project root.')
     }
     const initArgs = projectInitArgs(request, requestedProjectRoot)
-    // Validate the workspace transaction before initialization touches the project.
+    // Check the command arguments before ECC writes anything.
     workspaceCreateRtlImport(request, requestedProjectRoot)
     workspaceCreateCommands(request, requestedProjectRoot)
-    const projectExistedBeforeInit = initArgs
-      ? await stat(requestedProjectRoot).then(
-          () => true,
-          () => false,
-        )
-      : true
-    const entriesBeforeInit =
-      initArgs && projectExistedBeforeInit
-        ? new Set(await readdir(requestedProjectRoot).catch(() => []))
+    let projectRoot = requestedProjectRoot
+    const runCreation = async (): Promise<void> => {
+      const beforeInit = initArgs
+        ? await projectRootBeforeInit(requestedProjectRoot)
         : null
-    if (initArgs) await this.cli.run(initArgs)
-    const projectRoot = await realpath(requestedProjectRoot)
-    await stat(join(projectRoot, 'project.json')).catch((error) => {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      let created: CreatedProjectRoot | undefined
+      if (initArgs) await this.cli.run(initArgs)
+      let running: string[] | undefined
+      try {
+        if (beforeInit) {
+          created = await createdProjectRoot(
+            beforeInit,
+            await realpath(requestedProjectRoot),
+          )
+        }
+        projectRoot = await this.initializedProjectRoot(requestedProjectRoot)
+        const configPath = join(projectRoot, 'ecc.toml')
+        const manifestPath = join(projectRoot, 'project.json')
+        const rtlRoot = join(projectRoot, 'rtl')
+        const rollback = !initArgs && !request.deriveFrom
+        const configBackup = rollback
+          ? await readFile(configPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+              if (error.code === 'ENOENT') return null
+              throw error
+            })
+          : null
+        const manifestBackup = rollback ? await readFile(manifestPath, 'utf8') : null
+        const rtlImport = this.retryableRtlImport(request, projectRoot)
+        const rtlSnapshot =
+          rollback && rtlImport ? await snapshotRelativeFiles(rtlRoot) : undefined
+        let imported = false
+        try {
+          if (rtlImport) {
+            running = rtlImport
+            await this.cli.run(rtlImport, { cwd: projectRoot })
+            imported = true
+          }
+          for (const args of workspaceCreateCommands(request, projectRoot)) {
+            running = args
+            await this.cli.run(args, { cwd: projectRoot })
+          }
+        } catch (error) {
+          if (rollback) {
+            if (configBackup !== null) {
+              await writeFileAtomic(configPath, configBackup).catch(() => undefined)
+            }
+            if (manifestBackup !== null) {
+              await restoreProjectManifest(manifestPath, manifestBackup).catch(
+                () => undefined,
+              )
+            }
+            if (imported && rtlSnapshot !== undefined) {
+              try {
+                await restoreRtlDirectory(rtlRoot, rtlSnapshot)
+                this.rtlImportRetries.delete(projectRoot)
+              } catch (rollbackError) {
+                this.rtlImportRetries.set(
+                  projectRoot,
+                  JSON.stringify(workspaceCreateRtlImport(request, projectRoot)),
+                )
+                electronLogger.warn(
+                  'Failed to roll back the RTL import: %s',
+                  rollbackError,
+                )
+              }
+            }
+          }
+          throw error
+        }
+      } catch (error) {
+        if (created) {
+          await removeCreatedProjectRoot(requestedProjectRoot, created).catch(
+            (cleanupError) => {
+              electronLogger.warn(
+                'Failed to remove the Project created for a failed Workspace: %s',
+                cleanupError,
+              )
+            },
+          )
+        }
+        if (running && error instanceof Error) {
+          const command = running.slice(0, 2).join(' ')
+          error.message = `ecc ${command} failed: ${error.message}`
+        }
+        throw error
+      }
+      this.rtlImportRetries.delete(projectRoot)
+    }
+    const lockRoot = initArgs
+      ? requestedProjectRoot
+      : await realpath(requestedProjectRoot)
+    await this.withProjectCreateLock(lockRoot, runCreation)
+    this.knownProjectRoots.add(await realpath(projectRoot))
+    return await this.openWorkspace({ directory: request.targetDirectory })
+  }
+
+  private async initializedProjectRoot(requestedRoot: string): Promise<string> {
+    const root = await realpath(resolve(requestedRoot))
+    await stat(join(root, 'project.json')).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') {
         throw new Error('Workspace creation requires an initialized Project.')
       }
       throw error
     })
-    const runCreation = async (): Promise<void> => {
-      const configPath = join(projectRoot, 'ecc.toml')
-      const manifestPath = join(projectRoot, 'project.json')
-      const rtlRoot = join(projectRoot, 'rtl')
-      const shouldRollbackExisting =
-        !request.deriveFrom && request.projectMode !== 'create'
-      const configBackup = shouldRollbackExisting
-        ? await readFile(configPath, 'utf-8').catch(() => null)
-        : null
-      const manifestBackup = shouldRollbackExisting
-        ? await readFile(manifestPath, 'utf-8').catch(() => null)
-        : null
-      const rtlImport = workspaceCreateRtlImport(request, projectRoot)
-      const rtlSnapshot =
-        shouldRollbackExisting && rtlImport
-          ? await snapshotRelativeFiles(rtlRoot)
-          : undefined
-      try {
-        if (rtlImport) await this.cli.run(rtlImport, { cwd: projectRoot })
-        for (const args of workspaceCreateCommands(request, projectRoot)) {
-          await this.cli.run(args, { cwd: projectRoot })
-        }
-      } catch (error) {
-        if (initArgs) {
-          if (!projectExistedBeforeInit) {
-            await rm(requestedProjectRoot, { recursive: true, force: true }).catch(
-              () => {},
-            )
-          } else if (entriesBeforeInit !== null) {
-            await removeNewDirectoryEntries(
-              requestedProjectRoot,
-              entriesBeforeInit,
-            ).catch(() => {})
-          }
-        } else if (shouldRollbackExisting) {
-          if (configBackup !== null) {
-            await writeFileAtomic(configPath, configBackup).catch(() => {})
-          }
-          if (manifestBackup !== null) {
-            await restoreProjectManifest(manifestPath, manifestBackup).catch(() => {})
-          }
-          if (rtlSnapshot !== undefined) {
-            await restoreRtlDirectory(rtlRoot, rtlSnapshot).catch(() => {})
-          }
-        }
-        throw error
-      }
-    }
-    if (!request.deriveFrom && request.projectMode !== 'create') {
-      await this.withProjectCreateLock(projectRoot, runCreation)
-    } else {
-      await runCreation()
-    }
-    this.knownProjectRoots.add(await realpath(projectRoot))
-    return await this.openWorkspace({ directory: request.targetDirectory })
+    return root
+  }
+
+  private retryableRtlImport(request: EccWorkspaceCreateRequest, projectRoot: string) {
+    const args = workspaceCreateRtlImport(request, projectRoot)
+    return args && this.rtlImportRetries.get(projectRoot) === JSON.stringify(args)
+      ? [...args, '--force']
+      : args
   }
 
   private async withProjectCreateLock<T>(
@@ -2826,6 +2892,14 @@ function parseBoolean(value: unknown): boolean {
   throw new Error('ECC catalog boolean is invalid.')
 }
 
+function unavailableCreateCheck(error: unknown): EccWorkspaceCreateValidationResult {
+  return {
+    availability: 'unavailable',
+    issues: [],
+    reason: error instanceof Error ? error.message : String(error),
+  }
+}
+
 function codedError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code })
 }
@@ -2863,63 +2937,6 @@ async function waitFor(
   throw new Error('Timed out waiting for ECC CLI process registration.')
 }
 
-async function preparePreviewStaging(
-  realProjectRoot: string,
-  staging: string,
-  workspaceId: string,
-): Promise<void> {
-  await copyFile(join(realProjectRoot, 'ecc.toml'), join(staging, 'ecc.toml'))
-  const rawManifest = await readFile(
-    join(realProjectRoot, 'project.json'),
-    'utf-8',
-  ).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return null
-    throw error
-  })
-  if (rawManifest !== null) {
-    const manifest = JSON.parse(rawManifest) as Record<string, unknown>
-    manifest.root_path = await realpath(staging)
-    if (Array.isArray(manifest.workspaces)) {
-      manifest.workspaces = manifest.workspaces.map((entry) => {
-        if (
-          isRecord(entry) &&
-          typeof entry.workspace_path === 'string' &&
-          entry.workspace_path &&
-          !isAbsolute(entry.workspace_path)
-        ) {
-          return {
-            ...entry,
-            workspace_path: resolve(realProjectRoot, entry.workspace_path),
-          }
-        }
-        return entry
-      })
-    }
-    await writeFile(
-      join(staging, 'project.json'),
-      `${JSON.stringify(manifest, null, 2)}\n`,
-      'utf-8',
-    )
-  }
-  for (const name of await readdir(realProjectRoot)) {
-    if (name === 'ecc.toml' || name === 'project.json') continue
-    const source = join(realProjectRoot, name)
-    const target = join(staging, name)
-    if (name === workspaceId) {
-      const info = await lstat(source)
-      if (
-        info.isDirectory() &&
-        !info.isSymbolicLink() &&
-        (await readdir(source)).length === 0
-      ) {
-        await mkdir(target)
-        continue
-      }
-    }
-    await symlink(source, target)
-  }
-}
-
 async function writeFileAtomic(filePath: string, content: string): Promise<void> {
   const tempPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`
   await writeFile(tempPath, content, 'utf-8')
@@ -2955,17 +2972,6 @@ async function restoreProjectManifest(
     await writeFileAtomic(manifestPath, `${JSON.stringify(merged, null, 2)}\n`)
   } catch {
     await writeFileAtomic(manifestPath, manifestBackup)
-  }
-}
-
-async function removeNewDirectoryEntries(
-  directory: string,
-  entriesBefore: Set<string>,
-): Promise<void> {
-  for (const name of await readdir(directory)) {
-    if (!entriesBefore.has(name)) {
-      await rm(join(directory, name), { recursive: true, force: true })
-    }
   }
 }
 

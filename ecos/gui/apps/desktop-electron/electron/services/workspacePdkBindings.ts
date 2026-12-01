@@ -12,6 +12,7 @@ import {
   type ProjectManifest,
   validateMpcSpec,
 } from '@ecos-studio/shared'
+import { readProjectManifest } from './eccCli/persistedState'
 
 export interface WorkspacePdkBindingDependencies {
   workspaceService?: {
@@ -19,7 +20,7 @@ export interface WorkspacePdkBindingDependencies {
     registerProjectRoot(path: string): Promise<string>
     writeProjectTextFile(path: string, content: string): Promise<void>
   }
-  pdkInventoryService: {
+  pdkInventoryService: WorkspacePdkBindingPreviewDependencies['pdkInventoryService'] & {
     bindInstallation(request: PdkBindRequest): Promise<PdkBinding>
     resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null>
     validateWorkspace(
@@ -61,33 +62,19 @@ export async function authorizeBackendProjectRootForCreate(
   await dependencies.workspaceService.registerProjectRoot(projectRoot)
 }
 
-export async function prepareWorkspaceCreatePreview(
-  dependencies: WorkspacePdkBindingDependencies,
-  request: EccWorkspaceCreateRequest,
-): Promise<EccWorkspaceCreateRequest> {
-  const { projectMpc: _ignoredProjectMpc, ...sanitized } = request
-  const requestedMpc = sanitized.workspaceSpec.mpc
-  if (requestedMpc === undefined || sanitized.projectMode !== 'create') return sanitized
-  const mpc = await resolveMpcBinding(dependencies, requestedMpc)
-  if (!mpc) throw new Error('Project MPC Requirement is unbound')
-  return { ...sanitized, projectMpc: mpc.projectMpc }
-}
-
 export async function prepareWorkspaceCreateBinding(
   dependencies: WorkspacePdkBindingDependencies,
   request: EccWorkspaceCreateRequest,
 ): Promise<EccWorkspaceCreateRequest> {
-  const projectRoot = request.projectRoot ?? ''
-  const persistedRequirement =
-    !request.pdkRequirement && projectRoot && dependencies.projectManagementReadService
-      ? (await dependencies.projectManagementReadService.readManifest(projectRoot))
-          ?.base_design.pdk_requirement
-      : undefined
-  const requirement = request.pdkRequirement ?? persistedRequirement
+  if (request.projectMode === 'create') {
+    return await resolveWorkspaceCreateBinding(dependencies, request)
+  }
+  const requirement = await createRequirement(dependencies, request)
   if (!requirement) {
     throw new Error('PDK Requirement is required for backend workspace creation')
   }
 
+  const projectRoot = request.projectRoot ?? ''
   const projectId = request.projectId ?? ''
   const explicitInstallationId = request.pdkInstallationId?.trim()
   if (explicitInstallationId) {
@@ -122,6 +109,102 @@ export async function prepareWorkspaceCreateBinding(
   if (requestedMpc !== undefined && !mpcBinding) {
     throw new Error('Project MPC Requirement is unbound')
   }
+  return boundCreateRequest(request, requirement, installation.root, mpcBinding)
+}
+
+export interface WorkspacePdkBindingPreviewDependencies extends Pick<
+  WorkspacePdkBindingDependencies,
+  'projectManagementReadService' | 'resourceManagerService'
+> {
+  pdkInventoryService: {
+    previewWorkspaceInstallation(
+      request: PdkWorkspaceValidationRequest & {
+        installationId?: string
+        newProject?: boolean
+      },
+    ): Promise<PdkInstallationSnapshot>
+  }
+}
+
+/**
+ * The request `prepareWorkspaceCreateBinding` would produce, resolved with
+ * the same PDK and MPC rules but without binding the PDK or syncing a
+ * drifted Requirement, so the PDK inventory stays unchanged. Throws the error
+ * creation would stop with.
+ */
+export async function previewWorkspaceCreateBinding(
+  dependencies: WorkspacePdkBindingPreviewDependencies,
+  request: EccWorkspaceCreateRequest,
+): Promise<EccWorkspaceCreateRequest> {
+  const {
+    pdkInstallationId: _installation,
+    pdkRequirement: _requirement,
+    ...prepared
+  } = await resolveWorkspaceCreateBinding(dependencies, request)
+  return prepared
+}
+
+async function resolveWorkspaceCreateBinding(
+  dependencies: WorkspacePdkBindingPreviewDependencies,
+  request: EccWorkspaceCreateRequest,
+): Promise<EccWorkspaceCreateRequest> {
+  const requirement = await createRequirement(dependencies, request)
+  if (!requirement) {
+    throw new Error('PDK Requirement is required for backend workspace creation')
+  }
+  const installation =
+    await dependencies.pdkInventoryService.previewWorkspaceInstallation({
+      installationId: request.pdkInstallationId,
+      projectId: request.projectId ?? '',
+      projectRoot: request.projectRoot ?? '',
+      ...(request.projectMode === 'create' ? { newProject: true } : {}),
+      requirement,
+    })
+  const requestedMpc = request.workspaceSpec.mpc
+  const mpcBinding =
+    requestedMpc === undefined
+      ? null
+      : await resolveMpcBinding(dependencies, requestedMpc)
+  if (requestedMpc !== undefined && !mpcBinding) {
+    throw new Error('Project MPC Requirement is unbound')
+  }
+  return {
+    ...boundCreateRequest(request, requirement, installation.root, mpcBinding),
+    pdkInstallationId: installation.id,
+    pdkRequirement: requirement,
+  }
+}
+
+export async function bindNewProjectPdk(
+  dependencies: Pick<WorkspacePdkBindingDependencies, 'pdkInventoryService'>,
+  projectRoot: string,
+  pdk: { installationId: string; requirement: PdkRequirement },
+): Promise<void> {
+  const manifest = await readProjectManifest(projectRoot)
+  await dependencies.pdkInventoryService.bindInstallation({
+    ...pdk,
+    projectId: manifest.project_id,
+    projectRoot,
+  })
+}
+
+async function createRequirement(
+  dependencies: Pick<WorkspacePdkBindingDependencies, 'projectManagementReadService'>,
+  request: EccWorkspaceCreateRequest,
+): Promise<PdkRequirement | undefined> {
+  if (request.pdkRequirement) return request.pdkRequirement
+  const projectRoot = request.projectRoot ?? ''
+  if (!projectRoot || !dependencies.projectManagementReadService) return undefined
+  return (await dependencies.projectManagementReadService.readManifest(projectRoot))
+    ?.base_design.pdk_requirement
+}
+
+function boundCreateRequest(
+  request: EccWorkspaceCreateRequest,
+  requirement: PdkRequirement,
+  installationRoot: string,
+  mpcBinding: Awaited<ReturnType<typeof resolveMpcBinding>>,
+): EccWorkspaceCreateRequest {
   const {
     pdkInstallationId: _pdkInstallationId,
     pdkRequirement: _pdkRequirement,
@@ -139,9 +222,9 @@ export async function prepareWorkspaceCreateBinding(
       ...workspaceBindings,
       pdk: {
         ...bindingPdk,
-        root: installation.root,
+        root: installationRoot,
         ...(requirement.version ? { version: requirement.version } : {}),
-        ...manualPdkFiles(specPdk, requirement, installation.root),
+        ...manualPdkFiles(specPdk, requirement, installationRoot),
       },
       ...(mpcBinding ? { mpc: { template: mpcBinding.template } } : {}),
     },
@@ -225,7 +308,7 @@ function manualPdkConfig(pdk: Record<string, unknown>): PdkRequirement['manualCo
 }
 
 async function resolveMpcBinding(
-  dependencies: WorkspacePdkBindingDependencies,
+  dependencies: Pick<WorkspacePdkBindingDependencies, 'resourceManagerService'>,
   value: unknown,
 ): Promise<{
   projectMpc: NonNullable<EccWorkspaceCreateRequest['projectMpc']>

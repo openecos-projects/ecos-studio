@@ -53,6 +53,7 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
         parameters: [],
         pdkInstallations: [],
       }),
+      validate: async () => ({ availability: 'unavailable', issues: [] }),
     },
     window: {
       minimize: async () => undefined,

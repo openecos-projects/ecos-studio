@@ -52,6 +52,8 @@ import {
   type EccWorkspaceStepConfigurationReadResult,
   type EccWorkspaceStepOutputsResult,
   type EccWorkspaceStepConfigurationUpdateRequest,
+  type EccWorkspaceCreateValidationRequest,
+  type EccWorkspaceCreateValidationResult,
   type EccWorkspaceUpdateRequest,
   type DesktopFileDialogOptions,
   type DesktopMenuEventId,
@@ -146,11 +148,12 @@ import {
   assertRunResourcesFresh,
 } from '../services/resourceStalenessGuard'
 import { buildWorkspaceCreationModel } from '../services/workspaceCreationModel'
+import { validateWorkspaceCreate } from '../services/workspaceCreateValidation'
 import { rememberWorkspaceParameterCatalog } from '../services/workspaceParameterCatalogCache'
 import {
   authorizeBackendProjectRootForCreate,
   prepareWorkspaceCreateBinding,
-  prepareWorkspaceCreatePreview,
+  bindNewProjectPdk,
   prepareWorkspaceOpenBinding,
 } from '../services/workspacePdkBindings'
 import { registerBackgroundLifecycleIpc } from './registerBackgroundLifecycleIpc'
@@ -509,6 +512,11 @@ export interface DesktopBridgeServices {
     listInstallations(): Promise<PdkInstallationSnapshot[]>
     listBindings(): Promise<PdkBinding[]>
     locateInstallation(request: PdkLocateRequest): Promise<PdkInstallationSnapshot>
+    previewWorkspaceInstallation(
+      request: import('@ecos-studio/shared').PdkWorkspaceValidationRequest & {
+        installationId?: string
+      },
+    ): Promise<PdkInstallationSnapshot>
     removeInstallation(installationId: string): Promise<{ unboundProjectIds: string[] }>
     resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null>
     validateWorkspace(
@@ -627,6 +635,9 @@ export interface DesktopBridgeServices {
       step?: string,
     ): Promise<EccWorkspaceStepOutputsResult>
     updateWorkspace(request: EccWorkspaceUpdateRequest): Promise<unknown>
+    validateWorkspaceCreate(
+      request: EccWorkspaceCreateValidationRequest,
+    ): Promise<EccWorkspaceCreateValidationResult>
     workspaceInfo(request: EccWorkspaceInfoRequest): Promise<unknown>
     workspaceSnapshot(request: EccWorkspaceHandleRequest): Promise<unknown>
     workspaceSession(workspaceHandle: string): Promise<EccWorkspaceOpenResult>
@@ -636,7 +647,11 @@ export interface DesktopBridgeServices {
     begin(
       ownerWindowId: number,
       request: EccWorkspaceCreateRequest,
-    ): Promise<{ creationId: string; targetDirectory: string }>
+    ): Promise<{
+      creationId: string
+      intent?: { projectRoot: string }
+      targetDirectory: string
+    }>
     complete(creationId: string, ownerWindowId: number): Promise<void>
     continueInitialization(
       creationId: string,
@@ -3021,6 +3036,10 @@ export function registerIpc(
     )
   })
 
+  handle(desktopApiIpcChannels.workspaceCreationValidate, async (_event, request) =>
+    validateWorkspaceCreate(services, request),
+  )
+
   handle(desktopApiIpcChannels.productCommandExecute, async (event, request) => {
     if (
       services.shutdownCoordinator?.isMutationBlocked(event.sender.id) &&
@@ -3104,17 +3123,7 @@ export function registerIpc(
         invalidateBackendWorkspaceForSender(event.sender)
         services.backendProjectComparisonService.invalidateWorkspace(workspaceDirectory)
       },
-      prepareCreatePreview: async (createRequest) => {
-        if (createRequest.projectMode !== 'create') {
-          const root = createRequest.projectRoot?.trim()
-          if (!root) throw new Error('Preview requires a Project root.')
-          const manifest = await services.projectManagementReadService?.readManifest(root)
-          if (!manifest || manifest.project_type === 'frontend') {
-            throw new Error('Preview requires an initialized backend Project.')
-          }
-        }
-        return await prepareWorkspaceCreatePreview(services, createRequest)
-      },
+      bindNewProjectPdk: (root, pdk) => bindNewProjectPdk(services, root, pdk),
       prepareCreate: async (createRequest) => {
         // Updates already own a live workspace handle. Registering the parent
         // here would redirect subsequent dashboard reads away from that workspace.

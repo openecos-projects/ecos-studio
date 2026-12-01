@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import type {
   EccBackgroundWorkspaceCreation,
   EccWorkspaceCreationStage,
+  PdkRequirement,
 } from '@ecos-studio/shared'
 
 export interface RegistrationOwnership {
@@ -16,6 +17,7 @@ export interface CreationJournalRecord {
   createdAt: number
   creationId: string
   intent: {
+    newProjectPdk?: { installationId: string; requirement: PdkRequirement }
     projectId?: string
     projectRoot: string
     workspaceBindings: Record<string, unknown>
@@ -87,6 +89,7 @@ export function isCreationJournalRecord(value: unknown): value is CreationJourna
     ].includes(String(value.stage)) &&
     isRecord(intent) &&
     isNonEmptyString(intent.projectRoot) &&
+    (intent.newProjectPdk === undefined || isNewProjectPdk(intent.newProjectPdk)) &&
     (intent.projectId === undefined || isNonEmptyString(intent.projectId)) &&
     isRecord(intent.workspaceBindings) &&
     isRecord(intent.workspaceSpec) &&
@@ -96,6 +99,24 @@ export function isCreationJournalRecord(value: unknown): value is CreationJourna
         Number.isInteger(value.workspaceRevision) &&
         value.workspaceRevision >= 0)) &&
     hasValidStageEvidence(value)
+  )
+}
+
+function isNewProjectPdk(value: unknown): boolean {
+  if (!isRecord(value) || !isNonEmptyString(value.installationId)) return false
+  const requirement = value.requirement
+  if (!isRecord(requirement) || !isNonEmptyString(requirement.familyId)) return false
+  if (requirement.version !== null && typeof requirement.version !== 'string')
+    return false
+  const manual = requirement.manualConfig
+  return (
+    manual === null ||
+    (isRecord(manual) &&
+      typeof manual.techLef === 'string' &&
+      Array.isArray(manual.cellLefs) &&
+      manual.cellLefs.every((file) => typeof file === 'string') &&
+      Array.isArray(manual.liberty) &&
+      manual.liberty.every((file) => typeof file === 'string'))
   )
 }
 

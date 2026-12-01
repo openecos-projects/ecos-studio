@@ -74,6 +74,7 @@ import {
 import { bindWindowEvents } from '../services/windowService'
 import { WorkspaceResourceService } from '../services/workspaceResourceService'
 import { WorkspaceService } from '../services/workspaceService'
+import { bindNewProjectPdk } from '../services/workspacePdkBindings'
 import { WorkspaceCreationJournal } from '../services/workspaceCreationJournal'
 import { QuickStartResourceService } from '../services/quickStartResourceService'
 import {
@@ -359,6 +360,8 @@ function getDesktopServices() {
   )
   const creationProjectScope = projectScopeService
   const workspaceCreationJournal = new WorkspaceCreationJournal({
+    bindNewProjectPdk: (root, pdk) =>
+      bindNewProjectPdk({ pdkInventoryService }, root, pdk),
     canonicalizePaths: (projectRoot, targetDirectory) =>
       creationProjectScope.canonicalizeProjectTarget(projectRoot, targetDirectory),
     directory: join(app.getPath('userData'), 'workspace-creations'),

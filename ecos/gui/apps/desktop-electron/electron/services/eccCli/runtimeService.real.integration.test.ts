@@ -1,6 +1,7 @@
 import type { EccRuntimeOperation, EccWorkspaceCreateRequest } from '@ecos-studio/shared'
 import { randomUUID } from 'node:crypto'
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { EccCliRuntimeService } from './runtimeService'
@@ -18,6 +19,90 @@ describeReal('ECC CLI runtime real integration', () => {
       await rm(testRoot, { force: true, recursive: true })
     }
   })
+
+  it('checks Workspace creation on a copy without changing the Project', async () => {
+    const wrapper = requiredPath('ECOS_REAL_ECC_WRAPPER')
+    const pdkRoot = requiredPath('ECOS_REAL_PDK_ROOT')
+    const rtl = requiredPath('ECOS_REAL_RTL')
+    const parent = requiredPath('ECOS_REAL_TEST_PARENT')
+    const root = await mkdtemp(join(parent, 'ecos-gui-cli-create-check.'))
+    const copiesBefore = await createCheckCopies()
+    try {
+      const projectRoot = join(root, 'project')
+      const service = createService(wrapper)
+      services.push(service)
+      await service.mutateProjectManifest(projectRoot, {
+        designName: 'gcd',
+        name: 'GUI CLI Create Check',
+        projectType: 'backend',
+        type: 'create',
+      })
+      const { commandId: _commandId, ...request } = workspaceRequest(
+        projectRoot,
+        join(projectRoot, 'ws_0001'),
+        pdkRoot,
+        rtl,
+      )
+      const before = await treeContents(projectRoot)
+
+      const result = await service.validateWorkspaceCreate(request)
+      expect(result).toMatchObject({
+        availability: 'checked',
+        plan: { steps: ['synthesis'] },
+      })
+      expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([])
+
+      const invalid = await service.validateWorkspaceCreate({
+        ...request,
+        workspaceSpec: {
+          ...request.workspaceSpec,
+          parameters: { 'design.frequency_mhz': -5 },
+        },
+      })
+      expect(invalid.issues).toContainEqual(
+        expect.objectContaining({
+          code: 'invalid_project_value',
+          path: 'project apply',
+          severity: 'error',
+        }),
+      )
+
+      const missing = await service.validateWorkspaceCreate({
+        ...request,
+        workspaceBindings: {
+          ...request.workspaceBindings,
+          inputs: { rtl: join(root, 'missing.v') },
+        },
+      })
+      expect(missing.issues).toContainEqual(
+        expect.objectContaining({
+          code: 'rtl_source_not_found',
+          path: 'rtl import',
+          severity: 'error',
+        }),
+      )
+      expect(await treeContents(projectRoot)).toEqual(before)
+
+      const newProjectRoot = join(root, 'new-project')
+      const newProject = await service.validateWorkspaceCreate({
+        ...request,
+        projectMode: 'create',
+        projectRoot: newProjectRoot,
+        targetDirectory: join(newProjectRoot, 'ws_0001'),
+      })
+      expect(newProject).toMatchObject({
+        availability: 'checked',
+        plan: { steps: ['synthesis'] },
+      })
+      expect(newProject.issues.filter((issue) => issue.severity === 'error')).toEqual([])
+      await expect(access(newProjectRoot)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await createCheckCopies()).toEqual(copiesBefore)
+    } finally {
+      if (process.env.ECOS_REAL_ECC_KEEP !== '1') {
+        await rm(root, { force: true, recursive: true })
+      }
+    }
+  }, 120_000)
 
   it('executes the backend GUI project and workspace lifecycle through ECC CLI', async () => {
     const wrapper = requiredPath('ECOS_REAL_ECC_WRAPPER')
@@ -264,6 +349,25 @@ describeReal('ECC CLI runtime real integration', () => {
     })
   }, 240_000)
 })
+
+/** The temporary Project copies of creation checks that still exist. */
+async function createCheckCopies(): Promise<string[]> {
+  return (await readdir(tmpdir())).filter((name) => name.startsWith('ecos-create-check-'))
+}
+
+/** Every file below `root` with its content, to prove a check wrote nothing. */
+async function treeContents(root: string): Promise<Record<string, string>> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true })
+  const files = entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort()
+  return Object.fromEntries(
+    await Promise.all(
+      files.map(async (path) => [path, await readFile(path, 'base64')] as const),
+    ),
+  )
+}
 
 function createService(wrapper: string): EccCliRuntimeService {
   return new EccCliRuntimeService({

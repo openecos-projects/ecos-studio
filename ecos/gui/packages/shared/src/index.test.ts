@@ -9,6 +9,8 @@ import type {
   DesktopAgentPdkInstallation,
   DesktopAgentStartSessionRequest,
   DesktopSaveFileDialogOptions,
+  EccWorkspaceCreateValidationRequest,
+  EccWorkspaceCreateValidationResult,
   EccWorkspacePdkConfigPersist,
   ProjectDoctorCheckResult,
   ProjectDoctorRepairResult,
@@ -161,6 +163,50 @@ describe('shared public contracts', () => {
     )
     expect(desktopApiIpcChannels.projectManagementRepairConsistency).toBe(
       'project-management:repair-consistency',
+    )
+  })
+
+  it('exports Workspace creation check contracts and IPC channel', () => {
+    const request = {
+      projectRoot: '/projects/gcd',
+      targetDirectory: '/projects/gcd/ws_0002',
+      workspaceBindings: { inputs: {} },
+      workspaceSpec: { flow: { flowId: 'rtl2gds' } },
+    } satisfies EccWorkspaceCreateValidationRequest
+    const result = {
+      availability: 'checked',
+      issues: [
+        {
+          code: 'config_error',
+          details: { reason: 'pdk.root is required' },
+          path: 'workspace create',
+          severity: 'warning',
+        },
+      ],
+      plan: { steps: ['synthesis'] },
+    } satisfies EccWorkspaceCreateValidationResult
+    expect({ request, result }).toEqual({
+      request: {
+        projectRoot: '/projects/gcd',
+        targetDirectory: '/projects/gcd/ws_0002',
+        workspaceBindings: { inputs: {} },
+        workspaceSpec: { flow: { flowId: 'rtl2gds' } },
+      },
+      result: {
+        availability: 'checked',
+        issues: [
+          {
+            code: 'config_error',
+            details: { reason: 'pdk.root is required' },
+            path: 'workspace create',
+            severity: 'warning',
+          },
+        ],
+        plan: { steps: ['synthesis'] },
+      },
+    })
+    expect(desktopApiIpcChannels.workspaceCreationValidate).toBe(
+      'workspace-creation-model:validate',
     )
   })
 })

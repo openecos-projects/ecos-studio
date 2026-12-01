@@ -37,11 +37,6 @@ export interface EccWorkspaceCreateRequest {
   eccPdkConfig?: EccWorkspacePdkConfigPersist
 }
 
-export interface EccWorkspaceCreationPreview {
-  steps: string[]
-  maxParallelSteps: number
-}
-
 export interface EccWorkspaceOpenRequest {
   directory: string
   workspaceBindings?: Record<string, unknown>
@@ -60,6 +55,34 @@ export interface EccWorkspaceSpecValidationResult {
     severity: 'error' | 'warning'
   }>
   resolvedWorkspaceSpec?: Record<string, unknown>
+}
+
+/**
+ * The request the wizard would submit on Create; `commandId` is not needed
+ * because nothing is recorded.
+ */
+export type EccWorkspaceCreateValidationRequest = Omit<
+  EccWorkspaceCreateRequest,
+  'commandId'
+>
+
+/**
+ * Findings of running Create's ECC commands on a temporary copy of the
+ * Project. Issue `path` names the ECC command that reported it (`init`,
+ * `rtl import`, `project apply`, `workspace create`).
+ */
+export interface EccWorkspaceCreateValidationResult extends Pick<
+  EccWorkspaceSpecValidationResult,
+  'issues'
+> {
+  /**
+   * `unavailable`: nothing was checked (derived Workspace, unresolved PDK or
+   * MPC selection, or ECC could not run); Create stays enabled.
+   */
+  availability: 'checked' | 'unavailable'
+  /** Steps of the Workspace the check created, from its flow.json. */
+  plan?: { steps: string[] }
+  reason?: string
 }
 
 export interface EccWorkspaceUpdateRequest

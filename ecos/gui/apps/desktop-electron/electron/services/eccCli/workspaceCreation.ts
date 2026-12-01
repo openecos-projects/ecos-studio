@@ -1,4 +1,4 @@
-import { basename, join, resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import type { EccWorkspaceCreateRequest } from '@ecos-studio/shared'
 import {
   encodeCliValue,
@@ -54,7 +54,6 @@ function inputRolePaths(
 export function rtlImportArgs(
   projectRoot: string,
   selection: { filelist?: string | null; verilog?: string[] | null },
-  options?: { dryRun?: boolean },
 ): string[] | null {
   const filelist =
     typeof selection.filelist === 'string' && selection.filelist.trim()
@@ -66,18 +65,8 @@ export function rtlImportArgs(
   if (filelist && verilog.length) {
     throw new Error('RTL import accepts either a filelist or Verilog files, not both.')
   }
-  const dryRunArgs = options?.dryRun ? ['--dry-run'] : []
   if (filelist) {
-    return [
-      'rtl',
-      'import',
-      '--project',
-      projectRoot,
-      '--filelist',
-      filelist,
-      ...dryRunArgs,
-      '--plain',
-    ]
+    return ['rtl', 'import', '--project', projectRoot, '--filelist', filelist, '--plain']
   }
   if (!verilog.length) return null
   return [
@@ -86,7 +75,6 @@ export function rtlImportArgs(
     '--project',
     projectRoot,
     ...verilog.flatMap((path) => ['--verilog', path]),
-    ...dryRunArgs,
     '--plain',
   ]
 }
@@ -94,18 +82,13 @@ export function rtlImportArgs(
 export function workspaceCreateRtlImport(
   request: EccWorkspaceCreateRequest,
   projectRoot: string,
-  options?: { dryRun?: boolean },
 ): string[] | null {
   if (request.deriveFrom) return null
   const byRole = inputRolePaths(request)
-  return rtlImportArgs(
-    projectRoot,
-    {
-      filelist: byRole.get('filelist')?.[0],
-      verilog: byRole.get('rtl') ?? [],
-    },
-    options,
-  )
+  return rtlImportArgs(projectRoot, {
+    filelist: byRole.get('filelist')?.[0],
+    verilog: byRole.get('rtl') ?? [],
+  })
 }
 
 export function workspaceRtlImport(
@@ -266,60 +249,6 @@ function workspaceFlowEditArgs(
   return edits.length
     ? ['flow', 'edit', '--project', projectRoot, '--yes', '--plain', ...edits]
     : null
-}
-
-export function workspacePreviewRtlSettings(
-  request: Pick<EccWorkspaceCreateRequest, 'workspaceSpec' | 'workspaceBindings'>,
-): string[] {
-  const byRole = inputRolePaths(request)
-  const filelist = byRole.get('filelist')?.[0]
-  const verilog = byRole.get('rtl') ?? []
-  if (filelist && verilog.length) {
-    throw new Error('RTL import accepts either a filelist or Verilog files, not both.')
-  }
-  if (filelist) return ['--set', `design.rtl=${JSON.stringify([filelist])}`]
-  if (verilog.length) return ['--set', `design.rtl=${JSON.stringify(verilog)}`]
-  return []
-}
-
-export function workspacePreviewCommands(
-  request: EccWorkspaceCreateRequest,
-  projectRoot: string,
-  extraProjectSettings: string[] = [],
-): string[][] {
-  const target = resolve(request.targetDirectory)
-  const workspaceId = requireWorkspaceId(basename(target))
-  const flow = validateWorkspaceCreationFlow(request)
-  const flowEdit = workspaceFlowEditArgs(flow, projectRoot)
-  return [
-    [
-      'project',
-      'apply',
-      '--project',
-      projectRoot,
-      ...projectSettingsArgs(request),
-      ...extraProjectSettings,
-      '--no-wait',
-    ],
-    ...(flowEdit ? [flowEdit] : []),
-    [
-      'workspace',
-      'create',
-      '--project',
-      projectRoot,
-      '--path',
-      join(projectRoot, workspaceId),
-      '--command-id',
-      request.commandId,
-      '--no-wait',
-      ...workspaceFlowArgs(request.workspaceSpec),
-      ...parameterArgs(request.workspaceSpec.parameters),
-      '--preview',
-      '--json',
-      '--',
-      workspaceId,
-    ],
-  ]
 }
 
 export function workspaceCreateCommands(

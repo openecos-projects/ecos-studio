@@ -24,7 +24,6 @@ import {
   rtlImportArgs,
   workspaceCreateCommands,
   workspaceCreateRtlImport,
-  workspacePreviewCommands,
 } from './workspaceCreation'
 import { EccCliProcess } from './cliProcess'
 import { readProjectManifest } from './persistedState'
@@ -1636,7 +1635,7 @@ describe('ECC CLI Workspace discovery', () => {
   it('rejects option-like step names and conflicting RTL inputs in workspace creation', () => {
     const badStep = request()
     badStep.workspaceSpec.flow = { flowId: 'rtl2gds', fromStepId: '--help' }
-    expect(() => workspacePreviewCommands(badStep, '/projects/demo')).toThrow(
+    expect(() => workspaceCreateCommands(badStep, '/projects/demo')).toThrow(
       'Invalid ECC step name.',
     )
 
@@ -1654,7 +1653,7 @@ describe('ECC CLI Workspace discovery', () => {
     )
   })
 
-  it('previews existing and new projects with RTL and rolls back on creation failure for retry', async () => {
+  it('rolls back existing Project config and manifest on creation failure for retry', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ecc-preview-retry-'))
     temporaryDirectories.push(root)
     await mkdir(join(root, 'rtl'), { recursive: true })
@@ -1671,49 +1670,6 @@ describe('ECC CLI Workspace discovery', () => {
     await writeFile(join(root, 'ecc.toml'), originalConfig)
     await writeFile(join(root, 'project.json'), originalManifest)
 
-    const previewCommands: string[][] = []
-    let sawLinkedRtl = false
-    let previewManifestRoot = ''
-    let previewWorkspacePath = ''
-    let expectedStagingRoot = ''
-    vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args, options) => {
-      if (args[0] === 'version') {
-        return {
-          exitCode: 0,
-          stderr: '',
-          stdout: JSON.stringify({
-            schema_version: 2,
-            runtime: 'ECC CLI',
-            cli_contract: 1,
-          }),
-        }
-      }
-      previewCommands.push([...args])
-      if (args[0] === 'workspace' && args.includes('--preview')) {
-        const stagingDir = options?.cwd ?? ''
-        expectedStagingRoot = stagingDir
-        const rtlContent = await readFile(join(stagingDir, 'rtl', 'gcd.v'), 'utf-8')
-        sawLinkedRtl = rtlContent.includes('module gcd')
-        const stagedManifest = JSON.parse(
-          await readFile(join(stagingDir, 'project.json'), 'utf-8'),
-        ) as { root_path: string; workspaces: Array<{ workspace_path: string }> }
-        previewManifestRoot = stagedManifest.root_path
-        previewWorkspacePath = stagedManifest.workspaces[0]?.workspace_path ?? ''
-        return {
-          exitCode: 0,
-          stderr: '',
-          stdout: JSON.stringify([
-            {
-              record: 'workspace_preview',
-              steps: ['synthesis', 'floorplan'],
-              max_parallel_steps: 2,
-            },
-          ]),
-        }
-      }
-      return { exitCode: 0, stderr: '', stdout: '' }
-    })
-
     const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
     const existingInput = request({
       projectMode: 'select',
@@ -1722,16 +1678,6 @@ describe('ECC CLI Workspace discovery', () => {
     })
     existingInput.workspaceSpec.inputs = []
     existingInput.workspaceBindings.inputs = {}
-    const preview = await service.previewWorkspaceCreation(existingInput)
-    expect(preview).toEqual({ steps: ['synthesis', 'floorplan'], maxParallelSteps: 2 })
-    expect(sawLinkedRtl).toBe(true)
-    expect(previewManifestRoot).toBe(expectedStagingRoot)
-    expect(previewWorkspacePath).toBe(join(root, 'ws_1'))
-    expect(await readFile(join(root, 'project.json'), 'utf-8')).toBe(originalManifest)
-    expect(previewCommands.map((args) => args.slice(0, 2))).toEqual([
-      ['project', 'apply'],
-      ['workspace', 'create'],
-    ])
 
     // Simulate failure after project apply mutates ecc.toml and project.json, then retry succeeds.
     vi.restoreAllMocks()
@@ -1797,7 +1743,16 @@ describe('ECC CLI Workspace discovery', () => {
         await writeFile(join(emptyDir, 'ecc.toml'), '[design]\nname = "gcd"\n')
         await writeFile(
           join(emptyDir, 'project.json'),
-          JSON.stringify({ schema_version: 1, root_path: emptyDir, workspaces: [] }),
+          JSON.stringify({
+            schema_version: 1,
+            project_id: 'proj_empty',
+            name: 'Empty',
+            design_name: 'gcd',
+            root_path: emptyDir,
+            base_design: {},
+            objectives: {},
+            workspaces: [],
+          }),
         )
       }
       if (args[0] === 'workspace' && args[1] === 'create' && failOnce) {

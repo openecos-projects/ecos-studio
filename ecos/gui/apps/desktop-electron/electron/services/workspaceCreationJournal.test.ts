@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -80,7 +80,6 @@ function recentWorkspace(targetDirectory: string) {
 }
 
 afterEach(async () => {
-  const { rm } = await import('node:fs/promises')
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { force: true, recursive: true })),
   )
@@ -302,6 +301,118 @@ describe('WorkspaceCreationJournal', () => {
       abandoned: true,
     })
     expect(await readFile(join(targetDirectory, 'keep.txt'), 'utf8')).toBe('keep')
+  })
+
+  it('recovers and abandons after a failed create removed its new Project root', async () => {
+    const { projectManifestService, root, service, settingsStore } = await journal()
+    const projectRoot = join(root, 'new-project')
+    const targetDirectory = join(projectRoot, 'ws_1')
+    const record = await service.begin(1, {
+      commandId: 'command-removed-root',
+      projectMode: 'create',
+      projectRoot,
+      targetDirectory,
+      workspaceBindings: {},
+      workspaceSpec: {},
+    })
+    // `ecc init` made the root; a later command failed and the root was removed.
+    await mkdir(projectRoot)
+    await rm(projectRoot, { recursive: true })
+    await service.markUnfinished(record.creationId, 'ecc project apply failed', 1)
+
+    const restarted = new WorkspaceCreationJournal({
+      canonicalizePaths: async (projectRoot, targetDirectory) => ({
+        projectRoot,
+        targetDirectory,
+      }),
+      directory: root,
+      inspectWorkspaceIdentity: vi.fn(async () => ({})),
+      isWorkspace: vi.fn(async () => false),
+      projectManifestService,
+      settingsStore,
+    })
+    expect(await restarted.entriesForWindow(2)).toEqual([
+      expect.objectContaining({
+        creationId: record.creationId,
+        issue: 'ecc project apply failed',
+        status: 'unfinished',
+        targetDirectory,
+      }),
+    ])
+    await expect(restarted.continueInitialization(record.creationId, 2)).resolves.toEqual(
+      {
+        issue: 'The target is not a complete ECOS Workspace. Files were left unchanged.',
+        recovered: false,
+      },
+    )
+    await expect(restarted.abandon(record.creationId, 2)).resolves.toEqual({
+      abandoned: true,
+    })
+    expect(await restarted.entriesForWindow(2)).toEqual([])
+    expect(projectManifestService.removeWorkspaceRegistration).not.toHaveBeenCalled()
+  })
+
+  it('retries a failed PDK binding when resuming a new Project after restart', async () => {
+    const inspectWorkspaceIdentity = vi.fn(async () => ({
+      workspaceId: 'engineering-created',
+      workspaceRevision: 2,
+    }))
+    const { root, service, projectManifestService, settingsStore } = await journal(
+      vi.fn(async () => true),
+      inspectWorkspaceIdentity,
+    )
+    const projectRoot = join(root, 'project')
+    const targetDirectory = join(projectRoot, 'ws_1')
+    const requirement = { familyId: 'ics55', version: null, manualConfig: null }
+    const record = await service.begin(1, {
+      commandId: 'command-new-project',
+      pdkInstallationId: 'pdk:ics55:1',
+      pdkRequirement: requirement,
+      projectMode: 'create',
+      projectRoot,
+      targetDirectory,
+      workspaceBindings: {},
+      workspaceSpec: {},
+    })
+    await service.markWorkspaceCreated(
+      record.creationId,
+      await inspectWorkspaceIdentity(),
+      1,
+    )
+    await service.markUnfinished(record.creationId, 'PDK binding failed', 1)
+    const bindNewProjectPdk = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('PDK installation is missing'))
+      .mockResolvedValueOnce(undefined)
+    const restarted = new WorkspaceCreationJournal({
+      bindNewProjectPdk,
+      canonicalizePaths: async (projectRoot, targetDirectory) => ({
+        projectRoot,
+        targetDirectory,
+      }),
+      directory: root,
+      inspectWorkspaceIdentity,
+      isWorkspace: vi.fn(async () => true),
+      projectManifestService,
+      settingsStore,
+    })
+
+    await expect(restarted.continueInitialization(record.creationId, 2)).resolves.toEqual(
+      {
+        recovered: false,
+        issue: 'PDK installation is missing',
+      },
+    )
+    expect(projectManifestService.ensureWorkspaceRegistration).not.toHaveBeenCalled()
+    await expect(restarted.continueInitialization(record.creationId, 2)).resolves.toEqual(
+      {
+        recovered: true,
+      },
+    )
+    expect(bindNewProjectPdk).toHaveBeenCalledWith(projectRoot, {
+      installationId: 'pdk:ics55:1',
+      requirement,
+    })
   })
 
   it('stops recovery when the created Workspace identity changed', async () => {

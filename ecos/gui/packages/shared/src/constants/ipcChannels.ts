@@ -143,6 +143,7 @@ export const desktopApiIpcChannels = {
   eccRuntimeOperationLog: 'ecc:runtime-operation-log',
   productCommandExecute: 'product-command:execute',
   workspaceCreationModelGet: 'workspace-creation-model:get',
+  workspaceCreationValidate: 'workspace-creation-model:validate',
   agentStart: 'agent:start',
   agentStartSession: 'agent:start-session',
   agentSendMessage: 'agent:send-message',

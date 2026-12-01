@@ -228,6 +228,7 @@ function registerHandlers(
       listInstallations: vi.fn(),
       listBindings: vi.fn(),
       locateInstallation: vi.fn(),
+      previewWorkspaceInstallation: vi.fn(),
       removeInstallation: vi.fn(),
       resolveBinding: vi.fn(),
       validateWorkspace: vi.fn(),
@@ -283,7 +284,6 @@ function registerHandlers(
       operationStatus: vi.fn(),
       waitForOperation: vi.fn(),
       openWorkspace: vi.fn(),
-      previewWorkspaceCreation: vi.fn(),
       readWorkspaceBindingRequirement: vi.fn().mockResolvedValue({}),
       readWorkspaceConfiguration: vi.fn().mockResolvedValue({}),
       refreshConfig: vi.fn(),
@@ -300,6 +300,7 @@ function registerHandlers(
       updateWorkspaceConfiguration: vi.fn(),
       updateWorkspaceStepConfiguration: vi.fn(),
       updateWorkspace: vi.fn(),
+      validateWorkspaceCreate: vi.fn(),
       workspaceInfo: vi.fn(),
       workspaceSnapshot: vi.fn(),
       workspaceSession: vi.fn(),
@@ -514,6 +515,42 @@ describe('registerIpc', () => {
     expect(Array.from(handlers.keys()).sort()).toEqual(
       Object.values(desktopApiIpcChannels).sort(),
     )
+  })
+
+  it('validates Workspace creation without binding the PDK or registering the root', async () => {
+    const { handlers, services } = registerHandlers()
+    const result = { availability: 'checked', issues: [] }
+    services.pdkInventoryService.previewWorkspaceInstallation.mockResolvedValue({
+      id: 'pdk:ics55:1',
+      root: '/pdks/ics55',
+    })
+    services.eccRuntimeService.validateWorkspaceCreate.mockResolvedValue(result)
+    const { commandId: _commandId, ...request } = workspaceCreateRequest({
+      pdkInstallationId: 'pdk:ics55:1',
+      pdkRequirement: { familyId: 'ics55', manualConfig: null, version: null },
+      projectId: 'proj_demo',
+      projectMode: 'select',
+      projectRoot: '/tmp',
+    })
+
+    await expect(
+      handlers.get(desktopApiIpcChannels.workspaceCreationValidate)?.(
+        { sender: { id: 7 } },
+        request,
+      ),
+    ).resolves.toEqual(result)
+    expect(services.eccRuntimeService.validateWorkspaceCreate).toHaveBeenCalledWith({
+      projectId: 'proj_demo',
+      projectMode: 'select',
+      projectRoot: '/tmp',
+      targetDirectory: '/tmp/workspace',
+      workspaceBindings: { inputs: {}, pdk: { root: '/pdks/ics55' } },
+      workspaceSpec: { pdk: { familyId: 'ics55', mode: 'default' } },
+    })
+    expect(services.pdkInventoryService.bindInstallation).not.toHaveBeenCalled()
+    expect(services.pdkInventoryService.resolveBinding).not.toHaveBeenCalled()
+    expect(services.workspaceService.registerProjectRoot).not.toHaveBeenCalled()
+    expect(services.workspaceCreationJournal.begin).not.toHaveBeenCalled()
   })
 
   it('rejects new backend mutations while the owning scope is draining', async () => {
@@ -2329,35 +2366,6 @@ describe('registerIpc', () => {
       'tool:yosys',
     )
   })
-
-  it.each(['create', 'select'] as const)(
-    'previews a %s Project without granting write access',
-    async (projectMode) => {
-      const { handlers, services } = registerHandlers()
-      const event = { sender: { id: 1 } }
-      const preview = { steps: ['synthesis'], maxParallelSteps: 1 }
-      services.workspaceService.pathExists.mockResolvedValue(true)
-      services.projectManagementReadService.readManifest.mockResolvedValue({
-        project_type: 'backend',
-      })
-      services.eccRuntimeService.previewWorkspaceCreation.mockResolvedValue(preview)
-      const payload = workspaceCreateRequest({
-        projectMode,
-        projectRoot: '/tmp/project',
-        targetDirectory: '/tmp/project/ws_1',
-      })
-      await expect(
-        handlers.get(desktopApiIpcChannels.productCommandExecute)?.(event, {
-          command: 'workspace.previewCreation',
-          payload,
-        }),
-      ).resolves.toEqual(preview)
-      expect(services.workspaceService.registerProjectRoot).not.toHaveBeenCalled()
-      expect(services.projectManagementReadService.readManifest).toHaveBeenCalledTimes(
-        projectMode === 'select' ? 1 : 0,
-      )
-    },
-  )
 
   it('preserves and rejects an invalid existing Binding before workspace creation', async () => {
     const { handlers, services } = registerHandlers()

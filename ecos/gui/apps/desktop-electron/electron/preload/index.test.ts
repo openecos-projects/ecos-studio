@@ -131,6 +131,9 @@ async function loadDesktopBridge() {
       isOpen(request: unknown): Promise<unknown>
       onStateChanged(listener: (event: unknown) => void): () => void
     }
+    workspaceCreationModel: {
+      validate(request: unknown): Promise<unknown>
+    }
   }
 }
 
@@ -189,6 +192,24 @@ describe('preload desktop bridge contract', () => {
     ).resolves.toBeUndefined()
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(
       desktopApiIpcChannels.backendProjectComparisonCloseProject,
+      request,
+    )
+  })
+
+  it('routes Workspace creation validation through its typed IPC channel', async () => {
+    const bridge = await loadDesktopBridge()
+    const request = {
+      projectRoot: '/work/demo',
+      targetDirectory: '/work/demo/ws_1',
+      workspaceBindings: { inputs: {} },
+      workspaceSpec: {},
+    }
+    const result = { availability: 'checked', issues: [] }
+    ipcRenderer.invoke.mockResolvedValueOnce(result)
+
+    await expect(bridge.workspaceCreationModel.validate(request)).resolves.toEqual(result)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.workspaceCreationValidate,
       request,
     )
   })
