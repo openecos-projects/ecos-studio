@@ -283,6 +283,13 @@ export interface ChipViewerOpenStatus {
   saving?: boolean
 }
 
+export interface ChipViewerStateChangedEvent {
+  projectPath: string
+  step?: string
+  open: boolean
+  saving: boolean
+}
+
 export interface WorkspaceDirectoryReplacement {
   id: string
   targetPath: string
@@ -426,6 +433,7 @@ export interface DesktopApi {
   chipViewer: {
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
     isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
+    onStateChanged(listener: (event: ChipViewerStateChangedEvent) => void): () => void
   }
   workspaceResources: {
     getIndex(): Promise<WorkspaceResourceIndex>

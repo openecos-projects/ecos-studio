@@ -34,7 +34,7 @@ const { workspaceAgentOpen } = storeToRefs(useAgentShellStore())
   width: 100%;
 }
 
-.is-agent-hidden :deep(.p-splitter-gutter),
+.is-agent-hidden .workspace-workbench-splitter > :deep(.p-splitter-gutter),
 .is-agent-hidden .workspace-workbench-right {
   display: none;
 }
@@ -60,14 +60,14 @@ const { workspaceAgentOpen } = storeToRefs(useAgentShellStore())
   overflow: hidden;
 }
 
-:deep(.p-splitter-gutter) {
+.workspace-workbench-splitter > :deep(.p-splitter-gutter) {
   background: var(--border-color);
   cursor: col-resize;
   position: relative;
   transition: background-color var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
-:deep(.p-splitter-gutter)::before {
+.workspace-workbench-splitter > :deep(.p-splitter-gutter)::before {
   background: var(--accent-color);
   border-radius: 4px;
   content: '';
@@ -84,17 +84,17 @@ const { workspaceAgentOpen } = storeToRefs(useAgentShellStore())
     transform var(--motion-duration-fast) var(--motion-ease-spring);
 }
 
-:deep(.p-splitter-gutter:hover) {
+.workspace-workbench-splitter > :deep(.p-splitter-gutter:hover) {
   background: var(--accent-color);
 }
 
-:deep(.p-splitter-gutter:hover)::before {
+.workspace-workbench-splitter > :deep(.p-splitter-gutter:hover)::before {
   background: var(--bg-primary);
   opacity: 1;
   transform: translate(-50%, -50%) scaleY(1);
 }
 
-:deep(.p-splitter-gutter-handle) {
+.workspace-workbench-splitter > :deep(.p-splitter-gutter > .p-splitter-gutter-handle) {
   display: none;
 }
 

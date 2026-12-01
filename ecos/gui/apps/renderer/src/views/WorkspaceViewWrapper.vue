@@ -24,7 +24,6 @@ import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import FrontendLeftSidebar from '../components/FrontendLeftSidebar.vue'
 import LeftSidebar from '../components/LeftSidebar.vue'
 import { clearHomeSnapshotCache } from '../composables/useHomeSnapshots'
-import { clearStepDashboardDataCache } from '../composables/useStepDashboardData'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useWorkspaceAgentFlowCapture } from '../composables/workspaceAgentFlowCapture'
 import { useAgentShellStore } from '@/stores/agentShellStore'
@@ -88,7 +87,6 @@ onMounted(() => {
 
 onBeforeRouteLeave(() => {
   backendWorkspaceSession.dispose()
-  clearStepDashboardDataCache()
   clearHomeSnapshotCache()
   // Keep Agent tabs across workspace navigation.
   agentShell.resetShell({ keepHomeOpen: false })

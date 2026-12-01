@@ -47,12 +47,20 @@ describe('workspace fixed routes', () => {
 
     expect(failure).toBeTruthy()
     expect(router.currentRoute.value.path).not.toBe('/workspace/configure')
+
+    const caseInsensitiveFailure = await router.push('/workspace/Configure')
+
+    expect(caseInsensitiveFailure).toBeTruthy()
+    expect(router.currentRoute.value.path).not.toBe('/workspace/Configure')
   })
 
   it('lets the app restore an initial workspace route', async () => {
     await router.push('/workspace/home')
 
-    expect(router.currentRoute.value.path).toBe('/workspace/home')
+    expect(router.currentRoute.value).toMatchObject({
+      name: 'Home',
+      path: '/workspace/home',
+    })
   })
 
   it('returns to Backend Design when navigating without an open workspace', async () => {
@@ -62,10 +70,15 @@ describe('workspace fixed routes', () => {
     expect(router.currentRoute.value.path).toBe('/ecc')
   })
 
-  it('opens flow steps when a workspace is open', async () => {
+  it('redirects legacy step URLs to home while preserving workspace query params', async () => {
     hasOpenWorkspace.mockReturnValueOnce(true)
-    await router.push('/workspace/synthesis')
+    const query = { projectRoot: '/work/project', workspaceId: 'current', tab: 'qor' }
+    await router.push({ path: '/workspace/place', query })
 
-    expect(router.currentRoute.value.path).toBe('/workspace/synthesis')
+    expect(router.currentRoute.value).toMatchObject({
+      name: 'Home',
+      path: '/workspace/home',
+      query: { ...query, step: 'place' },
+    })
   })
 })

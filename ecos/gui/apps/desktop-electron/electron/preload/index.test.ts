@@ -126,6 +126,11 @@ async function loadDesktopBridge() {
       finalizeProjectDirectoryReplacement(replacementId: string): Promise<unknown>
       retainProjectDirectoryReplacement(replacementId: string): Promise<unknown>
     }
+    chipViewer: {
+      open(request: unknown): Promise<unknown>
+      isOpen(request: unknown): Promise<unknown>
+      onStateChanged(listener: (event: unknown) => void): () => void
+    }
   }
 }
 
@@ -206,6 +211,32 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
       desktopApiEventChannels.projectWorkspaceFlowsChanged,
       expect.any(Function),
+    )
+  })
+
+  it('subscribes to Chip Viewer state changes and removes the IPC listener', async () => {
+    const bridge = await loadDesktopBridge()
+    const listener = vi.fn()
+    const unsubscribe = bridge.chipViewer.onStateChanged(listener)
+    const eventListener = ipcRenderer.on.mock.calls.at(-1)?.[1]
+    const event = {
+      projectPath: '/work/demo',
+      step: 'Route',
+      open: true,
+      saving: false,
+    }
+
+    expect(ipcRenderer.on).toHaveBeenCalledWith(
+      desktopApiEventChannels.chipViewerStateChanged,
+      eventListener,
+    )
+    eventListener?.({}, event)
+    unsubscribe()
+
+    expect(listener).toHaveBeenCalledWith(event)
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
+      desktopApiEventChannels.chipViewerStateChanged,
+      eventListener,
     )
   })
 

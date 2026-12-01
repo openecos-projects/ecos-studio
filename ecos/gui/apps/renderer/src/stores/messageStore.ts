@@ -331,6 +331,15 @@ export const useMessageStore = defineStore('messages', () => {
         bucket.push(message)
       }
       if (event.activity && message.activity) {
+        const itemLastActiveAt =
+          event.activity.startedAt + (event.activity.durationMs ?? 0)
+        if (
+          message.activity.completedAt !== undefined &&
+          itemLastActiveAt > message.activity.completedAt
+        ) {
+          message.activity.completedAt = undefined
+          message.status = 'loading'
+        }
         const index = message.activity.items.findIndex(
           (item) => item.itemId === event.activity?.itemId,
         )
@@ -434,8 +443,9 @@ export const useMessageStore = defineStore('messages', () => {
 
   const finishStreamingMessages = (sessionId?: string): void => {
     const resolvedId = sessionId ?? activeSessionId.value
-    const bucket = sessionId ? sessionMessages(sessionId) : tryActiveMessages()
-    if (!bucket || !resolvedId) return
+    if (!resolvedId) return
+    const bucket = messagesBySessionId.value[resolvedId]
+    if (!bucket) return
     for (const message of bucket) {
       if (message.role === 'assistant' && message.status === 'loading') {
         message.status = 'done'

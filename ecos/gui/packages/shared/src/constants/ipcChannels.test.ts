@@ -36,4 +36,10 @@ describe('desktop IPC channel constants', () => {
   it('defines a chip viewer open-status channel', () => {
     expect(desktopApiIpcChannels.chipViewerIsOpen).toBe('chip-viewer:is-open')
   })
+
+  it('defines a chip viewer state-change event channel', () => {
+    expect(desktopApiEventChannels.chipViewerStateChanged).toBe(
+      'chip-viewer:state-changed',
+    )
+  })
 })

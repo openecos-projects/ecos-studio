@@ -1,4 +1,8 @@
-import type { ChecklistFinding, FlowStepSummary } from '@ecos-studio/shared'
+import {
+  isLayoutFlowStep,
+  type ChecklistFinding,
+  type FlowStepSummary,
+} from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { checklistStatusSummary } from '@/components/home/dashboardData'
@@ -19,7 +23,9 @@ export interface DashboardFlowStep extends FlowStatusNode {
   failureMessage?: string
   inputStep?: string
   tool?: string
+  runtimeSeconds?: number | null
   path: string
+  isLayoutStep?: boolean
   checklist: ChecklistFinding[]
   checkState: StepCheckState
   thumbnail: HomeLayoutThumbnail | null
@@ -62,9 +68,11 @@ export function dashboardFlowSteps(
         ...(step.inputStep ? { inputStep: step.inputStep } : {}),
         ...(step.toolId ? { tool: step.toolId } : {}),
         path: metadata?.path ?? step.stepId,
+        isLayoutStep: isLayoutFlowStep(step.stepId),
         label: metadata?.label ?? step.name,
         status: flowNodeStatus(step.state),
         runtime: formatRuntime(step.runtimeSeconds),
+        runtimeSeconds: step.runtimeSeconds,
         peakMemoryMb: step.peakMemoryMb ?? null,
         checklist,
         checkState:

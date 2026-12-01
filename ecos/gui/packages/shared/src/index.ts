@@ -71,6 +71,7 @@ export type {
   WorkspaceDatabaseFacts,
   WorkspaceDrcHotspot,
   WorkspaceDrcInsights,
+  WorkspaceFlowActiveRun,
   WorkspaceFlowInsightsSummary,
   WorkspaceFlowSummary,
   WorkspaceFlowTrendMetric,
@@ -89,6 +90,7 @@ export type {
   WorkspaceStaTimingStage,
   WorkspaceTimingPathsDetail,
   WorkspaceTimingSummaryDetail,
+  WorkspaceTopologyStatus,
   WorkspaceStepAnalysis,
   WorkspaceStepDetail,
 } from './contracts/backendWorkspace.ts'
@@ -188,6 +190,7 @@ export type {
   ChipViewerOpenRequest,
   ChipViewerOpenResult,
   ChipViewerOpenStatus,
+  ChipViewerStateChangedEvent,
   PdkDetectedFiles,
   ScannedPdkDirectory,
   ScannedRtlDirectory,

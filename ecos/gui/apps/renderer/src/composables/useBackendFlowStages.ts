@@ -1,5 +1,9 @@
-import { computed } from 'vue'
-import type { FlowStepState } from '@ecos-studio/shared'
+import { computed, watch } from 'vue'
+import type {
+  FlowStepState,
+  WorkspaceFlowActiveRun,
+  WorkspaceTopologyStatus,
+} from '@ecos-studio/shared'
 import { getStepMetadata, STEP_METADATA } from '@/api/type'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -11,6 +15,7 @@ import {
 } from './backendFlowProjection'
 import {
   backendOptimisticRunValue,
+  clearBackendOptimisticRun,
   setBackendOptimisticRun,
 } from './backendFlowOptimisticRun'
 import { formatRuntime } from '@/components/workbench/flowStatus'
@@ -59,12 +64,17 @@ export function useBackendFlowStages() {
   const backgroundOperations = useBackgroundOperationStore()
   const { backendRuntimeEvents, currentProject } = useWorkspace()
 
-  const committedSteps = computed(() => {
-    const section = session.projection.data?.flow
+  const flowSection = computed(() => session.projection.data?.flow)
+  const flowSummary = computed(() => {
+    const section = flowSection.value
     return section?.status === 'ready' || section?.status === 'partial'
-      ? section.data.steps
-      : []
+      ? section.data
+      : undefined
   })
+  const committedSteps = computed(() => {
+    return flowSummary.value?.steps ?? []
+  })
+  const authoritativeActiveRun = computed(() => flowSummary.value?.activeRun)
   const activeOperation = computed(() => {
     const revision = session.projection.data?.revision
     const workspacePath = currentProject.value?.path
@@ -75,30 +85,78 @@ export function useBackendFlowStages() {
         )
       : undefined
   })
-  const projectedSteps = computed(() => {
+  const activeRun = computed<WorkspaceFlowActiveRun | null>(() => {
+    const summaryRun = authoritativeActiveRun.value
+    if (summaryRun !== undefined) return summaryRun
+
     const operation = activeOperation.value
-    if (operation?.flow) {
-      return projectRuntimeFlowSteps(operation.flow.steps, committedSteps.value)
+    if (operation?.kind !== 'flow' && operation?.kind !== 'step') return null
+    if (operation?.state !== 'queued' && operation?.state !== 'running') return null
+
+    const currentStep = operation.currentStep || operation.step
+    return {
+      operationId: operation.operationId,
+      runId: operation.operationId,
+      state: operation.cancelRequested ? 'cancelling' : operation.state,
+      ...(currentStep ? { currentStep } : {}),
+      ...(operation.currentTool ? { currentTool: operation.currentTool } : {}),
+      ...(operation.flowScope ? { flowScope: { ...operation.flowScope } } : {}),
+      cancellable: !operation.cancelRequested,
     }
-    const steps = projectBackendFlowSteps(
-      committedSteps.value,
-      backendRuntimeEvents.value,
-    )
-    const operationStep = operation?.currentStep || operation?.step
-    if (operationStep) {
-      const key = operationStep.trim().toLowerCase()
-      const activeStep = steps.find(
-        (step) =>
-          step.stepId.trim().toLowerCase() === key ||
-          step.name.trim().toLowerCase() === key ||
-          (getStepMetadata(step.stepId)?.path ?? '').toLowerCase() === key,
-      )
-      if (activeStep && !steps.some((step) => step.state === 'running')) {
-        activeStep.state = 'running'
-        clearStepAttempt(activeStep)
-        if (operation.currentTool) activeStep.toolId = operation.currentTool
+  })
+  const topologyStatus = computed<WorkspaceTopologyStatus>(
+    () => flowSummary.value?.topologyStatus ?? 'planned',
+  )
+  const topologyMessage = computed(() => flowSummary.value?.topologyMessage)
+  const workspaceRevision = computed(() => {
+    const revision = session.projection.data?.revision
+    return revision?.status === 'ready' ? revision.data.workspaceRevision : undefined
+  })
+  const latestRuntimeEvent = computed(
+    () => backendRuntimeEvents.value[backendRuntimeEvents.value.length - 1] ?? null,
+  )
+
+  watch(activeRun, (run, previousRun) => {
+    if (run || previousRun) clearBackendOptimisticRun()
+  })
+  watch([workspaceRevision, latestRuntimeEvent], () => {
+    const request = backendOptimisticRunValue()
+    if (!request) return
+
+    const revisionAdvanced =
+      request.workspaceRevision !== undefined &&
+      workspaceRevision.value !== request.workspaceRevision
+    const runtimeAdvanced = latestRuntimeEvent.value !== request.runtimeEventCursor
+    if (revisionAdvanced || runtimeAdvanced) clearBackendOptimisticRun()
+  })
+
+  const projectedSteps = computed(() => {
+    const authoritative = authoritativeActiveRun.value !== undefined
+    let steps = committedSteps.value
+
+    if (!authoritative) {
+      const operation = activeOperation.value
+      if (operation?.flow) {
+        return projectRuntimeFlowSteps(operation.flow.steps, committedSteps.value)
+      }
+      steps = projectBackendFlowSteps(committedSteps.value, backendRuntimeEvents.value)
+      const operationStep = operation?.currentStep || operation?.step
+      if (operationStep) {
+        const key = operationStep.trim().toLowerCase()
+        const activeStep = steps.find(
+          (step) =>
+            step.stepId.trim().toLowerCase() === key ||
+            step.name.trim().toLowerCase() === key ||
+            (getStepMetadata(step.stepId)?.path ?? '').toLowerCase() === key,
+        )
+        if (activeStep && !steps.some((step) => step.state === 'running')) {
+          activeStep.state = 'running'
+          clearStepAttempt(activeStep)
+          if (operation.currentTool) activeStep.toolId = operation.currentTool
+        }
       }
     }
+
     const request = backendOptimisticRunValue()
     if (
       !request ||
@@ -106,9 +164,12 @@ export function useBackendFlowStages() {
     ) {
       return steps
     }
-    const latestRuntimeEvent =
-      backendRuntimeEvents.value[backendRuntimeEvents.value.length - 1]
-    if (latestRuntimeEvent && latestRuntimeEvent !== request.runtimeEventCursor) {
+    if (activeRun.value !== null) return steps
+    if (
+      (request.workspaceRevision !== undefined &&
+        workspaceRevision.value !== request.workspaceRevision) ||
+      latestRuntimeEvent.value !== request.runtimeEventCursor
+    ) {
       return steps
     }
     if (steps.some((step) => step.state === 'running')) return steps
@@ -165,6 +226,7 @@ export function useBackendFlowStages() {
   function setFirstRunStepOngoing(options: { resetAll?: boolean } = {}): void {
     setBackendOptimisticRun({
       projectPath: normalizedPath(currentProject.value?.path ?? ''),
+      workspaceRevision: workspaceRevision.value,
       resetAll: Boolean(options.resetAll),
       runtimeEventCursor:
         backendRuntimeEvents.value[backendRuntimeEvents.value.length - 1] ?? null,
@@ -175,6 +237,7 @@ export function useBackendFlowStages() {
   function setRunStepOngoingByPath(stepPath: string): void {
     setBackendOptimisticRun({
       projectPath: normalizedPath(currentProject.value?.path ?? ''),
+      workspaceRevision: workspaceRevision.value,
       resetAll: false,
       runtimeEventCursor:
         backendRuntimeEvents.value[backendRuntimeEvents.value.length - 1] ?? null,
@@ -188,6 +251,7 @@ export function useBackendFlowStages() {
   }
 
   return {
+    activeRun,
     activeOperation,
     clearFlowStages: session.clear,
     dynamicFlowStages,
@@ -200,5 +264,7 @@ export function useBackendFlowStages() {
     refreshFlowStages,
     setFirstRunStepOngoing,
     setRunStepOngoingByPath,
+    topologyMessage,
+    topologyStatus,
   }
 }

@@ -10,6 +10,7 @@ import type {
   DesktopFileDialogOptions,
   DesktopRtlSourceDialogOptions,
   ChipViewerOpenRequest,
+  ChipViewerStateChangedEvent,
   DesktopMenuEventId,
   ProjectManifestMutationRequest,
   ResourceJob,
@@ -362,6 +363,11 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.chipViewerOpen, request),
     isOpen: (request: ChipViewerOpenRequest) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerIsOpen, request),
+    onStateChanged: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.chipViewerStateChanged,
+        (_event, payload: unknown) => listener(payload as ChipViewerStateChangedEvent),
+      ),
   },
   workspaceResources: {
     getIndex: () => invokeDesktop(desktopApiIpcChannels.workspaceResourcesGetIndex),

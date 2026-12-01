@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { isDeepStrictEqual } from 'node:util'
 import {
   type BackendWorkspaceOverviewResult,
   type BackendWorkspaceArtifactRequest,
@@ -10,6 +11,7 @@ import {
   type BackendWorkspaceChecklistEvidenceResult,
   type BackendWorkspaceStepDetailRequest,
   type BackendWorkspaceStepDetailResult,
+  type EccRuntimeOperation,
   type EngineeringSnapshotValidationResult,
   type ProjectManifest,
   type ReadIssue,
@@ -20,6 +22,7 @@ import {
   type WorkspaceArtifactDescriptor,
   type WorkspaceBaselineComparison,
   type WorkspaceQorSummary,
+  type WorkspaceTopologyStatus,
 } from '@ecos-studio/shared'
 import { requireWindowScopeId } from './windowScopeContext'
 import {
@@ -44,11 +47,14 @@ import type {
   ProjectComparisonFileWatcherCallbacks,
 } from './projectComparisonFileWatcher'
 import {
+  type ActiveFlowOperation,
   checklistSection,
   configurationSection,
   flowSection,
   identityFromManifest,
+  overlayActiveOperationOnFlow,
   pathsEqual,
+  projectActiveFlowOperation,
 } from './backendWorkspaceOverviewProjection'
 import { flowInsightsSection } from './backendWorkspaceFlowInsights'
 import { isPathWithinRoot } from './pathScope'
@@ -57,6 +63,11 @@ import { readStepWorkerFailure, readWorkspaceFlowFile } from './eccCli/persisted
 import { matchWorkspaceFlowPlan } from './backendWorkspaceFlowPlan'
 
 interface BackendWorkspaceServiceOptions {
+  readActiveOperation?: (
+    workspaceRoot: string,
+    workspaceId?: string,
+  ) => EccRuntimeOperation | undefined
+  onOperationProjectionInvalidated?: (listener: () => void) => () => void
   readWorkspaceFlowPlan?: (projectRoot: string, workspaceId: string) => Promise<unknown>
   workspaceRootProvider: {
     getProjectRoot(): Promise<string>
@@ -82,6 +93,8 @@ interface WorkspaceContext {
   coalescedRequests: number
   snapshot?: ProjectEngineeringSnapshotReadResult
   workspaceRoot?: string
+  workspaceId?: string
+  activeOperation?: ActiveFlowOperation | null
   watchKey?: string
   watchedRoots?: string[]
   watcher?: ProjectComparisonFileWatcher
@@ -89,11 +102,15 @@ interface WorkspaceContext {
   flowPlan?: {
     key: string
     steps: ReturnType<typeof matchWorkspaceFlowPlan>
+    topologyStatus: WorkspaceTopologyStatus
+    topologyMessage?: string
   }
   windowId: number
 }
 
 interface BuiltWorkspaceOverview {
+  activeOperation: ActiveFlowOperation | null
+  flowPlan: WorkspaceContext['flowPlan']
   flowInsights: ReadSection<WorkspaceFlowInsightsSummary>
   result: BackendWorkspaceOverviewResult
   snapshot: ProjectEngineeringSnapshotReadResult | null
@@ -171,8 +188,13 @@ export class BackendWorkspaceService {
   private readonly invalidationListeners = new Set<
     (event: BackendWorkspaceInvalidation) => void
   >()
+  private unsubscribeOperationProjection?: () => void
 
-  constructor(private readonly options: BackendWorkspaceServiceOptions) {}
+  constructor(private readonly options: BackendWorkspaceServiceOptions) {
+    this.unsubscribeOperationProjection = options.onOperationProjectionInvalidated?.(() =>
+      this.invalidateOperationProjections(),
+    )
+  }
 
   async getOverview(): Promise<BackendWorkspaceOverviewResult> {
     const windowId = requireWindowScopeId()
@@ -185,8 +207,18 @@ export class BackendWorkspaceService {
 
     const generation = context.generation
     let query: Promise<BackendWorkspaceOverviewResult>
-    query = this.buildOverview(context, generation)
-      .then(({ flowInsights, result, snapshot, workspaceRoot, watchedRoots }) => {
+    query = this.buildOverview(
+      context,
+      generation,
+      ({
+        activeOperation,
+        flowPlan,
+        flowInsights,
+        result,
+        snapshot,
+        workspaceRoot,
+        watchedRoots,
+      }) => {
         const current = this.contexts.get(windowId)
         const canPublish =
           current === context &&
@@ -198,18 +230,21 @@ export class BackendWorkspaceService {
               : { ...result, generation: current.generation }
           current.cache = publishedResult
           current.flowInsights = flowInsights
+          current.flowPlan = flowPlan
           if (snapshot?.ok || !current.snapshot) current.snapshot = snapshot ?? undefined
           current.workspaceRoot = workspaceRoot
+          current.workspaceId = result.overview.identity.workspaceId
+          current.activeOperation = activeOperation
           this.observeWorkspace(current, workspaceRoot, watchedRoots)
           current.coalescedRequests = 0
         }
         return canPublish && current.generation !== result.generation
           ? { ...result, generation: current.generation }
           : result
-      })
-      .finally(() => {
-        if (context.inFlight === query) context.inFlight = undefined
-      })
+      },
+    ).finally(() => {
+      if (context.inFlight === query) context.inFlight = undefined
+    })
     context.inFlight = query
     return await query
   }
@@ -523,6 +558,25 @@ export class BackendWorkspaceService {
     if (notify) this.notifyInvalidation(context, windowId)
   }
 
+  private invalidateOperationProjections(): void {
+    for (const context of this.contexts.values()) {
+      if (!context.workspaceRoot) continue
+      const operation = this.readActiveOperation(
+        context.workspaceRoot,
+        context.workspaceId,
+      )
+      if (isDeepStrictEqual(context.activeOperation, operation)) continue
+      context.activeOperation = operation
+      this.invalidateWindow(context.windowId)
+    }
+  }
+
+  private readActiveOperation(workspaceRoot: string, workspaceId?: string) {
+    return projectActiveFlowOperation(
+      this.options.readActiveOperation?.(workspaceRoot, workspaceId),
+    )
+  }
+
   private refreshArtifactGeneration(windowId: number): void {
     const context = this.contexts.get(windowId)
     if (!context) return
@@ -560,6 +614,14 @@ export class BackendWorkspaceService {
     for (const listener of this.invalidationListeners) listener(event)
   }
 
+  dispose(): void {
+    this.unsubscribeOperationProjection?.()
+    this.unsubscribeOperationProjection = undefined
+    for (const context of this.contexts.values()) void context.watcher?.close()
+    this.contexts.clear()
+    this.invalidationListeners.clear()
+  }
+
   private contextForWindow(windowId: number): WorkspaceContext {
     const existing = this.contexts.get(windowId)
     if (existing) return existing
@@ -576,7 +638,8 @@ export class BackendWorkspaceService {
   private async buildOverview(
     context: WorkspaceContext,
     generation: number,
-  ): Promise<BuiltWorkspaceOverview> {
+    publish: (built: BuiltWorkspaceOverview) => BackendWorkspaceOverviewResult,
+  ): Promise<BackendWorkspaceOverviewResult> {
     const startedAt = performance.now()
     const eventLoopDelay = eventLoopDelayMs()
     const readStartedAt = performance.now()
@@ -637,7 +700,9 @@ export class BackendWorkspaceService {
     const workspaceEntry = manifest?.workspaces.find((entry) =>
       pathsEqual(entry.workspace_path, workspaceRoot),
     )
-    if (flow.status === 'ready' && workspaceEntry && this.options.readWorkspaceFlowPlan) {
+    let flowPlan: WorkspaceContext['flowPlan']
+    const readPlan = this.options.readWorkspaceFlowPlan
+    if (flow.status === 'ready' && workspaceEntry && readPlan) {
       const steps = flow.data.steps
       const config = await stat(join(projectRoot, 'ecc.toml')).catch(() => null)
       const key = JSON.stringify([
@@ -652,16 +717,34 @@ export class BackendWorkspaceService {
           state === 'skipped',
         ]),
       ])
-      if (context.flowPlan?.key !== key) {
-        const plan = await this.options
-          .readWorkspaceFlowPlan(projectRoot, workspaceEntry.workspace_id)
-          .catch(() => null)
-        context.flowPlan = {
+      flowPlan = context.flowPlan
+      if (flowPlan?.key !== key) {
+        let plan: unknown = null
+        try {
+          plan = await readPlan(projectRoot, workspaceEntry.workspace_id)
+        } catch {
+          // The persisted step order is available while the topology plan is unavailable.
+        }
+        const plannedSteps = matchWorkspaceFlowPlan(
+          plan,
+          steps,
+          workspaceEntry.workspace_id,
+        )
+        flowPlan = {
           key,
-          steps: matchWorkspaceFlowPlan(plan, steps, workspaceEntry.workspace_id),
+          steps: plannedSteps,
+          topologyStatus: plannedSteps ? 'planned' : 'fallback-linear',
+          ...(plannedSteps
+            ? {}
+            : {
+                topologyMessage:
+                  plan == null
+                    ? 'Flow topology plan could not be loaded; displaying linear step order.'
+                    : 'Flow topology plan did not match workspace steps; displaying linear step order.',
+              }),
         }
       }
-      const plan = context.flowPlan.steps
+      const plan = flowPlan.steps
       if (plan)
         flow.data.steps = steps.map((step, index) => ({ ...step, ...plan[index] }))
     }
@@ -679,7 +762,25 @@ export class BackendWorkspaceService {
       resultProjection?.freshness.currentStepIds,
     )
     const readMs = performance.now() - readStartedAt
+    const eventLoopDelayValue = await eventLoopDelay
     const normalizeStartedAt = performance.now()
+    // Read the runtime projection and publish the cache without yielding in between.
+    const activeOperation = this.readActiveOperation(
+      workspaceRoot,
+      workspaceEntry?.workspace_id,
+    )
+    if (flow.status === 'ready' || flow.status === 'partial') {
+      flow.data = overlayActiveOperationOnFlow(
+        {
+          ...flow.data,
+          topologyStatus: flowPlan?.topologyStatus ?? 'unavailable',
+          ...(flowPlan?.topologyMessage
+            ? { topologyMessage: flowPlan.topologyMessage }
+            : {}),
+        },
+        activeOperation,
+      )
+    }
     const overview: WorkspaceOverviewCore = {
       revision: snapshot?.ok
         ? {
@@ -720,7 +821,7 @@ export class BackendWorkspaceService {
           ? 1
           : 0,
       coalescedRequests: context.coalescedRequests,
-      eventLoopDelayMs: roundMs(await eventLoopDelay),
+      eventLoopDelayMs: roundMs(eventLoopDelayValue),
       snapshotFileCount: snapshot ? 1 : 0,
       snapshotBytes: snapshot?.readBytes ?? 0,
       ipcPayloadBytes: Buffer.byteLength(JSON.stringify(result)),
@@ -728,7 +829,15 @@ export class BackendWorkspaceService {
       readMs: roundMs(readMs),
       totalMs: roundMs(performance.now() - startedAt),
     })
-    return { flowInsights, result, snapshot, workspaceRoot, watchedRoots }
+    return publish({
+      activeOperation,
+      flowPlan,
+      flowInsights,
+      result,
+      snapshot,
+      workspaceRoot,
+      watchedRoots,
+    })
   }
 
   private async readManifest(workspaceRoot: string): Promise<ProjectManifest | null> {

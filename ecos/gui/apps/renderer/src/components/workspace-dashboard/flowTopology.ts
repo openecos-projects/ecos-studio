@@ -32,7 +32,7 @@ export const SIGNOFF_MILESTONE_ID = 'signoff-package-review'
 
 const ADVISORY_STEP_IDS = ['antenna_check', 'emir'] as const
 
-function isAdvisoryStep(id: string): boolean {
+export function isAdvisoryStep(id: string): boolean {
   return ADVISORY_STEP_IDS.some((candidate) => sameFlowStepName(id, candidate))
 }
 

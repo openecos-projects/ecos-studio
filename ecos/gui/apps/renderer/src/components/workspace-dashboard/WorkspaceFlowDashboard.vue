@@ -8,9 +8,9 @@
         <input
           type="range"
           :value="zoom"
-          min="0.25"
-          max="1.5"
-          step="0.05"
+          min="0.5"
+          max="1.8"
+          step="0.01"
           aria-label="Flow diagram zoom"
           :aria-valuetext="`${Math.round(zoom * 100)}%`"
           @input="void setZoom(Number(($event.target as HTMLInputElement).value))"
@@ -28,6 +28,20 @@
         <i class="ri-aspect-ratio-line" aria-hidden="true" />
       </button>
     </header>
+    <div
+      v-if="topologyStatus === 'fallback-linear'"
+      class="flow-topology-warning"
+      role="status"
+    >
+      <i class="ri-error-warning-line" aria-hidden="true" />
+      <p>
+        {{
+          topologyMessage ||
+          'The planned flow topology is unavailable. Steps are shown in a linear fallback order.'
+        }}
+      </p>
+      <button type="button" @click="void session.refresh()">Retry</button>
+    </div>
     <div class="flow-viewport">
       <p v-if="error" class="flow-empty" role="alert">{{ error }}</p>
       <p v-else-if="!steps.length" class="flow-empty" role="status">
@@ -41,12 +55,12 @@
         tabindex="0"
         aria-label="Scrollable flow diagram"
         @wheel="onFlowWheel"
-        @pointerdown="startPan"
+        @pointerdown="onCanvasPointerDown"
         @pointermove="movePan"
         @pointerup="endPan"
         @pointercancel="cancelPan"
         @lostpointercapture="lostPanCapture"
-        @click.capture="preventDragClick"
+        @click.capture="onCanvasClick"
         @dragstart.prevent
       >
         <div
@@ -57,6 +71,7 @@
           }"
         >
           <div
+            ref="flowCanvas"
             class="flow-canvas"
             :style="{
               width: `${graphWidth}px`,
@@ -86,48 +101,76 @@
                 >
                   <path d="M 0 0 L 10 5 L 0 10 z" />
                 </marker>
+                <marker
+                  v-if="lineage.focusId"
+                  :id="activeArrowId"
+                  class="flow-active-arrow"
+                  viewBox="0 0 10 10"
+                  refX="9"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto"
+                >
+                  <path d="M 0 0 L 10 5 L 0 10 z" />
+                </marker>
               </defs>
               <path
                 v-for="edge in orderedEdges"
-                :key="`${edge.from}:${edge.to}`"
-                :d="edgePath(edge)"
-                :class="{ 'is-advisory': edge.advisory }"
-                :marker-end="`url(#${arrowId})`"
+                :key="edge.id"
+                :d="edge.path"
+                :class="{
+                  'is-advisory': edge.advisory,
+                  'is-lineage-active': lineage.activeEdges.has(edge.id),
+                  'is-lineage-dimmed':
+                    lineage.focusId && !lineage.activeEdges.has(edge.id),
+                }"
+                :marker-end="`url(#${lineage.activeEdges.has(edge.id) ? activeArrowId : arrowId})`"
               >
                 <title>{{ edge.from }} → {{ edge.to }}</title>
               </path>
             </svg>
             <div
-              v-for="group in parallelGroups"
-              :key="group.stage"
+              v-for="group in layout.groups"
+              :key="`${group.stage}:${group.stepIds[0]}`"
               class="flow-parallel-group"
               :style="{
                 left: `${group.x}px`,
                 top: `${group.y}px`,
-                width: `${FLOW_CARD.width}px`,
+                width: `${group.width}px`,
                 height: `${group.height}px`,
               }"
             >
-              <span>Stage {{ group.stage }} · {{ group.count }} steps</span>
+              <span>Stage {{ group.stage }} · {{ group.stepIds.length }} steps</span>
             </div>
             <FlowStepCard
               v-for="node in positionedSteps"
               :key="node.step.id"
               :step="node.step"
+              :max-runtime-seconds="maxRuntimeSeconds"
+              :advisory="isAdvisoryStep(node.step.id)"
               :waiting="waitingIds.has(node.step.id)"
+              :zoom-tier="zoomTier"
+              :selected="selectedNodeId === node.step.id"
+              :lineage-state="lineageStateFor(node.step.id)"
               class="positioned-step"
               :style="{ left: `${node.x}px`, top: `${node.y}px` }"
-              @run="openDetails('run', $event)"
-              @checklist="openDetails('checklist', $event)"
-              @reports="openDetails('reports', $event)"
-              @log="openDetails('log', $event)"
+              @mouseenter="hoveredStepId = node.step.id"
+              @mouseleave="hoveredStepId = null"
+              @select="selectStep"
+              @run="openRunConfirmation"
+              @checklist="inspectChecklist"
               @layout="openLayout"
+              :can-cancel="canCancelRunningSteps"
+              :cancelling="cancellingFlowRun"
+              @cancel="void cancelActiveRun()"
             />
             <FlowSignoffCard
               v-if="signoffPosition"
               class="positioned-step"
+              :class="`is-lineage-${lineageStateFor(signoffPosition.id)}`"
               :style="{ left: `${signoffPosition.x}px`, top: `${signoffPosition.y}px` }"
-              :eligible="steps[steps.length - 1]?.status === 'succeeded'"
+              :eligible="signoffEligible"
             />
           </div>
         </div>
@@ -135,28 +178,16 @@
       <div v-if="$slots.overview" class="flow-overview" aria-label="Flow status overview">
         <slot name="overview" />
       </div>
-      <div v-if="$slots.metrics" class="flow-metrics" aria-label="Flow key metrics">
-        <slot name="metrics" />
-      </div>
+      <FlowMinimap
+        v-if="!error && steps.length"
+        class="flow-minimap"
+        :width="graphWidth"
+        :height="graphHeight"
+        :nodes="minimapNodes"
+        :viewport="viewportRect"
+        @pan="panTo"
+      />
     </div>
-    <StepChecklistDialog
-      v-if="selectedStep && detailKind === 'checklist'"
-      :key="selectedStep.id"
-      :step="selectedStep"
-      @close="closeDetails"
-    />
-    <StepReportsDialog
-      v-if="selectedStep && detailKind === 'reports'"
-      :key="selectedStep.id"
-      :step="selectedStep"
-      @close="closeDetails"
-    />
-    <StepLogDialog
-      v-if="selectedStep && detailKind === 'log'"
-      :key="selectedStep.id"
-      :step="selectedStep"
-      @close="closeDetails"
-    />
     <Dialog
       :visible="Boolean(selectedStep && detailKind === 'run')"
       modal
@@ -184,8 +215,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import { eccFlowStepKey } from '@ecos-studio/shared'
 import FlowRunControl from '@/components/workbench/FlowRunControl.vue'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
 import {
@@ -193,30 +225,49 @@ import {
   type HomeLayoutThumbnail,
 } from '@/composables/useHomeSnapshots'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import { isAdvisoryStep, SIGNOFF_MILESTONE_ID } from './flowTopology'
 import {
-  buildFlowTopology,
-  withSignoffMilestone,
-  SIGNOFF_MILESTONE_ID,
-  type FlowEdge,
-} from './flowTopology'
+  computeLineageSets,
+  resolveFlowZoomTier,
+  type FlowLineageState,
+} from './flowLineage'
 import { dashboardFlowSteps, type DashboardFlowStep } from './flowDashboardData'
 import { isUsableLayoutThumbnail } from './layoutThumbnail'
 import FlowStepCard from './FlowStepCard.vue'
-import StepChecklistDialog from './StepChecklistDialog.vue'
-import StepReportsDialog from './StepReportsDialog.vue'
-import StepLogDialog from './StepLogDialog.vue'
+import FlowMinimap from './FlowMinimap.vue'
 import FlowSignoffCard from './FlowSignoffCard.vue'
 import { useFlowDiagramPan } from './useFlowDiagramPan'
 import { useCenteredFlowViewport } from './useCenteredFlowViewport'
-import { FLOW_CARD, FLOW_GAP, flowGraphLayout } from './flowGraphLayout'
+import { FLOW_CARD } from './flowGraphLayout'
+import { computeElkFlowLayout, createFallbackFlowLayout } from './elkFlowLayout'
 
-const emit = defineEmits<{ layout: [thumbnail: HomeLayoutThumbnail] }>()
-const { projectedSteps, activeOperation, isLoading, error } = useBackendFlowStages()
+const selectedStepId = defineModel<string | null>('selectedStepId', { default: null })
+const emit = defineEmits<{
+  layout: [thumbnail: HomeLayoutThumbnail]
+  'select-step': [step: DashboardFlowStep]
+  'inspect-step': [payload: { stepId: string; tab: 'checklist' }]
+}>()
+const {
+  projectedSteps,
+  activeOperation,
+  activeRun,
+  topologyStatus,
+  topologyMessage,
+  isLoading,
+  error,
+} = useBackendFlowStages()
 const { layoutThumbnails } = useHomeSnapshots()
 const session = useBackendWorkspaceSession()
+const backgroundOperations = useBackgroundOperationStore()
 const arrowId = `flow-arrow-${useId()}`
+const activeArrowId = `${arrowId}-active`
 const zoom = ref(0.75)
+const zoomTier = computed(() => resolveFlowZoomTier(zoom.value))
+const hoveredStepId = ref<string | null>(null)
 const flowScroll = ref<HTMLElement | null>(null)
+const flowCanvas = ref<HTMLElement | null>(null)
+let panAnimation: Animation | undefined
 const {
   isPanning,
   startPan,
@@ -226,8 +277,8 @@ const {
   lostPanCapture,
   preventDragClick,
 } = useFlowDiagramPan(flowScroll)
-const selectedId = ref<string | null>(null)
-const detailKind = ref<'run' | 'checklist' | 'reports' | 'log' | null>(null)
+const detailStepId = ref<string | null>(null)
+const detailKind = ref<'run' | null>(null)
 const findings = computed(() => {
   const section = session.projection.data?.checklist
   return section?.status === 'ready' || section?.status === 'partial'
@@ -237,43 +288,86 @@ const findings = computed(() => {
 const steps = computed(() =>
   dashboardFlowSteps(projectedSteps.value, findings.value, layoutThumbnails.value),
 )
-const topology = computed(() =>
-  withSignoffMilestone(buildFlowTopology(steps.value), steps.value),
+const maxRuntimeSeconds = computed(() =>
+  steps.value.reduce((max, { runtimeSeconds }) => {
+    const seconds = runtimeSeconds ?? 0
+    return Number.isFinite(seconds) ? Math.max(max, seconds) : max
+  }, 0),
 )
-const layout = computed(() => flowGraphLayout(topology.value))
-const positions = computed(() => layout.value.positions)
-const parallelGroups = computed(() =>
-  topology.value.parallelGroups.map(({ stage, stepIds }) => {
-    const coords = stepIds.map((id) => positions.value.get(id)!)
-    const x = coords[0]!.x
-    const minY = Math.min(...coords.map((point) => point.y))
-    const maxY = Math.max(...coords.map((point) => point.y))
-    return {
-      x,
-      y: minY,
-      stage,
-      count: stepIds.length,
-      height: maxY - minY + FLOW_CARD.height,
+const topologySteps = computed(() =>
+  steps.value.map(({ id, stage, category, inputProducers, designSource }) => ({
+    id,
+    stage,
+    category,
+    inputProducers,
+    designSource,
+  })),
+)
+const layout = shallowRef(createFallbackFlowLayout(topologySteps.value))
+const layoutPending = ref(false)
+let layoutVersion = 0
+watch(
+  () => JSON.stringify(topologySteps.value),
+  async (_signature, previousSignature) => {
+    const version = ++layoutVersion
+    const currentSteps = topologySteps.value
+    if (previousSignature !== undefined)
+      layout.value = createFallbackFlowLayout(currentSteps)
+    layoutPending.value = currentSteps.length > 0
+    if (!layoutPending.value) return
+
+    try {
+      const result = await computeElkFlowLayout(currentSteps)
+      if (version === layoutVersion) layout.value = result
+    } catch (error) {
+      if (version === layoutVersion)
+        console.warn('Unable to lay out the flow with ELK.', error)
+    } finally {
+      if (version === layoutVersion) layoutPending.value = false
     }
-  }),
+  },
+  { immediate: true },
 )
-const nodeColumns = computed(
-  () => new Map(topology.value.nodes.map((node) => [node.id, node.column])),
-)
-const edgeDegrees = computed(() => {
-  const incoming = new Map<string, number>()
-  const outgoing = new Map<string, number>()
-  for (const edge of topology.value.edges) {
-    outgoing.set(edge.from, (outgoing.get(edge.from) ?? 0) + 1)
-    incoming.set(edge.to, (incoming.get(edge.to) ?? 0) + 1)
-  }
-  return { incoming, outgoing }
+onScopeDispose(() => {
+  layoutVersion += 1
 })
-// Draw advisory dashed edges before solid edges so shared convergence segments stay solid.
-const orderedEdges = computed(() => [
-  ...topology.value.edges.filter((edge) => edge.advisory),
-  ...topology.value.edges.filter((edge) => !edge.advisory),
-])
+const positions = computed(
+  () => new Map(layout.value.nodes.map((node) => [node.id, node])),
+)
+const selectedNodeId = computed(() => {
+  const requestedId = selectedStepId.value
+  if (requestedId === null) return null
+  if (steps.value.some((step) => step.id === requestedId)) return requestedId
+  const key = eccFlowStepKey(requestedId)
+  return steps.value.find((step) => eccFlowStepKey(step.id) === key)?.id ?? null
+})
+const selectedFlowStep = computed(
+  () => steps.value.find((step) => step.id === selectedNodeId.value) ?? null,
+)
+const selectedCenter = computed(() => {
+  const id = selectedNodeId.value
+  const node = id === null ? undefined : positions.value.get(id)
+  return node ? { x: node.x + node.width / 2, y: node.y + node.height / 2 } : null
+})
+defineExpose({ selectedFlowStep, selectAdjacentStep, fitDiagram, focusCanvas })
+
+const lineage = computed(() => {
+  const hoveredId = hoveredStepId.value
+  const focusId =
+    hoveredId !== null && positions.value.has(hoveredId)
+      ? hoveredId
+      : selectedNodeId.value
+  return computeLineageSets(layout.value.edges, focusId)
+})
+// Keep highlighted edges and solid convergence segments above the other edges.
+const orderedEdges = computed(() => {
+  const { activeEdges } = lineage.value
+  return [...layout.value.edges].sort(
+    (a, b) =>
+      Number(activeEdges.has(a.id)) - Number(activeEdges.has(b.id)) ||
+      Number(b.advisory) - Number(a.advisory),
+  )
+})
 const runningCount = computed(
   () => steps.value.filter((step) => step.status === 'running').length,
 )
@@ -302,25 +396,54 @@ const executionSummary = computed(() => {
   if (failed) return `${failed} failed`
   return ''
 })
+const canCancelRunningSteps = computed(
+  () => activeRun.value?.cancellable === true || activeRun.value?.state === 'cancelling',
+)
+const cancellingFlowRun = computed(() => activeRun.value?.state === 'cancelling')
 const signoffPosition = computed(() => positions.value.get(SIGNOFF_MILESTONE_ID))
+const signoffEligible = computed(
+  () => steps.value[steps.value.length - 1]?.status === 'succeeded',
+)
 const positionedSteps = computed(() =>
   steps.value.map((step) => ({ step, ...positions.value.get(step.id)! })),
 )
+const minimapNodes = computed(() => {
+  const statuses = new Map(steps.value.map((step) => [step.id, step.status]))
+  const milestoneStatus = signoffEligible.value ? 'succeeded' : 'queued'
+  return layout.value.nodes.map((node) => ({
+    ...node,
+    status: statuses.get(node.id) ?? milestoneStatus,
+    lineageState: lineageStateFor(node.id),
+    selected: selectedNodeId.value === node.id,
+  }))
+})
 const graphWidth = computed(() => layout.value.width)
 const graphHeight = computed(() => layout.value.height)
 const flowContentReady = computed(
-  () => Boolean(session.workspaceContextId) && !isLoading.value && steps.value.length > 0,
+  () =>
+    Boolean(session.workspaceContextId) &&
+    !isLoading.value &&
+    !layoutPending.value &&
+    steps.value.length > 0,
 )
-const { surfaceSize, canvasOffset, fitToViewport } = useCenteredFlowViewport(
+const {
+  surfaceSize,
+  canvasOffset,
+  viewportRect,
+  fitToViewport,
+  panTo,
+  syncViewportScroll,
+} = useCenteredFlowViewport(
   flowScroll,
   graphWidth,
   graphHeight,
   zoom,
   computed(() => session.workspaceContextId),
   flowContentReady,
+  { selectedCenter, stopPanAnimation, animatePan },
 )
 const selectedStep = computed(
-  () => steps.value.find((step) => step.id === selectedId.value) ?? null,
+  () => steps.value.find((step) => step.id === detailStepId.value) ?? null,
 )
 const selectedInputs = computed(() => {
   const step = selectedStep.value
@@ -342,30 +465,79 @@ const selectedInputs = computed(() => {
   }
   return step.inputStep ? [['Input step', step.inputStep]] : []
 })
-function edgePath(edge: FlowEdge): string {
-  const from = positions.value.get(edge.from)!
-  const to = positions.value.get(edge.to)!
-  const startX = from.x + FLOW_CARD.width
-  const startY = from.y + FLOW_CARD.height / 2
-  const endY = to.y + FLOW_CARD.height / 2
-  if (Math.abs(startY - endY) < 0.5) {
-    return `M ${startX} ${startY} H ${to.x - 3}`
-  }
-  const fromCol = nodeColumns.value.get(edge.from) ?? 0
-  const toCol = nodeColumns.value.get(edge.to) ?? fromCol + 1
-  const bendsRightAfterSource =
-    toCol > fromCol + 1 &&
-    (edgeDegrees.value.incoming.get(edge.to) ?? 0) <= 1 &&
-    (edgeDegrees.value.outgoing.get(edge.from) ?? 0) > 1
-  const bendX = bendsRightAfterSource ? startX + FLOW_GAP.x / 2 : to.x - FLOW_GAP.x / 2
-  return `M ${startX} ${startY} H ${bendX} V ${endY} H ${to.x - 3}`
+function lineageStateFor(id: string): FlowLineageState {
+  const { focusId, upstream, downstream } = lineage.value
+  if (focusId === null) return 'none'
+  if (id === focusId) return 'focus'
+  if (upstream.has(id)) return 'upstream'
+  if (downstream.has(id)) return 'downstream'
+  return 'dimmed'
 }
-function openDetails(kind: typeof detailKind.value, step: DashboardFlowStep): void {
-  selectedId.value = step.id
-  detailKind.value = kind
+function selectStep(step: DashboardFlowStep): void {
+  selectedStepId.value = step.id
+  emit('select-step', step)
+}
+function selectAdjacentStep(direction: -1 | 1): void {
+  const index = steps.value.findIndex((step) => step.id === selectedNodeId.value)
+  const next =
+    steps.value[
+      index < 0 && direction === -1 ? steps.value.length - 1 : index + direction
+    ]
+  if (next) selectStep(next)
+}
+
+function animatePan(x: number, y: number): void {
+  if (isPanning.value || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    return
+  // Keep native scrolling and animate the canvas from its previous screen position.
+  panAnimation = flowCanvas.value?.animate?.(
+    [{ translate: `${x}px ${y}px` }, { translate: '0px 0px' }],
+    { duration: 220, easing: 'ease-out' },
+  )
+}
+
+function stopPanAnimation(): void {
+  if (!panAnimation) return
+  const viewport = flowScroll.value
+  const canvas = flowCanvas.value
+  if (viewport && canvas && panAnimation.playState === 'running') {
+    const [x = 0, y = 0] = getComputedStyle(canvas).translate.split(' ').map(parseFloat)
+    viewport.scrollLeft -= x || 0
+    viewport.scrollTop -= y || 0
+  }
+  panAnimation.cancel()
+  panAnimation = undefined
+}
+
+function focusCanvas(): void {
+  flowScroll.value?.focus({ preventScroll: true })
+}
+
+function onCanvasPointerDown(event: PointerEvent): void {
+  stopPanAnimation()
+  startPan(event)
+}
+
+function onCanvasClick(event: MouseEvent): void {
+  preventDragClick(event)
+  if (
+    !event.defaultPrevented &&
+    event.target instanceof Element &&
+    !event.target.closest('.positioned-step')
+  ) {
+    selectedStepId.value = null
+  }
+}
+function openRunConfirmation(step: DashboardFlowStep): void {
+  detailStepId.value = step.id
+  detailKind.value = 'run'
+}
+function inspectChecklist(step: DashboardFlowStep): void {
+  selectedStepId.value = step.id
+  emit('inspect-step', { stepId: step.id, tab: 'checklist' })
 }
 function closeDetails(): void {
-  selectedId.value = null
+  detailStepId.value = null
   detailKind.value = null
 }
 function fitDiagram(): void {
@@ -381,10 +553,23 @@ function openLayout(step: DashboardFlowStep): void {
     emit('layout', step.macroPlacementSource)
   }
 }
+async function cancelActiveRun(): Promise<void> {
+  const run = activeRun.value
+  const operation = activeOperation.value
+  if (!run?.cancellable || !operation || operation.operationId !== run.operationId) {
+    return
+  }
+  try {
+    await backgroundOperations.cancelOperation(operation)
+  } catch (error) {
+    console.error('Unable to cancel the active flow.', error)
+  }
+}
 async function setZoom(value: number, pointer?: { x: number; y: number }): Promise<void> {
-  const nextZoom = Math.max(0.25, Math.min(1.5, Math.round(value * 20) / 20))
+  const nextZoom = Math.max(0.5, Math.min(1.8, Math.round(value * 100) / 100))
   if (!Number.isFinite(nextZoom) || nextZoom === zoom.value) return
   cancelPan()
+  stopPanAnimation()
   const viewport = flowScroll.value
   const anchor = pointer ?? {
     x: (viewport?.clientWidth ?? 0) / 2,
@@ -402,15 +587,19 @@ async function setZoom(value: number, pointer?: { x: number; y: number }): Promi
       originX * nextZoom + canvasOffset.value.x - anchor.x,
     )
     viewport.scrollTop = Math.max(0, originY * nextZoom + canvasOffset.value.y - anchor.y)
+    syncViewportScroll()
   }
 }
 function onFlowWheel(event: WheelEvent): void {
-  if (!event.ctrlKey) return
-  event.preventDefault()
+  stopPanAnimation()
+  if (event.shiftKey && !event.ctrlKey) return
   const viewport = flowScroll.value
   if (!viewport || !event.deltaY) return
+  event.preventDefault()
   const bounds = viewport.getBoundingClientRect()
-  void setZoom(zoom.value + (event.deltaY < 0 ? 0.05 : -0.05), {
+  const clampedDelta = Math.max(-120, Math.min(120, event.deltaY))
+  const factor = Math.exp(-clampedDelta * 0.0012)
+  void setZoom(zoom.value * factor, {
     x: event.clientX - bounds.left,
     y: event.clientY - bounds.top,
   })
@@ -418,10 +607,13 @@ function onFlowWheel(event: WheelEvent): void {
 watch(
   () => session.workspaceContextId,
   () => {
+    hoveredStepId.value = null
     closeDetails()
     cancelPan()
+    stopPanAnimation()
   },
 )
+onScopeDispose(() => panAnimation?.cancel())
 watch(selectedStep, (step) => {
   if (!step) closeDetails()
 })
@@ -429,7 +621,6 @@ watch(selectedStep, (step) => {
 
 <style scoped>
 .workspace-flow-dashboard {
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -462,6 +653,9 @@ watch(selectedStep, (step) => {
   padding: 5px 9px;
   min-height: 33px;
 }
+.flow-header h2 {
+  flex: 1;
+}
 h2 {
   font-size: 12px;
   margin: 0;
@@ -485,12 +679,43 @@ output {
   min-width: 30px;
   font-variant-numeric: tabular-nums;
 }
+.flow-fit {
+  flex: none;
+}
 .flow-viewport {
   position: relative;
   flex: 1;
-  min-height: 240px;
+  min-height: 0;
   min-width: 0;
   overflow: hidden;
+}
+.flow-overview {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 180px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 8px;
+  width: fit-content;
+  max-width: calc(100% - 184px);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.flow-overview :deep(> *) {
+  align-self: stretch;
+  width: fit-content;
+  max-width: 100%;
+  pointer-events: auto;
+}
+.flow-viewport > .flow-minimap {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
 }
 .flow-scroll {
   position: absolute;
@@ -498,35 +723,6 @@ output {
   overflow: auto;
   scrollbar-gutter: stable both-edges;
   cursor: grab;
-}
-.flow-overview,
-.flow-metrics {
-  position: absolute;
-  left: 8px;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  align-items: stretch;
-  gap: 8px;
-  flex: 0 0 auto;
-  width: fit-content;
-  max-width: calc(100% - 16px);
-  box-sizing: border-box;
-  pointer-events: none;
-}
-.flow-overview {
-  top: 8px;
-}
-.flow-metrics {
-  bottom: 8px;
-}
-.flow-overview :deep(> *),
-.flow-metrics :deep(> *) {
-  align-self: stretch;
-  width: fit-content;
-  max-width: 100%;
-  pointer-events: auto;
 }
 .flow-scroll.is-panning,
 .flow-scroll.is-panning :deep(*) {
@@ -544,7 +740,12 @@ output {
 }
 .positioned-step {
   position: absolute;
-  cursor: default;
+}
+:deep(.flow-signoff-card.is-lineage-dimmed) {
+  opacity: 0.55;
+}
+:deep(.flow-signoff-card.is-lineage-downstream) {
+  border-color: color-mix(in srgb, var(--accent-color) 40%, var(--border-color));
 }
 .flow-edges {
   position: absolute;
@@ -561,6 +762,17 @@ output {
   stroke-dasharray: 5 4;
   opacity: 0.78;
 }
+.flow-edges > path.is-lineage-active {
+  color: var(--accent-color);
+  stroke-width: 2.5px;
+  opacity: 1;
+}
+.flow-edges > path.is-lineage-dimmed {
+  opacity: 0.3;
+}
+.flow-active-arrow {
+  color: var(--accent-color);
+}
 .flow-edges marker path {
   fill: currentColor;
 }
@@ -576,27 +788,63 @@ output {
   color: var(--text-primary);
   font-size: 13px;
 }
-.flow-header h2 {
+.flow-topology-warning {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-color);
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--warning-color, #f59e0b) 10%, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 11px;
+}
+.flow-topology-warning > i {
+  flex: 0 0 auto;
+  color: var(--warning-color, #f59e0b);
+}
+.flow-topology-warning p {
   flex: 1;
+  margin: 0;
+}
+.flow-topology-warning button {
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 3px 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.flow-topology-warning button:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
 }
 .flow-parallel-group {
   position: absolute;
-  outline: 1px solid var(--border-color);
-  outline-offset: 5px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-color);
   border-radius: 6px;
   pointer-events: none;
 }
 .flow-parallel-group span {
   position: absolute;
-  bottom: calc(100% + 7px);
+  top: 2px;
+  left: 5px;
   color: var(--text-secondary);
   font-size: 11px;
+  line-height: 14px;
   white-space: nowrap;
 }
 .flow-execution-summary {
   color: var(--text-secondary);
   font-size: 11px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.flow-execution-summary:empty {
+  display: none;
 }
 .step-inputs {
   margin: 0;

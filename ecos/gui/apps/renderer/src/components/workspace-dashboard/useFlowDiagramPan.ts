@@ -41,7 +41,7 @@ export function useFlowDiagramPan(viewport: Ref<HTMLElement | null>) {
     if (!element || !(target instanceof Element)) return
     if (
       target.closest(
-        '.positioned-step, button, a, input, select, textarea, [role="button"], [contenteditable]:not([contenteditable="false"])',
+        'button, a, input, select, textarea, [role="button"], [contenteditable]:not([contenteditable="false"])',
       )
     )
       return
@@ -64,8 +64,6 @@ export function useFlowDiagramPan(viewport: Ref<HTMLElement | null>) {
       top: element.scrollTop,
       dragged: false,
     }
-    element.setPointerCapture?.(event.pointerId)
-    event.preventDefault()
   }
 
   function movePan(event: PointerEvent): void {
@@ -77,7 +75,10 @@ export function useFlowDiagramPan(viewport: Ref<HTMLElement | null>) {
     const deltaX = event.clientX - gesture.x
     const deltaY = event.clientY - gesture.y
     if (!gesture.dragged && Math.hypot(deltaX, deltaY) < 4) return
-    gesture.dragged = true
+    if (!gesture.dragged) {
+      gesture.dragged = true
+      gesture.element.setPointerCapture?.(event.pointerId)
+    }
     gesture.element.scrollLeft = Math.max(0, gesture.left - deltaX)
     gesture.element.scrollTop = Math.max(0, gesture.top - deltaY)
     event.preventDefault()

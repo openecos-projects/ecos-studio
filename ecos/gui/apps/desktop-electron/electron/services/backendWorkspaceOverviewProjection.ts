@@ -3,12 +3,15 @@ import {
   isObsoleteFlowStepName,
   parseRuntimeSeconds,
   type ChecklistFinding,
+  type EccRuntimeOperation,
   type FlowStepState,
+  type FlowStepSummary,
   type EngineeringSnapshotValidationResult,
   type ProjectManifest,
   type ReadSection,
   type WorkspaceChecklistSummary,
   type WorkspaceConfigurationSummary,
+  type WorkspaceFlowActiveRun,
   type WorkspaceFlowSummary,
   type WorkspaceOverviewIdentity,
 } from '@ecos-studio/shared'
@@ -151,6 +154,8 @@ function normalizeFlowState(value: string): FlowStepState {
       return 'not-started'
     case 'skipped':
       return 'skipped'
+    case 'blocked':
+      return 'blocked'
     case 'cancelled':
     case 'canceled':
       return 'cancelled'
@@ -238,6 +243,76 @@ export function flowSection(
       }),
     },
     issues: [],
+  }
+}
+
+type LiveStep = Pick<
+  FlowStepSummary,
+  | 'state'
+  | 'runtimeSeconds'
+  | 'peakMemoryMb'
+  | 'toolId'
+  | 'checklistStatus'
+  | 'failureMessage'
+>
+
+export interface ActiveFlowOperation {
+  run: WorkspaceFlowActiveRun
+  steps?: ReadonlyMap<string, LiveStep>
+}
+
+export function projectActiveFlowOperation(
+  operation: EccRuntimeOperation | undefined,
+): ActiveFlowOperation | null {
+  if (operation?.state !== 'queued' && operation?.state !== 'running') return null
+  const steps = operation.flow?.steps.map((step): [string, LiveStep] => [
+    step.name,
+    {
+      state: normalizeFlowState(step.state),
+      runtimeSeconds: parseRuntimeSeconds(step.runtime) ?? undefined,
+      peakMemoryMb: finiteNumber(step.peakMemory) ?? undefined,
+      toolId: step.tool || undefined,
+      checklistStatus: step.checklistStatus ?? step.checklist_status?.status,
+      failureMessage: step.failureMessage,
+    },
+  ])
+  return {
+    run: {
+      operationId: operation.operationId,
+      // ECC CLI uses the persisted run ID as its operation ID.
+      runId: operation.operationId,
+      state: operation.cancelRequested ? 'cancelling' : operation.state,
+      currentStep: operation.currentStep || operation.step || undefined,
+      currentTool: operation.currentTool || undefined,
+      flowScope: operation.flowScope && { ...operation.flowScope },
+      cancellable: !operation.cancelRequested,
+    },
+    ...(steps ? { steps: new Map(steps) } : {}),
+  }
+}
+
+export function overlayActiveOperationOnFlow(
+  flow: WorkspaceFlowSummary,
+  operation: ActiveFlowOperation | null,
+): WorkspaceFlowSummary {
+  if (!operation) return { ...flow, activeRun: null }
+  const { run, steps: liveSteps } = operation
+  const currentStep =
+    !liveSteps && !flow.steps.some((step) => step.state === 'running')
+      ? run.currentStep
+      : undefined
+  return {
+    ...flow,
+    activeRun: run,
+    steps: flow.steps.map((step) => {
+      const liveStep = liveSteps?.get(step.stepId)
+      if (liveStep)
+        return { ...step, ...liveStep, toolId: liveStep.toolId ?? step.toolId }
+      if (step.stepId === currentStep) {
+        return { ...step, state: 'running', toolId: run.currentTool ?? step.toolId }
+      }
+      return step
+    }),
   }
 }
 

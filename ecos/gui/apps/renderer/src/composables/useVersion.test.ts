@@ -230,6 +230,7 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
     },
     chipViewer: {
       isOpen: async () => ({ open: false }),
+      onStateChanged: () => () => undefined,
       open: async () => ({
         geometryManifestPath: '/tmp/geometry/geometry.manifest',
         spawned: true,

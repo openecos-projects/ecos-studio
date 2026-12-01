@@ -48,13 +48,36 @@ describe('agentShellStore', () => {
   it('resetShell closes the home drawer and keeps tabs', () => {
     const store = useAgentShellStore()
     store.createTab({ mode: 'home', projectName: 'gcd' })
+    store.requestWorkspaceAgentPrompt({
+      prompt: 'Inspect Place',
+      workspacePath: '/work/demo',
+      stepId: 'place',
+    })
     store.openHomeAgent()
-    store.openWorkspaceAgent()
     store.resetShell()
     expect(store.homeAgentOpen).toBe(false)
     expect(store.workspaceAgentOpen).toBe(false)
+    expect(store.pendingWorkspacePrompt).toBeNull()
     expect(store.tabs).toHaveLength(1)
     expect(store.sessionId).toBeTruthy()
+  })
+
+  it('opens the workspace Agent and consumes a queued prompt once', () => {
+    const store = useAgentShellStore()
+    const handoff = {
+      prompt: 'Help investigate Placement.',
+      workspacePath: '/work/demo',
+      stepId: 'place',
+      autoSend: false,
+    }
+
+    store.requestWorkspaceAgentPrompt(handoff)
+
+    expect(store.workspaceAgentOpen).toBe(true)
+    expect(store.pendingWorkspacePrompt).toEqual(handoff)
+    expect(store.takePendingWorkspacePrompt()).toEqual(handoff)
+    expect(store.pendingWorkspacePrompt).toBeNull()
+    expect(store.takePendingWorkspacePrompt()).toBeNull()
   })
 
   it('rebinds and renames the original tab without changing its identity or active sibling', () => {

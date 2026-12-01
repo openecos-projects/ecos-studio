@@ -21,6 +21,7 @@ import {
   environmentDoctorLimits,
 } from '../services/environmentDoctorService'
 import { BackendWorkspaceService } from '../services/backendWorkspaceService'
+import { pathsEqual } from '../services/backendWorkspaceOverviewProjection'
 import { ProjectComparisonFileWatcher } from '../services/projectComparisonFileWatcher'
 import { BackendProjectComparisonService } from '../services/backendProjectComparisonService'
 import { ProjectWorkspaceFlowService } from '../services/projectWorkspaceFlowService'
@@ -396,6 +397,18 @@ function getDesktopServices() {
   )
   const backendWorkspaceService = new BackendWorkspaceService({
     projectManagementReadService,
+    readActiveOperation: (workspaceRoot, workspaceId) =>
+      eccRuntimeService
+        .operationProjection()
+        .operations.find(
+          (operation) =>
+            (operation.kind === 'flow' || operation.kind === 'step') &&
+            (operation.state === 'queued' || operation.state === 'running') &&
+            (workspaceId === undefined || operation.workspaceId === workspaceId) &&
+            pathsEqual(operation.workspaceDirectory, workspaceRoot),
+        ),
+    onOperationProjectionInvalidated: (listener) =>
+      eccRuntimeService.onOperationProjectionInvalidated(listener),
     readWorkspaceFlowPlan: (projectRoot, workspaceId) =>
       eccRuntimeService.readWorkspaceFlowPlan(projectRoot, workspaceId),
     snapshotWatcherFactory: (callbacks) =>
@@ -798,4 +811,6 @@ if (!cliInvocation && gotSingleInstanceLock) {
       app.quit()
     }
   })
+
+  app.once('will-quit', () => services?.backendWorkspaceService.dispose())
 }

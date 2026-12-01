@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref, type Ref } from 'vue'
+import { nextTick, reactive, ref, type Ref } from 'vue'
 import type { DesignRuntimeEvent, EccBackgroundOperation } from '@ecos-studio/shared'
 
 const state = vi.hoisted(() => ({
   currentProject: null as Ref<{ path: string } | null> | null,
   backendRuntimeEvents: null as Ref<DesignRuntimeEvent[]> | null,
   operation: null as EccBackgroundOperation | null,
-  session: {
+  session: null as any,
+}))
+
+function createSession() {
+  return reactive({
     clear: vi.fn(),
     load: vi.fn(),
     projection: {
@@ -49,14 +53,17 @@ const state = vi.hoisted(() => ({
                 stepId: 'placement',
               },
             ],
+            activeRun: undefined,
+            topologyStatus: undefined,
+            topologyMessage: undefined,
           },
         },
       },
       status: 'ready' as const,
     },
     refresh: vi.fn(),
-  },
-}))
+  })
+}
 
 vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => state.session,
@@ -76,7 +83,10 @@ vi.mock('./useWorkspace', () => ({
 }))
 
 import { useBackendFlowStages } from './useBackendFlowStages'
-import { clearBackendOptimisticRun } from './backendFlowOptimisticRun'
+import {
+  backendOptimisticRunValue,
+  clearBackendOptimisticRun,
+} from './backendFlowOptimisticRun'
 
 function runtimeEvent(
   sourceType: string,
@@ -104,6 +114,7 @@ describe('useBackendFlowStages runtime projection', () => {
     state.currentProject = ref({ path: '/project/ws-a' })
     state.backendRuntimeEvents = ref([])
     state.operation = null
+    state.session = createSession()
     clearBackendOptimisticRun()
   })
 
@@ -223,6 +234,135 @@ describe('useBackendFlowStages runtime projection', () => {
       runtime: '00:00:19',
       state: 'Success',
     })
+    expect(flow.activeRun.value).toMatchObject({
+      operationId: 'operation-background',
+      state: 'running',
+      currentStep: 'placement',
+      cancellable: true,
+    })
+  })
+
+  it('passes authoritative run and topology details through from the workspace summary', () => {
+    const mainRun = {
+      operationId: 'operation-main',
+      state: 'running' as const,
+      currentStep: 'placement',
+      cancellable: true,
+    }
+    state.session.projection.data.flow.data.activeRun = mainRun
+    state.session.projection.data.flow.data.topologyStatus = 'fallback-linear'
+    state.session.projection.data.flow.data.topologyMessage =
+      'ECC topology metadata is unavailable.'
+    state.operation = {
+      cancelRequested: false,
+      createdAt: 1,
+      currentStep: 'Floorplan',
+      currentTool: 'openroad',
+      error: null,
+      flow: { steps: [] },
+      kind: 'flow',
+      operationId: 'operation-background',
+      origin: 'gui',
+      rerun: false,
+      result: null,
+      state: 'running',
+      step: 'Floorplan',
+      updatedAt: 2,
+      workspaceDirectory: '/project/ws-a',
+      workspaceHandle: 'handle-a',
+      workspaceId: 'engineering-workspace',
+      workspaceRevision: 1,
+    }
+
+    const flow = useBackendFlowStages()
+
+    expect(flow.activeRun.value).toEqual(mainRun)
+    expect(flow.topologyStatus.value).toBe('fallback-linear')
+    expect(flow.topologyMessage.value).toBe('ECC topology metadata is unavailable.')
+  })
+
+  it('does not overlay events or operation steps on Main merged steps', () => {
+    const committed = [
+      {
+        name: 'synthesis',
+        order: 0,
+        state: 'succeeded' as const,
+        stepId: 'synthesis',
+      },
+      {
+        name: 'placement',
+        order: 1,
+        state: 'running' as const,
+        stepId: 'placement',
+        toolId: 'openroad',
+      },
+    ]
+    state.session.projection.data.flow.data.steps = committed
+    state.session.projection.data.flow.data.activeRun = {
+      operationId: 'operation-main',
+      state: 'running',
+      currentStep: 'placement',
+      cancellable: true,
+    }
+    state.operation = {
+      cancelRequested: false,
+      createdAt: 1,
+      currentStep: 'Floorplan',
+      currentTool: 'openroad',
+      error: null,
+      flow: {
+        steps: [
+          {
+            name: 'Floorplan',
+            peakMemory: 0,
+            runtime: '',
+            state: 'Ongoing',
+            tool: 'openroad',
+          },
+        ],
+      },
+      kind: 'flow',
+      operationId: 'operation-background',
+      origin: 'gui',
+      rerun: false,
+      result: null,
+      state: 'running',
+      step: 'Floorplan',
+      updatedAt: 2,
+      workspaceDirectory: '/project/ws-a',
+      workspaceHandle: 'handle-a',
+      workspaceId: 'engineering-workspace',
+      workspaceRevision: 1,
+    }
+    state.backendRuntimeEvents!.value.push(
+      runtimeEvent('step.started', { state: 'running', step: 'Floorplan' }),
+    )
+
+    const flow = useBackendFlowStages()
+
+    expect(flow.projectedSteps.value).toEqual(committed)
+  })
+
+  it('clears the optimistic run when Main publishes an active run', async () => {
+    state.session.projection.data.flow.data.activeRun = null
+    const flow = useBackendFlowStages()
+    flow.setFirstRunStepOngoing()
+    expect(backendOptimisticRunValue()).not.toBeNull()
+    expect(flow.dynamicFlowStages.value[0]?.state).toBe('Ongoing')
+
+    state.session.projection.data.flow.data.activeRun = {
+      operationId: 'operation-main',
+      state: 'running',
+      currentStep: 'placement',
+      cancellable: true,
+    }
+    state.session.projection.data.flow.data.steps[0].state = 'succeeded'
+    state.session.projection.data.flow.data.steps[3].state = 'running'
+    await nextTick()
+
+    expect(backendOptimisticRunValue()).toBeNull()
+    expect(flow.projectedSteps.value[0]?.state).toBe('succeeded')
+    expect(flow.projectedSteps.value[3]?.state).toBe('running')
   })
 
   it('keeps the three ECC Floorplan stages as separate sidebar entries', () => {

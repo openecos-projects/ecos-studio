@@ -70,6 +70,7 @@ import {
   type DesktopShutdownStatus,
   type ChipViewerOpenRequest,
   type ChipViewerOpenResult,
+  type ChipViewerStateChangedEvent,
   type DesktopAgentEvent,
   type DesktopAgentOptimizationEpisodeControlRequest,
   type DesktopAgentOptimizationEpisodeProjection,
@@ -462,6 +463,7 @@ export interface DesktopBridgeServices {
   chipViewerService: {
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
     isOpen(request: ChipViewerOpenRequest): Promise<{ open: boolean }>
+    onStateChanged(listener: (event: ChipViewerStateChangedEvent) => void): () => void
     isWorkspaceMutationBusy?(workspaceHandle: string): boolean
     onWorkspaceRevisionChanged?: (
       notification: ChipViewerWorkspaceRevisionNotification,
@@ -1603,6 +1605,12 @@ export function registerIpc(
       },
     })
   }
+  services.chipViewerService.onStateChanged((event) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue
+      window.webContents.send(desktopApiEventChannels.chipViewerStateChanged, event)
+    }
+  })
 
   services.agentRuntimeService?.onEvent((payload) => {
     if (!payload.providerId || !payload.sessionId) return

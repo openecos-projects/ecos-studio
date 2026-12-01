@@ -108,6 +108,9 @@ importers:
       echarts:
         specifier: ^6.0.0
         version: 6.0.0
+      elkjs:
+        specifier: ^0.12.2
+        version: 0.12.2
       js-yaml:
         specifier: 4.1.1
         version: 4.1.1
@@ -1872,6 +1875,9 @@ packages:
     resolution: {integrity: sha512-rBQ0Czu1Qrtrs6Fygq7Qtfcgkhpt79SylMkaFb1AhtXItdxh0Wq3ERQoPfBYECYf+FxptAiXKCZ7p+H/39CWIA==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
+
+  elkjs@0.12.2:
+    resolution: {integrity: sha512-YC42gyUwsOeKWB/EVTr1abEnNhDEoz+qeLshCBufNW0qrJPcxk+/s1lih4Sbke4BOgjficJGvJ2D9jL/QTC/ew==}
 
   emoji-regex@10.6.0:
     resolution: {integrity: sha512-toUI84YS5YmxW219erniWD0CIVOo46xGKColeNQRgOzDorgBi1v4D71/OFzgD9GO2UGKIv1C3Sp8DAn0+j5w7A==}
@@ -4772,6 +4778,8 @@ snapshots:
       '@types/node': 24.12.2
     transitivePeerDependencies:
       - supports-color
+
+  elkjs@0.12.2: {}
 
   emoji-regex@10.6.0: {}
 

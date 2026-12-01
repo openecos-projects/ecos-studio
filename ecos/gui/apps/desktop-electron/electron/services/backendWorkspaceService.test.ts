@@ -3,6 +3,7 @@ import {
   validateEngineeringSnapshot,
   type EccEngineeringMetric,
   type EccEngineeringSnapshot,
+  type EccRuntimeOperation,
   type WorkspaceResourceIndex,
 } from '@ecos-studio/shared'
 import { describe, expect, it, vi } from 'vitest'
@@ -209,6 +210,62 @@ function manifestForWorkspaces(workspaceIds: string[], baselineId: string) {
   }
 }
 
+function workspaceFlowFixture() {
+  const snapshot = engineeringSnapshot()
+  snapshot.flow = {
+    steps: [
+      { name: 'Synthesis', state: 'Unstart', tool: 'yosys' },
+      {
+        name: 'Route',
+        state: 'Unstart',
+        tool: 'ecc',
+        category: 'PNR',
+        input_step: 'Synthesis',
+        directory: 'route',
+      },
+    ],
+  }
+  const plan = [
+    { record: 'workspace_flow', workspace_id: 'ws-a' },
+    {
+      record: 'flow_step',
+      step: 'Synthesis',
+      stage: 1,
+      tool: 'yosys',
+      design_source: null,
+      needs: { rtl: null },
+    },
+    {
+      record: 'flow_step',
+      step: 'Route',
+      stage: 2,
+      tool: 'ecc',
+      design_source: 'Synthesis',
+      needs: { netlist: 'Synthesis' },
+    },
+  ]
+  return { snapshot, plan }
+}
+
+function activeOperation(patch: Partial<EccRuntimeOperation> = {}): EccRuntimeOperation {
+  return {
+    createdAt: 1,
+    currentStep: '',
+    currentTool: '',
+    error: null,
+    kind: 'flow',
+    operationId: 'run-a',
+    origin: 'cli',
+    result: null,
+    rerun: false,
+    state: 'running',
+    step: '',
+    updatedAt: 1,
+    workspaceId: 'ws-a',
+    ...patch,
+  }
+}
+
 describe('BackendWorkspaceService', () => {
   it('overlays the live flow state over the last engineering snapshot', () => {
     const snapshot = engineeringSnapshot()
@@ -241,6 +298,220 @@ describe('BackendWorkspaceService', () => {
       status: 'ready',
       data: { steps: [{ name: 'Synthesis', state: 'running', peakMemoryMb: 2 }] },
     })
+  })
+
+  it('projects operation progress onto the matching workspace topology', async () => {
+    const { snapshot, plan } = workspaceFlowFixture()
+    const readWorkspaceFlowPlan = vi.fn().mockResolvedValue(plan)
+    const readActiveOperation = vi.fn().mockReturnValue(
+      activeOperation({
+        currentStep: 'Route',
+        currentTool: 'router',
+        flowScope: { fromStep: 'Route', throughStep: 'Route' },
+        flow: {
+          steps: [
+            {
+              name: 'Route',
+              state: 'Ongoing',
+              runtime: '0:01:05',
+              peakMemory: 240,
+              tool: 'router',
+              checklistStatus: 'attention',
+              category: 'CHECKER',
+              inputStep: 'other',
+              directory: 'other',
+            },
+            {
+              name: 'Synthesis',
+              state: 'Failed',
+              runtime: '0:04',
+              peakMemory: 32,
+              tool: 'yosys',
+              failureMessage: 'Missing RTL input',
+            },
+          ],
+        },
+      }),
+    )
+    const service = new BackendWorkspaceService({
+      readActiveOperation,
+      readWorkspaceFlowPlan,
+      projectManagementReadService: persistedReadService(snapshot),
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+
+    const result = await runWithWindowScope(41, () => service.getOverview())
+
+    expect(readWorkspaceFlowPlan).toHaveBeenCalledWith('/project', 'ws-a')
+    expect(readActiveOperation).toHaveBeenCalledWith('/project/ws-a', 'ws-a')
+    expect(result.overview.flow).toMatchObject({
+      status: 'ready',
+      data: {
+        topologyStatus: 'planned',
+        activeRun: {
+          runId: 'run-a',
+          operationId: 'run-a',
+          state: 'running',
+          currentStep: 'Route',
+          currentTool: 'router',
+          flowScope: { fromStep: 'Route', throughStep: 'Route' },
+          cancellable: true,
+        },
+        steps: [
+          { stepId: 'Synthesis', state: 'failed', failureMessage: 'Missing RTL input' },
+          {
+            stepId: 'Route',
+            state: 'running',
+            runtimeSeconds: 65,
+            peakMemoryMb: 240,
+            toolId: 'router',
+            checklistStatus: 'attention',
+            stage: 2,
+            inputProducers: { netlist: 'Synthesis' },
+            designSource: 'Synthesis',
+            category: 'PNR',
+            inputStep: 'Synthesis',
+            directory: 'route',
+            order: 1,
+          },
+        ],
+      },
+    })
+  })
+
+  it.each([
+    [
+      'rejects',
+      vi.fn().mockRejectedValue(new Error('ECC unavailable')),
+      'could not be loaded',
+    ],
+    ['returns null', vi.fn().mockResolvedValue(null), 'could not be loaded'],
+    ['mismatches', vi.fn().mockResolvedValue([]), 'did not match workspace steps'],
+  ])(
+    'preserves the linear fallback reason when the plan %s',
+    async (_, readWorkspaceFlowPlan, reason) => {
+      const { snapshot } = workspaceFlowFixture()
+      const service = new BackendWorkspaceService({
+        readWorkspaceFlowPlan,
+        projectManagementReadService: persistedReadService(snapshot),
+        workspaceRootProvider: workspaceRootProvider(),
+      })
+      const expectedFlow = {
+        status: 'ready',
+        data: {
+          topologyStatus: 'fallback-linear',
+          topologyMessage: `Flow topology plan ${reason}; displaying linear step order.`,
+          activeRun: null,
+          steps: [
+            { stepId: 'Synthesis', order: 0 },
+            { stepId: 'Route', order: 1 },
+          ],
+        },
+      }
+
+      const initial = await runWithWindowScope(41, () => service.getOverview())
+      service.invalidateWindow(41, false)
+      const rebuilt = await runWithWindowScope(41, () => service.getOverview())
+
+      expect(initial.overview.flow).toMatchObject(expectedFlow)
+      expect(rebuilt.overview.flow).toEqual(initial.overview.flow)
+      expect(readWorkspaceFlowPlan).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('reports unavailable topology without a matching manifest entry', async () => {
+    const readWorkspaceFlowPlan = vi.fn()
+    const service = new BackendWorkspaceService({
+      readWorkspaceFlowPlan,
+      projectManagementReadService: persistedReadService(
+        engineeringSnapshot(),
+        manifestForWorkspaces(['ws-b'], 'ws-b'),
+      ),
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+
+    const result = await runWithWindowScope(41, () => service.getOverview())
+
+    expect(result.overview.flow).toMatchObject({
+      status: 'ready',
+      data: { topologyStatus: 'unavailable', activeRun: null },
+    })
+    expect(readWorkspaceFlowPlan).not.toHaveBeenCalled()
+  })
+
+  it('invalidates only observed workspaces whose operation projection changes', async () => {
+    const { snapshot } = workspaceFlowFixture()
+    const workspaceRootProvider = {
+      getProjectRoot: vi
+        .fn()
+        .mockResolvedValueOnce('/project/ws-a')
+        .mockResolvedValueOnce('/project/ws-b')
+        .mockResolvedValue('/project/ws-a'),
+    }
+    let operation: EccRuntimeOperation | undefined
+    let invalidateProjection!: () => void
+    const unsubscribe = vi.fn()
+    const service = new BackendWorkspaceService({
+      readActiveOperation: (root) => (root === '/project/ws-a' ? operation : undefined),
+      onOperationProjectionInvalidated: (listener) => {
+        invalidateProjection = listener
+        return unsubscribe
+      },
+      projectManagementReadService: persistedReadService(
+        snapshot,
+        manifestForWorkspaces(['ws-a', 'ws-b'], 'ws-a'),
+      ),
+      workspaceRootProvider,
+    })
+    const listener = vi.fn()
+    service.onInvalidated(listener)
+    const initial = await runWithWindowScope(41, () => service.getOverview())
+    const other = await runWithWindowScope(42, () => service.getOverview())
+
+    operation = activeOperation({
+      kind: 'step',
+      step: 'Route',
+      currentTool: 'router',
+      state: 'queued',
+    })
+    invalidateProjection()
+    operation = { ...operation, updatedAt: 2 }
+    invalidateProjection()
+    expect(listener).toHaveBeenCalledExactlyOnceWith({
+      generation: initial.generation + 1,
+      windowId: 41,
+      workspaceContextId: initial.workspaceContextId,
+    })
+
+    const queued = await runWithWindowScope(41, () => service.getOverview())
+    expect(queued.overview.flow).toMatchObject({
+      status: 'ready',
+      data: {
+        topologyStatus: 'unavailable',
+        activeRun: { state: 'queued', currentStep: 'Route', cancellable: true },
+        steps: [
+          { stepId: 'Synthesis', state: 'not-started' },
+          { stepId: 'Route', state: 'running', toolId: 'router' },
+        ],
+      },
+    })
+    expect(await runWithWindowScope(42, () => service.getOverview())).toBe(other)
+
+    operation = { ...operation, state: 'running', cancelRequested: true }
+    invalidateProjection()
+    const cancelling = await runWithWindowScope(41, () => service.getOverview())
+    expect(cancelling.overview.flow).toMatchObject({
+      data: { activeRun: { state: 'cancelling', cancellable: false } },
+    })
+
+    operation = { ...operation, state: 'cancelled' }
+    invalidateProjection()
+    const finished = await runWithWindowScope(41, () => service.getOverview())
+    expect(finished.overview.flow).toEqual(initial.overview.flow)
+    expect(listener).toHaveBeenCalledTimes(3)
+
+    service.dispose()
+    expect(unsubscribe).toHaveBeenCalledOnce()
   })
 
   it('invalidates the previous Context when its window scope is cleared', async () => {
@@ -372,6 +643,8 @@ describe('BackendWorkspaceService', () => {
 
     expect(result.overview.flow).toEqual({
       data: {
+        activeRun: null,
+        topologyStatus: 'unavailable',
         steps: [
           {
             name: 'Place',

@@ -7,6 +7,7 @@ import {
   type EccBackgroundOperationProjection,
   type DesktopShutdownStatus,
   type EccWorkspaceCreateRequest,
+  type ChipViewerStateChangedEvent,
 } from '@ecos-studio/shared'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
@@ -368,6 +369,9 @@ function registerHandlers(
     },
     chipViewerService: {
       isOpen: vi.fn(),
+      onStateChanged: vi.fn(
+        (_listener: (event: ChipViewerStateChangedEvent) => void) => () => undefined,
+      ),
       onWorkspaceRevisionChanged:
         undefined as DesktopBridgeServices['chipViewerService']['onWorkspaceRevisionChanged'],
       open: vi.fn(),
@@ -3356,6 +3360,31 @@ describe('registerIpc', () => {
     ).resolves.toEqual({ open: true })
 
     expect(services.chipViewerService.isOpen).toHaveBeenCalledWith(request)
+  })
+
+  it('broadcasts Chip Viewer state changes to live renderer windows', () => {
+    const { services } = registerHandlers()
+    const send = vi.fn()
+    const destroyedSend = vi.fn()
+    getAllWindows.mockReturnValue([
+      { isDestroyed: () => false, webContents: { send } },
+      { isDestroyed: () => true, webContents: { send: destroyedSend } },
+    ])
+    const stateListener = services.chipViewerService.onStateChanged.mock.calls[0]?.[0]
+    const event: ChipViewerStateChangedEvent = {
+      projectPath: '/work/demo',
+      step: 'Route',
+      open: true,
+      saving: false,
+    }
+
+    stateListener?.(event)
+
+    expect(send).toHaveBeenCalledWith(
+      desktopApiEventChannels.chipViewerStateChanged,
+      event,
+    )
+    expect(destroyedSend).not.toHaveBeenCalled()
   })
 
   it('republishes layout-edit revision bumps on the subscribed workspace handle', async () => {

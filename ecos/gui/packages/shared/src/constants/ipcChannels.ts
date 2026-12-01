@@ -174,6 +174,7 @@ export const desktopApiIpcChannels = {
 
 export const desktopApiEventChannels = {
   projectWorkspaceFlowsChanged: 'project-management:workspace-flows-changed',
+  chipViewerStateChanged: 'chip-viewer:state-changed',
   backendWorkspaceInvalidated: 'backend-workspace:invalidated',
   backendProjectComparisonInvalidated: 'backend-project-comparison:invalidated',
   backendProjectExecutionInvalidated: 'backend-project-execution:invalidated',

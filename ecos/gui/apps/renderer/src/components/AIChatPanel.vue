@@ -911,10 +911,29 @@ let postCreateFlowRunning = false
 onMounted(() => {
   void refreshProfiles()
   void connectAgent().then(() => {
+    consumePendingWorkspacePrompt()
     void maybeRunPostCreateFlow()
     void flushPendingGuiActionForActiveTab()
   })
 })
+
+function consumePendingWorkspacePrompt(): void {
+  if (props.shell !== 'workspace') return
+  const handoff = agentShell.takePendingWorkspacePrompt()
+  if (!handoff) return
+  if (handoff.autoSend === true) {
+    void sendAgentMessage(handoff.prompt)
+    return
+  }
+  activeUi.value.inputValue = handoff.prompt
+}
+
+watch(
+  () => agentShell.pendingWorkspacePrompt,
+  (handoff) => {
+    if (handoff) consumePendingWorkspacePrompt()
+  },
+)
 
 watch(
   () => agentShell.pendingPostCreateFlow,
@@ -1885,11 +1904,12 @@ async function sendAgentMessage(message: string, addToHistory = true): Promise<v
   const sessionId = agentSessionId.value
   if (!agent || !sessionId || isAgentRequestPending.value) return
 
+  const ownerUi = sessionUi(sessionId)
   if (addToHistory && message) messageStore.addMessage(message)
-  activeUi.value.undoInteraction = undefined
+  ownerUi.undoInteraction = undefined
   inputValue.value = ''
   resetInputHistory()
-  isAgentRequestPending.value = true
+  ownerUi.isRequestPending = true
   try {
     await agent.sendMessage({
       message,
@@ -1897,10 +1917,12 @@ async function sendAgentMessage(message: string, addToHistory = true): Promise<v
       sessionId,
     })
   } catch (error) {
-    messageStore.addAssistantMessage(agentErrorMessage(error), 'error')
+    if (agentShell.tabs.some((tab) => tab.id === sessionId)) {
+      messageStore.addAssistantMessage(agentErrorMessage(error), 'error', sessionId)
+    }
   } finally {
-    isAgentRequestPending.value = false
-    messageStore.finishStreamingMessages()
+    ownerUi.isRequestPending = false
+    messageStore.finishStreamingMessages(sessionId)
   }
 }
 
