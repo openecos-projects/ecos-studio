@@ -1,241 +1,252 @@
 <template>
-  <WorkspaceWorkbench>
-    <template #left>
-      <Splitter
-        layout="vertical"
-        class="home-flow-splitter"
-        :class="{ 'is-inspector-collapsed': !selectedStep }"
-        :gutter-size="7"
-        @resizeend="saveInspectorSizes($event.sizes)"
-        :pt="{ gutterHandle: { 'aria-label': 'Resize step inspector' } }"
-      >
-        <SplitterPanel
-          :size="inspectorSizes[0]"
-          :min-size="MIN_PANEL_SIZE"
-          class="home-flow-canvas"
+  <div class="home-view-root">
+    <WorkspaceWorkbench>
+      <template #left>
+        <Splitter
+          layout="vertical"
+          class="home-flow-splitter"
+          :class="{ 'is-inspector-collapsed': !selectedStep }"
+          :gutter-size="7"
+          @resizeend="saveInspectorSizes($event.sizes)"
+          :pt="{ gutterHandle: { 'aria-label': 'Resize step inspector' } }"
         >
-          <main
-            class="home-dashboard"
-            :class="{ 'has-stale': staleResultNotice }"
-            aria-label="Workspace dashboard"
+          <SplitterPanel
+            :size="inspectorSizes[0]"
+            :min-size="MIN_PANEL_SIZE"
+            class="home-flow-canvas"
           >
-            <div
-              v-if="staleResultNotice"
-              class="home-dashboard-stale"
-              role="status"
-              :title="staleResultNotice.detail"
-              :aria-description="staleResultNotice.detail"
+            <main
+              class="home-dashboard"
+              :class="{ 'has-stale': staleResultNotice }"
+              aria-label="Workspace dashboard"
             >
-              <i class="ri-history-line" aria-hidden="true" />
-              <span>{{ staleResultNotice.message }}</span>
-            </div>
-            <WorkspaceFlowDashboard
-              ref="flowDashboard"
-              v-model:selected-step-id="selectedStepId"
-              @layout="requestLayoutThumbnail"
-              @inspect-step="inspectorTab = $event.tab"
-            >
-              <template #overview>
-                <section class="dashboard-section status-card qor-card flow-status-card">
-                  <header class="dashboard-section-header">
-                    <div><h2>Quality of Results</h2></div>
-                  </header>
-                  <div class="qor-overview">
-                    <div class="qor-score-hero" :class="`is-${qorScoreTone}`">
-                      <span>QoR v3 score</span>
-                      <div class="motion-tabular">
-                        <strong>{{ qorScoreValue }}</strong>
-                        <small v-if="qorScoreValue !== 'NR'">/ 100</small>
+              <div
+                v-if="staleResultNotice"
+                class="home-dashboard-stale"
+                role="status"
+                :title="staleResultNotice.detail"
+                :aria-description="staleResultNotice.detail"
+              >
+                <i class="ri-history-line" aria-hidden="true" />
+                <span>{{ staleResultNotice.message }}</span>
+              </div>
+              <WorkspaceFlowDashboard
+                ref="flowDashboard"
+                v-model:selected-step-id="selectedStepId"
+                @layout="requestLayoutThumbnail"
+                @inspect-step="inspectorTab = $event.tab"
+              >
+                <template #overview>
+                  <section
+                    class="dashboard-section status-card qor-card flow-status-card"
+                  >
+                    <header class="dashboard-section-header">
+                      <div><h2>Quality of Results</h2></div>
+                    </header>
+                    <div class="qor-overview">
+                      <div class="qor-score-hero" :class="`is-${qorScoreTone}`">
+                        <span>QoR v3 score</span>
+                        <div class="motion-tabular">
+                          <strong>{{ qorScoreValue }}</strong>
+                          <small v-if="qorScoreValue !== 'NR'">/ 100</small>
+                        </div>
                       </div>
-                    </div>
-                    <button
-                      type="button"
-                      class="status-detail-link"
-                      title="View QoR details"
-                      @click="void openQorDetails()"
-                    >
-                      QoR details <i class="ri-arrow-right-up-line" aria-hidden="true" />
-                    </button>
-                  </div>
-                </section>
-
-                <section
-                  class="dashboard-section status-card flow-status-card signoff-overview-card"
-                >
-                  <header class="dashboard-section-header">
-                    <div><h2>Signoff Checklist</h2></div>
-                  </header>
-                  <div class="status-card-content">
-                    <StatusPieChart
-                      label="Checklist status distribution"
-                      :slices="checklistSlices"
-                      :center-primary="checklistCenterPrimary"
-                      :center-secondary="checklistCenterSecondary"
-                    />
-                    <div
-                      class="status-summary-content"
-                      :class="`is-${checklistStatusTone}`"
-                    >
-                      <div>
-                        <strong class="status-summary-title">{{ checklistTitle }}</strong>
-                        <p :title="checklistSummaryLabel">{{ checklistSummaryLabel }}</p>
-                      </div>
-                      <dl class="status-count-list motion-tabular">
-                        <div v-if="checklistSummary.total" class="is-pass">
-                          <dt>Passing</dt>
-                          <dd>
-                            {{ checklistSummary.passed }}/{{ checklistSummary.total }}
-                          </dd>
-                        </div>
-                        <div v-if="checklistSummary.total" class="is-blocked">
-                          <dt>Blocked</dt>
-                          <dd>
-                            {{ checklistSummary.blocked }}/{{ checklistSummary.total }}
-                          </dd>
-                        </div>
-                        <div v-if="checklistSummary.total" class="is-warning">
-                          <dt>Warning</dt>
-                          <dd>
-                            {{ checklistSummary.warning }}/{{ checklistSummary.total }}
-                          </dd>
-                        </div>
-                        <div v-if="checklistSummary.unavailable" class="is-unavailable">
-                          <dt>Unavailable</dt>
-                          <dd>
-                            {{ checklistSummary.unavailable }}/{{
-                              checklistSummary.total
-                            }}
-                          </dd>
-                        </div>
-                      </dl>
                       <button
                         type="button"
                         class="status-detail-link"
-                        title="View checklist details"
-                        @click="showChecklist = true"
+                        title="View QoR details"
+                        @click="void openQorDetails()"
                       >
-                        Sign-off details
+                        QoR details
                         <i class="ri-arrow-right-up-line" aria-hidden="true" />
                       </button>
                     </div>
-                  </div>
-                </section>
-              </template>
-            </WorkspaceFlowDashboard>
-          </main>
-        </SplitterPanel>
-        <SplitterPanel
-          :size="inspectorSizes[1]"
-          :min-size="MIN_PANEL_SIZE"
-          class="home-flow-inspector"
-        >
-          <FlowRunControl
-            v-if="selectedStep"
-            :key="selectedStep.id"
-            :step="selectedStep.id"
-            :status="selectedStep.status"
-            v-slot="actions"
+                  </section>
+
+                  <section
+                    class="dashboard-section status-card flow-status-card signoff-overview-card"
+                  >
+                    <header class="dashboard-section-header">
+                      <div><h2>Signoff Checklist</h2></div>
+                    </header>
+                    <div class="status-card-content">
+                      <StatusPieChart
+                        label="Checklist status distribution"
+                        :slices="checklistSlices"
+                        :center-primary="checklistCenterPrimary"
+                        :center-secondary="checklistCenterSecondary"
+                      />
+                      <div
+                        class="status-summary-content"
+                        :class="`is-${checklistStatusTone}`"
+                      >
+                        <div>
+                          <strong class="status-summary-title">{{
+                            checklistTitle
+                          }}</strong>
+                          <p :title="checklistSummaryLabel">
+                            {{ checklistSummaryLabel }}
+                          </p>
+                        </div>
+                        <dl class="status-count-list motion-tabular">
+                          <div v-if="checklistSummary.total" class="is-pass">
+                            <dt>Passing</dt>
+                            <dd>
+                              {{ checklistSummary.passed }}/{{ checklistSummary.total }}
+                            </dd>
+                          </div>
+                          <div v-if="checklistSummary.total" class="is-blocked">
+                            <dt>Blocked</dt>
+                            <dd>
+                              {{ checklistSummary.blocked }}/{{ checklistSummary.total }}
+                            </dd>
+                          </div>
+                          <div v-if="checklistSummary.total" class="is-warning">
+                            <dt>Warning</dt>
+                            <dd>
+                              {{ checklistSummary.warning }}/{{ checklistSummary.total }}
+                            </dd>
+                          </div>
+                          <div v-if="checklistSummary.unavailable" class="is-unavailable">
+                            <dt>Unavailable</dt>
+                            <dd>
+                              {{ checklistSummary.unavailable }}/{{
+                                checklistSummary.total
+                              }}
+                            </dd>
+                          </div>
+                        </dl>
+                        <button
+                          type="button"
+                          class="status-detail-link"
+                          title="View checklist details"
+                          @click="showChecklist = true"
+                        >
+                          Sign-off details
+                          <i class="ri-arrow-right-up-line" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                </template>
+              </WorkspaceFlowDashboard>
+            </main>
+          </SplitterPanel>
+          <SplitterPanel
+            :size="inspectorSizes[1]"
+            :min-size="MIN_PANEL_SIZE"
+            class="home-flow-inspector"
           >
-            <StepInspectorDock
-              :step="selectedStep"
-              :workspace-path="currentProject?.path ?? ''"
-              :workspace-revision="workspaceRevision"
-              v-model:active-tab="inspectorTab"
-              :run-disabled="actions.disabled"
-              :can-cancel="actions.canCancel"
-              :cancelling="actions.cancelling"
-              @close="closeInspector"
-              @run-step="actions.run()"
-              @run-from-step="actions.runFrom()"
-              @cancel-run="actions.cancel()"
-              @open-layout="requestStepLayout"
-              @ask-agent="askAgentAboutStep"
-            />
-          </FlowRunControl>
-        </SplitterPanel>
-      </Splitter>
-      <FlowInsightsPanel
-        dialog-only
-        :selected-module="selectedInsight"
-        @close="closeInsight"
-        :steps="flowInsightSteps"
-        :step-resources="flowInsightResources"
-        :db-trends="flowInsightDbTrends"
-        :instance-composition="flowInsightComposition"
-        :drc="flowInsightDrc"
-        :drc-related="flowInsightDrcRelated"
-        :sta="flowInsightSta"
-        :power-summary="powerSummary"
-        :power-summary-loading="powerSummaryLoading"
-        :power-summary-error="powerSummaryError"
-        :lvs-summary="lvsSummary"
-        :lvs-summary-loading="lvsSummaryLoading"
-        :lvs-summary-error="lvsSummaryError"
-        :antenna-summary="antennaSummary"
-        :antenna-summary-loading="antennaSummaryLoading"
-        :antenna-summary-error="antennaSummaryError"
-        :sta-critical-paths="flowInsightStaPaths"
-        :timing-artifacts="flowInsightTimingArtifacts"
-        :timing-issues-artifact="flowInsightTimingIssuesArtifact"
-        :loading="flowInsightsLoading"
-      />
-    </template>
-  </WorkspaceWorkbench>
+            <FlowRunControl
+              v-if="selectedStep"
+              :key="selectedStep.id"
+              :step="selectedStep.id"
+              :status="selectedStep.status"
+              v-slot="actions"
+            >
+              <StepInspectorDock
+                :step="selectedStep"
+                :workspace-path="currentProject?.path ?? ''"
+                :workspace-revision="workspaceRevision"
+                v-model:active-tab="inspectorTab"
+                :run-disabled="actions.disabled"
+                :can-cancel="actions.canCancel"
+                :cancelling="actions.cancelling"
+                @close="closeInspector"
+                @run-step="actions.run()"
+                @run-from-step="actions.runFrom()"
+                @cancel-run="actions.cancel()"
+                @open-layout="requestStepLayout"
+                @ask-agent="askAgentAboutStep"
+              />
+            </FlowRunControl>
+          </SplitterPanel>
+        </Splitter>
+        <FlowInsightsPanel
+          dialog-only
+          :selected-module="selectedInsight"
+          @close="closeInsight"
+          :steps="flowInsightSteps"
+          :step-resources="flowInsightResources"
+          :db-trends="flowInsightDbTrends"
+          :instance-composition="flowInsightComposition"
+          :drc="flowInsightDrc"
+          :drc-related="flowInsightDrcRelated"
+          :sta="flowInsightSta"
+          :power-summary="powerSummary"
+          :power-summary-loading="powerSummaryLoading"
+          :power-summary-error="powerSummaryError"
+          :lvs-summary="lvsSummary"
+          :lvs-summary-loading="lvsSummaryLoading"
+          :lvs-summary-error="lvsSummaryError"
+          :antenna-summary="antennaSummary"
+          :antenna-summary-loading="antennaSummaryLoading"
+          :antenna-summary-error="antennaSummaryError"
+          :sta-critical-paths="flowInsightStaPaths"
+          :timing-artifacts="flowInsightTimingArtifacts"
+          :timing-issues-artifact="flowInsightTimingIssuesArtifact"
+          :loading="flowInsightsLoading"
+        />
+      </template>
+    </WorkspaceWorkbench>
 
-  <MacroPlacementOpenDialog
-    v-model:visible="showMacroPlacementOpen"
-    @edit="void openPendingLayout('edit')"
-    @view="void openPendingLayout('view')"
-  />
+    <MacroPlacementOpenDialog
+      v-model:visible="showMacroPlacementOpen"
+      @edit="void openPendingLayout('edit')"
+      @view="void openPendingLayout('view')"
+    />
 
-  <Dialog
-    v-model:visible="showChecklist"
-    modal
-    header="Checklist Details"
-    :style="{ width: 'min(920px, calc(100vw - 32px))' }"
-    :draggable="false"
-  >
-    <div v-if="resolvedChecklistItems.length" class="checklist-detail-list">
-      <section
-        v-for="item in resolvedChecklistItems"
-        :key="item.id"
-        :class="`is-${item.state}`"
-      >
-        <div>
-          <strong>{{ item.title }}</strong
-          ><span>{{ item.step }}</span>
-        </div>
-        <p>{{ item.summary }}</p>
-        <p v-if="item.reconciled" class="checklist-reconciled">
-          Reconciled with the committed flow: {{ item.reconciled.previousState }} → pass
-          ({{ item.reconciled.committedFlowState }})
-        </p>
-        <button
-          type="button"
-          class="checklist-evidence-toggle"
-          @click="toggleChecklistEvidence(item.id)"
+    <Dialog
+      v-model:visible="showChecklist"
+      modal
+      header="Checklist Details"
+      :style="{ width: 'min(920px, calc(100vw - 32px))' }"
+      :draggable="false"
+    >
+      <div v-if="resolvedChecklistItems.length" class="checklist-detail-list">
+        <section
+          v-for="item in resolvedChecklistItems"
+          :key="item.id"
+          :class="`is-${item.state}`"
         >
-          {{ expandedEvidenceId === item.id ? 'Hide evidence' : 'View evidence' }}
-        </button>
-        <template v-if="expandedEvidenceId === item.id">
-          <pre v-if="evidenceText(item.id) !== null" class="checklist-evidence-record">{{
-            evidenceText(item.id)
-          }}</pre>
-          <p v-else-if="evidenceErrorLabel(item.id)" class="dialog-empty">
-            {{ evidenceErrorLabel(item.id) }}
+          <div>
+            <strong>{{ item.title }}</strong
+            ><span>{{ item.step }}</span>
+          </div>
+          <p>{{ item.summary }}</p>
+          <p v-if="item.reconciled" class="checklist-reconciled">
+            Reconciled with the committed flow: {{ item.reconciled.previousState }} → pass
+            ({{ item.reconciled.committedFlowState }})
           </p>
-          <p v-else class="dialog-empty">Loading evidence…</p>
-        </template>
-      </section>
-    </div>
-    <p v-else class="dialog-empty">No checklist detail is available.</p>
-  </Dialog>
+          <button
+            type="button"
+            class="checklist-evidence-toggle"
+            @click="toggleChecklistEvidence(item.id)"
+          >
+            {{ expandedEvidenceId === item.id ? 'Hide evidence' : 'View evidence' }}
+          </button>
+          <template v-if="expandedEvidenceId === item.id">
+            <pre
+              v-if="evidenceText(item.id) !== null"
+              class="checklist-evidence-record"
+              >{{ evidenceText(item.id) }}</pre
+            >
+            <p v-else-if="evidenceErrorLabel(item.id)" class="dialog-empty">
+              {{ evidenceErrorLabel(item.id) }}
+            </p>
+            <p v-else class="dialog-empty">Loading evidence…</p>
+          </template>
+        </section>
+      </div>
+      <p v-else class="dialog-empty">No checklist detail is available.</p>
+    </Dialog>
 
-  <HomeQorComparisonDialog
-    v-model:visible="showQor"
-    :detail="qorDetail"
-    :empty-label="qorDetailsEmptyLabel"
-  />
+    <HomeQorComparisonDialog
+      v-model:visible="showQor"
+      :detail="qorDetail"
+      :empty-label="qorDetailsEmptyLabel"
+    />
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -444,7 +455,7 @@ function askAgentAboutStep(payload: {
       (finding) => '- [' + finding.state + '] ' + finding.title + ': ' + finding.summary,
     )
   const prompt = [
-    'Help me investigate this workspace flow step.',
+    'Can you help me investigate this workspace flow step?',
     '',
     'Step: ' + payload.step.label + ' (' + payload.step.id + ')',
     'State: ' + payload.step.status,
@@ -661,6 +672,15 @@ async function openLayoutThumbnail(
 </script>
 
 <style scoped>
+.home-view-root {
+  display: flex;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
 .home-flow-splitter {
   width: 100%;
   height: 100%;

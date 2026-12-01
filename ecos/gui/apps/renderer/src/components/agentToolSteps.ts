@@ -15,7 +15,7 @@ const COMPLETED_SAVED_RE = /^Completed\s+(.+?)\.\s*Saved:\s*(.+)$/i
 const COMPLETED_RE = /^Completed\s+(.+?)\.?$/i
 const SUBFLOW_RE = /^(.+?)\s+[›>]\s+(.+)$/
 const EPHEMERAL_PROGRESS_RE =
-  /^(Thinking…|Searching the web(?: for “.*”)?…|Finished web search\.|Searching workspace…|Reading workspace files…|Finished workspace inspection\.|Retrying…)$/
+  /^(Thinking…|Searching the web(?: for “.*”)?…|Finished web search\.|Searching workspace…|Reading workspace files…|Finished workspace inspection\.|Preparing stage rerun…|Retrying…)$/
 
 function basename(path: string): string {
   const trimmed = path.trim()

@@ -1034,7 +1034,7 @@
                   <h2 class="text-xl font-bold text-(--text-primary)">PDK Config</h2>
                   <p class="mt-1 text-xs text-(--text-secondary)">
                     {{
-                      lockWorkspaceDirectory
+                      lockPdkSelection
                         ? 'This workspace keeps its saved PDK and resource selection.'
                         : 'Select an imported PDK, then use ECC defaults or customize PDK resource files.'
                     }}
@@ -1043,7 +1043,7 @@
 
                 <div class="grid gap-3">
                   <section
-                    :inert="lockWorkspaceDirectory"
+                    :inert="lockPdkSelection"
                     class="rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-3"
                   >
                     <div class="mb-3 flex items-center justify-between gap-3">
@@ -1188,7 +1188,7 @@
                         <button
                           v-if="pdk.source === 'imported' && selectedPdkId !== pdk.id"
                           type="button"
-                          class="absolute top-3 right-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) opacity-45 transition-[color,background-color,opacity] duration-fast group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100"
+                          class="duration-fast absolute top-3 right-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) opacity-45 transition-[color,background-color,opacity] group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100"
                           title="Remove PDK"
                           aria-label="Remove PDK"
                           @click.stop="handleRemovePdk(pdk.id)"
@@ -1274,7 +1274,7 @@
                         <button
                           type="button"
                           class="shrink-0 cursor-pointer rounded-md border border-(--border-color) bg-(--bg-primary)/75 px-3 py-1.5 text-xs font-semibold text-(--text-primary) transition-colors hover:border-(--accent-color)/45"
-                          :disabled="lockWorkspaceDirectory"
+                          :disabled="lockPdkSelection"
                           @click="handleAddExternalPdkPath"
                         >
                           <i class="ri-add-line mr-1"></i>
@@ -1308,7 +1308,7 @@
                             type="button"
                             class="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-xs text-(--text-secondary) transition-colors hover:text-red-500"
                             title="Remove external PDK path"
-                            :disabled="lockWorkspaceDirectory"
+                            :disabled="lockPdkSelection"
                             @click="handleRemoveExternalPdkPath(path)"
                           >
                             <i class="ri-delete-bin-line"></i>
@@ -1365,7 +1365,7 @@
                               ? 'cursor-pointer border-(--border-color) bg-(--bg-primary)/65 hover:border-(--accent-color)/45'
                               : 'cursor-not-allowed border-(--border-color) bg-(--bg-primary)/40 opacity-65'
                         "
-                        :disabled="lockWorkspaceDirectory || !defaultConfigAvailable"
+                        :disabled="lockPdkSelection || !defaultConfigAvailable"
                         :title="
                           defaultConfigAvailable
                             ? 'Use ECC defaults for this PDK'
@@ -1404,7 +1404,7 @@
                             : 'border-(--border-color) bg-(--bg-primary)/65 hover:border-(--accent-color)/45'
                         "
                         @click="pdkConfigMode = 'manual'"
-                        :disabled="lockWorkspaceDirectory"
+                        :disabled="lockPdkSelection"
                       >
                         <span
                           class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
@@ -1530,7 +1530,7 @@
                             </p>
                           </div>
                           <button
-                            v-if="pdkConfigMode === 'manual' && !lockWorkspaceDirectory"
+                            v-if="pdkConfigMode === 'manual' && !lockPdkSelection"
                             type="button"
                             class="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 text-(--text-secondary) transition-colors hover:border-(--accent-color)/45 hover:bg-(--accent-color)/10 hover:text-(--text-primary)"
                             title="Update selection"
@@ -2404,6 +2404,14 @@ const managedWorkspaceRoot = computed(() =>
 )
 const lockWorkspaceDirectory = computed(() =>
   Boolean(props.initialConfig?.lockWorkspaceDirectory && props.initialConfig?.directory),
+)
+const lockPdkSelection = computed(() =>
+  Boolean(
+    lockWorkspaceDirectory.value &&
+    (props.initialConfig?.replaceExistingWorkspace ||
+      props.title === 'Update Workspace' ||
+      props.initialConfig?.pdk_root),
+  ),
 )
 const shouldDeriveManagedDirectory = computed(() =>
   Boolean(props.initialConfig?.deriveDirectoryFromDesign && managedWorkspaceRoot.value),
@@ -4167,7 +4175,7 @@ async function persistExternalPdkPaths(
   externalPaths: string[],
   pdkRoot: string,
 ) {
-  if (!projectRoot || lockWorkspaceDirectory.value) return
+  if (!projectRoot || lockPdkSelection.value) return
   try {
     await getDesktopApi().projectEccConfig.write({
       projectRoot,

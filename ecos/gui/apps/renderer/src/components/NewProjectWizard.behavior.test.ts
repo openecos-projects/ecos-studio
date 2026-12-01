@@ -819,6 +819,49 @@ describe('NewProjectWizard behavior', () => {
     wrapper.unmount()
   })
 
+  it('keeps Import PDK interactive in New Workspace when only the workspace directory is locked', async () => {
+    wizardMocks.importPdk.mockClear()
+    const wrapper = mount(NewProjectWizard, {
+      props: {
+        title: 'New Workspace',
+        initialConfig: {
+          directory: '/projects/gcd/ws_0002',
+          lockWorkspaceDirectory: true,
+          managedWorkspaceRoot: '/projects/gcd',
+          parameters: { design: 'gcd' },
+          project_context: {
+            mode: 'select',
+            project_id: 'proj_gcd',
+            project_root: '/projects/gcd',
+            project_name: 'gcd',
+            project_json_path: '/projects/gcd/project.json',
+          },
+        },
+      },
+      global: {
+        stubs: {
+          DesignFileTransfer: true,
+          PdkResourcePickerDialog: true,
+          ...primevueStubs,
+        },
+      },
+    })
+
+    await flushPromises()
+    const wizard = wrapper.vm as unknown as { currentStep: number }
+    wizard.currentStep = 6
+    await flushPromises()
+
+    const importButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Import PDK'))
+    expect(importButton).toBeDefined()
+    expect(importButton!.element.closest('section')?.hasAttribute('inert')).toBe(false)
+    await importButton!.trigger('click')
+    expect(wizardMocks.importPdk).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
   it('restores the backend Binding when multiple Installations match', async () => {
     wizardMocks.importedPdks.value = [
       {

@@ -148,7 +148,7 @@ describe('Home flow selection', () => {
     expect(agentShell.workspaceAgentOpen).toBe(true)
     expect(agentShell.pendingWorkspacePrompt).toMatchObject({
       prompt: [
-        'Help me investigate this workspace flow step.',
+        'Can you help me investigate this workspace flow step?',
         '',
         'Step: Place (place)',
         'State: failed',

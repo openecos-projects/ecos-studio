@@ -51,9 +51,47 @@ export function useCenteredFlowViewport(
     height: size.value.height / zoom.value,
   }))
 
+  let scrollRafId = 0
+
   function syncViewportScroll(): void {
     const element = viewport.value
     scroll.value = { x: element?.scrollLeft ?? 0, y: element?.scrollTop ?? 0 }
+  }
+
+  function scheduleViewportScrollSync(): void {
+    if (typeof requestAnimationFrame !== 'function') {
+      syncViewportScroll()
+      return
+    }
+    if (scrollRafId) return
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = 0
+      syncViewportScroll()
+    })
+  }
+
+  function cancelPendingScrollSync(): void {
+    if (!scrollRafId) return
+    if (typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(scrollRafId)
+    }
+    scrollRafId = 0
+  }
+
+  function isCenterComfortablyVisible(
+    element: HTMLElement,
+    center: CanvasPoint,
+  ): boolean {
+    const viewX = center.x * zoom.value + canvasOffset.value.x - element.scrollLeft
+    const viewY = center.y * zoom.value + canvasOffset.value.y - element.scrollTop
+    const marginX = Math.min(element.clientWidth * 0.2, 120)
+    const marginY = Math.min(element.clientHeight * 0.25, 110)
+    return (
+      viewX >= marginX &&
+      viewX <= element.clientWidth - marginX &&
+      viewY >= marginY &&
+      viewY <= element.clientHeight - marginY
+    )
   }
 
   function panTo(canvasX: number, canvasY: number, smooth = false): void {
@@ -61,6 +99,15 @@ export function useCenteredFlowViewport(
     if (!element) return
     ++updateVersion
     selection?.stopPanAnimation()
+    if (
+      element.clientWidth &&
+      element.clientHeight &&
+      (element.clientWidth !== size.value.width ||
+        element.clientHeight !== size.value.height)
+    ) {
+      size.value = { width: element.clientWidth, height: element.clientHeight }
+      lastCenteredSize = { ...size.value }
+    }
     const previousLeft = element.scrollLeft
     const previousTop = element.scrollTop
     element.scrollLeft = Math.max(
@@ -120,6 +167,7 @@ export function useCenteredFlowViewport(
       Math.min(MAX_FLOW_ZOOM, Math.floor(rawZoom * 20) / 20),
     )
     zoom.value = nextZoom
+    lastMeasuredZoom = nextZoom
     await nextTick()
     if (viewport.value !== element) return false
     const center = useSelection ? selection?.selectedCenter.value : null
@@ -163,9 +211,13 @@ export function useCenteredFlowViewport(
     return { x: graphWidth.value / 2, y: graphHeight.value / 2 }
   }
 
-  function ensureNodeVisible(element: HTMLElement, fallback: CanvasPoint): void {
+  function ensureNodeVisible(
+    element: HTMLElement,
+    fallback: CanvasPoint,
+    smooth = true,
+  ): void {
     const center = selection?.selectedCenter.value
-    void positionCenter(element, center ?? fallback, Boolean(center))
+    void positionCenter(element, center ?? fallback, smooth && Boolean(center))
   }
 
   function measure(element: HTMLElement): void {
@@ -179,28 +231,45 @@ export function useCenteredFlowViewport(
     lastMeasuredZoom = zoom.value
     if (!width || !height || (width === size.value.width && height === size.value.height))
       return
+    // When widening the viewport (e.g. closing Agent/User Guide), the browser may
+    // clamp scrollLeft/scrollTop before the scroll surface grows; keep the pre-clamp scroll.
+    const maxScrollLeft =
+      element.scrollWidth > 0 ? Math.max(0, element.scrollWidth - width) : Infinity
+    const maxScrollTop =
+      element.scrollHeight > 0 ? Math.max(0, element.scrollHeight - height) : Infinity
+    const effectiveScrollLeft =
+      element.scrollLeft >= maxScrollLeft - 1 && scroll.value.x > element.scrollLeft
+        ? scroll.value.x
+        : element.scrollLeft
+    const effectiveScrollTop =
+      element.scrollTop >= maxScrollTop - 1 && scroll.value.y > element.scrollTop
+        ? scroll.value.y
+        : element.scrollTop
     const center =
       size.value.width && size.value.height
         ? {
             x:
-              (element.scrollLeft + size.value.width / 2 - canvasOffset.value.x) /
+              (effectiveScrollLeft + size.value.width / 2 - canvasOffset.value.x) /
               zoom.value,
             y:
-              (element.scrollTop + size.value.height / 2 - canvasOffset.value.y) /
+              (effectiveScrollTop + size.value.height / 2 - canvasOffset.value.y) /
               zoom.value,
           }
         : graphCenter()
     const sizeChanged = width !== size.value.width || height !== size.value.height
     size.value = { width, height }
     // Zoom owns the scroll anchor when only scrollbar geometry changes.
-    if (zoomChanged && !frameChanged) return
+    if (zoomChanged && !frameChanged) {
+      syncViewportScroll()
+      return
+    }
     if (
       sizeChanged &&
       (width !== lastCenteredSize.width || height !== lastCenteredSize.height)
     ) {
       lastCenteredSize = { width, height }
       if (needsAutoFit()) scheduleAutoFit(element)
-      else ensureNodeVisible(element, center)
+      else ensureNodeVisible(element, center, false)
     }
   }
 
@@ -220,14 +289,15 @@ export function useCenteredFlowViewport(
       const observer =
         typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize)
       observer?.observe(element)
-      element.addEventListener('scroll', syncViewportScroll, { passive: true })
+      element.addEventListener('scroll', scheduleViewportScrollSync, { passive: true })
       window.addEventListener('resize', resize)
       resize()
       onCleanup(() => {
         ++updateVersion
+        cancelPendingScrollSync()
         observedElement = null
         observer?.disconnect()
-        element.removeEventListener('scroll', syncViewportScroll)
+        element.removeEventListener('scroll', scheduleViewportScrollSync)
         window.removeEventListener('resize', resize)
       })
     },
@@ -236,12 +306,17 @@ export function useCenteredFlowViewport(
 
   watch(
     [graphWidth, graphHeight, workspaceKey, autoFitReady],
-    () => {
+    ([width, height, key], [prevWidth, prevHeight, prevKey]) => {
       const element = viewport.value
-      if (element && size.value.width && size.value.height) {
+      if (!element || !size.value.width || !size.value.height) return
+      if (needsAutoFit()) {
         lastCenteredSize = { width: size.value.width, height: size.value.height }
-        if (needsAutoFit()) scheduleAutoFit(element)
-        else ensureNodeVisible(element, graphCenter())
+        scheduleAutoFit(element)
+        return
+      }
+      if (width !== prevWidth || height !== prevHeight || !Object.is(key, prevKey)) {
+        lastCenteredSize = { width: size.value.width, height: size.value.height }
+        ensureNodeVisible(element, graphCenter())
       }
     },
     { flush: 'post' },
@@ -262,7 +337,8 @@ export function useCenteredFlowViewport(
         } else if (
           size.value.width &&
           size.value.height &&
-          (center.x !== previous?.x || center.y !== previous?.y)
+          (center.x !== previous?.x || center.y !== previous?.y) &&
+          !isCenterComfortablyVisible(element, center)
         ) {
           void positionCenter(element, center, true)
         }

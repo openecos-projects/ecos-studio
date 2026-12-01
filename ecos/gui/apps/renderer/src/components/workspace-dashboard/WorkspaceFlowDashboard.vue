@@ -64,6 +64,7 @@
         @dragstart.prevent
       >
         <div
+          ref="flowSize"
           class="flow-size"
           :style="{
             width: `${surfaceSize.width}px`,
@@ -102,7 +103,6 @@
                   <path d="M 0 0 L 10 5 L 0 10 z" />
                 </marker>
                 <marker
-                  v-if="lineage.focusId"
                   :id="activeArrowId"
                   class="flow-active-arrow"
                   viewBox="0 0 10 10"
@@ -155,8 +155,8 @@
               :lineage-state="lineageStateFor(node.step.id)"
               class="positioned-step"
               :style="{ left: `${node.x}px`, top: `${node.y}px` }"
-              @mouseenter="hoveredStepId = node.step.id"
-              @mouseleave="hoveredStepId = null"
+              @mouseenter="!isPanning && (hoveredStepId = node.step.id)"
+              @mouseleave="!isPanning && (hoveredStepId = null)"
               @select="selectStep"
               @run="openRunConfirmation"
               @checklist="inspectChecklist"
@@ -266,8 +266,10 @@ const zoom = ref(0.75)
 const zoomTier = computed(() => resolveFlowZoomTier(zoom.value))
 const hoveredStepId = ref<string | null>(null)
 const flowScroll = ref<HTMLElement | null>(null)
+const flowSize = ref<HTMLElement | null>(null)
 const flowCanvas = ref<HTMLElement | null>(null)
 let panAnimation: Animation | undefined
+let zoomSyncVersion = 0
 const {
   isPanning,
   startPan,
@@ -359,15 +361,10 @@ const lineage = computed(() => {
       : selectedNodeId.value
   return computeLineageSets(layout.value.edges, focusId)
 })
-// Keep highlighted edges and solid convergence segments above the other edges.
-const orderedEdges = computed(() => {
-  const { activeEdges } = lineage.value
-  return [...layout.value.edges].sort(
-    (a, b) =>
-      Number(activeEdges.has(a.id)) - Number(activeEdges.has(b.id)) ||
-      Number(b.advisory) - Number(a.advisory),
-  )
-})
+// Keep solid primary edges above dashed advisory edges without reordering DOM on hover.
+const orderedEdges = computed(() =>
+  [...layout.value.edges].sort((a, b) => Number(b.advisory) - Number(a.advisory)),
+)
 const runningCount = computed(
   () => steps.value.filter((step) => step.status === 'running').length,
 )
@@ -515,6 +512,7 @@ function focusCanvas(): void {
 
 function onCanvasPointerDown(event: PointerEvent): void {
   stopPanAnimation()
+  hoveredStepId.value = null
   startPan(event)
 }
 
@@ -565,7 +563,7 @@ async function cancelActiveRun(): Promise<void> {
     console.error('Unable to cancel the active flow.', error)
   }
 }
-async function setZoom(value: number, pointer?: { x: number; y: number }): Promise<void> {
+function setZoom(value: number, pointer?: { x: number; y: number }): void {
   const nextZoom = Math.max(0.5, Math.min(1.8, Math.round(value * 100) / 100))
   if (!Number.isFinite(nextZoom) || nextZoom === zoom.value) return
   cancelPan()
@@ -579,16 +577,29 @@ async function setZoom(value: number, pointer?: { x: number; y: number }): Promi
     ((viewport?.scrollLeft ?? 0) + anchor.x - canvasOffset.value.x) / zoom.value
   const originY =
     ((viewport?.scrollTop ?? 0) + anchor.y - canvasOffset.value.y) / zoom.value
+  const version = ++zoomSyncVersion
   zoom.value = nextZoom
-  await nextTick()
-  if (viewport && viewport === flowScroll.value) {
-    viewport.scrollLeft = Math.max(
-      0,
-      originX * nextZoom + canvasOffset.value.x - anchor.x,
-    )
-    viewport.scrollTop = Math.max(0, originY * nextZoom + canvasOffset.value.y - anchor.y)
-    syncViewportScroll()
+  if (!viewport) return
+  // Apply surface size, scale, and anchored scroll in the same frame so rapid
+  // wheel ticks never paint a mismatched scale + old scroll offset.
+  if (flowSize.value) {
+    flowSize.value.style.width = `${surfaceSize.value.width}px`
+    flowSize.value.style.height = `${surfaceSize.value.height}px`
   }
+  if (flowCanvas.value) {
+    flowCanvas.value.style.transform = `scale(${nextZoom})`
+  }
+  const targetLeft = Math.max(0, originX * nextZoom + canvasOffset.value.x - anchor.x)
+  const targetTop = Math.max(0, originY * nextZoom + canvasOffset.value.y - anchor.y)
+  viewport.scrollLeft = targetLeft
+  viewport.scrollTop = targetTop
+  syncViewportScroll()
+  void nextTick().then(() => {
+    if (version !== zoomSyncVersion || viewport !== flowScroll.value) return
+    viewport.scrollLeft = targetLeft
+    viewport.scrollTop = targetTop
+    syncViewportScroll()
+  })
 }
 function onFlowWheel(event: WheelEvent): void {
   stopPanAnimation()
@@ -732,6 +743,8 @@ output {
 .flow-canvas {
   position: absolute;
   transform-origin: top left;
+  will-change: transform;
+  contain: layout style;
 }
 
 .flow-size {

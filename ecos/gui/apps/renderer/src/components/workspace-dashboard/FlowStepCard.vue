@@ -271,6 +271,7 @@ const layoutTitle = computed(() => {
   color: var(--text-primary);
   font-size: 12px;
   cursor: pointer;
+  contain: layout style;
   box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 5%, transparent);
   transition:
     background-color var(--motion-duration-instant) var(--motion-ease-standard),
@@ -636,7 +637,7 @@ button:focus-visible {
   --step-check-color: var(--text-secondary);
 }
 .flow-step-card[data-check-state='blocked']:where(
-    :not([data-status='queued'], [data-status='skipped'])
+    :not([data-status='queued'], [data-status='running'], [data-status='skipped'])
   ) {
   --step-rail-color: var(--danger-color);
   --step-frame-color: color-mix(in srgb, var(--danger-color) 38%, var(--border-color));

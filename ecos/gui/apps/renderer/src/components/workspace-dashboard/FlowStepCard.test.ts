@@ -164,7 +164,7 @@ describe('flow step card blocked styling', () => {
   it.each([
     ['queued', false],
     ['skipped', false],
-    ['running', true],
+    ['running', false],
     ['succeeded', true],
     ['warning', true],
     ['failed', true],
