@@ -215,7 +215,7 @@ impl App for Audit {
 }
 
 #[test]
-#[ignore = "requires Xvfb, RTX 4090 Vulkan, ECOS_REPLAY_TEST_CATALOG and ECOS_REPLAY_TRANSITION_EVIDENCE"]
+#[ignore = "requires Xvfb, a hardware Vulkan adapter, ECOS_REPLAY_TEST_CATALOG and ECOS_REPLAY_TRANSITION_EVIDENCE"]
 fn real_vulkan_continuous_step_transitions_and_rolling_log() {
     use winit::platform::x11::EventLoopBuilderExtX11;
     let catalog = PathBuf::from(std::env::var_os("ECOS_REPLAY_TEST_CATALOG").unwrap());
@@ -236,7 +236,7 @@ fn real_vulkan_continuous_step_transitions_and_rolling_log() {
             let adapter = cc.wgpu_render_state.as_ref().unwrap().adapter.get_info();
             println!("GPU: {adapter:?}");
             assert_eq!(adapter.backend, wgpu::Backend::Vulkan);
-            assert!(adapter.name.contains("RTX 4090"));
+            assert_ne!(adapter.device_type, wgpu::DeviceType::Cpu, "{adapter:?}");
             let mut app = ReplayApp::open(&catalog)?;
             app.configure_renderer(cc);
             app.maximize_on_open = false;

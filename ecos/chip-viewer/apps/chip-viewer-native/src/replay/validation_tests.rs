@@ -133,7 +133,7 @@ fn real_workspace_decode_profile() {
 }
 
 #[test]
-#[ignore = "set ECOS_REPLAY_TEST_CATALOG to the minidemo routing regression capture"]
+#[ignore = "set ECOS_REPLAY_TEST_CATALOG to a routing regression capture"]
 fn real_routing_frames_stay_inside_3d_budget() {
     use super::{
         reveal::Reveal,

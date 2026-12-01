@@ -1,4 +1,4 @@
-//! Opt-in minidemo audit of the transport and animated Cinema result views.
+//! Opt-in visual audit of the transport and animated Cinema result views.
 use super::{layout::ViewMode, PlaybackMode, ReplayApp};
 use eframe::App;
 use std::{
@@ -174,7 +174,7 @@ impl App for Capture {
 }
 
 #[test]
-#[ignore = "requires minidemo catalog, Xvfb, RTX 4090 Vulkan and ECOS_REPLAY_CINEMA_EVIDENCE"]
+#[ignore = "requires ECOS_REPLAY_TEST_CATALOG, Xvfb, a hardware Vulkan adapter and ECOS_REPLAY_CINEMA_EVIDENCE"]
 fn real_vulkan_cinema_views_and_transport() {
     use winit::platform::x11::EventLoopBuilderExtX11;
     let catalog = PathBuf::from(std::env::var_os("ECOS_REPLAY_TEST_CATALOG").unwrap());
@@ -195,7 +195,7 @@ fn real_vulkan_cinema_views_and_transport() {
             let adapter = cc.wgpu_render_state.as_ref().unwrap().adapter.get_info();
             println!("GPU: {adapter:?}");
             assert_eq!(adapter.backend, wgpu::Backend::Vulkan);
-            assert!(adapter.name.contains("RTX 4090"));
+            assert_ne!(adapter.device_type, wgpu::DeviceType::Cpu, "{adapter:?}");
             let mut app = ReplayApp::open(&catalog)?;
             app.configure_renderer(cc);
             app.maximize_on_open = false;

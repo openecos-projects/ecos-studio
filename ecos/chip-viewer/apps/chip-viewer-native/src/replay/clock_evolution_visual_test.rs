@@ -183,7 +183,7 @@ impl App for Capture {
 }
 
 #[test]
-#[ignore = "requires minidemo catalog, Xvfb, RTX 4090 Vulkan and ECOS_REPLAY_WAVE1_EVIDENCE"]
+#[ignore = "requires ECOS_REPLAY_TEST_CATALOG, Xvfb, a hardware Vulkan adapter and ECOS_REPLAY_WAVE1_EVIDENCE"]
 fn real_vulkan_heatmap_morph_and_clock_evolution() {
     use winit::platform::x11::EventLoopBuilderExtX11;
 
@@ -205,7 +205,7 @@ fn real_vulkan_heatmap_morph_and_clock_evolution() {
             let adapter = cc.wgpu_render_state.as_ref().unwrap().adapter.get_info();
             println!("GPU: {adapter:?}");
             assert_eq!(adapter.backend, wgpu::Backend::Vulkan);
-            assert!(adapter.name.contains("RTX 4090"));
+            assert_ne!(adapter.device_type, wgpu::DeviceType::Cpu, "{adapter:?}");
             let mut app = ReplayApp::open(&catalog)?;
             app.configure_renderer(cc);
             app.maximize_on_open = false;

@@ -1,4 +1,4 @@
-//! Visual verification using the read-only minidemo recording.
+//! Visual verification using the read-only Replay recording.
 use super::*;
 use crate::replay::plan::Kind;
 
@@ -354,13 +354,13 @@ impl App for Choreography {
 }
 
 #[test]
-#[ignore = "requires minidemo catalog, Xvfb, RTX 4090 Vulkan and ECOS_REPLAY_CHOREOGRAPHY_EVIDENCE"]
+#[ignore = "requires ECOS_REPLAY_TEST_CATALOG, Xvfb, a hardware Vulkan adapter and ECOS_REPLAY_CHOREOGRAPHY_EVIDENCE"]
 fn real_vulkan_sta_placement_and_routing_choreography() {
     run_capture(&SAMPLES, "ECOS_REPLAY_CHOREOGRAPHY_EVIDENCE");
 }
 
 #[test]
-#[ignore = "requires minidemo catalog, Xvfb, RTX 4090 Vulkan and ECOS_REPLAY_LAYER_UPGRADE_EVIDENCE"]
+#[ignore = "requires ECOS_REPLAY_TEST_CATALOG, Xvfb, a hardware Vulkan adapter and ECOS_REPLAY_LAYER_UPGRADE_EVIDENCE"]
 fn real_vulkan_analysis_ghosts_and_routing_xray() {
     run_capture(&LAYER_SAMPLES, "ECOS_REPLAY_LAYER_UPGRADE_EVIDENCE");
 }
@@ -385,7 +385,7 @@ fn run_capture(samples: &'static [Sample], evidence_env: &str) {
             let adapter = cc.wgpu_render_state.as_ref().unwrap().adapter.get_info();
             println!("GPU: {} ({:?})", adapter.name, adapter.backend);
             assert_eq!(adapter.backend, wgpu::Backend::Vulkan);
-            assert!(adapter.name.contains("RTX 4090"));
+            assert_ne!(adapter.device_type, wgpu::DeviceType::Cpu, "{adapter:?}");
             let mut app = ReplayApp::open(&catalog)?;
             app.configure_renderer(cc);
             app.maximize_on_open = false;

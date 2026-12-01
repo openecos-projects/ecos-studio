@@ -1,4 +1,4 @@
-//! Opt-in visual acceptance for the full Replay console with a recorded minidemo flow.
+//! Opt-in visual acceptance for the full Replay console with a recorded flow.
 use super::{data::Recording, plan::Kind, PlaybackMode, ReplayApp};
 use eframe::App;
 use std::{
@@ -281,7 +281,7 @@ impl App for Capture {
 }
 
 #[test]
-#[ignore = "requires X11, a discrete Vulkan GPU, ECOS_REPLAY_TEST_CATALOG and ECOS_REPLAY_PHASE3_EVIDENCE"]
+#[ignore = "requires X11, a hardware Vulkan adapter, ECOS_REPLAY_TEST_CATALOG and ECOS_REPLAY_PHASE3_EVIDENCE"]
 fn real_vulkan_console_screenshots() {
     use winit::platform::x11::EventLoopBuilderExtX11;
     let catalog = PathBuf::from(std::env::var_os("ECOS_REPLAY_TEST_CATALOG").unwrap());
@@ -296,13 +296,13 @@ fn real_vulkan_console_screenshots() {
         builder.with_any_thread(true);
     }));
     eframe::run_native(
-        "Replay Phase 3 GPU acceptance",
+        "Replay console GPU acceptance",
         options,
         Box::new(move |cc| {
             let adapter = cc.wgpu_render_state.as_ref().unwrap().adapter.get_info();
             println!("GPU: {adapter:?}");
             assert_eq!(adapter.backend, wgpu::Backend::Vulkan);
-            assert_eq!(adapter.device_type, wgpu::DeviceType::DiscreteGpu);
+            assert_ne!(adapter.device_type, wgpu::DeviceType::Cpu, "{adapter:?}");
             let mut app = ReplayApp::open(Path::new(&catalog))?;
             app.configure_renderer(cc);
             assert!(app.view3d.enabled && app.view3d.automatic && app.view3d.auto_spin);

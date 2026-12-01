@@ -31,6 +31,8 @@ mod clock;
 mod clock_evolution;
 mod clock_loader;
 mod console_style;
+#[cfg(all(test, target_os = "linux"))]
+mod console_visual_test;
 mod dashboard;
 pub(crate) mod data;
 mod drc_review;
@@ -59,8 +61,6 @@ mod metrics;
 mod motion;
 mod navigation;
 mod overlays3d;
-#[cfg(all(test, target_os = "linux"))]
-mod phase3_visual_test;
 mod plan;
 mod playback;
 mod prefetch;
@@ -72,6 +72,8 @@ mod scene3d;
 mod shared_scene;
 mod sidebar;
 mod signoff_cards;
+#[cfg(all(test, target_os = "linux"))]
+mod signoff_effects_visual_test;
 mod startup;
 mod step_metrics;
 mod telemetry_drawer;
@@ -88,8 +90,6 @@ mod verification_effects;
 mod view3d;
 mod viewport2d;
 mod viewport3d_controls;
-#[cfg(all(test, target_os = "linux"))]
-mod wave2_visual_test;
 mod widgets;
 use crate::replay::data::{read, Catalog, Recording};
 use crate::replay::maps::ReplayMaps;
