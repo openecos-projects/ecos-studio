@@ -82,6 +82,155 @@ describe('readWorkspaceFlow', () => {
     })
   })
 
+  it('reads valid topology metadata alongside step states', async () => {
+    const root = await writeFlow({
+      schema_version: 3,
+      steps: [
+        {
+          name: 'filler',
+          directory: '01_filler_ecc',
+          tool: 'ecc',
+          category: 'PNR',
+          state: 'Success',
+        },
+        {
+          name: 'rcx',
+          directory: '02_rcx_ecc',
+          tool: 'ecc',
+          category: 'CHECKER',
+          state: 'Success',
+        },
+        {
+          name: 'sta',
+          directory: '03_sta_ecc',
+          tool: 'ecc',
+          category: 'CHECKER',
+          state: 'Ongoing',
+        },
+        {
+          name: 'power_analysis',
+          directory: '04_power_analysis_ecc',
+          tool: 'ecc',
+          category: 'CHECKER',
+          state: 'Unstart',
+        },
+      ],
+      topology: {
+        schema_version: 1,
+        steps: {
+          filler: { stage: 1, design_source: null, needs: { routed: null } },
+          rcx: { stage: 2, design_source: 'filler', needs: { filled: 'filler' } },
+          sta: {
+            stage: 3,
+            design_source: 'filler',
+            needs: { clock_tree: null, filled: 'filler', parasitics: 'rcx' },
+          },
+          power_analysis: {
+            stage: 3,
+            design_source: 'filler',
+            needs: { clock_tree: null, filled: 'filler', parasitics: 'rcx' },
+          },
+        },
+      },
+    })
+
+    const flow = await readWorkspaceFlow(root)
+    expect(flow.topologyInvalid).toBeUndefined()
+    expect(flow.topology).toEqual({
+      schemaVersion: 1,
+      steps: {
+        filler: { stage: 1, designSource: null, needs: { routed: null } },
+        rcx: { stage: 2, designSource: 'filler', needs: { filled: 'filler' } },
+        sta: {
+          stage: 3,
+          designSource: 'filler',
+          needs: { clock_tree: null, filled: 'filler', parasitics: 'rcx' },
+        },
+        power_analysis: {
+          stage: 3,
+          designSource: 'filler',
+          needs: { clock_tree: null, filled: 'filler', parasitics: 'rcx' },
+        },
+      },
+    })
+  })
+
+  it.each([
+    [
+      'unsupported schema version',
+      {
+        schema_version: 2,
+        steps: {
+          filler: { stage: 1, design_source: null, needs: {} },
+          rcx: { stage: 2, design_source: 'filler', needs: {} },
+        },
+      },
+    ],
+    [
+      'same-stage upstream reference',
+      {
+        schema_version: 1,
+        steps: {
+          filler: { stage: 1, design_source: null, needs: {} },
+          rcx: { stage: 1, design_source: 'filler', needs: { filled: 'filler' } },
+        },
+      },
+    ],
+    [
+      'unknown upstream reference',
+      {
+        schema_version: 1,
+        steps: {
+          filler: { stage: 1, design_source: null, needs: {} },
+          rcx: { stage: 2, design_source: 'missing', needs: {} },
+        },
+      },
+    ],
+    [
+      'extra orphan step key',
+      {
+        schema_version: 1,
+        steps: {
+          filler: { stage: 1, design_source: null, needs: {} },
+          rcx: { stage: 2, design_source: 'filler', needs: {} },
+          extra: { stage: 3, design_source: 'rcx', needs: {} },
+        },
+      },
+    ],
+  ])(
+    'preserves step states and marks topology invalid on %s',
+    async (_, invalidTopology) => {
+      const root = await writeFlow({
+        schema_version: 3,
+        steps: [
+          {
+            name: 'filler',
+            directory: '01_filler_ecc',
+            tool: 'ecc',
+            category: 'PNR',
+            state: 'Success',
+          },
+          {
+            name: 'rcx',
+            directory: '02_rcx_ecc',
+            tool: 'ecc',
+            category: 'CHECKER',
+            state: 'Ongoing',
+          },
+        ],
+        topology: invalidTopology,
+      })
+
+      const flow = await readWorkspaceFlow(root)
+      expect(flow.topology).toBeUndefined()
+      expect(flow.topologyInvalid).toBe(true)
+      expect(flow.steps.map(({ name, state }) => ({ name, state }))).toEqual([
+        { name: 'filler', state: 'Success' },
+        { name: 'rcx', state: 'Ongoing' },
+      ])
+    },
+  )
+
   it('rejects missing and unsupported schema versions', async () => {
     const missing = await writeFlow({ steps: [] })
     const future = await writeFlow({ schema_version: 4, steps: [] })

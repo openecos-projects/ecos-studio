@@ -434,39 +434,6 @@ export class EccCliRuntimeService {
     return this.catalog
   }
 
-  async readWorkspaceFlowPlan(
-    projectRoot: string,
-    workspaceId: string,
-  ): Promise<unknown> {
-    requireWorkspaceId(workspaceId)
-    await this.ensureContract()
-    try {
-      const { stdout } = await this.cli.run(
-        ['flow', 'workspace', '--project', projectRoot, '--json', '--', workspaceId],
-        { cwd: projectRoot, timeoutMs: 5_000 },
-      )
-      return JSON.parse(stdout)
-    } catch (error) {
-      // Until the pinned runtime includes "flow workspace", use a verified matching project plan.
-      if (
-        !(error instanceof EccCliCommandError) ||
-        !error.stderr.includes("No such command 'workspace'")
-      )
-        throw error
-    }
-    const args = ['flow', 'status', '--project', projectRoot, '--json']
-    try {
-      const { stdout } = await this.cli.run(args, { cwd: projectRoot, timeoutMs: 5_000 })
-      return JSON.parse(stdout) as unknown
-    } catch (error) {
-      // ECC also emits the plan when it flags missing project inputs.
-      if (error instanceof EccCliCommandError && error.exitCode === 1) {
-        return JSON.parse(error.stdout) as unknown
-      }
-      throw error
-    }
-  }
-
   async verifyPdkDefaults(familyId: string, root: string): Promise<void> {
     await this.ensureContract()
     const directory = await mkdtemp(join(tmpdir(), 'ecos-pdk-verify-'))

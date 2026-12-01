@@ -33,8 +33,21 @@ export interface PersistedFlowStep {
   tool: string
 }
 
+export interface PersistedFlowStepTopology {
+  stage: number
+  designSource: string | null
+  needs: Record<string, string | null>
+}
+
+export interface PersistedFlowTopology {
+  schemaVersion: 1
+  steps: Record<string, PersistedFlowStepTopology>
+}
+
 export interface PersistedFlow {
   steps: PersistedFlowStep[]
+  topology?: PersistedFlowTopology
+  topologyInvalid?: boolean
 }
 
 export async function readProjectManifest(projectRoot: string): Promise<ProjectManifest> {
@@ -168,7 +181,86 @@ export function parseWorkspaceFlow(raw: unknown): PersistedFlow {
       tool: typeof value.tool === 'string' ? value.tool : '',
     }
   })
-  return { steps }
+  if (!('topology' in raw) || raw.topology === undefined) {
+    return { steps }
+  }
+  const topology = parseFlowTopology(raw.topology, steps)
+  return topology ? { steps, topology } : { steps, topologyInvalid: true }
+}
+
+function parseFlowTopology(
+  rawTopology: unknown,
+  steps: readonly PersistedFlowStep[],
+): PersistedFlowTopology | undefined {
+  if (
+    !isRecord(rawTopology) ||
+    rawTopology.schema_version !== 1 ||
+    !isRecord(rawTopology.steps)
+  ) {
+    return undefined
+  }
+  const rawSteps = rawTopology.steps
+  if (Object.keys(rawSteps).length !== steps.length) return undefined
+
+  const stageOf = new Map<string, number>()
+  const parsedSteps: Record<string, PersistedFlowStepTopology> = Object.create(null)
+  let previousStage = 0
+
+  for (const step of steps) {
+    if (
+      stageOf.has(step.name) ||
+      !Object.prototype.hasOwnProperty.call(rawSteps, step.name)
+    ) {
+      return undefined
+    }
+    const entry = rawSteps[step.name]
+    if (
+      !isRecord(entry) ||
+      !Number.isSafeInteger(entry.stage) ||
+      (entry.stage as number) < Math.max(1, previousStage) ||
+      (entry.stage as number) > previousStage + 1 ||
+      !isRecord(entry.needs)
+    ) {
+      return undefined
+    }
+    const stage = entry.stage as number
+    const designSource = entry.design_source
+    if (
+      designSource !== null &&
+      (typeof designSource !== 'string' ||
+        (stageOf.get(designSource) ?? Infinity) >= stage)
+    ) {
+      return undefined
+    }
+    if (step.inputStep && designSource !== step.inputStep) return undefined
+
+    const needs: Record<string, string | null> = {}
+    for (const [capability, producer] of Object.entries(entry.needs)) {
+      if (
+        !/^[a-z][a-z0-9_]*$/.test(capability) ||
+        capability === 'constructor' ||
+        capability === '__proto__'
+      ) {
+        return undefined
+      }
+      if (
+        producer !== null &&
+        (typeof producer !== 'string' || (stageOf.get(producer) ?? Infinity) >= stage)
+      ) {
+        return undefined
+      }
+      needs[capability] = producer
+    }
+
+    previousStage = stage
+    stageOf.set(step.name, stage)
+    parsedSteps[step.name] = { stage, designSource, needs }
+  }
+
+  return {
+    schemaVersion: 1,
+    steps: Object.assign({}, parsedSteps),
+  }
 }
 
 export async function readStepWorkerFailure(

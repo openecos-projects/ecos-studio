@@ -414,8 +414,6 @@ function getDesktopServices() {
         ),
     onOperationProjectionInvalidated: (listener) =>
       eccRuntimeService.onOperationProjectionInvalidated(listener),
-    readWorkspaceFlowPlan: (projectRoot, workspaceId) =>
-      eccRuntimeService.readWorkspaceFlowPlan(projectRoot, workspaceId),
     snapshotWatcherFactory: (callbacks) =>
       new ProjectComparisonFileWatcher(callbacks, undefined, undefined, [
         'engineering-snapshot.json',

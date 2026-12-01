@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { FlowStepSummary } from '@ecos-studio/shared'
-import { matchWorkspaceFlowPlan } from './backendWorkspaceFlowPlan'
+import type { PersistedFlowTopology } from './eccCli/persistedState'
+import { matchWorkspaceFlowTopology } from './backendWorkspaceFlowPlan'
 
-const steps = ['filler', 'rcx', 'drc', 'sta'].map(
+const steps = ['filler', 'rcx', 'drc', 'sta', 'power_analysis'].map(
   (stepId, order): FlowStepSummary => ({
     stepId,
     order,
@@ -11,89 +12,99 @@ const steps = ['filler', 'rcx', 'drc', 'sta'].map(
     state: 'not-started',
   }),
 )
-const plan = [
-  { record: 'flow_status' },
-  {
-    record: 'flow_step',
-    step: 'filler',
-    tool: 'ecc',
-    enabled: true,
-    stage: 1,
-    needs: { routed: null },
-  },
-  {
-    record: 'flow_step',
-    step: 'rcx',
-    tool: 'ecc',
-    enabled: true,
-    stage: 2,
-    needs: { filled: 'filler' },
-  },
-  {
-    record: 'flow_step',
-    step: 'drc',
-    tool: 'ecc',
-    enabled: true,
-    stage: 2,
-    needs: { filled: 'filler' },
-  },
-  {
-    record: 'flow_step',
-    step: 'sta',
-    tool: 'ecc',
-    enabled: true,
-    stage: 3,
-    needs: { parasitics: 'rcx' },
-  },
-]
 
-describe('matchWorkspaceFlowPlan', () => {
-  it('returns ECC stages and input producers for a matching ledger', () => {
-    expect(matchWorkspaceFlowPlan(plan, steps)).toEqual([
-      { stage: 1, inputProducers: { routed: null } },
-      { stage: 2, inputProducers: { filled: 'filler' } },
-      { stage: 2, inputProducers: { filled: 'filler' } },
-      { stage: 3, inputProducers: { parasitics: 'rcx' } },
+const topology: PersistedFlowTopology = {
+  schemaVersion: 1,
+  steps: {
+    filler: { stage: 1, designSource: null, needs: { routed: null } },
+    rcx: { stage: 2, designSource: 'filler', needs: { filled: 'filler' } },
+    drc: { stage: 2, designSource: 'filler', needs: { filled: 'filler' } },
+    sta: {
+      stage: 3,
+      designSource: 'filler',
+      needs: { filled: 'filler', parasitics: 'rcx' },
+    },
+    power_analysis: {
+      stage: 3,
+      designSource: 'filler',
+      needs: { filled: 'filler', parasitics: 'rcx' },
+    },
+  },
+}
+
+describe('matchWorkspaceFlowTopology', () => {
+  it('returns stages, design sources, and input producers for a matching ledger', () => {
+    expect(matchWorkspaceFlowTopology(topology, steps)).toEqual([
+      { stage: 1, designSource: null, inputProducers: { routed: null } },
+      { stage: 2, designSource: 'filler', inputProducers: { filled: 'filler' } },
+      { stage: 2, designSource: 'filler', inputProducers: { filled: 'filler' } },
+      {
+        stage: 3,
+        designSource: 'filler',
+        inputProducers: { filled: 'filler', parasitics: 'rcx' },
+      },
+      {
+        stage: 3,
+        designSource: 'filler',
+        inputProducers: { filled: 'filler', parasitics: 'rcx' },
+      },
     ])
   })
 
-  it('reads explicit design inputs from the selected workspace only', () => {
+  it('validates explicit design inputs on a trimmed derived workspace', () => {
     const ledger = steps
-      .slice(1)
+      .slice(1, 4)
       .map((step) => (step.stepId === 'sta' ? { ...step, inputStep: 'drc' } : step))
-    const records = [
-      { record: 'workspace_flow', workspace_id: 'trimmed' },
-      { ...plan[2], stage: 1, needs: { filled: null }, design_source: null },
-      { ...plan[3], stage: 1, needs: { filled: null }, design_source: null },
-      { ...plan[4], stage: 2, design_source: 'drc' },
-    ]
-    expect(matchWorkspaceFlowPlan(records, ledger, 'trimmed')).toEqual([
-      { stage: 1, inputProducers: { filled: null }, designSource: null },
-      { stage: 1, inputProducers: { filled: null }, designSource: null },
-      { stage: 2, inputProducers: { parasitics: 'rcx' }, designSource: 'drc' },
+    const trimmed: PersistedFlowTopology = {
+      schemaVersion: 1,
+      steps: {
+        rcx: { stage: 1, designSource: null, needs: { filled: null } },
+        drc: { stage: 1, designSource: null, needs: { filled: null } },
+        sta: { stage: 2, designSource: 'drc', needs: { parasitics: 'rcx' } },
+      },
+    }
+
+    expect(matchWorkspaceFlowTopology(trimmed, ledger)).toEqual([
+      { stage: 1, designSource: null, inputProducers: { filled: null } },
+      { stage: 1, designSource: null, inputProducers: { filled: null } },
+      { stage: 2, designSource: 'drc', inputProducers: { parasitics: 'rcx' } },
     ])
-    expect(matchWorkspaceFlowPlan(records, ledger, 'other')).toBeUndefined()
-    records[3] = { ...plan[4], stage: 2, design_source: 'rcx' }
-    expect(matchWorkspaceFlowPlan(records, ledger, 'trimmed')).toBeUndefined()
+
+    const mismatchedInput: PersistedFlowTopology = {
+      ...trimmed,
+      steps: {
+        ...trimmed.steps,
+        sta: { stage: 2, designSource: 'rcx', needs: { parasitics: 'rcx' } },
+      },
+    }
+    expect(matchWorkspaceFlowTopology(mismatchedInput, ledger)).toBeUndefined()
   })
 
-  it('rejects project plans that conflict with the workspace ledger', () => {
-    expect(matchWorkspaceFlowPlan(plan, steps.slice(1))).toBeUndefined()
-    expect(
-      matchWorkspaceFlowPlan(
-        plan,
-        steps.map((step) =>
-          step.stepId === 'rcx' ? { ...step, inputStep: 'filler' } : step,
-        ),
-      ),
-    ).toBeUndefined()
-    expect(
-      matchWorkspaceFlowPlan(
-        plan,
-        steps.map((step) =>
-          step.stepId === 'rcx' ? { ...step, toolId: 'other' } : step,
-        ),
-      ),
-    ).toBeUndefined()
+  it('rejects mismatched steps, stage gaps, and same-stage references', () => {
+    expect(matchWorkspaceFlowTopology(topology, steps.slice(1))).toBeUndefined()
+    expect(matchWorkspaceFlowTopology(undefined, steps)).toBeUndefined()
+
+    const sameStageRef: PersistedFlowTopology = {
+      schemaVersion: 1,
+      steps: {
+        ...topology.steps,
+        drc: { stage: 2, designSource: 'rcx', needs: { filled: 'filler' } },
+      },
+    }
+    expect(matchWorkspaceFlowTopology(sameStageRef, steps)).toBeUndefined()
+
+    const stageGap: PersistedFlowTopology = {
+      schemaVersion: 1,
+      steps: {
+        ...topology.steps,
+        sta: { stage: 4, designSource: 'filler', needs: { parasitics: 'rcx' } },
+        power_analysis: {
+          stage: 4,
+          designSource: 'filler',
+          needs: { parasitics: 'rcx' },
+        },
+      },
+    }
+    expect(matchWorkspaceFlowTopology(stageGap, steps)).toBeUndefined()
   })
 })

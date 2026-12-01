@@ -181,6 +181,82 @@ describe('workspace flow topology', () => {
     expect(topology.edges).toContainEqual({ from: 'filler', to: 'sta' })
   })
 
+  it('merges duplicate designSource and needs edges and groups sta with power_analysis', () => {
+    const subset: TopologyStep[] = [
+      {
+        id: 'filler',
+        stage: 1,
+        category: 'PNR',
+        designSource: null,
+        inputProducers: { routed: null },
+      },
+      {
+        id: 'rcx',
+        stage: 2,
+        category: 'CHECKER',
+        designSource: 'filler',
+        inputProducers: { filled: 'filler' },
+      },
+      {
+        id: 'sta',
+        stage: 3,
+        category: 'CHECKER',
+        designSource: 'filler',
+        inputProducers: { filled: 'filler', parasitics: 'rcx', clock_tree: null },
+      },
+      {
+        id: 'power_analysis',
+        stage: 3,
+        category: 'CHECKER',
+        designSource: 'filler',
+        inputProducers: { filled: 'filler', parasitics: 'rcx', clock_tree: null },
+      },
+    ]
+
+    const topology = buildFlowTopology(subset)
+    expect(topology.parallelGroups).toEqual([
+      { stage: 3, stepIds: ['sta', 'power_analysis'] },
+    ])
+    expect(topology.edges).toEqual([
+      { from: 'rcx', to: 'sta' },
+      { from: 'filler', to: 'rcx' },
+      { from: 'rcx', to: 'power_analysis' },
+    ])
+  })
+
+  it('draws explicit designSource dependencies alongside needs in derived checker subsets', () => {
+    const derived: TopologyStep[] = [
+      {
+        id: 'rcx',
+        stage: 1,
+        category: 'CHECKER',
+        designSource: null,
+        inputProducers: { filled: null },
+      },
+      {
+        id: 'drc',
+        stage: 1,
+        category: 'CHECKER',
+        designSource: null,
+        inputProducers: { filled: null },
+      },
+      {
+        id: 'sta',
+        stage: 2,
+        category: 'CHECKER',
+        designSource: 'drc',
+        inputProducers: { filled: null, parasitics: 'rcx' },
+      },
+    ]
+
+    const topology = buildFlowTopology(derived)
+    expect(topology.parallelGroups).toEqual([{ stage: 1, stepIds: ['drc', 'rcx'] }])
+    expect(topology.edges).toEqual([
+      { from: 'rcx', to: 'sta' },
+      { from: 'drc', to: 'sta' },
+    ])
+  })
+
   it.each([
     { ids: [] },
     { ids: ['Synthesis'] },

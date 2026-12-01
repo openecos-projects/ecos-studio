@@ -1,71 +1,69 @@
 import type { FlowStepSummary } from '@ecos-studio/shared'
+import type { PersistedFlowTopology } from './eccCli/persistedState'
 
 type FlowPlanStep = Pick<FlowStepSummary, 'stage' | 'inputProducers' | 'designSource'>
 
-export function matchWorkspaceFlowPlan(
-  value: unknown,
+export function matchWorkspaceFlowTopology(
+  topology: PersistedFlowTopology | undefined,
   steps: readonly FlowStepSummary[],
-  workspaceId?: string,
 ): FlowPlanStep[] | undefined {
-  if (!Array.isArray(value)) return
-  const workspacePlan = value[0]?.record === 'workspace_flow'
-  if (
-    workspacePlan
-      ? value[0].workspace_id !== workspaceId
-      : value[0]?.record !== 'flow_status'
-  )
-    return
-  const enabled = value.filter(
-    (row) => row?.record === 'flow_step' && (workspacePlan || row.enabled === true),
-  )
-  if (enabled.length !== steps.length) return
+  if (!topology || topology.schemaVersion !== 1) return
+  if (Object.keys(topology.steps).length !== steps.length) return
 
-  const previous = new Set<string>()
+  const stageOf = new Map<string, number>()
   const result: FlowPlanStep[] = []
-  let stage = 0
-  for (const [index, step] of steps.entries()) {
-    const row = enabled[index]
+  let previousStage = 0
+
+  for (const step of steps) {
     if (
-      row.step !== step.stepId ||
-      row.tool !== step.toolId ||
-      previous.has(step.stepId) ||
-      (!workspacePlan && step.inputStep) ||
-      !Number.isSafeInteger(row.stage) ||
-      row.stage < Math.max(1, stage) ||
-      row.stage > stage + 1 ||
-      !row.needs ||
-      typeof row.needs !== 'object' ||
-      Array.isArray(row.needs)
-    )
+      stageOf.has(step.stepId) ||
+      !Object.prototype.hasOwnProperty.call(topology.steps, step.stepId)
+    ) {
       return
+    }
+    const entry = topology.steps[step.stepId]
+    if (
+      !entry ||
+      !Number.isSafeInteger(entry.stage) ||
+      entry.stage < Math.max(1, previousStage) ||
+      entry.stage > previousStage + 1
+    ) {
+      return
+    }
+    const { stage, designSource } = entry
+    if (
+      designSource !== null &&
+      (typeof designSource !== 'string' ||
+        (stageOf.get(designSource) ?? Infinity) >= stage)
+    ) {
+      return
+    }
+    if (step.inputStep && designSource !== step.inputStep) return
 
     const inputProducers: Record<string, string | null> = {}
-    for (const [input, producer] of Object.entries(row.needs)) {
-      if (!/^[a-z][a-z0-9_]*$/.test(input) || input === 'constructor') return
+    for (const [input, producer] of Object.entries(entry.needs)) {
+      if (
+        !/^[a-z][a-z0-9_]*$/.test(input) ||
+        input === 'constructor' ||
+        input === '__proto__'
+      ) {
+        return
+      }
       if (
         producer !== null &&
-        (typeof producer !== 'string' || !previous.has(producer))
+        (typeof producer !== 'string' || (stageOf.get(producer) ?? Infinity) >= stage)
       ) {
         return
       }
       inputProducers[input] = producer
     }
-    const designSource: unknown = row.design_source
-    if (
-      workspacePlan &&
-      designSource !== null &&
-      (typeof designSource !== 'string' || !previous.has(designSource))
-    )
-      return
-    if (workspacePlan && step.inputStep && designSource !== step.inputStep) return
-    stage = row.stage
-    previous.add(step.stepId)
+
+    previousStage = stage
+    stageOf.set(step.stepId, stage)
     result.push({
       stage,
       inputProducers,
-      ...(typeof designSource === 'string' || designSource === null
-        ? { designSource }
-        : {}),
+      designSource,
     })
   }
   return result

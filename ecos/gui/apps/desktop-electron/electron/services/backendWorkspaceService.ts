@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { isDeepStrictEqual } from 'node:util'
@@ -59,8 +58,12 @@ import {
 import { flowInsightsSection } from './backendWorkspaceFlowInsights'
 import { isPathWithinRoot } from './pathScope'
 import { projectWorkspaceResults } from './backendWorkspaceResultProjection'
-import { readStepWorkerFailure, readWorkspaceFlowFile } from './eccCli/persistedState'
-import { matchWorkspaceFlowPlan } from './backendWorkspaceFlowPlan'
+import {
+  readStepWorkerFailure,
+  readWorkspaceFlowFile,
+  type PersistedFlow,
+} from './eccCli/persistedState'
+import { matchWorkspaceFlowTopology } from './backendWorkspaceFlowPlan'
 
 interface BackendWorkspaceServiceOptions {
   readActiveOperation?: (
@@ -68,7 +71,7 @@ interface BackendWorkspaceServiceOptions {
     workspaceId?: string,
   ) => EccRuntimeOperation | undefined
   onOperationProjectionInvalidated?: (listener: () => void) => () => void
-  readWorkspaceFlowPlan?: (projectRoot: string, workspaceId: string) => Promise<unknown>
+  readWorkspaceFlow?: (workspaceRoot: string) => Promise<PersistedFlow | null>
   workspaceRootProvider: {
     getProjectRoot(): Promise<string>
   }
@@ -99,18 +102,11 @@ interface WorkspaceContext {
   watchedRoots?: string[]
   watcher?: ProjectComparisonFileWatcher
   flowInsights?: ReadSection<WorkspaceFlowInsightsSummary>
-  flowPlan?: {
-    key: string
-    steps: ReturnType<typeof matchWorkspaceFlowPlan>
-    topologyStatus: WorkspaceTopologyStatus
-    topologyMessage?: string
-  }
   windowId: number
 }
 
 interface BuiltWorkspaceOverview {
   activeOperation: ActiveFlowOperation | null
-  flowPlan: WorkspaceContext['flowPlan']
   flowInsights: ReadSection<WorkspaceFlowInsightsSummary>
   result: BackendWorkspaceOverviewResult
   snapshot: ProjectEngineeringSnapshotReadResult | null
@@ -212,7 +208,6 @@ export class BackendWorkspaceService {
       generation,
       ({
         activeOperation,
-        flowPlan,
         flowInsights,
         result,
         snapshot,
@@ -230,7 +225,6 @@ export class BackendWorkspaceService {
               : { ...result, generation: current.generation }
           current.cache = publishedResult
           current.flowInsights = flowInsights
-          current.flowPlan = flowPlan
           if (snapshot?.ok || !current.snapshot) current.snapshot = snapshot ?? undefined
           current.workspaceRoot = workspaceRoot
           current.workspaceId = result.overview.identity.workspaceId
@@ -251,8 +245,6 @@ export class BackendWorkspaceService {
 
   async refreshOverview(): Promise<BackendWorkspaceOverviewResult> {
     const windowId = requireWindowScopeId()
-    const context = this.contexts.get(windowId)
-    if (context?.flowPlan && !context.flowPlan.steps) context.flowPlan = undefined
     this.invalidateWindow(windowId, false)
     return await this.getOverview()
   }
@@ -700,53 +692,30 @@ export class BackendWorkspaceService {
     const workspaceEntry = manifest?.workspaces.find((entry) =>
       pathsEqual(entry.workspace_path, workspaceRoot),
     )
-    let flowPlan: WorkspaceContext['flowPlan']
-    const readPlan = this.options.readWorkspaceFlowPlan
-    if (flow.status === 'ready' && workspaceEntry && readPlan) {
-      const steps = flow.data.steps
-      const config = await stat(join(projectRoot, 'ecc.toml')).catch(() => null)
-      const key = JSON.stringify([
-        workspaceRoot,
-        workspaceEntry.workspace_id,
-        config && [config.ino, config.mtimeMs, config.ctimeMs, config.size],
-        steps.map(({ stepId, toolId, category, inputStep, state }) => [
-          stepId,
-          toolId,
-          category,
-          inputStep,
-          state === 'skipped',
-        ]),
-      ])
-      flowPlan = context.flowPlan
-      if (flowPlan?.key !== key) {
-        let plan: unknown = null
-        try {
-          plan = await readPlan(projectRoot, workspaceEntry.workspace_id)
-        } catch {
-          // The persisted step order is available while the topology plan is unavailable.
-        }
-        const plannedSteps = matchWorkspaceFlowPlan(
-          plan,
-          steps,
-          workspaceEntry.workspace_id,
+    let topologyStatus: WorkspaceTopologyStatus = 'unavailable'
+    let topologyMessage: string | undefined
+    if (flow.status === 'ready') {
+      if (liveFlow?.topology) {
+        const plannedSteps = matchWorkspaceFlowTopology(
+          liveFlow.topology,
+          flow.data.steps,
         )
-        flowPlan = {
-          key,
-          steps: plannedSteps,
-          topologyStatus: plannedSteps ? 'planned' : 'fallback-linear',
-          ...(plannedSteps
-            ? {}
-            : {
-                topologyMessage:
-                  plan == null
-                    ? 'Flow topology plan could not be loaded; displaying linear step order.'
-                    : 'Flow topology plan did not match workspace steps; displaying linear step order.',
-              }),
+        if (plannedSteps) {
+          flow.data.steps = flow.data.steps.map((step, index) => ({
+            ...step,
+            ...plannedSteps[index],
+          }))
+          topologyStatus = 'planned'
+        } else {
+          topologyStatus = 'fallback-linear'
+          topologyMessage =
+            'Flow topology in home/flow.json did not match workspace steps; displaying linear step order.'
         }
+      } else if (liveFlow?.topologyInvalid) {
+        topologyStatus = 'fallback-linear'
+        topologyMessage =
+          'Flow topology in home/flow.json is invalid or unsupported; displaying linear step order.'
       }
-      const plan = flowPlan.steps
-      if (plan)
-        flow.data.steps = steps.map((step, index) => ({ ...step, ...plan[index] }))
     }
     const checklist = checklistSection(displaySnapshot, flow)
     const qor = await this.readQor(workspaceRoot, manifest, displaySnapshot)
@@ -773,10 +742,8 @@ export class BackendWorkspaceService {
       flow.data = overlayActiveOperationOnFlow(
         {
           ...flow.data,
-          topologyStatus: flowPlan?.topologyStatus ?? 'unavailable',
-          ...(flowPlan?.topologyMessage
-            ? { topologyMessage: flowPlan.topologyMessage }
-            : {}),
+          topologyStatus,
+          ...(topologyMessage ? { topologyMessage } : {}),
         },
         activeOperation,
       )
@@ -831,7 +798,6 @@ export class BackendWorkspaceService {
     })
     return publish({
       activeOperation,
-      flowPlan,
       flowInsights,
       result,
       snapshot,
@@ -865,6 +831,9 @@ export class BackendWorkspaceService {
 
   private async readWorkspaceFlow(workspaceRoot: string) {
     try {
+      if (this.options.readWorkspaceFlow) {
+        return await this.options.readWorkspaceFlow(workspaceRoot)
+      }
       return await readWorkspaceFlowFile(join(workspaceRoot, 'home', 'flow.json'))
     } catch {
       return null
