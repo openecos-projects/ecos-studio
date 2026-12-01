@@ -176,6 +176,7 @@ interface TrackedOperation {
 
 export interface EccCliRuntimeServiceOptions extends EccCliProcessOptions {
   mainLogFile?: string
+  resolveCandidateLaunch?: EccCliProcessOptions['resolveLaunch']
   runtimeId?: string | (() => string)
 }
 
@@ -207,7 +208,15 @@ export class EccCliRuntimeService {
 
   constructor(private readonly options: EccCliRuntimeServiceOptions) {
     this.cli = new EccCliProcess(options)
-    this.candidates = new CandidateOperations(this.cli, (source) => {
+    const candidateProcess = new EccCliProcess({
+      envProvider: options.envProvider,
+      resolveLaunch:
+        options.resolveCandidateLaunch ??
+        (() => {
+          throw new Error('Studio candidate runtime is unavailable.')
+        }),
+    })
+    this.candidates = new CandidateOperations(candidateProcess, (source) => {
       const handle = this.handleByDirectory.get(source.directory)
       if (!handle) return
       void this.releaseIdleWorkspace(handle).catch((error) =>

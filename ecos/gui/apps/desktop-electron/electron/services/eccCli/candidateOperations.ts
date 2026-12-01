@@ -39,7 +39,7 @@ export class CandidateOperations {
   ) {}
 
   async version(): Promise<{ eccVersion: string }> {
-    const result = await this.query(['candidate', 'version'])
+    const result = await this.query(['version'])
     if (typeof result.eccVersion !== 'string' || !result.eccVersion) {
       throw new Error('ECC did not report its candidate execution revision.')
     }
@@ -377,15 +377,7 @@ function candidateArgs(
   source: SourceWorkspace,
   options: string[] = [],
 ): string[] {
-  return [
-    'candidate',
-    action,
-    ...options,
-    '--project',
-    source.projectRoot,
-    '--',
-    source.workspaceId,
-  ]
+  return [action, ...options, '--project', source.projectRoot, '--', source.workspaceId]
 }
 
 function candidateRequest(request: EccCandidateRerunRequest | EccCandidateResumeRequest) {
@@ -454,9 +446,6 @@ function commandError(error: unknown): Error {
       .find((entry) => entry?.record === 'candidate_error')
     if (typeof record?.message === 'string') {
       return Object.assign(new Error(record.message), { code: record.code })
-    }
-    if (error.stderr.includes("No such command 'candidate'")) {
-      return new Error('Installed ECC does not support candidate execution.')
     }
   }
   return error instanceof Error ? error : new Error(String(error))
