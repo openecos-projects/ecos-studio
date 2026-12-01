@@ -415,6 +415,7 @@ function getDesktopServices() {
     appPath: app.getAppPath(),
     cwd: process.cwd(),
     env: runtimeEnv,
+    envProvider: runtimeEnvProvider,
     isPackaged: app.isPackaged,
     platform: process.platform,
     resourcesPath: process.resourcesPath,

@@ -191,7 +191,9 @@ describe('development wrappers', () => {
     })
 
     await vi.waitFor(() => expect(chipExecFile).toHaveBeenCalledOnce(), { timeout: 100 })
-    expect(chipExecFile).toHaveBeenCalledWith(chipViewerWrapperPath, ['--build-only'])
+    expect(chipExecFile).toHaveBeenCalledWith(chipViewerWrapperPath, ['--build-only'], {
+      DISPLAY: ':99',
+    })
     expect(chipSpawnProcess).not.toHaveBeenCalled()
 
     finishBuild?.()

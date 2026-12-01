@@ -102,7 +102,7 @@ interface ExecFileResult {
   stdout: string
   stderr: string
 }
-type ExecFileRunner = (file: string, args: string[]) => Promise<ExecFileResult>
+type ExecFileRunner = typeof defaultExecFile
 type ReadTextFile = (path: string) => Promise<string>
 type RenameFile = (from: string, to: string) => Promise<void>
 type WriteTextFile = (path: string, content: string) => Promise<void>
@@ -144,13 +144,9 @@ type SpawnProcess = (
 const defaultSpawnProcess: SpawnProcess = (file, args, options) =>
   spawnProcessCallback(file, args, options)
 
-interface ChipViewerBinaries {
+interface LayoutImageRuntime {
   eccPath: string
-  viewerPath: string
-  developmentBuild?: {
-    file: string
-    args: string[]
-  }
+  env: NodeJS.ProcessEnv
 }
 
 interface LayoutEditRuntime {
@@ -234,11 +230,6 @@ interface NativeSessionControlCommand {
   command_id: number
 }
 
-interface PackagedBinaryResolution {
-  binaries: ChipViewerBinaries | null
-  missingPaths: string[]
-}
-
 export interface ChipViewerServiceOptions {
   appPath: string
   /**
@@ -249,6 +240,7 @@ export interface ChipViewerServiceOptions {
   bridgeIdFactory?: (sequence: number) => string
   cwd: string
   env?: NodeJS.ProcessEnv
+  envProvider?: () => Promise<NodeJS.ProcessEnv>
   execFile?: ExecFileRunner
   ensureDirectory?: EnsureDirectory
   fileExists?: FileExists
@@ -781,7 +773,7 @@ export class ChipViewerService {
   private readonly appPath: string
   private readonly bridgeIdFactory: (sequence: number) => string
   private readonly cwd: string
-  private readonly env: NodeJS.ProcessEnv
+  private readonly envProvider: () => Promise<NodeJS.ProcessEnv>
   private readonly closeLogFile: CloseLogFile
   private readonly ensureDirectory: EnsureDirectory
   private readonly execFile: ExecFileRunner
@@ -820,14 +812,10 @@ export class ChipViewerService {
     this.bridgeIdFactory =
       options.bridgeIdFactory ?? ((sequence) => `bridge-${randomUUID()}-${sequence}`)
     this.cwd = options.cwd
-    this.env = options.env ?? process.env
+    this.envProvider = options.envProvider ?? (async () => options.env ?? process.env)
     this.closeLogFile = options.closeLogFile ?? closeSync
     this.ensureDirectory = options.ensureDirectory ?? defaultEnsureDirectory
-    // Snapshot and image generation use native ECC binaries. They need the
-    // same packaged runtime-library environment as the ECC CLI backend
-    // runtime, including LD_LIBRARY_PATH for ecc_tools_bin.
-    this.execFile =
-      options.execFile ?? ((file, args) => defaultExecFile(file, args, this.env))
+    this.execFile = options.execFile ?? defaultExecFile
     this.fileExists = options.fileExists ?? existsSync
     this.isPackaged = options.isPackaged
     this.layoutEditRuntime = options.layoutEditRuntime
@@ -896,8 +884,7 @@ export class ChipViewerService {
         editCommandDirectory: '',
         editResultDirectory: '',
       }
-      const binaries = this.resolveBinaries()
-      await this.buildDevelopmentViewer(binaries)
+      const { viewerPath, env } = await this.prepareViewer()
       const progress = await ReplayLoadingSession.create()
       let finish!: () => void
       const finished = new Promise<void>((resolve) => {
@@ -915,7 +902,8 @@ export class ChipViewerService {
       }
       try {
         await this.launchViewer(
-          binaries.viewerPath,
+          viewerPath,
+          env,
           [
             '--manifest',
             manifestPath,
@@ -947,8 +935,7 @@ export class ChipViewerService {
       ? this.resolveDefViewSnapshotInputs(projectPath)
       : await this.resolveSnapshotInputs(projectPath, step, mode)
     await this.requireSavedGeometry(snapshotInputs, step, projectPath)
-    const binaries = this.resolveBinaries()
-    await this.buildDevelopmentViewer(binaries)
+    const { viewerPath, env, repoRoot } = await this.prepareViewer()
 
     let viewerManifestPath = snapshotInputs.manifestPath
     let editCommandDirectory: string | undefined
@@ -958,6 +945,7 @@ export class ChipViewerService {
     let macroStagingWarning: string | undefined
     let viewerSnapshotInputs = snapshotInputs
     if (mode === 'edit') {
+      const eccPath = this.resolveBinary('ecc', env, repoRoot)
       layoutEdit = await this.beginLayoutEdit(
         projectPath,
         step,
@@ -1004,7 +992,7 @@ export class ChipViewerService {
         if ('path' in staging) macroStagingPath = staging.path
         else macroStagingWarning = staging.warning
       }
-      this.startEditCommandBridge(binaries, viewerSnapshotInputs, layoutEdit)
+      this.startEditCommandBridge({ eccPath, env }, viewerSnapshotInputs, layoutEdit)
     }
 
     const viewerArgs = ['--manifest', viewerManifestPath, '--mode', mode]
@@ -1041,7 +1029,8 @@ export class ChipViewerService {
     const releaseViewer = this.trackOpenViewer(projectPath, step)
     try {
       await this.launchViewer(
-        binaries.viewerPath,
+        viewerPath,
+        env,
         viewerArgs,
         {
           ...viewerSnapshotInputs,
@@ -1312,13 +1301,14 @@ export class ChipViewerService {
 
   private async launchViewer(
     viewerPath: string,
+    env: NodeJS.ProcessEnv,
     viewerArgs: string[],
     snapshotInputs: SnapshotInputs,
     onExit?: () => void,
     replay?: ReplayViewerSession,
   ): Promise<void> {
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
-    const viewerEnv = createChipViewerProcessEnv(this.env)
+    const viewerEnv = createChipViewerProcessEnv(env)
     if (snapshotInputs.viewStep) viewerEnv.ECOS_CHIP_VIEWER_STEP = snapshotInputs.viewStep
     else delete viewerEnv.ECOS_CHIP_VIEWER_STEP
     if (this.platform === 'linux' && !hasLinuxDisplayEnvironment(viewerEnv)) {
@@ -1613,7 +1603,7 @@ export class ChipViewerService {
   }
 
   private startEditCommandBridge(
-    binaries: ChipViewerBinaries,
+    runtime: LayoutImageRuntime,
     snapshotInputs: SnapshotInputs,
     layoutEdit: LayoutEditContext,
   ): void {
@@ -1625,7 +1615,7 @@ export class ChipViewerService {
     const watcher = this.watchDirectory(
       snapshotInputs.editCommandDirectory,
       (fileName) => {
-        void this.handleEditCommandFile(binaries, snapshotInputs, fileName)
+        void this.handleEditCommandFile(runtime, snapshotInputs, fileName)
       },
     )
     this.editBridgeWatchers.set(snapshotInputs.editCommandDirectory, watcher)
@@ -1663,7 +1653,7 @@ export class ChipViewerService {
   }
 
   private async handleEditCommandFile(
-    binaries: ChipViewerBinaries,
+    runtime: LayoutImageRuntime,
     snapshotInputs: SnapshotInputs,
     fileName: string,
   ): Promise<void> {
@@ -1699,7 +1689,7 @@ export class ChipViewerService {
       await this.handleGeometryEditCommand(commandPath, temporaryResultPath, layoutEdit)
     } else if (controlMatch) {
       await this.handleSessionControlCommand(
-        binaries,
+        runtime,
         commandPath,
         temporaryResultPath,
         progressPath!,
@@ -1907,7 +1897,7 @@ export class ChipViewerService {
   }
 
   private async handleSessionControlCommand(
-    binaries: ChipViewerBinaries,
+    imageRuntime: LayoutImageRuntime,
     commandPath: string,
     resultPath: string,
     progressPath: string,
@@ -1969,7 +1959,7 @@ export class ChipViewerService {
             phase: 'refreshing_layout_image',
           })
           try {
-            await this.refreshLayoutImage(binaries, snapshotInputs)
+            await this.refreshLayoutImage(imageRuntime, snapshotInputs)
           } catch (imageError) {
             message += `; layout image refresh failed: ${
               imageError instanceof Error ? imageError.message : String(imageError)
@@ -2182,17 +2172,21 @@ export class ChipViewerService {
   }
 
   private async refreshLayoutImage(
-    binaries: ChipViewerBinaries,
+    runtime: LayoutImageRuntime,
     snapshotInputs: SnapshotInputs,
   ): Promise<void> {
     await this.ensureDirectory(dirname(snapshotInputs.imagePath))
-    await this.execFile(binaries.eccPath, [
-      'layout-image',
-      '--gds',
-      snapshotInputs.gdsPath,
-      '--image',
-      snapshotInputs.imagePath,
-    ])
+    await this.execFile(
+      runtime.eccPath,
+      [
+        'layout-image',
+        '--gds',
+        snapshotInputs.gdsPath,
+        '--image',
+        snapshotInputs.imagePath,
+      ],
+      runtime.env,
+    )
   }
 
   private async writeRejectedEditResult(
@@ -2260,79 +2254,72 @@ export class ChipViewerService {
     )
   }
 
-  private resolveBinaries(): ChipViewerBinaries {
-    if (this.isPackaged) {
-      const packaged = this.resolvePackagedBinaries()
-      if (packaged.binaries) {
-        return packaged.binaries
-      }
-
+  private async prepareViewer() {
+    const env = await this.envProvider()
+    const repoRoot = this.isPackaged ? null : this.findRepoRoot()
+    const viewerPath = this.resolveBinary('chip-viewer-native', env, repoRoot)
+    if (repoRoot) {
       try {
-        return this.resolvePathBinaries()
+        await this.execFile(viewerPath, ['--build-only'], env)
       } catch (error) {
-        throw new Error(
-          `Packaged chip viewer binaries are incomplete. Missing: ${packaged.missingPaths.join(
-            ', ',
-          )}. PATH fallback failed: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        )
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new Error(`Chip Viewer development build failed: ${detail}`)
       }
     }
-
-    return this.resolveDevBinaries()
+    return { viewerPath, env, repoRoot }
   }
 
-  private async buildDevelopmentViewer(binaries: ChipViewerBinaries): Promise<void> {
-    if (!binaries.developmentBuild) return
-
-    try {
-      await this.execFile(binaries.developmentBuild.file, binaries.developmentBuild.args)
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      throw new Error(`Chip Viewer development build failed: ${detail}`)
+  private resolveBinary(
+    command: 'ecc' | 'chip-viewer-native',
+    env: NodeJS.ProcessEnv,
+    repoRoot: string | null,
+  ): string {
+    if (repoRoot) {
+      const wrapper = join(repoRoot, 'ecos/scripts', `${command}-wrapper.sh`)
+      if (this.fileExists(wrapper)) return wrapper
+      throw new Error(`Missing development wrapper: ${wrapper}. ${BUILD_HINT}`)
     }
-  }
 
-  private resolvePackagedBinaries(): PackagedBinaryResolution {
-    const binaryDir = this.resourcesPath ? join(this.resourcesPath, 'binaries') : ''
-    const eccPath = join(binaryDir, executableName('ecc', this.platform))
-    const viewerPath = join(
-      binaryDir,
-      executableName('chip-viewer-native', this.platform),
-    )
-    const runtimePayloadPaths = packagedRuntimePayloadPaths(binaryDir, this.platform)
-
-    const missingPaths = [eccPath, viewerPath, ...runtimePayloadPaths].filter(
-      (path) => !this.fileExists(path),
-    )
-
-    if (missingPaths.length === 0) {
-      return {
-        binaries: { eccPath, viewerPath },
-        missingPaths: [],
+    const candidates: string[] = []
+    if (this.isPackaged) {
+      if (command === 'chip-viewer-native' && env.ECOS_CHIP_VIEWER_BIN?.trim()) {
+        candidates.push(env.ECOS_CHIP_VIEWER_BIN)
+      }
+      if (this.resourcesPath) {
+        const binaryDir = join(this.resourcesPath, 'binaries')
+        candidates.push(join(binaryDir, executableName(command, this.platform)))
+      }
+      const packaged = candidates.find((path) => this.fileExists(path))
+      if (packaged) {
+        if (command === 'ecc') {
+          const missing = packagedRuntimePayloadPaths(
+            dirname(packaged),
+            this.platform,
+          ).filter((path) => !this.fileExists(path))
+          if (missing.length) {
+            throw new Error(
+              `Incomplete packaged ECC runtime. Missing: ${missing.join(', ')}. Reinstall ECOS Studio.`,
+            )
+          }
+        }
+        return packaged
       }
     }
+    const fromPath = this.resolveCommandFromPath(command, env)
+    if (fromPath) return fromPath
 
-    return {
-      binaries: null,
-      missingPaths,
-    }
+    const missing = candidates.length ? ` Missing: ${candidates.join(', ')}.` : ''
+    const hint =
+      command === 'ecc'
+        ? 'Install ECC with Resource Manager.'
+        : 'Set ECOS_CHIP_VIEWER_BIN or add chip-viewer-native to PATH.'
+    throw new Error(
+      `Cannot resolve ${command}.${missing} ${command} was not found on PATH. ${hint}`,
+    )
   }
 
-  private resolvePathBinaries(): ChipViewerBinaries {
-    const eccPath = this.resolveCommandFromPath('ecc')
-    const viewerPath = this.resolveCommandFromPath('chip-viewer-native')
-
-    if (eccPath && viewerPath) {
-      return { eccPath, viewerPath }
-    }
-
-    throw new Error('Chip viewer binaries were not found on PATH.')
-  }
-
-  private resolveCommandFromPath(command: string): string | null {
-    const pathValue = this.env.PATH ?? ''
+  private resolveCommandFromPath(command: string, env: NodeJS.ProcessEnv): string | null {
+    const pathValue = env.PATH ?? ''
     const separator = this.platform === 'win32' ? ';' : ':'
 
     for (const directory of pathValue.split(separator).filter(Boolean)) {
@@ -2345,33 +2332,7 @@ export class ChipViewerService {
     return null
   }
 
-  private resolveDevBinaries(): ChipViewerBinaries {
-    let repoRoot: string
-    try {
-      repoRoot = this.findRepoRoot()
-    } catch {
-      return this.resolvePathBinaries()
-    }
-    const eccWrapperPath = join(repoRoot, 'ecos/scripts/ecc-wrapper.sh')
-    const viewerWrapperPath = join(repoRoot, 'ecos/scripts/chip-viewer-native-wrapper.sh')
-
-    if (!this.fileExists(eccWrapperPath) || !this.fileExists(viewerWrapperPath)) {
-      throw new Error(
-        `Chip viewer wrappers were not found under ${join(repoRoot, 'ecos/scripts')}. ${BUILD_HINT}`,
-      )
-    }
-
-    return {
-      eccPath: eccWrapperPath,
-      viewerPath: viewerWrapperPath,
-      developmentBuild: {
-        file: viewerWrapperPath,
-        args: ['--build-only'],
-      },
-    }
-  }
-
-  private findRepoRoot(): string {
+  private findRepoRoot(): string | null {
     for (const startPath of [this.appPath, this.cwd]) {
       for (const candidate of ancestorPaths(startPath)) {
         if (this.fileExists(join(candidate, 'ecos/chip-viewer/Cargo.toml'))) {
@@ -2380,9 +2341,7 @@ export class ChipViewerService {
       }
     }
 
-    throw new Error(
-      `Unable to locate ecos/chip-viewer from ${this.appPath}. ${BUILD_HINT}`,
-    )
+    return null
   }
 
   private async findInvalidSnapshotManifest(

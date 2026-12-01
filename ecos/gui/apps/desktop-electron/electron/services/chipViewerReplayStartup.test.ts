@@ -67,6 +67,7 @@ it('passes an isolated progress file to native and returns progress through isOp
   expect(execFile).toHaveBeenCalledWith(
     expect.stringContaining('chip-viewer-native-wrapper.sh'),
     ['--build-only'],
+    expect.any(Object),
   )
   expect(execFile.mock.invocationCallOrder[0]).toBeLessThan(
     spawnProcess.mock.invocationCallOrder[0]!,
@@ -88,6 +89,25 @@ it('passes an isolated progress file to native and returns progress through isOp
   await vi.waitFor(async () => {
     await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' })
   })
+})
+
+it('launches packaged Replay with only the bundled viewer', async () => {
+  const resourcesPath = '/opt/studio/resources'
+  const viewer = join(resourcesPath, 'binaries', 'chip-viewer-native')
+  const fileExists = vi.fn((path: string) => path === viewer)
+  const { service, spawnProcess, execFile } = createService(false, {
+    isPackaged: true,
+    resourcesPath,
+    fileExists,
+  })
+  await service.open(request)
+  expect(fileExists.mock.calls).toEqual([[viewer]])
+  expect(spawnProcess).toHaveBeenCalledWith(
+    viewer,
+    expect.arrayContaining(['--mode', 'replay']),
+    expect.any(Object),
+  )
+  expect(execFile).not.toHaveBeenCalled()
 })
 
 it('cleans up progress and open state when launch fails', async () => {
