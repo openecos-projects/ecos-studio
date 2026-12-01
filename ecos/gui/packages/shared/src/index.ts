@@ -312,6 +312,8 @@ export type {
   EccWorkspaceStepOutputArtifact,
   EccWorkspaceStepOutputEntry,
   EccWorkspaceStepOutputsResult,
+  EccWorkspaceCreateValidationRequest,
+  EccWorkspaceCreateValidationResult,
   EccWorkspaceSpecValidationRequest,
   EccWorkspaceSpecValidationResult,
   EccWorkspaceUpdateRequest,

@@ -1693,6 +1693,93 @@
                     </p>
                   </div>
                 </div>
+
+                <section
+                  v-if="createCheckState !== 'idle'"
+                  class="mt-5 space-y-3 rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-5 text-sm"
+                  data-testid="workspace-create-check"
+                  aria-live="polite"
+                >
+                  <h3 class="font-semibold text-(--text-primary)">
+                    ECC pre-creation check
+                  </h3>
+                  <p
+                    v-if="createCheckState === 'checking'"
+                    class="text-(--text-secondary)"
+                  >
+                    <i class="ri-loader-4-line mr-1 animate-spin" aria-hidden="true"></i>
+                    Running Create's ECC commands on a temporary copy of the Project...
+                  </p>
+                  <p
+                    v-else-if="createCheckState === 'failed'"
+                    class="text-xs text-(--text-secondary)"
+                  >
+                    <i class="ri-information-line mr-1" aria-hidden="true"></i>
+                    ECC could not check this Workspace now. Create still runs every ECC
+                    check.
+                  </p>
+                  <p
+                    v-else-if="createCheck?.availability === 'unavailable'"
+                    class="text-xs text-(--text-secondary)"
+                    data-testid="workspace-create-check-unavailable"
+                  >
+                    <i class="ri-information-line mr-1" aria-hidden="true"></i>
+                    {{
+                      createCheck.reason ||
+                      'ECC checks this Workspace when it is created.'
+                    }}
+                  </p>
+                  <template v-else-if="createCheck">
+                    <ul v-if="createErrors.length" class="space-y-2">
+                      <li
+                        v-for="(issue, index) in createErrors"
+                        :key="`error-${index}`"
+                        class="rounded-lg border border-red-300/60 bg-red-500/5 px-3 py-2 text-xs leading-5 text-red-600"
+                        data-testid="workspace-create-check-error"
+                      >
+                        <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
+                        <span class="font-semibold">{{ issue.code }}</span>
+                        <span v-if="issueReason(issue)">: {{ issueReason(issue) }}</span>
+                        <span class="block text-(--text-secondary)"
+                          >ecc {{ issue.path }}</span
+                        >
+                      </li>
+                    </ul>
+                    <ul v-if="createWarnings.length" class="space-y-2">
+                      <li
+                        v-for="(issue, index) in createWarnings"
+                        :key="`warning-${index}`"
+                        class="rounded-lg border border-amber-300/60 bg-amber-500/5 px-3 py-2 text-xs leading-5 text-amber-700"
+                        data-testid="workspace-create-check-warning"
+                      >
+                        <i class="ri-alert-line mr-1" aria-hidden="true"></i>
+                        <span class="font-semibold">{{ issue.code }}</span>
+                        <span v-if="issueReason(issue)">: {{ issueReason(issue) }}</span>
+                        <span class="block text-(--text-secondary)"
+                          >ecc {{ issue.path }}</span
+                        >
+                      </li>
+                    </ul>
+                    <p
+                      v-if="!createErrors.length && !createWarnings.length"
+                      class="text-xs text-green-600"
+                    >
+                      <i class="ri-checkbox-circle-fill mr-1" aria-hidden="true"></i>
+                      ECC found no problems with this Workspace.
+                    </p>
+                    <p
+                      v-if="createCheck.plan"
+                      class="text-xs text-(--text-secondary)"
+                      data-testid="workspace-create-check-plan"
+                    >
+                      ECC steps: {{ createCheck.plan.steps.join(' → ') }}
+                    </p>
+                    <p class="text-xs text-(--text-secondary)">
+                      Checked by running Create's ECC commands on a temporary copy of the
+                      Project; the Project itself was not changed.
+                    </p>
+                  </template>
+                </section>
               </div>
             </Transition>
           </section>
@@ -1759,7 +1846,12 @@
                 v-else-if="currentStep === steps.length"
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-bold text-white transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
-                :disabled="!canProceed || isCreating"
+                :disabled="!canProceed || isCreating || createBlocked"
+                :title="
+                  createBlocked
+                    ? 'Fix the problems ECC reported before creating.'
+                    : undefined
+                "
                 @click="createWorkspace"
               >
                 <i v-if="isCreating" class="ri-loader-4-line animate-spin"></i>
@@ -1803,6 +1895,7 @@ import type { Project, WorkspaceConfig } from '../types'
 import { usePdkManager } from '../composables/usePdkManager'
 import { useWorkspace } from '../composables/useWorkspace'
 import { useWorkspaceCreationModel } from '../composables/useWorkspaceCreationModel'
+import { useWorkspaceCreateValidation } from '../composables/useWorkspaceCreateValidation'
 import { getDesktopApi } from '@/platform/desktop'
 import { loadProjectHistory } from '@/utils/projectHistory'
 import { readProjectManagementManifest } from '@/utils/projectManagementRead'
@@ -4483,23 +4576,44 @@ watch(
   },
 )
 
+/** The config Create emits; validation checks the same one. */
+function createConfig(): WorkspaceConfig {
+  const ids = new Map(discoveredFlowStepIds.value?.map((id) => [wizardStepName(id), id]))
+  const stepId = (name: string) => ids.get(name) ?? name
+  return {
+    ...config.value,
+    flow_config: {
+      start_step: stepId(flowStartStep.value),
+      end_step: stepId(flowEndStep.value),
+      steps: selectedFlowSteps.value.map(stepId),
+    },
+  }
+}
+
+// A rebuild targets the existing Workspace, which a create check would reject.
+const {
+  blocksCreate: createBlocked,
+  errors: createErrors,
+  result: createCheck,
+  state: createCheckState,
+  warnings: createWarnings,
+} = useWorkspaceCreateValidation(() =>
+  currentStep.value === steps.length && !lockWorkspaceDirectory.value && specReady()
+    ? createConfig()
+    : null,
+)
+
+function issueReason(issue: { details: Record<string, unknown> }): string {
+  const { path, reason } = issue.details
+  return [reason, path].filter((value) => typeof value === 'string' && value).join(' ')
+}
+
 function createWorkspace() {
-  if (!specReady()) return
+  if (!specReady() || createBlocked.value) return
   syncWorkspaceConfig()
   isCreating.value = true
   try {
-    const ids = new Map(
-      discoveredFlowStepIds.value?.map((id) => [wizardStepName(id), id]),
-    )
-    const stepId = (name: string) => ids.get(name) ?? name
-    emit('create', {
-      ...config.value,
-      flow_config: {
-        start_step: stepId(flowStartStep.value),
-        end_step: stepId(flowEndStep.value),
-        steps: selectedFlowSteps.value.map(stepId),
-      },
-    })
+    emit('create', createConfig())
   } finally {
     isCreating.value = false
   }

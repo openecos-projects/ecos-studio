@@ -135,6 +135,7 @@ const desktopBridge = {
       parameters: [],
       pdkInstallations: [],
     }),
+    validate: async () => ({ availability: 'unavailable', issues: [] }),
   },
   window: {
     minimize: async () => undefined,

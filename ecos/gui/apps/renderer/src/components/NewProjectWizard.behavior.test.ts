@@ -2,6 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import {
   createProjectManifestDraft,
+  type EccWorkspaceCreateValidationResult,
   type ProjectEccPdkConfigReadResult,
   type ProjectManifest,
 } from '@ecos-studio/shared'
@@ -103,6 +104,12 @@ const wizardMocks = vi.hoisted(() => {
     }),
     getWorkspaceCreationModel: vi.fn(async () => defaultWorkspaceCreationModel()),
     pathExists: vi.fn(async () => true),
+    validateWorkspaceCreate: vi.fn(
+      async (): Promise<EccWorkspaceCreateValidationResult> => ({
+        availability: 'unavailable',
+        issues: [],
+      }),
+    ),
   }
 })
 
@@ -125,7 +132,10 @@ vi.mock('@/platform/desktop', () => ({
       pickFiles: wizardMocks.pickFiles,
       pickDirectory: wizardMocks.pickDirectory,
     },
-    workspaceCreationModel: { get: wizardMocks.getWorkspaceCreationModel },
+    workspaceCreationModel: {
+      get: wizardMocks.getWorkspaceCreationModel,
+      validate: wizardMocks.validateWorkspaceCreate,
+    },
     workspace: {
       scanPdkDirectory: wizardMocks.scanPdkDirectory,
       discoverHdlModules: wizardMocks.discoverHdlModules,
@@ -1386,6 +1396,171 @@ describe('NewProjectWizard behavior', () => {
     expect(wizard.canProceed).toBe(true)
     expect(wrapper.text()).not.toContain('Return to Import RTL')
     wrapper.unmount()
+  })
+
+  describe('ECC pre-creation check', () => {
+    async function mountAtSpecSetting(initialConfig: WorkspaceWizardInitialConfig = {}) {
+      wizardMocks.readProjectManagementManifest.mockResolvedValueOnce({
+        schema_version: 1,
+        project_type: 'backend',
+        project_id: 'proj_gcd',
+        name: 'gcd',
+        design_name: 'gcd',
+        description: '',
+        root_path: '/projects/gcd',
+        created_at: '2026-09-01T00:00:00.000Z',
+        updated_at: '2026-09-01T00:00:00.000Z',
+        base_design: { rtl_list: ['rtl/gcd.v'], top_module: 'gcd', clock: 'clk' },
+        objectives: { primary: 'timing', directions: {} },
+        workspaces: [],
+        mpc: {
+          resource_id: 'mpc:mpc-frame',
+          display_name: 'MPC Frame',
+          design: { design_name: 'mpc-frame-template' },
+        } as never,
+        best_workspace: null,
+        qor_baseline: null,
+      })
+      wizardMocks.pathExists.mockResolvedValueOnce(false)
+      const wrapper = mount(NewProjectWizard, {
+        props: {
+          initialConfig: {
+            directory: '/projects/gcd/ws_0001',
+            project_context: {
+              mode: 'select',
+              project_id: 'proj_gcd',
+              project_name: 'gcd',
+              project_root: '/projects/gcd',
+              project_json_path: '/projects/gcd/project.json',
+            },
+            ...initialConfig,
+          },
+        },
+        global: {
+          stubs: {
+            DesignFileTransfer: true,
+            PdkResourcePickerDialog: true,
+            ...primevueStubs,
+          },
+        },
+      })
+      await flushPromises()
+      const wizard = wrapper.vm as unknown as {
+        canProceed: boolean
+        currentStep: number
+        refreshTopModuleDiscovery(): Promise<void>
+      }
+      wizard.currentStep = 7
+      await wizard.refreshTopModuleDiscovery()
+      await flushPromises()
+      expect(wizard.canProceed).toBe(true)
+      return wrapper
+    }
+
+    const createButton = (wrapper: Awaited<ReturnType<typeof mountAtSpecSetting>>) =>
+      wrapper
+        .findAll('footer button')
+        .find((button) => button.text() === 'Create Workspace')!
+
+    const checkResult = (
+      issues: EccWorkspaceCreateValidationResult['issues'],
+    ): EccWorkspaceCreateValidationResult => ({
+      availability: 'checked',
+      issues,
+      plan: { steps: ['synthesis', 'floorplan'] },
+    })
+
+    it('checks the Workspace Create would make and blocks on ECC errors', async () => {
+      wizardMocks.validateWorkspaceCreate.mockResolvedValueOnce(
+        checkResult([
+          {
+            code: 'rtl_target_exists',
+            details: {
+              path: '/projects/gcd/rtl/gcd.v',
+              reason: 'target exists; use --force to replace it',
+            },
+            path: 'rtl import',
+            severity: 'error',
+          },
+        ]),
+      )
+      const wrapper = await mountAtSpecSetting()
+
+      await vi.waitFor(() =>
+        expect(
+          wrapper.find('[data-testid="workspace-create-check-error"]').exists(),
+        ).toBe(true),
+      )
+      expect(wizardMocks.validateWorkspaceCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectMode: 'select',
+          projectRoot: '/projects/gcd',
+          targetDirectory: '/projects/gcd/ws_0001',
+        }),
+      )
+      expect(
+        wrapper.get('[data-testid="workspace-create-check-error"]').text(),
+      ).toContain(
+        'rtl_target_exists: target exists; use --force to replace it /projects/gcd/rtl/gcd.v',
+      )
+      expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+      await createButton(wrapper).trigger('click')
+      expect(wrapper.emitted('create')).toBeUndefined()
+      wrapper.unmount()
+    })
+
+    it('shows warnings and the ECC plan without blocking Create', async () => {
+      wizardMocks.validateWorkspaceCreate.mockResolvedValueOnce(
+        checkResult([
+          {
+            code: 'config_error',
+            details: { reason: 'pdk.root is required' },
+            path: 'workspace create',
+            severity: 'warning',
+          },
+        ]),
+      )
+      const wrapper = await mountAtSpecSetting()
+
+      await vi.waitFor(() =>
+        expect(
+          wrapper.find('[data-testid="workspace-create-check-warning"]').exists(),
+        ).toBe(true),
+      )
+      expect(wrapper.get('[data-testid="workspace-create-check-plan"]').text()).toBe(
+        'ECC steps: synthesis → floorplan',
+      )
+      expect(createButton(wrapper).attributes('disabled')).toBeUndefined()
+      await createButton(wrapper).trigger('click')
+      expect(wrapper.emitted('create')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('shows a quiet note when ECC cannot check before creation', async () => {
+      wizardMocks.validateWorkspaceCreate.mockResolvedValueOnce({
+        availability: 'unavailable',
+        issues: [],
+        reason: 'Project PDK Requirement is unbound',
+      })
+      const wrapper = await mountAtSpecSetting()
+
+      await vi.waitFor(() =>
+        expect(
+          wrapper.find('[data-testid="workspace-create-check-unavailable"]').text(),
+        ).toBe('Project PDK Requirement is unbound'),
+      )
+      expect(createButton(wrapper).attributes('disabled')).toBeUndefined()
+      wrapper.unmount()
+    })
+
+    it('does not check a rebuild of the existing Workspace', async () => {
+      wizardMocks.validateWorkspaceCreate.mockClear()
+      const wrapper = await mountAtSpecSetting({ lockWorkspaceDirectory: true })
+
+      expect(wrapper.find('[data-testid="workspace-create-check"]').exists()).toBe(false)
+      wrapper.unmount()
+      expect(wizardMocks.validateWorkspaceCreate).not.toHaveBeenCalled()
+    })
   })
 
   it('blocks create when discovery finds no modules', async () => {

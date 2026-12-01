@@ -3,6 +3,7 @@ import {
   authorizeBackendProjectRootForCreate,
   prepareWorkspaceCreateBinding,
   prepareWorkspaceOpenBinding,
+  previewWorkspaceCreateBinding,
 } from './workspacePdkBindings'
 
 function createDependencies(
@@ -367,6 +368,87 @@ describe('prepareWorkspaceCreateBinding', () => {
         },
       }),
     ).rejects.toThrow('Project MPC Requirement is unbound')
+  })
+})
+
+describe('previewWorkspaceCreateBinding', () => {
+  const requirement = { familyId: 'ics55', manualConfig: null, version: '1.0.0' }
+  const createRequest = (overrides: Record<string, unknown> = {}) => ({
+    commandId: 'create-1',
+    projectId: 'proj_demo',
+    projectRoot: '/projects/demo',
+    targetDirectory: '/projects/demo/runs/workspace',
+    pdkRequirement: requirement,
+    workspaceBindings: { inputs: {}, mpc: { template: {} }, pdk: {} },
+    workspaceSpec: {
+      mpc: { resourceId: 'mpc:frame', version: '2.0.0', designId: 'gcd' },
+      pdk: { familyId: 'ics55', mode: 'default' },
+    },
+    ...overrides,
+  })
+  const previewDependencies = (
+    dependencies: ReturnType<typeof createDependencies>['dependencies'],
+  ) => ({
+    ...dependencies,
+    pdkInventoryService: {
+      ...dependencies.pdkInventoryService,
+      previewWorkspaceInstallation: vi
+        .fn()
+        .mockResolvedValue({ root: '/pdks/ics55', version: '1.0.0' }),
+    },
+  })
+
+  it('produces the create request without binding the PDK', async () => {
+    const { dependencies } = createDependencies()
+    const preview = previewDependencies(dependencies)
+    const request = createRequest({ pdkInstallationId: 'pdk:ics55:new' })
+
+    const previewed = await previewWorkspaceCreateBinding(preview, request)
+
+    expect(preview.pdkInventoryService.previewWorkspaceInstallation).toHaveBeenCalledWith(
+      {
+        installationId: 'pdk:ics55:new',
+        projectId: 'proj_demo',
+        projectRoot: '/projects/demo',
+        requirement,
+      },
+    )
+    expect(preview.pdkInventoryService.bindInstallation).not.toHaveBeenCalled()
+    expect(preview.pdkInventoryService.resolveBinding).not.toHaveBeenCalled()
+    expect(preview.pdkInventoryService.validateWorkspace).not.toHaveBeenCalled()
+    expect(previewed).toEqual(await prepareWorkspaceCreateBinding(dependencies, request))
+  })
+
+  it('fails with the error creation stops with', async () => {
+    const { dependencies } = createDependencies()
+    const preview = previewDependencies(dependencies)
+    const request = createRequest({ pdkInstallationId: 'pdk:ics55:new' })
+
+    const withoutRequirement = createRequest({ pdkRequirement: undefined })
+    await expect(
+      previewWorkspaceCreateBinding(preview, withoutRequirement),
+    ).rejects.toThrow('PDK Requirement is required for backend workspace creation')
+    await expect(
+      prepareWorkspaceCreateBinding(dependencies, withoutRequirement),
+    ).rejects.toThrow('PDK Requirement is required for backend workspace creation')
+
+    preview.pdkInventoryService.previewWorkspaceInstallation.mockRejectedValueOnce(
+      new Error('Manual PDK Configuration is required'),
+    )
+    await expect(previewWorkspaceCreateBinding(preview, request)).rejects.toThrow(
+      'Manual PDK Configuration is required',
+    )
+
+    dependencies.resourceManagerService.getResource.mockResolvedValue({
+      installed_version: null,
+      status: 'available',
+    })
+    await expect(previewWorkspaceCreateBinding(preview, request)).rejects.toThrow(
+      'Project MPC Requirement is unbound',
+    )
+    await expect(prepareWorkspaceCreateBinding(dependencies, request)).rejects.toThrow(
+      'Project MPC Requirement is unbound',
+    )
   })
 })
 

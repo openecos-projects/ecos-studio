@@ -12,7 +12,15 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from 'node:path'
 import type {
   EccBackgroundOperationLogResult,
   EccBackgroundOperationProjection,
@@ -50,8 +58,8 @@ import type {
   EccWorkspaceRefreshConfigResult,
   EccWorkspaceResetFlowResult,
   EccWorkspaceRuntimeSnapshot,
-  EccWorkspaceSpecValidationRequest,
-  EccWorkspaceSpecValidationResult,
+  EccWorkspaceCreateValidationRequest,
+  EccWorkspaceCreateValidationResult,
   EccWorkspaceStepConfigurationReadRequest,
   EccWorkspaceStepConfigurationReadResult,
   EccWorkspaceStepConfigurationUpdateRequest,
@@ -78,6 +86,12 @@ import {
   EccCliProcess,
   type EccCliProcessOptions,
 } from './cliProcess'
+import {
+  createdProjectRoot,
+  projectRootBeforeInit,
+  removeCreatedProjectRoot,
+  type CreatedProjectRoot,
+} from './createdProjectRoot'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
 import { flowBlockOutcome, terminalState } from './operationOutcome'
 import {
@@ -88,6 +102,7 @@ import {
   workspaceEntryForDirectory,
   type PersistedFlow,
 } from './persistedState'
+import { rehearseWorkspaceCreate } from './workspaceCreateRehearsal'
 import {
   watchWorkspaceOperationFiles,
   type WorkspaceOperationFileWatcher,
@@ -126,6 +141,12 @@ export class EccCliRuntimeService {
   private readonly sessions = new Map<string, WorkspaceSession>()
   private readonly handleByDirectory = new Map<string, string>()
   private readonly knownProjectRoots = new Set<string>()
+  /**
+   * Project root -> `rtl import` argv that copied RTL during a creation whose
+   * later step failed. Retrying the same import replaces those copies.
+   */
+  private readonly rtlImportRetries = new Map<string, string>()
+  private createChecks: Promise<unknown> = Promise.resolve()
   private readonly projectMigrations = new Map<string, Promise<void>>()
   private readonly legacyReadOnlyRoots = new Set<string>()
   private readonly operations = new Map<string, TrackedOperation>()
@@ -410,10 +431,80 @@ export class EccCliRuntimeService {
     return this.catalog
   }
 
-  async validateWorkspaceSpec(
-    _request: EccWorkspaceSpecValidationRequest,
-  ): Promise<EccWorkspaceSpecValidationResult> {
-    return { issues: [] }
+  /**
+   * Check `createWorkspace` by running its ECC commands on a temporary copy
+   * of the Project (or a temporary new Project), without changing anything.
+   */
+  async validateWorkspaceCreate(
+    request: EccWorkspaceCreateValidationRequest,
+  ): Promise<EccWorkspaceCreateValidationResult> {
+    if (request.deriveFrom) {
+      throw new Error('A derived Workspace cannot be checked before it is created.')
+    }
+    if (!request.projectRoot?.trim()) {
+      throw new Error('Workspace creation requires an existing Project root.')
+    }
+    try {
+      await this.ensureContract()
+    } catch (error) {
+      return unavailableCreateCheck(error)
+    }
+    // The copy holds the target at the same place below the Project root.
+    const targetPath = relative(
+      resolve(request.projectRoot),
+      resolve(request.targetDirectory),
+    )
+    if (
+      !targetPath ||
+      !isPathWithinRoot(resolve(request.targetDirectory), resolve(request.projectRoot))
+    ) {
+      return unavailableCreateCheck(
+        new Error('The Workspace target is not inside the Project root.'),
+      )
+    }
+    const newProject = request.projectMode === 'create'
+    const createRequest = { ...request, commandId: randomUUID() }
+    let projectRoot: string
+    let retriesRtlImport: boolean
+    try {
+      projectRoot = newProject
+        ? resolve(request.projectRoot)
+        : await this.initializedProjectRoot(request.projectRoot)
+      retriesRtlImport =
+        !newProject &&
+        Boolean(this.retryableRtlImport(createRequest, projectRoot)?.includes('--force'))
+    } catch (error) {
+      // The Project is missing, uninitialized, or read-only, or the request
+      // cannot become Create's commands; Create would stop here too.
+      return unavailableCreateCheck(error)
+    }
+    const check = this.createChecks.then(() =>
+      rehearseWorkspaceCreate(this.cli, {
+        newProject,
+        projectRoot,
+        targetDirectory: resolve(request.targetDirectory),
+        targetPath,
+        commands: (scratchRoot) => {
+          const scratchRequest = {
+            ...createRequest,
+            projectRoot: scratchRoot,
+            targetDirectory: join(scratchRoot, targetPath),
+          }
+          const init = projectInitArgs(scratchRequest, scratchRoot)
+          const rtlImport = workspaceCreateRtlImport(scratchRequest, scratchRoot)
+          return [
+            ...(init ? [init] : []),
+            ...(rtlImport
+              ? [retriesRtlImport ? [...rtlImport, '--force'] : rtlImport]
+              : []),
+            ...workspaceCreateCommands(scratchRequest, scratchRoot),
+          ]
+        },
+      }),
+    )
+    // One check at a time: each one copies the Project.
+    this.createChecks = check.catch(() => undefined)
+    return await check
   }
 
   async createWorkspace(
@@ -425,8 +516,69 @@ export class EccCliRuntimeService {
     }
     const requestedProjectRoot = resolve(request.projectRoot)
     const initArgs = projectInitArgs(request, requestedProjectRoot)
+    const beforeInit = initArgs ? await projectRootBeforeInit(requestedProjectRoot) : null
     if (initArgs) await this.cli.run(initArgs)
-    const projectRoot = await realpath(requestedProjectRoot)
+    // Everything after `ecc init` runs under the cleanup below.
+    let created: CreatedProjectRoot | null = null
+    let projectRoot = requestedProjectRoot
+    let running: string[] | null = null
+    let imported = false
+    try {
+      if (beforeInit) {
+        created = await createdProjectRoot(
+          beforeInit,
+          await realpath(requestedProjectRoot),
+        )
+      }
+      projectRoot = await this.initializedProjectRoot(requestedProjectRoot)
+      const rtlImport = this.retryableRtlImport(request, projectRoot)
+      const commands = [
+        ...(rtlImport ? [rtlImport] : []),
+        ...workspaceCreateCommands(request, projectRoot),
+      ]
+      for (const args of commands) {
+        running = args
+        await this.cli.run(args, { cwd: projectRoot })
+        if (args === rtlImport) imported = true
+      }
+    } catch (error) {
+      if (running && error instanceof Error) {
+        error.message = `ecc ${running.slice(0, 2).join(' ')} failed: ${error.message}`
+      }
+      const removed =
+        created &&
+        (await removeCreatedProjectRoot(requestedProjectRoot, created).catch(
+          (cleanupError) => {
+            electronLogger.warn(
+              'Failed to remove the Project created for a failed Workspace: %s',
+              cleanupError,
+            )
+            return false
+          },
+        ))
+      if (!removed && imported) {
+        // Remember the import without `--force`, as `retryableRtlImport` builds
+        // it, so a retry that fails again is still forced next time.
+        this.rtlImportRetries.set(
+          projectRoot,
+          JSON.stringify(workspaceCreateRtlImport(request, projectRoot)),
+        )
+      }
+      throw error
+    }
+    this.rtlImportRetries.delete(projectRoot)
+    this.knownProjectRoots.add(await realpath(projectRoot))
+    return await this.openWorkspace({ directory: request.targetDirectory })
+  }
+
+  /** Canonical root of an initialized, writable Project. */
+  private async initializedProjectRoot(
+    requestedRoot: string | undefined,
+  ): Promise<string> {
+    if (!requestedRoot?.trim()) {
+      throw new Error('Workspace creation requires an existing Project root.')
+    }
+    const projectRoot = await realpath(resolve(requestedRoot))
     this.assertProjectWritable(projectRoot)
     await stat(join(projectRoot, 'project.json')).catch((error) => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -434,13 +586,19 @@ export class EccCliRuntimeService {
       }
       throw error
     })
-    const rtlImport = workspaceCreateRtlImport(request, projectRoot)
-    if (rtlImport) await this.cli.run(rtlImport, { cwd: projectRoot })
-    for (const args of workspaceCreateCommands(request, projectRoot)) {
-      await this.cli.run(args, { cwd: projectRoot })
+    return projectRoot
+  }
+
+  /** The request's `rtl import`, with `--force` when it retries the same copy. */
+  private retryableRtlImport(
+    request: EccWorkspaceCreateRequest,
+    projectRoot: string,
+  ): string[] | null {
+    const args = workspaceCreateRtlImport(request, projectRoot)
+    if (!args || this.rtlImportRetries.get(projectRoot) !== JSON.stringify(args)) {
+      return args
     }
-    this.knownProjectRoots.add(await realpath(projectRoot))
-    return await this.openWorkspace({ directory: request.targetDirectory })
+    return [...args, '--force']
   }
 
   async openWorkspace(request: EccWorkspaceOpenRequest): Promise<EccWorkspaceOpenResult> {
@@ -2118,6 +2276,15 @@ export function inputRolePaths(
     byRole.set(role, [...(byRole.get(role) ?? []), path])
   }
   return byRole
+}
+
+/** A Workspace creation check that could not run, with the reason. */
+function unavailableCreateCheck(error: unknown): EccWorkspaceCreateValidationResult {
+  return {
+    availability: 'unavailable',
+    issues: [],
+    reason: error instanceof Error ? error.message : String(error),
+  }
 }
 
 /**

@@ -99,6 +99,8 @@ const desktopApi: DesktopApi = {
   workspaceCreationModel: {
     get: (request) =>
       invokeDesktop(desktopApiIpcChannels.workspaceCreationModelGet, request),
+    validate: (request) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceCreationValidate, request),
   },
   window: {
     minimize: () => invokeDesktop(desktopApiIpcChannels.windowMinimize),

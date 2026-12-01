@@ -51,7 +51,8 @@ import {
   type EccWorkspaceStepConfigurationReadResult,
   type EccWorkspaceStepOutputsResult,
   type EccWorkspaceStepConfigurationUpdateRequest,
-  type EccWorkspaceSpecValidationRequest,
+  type EccWorkspaceCreateValidationRequest,
+  type EccWorkspaceCreateValidationResult,
   type EccWorkspaceUpdateRequest,
   type DesktopFileDialogOptions,
   type DesktopMenuEventId,
@@ -144,6 +145,7 @@ import {
   assertRunResourcesFresh,
 } from '../services/resourceStalenessGuard'
 import { buildWorkspaceCreationModel } from '../services/workspaceCreationModel'
+import { validateWorkspaceCreate } from '../services/workspaceCreateValidation'
 import { rememberWorkspaceParameterCatalog } from '../services/workspaceParameterCatalogCache'
 import {
   authorizeBackendProjectRootForCreate,
@@ -504,6 +506,11 @@ export interface DesktopBridgeServices {
     listInstallations(): Promise<PdkInstallationSnapshot[]>
     listBindings(): Promise<PdkBinding[]>
     locateInstallation(request: PdkLocateRequest): Promise<PdkInstallationSnapshot>
+    previewWorkspaceInstallation(
+      request: import('@ecos-studio/shared').PdkWorkspaceValidationRequest & {
+        installationId?: string
+      },
+    ): Promise<PdkInstallationSnapshot>
     removeInstallation(installationId: string): Promise<{ unboundProjectIds: string[] }>
     resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null>
     validateWorkspace(
@@ -603,7 +610,9 @@ export interface DesktopBridgeServices {
       step?: string,
     ): Promise<EccWorkspaceStepOutputsResult>
     updateWorkspace(request: EccWorkspaceUpdateRequest): Promise<unknown>
-    validateWorkspaceSpec(request: EccWorkspaceSpecValidationRequest): Promise<unknown>
+    validateWorkspaceCreate(
+      request: EccWorkspaceCreateValidationRequest,
+    ): Promise<EccWorkspaceCreateValidationResult>
     workspaceInfo(request: EccWorkspaceInfoRequest): Promise<unknown>
     workspaceSnapshot(request: EccWorkspaceHandleRequest): Promise<unknown>
     workspaceSession(workspaceHandle: string): Promise<EccWorkspaceOpenResult>
@@ -2944,6 +2953,10 @@ export function registerIpc(
       (request as WorkspaceCreationModelRequest | undefined) ?? {},
     )
   })
+
+  handle(desktopApiIpcChannels.workspaceCreationValidate, async (_event, request) =>
+    validateWorkspaceCreate(services, request),
+  )
 
   handle(desktopApiIpcChannels.productCommandExecute, async (event, request) => {
     if (

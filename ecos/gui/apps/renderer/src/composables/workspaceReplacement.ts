@@ -12,7 +12,8 @@ interface WorkspaceReplacementToast {
 
 type Notify = (message: WorkspaceReplacementToast) => void
 
-function normalizePath(path: string): string {
+/** The directory normalization `useWorkspace` applies before creating a Workspace. */
+export function normalizePath(path: string): string {
   let normalized = path.replace(/\\/g, '/')
   if (normalized.endsWith('/') && normalized.length > 1) {
     normalized = normalized.slice(0, -1)

@@ -1021,3 +1021,150 @@ describe('PdkInventoryService', () => {
     await expect(service.listInstallations()).resolves.toEqual([])
   })
 })
+
+describe('PdkInventoryService workspace Installation preview', () => {
+  async function inventory() {
+    const root = await createTempDir()
+    const inventoryPath = join(root, 'state', 'pdk-inventory.json')
+    const ics55Root = join(root, 'ics55')
+    const vendorRoot = join(root, 'vendor-pdk')
+    const projectRoot = join(root, 'project')
+    await mkdir(ics55Root)
+    await writeFile(join(ics55Root, 'VERSION'), 'ics55-v1')
+    await mkdir(vendorRoot)
+    await mkdir(projectRoot)
+    const service = new PdkInventoryService({
+      inventoryPath,
+      managedRoot: join(root, 'managed-pdks'),
+      verifyIcs55Root: async () => ({
+        techLef: join(ics55Root, 'tech.lef'),
+        cellLefs: [join(ics55Root, 'cells.lef')],
+        liberty: [join(ics55Root, 'cells.lib')],
+      }),
+    })
+    const ics55 = await service.importInstallation({
+      displayName: 'ICS55',
+      familyId: 'ics55',
+      root: ics55Root,
+    })
+    const vendor = await service.importInstallation({
+      displayName: 'Vendor PDK',
+      familyId: 'vendor-pdk',
+      root: vendorRoot,
+    })
+    return { ics55, inventoryPath, projectRoot, service, vendor }
+  }
+
+  const ics55 = (version: string | null = null) => ({
+    familyId: 'ics55',
+    manualConfig: null,
+    version,
+  })
+
+  async function rejection(promise: Promise<unknown>): Promise<string> {
+    return await promise.then(
+      () => 'resolved',
+      (error: Error) => error.message,
+    )
+  }
+
+  it('previews the Installation creation resolves, without writing the inventory', async () => {
+    const { ics55: installation, inventoryPath, projectRoot, service } = await inventory()
+    const request = { projectId: 'proj_demo', projectRoot, requirement: ics55() }
+    const before = await readFile(inventoryPath, 'utf8')
+
+    const previewed = await service.previewWorkspaceInstallation(request)
+
+    expect(await readFile(inventoryPath, 'utf8')).toBe(before)
+    await service.resolveBinding(request)
+    expect(previewed).toEqual(await service.validateWorkspace(request))
+    expect(previewed.id).toBe(installation.id)
+  })
+
+  it('keeps a drifted Requirement on its bound Installation without syncing it', async () => {
+    const { ics55: installation, inventoryPath, projectRoot, service } = await inventory()
+    await service.bindInstallation({
+      installationId: installation.id,
+      projectId: 'proj_demo',
+      projectRoot,
+      requirement: ics55('ics55-v1'),
+    })
+    const before = await readFile(inventoryPath, 'utf8')
+
+    await expect(
+      service.previewWorkspaceInstallation({
+        projectId: 'proj_demo',
+        projectRoot,
+        requirement: ics55(),
+      }),
+    ).resolves.toMatchObject({ id: installation.id })
+    expect(await readFile(inventoryPath, 'utf8')).toBe(before)
+  })
+
+  it('rejects what creation rejects, with the same error', async () => {
+    const {
+      ics55: installation,
+      inventoryPath,
+      projectRoot,
+      service,
+      vendor,
+    } = await inventory()
+    const project = { projectId: 'proj_demo', projectRoot }
+    const before = await readFile(inventoryPath, 'utf8')
+
+    const wrongVersion = { ...project, requirement: ics55('ics55-v2') }
+    expect(
+      await rejection(
+        service.previewWorkspaceInstallation({
+          ...wrongVersion,
+          installationId: installation.id,
+        }),
+      ),
+    ).toBe(
+      'PDK Installation does not satisfy the Project Requirement (installation: ics55@ics55-v1, required: ics55@ics55-v2)',
+    )
+    expect(
+      await rejection(
+        service.previewWorkspaceInstallation({
+          ...project,
+          installationId: 'pdk:ics55:missing',
+          requirement: ics55(),
+        }),
+      ),
+    ).toBe('PDK Installation was not found')
+    expect(
+      await rejection(
+        service.previewWorkspaceInstallation({
+          ...project,
+          requirement: { familyId: 'other-pdk', manualConfig: null, version: null },
+        }),
+      ),
+    ).toBe('Project PDK Requirement is unbound')
+    const vendorRequest = {
+      ...project,
+      requirement: { familyId: 'vendor-pdk', manualConfig: null, version: null },
+    }
+    expect(
+      await rejection(
+        service.previewWorkspaceInstallation({
+          ...vendorRequest,
+          installationId: vendor.id,
+        }),
+      ),
+    ).toBe('Manual PDK Configuration is required')
+    expect(await readFile(inventoryPath, 'utf8')).toBe(before)
+
+    // Creation stops with the same errors.
+    expect(
+      await rejection(
+        service.bindInstallation({ ...wrongVersion, installationId: installation.id }),
+      ),
+    ).toBe(
+      'PDK Installation does not satisfy the Project Requirement (installation: ics55@ics55-v1, required: ics55@ics55-v2)',
+    )
+    await service.bindInstallation({ ...vendorRequest, installationId: vendor.id })
+    expect(await rejection(service.validateWorkspace(vendorRequest))).toBe(
+      'Manual PDK Configuration is required',
+    )
+  })
+})

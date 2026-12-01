@@ -1,0 +1,591 @@
+import type { EccWorkspaceCreateRequest } from '@ecos-studio/shared'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EccCliCommandError, EccCliProcess } from './cliProcess'
+import { EccCliRuntimeService } from './runtimeService'
+
+const roots: string[] = []
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { force: true, recursive: true })),
+  )
+})
+
+const VERSION = JSON.stringify({ schema_version: 2, runtime: 'ECC CLI', cli_contract: 1 })
+
+type Handler = (args: string[]) => Promise<string | Error> | string | Error
+
+function mockCli(handler: Handler) {
+  const commands: string[][] = []
+  vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args) => {
+    if (args[0] === 'version') return { exitCode: 0, stderr: '', stdout: VERSION }
+    commands.push([...args])
+    const reply = await handler([...args])
+    if (reply instanceof Error) throw reply
+    return { exitCode: 0, stderr: '', stdout: reply }
+  })
+  return commands
+}
+
+function manifestDocument(root: string, workspaces: unknown[] = []) {
+  return {
+    schema_version: 1,
+    project_id: 'proj_demo_ab12cd34ef56',
+    name: 'Demo',
+    design_name: 'gcd',
+    root_path: root,
+    base_design: { top_module: 'gcd' },
+    objectives: {},
+    workspaces,
+  }
+}
+
+function manifest(root: string, workspaces: unknown[] = []): string {
+  return JSON.stringify(manifestDocument(root, workspaces))
+}
+
+async function existingProject(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'ecos-create-validation-'))
+  roots.push(root)
+  await writeFile(join(root, 'project.json'), manifest(root))
+  return root
+}
+
+function request(
+  projectRoot: string,
+  overrides: Partial<EccWorkspaceCreateRequest> = {},
+): EccWorkspaceCreateRequest {
+  return {
+    commandId: 'command-1',
+    projectMode: 'select',
+    projectRoot,
+    targetDirectory: join(projectRoot, 'ws_1'),
+    workspaceBindings: {
+      inputs: { rtl: '/inputs/design.v', sdc: '/inputs/design.sdc' },
+      pdk: { root: '/pdks/ics55' },
+    },
+    workspaceSpec: {
+      design: { clockPort: 'clk', name: 'gcd', topModule: 'gcd' },
+      flow: { flowId: 'rtl2gds', fromStepId: 'synthesis', throughStepId: 'floorplan' },
+      inputs: [
+        { inputId: 'rtl', role: 'rtl' },
+        { inputId: 'sdc', role: 'sdc' },
+      ],
+      parameters: { 'design.frequency_mhz': 100 },
+      pdk: { familyId: 'ics55' },
+    },
+    ...overrides,
+  }
+}
+
+function validation(root: string, overrides: Partial<EccWorkspaceCreateRequest> = {}) {
+  const { commandId: _commandId, ...value } = request(root, overrides)
+  return value
+}
+
+/** The Project a command addresses: `init`'s path or the `--project` value. */
+function commandProject(args: string[]): string {
+  return args[0] === 'init' ? args[1]! : args[args.indexOf('--project') + 1]!
+}
+
+/** Create's argv as the check runs it: with ECC's parseable output format. */
+function plain(args: string[]): string[] {
+  return args.includes('--plain') ? args : [...args, '--plain']
+}
+
+/** `args` with the Project root replaced and the per-call command ID dropped. */
+function normalized(args: string[], from: string, to: string): string[] {
+  const index = args.indexOf('--command-id')
+  const kept = index < 0 ? args : [...args.slice(0, index), ...args.slice(index + 2)]
+  return kept.map((value) => value.split(from).join(to))
+}
+
+/** Every file below `root` with its content. */
+async function tree(root: string): Promise<Record<string, string>> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true })
+  const files = entries.filter((entry) => entry.isFile())
+  return Object.fromEntries(
+    await Promise.all(
+      files.map(async (entry) => {
+        const path = join(entry.parentPath, entry.name)
+        return [path, await readFile(path, 'utf8')] as const
+      }),
+    ),
+  )
+}
+
+const FLOW = JSON.stringify({
+  schema_version: 1,
+  steps: [
+    { name: 'synthesis', state: 'Unstart' },
+    { name: 'floorplan', state: 'Unstart' },
+  ],
+})
+
+/** ECC's effect on disk, as far as these tests need it. */
+async function eccEffect(args: string[]): Promise<string> {
+  const project = commandProject(args)
+  if (args[0] === 'init') {
+    await mkdir(project, { recursive: true })
+    await writeFile(join(project, 'project.json'), manifest(project))
+  }
+  if (args[0] === 'workspace') {
+    const workspace = args[args.indexOf('--path') + 1]!
+    await mkdir(join(workspace, 'home'), { recursive: true })
+    await writeFile(join(workspace, 'home', 'flow.json'), FLOW)
+  }
+  return ''
+}
+
+function service() {
+  const runtime = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+  vi.spyOn(runtime, 'openWorkspace').mockResolvedValue({
+    directory: '/unused',
+    workspaceHandle: 'handle-1',
+    workspaceRevision: 1,
+  })
+  return runtime
+}
+
+describe('ECC CLI Workspace creation validation', () => {
+  it('runs the commands Create runs on a copy of the Project', async () => {
+    const root = await existingProject()
+    await writeFile(
+      join(root, 'project.json'),
+      JSON.stringify({
+        ...manifestDocument(root, [
+          { workspace_id: 'ws_0', workspace_path: join(root, 'ws_0') },
+        ]),
+        runtime_processes: [
+          {
+            workspace_id: 'ws_0',
+            workspace_path: join(root, 'ws_0'),
+            pid: 4242,
+            command: 'run',
+          },
+        ],
+      }),
+    )
+    await writeFile(join(root, 'ecc.toml'), '[design]\nname = "gcd"\n')
+    await mkdir(join(root, 'rtl'))
+    await writeFile(join(root, 'rtl', 'gcd.v'), 'module gcd; endmodule\n')
+    await mkdir(join(root, 'constraints'))
+    await writeFile(join(root, 'constraints', 'top.sdc'), 'create_clock\n')
+    for (const workspace of ['ws_0', 'orphan']) {
+      await mkdir(join(root, workspace, 'home'), { recursive: true })
+      await writeFile(join(root, workspace, 'home', 'flow.json'), FLOW)
+    }
+    await writeFile(join(root, 'ws_0.lock'), '')
+    await writeFile(join(root, '.manifest.lock'), '')
+    const before = await tree(root)
+    const runtime = service()
+
+    let copy: { entries: string[]; manifest: unknown } | null = null
+    const checked = mockCli(async (args) => {
+      if (args[0] === 'project') {
+        const scratch = commandProject(args)
+        copy = {
+          entries: (await readdir(scratch)).sort(),
+          manifest: JSON.parse(await readFile(join(scratch, 'project.json'), 'utf8')),
+        }
+      }
+      return await eccEffect(args)
+    })
+    const result = await runtime.validateWorkspaceCreate(validation(root))
+    const scratchRoot = commandProject(checked[0]!)
+    vi.restoreAllMocks()
+    const created = mockCli(eccEffect)
+    vi.spyOn(runtime, 'openWorkspace').mockResolvedValue({
+      directory: join(root, 'ws_1'),
+      workspaceHandle: 'handle-1',
+      workspaceRevision: 1,
+    })
+    await runtime.createWorkspace(request(root))
+
+    expect(checked.map((args) => normalized(args, scratchRoot, root))).toEqual(
+      created.map((args) => normalized(plain(args), root, root)),
+    )
+    expect(scratchRoot).not.toBe(root)
+    expect(copy).toEqual({
+      entries: ['constraints', 'ecc.toml', 'project.json', 'rtl'],
+      manifest: { ...manifestDocument(scratchRoot), workspaces: [] },
+    })
+    expect(result).toEqual({
+      availability: 'checked',
+      issues: [],
+      plan: { steps: ['synthesis', 'floorplan'] },
+    })
+    await expect(stat(dirname(scratchRoot))).rejects.toMatchObject({ code: 'ENOENT' })
+    const after = await tree(root)
+    delete after[join(root, 'ws_1', 'home', 'flow.json')]
+    expect(after).toEqual(before)
+  })
+
+  it('reports the first failing command with real Project paths', async () => {
+    const root = await existingProject()
+    const runtime = service()
+    const commands = mockCli(async (args) => {
+      const scratch = commandProject(args)
+      if (args[0] === 'rtl') {
+        return (
+          'kind=warning warning=rtl_renamed reason="renamed" path=' +
+          scratch +
+          '/rtl/a.v\n'
+        )
+      }
+      if (args[0] === 'project') {
+        return new EccCliCommandError(
+          1,
+          '',
+          `kind=error error=invalid_project_value key=design.frequency_mhz reason="design.frequency_mhz must be greater than zero" path=${scratch}/ecc.toml\n`,
+        )
+      }
+      return await eccEffect(args)
+    })
+
+    const result = await runtime.validateWorkspaceCreate(validation(root))
+
+    expect(commands.map((args) => args.slice(0, 2))).toEqual([
+      ['rtl', 'import'],
+      ['project', 'apply'],
+    ])
+    expect(result).toEqual({
+      availability: 'checked',
+      issues: [
+        {
+          code: 'rtl_renamed',
+          details: { path: `${root}/rtl/a.v`, reason: 'renamed' },
+          path: 'rtl import',
+          severity: 'warning',
+        },
+        {
+          code: 'invalid_project_value',
+          details: {
+            key: 'design.frequency_mhz',
+            path: `${root}/ecc.toml`,
+            reason: 'design.frequency_mhz must be greater than zero',
+          },
+          path: 'project apply',
+          severity: 'error',
+        },
+      ],
+    })
+  })
+
+  it('checks a new Project in a temporary Project of the same name', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'ecos-create-validation-'))
+    roots.push(base)
+    const root = join(base, 'demo')
+    const runtime = service()
+    const options = { projectMode: 'create' as const, projectName: 'Demo' }
+
+    const checked = mockCli(eccEffect)
+    const result = await runtime.validateWorkspaceCreate(validation(root, options))
+    const scratchRoot = commandProject(checked[0]!)
+    expect(await readdir(base)).toEqual([])
+    vi.restoreAllMocks()
+    const created = mockCli(eccEffect)
+    vi.spyOn(runtime, 'openWorkspace').mockResolvedValue({
+      directory: join(root, 'ws_1'),
+      workspaceHandle: 'handle-1',
+      workspaceRevision: 1,
+    })
+    await runtime.createWorkspace(request(root, options))
+
+    expect(scratchRoot).toMatch(/\/demo$/)
+    expect(checked.map((args) => normalized(args, scratchRoot, root))).toEqual(
+      created.map((args) => normalized(plain(args), root, root)),
+    )
+    expect(checked.map((args) => args[0])).toEqual([
+      'init',
+      'rtl',
+      'project',
+      'workspace',
+    ])
+    expect(result.availability).toBe('checked')
+  })
+
+  it('keeps a nested target in place and skips nested Workspaces', async () => {
+    const root = await existingProject()
+    await writeFile(
+      join(root, 'project.json'),
+      manifest(root, [
+        { workspace_id: 'ws_0', workspace_path: join(root, 'runs', 'ws_0') },
+      ]),
+    )
+    await mkdir(join(root, 'runs', 'ws_0', 'home'), { recursive: true })
+    await writeFile(join(root, 'runs', 'ws_0', 'home', 'flow.json'), FLOW)
+    await writeFile(join(root, 'runs', 'ws_0.lock'), '')
+    await writeFile(join(root, 'runs', 'notes.txt'), 'keep')
+    await writeFile(join(root, 'runs', '.defs.vh'), '`define WIDTH 8\n')
+    // Only lock files are ECC state; a directory named like one is not.
+    await mkdir(join(root, 'runs', 'design.lock'))
+    await writeFile(join(root, 'runs', 'design.lock', 'top.v'), 'module top; endmodule\n')
+    const runtime = service()
+    const target = { targetDirectory: join(root, 'runs', 'ws_1') }
+
+    let copied: string[] = []
+    const checked = mockCli(async (args) => {
+      if (args[0] === 'project') {
+        copied = (await readdir(join(commandProject(args), 'runs'))).sort()
+      }
+      return await eccEffect(args)
+    })
+    const result = await runtime.validateWorkspaceCreate(validation(root, target))
+    const scratchRoot = commandProject(checked[0]!)
+    vi.restoreAllMocks()
+    const created = mockCli(eccEffect)
+    vi.spyOn(runtime, 'openWorkspace').mockResolvedValue({
+      directory: target.targetDirectory,
+      workspaceHandle: 'handle-1',
+      workspaceRevision: 1,
+    })
+    await runtime.createWorkspace(request(root, target))
+
+    expect(checked.at(-1)).toContain(join(scratchRoot, 'runs', 'ws_1'))
+    expect(checked.map((args) => normalized(args, scratchRoot, root))).toEqual(
+      created.map((args) => normalized(plain(args), root, root)),
+    )
+    // Hidden entries below the Project root can be design inputs.
+    expect(copied).toEqual(['.defs.vh', 'design.lock', 'notes.txt'])
+    expect(result).toEqual({
+      availability: 'checked',
+      issues: [],
+      plan: { steps: ['synthesis', 'floorplan'] },
+    })
+  })
+
+  it('is unavailable for a target outside the Project or when ECC cannot start', async () => {
+    const root = await existingProject()
+    const runtime = service()
+    const checked = mockCli(eccEffect)
+
+    await expect(
+      runtime.validateWorkspaceCreate(
+        validation(root, { targetDirectory: join(dirname(root), 'elsewhere', 'ws_1') }),
+      ),
+    ).resolves.toEqual({
+      availability: 'unavailable',
+      issues: [],
+      reason: 'The Workspace target is not inside the Project root.',
+    })
+    expect(checked).toEqual([])
+
+    vi.restoreAllMocks()
+    vi.spyOn(EccCliProcess.prototype, 'run').mockRejectedValue(
+      new Error('spawn ecc ENOENT'),
+    )
+    await expect(
+      new EccCliRuntimeService({ resolveLaunch: vi.fn() }).validateWorkspaceCreate(
+        validation(root),
+      ),
+    ).resolves.toEqual({
+      availability: 'unavailable',
+      issues: [],
+      reason: 'spawn ecc ENOENT',
+    })
+  })
+
+  it('runs one check at a time', async () => {
+    const root = await existingProject()
+    const runtime = service()
+    let active = 0
+    let peak = 0
+    mockCli(async (args) => {
+      active += 1
+      peak = Math.max(peak, active)
+      await new Promise((resolve) => setImmediate(resolve))
+      active -= 1
+      return await eccEffect(args)
+    })
+
+    await Promise.all([
+      runtime.validateWorkspaceCreate(validation(root)),
+      runtime.validateWorkspaceCreate(validation(root)),
+    ])
+
+    expect(peak).toBe(1)
+  })
+
+  it('rejects a derived Workspace and reports an unusable Project as unavailable', async () => {
+    const root = await existingProject()
+    const empty = await mkdtemp(join(tmpdir(), 'ecos-create-validation-'))
+    roots.push(empty)
+    const removed = await existingProject()
+    await rm(removed, { recursive: true })
+    const runtime = service()
+    const checked = mockCli(eccEffect)
+
+    await expect(
+      runtime.validateWorkspaceCreate(
+        validation(root, { deriveFrom: { workspaceId: 'ws_0' } }),
+      ),
+    ).rejects.toThrow('A derived Workspace cannot be checked before it is created.')
+    await expect(runtime.validateWorkspaceCreate(validation(empty))).resolves.toEqual({
+      availability: 'unavailable',
+      issues: [],
+      reason: 'Workspace creation requires an initialized Project.',
+    })
+    await expect(
+      runtime.validateWorkspaceCreate(validation(removed)),
+    ).resolves.toMatchObject({
+      availability: 'unavailable',
+      issues: [],
+      reason: expect.stringContaining('ENOENT'),
+    })
+    await expect(
+      runtime.validateWorkspaceCreate(
+        validation(root, {
+          workspaceBindings: {
+            inputs: { filelist: '/inputs/files.f', rtl: '/inputs/design.v' },
+          },
+          workspaceSpec: {
+            ...validation(root).workspaceSpec,
+            inputs: [
+              { inputId: 'filelist', role: 'filelist' },
+              { inputId: 'rtl', role: 'rtl' },
+            ],
+          },
+        }),
+      ),
+    ).resolves.toEqual({
+      availability: 'unavailable',
+      issues: [],
+      reason: 'RTL import accepts either a filelist or Verilog files, not both.',
+    })
+    expect(checked).toEqual([])
+  })
+})
+
+describe('ECC CLI Workspace creation failure', () => {
+  it('removes the new Project when a later command fails', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'ecos-create-failure-'))
+    roots.push(base)
+    const root = join(base, 'demo')
+    const commands = mockCli(async (args) => {
+      if (args[0] === 'init') {
+        await mkdir(join(root, 'rtl'), { recursive: true })
+        await writeFile(join(root, 'project.json'), manifest(root))
+        return ''
+      }
+      if (args[0] === 'rtl') {
+        await writeFile(join(root, 'rtl', 'design.v'), 'module gcd; endmodule\n')
+        return ''
+      }
+      if (args[0] === 'project') {
+        return new EccCliCommandError(
+          1,
+          '',
+          'kind=error error=invalid_value reason="design.frequency_mhz must be positive"\n',
+        )
+      }
+      throw new Error('workspace create must not run')
+    })
+    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+
+    const failure = service.createWorkspace(
+      request(root, { projectMode: 'create', projectName: 'Demo' }),
+    )
+
+    await expect(failure).rejects.toThrow(
+      'ecc project apply failed: kind=error error=invalid_value',
+    )
+    await expect(failure).rejects.toMatchObject({ code: 'invalid_value', exitCode: 1 })
+    expect(commands.map((args) => args.slice(0, 2))).toEqual([
+      ['init', root],
+      ['rtl', 'import'],
+      ['project', 'apply'],
+    ])
+    expect(await readdir(base)).toEqual([])
+  })
+
+  it('removes the new Project when the request fails after init', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'ecos-create-failure-'))
+    roots.push(base)
+    const root = join(base, 'demo')
+    const commands = mockCli(eccEffect)
+    const runtime = service()
+    const input = request(root, { projectMode: 'create', projectName: 'Demo' })
+    const { flow: _flow, ...workspaceSpec } = input.workspaceSpec
+
+    await expect(runtime.createWorkspace({ ...input, workspaceSpec })).rejects.toThrow(
+      'Required object is missing.',
+    )
+    expect(commands.map((args) => args[0])).toEqual(['init'])
+    expect(await readdir(base)).toEqual([])
+  })
+
+  it('keeps an existing Project and replaces its own RTL copy on every retry', async () => {
+    const root = await existingProject()
+    let failCreate = true
+    const commands = mockCli((args) => {
+      if (args[0] === 'workspace' && failCreate) {
+        return new EccCliCommandError(1, '', 'kind=error error=env_not_ready\n')
+      }
+      return ''
+    })
+    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+    vi.spyOn(service, 'openWorkspace').mockResolvedValue({
+      directory: join(root, 'ws_1'),
+      workspaceHandle: 'handle-1',
+      workspaceRevision: 1,
+    })
+
+    await expect(service.createWorkspace(request(root))).rejects.toThrow(
+      'ecc workspace create failed: kind=error error=env_not_ready',
+    )
+    expect(await readdir(root)).toEqual(['project.json'])
+    // The forced retry fails at a later command too.
+    await expect(
+      service.createWorkspace(request(root, { commandId: 'command-2' })),
+    ).rejects.toThrow('ecc workspace create failed')
+    await service.validateWorkspaceCreate(validation(root))
+    failCreate = false
+    await service.createWorkspace(request(root, { commandId: 'command-3' }))
+    await service.createWorkspace(request(root, { commandId: 'command-4' }))
+
+    const rtlImports = commands.filter((args) => args[0] === 'rtl')
+    expect(
+      rtlImports.map((args) => [commandProject(args) === root, ...args.slice(6)]),
+    ).toEqual([
+      [true, '--plain'],
+      [true, '--plain', '--force'],
+      [false, '--plain', '--force'],
+      [true, '--plain', '--force'],
+      [true, '--plain'],
+    ])
+  })
+
+  it('does not retry with --force when the RTL import itself failed', async () => {
+    const root = await existingProject()
+    let failImport = true
+    const commands = mockCli((args) => {
+      if (args[0] === 'rtl' && failImport) {
+        return new EccCliCommandError(1, '', 'kind=error error=rtl_target_exists\n')
+      }
+      return ''
+    })
+    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+    vi.spyOn(service, 'openWorkspace').mockResolvedValue({
+      directory: join(root, 'ws_1'),
+      workspaceHandle: 'handle-1',
+      workspaceRevision: 1,
+    })
+
+    await expect(service.createWorkspace(request(root))).rejects.toThrow(
+      'ecc rtl import failed',
+    )
+    failImport = false
+    await service.createWorkspace(request(root, { commandId: 'command-2' }))
+
+    expect(
+      commands
+        .filter((args) => args[0] === 'rtl')
+        .map((args) => args.includes('--force')),
+    ).toEqual([false, false])
+  })
+})
