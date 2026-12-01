@@ -263,13 +263,13 @@ const layoutTitle = computed(() => {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: var(--flow-step-width, 180px);
-  height: var(--flow-step-height, 188px);
+  width: var(--flow-step-width, 168px);
+  height: var(--flow-step-height, 174px);
   border: 1px solid var(--step-frame-color);
   border-radius: 8px;
   background: var(--step-surface);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
   contain: layout style;
   box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 5%, transparent);
@@ -340,15 +340,15 @@ const layoutTitle = computed(() => {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-height: 0;
-  padding: 10px 10px 7px;
+  padding: 8px 8px 5px;
 }
 
 .step-header {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 
@@ -357,9 +357,9 @@ const layoutTitle = computed(() => {
   overflow: hidden;
   padding: 0;
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: 16px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.18;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -369,7 +369,7 @@ const layoutTitle = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -378,9 +378,9 @@ const layoutTitle = computed(() => {
   overflow: hidden;
   color: var(--text-secondary);
   font:
-    500 10px/1.15 ui-monospace,
+    500 12px/1.15 ui-monospace,
     monospace;
-  opacity: 0.8;
+  opacity: 0.9;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -399,11 +399,11 @@ const layoutTitle = computed(() => {
   gap: 3px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--step-status-color) 11%, transparent);
+  background: color-mix(in srgb, var(--step-status-color) 14%, transparent);
   color: var(--step-status-color);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.15;
   white-space: nowrap;
 }
 .step-state:hover:not(:disabled) {
@@ -413,7 +413,7 @@ const layoutTitle = computed(() => {
   opacity: 1;
 }
 .step-execution-state {
-  max-width: 62px;
+  max-width: 82px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -441,8 +441,8 @@ const layoutTitle = computed(() => {
   border-radius: 4px;
   background: color-mix(in srgb, var(--danger-color) 9%, transparent);
   color: var(--danger-color);
-  font-size: 10px;
-  line-height: 1.25;
+  font-size: 12px;
+  line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -454,7 +454,7 @@ const layoutTitle = computed(() => {
   align-self: center;
   align-items: center;
   justify-content: center;
-  min-height: 52px;
+  min-height: 40px;
   max-width: 100%;
   overflow: hidden;
   border-radius: 5px;
@@ -500,10 +500,11 @@ const layoutTitle = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
   margin: 0;
-  font-size: 10.5px;
-  line-height: 1.2;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.18;
 }
 .step-metrics > div {
   min-width: 0;
@@ -511,15 +512,15 @@ const layoutTitle = computed(() => {
 .step-metrics dd {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   margin: 0;
-  color: var(--text-secondary);
+  color: color-mix(in srgb, var(--text-primary) 78%, var(--text-secondary));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .step-metrics dd i {
-  font-size: 11px;
-  opacity: 0.72;
+  font-size: 12.5px;
+  opacity: 0.78;
 }
 
 .flow-step-card:not(.has-layout) .step-telemetry {
@@ -527,7 +528,7 @@ const layoutTitle = computed(() => {
   gap: 8px;
 }
 .flow-step-card:not(.has-layout) .step-metrics {
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .step-runtime-bar {
@@ -547,15 +548,15 @@ const layoutTitle = computed(() => {
   align-items: center;
   gap: 5px;
   width: 100%;
-  padding: 6px 10px;
+  padding: 5px 8px;
   border-top: 1px solid
-    color-mix(in srgb, var(--step-check-color) 16%, var(--border-color));
+    color-mix(in srgb, var(--step-check-color) 20%, var(--border-color));
   border-radius: 0 0 7px 7px;
-  background: color-mix(in srgb, var(--step-check-color) 5%, var(--step-surface));
-  color: var(--text-secondary);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1.1;
+  background: color-mix(in srgb, var(--step-check-color) 8%, var(--step-surface));
+  color: color-mix(in srgb, var(--text-primary) 82%, var(--text-secondary));
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.15;
   text-align: left;
   transition: background-color var(--motion-duration-instant) var(--motion-ease-standard);
 }
@@ -565,7 +566,7 @@ const layoutTitle = computed(() => {
 }
 .step-checklist i:first-child {
   color: var(--step-check-color);
-  font-size: 12px;
+  font-size: 14.5px;
 }
 .step-checklist-label {
   flex: 1;
@@ -604,13 +605,24 @@ button:focus-visible {
   [data-status='failed']
 ) {
   --step-rail-color: var(--step-status-color);
+  --step-frame-color: color-mix(
+    in srgb,
+    var(--step-status-color) 36%,
+    var(--border-color)
+  );
+  --step-surface: color-mix(in srgb, var(--step-status-color) 9%, var(--bg-primary));
 }
 .flow-step-card:is(
   [data-status='running'],
   [data-status='warning'],
   [data-status='failed']
 ) {
-  --step-surface: color-mix(in srgb, var(--step-rail-color) 4%, var(--bg-primary));
+  --step-frame-color: color-mix(
+    in srgb,
+    var(--step-status-color) 42%,
+    var(--border-color)
+  );
+  --step-surface: color-mix(in srgb, var(--step-status-color) 10%, var(--bg-primary));
 }
 .flow-step-card[data-status='succeeded'] {
   --step-status-color: var(--success-color);

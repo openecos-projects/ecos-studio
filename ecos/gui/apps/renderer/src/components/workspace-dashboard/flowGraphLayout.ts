@@ -1,7 +1,7 @@
 import type { FlowTopology } from './flowTopology'
 
-export const FLOW_CARD = { width: 180, height: 188 } as const
-export const FLOW_GAP = { x: 46, y: 26 } as const
+export const FLOW_CARD = { width: 168, height: 174 } as const
+export const FLOW_GAP = { x: 24, y: 16 } as const
 const PADDING = 16
 
 export function flowGraphLayout(topology: FlowTopology) {

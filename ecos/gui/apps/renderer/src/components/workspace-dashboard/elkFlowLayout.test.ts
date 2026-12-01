@@ -114,6 +114,81 @@ describe('ELK flow layout', () => {
     )
   })
 
+  it('centers the linear PNR spine vertically beside the parallel checker fan-out', async () => {
+    const pnrIds = [
+      'synthesis',
+      'pre_floorplan',
+      'macro_placement',
+      'post_floorplan',
+      'preplace',
+      'placement',
+      'diff_sizing',
+      'cts',
+      'legalization',
+      'timing_optimization',
+      'routing',
+      'filler',
+    ]
+    const fullRtl2Gds: TopologyStep[] = [
+      ...pnrIds.map(
+        (id, index): TopologyStep => ({
+          id,
+          stage: index + 1,
+          category: 'PNR',
+          designSource: index === 0 ? null : pnrIds[index - 1],
+        }),
+      ),
+      { id: 'lvs', stage: 13, category: 'CHECKER', designSource: 'filler' },
+      { id: 'drc', stage: 13, category: 'CHECKER', designSource: 'filler' },
+      { id: 'antenna_check', stage: 13, category: 'CHECKER', designSource: 'filler' },
+      { id: 'post_route_lec', stage: 13, category: 'CHECKER', designSource: 'filler' },
+      { id: 'rcx', stage: 13, category: 'CHECKER', designSource: 'filler' },
+      {
+        id: 'sta',
+        stage: 14,
+        category: 'CHECKER',
+        designSource: 'filler',
+        inputProducers: { filled: 'filler', parasitics: 'rcx' },
+      },
+      {
+        id: 'power_analysis',
+        stage: 14,
+        category: 'CHECKER',
+        designSource: 'filler',
+        inputProducers: { filled: 'filler', parasitics: 'rcx' },
+      },
+      {
+        id: 'emir',
+        stage: 15,
+        category: 'CHECKER',
+        designSource: 'filler',
+        inputProducers: {
+          filled: 'filler',
+          parasitics: 'rcx',
+          power: 'power_analysis',
+        },
+      },
+      {
+        id: 'harden',
+        stage: 16,
+        category: 'PNR',
+        designSource: 'filler',
+        inputProducers: { filled: 'filler', parasitics: 'rcx' },
+      },
+    ]
+
+    const { nodes, edges, width, height } = await computeElkFlowLayout(fullRtl2Gds)
+    const byId = new Map(nodes.map((node) => [node.id, node]))
+
+    expect(byId.get('synthesis')!.y).toBe(byId.get('filler')!.y)
+    // Keep the linear PNR spine centered near the middle checker rather than sunk to RCX.
+    expect(byId.get('filler')!.y).toBeGreaterThan(byId.get('lvs')!.y)
+    expect(byId.get('filler')!.y).toBeLessThan(byId.get('rcx')!.y)
+    expect(width).toBeLessThan(3400)
+    expect(height).toBeLessThan(1100)
+    for (const edge of edges) assertOrthogonalPath(edge.path)
+  })
+
   it('returns empty dimensions and geometry for an empty flow', async () => {
     const empty = { nodes: [], edges: [], groups: [], width: 0, height: 0 }
     expect(createFallbackFlowLayout([])).toEqual(empty)

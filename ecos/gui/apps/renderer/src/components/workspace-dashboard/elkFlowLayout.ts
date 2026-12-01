@@ -132,7 +132,7 @@ export async function computeElkFlowLayout(
       'elk.algorithm': 'layered',
       'elk.direction': 'RIGHT',
       'elk.edgeRouting': 'ORTHOGONAL',
-      'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+      'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
       'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
       'elk.spacing.nodeNode': String(FLOW_GAP.y),
       'elk.layered.spacing.nodeNodeBetweenLayers': String(FLOW_GAP.x),

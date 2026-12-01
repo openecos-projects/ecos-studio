@@ -65,21 +65,22 @@ const {
   align-items: center;
   justify-content: space-between;
   box-sizing: border-box;
-  width: var(--flow-step-width, 180px);
-  height: var(--flow-step-height, 188px);
-  padding: 11px 10px 9px;
+  width: var(--flow-step-width, 168px);
+  height: var(--flow-step-height, 174px);
+  padding: 9px 8px 8px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--signoff-surface);
   color: var(--text-primary);
-  font-size: 10.5px;
+  font-size: 12px;
   text-align: center;
   box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 5%, transparent);
 }
 .flow-signoff-card.is-eligible {
   --signoff-color: var(--success-color);
   --signoff-rail-color: var(--success-color);
-  --signoff-surface: color-mix(in srgb, var(--success-color) 4%, var(--bg-primary));
+  --signoff-surface: color-mix(in srgb, var(--success-color) 9%, var(--bg-primary));
+  border-color: color-mix(in srgb, var(--success-color) 36%, var(--border-color));
 }
 .flow-signoff-card.is-lineage-downstream {
   --signoff-port-color: var(--accent-color);
@@ -106,7 +107,7 @@ const {
 }
 header {
   align-self: flex-start;
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 700;
   line-height: 1.15;
 }
@@ -114,28 +115,32 @@ header {
   display: grid;
   place-items: center;
   box-sizing: border-box;
-  width: 42px;
-  height: 42px;
+  width: 34px;
+  height: 34px;
   border: 1px solid color-mix(in srgb, var(--signoff-color) 32%, var(--border-color));
   border-radius: 50%;
   background: color-mix(in srgb, var(--signoff-color) 8%, var(--bg-primary));
   color: var(--signoff-color);
-  font-size: 23px;
+  font-size: 19px;
   line-height: 1;
 }
 strong {
-  font-size: 11px;
+  font-size: 13.5px;
 }
 p {
   margin: 0;
   color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.2;
 }
 button {
   border: 1px solid var(--border-color);
   border-radius: 4px;
-  padding: 5px;
+  padding: 4px 10px;
   background: var(--bg-primary);
   color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
 }
 button:hover:not(:disabled) {

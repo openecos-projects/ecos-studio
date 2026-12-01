@@ -35,6 +35,7 @@ vi.mock('@/composables/useHomeSnapshots', () => ({
 vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => state.session,
 }))
+import { FLOW_CARD } from './flowGraphLayout'
 import WorkspaceFlowDashboard from './WorkspaceFlowDashboard.vue'
 
 describe('workspace flow diagram', () => {
@@ -710,8 +711,12 @@ describe('workspace flow diagram', () => {
     const step = (id: string) => wrapper.get<HTMLElement>(`[data-step="${id}"]`)
     function expectCentered(id: string) {
       const node = step(id).element
-      const x = parseFloat(canvas.style.left) + (parseFloat(node.style.left) + 90) * zoom
-      const y = parseFloat(canvas.style.top) + (parseFloat(node.style.top) + 94) * zoom
+      const x =
+        parseFloat(canvas.style.left) +
+        (parseFloat(node.style.left) + FLOW_CARD.width / 2) * zoom
+      const y =
+        parseFloat(canvas.style.top) +
+        (parseFloat(node.style.top) + FLOW_CARD.height / 2) * zoom
       expect(viewport.scrollLeft).toBeCloseTo(Math.max(0, x - viewport.clientWidth / 2))
       expect(viewport.scrollTop).toBeCloseTo(Math.max(0, y - viewport.clientHeight / 2))
     }

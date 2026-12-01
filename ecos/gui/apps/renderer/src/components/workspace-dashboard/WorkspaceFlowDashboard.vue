@@ -835,17 +835,23 @@ output {
 .flow-parallel-group {
   position: absolute;
   box-sizing: border-box;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border: 1px dashed color-mix(in srgb, var(--border-color) 65%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-secondary) 2.5%, transparent);
   pointer-events: none;
 }
 .flow-parallel-group span {
   position: absolute;
   top: 2px;
-  left: 5px;
+  left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg-primary) 92%, transparent);
   color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 16px;
+  opacity: 0.9;
   white-space: nowrap;
 }
 .flow-execution-summary {
