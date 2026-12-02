@@ -20,7 +20,7 @@ const state = vi.hoisted(() => ({
           },
         },
         flow: {
-          status: 'ready' as const,
+          status: 'ready' as 'ready' | 'partial' | 'unavailable',
           issues: [],
           data: {
             steps: [
@@ -28,7 +28,7 @@ const state = vi.hoisted(() => ({
                 name: 'Synthesis',
                 order: 0,
                 state: 'not-started' as const,
-                stepId: 'Synthesis',
+                stepId: 'synthesis',
               },
               {
                 name: 'Floorplan',
@@ -42,12 +42,17 @@ const state = vi.hoisted(() => ({
                 state: 'not-started' as const,
                 stepId: 'fixFanout',
               },
-              { name: 'place', order: 3, state: 'not-started' as const, stepId: 'place' },
+              {
+                name: 'place',
+                order: 3,
+                state: 'not-started' as const,
+                stepId: 'placement',
+              },
             ],
           },
         },
       },
-      status: 'ready' as const,
+      status: 'ready' as 'idle' | 'loading' | 'refreshing' | 'ready' | 'stale' | 'error',
     },
     refresh: vi.fn(),
   },
@@ -99,7 +104,26 @@ describe('useBackendFlowStages runtime projection', () => {
     state.currentProject = ref({ path: '/project/ws-a' })
     state.backendRuntimeEvents = ref([])
     state.operation = null
+    state.session.projection.status = 'ready'
+    state.session.projection.data.flow.status = 'ready'
     clearBackendOptimisticRun()
+  })
+
+  it.each(['idle', 'loading', 'refreshing', 'error', 'stale'] as const)(
+    'reports flow state as unavailable while the overview is %s',
+    (status) => {
+      state.session.projection.status = status
+      expect(useBackendFlowStages().flowProjectionAvailable.value).toBe(false)
+    },
+  )
+
+  it.each([
+    ['ready', true],
+    ['partial', true],
+    ['unavailable', false],
+  ] as const)('reports availability for a %s flow section', (status, available) => {
+    state.session.projection.data.flow.status = status
+    expect(useBackendFlowStages().flowProjectionAvailable.value).toBe(available)
   })
 
   it('lets a real step-start event replace the optimistic first step', () => {
@@ -107,6 +131,12 @@ describe('useBackendFlowStages runtime projection', () => {
     expect(flow.dynamicFlowStages.value.map((step) => step.label)).not.toContain(
       'fixFanout',
     )
+    expect(
+      flow.dynamicFlowStages.value.find(({ path }) => path === 'place'),
+    ).toMatchObject({
+      path: 'place',
+      stepId: 'placement',
+    })
     flow.setFirstRunStepOngoing()
     expect(
       flow.dynamicFlowStages.value.filter((step) => step.state === 'Ongoing'),
@@ -175,6 +205,7 @@ describe('useBackendFlowStages runtime projection', () => {
   })
 
   it('uses the global Operation projection when route-local events are absent', () => {
+    state.session.projection.data.flow.status = 'unavailable'
     state.operation = {
       cancelRequested: false,
       createdAt: 1,
@@ -215,6 +246,7 @@ describe('useBackendFlowStages runtime projection', () => {
 
     const flow = useBackendFlowStages()
 
+    expect(flow.flowProjectionAvailable.value).toBe(true)
     expect(
       flow.dynamicFlowStages.value.filter((step) => step.state === 'Ongoing'),
     ).toEqual([expect.objectContaining({ label: 'Place', tool: 'openroad' })])

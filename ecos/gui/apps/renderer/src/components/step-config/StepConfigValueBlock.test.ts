@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { useI18n } from '@/i18n'
 import PrimeVue from 'primevue/config'
 import GenericStepConfigView from './GenericStepConfigView.vue'
 import StepConfigValueBlock from './StepConfigValueBlock.vue'
@@ -148,4 +149,234 @@ describe('StepConfigValueBlock', () => {
 
     expect((wrapper.find('input').element as HTMLInputElement).value).toBe('0.000025')
   })
+})
+
+describe('schema-driven parameter controls', () => {
+  it('shows human titles, hides filtered keys without mutating the draft, and resets exact defaults', async () => {
+    const param = 'place.target_density'
+    const modelValue = { [param]: 1.3, other: true }
+    const wrapper = mount(StepConfigValueBlock, {
+      props: {
+        modelValue,
+        visibleKeys: new Set([param]),
+        highlightedKey: param,
+        parameterMeta: {
+          [param]: { param, unit: 'ratio', hasDefault: true, defaultValue: 0.5 },
+        },
+      },
+      global: { stubs: primevueStubs },
+    })
+    expect(wrapper.get('.sc-pro-subpanel__title').text()).toBe('Target Density')
+    expect(wrapper.findAll('[data-parameter-key]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('Modified')
+    expect(wrapper.get('[role="status"]').text()).toContain('[0.1, 0.95]')
+    const reset = wrapper.get('button[title="Reset to default (0.5)"]')
+    await reset.trigger('click')
+    const resetValue = { [param]: 0.5, other: true }
+    expect(wrapper.emitted('update:modelValue')).toEqual([[resetValue]])
+    await wrapper.setProps({ modelValue: resetValue })
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  })
+
+  it('sets a nullable value, then clears it and disables mutation in readonly mode', async () => {
+    const path = 'cts.fanout'
+    const props = {
+      modelValue: null,
+      path,
+      parameterMeta: {
+        [path]: {
+          param: path,
+          type: 'optional[int]',
+          hasDefault: true,
+          defaultValue: null,
+          committedValue: null,
+        },
+      },
+    }
+    const wrapper = mount(StepConfigValueBlock, {
+      props: { ...props, 'onUpdate:modelValue': () => {} },
+      global: { stubs: primevueStubs },
+    })
+    expect(wrapper.get('.sc-field span').text()).toBe('Unset')
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[0]])
+    await wrapper.setProps({ modelValue: 0 })
+    expect(wrapper.get('input').attributes('data-step')).toBe('1')
+    expect(wrapper.get('button').text()).toBe('Clear (null)')
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[0], [null]])
+    await wrapper.setProps({ modelValue: null, readonly: true })
+    expect(wrapper.find('button').exists()).toBe(false)
+  })
+
+  it('preserves legacy enum options and writes selected values without coercion', async () => {
+    const path = 'route.top_layer'
+    const wrapper = mount(StepConfigValueBlock, {
+      props: {
+        modelValue: 'Legacy',
+        path,
+        parameterMeta: {
+          [path]: {
+            param: path,
+            hasDefault: false,
+            defaultValue: undefined,
+            choices: [3, '3', false],
+          },
+        },
+        'onUpdate:modelValue': () => {},
+      },
+    })
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
+      'Legacy',
+      '3',
+      '3',
+      'false',
+    ])
+    await wrapper.get('select').setValue('1')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[3]])
+    await wrapper.get('select').setValue('2')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[3], ['3']])
+  })
+
+  it('labels pair coordinates and keeps both positions fixed', () => {
+    const wrapper = mountBlock([0, 0], {
+      path: 'floorplan.core_margin',
+      parameterTypes: { 'floorplan.core_margin': 'tuple[float, int]' },
+    })
+    expect(wrapper.findAll('label').map((label) => label.text())).toEqual([
+      'Horizontal',
+      'Vertical',
+    ])
+    expect(
+      wrapper.findAll('input').map((input) => input.attributes('data-step')),
+    ).toEqual(['0.01', '1'])
+    expect(wrapper.find('button').exists()).toBe(false)
+  })
+})
+
+it('repairs a malformed persisted pair only when requested', async () => {
+  const path = 'floorplan.core_margin'
+  const wrapper = mount(StepConfigValueBlock, {
+    props: {
+      path,
+      modelValue: [2],
+      parameterMeta: {
+        [path]: {
+          param: path,
+          type: 'tuple[int, int]',
+          hasDefault: true,
+          defaultValue: [0, 4],
+        },
+      },
+      'onUpdate:modelValue': () => {},
+    },
+    global: { stubs: primevueStubs },
+  })
+  expect(JSON.parse(wrapper.get('pre').text())).toEqual([2])
+  expect(wrapper.get('button').text()).toBe('Repair to 2-value pair')
+  await wrapper.get('button').trigger('click')
+  expect(wrapper.emitted('update:modelValue')).toEqual([[[2, 4]]])
+})
+
+it('does not offer Clear when unsetting would restore a non-null default', () => {
+  const path = 'place.example'
+  const wrapper = mount(StepConfigValueBlock, {
+    props: {
+      path,
+      modelValue: 2,
+      parameterMeta: {
+        [path]: {
+          param: path,
+          type: 'optional[float]',
+          hasDefault: true,
+          defaultValue: 1,
+        },
+      },
+    },
+    global: { stubs: primevueStubs },
+  })
+  expect(wrapper.find('button').exists()).toBe(false)
+})
+
+it.each([
+  ['base', 'Inherited value'],
+  ['project', 'Inherited from project'],
+  ['pdk', 'Inherited from PDK'],
+  ['workspace', 'Remove workspace override'],
+])('labels a nullable value supplied by %s', async (source, label) => {
+  const param = 'place.example'
+  const wrapper = mount(StepConfigValueBlock, {
+    props: {
+      modelValue: { [param]: 2 },
+      parameterMeta: {
+        [param]: {
+          param,
+          type: 'optional[int]',
+          hasDefault: true,
+          defaultValue: null,
+          committedValue: 2,
+          source,
+          choices: [null, 2, 3],
+        },
+      },
+    },
+    global: { stubs: primevueStubs },
+  })
+  expect(wrapper.text()).toContain(label)
+  expect(wrapper.findAll('option').map((option) => option.text())).toEqual(['2', '3'])
+  expect(wrapper.find('button[title^="Reset to default"]').exists()).toBe(false)
+  if (source === 'workspace') {
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[{ [param]: null }]])
+    await wrapper.setProps({ modelValue: { [param]: null } })
+    expect(wrapper.get('.sc-field span').text()).toBe('Remove workspace override')
+    try {
+      useI18n().setLocale('zh-CN')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('.sc-field span').text()).toBe('移除工作区覆盖')
+    } finally {
+      useI18n().setLocale('en')
+    }
+  } else {
+    expect(wrapper.find('button').exists()).toBe(false)
+  }
+})
+
+it('updates populated parameter headings when the locale changes and retains canonical keys', async () => {
+  const wrapper = mount(GenericStepConfigView, {
+    props: {
+      modelValue: {
+        'place.target_density': 0.5,
+        'route.top_layer': 'MET4',
+        'place.stop_overflow': 0.1,
+        'place.routability_opt_flag': true,
+        'floorplan.die_builder.die_util.utilization': 0.5,
+        'floorplan.die_builder.die_util.aspect_ratio': 1,
+      },
+    },
+    global: { stubs: primevueStubs },
+  })
+  expect(wrapper.text()).toContain('Target Density')
+  try {
+    useI18n().setLocale('zh-CN')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('目标密度')
+    expect(wrapper.text()).toContain('最高布线层')
+    expect(
+      wrapper
+        .get('[data-parameter-key="place.stop_overflow"] .sc-pro-subpanel__title')
+        .text(),
+    ).toBe('目标溢出量')
+    expect(
+      wrapper
+        .get('[data-parameter-key="place.routability_opt_flag"] .sc-pro-subpanel__title')
+        .text(),
+    ).toBe('可布线性优化')
+    expect(wrapper.text()).toContain(useI18n().t('stepConfigTitleCoreUtil'))
+    expect(wrapper.text()).toContain(useI18n().t('stepConfigTitleAspectRatio'))
+    expect(wrapper.text()).toContain('place.target_density')
+    expect(wrapper.text()).toContain('route.top_layer')
+  } finally {
+    useI18n().setLocale('en')
+  }
 })

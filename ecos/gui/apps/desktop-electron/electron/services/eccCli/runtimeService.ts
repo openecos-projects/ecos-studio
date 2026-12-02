@@ -82,6 +82,7 @@ import {
   readLegacyProjectManifest,
 } from './legacyMigration'
 import {
+  assertEccCliPlatformSupported,
   EccCliCommandError,
   EccCliProcess,
   type EccCliProcessOptions,
@@ -108,6 +109,12 @@ import {
   watchWorkspaceOperationFiles,
   type WorkspaceOperationFileWatcher,
 } from './workspaceFileWatcher'
+import {
+  hasWorkspaceConfigurationTransaction,
+  withWorkspaceConfigurationReadLock,
+} from './workspaceReadLock'
+
+export { assertEccCliPlatformSupported } from './cliProcess'
 
 const HANDSHAKE_TIMEOUT_MS = 30_000
 const WATCH_DEBOUNCE_MS = 75
@@ -135,6 +142,14 @@ interface TrackedOperation {
 
 export interface EccCliRuntimeServiceOptions extends EccCliProcessOptions {
   runtimeId?: string | (() => string)
+  withWorkspaceReadLock?: typeof withWorkspaceConfigurationReadLock
+  readLockTimeoutSeconds?: number
+}
+
+interface WorkspaceStepConfigurationRecovery {
+  needsRecovery: true
+  canonicalStep: string
+  workspaceId: string
 }
 
 export class EccCliRuntimeService {
@@ -986,28 +1001,29 @@ export class EccCliRuntimeService {
     if (!Object.keys(request.configuration.parameters).length) {
       return updateResult(session)
     }
-    await this.applyWorkspaceParameters(
+    const committedRevision = await this.applyWorkspaceParameters(
       session,
       request.configuration.parameters,
       request.expectedWorkspaceRevision,
       request.commandId,
     )
-    return updateResult(session)
+    return updateResult(session, committedRevision)
   }
 
   async updateWorkspaceStepConfiguration(
     request: EccWorkspaceStepConfigurationUpdateRequest,
   ): Promise<EccWorkspaceUpdateResult> {
     const session = this.requireSession(request.workspaceHandle)
-    await this.applyWorkspaceParameters(
+    const committedRevision = await this.applyWorkspaceParameters(
       session,
       request.parameters,
       request.expectedWorkspaceRevision,
       request.commandId,
       request.stepId,
       request.commitStepOutput === true,
+      request.unsetParameters,
     )
-    return updateResult(session)
+    return updateResult(session, committedRevision)
   }
 
   async importMacroPlacements(request: {
@@ -1044,15 +1060,11 @@ export class EccCliRuntimeService {
     request: EccWorkspaceStepConfigurationReadRequest,
   ): Promise<EccWorkspaceStepConfigurationReadResult> {
     const session = this.requireSession(request.workspaceHandle)
-    const snapshot = await readPersistedEngineeringSnapshot(
-      session.directory,
-      session.workspaceId,
-    )
     return await this.readWorkspaceStepConfigurationFromCli(
       session.projectRoot,
-      session.workspaceId,
+      session.directory,
       request.step,
-      snapshot,
+      session.workspaceId,
     )
   }
 
@@ -1060,35 +1072,109 @@ export class EccCliRuntimeService {
     directory: string,
     step: string,
   ): Promise<EccWorkspaceStepConfigurationReadResult> {
-    const snapshot = await readPersistedEngineeringSnapshot(directory)
-    const project = await discoverProject(directory)
+    const project = await this.discoverProject(directory)
     if (!project) throw new Error('Workspace project could not be discovered.')
+    const manifest = await readProjectManifest(project.projectRoot)
+    const declared = await declaredWorkspaceForDirectory(manifest, directory)
+    if (!declared) {
+      throw new Error('Project Manifest does not declare this Workspace.')
+    }
     return await this.readWorkspaceStepConfigurationFromCli(
       project.projectRoot,
-      snapshot.workspaceId,
+      declared.directory,
       step,
-      snapshot,
+      declared.entry.workspace_id,
     )
   }
 
   private async readWorkspaceStepConfigurationFromCli(
     projectRoot: string,
-    workspaceId: string,
+    directory: string,
     step: string,
-    snapshot: EccEngineeringSnapshot,
+    expectedWorkspaceId: string,
   ): Promise<EccWorkspaceStepConfigurationReadResult> {
-    const steps = snapshot.flow.steps
-    const resolved = Array.isArray(steps)
-      ? steps.find(
-          (entry) =>
-            isRecord(entry) &&
-            typeof entry.name === 'string' &&
-            eccFlowStepKey(entry.name) === eccFlowStepKey(step),
-        )
-      : undefined
-    const canonicalStep =
-      isRecord(resolved) && typeof resolved.name === 'string' ? resolved.name : step
-    const result = await this.cli.run(
+    const withWorkspaceReadLock =
+      this.options.withWorkspaceReadLock ?? withWorkspaceConfigurationReadLock
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await withWorkspaceReadLock<
+        | EccWorkspaceStepConfigurationReadResult
+        | WorkspaceStepConfigurationRecovery
+        | null
+      >(
+        directory,
+        async (resolvedDir) => {
+          const needsRecovery = hasWorkspaceConfigurationTransaction(resolvedDir)
+          const before = await readPersistedEngineeringSnapshot(
+            resolvedDir,
+            expectedWorkspaceId,
+          )
+          if (before.workspaceId !== expectedWorkspaceId) {
+            throw new Error('ENGINEERING_WORKSPACE_ID_MISMATCH')
+          }
+          const canonicalStep = resolveWorkspaceParameterStep(step, before)
+          if (needsRecovery) {
+            return {
+              needsRecovery: true,
+              canonicalStep,
+              workspaceId: expectedWorkspaceId,
+            }
+          }
+
+          const stdout = await this.listWorkspaceStepParameters(
+            projectRoot,
+            canonicalStep,
+            expectedWorkspaceId,
+          )
+          if (hasWorkspaceConfigurationTransaction(resolvedDir)) return null
+          const after = await readPersistedEngineeringSnapshot(
+            resolvedDir,
+            expectedWorkspaceId,
+          )
+          if (
+            before.workspaceId !== after.workspaceId ||
+            before.workspaceRevision !== after.workspaceRevision
+          )
+            return null
+
+          const { parameters, stepId } = parseWorkspaceParameterRecords(stdout)
+          if (!stepId)
+            throw new Error('ECC workspace parameter records have no flow step.')
+          const scope = {
+            step: stepId,
+            stepId,
+            workspaceId: after.workspaceId,
+            workspaceRevision: after.workspaceRevision,
+          }
+          return parameters.length === 0
+            ? {
+                ...scope,
+                parameters: [],
+                reason: 'step_configuration_unavailable',
+                status: 'unavailable',
+              }
+            : { ...scope, parameters, status: 'available' }
+        },
+        { timeoutSeconds: this.options.readLockTimeoutSeconds },
+      )
+      if (!result) continue
+      if (!('needsRecovery' in result)) return result
+      // Loading an orphaned transaction takes ECC's exclusive configuration lock.
+      // Discard this output and retry the read with both shared locks held.
+      await this.listWorkspaceStepParameters(
+        projectRoot,
+        result.canonicalStep,
+        result.workspaceId,
+      )
+    }
+    throw new Error('Workspace revision changed while reading step parameters.')
+  }
+
+  private async listWorkspaceStepParameters(
+    projectRoot: string,
+    canonicalStep: string,
+    workspaceId: string,
+  ): Promise<string> {
+    const { stdout } = await this.cli.run(
       [
         'param',
         'list',
@@ -1103,29 +1189,7 @@ export class EccCliRuntimeService {
       ],
       { cwd: projectRoot },
     )
-    const projection = parseWorkspaceParameterRecords(result.stdout)
-    const parameters = projection.parameters
-    const stepId = projection.stepId
-    if (!stepId) throw new Error('ECC workspace parameter records have no flow step.')
-    if (parameters.length === 0) {
-      return {
-        parameters: [],
-        reason: 'step_configuration_unavailable',
-        status: 'unavailable',
-        step: stepId,
-        stepId,
-        workspaceId: snapshot.workspaceId,
-        workspaceRevision: snapshot.workspaceRevision,
-      }
-    }
-    return {
-      parameters,
-      status: 'available',
-      step: stepId,
-      stepId,
-      workspaceId: snapshot.workspaceId,
-      workspaceRevision: snapshot.workspaceRevision,
-    }
+    return stdout
   }
 
   async workspaceStepOutputs(
@@ -1904,7 +1968,8 @@ export class EccCliRuntimeService {
     commandId: string,
     step?: string,
     commitStepOutput = false,
-  ): Promise<void> {
+    unsetParameters: readonly string[] = [],
+  ): Promise<number> {
     const args = [
       'param',
       'apply',
@@ -1917,20 +1982,33 @@ export class EccCliRuntimeService {
       '--command-id',
       commandId,
       '--no-wait',
+      '--plain',
       ...(step ? ['--step', step] : []),
       ...(commitStepOutput ? ['--commit-step-output'] : []),
+      ...unsetParameters.flatMap((key) => ['--unset', key]),
       ...Object.entries(parameters).flatMap(([key, value]) => [
         '--set',
         `${key}=${encodeCliValue(value)}`,
       ]),
     ]
-    await this.runWorkspaceMutation(session, args)
+    return await this.runWorkspaceMutation(session, args)
   }
 
   private async runWorkspaceMutation(session: WorkspaceSession, args: string[]) {
     this.assertProjectWritable(session.projectRoot)
-    await this.cli.run(args, { cwd: session.projectRoot })
-    await this.refreshSessionRevision(session)
+    const { stdout } = await this.cli.run(args, { cwd: session.projectRoot })
+    if (args[0] !== 'param' || args[1] !== 'apply') {
+      await this.refreshSessionRevision(session)
+      return session.workspaceRevision
+    }
+    const receiptRevision = parseWorkspaceRevisionReceipt(stdout)
+    if (receiptRevision === undefined) {
+      throw new Error(
+        'ECC param apply did not return a committed Workspace Revision receipt.',
+      )
+    }
+    session.workspaceRevision = receiptRevision
+    return receiptRevision
   }
 
   private async refreshSessionRevision(session: WorkspaceSession) {
@@ -2076,11 +2154,36 @@ function sessionResult(session: WorkspaceSession): EccWorkspaceOpenResult {
   }
 }
 
-function updateResult(session: WorkspaceSession): EccWorkspaceUpdateResult {
+function parseWorkspaceRevisionReceipt(stdout: string): number | undefined {
+  const output = stdout.trim()
+  let revision: unknown
+  if (output.startsWith('{') || output.startsWith('[')) {
+    const parsed = parseJsonLiteral(output)
+    const record = (Array.isArray(parsed) ? parsed : [parsed]).find(
+      (item) => isRecord(item) && Object.hasOwn(item, 'workspace_revision'),
+    )
+    revision = record?.workspace_revision
+  } else {
+    // Plain receipts use key=value fields and can quote paths containing spaces.
+    const fields = output.matchAll(/(?:^|\s)([a-z_]+)=("(?:[^"\\]|\\.)*"|[^\s]*)/g)
+    const field = [...fields].find(([, key]) => key === 'workspace_revision')
+    if (field) revision = /^\d+$/.test(field[2]!) ? Number(field[2]) : NaN
+  }
+  if (revision === undefined) return undefined
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+    throw new Error('ECC param apply returned an invalid Workspace Revision.')
+  }
+  return revision
+}
+
+function updateResult(
+  session: WorkspaceSession,
+  workspaceRevision = session.workspaceRevision,
+): EccWorkspaceUpdateResult {
   return {
     directory: session.directory,
     workspaceId: session.workspaceId,
-    workspaceRevision: session.workspaceRevision,
+    workspaceRevision,
   }
 }
 
@@ -2241,6 +2344,22 @@ function buildCatalog(
     }
   })
   return { schemaVersion: 1, parameterCatalog, flowDefinitions }
+}
+
+function resolveWorkspaceParameterStep(
+  step: string,
+  snapshot: EccEngineeringSnapshot,
+): string {
+  const steps = snapshot.flow.steps
+  const resolved = Array.isArray(steps)
+    ? steps.find(
+        (entry) =>
+          isRecord(entry) &&
+          typeof entry.name === 'string' &&
+          eccFlowStepKey(entry.name) === eccFlowStepKey(step),
+      )
+    : undefined
+  return isRecord(resolved) && typeof resolved.name === 'string' ? resolved.name : step
 }
 
 function parseWorkspaceParameterRecords(output: string): {
@@ -2915,21 +3034,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function codedError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code })
-}
-
-/**
- * The CLI contract 1 process identity (pidfd, signals, detached lifecycle)
- * is Linux-only; every other platform must fail closed before any backend
- * ECC operation (gui_in_cli.md §12.4, extend_cli.md §16/§21.4).
- */
-export function assertEccCliPlatformSupported(
-  platform: NodeJS.Platform = process.platform,
-): void {
-  if (platform === 'linux') return
-  throw codedError(
-    `ECC CLI backend is only supported on Linux, not on ${platform}.`,
-    'ECC_CLI_PLATFORM_UNSUPPORTED',
-  )
 }
 
 function now(): number {

@@ -5,6 +5,21 @@ import { dirname } from 'node:path'
 
 const DEFAULT_OUTPUT_LIMIT = 4 * 1024 * 1024
 
+/**
+ * The CLI contract 1 process identity (pidfd, signals, detached lifecycle)
+ * is Linux-only; every other platform must fail closed before any backend
+ * ECC operation (gui_in_cli.md §12.4, extend_cli.md §16/§21.4).
+ */
+export function assertEccCliPlatformSupported(
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform === 'linux') return
+  throw Object.assign(
+    new Error(`ECC CLI backend is only supported on Linux, not on ${platform}.`),
+    { code: 'ECC_CLI_PLATFORM_UNSUPPORTED' },
+  )
+}
+
 export interface EccCliLaunch {
   args?: string[]
   command: string

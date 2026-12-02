@@ -48,6 +48,7 @@ export enum StepEnum {
   POST_FLOORPLAN = 'postFloorplan',
   PREPLACE = 'preplace',
   PLACEMENT = 'place',
+  DIFF_OPT = 'diff_opt',
   DIFF_SIZING = 'diff_sizing',
   CTS = 'CTS',
   TIMING_OPT = 'Timing optimization',
@@ -159,6 +160,13 @@ export const STEP_METADATA: Record<string, StepMetadata> = {
     icon: 'ri-focus-2-line',
     path: StepEnum.PLACEMENT,
     showInSidebar: true,
+    group: 'run',
+  },
+  [StepEnum.DIFF_OPT]: {
+    label: 'Diff Optimization',
+    icon: 'ri-focus-2-line',
+    path: StepEnum.DIFF_OPT,
+    showInSidebar: false,
     group: 'run',
   },
   [StepEnum.DIFF_SIZING.toLowerCase()]: {
@@ -367,11 +375,16 @@ export function sameFlowStepName(left: string, right: string): boolean {
  * config on `preFloorplan` rather than a `Floorplan` step.
  */
 export function catalogAppliesToFlowStep(appliesTo: string, stepPath: string): boolean {
-  if (sameFlowStepName(appliesTo, stepPath)) return true
-  return (
-    sameFlowStepName(appliesTo, StepEnum.FLOORPLAN) &&
-    sameFlowStepName(stepPath, StepEnum.PRE_FLOORPLAN)
-  )
+  return appliesTo
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .some(
+      (target) =>
+        sameFlowStepName(target, stepPath) ||
+        (sameFlowStepName(target, StepEnum.FLOORPLAN) &&
+          sameFlowStepName(stepPath, StepEnum.PRE_FLOORPLAN)),
+    )
 }
 
 const STEP_TOOL_LABELS: Record<string, string> = {

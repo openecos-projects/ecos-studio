@@ -210,6 +210,7 @@
           ref="stepConfigDialogRef"
           :initial-step="initialStepConfig"
           :initial-step-request="stepConfigDialogRequestCount"
+          @close="showStepConfigDialog = false"
         />
       </div>
     </Dialog>

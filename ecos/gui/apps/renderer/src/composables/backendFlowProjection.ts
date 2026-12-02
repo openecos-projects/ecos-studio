@@ -1,3 +1,4 @@
+import { eccFlowStepKey } from '@ecos-studio/shared'
 import type {
   DesignRuntimeEvent,
   EccRuntimeStepSnapshot,
@@ -40,10 +41,6 @@ function normalizeState(value: unknown, fallback: FlowStepState): FlowStepState 
     default:
       return fallback
   }
-}
-
-function stepKey(value: string): string {
-  return value.trim().toLowerCase()
 }
 
 function checklistStatusValue(
@@ -163,9 +160,11 @@ export function projectBackendFlowSteps(
         if (step.state === 'running') step.state = 'not-started'
       }
     }
-    const key = stepKey(stepName)
+    const key = eccFlowStepKey(stepName)
     let step = steps.find(
-      (candidate) => stepKey(candidate.stepId) === key || stepKey(candidate.name) === key,
+      (candidate) =>
+        eccFlowStepKey(candidate.stepId) === key ||
+        eccFlowStepKey(candidate.name) === key,
     )
     if (!step) {
       step = {

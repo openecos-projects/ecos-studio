@@ -112,7 +112,7 @@ describe('flow step registry', () => {
       'postFloorplan',
     ])
     expect(flowStepDefinition('Place')).toMatchObject({
-      eccNames: ['preplace', 'place', 'diff_sizing'],
+      eccNames: ['preplace', 'place', 'diff_opt', 'diff_sizing'],
       qorProducerEccNames: ['place', 'preplace', 'diff_sizing'],
       layoutEccNames: ['place'],
     })
@@ -163,6 +163,7 @@ describe('parseProjectManifestFlowStep', () => {
     expect(parseProjectManifestFlowStep('emir')).toBe('EMIR')
     expect(parseProjectManifestFlowStep('postRouteLec')).toBe('Post-route LEC')
     expect(parseProjectManifestFlowStep('preplace')).toBe('Place')
+    expect(parseProjectManifestFlowStep('diff_opt')).toBe('Place')
     expect(parseProjectManifestFlowStep('diff_sizing')).toBe('Place')
   })
 
