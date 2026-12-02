@@ -356,18 +356,18 @@ impl crate::replay::ReplayApp {
         let Some(state) = &self.view3d.state else {
             return;
         };
+        let mut slice = crate::slice3d::Slice3d::default();
+        if !self.view3d.auto_layers {
+            slice.z.set_max(self.view3d.z_cut);
+        }
+        let slice = slice.bounds(Default::default(), scene.metadata.height() * camera.z_scale);
         let mut uniform = CanvasUniform3d::from_camera(
             camera,
             aspect,
             [0.047, 0.07, 0.094, 1.0],
             false,
             false,
-            scene.metadata.height()
-                * if self.view3d.auto_layers {
-                    1.0
-                } else {
-                    self.view3d.z_cut
-                },
+            slice,
             if self.show_harden_signoff() {
                 ShadingStyle::Iridescent
             } else {
@@ -456,17 +456,16 @@ impl crate::replay::ReplayApp {
                             if (!self.view3d.auto_layers
                                 && self.view3d.hidden_layers.contains(&(inst._pad[0] as u16)))
                                 || layer_transition.coverage(inst) <= 0.01
-                                || inst.z0 > uniform.z_cut
                                 || (inst.animation[2] == 1.0 && progress <= inst.animation[0])
                             {
                                 return None;
                             }
                             let b = crate::replay::scene3d::bounds_at(inst, progress);
-                            ray.intersect_aabb(
+                            let (min, max) = slice.clip_box(
                                 Vec3::new(b[0], b[1], inst.z0 * camera.z_scale),
                                 Vec3::new(b[2], b[3], inst.z1 * camera.z_scale),
-                            )
-                            .map(|d| (d, id))
+                            )?;
+                            ray.intersect_aabb(min, max).map(|d| (d, id))
                         })
                         .min_by(|a, b| a.0.total_cmp(&b.0));
                     self.selected_objects.clear();

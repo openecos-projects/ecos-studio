@@ -100,6 +100,22 @@ impl MacroOrientation {
         }
     }
 
+    /// Transforms a centered, normalized master-space point into placed space.
+    pub(crate) fn orient_point(self, point: [f64; 2]) -> [f64; 2] {
+        self.linear()
+            .map(|row| row[0] as f64 * point[0] + row[1] as f64 * point[1])
+    }
+
+    /// Converts a placed point back to master space using the transpose.
+    pub(crate) fn inverse_point(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [[xx, xy], [yx, yy]] = self.linear();
+        [xx as f64 * x + yx as f64 * y, xy as f64 * x + yy as f64 * y]
+    }
+
+    pub(crate) fn pin_one_corner(self) -> [f64; 2] {
+        self.orient_point([-0.5, -0.5])
+    }
+
     /// True when the placed bounding box swaps master width and height.
     pub(crate) fn swaps_bbox(self) -> bool {
         self.linear()[0][0] == 0
@@ -403,5 +419,25 @@ mod tests {
             assert!(all.mirror_horizontal_allowed(orient));
             assert!(all.mirror_vertical_allowed(orient));
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn pin_one_corner_follows_all_def_orientations() {
+    for (alias, corner, long_leg) in [
+        ("N", [-0.5, -0.5], [1.0, 0.0]),
+        ("S", [0.5, 0.5], [-1.0, 0.0]),
+        ("E", [-0.5, 0.5], [0.0, -1.0]),
+        ("W", [0.5, -0.5], [0.0, 1.0]),
+        ("FN", [0.5, -0.5], [-1.0, 0.0]),
+        ("FS", [-0.5, 0.5], [1.0, 0.0]),
+        ("FE", [0.5, 0.5], [0.0, -1.0]),
+        ("FW", [-0.5, -0.5], [0.0, 1.0]),
+    ] {
+        let orient = MacroOrientation::from_def_alias(alias).unwrap();
+        assert_eq!(orient.pin_one_corner(), corner, "{alias}");
+        assert_eq!(orient.orient_point([1.0, 0.0]), long_leg, "{alias}");
+        assert_eq!(orient.inverse_point(corner), [-0.5, -0.5], "{alias}");
     }
 }

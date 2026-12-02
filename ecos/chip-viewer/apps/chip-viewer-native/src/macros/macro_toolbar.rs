@@ -28,6 +28,8 @@ pub(crate) struct MacroToolboxPreferences {
     pub array_x_gap_um: f64,
     pub array_y_gap_um: f64,
     pub snap_enabled: bool,
+    #[serde(default)]
+    pub snap_to_site: bool,
     pub snap_x_um: f64,
     pub snap_y_um: f64,
     pub keep_relative: bool,
@@ -102,6 +104,7 @@ impl Default for MacroToolboxPreferences {
             array_x_gap_um: 1.0,
             array_y_gap_um: 1.0,
             snap_enabled: false,
+            snap_to_site: false,
             snap_x_um: 1.0,
             snap_y_um: 1.0,
             keep_relative: true,
@@ -1274,6 +1277,8 @@ fn more_tools(
     tool_group_heading(ui, "Grid snap");
     settings_panel(ui, |ui| {
         ui.checkbox(&mut preferences.snap_enabled, "Snap dragging and placement");
+        ui.add_enabled(preferences.snap_enabled, egui::Checkbox::new(&mut preferences.snap_to_site, "Use site / row grid"))
+            .on_hover_text("Snap X to site width and Y to row height. Manual steps apply when site dimensions are unavailable.");
         ui.horizontal(|ui| {
             ui.label("X step");
             ui.add(
@@ -2576,6 +2581,12 @@ mod tests {
         let decoded: MacroToolboxPreferences =
             serde_json::from_str(&encoded).expect("deserialize preferences");
         assert_eq!(decoded, prefs);
+        let mut legacy = serde_json::to_value(&prefs).unwrap();
+        legacy.as_object_mut().unwrap().remove("snap_to_site");
+        assert_eq!(
+            serde_json::from_value::<MacroToolboxPreferences>(legacy).unwrap(),
+            prefs
+        );
     }
 
     #[test]

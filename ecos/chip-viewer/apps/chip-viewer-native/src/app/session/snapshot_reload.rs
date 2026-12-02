@@ -86,6 +86,7 @@ impl ReloadCompletion {
                 ) {
                     viewer.session_dirty = true;
                 }
+                viewer.complete_macro_history();
                 viewer.last_edit_result = Some(message);
                 viewer.pending_edit = None;
                 false
@@ -97,6 +98,7 @@ impl ReloadCompletion {
                 close_after,
             } => {
                 viewer.session_dirty = false;
+                viewer.macro_history = Default::default();
                 viewer.close_confirmation_visible = false;
                 let message = session_action_result_message(&result);
                 viewer.last_edit_result = Some(message.clone());
@@ -118,6 +120,7 @@ impl ReloadCompletion {
                 viewer.last_edit_result = Some(format!("{failure_prefix}: {err}"));
             }
             ReloadCompletion::EditResult { .. } => {
+                viewer.abort_macro_queue("geometry reload failed");
                 viewer.last_edit_result = Some(format!("failed to reload geometry: {err}"));
                 viewer.pending_edit = None;
             }
