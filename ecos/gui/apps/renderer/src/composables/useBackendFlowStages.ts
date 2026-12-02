@@ -14,10 +14,12 @@ import { formatRuntime } from '@/components/workbench/flowStatus'
 export interface BackendFlowStage {
   label: string
   path: string
+  stepId?: string
   icon: string
   group: 'setup' | 'run'
   tool: string
   state: string
+  runtimeState?: FlowStepState
   runtime: string
   'peak memory (mb)': number
 }
@@ -55,28 +57,41 @@ export function useBackendFlowStages() {
   const backgroundOperations = useBackgroundOperationStore()
   const { backendRuntimeEvents, currentProject } = useWorkspace()
 
+  const siteWidthDbu = computed(() => {
+    const configuration = session.projection.data?.configuration
+    return configuration?.status === 'ready' || configuration?.status === 'partial'
+      ? (configuration.data.siteWidthDbu ?? null)
+      : null
+  })
   const committedSteps = computed(() => {
     const section = session.projection.data?.flow
     return section?.status === 'ready' || section?.status === 'partial'
       ? section.data.steps
       : []
   })
-  const projectedSteps = computed(() => {
+  const operation = computed(() => {
     const revision = session.projection.data?.revision
-    const operation =
-      revision?.status === 'ready'
-        ? backgroundOperations.operationForWorkspace(
-            revision.data.workspaceId,
-            revision.data.workspaceRevision,
-          )
-        : undefined
+    return revision?.status === 'ready'
+      ? backgroundOperations.operationForWorkspace(
+          revision.data.workspaceId,
+          revision.data.workspaceRevision,
+        )
+      : undefined
+  })
+  const flowProjectionAvailable = computed(() => {
+    if (session.projection.status !== 'ready') return false
+    const status = session.projection.data?.flow?.status
+    return Boolean(operation.value?.flow) || status === 'ready' || status === 'partial'
+  })
+  const projectedSteps = computed(() => {
+    const activeOperation = operation.value
     const steps = projectBackendFlowSteps(
-      operation?.flow
-        ? projectRuntimeFlowSteps(operation.flow.steps)
+      activeOperation?.flow
+        ? projectRuntimeFlowSteps(activeOperation.flow.steps)
         : committedSteps.value,
       backendRuntimeEvents.value,
     )
-    const operationStep = operation?.currentStep || operation?.step
+    const operationStep = activeOperation?.currentStep || activeOperation?.step
     if (operationStep) {
       const key = operationStep.trim().toLowerCase()
       for (const step of steps) {
@@ -90,7 +105,7 @@ export function useBackendFlowStages() {
       )
       if (activeStep) {
         activeStep.state = 'running'
-        if (operation.currentTool) activeStep.toolId = operation.currentTool
+        if (activeOperation.currentTool) activeStep.toolId = activeOperation.currentTool
       }
     }
     const request = backendOptimisticRunValue()
@@ -127,10 +142,12 @@ export function useBackendFlowStages() {
       return {
         label: metadata?.label ?? step.name,
         path: metadata?.path ?? step.stepId,
+        stepId: step.stepId,
         icon: metadata?.icon ?? 'ri-checkbox-blank-circle-line',
         group: 'run',
         tool: step.toolId ?? '',
         state: displayFlowState(step.state),
+        runtimeState: step.state,
         runtime: formatRuntime(step.runtimeSeconds),
         'peak memory (mb)': step.peakMemoryMb ?? 0,
       }
@@ -181,10 +198,12 @@ export function useBackendFlowStages() {
     clearFlowStages: session.clear,
     dynamicFlowStages,
     error,
+    flowProjectionAvailable,
     flowStages,
     hasOngoingRunStage,
     isLoading,
     projectedSteps,
+    siteWidthDbu,
     loadFlowStages: session.load,
     refreshFlowStages,
     setFirstRunStepOngoing,

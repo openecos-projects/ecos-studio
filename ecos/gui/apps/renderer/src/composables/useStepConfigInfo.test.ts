@@ -37,7 +37,7 @@ import { useWorkspaceLifecycle } from './useWorkspaceLifecycle'
 
 function available(
   values: Record<string, unknown>,
-  step = 'preFloorplan',
+  step = 'pre_floorplan',
   types: Record<string, string> = {},
 ) {
   return {
@@ -99,6 +99,7 @@ describe('useStepConfigInfo', () => {
     )
     expect(result.stepConfigPathResolved.value).toBe('Floorplan parameters')
     expect(result.workspaceRevision.value).toBe(1)
+    expect(result.persistedStepId.value).toBe('pre_floorplan')
     expect(result.isEmpty.value).toBe(false)
     expect(testState.readWorkspaceStepConfigurationApi).toHaveBeenCalledWith({
       step: 'preFloorplan',
@@ -220,6 +221,38 @@ describe('useStepConfigInfo', () => {
     expect(result.stepConfigDraft.value).toEqual(parameters)
   })
 
+  it('exposes full schema metadata while retaining legacy description and type maps', async () => {
+    const param = 'floorplan.core_margin'
+    const projection = available({ [param]: [2, 3] })
+    Object.assign(projection.parameters[0]!, {
+      default: null,
+      type: 'optional[list[float]]',
+      description: 'Core margin',
+      choices: [],
+      range: [0, 10],
+      unit: 'um',
+      source: 'ifp',
+    })
+    testState.readWorkspaceStepConfigurationApi.mockResolvedValue(projection)
+    const result = scope.run(() => useStepConfigInfo())!
+    await vi.waitFor(() => expect(result.loading.value).toBe(false))
+    expect(result.stepConfigParameterDescriptions.value[param]).toBe('Core margin')
+    expect(result.stepConfigParameterTypes.value[param]).toBe('optional[list[float]]')
+    expect(result.stepConfigParameterMeta.value[param]).toEqual({
+      param,
+      type: 'optional[list[float]]',
+      description: 'Core margin',
+      defaultValue: null,
+      hasDefault: true,
+      choices: [],
+      range: [0, 10],
+      unit: 'um',
+      source: 'ifp',
+      applies: 'pre_floorplan',
+      committedValue: [2, 3],
+    })
+  })
+
   it('hides workspace Flow Setup parameters from the Step configuration', async () => {
     testState.route.path = '/workspace/Synthesis'
     testState.readWorkspaceStepConfigurationApi.mockResolvedValue({
@@ -280,11 +313,73 @@ describe('useStepConfigInfo', () => {
       commandId: expect.any(String),
       expectedWorkspaceRevision: 1,
       parameters: { 'floorplan.ifp.thread_number': 8 },
-      stepId: 'preFloorplan',
+      stepId: 'pre_floorplan',
       workspaceHandle: 'workspace-demo',
     })
     expect(useWorkspaceLifecycle().session.value.workspaceRevision).toBe(2)
     expect(result.hasStepConfigChanges.value).toBe(false)
+  })
+
+  it.each([null, 0.05])(
+    'removes a nullable override and displays the effective value %s',
+    async (inherited) => {
+      testState.route.path = '/workspace/place'
+      const param = 'place.placement_initial_learning_rate_max'
+      testState.readWorkspaceStepConfigurationApi.mockImplementation(async () => {
+        const revision = useWorkspaceLifecycle().session.value.workspaceRevision ?? 1
+        return {
+          ...available({ [param]: revision === 1 ? 0.05 : inherited }, 'placement', {
+            [param]: 'optional[float]',
+          }),
+          workspaceRevision: revision,
+        }
+      })
+      const result = scope.run(() => useStepConfigInfo())!
+      await vi.waitFor(() =>
+        expect(result.stepConfigDraft.value).toEqual({ [param]: 0.05 }),
+      )
+      result.stepConfigDraft.value = { [param]: null }
+      await expect(result.saveStepConfig()).resolves.toBe(true)
+      expect(
+        testState.updateWorkspaceStepConfigurationApi,
+      ).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          stepId: 'placement',
+          parameters: {},
+          unsetParameters: [param],
+        }),
+      )
+      expect(result.stepConfigDraft.value).toEqual({ [param]: inherited })
+      expect(result.hasStepConfigChanges.value).toBe(false)
+      if (inherited !== null) {
+        expect(testState.showToast).toHaveBeenCalledWith(
+          expect.objectContaining({ severity: 'info' }),
+        )
+      }
+    },
+  )
+
+  it('preserves a conflicting standalone draft on refetch and prevents a stale write', async () => {
+    const param = 'floorplan.core_util'
+    const lifecycle = useWorkspaceLifecycle()
+    testState.readWorkspaceStepConfigurationApi.mockResolvedValue(
+      available({ [param]: 0.5 }),
+    )
+    const result = scope.run(() => useStepConfigInfo())!
+    await vi.waitFor(() => expect(result.stepConfigDraft.value).toEqual({ [param]: 0.5 }))
+    result.stepConfigDraft.value = { [param]: 0.6 }
+    lifecycle.updateWorkspaceRevision(2, lifecycle.currentSessionId.value)
+    testState.readWorkspaceStepConfigurationApi.mockResolvedValue({
+      ...available({ [param]: 0.7 }),
+      workspaceRevision: 2,
+    })
+    await result.refetch()
+    expect(result.stepConfigDraft.value).toEqual({ [param]: 0.6 })
+    await expect(result.saveStepConfig()).resolves.toBe(false)
+    expect(result.stepConfigSaveError.value).toMatch(
+      /External Conflict.*floorplan.core_util.*0.6.*0.7/,
+    )
+    expect(testState.updateWorkspaceStepConfigurationApi).not.toHaveBeenCalled()
   })
 
   it('keeps Step configuration read-only while execution is active', async () => {

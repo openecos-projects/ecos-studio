@@ -352,11 +352,6 @@
   container-name: step-config;
 }
 
-/* Read-only baseline column: reference styling, no mutation affordances */
-.step-config-root .is-readonly .sc-pro-btn {
-  display: none;
-}
-
 .step-config-root .is-readonly input,
 .step-config-root .is-readonly textarea,
 .step-config-root .is-readonly .p-checkbox,

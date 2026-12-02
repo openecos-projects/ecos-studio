@@ -159,7 +159,7 @@ describe('executeProductCommand Workspace creation', () => {
       commandId: 'step-configuration-1',
       expectedWorkspaceRevision: 1,
       parameters: { 'floorplan.ifp.thread_number': 8 },
-      stepId: 'Floorplan',
+      stepId: 'pre_floorplan',
       workspaceHandle: 'handle-1',
     }
 
@@ -171,6 +171,83 @@ describe('executeProductCommand Workspace creation', () => {
     ).resolves.toEqual({ workspaceRevision: 2 })
     expect(updateWorkspaceStepConfiguration).toHaveBeenCalledWith(payload)
   })
+
+  it('forwards both the set and unset-only commands with their expected revisions', async () => {
+    const key = 'place.placement_initial_learning_rate_max'
+    const updateWorkspaceStepConfiguration = vi
+      .fn()
+      .mockResolvedValueOnce({ workspaceRevision: 2 })
+      .mockResolvedValueOnce({ workspaceRevision: 3 })
+    const context = {
+      ownsWorkspaceHandle: () => true,
+      runtime: { updateWorkspaceStepConfiguration },
+    } as never
+    const scope = { stepId: 'placement', workspaceHandle: 'handle-1' }
+    const set = {
+      ...scope,
+      commandId: 'set',
+      expectedWorkspaceRevision: 1,
+      parameters: { [key]: 0.1 },
+    }
+    const unset = {
+      ...scope,
+      commandId: 'unset',
+      expectedWorkspaceRevision: 2,
+      parameters: {},
+      unsetParameters: [key],
+    }
+    await expect(
+      executeProductCommand(
+        { command: 'workspace.updateStepConfiguration', payload: set },
+        context,
+      ),
+    ).resolves.toEqual({ workspaceRevision: 2 })
+    await expect(
+      executeProductCommand(
+        { command: 'workspace.updateStepConfiguration', payload: unset },
+        context,
+      ),
+    ).resolves.toEqual({ workspaceRevision: 3 })
+    expect(updateWorkspaceStepConfiguration.mock.calls).toEqual([[set], [unset]])
+  })
+
+  it.each([
+    [{}, undefined, 'requires at least one parameter'],
+    [{}, [' '], 'non-empty keys'],
+    [{}, 'place.target_density', 'must be an array'],
+    [{}, [null], 'non-empty keys'],
+    [{}, ['place.target_density', 'place.target_density'], 'cannot be repeated'],
+    [
+      { 'place.placement_initial_learning_rate_max': 0.1 },
+      ['place.placement_initial_learning_rate_max'],
+      'both set and unset',
+    ],
+  ])(
+    'rejects invalid set/unset combinations (%j, %j)',
+    async (parameters, unsetParameters, reason) => {
+      const updateWorkspaceStepConfiguration = vi.fn()
+      await expect(
+        executeProductCommand(
+          {
+            command: 'workspace.updateStepConfiguration',
+            payload: {
+              commandId: 'invalid',
+              expectedWorkspaceRevision: 1,
+              workspaceHandle: 'handle-1',
+              stepId: 'placement',
+              parameters,
+              unsetParameters,
+            },
+          } as never,
+          {
+            ownsWorkspaceHandle: () => true,
+            runtime: { updateWorkspaceStepConfiguration },
+          } as never,
+        ),
+      ).rejects.toThrow(reason)
+      expect(updateWorkspaceStepConfiguration).not.toHaveBeenCalled()
+    },
+  )
 
   it('rejects a Step Configuration update that still uses options', async () => {
     await expect(

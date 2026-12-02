@@ -321,7 +321,7 @@ function readProductCommandRequest(value: unknown): ProductCommandRequest {
       requireString(payload, 'commandId')
       requireString(payload, 'workspaceHandle')
       requireString(payload, 'stepId')
-      requireRecord(payload, 'parameters')
+      validateStepParameterPatch(payload)
       validateRevision(payload.expectedWorkspaceRevision)
       break
     case 'workspace.cancel':
@@ -459,6 +459,27 @@ function requireString(payload: Record<string, unknown>, key: string): void {
 
 function requireRecord(payload: Record<string, unknown>, key: string): void {
   if (!isRecord(payload[key])) throw new Error(`Product Command requires ${key}`)
+}
+
+function validateStepParameterPatch(payload: Record<string, unknown>): void {
+  const { parameters, unsetParameters = [] } = payload
+  if (!isRecord(parameters)) throw new Error('Product Command requires parameters')
+  if (
+    !Array.isArray(unsetParameters) ||
+    ![...unsetParameters].every((key) => typeof key === 'string' && key.trim())
+  ) {
+    throw new Error('Product Command unsetParameters must be an array of non-empty keys')
+  }
+  const keys = Object.keys(parameters)
+  if (!keys.length && !unsetParameters.length) {
+    throw new Error('Product Command requires at least one parameter to set or unset')
+  }
+  if (
+    new Set([...keys, ...unsetParameters]).size !==
+    keys.length + unsetParameters.length
+  ) {
+    throw new Error('Product Command parameters cannot be repeated or both set and unset')
+  }
 }
 
 function requireOptionalString(payload: Record<string, unknown>, key: string): void {

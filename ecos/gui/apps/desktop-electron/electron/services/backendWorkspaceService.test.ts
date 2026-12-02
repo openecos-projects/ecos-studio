@@ -296,6 +296,7 @@ describe('BackendWorkspaceService', () => {
     })
     const snapshot = engineeringSnapshot()
     snapshot.parameters.die_area = { utilitization: 0.41 }
+    snapshot.parameters.site_width_dbu = 190
     const service = new BackendWorkspaceService({
       projectManagementReadService: {
         readEngineeringSnapshot: vi
@@ -315,6 +316,7 @@ describe('BackendWorkspaceService', () => {
           data: {
             clock: 'clk',
             coreUtilization: 0.41,
+            siteWidthDbu: 190,
             design: 'gcd',
             dieArea: 14400,
             frequencyMaxMhz: 200,

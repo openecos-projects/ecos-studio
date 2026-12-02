@@ -118,7 +118,7 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Place',
-    eccNames: ['preplace', 'placement', 'diff_sizing'],
+    eccNames: ['preplace', 'placement', 'diff_opt', 'diff_sizing'],
     label: 'Place',
     aliases: ['placement', 'place'],
     metricScopes: ['placement'],

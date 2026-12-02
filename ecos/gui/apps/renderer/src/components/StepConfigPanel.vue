@@ -15,6 +15,13 @@
       </p>
     </div>
 
+    <StepConfigFilterBar
+      v-if="!loading && !error && hasFlowStep && parameterKeys.length"
+      v-model:query="query"
+      v-model:mode="mode"
+      :counts="filterCounts"
+    />
+
     <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <!-- Not a flow step -->
       <div
@@ -126,7 +133,7 @@
                   <button
                     type="button"
                     class="btn-text"
-                    :disabled="loading || isSavingStepConfig"
+                    :disabled="loading || saving"
                     @click="onReloadAll"
                   >
                     <i class="ri-refresh-line"></i>
@@ -137,11 +144,12 @@
                     class="btn-text"
                     :disabled="
                       !hasStepConfigChanges ||
+                      saving ||
                       loading ||
                       !!stepConfigReadError ||
                       isMutationLocked
                     "
-                    @click="resetStepConfig"
+                    @click="onReset"
                   >
                     <i class="ri-arrow-go-back-line"></i>
                     Reset
@@ -151,18 +159,14 @@
                     class="btn-primary"
                     :disabled="
                       !hasStepConfigChanges ||
-                      isSavingStepConfig ||
+                      saving ||
                       !!stepConfigReadError ||
                       isMutationLocked
                     "
                     @click="onSaveStepConfig"
                   >
-                    <i
-                      :class="
-                        isSavingStepConfig ? 'ri-loader-4-line spin' : 'ri-save-line'
-                      "
-                    ></i>
-                    {{ isSavingStepConfig ? 'Saving…' : 'Save' }}
+                    <i :class="saving ? 'ri-loader-4-line spin' : 'ri-save-line'"></i>
+                    {{ saving ? 'Saving…' : 'Save' }}
                   </button>
                 </div>
               </header>
@@ -170,7 +174,7 @@
               <div class="sc-scroll custom-scrollbar">
                 <MacroLocationFilePanel
                   v-if="currentStep === StepEnum.FLOORPLAN"
-                  :disabled="isMutationLocked"
+                  :disabled="isMutationLocked || saving"
                 />
 
                 <template v-if="hasStepFileBody">
@@ -194,9 +198,23 @@
                   </div>
 
                   <template v-else>
+                    <p
+                      v-if="parameterKeys.length && !visibleKeys.size"
+                      class="px-3 py-4 text-xs text-(--text-secondary)"
+                      role="status"
+                    >
+                      {{ t('stepConfigNoMatches') }}
+                    </p>
                     <StepConfigDynamicView
                       v-if="currentStep"
-                      v-model="stepConfigDraft"
+                      v-model="draft"
+                      :readonly="isMutationLocked || saving"
+                      :parameter-meta="stepConfigParameterMeta"
+                      :site-width-dbu="siteWidthDbu ?? null"
+                      :knob-to-param-index="knobToParamIndex"
+                      :visible-keys="visibleKeys"
+                      :highlighted-key="highlightedKey"
+                      @navigate-knob="navigateKnob"
                       :step="currentStep"
                       :parameter-descriptions="stepConfigParameterDescriptions"
                       :parameter-types="stepConfigParameterTypes"
@@ -214,11 +232,20 @@
         </template>
       </template>
     </div>
+    <DownstreamInvalidationDialog
+      v-if="invalidationPreview"
+      :preview="invalidationPreview"
+      :saving="saving"
+      :disabled="isMutationLocked"
+      @cancel="invalidationPreview = null"
+      @save="saveStandalone"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, toRef } from 'vue'
+import { computed, inject, ref, toRef, watch } from 'vue'
+import { useI18n } from '@/i18n'
 import Textarea from 'primevue/textarea'
 import {
   formatStepToolName,
@@ -227,13 +254,51 @@ import {
   type StepEnum as Step,
 } from '@/api/type'
 import { useStepConfigInfo } from '@/composables/useStepConfigInfo'
+import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
+import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
+import { useFlowRunner } from '@/composables/useFlowRunner'
+import { useWorkspaceLifecycle } from '@/composables/useWorkspaceLifecycle'
 import StepConfigDynamicView from '@/components/step-config/StepConfigDynamicView.vue'
 import MacroLocationFilePanel from '@/components/step-config/MacroLocationFilePanel.vue'
 
+import DownstreamInvalidationDialog from './step-config/DownstreamInvalidationDialog.vue'
+import {
+  computeDownstreamInvalidation,
+  needsInvalidationConfirmation,
+  type DownstreamInvalidation,
+} from './step-config/stepInvalidationPreview'
+import { hasChipViewerEdits } from './step-config/useStagedStepConfigSave'
+import StepConfigFilterBar from './step-config/StepConfigFilterBar.vue'
+import { resolveParameterKnowledge } from './step-config/parameterKnowledge'
+import { useParameterKnowledgeCopy } from './step-config/parameterKnowledgeCopy'
+import {
+  filterStepParameters,
+  type StepConfigFilterMode,
+} from './step-config/stepConfigMetadata'
+import { stepConfigSessionKey } from './step-config/stepConfigSession'
+
 const props = defineProps<{
   step?: Step
+  persistedStepId?: string
+  siteWidthDbu?: number | null
   tool?: string
+  globalQuery?: string
+  globalMatches?: string[]
+  knobToParamIndex?: Record<string, string>
+  requestedKnob?: { id: string }
+  stagedSaving?: boolean
 }>()
+const emit = defineEmits<{ saveStaged: []; navigateKnob: [knobId: string] }>()
+const session = inject(stepConfigSessionKey, undefined)
+const { t } = useI18n()
+const knowledgeCopy = useParameterKnowledgeCopy()
+const lifecycle = useWorkspaceLifecycle()
+const flow = session ? undefined : useBackendFlowStages()
+const runner = session ? undefined : useFlowRunner()
+const viewer = session
+  ? undefined
+  : useChipViewerBridge(() => lifecycle.session.value.projectRoot)
+const invalidationPreview = ref<DownstreamInvalidation | null>(null)
 
 const {
   currentStep,
@@ -250,17 +315,138 @@ const {
   stepConfigParameterCount,
   stepConfigParameterDescriptions,
   stepConfigParameterTypes,
+  stepConfigParameterMeta: loadedMetadata,
   stepConfigDraft,
   stepConfigTextDraft,
-  hasStepConfigChanges,
+  hasStepConfigChanges: hasLocalChanges,
+  pendingChanges,
   isSavingStepConfig,
-  stepConfigSaveError,
+  stepConfigSaveError: parameterSaveError,
   isMutationLocked,
   markStepConfigEditorInitialized,
   saveStepConfig,
   resetStepConfig,
   reloadStepConfigFiles,
-} = useStepConfigInfo(toRef(props, 'step'))
+} = useStepConfigInfo(toRef(props, 'step'), session, toRef(props, 'persistedStepId'))
+
+const rerunError = ref('')
+const stepConfigSaveError = computed(() => parameterSaveError.value || rerunError.value)
+const stepConfigParameterMeta = computed(
+  () =>
+    (currentStep.value && session?.metadataFor(currentStep.value)) ??
+    loadedMetadata.value,
+)
+watch([lifecycle.currentSessionId, currentStep], () => {
+  invalidationPreview.value = null
+  rerunError.value = ''
+})
+
+const draft = computed({
+  get: () =>
+    (currentStep.value && session?.draftFor(currentStep.value)) ?? stepConfigDraft.value,
+  set: (value: unknown) => {
+    if (
+      session &&
+      currentStep.value &&
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    ) {
+      session.updateDraft(currentStep.value, value as Record<string, unknown>)
+    } else {
+      stepConfigDraft.value = value
+    }
+  },
+})
+const hasStepConfigChanges = computed(() =>
+  session && currentStep.value
+    ? session.changesFor(currentStep.value).length > 0
+    : hasLocalChanges.value,
+)
+const saving = computed(() => props.stagedSaving || isSavingStepConfig.value)
+const mode = ref<StepConfigFilterMode>('all')
+const searchText = ref('')
+const linkedKnob = ref<string>()
+const query = computed({
+  get: () => linkedKnob.value ?? searchText.value,
+  set: (value: string) => {
+    linkedKnob.value = undefined
+    searchText.value = value
+  },
+})
+const values = computed(() =>
+  draft.value && typeof draft.value === 'object' && !Array.isArray(draft.value)
+    ? (draft.value as Record<string, unknown>)
+    : {},
+)
+const parameterKeys = computed(() => Object.keys(values.value))
+const knowledge = (key: string) => resolveParameterKnowledge(key, props.knobToParamIndex)
+const highlightedKey = computed(() =>
+  linkedKnob.value
+    ? parameterKeys.value.find((key) => knowledge(key)?.knobId === linkedKnob.value)
+    : undefined,
+)
+const matches = computed(() => {
+  const globalMatches = props.globalMatches ? new Set(props.globalMatches) : null
+  return parameterKeys.value.filter(
+    (key) =>
+      (!globalMatches || globalMatches.has(key)) &&
+      (!highlightedKey.value || key === highlightedKey.value),
+  )
+})
+
+function filtered(filterMode: StepConfigFilterMode) {
+  return filterStepParameters(matches.value, {
+    mode: filterMode,
+    query:
+      searchText.value || (props.globalMatches === undefined ? props.globalQuery : ''),
+    values: values.value,
+    metadata: stepConfigParameterMeta.value,
+    descriptions: stepConfigParameterDescriptions.value,
+    knowledge,
+    localizedMechanism: (card) => knowledgeCopy(card).mechanism,
+  })
+}
+
+const filterCounts = computed(() => ({
+  all: filtered('all').length,
+  essential: filtered('essential').length,
+  modified: filtered('modified').length,
+}))
+const visibleKeys = computed(() => new Set(filtered(mode.value)))
+
+watch(
+  () => props.globalQuery,
+  () => {
+    query.value = ''
+    linkedKnob.value = undefined
+    mode.value = 'all'
+  },
+)
+watch(
+  () => props.requestedKnob,
+  (target) => {
+    query.value = ''
+    mode.value = 'all'
+    linkedKnob.value = target?.id
+  },
+  { immediate: true, flush: 'post' },
+)
+
+function navigateKnob(knobId: string) {
+  if (session) {
+    emit('navigateKnob', knobId)
+    return
+  }
+  query.value = ''
+  mode.value = 'all'
+  linkedKnob.value = knobId
+}
+
+function onReset() {
+  if (session && currentStep.value) session.discard(currentStep.value)
+  else resetStepConfig()
+}
 
 const stepTitle = computed(() => {
   const s = currentStep.value
@@ -287,9 +473,53 @@ function fileBasename(absPath: string): string {
   return i >= 0 ? n.slice(i + 1) : n
 }
 
-/** Save toolbar when step config file path is resolved and readable */
 async function onSaveStepConfig(): Promise<void> {
+  if (session) {
+    emit('saveStaged')
+    return
+  }
+  rerunError.value = ''
+  const stages = flow?.dynamicFlowStages.value ?? []
+  const impact = computeDownstreamInvalidation(pendingChanges.value, stages, {
+    flowProjectionAvailable: flow?.flowProjectionAvailable?.value ?? stages.length > 0,
+  })
+  if (needsInvalidationConfirmation(impact)) {
+    invalidationPreview.value = impact
+    return
+  }
   await saveStepConfig()
+}
+
+async function saveStandalone(rerun: boolean): Promise<void> {
+  const impact = invalidationPreview.value
+  if (!impact || saving.value || isMutationLocked.value) return
+  invalidationPreview.value = null
+  const sessionId = lifecycle.currentSessionId.value
+  const step = currentStep.value
+  const isCurrent = () =>
+    lifecycle.isCurrentSession(sessionId) && currentStep.value === step
+  if (!(await saveStepConfig()) || !rerun || !impact.earliestStepId || !viewer || !runner)
+    return
+
+  try {
+    await viewer.whenHydrated()
+    if (!isCurrent()) return
+    if (isMutationLocked.value) throw new Error(t('stepConfigSaveUnavailable'))
+    if (hasChipViewerEdits(viewer)) throw new Error(t('chipViewerProtectEdits'))
+    if (impact.startsWithFirstStep) await runner.runAllFlow({ rerun: true })
+    else
+      await runner.runFlow({
+        step: impact.earliestStepId,
+        rerun: true,
+        resetDependents: true,
+      })
+  } catch (cause) {
+    if (isCurrent()) {
+      rerunError.value = t('stepConfigSavedRerunFailed', {
+        detail: cause instanceof Error ? cause.message : String(cause),
+      })
+    }
+  }
 }
 
 /** Reload the current workspace configuration. */

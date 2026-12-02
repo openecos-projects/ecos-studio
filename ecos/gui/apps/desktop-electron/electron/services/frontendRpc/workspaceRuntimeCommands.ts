@@ -237,6 +237,9 @@ export class WorkspaceRuntimeCommands {
   async updateWorkspaceStepConfiguration(
     request: EccWorkspaceStepConfigurationUpdateRequest,
   ): Promise<EccWorkspaceUpdateResult> {
+    if (request.unsetParameters?.length) {
+      throw new Error('Clearing parameter overrides requires the ECC CLI runtime.')
+    }
     const result = await this.workspaceCall<EccWorkspaceUpdateResult>(
       'workspace.step_configuration.update',
       request,

@@ -68,6 +68,7 @@ export function configurationSection(
     }
   }
   const parameters = snapshot.snapshot.parameters
+  const siteWidthDbu = finiteNumber(parameters.site_width_dbu)
   const die = record(parameters.die) ?? record(parameters.Die)
   const canonicalDie = record(parameters.die_area)
   const core = record(parameters.core) ?? record(parameters.Core)
@@ -104,6 +105,7 @@ export function configurationSection(
         firstFiniteNumber(canonicalDie, ['utilization', 'utilitization']) ??
         firstFiniteNumber(core, ['utilization', 'utilitization', 'Utilitization']) ??
         finiteNumber(parameters.core_utilization),
+      ...(siteWidthDbu !== null && siteWidthDbu > 0 ? { siteWidthDbu } : {}),
       maxFanout: firstFiniteNumber(parameters, ['max_fanout', 'Max fanout']),
       clock: firstStringValue(parameters, ['clock', 'Clock']),
       frequencyMaxMhz: firstFiniteNumber(parameters, [

@@ -1,21 +1,30 @@
 <template>
   <div class="workspace-step-config-dialog">
-    <aside class="workspace-step-config-nav" aria-label="Flow step configuration">
+    <aside class="workspace-step-config-nav" :aria-label="t('stepConfigFlowSteps')">
       <header class="workspace-step-config-heading">
-        <span>Flow steps</span>
+        <span>{{ t('stepConfigFlowSteps') }}</span>
         <small>{{ configurableSteps.length }}</small>
       </header>
 
+      <label class="p-2">
+        <input
+          v-model="globalQuery"
+          type="search"
+          class="w-full rounded-md border border-(--border-color) bg-(--bg-primary) px-2 py-1.5 text-[11px] text-(--text-primary)"
+          :placeholder="t('stepConfigSearchAll')"
+          :aria-label="t('stepConfigSearchAll')"
+        />
+      </label>
       <div v-if="loading" class="workspace-step-config-state">
         <i class="ri-loader-4-line animate-spin" aria-hidden="true" />
       </div>
       <p v-else-if="error" class="workspace-step-config-state is-error">{{ error }}</p>
-      <p v-else-if="configurableSteps.length === 0" class="workspace-step-config-state">
-        No flow steps
+      <p v-else-if="listedSteps.length === 0" class="workspace-step-config-state">
+        {{ t(globalQuery.trim() ? 'stepConfigNoMatches' : 'stepConfigNoFlowSteps') }}
       </p>
       <div v-else class="workspace-step-config-list">
         <button
-          v-for="item in configurableSteps"
+          v-for="item in listedSteps"
           :key="item.step"
           type="button"
           :class="{ active: selectedStep === item.step }"
@@ -26,10 +35,37 @@
           <span class="workspace-step-config-step">
             <span>{{ item.label }}</span>
             <small>
-              <template v-if="item.tool">{{ item.tool }} · </template
-              >{{ item.parameterCount }}
-              {{ item.parameterCount === 1 ? 'param' : 'params' }}
+              <template v-if="item.tool">{{ item.tool }} ·</template>
+              {{
+                t(item.parameterCount === 1 ? 'stepConfigParam' : 'stepConfigParams', {
+                  count: item.parameterCount,
+                })
+              }}
             </small>
+          </span>
+          <span
+            v-if="globalQuery.trim()"
+            class="rounded-full bg-(--bg-primary) px-1.5"
+            :title="
+              t('stepConfigMatchesStep', {
+                count: filteredEntries.get(item.step)?.length ?? 0,
+              })
+            "
+          >
+            {{ filteredEntries.get(item.step)?.length }}
+          </span>
+          <span
+            v-if="session.changesFor(item.step).length"
+            class="rounded-full bg-(--bg-primary) px-1.5 font-semibold text-(--warning-color)"
+            :title="
+              t('stepConfigPendingStep', {
+                count: session.changesFor(item.step).length ?? 0,
+              })
+            "
+          >
+            <i class="ri-circle-fill text-[6px]" aria-hidden="true" />{{
+              session.changesFor(item.step).length
+            }}
           </span>
         </button>
       </div>
@@ -38,10 +74,20 @@
     <section class="workspace-step-config-editor">
       <StepConfigPanel
         v-if="selectedStep"
-        ref="stepConfigPanel"
         :key="selectedStep"
         :step="selectedStep"
-        :tool="selectedTool"
+        :tool="selectedConfig?.tool"
+        :persisted-step-id="selectedConfig?.persistedStepId"
+        :site-width-dbu="siteWidthDbu ?? null"
+        :global-query="globalQuery"
+        :global-matches="
+          globalQuery.trim() ? filteredEntries.get(selectedStep) : undefined
+        "
+        :knob-to-param-index="knobToParamIndex"
+        :requested-knob="requestedKnob"
+        :staged-saving="saving"
+        @save-staged="requestSave"
+        @navigate-knob="navigateKnob"
       />
       <div
         v-else-if="!loading && !error"
@@ -56,12 +102,53 @@
             : t('flowSelectConfigStep')
         }}
       </div>
+      <p
+        v-if="saveError"
+        role="alert"
+        class="shrink-0 border-t border-(--border-color) p-2 text-xs text-(--error-color)"
+      >
+        {{ saveError }}
+      </p>
+      <div
+        v-if="pendingCount"
+        class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-(--border-color) bg-(--bg-secondary) px-3 py-2"
+      >
+        <span class="text-xs text-(--text-primary)" role="status">
+          {{ t('stepConfigPending', { count: pendingCount, steps: pending.size }) }}
+        </span>
+        <div class="flex gap-2">
+          <button
+            type="button"
+            class="button button-secondary"
+            :disabled="saving"
+            @click="discardAll"
+          >
+            {{ t('stepConfigDiscardAll') }}
+          </button>
+          <button
+            type="button"
+            class="button button-primary"
+            :disabled="saving || locked"
+            @click="requestSave"
+          >
+            {{ t('stepConfigSaveAll', { count: pendingCount }) }}
+          </button>
+        </div>
+      </div>
     </section>
+    <DownstreamInvalidationDialog
+      v-if="preview"
+      :preview="preview"
+      :saving="saving"
+      :disabled="locked"
+      @cancel="previewOpen = false"
+      @save="save"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, provide, ref, watch } from 'vue'
 import { getStepMetadata, type StepEnum } from '@/api/type'
 import StepConfigPanel from '@/components/StepConfigPanel.vue'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
@@ -69,37 +156,94 @@ import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useI18n } from '@/i18n'
 import { useConfigurableFlowSteps } from '@/composables/useConfigurableFlowSteps'
 import { configurableFlowStep } from '@/composables/stepConfigDialogState'
+import DownstreamInvalidationDialog from './step-config/DownstreamInvalidationDialog.vue'
+import { resolveParameterKnowledge } from './step-config/parameterKnowledge'
+import { useParameterKnowledgeCopy } from './step-config/parameterKnowledgeCopy'
+import { matchesParameterQuery } from './step-config/stepConfigMetadata'
+import {
+  createStepConfigSession,
+  stepConfigSessionKey,
+} from './step-config/stepConfigSession'
+import { useStagedStepConfigSave } from './step-config/useStagedStepConfigSave'
 
 const props = defineProps<{ initialStep?: StepEnum; initialStepRequest?: number }>()
-
+const emit = defineEmits<{ close: [] }>()
+const { t } = useI18n()
+const knowledgeCopy = useParameterKnowledgeCopy()
 const {
   dynamicFlowStages,
+  flowProjectionAvailable,
+  siteWidthDbu,
   error: flowError,
   isLoading: flowLoading,
 } = useBackendFlowStages()
 const { requestConfirmation } = useConfirmDialog()
-let discardPending = false
-const { t } = useI18n()
-const { configurableSteps, catalogLoading, catalogError } =
+const { configurableSteps, catalogLoading, catalogError, knobToParamIndex } =
   useConfigurableFlowSteps(dynamicFlowStages)
 const loading = computed(() => flowLoading.value || catalogLoading.value)
 const error = computed(() => flowError.value ?? catalogError.value)
-const selectedStep = ref<StepEnum | undefined>()
-const stepConfigPanel = ref<{ hasUnsavedChanges: boolean } | null>(null)
-const hasUnsavedChanges = computed(
-  () => stepConfigPanel.value?.hasUnsavedChanges ?? false,
+
+const session = createStepConfigSession()
+provide(stepConfigSessionKey, session)
+const { pending } = session
+const {
+  clearSaveError,
+  locked,
+  preview,
+  previewOpen,
+  requestSave,
+  save,
+  saveError,
+  saving,
+} = useStagedStepConfigSave(session, dynamicFlowStages, flowProjectionAvailable, () =>
+  emit('close'),
+)
+const pendingCount = computed(() =>
+  [...pending.value.values()].reduce((total, changes) => total + changes.length, 0),
+)
+const selectedStep = ref<StepEnum>()
+const unavailableStep = ref<StepEnum>()
+const globalQuery = ref('')
+const requestedKnob = ref<{ id: string }>()
+let discardPending = false
+
+const filteredEntries = computed(
+  () =>
+    new Map(
+      configurableSteps.value.map(({ step, entries }) => [
+        step,
+        entries.flatMap((entry) => {
+          const key = entry.id
+          if (!key) return []
+          const card = resolveParameterKnowledge(key, knobToParamIndex.value)
+          return matchesParameterQuery(
+            key,
+            globalQuery.value,
+            entry.description,
+            card,
+            card && knowledgeCopy(card).mechanism,
+          )
+            ? [key]
+            : []
+        }),
+      ]),
+    ),
 )
 
-const unavailableStep = ref<StepEnum>()
-
-const selectedTool = computed(
-  () =>
-    configurableSteps.value.find((item) => item.step === selectedStep.value)?.tool ?? '',
+const listedSteps = computed(() =>
+  !globalQuery.value.trim()
+    ? configurableSteps.value
+    : configurableSteps.value.filter(
+        (item) => filteredEntries.value.get(item.step)?.length,
+      ),
+)
+const selectedConfig = computed(() =>
+  configurableSteps.value.find((item) => item.step === selectedStep.value),
 )
 
 watch(
   [configurableSteps, () => props.initialStep, () => props.initialStepRequest, loading],
-  async (
+  (
     [steps, initial, request, isLoading],
     [previousSteps, previousInitial, previousRequest, wasLoading],
   ) => {
@@ -109,53 +253,70 @@ watch(
     const newRequest =
       initial !== previousInitial || request !== previousRequest || wasLoading
     if (initial && (newRequest || unavailableStep.value)) {
-      if (target) {
-        await selectStep(target)
-      } else if (!selectedStep.value || (await confirmDiscardChanges())) {
+      if (target) selectStep(target)
+      else {
         selectedStep.value = undefined
         unavailableStep.value = initial
       }
       return
     }
     if (steps.some((item) => item.step === selectedStep.value)) return
-    if (selectedStep.value && !(await confirmDiscardChanges())) return
     if (initial && !target && previousSteps?.some((item) => item.step === requested)) {
       selectedStep.value = undefined
       unavailableStep.value = initial
     } else {
-      selectedStep.value = target ?? configurableSteps.value[0]?.step
+      selectedStep.value = target ?? steps[0]?.step
     }
   },
   { immediate: true },
 )
 
-async function selectStep(step: StepEnum): Promise<void> {
-  const previous = selectedStep.value
-  if (step === previous || !(await confirmDiscardChanges())) return
-  if (
-    selectedStep.value === previous &&
-    configurableSteps.value.some((item) => item.step === step)
-  ) {
-    selectedStep.value = step
-    unavailableStep.value = undefined
-  }
+watch([globalQuery, listedSteps], ([query, steps]) => {
+  if (!query.trim() || steps.some((item) => item.step === selectedStep.value)) return
+  const first = steps[0]
+  if (first) selectStep(first.step)
+})
+
+function selectStep(step: StepEnum) {
+  selectedStep.value = step
+  unavailableStep.value = undefined
+  requestedKnob.value = undefined
+}
+
+function navigateKnob(id: string) {
+  const target = configurableSteps.value.find(({ entries }) =>
+    entries.some(
+      ({ id: key }) =>
+        key && resolveParameterKnowledge(key, knobToParamIndex.value)?.knobId === id,
+    ),
+  )
+  if (!target) return
+  globalQuery.value = ''
+  selectStep(target.step)
+  requestedKnob.value = { id }
 }
 
 async function confirmDiscardChanges(): Promise<boolean> {
-  if (discardPending) return false
-  if (!hasUnsavedChanges.value) return true
-
+  if (saving.value || discardPending) return false
+  if (!pendingCount.value) return true
   discardPending = true
   try {
     return await requestConfirmation({
-      title: 'Discard configuration changes?',
-      message: 'Your unsaved step configuration changes will be lost.',
-      confirmLabel: 'Discard changes',
-      cancelLabel: 'Keep editing',
+      title: t('stepConfigDiscardTitle'),
+      message: t('stepConfigDiscardMessage'),
+      confirmLabel: t('stepConfigDiscardChanges'),
+      cancelLabel: t('stepConfigKeepEditing'),
       tone: 'warn',
     })
   } finally {
     discardPending = false
+  }
+}
+
+async function discardAll() {
+  if (await confirmDiscardChanges()) {
+    session.discardAll()
+    clearSaveError()
   }
 }
 
@@ -283,8 +444,10 @@ defineExpose({ confirmDiscardChanges })
 }
 
 .workspace-step-config-editor {
+  display: flex;
   min-width: 0;
   flex: 1;
+  flex-direction: column;
 }
 
 .workspace-step-config-empty {
