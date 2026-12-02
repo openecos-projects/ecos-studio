@@ -2,6 +2,11 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Condvar;
 
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../../../crates/chip-view-db/tests/support/bundle.rs"]
+mod fixture;
+
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(180);
 pub(super) const SEARCH_RESULT_LIMIT: usize = 1_000;
 
@@ -246,42 +251,24 @@ fn run_search(
     request: &SearchRequest,
     is_current: &(dyn Fn() -> bool + Sync),
 ) -> Option<SearchResult> {
-    let pattern = match request.pattern_mode.compile(&request.query) {
-        Ok(pattern) => pattern,
-        Err(error) => {
-            return Some(SearchResult {
-                matches: Vec::new(),
-                shape_ids: BTreeSet::new(),
-                truncated: false,
-                error: Some(format!(
-                    "Invalid {} pattern: {error}",
-                    request.pattern_mode.label()
-                )),
-            })
-        }
+    let result = match Regex::new(&request.query) {
+        Ok(pattern) => request
+            .mode
+            .query_shape_ids_bounded(&request.db, &pattern, &is_current)
+            .map_err(|error| format!("{error:#}")),
+        Err(error) => Err(format!("Invalid search pattern: {error}")),
     };
-    let bounded = request
-        .mode
-        .query_shape_ids_bounded(&request.db, &pattern, &is_current)?;
-    let mut matches = Vec::with_capacity(bounded.shape_ids.len());
-    for shape_id in bounded.shape_ids.iter().copied() {
-        if !is_current() {
-            return None;
-        }
-        let Some(shape) = request.db.find_shape(shape_id) else {
-            continue;
-        };
-        let owner = request.db.owner_for_shape(shape);
-        matches.push(SearchMatchItem {
-            shape_id,
-            bbox: shape.bbox,
-            kind: owner.map_or("shape", |owner| {
-                ChipViewDb::owner_type_label(owner.owner_type)
-            }),
-            label: owner
-                .and_then(|owner| request.db.owner_name(owner))
-                .map_or_else(|| format!("Shape {shape_id}"), str::to_owned),
-        });
+    match result {
+        Ok(bounded) => bounded.map(|bounded| SearchResult {
+            shape_ids: bounded.shape_ids.into_iter().collect(),
+            truncated: bounded.truncated,
+            error: None,
+        }),
+        Err(error) => Some(SearchResult {
+            shape_ids: BTreeSet::new(),
+            truncated: false,
+            error: Some(error),
+        }),
     }
     Some(SearchResult {
         matches,
@@ -296,26 +283,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn glob_is_case_insensitive_and_preserves_bus_brackets() {
-        let glob = |query: &str| SearchPatternMode::Glob.compile(query).unwrap();
-        assert!(glob("u_alu/data[0]").is_match("top/U_ALU/data[0]"));
-        assert!(!glob("u_alu/data[0]").is_match("u_alu/data0"));
-        assert!(glob("u_alu/*[0]").is_match("u_alu/data[0]"));
-        assert!(!glob("u_alu/*[0]").is_match("u_alu/data[1]"));
-        assert!(glob("d?ta.()+$^").is_match("data.()+$^"));
+    fn metadata_search_reports_corrupt_snapshot_chunks() {
+        use eccdb_format::{BinaryCodec, BinaryV3ChunkType as Chunk};
+
+        let snapshot = fixture::bundle(BinaryCodec::Zlib);
+        let corrupt_netlist = fixture::corrupt_chunks(&snapshot, &[Chunk::DesignNetlistCsrPod]);
+        let corrupt_instances = fixture::corrupt_chunks(&snapshot, &[Chunk::DesignInstancesPod]);
+        let invalid_bus_bits = fixture::bundle_with_invalid_bus_bits();
+        let netlist_error = format!(
+            "chunk {:#x} CRC mismatch",
+            Chunk::DesignNetlistCsrPod as u32
+        );
+        let instances_error = format!("chunk {:#x} CRC mismatch", Chunk::DesignInstancesPod as u32);
+
+        for (mode, snapshot, expected) in [
+            (SearchMode::Net, &corrupt_netlist, netlist_error.as_str()),
+            (
+                SearchMode::Instance,
+                &corrupt_instances,
+                instances_error.as_str(),
+            ),
+            (SearchMode::All, &corrupt_netlist, netlist_error.as_str()),
+            (
+                SearchMode::All,
+                &corrupt_instances,
+                instances_error.as_str(),
+            ),
+            (SearchMode::Pin, &corrupt_netlist, netlist_error.as_str()),
+            (SearchMode::Bus, &corrupt_netlist, netlist_error.as_str()),
+            (
+                SearchMode::Group,
+                &corrupt_instances,
+                instances_error.as_str(),
+            ),
+            (SearchMode::Bus, &invalid_bus_bits, "POD table record range"),
+        ] {
+            let request = SearchRequest {
+                generation: 0,
+                query: ".*".into(),
+                mode,
+                db: Arc::new(ChipViewDb::open_eccdb(snapshot.path()).unwrap()),
+            };
+            let result = run_search(&request, &|| true).unwrap();
+            let error = result.error.expect(mode.label());
+            assert!(error.contains(expected), "{error}");
+            assert!(result.shape_ids.is_empty());
+            assert!(!result.truncated);
+        }
     }
 
     #[test]
-    fn literal_preserves_wildcards_and_regex_validates_syntax() {
-        let literal = SearchPatternMode::Literal.compile("data[*]").unwrap();
-        assert!(literal.is_match("u_alu/DATA[*]"));
-        assert!(!literal.is_match("u_alu/data[0]"));
-        let regex = SearchPatternMode::Regex
-            .compile(r"^u_alu/data\[[01]\]$")
-            .unwrap();
-        assert!(regex.is_match("u_alu/data[0]"));
-        assert!(!regex.is_match("u_alu/data[2]"));
-        assert!(SearchPatternMode::Regex.compile("[").is_err());
+    fn grid_only_floorplan_group_metadata_skips_corrupt_instances() {
+        use eccdb_format::{BinaryCodec, BinaryV3ChunkType as Chunk};
+
+        let snapshot = fixture::bundle_with_grid_only_floorplan(BinaryCodec::Zlib);
+        let corrupt_instances = fixture::corrupt_chunks(&snapshot, &[Chunk::DesignInstancesPod]);
+        let db = ChipViewDb::open_eccdb(corrupt_instances.path()).unwrap();
+        assert_eq!(db.grid_metadata().len(), 1);
+        assert!(db.try_group_metadata().unwrap().is_empty());
     }
 
     fn take_result(worker: &mut SearchWorker) -> SearchResult {

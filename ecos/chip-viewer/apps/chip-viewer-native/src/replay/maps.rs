@@ -137,7 +137,7 @@ impl ReplayMaps {
                     .as_deref()
                     .map(|path| within(&self.root, path).map_err(|err| err.to_string()))
                     .transpose()?;
-                source.load(layout.as_deref())
+                source.load(layout.as_deref(), None)
             })();
             match loaded {
                 Ok(data) => {
@@ -342,7 +342,7 @@ pub(super) mod tests {
         assert_eq!(maps.len(), 2);
         let (_, source, layout) = &maps.items[0];
         let budget = source
-            .load(layout.as_deref())
+            .load(layout.as_deref(), None)
             .unwrap()
             .estimated_heap_bytes();
         maps.preload_with_budget(budget, || true);

@@ -105,6 +105,7 @@ impl LoadedViewer {
 pub(super) type MapRequest = (
     MapItem,
     Option<PathBuf>,
+    Option<Arc<ChipViewDb>>,
     mpsc::Sender<Result<ActiveHeatmap, String>>,
 );
 
@@ -115,10 +116,10 @@ pub(super) fn map_worker() -> mpsc::Sender<MapRequest> {
             while let Ok(newer) = requests.try_recv() {
                 request = newer;
             }
-            let (item, layout, reply) = request;
+            let (item, layout, db, reply) = request;
             let result = item
                 .source
-                .load(layout.as_deref())
+                .load(layout.as_deref(), db.as_deref())
                 .map(|data| ActiveHeatmap::new(item.label, data));
             let _ = reply.send(result);
         }

@@ -46,6 +46,7 @@ pub(super) use wire_edit::WireTools;
 
 use super::*;
 
+mod diagnostics;
 mod instance_geometry;
 
 #[cfg(test)]
@@ -186,6 +187,8 @@ impl LoadedViewer {
             grid_bounds,
             drawing_category_counts,
             unrouted_net_guides,
+            netlist_diagnostic_counts: None,
+            spatial_index_prewarm_started: false,
             layers,
             hide_empty_layers: false,
             edit_enabled,
@@ -638,9 +641,17 @@ impl LoadedViewer {
         let requests = self
             .map_requests
             .get_or_insert_with(display_data::map_worker);
+        let db = match &item.source {
+            crate::map_source::MapSource::GeometryRecords { snapshot, .. }
+                if snapshot == self.db.source_path() =>
+            {
+                Some(Arc::clone(&self.db))
+            }
+            _ => None,
+        };
         let (sender, receiver) = mpsc::channel();
         if requests
-            .send((item.clone(), layout_path.map(Path::to_path_buf), sender))
+            .send((item.clone(), layout_path.map(Path::to_path_buf), db, sender))
             .is_ok()
         {
             self.map_loading = Some(receiver);
@@ -1027,35 +1038,6 @@ impl LoadedViewer {
             .cloned()
             .collect();
         self.selection_net_controls(ui, nets);
-    }
-
-    fn diagnostics_panel(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.show_debug_hud, "Show canvas debug HUD");
-        section_heading(ui, "DIAGNOSTICS");
-        for line in design_metadata_lines(self.db.design_metadata()) {
-            info_panel_label(ui, line);
-        }
-        for line in semantic_metadata_lines(
-            self.db.site_metadata().len(),
-            self.db.master_metadata().len(),
-            self.db.via_metadata().len(),
-            self.db.grid_metadata().len(),
-            self.db.connectivity_metadata().len(),
-            self.db.net_metadata().len(),
-            self.db.bus_metadata().len(),
-            self.db.group_metadata().len(),
-        ) {
-            info_panel_label(ui, line);
-        }
-        for line in diagnostics_lines(
-            &self.db.memory_stats(),
-            &self.db.delta_stats(),
-            self.db.view_tile_count(),
-            self.render_cache.stats(),
-            self.view_tile_cache.stats(),
-        ) {
-            info_panel_label(ui, line);
-        }
     }
 
     fn ruler_edge_snap(
@@ -4966,6 +4948,7 @@ impl LoadedViewer {
         self.step_catalog = step_catalog;
         self.navigation.switch_design(&db);
         self.db = db;
+        self.netlist_diagnostic_counts = None;
         self.reload_snapshot_analysis();
         self.gpu_tile_worker = GpuTileWorker::new(std::sync::Arc::clone(&self.db));
         let guide_db = std::sync::Arc::clone(&self.db);

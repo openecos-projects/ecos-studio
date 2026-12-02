@@ -158,7 +158,6 @@ pub fn append(record: &Recording, data: &mut Analysis) -> Result<()> {
 }
 
 pub(super) fn append_embedded_drc(record: &Recording, data: &mut Analysis) -> Result<()> {
-    use chip_model::DrcSource;
     use chip_view_db::ChipViewDb;
 
     if !super::analysis_data::belongs_to_step(&record.manifest.step, "drc")
@@ -175,8 +174,7 @@ pub(super) fn append_embedded_drc(record: &Recording, data: &mut Analysis) -> Re
     else {
         return Ok(());
     };
-    let db = ChipViewDb::open(path)?;
-    let Some(DrcSource::Violations(violations)) = db.drc_source() else {
+    let Some(violations) = chip_view_db::eccdb_metadata::read_drc_violations(path)? else {
         return Ok(());
     };
     if violations.is_empty() && data.views.iter().any(|view| view.kind == "drc") {
@@ -188,18 +186,18 @@ pub(super) fn append_embedded_drc(record: &Recording, data: &mut Analysis) -> Re
         kind: "drc".into(),
         basis: "final".into(),
         unit: String::new(),
-        items: violations.iter().map(|violation| {
+        summary: json!({"reported_violations":violations.len()}),
+        items: violations.into_iter().map(|violation| {
             let b = violation.bbox;
             Item {
-                label: violation.drc_type.clone(),
+                label: violation.drc_type,
                 bboxes: vec![[b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()]],
-                nets: violation.nets.clone(),
-                instances: violation.insts.clone(),
+                nets: violation.nets,
+                instances: violation.insts,
                 details: json!({"layer": violation.layer, "required_size": violation.required_size}),
                 ..Default::default()
             }
         }).collect(),
-        summary: json!({"reported_violations":violations.len()}),
     });
     Ok(())
 }

@@ -11,8 +11,9 @@ use eccdb_format::{
 use eccdb_reader::{EccdbFile, PodTableView};
 
 use super::{
-    eccdb_catalog::Catalog,
+    eccdb_catalog::{self, Catalog},
     eccdb_instancing::InstanceIndex,
+    eccdb_metadata,
     eccdb_owners::{project_owners, OwnerVariant, Owners},
     eccdb_packs::{self, Overview},
     ChipViewBackend, LayerRange,
@@ -20,12 +21,18 @@ use super::{
 
 const FIRST_SHAPE_ID: u64 = 1;
 
+type LazyMetadata<T> = OnceLock<Result<T, String>>;
+
 pub struct EccdbBackend {
     file: EccdbFile,
     paths: Vec<PathBuf>,
     display_paths: Vec<PathBuf>,
     design: DesignMetadata,
     catalog: Catalog,
+    endpoints: LazyMetadata<Vec<ConnectivityMetadata>>,
+    nets: LazyMetadata<Vec<NetMetadata>>,
+    buses: LazyMetadata<Vec<BusMetadata>>,
+    groups: LazyMetadata<Vec<GroupMetadata>>,
     ranges: Vec<LayerRange>,
     counts: [u64; 32],
     render: RenderLayerHeader,
@@ -34,8 +41,8 @@ pub struct EccdbBackend {
     shapes: OnceLock<Vec<ShapeRecord>>,
     owners: OnceLock<Owners>,
     overview: Overview,
-    drc: Option<Vec<DrcViolation>>,
-    clock_tree: OnceLock<Result<ClockTreeSnapshot, eccdb_reader::EccdbError>>,
+    drc: LazyMetadata<Option<Vec<DrcViolation>>>,
+    clock_tree: OnceLock<Result<Option<ClockTreeSnapshot>>>,
     instance_index: OnceLock<InstanceIndex>,
     endpoint_index: OnceLock<super::eccdb_instancing::EndpointIndex>,
 }
@@ -65,18 +72,14 @@ impl EccdbBackend {
     /// by replacing the file atomically, as for legacy mapped snapshots.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        // The viewer's snapshot contract requires immutable mapped files.
-        let file = unsafe { EccdbFile::open(path) }
-            .with_context(|| format!("open Binary v3 snapshot {}", path.display()))?;
+        let file = eccdb_metadata::open_file(path)?;
         let global = *file.design_global()?;
         let symbols = file.symbols()?;
         let design = DesignMetadata {
             schema_version: 3,
             design_name: symbols.get(global.design_name_sym)?.map(str::to_owned),
             design_version: symbols.get(global.version_sym)?.map(str::to_owned),
-            dbu_per_micron: u32::try_from(global.dbu_per_micron)
-                .ok()
-                .filter(|&dbu| dbu != 0),
+            dbu_per_micron: eccdb_metadata::dbu_per_micron(&global),
             manufacture_grid: Some(global.mfg_grid).filter(|&grid| grid > 0),
             ..Default::default()
         };
@@ -101,7 +104,6 @@ impl EccdbBackend {
         }
         let catalog = Catalog::read(&file, symbols)?;
         let overview = eccdb_packs::overview(&file)?;
-        let drc = eccdb_packs::drc(&file, &catalog.nets)?;
         let display = chipgeom_reader::read_display_manifest(path)?;
         let display_paths = display.map_or_else(Vec::new, |manifest| manifest.paths);
         let paths = [
@@ -117,6 +119,10 @@ impl EccdbBackend {
             display_paths,
             design,
             catalog,
+            endpoints: OnceLock::new(),
+            nets: OnceLock::new(),
+            buses: OnceLock::new(),
+            groups: OnceLock::new(),
             ranges,
             counts: global.category_counts.map(u64::from),
             render,
@@ -125,11 +131,34 @@ impl EccdbBackend {
             shapes: OnceLock::new(),
             owners: OnceLock::new(),
             overview,
-            drc,
+            drc: OnceLock::new(),
             clock_tree: OnceLock::new(),
             instance_index: OnceLock::new(),
             endpoint_index: OnceLock::new(),
         })
+    }
+
+    // Retain decode failures for fallible callers and log them once, including
+    // when the first caller can only return an empty slice.
+    fn lazy_metadata<'a, T>(
+        &self,
+        cache: &'a LazyMetadata<T>,
+        table: &str,
+        read: impl FnOnce() -> Result<T>,
+    ) -> Result<&'a T> {
+        cache
+            .get_or_init(|| {
+                read().map_err(|err| {
+                    let message = format!(
+                        "Failed to read Binary v3 {table} from {}: {err:#}",
+                        self.source_path().display()
+                    );
+                    eprintln!("{message}");
+                    message
+                })
+            })
+            .as_ref()
+            .map_err(|err| anyhow::anyhow!("{err}"))
     }
 
     /// Expand a placed technology via using its dense technology table index.
@@ -214,8 +243,7 @@ impl ChipViewBackend for EccdbBackend {
         &self.display_paths
     }
     fn die_bounds(&self) -> Option<Rect32> {
-        (self.die_bbox.lx < self.die_bbox.hx && self.die_bbox.ly < self.die_bbox.hy)
-            .then_some(self.die_bbox)
+        eccdb_metadata::die_bounds(self.die_bbox)
     }
     fn watch_paths(&self) -> &[PathBuf] {
         &self.paths
@@ -280,6 +308,27 @@ impl ChipViewBackend for EccdbBackend {
     fn owner_names(&self) -> OwnerNames<'_> {
         let owners = self.projected_owners();
         OwnerNames::new(&owners.names, &owners.strings)
+    }
+    fn try_validate_owner_names(&self, owner_types: Option<&[OwnerType]>) -> Result<()> {
+        use OwnerType::*;
+
+        let includes = |candidates: &[OwnerType]| {
+            owner_types.is_none_or(|types| candidates.iter().any(|kind| types.contains(kind)))
+        };
+        // Via variants can inherit names from any of these source tables.
+        if includes(&[NetWireSegment, SpecialWireSegment, IoPinPortShape, Via]) {
+            optional(&self.file, Chunk::DesignNetlistCsrPod, EccdbFile::netlist)?;
+        }
+        if includes(&[NetWireSegment, SpecialWireSegment, Via]) {
+            optional(&self.file, Chunk::DesignCompactRouting, EccdbFile::routing)?;
+        }
+        if includes(&[InstanceBBox, InstanceHalo, Via]) {
+            optional(&self.file, Chunk::DesignInstancesPod, EccdbFile::instances)?;
+        }
+        if includes(&[Region, Blockage, Fill, Die, Core, TrackGrid, Row, Via]) {
+            optional(&self.file, Chunk::DesignFloorplanPod, EccdbFile::floorplan)?;
+        }
+        Ok(())
     }
     fn shape_geometry(&self) -> ShapeGeometryView<'_> {
         ShapeGeometryView::Provider(self)
@@ -350,31 +399,66 @@ impl ChipViewBackend for EccdbBackend {
         &self.catalog.grids
     }
     fn connectivity_metadata(&self) -> &[ConnectivityMetadata] {
-        &self.catalog.endpoints
+        self.try_connectivity_metadata().unwrap_or_default()
+    }
+    fn try_connectivity_metadata(&self) -> Result<&[ConnectivityMetadata]> {
+        self.lazy_metadata(&self.endpoints, "connectivity endpoints", || {
+            eccdb_catalog::endpoints(&self.file, &self.catalog.masters)
+        })
+        .map(Vec::as_slice)
     }
     fn net_metadata(&self) -> &[NetMetadata] {
-        &self.catalog.nets
+        self.try_net_metadata().unwrap_or_default()
+    }
+    fn try_net_metadata(&self) -> Result<&[NetMetadata]> {
+        self.lazy_metadata(&self.nets, "nets", || eccdb_catalog::nets(&self.file))
+            .map(Vec::as_slice)
     }
     fn bus_metadata(&self) -> &[BusMetadata] {
-        &self.catalog.buses
+        self.try_bus_metadata().unwrap_or_default()
+    }
+    fn try_bus_metadata(&self) -> Result<&[BusMetadata]> {
+        self.lazy_metadata(&self.buses, "buses", || eccdb_catalog::buses(&self.file))
+            .map(Vec::as_slice)
+    }
+    fn bus_count(&self) -> usize {
+        self.try_bus_count().unwrap_or_default()
+    }
+    fn try_bus_count(&self) -> Result<usize> {
+        optional(&self.file, Chunk::DesignNetlistCsrPod, EccdbFile::netlist)
+            .map(|netlist| netlist.map_or(0, |view| view.buses.len()))
     }
     fn group_metadata(&self) -> &[GroupMetadata] {
-        &self.catalog.groups
+        self.try_group_metadata().unwrap_or_default()
+    }
+    fn try_group_metadata(&self) -> Result<&[GroupMetadata]> {
+        self.lazy_metadata(&self.groups, "groups", || eccdb_catalog::groups(&self.file))
+            .map(Vec::as_slice)
+    }
+    fn group_count(&self) -> usize {
+        self.catalog.group_count
+    }
+    fn has_embedded_drc(&self) -> bool {
+        self.file.entry(Chunk::PackDrcPod).is_some()
+    }
+    fn drc_sidecar_path(&self) -> Option<&Path> {
+        None
     }
     fn drc_source(&self) -> Option<DrcSource<'_>> {
-        self.drc.as_deref().map(DrcSource::Violations)
+        self.try_drc_source().unwrap_or_default()
+    }
+    fn try_drc_source(&self) -> Result<Option<DrcSource<'_>>> {
+        self.lazy_metadata(&self.drc, "DRC", || eccdb_packs::drc(&self.file))
+            .map(|drc| drc.as_deref().map(DrcSource::Violations))
     }
     fn has_clock_tree(&self) -> bool {
         self.file.entry(Chunk::PackClockTreePod).is_some()
     }
     fn clock_tree(&self) -> Result<Option<&ClockTreeSnapshot>> {
-        if !self.has_clock_tree() {
-            return Ok(None);
-        }
         self.clock_tree
             .get_or_init(|| eccdb_packs::clock_tree(&self.file))
             .as_ref()
-            .map(Some)
+            .map(Option::as_ref)
             .map_err(|err| anyhow::anyhow!("{err}"))
     }
     fn visit_instance_geometry(&self, bbox: Rect32, visit: &mut dyn FnMut(u16, Rect32, OwnerType)) {
@@ -515,3 +599,7 @@ impl crate::ChipViewDb {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "eccdb_tests.rs"]
+mod tests;

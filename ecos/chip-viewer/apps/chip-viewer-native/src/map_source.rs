@@ -1,5 +1,6 @@
 //! Map inputs share selection and display without pretending IR samples are CSVs.
 use crate::map_data::HeatmapData;
+use chip_view_db::ChipViewDb;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -47,11 +48,16 @@ impl MapSource {
             Self::Ir { file, .. } => file,
         }
     }
-    pub fn load(&self, layout: Option<&Path>) -> Result<HeatmapData, String> {
+    pub fn load(
+        &self,
+        layout: Option<&Path>,
+        db: Option<&ChipViewDb>,
+    ) -> Result<HeatmapData, String> {
         match self {
             Self::Geometry(path) => crate::geometry_maps::load(path).map_err(|e| format!("{e:#}")),
             Self::GeometryRecords { path, snapshot } => {
-                crate::geometry_maps::load_records(path, snapshot).map_err(|err| format!("{err:#}"))
+                crate::geometry_maps::load_records(path, snapshot, db)
+                    .map_err(|err| format!("{err:#}"))
             }
             Self::Csv(path) => HeatmapData::load(path, layout.ok_or("Missing layout.csv")?),
             Self::Ir { data, .. } => Ok(data.as_ref().clone()),

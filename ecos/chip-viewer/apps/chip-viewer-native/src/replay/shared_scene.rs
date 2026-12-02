@@ -48,19 +48,16 @@ pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
         .filter(|master| super::cell_style::is_macro_master_type(&master.master_type))
         .map(|master| master.name.as_str())
         .collect();
-    let nets: HashMap<_, _> = if policy.strip_instance_pins() {
-        HashMap::new()
-    } else {
-        db.connectivity_metadata()
-            .iter()
-            .map(|p| {
-                (
-                    (p.instance_name.as_str(), p.pin_name.as_str()),
-                    p.net_name.as_str(),
-                )
-            })
-            .collect()
-    };
+    let nets: HashMap<_, _> = db
+        .try_connectivity_metadata()?
+        .iter()
+        .map(|p| {
+            (
+                (p.instance_name.as_str(), p.pin_name.as_str()),
+                p.net_name.as_str(),
+            )
+        })
+        .collect();
     let mut instances = HashMap::new();
     let mut pin_averages = HashMap::<(u32, &str), PinAverage>::new();
     let mut ordinals = HashMap::new();

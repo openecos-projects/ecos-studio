@@ -4,13 +4,14 @@ use anyhow::Result;
 use chip_model::{
     BusMetadata, ClockTreeSnapshot, ConnectivityMetadata, DeltaStats, DesignMetadata, DrcSource,
     GeometryMappedBytes, GeometryViewTileRecord, GridMetadata, GroupMetadata, LayerMetadata,
-    MasterMetadata, NetMetadata, OwnerNames, OwnerRef, ShapeGeometryView, ShapeRecord,
+    MasterMetadata, NetMetadata, OwnerNames, OwnerRef, OwnerType, ShapeGeometryView, ShapeRecord,
     SiteMetadata, ViaMetadata,
 };
 
 mod eccdb;
 mod eccdb_catalog;
 mod eccdb_instancing;
+pub mod eccdb_metadata;
 mod eccdb_owners;
 mod eccdb_packs;
 mod legacy_ecgeom;
@@ -102,6 +103,11 @@ pub trait ChipViewBackend: Send + Sync {
         OwnerNames::default()
     }
 
+    /// Checks the source tables used to resolve names for the selected owner types.
+    fn try_validate_owner_names(&self, _owner_types: Option<&[OwnerType]>) -> Result<()> {
+        Ok(())
+    }
+
     /// Resolve the master of an instance owner from structured or local data.
     fn instance_master_name(&self, _owner: &OwnerRef) -> Option<&str> {
         None
@@ -176,20 +182,65 @@ pub trait ChipViewBackend: Send + Sync {
         &[]
     }
 
+    fn try_connectivity_metadata(&self) -> Result<&[ConnectivityMetadata]> {
+        Ok(self.connectivity_metadata())
+    }
+
     fn net_metadata(&self) -> &[NetMetadata] {
         &[]
+    }
+
+    fn try_net_metadata(&self) -> Result<&[NetMetadata]> {
+        Ok(self.net_metadata())
     }
 
     fn bus_metadata(&self) -> &[BusMetadata] {
         &[]
     }
 
+    fn try_bus_metadata(&self) -> Result<&[BusMetadata]> {
+        Ok(self.bus_metadata())
+    }
+
+    fn bus_count(&self) -> usize {
+        self.bus_metadata().len()
+    }
+
+    fn try_bus_count(&self) -> Result<usize> {
+        Ok(self.bus_count())
+    }
+
     fn group_metadata(&self) -> &[GroupMetadata] {
         &[]
     }
 
+    fn try_group_metadata(&self) -> Result<&[GroupMetadata]> {
+        Ok(self.group_metadata())
+    }
+
+    fn group_count(&self) -> usize {
+        self.group_metadata().len()
+    }
+
     fn drc_source(&self) -> Option<DrcSource<'_>> {
         None
+    }
+
+    fn try_drc_source(&self) -> Result<Option<DrcSource<'_>>> {
+        Ok(self.drc_source())
+    }
+
+    /// Reports embedded DRC presence without loading its records.
+    fn has_embedded_drc(&self) -> bool {
+        matches!(self.drc_source(), Some(DrcSource::Violations(_)))
+    }
+
+    /// Returns the configured sidecar path without loading its records.
+    fn drc_sidecar_path(&self) -> Option<&Path> {
+        match self.drc_source() {
+            Some(DrcSource::Sidecar(path)) => Some(path),
+            _ => None,
+        }
     }
 
     /// Reports whether the source declares clock-tree data without loading it.
@@ -281,8 +332,27 @@ impl crate::ChipViewDb {
         self.backend.owner_names()
     }
 
+    /// Checks owner-name lookup data for corruption. `None` selects all owner types.
+    pub fn try_validate_owner_names(&self, owner_types: Option<&[OwnerType]>) -> Result<()> {
+        self.backend.try_validate_owner_names(owner_types)
+    }
+
     pub fn drc_source(&self) -> Option<DrcSource<'_>> {
         self.backend.drc_source()
+    }
+
+    pub fn try_drc_source(&self) -> Result<Option<DrcSource<'_>>> {
+        self.backend.try_drc_source()
+    }
+
+    /// Reports embedded DRC presence without loading its records.
+    pub fn has_embedded_drc(&self) -> bool {
+        self.backend.has_embedded_drc()
+    }
+
+    /// Returns the configured sidecar path without loading its records.
+    pub fn drc_sidecar_path(&self) -> Option<&Path> {
+        self.backend.drc_sidecar_path()
     }
 
     pub fn instance_master_name(&self, owner: &OwnerRef) -> Option<&str> {

@@ -163,7 +163,7 @@ fn ir_drop_catalog_rejects_stale_snapshot_and_keeps_network_layer_choices() {
     let items = &catalog.categories[0].items;
     assert_ne!(items[0].source.key(), items[1].source.key());
     for item in items {
-        assert_eq!(item.source.load(None).unwrap().max(), 0.02);
+        assert_eq!(item.source.load(None, None).unwrap().max(), 0.02);
     }
     std::fs::write(&manifest, "dbu_per_micron=2000\n").unwrap();
     assert!(load(path.parent().unwrap(), &path)

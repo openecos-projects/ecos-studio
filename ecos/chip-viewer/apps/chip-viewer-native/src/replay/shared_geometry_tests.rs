@@ -263,6 +263,40 @@ fn maps_check_curdir_index_entries_and_unindexed_files() {
 #[path = "../../../../crates/chip-view-db/tests/support/bundle.rs"]
 mod binary_fixture;
 
+#[test]
+fn rcx_map_reuses_live_database_with_unavailable_snapshot_path() {
+    use chipgeom_format::display::{HEADER_SIZE, MAGIC, RECORDS, VERSION};
+
+    let fixture = Fixture::new();
+    let path = fixture.0.join("rcx.gdisplay");
+    let metadata = br#"{"kind":"rcx","key":"test","label":"Capacitance"}"#;
+    let record =
+        rmp_serde::to_vec_named(&json!({"label":"top","nets":["top"],"value":1.5})).unwrap();
+    let mut bytes = MAGIC.to_vec();
+    for value in [VERSION, RECORDS, metadata.len() as u32, 0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(1u64.to_le_bytes());
+    bytes.extend(((HEADER_SIZE + metadata.len() + record.len()) as u64).to_le_bytes());
+    bytes.extend(metadata);
+    bytes.extend(&record);
+    bytes.extend(0u64.to_le_bytes());
+    bytes.extend((record.len() as u64).to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+
+    let bundle = binary_fixture::owner_variants_bundle();
+    let db = chip_view_db::ChipViewDb::open(bundle.path()).unwrap();
+    let expected = crate::geometry_maps::load_records(&path, bundle.path(), None).unwrap();
+    let missing_snapshot = fixture.0.join("missing.edb");
+    assert!(crate::geometry_maps::load_records(&path, &missing_snapshot, None).is_err());
+    let reused = crate::geometry_maps::load_records(&path, &missing_snapshot, Some(&db)).unwrap();
+    assert_eq!((reused.rows(), reused.columns(), reused.max()), (3, 1, 1.5));
+    assert_eq!(
+        reused.cells().collect::<Vec<_>>(),
+        expected.cells().collect::<Vec<_>>()
+    );
+}
+
 fn fingerprint(path: &Path) -> serde_json::Value {
     let bytes = std::fs::read(path).unwrap();
     json!({"size": bytes.len(), "sha256": format!("{:x}", Sha256::digest(bytes))})
@@ -385,7 +419,7 @@ fn live_binary_replay_workspace() {
                 match asset.metadata["kind"].as_str() {
                     Some("ir") => assert!(crate::geometry_maps::load(path).unwrap().max() > 0.0),
                     Some("em") => assert!(
-                        crate::geometry_maps::load_records(path, &snapshot)
+                        crate::geometry_maps::load_records(path, &snapshot, Some(&db))
                             .unwrap()
                             .cells()
                             .count()
@@ -400,7 +434,7 @@ fn live_binary_replay_workspace() {
             for (path, asset) in &assets {
                 if asset.metadata["kind"] == "rcx" {
                     assert!(
-                        crate::geometry_maps::load_records(path, &snapshot)
+                        crate::geometry_maps::load_records(path, &snapshot, Some(&db))
                             .unwrap()
                             .cells()
                             .count()
