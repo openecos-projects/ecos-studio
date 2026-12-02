@@ -107,7 +107,7 @@ it('launches packaged Replay with only the bundled viewer', async () => {
   expect(fileExists.mock.calls).toEqual([[viewer]])
   expect(spawnProcess).toHaveBeenCalledWith(
     viewer,
-    expect.arrayContaining(['--mode', 'replay']),
+    expect.arrayContaining(['--replay', '/workspace/replay/catalog.json']),
     expect.any(Object),
   )
   expect(execFile).not.toHaveBeenCalled()

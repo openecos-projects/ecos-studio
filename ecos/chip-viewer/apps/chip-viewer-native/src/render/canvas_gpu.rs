@@ -1076,7 +1076,10 @@ pub fn pack_gpu_instance(
     layer_slot: u8,
 ) -> GpuShapeInstance {
     let (rect_dbu, shape_type) = match geometry {
-        chip_view_db::ShapeGeometry::Rect(rect) | chip_view_db::ShapeGeometry::Polygon { bbox: rect, .. } => ([rect.lx, rect.ly, rect.hx, rect.hy], 0u32),
+        chip_view_db::ShapeGeometry::Rect(rect)
+        | chip_view_db::ShapeGeometry::Polygon { bbox: rect, .. } => {
+            ([rect.lx, rect.ly, rect.hx, rect.hy], 0u32)
+        }
         chip_view_db::ShapeGeometry::Line(line) => {
             ([line.begin.x, line.begin.y, line.end.x, line.end.y], 1u32)
         }
@@ -1108,7 +1111,6 @@ pub fn pack_gpu_instance(
     }
 }
 
-#[cfg(test)]
 pub fn build_gpu_instances(
     shapes: impl Iterator<
         Item = (

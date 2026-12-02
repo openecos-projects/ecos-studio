@@ -1,5 +1,5 @@
 import { open, readdir, stat } from 'node:fs/promises'
-import { basename, join, relative } from 'node:path'
+import { join, relative } from 'node:path'
 import { eccFlowStepKey, isObsoleteFlowStepName } from '@ecos-studio/shared'
 import type {
   WorkspaceResourceFile,

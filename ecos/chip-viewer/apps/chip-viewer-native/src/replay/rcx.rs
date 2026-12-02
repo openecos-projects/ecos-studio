@@ -35,15 +35,7 @@ impl RcxOverlay {
                     let name = item.nets.first().unwrap_or(&item.label);
                     let net = nets.entry(name.clone()).or_insert_with(|| {
                         let mut net = Net::default();
-                        let native_name = if db.net_kind_for_name(name).is_some() {
-                            name.as_str()
-                        } else {
-                            aliases
-                                .get(&name.replace('\\', ""))
-                                .copied()
-                                .flatten()
-                                .unwrap_or(name)
-                        };
+                        let native_name = native_net_name(&db, &aliases, name);
                         for id in db.query_owner_name_for_owner_types(
                             native_name,
                             &[OwnerType::NetWireSegment, OwnerType::Via],
@@ -166,9 +158,26 @@ pub(super) fn cap_color(fraction: f32) -> Color32 {
     )
 }
 
+pub(crate) fn native_net_name<'a>(
+    db: &chip_view_db::ChipViewDb,
+    aliases: &BTreeMap<String, Option<&'a str>>,
+    name: &'a str,
+) -> &'a str {
+    if db.net_kind_for_name(name).is_some() {
+        return name;
+    }
+    aliases
+        .get(&name.replace('\\', ""))
+        .copied()
+        .flatten()
+        .unwrap_or(name)
+}
+
 // SPEF names can carry repeated escaping of hierarchy/bus punctuation. Resolve
 // only unambiguous aliases of actual native nets; exact native names win first.
-fn spef_aliases<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<String, Option<&'a str>> {
+pub(crate) fn spef_aliases<'a>(
+    names: impl Iterator<Item = &'a str>,
+) -> BTreeMap<String, Option<&'a str>> {
     let mut aliases = BTreeMap::new();
     for name in names {
         aliases

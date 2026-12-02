@@ -34,7 +34,12 @@ struct Shape {
     bbox: Rect32,
     layer: u16,
     // All layers/cuts of one real via share this native owner path.
-    via: Option<(u64, u32, u32, u32)>,
+    via: Option<ViaIdentity>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViaIdentity {
+    Legacy(u64, u32, u32, u32),
+    Expanded(u64),
 }
 impl Shape {
     fn connects(&self, other: &Self) -> bool {
@@ -88,12 +93,11 @@ impl Resolver {
             .filter(|s| !s.is_empty());
         let shapes: Vec<_> = self
             .db
-            .query_endpoint_pin_name(instance, local)
-            .iter()
-            .filter_map(|id| self.db.find_shape(*id))
-            .map(|s| Shape {
-                bbox: s.bbox,
-                layer: s.layer_id,
+            .endpoint_pin_rects(instance, local)
+            .into_iter()
+            .map(|(layer, bbox)| Shape {
+                bbox,
+                layer,
                 via: None,
             })
             .collect();
@@ -136,8 +140,17 @@ impl Resolver {
                 .filter_map(|id| {
                     let shape = self.db.find_shape(*id)?;
                     let owner = self.db.owner_for_shape(shape)?;
-                    let via = (OwnerType::from_raw(owner.owner_type) == Some(OwnerType::Via))
-                        .then_some((owner.owner_id, owner.path0, owner.path1, owner.path2));
+                    let via = (owner.owner_type == OwnerType::Via as u8).then(|| {
+                        self.db.expanded_via_source_id(shape).map_or(
+                            ViaIdentity::Legacy(
+                                owner.owner_id,
+                                owner.path0,
+                                owner.path1,
+                                owner.path2,
+                            ),
+                            ViaIdentity::Expanded,
+                        )
+                    });
                     Some(Shape {
                         bbox: shape.bbox,
                         layer: shape.layer_id,
@@ -346,7 +359,7 @@ mod tests {
             .route(&[source.clone()], &[sink.clone()])
             .is_none());
         let mut lower = shape([8, 0, 12, 4], 1);
-        lower.via = Some((7, 0, 0, 0));
+        lower.via = Some(ViaIdentity::Legacy(7, 0, 0, 0));
         let mut upper = shape([8, 0, 12, 4], 3);
         upper.via = lower.via;
         let graph = Graph::new(vec![
@@ -360,7 +373,7 @@ mod tests {
             .strokes
             .iter()
             .any(|s| s.a.layer != s.b.layer && s.a.x == s.b.x && s.a.y == s.b.y));
-        upper.via = Some((8, 0, 0, 0));
+        upper.via = Some(ViaIdentity::Legacy(8, 0, 0, 0));
         assert!(Graph::new(vec![source.clone(), lower, upper, sink.clone()])
             .route(&[source], &[sink])
             .is_none());
