@@ -1208,6 +1208,7 @@ pub(super) fn shape_label_info(
         kind,
         category: crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
         context_only: false,
+        layer_slot: crate::canvas_gpu::UNMASKED_LAYER_SLOT,
     })
 }
 
@@ -2767,9 +2768,16 @@ pub(super) fn screen_primitive_bounds(primitive: ScreenShapePrimitive) -> egui::
     }
 }
 
+pub(super) fn world_center_dbu(world: Rect32) -> [f64; 2] {
+    [
+        (f64::from(world.lx) + f64::from(world.hx)) * 0.5,
+        (f64::from(world.ly) + f64::from(world.hy)) * 0.5,
+    ]
+}
+
 pub(super) fn world_to_screen_scale(world: Rect32, canvas: egui::Rect, zoom: f32) -> f32 {
-    let world_width = (world.hx - world.lx).max(1) as f32;
-    let world_height = (world.hy - world.ly).max(1) as f32;
+    let world_width = (i64::from(world.hx) - i64::from(world.lx)).max(1) as f32;
+    let world_height = (i64::from(world.hy) - i64::from(world.ly)).max(1) as f32;
     let base_scale = (canvas.width() / world_width).min(canvas.height() / world_height);
     base_scale * zoom.max(0.001)
 }
@@ -2782,12 +2790,11 @@ pub(super) fn world_to_screen_point(
     pan: egui::Vec2,
 ) -> egui::Pos2 {
     let scale = world_to_screen_scale(world, canvas, zoom);
-    let world_cx = (world.lx + world.hx) as f32 * 0.5;
-    let world_cy = (world.ly + world.hy) as f32 * 0.5;
+    let [world_cx, world_cy] = world_center_dbu(world);
     let center = canvas.center() + pan;
     egui::pos2(
-        center.x + (point.x as f32 - world_cx) * scale,
-        center.y - (point.y as f32 - world_cy) * scale,
+        center.x + (f64::from(point.x) - world_cx) as f32 * scale,
+        center.y - (f64::from(point.y) - world_cy) as f32 * scale,
     )
 }
 
@@ -2851,14 +2858,15 @@ pub(super) fn screen_to_world_rect(
 ) -> Rect32 {
     // Large DBU extents can legitimately render below 0.001 pixels per DBU.
     // Invert the actual drawing scale so the viewport still covers the canvas.
-    let scale = world_to_screen_scale(world, canvas, zoom);
-    let world_cx = (world.lx + world.hx) as f32 * 0.5;
-    let world_cy = (world.ly + world.hy) as f32 * 0.5;
-    let center = canvas.center() + pan;
+    let scale = f64::from(world_to_screen_scale(world, canvas, zoom));
+    let [world_cx, world_cy] = world_center_dbu(world);
+    let center = canvas.center();
     let to_world = |pos: egui::Pos2| -> (i32, i32) {
+        let x = f64::from(pos.x) - f64::from(center.x) - f64::from(pan.x);
+        let y = f64::from(pos.y) - f64::from(center.y) - f64::from(pan.y);
         (
-            (world_cx + (pos.x - center.x) / scale).round() as i32,
-            (world_cy - (pos.y - center.y) / scale).round() as i32,
+            (world_cx + x / scale).round() as i32,
+            (world_cy - y / scale).round() as i32,
         )
     };
     let (x0, y0) = to_world(rect.left_bottom());
@@ -2918,7 +2926,7 @@ pub(super) fn cursor_status_line(
     match effective_coordinate_unit(unit, dbu_per_micron) {
         CoordinateUnit::Dbu => format!("cursor: {} {} DBU", point.x, point.y),
         CoordinateUnit::Micron => format!(
-            "cursor: {} {} um",
+            "cursor: {} {} µm",
             format_micron(point.x, dbu_per_micron),
             format_micron(point.y, dbu_per_micron)
         ),
@@ -2941,7 +2949,7 @@ pub(super) fn hover_status_line_into(
         CoordinateUnit::Micron => {
             let _ = write!(
                 buf,
-                "cursor: {} {} um",
+                "cursor: {} {} µm",
                 format_micron(point.x, dbu_per_micron),
                 format_micron(point.y, dbu_per_micron)
             );
@@ -3025,7 +3033,7 @@ pub(super) fn format_distance_i64(
     match effective_coordinate_unit(unit, dbu_per_micron) {
         CoordinateUnit::Dbu => format!("{distance_dbu} DBU"),
         CoordinateUnit::Micron => {
-            format!("{} um", format_micron_i64(distance_dbu, dbu_per_micron))
+            format!("{} µm", format_micron_i64(distance_dbu, dbu_per_micron))
         }
     }
 }
@@ -3084,8 +3092,8 @@ pub(super) fn zoom_at_screen_pos(
     zoom_factor: f32,
     cursor: egui::Pos2,
 ) -> (f32, egui::Vec2) {
-    let world_width = (world.hx - world.lx).max(1) as f32;
-    let world_height = (world.hy - world.ly).max(1) as f32;
+    let world_width = (i64::from(world.hx) - i64::from(world.lx)).max(1) as f32;
+    let world_height = (i64::from(world.hy) - i64::from(world.ly)).max(1) as f32;
     let base_scale = (canvas.width() / world_width)
         .min(canvas.height() / world_height)
         .max(0.001);
@@ -3093,15 +3101,9 @@ pub(super) fn zoom_at_screen_pos(
     let new_zoom = (zoom * zoom_factor).clamp(0.05, 50_000.0);
     let old_scale = base_scale * old_zoom;
     let new_scale = base_scale * new_zoom;
-    let world_cx = (world.lx + world.hx) as f32 * 0.5;
-    let world_cy = (world.ly + world.hy) as f32 * 0.5;
-    let old_center = canvas.center() + pan;
-    let cursor_world_x = world_cx + (cursor.x - old_center.x) / old_scale;
-    let cursor_world_y = world_cy - (cursor.y - old_center.y) / old_scale;
-    let new_pan = egui::vec2(
-        cursor.x - canvas.center().x - (cursor_world_x - world_cx) * new_scale,
-        cursor.y - canvas.center().y + (cursor_world_y - world_cy) * new_scale,
-    );
+    let cursor_offset = cursor - canvas.center();
+    let world_offset = (cursor_offset - pan) / old_scale;
+    let new_pan = cursor_offset - world_offset * new_scale;
 
     (new_zoom, new_pan)
 }
@@ -3946,8 +3948,8 @@ pub(super) fn focus_view_on_bbox(
     target: Rect32,
     canvas: egui::Rect,
 ) -> (f32, egui::Vec2) {
-    let world_width = (world.hx - world.lx).max(1) as f32;
-    let world_height = (world.hy - world.ly).max(1) as f32;
+    let world_width = (i64::from(world.hx) - i64::from(world.lx)).max(1) as f32;
+    let world_height = (i64::from(world.hy) - i64::from(world.ly)).max(1) as f32;
     let canvas_width = canvas.width().max(1.0);
     let canvas_height = canvas.height().max(1.0);
     let base_scale = (canvas_width / world_width)
@@ -3959,16 +3961,14 @@ pub(super) fn focus_view_on_bbox(
         (canvas_width / target_width).min(canvas_height / target_height) * FOCUS_VIEWPORT_FILL;
     let zoom = (target_scale / base_scale).clamp(1.0, 50_000.0);
     let scale = base_scale * zoom;
-    let world_cx = (world.lx + world.hx) as f32 * 0.5;
-    let world_cy = (world.ly + world.hy) as f32 * 0.5;
-    let target_cx = (target.lx + target.hx) as f32 * 0.5;
-    let target_cy = (target.ly + target.hy) as f32 * 0.5;
+    let [world_cx, world_cy] = world_center_dbu(world);
+    let [target_cx, target_cy] = world_center_dbu(target);
 
     (
         zoom,
         egui::vec2(
-            (world_cx - target_cx) * scale,
-            (target_cy - world_cy) * scale,
+            ((world_cx - target_cx) * f64::from(scale)) as f32,
+            ((target_cy - world_cy) * f64::from(scale)) as f32,
         ),
     )
 }

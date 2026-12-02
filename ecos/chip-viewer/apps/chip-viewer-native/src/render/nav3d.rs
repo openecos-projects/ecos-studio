@@ -31,6 +31,7 @@ pub struct CameraController3d {
     pub target: OrbitCamera,
     pub profile: InputProfile,
     pub is_dragging: bool,
+    min_pitch: f32,
     pub yaw_vel: f32,
     pub pitch_vel: f32,
 }
@@ -43,6 +44,7 @@ impl Default for CameraController3d {
             target: cam,
             profile: InputProfile::default(),
             is_dragging: false,
+            min_pitch: OrbitCamera::MIN_PITCH,
             yaw_vel: 0.0,
             pitch_vel: 0.0,
         }
@@ -50,6 +52,11 @@ impl Default for CameraController3d {
 }
 
 impl CameraController3d {
+    pub(crate) fn with_underneath_orbit(mut self) -> Self {
+        self.min_pitch = -OrbitCamera::MAX_PITCH;
+        self
+    }
+
     pub fn snap_to_target(&mut self) {
         self.current = self.target;
         self.yaw_vel = 0.0;
@@ -74,7 +81,8 @@ impl CameraController3d {
         let speed = self.profile.orbit_speed_3d * modifier_scale;
         let dyaw = delta_screen_x * speed;
         let dpitch = -delta_screen_y * speed;
-        self.target.orbit(dyaw, dpitch);
+        self.target
+            .orbit_with_min_pitch(dyaw, dpitch, self.min_pitch);
         self.yaw_vel = dyaw * 12.0;
         self.pitch_vel = dpitch * 12.0;
     }
@@ -155,7 +163,11 @@ impl CameraController3d {
         // If inertia is active after release, apply decaying velocity to target
         if !self.is_dragging {
             if self.yaw_vel.abs() > 1e-4 || self.pitch_vel.abs() > 1e-4 {
-                self.target.orbit(self.yaw_vel * dt, self.pitch_vel * dt);
+                self.target.orbit_with_min_pitch(
+                    self.yaw_vel * dt,
+                    self.pitch_vel * dt,
+                    self.min_pitch,
+                );
                 let decay = (-dt / self.profile.damping_release_tau).exp();
                 self.yaw_vel *= decay;
                 self.pitch_vel *= decay;
