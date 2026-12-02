@@ -1,33 +1,14 @@
 <template>
   <section class="workspace-flow-dashboard" aria-label="Flow diagram">
-    <header class="flow-header">
-      <h2><i class="ri-node-tree" aria-hidden="true" /> Flow</h2>
-      <label
-        >Zoom
-        <input
-          type="range"
-          :value="zoom"
-          min="0.25"
-          max="1.5"
-          step="0.05"
-          aria-label="Flow diagram zoom"
-          :aria-valuetext="`${Math.round(zoom * 100)}%`"
-          @input="void setZoom(Number(($event.target as HTMLInputElement).value))"
-        />
-        <output>{{ Math.round(zoom * 100) }}%</output></label
-      >
-      <FlowRunControl />
-      <ReplayControl />
-      <button
-        type="button"
-        class="flow-fit"
-        aria-label="Fit flow diagram"
-        title="Fit flow diagram"
-        @click="fitDiagram"
-      >
-        <i class="ri-aspect-ratio-line" aria-hidden="true" />
-      </button>
-    </header>
+    <FlowDiagramToolbar
+      :zoom="zoom"
+      :minimum-zoom="minimumZoom"
+      :live-log-open="liveLogOpen"
+      @zoom="void setZoom($event)"
+      @fit="fitDiagram"
+      @toggle-log="emit('toggle-log')"
+    />
+    <slot name="overview" />
     <div class="flow-viewport">
       <p v-if="error" class="flow-empty" role="alert">{{ error }}</p>
       <p v-else-if="!steps.length" class="flow-empty" role="status">
@@ -68,6 +49,22 @@
               '--flow-step-height': `${FLOW_CARD.height}px`,
             }"
           >
+            <div
+              v-for="lane in layout.lanes"
+              :key="lane.id"
+              class="flow-lane"
+              :data-lane="lane.id"
+              :style="{ top: `${lane.top}px`, height: `${lane.height}px` }"
+            >
+              <span
+                :style="{
+                  maxWidth: `${lane.heading.width}px`,
+                  height: `${lane.heading.height}px`,
+                }"
+              >
+                {{ t(lane.titleKey) }}
+              </span>
+            </div>
             <svg
               class="flow-edges"
               :width="graphWidth"
@@ -100,13 +97,17 @@
               v-for="node in positionedSteps"
               :key="node.step.id"
               :step="node.step"
+              :configurable="canConfigure(node.step.path)"
               class="positioned-step"
               :style="{ left: `${node.x}px`, top: `${node.y}px` }"
               @run="openDetails('run', $event)"
               @checklist="openDetails('checklist', $event)"
               @reports="openDetails('reports', $event)"
               @log="openDetails('log', $event)"
+              :has-next-step="nextForkSteps.has(node.step.id)"
               @layout="openLayout"
+              @configure="openStepConfigDialog(configurableFlowStep($event.path))"
+              @fork="emit('fork', $event, nextForkSteps.get($event.id) ?? '')"
             />
             <FlowSignoffCard
               v-if="signoffPosition"
@@ -116,12 +117,6 @@
             />
           </div>
         </div>
-      </div>
-      <div v-if="$slots.overview" class="flow-overview" aria-label="Flow status overview">
-        <slot name="overview" />
-      </div>
-      <div v-if="$slots.metrics" class="flow-metrics" aria-label="Flow key metrics">
-        <slot name="metrics" />
       </div>
     </div>
     <StepChecklistDialog
@@ -137,6 +132,7 @@
       @close="closeDetails"
     />
     <StepLogDialog
+      :log="log"
       v-if="selectedStep && detailKind === 'log'"
       :key="selectedStep.id"
       :step="selectedStep"
@@ -174,9 +170,18 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import { useI18n } from '@/i18n'
+import {
+  configurableFlowStep,
+  openStepConfigDialog,
+} from '@/composables/stepConfigDialogState'
+import { flowEdgePath } from './flowEdgeGeometry'
+import { nextForkTargets } from '@/composables/useStepForkAction'
 import { sameFlowStepName } from '@/api/type'
 import FlowRunControl from '@/components/workbench/FlowRunControl.vue'
-import ReplayControl from '@/components/workbench/ReplayControl.vue'
+import FlowDiagramToolbar from './FlowDiagramToolbar.vue'
+import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
+import { useConfigurableFlowSteps } from '@/composables/useConfigurableFlowSteps'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
 import {
   useHomeSnapshots,
@@ -197,11 +202,22 @@ import StepReportsDialog from './StepReportsDialog.vue'
 import StepLogDialog from './StepLogDialog.vue'
 import FlowSignoffCard from './FlowSignoffCard.vue'
 import { useFlowDiagramPan } from './useFlowDiagramPan'
-import { useCenteredFlowViewport } from './useCenteredFlowViewport'
+import { FLOW_ZOOM, useCenteredFlowViewport } from './useCenteredFlowViewport'
 import { FLOW_CARD, flowGraphLayout } from './flowGraphLayout'
 
-const emit = defineEmits<{ layout: [thumbnail: HomeLayoutThumbnail] }>()
-const { projectedSteps, isLoading, error } = useBackendFlowStages()
+defineProps<{ liveLogOpen?: boolean; log: FlowLogViewProps }>()
+const emit = defineEmits<{
+  layout: [thumbnail: HomeLayoutThumbnail]
+  fork: [step: DashboardFlowStep, nextStep: string]
+  'toggle-log': []
+}>()
+const { t } = useI18n()
+const { projectedSteps, dynamicFlowStages, isLoading, error } = useBackendFlowStages()
+const { configurableSteps } = useConfigurableFlowSteps(dynamicFlowStages)
+function canConfigure(path: string): boolean {
+  const step = configurableFlowStep(path)
+  return configurableSteps.value.some((entry) => entry.step === step)
+}
 const { layoutThumbnails } = useHomeSnapshots()
 const session = useBackendWorkspaceSession()
 const arrowId = `flow-arrow-${useId()}`
@@ -230,6 +246,7 @@ const steps = computed(() =>
 const topology = computed(() =>
   withSignoffMilestone(buildFlowTopology(steps.value), steps.value),
 )
+const nextForkSteps = computed(() => nextForkTargets(steps.value))
 const layout = computed(() => flowGraphLayout(topology.value))
 const positions = computed(() => layout.value.positions)
 const signoffPosition = computed(() => positions.value.get(SIGNOFF_MILESTONE_ID))
@@ -241,14 +258,15 @@ const graphHeight = computed(() => layout.value.height)
 const flowContentReady = computed(
   () => Boolean(session.workspaceContextId) && !isLoading.value && steps.value.length > 0,
 )
-const { surfaceSize, canvasOffset, fitToViewport } = useCenteredFlowViewport(
-  flowScroll,
-  graphWidth,
-  graphHeight,
-  zoom,
-  computed(() => session.workspaceContextId),
-  flowContentReady,
-)
+const { surfaceSize, canvasOffset, minimumZoom, fitToViewport, markUserZoomed } =
+  useCenteredFlowViewport(
+    flowScroll,
+    graphWidth,
+    graphHeight,
+    zoom,
+    computed(() => session.workspaceContextId),
+    flowContentReady,
+  )
 const selectedStep = computed(
   () => steps.value.find((step) => step.id === selectedId.value) ?? null,
 )
@@ -269,11 +287,8 @@ function isFinalizationStep(step: DashboardFlowStep): boolean {
 function edgePath(edge: FlowEdge): string {
   const from = positions.value.get(edge.from)!
   const to = positions.value.get(edge.to)!
-  const startX = from.x + FLOW_CARD.width
-  const startY = from.y + FLOW_CARD.height / 2
-  const endY = to.y + FLOW_CARD.height / 2
-  const midpoint = startX + (to.x - startX) / 2
-  return `M ${startX} ${startY} H ${midpoint} V ${endY} H ${to.x - 3}`
+  const heading = layout.value.lanes.find((lane) => lane.rowTop === to.y)?.heading
+  return flowEdgePath(from, to, edge.route, layout.value.collectorY, heading)
 }
 function openDetails(kind: typeof detailKind.value, step: DashboardFlowStep): void {
   selectedId.value = step.id
@@ -297,8 +312,14 @@ function openLayout(step: DashboardFlowStep): void {
   }
 }
 async function setZoom(value: number, pointer?: { x: number; y: number }): Promise<void> {
-  const nextZoom = Math.max(0.25, Math.min(1.5, Math.round(value * 20) / 20))
-  if (!Number.isFinite(nextZoom) || nextZoom === zoom.value) return
+  const zoomSteps = 1 / FLOW_ZOOM.step
+  const nextZoom = Math.max(
+    minimumZoom.value,
+    Math.min(FLOW_ZOOM.max, Math.round(value * zoomSteps) / zoomSteps),
+  )
+  if (!Number.isFinite(nextZoom)) return
+  markUserZoomed()
+  if (nextZoom === zoom.value) return
   cancelPan()
   const viewport = flowScroll.value
   const anchor = pointer ?? {
@@ -325,7 +346,7 @@ function onFlowWheel(event: WheelEvent): void {
   const viewport = flowScroll.value
   if (!viewport || !event.deltaY) return
   const bounds = viewport.getBoundingClientRect()
-  void setZoom(zoom.value + (event.deltaY < 0 ? 0.05 : -0.05), {
+  void setZoom(zoom.value + (event.deltaY < 0 ? FLOW_ZOOM.step : -FLOW_ZOOM.step), {
     x: event.clientX - bounds.left,
     y: event.clientY - bounds.top,
   })
@@ -355,51 +376,6 @@ watch(selectedStep, (step) => {
   background: var(--bg-primary);
 }
 
-.flow-fit {
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  width: 25px;
-  height: 25px;
-}
-
-.flow-fit:focus-visible {
-  outline: 2px solid var(--accent-color);
-}
-.flow-header {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid var(--border-color);
-  padding: 5px 9px;
-  min-height: 33px;
-}
-h2 {
-  font-size: 12px;
-  margin: 0;
-  color: var(--text-primary);
-}
-h2 i {
-  color: var(--accent-color);
-}
-label {
-  display: flex;
-  gap: 4px;
-  font-size: 10px;
-  color: var(--text-secondary);
-  align-items: center;
-}
-input[type='range'] {
-  width: 88px;
-  accent-color: var(--accent-color);
-}
-output {
-  min-width: 30px;
-  font-variant-numeric: tabular-nums;
-}
 .flow-viewport {
   position: relative;
   flex: 1;
@@ -414,34 +390,29 @@ output {
   scrollbar-gutter: stable both-edges;
   cursor: grab;
 }
-.flow-overview,
-.flow-metrics {
+.flow-lane {
   position: absolute;
-  left: 8px;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  align-items: stretch;
-  gap: 8px;
-  flex: 0 0 auto;
-  width: fit-content;
-  max-width: calc(100% - 16px);
+  inset-inline: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent-color) 4%, var(--bg-secondary));
+}
+.flow-lane span {
+  display: block;
+  width: max-content;
   box-sizing: border-box;
-  pointer-events: none;
-}
-.flow-overview {
-  top: 8px;
-}
-.flow-metrics {
-  bottom: 8px;
-}
-.flow-overview :deep(> *),
-.flow-metrics :deep(> *) {
-  align-self: stretch;
-  width: fit-content;
-  max-width: 100%;
-  pointer-events: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 16px;
+  margin: 3px 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
 }
 .flow-scroll.is-panning,
 .flow-scroll.is-panning :deep(*) {
@@ -487,8 +458,5 @@ output {
   gap: 16px;
   color: var(--text-primary);
   font-size: 13px;
-}
-.flow-header h2 {
-  flex: 1;
 }
 </style>

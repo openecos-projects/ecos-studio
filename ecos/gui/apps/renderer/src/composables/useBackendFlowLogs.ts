@@ -36,6 +36,16 @@ export interface FlowLogSegment {
   contentLoading?: boolean
 }
 
+export interface FlowLogViewProps {
+  activeStepName: string
+  contentByKey: Record<string, string>
+  ensureContent: (segment: FlowLogSegment) => Promise<boolean>
+  error: string | null
+  executionActive: boolean
+  loading: boolean
+  segments: FlowLogSegment[]
+}
+
 const flowLogSegmentsState = ref<FlowLogSegment[]>([])
 const flowLogContentState = shallowRef<Record<string, string>>({})
 const flowLogStepNameState = ref('')

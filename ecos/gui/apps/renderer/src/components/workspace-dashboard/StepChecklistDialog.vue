@@ -36,7 +36,7 @@
             <template v-if="structuredEvidence">
               <ChecklistEvidenceValue :value="structuredEvidence" />
               <details>
-                <summary>Raw JSON</summary>
+                <summary>{{ t('flowRawJson') }}</summary>
                 <pre>{{ expandedEvidence.text }}</pre>
               </details>
             </template>
@@ -56,6 +56,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Dialog from 'primevue/dialog'
+import { useI18n } from '@/i18n'
 import {
   useChecklistEvidence,
   checklistEvidenceLabel,
@@ -66,13 +67,14 @@ import type { DashboardFlowStep } from './flowDashboardData'
 
 defineProps<{ step: DashboardFlowStep }>()
 defineEmits<{ close: [] }>()
+const { t } = useI18n()
 const { expandedFindingId, evidenceState, toggleFinding } = useChecklistEvidence()
 const expandedEvidence = computed(() =>
   expandedFindingId.value ? evidenceState(expandedFindingId.value) : null,
 )
 const structuredEvidence = computed(() => {
   const state = expandedEvidence.value
-  return state?.status === 'ready' ? parseChecklistEvidence(state.text) : null
+  return state?.status === 'ready' ? parseChecklistEvidence(state.text, t) : null
 })
 </script>
 

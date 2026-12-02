@@ -1141,6 +1141,7 @@ import { getDesktopApi } from '@/platform/desktop'
 import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 import { useVisibleWorkspaceFlows } from '@/composables/useVisibleWorkspaceFlows'
 import { workspaceFlowHint } from '@/utils/projectWorkspaceFlowPresentation'
+import { buildWorkspaceBranchWizardRequest } from '@/utils/workspaceBranchWizardRequest'
 import { listResourcesApi, readMpcSpecApi } from '@/api/plugin'
 import { mutateProjectManifest } from '@/api/projectManifest'
 import { readWorkspaceStepOutputsApi } from '@/api/workspace'
@@ -2246,39 +2247,13 @@ function closeWorkspaceDraftDialog() {
 async function continueWorkspaceDraft() {
   if (!branchDraft.value) return
   const draft = branchDraft.value
-  requestWorkspaceWizard({
-    directory: draft.targetWorkspacePath,
-    lockWorkspaceDirectory: true,
-    managedWorkspaceRoot: selectedProject.value.path,
-    origin_def: draft.originDef,
-    origin_verilog: draft.originVerilog,
-    sdc: draft.originSdc,
-    project_context: {
-      mode: 'select',
-      project_name: selectedProject.value.name,
-      project_root: selectedProject.value.path,
-      project_json_path: joinProjectPath(selectedProject.value.path, 'project.json'),
-      project_id: selectedProject.value.id,
-    },
-    source_context: {
-      projectName: selectedProject.value.name,
-      projectRoot: selectedProject.value.path,
-      workspaceId: draft.sourceWorkspaceId,
-      workspacePath: draft.sourceWorkspacePath,
-      step: draft.step,
-      outputPath: draft.sourceOutputPath,
-      outputType: draft.sourceOutputType,
-      startStep: draft.targetStartStep,
-    },
-    parameters: {
-      design: selectedProject.value.designName,
-      description: `Created from ${draft.sourceWorkspaceId} ${draft.step} output`,
-      source_output_path: draft.sourceOutputPath,
-      source_output_type: draft.sourceOutputType,
-      start_step: draft.targetStartStep,
-      end_step: draft.targetEndStep,
-    },
-  })
+  requestWorkspaceWizard(
+    buildWorkspaceBranchWizardRequest(
+      selectedProject.value,
+      draft,
+      `Created from ${draft.sourceWorkspaceId} ${draft.step} output`,
+    ),
+  )
   closeWorkspaceDraftDialog()
 }
 

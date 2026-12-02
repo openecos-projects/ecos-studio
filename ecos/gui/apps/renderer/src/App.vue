@@ -208,6 +208,8 @@
         <WorkspaceStepConfigDialog
           v-if="showStepConfigDialog"
           ref="stepConfigDialogRef"
+          :initial-step="initialStepConfig"
+          :initial-step-request="stepConfigDialogRequestCount"
         />
       </div>
     </Dialog>
@@ -324,6 +326,11 @@ import DesignFilesManageDialog from '@/components/DesignFilesManageDialog.vue'
 import WorkspaceSnapshotRecoveryDialog from '@/components/WorkspaceSnapshotRecoveryDialog.vue'
 import ResourceStalenessDialog from '@/components/ResourceStalenessDialog.vue'
 import AppConfirmDialog from '@/components/AppConfirmDialog.vue'
+import type { StepEnum } from '@/api/type'
+import {
+  consumeRequestedStepConfigStep,
+  stepConfigDialogRequestCount,
+} from '@/composables/stepConfigDialogState'
 import WorkspaceStepConfigDialog from '@/components/WorkspaceStepConfigDialog.vue'
 import { getWorkspaceRuntimeSnapshotApi } from '@/api/workspaceResources'
 import { workspaceReconfigureInitialConfig } from '@/utils/workspaceReconfigure'
@@ -509,6 +516,14 @@ const quickStartCursor = reactive({ clicking: false, visible: false, left: 0, to
 let quickStartWizardResolve: ((config: WorkspaceConfig) => void) | null = null
 let quickStartWizardReject: ((error: Error) => void) | null = null
 const showStepConfigDialog = ref(false)
+const initialStepConfig = ref<StepEnum>()
+watch(stepConfigDialogRequestCount, () => {
+  initialStepConfig.value = consumeRequestedStepConfigStep()
+  showStepConfigDialog.value = true
+})
+watch(showStepConfigDialog, (visible) => {
+  if (!visible) initialStepConfig.value = undefined
+})
 const runPromptSession = ref('')
 const wizardRevision = ref<number>()
 async function runRebuiltWorkspace() {

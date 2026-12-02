@@ -43,21 +43,34 @@
         :step="selectedStep"
         :tool="selectedTool"
       />
-      <div v-else class="workspace-step-config-empty">
-        Select a step to edit its parameters.
+      <div
+        v-else-if="!loading && !error"
+        class="workspace-step-config-empty"
+        role="status"
+      >
+        {{
+          unavailableStep
+            ? t('flowNoStepParameters', {
+                step: getStepMetadata(unavailableStep)?.label ?? unavailableStep,
+              })
+            : t('flowSelectConfigStep')
+        }}
       </div>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { catalogAppliesToFlowStep, formatStepToolName, StepEnum } from '@/api/type'
+import { computed, ref, watch } from 'vue'
+import { getStepMetadata, type StepEnum } from '@/api/type'
 import StepConfigPanel from '@/components/StepConfigPanel.vue'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { getDesktopApi } from '@/platform/desktop'
-import { isWorkspaceFlowSetupParameter } from '@/utils/stepConfigParameterVisibility'
+import { useI18n } from '@/i18n'
+import { useConfigurableFlowSteps } from '@/composables/useConfigurableFlowSteps'
+import { configurableFlowStep } from '@/composables/stepConfigDialogState'
+
+const props = defineProps<{ initialStep?: StepEnum; initialStepRequest?: number }>()
 
 const {
   dynamicFlowStages,
@@ -66,9 +79,10 @@ const {
 } = useBackendFlowStages()
 const { requestConfirmation } = useConfirmDialog()
 let discardPending = false
-const catalogApplies = ref<string[] | null>(null)
-const catalogError = ref<string | null>(null)
-const loading = computed(() => flowLoading.value || catalogApplies.value === null)
+const { t } = useI18n()
+const { configurableSteps, catalogLoading, catalogError } =
+  useConfigurableFlowSteps(dynamicFlowStages)
+const loading = computed(() => flowLoading.value || catalogLoading.value)
 const error = computed(() => flowError.value ?? catalogError.value)
 const selectedStep = ref<StepEnum | undefined>()
 const stepConfigPanel = ref<{ hasUnsavedChanges: boolean } | null>(null)
@@ -76,73 +90,7 @@ const hasUnsavedChanges = computed(
   () => stepConfigPanel.value?.hasUnsavedChanges ?? false,
 )
 
-const configurableSteps = computed(() => {
-  const seen = new Set<StepEnum>()
-  let floorplanAdded = false
-  return dynamicFlowStages.value.flatMap((stage, index) => {
-    const step = Object.values(StepEnum).find(
-      (candidate) => candidate.toLowerCase() === stage.path.toLowerCase(),
-    )
-    const applies = catalogApplies.value ?? []
-    const isFloorplanStage = [
-      StepEnum.FLOORPLAN,
-      StepEnum.PRE_FLOORPLAN,
-      StepEnum.MACRO_PLACEMENT,
-      StepEnum.POST_FLOORPLAN,
-    ].some((candidate) => candidate.toLowerCase() === stage.path.toLowerCase())
-    if (isFloorplanStage) {
-      if (floorplanAdded) return []
-      floorplanAdded = true
-      const parameterCount = applies.filter((target) =>
-        target === 'all'
-          ? index === 0
-          : catalogAppliesToFlowStep(target, StepEnum.FLOORPLAN),
-      ).length
-      return [
-        {
-          step: StepEnum.FLOORPLAN,
-          label: 'Floorplan',
-          icon: 'ri-layout-4-line',
-          tool: 'ECC',
-          parameterCount,
-        },
-      ]
-    }
-    const parameterCount = applies.filter((target) =>
-      target === 'all' ? index === 0 : catalogAppliesToFlowStep(target, stage.path),
-    ).length
-    if (!step || seen.has(step) || parameterCount === 0) return []
-    seen.add(step)
-    return [
-      {
-        step,
-        label: stage.label,
-        icon: stage.icon,
-        tool: formatStepToolName(stage.tool),
-        parameterCount,
-      },
-    ]
-  })
-})
-
-onMounted(async () => {
-  try {
-    const model = await getDesktopApi().workspaceCreationModel.get()
-    const catalog = Array.isArray(model.discovery.parameterCatalog)
-      ? model.discovery.parameterCatalog
-      : []
-    catalogApplies.value = catalog.flatMap((entry) => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
-      const record = entry as Record<string, unknown>
-      if (isWorkspaceFlowSetupParameter(record.id)) return []
-      const appliesTo = record.appliesTo
-      return typeof appliesTo === 'string' ? [appliesTo] : []
-    })
-  } catch (cause) {
-    catalogError.value = cause instanceof Error ? cause.message : String(cause)
-    catalogApplies.value = []
-  }
-})
+const unavailableStep = ref<StepEnum>()
 
 const selectedTool = computed(
   () =>
@@ -150,16 +98,32 @@ const selectedTool = computed(
 )
 
 watch(
-  configurableSteps,
-  async (steps) => {
-    const previous = selectedStep.value
-    if (steps.some((item) => item.step === previous)) return
-    if (previous && !(await confirmDiscardChanges())) return
-    if (
-      selectedStep.value === previous &&
-      !configurableSteps.value.some((item) => item.step === previous)
-    ) {
-      selectedStep.value = configurableSteps.value[0]?.step
+  [configurableSteps, () => props.initialStep, () => props.initialStepRequest, loading],
+  async (
+    [steps, initial, request, isLoading],
+    [previousSteps, previousInitial, previousRequest, wasLoading],
+  ) => {
+    if (isLoading) return
+    const requested = initial && configurableFlowStep(initial)
+    const target = steps.find((item) => item.step === requested)?.step
+    const newRequest =
+      initial !== previousInitial || request !== previousRequest || wasLoading
+    if (initial && (newRequest || unavailableStep.value)) {
+      if (target) {
+        await selectStep(target)
+      } else if (!selectedStep.value || (await confirmDiscardChanges())) {
+        selectedStep.value = undefined
+        unavailableStep.value = initial
+      }
+      return
+    }
+    if (steps.some((item) => item.step === selectedStep.value)) return
+    if (selectedStep.value && !(await confirmDiscardChanges())) return
+    if (initial && !target && previousSteps?.some((item) => item.step === requested)) {
+      selectedStep.value = undefined
+      unavailableStep.value = initial
+    } else {
+      selectedStep.value = target ?? configurableSteps.value[0]?.step
     }
   },
   { immediate: true },
@@ -173,6 +137,7 @@ async function selectStep(step: StepEnum): Promise<void> {
     configurableSteps.value.some((item) => item.step === step)
   ) {
     selectedStep.value = step
+    unavailableStep.value = undefined
   }
 }
 

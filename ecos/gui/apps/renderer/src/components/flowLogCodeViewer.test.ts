@@ -272,6 +272,25 @@ describe('FlowLogCodeViewer Monaco behavior', () => {
     expect(mounted.find('.flow-log-viewer-empty').exists()).toBe(false)
   })
 
+  it('keeps a numbered, searchable preview when Monaco cannot load', async () => {
+    runtimeMocks.getMonacoRuntime.mockImplementationOnce(() => {
+      throw new Error('Monaco unavailable')
+    })
+    const mounted = await mountViewer({
+      content: 'First line\nWarning: critical path\nLast line',
+    })
+    expect(mounted.findAll('ol li').map((line) => line.attributes('data-line'))).toEqual([
+      '1',
+      '2',
+      '3',
+    ])
+    await mounted.get('ol').trigger('keydown', { key: 'f', ctrlKey: true })
+    const search = mounted.get('input[type="search"]')
+    await search.setValue('critical')
+    await search.trigger('keydown.enter')
+    expect(mounted.get('li.highlighted').text()).toBe('Warning: critical path')
+  })
+
   it('retains the loading, missing, and empty states while content is absent', async () => {
     const mounted = await mountViewer({ loading: true })
     expect(mounted.text()).toContain('Loading log content')

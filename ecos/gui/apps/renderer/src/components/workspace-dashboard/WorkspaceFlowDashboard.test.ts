@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils'
-import { nextTick, reactive, ref } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { consumeRequestedStepConfigStep } from '@/composables/stepConfigDialogState'
+import { StepEnum } from '@/api/type'
+import { computed, nextTick, reactive, ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -12,6 +14,12 @@ const state = vi.hoisted(() => ({
 vi.mock('@/composables/useBackendFlowStages', () => ({
   useBackendFlowStages: () => ({
     projectedSteps: state.steps,
+    dynamicFlowStages: computed(() =>
+      state.steps.value.map((step: { stepId: string; name: string }) => ({
+        path: step.stepId,
+        label: step.name,
+      })),
+    ),
     isLoading: state.loading,
     error: ref(null),
   }),
@@ -21,6 +29,17 @@ vi.mock('@/composables/useHomeSnapshots', () => ({
 }))
 vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => state.session,
+}))
+vi.mock('@/platform/desktop', () => ({
+  getDesktopApi: () => ({
+    workspaceCreationModel: {
+      get: async () => ({
+        discovery: {
+          parameterCatalog: [{ id: 'design.frequency_mhz', appliesTo: 'synthesis' }],
+        },
+      }),
+    },
+  }),
 }))
 import WorkspaceFlowDashboard from './WorkspaceFlowDashboard.vue'
 
@@ -52,10 +71,21 @@ describe('workspace flow diagram', () => {
 
   function render(stubTeleport = true, withOverview = false) {
     return mount(WorkspaceFlowDashboard, {
+      props: {
+        log: {
+          activeStepName: '',
+          contentByKey: {},
+          ensureContent: async () => false,
+          error: null,
+          executionActive: false,
+          loading: false,
+          segments: [],
+        },
+      },
       slots: withOverview
         ? {
-            overview: '<article class="test-overview">Status overview</article>',
-            metrics: '<article class="test-metrics">Key metrics</article>',
+            overview:
+              '<article class="flow-overview test-overview">Status overview</article>',
           }
         : {},
       global: {
@@ -160,25 +190,49 @@ describe('workspace flow diagram', () => {
     })
     expect(wrapper.get('.flow-overview').text()).toContain('Status overview')
     expect(wrapper.get('.flow-overview').element.parentElement).toBe(
-      wrapper.get('.flow-viewport').element,
+      wrapper.get('.workspace-flow-dashboard').element,
     )
+    expect(overview.nextElementSibling).toBe(wrapper.get('.flow-viewport').element)
     expect(wrapper.get('.flow-scroll').element.parentElement).toBe(
       wrapper.get('.flow-viewport').element,
     )
     expect(wrapper.find('.flow-scroll .test-overview').exists()).toBe(false)
-    expect(wrapper.get('.flow-metrics').element.parentElement).toBe(
-      wrapper.get('.flow-viewport').element,
-    )
-    const metrics = wrapper.get('.test-metrics').element
     await wrapper.get('input[aria-label="Flow diagram zoom"]').setValue('1')
     expect(wrapper.get('.test-overview').element).toBe(overview)
     await wrapper.get('button[aria-label="Fit flow diagram"]').trigger('click')
     await nextTick()
     await nextTick()
-    expect(wrapper.get('.flow-overview .test-overview').element).toBe(overview)
-    expect(wrapper.get('.flow-metrics .test-metrics').element).toBe(metrics)
+    expect(wrapper.get('.test-overview').element).toBe(overview)
     await nextTick()
     expect(wrapper.get('.test-overview').element).toBe(overview)
+    wrapper.unmount()
+  })
+
+  it('renders lane bands and wires the toolbar and card actions', async () => {
+    const wrapper = render()
+    expect(
+      wrapper.findAll('.flow-lane').map((lane) => lane.attributes('data-lane')),
+    ).toEqual(['floorplan', 'implementation', 'verification'])
+    await wrapper.get('[aria-label="Zoom to 100%"]').trigger('click')
+    expect(wrapper.get('output').text()).toBe('100%')
+    await wrapper.get('[aria-label="Zoom out"]').trigger('click')
+    expect(wrapper.get('output').text()).toBe('95%')
+    await wrapper.get('[aria-label="Zoom in"]').trigger('click')
+    expect(wrapper.get('output').text()).toBe('100%')
+    await flushPromises()
+    expect(wrapper.find('[aria-label="Configure DRC"]').exists()).toBe(false)
+    await wrapper.get('[aria-label="Configure Synthesis"]').trigger('click')
+    expect(consumeRequestedStepConfigStep()).toBe(StepEnum.SYNTHESIS)
+    await wrapper.get('[aria-label="Fork workspace from Synthesis"]').trigger('click')
+    expect(wrapper.emitted('fork')?.[0]).toEqual([
+      expect.objectContaining({ id: 'Synthesis' }),
+      'filler',
+    ])
+    await wrapper
+      .findAll('.flow-tool')
+      .find((button) => button.text() === 'Live Log')!
+      .trigger('click')
+    expect(wrapper.emitted('toggle-log')).toEqual([[]])
     wrapper.unmount()
   })
 

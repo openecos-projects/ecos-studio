@@ -45,7 +45,9 @@ async function readLayout(page: Page) {
         )
       }).length,
       overflowing: Array.from(
-        document.querySelectorAll<HTMLElement>('.qor-card, .flow-status-card'),
+        document.querySelectorAll<HTMLElement>(
+          '.flow-overview, .qor-card, .flow-status-card',
+        ),
       )
         .filter(
           (element) =>
@@ -104,12 +106,16 @@ describe('workspace dashboard layout', () => {
       .poll(async () => {
         const layout = await readLayout(launched!.page)
         return {
-          qorInViewport: insideViewport(layout.qor, layout.viewport),
+          overviewInsideDashboard: insideViewport(layout.overview, layout.flow),
+          qorInsideOverview: insideViewport(layout.qor, layout.overview),
+          overviewAboveViewport: layout.overview.bottom <= layout.viewport.top + 1,
           overflowing: layout.overflowing,
         }
       })
       .toEqual({
-        qorInViewport: true,
+        overviewInsideDashboard: true,
+        qorInsideOverview: true,
+        overviewAboveViewport: true,
         overflowing: [],
       })
   }
@@ -126,8 +132,7 @@ describe('workspace dashboard layout', () => {
       expect(layout.visibleStepCount).toBeGreaterThan(0)
       expect(layout.qor.width).toBeLessThan(layout.flow.width)
       if (width >= 1280) {
-        // The top overlay cards share one stretched height.
-        expect(layout.qor.height).toBeGreaterThan(0)
+        expect(layout.overview.height).toBeLessThanOrEqual(58)
       }
       await expect
         .poll(async () => {
@@ -149,7 +154,10 @@ describe('workspace dashboard layout', () => {
     const page = launched!.page
     await resize(1440, 1000)
     const qorCard = await page.locator('.qor-card').elementHandle()
-    await page.getByRole('slider', { name: 'Flow diagram zoom' }).fill('1')
+    await page.getByRole('button', { name: 'Zoom to 100%' }).click()
+    expect(
+      await page.getByRole('slider', { name: 'Flow diagram zoom' }).inputValue(),
+    ).toBe('1')
     await page.locator('.flow-scroll').evaluate((element) => {
       element.scrollLeft += 100
       element.scrollTop += 100
@@ -190,23 +198,40 @@ describe('workspace dashboard layout', () => {
     await page.locator('button[title="Switch to light theme"]').click()
   })
 
-  it('keeps cards clear when the Agent panel reduces the available width', async () => {
+  it('refits after the Agent panel opens and preserves manual zoom when it closes', async () => {
     const page = launched!.page
     await resize(1024, 768)
-    await page.getByRole('button', { name: 'ECOS Agent', exact: true }).click()
+    const agent = page.getByRole('button', { name: 'ECOS Agent', exact: true })
+    const previous = await readLayout(page)
+    await agent.click()
     try {
-      await page.getByRole('slider', { name: 'Flow diagram zoom' }).fill('0.75')
-      await page.locator('.flow-scroll').evaluate((element) => {
-        element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2
-        element.scrollTop = (element.scrollHeight - element.clientHeight) / 2
-      })
+      await expect
+        .poll(async () => {
+          const { canvas, viewport } = await readLayout(page)
+          return (
+            viewport.width < previous.viewport.width &&
+            canvas.width <= viewport.width + 1 &&
+            canvas.height <= viewport.height + 1 &&
+            Math.abs(
+              canvas.left + canvas.width / 2 - viewport.left - viewport.width / 2,
+            ) < 12 &&
+            Math.abs(
+              canvas.top + canvas.height / 2 - viewport.top - viewport.height / 2,
+            ) < 12
+          )
+        })
+        .toBe(true)
       await assertClearLayout()
-      const layout = await readLayout(page)
-      expect(layout.qor.width).toBeLessThan(layout.flow.width)
-      expect(layout.visibleStepCount).toBeGreaterThan(0)
       await shot('dashboard-with-agent')
+      await page.getByRole('button', { name: 'Zoom to 100%' }).click()
     } finally {
-      await page.getByRole('button', { name: 'ECOS Agent', exact: true }).click()
+      await agent.click()
     }
+    await expect
+      .poll(async () => (await readLayout(page)).viewport.width)
+      .toBe(previous.viewport.width)
+    expect(
+      await page.getByRole('slider', { name: 'Flow diagram zoom' }).inputValue(),
+    ).toBe('1')
   })
 })

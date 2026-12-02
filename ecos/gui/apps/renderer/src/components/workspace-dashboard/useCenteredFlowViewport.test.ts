@@ -121,6 +121,45 @@ describe('centered flow viewport', () => {
     scope.stop()
   })
 
+  it('refits on resize until a manual zoom and unlocks on Fit or workspace switch', async () => {
+    const { element, workspace, zoom, result, scope } = await setup(1000, 300, true)
+    await settle()
+    const resize = async (width: number) => {
+      Object.defineProperty(element, 'clientWidth', { configurable: true, value: width })
+      window.dispatchEvent(new Event('resize'))
+      await settle()
+    }
+    expect(zoom.value).toBe(0.35)
+    await resize(600)
+    expect(zoom.value).toBe(0.55)
+    result.markUserZoomed()
+    zoom.value = 1
+    await resize(500)
+    expect(zoom.value).toBe(1)
+    await result.fitToViewport()
+    expect(zoom.value).toBe(0.45)
+    await resize(800)
+    expect(zoom.value).toBe(0.75)
+    result.markUserZoomed()
+    zoom.value = 1
+    workspace.value = 'second'
+    await settle()
+    expect(zoom.value).toBe(0.75)
+    scope.stop()
+  })
+
+  it('fits below the normal slider minimum when a narrow viewport would clip the canvas', async () => {
+    const { element, zoom, result, scope } = await setup(1600, 800, true)
+    await settle()
+    Object.defineProperty(element, 'clientWidth', { configurable: true, value: 300 })
+    window.dispatchEvent(new Event('resize'))
+    await settle()
+    expect(zoom.value).toBe(0.15)
+    expect(result.minimumZoom.value).toBe(0.15)
+    expect(result.surfaceSize.value.width).toBe(300)
+    scope.stop()
+  })
+
   it('fits again when the workspace changes', async () => {
     const { zoom, graphWidth, graphHeight, workspace, ready, scope } = await setup(
       1200,

@@ -2,7 +2,7 @@
   <section
     class="flow-log-panel"
     :class="{ 'is-collapsed': !expanded }"
-    aria-label="Flow step log"
+    :aria-label="t('flowLogStepLabel')"
   >
     <header>
       <div class="flow-log-title">
@@ -12,8 +12,8 @@
       <div class="flow-log-actions">
         <button
           type="button"
-          :title="copied ? 'Copied' : 'Copy log'"
-          :aria-label="copied ? 'Copied log' : 'Copy log'"
+          :title="copyLabel"
+          :aria-label="copyLabel"
           :disabled="!selectedContent"
           @click="copyLog"
         >
@@ -21,8 +21,8 @@
         </button>
         <button
           type="button"
-          title="Open log"
-          aria-label="Open log"
+          :title="t('flowLogOpen')"
+          :aria-label="t('flowLogOpen')"
           :disabled="!selectedSegment"
           @click="dialogVisible = true"
         >
@@ -30,8 +30,8 @@
         </button>
         <button
           type="button"
-          :title="expanded ? 'Collapse log' : 'Expand log'"
-          :aria-label="expanded ? 'Collapse log' : 'Expand log'"
+          :title="t(expanded ? 'flowLogCollapse' : 'flowLogExpand')"
+          :aria-label="t(expanded ? 'flowLogCollapse' : 'flowLogExpand')"
           @click="expanded = !expanded"
         >
           <i
@@ -47,9 +47,28 @@
         v-else-if="selectedSegment"
         class="flow-log-viewer monaco-widget-overflow-host"
       >
+        <FlowLogTools
+          v-model="filter"
+          :result="filtered"
+          :hints="hints"
+          @jump="void jumpToError('panel')"
+          @dismiss="dismissed.add($event)"
+        />
+        <div
+          v-if="filterEmpty"
+          class="flow-log-message flow-log-filter-empty"
+          role="status"
+        >
+          <span>{{ t('flowLogNoMatches') }}</span>
+          <button type="button" @click="clearFilter">
+            {{ t('flowLogClearFilter') }}
+          </button>
+        </div>
         <FlowLogCodeViewer
+          v-else
+          ref="viewer"
           :channel-key="keyFor(selectedSegment)"
-          :content="selectedContent"
+          :content="filtered.text"
           :live="Boolean(selectedSegment.live)"
           :loading="loading || Boolean(selectedSegment.contentLoading)"
           :missing="selectedSegment.missing"
@@ -58,8 +77,8 @@
       <div v-else class="flow-log-message">
         {{
           selectedNode
-            ? `No log is available for ${selectedNode.label}.`
-            : 'Waiting for the first flow step log.'
+            ? t('flowLogUnavailable', { step: selectedNode.label })
+            : t('flowLogWaiting')
         }}
       </div>
     </div>
@@ -79,8 +98,8 @@
         <div class="flow-log-actions">
           <button
             type="button"
-            :title="copied ? 'Copied' : 'Copy log'"
-            :aria-label="copied ? 'Copied log' : 'Copy log'"
+            :title="copyLabel"
+            :aria-label="copyLabel"
             :disabled="!selectedContent"
             @click="copyLog"
           >
@@ -93,47 +112,68 @@
       </div>
     </template>
     <div class="flow-log-dialog-content monaco-widget-overflow-host">
-      <FlowLogCodeViewer
-        v-if="dialogVisible && selectedSegment"
-        :channel-key="`${keyFor(selectedSegment)}\u001fdialog`"
-        :content="selectedContent"
-        :live="Boolean(selectedSegment.live)"
-        :loading="loading || Boolean(selectedSegment.contentLoading)"
-        :missing="Boolean(selectedSegment.missing)"
-        aria-label="Expanded flow step log"
-      />
-      <div v-else class="flow-log-message">No log content yet.</div>
+      <template v-if="dialogVisible && selectedSegment">
+        <FlowLogTools
+          v-model="filter"
+          :result="filtered"
+          :hints="hints"
+          @jump="void jumpToError('dialog')"
+          @dismiss="dismissed.add($event)"
+        />
+        <div
+          v-if="filterEmpty"
+          class="flow-log-message flow-log-filter-empty"
+          role="status"
+        >
+          <span>{{ t('flowLogNoMatches') }}</span>
+          <button type="button" @click="clearFilter">
+            {{ t('flowLogClearFilter') }}
+          </button>
+        </div>
+        <FlowLogCodeViewer
+          v-else
+          ref="dialogViewer"
+          :channel-key="`${keyFor(selectedSegment)}\u001fdialog`"
+          :content="filtered.text"
+          :live="Boolean(selectedSegment.live)"
+          :loading="loading || Boolean(selectedSegment.contentLoading)"
+          :missing="Boolean(selectedSegment.missing)"
+          :aria-label="t('flowLogExpandedLabel')"
+        />
+      </template>
+      <div v-else class="flow-log-message">{{ t('flowLogNoContent') }}</div>
     </div>
   </Dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import { useI18n } from '@/i18n'
 import FlowLogCodeViewer from '@/components/FlowLogCodeViewer.vue'
+import FlowLogTools from './FlowLogTools.vue'
+import { filterFlowLog, type FlowLogFilter } from './flowLogFilter'
+import { detectFlowDiagnostics } from './flowDiagnostics'
 import { copyFlowLogText } from '@/components/flowLogCopy'
 import { matchingFlowLogSegments, selectedFlowLogSegment } from './flowLogSelection'
 import { formatFlowLogTitle, formatLiveRuntime } from './flowLogTitle'
 import type { FlowStatusNode } from './flowStatus'
-import type { FlowLogSegment } from '@/composables/useBackendFlowLogs'
+import type { FlowLogSegment, FlowLogViewProps } from '@/composables/useBackendFlowLogs'
 
-const props = defineProps<{
-  activeStepName: string
-  contentByKey: Record<string, string>
-  ensureContent: (segment: FlowLogSegment) => Promise<boolean>
-  error: string | null
-  executionActive: boolean
-  loading: boolean
-  selectedNode: FlowStatusNode | null
-  selectedNodePinned?: boolean
-  segments: FlowLogSegment[]
-}>()
+const props = defineProps<
+  FlowLogViewProps & {
+    selectedNode: FlowStatusNode | null
+    selectedNodePinned?: boolean
+  }
+>()
 
+const { t } = useI18n()
 const selectedKey = ref('')
 const selectionPinned = ref(false)
 const expanded = ref(true)
 const dialogVisible = ref(false)
 const copied = ref(false)
+const copyLabel = computed(() => t(copied.value ? 'flowLogCopied' : 'flowLogCopy'))
 const currentRuntimeSegment = computed(() => {
   const active = selectedFlowLogSegment(props.segments, props.activeStepName)
   if (active) return active
@@ -145,6 +185,41 @@ const selectedSegment = computed(
 const selectedContent = computed(() =>
   selectedSegment.value ? (props.contentByKey[keyFor(selectedSegment.value)] ?? '') : '',
 )
+const filter = ref<FlowLogFilter>({
+  severity: 'all',
+  query: '',
+  regex: false,
+  collapseDividers: true,
+})
+const filtered = computed(() => filterFlowLog(selectedContent.value, filter.value))
+const filterEmpty = computed(
+  () => filtered.value.stats.total > 0 && filtered.value.lineNumbers.length === 0,
+)
+
+function clearFilter(): void {
+  filter.value = { severity: 'all', query: '', regex: false, collapseDividers: false }
+}
+
+const dismissed = ref(new Set<string>())
+const diagnostics = computed(() => detectFlowDiagnostics(selectedContent.value))
+const hints = computed(() =>
+  diagnostics.value.filter((hint) => !dismissed.value.has(hint.id)),
+)
+const viewer = ref<InstanceType<typeof FlowLogCodeViewer> | null>(null)
+const dialogViewer = ref<InstanceType<typeof FlowLogCodeViewer> | null>(null)
+watch(selectedKey, () => dismissed.value.clear())
+
+async function jumpToError(target: 'panel' | 'dialog'): Promise<void> {
+  const line = filtered.value.stats.firstErrorLine
+  if (line === null) return
+  if (!filtered.value.lineNumbers.includes(line)) {
+    filter.value = { ...filter.value, severity: 'all', query: '' }
+    await nextTick()
+  }
+  const visibleLine = filtered.value.lineNumbers.indexOf(line) + 1
+  const activeViewer = target === 'dialog' ? dialogViewer.value : viewer.value
+  if (visibleLine > 0) activeViewer?.revealLine?.(visibleLine)
+}
 const liveClockTick = ref(0)
 let liveClockTimer: ReturnType<typeof setInterval> | null = null
 const titleSegment = computed(() => {
@@ -154,7 +229,7 @@ const titleSegment = computed(() => {
   return { ...segment, runtime: formatLiveRuntime(Date.now() - segment.startedAtMs) }
 })
 const logTitle = computed(() =>
-  formatFlowLogTitle(titleSegment.value, props.selectedNode),
+  formatFlowLogTitle(titleSegment.value, props.selectedNode, t),
 )
 
 function startLiveClock(): void {
@@ -374,6 +449,7 @@ onBeforeUnmount(() => {
 
 .flow-log-viewer {
   display: flex;
+  flex-direction: column;
   flex: 1;
   overflow: hidden;
 }
@@ -390,12 +466,26 @@ onBeforeUnmount(() => {
   user-select: text;
 }
 
+.flow-log-filter-empty {
+  gap: 8px;
+}
+
+.flow-log-filter-empty button {
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
 .flow-log-message.is-error {
   color: var(--danger-color);
 }
 
 .flow-log-dialog-content {
   display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
   height: min(70vh, 760px);
   max-height: min(70vh, 760px);

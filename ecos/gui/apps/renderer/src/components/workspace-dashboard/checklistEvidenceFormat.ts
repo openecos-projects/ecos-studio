@@ -1,3 +1,6 @@
+import en from '@/i18n/en'
+import type { MessageKey } from '@/i18n'
+
 export type EvidenceValue =
   | { kind: 'text'; text: string }
   | { kind: 'object' | 'array'; rows: { label: string; value: EvidenceValue }[] }
@@ -10,7 +13,10 @@ type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue }
 
-export function parseChecklistEvidence(text: string): EvidenceValue | null {
+export function parseChecklistEvidence(
+  text: string,
+  translate: (key: MessageKey) => string = (key) => en[key],
+): EvidenceValue | null {
   let parsed: JsonValue
   try {
     parsed = JSON.parse(text) as JsonValue
@@ -23,7 +29,10 @@ export function parseChecklistEvidence(text: string): EvidenceValue | null {
   let remainingRows = 200
   function format(value: JsonValue, depth: number): EvidenceValue {
     if (typeof value === 'boolean') {
-      return { kind: 'text', text: value ? 'Yes' : 'No' }
+      return {
+        kind: 'text',
+        text: translate(value ? 'flowEvidenceYes' : 'flowEvidenceNo'),
+      }
     }
     if (value === null || typeof value !== 'object') {
       return { kind: 'text', text: value === null ? '—' : String(value) || '""' }
@@ -35,12 +44,21 @@ export function parseChecklistEvidence(text: string): EvidenceValue | null {
     if (depth === 8 || entries.length === 0) {
       return {
         kind: 'text',
-        text: entries.length ? 'See Raw JSON' : array ? 'No items' : 'No fields',
+        text: translate(
+          entries.length
+            ? 'flowEvidenceSeeRaw'
+            : array
+              ? 'flowEvidenceNoItems'
+              : 'flowEvidenceNoFields',
+        ),
       }
     }
     for (const [key, entry] of entries) {
       if (remainingRows === 0) {
-        rows.push({ label: 'More', value: { kind: 'text', text: 'See Raw JSON' } })
+        rows.push({
+          label: translate('flowEvidenceMore'),
+          value: { kind: 'text', text: translate('flowEvidenceSeeRaw') },
+        })
         break
       }
       remainingRows -= 1

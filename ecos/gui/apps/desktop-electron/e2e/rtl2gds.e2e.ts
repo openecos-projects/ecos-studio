@@ -217,7 +217,7 @@ describe('product e2e: backend rtl2gds journey', () => {
       })
       const flowDashboard = page.locator('.workspace-flow-dashboard')
       await flowDashboard.waitFor({ state: 'visible' })
-      const runControl = flowDashboard.locator('.flow-header .flow-run-icon-button')
+      const runControl = flowDashboard.locator('.flow-header .flow-run-start-button')
       const readFlowCardStatus = async (stepName: string) =>
         flowDashboard.locator('.flow-step-card').evaluateAll((cards, name) => {
           const card = cards.find(

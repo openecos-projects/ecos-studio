@@ -51,6 +51,30 @@ describe('flow step cards', () => {
     wrapper.unmount()
   })
 
+  it('offers configuration and forks only completed physical steps with a successor', async () => {
+    const wrapper = mount(FlowStepCard, {
+      props: { step, hasNextStep: true, configurable: true },
+    })
+    await wrapper.get('[aria-label="Configure Place"]').trigger('click')
+    await wrapper.get('[aria-label="Fork workspace from Place"]').trigger('click')
+    expect(wrapper.emitted('configure')).toEqual([[step]])
+    expect(wrapper.emitted('fork')).toEqual([[step]])
+    await wrapper.setProps({ hasNextStep: false, configurable: false })
+    expect(wrapper.find('[aria-label="Configure Place"]').exists()).toBe(false)
+    expect(
+      wrapper.get('[aria-label="Fork workspace from Place"]').attributes('disabled'),
+    ).toBeDefined()
+    await wrapper.setProps({ hasNextStep: true, step: { ...step, status: 'running' } })
+    expect(
+      wrapper.get('[aria-label="Fork workspace from Place"]').attributes('disabled'),
+    ).toBeDefined()
+    await wrapper.setProps({
+      step: { ...step, id: 'Harden', path: 'Harden', label: 'Harden' },
+    })
+    expect(wrapper.find('[aria-label="Fork workspace from Harden"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('disables running steps and never substitutes zero for missing resource data', () => {
     const wrapper = mount(FlowStepCard, {
       props: { step: { ...step, status: 'running', runtime: '', peakMemoryMb: null } },

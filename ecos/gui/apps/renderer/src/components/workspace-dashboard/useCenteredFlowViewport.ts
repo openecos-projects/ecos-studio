@@ -1,7 +1,6 @@
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
 
-const MIN_FLOW_ZOOM = 0.25
-const MAX_FLOW_ZOOM = 1.5
+export const FLOW_ZOOM = { min: 0.25, max: 1.5, step: 0.05 } as const
 const FIT_PADDING = 24
 
 export function useCenteredFlowViewport(
@@ -13,6 +12,7 @@ export function useCenteredFlowViewport(
   contentReady?: Readonly<Ref<boolean>>,
 ) {
   const autoFitReady = contentReady ?? ref(false)
+  const minimumZoom = ref<number>(FLOW_ZOOM.min)
   const size = ref({ width: 0, height: 0 })
   let updateVersion = 0
   let observedElement: HTMLElement | null = null
@@ -22,6 +22,8 @@ export function useCenteredFlowViewport(
   let autoFitWorkspaceKey: unknown
   let autoFitInFlight = false
   let autoFitPending = false
+  let viewportChanged = false
+  let autoFitLocked = false
   const surfaceSize = computed(() => ({
     width: Math.max(size.value.width, graphWidth.value * zoom.value),
     height: Math.max(size.value.height, graphHeight.value * zoom.value),
@@ -46,9 +48,19 @@ export function useCenteredFlowViewport(
   }
 
   async function fitToViewport(): Promise<boolean> {
+    autoFitLocked = false
+    return fitMeasuredViewport()
+  }
+
+  function markUserZoomed(): void {
+    autoFitLocked = true
+    ++updateVersion
+  }
+
+  async function fitMeasuredViewport(): Promise<boolean> {
     const element = viewport.value
     if (!element) return false
-    measure(element)
+    measure(element, false)
     const availableWidth = element.clientWidth - FIT_PADDING * 2
     const availableHeight = element.clientHeight - FIT_PADDING * 2
     if (
@@ -63,13 +75,21 @@ export function useCenteredFlowViewport(
       availableWidth / graphWidth.value,
       availableHeight / graphHeight.value,
     )
-    const nextZoom = Math.max(
-      MIN_FLOW_ZOOM,
-      Math.min(MAX_FLOW_ZOOM, Math.floor(rawZoom * 20) / 20),
+    const fitSteps = Math.floor(rawZoom / FLOW_ZOOM.step + Number.EPSILON)
+    const roundedFit = fitSteps > 0 ? fitSteps / (1 / FLOW_ZOOM.step) : rawZoom
+    // Keep the normal minimum unless the unpadded viewport would clip the graph.
+    const normalMinimumFits =
+      graphWidth.value * FLOW_ZOOM.min <= size.value.width &&
+      graphHeight.value * FLOW_ZOOM.min <= size.value.height
+    const nextZoom = Math.min(
+      FLOW_ZOOM.max,
+      normalMinimumFits ? Math.max(FLOW_ZOOM.min, roundedFit) : roundedFit,
     )
+    minimumZoom.value = Math.min(FLOW_ZOOM.min, nextZoom)
     zoom.value = nextZoom
+    lastMeasuredZoom = nextZoom
     await nextTick()
-    if (viewport.value !== element) return false
+    if (viewport.value !== element || autoFitLocked) return false
     await positionCenter(element, {
       x: graphWidth.value / 2,
       y: graphHeight.value / 2,
@@ -80,7 +100,10 @@ export function useCenteredFlowViewport(
   function needsAutoFit(): boolean {
     return (
       autoFitReady.value &&
-      (!hasAutoFitted || !Object.is(autoFitWorkspaceKey, workspaceKey.value))
+      !autoFitLocked &&
+      (viewportChanged ||
+        !hasAutoFitted ||
+        !Object.is(autoFitWorkspaceKey, workspaceKey.value))
     )
   }
 
@@ -92,7 +115,8 @@ export function useCenteredFlowViewport(
     }
     const key = workspaceKey.value
     autoFitInFlight = true
-    void fitToViewport()
+    viewportChanged = false
+    void fitMeasuredViewport()
       .then((fitted) => {
         if (fitted && viewport.value === element && Object.is(key, workspaceKey.value)) {
           autoFitWorkspaceKey = key
@@ -109,7 +133,7 @@ export function useCenteredFlowViewport(
       })
   }
 
-  function measure(element: HTMLElement): void {
+  function measure(element: HTMLElement, reframe = true): void {
     const width = element.clientWidth
     const height = element.clientHeight
     const zoomChanged = zoom.value !== lastMeasuredZoom
@@ -132,12 +156,13 @@ export function useCenteredFlowViewport(
     // Zoom owns the scroll anchor while a scale transition is settling. The
     // resize observer still records the new viewport size, but must not issue
     // a second center operation based on stale scrollbar geometry.
-    if (zoomChanged) return
+    if (!reframe || zoomChanged) return
     if (
       sizeChanged &&
       (width !== lastCenteredSize.width || height !== lastCenteredSize.height)
     ) {
       lastCenteredSize = { width, height }
+      viewportChanged = true
       if (needsAutoFit()) scheduleAutoFit(element)
       else void positionCenter(element, center)
     }
@@ -171,7 +196,8 @@ export function useCenteredFlowViewport(
 
   watch(
     [graphWidth, graphHeight, workspaceKey, autoFitReady],
-    () => {
+    ([, , key], [, , previousKey]) => {
+      if (!Object.is(key, previousKey)) autoFitLocked = false
       const element = viewport.value
       if (element && size.value.width && size.value.height) {
         lastCenteredSize = { width: size.value.width, height: size.value.height }
@@ -186,5 +212,5 @@ export function useCenteredFlowViewport(
     { flush: 'post' },
   )
 
-  return { surfaceSize, canvasOffset, fitToViewport }
+  return { surfaceSize, canvasOffset, minimumZoom, fitToViewport, markUserZoomed }
 }
