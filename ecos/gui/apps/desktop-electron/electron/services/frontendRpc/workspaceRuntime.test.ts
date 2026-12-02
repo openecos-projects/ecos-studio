@@ -465,6 +465,28 @@ describe('EccWorkspaceRuntime', () => {
     })
   })
 
+  it('rejects unset patches before calling an RPC that only supports set values', async () => {
+    const { client, service } = createService()
+    client.responses.push({
+      directory: '/work/demo',
+      workspaceId: 'workspace-1',
+      workspaceRevision: 1,
+    })
+    const opened = await service.openWorkspace({ directory: '/work/demo' })
+    const priorCalls = client.calls.length
+    await expect(
+      service.updateWorkspaceStepConfiguration({
+        commandId: 'unset',
+        expectedWorkspaceRevision: 1,
+        stepId: 'placement',
+        parameters: {},
+        unsetParameters: ['place.placement_initial_learning_rate_max'],
+        workspaceHandle: opened.workspaceHandle,
+      }),
+    ).rejects.toThrow('requires the ECC CLI runtime')
+    expect(client.calls).toHaveLength(priorCalls)
+  })
+
   it('does not emit flow lifecycle events when configuration update is rejected', async () => {
     const { client, events, service } = createService()
     client.responses.push({

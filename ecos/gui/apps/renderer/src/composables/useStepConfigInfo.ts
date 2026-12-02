@@ -1,6 +1,6 @@
 import { computed, nextTick, ref, unref, watch, type Ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { sameFlowStepName, StepEnum } from '@/api/type'
+import { getStepMetadata, sameFlowStepName, StepEnum } from '@/api/type'
 import {
   readWorkspaceStepConfigurationApi,
   updateWorkspaceStepConfigurationApi,
@@ -8,6 +8,23 @@ import {
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useWorkspaceLifecycle } from '@/composables/useWorkspaceLifecycle'
 import { isFlowExecutionActiveForWorkspace } from './useFlowRunner'
+import type { EccWorkspaceParameterRecord } from '@ecos-studio/shared'
+import {
+  cloneParameterValue as deepClone,
+  formatExternalConflicts,
+  parameterValueSignature,
+  toStepParameterMeta,
+  type StepParameterMeta,
+} from '@/components/step-config/stepConfigMetadata'
+import {
+  externalParameterConflicts,
+  restoredInheritedParameters,
+  runtimeConfigurationStep,
+  splitStepParameterPatch,
+  type createStepConfigSession,
+  type StagedParameterChange,
+} from '@/components/step-config/stepConfigSession'
+import { useI18n } from '@/i18n'
 import { isWorkspaceFlowSetupParameter } from '@/utils/stepConfigParameterVisibility'
 
 const stepEnumValues = Object.values(StepEnum)
@@ -31,24 +48,9 @@ function prettyJsonOrRaw(text: string | null): string {
   }
 }
 
-function deepClone<T>(x: T): T {
-  return JSON.parse(JSON.stringify(x)) as T
-}
-
-function sortKeysDeep(x: unknown): unknown {
-  if (x === null || typeof x !== 'object') return x
-  if (Array.isArray(x)) return x.map(sortKeysDeep)
-  const o = x as Record<string, unknown>
-  const out: Record<string, unknown> = {}
-  for (const k of Object.keys(o).sort()) {
-    out[k] = sortKeysDeep(o[k])
-  }
-  return out
-}
-
-function stableJsonSig(v: unknown): string {
+function stableJsonSig(value: unknown): string {
   try {
-    return JSON.stringify(sortKeysDeep(v))
+    return parameterValueSignature(value) ?? ''
   } catch {
     return ''
   }
@@ -95,8 +97,13 @@ function parameterTypes(records: unknown[]): Record<string, string> {
   )
 }
 
-export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undefined>) {
+export function useStepConfigInfo(
+  stepOverride?: StepEnum | Ref<StepEnum | undefined>,
+  stagedSession?: ReturnType<typeof createStepConfigSession>,
+  projectedStepId?: Readonly<Ref<string | undefined>>,
+) {
   const route = useRoute()
+  const { t } = useI18n()
   const { currentProject, showToast, workspaceSession } = useWorkspace()
   const workspaceLifecycle = useWorkspaceLifecycle()
   const { resourceVersions } = workspaceLifecycle
@@ -106,6 +113,11 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
   const error = ref<string | null>(null)
   const info = ref<Record<string, unknown> | null>(null)
   const workspaceRevision = ref<number | null>(null)
+  const persistedStepId = ref<string | null>(null)
+  let draftBaseRevision: number | null = null
+  let loadedSessionId: string | null = null
+  let localReloadPatch: Record<string, unknown> | undefined
+  let localReloadBaseline: Record<string, unknown> | undefined
   const runtimeMessages = ref<string[]>([])
   const responseKind = ref<'idle' | 'success' | 'warning' | 'failed' | 'error'>('idle')
 
@@ -114,6 +126,7 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
   const stepConfigReadError = ref<string | null>(null)
   const stepConfigParameterDescriptions = ref<Record<string, string>>({})
   const stepConfigParameterTypes = ref<Record<string, string>>({})
+  const stepConfigParameterMeta = ref<Record<string, StepParameterMeta>>({})
 
   /** Editable draft, synchronized with the selected ECC step projection. */
   const stepConfigDraft = ref<unknown | null>(null)
@@ -146,19 +159,29 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
 
   // Floorplan is a combined Studio configuration view. ECC persists its
   // shared parameters on the first real floorplan stage.
-  const runtimeStep = computed(() =>
-    currentStep.value === StepEnum.FLOORPLAN ? StepEnum.PRE_FLOORPLAN : currentStep.value,
+  const runtimeStep = computed(
+    () => currentStep.value && runtimeConfigurationStep(currentStep.value),
   )
 
   const hasFlowStep = computed(() => currentStep.value !== undefined)
 
-  async function fetchStepConfiguration(): Promise<void> {
+  async function fetchStepConfiguration() {
     const stepEnum = currentStep.value
-    const runtimeStepEnum = runtimeStep.value
+    const runtimeStepEnum =
+      persistedStepId.value &&
+      lastLoadedStep === stepEnum &&
+      loadedSessionId === workspaceLifecycle.currentSessionId.value
+        ? persistedStepId.value
+        : (projectedStepId?.value ?? runtimeStep.value)
     const sessionId = workspaceLifecycle.currentSessionId.value
     const refetchToken = Symbol('step-config-refetch')
     activeRefetchToken = refetchToken
-    const isCurrent = () => workspaceLifecycle.isCurrentSession(sessionId)
+    const workspaceId = workspaceSession.value.workspaceId
+    const projectPath = currentProject.value?.path
+    const isCurrent = () =>
+      workspaceLifecycle.isCurrentSession(sessionId) &&
+      workspaceSession.value.workspaceId === workspaceId &&
+      currentProject.value?.path === projectPath
     const isLatestRefetch = () => activeRefetchToken === refetchToken
     const canApply = () => isCurrent() && isLatestRefetch()
     if (!stepEnum || !runtimeStepEnum) {
@@ -173,11 +196,11 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
       return
     }
 
-    loading.value = lastLoadedStep !== stepEnum
+    loading.value = lastLoadedStep !== stepEnum || loadedSessionId !== sessionId
     error.value = null
     workspaceRevision.value = null
     runtimeMessages.value = []
-    if (lastLoadedStep !== stepEnum) {
+    if (loading.value) {
       clearFileState()
     }
 
@@ -256,6 +279,37 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
         }
         stepConfigParameterDescriptions.value = parameterDescriptions(visibleParameters)
         stepConfigParameterTypes.value = parameterTypes(visibleParameters)
+        stepConfigParameterMeta.value = Object.fromEntries(
+          (visibleParameters as EccWorkspaceParameterRecord[]).map((record) => [
+            record.param,
+            toStepParameterMeta(record),
+          ]),
+        )
+        const exactStepId = response.stepId
+        if (
+          !stagedSession &&
+          isRecord(stepConfigDraft.value) &&
+          !isSavingStepConfig.value
+        ) {
+          const previous = stepConfigCommittedDraft.value ?? {}
+          localReloadPatch = editablePatch(stepConfigDraft.value, previous)
+          localReloadBaseline = Object.fromEntries(
+            Object.keys(localReloadPatch).map((key) => [key, previous[key]]),
+          )
+          if (!Object.keys(localReloadPatch).length)
+            draftBaseRevision = response.workspaceRevision
+        } else {
+          draftBaseRevision = response.workspaceRevision
+        }
+        persistedStepId.value = exactStepId
+        loadedSessionId = sessionId
+        stagedSession?.load(
+          stepEnum,
+          exactStepId,
+          response.workspaceRevision,
+          parameters,
+          stepConfigParameterMeta.value,
+        )
         const payload = {
           parameters,
           stepId: response.stepId ?? response.step,
@@ -265,7 +319,9 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
         info.value = payload
         await loadStepConfigFileFromInfo(payload, sessionId, refetchToken)
         if (canApply()) {
+          if (localReloadPatch) syncDraftFromRaw()
           lastLoadedStep = stepEnum
+          return response
         }
         return
       }
@@ -300,16 +356,21 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
     }
   }
 
-  function refetch(): Promise<void> {
+  function refetch() {
     return fetchStepConfiguration()
   }
 
   function clearFileState() {
+    persistedStepId.value = null
+    draftBaseRevision = null
+    localReloadPatch = undefined
+    localReloadBaseline = undefined
     stepConfigPathResolved.value = null
     stepConfigRaw.value = null
     stepConfigReadError.value = null
     stepConfigParameterDescriptions.value = {}
     stepConfigParameterTypes.value = {}
+    stepConfigParameterMeta.value = {}
     stepConfigDraft.value = null
     stepConfigCommittedDraft.value = null
     stepConfigBaselineSig.value = ''
@@ -349,11 +410,22 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
     }
     try {
       const parsed = JSON.parse(raw) as unknown
-      stepConfigDraft.value = deepClone(parsed)
-      stepConfigCommittedDraft.value = isRecord(parsed) ? deepClone(parsed) : null
-      stepConfigBaselineSig.value = stableJsonSig(parsed)
-      initialEditorDraftPending = true
-      if (stepConfigEditorMounted) {
+      const reloadPatch = localReloadPatch
+      const reloadBaseline = localReloadBaseline
+      localReloadPatch = undefined
+      localReloadBaseline = undefined
+      stepConfigDraft.value =
+        reloadPatch && isRecord(parsed)
+          ? { ...deepClone(parsed), ...reloadPatch }
+          : deepClone(parsed)
+      stepConfigCommittedDraft.value = isRecord(parsed)
+        ? { ...deepClone(parsed), ...reloadBaseline }
+        : null
+      stepConfigBaselineSig.value = stableJsonSig(
+        stepConfigCommittedDraft.value ?? parsed,
+      )
+      initialEditorDraftPending = !reloadPatch || !Object.keys(reloadPatch).length
+      if (stepConfigEditorMounted && initialEditorDraftPending) {
         void nextTick(markStepConfigEditorInitialized)
       }
       stepConfigTextDraft.value = ''
@@ -383,6 +455,7 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
   watch(
     [
       currentStep,
+      () => projectedStepId?.value,
       () => workspaceSession.value.sessionId,
       () => workspaceSession.value.state,
       () => workspaceSession.value.workspaceId,
@@ -495,15 +568,48 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
     return true
   }
 
+  function editablePatch(
+    draft: Record<string, unknown>,
+    committed: Record<string, unknown>,
+  ) {
+    return Object.fromEntries(
+      Object.entries(draft).filter(
+        ([key, value]) =>
+          Object.prototype.hasOwnProperty.call(stepConfigParameterTypes.value, key) &&
+          stableJsonSig(value) !== stableJsonSig(committed[key]),
+      ),
+    )
+  }
+
+  const pendingChanges = computed<StagedParameterChange[]>(() => {
+    const step = currentStep.value
+    const stepId = persistedStepId.value
+    const draft = stepConfigDraft.value
+    if (!step || !stepId || !isRecord(draft)) return []
+    const committed = stepConfigCommittedDraft.value ?? {}
+    return Object.entries(editablePatch(draft, committed)).map(([param, after]) => ({
+      step,
+      stepLabel: getStepMetadata(step)?.label ?? step,
+      persistedStepId: stepId,
+      param,
+      applies: stepConfigParameterMeta.value[param]?.applies,
+      baseRevision: draftBaseRevision,
+      committedValue: committed[param],
+      after,
+    }))
+  })
+
   async function saveStepConfig(): Promise<boolean> {
     stepConfigSaveError.value = null
     const sessionId = workspaceLifecycle.currentSessionId.value
     const step = currentStep.value
-    const runtimeStepId = runtimeStep.value
+    const runtimeStepId = persistedStepId.value
     const saveToken = Symbol('step-config-save')
     const isCurrentSave = () => activeStepConfigSave.value === saveToken
     const canApply = () =>
-      workspaceLifecycle.isCurrentSession(sessionId) && isCurrentSave()
+      workspaceLifecycle.isCurrentSession(sessionId) &&
+      currentStep.value === step &&
+      isCurrentSave()
     const setSavingForToken = (value: boolean) => {
       if (activeStepConfigSave.value === saveToken) {
         isSavingStepConfig.value = value
@@ -540,27 +646,53 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
         return false
       }
       const committed = stepConfigCommittedDraft.value ?? {}
-      const editableParameterIds = new Set(Object.keys(stepConfigParameterTypes.value))
-      const parameterPatch = Object.fromEntries(
-        Object.entries(draftBeforeSave).filter(
-          ([key, value]) =>
-            editableParameterIds.has(key) &&
-            stableJsonSig(value) !== stableJsonSig(committed[key]),
-        ),
-      )
+      const parameterPatch = editablePatch(draftBeforeSave, committed)
       if (Object.keys(parameterPatch).length === 0) return true
-      const expectedWorkspaceRevision = workspaceLifecycle.session.value.workspaceRevision
+      const { workspaceRevision: expectedWorkspaceRevision, workspaceId } =
+        workspaceLifecycle.session.value
       if (typeof expectedWorkspaceRevision !== 'number') {
-        setStepConfigSaveError('Workspace Revision is unavailable')
+        setStepConfigSaveError(t('stepConfigRevisionUnavailable'))
         return false
       }
+      if (draftBaseRevision !== expectedWorkspaceRevision) {
+        const live = await workspaceLifecycle.runForSession(sessionId, () =>
+          readWorkspaceStepConfigurationApi({
+            step: runtimeStepId,
+            workspaceHandle: workspaceId,
+          }),
+        )
+        if (!canApply()) return false
+        if (
+          live?.status !== 'available' ||
+          live.stepId !== runtimeStepId ||
+          live.workspaceRevision !== expectedWorkspaceRevision ||
+          workspaceLifecycle.session.value.workspaceRevision !== expectedWorkspaceRevision
+        ) {
+          setStepConfigSaveError(t('stepConfigRevisionUnavailable'))
+          return false
+        }
+        const conflicts = externalParameterConflicts(
+          Object.entries(parameterPatch).map(([param, after]) => ({
+            param,
+            after,
+            committedValue: committed[param],
+          })),
+          Object.fromEntries(live.parameters.map(({ param, value }) => [param, value])),
+        )
+        if (conflicts.length) {
+          setStepConfigSaveError(formatExternalConflicts(conflicts, t))
+          return false
+        }
+      }
+      if (blockStepConfigSaveWhileFlowRunning()) return false
+      const parameterBatch = splitStepParameterPatch(parameterPatch)
       const stepResult = await workspaceLifecycle.runForSession(sessionId, () =>
         updateWorkspaceStepConfigurationApi({
           commandId: crypto.randomUUID(),
           expectedWorkspaceRevision,
-          parameters: parameterPatch,
+          ...parameterBatch,
           stepId: runtimeStepId,
-          workspaceHandle: workspaceLifecycle.session.value.workspaceId,
+          workspaceHandle: workspaceId,
         }),
       )
       if (
@@ -575,17 +707,37 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
       workspaceLifecycle.updateWorkspaceRevision(nextWorkspaceRevision, sessionId)
       workspaceRevision.value = nextWorkspaceRevision
       if (!canApply()) return false
-      workspaceLifecycle.invalidate(['step-config', 'step'], {
+      const live = await refetch()
+      if (!canApply()) return false
+      workspaceLifecycle.invalidate(['step-config', 'step', 'flow'], {
         reason: 'step-config-save',
         sessionId,
         step,
       })
-      // Re-read the selected step from ECC so the editor reflects the persisted
-      // parameter projection rather than the submitted draft.
-      await refetch()
-      if (error.value) {
-        setStepConfigSaveError(`Saved successfully, but refresh failed: ${error.value}`)
+      if (!live) {
+        setStepConfigSaveError(
+          error.value
+            ? `Saved successfully, but refresh failed: ${error.value}`
+            : t('stepConfigRefreshEffectiveFailed'),
+        )
         return false
+      }
+      // The effective values can equal the original baseline even after a successful unset.
+      syncDraftFromRaw()
+      if (parameterBatch.unsetParameters?.length) {
+        const restored = restoredInheritedParameters(
+          live.parameters,
+          parameterBatch.unsetParameters,
+        )
+        if (restored.length) {
+          showToast({
+            severity: 'info',
+            summary: t('stepConfigRestoredInherited', {
+              parameters: restored.join(', '),
+            }),
+            life: 4000,
+          })
+        }
       }
       return true
     } catch (e) {
@@ -601,6 +753,7 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
   }
 
   function resetStepConfig(): void {
+    draftBaseRevision = workspaceRevision.value
     stepConfigSaveError.value = null
     syncDraftFromRaw()
   }
@@ -621,6 +774,7 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
     refetch,
     stepConfigPathResolved,
     workspaceRevision,
+    persistedStepId,
     stepConfigRaw,
     stepConfigDisplay,
     stepConfigParsed,
@@ -629,9 +783,11 @@ export function useStepConfigInfo(stepOverride?: StepEnum | Ref<StepEnum | undef
     stepConfigParameterCount,
     stepConfigParameterDescriptions,
     stepConfigParameterTypes,
+    stepConfigParameterMeta,
     stepConfigDraft,
     stepConfigTextDraft,
     hasStepConfigChanges,
+    pendingChanges,
     isSavingStepConfig,
     stepConfigSaveError,
     isMutationLocked,

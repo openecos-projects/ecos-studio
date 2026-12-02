@@ -129,6 +129,7 @@ export interface EccWorkspaceStepConfigurationUpdateRequest extends EccWorkspace
   commitStepOutput?: boolean
   parameters: Record<string, unknown>
   stepId: string
+  unsetParameters?: string[]
 }
 
 export interface EccWorkspaceStepConfigurationReadRequest extends EccWorkspaceHandleRequest {

@@ -1,0 +1,79 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from '@/i18n'
+import ParameterKnowledgeCard from './ParameterKnowledgeCard.vue'
+import type {
+  KnowledgeValue,
+  ParameterKnowledgeCard as Knowledge,
+} from './parameterKnowledge'
+import {
+  cloneParameterValue,
+  formatParameterTitle,
+  isModifiedFromDefault,
+  type StepParameterMeta,
+} from './stepConfigMetadata'
+
+const props = defineProps<{
+  param: string
+  value: unknown
+  meta?: StepParameterMeta
+  knowledge?: Knowledge
+  siteWidthDbu?: number | null
+  readonly?: boolean
+}>()
+const emit = defineEmits<{ apply: [value: unknown]; navigateKnob: [knobId: string] }>()
+const { t } = useI18n()
+const modified = computed(() => isModifiedFromDefault(props.value, props.meta))
+
+function applyReference(value: KnowledgeValue) {
+  // ECC's DREAMPlace boolean flag is stored as an int in older catalogs.
+  const numericFlag =
+    typeof value === 'boolean' &&
+    (props.meta?.type === 'int' || typeof props.value === 'number')
+  emit('apply', numericFlag ? Number(value) : value)
+}
+</script>
+
+<template>
+  <div class="flex flex-wrap items-center gap-2">
+    <div class="min-w-0 flex-1">
+      <div class="sc-pro-subpanel__title mb-0! tracking-normal! normal-case!">
+        {{ formatParameterTitle(param, t) }}
+      </div>
+      <div class="font-mono text-[10px] break-all text-(--text-secondary)">
+        {{ param }}
+      </div>
+    </div>
+    <span
+      v-if="meta?.unit"
+      class="rounded-full border border-(--border-color) px-2 py-0.5 text-[10px] text-(--text-secondary)"
+    >
+      {{ meta.unit }}
+    </span>
+    <span v-if="modified" class="text-[10px] font-semibold text-(--warning-color)">{{
+      t('stepConfigModified')
+    }}</span>
+    <button
+      v-if="modified && meta?.defaultValue !== null"
+      type="button"
+      class="sc-pro-btn"
+      :disabled="readonly"
+      :title="
+        t('stepConfigResetDefaultValue', {
+          value: JSON.stringify(meta?.defaultValue) ?? '',
+        })
+      "
+      @click="emit('apply', cloneParameterValue(meta?.defaultValue))"
+    >
+      {{ t('stepConfigResetDefault') }}
+    </button>
+    <ParameterKnowledgeCard
+      v-if="knowledge"
+      :card="knowledge"
+      :readonly="readonly"
+      :site-width-dbu="siteWidthDbu"
+      @apply-value="applyReference"
+      @navigate-knob="emit('navigateKnob', $event)"
+    />
+  </div>
+</template>
