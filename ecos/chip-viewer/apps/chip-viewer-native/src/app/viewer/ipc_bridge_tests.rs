@@ -175,6 +175,53 @@ fn dispatches_theme_focus_banner_comparison_and_reload() {
 }
 
 #[test]
+fn clears_snapshot_updating_without_reloading() {
+    let ctx = egui::Context::default();
+    let (directory, viewer) = crate::app::tests::close_test_loaded_viewer("ipc-clear-banner");
+    let db = Arc::clone(&viewer.db);
+    let epoch = viewer.snapshot_epoch;
+    let mut app = open(directory.join("geometry.manifest"));
+    let (client, commands, outgoing) = Client::test_channels();
+    app.ipc = Some(Box::new(IpcBridge::new(client, ViewerMode::View)));
+    app.state = ViewerState::Loaded(viewer);
+
+    commands
+        .send(
+            serde_json::from_value(json!({"type":"notify_snapshot_updating","step":"route"}))
+                .unwrap(),
+        )
+        .unwrap();
+    app.poll_studio_commands(&ctx);
+    assert!(app.snapshot_updating_message().is_some());
+    receive_until(
+        &outgoing,
+        |event| matches!(event, ViewerEvent::StateChanged(state) if state.snapshot_updating && state.snapshot_epoch == epoch),
+    );
+
+    commands
+        .send(
+            serde_json::from_value(json!({"type":"clear_snapshot_updating","request_id":"clear"}))
+                .unwrap(),
+        )
+        .unwrap();
+    app.poll_studio_commands(&ctx);
+    let events = receive_until(
+        &outgoing,
+        |event| matches!(event, ViewerEvent::StateChanged(state) if !state.snapshot_updating && state.snapshot_epoch == epoch),
+    );
+    assert!(events.contains(&ViewerEvent::ack("clear".into(), Ok(()))));
+    assert_eq!(app.snapshot_updating_message(), None);
+    let viewer = loaded_viewer(&mut app);
+    assert_eq!(viewer.snapshot_epoch, epoch);
+    assert!(viewer.pending_reload.is_none());
+    assert!(Arc::ptr_eq(&viewer.db, &db));
+
+    drop(app);
+    drop(db);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn standalone_never_allocates_a_bridge() {
     let root = temp_snapshot_dir("no-ipc");
     write_empty_snapshot(&root, false);
