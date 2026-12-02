@@ -262,10 +262,17 @@ pub(crate) fn sidebar_tristate_tree(
         .data_mut(|data| expanded = data.get_persisted::<bool>(tree_id).unwrap_or(true));
 
     ui.horizontal(|ui| {
-        let response = tri_state_checkbox(ui, tri_state, title).on_hover_text(parent_tooltip);
-        if response.double_clicked() {
+        if ui
+            .small_button(if expanded { "▾" } else { "▸" })
+            .on_hover_text(if expanded { "Collapse" } else { "Expand" })
+            .clicked()
+        {
             expanded = !expanded;
-        } else if response.clicked() {
+        }
+        if tri_state_checkbox(ui, tri_state, title)
+            .on_hover_text(parent_tooltip)
+            .clicked()
+        {
             action = Some(SidebarGroupAction::SetAll(tri_state != TriState::All));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

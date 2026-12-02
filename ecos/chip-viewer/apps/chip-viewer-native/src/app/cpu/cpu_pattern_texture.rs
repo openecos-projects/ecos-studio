@@ -141,6 +141,14 @@ impl PatternTextureSet {
         }
     }
 
+    pub(super) fn repeat_sampler(
+        &self,
+        texture_id: TextureId,
+    ) -> Option<impl Fn([f32; 2]) -> [u8; 4] + '_> {
+        let texture = self.texture(texture_id)?;
+        Some(move |uv| linear_repeat_sample(texture, uv))
+    }
+
     fn texture(&self, texture_id: TextureId) -> Option<&ColorImage> {
         [
             self.sparse_dots.as_ref(),

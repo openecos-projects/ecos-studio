@@ -77,6 +77,8 @@ impl GpuTileData {
 pub struct ChipViewerApp {
     state: ViewerState,
     theme_initialized: bool,
+    ui_theme: UiTheme,
+    panels: viewer::SidePanels,
     startup_focus_requested: bool,
     benchmark_started_at: Instant,
 }
@@ -233,7 +235,13 @@ struct LoadedViewer {
     pan: egui::Vec2,
     pan_drag: PanDragState,
     wheel_camera: wheel_camera::WheelCamera,
-    ruler_tool: OrthogonalRuler,
+    ruler_tool: viewer::RulerTool,
+    navigation: viewer::Navigation,
+    screenshot: viewer::Screenshot,
+    layer_panel: viewer::LayerPanel,
+    match_browser: viewer::MatchBrowser,
+    violations: viewer::ViolationBrowsers,
+    net_selection: viewer::NetSelection,
     object_visibility: ObjectVisibility,
     visibility_2d: Option<Visibility2d>,
     coordinate_unit: CoordinateUnit,
@@ -660,66 +668,6 @@ enum QueryInputMode {
 enum SidebarInfoPanel {
     Selection,
     Diagnostics,
-}
-
-#[derive(Debug, Default)]
-struct OrthogonalRuler {
-    enabled: bool,
-    active: bool,
-    points: Vec<Point32>,
-}
-
-impl OrthogonalRuler {
-    fn toggle(&mut self) {
-        self.enabled = !self.enabled;
-        self.active = false;
-        self.points.clear();
-    }
-
-    fn start(&mut self, point: Point32) {
-        self.active = true;
-        self.points.clear();
-        self.points.push(point);
-    }
-
-    fn preview(&self, pointer: Point32) -> Option<Point32> {
-        if !self.active {
-            return None;
-        }
-        self.points
-            .last()
-            .copied()
-            .map(|anchor| orthogonal_ruler_point(anchor, pointer))
-    }
-
-    fn commit(&mut self, pointer: Point32) {
-        let Some(point) = self.preview(pointer) else {
-            return;
-        };
-        if self.points.last() != Some(&point) {
-            self.points.push(point);
-        }
-    }
-
-    fn finish(&mut self) {
-        self.active = false;
-        if self.points.len() < 2 {
-            self.points.clear();
-        }
-    }
-
-    fn clear(&mut self) {
-        self.active = false;
-        self.points.clear();
-    }
-}
-
-fn ruler_start_requested(
-    input: &egui::InputState,
-    enabled: bool,
-    pointer_over_layout: bool,
-) -> bool {
-    enabled && pointer_over_layout && input.pointer.button_pressed(egui::PointerButton::Secondary)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
