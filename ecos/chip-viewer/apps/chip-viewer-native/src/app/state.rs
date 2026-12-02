@@ -1062,7 +1062,8 @@ fn add_unrouted_net_guide_counts(
 ) {
     for guide in guides {
         let category = net_kind_drawing_category(Some(&guide.net_kind));
-        *counts.entry(category).or_insert(0) += guide.pin_centers.len();
+        let self_line = guide.directed && guide.pin_centers.contains(&guide.hub);
+        *counts.entry(category).or_insert(0) += guide.pin_centers.len() - usize::from(self_line);
     }
 }
 
