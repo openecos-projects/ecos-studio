@@ -54,6 +54,7 @@ vi.mock('@/composables/useWorkspace', () => ({
 }))
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({ chipViewer: { open: testState.chipViewerOpen } }),
+  getOptionalDesktopApi: () => null,
 }))
 vi.mock('@/composables/chipViewerOpeningStatus', () => ({
   beginChipViewerOpening: testState.beginChipViewerOpening,

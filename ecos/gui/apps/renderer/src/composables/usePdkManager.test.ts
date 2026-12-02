@@ -297,6 +297,13 @@ const desktopBridge = {
     onExit: () => () => undefined,
   },
   chipViewer: {
+    focusTarget: async () => undefined,
+    setTheme: async () => undefined,
+    notifySnapshotUpdating: async () => undefined,
+    reloadSnapshot: async () => undefined,
+    compareLayout: async () => undefined,
+    onStateChanged: () => () => undefined,
+    onSelectionChanged: () => () => undefined,
     replaySettings: async () => ({ enabled: false }),
     isOpen: async () => ({ open: false }),
     open: async () => ({

@@ -85,10 +85,18 @@
           :model="dbTrends"
           :composition="instanceComposition"
         />
-        <DrcPanel v-else-if="activeTab === 'drc'" :model="drc" :related="drcRelated" />
+        <DrcPanel
+          v-else-if="activeTab === 'drc'"
+          :model="drc"
+          :related="drcRelated"
+          :workspace-path="workspacePath"
+          @chip-viewer-error="emit('chip-viewer-error')"
+        />
         <StaPanel
           v-else-if="activeTab === 'timing'"
           :model="sta"
+          :workspace-path="workspacePath"
+          @chip-viewer-error="emit('chip-viewer-error')"
           :critical-paths="staCriticalPaths"
           :timing-artifacts="timingArtifacts"
           :timing-issues-artifact="timingIssuesArtifact"
@@ -126,6 +134,7 @@ import type {
 
 const props = defineProps<{
   steps: FlowInsightStep[]
+  workspacePath?: string
   stepResources: StepResourcesModel | null
   dbTrends: DbTrendModel | null
   instanceComposition?: {
@@ -153,7 +162,7 @@ const props = defineProps<{
   selectedModule?: string | null
 }>()
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; 'chip-viewer-error': [] }>()
 
 const DATA_SNAPSHOT_ROWS = 3
 const DATA_SNAPSHOT_COLUMNS = 3

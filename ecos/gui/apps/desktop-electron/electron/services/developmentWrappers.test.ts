@@ -1,3 +1,4 @@
+import { createMemoryViewerServer } from './chipViewer/chipViewerIpcTestUtils'
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -147,6 +148,7 @@ describe('development wrappers', () => {
     const chipService = new ChipViewerService({
       appPath,
       closeLogFile: vi.fn(),
+      createViewerIpcServer: (callbacks) => createMemoryViewerServer(callbacks).ipc,
       cwd: appPath,
       env: {
         DISPLAY: ':99',
@@ -169,6 +171,7 @@ describe('development wrappers', () => {
       viewerLogDirectory: join(userDataPath, 'logs', 'chip-viewer'),
       viewerStartupCheckMs: 0,
       workspaceResourceService: {
+        resolveStepInfoForWorkspace: vi.fn(),
         resolveStepInfo: async (request) => ({
           id: request.id,
           info: {
@@ -202,9 +205,21 @@ describe('development wrappers', () => {
     expect(launchOrder).toEqual(['build', 'spawn'])
     expect(chipSpawnProcess).toHaveBeenCalledWith(
       chipViewerWrapperPath,
-      ['--manifest', chipManifestPath, '--mode', 'view'],
+      [
+        '--manifest',
+        chipManifestPath,
+        '--mode',
+        'view',
+        '--ipc-port',
+        '12345',
+        '--theme',
+        'dark',
+      ],
       expect.objectContaining({
         detached: true,
+        env: expect.objectContaining({
+          ECOS_CHIP_VIEWER_IPC_TOKEN: expect.stringMatching(/^[0-9a-f]{48}$/),
+        }),
         stdio: ['ignore', expect.any(Number), expect.any(Number)],
       }),
     )

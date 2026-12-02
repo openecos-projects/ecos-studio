@@ -41,6 +41,7 @@ import {
 } from '../services/frontendRpcRuntime'
 import { FrontendRpcRuntimeService } from '../services/frontendRpcRuntimeService'
 import { ChipViewerService } from '../services/chipViewerService'
+import { startChipViewerProtectedFlow } from '../services/chipViewer/chipViewerRunExecution'
 import { CliInstallerService } from '../services/cliInstallerService'
 import { desktopApiEventChannels, type DesignTool } from '@ecos-studio/shared'
 import { configureElectronLoggerFile, electronLogger } from '../services/logger'
@@ -512,8 +513,12 @@ async function ensureDesktopBridgeReady(): Promise<void> {
           desktopServices.eccRuntimeService.openWorkspace(request),
         operationStatus: (request) =>
           desktopServices.eccRuntimeService.operationStatus(request),
-        startFlowOperation: (request) =>
-          desktopServices.eccRuntimeService.startFlowOperation(request),
+        runWorkspaceFlow: (request) =>
+          startChipViewerProtectedFlow(
+            desktopServices.chipViewerService,
+            desktopServices.eccRuntimeService,
+            request,
+          ),
         waitForOperation: (request) =>
           desktopServices.eccRuntimeService.waitForOperation(request),
         workspaceSession: async (workspaceHandle) => {
@@ -540,6 +545,8 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       })
     }
     registerIpc(undefined, {
+      getAuthorizedWorkspaceRoot: (windowId) =>
+        projectScopeService?.getRegisteredProjectRoot(windowId),
       agentQuickRunRoot: join(app.getPath('userData'), 'quick-runs'),
       agentRuntimeService: agentRuntimeService ?? undefined,
       appInfoService: desktopServices.appInfoService,

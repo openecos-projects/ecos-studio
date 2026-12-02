@@ -1,3 +1,13 @@
+import type {
+  ChipViewerCompareLayoutRequest,
+  ChipViewerFocusTargetRequest,
+  ChipViewerNotifyUpdatingRequest,
+  ChipViewerReloadSnapshotRequest,
+  ChipViewerSelectionEvent,
+  ChipViewerStateEvent,
+  ChipViewerTheme,
+  ChipViewerThemeRequest,
+} from './chipViewerIpc.ts'
 import type { DesignRuntimeApi } from './designRuntime.ts'
 import type { ProductCommandApi } from './productCommands.ts'
 import type { WorkspaceCreationModelApi } from './workspaceCreationModel.ts'
@@ -263,6 +273,11 @@ export interface ChipViewerOpenRequest {
   projectPath: string
   step: string
   mode?: 'view' | 'edit' | 'replay'
+  theme?: ChipViewerTheme
+  compareManifest?: string
+  compareStep?: string
+  /** Include live session state for this step, or a workspace summary for Home. */
+  includeWorkspaceState?: boolean
 }
 
 export interface ChipViewerOpenResult {
@@ -279,7 +294,10 @@ export interface ChipViewerOpenResult {
 
 export interface ChipViewerOpenStatus {
   open: boolean
+  workspacePath?: string
   saving?: boolean
+  state?: ChipViewerStateEvent
+  selection?: ChipViewerSelectionEvent
   replayLoading?: ReplayLoadingProgress
 }
 
@@ -436,6 +454,13 @@ export interface DesktopApi {
     replaySettings(): Promise<{ enabled: boolean }>
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
     isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
+    focusTarget(request: ChipViewerFocusTargetRequest): Promise<void>
+    setTheme(request: ChipViewerThemeRequest): Promise<void>
+    notifySnapshotUpdating(request: ChipViewerNotifyUpdatingRequest): Promise<void>
+    reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void>
+    compareLayout(request: ChipViewerCompareLayoutRequest): Promise<void>
+    onStateChanged(listener: (event: ChipViewerStateEvent) => void): () => void
+    onSelectionChanged(listener: (event: ChipViewerSelectionEvent) => void): () => void
   }
   workspaceResources: {
     getIndex(): Promise<WorkspaceResourceIndex>

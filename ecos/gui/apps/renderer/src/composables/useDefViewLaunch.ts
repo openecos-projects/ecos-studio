@@ -1,3 +1,4 @@
+import { currentStudioTheme } from '@/stores/themeStore'
 import { getDesktopApi } from '@/platform/desktop'
 import { beginChipViewerOpening } from './chipViewerOpeningStatus'
 
@@ -50,10 +51,12 @@ export async function launchDefView(
       },
     })
     openingStatus.update('Opening Chip Viewer', 'DEF View')
+    const theme = currentStudioTheme()
     await api.chipViewer.open({
       projectPath: deps.workspacePath,
       step: 'defview',
       mode: 'view',
+      ...(theme ? { theme } : {}),
     })
     openingStatus.complete()
     started = true
