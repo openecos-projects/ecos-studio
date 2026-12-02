@@ -1,3 +1,7 @@
+mod direction_cube;
+#[cfg(test)]
+mod render_tests;
+
 use super::*;
 
 impl LoadedViewer {
@@ -22,6 +26,10 @@ impl LoadedViewer {
             snapshot_signature,
             layer_catalog,
         } = db.into();
+        let coordinate_unit = effective_coordinate_unit(
+            CoordinateUnit::Micron,
+            db.snapshot().manifest().dbu_per_micron,
+        );
         let gpu_tile_worker = GpuTileWorker::new(std::sync::Arc::clone(&db));
         let all_visible = env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref());
         let initial_zoom = std::env::var(PERF_INITIAL_ZOOM_ENV)
@@ -188,9 +196,10 @@ impl LoadedViewer {
             ruler_tool: OrthogonalRuler::default(),
             object_visibility,
             visibility_2d: None,
-            coordinate_unit: CoordinateUnit::Dbu,
+            coordinate_unit,
+            show_debug_hud: false,
             view_mode: ViewMode::TwoD,
-            camera_ctrl_3d: crate::nav3d::CameraController3d::default(),
+            camera_ctrl_3d: crate::nav3d::CameraController3d::default().with_underneath_orbit(),
             show_3d_grid: true,
             shading_style_3d: crate::canvas_gpu3d::ShadingStyle::Normal,
             lighting_preset_3d: chip_display::LightingPreset::Studio,
@@ -204,13 +213,12 @@ impl LoadedViewer {
             gpu_canvas,
             gpu_tile_instances: std::collections::HashMap::new(),
             gpu_tile_worker,
-            gpu_3d_instances_cache: None,
+            gpu_3d_worker: gpu3d_worker::Gpu3dWorker::new(),
             perf_3d: Perf3dState::default(),
             gpu_frame_counter: 0,
             label_collector: ShapeLabelCollector::default(),
             status_line_buffer: String::with_capacity(128),
             shortcuts_overlay_visible: false,
-            loading_3d_start: None,
         }
     }
 
@@ -1555,6 +1563,7 @@ impl LoadedViewer {
     }
 
     fn diagnostics_panel(&mut self, ui: &mut egui::Ui) {
+        ui.checkbox(&mut self.show_debug_hud, "Show canvas debug HUD");
         section_heading(ui, "DIAGNOSTICS");
         for line in design_metadata_lines(self.db.snapshot().manifest()) {
             info_panel_label(ui, line);
@@ -1634,27 +1643,16 @@ impl LoadedViewer {
         if instances.is_empty() {
             return;
         }
-        let scale = world_to_screen_scale(world, canvas, self.zoom);
         let uniform = crate::canvas_gpu::CanvasUniform {
-            world_center_dbu: [
-                (world.lx + world.hx) as f32 * 0.5,
-                (world.ly + world.hy) as f32 * 0.5,
-            ],
-            canvas_center_px: [
-                canvas.width() * 0.5 + self.pan.x,
-                canvas.height() * 0.5 + self.pan.y,
-            ],
-            scale_px_per_dbu: scale,
-            pixels_per_point: painter.ctx().pixels_per_point(),
-            pattern_min_size_px: crate::canvas_gpu::PATTERN_MIN_SIZE_PX,
-            min_shape_screen_size: crate::canvas_gpu::MIN_SHAPE_SCREEN_SIZE,
-            screen_size_px: [canvas.width(), canvas.height()],
-            is_interacting: 0.0,
+            min_shape_screen_size: 0.0,
             global_alpha: heatmap.opacity,
-            visibility_mask: u32::MAX,
-            show_context: 1,
-            pattern_frame_fade_size_px: crate::canvas_gpu::PATTERN_FRAME_FADE_SIZE_PX,
-            reserved: 0,
+            ..self.gpu_canvas_uniform(
+                world,
+                canvas,
+                painter.ctx().pixels_per_point(),
+                false,
+                [0; 4],
+            )
         };
 
         let target_format = self
@@ -1993,7 +1991,7 @@ impl LoadedViewer {
         let use_view_tiles =
             self.should_use_view_tiles(viewport, world, canvas, pixels_per_point, camera_activity);
         let view_lod = self.view_lod_level(world, canvas, pixels_per_point);
-        let hover_nearest = if use_view_tiles {
+        let hover_nearest = if use_view_tiles || !self.show_debug_hud {
             None
         } else {
             hover_world_point.and_then(|point| {
@@ -2025,10 +2023,11 @@ impl LoadedViewer {
             };
         }
 
+        let gpu_layers = gpu_layers::GpuLayerVisibility::new(&self.layers);
         if use_view_tiles {
             self.gpu_tile_worker.clear_active_tiles();
             if self.is_gpu_active() {
-                drawn += self.paint_gpu_2d_overview(ui, canvas, world, view_lod, &visible_layers);
+                drawn += self.paint_gpu_2d_overview(ui, canvas, world, view_lod, &gpu_layers);
             } else {
                 let request = self.cpu_scene_request(
                     ui.ctx(),
@@ -2100,14 +2099,11 @@ impl LoadedViewer {
                 let layer_index = &self.visibility_rules_cache.layer_index;
                 let gpu_start = Instant::now();
 
-                self.gpu_tile_worker.set_view_state(
-                    self.geometry_epoch,
-                    self.visibility_rules_cache.layer_visibility_hash,
-                );
+                self.gpu_tile_worker
+                    .set_view_state(self.geometry_epoch, gpu_layers.overflow_hash);
                 for (key, data) in self.gpu_tile_worker.poll() {
                     if key.geometry_epoch == self.geometry_epoch
-                        && key.layer_visibility_hash
-                            == self.visibility_rules_cache.layer_visibility_hash
+                        && key.layer_visibility_hash == gpu_layers.overflow_hash
                     {
                         self.gpu_tile_instances.insert(key, data);
                     }
@@ -2115,17 +2111,15 @@ impl LoadedViewer {
 
                 self.gpu_tile_instances.retain(|key, _| {
                     key.geometry_epoch == self.geometry_epoch
-                        && key.layer_visibility_hash
-                            == self.visibility_rules_cache.layer_visibility_hash
+                        && key.layer_visibility_hash == gpu_layers.overflow_hash
                 });
-
-                let _gpu_canvas_center = canvas.center() + self.pan;
 
                 let uniform = self.gpu_canvas_uniform(
                     world,
                     canvas,
                     ui.ctx().pixels_per_point(),
                     is_interacting,
+                    gpu_layers.mask,
                 );
 
                 let mut tiles = crate::canvas_gpu::tile_coords_for_bbox(
@@ -2154,13 +2148,8 @@ impl LoadedViewer {
                 let build_labels = !is_interacting;
                 let tiles: Vec<_> = tiles
                     .into_iter()
-                    .map(|(tx, ty)| crate::canvas_gpu::GpuBufferKey {
-                        geometry_epoch: self.geometry_epoch,
-                        tile_x: tx,
-                        tile_y: ty,
-                        zoom_tier: u8::from(build_labels),
-                        layer_visibility_hash: self.visibility_rules_cache.layer_visibility_hash,
-                        object_visibility_bits: 0,
+                    .map(|(tx, ty)| {
+                        gpu_layers.buffer_key(self.geometry_epoch, tx, ty, u8::from(build_labels))
                     })
                     .collect();
                 let active_tile_keys = tiles.iter().copied().collect();
@@ -2206,17 +2195,17 @@ impl LoadedViewer {
                 for buffer_key in tiles {
                     let (tx, ty) = (buffer_key.tile_x, buffer_key.tile_y);
                     let tile_bbox = Rect32 {
-                        lx: tx * crate::canvas_gpu::GPU_TILE_SIZE_DBU,
-                        ly: ty * crate::canvas_gpu::GPU_TILE_SIZE_DBU,
-                        hx: (tx + 1) * crate::canvas_gpu::GPU_TILE_SIZE_DBU,
-                        hy: (ty + 1) * crate::canvas_gpu::GPU_TILE_SIZE_DBU,
+                        lx: tx.saturating_mul(crate::canvas_gpu::GPU_TILE_SIZE_DBU),
+                        ly: ty.saturating_mul(crate::canvas_gpu::GPU_TILE_SIZE_DBU),
+                        hx: (tx + 1).saturating_mul(crate::canvas_gpu::GPU_TILE_SIZE_DBU),
+                        hy: (ty + 1).saturating_mul(crate::canvas_gpu::GPU_TILE_SIZE_DBU),
                     };
                     let Some(tile_instances) = self.gpu_tile_instances.get(&buffer_key) else {
                         gpu_scene_pending = true;
                         if let Err(err) = self.gpu_tile_worker.request(
                             buffer_key,
                             tile_bbox,
-                            &query_layer_ids,
+                            &self.layers,
                             layer_index,
                         ) {
                             log::error!("{err}");
@@ -2230,10 +2219,11 @@ impl LoadedViewer {
 
                     if !is_interacting {
                         for label in &tile_instances.labels {
-                            if (label.category < crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY
-                                && uniform.visibility_mask & (1 << label.category) == 0)
-                                || (label.context_only && uniform.show_context == 0)
-                            {
+                            if !uniform.shape_visible(
+                                label.layer_slot,
+                                label.category,
+                                label.context_only,
+                            ) {
                                 continue;
                             }
                             let screen_rect =
@@ -2253,8 +2243,7 @@ impl LoadedViewer {
                         }
                     }
 
-                    drawn += tile_instances
-                        .visible_count(uniform.visibility_mask, uniform.show_context != 0);
+                    drawn += tile_instances.visible_count(&uniform);
 
                     let target_format = self
                         .gpu_canvas
@@ -2684,23 +2673,25 @@ impl LoadedViewer {
             self.db.snapshot().manifest().dbu_per_micron,
         );
 
-        self.status_line_buffer.clear();
-        canvas_status_line_into(
-            &mut self.status_line_buffer,
-            drawn,
-            overlay_shape_ids.len(),
-            overview_visible,
-            view_lod,
-            self.zoom,
-            viewport,
-        );
-        painter.text(
-            canvas.left_top() + egui::vec2(10.0, 10.0),
-            egui::Align2::LEFT_TOP,
-            self.status_line_buffer.as_str(),
-            egui::FontId::proportional(13.0),
-            ecos_text_secondary(),
-        );
+        if self.show_debug_hud {
+            self.status_line_buffer.clear();
+            canvas_status_line_into(
+                &mut self.status_line_buffer,
+                drawn,
+                overlay_shape_ids.len(),
+                overview_visible,
+                view_lod,
+                self.zoom,
+                viewport,
+            );
+            painter.text(
+                canvas.left_top() + egui::vec2(10.0, 10.0),
+                egui::Align2::LEFT_TOP,
+                self.status_line_buffer.as_str(),
+                egui::FontId::proportional(13.0),
+                ecos_text_secondary(),
+            );
+        }
         if cpu_scene_pending && self.glow_rendering && self.cpu_scene_cache.raster_partial() {
             painter.text(
                 canvas.right_top() + egui::vec2(-10.0, 10.0),
@@ -2801,7 +2792,7 @@ impl LoadedViewer {
                 }
             }
             painter.text(
-                canvas.left_top() + egui::vec2(10.0, 28.0),
+                canvas.left_top() + egui::vec2(10.0, if self.show_debug_hud { 28.0 } else { 10.0 }),
                 egui::Align2::LEFT_TOP,
                 self.status_line_buffer.as_str(),
                 egui::FontId::monospace(12.0),
@@ -3137,6 +3128,25 @@ impl LoadedViewer {
             return;
         }
 
+        let cube_rect = direction_cube::interaction_rect(canvas);
+        let (pointer_over_cube, pressed_on_cube) = ui.input(|input| {
+            (
+                input
+                    .pointer
+                    .hover_pos()
+                    .is_some_and(|pos| cube_rect.contains(pos))
+                    || response
+                        .interact_pointer_pos()
+                        .is_some_and(|pos| cube_rect.contains(pos)),
+                input
+                    .pointer
+                    .press_origin()
+                    .is_some_and(|pos| cube_rect.contains(pos)),
+            )
+        });
+        let pointer_over_layout = pointer_over_layout && !pointer_over_cube;
+        let drag_started_in_canvas = drag_started_in_canvas && !pressed_on_cube;
+
         self.ensure_3d_view(world, canvas);
 
         let dt = ui.input(|i| i.stable_dt);
@@ -3161,6 +3171,7 @@ impl LoadedViewer {
         }
 
         let pointer_over_zoom_target = !pointer_over_heatmap
+            && !pointer_over_cube
             && ui.ctx().input(|input| {
                 input
                     .pointer
@@ -3262,8 +3273,8 @@ impl LoadedViewer {
             }
         }
 
-        let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
         if response.clicked_by(egui::PointerButton::Primary) && pointer_over_layout {
+            let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
             self.selected = response
                 .interact_pointer_pos()
                 .and_then(|pos| self.pick_shape_at_3d(pos, canvas, world, &query_layer_ids));
@@ -3287,119 +3298,14 @@ impl LoadedViewer {
             ground_viewport
         };
 
-        let visibility_hash = layers_visibility_hash(&self.layers);
-        // Overview slabs replace per-shape instances once the camera is far
-        // enough out that shapes are meaningless; the lod rides in the
-        // cache key so a lod switch rebuilds the buffer.
-        let using_overview_tiles = self.is_gpu_active()
-            && self.db.view_tile_count() > 0
-            && crate::canvas_gpu3d::use_overview_slabs(current_camera, world);
-        let overview_lod = if using_overview_tiles {
-            crate::canvas_gpu3d::overview_lod_level(current_camera, world)
-        } else {
-            0
-        };
+        // Overview slabs replace shapes once the camera is far enough out.
+        let overview_lod = (self.db.view_tile_count() > 0
+            && crate::canvas_gpu3d::use_overview_slabs(current_camera, world))
+        .then(|| crate::canvas_gpu3d::overview_lod_level(current_camera, world));
         let pixels_per_point = ui.ctx().pixels_per_point();
 
-        // Base key for cached 3D instance buffer (state that invalidates the whole cache)
-        let base_key = {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            self.geometry_epoch.hash(&mut hasher);
-            visibility_hash.hash(&mut hasher);
-            self.color_theme.hash(&mut hasher);
-            self.layer_stack.height().to_bits().hash(&mut hasher);
-            self.object_visibility.bits().hash(&mut hasher);
-            using_overview_tiles.hash(&mut hasher);
-            overview_lod.hash(&mut hasher);
-            self.selected.hash(&mut hasher);
-            self.highlighted.len().hash(&mut hasher);
-            for id in &self.highlighted {
-                id.hash(&mut hasher);
-            }
-            if let Some(highlight) = self.clock_tree_overlay.highlight() {
-                for id in &highlight.parent_shapes {
-                    1u8.hash(&mut hasher);
-                    id.hash(&mut hasher);
-                }
-                for id in &highlight.child_shapes {
-                    2u8.hash(&mut hasher);
-                    id.hash(&mut hasher);
-                }
-            }
-            hasher.finish()
-        };
-
-        let is_dragging = self.pan_drag.mode().is_some() || animating_3d;
-
-        let instances = if let Some((cached_key, cached_envelope, cached_instances)) =
-            &self.gpu_3d_instances_cache
-        {
-            let is_contained = using_overview_tiles
-                || (cached_envelope.lx == world.lx
-                    && cached_envelope.ly == world.ly
-                    && cached_envelope.hx == world.hx
-                    && cached_envelope.hy == world.hy
-                    && (is_zoomed_out || covers_majority))
-                || (cached_envelope.lx <= stable_viewport.lx
-                    && cached_envelope.ly <= stable_viewport.ly
-                    && cached_envelope.hx >= stable_viewport.hx
-                    && cached_envelope.hy >= stable_viewport.hy);
-
-            let needs_expansion = (is_zoomed_out || covers_majority) && *cached_envelope != world;
-            if *cached_key == base_key && is_contained && (!needs_expansion || is_dragging) {
-                cached_instances.clone()
-            } else {
-                let vp_w = (stable_viewport.hx - stable_viewport.lx).max(1);
-                let vp_h = (stable_viewport.hy - stable_viewport.ly).max(1);
-                let pad_x = (vp_w as f32 * 0.80) as i32;
-                let pad_y = (vp_h as f32 * 0.80) as i32;
-                let envelope = if using_overview_tiles || is_zoomed_out || covers_majority {
-                    world
-                } else {
-                    Rect32 {
-                        lx: (stable_viewport.lx - pad_x).max(world.lx),
-                        ly: (stable_viewport.ly - pad_y).max(world.ly),
-                        hx: (stable_viewport.hx + pad_x).min(world.hx),
-                        hy: (stable_viewport.hy + pad_y).min(world.hy),
-                    }
-                };
-
-                let new_instances = std::sync::Arc::new(self.build_3d_instances(
-                    world,
-                    envelope,
-                    &query_layer_ids,
-                    using_overview_tiles,
-                ));
-                self.gpu_3d_instances_cache = Some((base_key, envelope, new_instances.clone()));
-                new_instances
-            }
-        } else {
-            let vp_w = (stable_viewport.hx - stable_viewport.lx).max(1);
-            let vp_h = (stable_viewport.hy - stable_viewport.ly).max(1);
-            let pad_x = (vp_w as f32 * 0.80) as i32;
-            let pad_y = (vp_h as f32 * 0.80) as i32;
-            let envelope = if using_overview_tiles || is_zoomed_out || covers_majority {
-                world
-            } else {
-                Rect32 {
-                    lx: (stable_viewport.lx - pad_x).max(world.lx),
-                    ly: (stable_viewport.ly - pad_y).max(world.ly),
-                    hx: (stable_viewport.hx + pad_x).min(world.hx),
-                    hy: (stable_viewport.hy + pad_y).min(world.hy),
-                }
-            };
-
-            let new_instances = std::sync::Arc::new(self.build_3d_instances(
-                world,
-                envelope,
-                &query_layer_ids,
-                using_overview_tiles,
-            ));
-            self.gpu_3d_instances_cache = Some((base_key, envelope, new_instances.clone()));
-            new_instances
-        };
-        let drawn = instances.len();
+        let scene = self.gpu_3d_scene(ui.ctx(), world, stable_viewport, overview_lod);
+        let drawn = scene.as_ref().map_or(0, |(_, instances)| instances.len());
 
         // Moving vs settled state tracking
         let is_camera_moving = animating_3d
@@ -3417,35 +3323,15 @@ impl LoadedViewer {
             ui.ctx().request_repaint();
         }
 
-        if !self.is_gpu_active() {
-            painter.text(
-                canvas.center(),
-                egui::Align2::CENTER_CENTER,
-                "3D view requires hardware acceleration or GPU canvas (running in CPU fallback mode)",
-                egui::FontId::proportional(14.0),
-                ecos_text_secondary(),
-            );
-        } else {
+        if let Some((instances_key, instances)) = scene {
             let target_w = ((canvas.width() * pixels_per_point).round() as u32).max(1);
             let target_h = ((canvas.height() * pixels_per_point).round() as u32).max(1);
             let bg = self.color_theme.background_rgba();
-            let z_cut_dbu = if self.z_cut_ratio_3d > 0.001 {
-                (self.layer_stack.height() * (1.0 - self.z_cut_ratio_3d)).max(1.0)
-            } else {
-                1.0e9
-            };
+            let z_cut_dbu = self.active_z_cut_3d().unwrap_or(1.0e9);
             let elapsed_time = self.start_time.elapsed().as_secs_f32();
             if is_camera_moving {
                 ui.ctx().request_repaint();
             }
-            let instances_key = {
-                use std::hash::{Hash, Hasher};
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                base_key.hash(&mut hasher);
-                (instances.as_ptr() as usize).hash(&mut hasher);
-                instances.len().hash(&mut hasher);
-                hasher.finish()
-            };
             let target_format = self
                 .gpu_canvas
                 .as_ref()
@@ -3472,29 +3358,31 @@ impl LoadedViewer {
                 .add(egui_wgpu::Callback::new_paint_callback(canvas, callback));
         }
 
-        self.status_line_buffer.clear();
-        use std::fmt::Write as _;
-        let _ = write!(
-            self.status_line_buffer,
-            "3D  {}/{} {}  yaw {:.0}°  pitch {:.0}°  z×{:.1}",
-            drawn,
-            crate::canvas_gpu3d::MAX_3D_INSTANCES,
-            if using_overview_tiles {
-                "tiles"
-            } else {
-                "shapes"
-            },
-            current_camera.yaw.to_degrees(),
-            current_camera.pitch.to_degrees(),
-            current_camera.z_scale
-        );
-        painter.text(
-            canvas.left_top() + egui::vec2(10.0, 10.0),
-            egui::Align2::LEFT_TOP,
-            self.status_line_buffer.as_str(),
-            egui::FontId::proportional(13.0),
-            ecos_text_secondary(),
-        );
+        if self.show_debug_hud {
+            self.status_line_buffer.clear();
+            use std::fmt::Write as _;
+            let _ = write!(
+                self.status_line_buffer,
+                "3D  {}/{} {}  yaw {:.0}°  pitch {:.0}°  z×{:.1}",
+                drawn,
+                crate::canvas_gpu3d::MAX_3D_INSTANCES,
+                if overview_lod.is_some() {
+                    "tiles"
+                } else {
+                    "shapes"
+                },
+                current_camera.yaw.to_degrees(),
+                current_camera.pitch.to_degrees(),
+                current_camera.z_scale
+            );
+            painter.text(
+                canvas.left_top() + egui::vec2(10.0, 10.0),
+                egui::Align2::LEFT_TOP,
+                self.status_line_buffer.as_str(),
+                egui::FontId::proportional(13.0),
+                ecos_text_secondary(),
+            );
+        }
         self.paint_reload_indicator(ui, painter, canvas);
 
         if let Some(pos) = ui
@@ -3512,7 +3400,8 @@ impl LoadedViewer {
                     None,
                 );
                 painter.text(
-                    canvas.left_top() + egui::vec2(10.0, 28.0),
+                    canvas.left_top()
+                        + egui::vec2(10.0, if self.show_debug_hud { 28.0 } else { 10.0 }),
                     egui::Align2::LEFT_TOP,
                     self.status_line_buffer.as_str(),
                     egui::FontId::monospace(12.0),
@@ -3521,341 +3410,30 @@ impl LoadedViewer {
             }
         }
 
-        if let Some(start) = self.loading_3d_start {
-            let elapsed = start.elapsed().as_secs_f32();
-            const ANIM_DURATION: f32 = 0.70;
-            if elapsed < ANIM_DURATION {
-                ui.ctx().request_repaint();
-                let alpha = if elapsed < 0.12 {
-                    elapsed / 0.12
-                } else if elapsed > 0.48 {
-                    ((ANIM_DURATION - elapsed) / 0.22).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                let pill_w = 236.0;
-                let pill_h = 36.0;
-                let center = egui::pos2(canvas.center().x, canvas.top() + 38.0);
-                let pill_rect = egui::Rect::from_center_size(center, egui::vec2(pill_w, pill_h));
-
-                let bg_color =
-                    egui::Color32::from_rgba_unmultiplied(18, 22, 28, (235.0 * alpha) as u8);
-                let stroke_color =
-                    egui::Color32::from_rgba_unmultiplied(0, 180, 255, (220.0 * alpha) as u8);
-                painter.rect_filled(pill_rect, 18.0_f32, bg_color);
-                painter.rect_stroke(
-                    pill_rect,
-                    18.0_f32,
-                    egui::Stroke::new(1.5_f32, stroke_color),
-                    egui::StrokeKind::Inside,
-                );
-
-                let spinner_center = egui::pos2(pill_rect.left() + 22.0, pill_rect.center().y);
-                let spin_angle = elapsed * 9.0;
-                let radius = 7.5;
-                let num_segments = 16;
-                let points: Vec<egui::Pos2> = (0..=num_segments)
-                    .map(|i| {
-                        let a = spin_angle
-                            + (i as f32 / num_segments as f32) * std::f32::consts::PI * 1.5;
-                        egui::pos2(
-                            spinner_center.x + radius * a.cos(),
-                            spinner_center.y + radius * a.sin(),
-                        )
-                    })
-                    .collect();
-                painter.add(egui::Shape::line(
-                    points,
-                    egui::Stroke::new(
-                        2.0_f32,
-                        egui::Color32::from_rgba_unmultiplied(0, 220, 255, (255.0 * alpha) as u8),
-                    ),
-                ));
-
-                let text_color =
-                    egui::Color32::from_rgba_unmultiplied(240, 245, 255, (240.0 * alpha) as u8);
-                painter.text(
-                    egui::pos2(pill_rect.left() + 38.0, pill_rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    "Pre-rendering Full 3D Stack...",
-                    egui::FontId::proportional(13.0),
-                    text_color,
-                );
-            } else {
-                self.loading_3d_start = None;
-            }
+        if self.gpu_3d_worker.is_pending() {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+            painter.text(
+                canvas.center_top() + egui::vec2(0.0, 28.0),
+                egui::Align2::CENTER_TOP,
+                "Building 3D geometry…",
+                egui::FontId::proportional(13.0),
+                ecos_text_secondary(),
+            );
+        } else if self.gpu_3d_worker.stopped() {
+            painter.text(
+                canvas.center(),
+                egui::Align2::CENTER_CENTER,
+                "3D geometry worker stopped.",
+                egui::FontId::proportional(13.0),
+                ecos_text_secondary(),
+            );
         }
 
         self.canvas_info_overlay(ui, canvas);
         self.drc_detail_overlay(ui, canvas);
         self.antenna_detail_overlay(ui, canvas);
         self.map_heatmap_overlay(ui, canvas);
-        self.direction_cube_3d_overlay(ui, canvas, painter);
-    }
-
-    fn direction_cube_3d_overlay(
-        &mut self,
-        ui: &mut egui::Ui,
-        canvas: egui::Rect,
-        painter: &egui::Painter,
-    ) {
-        let center = egui::pos2(canvas.right() - 56.0, canvas.top() + 56.0);
-        let radius = 22.0_f32;
-
-        let yaw = self.camera_ctrl_3d.current.yaw;
-        let pitch = self.camera_ctrl_3d.current.pitch;
-        let cos_y = yaw.cos();
-        let sin_y = yaw.sin();
-        let cos_p = pitch.cos();
-        let sin_p = pitch.sin();
-
-        // Camera basis vectors
-        let forward = [-cos_p * cos_y, -cos_p * sin_y, -sin_p];
-        let right = [-sin_y, cos_y, 0.0];
-        let up = [-sin_p * cos_y, -sin_p * sin_y, cos_p];
-
-        let project = |v: [f32; 3]| -> (egui::Pos2, f32) {
-            let dot_r = v[0] * right[0] + v[1] * right[1] + v[2] * right[2];
-            let dot_u = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
-            let dot_f = v[0] * forward[0] + v[1] * forward[1] + v[2] * forward[2];
-            (
-                egui::pos2(center.x + radius * dot_r, center.y - radius * dot_u),
-                -dot_f,
-            )
-        };
-
-        // Draw backdrop circle
-        painter.circle_filled(
-            center,
-            radius * 1.75,
-            egui::Color32::from_rgba_unmultiplied(16, 20, 26, 180),
-        );
-        painter.circle_stroke(
-            center,
-            radius * 1.75,
-            egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(60, 80, 110, 140)),
-        );
-
-        struct CubeFaceDef {
-            normal: [f32; 3],
-            label: &'static str,
-            accent: egui::Color32,
-            target_yaw: f32,
-            target_pitch: f32,
-            verts: [[f32; 3]; 4],
-        }
-
-        let faces = [
-            CubeFaceDef {
-                normal: [0.0, 0.0, 1.0],
-                label: "TOP",
-                accent: egui::Color32::from_rgb(0, 220, 255),
-                target_yaw: -std::f32::consts::FRAC_PI_2,
-                target_pitch: std::f32::consts::FRAC_PI_2 * 0.98,
-                verts: [
-                    [-1.0, -1.0, 1.0],
-                    [1.0, -1.0, 1.0],
-                    [1.0, 1.0, 1.0],
-                    [-1.0, 1.0, 1.0],
-                ],
-            },
-            CubeFaceDef {
-                normal: [0.0, -1.0, 0.0],
-                label: "FRONT",
-                accent: egui::Color32::from_rgb(80, 220, 140),
-                target_yaw: -std::f32::consts::FRAC_PI_2,
-                target_pitch: 0.08,
-                verts: [
-                    [-1.0, -1.0, -1.0],
-                    [1.0, -1.0, -1.0],
-                    [1.0, -1.0, 1.0],
-                    [-1.0, -1.0, 1.0],
-                ],
-            },
-            CubeFaceDef {
-                normal: [1.0, 0.0, 0.0],
-                label: "RIGHT",
-                accent: egui::Color32::from_rgb(255, 180, 60),
-                target_yaw: std::f32::consts::PI,
-                target_pitch: 0.08,
-                verts: [
-                    [1.0, -1.0, -1.0],
-                    [1.0, 1.0, -1.0],
-                    [1.0, 1.0, 1.0],
-                    [1.0, -1.0, 1.0],
-                ],
-            },
-            CubeFaceDef {
-                normal: [0.0, 1.0, 0.0],
-                label: "BACK",
-                accent: egui::Color32::from_rgb(170, 130, 240),
-                target_yaw: std::f32::consts::FRAC_PI_2,
-                target_pitch: 0.08,
-                verts: [
-                    [-1.0, 1.0, -1.0],
-                    [-1.0, 1.0, 1.0],
-                    [1.0, 1.0, 1.0],
-                    [1.0, 1.0, -1.0],
-                ],
-            },
-            CubeFaceDef {
-                normal: [-1.0, 0.0, 0.0],
-                label: "LEFT",
-                accent: egui::Color32::from_rgb(255, 100, 140),
-                target_yaw: 0.0,
-                target_pitch: 0.08,
-                verts: [
-                    [-1.0, -1.0, -1.0],
-                    [-1.0, -1.0, 1.0],
-                    [-1.0, 1.0, 1.0],
-                    [-1.0, 1.0, -1.0],
-                ],
-            },
-            CubeFaceDef {
-                normal: [0.0, 0.0, -1.0],
-                label: "BOT",
-                accent: egui::Color32::from_rgb(120, 140, 160),
-                target_yaw: -std::f32::consts::FRAC_PI_2,
-                target_pitch: 0.08,
-                verts: [
-                    [-1.0, -1.0, -1.0],
-                    [-1.0, 1.0, -1.0],
-                    [1.0, 1.0, -1.0],
-                    [1.0, -1.0, -1.0],
-                ],
-            },
-        ];
-
-        let pointer_pos = ui.ctx().input(|input| input.pointer.hover_pos());
-        let pointer_clicked = ui.ctx().input(|input| input.pointer.primary_clicked());
-
-        let point_in_quad = |p: egui::Pos2, quad: &[egui::Pos2; 4]| -> bool {
-            let mut signs = [false, false];
-            for i in 0..4 {
-                let p1 = quad[i];
-                let p2 = quad[(i + 1) % 4];
-                let cross = (p2.x - p1.x) * (p.y - p1.y) - (p2.y - p1.y) * (p.x - p1.x);
-                if cross.abs() > 1e-4 {
-                    if cross > 0.0 {
-                        signs[0] = true;
-                    } else {
-                        signs[1] = true;
-                    }
-                }
-            }
-            !(signs[0] && signs[1])
-        };
-
-        // Gather and sort visible faces
-        let mut visible_faces = Vec::new();
-        for face in &faces {
-            let n_dot_v = -(face.normal[0] * forward[0]
-                + face.normal[1] * forward[1]
-                + face.normal[2] * forward[2]);
-            if n_dot_v > 0.01 {
-                let pts: [egui::Pos2; 4] = [
-                    project(face.verts[0]).0,
-                    project(face.verts[1]).0,
-                    project(face.verts[2]).0,
-                    project(face.verts[3]).0,
-                ];
-                let depths = [
-                    project(face.verts[0]).1,
-                    project(face.verts[1]).1,
-                    project(face.verts[2]).1,
-                    project(face.verts[3]).1,
-                ];
-                let avg_depth = (depths[0] + depths[1] + depths[2] + depths[3]) * 0.25;
-                visible_faces.push((avg_depth, face, pts));
-            }
-        }
-        visible_faces.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-
-        let mut face_action_taken = false;
-        // Check hover / click on the closest front-most faces first
-        for (_, face, pts) in visible_faces.iter().rev() {
-            if !face_action_taken && pointer_pos.is_some_and(|pos| point_in_quad(pos, pts)) {
-                if pointer_clicked {
-                    self.camera_ctrl_3d.target.yaw = face.target_yaw;
-                    self.camera_ctrl_3d.target.pitch = face.target_pitch;
-                    self.camera_ctrl_3d.cancel_inertia();
-                    face_action_taken = true;
-                }
-            }
-        }
-
-        // Draw visible faces back to front
-        for (_, face, pts) in &visible_faces {
-            let is_hovered = pointer_pos.is_some_and(|pos| point_in_quad(pos, pts));
-            let fill_color = if is_hovered {
-                egui::Color32::from_rgba_unmultiplied(35, 65, 95, 245)
-            } else {
-                egui::Color32::from_rgba_unmultiplied(22, 28, 38, 230)
-            };
-            let stroke_color = if is_hovered {
-                face.accent
-            } else {
-                egui::Color32::from_rgba_unmultiplied(85, 115, 150, 200)
-            };
-            painter.add(egui::Shape::convex_polygon(
-                pts.to_vec(),
-                fill_color,
-                egui::Stroke::new(if is_hovered { 1.6 } else { 1.1 }, stroke_color),
-            ));
-
-            let face_center = egui::pos2(
-                (pts[0].x + pts[1].x + pts[2].x + pts[3].x) * 0.25,
-                (pts[0].y + pts[1].y + pts[2].y + pts[3].y) * 0.25,
-            );
-            painter.text(
-                face_center,
-                egui::Align2::CENTER_CENTER,
-                face.label,
-                egui::FontId::proportional(9.0),
-                if is_hovered {
-                    egui::Color32::WHITE
-                } else {
-                    egui::Color32::from_rgb(210, 225, 245)
-                },
-            );
-        }
-
-        // Draw XYZ coordinate axis indicators
-        let axis_len = 1.45_f32;
-        let axes = [
-            (
-                [axis_len, 0.0, 0.0],
-                "X",
-                egui::Color32::from_rgb(255, 80, 80),
-            ),
-            (
-                [0.0, axis_len, 0.0],
-                "Y",
-                egui::Color32::from_rgb(80, 230, 110),
-            ),
-            (
-                [0.0, 0.0, axis_len],
-                "Z",
-                egui::Color32::from_rgb(0, 210, 255),
-            ),
-        ];
-        for (axis_pos, label, color) in axes {
-            let (screen_pos, depth) = project(axis_pos);
-            if depth > -0.2 {
-                painter.line_segment(
-                    [center, screen_pos],
-                    egui::Stroke::new(1.3, color.gamma_multiply(0.85)),
-                );
-                painter.circle_filled(screen_pos, 4.5, color);
-                painter.text(
-                    screen_pos,
-                    egui::Align2::CENTER_CENTER,
-                    label,
-                    egui::FontId::proportional(7.5),
-                    egui::Color32::BLACK,
-                );
-            }
-        }
+        direction_cube::paint(&mut self.camera_ctrl_3d, ui, canvas, painter);
     }
 
     fn handle_macro_placement_keyboard_shortcuts(&mut self, ui: &egui::Ui) {
@@ -4283,8 +3861,7 @@ impl LoadedViewer {
             self.object_visibility.set_all_visible(true);
             self.apply_object_visibility();
             set_layer_visibility(&mut self.layers, true);
-            self.gpu_3d_instances_cache = None;
-            self.loading_3d_start = Some(std::time::Instant::now());
+            self.gpu_3d_worker.reset();
         }
     }
 
@@ -4304,7 +3881,7 @@ impl LoadedViewer {
             }
             self.pan_drag.reset();
             self.focus_animation = None;
-            self.loading_3d_start = None;
+            self.gpu_3d_worker.reset();
         }
     }
 
@@ -4352,281 +3929,6 @@ impl LoadedViewer {
         self.layer_stack = chip_display::heuristic_layer_stack(entries);
     }
 
-    pub(super) fn build_3d_instances(
-        &self,
-        world: Rect32,
-        viewport: Rect32,
-        query_layer_ids: &[LayerId],
-        using_overview_tiles: bool,
-    ) -> Vec<crate::canvas_gpu3d::GpuShapeInstance3d> {
-        if using_overview_tiles && self.db.view_tile_count() > 0 {
-            let overview = self.build_3d_overview_instances(world, viewport);
-            if !overview.is_empty() {
-                return overview;
-            }
-        }
-
-        let visibility_hash = layers_visibility_hash(&self.layers);
-        let layer_index = if self.visibility_rules_cache.epoch == self.geometry_epoch
-            && self.visibility_rules_cache.layer_visibility_hash == visibility_hash
-        {
-            Some(&self.visibility_rules_cache.layer_index)
-        } else {
-            None
-        };
-        let fallback_index = layer_index
-            .is_none()
-            .then(|| LayerRenderIndex::new(&self.layers));
-        let layer_index = layer_index.unwrap_or_else(|| fallback_index.as_ref().unwrap());
-        let total_budget = crate::canvas_gpu3d::MAX_3D_INSTANCES.saturating_sub(100);
-        let mut prepared = Vec::new();
-
-        for shape_id in overlay_shape_ids(self.selected, &self.highlighted) {
-            let Some(shape) = self.db.find_shape(shape_id) else {
-                continue;
-            };
-            if !is_renderable_shape(shape) {
-                continue;
-            }
-            let owner = self.db.owner_for_shape(shape);
-            let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-            if matches!(
-                owner_type,
-                Some(
-                    OwnerType::TrackGrid
-                        | OwnerType::GCellGrid
-                        | OwnerType::Die
-                        | OwnerType::Core
-                        | OwnerType::Row
-                        | OwnerType::InstanceHalo
-                        | OwnerType::Region
-                        | OwnerType::Slot
-                )
-            ) {
-                continue;
-            }
-            let owner_category =
-                owner.and_then(|owner| drawing_category_for_owner(&self.db, owner));
-            if !shape_is_visible_fast(
-                shape,
-                owner_type,
-                owner_category,
-                layer_index,
-                &self.object_visibility,
-            ) {
-                continue;
-            }
-            let Some(mut style) =
-                visible_style_for_shape_fast(shape, owner, owner_type, layer_index)
-            else {
-                continue;
-            };
-            let mut extra_flags = 0u32;
-            if self.selected == Some(shape_id) {
-                style.rgba = [76, 196, 255, 230];
-                style.fill_alpha = 230;
-                extra_flags |= crate::canvas_gpu3d::FLAG_SELECTED;
-            } else if let Some(role) = self
-                .clock_tree_overlay
-                .highlight()
-                .and_then(|highlight| highlight.role_for(shape_id))
-            {
-                style.rgba = match role {
-                    clock_tree::ClockTreeHighlightRole::Parent => [74, 222, 128, 220],
-                    clock_tree::ClockTreeHighlightRole::Child => [255, 166, 64, 220],
-                };
-                style.fill_alpha = 220;
-                extra_flags |= match role {
-                    clock_tree::ClockTreeHighlightRole::Parent => {
-                        crate::canvas_gpu3d::FLAG_CLOCK_TREE_PARENT
-                    }
-                    clock_tree::ClockTreeHighlightRole::Child => {
-                        crate::canvas_gpu3d::FLAG_CLOCK_TREE_CHILD
-                    }
-                };
-            } else if self.highlighted.contains(&shape_id) {
-                style.rgba = [255, 214, 90, 210];
-                style.fill_alpha = 210;
-                extra_flags |= crate::canvas_gpu3d::FLAG_HIGHLIGHTED;
-            }
-            let band =
-                self.layer_stack
-                    .band(shape.layer_id)
-                    .unwrap_or(chip_display::LayerStackBand {
-                        layer_id: shape.layer_id,
-                        z0: 0.0,
-                        z1: 400.0,
-                    });
-            let layer_info = self.layers.iter().find(|l| l.layer_id == shape.layer_id);
-            let role = layer_info
-                .map(|l| chip_display::LayerRole::from_metadata(&l.name, &l.layer_type))
-                .unwrap_or(chip_display::LayerRole::Metal { level: 1 });
-            let material = chip_display::MaterialKind::from_role(role);
-            prepared.push((
-                self.db.shape_geometry(shape),
-                style,
-                role,
-                material,
-                band.z0,
-                band.z1,
-                extra_flags,
-            ));
-        }
-
-        let mut layers_with_bands: Vec<(LayerId, f32, f32)> = query_layer_ids
-            .iter()
-            .copied()
-            .map(|layer_id| {
-                let band =
-                    self.layer_stack
-                        .band(layer_id)
-                        .unwrap_or(chip_display::LayerStackBand {
-                            layer_id,
-                            z0: 0.0,
-                            z1: 400.0,
-                        });
-                (layer_id, band.z0, band.z1)
-            })
-            .collect();
-        layers_with_bands.sort_by(|a, b| a.1.total_cmp(&b.1));
-
-        let mut layer_queries: Vec<(LayerId, f32, f32, Vec<ShapeId>)> =
-            Vec::with_capacity(layers_with_bands.len());
-        let mut total_query_shapes = 0usize;
-        for &(layer_id, z0, z1) in &layers_with_bands {
-            let shape_ids = self.db.query_layer_intersect(layer_id, viewport);
-            total_query_shapes += shape_ids.len();
-            layer_queries.push((layer_id, z0, z1, shape_ids));
-        }
-
-        let remaining_budget = total_budget.saturating_sub(prepared.len());
-        let global_stride_needed = total_query_shapes > remaining_budget;
-
-        for (layer_id, z0, z1, shape_ids) in layer_queries {
-            if prepared.len() >= total_budget || shape_ids.is_empty() {
-                continue;
-            }
-
-            let stride = if global_stride_needed {
-                ((total_query_shapes + remaining_budget - 1) / remaining_budget).max(1)
-            } else {
-                1
-            };
-
-            let layer_info = self.layers.iter().find(|l| l.layer_id == layer_id);
-            let role = layer_info
-                .map(|l| chip_display::LayerRole::from_metadata(&l.name, &l.layer_type))
-                .unwrap_or(chip_display::LayerRole::Metal { level: 1 });
-            let material = chip_display::MaterialKind::from_role(role);
-
-            for &shape_id in shape_ids.iter().step_by(stride) {
-                if prepared.len() >= total_budget {
-                    break;
-                }
-                let Some(shape) = self.db.find_shape(shape_id) else {
-                    continue;
-                };
-                if !is_renderable_shape(shape) {
-                    continue;
-                }
-                let owner = self.db.owner_for_shape(shape);
-                let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-                if matches!(
-                    owner_type,
-                    Some(
-                        OwnerType::TrackGrid
-                            | OwnerType::GCellGrid
-                            | OwnerType::Die
-                            | OwnerType::Core
-                            | OwnerType::Row
-                            | OwnerType::InstanceHalo
-                            | OwnerType::Region
-                            | OwnerType::Slot
-                    )
-                ) {
-                    continue;
-                }
-                let owner_category =
-                    owner.and_then(|owner| drawing_category_for_owner(&self.db, owner));
-                if !shape_is_visible_fast(
-                    shape,
-                    owner_type,
-                    owner_category,
-                    layer_index,
-                    &self.object_visibility,
-                ) {
-                    continue;
-                }
-                let Some(style) =
-                    visible_style_for_shape_fast(shape, owner, owner_type, layer_index)
-                else {
-                    continue;
-                };
-
-                prepared.push((
-                    self.db.shape_geometry(shape),
-                    style,
-                    role,
-                    material,
-                    z0,
-                    z1,
-                    0,
-                ));
-            }
-        }
-
-        let mut instances =
-            crate::canvas_gpu3d::build_gpu_instances_3d_with_flags(prepared.into_iter());
-        instances.push(crate::canvas_gpu3d::ground_grid_instance(world));
-        instances
-    }
-
-    fn build_3d_overview_instances(
-        &self,
-        world: Rect32,
-        viewport: Rect32,
-    ) -> Vec<crate::canvas_gpu3d::GpuShapeInstance3d> {
-        let mut layers: Vec<(&LayerUiState, chip_display::LayerStackBand)> = self
-            .layers
-            .iter()
-            .filter(|layer| layer.visible)
-            .filter_map(|layer| {
-                self.layer_stack
-                    .band(layer.layer_id)
-                    .map(|band| (layer, band))
-            })
-            .collect();
-        layers.sort_by(|lhs, rhs| lhs.1.z0.total_cmp(&rhs.1.z0));
-        let layer_ids: Vec<LayerId> = layers.iter().map(|(layer, _)| layer.layer_id).collect();
-        let preferred_lod = select_overview_lod(&self.db, &layer_ids, viewport, world)
-            .unwrap_or_else(|| {
-                crate::canvas_gpu3d::overview_lod_level(self.camera_ctrl_3d.current, world)
-            });
-
-        let mut instances = Vec::new();
-        instances.push(crate::canvas_gpu3d::ground_grid_instance(world));
-        for layer in layers {
-            let role = chip_display::LayerRole::from_metadata(&layer.0.name, &layer.0.layer_type);
-            for tile in
-                overview_tiles_for_layer(&self.db, preferred_lod, layer.0.layer_id, viewport, world)
-            {
-                crate::canvas_gpu3d::push_overview_tile_instance(
-                    &mut instances,
-                    tile.bbox,
-                    tile.shape_count,
-                    layer.1.z0,
-                    layer.1.z1,
-                    &layer.0.style,
-                    role,
-                );
-                if instances.len() >= crate::canvas_gpu3d::MAX_3D_INSTANCES {
-                    return instances;
-                }
-            }
-        }
-        instances
-    }
-
     fn hover_world_point_3d(&self, pos: egui::Pos2, canvas: egui::Rect) -> Option<Point32> {
         let ray = self.camera_ctrl_3d.current.ray_from_screen(
             [pos.x, pos.y],
@@ -4638,6 +3940,11 @@ impl LoadedViewer {
             x: hit.x.round() as i32,
             y: hit.y.round() as i32,
         })
+    }
+
+    fn active_z_cut_3d(&self) -> Option<f32> {
+        (self.z_cut_ratio_3d > 0.001)
+            .then(|| (self.layer_stack.height() * (1.0 - self.z_cut_ratio_3d)).max(1.0))
     }
 
     fn pick_shape_at_3d(
@@ -4655,6 +3962,7 @@ impl LoadedViewer {
         let aspect = (canvas.width() / canvas.height().max(1.0)).max(0.2);
         let viewport =
             crate::canvas_gpu3d::query_rect_for_camera(self.camera_ctrl_3d.current, world, aspect);
+        let z_cut = self.active_z_cut_3d();
         let mut best: Option<(f32, ShapeId)> = None;
         for shape_id in self.db.query_layers_intersect(query_layer_ids, viewport) {
             let Some(shape) = self.db.find_shape(shape_id) else {
@@ -4674,6 +3982,13 @@ impl LoadedViewer {
                         z0: 0.0,
                         z1: 400.0,
                     });
+            if z_cut.is_some_and(|cut| band.z0 > cut) {
+                continue;
+            }
+            let top = band
+                .z1
+                .max(band.z0 + 1.0)
+                .min(z_cut.unwrap_or(f32::INFINITY));
             let min = crate::camera3d::Vec3::new(
                 rect.lx as f32,
                 rect.ly as f32,
@@ -4682,12 +3997,13 @@ impl LoadedViewer {
             let max = crate::camera3d::Vec3::new(
                 rect.hx as f32,
                 rect.hy as f32,
-                band.z1 * self.camera_ctrl_3d.current.z_scale,
+                top * self.camera_ctrl_3d.current.z_scale,
             );
-            if let Some(t) = ray.intersect_aabb(min, max) {
-                if best.is_none_or(|(best_t, _)| t < best_t) {
-                    best = Some((t, shape_id));
-                }
+            if let Some(t) = ray
+                .intersect_aabb(min, max)
+                .filter(|t| best.is_none_or(|(best_t, _)| *t < best_t))
+            {
+                best = Some((t, shape_id));
             }
         }
         best.map(|(_, shape_id)| shape_id)
@@ -6220,6 +5536,7 @@ impl LoadedViewer {
         thread::spawn(move || index_db.prewarm_render_indexes());
         start_drawing_category_data(Arc::clone(&db), Arc::clone(&counts), Arc::clone(&guides));
         self.layers = layer_ui_states_from_summaries(layer_catalog, &visibility, self.color_theme);
+        self.gpu_3d_worker.reset();
         self.db = db;
         self.refresh_display_data();
         self.gpu_tile_worker = GpuTileWorker::new(std::sync::Arc::clone(&self.db));

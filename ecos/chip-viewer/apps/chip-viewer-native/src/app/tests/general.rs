@@ -5,38 +5,41 @@ use std::io::Write;
 
 #[test]
 fn gpu_tile_counts_follow_visibility_without_rebuilding() {
-    let mut visibility = ObjectVisibility::default();
-    visibility.set_all_visible(true);
-    let mut counts = [[0; 32]; 2];
-    counts[0][DrawingCategory::NetSignal as usize] = 2;
-    counts[0][DrawingCategory::InstanceStdCell as usize] = 3;
-    counts[1][DrawingCategory::NetSignal as usize] = 4;
-    counts[0][crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY as usize] = 1;
+    let signal = DrawingCategory::NetSignal as u8;
+    let cell = DrawingCategory::InstanceStdCell as u8;
     let tile = GpuTileData {
-        instances: std::sync::Arc::new(Vec::new()),
+        instances: Arc::new(Vec::new()),
         labels: Vec::new(),
-        category_counts: counts,
+        visibility_counts: BTreeMap::from([
+            ((0, signal, false), 2),
+            ((32, cell, false), 3),
+            ((127, signal, true), 4),
+            (
+                (
+                    128,
+                    crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
+                    false,
+                ),
+                1,
+            ),
+        ]),
         byte_size: 0,
     };
+    let mut uniform = crate::canvas_gpu::CanvasUniform {
+        layer_visibility_mask: [u32::MAX; 4],
+        visibility_mask: u32::MAX,
+        show_context: 1,
+        ..bytemuck::Zeroable::zeroed()
+    };
 
-    assert_eq!(
-        tile.visible_count(visibility.gpu_visibility_mask(), true),
-        10
-    );
-    visibility.set_category_visible(DrawingCategory::NetSignal, false);
-    assert_eq!(
-        tile.visible_count(visibility.gpu_visibility_mask(), true),
-        4
-    );
-    assert_eq!(
-        tile.visible_count(visibility.gpu_visibility_mask(), false),
-        4
-    );
-    visibility.set_category_visible(DrawingCategory::NetSignal, true);
-    assert_eq!(
-        tile.visible_count(visibility.gpu_visibility_mask(), false),
-        6
-    );
+    assert_eq!(tile.visible_count(&uniform), 10);
+    uniform.visibility_mask &= !(1 << signal);
+    assert_eq!(tile.visible_count(&uniform), 4);
+    uniform.visibility_mask |= 1 << signal;
+    uniform.show_context = 0;
+    assert_eq!(tile.visible_count(&uniform), 6);
+    uniform.layer_visibility_mask[1] = 0;
+    assert_eq!(tile.visible_count(&uniform), 3);
 }
 
 #[test]
@@ -440,7 +443,7 @@ fn format_distance_i64_handles_dbu_and_microns() {
     );
     assert_eq!(
         format_distance_i64(2500, CoordinateUnit::Micron, Some(2000)),
-        "1.250 um"
+        "1.250 µm"
     );
 }
 
@@ -492,7 +495,7 @@ fn cursor_status_line_uses_selected_coordinate_unit() {
     );
     assert_eq!(
         cursor_status_line(point, CoordinateUnit::Micron, Some(2000)),
-        "cursor: 1.500 -0.250 um"
+        "cursor: 1.500 -0.250 µm"
     );
 }
 
@@ -514,7 +517,7 @@ fn hover_status_line_appends_nearest_shape_when_available() {
     );
     assert_eq!(
         hover_status_line(point, CoordinateUnit::Micron, Some(2000), None),
-        "cursor: 1.500 -0.250 um"
+        "cursor: 1.500 -0.250 µm"
     );
 }
 

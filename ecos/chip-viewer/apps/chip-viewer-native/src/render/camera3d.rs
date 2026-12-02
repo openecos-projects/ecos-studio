@@ -359,8 +359,17 @@ impl OrbitCamera {
     }
 
     pub fn orbit(&mut self, delta_yaw: f32, delta_pitch: f32) {
+        self.orbit_with_min_pitch(delta_yaw, delta_pitch, Self::MIN_PITCH);
+    }
+
+    pub(crate) fn orbit_with_min_pitch(
+        &mut self,
+        delta_yaw: f32,
+        delta_pitch: f32,
+        min_pitch: f32,
+    ) {
         self.yaw += delta_yaw;
-        self.pitch = (self.pitch + delta_pitch).clamp(Self::MIN_PITCH, Self::MAX_PITCH);
+        self.pitch = (self.pitch + delta_pitch).clamp(min_pitch, Self::MAX_PITCH);
     }
 
     pub fn zoom_toward(&mut self, factor: f32, pivot: Option<Vec3>) {
@@ -404,12 +413,21 @@ impl OrbitCamera {
         }
         let ndc_x = ((pos[0] - canvas_min[0]) / canvas_size[0]) * 2.0 - 1.0;
         let ndc_y = 1.0 - ((pos[1] - canvas_min[1]) / canvas_size[1]) * 2.0;
-        let inv = self.view_proj(canvas_size[0] / canvas_size[1]).invert()?;
-        let near = unproject(inv, [ndc_x, ndc_y, 0.0])?;
-        let far = unproject(inv, [ndc_x, ndc_y, 1.0])?;
+        let eye = self.eye();
+        let forward = self.target.sub(eye).normalized();
+        let right = forward.cross(Vec3::UNIT_Z).normalized();
+        let up = right.cross(forward).normalized();
+        let aspect = (canvas_size[0] / canvas_size[1]).max(0.05);
+        let half_height = (self.fov_y * 0.5).tan();
+        // The far plane can round to infinity in the projection matrix when
+        // zoomed in. Construct the ray from the camera basis and near plane.
+        let direction = forward
+            .add(right.scale(ndc_x * half_height * aspect))
+            .add(up.scale(ndc_y * half_height));
+        let near = (self.distance * 0.001).clamp(0.01, 50.0);
         Some(Ray3 {
-            origin: near,
-            direction: far.sub(near).normalized(),
+            origin: eye.add(direction.scale(near)),
+            direction: direction.normalized(),
         })
     }
 

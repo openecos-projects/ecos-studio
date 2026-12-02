@@ -144,54 +144,49 @@ fn build_gpu_instances_3d(
         ),
     >,
 ) -> Vec<GpuShapeInstance3d> {
-    let with_role = shapes.map(|(g, s, z0, z1)| {
-        let role = chip_display::LayerRole::Metal { level: 1 };
-        let mat = chip_display::MaterialKind::from_role(role);
-        (g, s, role, mat, z0, z1, 0)
-    });
-    build_gpu_instances_3d_with_flags(with_role)
+    shapes
+        .filter_map(|(geometry, style, z0, z1)| {
+            pack_gpu_instance_3d(
+                geometry,
+                style,
+                chip_display::LayerRole::Metal { level: 1 },
+                z0,
+                z1,
+                0,
+            )
+        })
+        .take(MAX_3D_INSTANCES)
+        .collect()
 }
 
-pub fn build_gpu_instances_3d_with_flags(
-    shapes: impl Iterator<
-        Item = (
-            chip_view_db::ShapeGeometry,
-            chip_display::LayerStyle,
-            chip_display::LayerRole,
-            chip_display::MaterialKind,
-            f32,
-            f32,
-            u32,
+pub(crate) fn pack_gpu_instance_3d(
+    geometry: chip_view_db::ShapeGeometry,
+    style: chip_display::LayerStyle,
+    role: chip_display::LayerRole,
+    z0: f32,
+    z1: f32,
+    extra_flags: u32,
+) -> Option<GpuShapeInstance3d> {
+    let (rect_dbu, flags) = geometry_to_instance(geometry)?;
+    let material = chip_display::MaterialKind::from_role(role);
+    let params = material.default_params();
+    Some(GpuShapeInstance3d {
+        rect_dbu,
+        z0,
+        z1: z1.max(z0 + 1.0),
+        fill_rgba: pack_rgba_u32(layer_style_rgba_3d(&style, params.alpha)),
+        material_params: chip_display::MaterialKind::pack_params(params),
+        semantic_info: chip_display::MaterialKind::pack_semantic_info(
+            role,
+            material,
+            0,
+            style.layer_id,
         ),
-    >,
-) -> Vec<GpuShapeInstance3d> {
-    let capacity = shapes.size_hint().0.min(MAX_3D_INSTANCES);
-    let mut instances = Vec::with_capacity(capacity);
-    for (geometry, style, role, material, z0, z1, extra_flags) in shapes {
-        if instances.len() >= MAX_3D_INSTANCES {
-            break;
-        }
-        let Some((rect_dbu, flags)) = geometry_to_instance(geometry) else {
-            continue;
-        };
-        let params = material.default_params();
-        let material_params = chip_display::MaterialKind::pack_params(params);
-        let semantic_info =
-            chip_display::MaterialKind::pack_semantic_info(role, material, 0, style.layer_id);
-        instances.push(GpuShapeInstance3d {
-            rect_dbu,
-            z0,
-            z1: z1.max(z0 + 1.0),
-            fill_rgba: pack_rgba_u32(layer_style_rgba_3d(&style, params.alpha)),
-            material_params,
-            semantic_info,
-            flags: flags | extra_flags,
-            _pad: [0, 0],
-            from_rect: [0.0; 4],
-            animation: [0.0; 4],
-        });
-    }
-    instances
+        flags: flags | extra_flags,
+        _pad: [0, 0],
+        from_rect: [0.0; 4],
+        animation: [0.0; 4],
+    })
 }
 
 pub fn slab_instance(
