@@ -22,8 +22,10 @@
       </div>
     </header>
     <p v-if="!compact" class="timing-source-legend">
-      <span>Red cells</span> identify Worst-row sources, including ties; red does not
-      necessarily mean a violation. NVP highlights non-zero contributors to the total.
+      <span class="timing-source-marker">Blue markers</span> identify Worst-row sources,
+      including ties and NVP contributors.
+      <span class="timing-violation">Red values</span>
+      indicate timing violations.
     </p>
     <div class="timing-table-scroll">
       <table class="timing-table">
@@ -111,14 +113,20 @@
               {{ formatSlack(overview.worstSetup?.wns) }}
             </td>
             <td :class="slackClass(minSetupTns)">{{ formatSlack(minSetupTns) }}</td>
-            <td title="Total setup NVP across corners">
+            <td
+              :class="countClass(overview.setupViolationCount)"
+              title="Total setup NVP across corners"
+            >
               {{ overview.setupViolationCount ?? '—' }}
             </td>
             <td :class="slackClass(overview.worstHold?.wns)">
               {{ formatSlack(overview.worstHold?.wns) }}
             </td>
             <td :class="slackClass(minHoldTns)">{{ formatSlack(minHoldTns) }}</td>
-            <td title="Total hold NVP across corners">
+            <td
+              :class="countClass(overview.holdViolationCount)"
+              title="Total hold NVP across corners"
+            >
               {{ overview.holdViolationCount ?? '—' }}
             </td>
             <td v-if="!compact">
@@ -387,14 +395,16 @@ function onNegativeFirstChange(event: Event): void {
   color: var(--success-color);
 }
 
-.timing-table td.is-bad {
+.timing-table td.is-bad,
+.timing-violation {
   color: var(--danger-color);
   font-weight: 700;
 }
 
-.timing-table td.is-worst-source {
-  background: color-mix(in srgb, var(--danger-color, #dc2626) 8%, transparent);
-  color: var(--danger-color, #dc2626);
+.timing-table td.is-worst-source,
+.timing-source-marker {
+  background: var(--info-bg);
+  box-shadow: inset 2px 0 var(--info-color);
   font-weight: 700;
 }
 
@@ -404,9 +414,8 @@ function onNegativeFirstChange(event: Event): void {
   margin: 0;
 }
 
-.timing-source-legend span {
-  color: var(--danger-color, #dc2626);
-  font-weight: 700;
+.timing-source-marker {
+  padding-inline: 5px;
 }
 
 .timing-table td.is-missing {

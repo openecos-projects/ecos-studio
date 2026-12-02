@@ -428,7 +428,10 @@ describe('NewProjectWizard behavior', () => {
     wizard.pdkConfigMode = 'manual'
     wizard.activePdkWizardStep = 'liberty'
     await flushPromises()
-    await wrapper.find('button[title="Update selection"]').trigger('click')
+    const pickerButton = wrapper.get('button[aria-label^="Select Files for "]')
+    expect(pickerButton.text()).toBe('Select Files')
+    expect(pickerButton.find('.ri-folder-open-line').exists()).toBe(true)
+    await pickerButton.trigger('click')
     await flushPromises()
     const picker = wrapper.findComponent(PdkResourcePickerDialog)
     expect(picker.exists()).toBe(true)
@@ -1202,7 +1205,7 @@ describe('NewProjectWizard behavior', () => {
     wrapper.unmount()
   })
 
-  it('offers Locate for a missing Installation', async () => {
+  it('offers Locate and exposes Remove on hover or keyboard focus for an unselected imported PDK', async () => {
     wizardMocks.importedPdks.value = [
       {
         id: 'pdk:vendor:local:missing',
@@ -1218,6 +1221,13 @@ describe('NewProjectWizard behavior', () => {
         supportsEccDefaults: false,
       },
     ]
+    wizardMocks.importedPdks.value.push({
+      ...wizardMocks.importedPdks.value[0]!,
+      id: 'pdk:other:local:missing',
+      name: 'Other Missing PDK',
+      pdkId: 'other-pdk',
+      path: '/pdks/other',
+    })
     wizardMocks.locatePdk.mockReset()
     const wrapper = mount(NewProjectWizard, {
       props: {
@@ -1246,6 +1256,15 @@ describe('NewProjectWizard behavior', () => {
     expect(locate).toBeDefined()
     await locate!.trigger('click')
     expect(wizardMocks.locatePdk).toHaveBeenCalledWith('pdk:vendor:local:missing')
+    const remove = wrapper
+      .findAll('button[title="Remove PDK"]')
+      .find((button) =>
+        button.element.closest('.group')?.textContent?.includes('Other Missing PDK'),
+      )
+    expect(remove?.classes()).toContain('group-hover:opacity-100')
+    expect(remove?.classes()).toContain('focus-visible:opacity-100')
+    await remove!.trigger('click')
+    expect(wizardMocks.removePdk).toHaveBeenCalledWith('pdk:other:local:missing')
     wrapper.unmount()
   })
 
@@ -1293,6 +1312,9 @@ describe('NewProjectWizard behavior', () => {
     expect(wrapper.text()).toContain('Unverified')
     expect(wizard.canProceed).toBe(false)
     expect(wizard.stepFiveBlockedReason).toContain('Tech LEF, Cell LEF, Liberty')
+    const footer = wrapper.get('footer')
+    expect(footer.text()).toContain('Back')
+    expect(footer.get('[role="status"]').text()).toContain(wizard.stepFiveBlockedReason)
     wrapper.unmount()
   })
 
@@ -1945,6 +1967,8 @@ describe('NewProjectWizard behavior', () => {
     )
     expect(wizard.canProceed).toBe(false)
     expect(wrapper.text()).toContain('Return to Import RTL')
+    expect(wrapper.get('footer').text()).toContain('Back')
+    expect(wrapper.get('footer [role="status"]').text()).toMatch(/module/i)
     const returnButton = wrapper
       .findAll('button')
       .find((button) => button.text().includes('Return to Import RTL'))

@@ -22,7 +22,7 @@
             class="icon-action"
             title="Reload"
             :disabled="busy"
-            @click="void loadSource()"
+            @click="void loadSource({ reload: true })"
           >
             <i :class="loading ? 'ri-loader-4-line spin' : 'ri-refresh-line'"></i>
           </button>
@@ -196,6 +196,7 @@ let savedContent = ''
 let loadToken = 0
 let applyingContent = false
 let componentDisposed = false
+const drafts = new Map<string, { content: string; savedContent: string }>()
 
 const editorTheme = computed<'dark' | 'light'>(() =>
   themeStore.themeName === 'dark' ? 'dark' : 'light',
@@ -203,11 +204,11 @@ const editorTheme = computed<'dark' | 'light'>(() =>
 const busy = computed(() => loading.value || saving.value || lintRunning.value)
 const canSave = computed(() =>
   Boolean(
-    props.source?.path &&
-    sourceModel &&
     isDirty.value &&
     !busy.value &&
-    !sourceTruncated.value,
+    !sourceTruncated.value &&
+    sourceModel &&
+    activeModelPath === props.source?.path,
   ),
 )
 const canLint = computed(() => Boolean(props.source?.path && !busy.value))
@@ -245,6 +246,9 @@ onBeforeUnmount(() => {
 watch(
   () => props.source?.path,
   () => {
+    if (sourceModel && isDirty.value && !sourceTruncated.value) {
+      drafts.set(activeModelPath, { content: sourceModel.getValue(), savedContent })
+    }
     resetLint()
     void loadSource()
   },
@@ -286,7 +290,7 @@ async function initializeEditor(): Promise<void> {
   applyTheme = runtime.setMonacoTheme
   editor = monaco.editor.create(editorHost.value, {
     model: null,
-    readOnly: false,
+    readOnly: true,
     domReadOnly: false,
     ariaLabel: 'Source code editor',
     automaticLayout: true,
@@ -315,7 +319,7 @@ async function initializeEditor(): Promise<void> {
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void saveSource())
 }
 
-async function loadSource(): Promise<void> {
+async function loadSource({ reload = false } = {}): Promise<void> {
   const token = ++loadToken
   const source = props.source
   if (!source?.path) {
@@ -329,37 +333,48 @@ async function loadSource(): Promise<void> {
 
   loading.value = true
   error.value = ''
+  editor?.updateOptions({ readOnly: true })
   try {
     await ensureEditor()
     if (token !== loadToken || !editor || !monaco) return
     const targetModel = activateSourceModel(source.path)
-    const result = await readOptionalProjectTextFileTail(source.path, SOURCE_CHAR_LIMIT, {
-      projectPath: currentProject.value?.path,
-    })
-    if (token !== loadToken || targetModel !== sourceModel) return
-    if (!result) {
-      throw new Error('Source file is not readable in current workspace scope.')
+    const draft = reload ? undefined : drafts.get(source.path)
+    if (draft) {
+      savedContent = draft.savedContent
+      setEditorContent(draft.content)
+    } else {
+      const result = await readOptionalProjectTextFileTail(
+        source.path,
+        SOURCE_CHAR_LIMIT,
+        {
+          projectPath: currentProject.value?.path,
+        },
+      )
+      if (token !== loadToken || targetModel !== sourceModel) return
+      if (!result) {
+        throw new Error('Source file is not readable in current workspace scope.')
+      }
+      sourceTruncated.value = result.truncated
+      setEditorContent(
+        result.truncated
+          ? `/* File is too large; showing tail only. */\n${result.content}`
+          : result.content,
+      )
+      savedContent = targetModel.getValue()
     }
-    const content = result.truncated
-      ? `/* File is too large; showing tail only. */\n${result.content}`
-      : result.content
-    sourceTruncated.value = result.truncated
-    savedContent = content
-    setEditorContent(content)
-    isDirty.value = false
+    drafts.delete(source.path)
+    isDirty.value = targetModel.getValue() !== savedContent
     updateDiagnosticMarkers()
     focusExternalTarget()
   } catch (err) {
     if (token === loadToken) {
       error.value = err instanceof Error ? err.message : String(err)
-      savedContent = ''
-      setEditorContent('')
-      isDirty.value = false
-      sourceTruncated.value = false
-      updateDiagnosticMarkers()
     }
   } finally {
-    if (token === loadToken) loading.value = false
+    if (token === loadToken) {
+      loading.value = false
+      editor?.updateOptions({ readOnly: sourceTruncated.value })
+    }
   }
 }
 
@@ -387,12 +402,16 @@ async function saveSource(): Promise<void> {
   try {
     await writeProjectTextFile(sourcePath, content, { projectPath })
     if (
-      sourceModel === targetModel &&
+      sourceModel &&
       props.source?.path === sourcePath &&
       activeModelPath === sourcePath
     ) {
       savedContent = content
       isDirty.value = currentContent() !== savedContent
+    } else {
+      const draft = drafts.get(sourcePath)
+      if (draft?.content === content) drafts.delete(sourcePath)
+      else if (draft) draft.savedContent = content
     }
     emit('saved')
     showToast({
@@ -529,6 +548,7 @@ function activateSourceModel(sourcePath: string): Monaco.editor.ITextModel {
   activeModelPath = sourcePath
   savedContent = ''
   isDirty.value = false
+  sourceTruncated.value = false
   editor.setModel(sourceModel)
   modelChangeSubscription = editor.onDidChangeModelContent(() => {
     if (applyingContent || loading.value) return

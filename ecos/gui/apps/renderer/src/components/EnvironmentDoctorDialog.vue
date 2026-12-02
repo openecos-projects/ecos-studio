@@ -279,21 +279,21 @@ watch(
 
 .doctor-status.is-ok,
 .doctor-status.is-pass {
-  color: #72d49a;
-  background: rgba(114, 212, 154, 0.12);
+  color: color-mix(in srgb, var(--success-color) 75%, var(--text-primary));
+  background: var(--success-bg);
 }
 
 .doctor-status.is-attention,
 .doctor-status.is-skip,
 .doctor-status.is-unknown {
-  color: #e8bd68;
-  background: rgba(232, 189, 104, 0.12);
+  color: var(--warning-color);
+  background: var(--warn-bg);
 }
 
 .doctor-status.is-failed,
 .doctor-status.is-fail {
-  color: #ef8181;
-  background: rgba(239, 129, 129, 0.12);
+  color: var(--error-color);
+  background: var(--danger-bg);
 }
 
 .doctor-table-wrap {
@@ -347,7 +347,7 @@ watch(
 
 .doctor-remediation {
   margin-top: 4px;
-  color: #e8bd68;
+  color: var(--warning-color);
 }
 
 .doctor-installed {

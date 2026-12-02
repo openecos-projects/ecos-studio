@@ -40,8 +40,12 @@
         class="m-3 rounded-lg border border-red-500/40 bg-red-500/10 p-3"
       >
         <div class="flex items-start gap-2">
-          <i class="ri-error-warning-line mt-0.5 shrink-0 text-lg text-red-400"></i>
-          <p class="text-[12px] leading-relaxed break-words text-red-300">{{ error }}</p>
+          <i
+            class="ri-error-warning-line mt-0.5 shrink-0 text-lg text-(--error-color)"
+          ></i>
+          <p class="text-[12px] leading-relaxed break-words text-(--error-color)">
+            {{ error }}
+          </p>
         </div>
         <button
           type="button"
@@ -76,8 +80,10 @@
           class="mx-3 mt-3 shrink-0 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3"
         >
           <div class="flex items-start gap-2">
-            <i class="ri-folder-warning-line mt-0.5 shrink-0 text-lg text-amber-400"></i>
-            <p class="text-[11px] leading-relaxed break-words text-amber-200/95">
+            <i
+              class="ri-folder-warning-line mt-0.5 shrink-0 text-lg text-(--warning-color)"
+            ></i>
+            <p class="text-[11px] leading-relaxed break-words text-(--warning-color)">
               {{ stepConfigReadError }}
             </p>
           </div>
@@ -88,8 +94,10 @@
           class="mx-3 mt-3 shrink-0 rounded-lg border border-red-500/40 bg-red-500/10 p-3"
         >
           <div class="flex items-start gap-2">
-            <i class="ri-error-warning-line mt-0.5 shrink-0 text-lg text-red-400"></i>
-            <p class="text-[11px] leading-relaxed break-words text-red-300">
+            <i
+              class="ri-error-warning-line mt-0.5 shrink-0 text-lg text-(--error-color)"
+            ></i>
+            <p class="text-[11px] leading-relaxed break-words text-(--error-color)">
               {{ stepConfigSaveError }}
             </p>
           </div>
@@ -110,7 +118,7 @@
                   <span class="subtitle">Current workspace</span>
                   <i
                     v-if="stepConfigSaveError"
-                    class="ri-error-warning-line shrink-0 cursor-help text-red-400"
+                    class="ri-error-warning-line shrink-0 cursor-help text-(--error-color)"
                     :title="stepConfigSaveError"
                   ></i>
                 </div>

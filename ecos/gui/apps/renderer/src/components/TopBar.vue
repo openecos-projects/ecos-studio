@@ -217,7 +217,10 @@ import { getDesktopApi } from '@/platform/desktop'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import BackgroundTasksButton from '@/components/BackgroundTasksButton.vue'
 import ShutdownStatusButton from '@/components/ShutdownStatusButton.vue'
-import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
+import {
+  isActiveWorkspaceRoute,
+  rememberWorkspaceManagementReturnRoute,
+} from '@/utils/workspaceNavigation'
 import { useWorkspaceTitle } from '@/composables/useWorkspaceTitle'
 // ---- 类型定义 ----
 type TopBarMenuAction = AppMenuAction | 'step-config'
@@ -240,7 +243,7 @@ interface Menu {
 
 const route = useRoute()
 const router = useRouter()
-const isWorkspaceRoute = computed(() => route.path.startsWith('/workspace'))
+const isWorkspaceRoute = computed(() => isActiveWorkspaceRoute(route.path))
 const workspaceProjectRoot = computed(() => queryString(route.query.projectRoot))
 const workspaceProjectName = computed(() => queryString(route.query.projectName))
 // ---- Props & Emits ----
@@ -248,6 +251,7 @@ const props = defineProps<{
   projectName?: string | null
   workspacePath?: string | null
   hasWorkspace?: boolean
+  workspaceAgentAvailable?: boolean
   mutationsDisabled?: boolean
   signoffExportDisabled?: boolean
   workspaceUpdateDisabled?: boolean
@@ -274,9 +278,15 @@ const userGuide = useUserGuideStore()
 const { homeAgentOpen, workspaceAgentOpen } = storeToRefs(agentShell)
 const { open: userGuideOpen } = storeToRefs(userGuide)
 const isDark = computed(() => themeStore.themeName === 'dark')
-const chatButtonActive = computed(() =>
-  isWorkspaceRoute.value ? workspaceAgentOpen.value : homeAgentOpen.value,
+const usesWorkspaceAgent = computed(
+  () => isWorkspaceRoute.value && props.workspaceAgentAvailable,
 )
+const chatButtonActive = computed(() =>
+  usesWorkspaceAgent.value ? workspaceAgentOpen.value : homeAgentOpen.value,
+)
+const isMac = /Mac/i.test(navigator.platform)
+const shortcutModifier = isMac ? '⌘' : 'Ctrl+'
+const shiftedShortcutModifier = isMac ? '⇧⌘' : 'Ctrl+Shift+'
 const desktopApi = getDesktopApi()
 const canOpenStepConfig = computed(
   () => isWorkspaceRoute.value && Boolean(props.hasWorkspace),
@@ -288,7 +298,7 @@ const toggleTheme = () => {
 function handleAgentChatClick(): void {
   activeMenu.value = null
   quickMenuOpen.value = false
-  if (isWorkspaceRoute.value) {
+  if (usesWorkspaceAgent.value) {
     agentShell.toggleWorkspaceAgent()
   } else {
     agentShell.toggleHomeAgent()
@@ -329,20 +339,20 @@ const menus = computed<Menu[]>(() => [
       {
         label: 'New Window',
         icon: 'ri-window-line',
-        shortcut: '⇧⌘N',
+        shortcut: `${shiftedShortcutModifier}N`,
         event: appMenuActionIds.newWindow,
       },
       {
         label: 'New Workspace',
         icon: 'ri-add-line',
-        shortcut: '⌘N',
+        shortcut: `${shortcutModifier}N`,
         event: appMenuActionIds.newProject,
         disabled: props.mutationsDisabled,
       },
       {
         label: 'Open Workspace',
         icon: 'ri-folder-open-line',
-        shortcut: '⌘O',
+        shortcut: `${shortcutModifier}O`,
         event: appMenuActionIds.openProject,
       },
       {
@@ -350,7 +360,10 @@ const menus = computed<Menu[]>(() => [
         icon: 'ri-settings-3-line',
         event: appMenuActionIds.reconfigureWorkspace,
         disabled:
-          !props.hasWorkspace || props.mutationsDisabled || props.workspaceUpdateDisabled,
+          !isWorkspaceRoute.value ||
+          !props.hasWorkspace ||
+          props.mutationsDisabled ||
+          props.workspaceUpdateDisabled,
         title: props.workspaceUpdateDisabled
           ? 'Workspace update is unavailable while its flow is running. Create another Workspace for a parallel comparison.'
           : undefined,
@@ -361,7 +374,7 @@ const menus = computed<Menu[]>(() => [
               label: 'Export Signoff Package',
               icon: 'ri-archive-line',
               event: appMenuActionIds.exportSignoffPackage,
-              disabled: props.signoffExportDisabled,
+              disabled: !props.hasWorkspace || props.signoffExportDisabled,
               title: props.signoffExportDisabled
                 ? 'Signoff export is unavailable while a flow is running.'
                 : undefined,
@@ -370,6 +383,7 @@ const menus = computed<Menu[]>(() => [
               label: 'Export Design Summary',
               icon: 'ri-file-chart-line',
               event: appMenuActionIds.exportDesignSummary,
+              disabled: !props.hasWorkspace,
             },
           ]
         : []),
@@ -389,19 +403,19 @@ const menus = computed<Menu[]>(() => [
       {
         label: 'Zoom In',
         icon: 'ri-zoom-in-line',
-        shortcut: '⌘+',
+        shortcut: `${shortcutModifier}+`,
         event: appMenuActionIds.zoomIn,
       },
       {
         label: 'Zoom Out',
         icon: 'ri-zoom-out-line',
-        shortcut: '⌘−',
+        shortcut: `${shortcutModifier}−`,
         event: appMenuActionIds.zoomOut,
       },
       {
         label: 'Reset Zoom',
         icon: 'ri-refresh-line',
-        shortcut: '⌘0',
+        shortcut: `${shortcutModifier}0`,
         event: appMenuActionIds.zoomReset,
       },
     ],
@@ -489,7 +503,7 @@ function closeForOverlay(event: Event): void {
 
 const goToProjectManagement = () => {
   quickMenuOpen.value = false
-  if (isWorkspaceRoute.value && route.path !== '/workspace/projects') {
+  if (isWorkspaceRoute.value) {
     rememberWorkspaceManagementReturnRoute(route)
   }
   const query: Record<string, string> = {}
@@ -522,7 +536,7 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   )
 }
 
-/** Escape 关闭菜单；File 快捷键与菜单文案一致（⇧⌘N / ⌘N / ⌘O） */
+/** Close menus on Escape and handle File menu shortcuts. */
 const handleKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
     activeMenu.value = null
