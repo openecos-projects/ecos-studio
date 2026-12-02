@@ -1,9 +1,5 @@
 <template>
-  <div
-    class="app-wrapper"
-    :class="{ 'app-wrapper--quick-start': quickStartRunning }"
-    :style="{ '--home-agent-drawer-width': `${quickStartAgentPanelWidth}px` }"
-  >
+  <div class="app-wrapper">
     <!-- 主应用容器 -->
     <div class="app-container">
       <!-- 全局顶部菜单栏 -->
@@ -19,31 +15,26 @@
         @step-config="showStepConfigDialog = true"
       />
       <!-- 页面内容 -->
-      <div
-        class="app-main"
-        :style="
-          terminalExpanded
-            ? { '--terminal-panel-height': terminalPanelHeight }
-            : undefined
-        "
-      >
+      <div ref="appMain" class="app-main">
         <UserGuidePanel />
         <div
-          class="app-content"
-          :class="{ 'app-content--terminal-safe-area': terminalExpanded }"
+          class="app-stage"
+          :style="{ '--terminal-panel-height': terminalPanelHeight }"
         >
-          <router-view />
+          <div class="app-content">
+            <router-view />
+          </div>
+          <ECOSTerminal
+            :expanded="terminalExpanded"
+            :maximized="terminalPanelMaximized"
+            :project-path="currentProject?.path ?? null"
+            :theme-name="themeStore.themeName"
+            @collapse="terminalExpanded = false"
+            @height-change="handleTerminalHeightChange"
+            @toggle-maximize="toggleTerminalMaximized"
+          />
         </div>
-        <HomeAgentDrawer v-if="!workspaceAgentAvailable" />
-        <ECOSTerminal
-          :expanded="terminalExpanded"
-          :maximized="terminalPanelMaximized"
-          :project-path="currentProject?.path ?? null"
-          :theme-name="themeStore.themeName"
-          @collapse="terminalExpanded = false"
-          @height-change="handleTerminalHeightChange"
-          @toggle-maximize="toggleTerminalMaximized"
-        />
+        <HomeAgentDrawer v-if="!workspaceAgentAvailable" :container="appMain" />
       </div>
       <StatusBar
         :terminal-expanded="terminalExpanded"
@@ -64,16 +55,6 @@
       @close="handleWizardClose"
       @create="handleWizardCreate"
     />
-
-    <div
-      v-if="quickStartCursor.visible"
-      class="quick-start-cursor"
-      :class="{ 'is-clicking': quickStartCursor.clicking }"
-      :style="{ left: `${quickStartCursor.left}px`, top: `${quickStartCursor.top}px` }"
-      aria-hidden="true"
-    >
-      <i class="ri-cursor-fill"></i>
-    </div>
 
     <Teleport to="body">
       <div
@@ -267,30 +248,17 @@
 
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
-import {
-  ref,
-  onMounted,
-  onUnmounted,
-  computed,
-  nextTick,
-  provide,
-  reactive,
-  watch,
-} from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick, provide, watch } from 'vue'
 import {
   appMenuActionIds,
   type AppMenuAction,
   type DesktopAgentWorkspaceSetupContract,
   type DesktopApi,
-  ECC_FLOW_STEPS,
-  type QuickStartBuiltinResources,
-  type ResourceInfo,
 } from '@ecos-studio/shared'
 import { useRouter, useRoute } from 'vue-router'
 import { useThemeStore } from '@/stores/themeStore'
 import { useAgentShellStore } from '@/stores/agentShellStore'
 import { usePluginStore } from '@/stores/pluginStore'
-import { AGENT_PANEL_DEFAULT_WIDTH } from '@/composables/agentPanelWidth'
 import { useAppMenuActions } from '@/composables/useAppMenuActions'
 import { useAppWindowClose } from '@/composables/useAppWindowClose'
 import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
@@ -346,16 +314,9 @@ import {
   agentWorkspaceSetupKey,
   prepareAgentWorkspaceConfig,
 } from '@/composables/agentWorkspaceSetup'
-import {
-  runQuickStartWorkflow,
-  type QuickStartResourceSnapshot,
-} from '@/composables/quickStartController'
+import { workspaceAskAgentAvailable } from '@/composables/useAskAgent'
+import { createProgrammaticQuickStart } from '@/composables/quickStartProgrammatic'
 import { quickStartRunnerKey, type QuickStartRunner } from '@/composables/quickStartUi'
-import {
-  runQuickStartFlow,
-  type QuickStartFlowResult,
-} from '@/composables/quickStartFlow'
-import { createProjectManifestMpcSnapshot, parseMpcSpecDesigns } from '@/utils/mpcSpec'
 import {
   requestOpenStepConfigAfterCreate,
   usePendingOpenStepConfigAfterCreate,
@@ -388,11 +349,6 @@ const pluginStore = usePluginStore()
 const route = useRoute()
 const isWelcome = computed(() => route.path === '/')
 const isWorkspaceRoute = computed(() => isActiveWorkspaceRoute(route.path))
-const quickStartAgentPanelWidth = computed(() =>
-  agentShell.homeAgentOpen
-    ? Math.min(agentShell.panelWidthPx, AGENT_PANEL_DEFAULT_WIDTH)
-    : 0,
-)
 const zoomFactors = [0.8, 0.9, 1, 1.1, 1.25, 1.4] as const
 const zoomFactor = ref<(typeof zoomFactors)[number]>(1)
 const zoomSettingKey = 'ui.zoomFactor'
@@ -402,6 +358,7 @@ const {
   workspaceSession,
   openProject,
   newProject,
+  restoreActiveWorkspaceFileScope,
   lastWorkspaceCreationError,
   closeProject,
   runtimeBackendConnecting,
@@ -419,6 +376,7 @@ const workspaceAgentAvailable = computed(
     route.name !== 'TechLibrary' &&
     currentProject.value?.designTool !== 'frontend',
 )
+provide(workspaceAskAgentAvailable, workspaceAgentAvailable)
 const mutationsDisabled = computed(() =>
   isShutdownInProgress(backgroundOperations.shutdownStatus.state),
 )
@@ -513,9 +471,6 @@ const documentationUrl =
   'https://github.com/openecos-projects/ecos-studio/blob/main/ecos/docs/user-guide.md'
 // ---- 新建工程向导 ----
 const showNewProjectWizard = ref(false)
-const quickStartCursor = reactive({ clicking: false, visible: false, left: 0, top: 0 })
-let quickStartWizardResolve: ((config: WorkspaceConfig) => void) | null = null
-let quickStartWizardReject: ((error: Error) => void) | null = null
 const showStepConfigDialog = ref(false)
 const initialStepConfig = ref<StepEnum>()
 watch(stepConfigDialogRequestCount, () => {
@@ -669,759 +624,58 @@ async function createWorkspaceFromAgent(
 
 provide(agentWorkspaceSetupKey, createWorkspaceFromAgent)
 
-const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => {
+const runQuickStart: QuickStartRunner = async (
+  onEvent,
+  signal,
+  onNarration,
+  registerStop,
+) => {
   if (quickStartRunning.value)
     throw new Error('A Quick Start workflow is already running.')
   quickStartRunning.value = true
-  const narrate = (message: string): void => onNarration?.(message)
+  const ownerTabId = agentShell.activeTabId
   try {
     signal?.throwIfAborted()
     const api = desktopApi.value ?? (await waitForDesktopApi())
     desktopApi.value = api
-    const versions = await api.app.getVersions()
-    const resources = await resolveQuickStartResources(api)
-    let completedFlow: QuickStartFlowResult | undefined
-    const host = {
-      appVersion: versions.gui,
-      listResources: async () => resources,
-      navigate: async (surface: string) => {
-        if (surface === 'project-management') {
-          let homeProjectButton: HTMLButtonElement | undefined
-          for (let attempt = 0; attempt < 100; attempt += 1) {
-            signal?.throwIfAborted()
-            homeProjectButton =
-              document.querySelector<HTMLButtonElement>('.project-management-entry') ??
-              undefined
-            if (homeProjectButton) break
-            await delay(100, signal)
-          }
-          if (!homeProjectButton) {
-            throw new Error('Quick Start could not find the Project Management button.')
-          }
-          narrate(t('quickStartProjects'))
-          await clickQuickStartTarget(homeProjectButton, signal, {
-            offsetX: 96,
-            offsetY: 96,
-          })
-          await delay(450, signal)
-          if (route.path === '/projects') {
-            await router.replace({
-              path: '/projects',
-              query: { ...route.query, quickStart: '1' },
-            })
-          }
-          let newProjectButton: HTMLButtonElement | undefined
-          for (let attempt = 0; attempt < 30; attempt += 1) {
-            signal?.throwIfAborted()
-            newProjectButton = [
-              ...document.querySelectorAll<HTMLButtonElement>('.project-toolbar-action'),
-            ].find(
-              (button) =>
-                button.textContent?.replace(/\s+/g, ' ').trim().toLowerCase() ===
-                'new project',
-            )
-            if (newProjectButton) break
-            await delay(100, signal)
-          }
-          if (newProjectButton) {
-            narrate(t('quickStartProjectOpen'))
-            await clickQuickStartTarget(newProjectButton, signal)
-            await delay(350, signal)
-          }
+    return await createProgrammaticQuickStart({
+      api,
+      router,
+      t,
+      newProject,
+      workspaceCreationError: () => lastWorkspaceCreationError.value,
+      syncProjectManagedWorkspace,
+      isOwnerStillActive: () =>
+        Boolean(ownerTabId && agentShell.activeTabId === ownerTabId),
+      openWorkspaceAgent: (workspacePath) => {
+        if (!ownerTabId) return
+        agentShell.bindTabToWorkspace(ownerTabId, workspacePath)
+        if (!isWorkspaceRoute.value) {
+          agentShell.requestWorkspaceAgentOpenOnMount(ownerTabId)
         }
+        agentShell.openWorkspaceAgent()
       },
-      createProject: async (input: {
-        design: QuickStartResourceSnapshot['design']
-        mpc: QuickStartResourceSnapshot['mpc']
-        pdk: QuickStartResourceSnapshot['pdk']
-      }) => {
-        narrate(t('quickStartProjectCreate'))
-        if (!api.app.getQuickStartRoot) {
-          throw new Error('Quick Start storage is unavailable in this desktop runtime.')
-        }
-        const root = normalizeLocalPath(await api.app.getQuickStartRoot())
-        const projectName = await nextQuickStartProjectName(api, root)
-        if (!api.app.prepareQuickStartProject) {
-          throw new Error(
-            'Quick Start project storage is unavailable in this desktop runtime.',
-          )
-        }
-        const projectRoot = normalizeLocalPath(
-          await api.app.prepareQuickStartProject(projectName),
-        )
-        await showQuickStartProjectDialog(
-          {
-            projectName,
-            designName: 'gcd',
-            projectRoot,
-            mpcId: input.mpc?.id ?? '',
-            designPath: input.design?.path,
-          },
-          signal,
-          narrate,
-        )
-        signal?.throwIfAborted()
-        const mpc = input.mpc ? await quickStartMpcSnapshot(api, input.mpc) : null
-        await api.workspace.registerProjectRoot(projectRoot)
-        await writeQuickStartRunRecord(api, projectRoot, {
-          design_resource: input.design,
-          mpc_resource: input.mpc,
-          pdk_resource: input.pdk,
-          project: { name: projectName, root: projectRoot },
-          schema_version: 'ecos.quick_start.run.v1',
-          snapshot: {
-            project: {
-              design_name: 'gcd',
-              managed_mpc: mpc,
-              storage_root: root,
-            },
-            resources: {
-              design: input.design,
-              mpc: input.mpc,
-              pdk: input.pdk,
-            },
-          },
-          status: 'project_created',
-          workflow_id: 'backend-gcd-quick-start',
-          workflow_version: '1.0.0',
-        })
-        await delay(250, signal)
-        return {
-          id: projectName,
-          name: projectName,
-          root: projectRoot,
-          mpc,
-        }
-      },
-      createWorkspace: async (input: {
-        project: any
-        resources: QuickStartResourceSnapshot
-      }) => {
-        const project = input.project as { name: string; root: string }
-        narrate(t('quickStartWorkspaceCreate'))
-        const workspaceId = await nextQuickStartWorkspaceId(api, project.root)
-        const workspacePath = joinLocalPath(project.root, workspaceId)
-        const config: WorkspaceConfig = {
-          directory: workspacePath,
-          designTool: 'backend',
-          pdk: 'ics55',
-          pdk_root: input.resources.pdk?.path ?? '',
-          pdk_installation_id: input.resources.pdk?.id,
-          pdk_requirement: input.resources.pdk
-            ? {
-                familyId: 'ics55',
-                version: input.resources.pdk.version || null,
-                manualConfig: null,
-              }
-            : undefined,
-          parameters: {
-            design: 'gcd',
-            description: 'Created by Quick Start',
-            top_module: '',
-            clock: '',
-            frequency_max: 50,
-            max_fanout: 32,
-            die_area_mode: 'utilitization_margin',
-            utilitization: 0.3,
-            margin: 2,
-            target_density: 0.2,
-            target_overflow: 0.1,
-          },
-          origin_def: '',
-          origin_verilog: '',
-          // The design RTL was imported at project creation (or comes from
-          // the MPC template); the workspace reuses the project design RTL.
-          rtl_list: [],
-          design_input_mode: 'rtl',
-          pdk_config_mode: 'default',
-          pdk_config: { mode: 'default', tech_lef: [], cell_lef: [], liberty: [] },
-          flow_config: {
-            start_step: 'Synthesis',
-            end_step: 'Harden',
-            // Full ECC flow catalog, identical to the agent wizard's default
-            // range (product decision 2026-09-13, see ecos/agent/docs/diff.md #7).
-            steps: [...ECC_FLOW_STEPS],
-          },
-          mpc: (input.project as { mpc?: WorkspaceConfig['mpc'] }).mpc ?? null,
-          project_context: {
-            mode: 'select',
-            project_name: project.name,
-            project_root: project.root,
-            project_json_path: joinLocalPath(project.root, 'project.json'),
-          },
-        }
-        narrate(t('quickStartConfigure'))
-        const createdConfig = await driveQuickStartWorkspaceWizard(
-          config,
-          signal,
-          narrate,
-        )
-        await writeQuickStartRunRecord(api, workspacePath, {
-          project: { name: project.name, root: project.root },
-          schema_version: 'ecos.quick_start.run.v1',
-          snapshot: {
-            flow: createdConfig.flow_config,
-            resources: input.resources,
-            workspace: createdConfig,
-          },
-          status: 'workspace_created',
-          workspace: { id: workspaceId, path: workspacePath },
-        })
-        return { id: workspaceId, path: workspacePath, config: createdConfig }
-      },
-      handoff: async (input: { project: any; workspace: any }) => {
-        narrate(t('quickStartWorkspaceOpen'))
-        await router.push({
-          path: '/workspace/home',
-          query: {
-            projectRoot: input.project.root,
-            projectName: input.project.name,
-          },
-        })
-        await nextTick()
-        showStepConfigDialog.value = true
-        const reducedMotion =
-          typeof window !== 'undefined' &&
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        await delay(reducedMotion ? 100 : 800, signal)
-        showStepConfigDialog.value = false
-      },
-      startFlow: async (input: { project: any; workspace: any }) => {
-        narrate(t('quickStartLaunch'))
-        completedFlow = await runQuickStartFlow({
-          api,
-          workspaceHandle: workspaceSession.value.workspaceId,
-          workspacePath: input.workspace.path,
-          narrate,
-          signal,
-          start: () => runAllFlow({ rerun: false }),
-          onStarted: async (flowResult) => {
-            await writeQuickStartRunRecord(api, input.workspace.path, {
-              flow: {
-                operation_id: flowResult.operationId,
-                plan: (input.workspace as { config?: WorkspaceConfig }).config
-                  ?.flow_config,
-              },
-              started_at: new Date().toISOString(),
-              status: 'flow_running',
-            })
-          },
-        })
-        return completedFlow
-      },
-    }
-    await runQuickStartWorkflow(host, onEvent, signal)
-    if (!completedFlow) throw new Error('Quick Start did not return a flow result.')
-    return completedFlow
+      workspaceHandle: (workspacePath) =>
+        currentProject.value?.path &&
+        normalizeLocalPath(currentProject.value.path) ===
+          normalizeLocalPath(workspacePath)
+          ? workspaceSession.value.workspaceId
+          : '',
+      startFlow: () => runAllFlow({ rerun: false }),
+    })(onEvent, signal, onNarration, registerStop)
+  } catch (error) {
+    await restoreActiveWorkspaceFileScope()
+    throw error
   } finally {
-    quickStartCursor.visible = false
-    if (signal?.aborted) {
-      closeQuickStartProjectDialog()
-      resetWorkspaceWizard()
-    }
+    agentShell.consumeWorkspaceAgentOpenOnMount()
     quickStartRunning.value = false
   }
 }
 
 provide(quickStartRunnerKey, runQuickStart)
 
-async function resolveQuickStartResources(
-  api: DesktopApi,
-): Promise<QuickStartResourceSnapshot> {
-  let builtin: QuickStartBuiltinResources | undefined
-  if (api.app.getQuickStartResources) {
-    try {
-      builtin = await api.app.getQuickStartResources()
-    } catch (error) {
-      builtin = {
-        design: null,
-        diagnostics: [
-          `Built-in Quick Start resources are unavailable: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        ],
-        pdk: null,
-      }
-    }
-  }
-  const listed = (await api.resources.list()).resources
-  let pdkCandidate = await api.resources.get('pdk:ics55').catch(() => undefined)
-  const ready = (resource: ResourceInfo | undefined) =>
-    Boolean(
-      resource &&
-      resource.path &&
-      (resource.status === 'installed' || resource.status === 'update_available') &&
-      resource.health.status === 'ok',
-    )
-  const legacyDesign = listed.find((resource) => {
-    const candidate = resource as ResourceInfo & { type?: string; version?: string }
-    return (
-      candidate.id === 'example:gcd' &&
-      (candidate.type as string) === 'design' &&
-      ready(resource)
-    )
-  })
-  const design =
-    builtin?.design ??
-    (legacyDesign
-      ? {
-          id: legacyDesign.id,
-          path: legacyDesign.path!,
-          version:
-            (legacyDesign as ResourceInfo & { version?: string }).version ?? '1.0.0',
-        }
-      : null)
-  let pdk = ready(pdkCandidate) ? pdkCandidate : undefined
-  if (!pdk) {
-    pdkCandidate = listed.find(
-      (resource) =>
-        resource.type === 'pdk' && resource.id.startsWith('pdk:ics55') && ready(resource),
-    )
-    pdk = ready(pdkCandidate) ? pdkCandidate : undefined
-  }
-  let pdkImportError: string | undefined
-  if (!pdk && builtin?.pdk?.path) {
-    try {
-      const imported = await api.resources.importPdkPath({ path: builtin.pdk.path })
-      pdkCandidate = await api.resources.get('pdk:ics55').catch(() => undefined)
-      pdk = ready(pdkCandidate) ? pdkCandidate : ready(imported) ? imported : undefined
-    } catch (error) {
-      pdkImportError = error instanceof Error ? error.message : String(error)
-    }
-  }
-  const mpcCandidates = listed.filter(
-    (resource) =>
-      resource.type === 'mpc' &&
-      resource.id.startsWith('mpc:mpc-frame') &&
-      resource.display_name === 'MPC Frame' &&
-      resource.installed_version === '0.1.0' &&
-      resource.health.managed === true &&
-      ready(resource),
-  )
-  const mpc = mpcCandidates.find((resource) => resource.active) ?? mpcCandidates[0]
-  const diagnostics: string[] = []
-  if (!design) {
-    const candidate = listed.find((resource) => resource.id === 'example:gcd')
-    diagnostics.push(
-      candidate
-        ? `GCD design example:gcd is not Ready (status=${candidate.status}, path=${candidate.path ?? 'none'}, health=${resourceHealth(candidate)}).`
-        : 'GCD built-in example is unavailable.',
-    )
-  }
-  if (!pdk) {
-    const candidate =
-      pdkCandidate ??
-      listed.find(
-        (resource) => resource.type === 'pdk' && resource.id.startsWith('pdk:ics55'),
-      )
-    diagnostics.push(
-      candidate
-        ? `PDK pdk:ics55 is not Ready (status=${candidate.status}, version=${candidate.installed_version ?? 'none'}, path=${candidate.path ?? 'none'}, health=${resourceHealth(candidate)}).`
-        : 'PDK pdk:ics55 is not installed (no matching Resource Management identity).',
-    )
-    if (pdkImportError) {
-      diagnostics.push(`Built-in ICS55 PDK import failed: ${pdkImportError}`)
-    }
-  }
-  if (!mpc) {
-    const candidate = listed.find(
-      (resource) => resource.type === 'mpc' && resource.id.startsWith('mpc:mpc-frame'),
-    )
-    diagnostics.push(
-      candidate
-        ? `MPC mpc:mpc-frame is not Ready at version 0.1.0 (status=${candidate.status}, version=${candidate.installed_version ?? 'none'}, managed=${String(candidate.health.managed ?? false)}, health=${resourceHealth(candidate)}).`
-        : 'MPC mpc:mpc-frame is not installed (no matching Resource Management identity).',
-    )
-  }
-  return {
-    design,
-    diagnostics: [...(builtin?.diagnostics ?? []), ...diagnostics],
-    pdk: pdk
-      ? { id: pdk.id, path: pdk.path!, version: pdk.installed_version ?? '' }
-      : null,
-    mpc: mpc
-      ? {
-          displayName: mpc.display_name,
-          id: mpc.id,
-          path: mpc.path ?? undefined,
-          version: mpc.installed_version!,
-        }
-      : null,
-  }
-}
-
-function resourceHealth(resource: ResourceInfo): string {
-  return String(resource.health.status ?? 'unknown')
-}
-
-async function writeQuickStartRunRecord(
-  api: DesktopApi,
-  projectRoot: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  const path = `${normalizeLocalPath(projectRoot)}/quick_start_run.json`
-  let current: Record<string, unknown> = {}
-  try {
-    const existing = await api.workspace.readOptionalProjectTextFile(path)
-    if (existing) current = JSON.parse(existing) as Record<string, unknown>
-  } catch {
-    // A missing record is expected on the first capability.
-  }
-  const snapshot =
-    patch.snapshot && typeof patch.snapshot === 'object'
-      ? {
-          ...(typeof current.snapshot === 'object' && current.snapshot
-            ? current.snapshot
-            : {}),
-          ...patch.snapshot,
-        }
-      : current.snapshot
-  await api.workspace.writeProjectTextFile(
-    path,
-    `${JSON.stringify(
-      {
-        ...current,
-        ...patch,
-        ...(snapshot ? { snapshot } : {}),
-        updated_at: new Date().toISOString(),
-      },
-      null,
-      2,
-    )}\n`,
-  )
-}
-
-async function quickStartMpcSnapshot(
-  api: DesktopApi,
-  resource: NonNullable<QuickStartResourceSnapshot['mpc']>,
-) {
-  if (!resource.path) throw new Error('Managed MPC path is unavailable.')
-  const candidate = {
-    resource_id: resource.id,
-    display_name: resource.displayName ?? 'MPC Frame',
-    installed_version: resource.version,
-    path: resource.path,
-    spec_path: joinLocalPath(resource.path, 'spec/spec.json.in'),
-  }
-  const spec = await api.resources.readMpcSpec(resource.id)
-  const design = parseMpcSpecDesigns(spec.spec)[0]
-  if (!design) throw new Error('MPC Frame has no usable design specification.')
-  return createProjectManifestMpcSnapshot(candidate, design)
-}
-
-async function nextQuickStartProjectName(api: DesktopApi, root: string): Promise<string> {
-  for (let index = 0; index < 1000; index += 1) {
-    const suffix = index === 0 ? '' : `_${index + 1}`
-    const name = `gcd${suffix}`
-    if (!(await api.workspace.pathExists(joinLocalPath(root, name)))) return name
-  }
-  throw new Error('Unable to allocate a Quick Start Project name.')
-}
-
-async function nextQuickStartWorkspaceId(
-  api: DesktopApi,
-  projectRoot: string,
-): Promise<string> {
-  for (let index = 1; index < 1000; index += 1) {
-    const id = `ws_${String(index).padStart(4, '0')}`
-    if (!(await api.workspace.pathExists(joinLocalPath(projectRoot, id)))) return id
-  }
-  throw new Error('Unable to allocate a Quick Start Workspace ID.')
-}
-
-async function driveQuickStartWorkspaceWizard(
-  config: WorkspaceConfig,
-  signal?: AbortSignal,
-  narrate?: (message: string) => void,
-): Promise<WorkspaceConfig> {
-  const created = new Promise<WorkspaceConfig>((resolve, reject) => {
-    quickStartWizardResolve = resolve
-    quickStartWizardReject = reject
-  })
-  showNewProjectWizard.value = false
-  await nextTick()
-  workspaceWizardInitialConfig.value = { ...config }
-  showNewProjectWizard.value = true
-  try {
-    narrate?.(t('quickStartWorkspaceDirectory'))
-    await showQuickStartInput(
-      'density_065_from_floorplan',
-      getPathLeafName(config.directory),
-      signal,
-    )
-    await clickQuickStartWizardButton('continue', 1, signal)
-    narrate?.(t('quickStartTopAndClock'))
-    await showQuickStartInput('top', 'gcd', signal)
-    await showQuickStartInput('clk', 'clk', signal)
-    await clickQuickStartWizardButton('continue', 2, signal)
-    await clickQuickStartWizardButton('create', 3, signal)
-    return await created
-  } finally {
-    quickStartWizardResolve = null
-    quickStartWizardReject = null
-  }
-}
-
-async function clickQuickStartWizardButton(
-  action: 'continue' | 'create',
-  expectedStep: number,
-  signal?: AbortSignal,
-): Promise<void> {
-  let button: HTMLButtonElement | undefined
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    signal?.throwIfAborted()
-    await nextTick()
-    const wizard = document.querySelector<HTMLElement>('.new-workspace-wizard-panel')
-    if (wizard?.dataset.currentStep !== String(expectedStep)) {
-      await delay(100, signal)
-      continue
-    }
-    const candidate = wizard.querySelector<HTMLButtonElement>(
-      `[data-testid="workspace-wizard-${action}"]`,
-    )
-    if (candidate && !candidate.disabled) {
-      button = candidate
-      break
-    }
-    await delay(100, signal)
-  }
-  if (!button)
-    throw new Error(
-      `Quick Start could not find an enabled ${action} button on wizard step ${expectedStep}.`,
-    )
-  await clickQuickStartTarget(button, signal)
-}
-
-async function showQuickStartInput(
-  placeholder: string,
-  value?: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  signal?.throwIfAborted()
-  await nextTick()
-  const input = document.querySelector<HTMLInputElement>(
-    `.new-workspace-wizard-panel input[placeholder="${placeholder}"]`,
-  )
-  if (!input) return
-  await moveQuickStartCursor(input, signal)
-  if (value !== undefined) await typeQuickStartInput(input, value, signal)
-}
-
-async function typeQuickStartInput(
-  input: HTMLInputElement,
-  value: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  input.value = ''
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-  for (const character of value) {
-    signal?.throwIfAborted()
-    input.value += character
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    await delay(35, signal)
-  }
-}
-
-async function showQuickStartProjectDialog(
-  input: {
-    projectName: string
-    designName: string
-    projectRoot: string
-    mpcId: string
-    designPath?: string
-  },
-  signal?: AbortSignal,
-  narrate?: (message: string) => void,
-): Promise<void> {
-  narrate?.(t('quickStartProjectFields'))
-  for (const [name, value] of [
-    ['project-name', input.projectName],
-    ['design-name', input.designName],
-    ['project-storage-location', input.projectRoot],
-  ]) {
-    signal?.throwIfAborted()
-    const field = document.querySelector<HTMLInputElement>(
-      `.new-project-dialog input[name="${name}"]`,
-    )
-    if (!field) throw new Error(`Quick Start could not find the ${name} field.`)
-    await moveQuickStartCursor(field, signal)
-    await typeQuickStartInput(field, value, signal)
-  }
-
-  // Backend projects without an MPC require an RTL source import; the field
-  // is absent for MPC-backed projects, which take their design from the
-  // managed template.
-  if (input.designPath) {
-    signal?.throwIfAborted()
-    const rtlField = document.querySelector<HTMLInputElement>(
-      '.new-project-dialog input[name="project-rtl-source"]',
-    )
-    if (rtlField) {
-      await moveQuickStartCursor(rtlField, signal)
-      await typeQuickStartInput(rtlField, input.designPath, signal)
-      await delay(250, signal)
-    }
-  }
-
-  let selector: HTMLButtonElement | null = null
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    signal?.throwIfAborted()
-    selector = document.querySelector<HTMLButtonElement>(
-      '.new-project-dialog [data-managed-mpc-selector]',
-    )
-    if (selector && !selector.disabled) {
-      break
-    }
-    await delay(100, signal)
-  }
-  if (!selector || selector.disabled) {
-    throw new Error('Quick Start could not open managed MPC selection.')
-  }
-  await moveQuickStartCursor(selector, signal)
-  signal?.throwIfAborted()
-  await clickQuickStartTarget(selector, signal)
-  let candidate: HTMLButtonElement | null = null
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    signal?.throwIfAborted()
-    candidate = document.querySelector<HTMLButtonElement>(
-      `.mpc-selection-dialog [data-resource-id="${CSS.escape(input.mpcId)}"]`,
-    )
-    if (candidate) break
-    await delay(100, signal)
-  }
-  if (!candidate) throw new Error('Quick Start could not find the managed MPC.')
-  await clickQuickStartTarget(candidate, signal)
-  await delay(450, signal)
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    signal?.throwIfAborted()
-    const loadingMpcSpec = [
-      ...document.querySelectorAll('.mpc-selection-dialog .modal-help'),
-    ].some((message) => message.textContent?.includes('Loading MPC design specification'))
-    if (!loadingMpcSpec) break
-    await delay(100, signal)
-  }
-
-  const selectButton = document.querySelector<HTMLButtonElement>(
-    '.mpc-selection-dialog .primary-button',
-  )
-  if (selectButton && !selectButton.disabled) {
-    await clickQuickStartTarget(selectButton, signal)
-  }
-
-  const createButton = document.querySelector<HTMLButtonElement>(
-    '.new-project-dialog .primary-button',
-  )
-  if (!createButton || createButton.disabled) {
-    throw new Error('Quick Start could not find an enabled Create button.')
-  }
-  createButton.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  await delay(350, signal)
-  narrate?.(t('quickStartSubmitProject'))
-  await clickQuickStartTarget(createButton, signal)
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    signal?.throwIfAborted()
-    if (!document.querySelector('.new-project-dialog')) {
-      await clickQuickStartProjectWorkspaceButton(input.projectName, signal)
-      return
-    }
-    await delay(100, signal)
-  }
-  throw new Error('Quick Start project dialog did not close after creation.')
-}
-
-async function clickQuickStartProjectWorkspaceButton(
-  projectName: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    signal?.throwIfAborted()
-    const projectRow = [
-      ...document.querySelectorAll<HTMLElement>('article.project-workspace-tree'),
-    ].find(
-      (candidate) =>
-        candidate.querySelector('.project-tree-row strong')?.textContent?.trim() ===
-        projectName,
-    )
-    const newButton = projectRow?.querySelector<HTMLButtonElement>(
-      '.project-tree-actions .row-primary-action',
-    )
-    if (newButton && !newButton.disabled) {
-      await clickQuickStartTarget(newButton, signal)
-      return
-    }
-    await delay(100, signal)
-  }
-  throw new Error(
-    `Quick Start could not find the new workspace button for ${projectName}.`,
-  )
-}
-
-function closeQuickStartProjectDialog(): void {
-  document.querySelector<HTMLButtonElement>('.new-project-dialog .modal-close')?.click()
-}
-
-async function clickQuickStartTarget(
-  target: HTMLElement,
-  signal?: AbortSignal,
-  offset: { offsetX: number; offsetY: number } = { offsetX: -96, offsetY: -96 },
-): Promise<void> {
-  await moveQuickStartCursor(target, signal, offset)
-  signal?.throwIfAborted()
-  target.classList.add('quick-start-target-highlight')
-  quickStartCursor.clicking = true
-  try {
-    await delay(400, signal)
-    target.click()
-    await delay(900, signal)
-  } finally {
-    target.classList.remove('quick-start-target-highlight')
-    quickStartCursor.clicking = false
-  }
-}
-
-async function moveQuickStartCursor(
-  target: HTMLElement,
-  signal?: AbortSignal,
-  offset: { offsetX: number; offsetY: number } = { offsetX: -96, offsetY: -96 },
-): Promise<void> {
-  const rect = target.getBoundingClientRect()
-  const left = rect.left + Math.min(rect.width - 10, rect.width * 0.72)
-  const top = rect.top + Math.min(rect.height - 8, rect.height * 0.72)
-  if (!quickStartCursor.visible) {
-    quickStartCursor.left = left + offset.offsetX
-    quickStartCursor.top = top + offset.offsetY
-    quickStartCursor.visible = true
-    await nextTick()
-    await delay(120, signal)
-  }
-  quickStartCursor.left = left
-  quickStartCursor.top = top
-  await nextTick()
-  await delay(2000, signal)
-}
-
-function joinLocalPath(root: string, child: string): string {
-  return `${normalizeLocalPath(root).replace(/\/$/, '')}/${child.replace(/^\/+/, '')}`
-}
-
-function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
-  signal?.throwIfAborted()
-  if (!signal) return new Promise((resolve) => setTimeout(resolve, milliseconds))
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timeout)
-      reject(signal.reason)
-    }
-    const timeout = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, milliseconds)
-    signal.addEventListener('abort', onAbort, { once: true })
-    if (signal.aborted) onAbort()
-  })
-}
 const showAboutDialog = ref(false)
+const appMain = ref<HTMLElement | null>(null)
 const terminalExpanded = ref(false)
 const terminalPanelHeight = ref('min(300px, 42vh)')
 const terminalPanelRestoredHeight = ref('min(300px, 42vh)')
@@ -1450,9 +704,6 @@ function resetWorkspaceWizard() {
 }
 
 function handleWizardClose() {
-  quickStartWizardReject?.(new Error('Quick Start workspace setup was cancelled.'))
-  quickStartWizardResolve = null
-  quickStartWizardReject = null
   resetWorkspaceWizard()
 }
 
@@ -1464,23 +715,6 @@ function showCreateWorkspaceWizard() {
 }
 
 const handleWizardCreate = async (config: WorkspaceConfig, openStepConfig = false) => {
-  if (quickStartWizardResolve) {
-    const resolve = quickStartWizardResolve
-    const reject = quickStartWizardReject
-    quickStartWizardResolve = null
-    quickStartWizardReject = null
-    resetWorkspaceWizard()
-    const success = await newProject(config)
-    if (!success) {
-      reject?.(
-        new Error(lastWorkspaceCreationError.value || 'Workspace creation failed.'),
-      )
-      return
-    }
-    await syncProjectManagedWorkspace(config, config.directory)
-    resolve(config)
-    return
-  }
   const targetReconfigurePath = reconfigureWorkspacePath.value
 
   if (targetReconfigurePath) {
@@ -1667,10 +901,6 @@ async function buildReconfigureWizardInitialConfig(
 function normalizeLocalPath(path: string): string {
   const normalized = path.replace(/\\/g, '/')
   return normalized.length > 1 ? normalized.replace(/\/+$/g, '') : normalized
-}
-
-function getPathLeafName(path: string): string {
-  return normalizeLocalPath(path).split('/').filter(Boolean).pop() || path
 }
 
 const openDocumentation = async () => {
@@ -2119,95 +1349,6 @@ onUnmounted(() => {
   position: relative;
 }
 
-@media (min-width: 1280px) {
-  .app-wrapper--quick-start :deep(.project-modal-scrim),
-  .app-wrapper--quick-start :deep(.new-workspace-wizard-overlay) {
-    right: var(--home-agent-drawer-width);
-    overflow: hidden;
-  }
-}
-
-.quick-start-cursor {
-  position: fixed;
-  z-index: 10001;
-  pointer-events: none;
-  color: var(--text-primary);
-  font-size: 1.85rem;
-  filter: drop-shadow(0 1px 1px rgb(255 255 255 / 88%))
-    drop-shadow(0 3px 5px rgb(0 0 0 / 42%));
-  transform: translate(-50%, -50%);
-  transition:
-    left 1s cubic-bezier(0.22, 1, 0.36, 1),
-    top 1s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.quick-start-cursor::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 2.4rem;
-  height: 2.4rem;
-  border: 2px solid currentColor;
-  border-radius: 50%;
-  opacity: 0;
-  pointer-events: none;
-  transform: translate(-50%, -50%) scale(0.35);
-}
-
-.quick-start-cursor i {
-  display: inline-block;
-}
-
-.quick-start-cursor.is-clicking i {
-  animation: quick-start-cursor-press 300ms ease-out;
-}
-
-.quick-start-cursor.is-clicking::after {
-  animation: quick-start-cursor-ripple 850ms ease-out;
-}
-
-:global(.quick-start-target-highlight) {
-  outline: 2px solid var(--accent-color);
-  outline-offset: 3px;
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-color) 24%, transparent);
-  transition:
-    outline-color 150ms ease,
-    box-shadow 150ms ease;
-}
-
-@keyframes quick-start-cursor-press {
-  50% {
-    transform: scale(0.78);
-  }
-}
-
-@keyframes quick-start-cursor-ripple {
-  0% {
-    opacity: 0.78;
-    transform: translate(-50%, -50%) scale(0.35);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(1.25);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .quick-start-cursor {
-    transition-duration: 100ms;
-  }
-
-  .quick-start-cursor.is-clicking i,
-  .quick-start-cursor.is-clicking::after {
-    animation: none;
-  }
-
-  :global(.quick-start-target-highlight) {
-    transition: none;
-  }
-}
-
 .app-container {
   width: 100%;
   height: 100%;
@@ -2236,6 +1377,7 @@ body.window-maximized .app-container {
 }
 
 .app-main {
+  --app-stage-min-width: 320px;
   flex: 1;
   min-height: 0;
   position: relative;
@@ -2245,24 +1387,21 @@ body.window-maximized .app-container {
   background: var(--bg-primary);
 }
 
+.app-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: min(100%, var(--app-stage-min-width));
+  min-height: 0;
+}
+
 .app-content {
   flex: 1;
   min-width: 0;
-  height: 100%;
   min-height: 0;
   overflow: auto;
   background: var(--bg-primary);
-}
-
-.app-content--terminal-safe-area {
-  scroll-padding-bottom: var(--terminal-panel-height);
-}
-
-.app-content--terminal-safe-area::after {
-  content: '';
-  display: block;
-  height: var(--terminal-panel-height);
-  pointer-events: none;
 }
 
 .step-config-dialog {

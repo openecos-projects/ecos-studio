@@ -171,9 +171,9 @@ watch(open, async (isOpen) => {
 .user-guide-panel {
   position: relative;
   display: flex;
-  flex-shrink: 0;
-  min-width: 280px;
-  max-width: min(760px, calc(100% - 320px));
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: max(0px, calc(100% - var(--app-stage-min-width, 320px)));
   flex-direction: column;
   border-right: 1px solid var(--border-color);
   background: var(--bg-primary);

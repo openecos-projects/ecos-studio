@@ -12,6 +12,7 @@ const testState = vi.hoisted(() => {
     readonly rows = 24
     readonly selectionListeners: Array<() => void> = []
     readonly paste = vi.fn()
+    readonly clear = vi.fn()
     readonly focus = vi.fn()
     readonly dispose = vi.fn()
     selection = ''
@@ -53,6 +54,9 @@ const testState = vi.hoisted(() => {
 
   return {
     FakeTerminal,
+    findNext: vi.fn(),
+    findPrevious: vi.fn(),
+    clearDecorations: vi.fn(),
     desktopApi: {
       shell: {
         onData: vi.fn(() => () => undefined),
@@ -75,7 +79,11 @@ vi.mock('@xterm/addon-fit', () => ({
   },
 }))
 vi.mock('@xterm/addon-search', () => ({
-  SearchAddon: class {},
+  SearchAddon: class {
+    findNext = testState.findNext
+    findPrevious = testState.findPrevious
+    clearDecorations = testState.clearDecorations
+  },
 }))
 vi.mock('@xterm/addon-web-links', () => ({
   WebLinksAddon: class {},
@@ -106,9 +114,14 @@ afterEach(() => {
     })
   }
   vi.restoreAllMocks()
+  vi.clearAllMocks()
 })
 
-function mountTerminal() {
+function mountTerminal(expanded = false) {
+  testState.desktopApi.shell.createSession.mockResolvedValue({
+    sessionId: 'shell',
+    shellPath: '/bin/bash',
+  })
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0)
     return 0
@@ -116,7 +129,7 @@ function mountTerminal() {
 
   return mount(ECOSTerminal, {
     props: {
-      expanded: false,
+      expanded,
       maximized: false,
       projectPath: null,
       themeName: 'light',
@@ -125,7 +138,7 @@ function mountTerminal() {
 }
 
 describe('ECOSTerminal clipboard behavior', () => {
-  it('copies the current selection when xterm reports a selection change', async () => {
+  it('leaves the clipboard alone when xterm reports a selection change', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     setClipboard({ writeText, readText: vi.fn() } as unknown as Clipboard)
     const wrapper = mountTerminal()
@@ -136,27 +149,225 @@ describe('ECOSTerminal clipboard behavior', () => {
     terminal.selectionListeners[0]?.()
     await flushPromises()
 
-    expect(writeText).toHaveBeenCalledWith('selected output')
+    expect(terminal.selectionListeners).toHaveLength(0)
+    expect(writeText).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('pastes clipboard text on right click and removes the listener on unmount', async () => {
+  it('opens a context menu and performs clipboard actions only when selected', async () => {
     const readText = vi.fn().mockResolvedValue('command from clipboard')
-    setClipboard({ writeText: vi.fn(), readText } as unknown as Clipboard)
-    const wrapper = mountTerminal()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    setClipboard({ writeText, readText } as unknown as Clipboard)
+    const wrapper = mountTerminal(true)
     await flushPromises()
 
-    const terminal = testState.FakeTerminal.instances[0]
-    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
-    expect(terminal.element.dispatchEvent(event)).toBe(false)
-    await flushPromises()
+    const terminal = testState.FakeTerminal.instances[0]!
+    const removeListener = vi.spyOn(terminal.element, 'removeEventListener')
+    const openMenu = async () => {
+      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      expect(terminal.element.dispatchEvent(event)).toBe(false)
+      await flushPromises()
+    }
+    const action = (label: string) =>
+      wrapper.findAll('[role="menuitem"]').find((item) => item.text() === label)!
 
-    expect(readText).toHaveBeenCalledTimes(1)
-    expect(terminal.paste).toHaveBeenCalledWith('command from clipboard')
-    expect(terminal.focus).toHaveBeenCalled()
+    await openMenu()
+    expect(action('Copy').attributes('disabled')).toBeDefined()
+    expect(readText).not.toHaveBeenCalled()
+    expect(terminal.paste).not.toHaveBeenCalled()
+    document.dispatchEvent(new Event('pointerdown'))
+    await flushPromises()
+    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+
+    terminal.selection = 'selected output'
+    await openMenu()
+    await action('Copy').trigger('click')
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('selected output')
+    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+
+    await openMenu()
+    await action('Paste').trigger('click')
+    await flushPromises()
+    expect(terminal.paste).toHaveBeenCalledExactlyOnceWith('command from clipboard')
+
+    await openMenu()
+    await action('Clear').trigger('click')
+    expect(terminal.clear).toHaveBeenCalledOnce()
+
+    await openMenu()
+    await action('Find').trigger('click')
+    expect(wrapper.find('[role="search"]').exists()).toBe(true)
+    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+
+    await openMenu()
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }),
+    )
+    await flushPromises()
+    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
 
     wrapper.unmount()
-    terminal.element.dispatchEvent(new MouseEvent('contextmenu'))
-    expect(readText).toHaveBeenCalledTimes(1)
+    expect(removeListener).toHaveBeenCalledWith('contextmenu', expect.any(Function), true)
+    expect(removeListener).toHaveBeenCalledWith('keydown', expect.any(Function), true)
   })
+
+  it('finds next and previous matches with the selected options and restores terminal focus', async () => {
+    const wrapper = mountTerminal(true)
+    await flushPromises()
+    const terminal = testState.FakeTerminal.instances[0]!
+    await wrapper.get('.terminal-actions [aria-label="Find"]').trigger('click')
+    const input = wrapper.get('input[type="search"]')
+    await input.setValue('step_[0-9]{1,4}')
+    await wrapper.get('[aria-label="Case sensitive"]').trigger('click')
+    await wrapper.get('[aria-label="Regular expression"]').trigger('click')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(testState.findNext).toHaveBeenLastCalledWith('step_[0-9]{1,4}', {
+      caseSensitive: true,
+      regex: true,
+    })
+    await input.trigger('keydown', { key: 'Enter', shiftKey: true })
+    expect(testState.findPrevious).toHaveBeenLastCalledWith('step_[0-9]{1,4}', {
+      caseSensitive: true,
+      regex: true,
+    })
+    testState.findNext.mockClear()
+    testState.findPrevious.mockClear()
+    for (const pattern of [
+      '.*',
+      '.+',
+      'a+',
+      'a*',
+      'a{1,}',
+      'a{1,100}',
+      '(a+)+$',
+      '(a{1,4}){1,4}',
+    ]) {
+      await input.setValue(pattern)
+      expect(input.attributes('aria-invalid')).toBe('true')
+      expect(wrapper.get('[role="status"]').text()).toMatch(
+        /bounded repeats|complexity limit/,
+      )
+      await input.trigger('keydown', { key: 'Enter' })
+      await input.trigger('keydown', { key: 'Enter', shiftKey: true })
+    }
+    expect(testState.findNext).not.toHaveBeenCalled()
+    expect(testState.findPrevious).not.toHaveBeenCalled()
+    for (const pattern of ['err|warn', 'step_[0-9]{1,4}', 'M[1-6]']) {
+      await input.setValue(pattern)
+      expect(input.attributes('aria-invalid')).toBe('false')
+      await input.trigger('keydown', { key: 'Enter', shiftKey: true })
+      expect(testState.findNext).toHaveBeenLastCalledWith(pattern, {
+        caseSensitive: true,
+        regex: true,
+      })
+      expect(testState.findPrevious).toHaveBeenLastCalledWith(pattern, {
+        caseSensitive: true,
+        regex: true,
+      })
+    }
+    terminal.focus.mockClear()
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('[role="search"]').exists()).toBe(false)
+    expect(terminal.focus).toHaveBeenCalledOnce()
+
+    for (const modifier of [{ altKey: true }, { metaKey: true }]) {
+      const unrelated = new KeyboardEvent('keydown', {
+        key: 'F',
+        ctrlKey: true,
+        shiftKey: true,
+        ...modifier,
+        cancelable: true,
+      })
+      expect(terminal.element.dispatchEvent(unrelated)).toBe(true)
+    }
+    expect(wrapper.find('[role="search"]').exists()).toBe(false)
+    const shortcut = new KeyboardEvent('keydown', {
+      key: 'F',
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    })
+    expect(terminal.element.dispatchEvent(shortcut)).toBe(false)
+    await flushPromises()
+    expect(wrapper.find('[role="search"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+it('clamps the measured context menu to the visible terminal bounds', async () => {
+  const wrapper = mountTerminal(true)
+  await flushPromises()
+  const terminal = testState.FakeTerminal.instances[0]!
+  const host = wrapper.element as HTMLElement
+  const hostBounds = vi
+    .spyOn(host, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(40, 40, 420, 240))
+  const nativeMeasure = HTMLElement.prototype.getBoundingClientRect
+  const measure = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('terminal-menu')) return new DOMRect(0, 0, 190, 145)
+      return nativeMeasure.call(this)
+    })
+  try {
+    terminal.element.dispatchEvent(
+      new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 458,
+        clientY: 278,
+      }),
+    )
+    await flushPromises()
+    const menu = wrapper.get<HTMLElement>('[role="menu"]').element
+    expect(menu.style.left).toBe('230px')
+    expect(menu.style.top).toBe('95px')
+  } finally {
+    measure.mockRestore()
+    hostBounds.mockRestore()
+    wrapper.unmount()
+  }
+})
+
+it('bounds native reverse search steps on a 10,000-character wrapped line', async () => {
+  const { Terminal } =
+    await vi.importActual<typeof import('@xterm/xterm')>('@xterm/xterm')
+  const { SearchAddon } =
+    await vi.importActual<typeof import('@xterm/addon-search')>('@xterm/addon-search')
+  const terminal = new Terminal({ cols: 80, rows: 24, scrollback: 200 })
+  const addon = new SearchAddon()
+  // The real terminal buffer and search engine work without mounting xterm's selection UI.
+  const select = vi.spyOn(terminal, 'select').mockImplementation(() => undefined)
+  terminal.loadAddon(addon)
+  try {
+    const pattern = 'a{1,32}'
+    const line = 'a'.repeat(10_000)
+    await new Promise<void>((resolve) => terminal.write(line, resolve))
+    expect(terminal.buffer.active.getLine(1)?.isWrapped).toBe(true)
+
+    const exec = RegExp.prototype.exec
+    let steps = 0
+    let longestMatch = 0
+    RegExp.prototype.exec = function (input) {
+      const match = exec.call(this, input)
+      if (this.source === pattern) {
+        steps++
+        if (match) longestMatch = Math.max(longestMatch, match[0].length)
+      }
+      return match
+    }
+    let found: boolean
+    try {
+      found = addon.findPrevious(pattern, { regex: true })
+    } finally {
+      RegExp.prototype.exec = exec
+    }
+    expect(found).toBe(true)
+    expect(select).toHaveBeenCalledOnce()
+    expect(longestMatch).toBe(32)
+    expect(steps).toBeGreaterThanOrEqual(line.length)
+    expect(steps).toBeLessThanOrEqual(line.length + 1)
+  } finally {
+    terminal.dispose()
+  }
 })

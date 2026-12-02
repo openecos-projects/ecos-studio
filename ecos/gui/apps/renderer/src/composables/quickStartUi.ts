@@ -33,4 +33,5 @@ export type QuickStartRunner = (
   onEvent?: (event: QuickStartWorkflowEvent) => void,
   signal?: AbortSignal,
   onNarration?: QuickStartNarration,
+  registerStop?: (stop: () => Promise<void>) => void,
 ) => Promise<QuickStartFlowResult>

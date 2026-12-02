@@ -13,6 +13,7 @@
     <TimingAnalysisPanel
       v-if="visible"
       :overview="overview"
+      :workspace-path="workspacePath"
       :paths-by-corner="pathsByCorner ?? null"
       :run-info="runInfo ?? []"
       :selected-corner="selectedCorner ?? null"
@@ -32,6 +33,7 @@ import TimingAnalysisPanel from './TimingAnalysisPanel.vue'
 defineProps<{
   visible: boolean
   header: string
+  workspacePath?: string
   overview: StaOverviewModel | null
   pathsByCorner?: Array<{ corner: string; paths: StaCriticalPath[] }> | null
   runInfo?: Array<{ id: string; label: string; value: string }>

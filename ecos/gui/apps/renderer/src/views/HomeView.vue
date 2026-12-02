@@ -220,6 +220,7 @@ const {
   flowLogSegments,
 } = useBackendFlowLogs()
 const flowLogView = computed(() => ({
+  workspacePath: currentProject.value?.path,
   activeStepName: flowLogStepName.value,
   contentByKey: flowLogContentByKey.value,
   ensureContent: ensureFlowLogSegmentContentLoaded,

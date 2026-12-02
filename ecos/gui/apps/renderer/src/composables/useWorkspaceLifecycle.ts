@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { clearFrontendSourceDraftsForSession } from '@/components/frontendSourceDraftStore'
 
 export const WORKSPACE_INVALIDATION_SCOPES = [
   'flow',
@@ -128,6 +129,7 @@ function revokeBlobRecord(index: number): void {
 }
 
 function cleanupSession(sessionId: string): void {
+  clearFrontendSourceDraftsForSession(sessionId)
   for (let i = cleanupRecords.length - 1; i >= 0; i -= 1) {
     const record = cleanupRecords[i]
     if (record?.sessionId !== sessionId) continue

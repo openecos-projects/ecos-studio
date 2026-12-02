@@ -685,12 +685,22 @@ describe('ECC CLI RTL import planning', () => {
       return { exitCode: 0, stderr: '', stdout: '' }
     })
     const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
-    await service.mutateProjectManifest(root, {
-      type: 'create',
-      name: 'Demo',
-      designName: 'gcd',
-      rtlImport: { verilog: ['/inputs/design.v'] },
+    const initialize = vi.fn(async (init: () => Promise<void>) => {
+      expect(commands).toEqual([])
+      await init()
+      expect(commands.map(([command]) => command)).toEqual(['init'])
     })
+    await service.mutateProjectManifest(
+      root,
+      {
+        type: 'create',
+        name: 'Demo',
+        designName: 'gcd',
+        rtlImport: { verilog: ['/inputs/design.v'] },
+      },
+      initialize,
+    )
+    expect(initialize).toHaveBeenCalledOnce()
 
     expect(commands).toEqual([
       ['init', root, '--project-name', 'Demo', '--design-name', 'gcd'],

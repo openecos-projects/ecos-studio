@@ -92,8 +92,24 @@ const desktopApi: DesktopApi = {
     getQuickStartResources: () =>
       invokeDesktop(desktopApiIpcChannels.appGetQuickStartResources),
     getQuickStartRoot: () => invokeDesktop(desktopApiIpcChannels.appGetQuickStartRoot),
-    prepareQuickStartProject: (name) =>
-      invokeDesktop(desktopApiIpcChannels.appPrepareQuickStartProject, name),
+    prepareQuickStartProject: (name, attemptToken) =>
+      invokeDesktop(
+        desktopApiIpcChannels.appPrepareQuickStartProject,
+        name,
+        attemptToken,
+      ),
+    finalizeQuickStartProject: (projectRoot, attemptToken) =>
+      invokeDesktop(
+        desktopApiIpcChannels.appFinalizeQuickStartProject,
+        projectRoot,
+        attemptToken,
+      ),
+    cleanupQuickStartProject: (projectRoot, attemptToken) =>
+      invokeDesktop(
+        desktopApiIpcChannels.appCleanupQuickStartProject,
+        projectRoot,
+        attemptToken,
+      ),
   },
   productCommands: {
     execute: (request) =>

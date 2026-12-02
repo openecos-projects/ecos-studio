@@ -5,7 +5,7 @@ import type {
   DesignRuntimeEvent,
   EccRuntimeOperation,
 } from '@ecos-studio/shared'
-import { runQuickStartFlow } from './quickStartFlow'
+import { QuickStartUnsettledFlowError, runQuickStartFlow } from './quickStartFlow'
 
 function operation(state: EccRuntimeOperation['state'] = 'running'): EccRuntimeOperation {
   return {
@@ -52,7 +52,11 @@ function fixture() {
   let listener: (event: DesignRuntimeEvent) => void = () => undefined
   const unsubscribe = vi.fn()
   const waitForOperation = vi.fn(async () => operation('succeeded'))
-  const cancel = vi.fn(async () => operation('cancelled'))
+  const cancel = vi.fn(async () => ({
+    accepted: true,
+    operationId: 'op-1',
+    state: 'running',
+  }))
   const api = {
     runtime: {
       events: {
@@ -171,15 +175,25 @@ describe('Quick Start flow narration', () => {
     expect(unsubscribe).toHaveBeenCalledOnce()
   })
 
-  it('rejects a nonterminal or mismatched wait result', async () => {
+  it('retains the launched operation when waiting fails or yields an invalid response', async () => {
     const { options, waitForOperation } = fixture()
-    waitForOperation.mockResolvedValue(operation('running'))
-    await expect(runQuickStartFlow(options)).rejects.toThrow('terminal')
-    waitForOperation.mockResolvedValue({
-      ...operation('succeeded'),
-      operationId: 'other',
-    })
-    await expect(runQuickStartFlow(options)).rejects.toThrow('terminal')
+    waitForOperation
+      .mockRejectedValueOnce(new Error('ECC wait failed'))
+      .mockResolvedValueOnce(operation('running'))
+      .mockResolvedValueOnce(operation('interrupted'))
+      .mockResolvedValueOnce({ ...operation('succeeded'), operationId: 'other' })
+    for (const message of ['ECC wait failed', 'terminal', 'terminal', 'terminal']) {
+      const result = runQuickStartFlow(options)
+      await expect(result).rejects.toBeInstanceOf(QuickStartUnsettledFlowError)
+      await expect(result).rejects.toThrow(message)
+      await expect(result).rejects.toMatchObject({
+        operation: {
+          workspaceHandle: 'handle-1',
+          workspacePath: '/runs/gcd',
+          operationId: 'op-1',
+        },
+      })
+    }
   })
 
   it('cancels the bound operation and still waits for its terminal result', async () => {
@@ -202,4 +216,58 @@ describe('Quick Start flow narration', () => {
     })
     expect(waitForOperation).toHaveBeenCalledOnce()
   })
+})
+
+it('keeps cancellation and terminal observation active after a receipt write fails', async () => {
+  const { options, waitForOperation, cancel, unsubscribe } = fixture()
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  const controller = new AbortController()
+  let finish!: (value: EccRuntimeOperation) => void
+  waitForOperation.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  try {
+    options.onStarted.mockRejectedValueOnce(new Error('Receipt write failed'))
+    const result = runQuickStartFlow({ ...options, signal: controller.signal })
+    await vi.waitFor(() => expect(warning).toHaveBeenCalledOnce())
+    expect(waitForOperation).toHaveBeenCalledOnce()
+    expect(unsubscribe).not.toHaveBeenCalled()
+    controller.abort()
+    expect(cancel).toHaveBeenCalledOnce()
+    finish(operation('cancelled'))
+    await expect(result).resolves.toMatchObject({ state: 'cancelled' })
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  } finally {
+    warning.mockRestore()
+  }
+})
+
+it('retries a rejected or unaccepted cancellation for the same live operation', async () => {
+  const { options, cancel, waitForOperation } = fixture()
+  let stop!: () => Promise<void>
+  let finish!: (terminal: EccRuntimeOperation) => void
+  waitForOperation.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  cancel.mockRejectedValueOnce(new Error('cancel command failed'))
+  cancel.mockResolvedValueOnce({ accepted: false, operationId: 'op-1', state: 'running' })
+  const flow = runQuickStartFlow({
+    ...options,
+    registerStop: (request) => {
+      stop = request
+    },
+  })
+  await expect(stop()).rejects.toThrow('cancel command failed')
+  await expect(stop()).rejects.toThrow('ECC did not accept')
+  await expect(stop()).resolves.toBeUndefined()
+  expect(cancel).toHaveBeenCalledTimes(3)
+  expect(waitForOperation).toHaveBeenCalledOnce()
+  finish(operation('cancelled'))
+  await expect(flow).resolves.toMatchObject({ state: 'cancelled' })
 })

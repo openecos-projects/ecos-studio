@@ -100,6 +100,26 @@
           </tbody>
         </table>
       </div>
+    </template>
+    <details
+      v-if="auditRows?.length && (!isCommitted || detailsOpen)"
+      class="contract-audit-details"
+    >
+      <summary>{{ t('agentContractAudit', { count: auditRows.length }) }}</summary>
+      <div class="contract-table-shell selectable" tabindex="0">
+        <table class="w-full table-fixed border-collapse text-left text-xs">
+          <tbody>
+            <tr v-for="[key, value] in auditRows" :key="key">
+              <th scope="row" class="w-[38%] py-2 pr-3 align-top font-medium">
+                {{ key }}
+              </th>
+              <td class="py-2 break-all">{{ value }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <template v-if="!isCommitted">
       <p
         v-if="confirmationText"
         class="selectable text-xs leading-5 whitespace-pre-line text-(--text-primary)"
@@ -113,6 +133,9 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from '@/i18n'
+
+const { t } = useI18n()
 
 const SUMMARY_KEYS = [
   'Target workspace',
@@ -131,6 +154,7 @@ const props = withDefaults(
     confirmationText?: string
     executionState: string
     rows: [string, string][]
+    auditRows?: [string, string][]
     summary?: string
     title: string
   }>(),
@@ -296,6 +320,17 @@ function summarizeValue(value: string): string {
   top: 0;
   z-index: 1;
   background: var(--bg-primary);
+}
+
+.contract-audit-details {
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.contract-audit-details summary {
+  cursor: pointer;
+  padding-block: 0.25rem;
 }
 
 @media (max-width: 420px) {

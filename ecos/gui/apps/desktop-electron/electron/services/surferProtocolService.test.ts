@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { runInNewContext } from 'node:vm'
 import {
   resolveSurferAssetsPath,
   SurferProtocolService,
@@ -113,6 +114,172 @@ describe('SurferProtocolService', () => {
     expect(text).not.toContain('register_message_listener();')
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it.each([true, false])(
+    'waits for waveform activation and ignores superseded loads (get_state: %s)',
+    async (usesState) => {
+      const harness = createProtocolHarness()
+      const service = new SurferProtocolService({
+        projectScopeProvider: { requestProjectPathAccess: async (path) => path },
+        surferAssetsPath: await createSurferAssets(),
+      })
+      service.register(harness.protocol)
+      const html = await (await harness.request(surferViewerUrl())).text()
+      const script = html.slice(
+        html.lastIndexOf('<script>') + '<script>'.length,
+        html.lastIndexOf('</script>'),
+      )
+      expect(script).toBeDefined()
+
+      const postMessage = vi.fn()
+      const inject = vi.fn()
+      const requests = new Map<string, Promise<unknown>>()
+      const fetch = vi.fn((url: string) => requests.get(url))
+      let dispatch!: (event: { data: unknown }) => void
+      const frame = {
+        parent: { postMessage },
+        inject_message: inject,
+        fetch,
+        setTimeout,
+        clearTimeout,
+        addEventListener: (_event: string, handler: typeof dispatch) => {
+          dispatch = handler
+        },
+      }
+      let activeUrl = 'previous'
+      let wavesLoaded = false
+      const surferModule = {
+        waves_loaded: vi.fn(() => wavesLoaded),
+        ...(usesState ? { get_state: () => ({ url: activeUrl }) } : {}),
+      }
+      vi.useFakeTimers()
+      try {
+        frame.setTimeout = setTimeout
+        frame.clearTimeout = clearTimeout
+        runInNewContext(
+          script!.replace("import('./surfer.js')", 'Promise.resolve(surferModule)'),
+          {
+            window: frame,
+            surferModule,
+          },
+        )
+        const events = () =>
+          postMessage.mock.calls
+            .map(([message]) => message)
+            .filter((message) => message.command !== 'SurferReady')
+        const launch = async (loadId: string, url: string) => {
+          let resolveFetch!: (response: unknown) => void
+          requests.set(
+            url,
+            new Promise((resolve) => {
+              resolveFetch = resolve
+            }),
+          )
+          dispatch({ data: { command: 'LoadUrl', loadId, url, initialScope: 'top' } })
+          await vi.advanceTimersByTimeAsync(0)
+          const response = frame.fetch(url)
+          return { response, resolveFetch }
+        }
+        const a1 = await launch('A#1', 'ecos-surfer://viewer/wave/a?token=first')
+        if (!usesState) {
+          a1.resolveFetch({ ok: true })
+          await a1.response
+          wavesLoaded = true
+          await vi.advanceTimersByTimeAsync(25)
+          expect(events()).toEqual([
+            expect.objectContaining({ command: 'SurferWaveformLoaded', loadId: 'A#1' }),
+          ])
+          dispatch({
+            data: {
+              command: 'LoadUrl',
+              loadId: 'B#2',
+              url: 'ecos-surfer://viewer/wave/b?token=second',
+            },
+          })
+          await vi.advanceTimersByTimeAsync(0)
+          wavesLoaded = false
+          dispatch({
+            data: {
+              command: 'LoadUrl',
+              loadId: 'C#3',
+              url: 'ecos-surfer://viewer/wave/c?token=third',
+            },
+          })
+          await vi.advanceTimersByTimeAsync(25)
+          // The unlabelled flag could now change because B finishes.
+          wavesLoaded = true
+          await vi.advanceTimersByTimeAsync(100)
+          expect(events().slice(1)).toEqual([
+            expect.objectContaining({ command: 'SurferReloadRequired', loadId: 'B#2' }),
+            expect.objectContaining({ command: 'SurferReloadRequired', loadId: 'C#3' }),
+          ])
+          expect(
+            inject.mock.calls.filter(
+              ([message]) => JSON.parse(message).LoadWaveformFileFromUrl,
+            ),
+          ).toHaveLength(1)
+          return
+        }
+        const b2 = await launch('B#2', 'ecos-surfer://viewer/wave/b?token=second')
+        const currentUrl = 'ecos-surfer://viewer/wave/a?token=third'
+        const a3 = await launch('A#3', currentUrl)
+        a1.resolveFetch({ ok: true })
+        b2.resolveFetch({ ok: false, status: 404 })
+        let finishBody!: (result: { done: boolean }) => void
+        const originalResponse = {
+          ok: true,
+          clone: () => ({
+            body: {
+              getReader: () => ({
+                read: () =>
+                  new Promise((resolve) => {
+                    finishBody = resolve
+                  }),
+                releaseLock: vi.fn(),
+              }),
+            },
+          }),
+        }
+        a3.resolveFetch(originalResponse)
+        await expect(a3.response).resolves.toBe(originalResponse)
+        await vi.advanceTimersByTimeAsync(100)
+        expect(events()).toEqual([])
+        expect(inject).toHaveBeenCalledTimes(3)
+
+        finishBody({ done: true })
+        await vi.advanceTimersByTimeAsync(100)
+        expect(events()).toEqual([])
+        expect(inject).toHaveBeenCalledTimes(3)
+        activeUrl = 'ecos-surfer://viewer/wave/b?token=second'
+        wavesLoaded = true
+        await vi.advanceTimersByTimeAsync(25)
+        expect(events()).toEqual([])
+        await vi.advanceTimersByTimeAsync(100)
+        expect(events()).toEqual([])
+        activeUrl = currentUrl
+        await vi.advanceTimersByTimeAsync(25)
+        expect(events()).toEqual([
+          expect.objectContaining({
+            command: 'SurferWaveformLoaded',
+            loadId: 'A#3',
+          }),
+        ])
+        expect(
+          inject.mock.calls.slice(3).map(([message]) => JSON.parse(message)),
+        ).toEqual([
+          { SetActiveScope: { strs: ['top'] } },
+          { AddScope: { strs: ['top'] } },
+        ])
+
+        const failure = await launch('C#4', 'ecos-surfer://viewer/wave/c?token=fourth')
+        failure.resolveFetch({ ok: false, status: 404 })
+        await failure.response
+        expect(events().at(-1)).toMatchObject({ command: 'SurferError', loadId: 'C#4' })
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
 
   it('serves local Surfer static assets from the configured asset directory', async () => {
     const surferAssetsPath = await createSurferAssets()

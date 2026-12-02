@@ -43,9 +43,11 @@ describe('workspace navigation context', () => {
 
   it('passes a workspace wizard request through the app shell', () => {
     requestWorkspaceWizard({
-      directory: '/work/demo/ws_0002',
-      managedWorkspaceRoot: '/work/demo',
-      lockWorkspaceDirectory: true,
+      initialConfig: {
+        directory: '/work/demo/ws_0002',
+        managedWorkspaceRoot: '/work/demo',
+        lockWorkspaceDirectory: true,
+      },
     })
 
     expect(consumeWorkspaceWizardRequest()).toEqual({

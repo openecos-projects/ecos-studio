@@ -511,6 +511,21 @@ export function useWorkspace() {
       }
     })
 
+  const restoreActiveWorkspaceFileScope = (): Promise<void> =>
+    enqueueProjectRootMutation(async () => {
+      const workspacePath = currentProject.value?.path
+      if (!workspacePath) return
+      try {
+        const api = getDesktopApi()
+        await api.workspace.registerProjectRoot(workspacePath)
+        activeProjectRootOwner = null
+        const context = await resolveProjectRouteContextForWorkspace(workspacePath)
+        if (context) await api.workspace.registerProjectReadRoot(context.projectRoot)
+      } catch (error) {
+        console.warn('Failed to restore the active Workspace file scope.', error)
+      }
+    })
+
   const rollbackCurrentProjectPath = (owner: number): Promise<void> =>
     enqueueCurrentProjectPathMutation(async () => {
       if (activeCurrentProjectPathOwner !== owner) return
@@ -1344,29 +1359,6 @@ export function useWorkspace() {
           await finalizeReplacement()
         }
 
-        if (options.shouldActivate && !options.shouldActivate()) {
-          if (
-            !(await addToRecent({
-              id: canonicalProjectRoot,
-              name: workspaceNameFromPath(canonicalProjectRoot),
-              path: canonicalProjectRoot,
-              designTool,
-              lastOpened: new Date(),
-            }))
-          ) {
-            throw new Error('Workspace creation did not finish application registration.')
-          }
-          await completeWorkspaceCreation()
-          candidateCreationCompleted = true
-          showToast({
-            severity: 'success',
-            summary: 'Workspace Created',
-            detail: 'The new Workspace is available in Project Management.',
-            life: 5000,
-          })
-          return true
-        }
-
         const createdProject: Project = {
           id: canonicalProjectRoot,
           name: workspaceNameFromPath(canonicalProjectRoot),
@@ -1379,6 +1371,17 @@ export function useWorkspace() {
           throw new Error('Workspace creation did not finish application registration.')
         }
         await completeWorkspaceCreation()
+
+        if (options.shouldActivate && !options.shouldActivate()) {
+          candidateCreationCompleted = true
+          showToast({
+            severity: 'success',
+            summary: 'Workspace Created',
+            detail: 'The new Workspace is available in Project Management.',
+            life: 5000,
+          })
+          return true
+        }
 
         const createdSession = workspaceLifecycle.beginSession({
           projectRoot: canonicalProjectRoot,
@@ -2244,6 +2247,7 @@ export function useWorkspace() {
     importProject,
     closeProject,
     snapshotCurrentProject,
+    restoreActiveWorkspaceFileScope,
     updateWindowTitle,
     runtimeEventClient,
     runtimeEvents,

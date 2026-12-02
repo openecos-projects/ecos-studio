@@ -22,6 +22,7 @@
       retry.
     </p>
     <TimingAnalysisPanel
+      :workspace-path="workspacePath"
       :overview="summaryLoading ? null : displayedOverview"
       :paths-by-corner="pathsByCorner"
       :selected-corner="selectedCorner"
@@ -85,6 +86,7 @@
         <TimingCriticalPaths
           v-else
           :critical-paths="fullIssuesModel"
+          :workspace-path="workspacePath"
           :focus-path="workspacePath ? focusTimingPath : undefined"
         />
       </template>

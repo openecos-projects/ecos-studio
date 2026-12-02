@@ -71,6 +71,7 @@ import type {
   ProjectRuntimeProcessEntry,
 } from '@ecos-studio/shared'
 import { assertWorkspaceCreateMaxFanout, eccFlowStepKey } from '@ecos-studio/shared'
+import type { ProjectInitializer } from '../projectManifestService'
 import { electronLogger } from '../logger'
 import { isPathWithinRoot } from '../pathScope'
 import { normalizeWorkspacePath } from '../workspacePath'
@@ -355,6 +356,7 @@ export class EccCliRuntimeService {
   async mutateProjectManifest(
     projectRoot: string,
     mutation: ProjectManifestMutation | Record<string, unknown>,
+    initialize?: ProjectInitializer,
   ): Promise<EccProjectManifest> {
     await this.ensureContract()
     const root = resolve(projectRoot)
@@ -362,7 +364,11 @@ export class EccCliRuntimeService {
     const requested = mutation as Record<string, unknown>
     const type = requireString(requested.type)
     if (type === 'create') {
-      await this.cli.run(projectManifestCreateArgs(root, requested))
+      const init = async () => {
+        await this.cli.run(projectManifestCreateArgs(root, requested))
+      }
+      if (initialize) await initialize(init)
+      else await init()
       const rtlImport = rtlImportArgs(root, rtlImportSelection(requested.rtlImport))
       if (rtlImport) await this.cli.run(rtlImport, { cwd: root })
     } else {

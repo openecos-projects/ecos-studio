@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compileSafeRegex } from './safeRegex'
+import { compileSafeRegex, validateTerminalFindRegex } from './safeRegex'
 
 describe('safe log regex', () => {
   it.each([
@@ -55,5 +55,35 @@ describe('safe log regex', () => {
       expect(performance.now() - started).toBeLessThan(20)
       expect(match).toBe(false)
     },
+  )
+})
+
+describe('terminal Find regex', () => {
+  it.each([
+    '.*',
+    '.+',
+    'a+',
+    'a*',
+    'a{1,}',
+    'a{1,100}',
+    'a{33}',
+    'a{32}'.repeat(4) + 'b',
+  ])('rejects %s above the native search bounds', (pattern) =>
+    expect(validateTerminalFindRegex(pattern)).toEqual({
+      ok: false,
+      reason: 'terminalBounds',
+    }),
+  )
+
+  it.each(['(a+)+$', '(a{1,4}){1,4}'])('rejects nested repetition in %s', (pattern) => {
+    expect(validateTerminalFindRegex(pattern)).toEqual({
+      ok: false,
+      reason: 'complexity',
+    })
+  })
+
+  it.each(['err|warn', 'step_[0-9]{1,4}', 'M[1-6]', 'a{32}'.repeat(4)])(
+    'accepts bounded %s',
+    (pattern) => expect(validateTerminalFindRegex(pattern)).toEqual({ ok: true }),
   )
 })
