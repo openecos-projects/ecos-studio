@@ -83,6 +83,53 @@ impl ChipViewDb {
     }
 }
 
+impl ChipViewDb {
+    /// Lists layer IDs that have live shapes, including snapshots without layer metadata.
+    pub fn live_layer_ids(&self) -> impl Iterator<Item = u16> + '_ {
+        self.layer_index.by_layer.keys().copied()
+    }
+
+    /// Returns up to `limit` intersecting live records. Build the lazy spatial
+    /// index on a worker thread when calling this on large snapshots.
+    pub fn query_layer_intersect_bounded(
+        &self,
+        layer: u16,
+        bbox: Rect32,
+        limit: usize,
+    ) -> impl Iterator<Item = &ShapeRecord> {
+        let shapes = self.snapshot.shapes();
+        let viewport = rect_envelope(bbox);
+        let coverage = (limit > 0)
+            .then(|| {
+                self.layer_index
+                    .layer_bboxes
+                    .locate_in_envelope_intersecting(viewport)
+                    .find(|entry| entry.layer_id == layer)
+            })
+            .flatten();
+        let covers_layer = coverage.is_some_and(|entry| {
+            let lower = entry.envelope.lower();
+            let upper = entry.envelope.upper();
+            bbox.lx <= lower[0] && bbox.ly <= lower[1] && bbox.hx >= upper[0] && bbox.hy >= upper[1]
+        });
+        let whole_layer = covers_layer.then(|| &self.layer_index.by_layer[&layer]);
+        let partial_layer = coverage
+            .filter(|_| !covers_layer)
+            .and_then(|_| self.layer_index.spatial_tree(shapes, layer));
+        whole_layer
+            .into_iter()
+            .flat_map(|indices| indices.iter().copied())
+            .chain(
+                partial_layer
+                    .into_iter()
+                    .flat_map(move |tree| tree.locate_in_envelope_intersecting(viewport))
+                    .map(|entry| entry.index),
+            )
+            .take(limit)
+            .map(|index| &shapes[index])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

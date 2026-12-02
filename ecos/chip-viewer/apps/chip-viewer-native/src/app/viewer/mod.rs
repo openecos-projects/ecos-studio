@@ -1,4 +1,6 @@
+pub(super) mod ipc_bridge;
 mod layers;
+pub(super) mod layout_diff;
 mod macro_edits;
 pub(super) mod macro_history;
 pub(super) mod macro_review;
@@ -33,7 +35,7 @@ impl LoadedViewer {
         edit_command_dir: Option<PathBuf>,
         edit_result_dir: Option<PathBuf>,
         macro_staging_path: Option<PathBuf>,
-        analysis_paths: analysis_loader::AnalysisPaths,
+        mut analysis_paths: analysis_loader::AnalysisPaths,
         target_format: wgpu::TextureFormat,
         render_mode: crate::RenderMode,
     ) -> Self {
@@ -129,6 +131,9 @@ impl LoadedViewer {
             Arc::clone(&unrouted_net_guides),
         );
         Self {
+            snapshot_epoch: 1,
+            layout_diff: Default::default(),
+            explicit_timing_feature: None,
             color_theme,
             start_time: Instant::now(),
             db,
@@ -705,6 +710,7 @@ impl LoadedViewer {
     }
 
     fn sidebar_sections(&mut self, ui: &mut egui::Ui) {
+        self.diff_section(ui);
         let section_heights = sidebar_section_heights(ui.available_height());
         let available_width = ui.available_width();
 
@@ -1687,7 +1693,11 @@ impl LoadedViewer {
             .input(|input| input.pointer.press_origin())
             .is_some_and(|pos| canvas.contains(pos));
 
-        let Some(world) = self.stats.bbox else {
+        let Some(world) = self
+            .stats
+            .bbox
+            .or_else(|| self.layout_diff.baseline_bounds())
+        else {
             painter.text(
                 canvas.center(),
                 egui::Align2::CENTER_CENTER,
@@ -1895,7 +1905,9 @@ impl LoadedViewer {
             self.should_use_view_tiles(viewport, world, canvas, pixels_per_point, camera_activity);
         // This also participates in SceneKey compatibility, so it must not
         // change when the camera switches between overview and exact paths.
-        let cache_cpu_overlays = !self.is_gpu_active()
+        let dim_layout = self.dims_layout_geometry();
+        let cache_cpu_overlays = !dim_layout
+            && !self.is_gpu_active()
             && self.net_selection.flylines.is_empty()
             && self.active_world_heatmap().is_none();
         let hover_world_point = ui
@@ -2342,6 +2354,7 @@ impl LoadedViewer {
         if !is_interacting {
             self.queue_selected_pin_label(world, canvas);
         }
+        self.paint_diff_dimming(&painter, canvas);
         // The heatmap is an overlay: paint it after the geometry (and after
         // the view-tile overview branch) so rows / obstructions / instances
         // stacked over the whole die do not hide the density map. Skipping it
@@ -2384,7 +2397,8 @@ impl LoadedViewer {
             drawn += overlay_count;
         } else {
             let pan_preview = self.active_heatmap.as_ref().and_then(|heatmap| {
-                if composition.is_some()
+                if dim_layout
+                    || composition.is_some()
                     || self.analysis_tab != AnalysisTab::Map
                     || !self.glow_rendering
                     || !(is_pan_interacting || (cpu_scene_pending && cpu_scene_visible))
@@ -2437,6 +2451,8 @@ impl LoadedViewer {
         };
         let label_resolve_duration =
             label_resolve_started.map_or(Duration::ZERO, |start| start.elapsed());
+        self.paint_layout_diff(ui, &painter, canvas, world, viewport);
+
         let mut label_paint_duration = Duration::ZERO;
         if !is_interacting {
             let label_paint_start = collect_stats.then(Instant::now);
@@ -3960,9 +3976,14 @@ impl LoadedViewer {
             self.pan_drag.reset();
             self.selected = focus.select_shape_id;
 
+            if focus.transition == FocusTransition::AnimatedWithHistory {
+                self.record_camera(world, canvas);
+            }
             self.record_focus_target(world, canvas, zoom, pan);
             match focus.transition {
-                FocusTransition::Animated => self.animate_camera(ctx, zoom, pan),
+                FocusTransition::Animated | FocusTransition::AnimatedWithHistory => {
+                    self.animate_camera(ctx, zoom, pan)
+                }
                 FocusTransition::Immediate => {
                     self.focus_animation = None;
                     (self.zoom, self.pan) = (zoom, pan);
@@ -5203,9 +5224,30 @@ impl LoadedViewer {
         start_drawing_category_data(Arc::clone(&db), Arc::clone(&counts), Arc::clone(&guides));
         self.layers = layer_ui_states_from_summaries(layer_catalog, &visibility, self.color_theme);
         self.gpu_3d_worker.reset();
+        if self.db.snapshot().manifest().path != db.snapshot().manifest().path {
+            self.pending_focus = None;
+            self.focus_animation = None;
+            self.navigation.cancel_pending_focus();
+            self.selected_map_item = None;
+            self.previous_map_item = None;
+            self.selected_map_bbox = None;
+            self.map_item_error = None;
+            self.reset_report_selections_for_manifest();
+        }
         self.db = db;
+        self.snapshot_epoch += 1;
+        self.invalidate_diff_snapshot();
         self.net_selection = NetSelection::default();
+        let graph_open = self.clock_tree.as_ref().is_some_and(|tree| tree.is_open());
+        self.clock_tree = crate::clock_tree::ClockTreePanel::new(Arc::clone(&self.db));
+        if let Some(tree) = self.clock_tree.as_mut().filter(|_| graph_open) {
+            tree.open_graph();
+        }
         self.refresh_display_data();
+        if self.clock_tree.is_none() && self.analysis_tab == AnalysisTab::ClockTree {
+            self.analysis_tab = self.default_analysis_tab();
+            self.analysis_tab_user_selected = false;
+        }
         self.gpu_tile_worker = GpuTileWorker::new(std::sync::Arc::clone(&self.db));
         let guide_db = std::sync::Arc::clone(&self.db);
         if let Err(err) = thread::Builder::new()
@@ -5641,15 +5683,14 @@ impl LoadedViewer {
     }
 
     fn drc_detail_overlay(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
-        let Some(selected_id) = self.selected_drc else {
+        let (Some(selected_id), Some(overlay)) = (self.selected_drc, &self.drc_overlay) else {
             return;
         };
-        let Some(violation) = self.drc_overlay.as_ref().and_then(|overlay| {
-            overlay
-                .violations
-                .iter()
-                .find(|item| item.id == selected_id)
-        }) else {
+        let Some(violation) = overlay
+            .violations
+            .iter()
+            .find(|item| item.id == selected_id)
+        else {
             self.selected_drc = None;
             return;
         };
@@ -5714,15 +5755,15 @@ impl LoadedViewer {
     }
 
     fn antenna_detail_overlay(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
-        let Some(selected_id) = self.selected_antenna else {
+        let (Some(selected_id), Some(overlay)) = (self.selected_antenna, &self.antenna_overlay)
+        else {
             return;
         };
-        let Some(violation) = self.antenna_overlay.as_ref().and_then(|overlay| {
-            overlay
-                .violations
-                .iter()
-                .find(|item| item.id == selected_id)
-        }) else {
+        let Some(violation) = overlay
+            .violations
+            .iter()
+            .find(|item| item.id == selected_id)
+        else {
             self.selected_antenna = None;
             return;
         };

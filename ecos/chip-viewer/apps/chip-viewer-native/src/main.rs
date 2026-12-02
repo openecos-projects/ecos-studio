@@ -9,6 +9,7 @@ mod clock_tree;
 mod controls3d;
 mod geometry_maps;
 mod instance_visibility;
+mod ipc;
 mod ir_drop;
 #[path = "macros/macro_flylines.rs"]
 mod macro_flylines;
@@ -59,6 +60,17 @@ pub enum RenderMode {
 struct Args {
     #[arg(long)]
     manifest: PathBuf,
+    /// Studio-owned TCP port on 127.0.0.1 for view and edit sessions.
+    #[arg(long)]
+    ipc_port: Option<u16>,
+
+    /// Session token echoed in the Studio IPC hello event.
+    #[arg(long)]
+    ipc_token: Option<String>,
+
+    /// Read-only baseline geometry manifest for the 2D layout diff.
+    #[arg(long)]
+    compare_manifest: Option<PathBuf>,
 
     #[arg(long, value_enum, default_value = "dark")]
     theme: app::UiTheme,
@@ -626,7 +638,9 @@ fn main() -> Result<()> {
                         .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
                     actual_render_mode,
                 )
-                .with_theme(args.theme),
+                .with_theme(args.theme)
+                .with_studio_ipc(args.ipc_port, args.ipc_token, &_cc.egui_ctx)
+                .with_compare_manifest(args.compare_manifest),
             ))
         }),
     );
@@ -712,6 +726,40 @@ mod tests {
             app::UiTheme::Light
         );
         assert!(Args::try_parse_from(args.into_iter().chain(["--theme", "blue"])).is_err());
+    }
+
+    #[test]
+    fn studio_and_comparison_flags_are_optional() {
+        let standalone = ["chip-viewer-native", "--manifest", "geometry.manifest"];
+        let args = Args::try_parse_from(standalone).unwrap();
+        assert_eq!(
+            (args.ipc_port, args.ipc_token, args.compare_manifest),
+            (None, None, None)
+        );
+        let args = Args::try_parse_from(standalone.into_iter().chain([
+            "--ipc-port",
+            "45000",
+            "--ipc-token",
+            "session",
+            "--compare-manifest",
+            "baseline/geometry.manifest",
+        ]))
+        .unwrap();
+        assert_eq!(
+            (
+                args.ipc_port,
+                args.ipc_token.as_deref(),
+                args.compare_manifest
+            ),
+            (
+                Some(45000),
+                Some("session"),
+                Some("baseline/geometry.manifest".into())
+            )
+        );
+        assert!(
+            Args::try_parse_from(standalone.into_iter().chain(["--ipc-port", "65536"])).is_err()
+        );
     }
 
     #[test]

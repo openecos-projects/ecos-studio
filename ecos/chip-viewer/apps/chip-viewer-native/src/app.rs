@@ -205,6 +205,8 @@ impl ChipViewerApp {
                 target_format,
                 render_mode,
             }),
+            ipc: None,
+            compare_manifest: None,
             theme_initialized: false,
             ui_theme: UiTheme::default(),
             panels: viewer::SidePanels::default(),
@@ -296,7 +298,7 @@ impl ChipViewerApp {
                         loading.target_format,
                         loading.render_mode,
                     );
-                    loaded.attach_timing_feature_dir(loading.sta_feature_dir.clone());
+                    loaded.configure_timing_feature_dir(loading.sta_feature_dir.take());
                     Some(ViewerState::Loaded(loaded))
                 }
                 Ok(Err(err)) => Some(ViewerState::Error(err)),
