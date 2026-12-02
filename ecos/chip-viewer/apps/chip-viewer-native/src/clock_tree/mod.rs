@@ -178,6 +178,13 @@ impl ClockTreePanel {
         self.open
     }
 
+    #[cfg(test)]
+    pub(crate) fn uses_database(&self, db: &Arc<ChipViewDb>) -> bool {
+        self.db
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, db))
+    }
+
     pub(crate) fn selection_key(&self) -> ClockTreeSelection {
         ClockTreeSelection {
             clock: self.clock,

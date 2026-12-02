@@ -73,6 +73,7 @@ pub(super) fn session_action_progress_title(
 
 impl eframe::App for ChipViewerApp {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.close_studio_ipc();
         if let ViewerState::Loaded(loaded) = &self.state {
             if let Some(gl) = gl {
                 loaded.heatmap_composition.destroy(gl);
@@ -92,8 +93,13 @@ impl eframe::App for ChipViewerApp {
             self.startup_focus_requested = true;
         }
         self.poll_loading();
+        self.start_cli_comparison(ctx);
+        self.poll_studio_commands(ctx);
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         let mut close_after_session_action = false;
+        let mut reload_result = None;
+        let mut compare_result = None;
+        let snapshot_updating = self.snapshot_updating_message().is_some();
         if let ViewerState::Loaded(loaded) = &mut self.state {
             loaded.glow_rendering = _frame.gl().is_some();
             if loaded.glow_renderer.is_none() {
@@ -103,17 +109,21 @@ impl eframe::App for ChipViewerApp {
                 });
             }
             loaded.previous_native_cpu_ms = _frame.info().cpu_usage.unwrap_or_default() * 1000.0;
-            loaded.poll_analysis(ctx);
-            loaded.poll_map(ctx);
-            loaded.poll_timing(ctx);
             loaded.poll_edit_result();
             loaded.poll_session_action_progress();
             close_after_session_action = loaded.poll_session_action_result();
-            if loaded.poll_reload() {
-                close_after_session_action = true;
-            }
+            // Apply a completed reload before consuming analysis results for the frame.
+            let reload = loaded.poll_reload();
+            close_after_session_action |= reload.close_window;
+            reload_result = reload.refresh;
+            loaded.poll_analysis(ctx);
+            loaded.poll_map(ctx);
+            loaded.poll_timing(ctx);
+            compare_result = loaded.poll_diff(ctx);
             loaded.poll_search(ctx);
-            loaded.poll_external_snapshot_refresh();
+            if !snapshot_updating {
+                loaded.poll_external_snapshot_refresh();
+            }
             if close_requested && loaded.should_intercept_unsaved_close() {
                 loaded.close_confirmation_visible = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -132,6 +142,7 @@ impl eframe::App for ChipViewerApp {
         } else if matches!(self.state, ViewerState::Loading(_)) {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
+        self.complete_studio_operations(reload_result, compare_result);
         if let Some(duration_ms) = std::env::var(PERF_BENCHMARK_MS_ENV)
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
@@ -142,6 +153,7 @@ impl eframe::App for ChipViewerApp {
             }
         }
         egui::TopBottomPanel::top("chip_viewer_header").show(ctx, |ui| {
+            self.studio_updating_banner(ui);
             ui.horizontal_wrapped(|ui| {
                 let loaded = match &mut self.state {
                     ViewerState::Loaded(loaded) => Some(loaded),
@@ -165,6 +177,7 @@ impl eframe::App for ChipViewerApp {
                         loaded.handle_search_shortcut(ui);
                         self.panels.right_collapsed = !loaded.focus_query_input;
                     }
+                    loaded.diff_badge(ui);
                     loaded.navigation_toolbar(ui);
                     loaded.screenshot_button(ui);
                     loaded.screenshot.status_ui(ui);
@@ -258,5 +271,6 @@ impl eframe::App for ChipViewerApp {
         if let ViewerState::Loaded(loaded) = &mut self.state {
             loaded.previous_ui_update_ms = update_started.elapsed().as_secs_f32() * 1000.0;
         }
+        self.publish_studio_events();
     }
 }

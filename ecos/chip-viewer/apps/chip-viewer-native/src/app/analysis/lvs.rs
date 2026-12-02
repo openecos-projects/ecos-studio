@@ -109,6 +109,22 @@ impl LvsAnalysis {
         self.connectivity.len() + self.entities.len() + self.groups.len()
     }
 
+    pub(super) fn data_path(&self) -> &Path {
+        &self.data_path
+    }
+
+    pub(super) fn group_key(&self, index: usize) -> Option<(String, String)> {
+        // Fault records are grouped by violation type and net in both report formats.
+        let group = self.groups.get(index)?;
+        Some((group.violation_type.clone(), group.net.clone()))
+    }
+
+    pub(super) fn find_group(&self, (violation_type, net): &(String, String)) -> Option<usize> {
+        self.groups
+            .iter()
+            .position(|group| group.violation_type == *violation_type && group.net == *net)
+    }
+
     pub(super) fn selected_shape_rects(&self, selected_group: Option<usize>) -> Option<&[Rect32]> {
         let group = self.groups.get(selected_group?)?;
         (!group.shapes.is_empty()).then_some(group.shapes.as_slice())
