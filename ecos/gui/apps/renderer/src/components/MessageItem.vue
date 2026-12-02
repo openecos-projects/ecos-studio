@@ -47,8 +47,8 @@
         <button
           type="button"
           class="info-report-header-fs-btn info-report-header-fs-btn--sm shrink-0"
-          title="查阅"
-          aria-label="查阅"
+          :title="t('inspect')"
+          :aria-label="t('inspect')"
           @click.stop="openImageLightbox(message.mapData.title, mapImageUrl)"
         >
           <i class="ri-fullscreen-fill"></i>
@@ -176,8 +176,8 @@
           v-if="showFullscreenReportButton"
           type="button"
           class="info-report-header-fs-btn"
-          title="查阅"
-          aria-label="查阅"
+          :title="t('inspect')"
+          :aria-label="t('inspect')"
           @click.stop="openHeaderReportLightbox"
         >
           <i class="ri-fullscreen-fill"></i>
@@ -325,8 +325,8 @@
           <button
             type="button"
             class="image-fs-overlay-btn"
-            title="查阅"
-            aria-label="查阅"
+            :title="t('inspect')"
+            :aria-label="t('inspect')"
             @click.stop="
               openImageLightbox(message.image.label || 'Image', message.image.url)
             "
@@ -369,16 +369,15 @@
               <i class="ri-error-warning-line"></i>
             </span>
             <div>
-              <strong>Quick Start 未启动</strong>
-              <span>资源预检失败</span>
+              <strong>{{ t('quickStartNotStarted') }}</strong>
+              <span>{{ t('preflightFailed') }}</span>
             </div>
           </header>
           <p class="quick-start-preflight-error__detail">
             {{ quickStartPreflightDetail }}
           </p>
           <p class="quick-start-preflight-error__hint">
-            请在 Resource Management 中确认 PDK 和 MPC 已安装且 Ready，然后重新点击 Quick
-            Start。
+            {{ t('quickStartPreflightHint') }}
           </p>
         </section>
 
@@ -411,6 +410,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed, ref } from 'vue'
 import MarkdownIt from 'markdown-it'
 import type { Message } from '../types'
@@ -421,6 +421,8 @@ import ChatArtifactLightbox from './ChatArtifactLightbox.vue'
 import { sanitizeHtml } from '@/utils/sanitizeHtml'
 import { readProjectBlobUrl } from '@/utils/projectFiles'
 import { useWorkspaceLifecycle } from '@/composables/useWorkspaceLifecycle'
+
+const { t } = useI18n()
 
 const props = defineProps<{ message: Message }>()
 

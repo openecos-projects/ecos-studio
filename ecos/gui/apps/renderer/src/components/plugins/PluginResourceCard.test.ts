@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { InstallProgress, ResourceItem } from '@/api/plugin'
 import { resourceToRow } from '@/views/pluginToolsRows'
@@ -75,6 +75,89 @@ describe('PluginResourceCard', () => {
     const error = mountCard({ status: 'error', error: 'boom' })
     expect(error.find('.status-pill').classes()).toContain('error')
     expect(error.find('.status-pill').attributes('title')).toBe('boom')
+  })
+
+  it('shows and copies verbatim download diagnostics behind a concise summary', async () => {
+    const error =
+      'Failed to download https://example.com/asset.tar: HTTP 503\nCNB timed out'
+    const writeText = vi.fn(async () => undefined)
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    const wrapper = mountCard({ status: 'error', error })
+    try {
+      expect(wrapper.get('.plugin-card-description').text()).toBe('Connection timeout')
+      expect(wrapper.find('pre').exists()).toBe(false)
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Details')!
+        .trigger('click')
+      expect(wrapper.get('pre').element.textContent).toBe(error)
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Copy')!
+        .trigger('click')
+      await flushPromises()
+      expect(writeText).toHaveBeenCalledWith(error)
+      expect(wrapper.text()).toContain('Copied')
+    } finally {
+      wrapper.unmount()
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+    const local = mountCard({
+      status: 'missing',
+      source: 'local',
+      error: 'Installed resource path is missing',
+    })
+    expect(local.text()).not.toContain('Retry with CNB')
+    local.unmount()
+  })
+
+  it('offers CNB only for the selected mirrored release and labels partial sizes', async () => {
+    const wrapper = mountCard({
+      id: 'pdk:ics55',
+      type: 'pdk',
+      name: 'ics55',
+      display_name: 'ICS55',
+      status: 'error',
+      error: 'Failed to download https://example.com/ics55.tar: HTTP 503',
+      available_versions: ['2.0.0', '1.0.0'],
+      available_version_sizes: { '2.0.0': 30 * 1024 ** 2, '1.0.0': 60 * 1024 ** 2 },
+      partial_size_versions: ['2.0.0'],
+      mirror_available_versions: ['1.0.0'],
+    })
+    expect(wrapper.get('.plugin-card-title small').text()).toBe('≥ 30.00 MB')
+    expect(wrapper.text()).not.toContain('Retry with CNB')
+    await wrapper.get('select').setValue('1.0.0')
+    expect(wrapper.get('.plugin-card-title small').text()).toBe('60.00 MB')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Retry with CNB')!
+      .trigger('click')
+    expect(wrapper.emitted('retryWithCnb')).toEqual([['1.0.0']])
+    wrapper.unmount()
+  })
+
+  it('offers a plain Retry for the mirrorless built-in MPC archive', async () => {
+    const wrapper = mountCard({
+      id: 'mpc:mpc-frame',
+      type: 'mpc',
+      name: 'mpc-frame',
+      display_name: 'MPC Frame',
+      has_mirror: false,
+      status: 'error',
+      error: 'Failed to download https://example.com/mpc-frame.tar: HTTP 503',
+    })
+    expect(wrapper.text()).not.toContain('Retry with CNB')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Retry')!
+      .trigger('click')
+    expect(wrapper.emitted('action')).toEqual([['retry']])
+    wrapper.unmount()
   })
 
   it('emits the primary action id when its labeled button is clicked', async () => {

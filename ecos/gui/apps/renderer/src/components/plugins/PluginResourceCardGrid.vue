@@ -2,7 +2,7 @@
   <div class="resource-card-scroll">
     <div v-if="loading" class="resource-loading">
       <i class="ri-loader-4-line spin" aria-hidden="true"></i>
-      Loading resources...
+      {{ t('loadingResources') }}
     </div>
 
     <template v-else>
@@ -14,17 +14,18 @@
           :importing="importingIds.has(row.id)"
           @action="emit('action', row, $event)"
           @install-version="emit('installVersion', row, $event)"
+          @retry-with-cnb="emit('retryWithCnb', row, $event)"
           @homepage="emit('homepage', row)"
         />
       </div>
 
       <div v-else class="resource-empty">
         <i class="ri-search-2-line" aria-hidden="true"></i>
-        <strong>No resources found</strong>
-        <p>Try adjusting your search or filters.</p>
+        <strong>{{ t('noResources') }}</strong>
+        <p>{{ t('adjustFilters') }}</p>
         <button type="button" class="clear-filters-btn" @click="emit('clearFilters')">
           <i class="ri-close-circle-line" aria-hidden="true"></i>
-          Clear all filters
+          {{ t('clearFilters') }}
         </button>
       </div>
     </template>
@@ -32,9 +33,12 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import PluginResourceCard from './PluginResourceCard.vue'
 import type { ResourceRow } from '@/views/pluginToolsRows'
 import type { PluginCardActionId } from '@/views/pluginResourceCards'
+
+const { t } = useI18n()
 
 defineProps<{
   rows: ResourceRow[]
@@ -45,6 +49,7 @@ defineProps<{
 const emit = defineEmits<{
   action: [row: ResourceRow, id: PluginCardActionId]
   installVersion: [row: ResourceRow, version: string]
+  retryWithCnb: [row: ResourceRow, version: string | undefined]
   homepage: [row: ResourceRow]
   clearFilters: []
 }>()

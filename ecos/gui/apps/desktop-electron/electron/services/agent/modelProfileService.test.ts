@@ -111,19 +111,21 @@ describe('ModelProfileService', () => {
 
   it('rejects invalid profiles at the backend boundary', async () => {
     const { service } = await createService()
-    await expect(service.delete('unknown')).rejects.toThrow('未知的模型配置')
-    await expect(service.upsert(customProfile({ id: '../escape' }))).rejects.toThrow('id')
+    await expect(service.delete('unknown')).rejects.toThrow('Unknown model profile')
+    await expect(service.upsert(customProfile({ id: '../escape' }))).rejects.toThrow(
+      'Invalid model profile ID',
+    )
     await expect(service.upsert(customProfile({ wireApi: 'chat' }))).rejects.toThrow(
       'Codex CLI',
     )
     await expect(service.upsert(customProfile({ name: 'bad\nname' }))).rejects.toThrow(
-      '名称',
+      'Invalid model profile name',
     )
     await expect(
       service.upsert(customProfile({ baseUrl: 'ftp://example.com' })),
     ).rejects.toThrow('Base URL')
     await expect(service.upsert(customProfile({ defaultModel: 'nope' }))).rejects.toThrow(
-      '默认模型',
+      'Choose a default model',
     )
   })
 
@@ -228,6 +230,6 @@ describe('ModelProfileService', () => {
     expect(state.activeProfileId).toBe('myendpoint')
     expect(state.apiKeyConfigured['myendpoint']).toBe(true)
     await expect(service.getApiKey('myendpoint')).resolves.toBe('my-key')
-    await expect(service.select('missing')).rejects.toThrow('未知的模型配置')
+    await expect(service.select('missing')).rejects.toThrow('Unknown model profile')
   })
 })

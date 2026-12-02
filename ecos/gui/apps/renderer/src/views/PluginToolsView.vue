@@ -6,17 +6,16 @@
       <button
         type="button"
         class="manager-close"
-        aria-label="Close resource manager"
+        :aria-label="t('closeResourceManager')"
         @click="goHome"
       >
         <i class="ri-close-line" aria-hidden="true"></i>
       </button>
 
       <header class="manager-header">
-        <h1 id="resource-manager-title">Resource Manager</h1>
+        <h1 id="resource-manager-title">{{ t('resourceManager') }}</h1>
         <p>
-          Manage frontend resources, EDA tools, compiler toolchains, PDKs, and MPC
-          projects
+          {{ t('resourceManagerDescription') }}
         </p>
       </header>
 
@@ -37,6 +36,9 @@
             :active-tab="statusFilter"
             :result-count="filteredRows.length"
             :refreshing="pluginStore.refreshing"
+            :mirror-preference="pluginStore.mirrorPreference"
+            :mirror-busy="mirrorBusy"
+            @mirror="changeMirrorPreference"
             @select-tab="statusFilter = $event"
             @refresh="pluginStore.refresh()"
           />
@@ -54,6 +56,8 @@
             {{ managerErrorText }}
           </div>
 
+          <PluginQuickSetupSuites v-show="showSuites" :rows="resourceRows" />
+
           <PluginResourceCardGrid
             :rows="filteredRows"
             :loading="pluginStore.loading"
@@ -61,6 +65,10 @@
             @action="handleCardAction"
             @install-version="
               (row, version) => pluginStore.installResource(row.resource.id, version)
+            "
+            @retry-with-cnb="
+              (row, version) =>
+                pluginStore.installResource(row.resource.id, version, 'cnb')
             "
             @homepage="handleHomepage"
             @clear-filters="clearFilters"
@@ -72,7 +80,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import type { ResourceMirrorMode } from '@ecos-studio/shared'
+import PluginQuickSetupSuites from '@/components/plugins/PluginQuickSetupSuites.vue'
 import { useRouter } from 'vue-router'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
 import PluginFrontendReadiness from '@/components/plugins/PluginFrontendReadiness.vue'
@@ -100,25 +111,43 @@ import {
 } from './pluginManagerFilters'
 import type { CategoryFilter, StatusFilter } from './pluginManagerFilters'
 
+const { t } = useI18n()
+
 const router = useRouter()
 const pluginStore = usePluginStore()
 const { requestConfirmation } = useConfirmDialog()
 const { importPdk } = usePdkManager()
 
 const searchQuery = ref('')
+const mirrorBusy = ref(true)
+const mirrorPreferenceErrorDetail = ref<string | null>(null)
+const mirrorPreferenceErrorKey = ref<'mirrorReadError' | 'mirrorWriteError'>(
+  'mirrorReadError',
+)
 const categoryFilter = ref<CategoryFilter>('all')
 const statusFilter = ref<StatusFilter>('all')
 const importingResourceIds = ref<Set<string>>(new Set())
 
 const resourceRows = computed<ResourceRow[]>(() => {
   return pluginStore.resources.map((resource) => {
-    return resourceToRow(resource, pluginStore.resourceProgress[resource.id])
+    const progress = pluginStore.resourceProgress[resource.id]
+    const detail = pluginStore.resourceErrors[resource.id]
+    if (
+      detail &&
+      (resource.status === 'available' || resource.status === 'update_available')
+    ) {
+      return resourceToRow({ ...resource, status: 'error', error: detail }, progress)
+    }
+    return resourceToRow(resource, progress)
   })
 })
 
 const managerErrorText = computed(() => {
+  if (mirrorPreferenceErrorDetail.value !== null) {
+    return t(mirrorPreferenceErrorKey.value, { error: mirrorPreferenceErrorDetail.value })
+  }
   return pluginStore.error
-    ? compactResourceMessage(pluginStore.error, 'Resource manager error')
+    ? compactResourceMessage(pluginStore.error, t('resourceManagerError'))
     : null
 })
 
@@ -134,13 +163,46 @@ const sidebarItems = computed(() => buildSidebarItems(resourceRows.value))
 const tabItems = computed(() => buildStatusTabs(resourceRows.value))
 const frontendSummary = computed(() => frontendReadiness(resourceRows.value))
 
+const showSuites = computed(
+  () =>
+    ['all', 'tools', 'pdks'].includes(categoryFilter.value) &&
+    statusFilter.value === 'all' &&
+    !searchQuery.value.trim(),
+)
+
 onMounted(() => {
+  void loadMirrorPreference()
+
   void pluginStore.fetchTools()
 })
 
 onUnmounted(() => {
   pluginStore.cleanup()
 })
+
+async function loadMirrorPreference() {
+  try {
+    await pluginStore.loadMirrorPreference()
+  } catch (error) {
+    mirrorPreferenceErrorKey.value = 'mirrorReadError'
+    mirrorPreferenceErrorDetail.value = String(error)
+  } finally {
+    mirrorBusy.value = false
+  }
+}
+
+async function changeMirrorPreference(mode: ResourceMirrorMode) {
+  mirrorBusy.value = true
+  mirrorPreferenceErrorDetail.value = null
+  try {
+    await pluginStore.setMirrorPreference(mode)
+  } catch (error) {
+    mirrorPreferenceErrorKey.value = 'mirrorWriteError'
+    mirrorPreferenceErrorDetail.value = String(error)
+  } finally {
+    mirrorBusy.value = false
+  }
+}
 
 function clearFilters(): void {
   searchQuery.value = ''

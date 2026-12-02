@@ -3,6 +3,59 @@ import { ResourceMetadataRestoreError } from './resourceInstallErrors'
 import { ResourceInstallCoordinator } from './resourceInstallCoordinator'
 
 describe('ResourceInstallCoordinator', () => {
+  it('serializes incompatible shared policies and coalesces waiting requests with the same policy', async () => {
+    const coordinator = new ResourceInstallCoordinator<string, string>()
+    const githubStarted = deferred()
+    const releaseGitHub = deferred()
+    const cnbStarted = deferred()
+    const releaseCnb = deferred()
+    let writers = 0
+    let peakWriters = 0
+    const sharedTask = (
+      started: ReturnType<typeof deferred>,
+      release: ReturnType<typeof deferred>,
+      mode: string,
+    ) =>
+      vi.fn(async () => {
+        writers++
+        peakWriters = Math.max(peakWriters, writers)
+        started.resolve()
+        try {
+          await release.promise
+          if (mode === 'github') throw new Error('GitHub failed')
+          return mode
+        } finally {
+          writers--
+        }
+      })
+
+    const githubTask = sharedTask(githubStarted, releaseGitHub, 'github')
+    const cnbTask = sharedTask(cnbStarted, releaseCnb, 'cnb')
+    const github = coordinator.runRoot('tool:first', undefined, (root) =>
+      coordinator.runShared('tool:shared', root, githubTask, 'github'),
+    )
+    const githubResult = github.catch((error: unknown) => error)
+    await githubStarted.promise
+    const queued = deferred()
+    const retry = coordinator.runRoot('tool:second', undefined, (root) => {
+      const result = coordinator.runShared('tool:shared', root, cnbTask, 'cnb')
+      queued.resolve()
+      return result
+    })
+    const duplicate = coordinator.runRoot('tool:third', undefined, (root) =>
+      coordinator.runShared('tool:shared', root, cnbTask, 'cnb'),
+    )
+    await queued.promise
+    expect(cnbTask).not.toHaveBeenCalled()
+    releaseGitHub.resolve()
+    await expect(githubResult).resolves.toMatchObject({ message: 'GitHub failed' })
+    await cnbStarted.promise
+    releaseCnb.resolve()
+    await expect(Promise.all([retry, duplicate])).resolves.toEqual(['cnb', 'cnb'])
+    expect(cnbTask).toHaveBeenCalledTimes(1)
+    expect(peakWriters).toBe(1)
+  })
+
   it('keeps shared work alive while another root remains subscribed', async () => {
     const coordinator = new ResourceInstallCoordinator<string, string>()
     const started = deferred()
@@ -35,6 +88,45 @@ describe('ResourceInstallCoordinator', () => {
     release.resolve()
     await expect(second).resolves.toBe('dependency installed')
     expect(dependencyTask).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts every queued root before it can run and waits for active cleanup', async () => {
+    const coordinator = new ResourceInstallCoordinator<string, string>()
+    const githubStarted = deferred()
+    const allowCleanup = deferred()
+    const github = coordinator.runRoot(
+      'tool:x',
+      undefined,
+      async ({ signal }) => {
+        githubStarted.resolve()
+        await allowCleanup.promise
+        signal.throwIfAborted()
+        return 'github'
+      },
+      'github',
+    )
+    const githubResult = github.catch((error: unknown) => error)
+    await githubStarted.promise
+
+    const cnbTask = vi.fn(async () => 'cnb')
+    const cnb = coordinator.runRoot('tool:x', undefined, cnbTask, 'cnb')
+    const queued = coordinator.runRoot('tool:x', undefined, cnbTask, 'auto')
+    const queuedResults = Promise.allSettled([cnb, queued])
+    const cancellation = coordinator.cancelAndWait('tool:x')
+    const cancellationComplete = vi.fn()
+    void cancellation.then(cancellationComplete)
+
+    await expect(queuedResults).resolves.toEqual([
+      { status: 'rejected', reason: expect.objectContaining({ name: 'AbortError' }) },
+      { status: 'rejected', reason: expect.objectContaining({ name: 'AbortError' }) },
+    ])
+    expect(cancellationComplete).not.toHaveBeenCalled()
+
+    allowCleanup.resolve()
+    await expect(cancellation).resolves.toBe('cancelled')
+    await expect(githubResult).resolves.toMatchObject({ name: 'AbortError' })
+    expect(cnbTask).not.toHaveBeenCalled()
+    expect(coordinator.isActive('tool:x')).toBe(false)
   })
 
   it('waits for exclusively owned work to stop before cancellation completes', async () => {

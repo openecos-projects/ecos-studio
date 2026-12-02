@@ -7,16 +7,29 @@
     <button
       class="status-terminal-toggle"
       type="button"
-      :title="terminalExpanded ? 'Hide terminal' : 'Show terminal'"
+      :title="terminalExpanded ? t('hideTerminal') : t('showTerminal')"
       @click="$emit('toggle-terminal')"
     >
       <i class="ri-terminal-box-line" aria-hidden="true"></i>
-      <span>{{ terminalExpanded ? 'Terminal' : 'Terminal' }}</span>
+      <span>{{ t('terminal') }}</span>
+    </button>
+    <button
+      class="status-terminal-toggle status-locale-toggle"
+      type="button"
+      :title="t('switchLanguage')"
+      :aria-label="t('switchLanguage')"
+      @click="toggleLocale"
+    >
+      <span :class="{ 'locale-active': locale === 'en' }">EN</span>
+      <span aria-hidden="true">/</span>
+      <span lang="zh-CN" :class="{ 'locale-active': locale === 'zh-CN' }">中文</span>
     </button>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
+const { locale, t, toggleLocale } = useI18n()
 import { computed } from 'vue'
 import { useVersion } from '@/composables/useVersion'
 
@@ -63,6 +76,15 @@ const guiVersion = computed(() => versions.value?.gui ?? '')
   background: transparent;
   font-size: 12px;
   cursor: pointer;
+}
+
+.status-locale-toggle {
+  margin-left: 0;
+}
+
+.locale-active {
+  color: var(--text-primary);
+  font-weight: 650;
 }
 
 .status-terminal-toggle:hover {

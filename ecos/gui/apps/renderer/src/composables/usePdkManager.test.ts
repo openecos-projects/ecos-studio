@@ -238,6 +238,8 @@ const desktopBridge = {
     }),
   },
   resources: {
+    getMirrorPreference: async () => 'auto',
+    setMirrorPreference: async (mode) => mode,
     list: listResources,
     get: async () => {
       throw new Error('not found')

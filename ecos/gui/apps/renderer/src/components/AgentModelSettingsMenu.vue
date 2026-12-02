@@ -22,7 +22,7 @@
         class="model-settings__popover"
         :style="popoverStyle"
         role="dialog"
-        aria-label="Agent model settings"
+        :aria-label="t('agentModelSettings')"
         @keydown.esc.stop.prevent="close"
       >
         <div
@@ -51,9 +51,9 @@
           v-if="profiles?.length"
           class="model-settings__source"
           role="radiogroup"
-          aria-label="模型来源"
+          :aria-label="t('modelSource')"
         >
-          <p class="model-settings__source-label">模型来源</p>
+          <p class="model-settings__source-label">{{ t('modelSource') }}</p>
           <div class="model-settings__source-options">
             <button
               v-for="profile in profiles"
@@ -68,7 +68,7 @@
               :disabled="busy"
               @click="selectSource(profile.id)"
             >
-              {{ profile.name }}
+              {{ displayModelProfileName(profile) }}
             </button>
           </div>
           <button
@@ -76,7 +76,7 @@
             class="model-settings__configure"
             @click="openApiConfig()"
           >
-            管理模型配置…
+            {{ t('manageModelProfiles') }}
           </button>
         </div>
       </div>
@@ -115,6 +115,8 @@
 </template>
 
 <script setup lang="ts">
+import { displayModelProfileName } from './agentProfileDisplay'
+import { useI18n, type MessageKey } from '@/i18n'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import type {
   DesktopAgentModelSettings,
@@ -122,6 +124,8 @@ import type {
   DesktopAgentSetModelSettingsRequest,
   DesktopModelProfile,
 } from '@ecos-studio/shared'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   busy?: boolean
@@ -155,21 +159,24 @@ const flyoutStyle = ref<{
   top: string
   visibility: 'hidden' | 'visible'
 }>({ left: '0px', top: '0px', visibility: 'hidden' })
-const effortNames: Record<DesktopAgentReasoningEffort, string> = {
-  minimal: 'Minimal',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra high',
+const effortNames: Record<DesktopAgentReasoningEffort, MessageKey> = {
+  minimal: 'reasoningMinimal',
+  low: 'reasoningLow',
+  medium: 'reasoningMedium',
+  high: 'reasoningHigh',
+  xhigh: 'reasoningExtraHigh',
 }
 const effortLabel = computed(() =>
-  props.settings ? effortNames[props.settings.reasoningEffort] : '',
+  props.settings ? t(effortNames[props.settings.reasoningEffort]) : '',
 )
-const compactModelName = computed(() => props.settings?.displayName ?? 'Model')
+const compactModelName = computed(() => props.settings?.displayName ?? t('model'))
 const triggerLabel = computed(() =>
   props.settings
-    ? `${props.settings.displayName}, ${effortLabel.value} reasoning`
-    : 'Model settings unavailable',
+    ? t('modelReasoningLabel', {
+        model: props.settings.displayName,
+        effort: effortLabel.value,
+      })
+    : t('modelSettingsUnavailable'),
 )
 const currentModel = computed(() =>
   props.settings?.models.find((model) => model.model === props.settings?.model),
@@ -178,7 +185,7 @@ const sections = computed(() => [
   {
     current: props.settings?.displayName ?? '',
     key: 'model' as const,
-    label: 'Model',
+    label: t('model'),
     options: (props.settings?.models ?? []).map((model) => ({
       label: model.displayName,
       selected: model.model === props.settings?.model,
@@ -188,9 +195,9 @@ const sections = computed(() => [
   {
     current: effortLabel.value,
     key: 'effort' as const,
-    label: 'Reasoning',
+    label: t('reasoning'),
     options: (currentModel.value?.supportedReasoningEfforts ?? []).map((effort) => ({
-      label: effortNames[effort],
+      label: t(effortNames[effort]),
       selected: effort === props.settings?.reasoningEffort,
       value: effort,
     })),

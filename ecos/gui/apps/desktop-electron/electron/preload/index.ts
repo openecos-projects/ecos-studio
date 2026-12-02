@@ -15,6 +15,7 @@ import type {
   ResourceJob,
   ResourceImportLocalRequest,
   ResourceInstallRequest,
+  ResourceMirrorMode,
   ResourceUpdatesDetectedEvent,
   DesktopSettingsValue,
   DesktopShellDataEvent,
@@ -372,6 +373,10 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.workspaceResourcesResolveStepInfo, request),
   },
   resources: {
+    getMirrorPreference: () =>
+      invokeDesktop(desktopApiIpcChannels.resourcesGetMirrorPreference),
+    setMirrorPreference: (mode: ResourceMirrorMode) =>
+      invokeDesktop(desktopApiIpcChannels.resourcesSetMirrorPreference, mode),
     list: () => invokeDesktop(desktopApiIpcChannels.resourcesList),
     get: (resourceId) => invokeDesktop(desktopApiIpcChannels.resourcesGet, resourceId),
     readMpcSpec: (resourceId) =>
