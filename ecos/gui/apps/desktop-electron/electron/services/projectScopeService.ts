@@ -132,6 +132,23 @@ async function canonicalizePotentialPathWithinRoot(
   return resolvedPrefix
 }
 
+/** Scope access to an already authorized root, independently of any window. */
+export async function authorizePathWithinProjectRoot(
+  path: string,
+  root: string,
+): Promise<string> {
+  const candidatePath = resolve(path)
+  if (!isPathWithinRoot(candidatePath, root)) {
+    throw projectPathAccessDeniedError(candidatePath, 'root')
+  }
+
+  const canonicalPath = await canonicalizePotentialPathWithinRoot(path, root)
+  if (!isPathWithinRoot(canonicalPath, root)) {
+    throw projectPathAccessDeniedError(candidatePath, 'root')
+  }
+  return canonicalPath
+}
+
 async function manifestWorkspaceRoots(
   manifest: ProjectManifest,
   projectRoot: string,
@@ -349,8 +366,12 @@ export class ProjectScopeService {
     return { projectRoot: canonicalRoot, targetDirectory: canonicalTarget }
   }
 
+  getRegisteredProjectRoot(windowId: number): string | undefined {
+    return this.rootsByWindowId.get(windowId)
+  }
+
   async getProjectRoot(): Promise<string> {
-    const root = this.rootsByWindowId.get(requireWindowScopeId())
+    const root = this.getRegisteredProjectRoot(requireWindowScopeId())
     if (!root) {
       throw projectRootNotRegisteredError()
     }
@@ -603,19 +624,7 @@ export class ProjectScopeService {
    */
   async requestWritableProjectPathAccess(path: string): Promise<string> {
     const activeProjectRoot = await this.getProjectRoot()
-    const candidatePath = resolve(path)
-    if (!isPathWithinRoot(candidatePath, activeProjectRoot)) {
-      throw projectPathAccessDeniedError(candidatePath, 'root')
-    }
-
-    const canonicalPath = await canonicalizePotentialPathWithinRoot(
-      path,
-      activeProjectRoot,
-    )
-    if (!isPathWithinRoot(canonicalPath, activeProjectRoot)) {
-      throw projectPathAccessDeniedError(candidatePath, 'root')
-    }
-    return canonicalPath
+    return await authorizePathWithinProjectRoot(path, activeProjectRoot)
   }
 
   async isProjectDirectory(path: string): Promise<boolean> {

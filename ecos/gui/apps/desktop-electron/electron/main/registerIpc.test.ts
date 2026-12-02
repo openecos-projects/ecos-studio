@@ -7,16 +7,20 @@ import {
   desktopApiIpcChannels,
   desktopMenuEventIds,
   type ChipViewerOpenStatus,
+  type ChipViewerStateEvent,
+  type ChipViewerSelectionEvent,
   type EccRuntimeEvent,
   type EccBackgroundOperationProjection,
   type DesktopShutdownStatus,
   type EccWorkspaceCreateRequest,
 } from '@ecos-studio/shared'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 interface MockBrowserWindow {
   isDestroyed(): boolean
   webContents: {
+    id?: number
+    isDestroyed?(): boolean
     send(...args: unknown[]): void
   }
 }
@@ -104,6 +108,8 @@ vi.mock('../services/workspaceRerun', () => ({
 
 import { registerIpc, type DesktopBridgeServices } from './registerIpc'
 import { workspaceWindowRegistry } from '../services/workspaceWindowRegistry'
+import { ProjectScopeService } from '../services/projectScopeService'
+import { runWithWindowScope } from '../services/windowScopeContext'
 import { getAgentOperationAssociation } from '../services/agent/agentOperationAssociations'
 
 type RegisteredHandler = (event: { sender: unknown }, ...args: unknown[]) => unknown
@@ -114,6 +120,7 @@ function registerHandlers(
   const handlers = new Map<string, RegisteredHandler>()
   const services = {
     agentRuntimeService,
+    getAuthorizedWorkspaceRoot: vi.fn<(windowId: number) => string | undefined>(),
     settingsStore: {
       delete: vi.fn(),
       get: vi.fn(),
@@ -375,6 +382,23 @@ function registerHandlers(
       write: vi.fn(),
     },
     chipViewerService: {
+      focusTarget: vi.fn(),
+      setTheme: vi.fn(),
+      notifySnapshotUpdating: vi.fn(),
+      reloadSnapshot: vi.fn(),
+      compareLayout: vi.fn(),
+      onStateChanged: undefined as ((event: ChipViewerStateEvent) => void) | undefined,
+      onSelectionChanged: undefined as
+        | ((event: ChipViewerSelectionEvent) => void)
+        | undefined,
+      isLayoutEditActive: vi.fn<(workspacePath: string) => boolean>(),
+      isWorkspaceMutationBusy: vi.fn<(workspaceHandle: string) => boolean>(),
+      beginWorkspaceRun: vi.fn<
+        DesktopBridgeServices['chipViewerService']['beginWorkspaceRun']
+      >(async (_request, guard) => {
+        guard()
+        return async () => undefined
+      }),
       isOpen: vi.fn<DesktopBridgeServices['chipViewerService']['isOpen']>(),
       onWorkspaceRevisionChanged:
         undefined as DesktopBridgeServices['chipViewerService']['onWorkspaceRevisionChanged'],
@@ -1875,107 +1899,124 @@ describe('registerIpc', () => {
     expect(prepareWorkspaceRerunMock).toHaveBeenCalledWith(contract)
   })
 
-  it('executes a prepared rerun through the target workspace handle owned by its window', async () => {
-    let emitAgentEvent: ((event: Record<string, unknown>) => void) | undefined
-    const agentRuntimeService = {
-      onEvent: vi.fn((listener) => {
-        emitAgentEvent = listener
-        return () => undefined
-      }),
-      sendMessage: vi.fn(),
-      start: vi.fn(),
-      startSession: vi.fn(async (request) => ({ sessionId: request.sessionId })),
-    } as unknown as DesktopBridgeServices['agentRuntimeService']
-    const { handlers, services } = registerHandlers(agentRuntimeService)
-    const window = {
-      focus: vi.fn(),
-      isDestroyed: vi.fn(() => false),
-      isMinimized: vi.fn(() => false),
-      restore: vi.fn(),
-      show: vi.fn(),
-    }
-    const owner = {
-      id: 101,
-      isDestroyed: vi.fn(() => false),
-      once: vi.fn(),
-      send: vi.fn(),
-    }
-    const session = { providerId: 'ecos_agent', sessionId: 'gui-session-1' }
-    const contract = {
-      design_id: 'gcd',
-      end_step: 'place',
-      execution_scope: 'full_flow' as const,
-      parameter_patch: [{ knob_id: 'place.target_density', value: 0.55 }],
-      requires_gui_review: true as const,
-      rerun_id: 'gcd_rerun_place',
-      schema_version: 'flow-agent.workspace_rerun_contract.v1' as const,
-      source_stage_artifact: 'place_dreamplace/output/gcd_place.def.gz',
-      source_flow_json_sha256: 'a'.repeat(64),
-      source_stage_artifact_sha256: 'b'.repeat(64),
-      source_workspace: '/runs/gcd',
-      target_step: 'place',
-      target_workspace: '/runs/gcd_rerun_place',
-    }
-    fromWebContents.mockReturnValue(window)
-    workspaceWindowRegistry.register(contract.source_workspace, window)
-    mockAgentWorkspaceContext(services)
-    prepareWorkspaceRerunMock.mockResolvedValue({ directory: contract.target_workspace })
-    await openBackendWorkspace(
-      handlers,
-      { sender: owner },
-      { directory: contract.source_workspace },
-    )
-    await handlers.get(desktopApiIpcChannels.agentStartSession)?.(
-      { sender: owner },
-      session,
-    )
-    emitAgentEvent?.({ ...session, type: 'workspace_rerun', workspaceRerun: contract })
-
-    const forwarded = owner.send.mock.calls[0]?.[1]
-    if (!forwarded || typeof forwarded !== 'object') {
-      throw new Error('Workspace rerun event was not forwarded.')
-    }
-    const rerunToken = (forwarded as { workspaceRerunToken: string }).workspaceRerunToken
-    const prepared = (await handlers.get(
-      desktopApiIpcChannels.workspacePrepareFlowAgentRerun,
-    )?.({ sender: owner }, { token: rerunToken })) as { executionToken: string }
-
-    await expect(
-      handlers.get(desktopApiIpcChannels.workspaceExecuteFlowAgentRerun)?.(
+  it.each([false, true])(
+    'checks edit protection before executing a prepared Agent rerun (editor open: %s)',
+    async (editorOpen) => {
+      let emitAgentEvent: ((event: Record<string, unknown>) => void) | undefined
+      const agentRuntimeService = {
+        onEvent: vi.fn((listener) => {
+          emitAgentEvent = listener
+          return () => undefined
+        }),
+        sendMessage: vi.fn(),
+        start: vi.fn(),
+        startSession: vi.fn(async (request) => ({ sessionId: request.sessionId })),
+      } as unknown as DesktopBridgeServices['agentRuntimeService']
+      const { handlers, services } = registerHandlers(agentRuntimeService)
+      const window = {
+        focus: vi.fn(),
+        isDestroyed: vi.fn(() => false),
+        isMinimized: vi.fn(() => false),
+        restore: vi.fn(),
+        show: vi.fn(),
+      }
+      const owner = {
+        id: 101,
+        isDestroyed: vi.fn(() => false),
+        once: vi.fn(),
+        send: vi.fn(),
+      }
+      const session = { providerId: 'ecos_agent', sessionId: 'gui-session-1' }
+      const contract = {
+        design_id: 'gcd',
+        end_step: 'place',
+        execution_scope: 'full_flow' as const,
+        parameter_patch: [{ knob_id: 'place.target_density', value: 0.55 }],
+        requires_gui_review: true as const,
+        rerun_id: 'gcd_rerun_place',
+        schema_version: 'flow-agent.workspace_rerun_contract.v1' as const,
+        source_stage_artifact: 'place_dreamplace/output/gcd_place.def.gz',
+        source_flow_json_sha256: 'a'.repeat(64),
+        source_stage_artifact_sha256: 'b'.repeat(64),
+        source_workspace: '/runs/gcd',
+        target_step: 'place',
+        target_workspace: '/runs/gcd_rerun_place',
+      }
+      fromWebContents.mockReturnValue(window)
+      workspaceWindowRegistry.register(contract.source_workspace, window)
+      mockAgentWorkspaceContext(services)
+      prepareWorkspaceRerunMock.mockResolvedValue({
+        directory: contract.target_workspace,
+      })
+      await openBackendWorkspace(
+        handlers,
         { sender: owner },
-        { token: prepared.executionToken },
-      ),
-    ).resolves.toMatchObject({
-      error: { message: 'Workspace rerun target is not bound to this window.' },
-      ok: false,
-    })
-    workspaceWindowRegistry.register(contract.target_workspace, window)
-    services.eccRuntimeService.openWorkspace.mockResolvedValue({
-      directory: contract.target_workspace,
-      workspaceHandle: 'target-gui-handle',
-    })
-    services.eccRuntimeService.workspaceSnapshot.mockResolvedValue({
-      engineeringSnapshot: { workspaceRevision: 1 },
-    })
-    await openBackendWorkspace(
-      handlers,
-      { sender: owner },
-      { directory: contract.target_workspace },
-    )
-    await expect(
-      handlers.get(desktopApiIpcChannels.workspaceExecuteFlowAgentRerun)?.(
+        { directory: contract.source_workspace },
+      )
+      await handlers.get(desktopApiIpcChannels.agentStartSession)?.(
         { sender: owner },
-        { token: prepared.executionToken },
-      ),
-    ).resolves.toBeUndefined()
+        session,
+      )
+      emitAgentEvent?.({ ...session, type: 'workspace_rerun', workspaceRerun: contract })
 
-    expect(executeWorkspaceRerunMock).toHaveBeenCalledWith(
-      contract,
-      services.eccRuntimeService,
-      'target-gui-handle',
-      1,
-    )
-  })
+      const forwarded = owner.send.mock.calls[0]?.[1]
+      if (!forwarded || typeof forwarded !== 'object') {
+        throw new Error('Workspace rerun event was not forwarded.')
+      }
+      const rerunToken = (forwarded as { workspaceRerunToken: string })
+        .workspaceRerunToken
+      const prepared = (await handlers.get(
+        desktopApiIpcChannels.workspacePrepareFlowAgentRerun,
+      )?.({ sender: owner }, { token: rerunToken })) as { executionToken: string }
+
+      await expect(
+        handlers.get(desktopApiIpcChannels.workspaceExecuteFlowAgentRerun)?.(
+          { sender: owner },
+          { token: prepared.executionToken },
+        ),
+      ).resolves.toMatchObject({
+        error: { message: 'Workspace rerun target is not bound to this window.' },
+        ok: false,
+      })
+      workspaceWindowRegistry.register(contract.target_workspace, window)
+      services.eccRuntimeService.openWorkspace.mockResolvedValue({
+        directory: contract.target_workspace,
+        workspaceHandle: 'target-gui-handle',
+      })
+      services.eccRuntimeService.workspaceSnapshot.mockResolvedValue({
+        engineeringSnapshot: { workspaceRevision: 1 },
+      })
+      await openBackendWorkspace(
+        handlers,
+        { sender: owner },
+        { directory: contract.target_workspace },
+      )
+      services.chipViewerService.isLayoutEditActive.mockReturnValue(editorOpen)
+      const execution = handlers.get(
+        desktopApiIpcChannels.workspaceExecuteFlowAgentRerun,
+      )?.({ sender: owner }, { token: prepared.executionToken })
+      await vi.waitFor(() =>
+        expect(services.chipViewerService.isLayoutEditActive).toHaveBeenCalledWith(
+          contract.target_workspace,
+        ),
+      )
+      if (editorOpen) {
+        await expect(execution).resolves.toMatchObject({
+          ok: false,
+          error: { code: 'CHIP_VIEWER_EDIT_ACTIVE' },
+        })
+        expect(executeWorkspaceRerunMock).not.toHaveBeenCalled()
+        return
+      }
+      await expect(execution).resolves.toBeUndefined()
+      expect(executeWorkspaceRerunMock).toHaveBeenCalledWith(
+        contract,
+        services.eccRuntimeService,
+        'target-gui-handle',
+        1,
+      )
+    },
+  )
 
   it('executes a rerun when ECC opens the target under a canonical path alias', async () => {
     let emitAgentEvent: ((event: Record<string, unknown>) => void) | undefined
@@ -3366,6 +3407,143 @@ describe('registerIpc', () => {
     },
   )
 
+  it('validates and forwards Chip Viewer commands in the active workspace', async () => {
+    const { handlers, services } = registerHandlers()
+    const api = services.chipViewerService
+    const workspacePath = await mkdtemp(join(tmpdir(), 'ecos-viewer-ipc-'))
+    onTestFinished(() => rm(workspacePath, { recursive: true, force: true }))
+    services.workspaceService.getProjectRoot.mockResolvedValue(workspacePath)
+    const invoke = (channel: string, request: unknown) =>
+      handlers.get(channel)?.({ sender: {} }, request)
+    const focus = {
+      workspacePath,
+      step: 'STA',
+      kind: 'timing_path',
+      bbox: [0, -5, 10, 20],
+      highlightNet: 'clk',
+    }
+    await expect(
+      invoke(desktopApiIpcChannels.chipViewerFocusTarget, focus),
+    ).resolves.toBeUndefined()
+    expect(api.focusTarget).toHaveBeenCalledWith(expect.objectContaining(focus))
+    for (const invalid of [
+      { ...focus, workspacePath: '/work/other' },
+      { ...focus, step: '../route' },
+      { ...focus, kind: 'invalid' },
+      { ...focus, bbox: [0.1, 1, 2, 3] },
+      { ...focus, bbox: [0, 1, 2, Infinity] },
+      { ...focus, bbox: Array.from({ length: 4 }) },
+      { ...focus, bbox: [0, 1, 2] },
+      { ...focus, raiseWindow: 'yes' },
+    ]) {
+      await expect(
+        invoke(desktopApiIpcChannels.chipViewerFocusTarget, invalid),
+      ).resolves.toMatchObject({ ok: false })
+    }
+    expect(api.focusTarget).toHaveBeenCalledTimes(1)
+    await expect(
+      invoke(desktopApiIpcChannels.chipViewerSetTheme, { theme: 'blue' }),
+    ).resolves.toMatchObject({ ok: false })
+    await invoke(desktopApiIpcChannels.chipViewerSetTheme, { theme: 'light' })
+    expect(api.setTheme).toHaveBeenCalledExactlyOnceWith('light')
+
+    const updating = { workspacePath, step: 'Route', message: 'Routing' }
+    await invoke(desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, updating)
+    expect(api.notifySnapshotUpdating).toHaveBeenCalledExactlyOnceWith(updating)
+    await invoke(desktopApiIpcChannels.chipViewerReloadSnapshot, { workspacePath })
+    expect(api.reloadSnapshot).toHaveBeenCalledExactlyOnceWith({ workspacePath })
+    const compare = { workspacePath, step: 'Route', baselineStep: 'Place' }
+    await invoke(desktopApiIpcChannels.chipViewerCompareLayout, compare)
+    expect(api.compareLayout).toHaveBeenCalledWith(expect.objectContaining(compare))
+    for (const invalid of [
+      { workspacePath, step: 'Route', baselineManifest: '/work/other/geometry.manifest' },
+      { ...compare, baselineManifest: join(workspacePath, 'geometry.manifest') },
+      { ...compare, baselineStep: 'Route' },
+    ]) {
+      await expect(
+        invoke(desktopApiIpcChannels.chipViewerCompareLayout, invalid),
+      ).resolves.toMatchObject({ ok: false })
+    }
+    expect(api.compareLayout).toHaveBeenCalledTimes(1)
+
+    const open = {
+      projectPath: workspacePath,
+      step: 'Route',
+      theme: 'light',
+      compareStep: 'Place',
+    }
+    await invoke(desktopApiIpcChannels.chipViewerOpen, open)
+    expect(api.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(open))
+  })
+
+  it('routes viewer state and selection only to live web contents authorized for the workspace', async () => {
+    const { services } = registerHandlers()
+    const rootA = await mkdtemp(join(tmpdir(), 'ecos-viewer-window-a-'))
+    const rootB = await mkdtemp(join(tmpdir(), 'ecos-viewer-window-b-'))
+    onTestFinished(async () => {
+      await Promise.all([rm(rootA, { recursive: true }), rm(rootB, { recursive: true })])
+    })
+    statMock.mockResolvedValue({ isDirectory: () => true })
+    const scope = new ProjectScopeService()
+    const workspaceA = await runWithWindowScope(1, () => scope.registerProjectRoot(rootA))
+    await runWithWindowScope(2, () => scope.registerProjectRoot(rootB))
+    const send = vi.fn()
+    const sendB = vi.fn()
+    const deadSend = vi.fn()
+    services.getAuthorizedWorkspaceRoot.mockImplementation((id) =>
+      scope.getRegisteredProjectRoot(id),
+    )
+    getAllWindows.mockReturnValue([
+      {
+        isDestroyed: () => false,
+        webContents: { id: 1, send, isDestroyed: () => false },
+      },
+      {
+        isDestroyed: () => false,
+        webContents: { id: 2, send: sendB, isDestroyed: () => false },
+      },
+      { isDestroyed: () => true, webContents: { id: 3, send: deadSend } },
+      {
+        isDestroyed: () => false,
+        webContents: { id: 4, send: deadSend, isDestroyed: () => true },
+      },
+    ])
+    const state: ChipViewerStateEvent = {
+      workspacePath: workspaceA,
+      step: 'Route',
+      mode: 'view',
+      theme: 'light',
+      open: true,
+      dirty: false,
+      saving: false,
+      busy: false,
+      editOpen: false,
+      compareActive: false,
+      snapshotUpdating: false,
+      snapshotEpoch: 1,
+    }
+    const selection: ChipViewerSelectionEvent = {
+      workspacePath: state.workspacePath,
+      step: state.step,
+      mode: state.mode,
+      shapeId: 1,
+      layerId: 2,
+      layerName: 'met1',
+      netName: 'clk',
+      bbox: null,
+      pinName: null,
+      instanceName: null,
+    }
+    services.chipViewerService.onStateChanged?.(state)
+    services.chipViewerService.onSelectionChanged?.(selection)
+    expect(send.mock.calls).toEqual([
+      [desktopApiEventChannels.chipViewerStateChanged, state],
+      [desktopApiEventChannels.chipViewerSelectionChanged, selection],
+    ])
+    expect(sendB).not.toHaveBeenCalled()
+    expect(deadSend).not.toHaveBeenCalled()
+  })
+
   it.each(['ENOENT', 'EACCES'])(
     'uses a uniform viewer authorization error for %s',
     async (code) => {
@@ -3948,6 +4126,107 @@ describe('registerIpc', () => {
     })
     expect(services.eccRuntimeService.startFlowOperation).not.toHaveBeenCalled()
   })
+
+  it.each(['workspace.run', 'workspace.runStep'])(
+    'blocks %s while the workspace has an editable viewer',
+    async (command) => {
+      const { handlers, services } = registerHandlers()
+      const event = { sender: { id: 'owner' } }
+      services.eccRuntimeService.openWorkspace.mockResolvedValue({
+        directory: '/work/demo',
+        workspaceHandle: 'workspace-handle-1',
+      })
+      await openBackendWorkspace(handlers, event, { directory: '/work/demo' })
+      services.chipViewerService.isLayoutEditActive.mockReturnValue(true)
+      await expect(
+        handlers.get(desktopApiIpcChannels.productCommandExecute)?.(event, {
+          command,
+          payload: {
+            expectedWorkspaceRevision: 1,
+            idempotencyKey: 'command-1',
+            workspaceHandle: 'workspace-handle-1',
+            ...(command === 'workspace.runStep' ? { step: 'place' } : {}),
+          },
+        }),
+      ).resolves.toMatchObject({ error: { code: 'CHIP_VIEWER_EDIT_ACTIVE' }, ok: false })
+      expect(
+        services.chipViewerService.isLayoutEditActive,
+      ).toHaveBeenCalledExactlyOnceWith('/work/demo')
+      expect(services.eccRuntimeService.startFlowOperation).not.toHaveBeenCalled()
+      expect(services.eccRuntimeService.startStepOperation).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['succeeded', 'failed', 'cancelled', 'wait rejected'])(
+    'runs viewer completion for workspace A after the window switches to B (%s)',
+    async (state) => {
+      const { handlers, services } = registerHandlers()
+      const event = { sender: { id: 71 } }
+      const workspaceA = '/work/a'
+      const workspaceB = '/work/b'
+      const workspaceHandle = 'handle-a'
+      const operationId = 'operation-a'
+      services.workspaceService.getProjectRoot.mockResolvedValue(workspaceA)
+      services.eccRuntimeService.openWorkspace.mockResolvedValue({
+        directory: workspaceA,
+        workspaceHandle,
+      })
+      const finish = vi.fn(async () => undefined)
+      services.chipViewerService.beginWorkspaceRun.mockImplementationOnce(
+        async (_request, guard) => {
+          guard()
+          return finish
+        },
+      )
+      await openBackendWorkspace(handlers, event, { directory: workspaceA })
+      services.eccRuntimeService.startStepOperation.mockResolvedValue({
+        operationId,
+        state: 'running',
+      })
+      let settle!: () => void
+      services.eccRuntimeService.waitForOperation.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = () => {
+              if (state === 'wait rejected') reject(new Error('Runtime stopped'))
+              else resolve({ operationId, state })
+            }
+          }),
+      )
+      await expect(
+        handlers.get(desktopApiIpcChannels.productCommandExecute)?.(event, {
+          command: 'workspace.runStep',
+          payload: {
+            workspaceHandle,
+            step: 'place',
+            idempotencyKey: 'run-a',
+            expectedWorkspaceRevision: 1,
+          },
+        }),
+      ).resolves.toMatchObject({ operationId })
+      expect(
+        services.chipViewerService.beginWorkspaceRun,
+      ).toHaveBeenCalledExactlyOnceWith(
+        { workspacePath: workspaceA, step: 'place' },
+        expect.any(Function),
+      )
+      expect(services.eccRuntimeService.waitForOperation).toHaveBeenCalledExactlyOnceWith(
+        { workspaceHandle, operationId },
+      )
+      services.workspaceService.getProjectRoot.mockResolvedValue(workspaceB)
+      await expect(
+        handlers.get(desktopApiIpcChannels.chipViewerReloadSnapshot)?.(event, {
+          workspacePath: workspaceA,
+        }),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { message: 'Chip Viewer requires the active workspace' },
+      })
+      expect(finish).not.toHaveBeenCalled()
+      settle()
+      await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce())
+    },
+  )
 
   it('preserves the Optimization Parent Guard domain error across IPC', async () => {
     const agentRuntimeService = {

@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { shallowRef } from 'vue'
 
 /**
  * Optimistic run request set when the user starts a flow and cleared once
@@ -13,10 +13,15 @@ export interface BackendOptimisticRun {
   stepPath: string
 }
 
-const optimisticRun = ref<BackendOptimisticRun | null>(null)
+const optimisticRun = shallowRef<BackendOptimisticRun | null>(null)
 
-export function setBackendOptimisticRun(request: BackendOptimisticRun | null): void {
+export function setBackendOptimisticRun(
+  request: BackendOptimisticRun | null,
+): () => void {
   optimisticRun.value = request
+  return () => {
+    if (optimisticRun.value === request) clearBackendOptimisticRun()
+  }
 }
 
 export function clearBackendOptimisticRun(): void {

@@ -2,8 +2,16 @@ import { EventEmitter } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import type { spawn as spawnChild } from 'node:child_process'
 import { describe, expect, it, vi } from 'vitest'
+import type { ChipViewerWireCommand } from '@ecos-studio/shared'
+import {
+  createMemoryViewerServer,
+  viewerHello,
+} from '../chipViewer/chipViewerIpcTestUtils'
+import { startChipViewerProtectedFlow } from '../chipViewer/chipViewerRunExecution'
+import { ChipViewerSessions } from '../chipViewer/chipViewerSessions'
 import { AgentRuntimeManager } from './agentRuntimeManager'
 import {
   AgentProviderProcessRuntime,
@@ -49,6 +57,149 @@ function readProtocolRequest(
 }
 
 describe('AgentProviderProcessRuntime', () => {
+  it.each(['edit', 'view'] as const)(
+    'runs Agent host workspace.run through Chip Viewer protection with a %s viewer',
+    async (mode) => {
+      const workspacePath = '/project'
+      const workspaceHandle = 'handle-1'
+      const step = 'Floorplan'
+      const manifest = join(workspacePath, 'geometry.manifest')
+      const paths = { manifest }
+      const result = {
+        geometryManifestPath: manifest,
+        spawned: true,
+        workspaceStepDirectory: workspacePath,
+      }
+      let transport!: ReturnType<typeof createMemoryViewerServer>
+      const sessions = new ChipViewerSessions({
+        createServer: (callbacks) => {
+          transport = createMemoryViewerServer(callbacks)
+          return transport.ipc
+        },
+        isSaving: () => false,
+        onState: vi.fn(),
+        onSelection: vi.fn(),
+        sameManifest: vi.fn(),
+        resolveSnapshot: vi.fn().mockResolvedValue({ paths, result }),
+        resolveBaseline: vi.fn(),
+        launch: vi.fn(),
+      })
+      const runtimeOperation = { operationId: 'op-run' }
+      let finishOperation!: () => void
+      const terminal = new Promise<void>((resolve) => {
+        finishOperation = resolve
+      })
+      const ecc = {
+        workspaceSession: vi
+          .fn()
+          .mockResolvedValue({ directory: workspacePath, workspaceHandle }),
+        startFlowOperation: vi.fn().mockResolvedValue(runtimeOperation),
+        waitForOperation: vi.fn().mockReturnValue(terminal),
+      }
+      const harness = createSpawnHarness()
+      const runtime = new AgentProviderProcessRuntime({
+        host: {
+          ...ecc,
+          candidateCapabilities: vi.fn(),
+          candidateRerun: vi.fn(),
+          candidateResume: vi.fn(),
+          cancelOperation: vi.fn(),
+          openWorkspace: vi.fn(),
+          operationStatus: vi.fn(),
+          runWorkspaceFlow: (request) =>
+            startChipViewerProtectedFlow(
+              {
+                isLayoutEditActive: (path) => sessions.processes.hasEditProcess(path),
+                isWorkspaceMutationBusy: () => false,
+                beginWorkspaceRun: (target, guard) => sessions.beginRun(target, guard),
+              },
+              ecc,
+              request,
+            ),
+        },
+        manifest: {
+          command: 'codex-provider',
+          manifestPath: '/plugins/codex/agent-provider.json',
+          pluginRoot: '/plugins/codex',
+          providerId: 'codex',
+          protocolVersion: supportedAgentProviderProtocolVersion,
+        },
+        spawn: harness.spawn,
+      })
+      const commands: ChipViewerWireCommand[] = []
+      try {
+        const viewer = await sessions.processes.start(
+          { projectPath: workspacePath, step },
+          mode,
+          result,
+          paths,
+        )
+        const socket = transport.connect()
+        const send = (event: unknown) => socket.write(JSON.stringify(event) + '\n')
+        createInterface({ input: socket }).on('line', (line) => {
+          const command = JSON.parse(line) as ChipViewerWireCommand
+          commands.push(command)
+          send({
+            type: 'command_ack',
+            request_id: command.request_id,
+            ok: true,
+            error: null,
+          })
+        })
+        send({ ...viewerHello(viewer.token), mode })
+        await expect(viewer.ready).resolves.toBe(true)
+
+        const started = runtime.startSession({
+          providerId: 'codex',
+          sessionId: 'session-1',
+        })
+        const child = harness.children[0]
+        const startRequest = readProtocolRequest(child)
+        child.stdout.emit(
+          'data',
+          JSON.stringify({ id: startRequest.id, result: { sessionId: 'session-1' } }) +
+            '\n',
+        )
+        await started
+        const params = { workspaceHandle, idempotencyKey: 'agent-run' }
+        child.stdout.emit(
+          'data',
+          JSON.stringify({ id: 'host-run', method: 'workspace.run', params }) + '\n',
+        )
+        const reply = await vi.waitFor(() => {
+          const raw = child.stdin.write.mock.calls[1]?.[0]
+          expect(raw).toBeDefined()
+          return JSON.parse(String(raw))
+        })
+        if (mode === 'edit') {
+          expect(reply).toMatchObject({
+            id: 'host-run',
+            error: { code: 'CHIP_VIEWER_EDIT_ACTIVE' },
+          })
+          expect(ecc.startFlowOperation).not.toHaveBeenCalled()
+          expect(commands).toEqual([])
+          return
+        }
+        expect(reply).toEqual({ id: 'host-run', result: runtimeOperation })
+        expect(ecc.startFlowOperation).toHaveBeenCalledExactlyOnceWith(params)
+        expect(ecc.waitForOperation).toHaveBeenCalledExactlyOnceWith({
+          workspaceHandle,
+          operationId: 'op-run',
+        })
+        expect(commands.map((command) => command.type)).toEqual([
+          'notify_snapshot_updating',
+        ])
+        finishOperation()
+        await vi.waitFor(() =>
+          expect(commands[1]).toMatchObject({ type: 'reload_snapshot', manifest }),
+        )
+      } finally {
+        finishOperation()
+        await sessions.dispose()
+      }
+    },
+  )
+
   it('preserves a resource-update error code in the Agent host reply', async () => {
     const harness = createSpawnHarness()
     const runtime = new AgentProviderProcessRuntime({
@@ -60,7 +211,7 @@ describe('AgentProviderProcessRuntime', () => {
         openWorkspace: vi.fn(),
         operationStatus: vi.fn(),
         waitForOperation: vi.fn(),
-        startFlowOperation: vi.fn().mockRejectedValue(
+        runWorkspaceFlow: vi.fn().mockRejectedValue(
           Object.assign(new Error('Resource updates are available for: Yosys'), {
             code: 'RESOURCE_UPDATE_AVAILABLE',
           }),
@@ -267,7 +418,7 @@ describe('AgentProviderProcessRuntime', () => {
       cancelOperation: vi.fn(),
       openWorkspace: vi.fn(),
       operationStatus: vi.fn(),
-      startFlowOperation: vi.fn(),
+      runWorkspaceFlow: vi.fn(),
       waitForOperation: vi.fn(),
       workspaceSession: vi.fn().mockResolvedValue({ workspaceHandle: 'handle-1' }),
     }
@@ -338,7 +489,7 @@ describe('AgentProviderProcessRuntime', () => {
         workspaceRevision: 1,
       }),
       operationStatus: vi.fn(),
-      startFlowOperation: vi.fn(),
+      runWorkspaceFlow: vi.fn(),
       waitForOperation: vi.fn(),
     }
     const runtime = new AgentProviderProcessRuntime({
@@ -452,7 +603,7 @@ describe('AgentProviderProcessRuntime', () => {
       cancelOperation: vi.fn(),
       openWorkspace: vi.fn(),
       operationStatus: vi.fn(),
-      startFlowOperation: vi.fn().mockResolvedValue({ operationId: 'op-run' }),
+      runWorkspaceFlow: vi.fn().mockResolvedValue({ operationId: 'op-run' }),
       waitForOperation: vi.fn(),
       workspaceSession: vi.fn().mockResolvedValue({ workspaceHandle: 'handle-1' }),
     }

@@ -104,6 +104,8 @@
         :selected-module="selectedInsight"
         @close="closeInsight"
         :steps="flowInsightSteps"
+        :workspace-path="currentProject?.path"
+        @chip-viewer-error="showChipViewerProbeError"
         :step-resources="flowInsightResources"
         :db-trends="flowInsightDbTrends"
         :instance-composition="flowInsightComposition"
@@ -184,6 +186,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Dialog from 'primevue/dialog'
@@ -290,6 +293,16 @@ const {
   loading: antennaSummaryLoading,
   error: antennaSummaryError,
 } = useAntennaSummary()
+const { t } = useI18n()
+function showChipViewerProbeError(): void {
+  showToast({
+    severity: 'warn',
+    summary: t('chipViewerHighlightFailed'),
+    detail: t('chipViewerLayoutUnavailable'),
+    life: 6000,
+  })
+}
+
 const flowInsightSteps = computed(() => flowInsightResources.value?.steps ?? [])
 const { state: qorComparisonState } = useBackendWorkspaceQor()
 const showQor = ref(false)

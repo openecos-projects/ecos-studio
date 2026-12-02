@@ -152,8 +152,8 @@ export function useBackendFlowStages() {
       : null,
   )
 
-  function setFirstRunStepOngoing(options: { resetAll?: boolean } = {}): void {
-    setBackendOptimisticRun({
+  function setFirstRunStepOngoing(options: { resetAll?: boolean } = {}) {
+    return setBackendOptimisticRun({
       projectPath: normalizedPath(currentProject.value?.path ?? ''),
       resetAll: Boolean(options.resetAll),
       runtimeEventCursor:
@@ -162,8 +162,8 @@ export function useBackendFlowStages() {
     })
   }
 
-  function setRunStepOngoingByPath(stepPath: string): void {
-    setBackendOptimisticRun({
+  function setRunStepOngoingByPath(stepPath: string) {
+    return setBackendOptimisticRun({
       projectPath: normalizedPath(currentProject.value?.path ?? ''),
       resetAll: false,
       runtimeEventCursor:

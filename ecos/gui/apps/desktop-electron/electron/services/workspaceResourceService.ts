@@ -11,6 +11,7 @@ import type {
   WorkspaceTechResources,
 } from '@ecos-studio/shared'
 import type { ProjectScopeProvider } from './workspaceService'
+import { authorizePathWithinProjectRoot } from './projectScopeService'
 import { isWorkspaceStepDirectory } from './workspaceStepDirectory'
 import {
   locateWorkspaceParametersFile,
@@ -74,6 +75,21 @@ export class WorkspaceResourceService {
     const raw = await this.readTextOrNull(location.path)
     if (raw === null) return null
     return parseWorkspaceParametersText(raw, location.format, root)
+  }
+
+  /** The caller supplies a canonical workspace already authorized in main. */
+  resolveStepInfoForWorkspace(
+    request: WorkspaceStepInfoRequest,
+    workspacePath: string,
+  ): Promise<WorkspaceStepInfoResult> {
+    const scopedResources = new WorkspaceResourceService({
+      projectScopeProvider: {
+        getProjectRoot: async () => workspacePath,
+        requestProjectPathAccess: (path) =>
+          authorizePathWithinProjectRoot(path, workspacePath),
+      },
+    })
+    return scopedResources.resolveStepInfo(request)
   }
 
   async resolveStepInfo(

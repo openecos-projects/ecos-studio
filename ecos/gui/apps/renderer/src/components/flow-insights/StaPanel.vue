@@ -29,6 +29,7 @@
       :detail-error="selectedPathError"
       :critical-path-limit="Number.POSITIVE_INFINITY"
       :run-info="selectedRunInfo"
+      :focus-path="workspacePath ? focusTimingPath : undefined"
       corner-selector="select"
       empty-hint="Waiting for STA corners…"
       @select-corner="selectCorner"
@@ -81,7 +82,11 @@
           No timing issues were reported in this STA analysis. Corner timing paths are
           available separately in the main Timing panel.
         </p>
-        <TimingCriticalPaths v-else :critical-paths="fullIssuesModel" />
+        <TimingCriticalPaths
+          v-else
+          :critical-paths="fullIssuesModel"
+          :focus-path="workspacePath ? focusTimingPath : undefined"
+        />
       </template>
     </Dialog>
   </div>
@@ -97,16 +102,55 @@ import {
   staTimingIssuesLabel,
   useStaTimingIssues,
 } from '@/composables/useStaTimingIssues'
+import { StepEnum, getStepMetadata } from '@/api/type'
+import { chipViewerActions } from '@/composables/useChipViewerBridge'
 import { useStaCornerDetails } from '@/composables/useStaCornerDetails'
-import type { StaCriticalPathsModel, StaOverviewModel } from './flowInsightsData'
+import type {
+  StaCriticalPath,
+  StaCriticalPathsModel,
+  StaOverviewModel,
+} from './flowInsightsData'
 
 const props = defineProps<{
   model: StaOverviewModel | null
+  workspacePath?: string
   criticalPaths?: StaCriticalPathsModel | null
   timingArtifacts?: WorkspaceArtifactDescriptor[]
   /** Indexed sta_timing_issues artifact enabling the full-issue lazy load. */
   timingIssuesArtifact?: WorkspaceArtifactDescriptor | null
 }>()
+
+const emit = defineEmits<{ 'chip-viewer-error': [] }>()
+
+async function focusTimingPath(path: StaCriticalPath): Promise<void> {
+  const workspacePath = props.workspacePath
+  if (!workspacePath) return
+  const artifact =
+    props.timingArtifacts?.find((entry) => entry.timingCorner === path.corner) ??
+    props.timingIssuesArtifact
+  const step = artifact?.stepId ?? StepEnum.STA
+  const issuePrefix = `sta_timing:${path.corner}:${path.analysisType}:`
+  const id = path.id.startsWith(issuePrefix)
+    ? `${path.corner}:${path.id.slice(issuePrefix.length)}`
+    : path.id
+  // Top-level STA endpoints can be used as a net fallback. Hierarchical
+  // endpoints identify instance pins and are resolved by the native viewer.
+  const highlightNet = [path.startPoint, path.endPoint].find(
+    (endpoint) => endpoint && !endpoint.includes(':') && !endpoint.includes('/'),
+  )
+  try {
+    await chipViewerActions.focusTarget({
+      workspacePath,
+      step: getStepMetadata(step)?.path ?? step,
+      kind: 'timing_path',
+      id,
+      name: id,
+      highlightNet,
+    })
+  } catch {
+    emit('chip-viewer-error')
+  }
+}
 
 const {
   close: closeIssues,

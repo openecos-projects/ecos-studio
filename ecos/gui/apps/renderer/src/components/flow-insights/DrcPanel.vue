@@ -87,6 +87,16 @@
             <span class="drc-type-layer">{{
               type.maxLayer ? `main: ${type.maxLayer}` : ''
             }}</span>
+            <button
+              v-if="workspacePath && type.total > 0"
+              type="button"
+              class="drc-type-focus"
+              :title="t('chipViewerHighlight')"
+              :aria-label="t('chipViewerHighlight')"
+              @click.stop="void focusRule(type.name)"
+            >
+              <i class="ri-focus-3-line" aria-hidden="true" />
+            </button>
           </li>
         </ul>
       </section>
@@ -141,6 +151,9 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { StepEnum, getStepMetadata } from '@/api/type'
+import { chipViewerActions } from '@/composables/useChipViewerBridge'
+import { useI18n } from '@/i18n'
 import FlowTrendChart from './FlowTrendChart.vue'
 import type { FlowTrendSeries } from './FlowTrendChart.vue'
 import type { DrcLayerTypeMatrix, DrcRelatedMetrics } from './flowInsightsData'
@@ -148,8 +161,32 @@ import { buildDrcRelatedMetrics } from './flowInsightsData'
 
 const props = defineProps<{
   model: DrcLayerTypeMatrix | null
+  workspacePath?: string
   related?: DrcRelatedMetrics | null
 }>()
+
+const { t } = useI18n()
+const emit = defineEmits<{ 'chip-viewer-error': [] }>()
+
+async function focusRule(name: string): Promise<void> {
+  const workspacePath = props.workspacePath
+  if (!workspacePath) return
+  const step = related.value.drcStepName ?? StepEnum.DRC
+  try {
+    // The summary contains rule counts. The native overlay resolves the first
+    // matching violation and its bounds from the committed snapshot.
+    await chipViewerActions.focusTarget({
+      workspacePath,
+      step: getStepMetadata(step)?.path ?? step,
+      kind: 'drc',
+      id: name,
+      name,
+      bbox: null,
+    })
+  } catch {
+    emit('chip-viewer-error')
+  }
+}
 
 const nonZeroOnly = ref(false)
 const selectedTypeName = ref<string | null>(null)
@@ -260,6 +297,12 @@ function humanize(value: string): string {
 </script>
 
 <style scoped>
+.drc-type-focus {
+  padding: 4px 8px;
+  color: var(--accent-color);
+  border-radius: 4px;
+}
+
 .insight-module {
   display: flex;
   flex-direction: column;
@@ -442,10 +485,9 @@ function humanize(value: string): string {
   cursor: pointer;
   display: grid;
   gap: 8px;
-  grid-template-columns: minmax(90px, 1.2fr) minmax(60px, 2fr) 40px 44px minmax(
-      70px,
-      0.8fr
-    );
+  grid-template-columns:
+    minmax(90px, 1.2fr) minmax(60px, 2fr) 40px 44px minmax(70px, 0.8fr)
+    auto;
   padding: 2px 4px;
 }
 

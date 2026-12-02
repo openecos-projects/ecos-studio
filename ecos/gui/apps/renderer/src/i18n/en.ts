@@ -1,4 +1,19 @@
 export default {
+  chipViewerOpen: 'Open Chip Viewer',
+  chipViewerHighlight: 'Highlight in Chip Viewer',
+  chipViewerHighlightFailed: 'Unable to highlight in Chip Viewer',
+  chipViewerLayoutUnavailable:
+    'Check that the required layout and analysis data are available in this workspace.',
+  chipViewerCompareLayout: 'Compare Layout',
+  chipViewerBaselineStep: 'Baseline step',
+  chipViewerCompareFailed: 'Unable to compare layouts',
+  chipViewerSelected: 'Selected {name}',
+  chipViewerSelectedShape: 'Selected shape {id}',
+  chipViewerSavingEdits: 'Chip Viewer is saving layout edits',
+  chipViewerCloseFirst: 'Close Chip Viewer First',
+  chipViewerProtectEdits:
+    'Save or discard your layout edits and close the editable Chip Viewer before running the flow.',
+  chipViewerRefreshFailed: 'Chip Viewer could not refresh the layout',
   pdkUnverified: 'Unverified',
   recheckPdk: 'Re-check PDK',
   checkingPdk: 'Checking...',

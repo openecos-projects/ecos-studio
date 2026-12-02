@@ -96,7 +96,7 @@ export interface AgentProviderHost {
   hello?(): Promise<unknown>
   openWorkspace(request: EccWorkspaceOpenRequest): Promise<unknown>
   operationStatus(request: EccRuntimeOperationRequest): Promise<unknown>
-  startFlowOperation(request: EccRuntimeStartFlowRequest): Promise<unknown>
+  runWorkspaceFlow(request: EccRuntimeStartFlowRequest): Promise<unknown>
   waitForOperation(request: EccRuntimeOperationRequest): Promise<unknown>
   workspaceSession?(
     workspaceHandle: string,
@@ -580,7 +580,7 @@ export class AgentProviderProcessRuntime implements AgentProviderRuntime {
         return result
       }
       case 'workspace.run': {
-        const result = await this.host.startFlowOperation(
+        const result = await this.host.runWorkspaceFlow(
           params as unknown as EccRuntimeStartFlowRequest,
         )
         this.recordHostOperationAssociation('workspace.run', result)

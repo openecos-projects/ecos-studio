@@ -1,16 +1,18 @@
 // @vitest-environment happy-dom
 
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import StaPanel from './StaPanel.vue'
 
 const testState = vi.hoisted(() => ({
   getArtifact: vi.fn(),
+  focusTarget: vi.fn(),
   session: null as Record<string, any> | null,
 }))
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({ backendWorkspace: { getArtifact: testState.getArtifact } }),
+  getOptionalDesktopApi: () => ({ chipViewer: { focusTarget: testState.focusTarget } }),
 }))
 vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => testState.session,
@@ -75,9 +77,15 @@ describe('StaPanel', () => {
     }))
   })
 
-  function create() {
+  function create(workspacePath?: string) {
     return mount(StaPanel, {
-      props: { model: null, criticalPaths: null, timingArtifacts, timingIssuesArtifact },
+      props: {
+        model: null,
+        criticalPaths: null,
+        timingArtifacts,
+        timingIssuesArtifact,
+        workspacePath,
+      },
       global: {
         stubs: {
           TimingWnsChart: true,
@@ -112,6 +120,26 @@ describe('StaPanel', () => {
       ),
     )
     expect(wrapper.find('.timing-path-card').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('cross-probes the displayed corner path and reports a missing layout', async () => {
+    const wrapper = create('/work/demo')
+    await vi.waitFor(() => expect(wrapper.find('.timing-path-card').exists()).toBe(true))
+    const button = wrapper.get('[aria-label="Highlight in Chip Viewer"]')
+    await button.trigger('click')
+    const id = `${corner}:timing_path_1`
+    expect(testState.focusTarget).toHaveBeenCalledExactlyOnceWith({
+      workspacePath: '/work/demo',
+      step: 'sta',
+      kind: 'timing_path',
+      id,
+      name: id,
+    })
+    testState.focusTarget.mockRejectedValueOnce(new Error('Layout unavailable'))
+    await button.trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('chip-viewer-error')).toHaveLength(1)
     wrapper.unmount()
   })
 

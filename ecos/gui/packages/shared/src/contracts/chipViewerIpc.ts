@@ -1,0 +1,136 @@
+export type ChipViewerTheme = 'dark' | 'light'
+export type ChipViewerIpcMode = 'view' | 'edit'
+export type ChipViewerFocusTargetKind =
+  | 'bbox'
+  | 'timing_path'
+  | 'drc'
+  | 'antenna'
+  | 'net'
+  | 'instance'
+export type ChipViewerBoundingBox = [number, number, number, number]
+
+export interface ChipViewerWorkspaceRequest {
+  workspacePath: string
+  step?: string
+}
+
+export interface ChipViewerFocusTargetRequest extends ChipViewerWorkspaceRequest {
+  step: string
+  kind: ChipViewerFocusTargetKind
+  id?: string | null
+  name?: string | null
+  bbox?: ChipViewerBoundingBox | null
+  highlightNet?: string | null
+  raiseWindow?: boolean
+}
+
+export type ChipViewerReloadSnapshotRequest = ChipViewerWorkspaceRequest
+
+export interface ChipViewerCompareLayoutRequest extends ChipViewerWorkspaceRequest {
+  step: string
+  baselineStep?: string
+  baselineManifest?: string
+}
+
+export interface ChipViewerNotifyUpdatingRequest extends ChipViewerWorkspaceRequest {
+  message?: string
+}
+
+export interface ChipViewerThemeRequest {
+  theme: ChipViewerTheme
+}
+
+export interface ChipViewerWireState {
+  mode: ChipViewerIpcMode
+  theme: ChipViewerTheme
+  dirty: boolean
+  busy: boolean
+  snapshot_updating: boolean
+  compare_active: boolean
+  snapshot_epoch: number
+}
+
+export interface ChipViewerWireSelection {
+  shape_id: number | null
+  layer_id: number | null
+  layer_name: string | null
+  instance_name: string | null
+  net_name: string | null
+  pin_name: string | null
+  bbox: ChipViewerBoundingBox | null
+}
+
+export interface ChipViewerStateEvent {
+  workspacePath: string
+  step: string
+  open: boolean
+  mode: ChipViewerIpcMode
+  theme: ChipViewerTheme
+  dirty: boolean
+  busy: boolean
+  saving: boolean
+  editOpen: boolean
+  snapshotUpdating: boolean
+  compareActive: boolean
+  snapshotEpoch: number
+}
+
+export interface ChipViewerSelectionEvent {
+  workspacePath: string
+  step: string
+  mode: ChipViewerIpcMode
+  shapeId: number | null
+  layerId: number | null
+  layerName: string | null
+  instanceName: string | null
+  netName: string | null
+  pinName: string | null
+  bbox: ChipViewerBoundingBox | null
+}
+
+export interface ChipViewerHello {
+  type: 'hello'
+  protocol_version: 1
+  token: string
+  pid: number
+  mode: ChipViewerIpcMode
+  theme: ChipViewerTheme
+  capabilities: string[]
+}
+
+export type ChipViewerWireEvent =
+  | ChipViewerHello
+  | ({ type: 'state_changed' } & ChipViewerWireState)
+  | ({ type: 'selection_changed' } & ChipViewerWireSelection)
+  | { type: 'command_ack'; request_id: string; ok: boolean; error: string | null }
+  | { type: 'closing' }
+
+export interface ChipViewerSnapshotPaths {
+  manifest?: string | null
+  drc_data?: string | null
+  drc_statis?: string | null
+  antenna_data?: string | null
+  antenna_statis?: string | null
+  lvs_data?: string | null
+  sta_feature_dir?: string | null
+  map_root?: string | null
+}
+
+export type ChipViewerCommand =
+  | {
+      type: 'focus_target'
+      kind: ChipViewerFocusTargetKind
+      id?: string | null
+      name?: string | null
+      bbox?: ChipViewerBoundingBox | null
+      highlight_net?: string | null
+      raise_window?: boolean | null
+    }
+  | { type: 'set_theme'; theme: ChipViewerTheme }
+  | { type: 'notify_snapshot_updating'; step?: string | null; message?: string | null }
+  | { type: 'clear_snapshot_updating' }
+  | ({ type: 'reload_snapshot' } & ChipViewerSnapshotPaths)
+  | { type: 'set_compare_manifest'; manifest?: string | null }
+  | { type: 'raise_window' }
+
+export type ChipViewerWireCommand = ChipViewerCommand & { request_id?: string | null }

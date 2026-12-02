@@ -339,6 +339,7 @@ describe('executeProductCommand Workspace creation', () => {
       executeProductCommand(
         { command: 'workspace.create', payload },
         {
+          executeWorkspaceRun: vi.fn(),
           beginCreate: vi.fn().mockResolvedValue({
             creationId: 'creation-1',
             targetDirectory: payload.targetDirectory,
@@ -391,6 +392,7 @@ describe('executeProductCommand Workspace creation', () => {
     await executeProductCommand(
       { command: 'workspace.create', payload },
       {
+        executeWorkspaceRun: vi.fn(),
         beginCreate: vi.fn().mockResolvedValue({
           creationId: 'creation-1',
           targetDirectory: '/projects/real/ws_1',
@@ -698,7 +700,11 @@ describe('executeProductCommand Workspace creation', () => {
           },
         },
         {
-          isWorkspaceMutationBusy: () => true,
+          executeWorkspaceRun: vi.fn().mockRejectedValue(
+            Object.assign(new Error('Chip Viewer is saving layout edits.'), {
+              code: 'WORKSPACE_MUTATION_BUSY',
+            }),
+          ),
           ownsWorkspaceHandle: () => true,
           runtime: { startFlowOperation } as never,
         } as never,

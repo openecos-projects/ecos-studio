@@ -46,14 +46,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import Dialog from 'primevue/dialog'
+import { StateEnum } from '@/api/type'
 import { useCurrentStage } from '@/composables/useCurrentStage'
 import { useFlowRunner } from '@/composables/useFlowRunner'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
 import { useSubflow } from '@/composables/useSubflow'
 import { useWorkspace } from '@/composables/useWorkspace'
-import { getDesktopApi } from '@/platform/desktop'
+import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
+import { useI18n } from '@/i18n'
 import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
 import { flowNodeStatus, type FlowNodeStatus } from './flowStatus'
 
@@ -70,10 +72,20 @@ const {
   setRunStepOngoingByPath,
 } = useBackendFlowStages()
 const { overallStatus } = useSubflow()
-const { currentProject, ensureApiReady, showToast, workspaceSession } = useWorkspace()
+const {
+  backendRuntimeEvents,
+  currentProject,
+  ensureApiReady,
+  showToast,
+  workspaceSession,
+} = useWorkspace()
 const optimizationEpisodes = useOptimizationEpisodeStore()
-const chipViewerSaving = ref(false)
-let chipViewerSavingTimer: ReturnType<typeof setInterval> | undefined
+const { t } = useI18n()
+const viewer = useChipViewerBridge(() => currentProject.value?.path)
+const chipViewerSaving = viewer.saving
+const latestRuntimeEvent = computed(
+  () => backendRuntimeEvents.value[backendRuntimeEvents.value.length - 1],
+)
 
 const flowRunControlBusy = computed(
   () =>
@@ -102,7 +114,7 @@ const runButtonLabel = computed(() =>
   parentRunGuarded.value
     ? 'Optimization is running in the background.'
     : chipViewerSaving.value
-      ? 'Chip Viewer is saving layout edits'
+      ? t('chipViewerSavingEdits')
       : isHomeStage.value
         ? 'Run full flow'
         : 'Run current step',
@@ -129,32 +141,6 @@ const needsRerunConfirmation = computed(() =>
   isHomeStage.value ? hasFinishedFlow.value : hasFinishedStep.value,
 )
 
-async function refreshChipViewerSaving(): Promise<void> {
-  const projectPath = currentProject.value?.path
-  if (!projectPath) {
-    chipViewerSaving.value = false
-    return
-  }
-  try {
-    const status = await getDesktopApi().chipViewer.isOpen({
-      projectPath,
-      step: targetStep.value || 'Home',
-    })
-    chipViewerSaving.value = status.saving === true
-  } catch {
-    chipViewerSaving.value = false
-  }
-}
-
-onMounted(() => {
-  void refreshChipViewerSaving()
-  chipViewerSavingTimer = setInterval(() => void refreshChipViewerSaving(), 500)
-})
-
-onBeforeUnmount(() => {
-  if (chipViewerSavingTimer) clearInterval(chipViewerSavingTimer)
-})
-
 async function handleRunRequest(): Promise<void> {
   if (flowRunControlDisabled.value) return
   if (needsRerunConfirmation.value) {
@@ -177,53 +163,54 @@ async function executeRun(rerun: boolean): Promise<void> {
     return
   }
 
-  if (rerun) {
-    preparingRerun.value = true
-    try {
-      if (!isHomeStage.value && !(await canRerunCurrentStep())) {
-        return
-      }
-    } catch (error) {
-      showToast({
-        severity: 'error',
-        summary: 'Unable to Prepare Rerun',
-        detail: error instanceof Error ? error.message : String(error),
-        life: 15000,
-      })
+  preparingRerun.value = true
+  const workspacePath = currentProject.value?.path
+  const sessionId = workspaceSession.value.sessionId
+  const step = targetStep.value
+  const fullFlow = isHomeStage.value
+  try {
+    await viewer.whenHydrated()
+    if (workspacePath !== currentProject.value?.path || !canRunWithViewer()) return
+
+    const eventBeforeStart = latestRuntimeEvent.value
+    const result = fullFlow
+      ? await runAllFlow({ rerun })
+      : await runFlow({
+          rerun,
+          resetDependents: rerun,
+          ...(props.step ? { step: props.step } : {}),
+        })
+    const started = fullFlow
+      ? result?.state === 'queued' || result?.state === 'running'
+      : result?.state === StateEnum.Ongoing
+    if (
+      !started ||
+      workspacePath !== currentProject.value?.path ||
+      sessionId !== workspaceSession.value.sessionId ||
+      eventBeforeStart !== latestRuntimeEvent.value
+    )
       return
-    } finally {
-      preparingRerun.value = false
-    }
-  }
 
-  if (isHomeStage.value) {
-    setFirstRunStepOngoing({ resetAll: rerun })
-    await runAllFlow({ rerun })
-    return
+    if (fullFlow) setFirstRunStepOngoing({ resetAll: rerun })
+    else setRunStepOngoingByPath(step)
+  } finally {
+    preparingRerun.value = false
   }
-
-  setRunStepOngoingByPath(targetStep.value)
-  await runFlow({
-    rerun,
-    resetDependents: rerun,
-    ...(props.step ? { step: props.step } : {}),
-  })
 }
 
-async function canRerunCurrentStep(): Promise<boolean> {
-  const projectPath = currentProject.value?.path
-  if (!projectPath) return true
-
-  const viewer = await getDesktopApi().chipViewer.isOpen({
-    projectPath,
-    step: targetStep.value,
-  })
-  if (!viewer.open) return true
+function canRunWithViewer(): boolean {
+  if (
+    !viewer.editOpen.value &&
+    !(viewer.open.value && viewer.mode.value === 'edit') &&
+    !viewer.dirty.value &&
+    !viewer.saving.value
+  )
+    return true
 
   showToast({
     severity: 'warn',
-    summary: 'Close Chip Viewer First',
-    detail: 'Close the rendered layout for this step before rerunning it.',
+    summary: t('chipViewerCloseFirst'),
+    detail: t('chipViewerProtectEdits'),
     life: 15000,
   })
   return false

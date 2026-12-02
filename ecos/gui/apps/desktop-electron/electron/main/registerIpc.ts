@@ -1,3 +1,7 @@
+import {
+  registerChipViewerCommands,
+  type ChipViewerCommands,
+} from './chipViewerIpcHandlers'
 import { isResourceMirrorMode } from '../services/mirrorFallbackPreference'
 import {
   BrowserWindow,
@@ -13,6 +17,8 @@ import { dirname, join } from 'node:path'
 import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
+  type ChipViewerSelectionEvent,
+  type ChipViewerStateEvent,
   type DesktopProjectDirectoryEntry,
   type DesktopProjectManagementWorkspaceStepConfigurationRequest,
   type DesktopProjectManagementWorkspaceStepConfigurationResult,
@@ -70,9 +76,6 @@ import {
   type DesktopProjectTextFileTail,
   type DesktopSettingsValue,
   type DesktopShutdownStatus,
-  type ChipViewerOpenRequest,
-  type ChipViewerOpenResult,
-  type ChipViewerOpenStatus,
   type DesktopAgentEvent,
   type DesktopAgentOptimizationEpisodeControlRequest,
   type DesktopAgentOptimizationEpisodeProjection,
@@ -124,6 +127,10 @@ import {
   readAgentWorkspaceParameterValues,
 } from '../services/agent/agentWorkspaceParameterUpdates'
 import { recordAgentOperationAssociation } from '../services/agent/agentOperationAssociations'
+import {
+  executeChipViewerProtectedRun,
+  type ChipViewerRunProtection,
+} from '../services/chipViewer/chipViewerRunExecution'
 import type { ChipViewerWorkspaceRevisionNotification } from '../services/chipViewerService'
 import type { ProjectWorkspaceConfiguration } from '../services/projectManagementReadService'
 import {
@@ -217,6 +224,7 @@ const acceptedWorkChannels = new Set<string>([
 ])
 
 export interface DesktopBridgeServices {
+  getAuthorizedWorkspaceRoot(windowId: number): string | undefined
   agentQuickRunRoot?: string
   agentRuntimeService?: AgentProviderRuntime & {
     setOptimizationWorkspaceResolver?(
@@ -462,14 +470,14 @@ export interface DesktopBridgeServices {
     authorizeWaveform(path: string): Promise<string>
     resolveWaveformPath(path: string): Promise<string>
   }
-  chipViewerService: {
-    open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
-    isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
-    isWorkspaceMutationBusy?(workspaceHandle: string): boolean
-    onWorkspaceRevisionChanged?: (
-      notification: ChipViewerWorkspaceRevisionNotification,
-    ) => void
-  }
+  chipViewerService: ChipViewerCommands &
+    ChipViewerRunProtection & {
+      onStateChanged?: (event: ChipViewerStateEvent) => void
+      onSelectionChanged?: (event: ChipViewerSelectionEvent) => void
+      onWorkspaceRevisionChanged?: (
+        notification: ChipViewerWorkspaceRevisionNotification,
+      ) => void
+    }
   workspaceResourceService: {
     getIndex(): Promise<WorkspaceResourceIndex>
     readFlow(): Promise<Record<string, unknown> | null>
@@ -1980,11 +1988,23 @@ export function registerIpc(
       typeof runtimeSnapshot.engineeringSnapshot.workspaceRevision === 'number'
         ? runtimeSnapshot.engineeringSnapshot.workspaceRevision
         : undefined
-    await executeWorkspaceRerun(
-      pending.contract,
-      services.eccRuntimeService,
-      workspaceHandle,
-      workspaceRevision,
+    await executeChipViewerProtectedRun(
+      services.chipViewerService,
+      {
+        workspacePath: targetWorkspace,
+        workspaceHandle,
+        step:
+          pending.contract.execution_scope === 'full_flow'
+            ? undefined
+            : pending.contract.target_step,
+      },
+      () =>
+        executeWorkspaceRerun(
+          pending.contract,
+          services.eccRuntimeService,
+          workspaceHandle,
+          workspaceRevision,
+        ),
     )
   })
 
@@ -2745,35 +2765,25 @@ export function registerIpc(
     return replaySettings(await services.workspaceService.getProjectRoot())
   })
 
-  async function authorizedViewerRequest(value: unknown): Promise<ChipViewerOpenRequest> {
-    if (
-      !isRecord(value) ||
-      (Object.getPrototypeOf(value) !== Object.prototype &&
-        Object.getPrototypeOf(value) !== null) ||
-      typeof value.projectPath !== 'string' ||
-      !value.projectPath.trim() ||
-      typeof value.step !== 'string' ||
-      !value.step.trim() ||
-      (value.mode !== undefined &&
-        value.mode !== 'view' &&
-        value.mode !== 'edit' &&
-        value.mode !== 'replay')
-    )
-      throw new Error('Invalid Chip Viewer request')
-    const root = await services.workspaceService.getProjectRoot()
-    const requestedRoot = await realpath(value.projectPath).catch(() => null)
-    if (requestedRoot !== root)
-      throw new Error('Chip Viewer requires the active workspace')
-    return { projectPath: root, step: value.step.trim(), mode: value.mode }
+  registerChipViewerCommands(handle, services.chipViewerService, () =>
+    services.workspaceService.getProjectRoot(),
+  )
+  const sendViewerEvent = (
+    channel: string,
+    event: ChipViewerStateEvent | ChipViewerSelectionEvent,
+  ) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed() || window.webContents.isDestroyed()) continue
+      if (
+        services.getAuthorizedWorkspaceRoot(window.webContents.id) === event.workspacePath
+      )
+        window.webContents.send(channel, event)
+    }
   }
-
-  handle(desktopApiIpcChannels.chipViewerOpen, async (_event, request) => {
-    return await services.chipViewerService.open(await authorizedViewerRequest(request))
-  })
-
-  handle(desktopApiIpcChannels.chipViewerIsOpen, async (_event, request) => {
-    return await services.chipViewerService.isOpen(await authorizedViewerRequest(request))
-  })
+  services.chipViewerService.onStateChanged = (event) =>
+    sendViewerEvent(desktopApiEventChannels.chipViewerStateChanged, event)
+  services.chipViewerService.onSelectionChanged = (event) =>
+    sendViewerEvent(desktopApiEventChannels.chipViewerSelectionChanged, event)
 
   handle(desktopApiIpcChannels.workspaceResourcesGetIndex, async () => {
     return await services.workspaceResourceService.getIndex()
@@ -3090,8 +3100,23 @@ export function registerIpc(
         : undefined,
       ownsWorkspaceHandle: (workspaceHandle) =>
         workspaceHandleSubscriptions.get(workspaceHandle)?.sender === event.sender,
-      isWorkspaceMutationBusy: (workspaceHandle) =>
-        services.chipViewerService.isWorkspaceMutationBusy?.(workspaceHandle) ?? false,
+      executeWorkspaceRun: (workspaceHandle, step, execute) => {
+        const workspacePath = workspaceHandleSubscriptions
+          .get(workspaceHandle)
+          ?.directories.values()
+          .next().value
+        if (!workspacePath) throw new Error('Workspace run target is not registered.')
+        return executeChipViewerProtectedRun(
+          services.chipViewerService,
+          { workspacePath, workspaceHandle, step },
+          execute,
+          (operation) =>
+            services.eccRuntimeService.waitForOperation({
+              workspaceHandle,
+              operationId: operation.operationId,
+            }),
+        )
+      },
       // An in-place workspace update commits new workspace facts and (when a
       // backup is retained) a new archived manifest entry, without any of the
       // directory-replacement IPC handlers that used to trigger invalidation.

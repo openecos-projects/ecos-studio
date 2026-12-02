@@ -3,6 +3,7 @@ import type {
   EccCandidateCapabilitiesRequest,
   EccCandidateResumeRequest,
   EccCandidateRerunRequest,
+  EccRuntimeOperation,
   EccRuntimeOperationRequest,
   EccRuntimeStartFlowRequest,
   EccRuntimeStartStepRequest,
@@ -33,8 +34,8 @@ interface ProductCommandRuntime {
   openWorkspace(request: EccWorkspaceOpenRequest): Promise<unknown>
   releaseWorkspace(request: EccWorkspaceHandleRequest): Promise<unknown>
   resetFlow(request: EccWorkspaceHandleRequest): Promise<unknown>
-  startFlowOperation(request: EccRuntimeStartFlowRequest): Promise<unknown>
-  startStepOperation(request: EccRuntimeStartStepRequest): Promise<unknown>
+  startFlowOperation(request: EccRuntimeStartFlowRequest): Promise<EccRuntimeOperation>
+  startStepOperation(request: EccRuntimeStartStepRequest): Promise<EccRuntimeOperation>
   updateWorkspaceStepConfiguration(
     request: EccWorkspaceStepConfigurationUpdateRequest,
   ): Promise<unknown>
@@ -70,7 +71,11 @@ interface ProductCommandContext {
   ): Promise<void>
   registerCreateWorkspace?(creationId: string): Promise<void>
   ownsWorkspaceHandle(workspaceHandle: string): boolean
-  isWorkspaceMutationBusy?(workspaceHandle: string): boolean
+  executeWorkspaceRun(
+    workspaceHandle: string,
+    step: string | undefined,
+    execute: () => Promise<EccRuntimeOperation>,
+  ): Promise<EccRuntimeOperation>
   /** Called after a successful in-place workspace update commits new facts. */
   invalidateWorkspace?(workspaceDirectory: string): void
   prepareCreate(request: EccWorkspaceCreateRequest): Promise<EccWorkspaceCreateRequest>
@@ -170,26 +175,18 @@ export async function executeProductCommand(
   }
 
   switch (request.command) {
-    case 'workspace.run':
-      if (context.isWorkspaceMutationBusy?.(workspaceHandle)) {
-        throw Object.assign(
-          new Error(
-            'Chip Viewer is saving layout edits. Run will be available when the save completes.',
-          ),
-          { code: 'WORKSPACE_MUTATION_BUSY' },
-        )
-      }
-      return await context.runtime.startFlowOperation(request.payload)
-    case 'workspace.runStep':
-      if (context.isWorkspaceMutationBusy?.(workspaceHandle)) {
-        throw Object.assign(
-          new Error(
-            'Chip Viewer is saving layout edits. Run will be available when the save completes.',
-          ),
-          { code: 'WORKSPACE_MUTATION_BUSY' },
-        )
-      }
-      return await context.runtime.startStepOperation(request.payload)
+    case 'workspace.run': {
+      const start = () => context.runtime.startFlowOperation(request.payload)
+      return await context.executeWorkspaceRun(workspaceHandle, undefined, start)
+    }
+    case 'workspace.runStep': {
+      const start = () => context.runtime.startStepOperation(request.payload)
+      return await context.executeWorkspaceRun(
+        workspaceHandle,
+        request.payload.step,
+        start,
+      )
+    }
     case 'workspace.update': {
       const draft = await context.prepareCreate({
         ...request.payload.draft,

@@ -1,4 +1,5 @@
-import type { ChipViewerOpenRequest } from '@ecos-studio/shared'
+import type { ChipViewerOpenRequest, ChipViewerTheme } from '@ecos-studio/shared'
+import { currentStudioTheme } from '@/stores/themeStore'
 import { getStepMetadata } from '@/api/type'
 
 export type ChipViewerMode = NonNullable<ChipViewerOpenRequest['mode']>
@@ -33,9 +34,11 @@ export function buildChipViewerOpenRequest(
   projectPath: string,
   step: string,
   mode: ChipViewerMode,
+  theme: ChipViewerTheme | undefined = currentStudioTheme(),
 ): ChipViewerOpenRequest {
   return {
     mode,
+    ...(theme ? { theme } : {}),
     projectPath,
     step: getStepMetadata(step)?.path ?? step,
   }

@@ -50,7 +50,7 @@ describe('ECOS Agent provider runtime factory', () => {
         cancelOperation: vi.fn(),
         openWorkspace: vi.fn(),
         operationStatus: vi.fn(),
-        startFlowOperation: vi.fn(),
+        runWorkspaceFlow: vi.fn(),
         waitForOperation: vi.fn(),
         workspaceSession: vi.fn(),
       }

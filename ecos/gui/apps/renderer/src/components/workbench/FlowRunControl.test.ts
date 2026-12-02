@@ -4,16 +4,37 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
+import { StateEnum } from '@/api/type'
+import type { ChipViewerStateEvent } from '@ecos-studio/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const episodeForParent = vi.hoisted(() => vi.fn())
 const dynamicFlowStages = vi.hoisted(() => ({ value: [] as Array<{ state: string }> }))
 const runStep = vi.hoisted(() => vi.fn())
-const viewerStatus = vi.hoisted(() => vi.fn())
+const {
+  viewerStatus,
+  onStateChanged,
+  notifySnapshotUpdating,
+  reloadSnapshot,
+  showToast,
+} = vi.hoisted(() => ({
+  viewerStatus: vi.fn(),
+  onStateChanged: vi.fn(),
+  notifySnapshotUpdating: vi.fn(),
+  reloadSnapshot: vi.fn(),
+  showToast: vi.fn(),
+}))
 
 vi.mock('@/platform/desktop', () => ({
-  getDesktopApi: () => ({ chipViewer: { isOpen: viewerStatus } }),
+  getOptionalDesktopApi: () => ({
+    chipViewer: {
+      isOpen: viewerStatus,
+      onStateChanged,
+      notifySnapshotUpdating,
+      reloadSnapshot,
+    },
+  }),
 }))
 
 vi.mock('@/stores/optimizationEpisodeStore', () => ({
@@ -32,10 +53,17 @@ vi.mock('@/composables/useBackendFlowStages', () => ({
   useBackendFlowStages: () => ({
     dynamicFlowStages,
     refreshFlowStages: vi.fn(),
-    setFirstRunStepOngoing: vi.fn(),
-    setRunStepOngoingByPath: vi.fn(),
+    setFirstRunStepOngoing: () => setOptimisticStage(),
+    setRunStepOngoingByPath: () => setOptimisticStage(),
   }),
 }))
+
+function setOptimisticStage() {
+  dynamicFlowStages.value = [{ state: 'Ongoing' }]
+  return () => {
+    dynamicFlowStages.value = []
+  }
+}
 
 vi.mock('@/composables/useSubflow', () => ({
   useSubflow: () => ({ overallStatus: ref('pending') }),
@@ -43,9 +71,10 @@ vi.mock('@/composables/useSubflow', () => ({
 
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({
+    backendRuntimeEvents: ref([]),
     currentProject: ref({ path: '/work/demo' }),
     ensureApiReady: vi.fn().mockResolvedValue(true),
-    showToast: vi.fn(),
+    showToast,
     workspaceSession: ref({ workspaceId: 'workspace-parent' }),
   }),
 }))
@@ -57,10 +86,29 @@ const source = readFileSync(
   'utf8',
 )
 
-describe('FlowRunControl Agent capture', () => {
+const viewerState: ChipViewerStateEvent = {
+  open: true,
+  workspacePath: '/work/demo',
+  step: 'RCX',
+  mode: 'view',
+  theme: 'dark',
+  editOpen: false,
+  dirty: false,
+  saving: false,
+  busy: false,
+  snapshotUpdating: false,
+  compareActive: false,
+  snapshotEpoch: 1,
+}
+
+describe('FlowRunControl', () => {
   beforeEach(() => {
     dynamicFlowStages.value = []
     episodeForParent.mockReset()
+    onStateChanged.mockReset()
+    showToast.mockReset()
+    notifySnapshotUpdating.mockReset()
+    reloadSnapshot.mockReset()
     viewerStatus.mockReset().mockResolvedValue({ open: false, saving: false })
     runStep.mockReset().mockResolvedValue(null)
   })
@@ -87,12 +135,134 @@ describe('FlowRunControl Agent capture', () => {
       .find((button) => button.text() === 'Run again')!
     await confirm.trigger('click')
     await flushPromises()
-    expect(viewerStatus).toHaveBeenCalledWith({ projectPath: '/work/demo', step: 'RCX' })
+    expect(viewerStatus).toHaveBeenCalledExactlyOnceWith({
+      projectPath: '/work/demo',
+      step: 'Home',
+      includeWorkspaceState: true,
+    })
     expect(runStep).toHaveBeenCalledWith({
       step: 'RCX',
       rerun: true,
       resetDependents: true,
     })
+    wrapper.unmount()
+  })
+
+  it('uses push events for saving state without polling', async () => {
+    const setInterval = vi.spyOn(globalThis, 'setInterval')
+    const wrapper = mount(FlowRunControl, { global: { stubs: { Dialog: true } } })
+    try {
+      await flushPromises()
+      const publish = onStateChanged.mock.calls[0][0]
+      const button = wrapper.get('button.flow-run-start-button')
+      publish({ ...viewerState, mode: 'edit', editOpen: true, saving: true })
+      await nextTick()
+      expect(button.attributes('disabled')).toBeDefined()
+      expect(button.attributes('title')).toBe('Chip Viewer is saving layout edits')
+      publish({ ...viewerState, open: false })
+      await nextTick()
+      expect(button.attributes('disabled')).toBeUndefined()
+      expect(viewerStatus).toHaveBeenCalledTimes(1)
+      expect(setInterval).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+      setInterval.mockRestore()
+    }
+  })
+
+  it.each([null, { step: 'RCX', state: StateEnum.Invalid }])(
+    'leaves Run enabled without publishing a stage for rejected start %j',
+    async (result) => {
+      let finishStart!: (response: typeof result) => void
+      runStep.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishStart = resolve
+        }),
+      )
+      const wrapper = mount(FlowRunControl, {
+        props: { step: 'RCX' },
+        global: { stubs: { Dialog: true } },
+      })
+      const button = wrapper.get('button.flow-run-start-button')
+      await button.trigger('click')
+      await flushPromises()
+      expect(dynamicFlowStages.value).toEqual([])
+      expect(button.attributes('aria-busy')).toBe('true')
+      finishStart(result)
+      await flushPromises()
+      expect(dynamicFlowStages.value).toEqual([])
+      expect(button.attributes('disabled')).toBeUndefined()
+      expect(button.attributes('aria-busy')).toBe('false')
+      expect(notifySnapshotUpdating).not.toHaveBeenCalled()
+      expect(reloadSnapshot).not.toHaveBeenCalled()
+      wrapper.unmount()
+    },
+  )
+
+  it('publishes the optimistic card once a stage start returns Ongoing', async () => {
+    runStep.mockResolvedValueOnce({ step: 'RCX', state: StateEnum.Ongoing })
+    const wrapper = mount(FlowRunControl, {
+      props: { step: 'RCX' },
+      global: { stubs: { Dialog: true } },
+    })
+    await wrapper.get('button.flow-run-start-button').trigger('click')
+    await flushPromises()
+    expect(dynamicFlowStages.value).toEqual([{ state: 'Ongoing' }])
+    wrapper.unmount()
+  })
+
+  it('allows Run immediately after a dirty editor exits and its save ends', async () => {
+    const wrapper = mount(FlowRunControl, {
+      props: { step: 'RCX' },
+      global: { stubs: { Dialog: true } },
+    })
+    const publish = onStateChanged.mock.calls[0][0]
+    const button = wrapper.get('button.flow-run-start-button')
+    publish({ ...viewerState, mode: 'edit', editOpen: true, dirty: true })
+    await button.trigger('click')
+    await flushPromises()
+    expect(runStep).not.toHaveBeenCalled()
+    const closed = { ...viewerState, mode: 'edit', open: false, dirty: false }
+    publish({ ...closed, saving: true })
+    await nextTick()
+    expect(button.attributes('disabled')).toBeDefined()
+    publish(closed)
+    await nextTick()
+    expect(button.attributes('disabled')).toBeUndefined()
+    await button.trigger('click')
+    await flushPromises()
+    expect(runStep).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it.each([
+    { mode: 'edit', editOpen: true },
+    { mode: 'edit', open: false, editOpen: true },
+    { dirty: true },
+    { saving: true },
+  ])('protects layout edits after a viewer state change %j', async (protection) => {
+    const wrapper = mount(FlowRunControl, {
+      props: { step: 'RCX', status: 'succeeded' },
+      global: {
+        stubs: {
+          Dialog: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
+        },
+      },
+    })
+    await wrapper.get('button.flow-run-start-button').trigger('click')
+    onStateChanged.mock.calls[0][0]({ ...viewerState, ...protection })
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Run again')!
+      .trigger('click')
+    await flushPromises()
+    expect(runStep).not.toHaveBeenCalled()
+    expect(notifySnapshotUpdating).not.toHaveBeenCalled()
+    if (!('saving' in protection)) {
+      expect(showToast).toHaveBeenCalledWith(
+        expect.objectContaining({ summary: 'Close Chip Viewer First' }),
+      )
+    }
     wrapper.unmount()
   })
 

@@ -292,6 +292,26 @@ describe('useFlowRunner desktop and design-tool routing', () => {
     ])
   })
 
+  it('releases the run lock on terminal operation state, including cancellation', async () => {
+    currentProject.value = { path: '/work/demo' }
+    startStepOperationApi.mockResolvedValue({
+      operationId: 'operation-step',
+      state: 'queued',
+    })
+    let rejectOperation: ((error: Error) => void) | undefined
+    waitForRuntimeOperation.mockImplementation(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectOperation = reject
+        }),
+    )
+    const runner = useFlowRunner()
+    await runner.runFlow({ step: 'Route' })
+    expect(runner.isRunning.value).toBe(true)
+    rejectOperation?.(new Error('Cancelled'))
+    await vi.waitFor(() => expect(runner.isRunning.value).toBe(false))
+  })
+
   it('tracks flow activity independently per workspace', () => {
     currentProject.value = { path: '/work/a' }
     const workspaceA = useFlowRunner()
