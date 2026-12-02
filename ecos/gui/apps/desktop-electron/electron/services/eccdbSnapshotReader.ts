@@ -1,10 +1,8 @@
 import { constants as bufferConstants } from 'node:buffer'
-import { open, readdir, realpath, stat, type FileHandle } from 'node:fs/promises'
-import { join } from 'node:path'
+import { open, type FileHandle } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import * as zlib from 'node:zlib'
-import type { BlockMaster, DefComponents } from './chipViewerMacroStaging'
-import { isPathWithinRoot } from './pathScope'
+import type { BlockMaster, DefComponent, DefComponents } from './chipViewerMacroStaging'
 
 // Layouts are defined in BinaryV3Schema.h. All offsets inside a chunk are relative
 // to its start. Table strides allow readers to skip fields added in later minors.
@@ -19,6 +17,8 @@ const RENDER = 0x000c
 const DRC = 0x000e
 const DEF_ORIENTATIONS = ['N', 'S', 'E', 'W', 'FN', 'FS', 'FE', 'FW']
 const inflateChunk = promisify(zlib.inflate)
+const decompressZstdChunk =
+  typeof zlib.zstdDecompress === 'function' ? promisify(zlib.zstdDecompress) : undefined
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 interface Chunk {
@@ -31,51 +31,6 @@ interface Chunk {
 }
 
 export class EccdbMacroSourceUnavailable extends Error {}
-
-export async function resolveSnapshotFile(
-  path: string,
-  projectPath: string,
-): Promise<string> {
-  const [resolved, root] = await Promise.all([realpath(path), realpath(projectPath)])
-  if (!isPathWithinRoot(resolved, root)) {
-    throw new Error(`Snapshot file is outside the project path: ${path}`)
-  }
-  if (!(await stat(resolved)).isFile())
-    throw new Error(`Snapshot path is not a regular file: ${path}`)
-  return resolved
-}
-
-export async function findEccdbSnapshot(
-  outputDirectory: string,
-  projectPath: string,
-): Promise<string | undefined> {
-  const resolvedDirectory = await realpath(outputDirectory).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined
-      throw error
-    },
-  )
-  if (!resolvedDirectory) return undefined
-  if (!isPathWithinRoot(resolvedDirectory, await realpath(projectPath))) {
-    throw new Error(`Snapshot directory is outside the project path: ${outputDirectory}`)
-  }
-  const entries = await readdir(resolvedDirectory, { withFileTypes: true })
-  const canonical = entries.find((entry) => entry.name === 'design.edb')
-  const alternatives = entries.filter(
-    (entry) =>
-      (entry.isFile() || entry.isSymbolicLink()) &&
-      entry.name.toLowerCase().endsWith('.edb'),
-  )
-  if (!canonical && alternatives.length > 1) {
-    throw new Error(
-      `Multiple EccDB snapshots found in ${outputDirectory}; expected design.edb`,
-    )
-  }
-  const entry = canonical ?? alternatives[0]
-  return entry
-    ? resolveSnapshotFile(join(resolvedDirectory, entry.name), projectPath)
-    : undefined
-}
 
 async function readExactly(
   file: FileHandle,
@@ -182,7 +137,8 @@ async function readChunk(
       `EccDB macro staging chunk 0x${kind.toString(16)} is unavailable`,
     )
   }
-  if (entry.codec === 1 && typeof zlib.zstdDecompressSync !== 'function') {
+  const decompress = entry.codec === 1 ? decompressZstdChunk : inflateChunk
+  if (!decompress) {
     throw new EccdbMacroSourceUnavailable(
       'EccDB Zstd chunks require a Node.js runtime with Zstd support',
     )
@@ -202,11 +158,7 @@ async function readChunk(
   const stored = await readExactly(file, entry.storedSize, entry.offset)
   if (zlib.crc32(stored) !== entry.checksum) throw new Error('EccDB chunk CRC32 mismatch')
   if (entry.codec === 0) return stored
-  const options = { maxOutputLength: Number(entry.rawSize) }
-  const raw =
-    entry.codec === 1
-      ? zlib.zstdDecompressSync(stored, options)
-      : await inflateChunk(stored, options)
+  const raw = await decompress(stored, { maxOutputLength: Number(entry.rawSize) })
   if (BigInt(raw.length) !== entry.rawSize)
     throw new Error('EccDB chunk raw size does not match')
   return raw
@@ -235,13 +187,18 @@ function symbolLookup(bytes: Buffer) {
   const arenaSize = bytes.readBigUInt64LE(24)
   const arenaStart = checkedOffset(bytes, bytes.readBigUInt64LE(16), arenaSize)
   const arena = bytes.subarray(arenaStart, arenaStart + Number(arenaSize))
-  return (id: number): string => {
+  function validateSymbol(id: number): number {
     if (id === 0 || id >= ranges.count) throw new Error('EccDB symbol index is invalid')
     const row = ranges.offsetOf(id)
     const size = bytes.readUInt32LE(row + 8)
-    const start = checkedOffset(arena, bytes.readBigUInt64LE(row), BigInt(size))
+    return checkedOffset(arena, bytes.readBigUInt64LE(row), BigInt(size))
+  }
+  function symbol(id: number): string {
+    const start = validateSymbol(id)
+    const size = bytes.readUInt32LE(ranges.offsetOf(id) + 8)
     return utf8.decode(arena.subarray(start, start + size))
   }
+  return { symbol, validateSymbol }
 }
 
 export async function readEccdbMacroSource(
@@ -251,10 +208,14 @@ export async function readEccdbMacroSource(
   const file = await open(path, 'r')
   try {
     const chunks = await readToc(file)
-    const symbol = symbolLookup(await readChunk(file, chunks, SYMBOLS))
+    const { symbol, validateSymbol } = symbolLookup(
+      await readChunk(file, chunks, SYMBOLS),
+    )
     const masterBytes = await readChunk(file, chunks, MASTERS)
     const masters = table(masterBytes, 96, 64)
     const masterNames: string[] = []
+    const masterKinds: ('block' | 'stdcell' | 'other')[] = []
+    const stdcellAreasDbu: number[] = []
     const blockMasters = new Map<string, BlockMaster>()
     const masterSizes = new Map<string, Omit<BlockMaster, 'symmetry'>>()
     for (let index = 0; index < masters.count; index += 1) {
@@ -267,6 +228,7 @@ export async function readEccdbMacroSource(
       const type = masterBytes.readUInt8(row + 48)
       masterNames.push(name)
       if (type >= 4 && type <= 6) {
+        masterKinds.push('block')
         if (widthDbu <= 0 || heightDbu <= 0)
           throw new Error(`EccDB block master ${name} has invalid dimensions`)
         const bits = masterBytes.readUInt32LE(row + 48) >>> 8
@@ -275,13 +237,19 @@ export async function readEccdbMacroSource(
           .join(' ')
         blockMasters.set(name, { widthDbu, heightDbu, symmetry })
       } else if (type >= 14 && type <= 20) {
+        masterKinds.push('stdcell')
         if (widthDbu < 0 || heightDbu < 0)
           throw new Error(`EccDB standard cell ${name} has invalid dimensions`)
         masterSizes.set(name, { widthDbu, heightDbu })
+        stdcellAreasDbu[index] = widthDbu * heightDbu
+      } else {
+        masterKinds.push('other')
       }
     }
 
     let defComponents: DefComponents
+    let stdcellCount = 0
+    let stdcellAreaDbu = 0
     try {
       const global = await readChunk(file, chunks, GLOBAL)
       const instances = await readChunk(file, chunks, INSTANCES)
@@ -292,6 +260,34 @@ export async function readEccdbMacroSource(
       }
       const dbuPerMicron = global.readInt32LE(8)
       if (dbuPerMicron <= 0) throw new Error('EccDB DBU scale is invalid')
+      const components: DefComponent[] = []
+      for (let index = 0; index < records.count; index += 1) {
+        const row = records.offsetOf(index)
+        const masterIdx = instances.readUInt32LE(row + 12)
+        const master = masterNames[masterIdx]
+        const orient = instances.readUInt8(row + 40)
+        const status = instances.readUInt8(row + 41)
+        if (!master || orient >= DEF_ORIENTATIONS.length || status > 3)
+          throw new Error('EccDB instance record is invalid')
+        const nameSymId = instances.readUInt32LE(row + 8)
+        const masterKind = masterKinds[masterIdx]
+        if (masterKind === 'block') {
+          components.push({
+            name: symbol(nameSymId),
+            master,
+            x: instances.readInt32LE(row + 16),
+            y: instances.readInt32LE(row + 20),
+            orient: DEF_ORIENTATIONS[orient],
+            placed: status !== 0,
+          })
+        } else {
+          validateSymbol(nameSymId)
+          if (masterKind === 'stdcell' && status === 0) {
+            stdcellCount += 1
+            stdcellAreaDbu += stdcellAreasDbu[masterIdx]
+          }
+        }
+      }
       defComponents = {
         dbuPerMicron,
         dieArea: {
@@ -300,28 +296,19 @@ export async function readEccdbMacroSource(
           hx: global.readInt32LE(24),
           hy: global.readInt32LE(28),
         },
-        components: Array.from({ length: records.count }, (_, index) => {
-          const row = records.offsetOf(index)
-          const master = masterNames[instances.readUInt32LE(row + 12)]
-          const orient = DEF_ORIENTATIONS[instances.readUInt8(row + 40)]
-          const status = instances.readUInt8(row + 41)
-          if (!master || !orient || status > 3)
-            throw new Error('EccDB instance record is invalid')
-          return {
-            name: symbol(instances.readUInt32LE(row + 8)),
-            master,
-            x: instances.readInt32LE(row + 16),
-            y: instances.readInt32LE(row + 20),
-            orient,
-            placed: status !== 0,
-          }
-        }),
+        components,
       }
     } catch (error) {
       if (!(error instanceof EccdbMacroSourceUnavailable) || !readDef) throw error
       defComponents = await readDef()
     }
-    return { defComponents, blockMasters, masterSizes }
+    return {
+      defComponents,
+      blockMasters,
+      masterSizes,
+      stdcellStaging:
+        stdcellCount > 0 ? { count: stdcellCount, areaDbu: stdcellAreaDbu } : undefined,
+    }
   } finally {
     await file.close()
   }

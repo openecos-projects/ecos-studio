@@ -38,6 +38,11 @@ import {
   type EccWorkspaceUpdateResult,
   type WorkspaceStepInfoResult,
 } from '@ecos-studio/shared'
+import {
+  readEccdbMacroStaging,
+  requireSavedEccdbGeometry,
+  resolveEccdbSnapshot,
+} from './chipViewerEccdb'
 import { isPathWithinRoot } from './pathScope'
 import {
   buildMacroStagingManifest,
@@ -51,14 +56,6 @@ import {
 import { parseMacroLocationTcl } from './chipViewerMacroLocationTcl'
 import { buildReplayCatalog } from './replayService'
 import { ReplayLoadingSession } from './replayLoadingSession'
-import {
-  EccdbMacroSourceUnavailable,
-  findEccdbSnapshot,
-  readEccdbMacroSource,
-  resolveSnapshotFile,
-  validateEccdbSnapshot,
-} from './eccdbSnapshotReader'
-import { parseExportedMacroStaging } from './chipViewerMacroStagingExport'
 
 const BUILD_HINT =
   'Build them with: cd ecos/chip-viewer && cargo build --release -p chip-viewer-native; then build the ECC CLI package.'
@@ -1221,12 +1218,12 @@ export class ChipViewerService {
         'Workspace step directory',
       )
     }
-    const eccdbPath =
-      declaredEccdb && this.fileExists(declaredEccdb)
-        ? await resolveSnapshotFile(declaredEccdb, projectPath)
-        : outputDirectory
-          ? await findEccdbSnapshot(outputDirectory, projectPath)
-          : undefined
+    const eccdbPath = await resolveEccdbSnapshot(
+      projectPath,
+      outputDirectory,
+      declaredEccdb,
+      this.fileExists,
+    )
     if (
       !eccdbPath &&
       layoutInfo.response === 'missing' &&
@@ -1330,7 +1327,7 @@ export class ChipViewerService {
     return {
       dbPath: join(outputDirectory, 'defview_db'),
       defPath: join(outputDirectory, 'defview.def'),
-      eccdbPath: await findEccdbSnapshot(outputDirectory, projectPath),
+      eccdbPath: await resolveEccdbSnapshot(projectPath, outputDirectory),
       editCommandDirectory: join(editDirectory, 'commands'),
       editResultDirectory: join(editDirectory, 'results'),
       gdsPath: join(outputDirectory, 'defview.gds'),
@@ -1592,38 +1589,17 @@ export class ChipViewerService {
     const savedPlacements = this.fileExists(macroLocationPath)
       ? parseMacroLocationTcl(await this.readTextFile(macroLocationPath))
       : []
-    if (snapshot.eccdbPath) {
-      const readDef = this.fileExists(snapshot.defPath)
-        ? async () =>
-            readDefComponents(
-              await resolveSnapshotFile(snapshot.defPath, edit.projectPath),
-              this.readBinaryFile,
-            )
-        : undefined
-      try {
-        const source = await readEccdbMacroSource(snapshot.eccdbPath, readDef)
-        return {
-          defComponents: source.defComponents,
-          manifest: buildMacroStagingManifest({ ...source, savedPlacements }),
-        }
-      } catch (error) {
-        if (!(error instanceof EccdbMacroSourceUnavailable)) throw error
-        const exportPath = join(
-          snapshot.workspaceStepDirectory,
-          'output',
-          'macro-staging.json',
-        )
-        if (this.fileExists(exportPath)) {
-          return parseExportedMacroStaging(
-            await this.readTextFile(
-              await resolveSnapshotFile(exportPath, edit.projectPath),
-            ),
-            savedPlacements,
-          )
-        }
-        if (!readDef || !this.fileExists(snapshot.manifestPath)) throw error
-      }
-    }
+    const eccdbStaging = await readEccdbMacroStaging(
+      snapshot,
+      edit.projectPath,
+      savedPlacements,
+      {
+        fileExists: this.fileExists,
+        readBinaryFile: this.readBinaryFile,
+        readTextFile: this.readTextFile,
+      },
+    )
+    if (eccdbStaging) return eccdbStaging
 
     const manifestPath = snapshot.eccdbPath
       ? snapshot.manifestPath
@@ -2507,19 +2483,15 @@ export class ChipViewerService {
       snapshotInputs.workspaceStepDirectory,
     )
     if (snapshotInputs.eccdbPath) {
-      const { hasDrc } = await validateEccdbSnapshot(snapshotInputs.eccdbPath).catch(
-        (error: unknown) =>
-          unavailable(error instanceof Error ? error.message : String(error)),
+      const sidecar = await requireSavedEccdbGeometry(
+        snapshotInputs.eccdbPath,
+        projectPath,
+        snapshotInputs.workspaceStepDirectory,
+        requireDrc,
+        this.fileExists,
+        unavailable,
       )
-      if (requireDrc && !hasDrc) {
-        const sidecar = join(
-          snapshotInputs.workspaceStepDirectory,
-          'feature',
-          'drc.step.json',
-        )
-        if (!this.fileExists(sidecar)) unavailable('EccDB snapshot is missing DRC data')
-        snapshotInputs.drcDataPath = await resolveSnapshotFile(sidecar, projectPath)
-      }
+      if (sidecar) snapshotInputs.drcDataPath = sidecar
       return
     }
 

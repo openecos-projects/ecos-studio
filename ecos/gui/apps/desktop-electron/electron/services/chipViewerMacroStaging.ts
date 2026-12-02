@@ -417,6 +417,7 @@ export function buildMacroStagingManifest(
     | {
         blockMasters: Map<string, BlockMaster>
         masterSizes: Map<string, Omit<BlockMaster, 'symmetry'>>
+        stdcellStaging?: StdcellStaging
       }
   ),
 ): MacroStagingManifest {
@@ -432,8 +433,8 @@ export function buildMacroStagingManifest(
     Number.isFinite(parsed.dbuPerMicron) &&
     parsed.dbuPerMicron > 0
   const macros: MacroStagingEntry[] = []
-  let stdcellCount = 0
-  let stdcellAreaDbu = 0
+  let stdcellCount = !legacy ? (input.stdcellStaging?.count ?? 0) : 0
+  let stdcellAreaDbu = !legacy ? (input.stdcellStaging?.areaDbu ?? 0) : 0
   for (const component of parsed.components) {
     const master = blockMasters.get(component.master)
     if (master) {
