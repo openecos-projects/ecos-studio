@@ -261,7 +261,7 @@ export type DesktopProjectManagementWorkspaceImportResult =
 export interface ChipViewerOpenRequest {
   projectPath: string
   step: string
-  mode?: 'view' | 'edit'
+  mode?: 'view' | 'edit' | 'replay'
 }
 
 export interface ChipViewerOpenResult {
@@ -279,6 +279,18 @@ export interface ChipViewerOpenResult {
 export interface ChipViewerOpenStatus {
   open: boolean
   saving?: boolean
+  replayLoading?: ReplayLoadingProgress
+}
+
+/** Native Replay startup status, sampled through the existing viewer status API. */
+export interface ReplayLoadingProgress {
+  state: 'loading' | 'ready'
+  phase: string
+  step: number
+  steps: number
+  name: string
+  frame: number
+  frames: number
 }
 
 export interface WorkspaceDirectoryReplacement {
@@ -420,6 +432,7 @@ export interface DesktopApi {
     removeDesignFile(filelistEntry: string): Promise<WorkspaceDesignFileEntry | null>
   }
   chipViewer: {
+    replaySettings(): Promise<{ enabled: boolean }>
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
     isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
   }

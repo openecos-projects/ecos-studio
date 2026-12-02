@@ -24,6 +24,36 @@ function records(value: unknown): Record<string, unknown>[] {
     : []
 }
 
+export function normalizeWorkspaceFlowConfig(
+  flowText: string | null,
+): NonNullable<WorkspaceConfig['flow_config']> {
+  let flowJson: Record<string, unknown> = {}
+  try {
+    flowJson = record(JSON.parse(flowText ?? '{}'))
+  } catch {
+    // Legacy workspaces without a usable flow ledger retain the default range.
+  }
+  const steps = Array.isArray(flowJson?.steps)
+    ? flowJson.steps
+        .map((step) => {
+          if (typeof step === 'string') return step
+          return text(record(step).name)
+        })
+        .filter((step): step is string => step.trim() !== '')
+    : []
+  const normalizedSteps = steps.length > 0 ? steps : ['Synthesis', 'Harden']
+  const execution = record(record(flowJson.options).execution)
+
+  return {
+    start_step: normalizedSteps[0],
+    end_step: normalizedSteps[normalizedSteps.length - 1],
+    steps: normalizedSteps,
+    ...(typeof execution?.step_subprocess === 'boolean'
+      ? { step_subprocess: execution.step_subprocess }
+      : {}),
+  }
+}
+
 export function workspaceReconfigureInitialConfig(
   snapshot: EccWorkspaceRuntimeSnapshot,
   workspacePath: string,
@@ -91,6 +121,7 @@ export function workspaceReconfigureInitialConfig(
     directory: workspacePath,
     lockProjectContext: Boolean(projectContext),
     lockWorkspaceDirectory: true,
+    reconfigureWorkspace: true,
     savedPrimaryClocks: text(record(snapshot.parameters.sdc).primary_clocks),
     standaloneWorkspace: !projectContext,
     pdk: text(pdk.familyId) || 'ics55',
@@ -122,6 +153,7 @@ export function workspaceReconfigureInitialConfig(
       clock_tree: parameters['geometry.clock_tree'] === true,
       sta_max_parallel_corners: number(parameters['sta.max_parallel_corners']),
       manual_macro_placement: parameters['macro.manual_placement'] === true,
+      replay_enabled: parameters['replay.enabled'] === true,
     } as WorkspaceConfig['parameters'],
     origin_def: pathForInputRole('def'),
     origin_verilog: pathForInputRole('netlist'),
@@ -142,6 +174,9 @@ export function workspaceReconfigureInitialConfig(
       start_step: text(flow.fromStepId) || steps[0] || 'Synthesis',
       end_step: text(flow.throughStepId) || steps[steps.length - 1] || 'Harden',
       steps,
+      ...(typeof flow.stepSubprocess === 'boolean'
+        ? { step_subprocess: flow.stepSubprocess }
+        : {}),
     },
     project_context: projectContext
       ? {

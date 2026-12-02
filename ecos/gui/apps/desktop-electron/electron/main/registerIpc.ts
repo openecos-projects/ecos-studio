@@ -71,6 +71,7 @@ import {
   type DesktopShutdownStatus,
   type ChipViewerOpenRequest,
   type ChipViewerOpenResult,
+  type ChipViewerOpenStatus,
   type DesktopAgentEvent,
   type DesktopAgentOptimizationEpisodeControlRequest,
   type DesktopAgentOptimizationEpisodeProjection,
@@ -133,6 +134,7 @@ import {
 import { electronLogger } from '../services/logger'
 import { setMenuActionEnabled } from '../services/menuService'
 import { runWithWindowScope } from '../services/windowScopeContext'
+import { replaySettings } from '../services/replayService'
 import { normalizeWorkspacePath } from '../services/workspacePath'
 import {
   workspaceWindowRegistry,
@@ -460,7 +462,7 @@ export interface DesktopBridgeServices {
   }
   chipViewerService: {
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
-    isOpen(request: ChipViewerOpenRequest): Promise<{ open: boolean }>
+    isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
     isWorkspaceMutationBusy?(workspaceHandle: string): boolean
     onWorkspaceRevisionChanged?: (
       notification: ChipViewerWorkspaceRevisionNotification,
@@ -746,7 +748,9 @@ function shouldSilenceIpcError(channel: string, error: unknown): boolean {
   // refresh in flight.
   if (
     (channel === desktopApiIpcChannels.backendWorkspaceGetOverview ||
-      channel === desktopApiIpcChannels.backendWorkspaceRefreshOverview) &&
+      channel === desktopApiIpcChannels.backendWorkspaceRefreshOverview ||
+      channel === desktopApiIpcChannels.chipViewerReplaySettings ||
+      channel === desktopApiIpcChannels.chipViewerIsOpen) &&
     isNodeErrorWithCode(error, 'PROJECT_ROOT_NOT_REGISTERED')
   ) {
     return true
@@ -2732,12 +2736,38 @@ export function registerIpc(
     },
   )
 
+  handle(desktopApiIpcChannels.chipViewerReplaySettings, async () => {
+    return replaySettings(await services.workspaceService.getProjectRoot())
+  })
+
+  async function authorizedViewerRequest(value: unknown): Promise<ChipViewerOpenRequest> {
+    if (
+      !isRecord(value) ||
+      (Object.getPrototypeOf(value) !== Object.prototype &&
+        Object.getPrototypeOf(value) !== null) ||
+      typeof value.projectPath !== 'string' ||
+      !value.projectPath.trim() ||
+      typeof value.step !== 'string' ||
+      !value.step.trim() ||
+      (value.mode !== undefined &&
+        value.mode !== 'view' &&
+        value.mode !== 'edit' &&
+        value.mode !== 'replay')
+    )
+      throw new Error('Invalid Chip Viewer request')
+    const root = await services.workspaceService.getProjectRoot()
+    const requestedRoot = await realpath(value.projectPath).catch(() => null)
+    if (requestedRoot !== root)
+      throw new Error('Chip Viewer requires the active workspace')
+    return { projectPath: root, step: value.step.trim(), mode: value.mode }
+  }
+
   handle(desktopApiIpcChannels.chipViewerOpen, async (_event, request) => {
-    return await services.chipViewerService.open(request as ChipViewerOpenRequest)
+    return await services.chipViewerService.open(await authorizedViewerRequest(request))
   })
 
   handle(desktopApiIpcChannels.chipViewerIsOpen, async (_event, request) => {
-    return await services.chipViewerService.isOpen(request as ChipViewerOpenRequest)
+    return await services.chipViewerService.isOpen(await authorizedViewerRequest(request))
   })
 
   handle(desktopApiIpcChannels.workspaceResourcesGetIndex, async () => {

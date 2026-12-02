@@ -72,6 +72,10 @@ pub struct TimingPath {
 }
 
 impl TimingPath {
+    pub fn is_violation(&self) -> bool {
+        self.slack_ns < 0.0
+    }
+
     pub fn display_id(&self) -> String {
         format!("{}:{}", self.corner, self.path_id)
     }
@@ -80,6 +84,7 @@ impl TimingPath {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimingCorner {
     pub name: String,
+    pub path_count: usize,
     pub violation_count: usize,
     pub setup_count: usize,
     pub hold_count: usize,
@@ -97,6 +102,10 @@ pub struct TimingAnalysis {
 
 impl TimingAnalysis {
     pub fn load(feature_dir: &Path) -> Self {
+        Self::load_files(feature_dir, discover_timing_files(feature_dir))
+    }
+
+    pub fn load_files(feature_dir: &Path, files: Vec<PathBuf>) -> Self {
         let mut analysis = Self {
             feature_dir: feature_dir.to_path_buf(),
             corners: Vec::new(),
@@ -104,7 +113,7 @@ impl TimingAnalysis {
             load_errors: Vec::new(),
             load_error: None,
         };
-        let files = discover_timing_files(feature_dir);
+
         if files.is_empty() {
             analysis.load_error = Some(format!(
                 "No STA timing_paths.json files found under {}",
@@ -116,8 +125,8 @@ impl TimingAnalysis {
         let mut seen_path_ids = BTreeSet::new();
         for path in files {
             match read_timing_file(&path) {
-                Ok(mut paths) => {
-                    for timing_path in &mut paths {
+                Ok(paths) => {
+                    for timing_path in paths {
                         let key = timing_path.display_id();
                         if !seen_path_ids.insert(key) {
                             analysis.load_errors.push(format!(
@@ -126,7 +135,7 @@ impl TimingAnalysis {
                             ));
                             continue;
                         }
-                        analysis.paths.push(timing_path.clone());
+                        analysis.paths.push(timing_path);
                     }
                 }
                 Err(error) => analysis
@@ -145,7 +154,7 @@ impl TimingAnalysis {
         analysis.corners = summarize_corners(&analysis.paths);
         if analysis.paths.is_empty() && analysis.load_error.is_none() {
             analysis.load_error = Some(if analysis.load_errors.is_empty() {
-                "No timing violations in STA feature data".to_string()
+                "No timing paths in STA feature data".to_string()
             } else {
                 format!(
                     "No usable STA timing data: {}",
@@ -175,12 +184,16 @@ fn summarize_corners(paths: &[TimingPath]) -> Vec<TimingCorner> {
             .entry(path.corner.clone())
             .or_insert_with(|| TimingCorner {
                 name: path.corner.clone(),
+                path_count: 0,
                 violation_count: 0,
                 setup_count: 0,
                 hold_count: 0,
                 worst_slack_ns: path.slack_ns,
             });
-        corner.violation_count += 1;
+        corner.path_count += 1;
+        if path.is_violation() {
+            corner.violation_count += 1;
+        }
         corner.worst_slack_ns = corner.worst_slack_ns.min(path.slack_ns);
         match path.analysis_type {
             TimingAnalysisType::Setup => corner.setup_count += 1,
@@ -227,6 +240,27 @@ fn discover_timing_files(feature_dir: &Path) -> Vec<PathBuf> {
 }
 
 fn read_timing_file(path: &Path) -> Result<Vec<TimingPath>, String> {
+    if path.extension().is_some_and(|e| e == "gdisplay") {
+        let asset =
+            chipgeom_reader::display::DisplayAsset::open(path).map_err(|e| e.to_string())?;
+        if asset.metadata["kind"] != "timing" || asset.count > MAX_TIMING_PATHS_PER_FILE {
+            return Err("Invalid timing display kind/count".into());
+        }
+        let corner = asset.metadata["corner"]
+            .as_str()
+            .ok_or("Missing timing corner")?;
+        let mut paths = Vec::new();
+        let mut ids = BTreeSet::new();
+        for i in 0..asset.count {
+            let raw: RawTimingPath = asset.record(i).map_err(|e| e.to_string())?;
+            let value = raw.into_timing_path(path, corner)?;
+            if !ids.insert(value.path_id.clone()) {
+                return Err("Duplicate timing path".into());
+            }
+            paths.push(value);
+        }
+        return Ok(paths);
+    }
     let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
     parse_timing_file_text(path, &text)
 }
@@ -257,9 +291,7 @@ fn parse_timing_file_text(path: &Path, text: &str) -> Result<Vec<TimingPath>, St
         if !path_ids.insert(path.path_id.clone()) {
             return Err(format!("duplicate path_id {}", path.path_id));
         }
-        if path.slack_ns < 0.0 {
-            paths.push(path);
-        }
+        paths.push(path);
     }
     Ok(paths)
 }
@@ -443,9 +475,10 @@ struct RawTimingStage {
 
 impl RawTimingStage {
     fn into_timing_stage(self, path_id: &str) -> Result<TimingStage, String> {
-        let is_port_point =
-            self.kind.eq_ignore_ascii_case("point") && self.instance.trim().is_empty();
-        if self.pin.trim().is_empty() || (!is_port_point && self.cell.trim().is_empty()) {
+        let is_port = self.instance.trim().is_empty()
+            && (self.kind.eq_ignore_ascii_case("point")
+                || self.kind.eq_ignore_ascii_case("net_arc"));
+        if self.pin.trim().is_empty() || (!is_port && self.cell.trim().is_empty()) {
             return Err(format!(
                 "path {path_id} has a stage with an empty pin or cell"
             ));
@@ -487,17 +520,129 @@ mod tests {
     }
 
     #[test]
-    fn parser_keeps_only_negative_slack_paths() {
+    fn parser_keeps_negative_zero_and_positive_slack_paths() {
         let json = timing_json(&format!(
-            "{},{}",
-            path_json("path-a", "setup", -0.2),
-            path_json("path-b", "hold", 0.1)
+            "{},{},{}",
+            path_json("setup", "setup", -0.2),
+            path_json("hold", "hold", 0.1),
+            path_json("zero", "setup", 0.0)
         ));
         let paths = parse_timing_file_text(Path::new("timing_paths.json"), &json).unwrap();
-        assert_eq!(paths.len(), 1);
-        assert_eq!(paths[0].path_id, "path-a");
+        assert_eq!(
+            paths
+                .iter()
+                .map(TimingPath::is_violation)
+                .collect::<Vec<_>>(),
+            [true, false, false]
+        );
         assert_eq!(paths[0].analysis_type, TimingAnalysisType::Setup);
         assert_eq!(paths[0].stages[0].local_pin_name(), "Q");
+    }
+
+    fn write_timing_display(path: &Path, corner: &str, records: &[String]) {
+        use chipgeom_format::display::{HEADER_SIZE, MAGIC, RECORDS, VERSION};
+
+        let records: Vec<_> = records
+            .iter()
+            .map(|record| {
+                let value: serde_json::Value = serde_json::from_str(record).unwrap();
+                rmp_serde::to_vec_named(&value).unwrap()
+            })
+            .collect();
+        let metadata = serde_json::json!({
+            "kind": "timing",
+            "key": format!("timing:{corner}"),
+            "label": format!("{corner} timing paths"),
+            "corner": corner,
+        })
+        .to_string();
+        let index_start =
+            HEADER_SIZE + metadata.len() + records.iter().map(Vec::len).sum::<usize>();
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend(VERSION.to_le_bytes());
+        bytes.extend(RECORDS.to_le_bytes());
+        bytes.extend((metadata.len() as u32).to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend((records.len() as u64).to_le_bytes());
+        bytes.extend((index_start as u64).to_le_bytes());
+        bytes.extend(metadata.as_bytes());
+        for record in &records {
+            bytes.extend(record);
+        }
+        let mut offset = 0_u64;
+        bytes.extend(offset.to_le_bytes());
+        for record in records {
+            offset += record.len() as u64;
+            bytes.extend(offset.to_le_bytes());
+        }
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn timing_analysis_sorts_and_counts_all_slack_values_in_both_formats() {
+        let root =
+            std::env::temp_dir().join(format!("chip-viewer-timing-load-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let json = root.join("timing_paths.json");
+        let display = root.join("timing.gdisplay");
+        let clean_json = root.join("clean.json");
+        let clean_display = root.join("clean.gdisplay");
+        let records = [
+            path_json("positive", "hold", 0.1),
+            path_json("negative", "setup", -0.2),
+            path_json("zero", "setup", 0.0),
+        ];
+        let clean_records = [records[0].clone(), records[2].clone()];
+        fs::write(&json, timing_json(&records.join(","))).unwrap();
+        fs::write(
+            &clean_json,
+            timing_json(&clean_records.join(",")).replace("MIN_m40/Cworst", "TYP_25/TYPICAL"),
+        )
+        .unwrap();
+        write_timing_display(&display, "MIN_m40/Cworst", &records);
+        write_timing_display(&clean_display, "TYP_25/TYPICAL", &clean_records);
+
+        for files in [vec![json, clean_json], vec![display, clean_display]] {
+            let analysis = TimingAnalysis::load_files(&root, files);
+            assert_eq!(analysis.load_error, None);
+            assert!(analysis.load_errors.is_empty());
+            assert_eq!(
+                analysis
+                    .paths
+                    .iter()
+                    .map(|path| (path.slack_ns, path.is_violation()))
+                    .collect::<Vec<_>>(),
+                [
+                    (-0.2, true),
+                    (0.0, false),
+                    (0.0, false),
+                    (0.1, false),
+                    (0.1, false)
+                ]
+            );
+            assert_eq!(
+                analysis.corners,
+                [
+                    TimingCorner {
+                        name: "MIN_m40/Cworst".into(),
+                        path_count: 3,
+                        violation_count: 1,
+                        setup_count: 2,
+                        hold_count: 1,
+                        worst_slack_ns: -0.2,
+                    },
+                    TimingCorner {
+                        name: "TYP_25/TYPICAL".into(),
+                        path_count: 2,
+                        violation_count: 0,
+                        setup_count: 1,
+                        hold_count: 1,
+                        worst_slack_ns: 0.0,
+                    },
+                ]
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -544,6 +689,18 @@ mod tests {
         assert_eq!(paths.len(), 1);
         assert_eq!(paths[0].stages[0].pin, "rom_data_1");
         assert!(paths[0].stages[0].cell.is_empty());
+    }
+
+    #[test]
+    fn parser_accepts_output_port_net_arc_without_cell() {
+        let json = timing_json(
+            r#"{"path_id":"output-port","analysis_type":"hold","path_group":"clk","start_point":"u0:Q","end_point":"spi_mosi","launch_clock":"clk","capture_clock":"clk","check_type":"hold","slack_ns":0.1,"stages":[{"kind":"net_arc","pin":"spi_mosi","instance":"","cell":"","incremental_delay_ns":0.04,"arrival_ns":0.78,"transition":"rise"}]}"#,
+        );
+        let paths = parse_timing_file_text(Path::new("timing_paths.json"), &json).unwrap();
+        let stage = &paths[0].stages[0];
+        assert_eq!(stage.pin, "spi_mosi");
+        assert_eq!(stage.delay_ns, Some(0.04));
+        assert!(stage.instance.is_empty() && stage.cell.is_empty());
     }
 
     #[test]

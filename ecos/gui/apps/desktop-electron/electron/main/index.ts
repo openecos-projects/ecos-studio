@@ -359,10 +359,6 @@ function getDesktopServices() {
     projectManifestService,
     settingsStore,
   })
-  const shutdownCoordinator = createShutdownCoordinator(
-    eccRuntimeService,
-    workspaceCreationJournal,
-  )
   const quickStartResourceService = new QuickStartResourceService({
     appPath: app.getAppPath(),
     isPackaged: app.isPackaged,
@@ -419,6 +415,7 @@ function getDesktopServices() {
     appPath: app.getAppPath(),
     cwd: process.cwd(),
     env: runtimeEnv,
+    envProvider: runtimeEnvProvider,
     isPackaged: app.isPackaged,
     platform: process.platform,
     resourcesPath: process.resourcesPath,
@@ -426,6 +423,12 @@ function getDesktopServices() {
     layoutEditRuntime: eccRuntimeService,
     workspaceResourceService,
   })
+
+  const shutdownCoordinator = createShutdownCoordinator(
+    eccRuntimeService,
+    workspaceCreationJournal,
+    () => chipViewerService.dispose(),
+  )
 
   const modelProfileService = new ModelProfileService({
     settingsStore,

@@ -1,0 +1,430 @@
+:root {
+  --report-scrim: rgba(15, 31, 46, 0.28);
+  --report-surface: #f7fafc;
+  --report-surface-solid: #f7fafc;
+  --report-card-bg: #eef4f8;
+  --report-tile-bg: #ffffff;
+  --report-border: #94b2c4;
+  --report-divider: rgba(94, 132, 155, 0.28);
+  --report-text: #0f2537;
+  --report-label: #466378;
+  --report-cyan: #0b6b8f;
+  --report-teal: #057a67;
+  --report-amber: #a85d04;
+  --report-red: #b83242;
+  --report-info: #1d64b8;
+  --report-shadow:
+    0 20px 50px rgba(15, 31, 46, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+  --report-header-bg: linear-gradient(
+    180deg,
+    rgba(232, 242, 248, 0.92) 0%,
+    rgba(247, 250, 252, 0.45) 100%
+  );
+}
+
+.dark {
+  --report-scrim: rgba(5, 12, 22, 0.56);
+  --report-surface: rgba(12, 29, 45, 0.96);
+  --report-surface-solid: #0c1d2d;
+  --report-card-bg: #11293a;
+  --report-tile-bg: #142b3d;
+  --report-border: #4b7489;
+  --report-divider: rgba(75, 116, 137, 0.42);
+  --report-text: #f3f8ff;
+  --report-label: #c0d4e7;
+  --report-cyan: #a0e6ff;
+  --report-teal: #7ff5df;
+  --report-amber: #ffce82;
+  --report-red: #ff9aab;
+  --report-info: #8cbcff;
+  --report-shadow:
+    0 24px 64px rgba(3, 9, 18, 0.62), inset 0 0 0 1px rgba(127, 245, 223, 0.08);
+  --report-header-bg: linear-gradient(
+    180deg,
+    rgba(20, 43, 61, 0.78) 0%,
+    rgba(12, 29, 45, 0.28) 100%
+  );
+}
+
+.p-dialog-mask:has(.workspace-report-dialog) {
+  background: var(--report-scrim);
+  backdrop-filter: blur(4px);
+  --p-mask-background: var(--report-scrim);
+}
+
+.workspace-report-dialog.p-dialog {
+  --p-dialog-background: var(--report-surface);
+  --p-dialog-border-color: var(--report-border);
+  --p-dialog-color: var(--report-text);
+  --p-dialog-border-radius: 12px;
+  --p-dialog-shadow: var(--report-shadow);
+  --p-button-text-secondary-color: var(--report-label);
+  --p-button-text-secondary-hover-background: var(--report-tile-bg);
+  --p-button-text-secondary-hover-color: var(--report-text);
+  /* Chart tokens must resolve to hex so FlowTrendChart can apply alpha. */
+  --bg-primary: var(--report-surface-solid);
+  --bg-secondary: var(--report-card-bg);
+  --border-color: var(--report-border);
+  --text-primary: var(--report-text);
+  --text-secondary: var(--report-label);
+  --accent-color: var(--report-teal);
+  --success-color: var(--report-teal);
+  --warn-color: var(--report-amber);
+  --danger-color: var(--report-red);
+  --info-color: var(--report-info);
+  background: var(--report-surface);
+  border: 1px solid var(--report-border);
+  border-radius: 12px;
+  box-shadow: var(--report-shadow);
+  color: var(--report-text);
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-report-dialog.p-dialog-enter-active {
+    animation: workspace-report-enter 160ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-report-dialog:is(.p-dialog-enter-active, .p-dialog-leave-active),
+  .p-dialog-mask:has(.workspace-report-dialog) {
+    animation: none;
+  }
+}
+
+@keyframes workspace-report-enter {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+.workspace-report-dialog .p-dialog-header {
+  background: var(--report-header-bg);
+  border-bottom: 1px solid var(--report-divider);
+  padding: 16px 20px 14px;
+}
+
+.workspace-report-dialog .p-dialog-title {
+  color: var(--report-teal);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.workspace-report-dialog .p-dialog-header button {
+  color: var(--report-label);
+}
+
+.workspace-report-dialog .p-dialog-header button:hover {
+  background: var(--report-tile-bg);
+  color: var(--report-text);
+}
+
+.workspace-report-dialog .p-dialog-content {
+  background: transparent;
+  color: var(--report-text);
+  padding: 18px 20px 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-report-dialog.p-dialog-maximized {
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  max-height: 100vh;
+  width: 100vw;
+}
+
+.workspace-report-dialog.p-dialog-maximized .p-dialog-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto !important;
+  max-height: none;
+  overflow: auto;
+}
+
+.workspace-report-dialog--metrics .p-dialog-content,
+.workspace-report-dialog
+  .p-dialog-content
+  :is(.insight-module, .timing-analysis-panel, .power-summary-card) {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.workspace-report-dialog--metrics section,
+.workspace-report-dialog
+  .p-dialog-content
+  :is(
+    .power-summary-card,
+    .step-details-header,
+    .step-details-section,
+    .resource-chart,
+    .dbtrend-matrix-card,
+    .dbtrend-chart-card,
+    .drc-card,
+    .sta-overview-header,
+    .timing-table-card:not(.is-compact),
+    .timing-chart-card,
+    .timing-paths-card,
+    .timing-run-info-card
+  ) {
+  background: var(--report-card-bg);
+  border: 1px solid var(--report-divider);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.workspace-report-dialog .p-dialog-content :is(h3, h4):not(.is-compact *) {
+  color: var(--report-cyan);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.workspace-report-dialog .p-dialog-content .step-details-section-header {
+  padding: 0;
+}
+
+.workspace-report-dialog--metrics section > h3,
+.workspace-report-dialog .p-dialog-content .timing-path-group > h4,
+.workspace-report-dialog
+  .p-dialog-content
+  :is(
+    .resource-subheader,
+    .dbtrend-subheader,
+    .drc-subheader,
+    .step-details-section-header,
+    .power-summary-header,
+    .timing-subheader
+  ) {
+  border-bottom: 1px solid var(--report-divider);
+  padding-bottom: 8px;
+}
+
+.workspace-report-dialog--metrics section > h3 {
+  margin: 0 0 12px;
+}
+
+.workspace-report-dialog
+  .p-dialog-content
+  :is(
+    .metrics-dialog-list > div,
+    .power-summary-grid > div,
+    .resource-kpi,
+    .drc-hero,
+    .drc-related-card,
+    .step-details-violation-count,
+    .timing-kpis:not(.is-compact) .timing-kpi,
+    .timing-path-card,
+    .timing-run-info-grid > div
+  ) {
+  background: var(--report-tile-bg);
+  border: 1px solid var(--report-divider);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.workspace-report-dialog .p-dialog-content {
+  &
+    :is(
+      .insight-empty,
+      .key-metrics-empty,
+      .timing-empty,
+      .timing-detail-state,
+      .sta-issues-state,
+      .sta-load-note,
+      .step-details-section-empty
+    ) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    background-color: var(--report-card-bg);
+    border: 1px solid var(--report-divider);
+    border-radius: 6px;
+    color: var(--report-label);
+    margin: 0;
+    padding: 20px;
+  }
+
+  & :is(.is-clean, .is-good, .drc-clean-baseline) {
+    --report-tone: var(--report-teal);
+  }
+  & :is(.is-accent, .sta-issues-missing) {
+    --report-tone: var(--report-amber);
+  }
+  & :is(.is-dirty, .is-bad, .is-error) {
+    --report-tone: var(--report-red);
+  }
+
+  &
+    :is(
+      .resource-kpi,
+      .drc-hero,
+      .drc-related-card,
+      .step-details-violation-count,
+      .timing-kpis:not(.is-compact) .timing-kpi
+    ):is(.is-clean, .is-dirty, .is-accent, .is-good, .is-bad),
+  & .timing-path-card summary :is(.is-good, .is-bad),
+  & :is(.is-error, .sta-issues-missing, .drc-clean-baseline) {
+    background: color-mix(in srgb, var(--report-tone) 10%, var(--report-tile-bg));
+    border: 1px solid color-mix(in srgb, var(--report-tone) 42%, var(--report-divider));
+  }
+
+  & .resource-kpi.is-accent strong,
+  & :is(.is-error, .sta-issues-missing, .drc-clean-baseline) {
+    color: var(--report-tone);
+  }
+
+  & .timing-path-card summary :is(.is-good, .is-bad) {
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+
+  & :is(.sta-issues-missing, .drc-clean-baseline) {
+    border-radius: 4px;
+    padding: 6px 10px;
+  }
+
+  &
+    :is(
+      button,
+      select,
+      .dbtrend-toggle,
+      .drc-toggle,
+      .timing-toggle:has(input),
+      .resource-log-toggle
+    ):not(.is-compact *) {
+    background: var(--report-tile-bg);
+    border: 1px solid var(--report-divider);
+    border-radius: 6px;
+    color: var(--report-label);
+    padding: 3px 8px;
+
+    &:hover {
+      border-color: var(--report-cyan);
+      color: var(--report-text);
+    }
+    &:is(.is-active, [aria-pressed='true'], :has(input:checked)) {
+      background: color-mix(in srgb, var(--report-teal) 10%, var(--report-tile-bg));
+      border-color: var(--report-teal);
+      color: var(--report-text);
+    }
+  }
+  & input[type='checkbox'] {
+    accent-color: var(--report-teal);
+  }
+
+  & .resource-log-toggle {
+    align-self: flex-start;
+    width: fit-content;
+  }
+
+  & .step-details-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  & :is(.step-details-table-scroll, .step-details-section-empty) {
+    border-top: 0;
+  }
+
+  & .power-summary-header > span {
+    background: color-mix(in srgb, var(--report-cyan) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--report-cyan) 35%, transparent);
+    border-radius: 4px;
+    color: var(--report-cyan);
+    font-weight: 700;
+    padding: 2px 7px;
+  }
+
+  & .timing-chart-disclosure {
+    background: var(--report-card-bg);
+    border: 1px solid var(--report-divider);
+    border-radius: 10px;
+    padding: 10px 14px;
+
+    & > summary {
+      color: var(--report-cyan);
+      font-weight: 600;
+    }
+
+    & > .timing-chart-card {
+      margin-top: 10px;
+    }
+  }
+
+  & .timing-path-stages th {
+    color: var(--report-label);
+  }
+
+  & .timing-path-stages {
+    --report-row-bg: var(--report-tile-bg);
+  }
+
+  & .timing-path-stages td {
+    color: var(--report-text);
+  }
+
+  & .timing-run-info-grid dd {
+    font-weight: 700;
+  }
+
+  & :is(.step-details-table-scroll, .drc-matrix-scroll, .dbtrend-matrix-scroll) {
+    max-height: min(50vh, 420px);
+    overflow: auto;
+  }
+
+  & table:not(.is-compact *) {
+    /* TimingCornerTable also uses this token for its frozen header and Worst row. */
+    --bg-secondary: var(--report-tile-bg);
+    font-size: 12px;
+    & :is(td, th) {
+      border-color: var(--report-divider);
+    }
+    & tbody tr {
+      background: var(--report-row-bg, var(--report-card-bg));
+    }
+    & tbody tr:hover {
+      background: color-mix(
+        in srgb,
+        var(--report-cyan) 6%,
+        var(--report-row-bg, var(--report-card-bg))
+      );
+    }
+    & tr > :first-child {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+    }
+    & tbody tr > :where(:first-child) {
+      background: inherit;
+    }
+    & tbody tr.is-missing > :first-child {
+      color: color-mix(in srgb, var(--report-label) 50%, transparent);
+      opacity: 1;
+    }
+    & thead th {
+      background: var(--report-tile-bg);
+      position: sticky;
+      top: 0;
+      z-index: 2;
+    }
+    & :is(.drc-total-row, .timing-total-row) > * {
+      background: var(--report-tile-bg);
+      position: sticky;
+      bottom: 0;
+      z-index: 2;
+    }
+    & :is(thead tr, .drc-total-row, .timing-total-row) > :first-child {
+      z-index: 3;
+    }
+  }
+}

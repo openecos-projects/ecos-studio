@@ -13,6 +13,7 @@ use memmap2::{Mmap, MmapOptions};
 use thiserror::Error;
 
 mod clock_tree;
+pub mod display;
 use clock_tree::ClockTreeRead;
 pub use clock_tree::ClockTreeSnapshot;
 
@@ -58,6 +59,7 @@ pub struct GeometryManifest {
     pub buses: Option<PathBuf>,
     pub groups: Option<PathBuf>,
     pub drc: Option<PathBuf>,
+    pub display: Vec<PathBuf>,
     pub clock_tree_schema_version: Option<u32>,
     pub clock_tree_meta: Option<PathBuf>,
     pub clock_tree_nodes: Option<PathBuf>,
@@ -65,6 +67,52 @@ pub struct GeometryManifest {
     pub clock_tree_timing: Option<PathBuf>,
     pub clock_tree_strings: Option<PathBuf>,
     pub clock_tree_error: Option<String>,
+}
+
+impl GeometryManifest {
+    /// All side files a consumer may read when opening this snapshot.
+    pub fn side_files(&self) -> impl Iterator<Item = &Path> {
+        [
+            Some(&self.meta),
+            Some(&self.shapes),
+            Some(&self.owners),
+            Some(&self.payload),
+            Some(&self.names),
+            Some(&self.name_index),
+            Some(&self.sidmap),
+            Some(&self.view),
+            self.delta.as_ref(),
+            self.layers.as_ref(),
+            self.sites.as_ref(),
+            self.masters.as_ref(),
+            self.vias.as_ref(),
+            self.grids.as_ref(),
+            self.connectivity.as_ref(),
+            self.nets.as_ref(),
+            self.buses.as_ref(),
+            self.groups.as_ref(),
+            self.drc.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(PathBuf::as_path)
+        .chain(self.display.iter().map(PathBuf::as_path))
+        .chain(self.clock_tree_side_files())
+    }
+
+    /// Files read by the clock-tree extension without accessing physical geometry.
+    pub fn clock_tree_side_files(&self) -> impl Iterator<Item = &Path> {
+        [
+            self.clock_tree_meta.as_ref(),
+            self.clock_tree_nodes.as_ref(),
+            self.clock_tree_edges.as_ref(),
+            self.clock_tree_timing.as_ref(),
+            self.clock_tree_strings.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(PathBuf::as_path)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -145,7 +193,7 @@ pub struct GridMetadata {
     pub layer_names: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct ConnectivityMetadata {
     pub net_name: String,
     pub net_kind: String,
@@ -155,13 +203,13 @@ pub struct ConnectivityMetadata {
     pub master_name: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct NetMetadata {
     pub name: String,
     pub kind: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct BusMetadata {
     pub name: String,
     pub bus_type: String,
@@ -173,7 +221,7 @@ pub struct BusMetadata {
     pub pin_names: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct GroupMetadata {
     pub name: String,
     pub region_name: String,
@@ -233,21 +281,14 @@ pub struct GeometrySnapshot {
 
 enum GeometryDeltaStorage {
     Mapped(Mmap),
-    LegacyEmpty(Vec<u8>),
+    LegacyEmpty,
 }
 
 impl GeometryDeltaStorage {
-    fn as_bytes(&self) -> &[u8] {
-        match self {
-            Self::Mapped(mmap) => mmap,
-            Self::LegacyEmpty(bytes) => bytes,
-        }
-    }
-
     fn mapped_len(&self) -> usize {
         match self {
             Self::Mapped(mmap) => mmap.len(),
-            Self::LegacyEmpty(_) => 0,
+            Self::LegacyEmpty => 0,
         }
     }
 }
@@ -288,10 +329,7 @@ impl GeometrySnapshot {
                 GeometryFileKind::Delta,
                 core::mem::size_of::<GeometryDeltaRecord>() as u32,
             )?),
-            None => GeometryDeltaStorage::LegacyEmpty(empty_geometry_file_bytes(
-                GeometryFileKind::Delta,
-                core::mem::size_of::<GeometryDeltaRecord>() as u32,
-            )),
+            None => GeometryDeltaStorage::LegacyEmpty,
         };
         let view = mmap_checked(
             &manifest.view,
@@ -412,7 +450,10 @@ impl GeometrySnapshot {
     }
 
     pub fn delta_records(&self) -> &[GeometryDeltaRecord] {
-        cast_records(self.delta.as_bytes())
+        match &self.delta {
+            GeometryDeltaStorage::Mapped(bytes) => cast_records(bytes),
+            GeometryDeltaStorage::LegacyEmpty => &[],
+        }
     }
 
     pub fn layer_metadata(&self) -> &[LayerMetadata] {
@@ -533,18 +574,79 @@ impl GeometrySnapshot {
     }
 }
 
-fn read_manifest(path: &Path) -> Result<GeometryManifest> {
-    let content = std::fs::read_to_string(path)
+/// Read and validate the optional clock-tree extension without opening the shape buffers.
+pub fn read_clock_tree(manifest: &GeometryManifest) -> Result<Option<ClockTreeSnapshot>> {
+    match clock_tree::load(manifest) {
+        ClockTreeRead::Absent => Ok(None),
+        ClockTreeRead::Available(snapshot) => Ok(Some(snapshot)),
+        ClockTreeRead::Invalid(message) => anyhow::bail!("{message}"),
+    }
+}
+
+/// Read the first live die rectangle using only the memory-mapped shape and owner tables.
+pub fn read_die_bounds(manifest: &GeometryManifest) -> Result<Option<chipgeom_format::Rect32>> {
+    use chipgeom_format::{OwnerRef, OwnerType, ShapeRecord, ShapeState};
+
+    let shapes = mmap_checked(
+        &manifest.shapes,
+        GeometryFileKind::Shapes,
+        size_of::<ShapeRecord>() as u32,
+    )?;
+    let owners = mmap_checked(
+        &manifest.owners,
+        GeometryFileKind::Owners,
+        size_of::<OwnerRef>() as u32,
+    )?;
+    let owners = cast_records::<OwnerRef>(&owners);
+    Ok(cast_records::<ShapeRecord>(&shapes)
+        .iter()
+        .find(|shape| {
+            shape.state == ShapeState::Alive as u8
+                && owners
+                    .get(shape.owner_index as usize)
+                    .is_some_and(|owner| owner.owner_type == OwnerType::Die as u8)
+        })
+        .map(|shape| shape.bbox))
+}
+
+/// Read only geometry metadata, without opening shape buffers.
+pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
+    use std::io::Read;
+
+    const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+    let metadata = path.metadata()?;
+    anyhow::ensure!(
+        metadata.is_file() && metadata.len() <= MAX_MANIFEST_BYTES,
+        "Geometry manifest must be a regular file of at most 64 MiB"
+    );
+    let mut content = String::new();
+    std::fs::File::open(path)?
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_string(&mut content)
         .with_context(|| format!("failed to read {}", path.display()))?;
+    anyhow::ensure!(
+        content.len() as u64 <= MAX_MANIFEST_BYTES,
+        "Geometry manifest exceeds 64 MiB"
+    );
     let mut values = HashMap::new();
     for line in content.lines() {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        values.insert(key.trim().to_string(), value.trim().to_string());
+        anyhow::ensure!(
+            values
+                .insert(key.trim().to_string(), value.trim().to_string())
+                .is_none(),
+            "duplicate geometry manifest key: {}",
+            key.trim()
+        );
     }
 
-    let base = path.parent().unwrap_or_else(|| Path::new("."));
+    let base = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let canonical_base = base.canonicalize()?;
     let safe_path = |key: &str, value: &str| -> Result<PathBuf> {
         let relative = Path::new(value);
         if relative.as_os_str().is_empty()
@@ -555,7 +657,7 @@ fn read_manifest(path: &Path) -> Result<GeometryManifest> {
             anyhow::bail!("unsafe {key} snapshot path: {value}");
         }
         let candidate = base.join(relative);
-        if candidate.exists() && !candidate.canonicalize()?.starts_with(base.canonicalize()?) {
+        if candidate.exists() && !candidate.canonicalize()?.starts_with(&canonical_base) {
             anyhow::bail!("{key} snapshot path escapes geometry directory: {value}");
         }
         Ok(candidate)
@@ -564,10 +666,19 @@ fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         .get("drc")
         .map(|value| safe_path("DRC", value))
         .transpose()?;
-    let required = |key: &'static str| -> Result<String> {
+    let mut display_keys: Vec<_> = values
+        .keys()
+        .filter(|key| key.starts_with("display."))
+        .collect();
+    display_keys.sort();
+    let display = display_keys
+        .into_iter()
+        .map(|key| safe_path(key, &values[key]))
+        .collect::<Result<Vec<_>>>()?;
+    let required = |key: &'static str| -> Result<&str> {
         values
             .get(key)
-            .cloned()
+            .map(String::as_str)
             .ok_or_else(|| GeometryReadError::MissingManifestKey(key).into())
     };
     let parse_u64 = |key: &'static str| -> Result<u64> { Ok(required(key)?.parse()?) };
@@ -648,6 +759,7 @@ fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         path: path.to_path_buf(),
         schema_version: required("schema_version")?.parse()?,
         design_name: optional_string("design_name"),
+        display,
         design_version: optional_string("design_version"),
         dbu_per_micron: optional_u32("dbu_per_micron")?,
         manufacture_grid: optional_i32("manufacture_grid")?,
@@ -658,24 +770,54 @@ fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         dirty_lod_rebuild_candidate_count: optional_u64("dirty_lod_rebuild_candidate_count")?,
         written_side_file_count: optional_u64("written_side_file_count")?,
         reused_side_file_count: optional_u64("reused_side_file_count")?,
-        meta: base.join(required("meta")?),
-        shapes: base.join(required("shapes")?),
-        owners: base.join(required("owners")?),
-        payload: base.join(required("payload")?),
-        names: base.join(required("names")?),
-        name_index: base.join(required("name_index")?),
-        sidmap: base.join(required("sidmap")?),
-        delta: values.get("delta").map(|value| base.join(value)),
-        view: base.join(required("view")?),
-        layers: values.get("layers").map(|value| base.join(value)),
-        sites: values.get("sites").map(|value| base.join(value)),
-        masters: values.get("masters").map(|value| base.join(value)),
-        vias: values.get("vias").map(|value| base.join(value)),
-        grids: values.get("grids").map(|value| base.join(value)),
-        connectivity: values.get("connectivity").map(|value| base.join(value)),
-        nets: values.get("nets").map(|value| base.join(value)),
-        buses: values.get("buses").map(|value| base.join(value)),
-        groups: values.get("groups").map(|value| base.join(value)),
+        meta: safe_path("meta", required("meta")?)?,
+        shapes: safe_path("shapes", required("shapes")?)?,
+        owners: safe_path("owners", required("owners")?)?,
+        payload: safe_path("payload", required("payload")?)?,
+        names: safe_path("names", required("names")?)?,
+        name_index: safe_path("name_index", required("name_index")?)?,
+        sidmap: safe_path("sidmap", required("sidmap")?)?,
+        delta: values
+            .get("delta")
+            .map(|value| safe_path("delta", value))
+            .transpose()?,
+        view: safe_path("view", required("view")?)?,
+        layers: values
+            .get("layers")
+            .map(|value| safe_path("layers", value))
+            .transpose()?,
+        sites: values
+            .get("sites")
+            .map(|value| safe_path("sites", value))
+            .transpose()?,
+        masters: values
+            .get("masters")
+            .map(|value| safe_path("masters", value))
+            .transpose()?,
+        vias: values
+            .get("vias")
+            .map(|value| safe_path("vias", value))
+            .transpose()?,
+        grids: values
+            .get("grids")
+            .map(|value| safe_path("grids", value))
+            .transpose()?,
+        connectivity: values
+            .get("connectivity")
+            .map(|value| safe_path("connectivity", value))
+            .transpose()?,
+        nets: values
+            .get("nets")
+            .map(|value| safe_path("nets", value))
+            .transpose()?,
+        buses: values
+            .get("buses")
+            .map(|value| safe_path("buses", value))
+            .transpose()?,
+        groups: values
+            .get("groups")
+            .map(|value| safe_path("groups", value))
+            .transpose()?,
         drc,
         clock_tree_schema_version,
         clock_tree_meta,
@@ -748,7 +890,8 @@ fn parse_sidecar_lines<T: Send>(
     })
 }
 
-fn read_layer_metadata(path: Option<&Path>) -> Result<Vec<LayerMetadata>> {
+/// Read a layer sidecar without loading a geometry snapshot.
+pub fn read_layer_metadata(path: Option<&Path>) -> Result<Vec<LayerMetadata>> {
     let Some(path) = path else {
         return Ok(Vec::new());
     };
@@ -1030,6 +1173,9 @@ fn read_connectivity_metadata(path: Option<&Path>) -> Result<Vec<ConnectivityMet
     let Some(path) = path else {
         return Ok(Vec::new());
     };
+    if path.extension().is_some_and(|e| e == "gdisplay") {
+        return display::read_records(path, "connectivity");
+    }
 
     let mapped = map_sidecar_text(path)?;
     let content = std::str::from_utf8(&mapped).expect("sidecar text validated by map_sidecar_text");
@@ -1064,6 +1210,9 @@ fn read_net_metadata(path: Option<&Path>) -> Result<Vec<NetMetadata>> {
     let Some(path) = path else {
         return Ok(Vec::new());
     };
+    if path.extension().is_some_and(|e| e == "gdisplay") {
+        return display::read_records(path, "net");
+    }
 
     let mapped = map_sidecar_text(path)?;
     let content = std::str::from_utf8(&mapped).expect("sidecar text validated by map_sidecar_text");
@@ -1094,6 +1243,9 @@ fn read_bus_metadata(path: Option<&Path>) -> Result<Vec<BusMetadata>> {
     let Some(path) = path else {
         return Ok(Vec::new());
     };
+    if path.extension().is_some_and(|e| e == "gdisplay") {
+        return display::read_records(path, "bus");
+    }
 
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
@@ -1136,6 +1288,9 @@ fn read_group_metadata(path: Option<&Path>) -> Result<Vec<GroupMetadata>> {
     let Some(path) = path else {
         return Ok(Vec::new());
     };
+    if path.extension().is_some_and(|e| e == "gdisplay") {
+        return display::read_records(path, "group");
+    }
 
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
@@ -1216,18 +1371,6 @@ fn parse_metadata_bool(value: &str, field: &str, line_index: usize) -> Result<bo
     }
 }
 
-fn empty_geometry_file_bytes(file_kind: GeometryFileKind, record_size: u32) -> Vec<u8> {
-    let header = GeometryFileHeader {
-        magic: GEOMETRY_FILE_MAGIC,
-        schema_version: GEOMETRY_SCHEMA_VERSION,
-        header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
-        file_kind: file_kind as u16,
-        record_size,
-        ..GeometryFileHeader::default()
-    };
-    bytemuck::bytes_of(&header).to_vec()
-}
-
 fn mmap_checked(
     path: &Path,
     expected_kind: GeometryFileKind,
@@ -1260,7 +1403,22 @@ fn mmap_checked(
     if header.record_size != expected_record_size {
         invalid_header(path, "unexpected record size")?;
     }
-    if GEOMETRY_FILE_HEADER_SIZE + header.payload_size as usize != mmap.len() {
+    if expected_record_size == 0
+        || !header
+            .payload_size
+            .is_multiple_of(u64::from(expected_record_size))
+        || header
+            .record_count
+            .checked_mul(u64::from(expected_record_size))
+            != Some(header.payload_size)
+    {
+        invalid_header(path, "invalid record count or payload size")?;
+    }
+    if usize::try_from(header.payload_size)
+        .ok()
+        .and_then(|n| GEOMETRY_FILE_HEADER_SIZE.checked_add(n))
+        != Some(mmap.len())
+    {
         invalid_header(path, "payload size does not match file size")?;
     }
 
@@ -1294,6 +1452,88 @@ mod tests {
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    #[test]
+    fn rejects_inconsistent_binary_record_headers_before_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("records.bin");
+        for (size, count) in [(3, 1), (4, 2), (4, u64::MAX), (u64::MAX, 1)] {
+            let header = GeometryFileHeader {
+                magic: GEOMETRY_FILE_MAGIC,
+                schema_version: GEOMETRY_SCHEMA_VERSION,
+                header_size: GEOMETRY_FILE_HEADER_SIZE as u32,
+                file_kind: GeometryFileKind::Shapes as u16,
+                record_size: 4,
+                record_count: count,
+                payload_size: size,
+                ..Default::default()
+            };
+            let mut bytes = bytemuck::bytes_of(&header).to_vec();
+            bytes.resize(bytes.len() + size.min(4) as usize, 0);
+            std::fs::write(&path, bytes).unwrap();
+            assert!(mmap_checked(&path, GeometryFileKind::Shapes, 4).is_err());
+        }
+    }
+    #[test]
+    fn bare_manifest_path_resolves_existing_side_files() {
+        let mut manifest = tempfile::NamedTempFile::new_in(".").unwrap();
+        for (key, value) in [
+            ("schema_version", "1"),
+            ("shape_count", "0"),
+            ("owner_count", "0"),
+            ("payload_size", "0"),
+        ] {
+            writeln!(manifest, "{key}={value}").unwrap();
+        }
+        for key in [
+            "meta",
+            "shapes",
+            "owners",
+            "payload",
+            "names",
+            "name_index",
+            "sidmap",
+            "view",
+        ] {
+            writeln!(manifest, "{key}=Cargo.toml").unwrap();
+        }
+        let name = Path::new(manifest.path().file_name().unwrap());
+        assert!(read_manifest(name).unwrap().meta.is_file());
+    }
+
+    #[test]
+    fn core_manifest_paths_stay_inside_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_clock_tree_fixture(dir.path());
+        let base = std::fs::read_to_string(&path).unwrap();
+        for key in [
+            "meta",
+            "shapes",
+            "owners",
+            "payload",
+            "names",
+            "name_index",
+            "sidmap",
+            "delta",
+            "view",
+            "layers",
+            "sites",
+            "masters",
+            "vias",
+            "grids",
+        ] {
+            let mut lines: Vec<_> = base
+                .lines()
+                .filter(|line| line.split_once('=').is_none_or(|(k, _)| k != key))
+                .collect();
+            let entry = format!("{key}=../outside");
+            lines.push(&entry);
+            std::fs::write(&path, lines.join("\n")).unwrap();
+            assert!(read_manifest(&path)
+                .unwrap_err()
+                .to_string()
+                .contains(&format!("unsafe {key}")));
+        }
+    }
     #[test]
     fn mapped_bytes_total_includes_every_geometry_file() {
         let mapped = GeometryMappedBytes {

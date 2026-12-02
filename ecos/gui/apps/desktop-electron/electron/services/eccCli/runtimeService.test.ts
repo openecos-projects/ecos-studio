@@ -177,6 +177,69 @@ function request(
 }
 
 describe('ECC CLI workspace command planning', () => {
+  it.each([true, false])(
+    'sets execution mode %s on workspace lifecycle commands only',
+    (mode) => {
+      const input = request()
+      input.workspaceSpec.flow = {
+        ...(input.workspaceSpec.flow as object),
+        stepSubprocess: mode,
+      }
+      const flag = mode ? '--step-subprocess' : '--no-step-subprocess'
+      const fresh = workspaceCreateCommands(input, '/projects/demo')
+      expect(fresh[1]).toContain(flag)
+      expect(fresh[0]).not.toContain(flag)
+      expect(projectSettingsArgs(input)).not.toContain(
+        `execution.step_subprocess=${mode}`,
+      )
+      input.deriveFrom = { workspaceId: 'source' }
+      expect(workspaceCreateCommands(input, '/projects/demo')[0]).toContain(flag)
+      expect(
+        workspaceRefreshArgs({
+          commandId: 'refresh',
+          projectRoot: '/projects/demo',
+          workspaceId: 'ws_1',
+          stepSubprocess: mode,
+        }),
+      ).toContain(flag)
+    },
+  )
+
+  it.each(['false', 0, null])(
+    'rejects invalid execution mode %s before planning mutations',
+    (mode) => {
+      const input = request()
+      input.workspaceSpec.flow = {
+        ...(input.workspaceSpec.flow as object),
+        stepSubprocess: mode,
+      }
+      expect(() => workspaceCreateCommands(input, '/projects/demo')).toThrow(
+        'must be a boolean',
+      )
+    },
+  )
+
+  it('sets Replay through ECC CLI for fresh and derived workspaces without changing flow selection', () => {
+    const input = request()
+    const flow = structuredClone(input.workspaceSpec.flow)
+    input.workspaceSpec.parameters = { 'replay.enabled': true }
+    expect(workspaceCreateCommands(input, '/projects/demo')[1]).toContain(
+      'replay.enabled=true',
+    )
+    input.deriveFrom = { sourceStep: 'placement', workspaceId: 'ws_source' }
+    expect(workspaceCreateCommands(input, '/projects/demo')[1]).toEqual([
+      'param',
+      'apply',
+      '--project',
+      '/projects/demo',
+      '--workspace',
+      'ws_1',
+      '--no-wait',
+      '--set',
+      'replay.enabled=true',
+    ])
+    expect(input.workspaceSpec.flow).toEqual(flow)
+  })
   it('persists the selected STA limit through CLI for fresh and derived workspaces', () => {
     const input = request()
     input.workspaceSpec.parameters = { 'sta.max_parallel_corners': 3 }
@@ -871,6 +934,87 @@ describe('ECC CLI Workspace update transaction', () => {
     return service
   }
 
+  const contract = {
+    exitCode: 0,
+    stderr: '',
+    stdout: JSON.stringify({
+      schema_version: 2,
+      runtime: 'ECC CLI',
+      cli_contract: 1,
+      workspace_execution_config: 1,
+    }),
+  }
+
+  it.each([false, true])(
+    'updates execution in place with parameter changes = %s',
+    async (withParameters) => {
+      const input = request()
+      const oldSpec = {
+        ...input.workspaceSpec,
+        inputs: [],
+        flow: { stepSubprocess: !withParameters },
+      }
+      const workspaceSpec = {
+        ...oldSpec,
+        flow: { stepSubprocess: withParameters },
+        parameters: withParameters ? { 'place.density': 0.5 } : {},
+      }
+      vi.spyOn(await import('./persistedState'), 'readProjectManifest').mockResolvedValue(
+        {
+          workspaces: [{ workspace_id: 'ws_1', workspace_path: '/projects/demo/ws_1' }],
+        } as never,
+      )
+      let revision = 4
+      const run = vi
+        .spyOn(EccCliProcess.prototype, 'run')
+        .mockImplementation(async (args) => {
+          if (args[0] === 'version') return contract
+          expect(args[args.indexOf('--expected-revision') + 1]).toBe(String(revision++))
+          return { exitCode: 0, stderr: '', stdout: '' }
+        })
+      vi.spyOn(
+        await import('./engineeringSnapshotReader'),
+        'readPersistedEngineeringSnapshot',
+      ).mockImplementation(
+        async () =>
+          ({
+            parameters: {},
+            workspaceRevision: revision,
+            workspaceSpec: oldSpec,
+            workspaceBindings: input.workspaceBindings,
+          }) as never,
+      )
+      await serviceWithSession().updateWorkspace({
+        commandId: 'update',
+        workspaceHandle: 'handle-1',
+        expectedWorkspaceRevision: 4,
+        retainBackup: false,
+        workspaceSpec,
+        workspaceBindings: input.workspaceBindings,
+      })
+      const args = run.mock.calls.map(([args]) => args)
+      expect(args[1]).toEqual([
+        'workspace',
+        'execution',
+        'ws_1',
+        '--project',
+        '/projects/demo',
+        withParameters ? '--step-subprocess' : '--no-step-subprocess',
+        '--expected-revision',
+        '4',
+        '--command-id',
+        'update:execution',
+        '--no-wait',
+      ])
+      expect(args.map((args) => args.slice(0, 2))).toEqual([
+        ['version', '--json'],
+        ['workspace', 'execution'],
+        ...(withParameters ? [['param', 'apply']] : []),
+        ['workspace', 'reset-flow'],
+      ])
+    },
+  )
+
   it('refreshes from selected inputs without changing the owning project and registers its backup', async () => {
     const input = request()
     vi.spyOn(await import('./persistedState'), 'readProjectManifest').mockResolvedValue({
@@ -879,6 +1023,7 @@ describe('ECC CLI Workspace update transaction', () => {
     } as never)
     const commands: string[][] = []
     vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args) => {
+      if (args[0] === 'version') return contract
       commands.push([...args])
       if (args[1] === 'refresh') {
         const root = args[args.indexOf('--project') + 1]!

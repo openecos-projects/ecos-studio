@@ -165,17 +165,40 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) local_uv: vec2<f32>,
     @location(1) rect_size_px: vec2<f32>,
-    @location(2) @interpolate(flat) instance_idx: u32,
-    @location(3) @interpolate(flat) shape_type: u32,
-    @location(4) line_p1_px: vec2<f32>,
-    @location(5) line_p2_px: vec2<f32>,
+    @location(2) @interpolate(flat) fill_premul: vec4<f32>,
+    @location(3) @interpolate(flat) frame_premul: vec4<f32>,
+    @location(4) @interpolate(flat) shape_and_pattern: u32,
+    @location(5) @interpolate(flat) line_width_px: f32,
+    @location(6) line_p1_px: vec2<f32>,
+    @location(7) line_p2_px: vec2<f32>,
 };
+
+fn unpack_rgba(packed: u32) -> vec4<f32> {
+    let r = f32(packed & 0xFFu) / 255.0;
+    let g = f32((packed >> 8u) & 0xFFu) / 255.0;
+    let b = f32((packed >> 16u) & 0xFFu) / 255.0;
+    let a = f32((packed >> 24u) & 0xFFu) / 255.0;
+    return vec4<f32>(r, g, b, a);
+}
 
 @vertex
 fn vs_main(
     @builtin(vertex_index) vertex_index: u32,
     @builtin(instance_index) instance_index: u32,
 ) -> VertexOutput {
+    let inst = s_instances[instance_index];
+    let category = (inst.pattern_bits >> 18u) & 0x1Fu;
+    // 31u mirrors UNCATEGORIZED_DRAWING_CATEGORY: uncategorized shapes stay
+    // visible regardless of the mask. Cull hidden and zero-alpha instances
+    // in the vertex stage so they never reach rasterization.
+    if (category < 31u && (u_canvas.visibility_mask & (1u << category)) == 0u)
+        || ((inst.pattern_bits & (1u << 23u)) != 0u && u_canvas.show_context == 0u)
+        || ((inst.fill_rgba >> 24u) == 0u && (inst.frame_rgba >> 24u) == 0u) {
+        var culled: VertexOutput;
+        culled.clip_position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        return culled;
+    }
+
     var quad_positions = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0),
         vec2<f32>(1.0, 0.0),
@@ -186,7 +209,6 @@ fn vs_main(
     );
 
     let unit_pos = quad_positions[vertex_index];
-    let inst = s_instances[instance_index];
     let shape_type = (inst.pattern_bits >> 16u) & 0x3u;
 
     var screen_min: vec2<f32>;
@@ -211,7 +233,7 @@ fn vs_main(
         // Line
         let p1_world = vec2<f32>(f32(inst.rect_dbu.x), f32(inst.rect_dbu.y));
         let p2_world = vec2<f32>(f32(inst.rect_dbu.z), f32(inst.rect_dbu.w));
-        
+
         let p1_screen = vec2<f32>(
             u_canvas.canvas_center_px.x + (p1_world.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
             u_canvas.canvas_center_px.y - (p1_world.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
@@ -220,11 +242,11 @@ fn vs_main(
             u_canvas.canvas_center_px.x + (p2_world.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
             u_canvas.canvas_center_px.y - (p2_world.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
         );
-        
+
         let w = max(inst.line_width_px, u_canvas.min_shape_screen_size) * 0.5;
         screen_min = min(p1_screen, p2_screen) - vec2<f32>(w);
         screen_max = max(p1_screen, p2_screen) + vec2<f32>(w);
-        
+
         // Pass line endpoints in quad-local pixel coordinates
         line_p1_px = p1_screen - screen_min;
         line_p2_px = p2_screen - screen_min;
@@ -241,8 +263,28 @@ fn vs_main(
         line_p1_px = p_screen - screen_min; // center in quad-local coords
     }
 
+    // Frustum-cull off-screen shapes before triangle assembly.
+    let box_min = min(screen_min, screen_max);
+    let box_max = max(screen_min, screen_max);
+    if box_max.x < 0.0 || box_min.x > u_canvas.screen_size_px.x
+        || box_max.y < 0.0 || box_min.y > u_canvas.screen_size_px.y {
+        var culled: VertexOutput;
+        culled.clip_position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        return culled;
+    }
+
     let screen_pos = mix(screen_min, screen_max, unit_pos);
     let rect_size_px = abs(screen_max - screen_min);
+
+    let fill_color = unpack_rgba(inst.fill_rgba);
+    let fill_premul = vec4<f32>(fill_color.rgb * fill_color.a, fill_color.a);
+
+    let frame_color = unpack_rgba(inst.frame_rgba);
+    var frame_a = frame_color.a;
+    if rect_size_px.x < u_canvas.pattern_frame_fade_size_px || rect_size_px.y < u_canvas.pattern_frame_fade_size_px {
+        frame_a = min(frame_a, 112.0 / 255.0);
+    }
+    let frame_premul = vec4<f32>(frame_color.rgb * frame_a, frame_a);
 
     let ndc_x = (screen_pos.x / u_canvas.screen_size_px.x) * 2.0 - 1.0;
     let ndc_y = 1.0 - (screen_pos.y / u_canvas.screen_size_px.y) * 2.0;
@@ -251,46 +293,22 @@ fn vs_main(
     out.clip_position = vec4<f32>(ndc_x, ndc_y, 0.0, 1.0);
     out.local_uv = unit_pos;
     out.rect_size_px = rect_size_px;
-    out.instance_idx = instance_index;
-    out.shape_type = shape_type;
+    out.fill_premul = fill_premul;
+    out.frame_premul = frame_premul;
+    out.shape_and_pattern = inst.pattern_bits & 0x3FFFFu;
+    out.line_width_px = inst.line_width_px;
     out.line_p1_px = line_p1_px;
     out.line_p2_px = line_p2_px;
     return out;
 }
 
-fn srgb_to_linear(srgb: f32) -> f32 {
-    if srgb <= 0.04045 {
-        return srgb / 12.92;
-    } else {
-        return pow((srgb + 0.055) / 1.055, 2.4);
-    }
-}
-
-fn unpack_rgba(packed: u32) -> vec4<f32> {
-    let r = f32(packed & 0xFFu) / 255.0;
-    let g = f32((packed >> 8u) & 0xFFu) / 255.0;
-    let b = f32((packed >> 16u) & 0xFFu) / 255.0;
-    let a = f32((packed >> 24u) & 0xFFu) / 255.0;
-    return vec4<f32>(r, g, b, a);
-}
-
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let inst = s_instances[in.instance_idx];
-    let category = (inst.pattern_bits >> 18u) & 0x1Fu;
-    // 31u mirrors UNCATEGORIZED_DRAWING_CATEGORY: uncategorized shapes stay
-    // visible regardless of the mask.
-    if (category < 31u && (u_canvas.visibility_mask & (1u << category)) == 0u)
-        || ((inst.pattern_bits & (1u << 23u)) != 0u && u_canvas.show_context == 0u) {
-        discard;
-    }
-    let fill_color = unpack_rgba(inst.fill_rgba);
-    let frame_color = unpack_rgba(inst.frame_rgba);
-
     let rect_px = in.rect_size_px;
     let pixel_pos = in.local_uv * rect_px;
 
-    let pattern_id = inst.pattern_bits & 0xFFFFu;
+    let pattern_id = in.shape_and_pattern & 0xFFFFu;
+    let shape_type = (in.shape_and_pattern >> 16u) & 0x3u;
     let can_pattern = rect_px.x >= u_canvas.pattern_min_size_px && rect_px.y >= u_canvas.pattern_min_size_px;
 
     var is_filled = false;
@@ -364,36 +382,27 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             default: {}
     }
 
-    let fill_a = fill_color.a;
-    let fill_rgb = fill_color.rgb * fill_a;
-    
-    var frame_a = frame_color.a;
-    if rect_px.x < u_canvas.pattern_frame_fade_size_px || rect_px.y < u_canvas.pattern_frame_fade_size_px {
-        frame_a = min(frame_a, 112.0 / 255.0);
-    }
-    let frame_rgb = frame_color.rgb * frame_a;
-
     var out_rgb = vec3<f32>(0.0);
     var out_a = 0.0;
-    
+
     if is_filled {
-        out_rgb = fill_rgb;
-        out_a = fill_a;
+        out_rgb = in.fill_premul.rgb;
+        out_a = in.fill_premul.a;
     }
 
     if rect_px.x >= u_canvas.min_shape_screen_size || rect_px.y >= u_canvas.min_shape_screen_size {
-        let stroke_w = max(inst.line_width_px, 1.0);
+        let stroke_w = max(in.line_width_px, 1.0);
         var dist_to_edge = 0.0;
-        if in.shape_type == 0u { // Rect
+        if shape_type == 0u { // Rect
             dist_to_edge = min(min(pixel_pos.x, rect_px.x - pixel_pos.x), min(pixel_pos.y, rect_px.y - pixel_pos.y));
-        } else if in.shape_type == 1u { // Line
+        } else if shape_type == 1u { // Line
             let pa = pixel_pos - in.line_p1_px;
             let ba = in.line_p2_px - in.line_p1_px;
             let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
             let d = length(pa - ba * h);
-            let radius = max(inst.line_width_px, u_canvas.min_shape_screen_size) * 0.5;
+            let radius = max(in.line_width_px, u_canvas.min_shape_screen_size) * 0.5;
             dist_to_edge = radius - d;
-            
+
             if dist_to_edge < 0.0 {
                 is_filled = false; // Outside capsule
             }
@@ -401,24 +410,30 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let d = length(pixel_pos - in.line_p1_px); // line_p1_px holds center
             let radius = max(u_canvas.min_shape_screen_size, 2.0) * 0.5; // smaller radius for point
             dist_to_edge = radius - d;
-            
+
             if dist_to_edge < 0.0 {
                 is_filled = false; // Outside circle
             }
         }
-        
+
         if !is_filled {
             out_rgb = vec3<f32>(0.0);
             out_a = 0.0;
         }
 
         if dist_to_edge >= 0.0 && dist_to_edge <= stroke_w {
-            out_rgb = frame_rgb + out_rgb * (1.0 - frame_a);
+            let frame_a = in.frame_premul.a;
+            out_rgb = in.frame_premul.rgb + out_rgb * (1.0 - frame_a);
             out_a = frame_a + out_a * (1.0 - frame_a);
         }
     }
 
-    return vec4<f32>(out_rgb * u_canvas.global_alpha, out_a * u_canvas.global_alpha);
+    let final_a = out_a * u_canvas.global_alpha;
+    if final_a <= 0.0 {
+        discard;
+    }
+
+    return vec4<f32>(out_rgb * u_canvas.global_alpha, final_a);
 }
 "#;
 
@@ -596,6 +611,8 @@ pub struct CanvasGpuResources {
     pub bind_group_layout: wgpu::BindGroupLayout,
     pub uniform_buffer: wgpu::Buffer,
     pub instance_buffers: std::collections::HashMap<GpuBufferKey, GpuBufferCacheEntry>,
+    last_uniform_bytes: Option<[u8; std::mem::size_of::<CanvasUniform>()]>,
+    last_epoch: Option<u64>,
 }
 
 impl CanvasGpuResources {
@@ -692,6 +709,8 @@ impl CanvasGpuResources {
             bind_group_layout,
             uniform_buffer,
             instance_buffers: std::collections::HashMap::new(),
+            last_uniform_bytes: None,
+            last_epoch: None,
         })
     }
 }
@@ -729,20 +748,24 @@ impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
             return Vec::new();
         };
 
-        queue.write_buffer(
-            &resources.uniform_buffer,
-            0,
-            bytemuck::bytes_of(&self.uniform),
-        );
+        let uniform_bytes: [u8; std::mem::size_of::<CanvasUniform>()] =
+            bytemuck::cast(self.uniform);
+        if resources.last_uniform_bytes.as_ref() != Some(&uniform_bytes) {
+            queue.write_buffer(&resources.uniform_buffer, 0, &uniform_bytes);
+            resources.last_uniform_bytes = Some(uniform_bytes);
+        }
 
         if self.instances.is_empty() {
             return Vec::new();
         }
 
-        // Evict buffers from old geometry epochs
-        resources
-            .instance_buffers
-            .retain(|key, _| key.geometry_epoch == self.buffer_key.geometry_epoch);
+        // Evict buffers from old geometry epochs only when the epoch advances.
+        if resources.last_epoch != Some(self.buffer_key.geometry_epoch) {
+            resources
+                .instance_buffers
+                .retain(|key, _| key.geometry_epoch == self.buffer_key.geometry_epoch);
+            resources.last_epoch = Some(self.buffer_key.geometry_epoch);
+        }
 
         if !resources.instance_buffers.contains_key(&self.buffer_key) {
             let mut cached_bytes = resources
@@ -838,6 +861,43 @@ impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
     }
 }
 
+#[inline]
+pub fn pack_gpu_instance(
+    geometry: chip_view_db::ShapeGeometry,
+    style: chip_display::LayerStyle,
+    category: u8,
+    context_only: bool,
+) -> GpuShapeInstance {
+    let (rect_dbu, shape_type) = match geometry {
+        chip_view_db::ShapeGeometry::Rect(rect) => ([rect.lx, rect.ly, rect.hx, rect.hy], 0u32),
+        chip_view_db::ShapeGeometry::Line(line) => {
+            ([line.begin.x, line.begin.y, line.end.x, line.end.y], 1u32)
+        }
+        chip_view_db::ShapeGeometry::Point(point) => ([point.point.x, point.point.y, 0, 0], 2u32),
+    };
+
+    let mut fill_rgba = style.rgba;
+    fill_rgba[3] = style.fill_alpha;
+
+    let mut frame_rgba = style.frame_rgba;
+    frame_rgba[3] = style.frame_alpha;
+
+    let pattern_id = fill_pattern_id(style.fill_pattern);
+    let pattern_bits = (shape_type << 16)
+        | pattern_id
+        | ((category as u32) << 18)
+        | (u32::from(context_only) << 23);
+
+    GpuShapeInstance {
+        rect_dbu,
+        fill_rgba: pack_rgba_u32(fill_rgba),
+        frame_rgba: pack_rgba_u32(frame_rgba),
+        pattern_bits,
+        line_width_px: style.line_width_px as f32,
+    }
+}
+
+#[cfg(test)]
 pub fn build_gpu_instances(
     shapes: impl Iterator<
         Item = (
@@ -848,37 +908,9 @@ pub fn build_gpu_instances(
         ),
     >,
 ) -> Vec<GpuShapeInstance> {
-    let mut instances = Vec::new();
+    let mut instances = Vec::with_capacity(shapes.size_hint().0);
     for (geometry, style, category, context_only) in shapes {
-        let (rect_dbu, shape_type) = match geometry {
-            chip_view_db::ShapeGeometry::Rect(rect) => ([rect.lx, rect.ly, rect.hx, rect.hy], 0u32),
-            chip_view_db::ShapeGeometry::Line(line) => {
-                ([line.begin.x, line.begin.y, line.end.x, line.end.y], 1u32)
-            }
-            chip_view_db::ShapeGeometry::Point(point) => {
-                ([point.point.x, point.point.y, 0, 0], 2u32)
-            }
-        };
-
-        let mut fill_rgba = style.rgba;
-        fill_rgba[3] = style.fill_alpha;
-
-        let mut frame_rgba = style.frame_rgba;
-        frame_rgba[3] = style.frame_alpha;
-
-        let pattern_id = fill_pattern_id(style.fill_pattern);
-        let pattern_bits = (shape_type << 16)
-            | pattern_id
-            | ((category as u32) << 18)
-            | (u32::from(context_only) << 23);
-
-        instances.push(GpuShapeInstance {
-            rect_dbu,
-            fill_rgba: pack_rgba_u32(fill_rgba),
-            frame_rgba: pack_rgba_u32(frame_rgba),
-            pattern_bits,
-            line_width_px: style.line_width_px as f32,
-        });
+        instances.push(pack_gpu_instance(geometry, style, category, context_only));
     }
     instances
 }

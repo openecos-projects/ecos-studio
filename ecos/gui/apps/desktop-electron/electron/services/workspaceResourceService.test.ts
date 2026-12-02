@@ -66,6 +66,72 @@ async function writeWorkspace(
 }
 
 describe('WorkspaceResourceService', () => {
+  it('only exposes the Antenna report in the Antenna Check layout info', async () => {
+    const root = await tempWorkspace()
+    const steps = ['floorplan', 'routing', 'sta', 'antennaCheck']
+    await writeWorkspace(
+      root,
+      steps.map((name) => ({ name, tool: 'ecc' })),
+    )
+    for (const step of steps) {
+      const geometry = join(root, `${step}_ecc`, 'output', 'geometry')
+      await mkdir(geometry, { recursive: true })
+      await writeFile(join(geometry, 'geometry.manifest'), 'schema_version=1')
+    }
+    const feature = join(root, 'antennaCheck_ecc', 'feature')
+    await mkdir(feature, { recursive: true })
+    const report = join(feature, 'antennaCheck.step.json')
+    await writeJson(report, {})
+    const service = new WorkspaceResourceService({ projectScopeProvider: provider(root) })
+
+    for (const step of ['floorplan', 'routing', 'sta']) {
+      const layout = await service.resolveStepInfo({ step, id: 'layout' })
+      expect(layout.response).toBe('available')
+      expect(layout.info).not.toHaveProperty('antenna')
+    }
+    const layout = await service.resolveStepInfo({ step: 'antennaCheck', id: 'layout' })
+    expect(layout.response).toBe('available')
+    expect(layout.info.antenna).toBe(report)
+  })
+
+  it.each(['postRouteLec', 'post_route_lec'])(
+    'resolves %s layout from its own output geometry',
+    async (name) => {
+      const root = await tempWorkspace()
+      await writeWorkspace(root, [{ name, tool: 'kepler_formal' }])
+      const output = join(root, `${name}_kepler_formal`, 'output')
+      await mkdir(join(output, 'geometry'), { recursive: true })
+      await writeFile(join(output, `gcd_${name}.def.gz`), 'def')
+      await writeFile(join(output, 'geometry', 'geometry.manifest'), 'schema_version=1')
+      const service = new WorkspaceResourceService({
+        projectScopeProvider: provider(root),
+      })
+      const layout = await service.resolveStepInfo({ id: 'layout', step: name })
+      expect(layout.response).toBe('available')
+      expect(layout.info).toMatchObject({
+        geometryManifest: join(output, 'geometry', 'geometry.manifest'),
+        def: join(output, `gcd_${name}.def.gz`),
+      })
+    },
+  )
+
+  it('resolves harden layout with only a geometry manifest', async () => {
+    const root = await tempWorkspace()
+    await writeWorkspace(root, [{ name: 'harden', tool: 'ecc' }])
+    const output = join(root, 'harden_ecc/output')
+    await mkdir(join(output, 'geometry'), { recursive: true })
+    const geometryManifest = join(output, 'geometry/geometry.manifest')
+    await writeFile(geometryManifest, 'schema_version=1')
+    const service = new WorkspaceResourceService({ projectScopeProvider: provider(root) })
+    await expect(
+      service.resolveStepInfo({ id: 'layout', step: 'harden' }),
+    ).resolves.toMatchObject({
+      response: 'available',
+      missing: [],
+      info: { geometryManifest, def: join(output, 'gcd_harden.def.gz') },
+    })
+  })
+
   afterEach(async () => {
     await Promise.all(
       tempDirectories

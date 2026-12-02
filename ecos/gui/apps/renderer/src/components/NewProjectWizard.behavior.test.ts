@@ -46,6 +46,7 @@ const wizardMocks = vi.hoisted(() => {
       pdkVersion: true,
     },
     discovery: {
+      workspaceExecutionConfig: true,
       flowDefinitions: [
         {
           flowId: 'rtl2gds',
@@ -70,6 +71,7 @@ const wizardMocks = vi.hoisted(() => {
     importedPdks: { value: [] as Array<Record<string, unknown>> },
     loadPdks: vi.fn(async () => undefined),
     importPdk: vi.fn(),
+    importPdkByPath: vi.fn(),
     removePdk: vi.fn(),
     validatePdk: vi.fn(),
     locatePdk: vi.fn(),
@@ -178,6 +180,129 @@ const primevueStubs = {
 }
 
 describe('NewProjectWizard behavior', () => {
+  it.each([true, false])(
+    'preserves execution mode %s across Flow Setup edits and submission',
+    async (mode) => {
+      const wrapper = mount(NewProjectWizard, {
+        props: {
+          initialConfig: {
+            standaloneWorkspace: true,
+            rtl_list: ['/rtl/gcd.v'],
+            parameters: { design: 'gcd', clock: 'clk' },
+            flow_config: {
+              start_step: 'Synthesis',
+              end_step: 'Harden',
+              steps: [],
+              step_subprocess: mode,
+            },
+          },
+        },
+        global: {
+          stubs: {
+            DesignFileTransfer: true,
+            PdkResourcePickerDialog: true,
+            ...primevueStubs,
+          },
+        },
+      })
+      await flushPromises()
+      const wizard = wrapper.vm as unknown as {
+        currentStep: number
+        steps: unknown[]
+        config: {
+          flow_config: { step_subprocess?: boolean }
+          parameters: Record<string, unknown>
+        }
+      }
+      wizard.currentStep = 4
+      await flushPromises()
+      const control = wrapper.get('#workspace-step-execution')
+      expect((control.element as HTMLSelectElement).value).toBe(String(mode))
+      expect(wizard.config.flow_config.step_subprocess).toBe(mode)
+      await control.setValue(String(!mode))
+      await wrapper.get('[data-flow-step-card="postFloorplan"] button').trigger('click')
+      expect(wizard.config.flow_config.step_subprocess).toBe(!mode)
+      expect(wizard.config.parameters).not.toHaveProperty('step_subprocess')
+      wizard.currentStep = wizard.steps.length
+      await flushPromises()
+      const submit = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Create Workspace')
+      expect(submit?.attributes('disabled')).toBeUndefined()
+      await submit?.trigger('click')
+      expect(wrapper.emitted('create')).toEqual([
+        [
+          expect.objectContaining({
+            flow_config: expect.objectContaining({ step_subprocess: !mode }),
+          }),
+        ],
+      ])
+      wrapper.unmount()
+    },
+  )
+
+  it('inherits execution mode on derivation until the user chooses an override', async () => {
+    const wrapper = mount(NewProjectWizard, {
+      props: {
+        initialConfig: {
+          standaloneWorkspace: true,
+          source_context: {
+            workspaceId: 'source',
+            workspacePath: '/work/source',
+            step: 'route',
+            startStep: 'filler',
+          },
+        },
+      },
+      global: {
+        stubs: {
+          DesignFileTransfer: true,
+          PdkResourcePickerDialog: true,
+          ...primevueStubs,
+        },
+      },
+    })
+    await flushPromises()
+    const wizard = wrapper.vm as unknown as {
+      currentStep: number
+      config: { flow_config: { step_subprocess?: boolean } }
+    }
+    wizard.currentStep = 4
+    await flushPromises()
+    expect(wizard.config.flow_config).not.toHaveProperty('step_subprocess')
+    const control = wrapper.get('#workspace-step-execution')
+    expect(control.text()).toContain('Inherit source workspace')
+    await control.setValue('false')
+    expect(wizard.config.flow_config.step_subprocess).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('omits execution options when ECC does not advertise support', async () => {
+    const model = wizardMocks.defaultWorkspaceCreationModel()
+    model.discovery.workspaceExecutionConfig = false
+    wizardMocks.getWorkspaceCreationModel.mockResolvedValueOnce(model)
+    const wrapper = mount(NewProjectWizard, {
+      props: { initialConfig: { standaloneWorkspace: true } },
+      global: {
+        stubs: {
+          DesignFileTransfer: true,
+          PdkResourcePickerDialog: true,
+          ...primevueStubs,
+        },
+      },
+    })
+    await flushPromises()
+    const wizard = wrapper.vm as unknown as {
+      currentStep: number
+      config: { flow_config: { step_subprocess?: boolean } }
+    }
+    wizard.currentStep = 4
+    await flushPromises()
+    expect(wrapper.get('#workspace-step-execution').attributes('disabled')).toBeDefined()
+    expect(wizard.config.flow_config).not.toHaveProperty('step_subprocess')
+    wrapper.unmount()
+  })
+
   it('accepts the preselected Quick Start GCD RTL on Import RTL', async () => {
     const projectContext = {
       mode: 'select' as const,
@@ -743,6 +868,165 @@ describe('NewProjectWizard behavior', () => {
     wrapper.unmount()
   })
 
+  describe('PDK selection in an existing project', () => {
+    const installed = {
+      id: 'managed-ics55',
+      name: 'Managed ICS55',
+      pdkId: 'ics55',
+      path: '/managed/ics55',
+      readiness: 'ready',
+      supportsEccDefaults: true,
+      defaultResources: {
+        techLef: '/managed/ics55/tech.lef',
+        cellLefs: ['/managed/ics55/cell.lef'],
+        liberty: ['/managed/ics55/cell.lib'],
+      },
+    }
+    const declaration = {
+      exists: true,
+      pdkName: 'ics55',
+      pdkRoot: '/cli/ics55',
+      externalPaths: ['/project/macros'],
+      overrides: { tech: 'cli-tech.lef' },
+    }
+
+    async function openPdkStep(initialConfig: WorkspaceWizardInitialConfig = {}) {
+      wizardMocks.importedPdks.value = [installed]
+      const wrapper = mount(NewProjectWizard, {
+        props: {
+          initialConfig: {
+            directory: '/projects/demo/ws_0001',
+            lockWorkspaceDirectory: true,
+            project_context: {
+              mode: 'select',
+              project_root: '/projects/demo',
+              project_id: 'proj_demo',
+              project_name: 'demo',
+              project_json_path: '/projects/demo/project.json',
+            },
+            pdk_installation_id: installed.id,
+            rtl_list: ['/rtl/demo.v'],
+            ...initialConfig,
+          },
+        },
+        global: {
+          stubs: {
+            DesignFileTransfer: true,
+            PdkResourcePickerDialog: true,
+            ...primevueStubs,
+          },
+        },
+      })
+      const wizard = wrapper.vm as unknown as {
+        currentStep: number
+        config: { pdk_installation_id: string; pdk_effective_resources?: unknown }
+      }
+      wizard.currentStep = 6
+      await flushPromises()
+      const button = (label: string) => {
+        const found = wrapper
+          .findAll('button')
+          .find((item) => item.text().startsWith(label))
+        if (!found) throw new Error(`Missing button: ${label}`)
+        return found
+      }
+      return { wrapper, wizard, button }
+    }
+
+    it.each([false, true])(
+      'applies PDK locks for a fixed directory with reconfigureWorkspace=%s',
+      async (reconfigure) => {
+        wizardMocks.readProjectEccPdkConfig.mockResolvedValueOnce({
+          ...declaration,
+          pdkRoot: installed.path,
+        })
+        const { wrapper, wizard, button } = await openPdkStep(
+          reconfigure ? { reconfigureWorkspace: true } : {},
+        )
+        const card = button(installed.name)
+        expect(card.element.closest('section')!.hasAttribute('inert')).toBe(reconfigure)
+        expect(card.attributes('disabled')).toBeUndefined()
+        expect(button('Import PDK').attributes('disabled')).toBeUndefined()
+        for (const control of [
+          button('Default Config'),
+          button('Manual Config'),
+          button('Add External Path'),
+          wrapper.get('[title="Remove external PDK path"]'),
+        ]) {
+          expect(control.element.hasAttribute('disabled')).toBe(reconfigure)
+        }
+        wizard.currentStep = 7
+        await flushPromises()
+        expect(
+          button(reconfigure ? 'Rebuild Workspace' : 'Create Workspace').exists(),
+        ).toBe(true)
+        wrapper.unmount()
+      },
+    )
+
+    it('uses the explicitly selected installation and its defaults across step navigation', async () => {
+      wizardMocks.readProjectEccPdkConfig
+        .mockResolvedValueOnce(declaration)
+        .mockResolvedValueOnce(declaration)
+      const { wrapper, wizard, button } = await openPdkStep({ pdk_root: installed.path })
+      expect(button('Continue').element.disabled).toBe(true)
+      expect(wrapper.text()).toContain('does not match an available installation')
+      await button(installed.name).trigger('click')
+      const checkSelection = () => {
+        expect(button('Continue').element.disabled).toBe(false)
+        expect(wrapper.text()).not.toContain('does not match an available installation')
+        expect(wrapper.get('[role="status"]').text()).toContain(declaration.pdkRoot)
+        expect(wrapper.find(`p[title="${installed.path}"]`).exists()).toBe(true)
+        expect(wrapper.text()).toContain(installed.defaultResources.techLef)
+        expect(wrapper.text()).not.toContain('cli-tech.lef')
+        expect(wizard.config.pdk_effective_resources).toBeUndefined()
+      }
+      checkSelection()
+      await button('Back').trigger('click')
+      expect(wizard.currentStep).toBe(5)
+      await button('Continue').trigger('click')
+      await flushPromises()
+      expect(wizard.currentStep).toBe(6)
+      checkSelection()
+      wrapper.unmount()
+    })
+
+    it.each([false, true])(
+      'imports the PDK declared in ecc.toml for derived=%s',
+      async (derived) => {
+        wizardMocks.readProjectEccPdkConfig.mockResolvedValueOnce(declaration)
+        const { wrapper, wizard, button } = await openPdkStep(
+          derived
+            ? {
+                source_context: {
+                  workspaceId: 'source',
+                  workspacePath: '/projects/demo/source',
+                  step: 'route',
+                  startStep: 'filler',
+                },
+              }
+            : {},
+        )
+        const card = button(installed.name)
+        expect(card.element.closest('section')!.hasAttribute('inert')).toBe(false)
+        if (derived) await card.trigger('click')
+        expect(button('Continue').element.disabled).toBe(true)
+        const imported = { ...installed, id: 'cli-ics55', path: declaration.pdkRoot }
+        wizardMocks.importPdkByPath.mockImplementationOnce(async () => {
+          wizardMocks.importedPdks.value.push(imported)
+          return imported
+        })
+        await wrapper.get('[data-testid="import-declared-pdk-button"]').trigger('click')
+        await flushPromises()
+        expect(wizardMocks.importPdkByPath).toHaveBeenCalledWith(declaration.pdkRoot)
+        expect(wizard.config.pdk_installation_id).toBe(imported.id)
+        expect(button('Continue').element.disabled).toBe(false)
+        expect(wrapper.text()).not.toContain('does not match an available installation')
+        wrapper.unmount()
+      },
+    )
+  })
+
   it('loads the ECC-backed Workspace Creation Model', async () => {
     const wrapper = mount(NewProjectWizard, {
       props: { initialConfig: { standaloneWorkspace: true } },
@@ -1254,6 +1538,47 @@ describe('NewProjectWizard behavior', () => {
     wrapper.unmount()
   })
 
+  it.each(['toml', 'tcl', 'sdc', 'sdc.gz'])(
+    'imports timing constraints with a %s extension from the picker',
+    async (extension) => {
+      const wrapper = mount(NewProjectWizard, {
+        props: { initialConfig: { standaloneWorkspace: true } },
+        global: {
+          stubs: {
+            DesignFileTransfer: true,
+            PdkResourcePickerDialog: true,
+            ...primevueStubs,
+          },
+        },
+      })
+      const wizard = wrapper.vm as unknown as {
+        currentStep: number
+        config: { sdc?: string }
+      }
+      await flushPromises()
+      wizard.currentStep = 5
+      await flushPromises()
+      const button = wrapper
+        .findAll('button')
+        .find((item) => item.text() === 'Import Timing Constraints')!
+      wizardMocks.pickFiles.mockResolvedValueOnce(['/constraints/clocks.pdf'])
+      await button.trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain(
+        'Please select a TOML, TCL, or SDC timing constraints file.',
+      )
+      const path = `/constraints/clocks.${extension}`
+      wizardMocks.pickFiles.mockResolvedValueOnce([path])
+      await button.trigger('click')
+      await flushPromises()
+      expect(wizard.config.sdc).toBe(path)
+      expect(wrapper.text()).not.toContain(
+        'Please select a TOML, TCL, or SDC timing constraints file.',
+      )
+      wrapper.unmount()
+    },
+  )
+
   it('accepts an extensionless filelist picked from the dialog', async () => {
     const wrapper = mount(NewProjectWizard, {
       props: { initialConfig: { standaloneWorkspace: true } },
@@ -1712,7 +2037,7 @@ describe('NewProjectWizard behavior', () => {
     wizard.currentStep = 4
     await flushPromises()
 
-    const startSelect = wrapper.get('select')
+    const startSelect = wrapper.get('#workspace-flow-start')
     const parallelCorners = wrapper.get('#sta-max-parallel-corners')
     expect(wizardMocks.getWorkspaceCreationModel).toHaveBeenCalledWith(
       expect.objectContaining({ flowId: 'rtl2gds' }),
@@ -1765,6 +2090,12 @@ describe('NewProjectWizard behavior', () => {
   })
 
   it('keeps CTS and STA settings inside their selected flow cards', async () => {
+    const model = wizardMocks.defaultWorkspaceCreationModel()
+    const flow = model.discovery.flowDefinitions[0]!
+    flow.stepIds = flow.stepIds.map((id) =>
+      id === 'Synthesis' || id === 'CTS' ? id.toLowerCase() : id,
+    )
+    wizardMocks.getWorkspaceCreationModel.mockResolvedValue(model)
     const wrapper = mount(NewProjectWizard, {
       props: { initialConfig: { standaloneWorkspace: true } },
       global: {
@@ -1777,16 +2108,23 @@ describe('NewProjectWizard behavior', () => {
     })
     await flushPromises()
     const wizard = wrapper.vm as unknown as {
+      designInputTypes: Array<{ key: string; required: boolean }>
       currentStep: number
       config: {
         parameters: {
           clock_tree: boolean
+          replay_enabled: boolean
           sta_max_parallel_corners: number
         }
       }
     }
     wizard.currentStep = 4
     await flushPromises()
+
+    const replay = wrapper.get('[data-testid="replay-capture-toggle"]')
+    expect((replay.element as HTMLInputElement).checked).toBe(false)
+    await replay.setValue(true)
+    expect(wizard.config.parameters.replay_enabled).toBe(true)
 
     const ctsCard = wrapper.get('[data-flow-step-card="CTS"]')
     const clockTree = ctsCard.get('#cts-clock-tree-visualization')
@@ -1822,10 +2160,20 @@ describe('NewProjectWizard behavior', () => {
       ).value,
     ).toBe('5')
 
+    wizard.currentStep = 5
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Import the starting DEF file')
+    expect(wizard.designInputTypes).toEqual([
+      expect.objectContaining({ key: 'sdc', required: false }),
+    ])
+
     wizard.currentStep = 7
     await flushPromises()
     expect(wrapper.text()).not.toContain('Clock-tree visualization')
     wrapper.unmount()
+    wizardMocks.getWorkspaceCreationModel.mockResolvedValue(
+      wizardMocks.defaultWorkspaceCreationModel(),
+    )
   })
 
   it('keeps manual macro placement inside the MacroPlacement flow card', async () => {
@@ -1902,7 +2250,7 @@ describe('NewProjectWizard behavior', () => {
     wizard.currentStep = 4
     await flushPromises()
 
-    await wrapper.get('select').setValue('preplace')
+    await wrapper.get('#workspace-flow-start').setValue('preplace')
     await flushPromises()
 
     expect(wizard.flowStartStep).toBe('preplace')
@@ -2031,7 +2379,10 @@ describe('NewProjectWizard behavior', () => {
         mpc: true,
         pdkVersion: true,
       },
-      discovery: { flowDefinitions: [] },
+      discovery: {
+        ...wizardMocks.defaultWorkspaceCreationModel().discovery,
+        flowDefinitions: [],
+      },
       parameters: [],
       pdkInstallations: [],
     })
@@ -2075,6 +2426,7 @@ describe('NewProjectWizard behavior', () => {
         pdkVersion: true,
       },
       discovery: {
+        ...wizardMocks.defaultWorkspaceCreationModel().discovery,
         flowDefinitions: [
           {
             flowId: 'rtl2gds',
@@ -2132,6 +2484,7 @@ describe('NewProjectWizard behavior', () => {
         pdkVersion: true,
       },
       discovery: {
+        ...wizardMocks.defaultWorkspaceCreationModel().discovery,
         flowDefinitions: [
           {
             flowId: 'rtl2gds',
@@ -2205,6 +2558,7 @@ describe('NewProjectWizard behavior', () => {
         pdkVersion: true,
       },
       discovery: {
+        ...wizardMocks.defaultWorkspaceCreationModel().discovery,
         flowDefinitions: [
           {
             flowId: 'rtl2gds',

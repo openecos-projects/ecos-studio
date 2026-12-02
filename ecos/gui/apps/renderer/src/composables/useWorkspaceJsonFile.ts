@@ -1,9 +1,5 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import {
-  eccFlowStepKey,
-  normalizeLocalPath,
-  type WorkspaceResourceIndex,
-} from '@ecos-studio/shared'
+import { eccFlowStepKey, type WorkspaceResourceIndex } from '@ecos-studio/shared'
 import { getWorkspaceResourceIndexApi } from '@/api/workspaceResources'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
@@ -11,19 +7,18 @@ import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 
 const inFlightIndexes = new Map<string, Promise<WorkspaceResourceIndex>>()
 
-export async function workspaceStepFeaturePath(
-  workspace: string,
+async function workspaceStepFeaturePath(
+  indexKey: string,
   stepId: string,
 ): Promise<string | undefined> {
-  let pending = inFlightIndexes.get(workspace)
+  let pending = inFlightIndexes.get(indexKey)
   if (!pending) {
     pending = getWorkspaceResourceIndexApi().finally(() =>
-      inFlightIndexes.delete(workspace),
+      inFlightIndexes.delete(indexKey),
     )
-    inFlightIndexes.set(workspace, pending)
+    inFlightIndexes.set(indexKey, pending)
   }
   const index = await pending
-  if (normalizeLocalPath(index.root) !== normalizeLocalPath(workspace)) return
   if (index.status === 'error') throw new Error(index.messages.join('\n'))
   const feature = index.flow.steps.find(
     (step) => eccFlowStepKey(step.name) === eccFlowStepKey(stepId),
@@ -32,11 +27,11 @@ export async function workspaceStepFeaturePath(
 }
 
 export function useWorkspaceJsonFile<T>(
-  path: string | ((workspace: string) => Promise<string | undefined>),
+  path: string | { stepId: string },
   parse: (value: unknown) => T | null,
   invalidMessage: string,
 ) {
-  const { currentProject } = useWorkspace()
+  const { currentProject, resourceVersions } = useWorkspace()
   const session = useBackendWorkspaceSession()
   const data = ref<T | null>(null)
   const loading = ref(false)
@@ -63,7 +58,18 @@ export function useWorkspaceJsonFile<T>(
     loading.value = true
     error.value = null
     try {
-      const resolvedPath = typeof path === 'function' ? await path(projectPath) : path
+      const resolvedPath =
+        typeof path === 'string'
+          ? path
+          : await workspaceStepFeaturePath(
+              JSON.stringify([
+                projectPath,
+                revision.value,
+                session.generation,
+                resourceVersions.value.all,
+              ]),
+              path.stepId,
+            )
       if (version !== requestVersion) return
       const text = resolvedPath
         ? await readOptionalProjectTextFile(resolvedPath, { projectPath })
@@ -85,9 +91,16 @@ export function useWorkspaceJsonFile<T>(
     }
   }
 
-  watch([() => currentProject.value?.path ?? '', revision], () => void load(), {
-    immediate: true,
-  })
+  watch(
+    [
+      () => currentProject.value?.path,
+      revision,
+      () => session.generation,
+      () => resourceVersions.value.all,
+    ],
+    () => void load(),
+    { immediate: true },
+  )
   onScopeDispose(() => {
     requestVersion += 1
   })

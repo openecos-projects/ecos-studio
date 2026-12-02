@@ -1,4 +1,7 @@
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +10,53 @@ import { createEccRuntimeEnv } from './eccCli/runtimeEnv'
 import { ChipViewerService } from './chipViewerService'
 
 describe('development wrappers', () => {
+  it.skipIf(process.platform === 'win32')(
+    'resolves relative Cargo targets from the calling directory for builds and launches',
+    async () => {
+      const cwd = await mkdtemp(join(tmpdir(), 'ecos-viewer-wrapper-'))
+      try {
+        const wrapper = fileURLToPath(
+          new URL(
+            '../../../../../scripts/chip-viewer-native-wrapper.sh',
+            import.meta.url,
+          ),
+        )
+        const target = join(cwd, 'relative target')
+        const bin = join(cwd, 'bin')
+        await mkdir(bin)
+        await mkdir(join(target, 'release'), { recursive: true })
+        await writeFile(
+          join(bin, 'cargo'),
+          '#!/usr/bin/env bash\nprintf "%s\\n" "$CARGO_TARGET_DIR"\n',
+          { mode: 0o700 },
+        )
+        await writeFile(
+          join(target, 'release/chip-viewer-native'),
+          '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n',
+          { mode: 0o700 },
+        )
+        const options = {
+          cwd,
+          encoding: 'utf8' as const,
+          env: {
+            ...process.env,
+            CARGO_TARGET_DIR: 'relative target',
+            PATH: `${bin}:${process.env.PATH}`,
+          },
+        }
+
+        expect(execFileSync('bash', [wrapper, '--build-only'], options).trim()).toBe(
+          target,
+        )
+        expect(execFileSync('bash', [wrapper, '--mode', 'replay'], options).trim()).toBe(
+          '--mode\nreplay',
+        )
+      } finally {
+        await rm(cwd, { force: true, recursive: true })
+      }
+    },
+  )
+
   it('uses wrapper scripts for ECC and the chip viewer in development', async () => {
     const repoRoot = mkdtempSync(join(tmpdir(), 'ecos-studio-dev-wrappers-'))
     const appPath = join(repoRoot, 'ecos', 'gui', 'apps', 'desktop-electron')
@@ -51,11 +101,13 @@ describe('development wrappers', () => {
       })
       return { stderr: '', stdout: '' }
     })
-    const chipViewerChild = new EventEmitter() as EventEmitter & {
-      unref: () => void
-    }
     const chipUnref = vi.fn(() => undefined)
-    chipViewerChild.unref = chipUnref
+    const chipViewerChild = Object.assign(new EventEmitter(), {
+      kill: vi.fn(() => true),
+      exitCode: null,
+      signalCode: null,
+      unref: chipUnref,
+    })
     const chipSpawnProcess = vi.fn(() => {
       launchOrder.push('spawn')
       return chipViewerChild
@@ -106,6 +158,7 @@ describe('development wrappers', () => {
       isPackaged: false,
       openLogFile: vi.fn(() => 11),
       platform: 'linux',
+      realPath: async (path) => path,
       readTextFile: async (path) => {
         if (path === chipManifestPath) {
           return chipGeometryManifest
@@ -138,7 +191,9 @@ describe('development wrappers', () => {
     })
 
     await vi.waitFor(() => expect(chipExecFile).toHaveBeenCalledOnce(), { timeout: 100 })
-    expect(chipExecFile).toHaveBeenCalledWith(chipViewerWrapperPath, ['--build-only'])
+    expect(chipExecFile).toHaveBeenCalledWith(chipViewerWrapperPath, ['--build-only'], {
+      DISPLAY: ':99',
+    })
     expect(chipSpawnProcess).not.toHaveBeenCalled()
 
     finishBuild?.()

@@ -95,6 +95,12 @@ export function backendWorkspaceOptions(
     return mapped && mapped.trim() ? mapped : fallback
   }
   const clockTreeSpecKey = parameterDisplayIndex?.clock_tree?.trim() ?? ''
+  const replaySpecKey = parameterDisplayIndex?.replay_enabled?.trim() ?? ''
+  if (parameters.replay_enabled === true && !replaySpecKey) {
+    throw new Error(
+      'The installed ECC runtime does not support Replay capture. Update ECC first.',
+    )
+  }
   const manualMacroPlacementSpecKey =
     parameterDisplayIndex?.manual_macro_placement?.trim() ?? ''
   const inputs: Array<{ inputId: string; role: string }> = []
@@ -197,10 +203,11 @@ export function backendWorkspaceOptions(
     'postfloorplan',
   ])
   const ctsApplies = parameterApplies(['cts'])
-  const placementApplies = parameterApplies(['placement', 'place', 'macroplacement'])
+  const placementApplies = parameterApplies(['placement', 'place'])
+  const scopedPlacement = selectedSteps.size === 0 || selectedSteps.has('placement')
   const placementSpecKey = (displayKey: string, fallback: string) => {
     const key = specKey(displayKey, fallback)
-    return selectedSteps.has('placement') && !key.includes(':') ? `placement:${key}` : key
+    return scopedPlacement && !key.includes(':') ? `placement:${key}` : key
   }
   const macroPlacementApplies = parameterApplies(['macroplacement'])
   const mpc = config.mpc as ProjectManifestMpc | null | undefined
@@ -269,6 +276,9 @@ export function backendWorkspaceOptions(
       },
       flow: {
         flowId,
+        ...(config.flow_config?.step_subprocess !== undefined
+          ? { stepSubprocess: config.flow_config.step_subprocess }
+          : {}),
         ...(startStep && endStep
           ? {
               fromStepId: startStep,
@@ -342,10 +352,10 @@ export function backendWorkspaceOptions(
                 parameters.target_density,
                 0.2,
               ),
-              [placementSpecKey('target_overflow', 'place.target_overflow')]: numberValue(
-                parameters.target_overflow,
-                0.1,
-              ),
+              [placementSpecKey(
+                'target_overflow',
+                scopedPlacement ? 'place.stop_overflow' : 'place.target_overflow',
+              )]: numberValue(parameters.target_overflow, 0.1),
             }
           : {}),
         ...(ctsApplies && clockTreeSpecKey
@@ -353,6 +363,7 @@ export function backendWorkspaceOptions(
               [clockTreeSpecKey]: parameters.clock_tree === true,
             }
           : {}),
+        ...(replaySpecKey ? { [replaySpecKey]: parameters.replay_enabled === true } : {}),
         ...(macroPlacementApplies && manualMacroPlacementSpecKey
           ? {
               [manualMacroPlacementSpecKey]: parameters.manual_macro_placement === true,

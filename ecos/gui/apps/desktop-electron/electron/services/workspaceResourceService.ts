@@ -109,10 +109,8 @@ export class WorkspaceResourceService {
 
       const stepInfoResult = await this.buildStepInfoResponse(request.id, step)
       const info = stepInfoResult.info
-      if (request.id === 'layout') {
-        const antenna = index.flow.steps.find(
-          (candidate) => eccFlowStepKey(candidate.name) === 'antennacheck',
-        )?.resources.feature.step
+      if (request.id === 'layout' && stepKey === 'antennacheck') {
+        const antenna = step.resources.feature.step
         if (antenna?.exists) info.antenna = antenna.path
       }
       const requiredFiles = this.requiredFilesForStepInfo(request.id, step)
@@ -235,7 +233,7 @@ export class WorkspaceResourceService {
 
     if (toolKey === 'yosys') {
       addYosysResources(resources, directory, design, step.name)
-    } else if (toolKey === 'ecc') {
+    } else if (eccFlowStepKey(step.name) === 'postroutelec' || toolKey === 'ecc') {
       addEccLikeResources(resources, directory, design, topModule, step.name)
     } else if (toolKey === 'dreamplace') {
       addEccLikeResources(resources, directory, design, topModule, step.name)
@@ -679,10 +677,7 @@ export class WorkspaceResourceService {
     switch (id) {
       case 'layout':
         if (step.resources.output.geometryManifest?.exists) {
-          return existingResourceRefs([
-            step.resources.output.def,
-            step.resources.output.geometryManifest,
-          ])
+          return [step.resources.output.geometryManifest]
         }
         return existingResourceRefs([
           step.resources.output.def,
@@ -734,7 +729,7 @@ function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values))
 }
 
-function workspaceStepDirectoryName(stepName: string, tool: string): string {
+export function workspaceStepDirectoryName(stepName: string, tool: string): string {
   // Workaround for Sizer step directory name
   // Perhaps we should establish some conventions for naming folder paths
   // during the creation of the ecc tool directory to better unify these paths.

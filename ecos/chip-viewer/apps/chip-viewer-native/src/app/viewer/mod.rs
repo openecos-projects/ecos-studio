@@ -9,11 +9,12 @@ impl LoadedViewer {
         edit_command_dir: Option<PathBuf>,
         edit_result_dir: Option<PathBuf>,
         macro_staging_path: Option<PathBuf>,
-        mut analysis_paths: analysis_loader::AnalysisPaths,
+        analysis_paths: analysis_loader::AnalysisPaths,
         target_format: wgpu::TextureFormat,
         render_mode: crate::RenderMode,
     ) -> Self {
         let PreparedViewer {
+            step_view,
             db,
             stats,
             grid_bounds,
@@ -32,27 +33,22 @@ impl LoadedViewer {
         let mut layers =
             layer_ui_states_from_summaries(layer_catalog, &BTreeMap::new(), color_theme);
         let mut object_visibility = ObjectVisibility::default();
-        // A read-only view opens on the full layout. Edit mode keeps its
-        // placement-focused filters; later sidebar changes remain user-owned.
-        if !edit_enabled || all_visible {
+        let mut clock_tree = crate::clock_tree::ClockTreePanel::new(std::sync::Arc::clone(&db));
+        if let Some(step_view) = step_view {
+            if step_view.show_clock_tree {
+                if let Some(tree) = &mut clock_tree {
+                    tree.open_graph();
+                }
+            }
+            object_visibility = step_view.objects;
+            for layer in &mut layers {
+                layer.visible = step_view.physical_layers.contains(&layer.layer_id);
+            }
+        } else if !edit_enabled || all_visible {
             set_layer_visibility(&mut layers, true);
             object_visibility.set_all_visible(true);
         }
-        analysis_paths.drc_data = db
-            .snapshot()
-            .manifest()
-            .drc
-            .clone()
-            .or(analysis_paths.drc_data);
-        let (analysis_loader, analysis_load_error) =
-            match analysis_loader::AnalysisLoader::start(analysis_paths) {
-                Ok(loader) => (loader, None),
-                Err(err) => (
-                    None,
-                    Some(format!("Failed to start analysis data loader: {err}")),
-                ),
-            };
-        let clock_tree = crate::clock_tree::ClockTreePanel::new(std::sync::Arc::clone(&db));
+        let (analysis_loader, analysis_load_error) = analysis_paths.start_for(&db);
         let analysis_tab = if clock_tree.is_some() {
             AnalysisTab::ClockTree
         } else {
@@ -154,6 +150,7 @@ impl LoadedViewer {
             selected_lvs_group: None,
             show_all_lvs: false,
             timing: None,
+            timing_loading: None,
             clock_tree,
             map_catalog: None,
             map_catalog_error: None,
@@ -164,6 +161,9 @@ impl LoadedViewer {
             active_heatmap: None,
             heatmap_composition: Default::default(),
             analysis_loader,
+            analysis_paths,
+            map_loading: None,
+            map_requests: None,
             analysis_load_error,
             analysis_tab_user_selected: false,
             map_item_error: None,
@@ -482,6 +482,10 @@ impl LoadedViewer {
             }
         });
 
+        if self.map_loading.is_some() {
+            ui.spinner();
+            ui.label("Loading map…");
+        }
         if let Some(err) = &self.map_catalog_error {
             ui.add_space(6.0);
             ui.colored_label(ecos_warning(), err);
@@ -516,13 +520,18 @@ impl LoadedViewer {
                         .strong()
                         .color(ecos_accent()),
                 );
-                ui.horizontal(|ui| {
+                if heatmap.data.is_ir_drop() {
+                    ui.small("Static IR · maximum sample per cell · mV");
+                    ui.small("Empty cells have no samples");
+                }
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Colormap:");
                     let mut current_mode = heatmap.colormap_mode;
                     for mode in [
                         ColormapMode::Turbo,
                         ColormapMode::Viridis,
                         ColormapMode::Plasma,
+                        ColormapMode::Inferno,
                     ] {
                         if ui
                             .selectable_label(current_mode == mode, mode.label())
@@ -556,8 +565,10 @@ impl LoadedViewer {
                     .default_open(default_open)
                     .show(ui, |ui| {
                         for item in &category.items {
-                            let available = category.layout_path.is_some();
-                            let selected = self.selected_map_item.as_ref() == Some(&item.csv_path);
+                            let available = category.layout_path.is_some()
+                                || !matches!(item.source, crate::map_source::MapSource::Csv(_));
+                            let selected =
+                                self.selected_map_item.as_ref() == Some(&item.source.key());
                             ui.horizontal(|ui| {
                                 let button_width = ui.available_width().max(80.0);
                                 let response = ui.add_enabled(
@@ -572,8 +583,10 @@ impl LoadedViewer {
                                     .min_size(egui::vec2(button_width, 40.0)),
                                 );
                                 let response = if available {
-                                    response
-                                        .on_hover_text(format!("Open {}", item.csv_path.display()))
+                                    response.on_hover_text(format!(
+                                        "Open {}",
+                                        item.source.path().display()
+                                    ))
                                 } else {
                                     response.on_disabled_hover_text("layout.csv is missing")
                                 };
@@ -589,31 +602,34 @@ impl LoadedViewer {
             });
     }
 
-    fn activate_map_item(&mut self, item: &MapItem, layout_path: Option<&Path>) {
-        if let Some(current_csv) = &self.selected_map_item {
-            if current_csv != &item.csv_path {
+    pub(super) fn activate_map_item(&mut self, item: &MapItem, layout_path: Option<&Path>) {
+        if let Some(current_key) = &self.selected_map_item {
+            if current_key != &item.source.key() {
                 if let Some(catalog) = &self.map_catalog {
-                    if let Some((curr_item, curr_layout)) = catalog.find_item_by_csv(current_csv) {
+                    if let Some((curr_item, curr_layout)) = catalog.find_item(current_key) {
                         self.previous_map_item =
                             Some((curr_item.clone(), curr_layout.map(|p| p.to_path_buf())));
                     }
                 }
             }
         }
-        self.selected_map_item = Some(item.csv_path.clone());
+        self.selected_map_item = Some(item.source.key());
         self.active_heatmap = None;
         self.map_item_error = None;
         self.selected_map_bbox = None;
 
-        let Some(layout_path) = layout_path else {
-            self.map_item_error = Some(format!("layout.csv is missing for {}", item.label));
-            return;
-        };
-        match HeatmapData::load(&item.csv_path, layout_path) {
-            Ok(data) => {
-                self.active_heatmap = Some(ActiveHeatmap::new(item.label.clone(), data));
-            }
-            Err(err) => self.map_item_error = Some(err),
+        let requests = self
+            .map_requests
+            .get_or_insert_with(display_data::map_worker);
+        let (sender, receiver) = mpsc::channel();
+        if requests
+            .send((item.clone(), layout_path.map(Path::to_path_buf), sender))
+            .is_ok()
+        {
+            self.map_loading = Some(receiver);
+        } else {
+            self.map_loading = None;
+            self.map_item_error = Some("Map loader stopped".into());
         }
     }
 
@@ -970,23 +986,9 @@ impl LoadedViewer {
             });
 
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Slider::new(&mut self.camera_ctrl_3d.target.z_scale, 0.05..=6.0)
-                        .logarithmic(true)
-                        .text("Z-scale"),
-                )
-                .on_hover_text("Vertical elevation scale (0.05 = flat, 1.0 = standard 3D depth, 6.0 = exaggerated)");
-            });
+            crate::controls3d::scale(ui, &mut self.camera_ctrl_3d.target.z_scale);
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Slider::new(&mut self.z_cut_ratio_3d, 0.0..=1.0)
-                        .custom_formatter(|n, _| format!("{:.0}%", n * 100.0))
-                        .text("Z-Cut"),
-                )
-                .on_hover_text("Top-down cross-section cut (0% = Full Stack, 30-50% = Slice top power roof to see routing, 100% = Base only)");
-            });
+            crate::controls3d::z_cut(ui, &mut self.z_cut_ratio_3d);
         }
     }
 
@@ -2205,15 +2207,15 @@ impl LoadedViewer {
                                 shape_screen_rect(label.rect, world, canvas, self.zoom, self.pan);
                             let visible_rect = screen_rect.intersect(canvas);
                             if screen_rect.is_positive() && visible_rect.is_positive() {
-                                self.label_collector.insert(ShapeLabelCandidate {
-                                    key: label.key.clone(),
-                                    anchor_rect: screen_rect,
-                                    text: label.text.clone(),
-                                    kind: label.kind,
-                                    rank_area: visible_rect.area(),
-                                    selected: self.selected == Some(label.shape_id),
-                                    highlighted: self.highlighted.contains(&label.shape_id),
-                                });
+                                self.label_collector.insert_cached_if_winning(
+                                    &label.key,
+                                    screen_rect,
+                                    &label.text,
+                                    label.kind,
+                                    visible_rect.area(),
+                                    self.selected == Some(label.shape_id),
+                                    self.highlighted.contains(&label.shape_id),
+                                );
                             }
                         }
                     }
@@ -2814,6 +2816,9 @@ impl LoadedViewer {
             return None;
         }
         let heatmap = self.active_heatmap.as_ref()?;
+        if heatmap.data.is_instance_power() {
+            return Some(crate::power_map::legend_rect(canvas));
+        }
         let (popup_size, _) =
             map_heatmap_layout(canvas, heatmap.data.rows(), heatmap.data.columns());
         let min = egui::pos2(
@@ -2830,6 +2835,19 @@ impl LoadedViewer {
         let Some(heatmap) = self.active_heatmap.as_ref() else {
             return;
         };
+        if heatmap.data.is_instance_power() {
+            if crate::power_map::legend(
+                ui.ctx(),
+                canvas,
+                &heatmap.title,
+                &heatmap.data,
+                heatmap.colormap_mode,
+            ) {
+                self.active_heatmap = None;
+                self.selected_map_item = None;
+            }
+            return;
+        }
         let title = heatmap.title.clone();
         let rows = heatmap.data.rows();
         let columns = heatmap.data.columns();
@@ -3405,7 +3423,7 @@ impl LoadedViewer {
                 .as_ref()
                 .map(|g| g.target_format)
                 .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
-            let callback = crate::canvas_gpu3d::CanvasGpu3dCallback {
+            let callback = crate::canvas_gpu3d::CanvasGpu3dCallback::<false> {
                 uniform: crate::canvas_gpu3d::CanvasUniform3d::from_camera(
                     current_camera,
                     aspect,
@@ -6116,6 +6134,7 @@ impl LoadedViewer {
             stats,
             grid_bounds,
             drawing_category_counts: _,
+            step_view: _,
             snapshot_signature,
             layer_catalog,
         } = prepared;
@@ -6136,6 +6155,7 @@ impl LoadedViewer {
         start_drawing_category_data(Arc::clone(&db), Arc::clone(&counts), Arc::clone(&guides));
         self.layers = layer_ui_states_from_summaries(layer_catalog, &visibility, self.color_theme);
         self.db = db;
+        self.refresh_display_data();
         self.gpu_tile_worker = GpuTileWorker::new(std::sync::Arc::clone(&self.db));
         let guide_db = std::sync::Arc::clone(&self.db);
         if let Err(err) = thread::Builder::new()

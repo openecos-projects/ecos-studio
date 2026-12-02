@@ -25,109 +25,141 @@ pub(super) struct GpuTileWorker {
 
 impl GpuTileWorker {
     pub(super) fn new(db: Arc<ChipViewDb>) -> Self {
-        let (requests, incoming) = sync_channel::<TileRequest>(4);
+        let worker_count = thread::available_parallelism()
+            .map(|threads| threads.get())
+            .unwrap_or(2)
+            .clamp(2, 4);
+        let (requests, incoming) = sync_channel::<TileRequest>(worker_count * 4);
+        let incoming = Arc::new(Mutex::new(incoming));
         let (outgoing, responses) = mpsc::channel();
         let active_epoch = Arc::new(AtomicU64::new(0));
         let active_layers = Arc::new(AtomicU64::new(0));
         let active_tiles = Arc::new(Mutex::new(HashSet::new()));
         let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_epoch = Arc::clone(&active_epoch);
-        let worker_layers = Arc::clone(&active_layers);
-        let worker_tiles = Arc::clone(&active_tiles);
-        let worker_cancelled = Arc::clone(&cancelled);
-        thread::spawn(move || {
-            let mut owner_cache = OwnerCategoryCache::default();
-            let zoom_rules = ZoomVisibilityRules::new(&db);
-            while let Ok(request) = incoming.recv() {
-                let is_current = || {
-                    !worker_cancelled.load(Ordering::Relaxed)
-                        && request.key.geometry_epoch == worker_epoch.load(Ordering::Relaxed)
-                        && request.key.layer_visibility_hash
-                            == worker_layers.load(Ordering::Relaxed)
-                        && worker_tiles
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .contains(&request.key)
-                };
-                if !is_current() {
-                    continue;
-                }
-                let mut shapes = Vec::new();
-                let mut labels = Vec::new();
-                let mut counts = [[0; 32]; 2];
-                for (index, shape_id) in db
-                    .query_layers_intersect(&request.layer_ids, request.bbox)
-                    .into_iter()
-                    .enumerate()
-                {
-                    if index % 4096 == 0 && !is_current() {
+        for _ in 0..worker_count {
+            let db = Arc::clone(&db);
+            let incoming = Arc::clone(&incoming);
+            let outgoing = outgoing.clone();
+            let worker_epoch = Arc::clone(&active_epoch);
+            let worker_layers = Arc::clone(&active_layers);
+            let worker_tiles = Arc::clone(&active_tiles);
+            let worker_cancelled = Arc::clone(&cancelled);
+            thread::spawn(move || {
+                let mut owner_cache = OwnerCategoryCache::default();
+                let zoom_rules = ZoomVisibilityRules::new(&db);
+                loop {
+                    let request = {
+                        let Ok(guard) = incoming.lock() else {
+                            break;
+                        };
+                        match guard.recv() {
+                            Ok(request) => request,
+                            Err(_) => break,
+                        }
+                    };
+                    let is_current = || {
+                        !worker_cancelled.load(Ordering::Relaxed)
+                            && request.key.geometry_epoch == worker_epoch.load(Ordering::Relaxed)
+                            && request.key.layer_visibility_hash
+                                == worker_layers.load(Ordering::Relaxed)
+                            && worker_tiles
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .contains(&request.key)
+                    };
+                    if !is_current() {
+                        continue;
+                    }
+                    let shape_ids = db.query_layers_intersect(&request.layer_ids, request.bbox);
+                    let mut instances = Vec::with_capacity(shape_ids.len());
+                    let mut labels = Vec::new();
+                    let mut counts = [[0; 32]; 2];
+                    for (index, shape_id) in shape_ids.into_iter().enumerate() {
+                        if index % 4096 == 0 && !is_current() {
+                            break;
+                        }
+                        let Some(shape) = db.find_shape(shape_id) else {
+                            continue;
+                        };
+                        if !is_renderable_shape(shape) {
+                            continue;
+                        }
+                        let owner = db.owner_for_shape(shape);
+                        let owner_type =
+                            owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
+                        if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
+                            continue;
+                        }
+                        let owner_category = owner.and_then(|owner| {
+                            owner_cache.get(request.key.geometry_epoch, &db, owner)
+                        });
+                        if shape_uses_layer_visibility(shape, owner_type)
+                            && !request.layers.is_layer_visible(shape.layer_id)
+                        {
+                            continue;
+                        }
+                        let Some(style) =
+                            visible_style_for_shape_fast(shape, owner, owner_type, &request.layers)
+                        else {
+                            continue;
+                        };
+                        let geometry = db.shape_geometry(shape);
+                        let category = owner_category.map_or(
+                            crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
+                            |category| category as u8,
+                        );
+                        let context_only = owner_type
+                            .is_some_and(|owner_type| is_context_owner_type(owner_type as u8));
+                        // Avoid OwnerNameIndex lookups for shapes whose geometry or owner type
+                        // cannot produce a label (vias, rows, fills, blockages, lines, points).
+                        if matches!(geometry, ShapeGeometry::Rect(_))
+                            && owner
+                                .zip(owner_type)
+                                .and_then(|(owner, owner_type)| shape_label_kind(owner_type, owner))
+                                .is_some()
+                        {
+                            if let Some(mut label) = shape_label_info(
+                                &geometry,
+                                owner,
+                                owner.and_then(|owner| db.owner_name(owner)),
+                                shape.id,
+                            ) {
+                                label.category = category;
+                                label.context_only = context_only;
+                                labels.push(label);
+                            }
+                        }
+                        counts[usize::from(context_only)][usize::from(category)] += 1;
+                        instances.push(crate::canvas_gpu::pack_gpu_instance(
+                            geometry,
+                            style,
+                            category,
+                            context_only,
+                        ));
+                    }
+                    if !is_current() {
+                        continue;
+                    }
+                    instances.shrink_to_fit();
+                    let instances = Arc::new(instances);
+                    let byte_size = instances.len()
+                        * std::mem::size_of::<crate::canvas_gpu::GpuShapeInstance>()
+                        + labels
+                            .iter()
+                            .map(|label| std::mem::size_of::<GpuCachedLabel>() + label.text.len())
+                            .sum::<usize>();
+                    let data = Arc::new(GpuTileData {
+                        instances,
+                        labels,
+                        category_counts: counts,
+                        byte_size,
+                    });
+                    if outgoing.send((request.key, data)).is_err() {
                         break;
                     }
-                    let Some(shape) = db.find_shape(shape_id) else {
-                        continue;
-                    };
-                    if !is_renderable_shape(shape) {
-                        continue;
-                    }
-                    let owner = db.owner_for_shape(shape);
-                    let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-                    if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
-                        continue;
-                    }
-                    let owner_category = owner
-                        .and_then(|owner| owner_cache.get(request.key.geometry_epoch, &db, owner));
-                    if shape_uses_layer_visibility(shape, owner_type)
-                        && !request.layers.is_layer_visible(shape.layer_id)
-                    {
-                        continue;
-                    }
-                    let Some(style) =
-                        visible_style_for_shape_fast(shape, owner, owner_type, &request.layers)
-                    else {
-                        continue;
-                    };
-                    let geometry = db.shape_geometry(shape);
-                    let category = owner_category.map_or(
-                        crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
-                        |category| category as u8,
-                    );
-                    let context_only = owner_type
-                        .is_some_and(|owner_type| is_context_owner_type(owner_type as u8));
-                    if let Some(mut label) = shape_label_info(
-                        &geometry,
-                        owner,
-                        owner.and_then(|owner| db.owner_name(owner)),
-                        shape.id,
-                    ) {
-                        label.category = category;
-                        label.context_only = context_only;
-                        labels.push(label);
-                    }
-                    counts[usize::from(context_only)][usize::from(category)] += 1;
-                    shapes.push((geometry, style, category, context_only));
                 }
-                if !is_current() {
-                    continue;
-                }
-                let instances =
-                    Arc::new(crate::canvas_gpu::build_gpu_instances(shapes.into_iter()));
-                let byte_size = instances.len()
-                    * std::mem::size_of::<crate::canvas_gpu::GpuShapeInstance>()
-                    + labels
-                        .iter()
-                        .map(|label| std::mem::size_of::<GpuCachedLabel>() + label.text.len())
-                        .sum::<usize>();
-                let data = Arc::new(GpuTileData {
-                    instances,
-                    labels,
-                    category_counts: counts,
-                    byte_size,
-                });
-                if outgoing.send((request.key, data)).is_err() {
-                    break;
-                }
-            }
-        });
+            });
+        }
         Self {
             requests,
             responses,
