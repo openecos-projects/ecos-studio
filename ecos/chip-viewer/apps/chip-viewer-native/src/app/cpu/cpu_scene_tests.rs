@@ -531,6 +531,54 @@ fn idle_repaint_reuses_scene_and_visibility_changes_discard_stale_results() {
 }
 
 #[test]
+fn heatmap_composition_key_changes_when_flyline_overrides_toggle_or_clear() {
+    use crate::app::heatmap_composition::Key;
+    use crate::app::{viewer::NetSelection, ActiveHeatmap};
+    use crate::map_data::HeatmapData;
+
+    let fixture = Fixture::new();
+    let request = fixture.request(1.0, 1.0);
+    let scene = builder::build_with_workers(&request, &|| true, 1).unwrap();
+    let values = fixture.path.join("values.csv");
+    let layout = fixture.path.join("layout.csv");
+    fs::write(&values, "1\n").unwrap();
+    fs::write(
+        &layout,
+        "pixel_row,pixel_col,lx,ly,ux,uy\n0,0,0,0,100,100\n",
+    )
+    .unwrap();
+    let heatmap = ActiveHeatmap::new("Test".into(), HeatmapData::load(&values, &layout).unwrap());
+    let painter = fixture.ctx.layer_painter(egui::LayerId::background());
+    let key = |selection: &NetSelection| {
+        Key::new(
+            &scene,
+            &heatmap,
+            true,
+            selection.flyline_override_epoch(),
+            &painter,
+        )
+    };
+    let mut selection = NetSelection::default();
+    let initial = key(&selection);
+    selection.set_flyline_override("clk", true);
+    let shown = key(&selection);
+    assert!(!initial.matches(&shown));
+
+    selection.set_flyline_override("clk", false);
+    let hidden = key(&selection);
+    assert!(!shown.matches(&hidden));
+    selection.set_flyline_override("clk", false);
+    assert!(hidden.matches(&key(&selection)));
+
+    selection.clear();
+    let cleared = key(&selection);
+    assert!(!hidden.matches(&cleared));
+    assert!(!initial.matches(&cleared));
+    selection.clear();
+    assert!(cleared.matches(&key(&selection)));
+}
+
+#[test]
 fn scene_key_tracks_geometry_camera_labels_dpi_and_tessellation() {
     let fixture = Fixture::new();
     let key = fixture.request(1.0, 1.0).key;

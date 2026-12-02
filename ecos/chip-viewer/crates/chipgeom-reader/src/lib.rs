@@ -201,6 +201,8 @@ pub struct ConnectivityMetadata {
     pub instance_name: String,
     pub pin_name: String,
     pub master_name: String,
+    #[serde(default)]
+    pub pin_direction: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
@@ -1202,6 +1204,9 @@ fn read_connectivity_metadata(path: Option<&Path>) -> Result<Vec<ConnectivityMet
             instance_name: metadata_string(fields[3]),
             pin_name: metadata_string(fields[4]),
             master_name: metadata_string(fields[5]),
+            pin_direction: fields
+                .get(6)
+                .map_or_else(String::new, |field| metadata_string(field)),
         }))
     })
 }
@@ -1775,9 +1780,9 @@ mod tests {
         let connectivity_path = snapshot_dir.join("geometry.connectivity.txt");
         std::fs::write(
             &connectivity_path,
-            "net\tkind\tendpoint_type\tinstance\tpin\tmaster\n\
+            "net\tkind\tendpoint_type\tinstance\tpin\tmaster\tpin_direction\n\
              clk\tclock\tinstance\tu0\tA\tINVX1\n\
-             clk\tclock\tio\t\tclk_in\t\n",
+             clk\tclock\tio\t\tclk_in\t\tinput\n",
         )
         .unwrap();
         let nets_path = snapshot_dir.join("geometry.nets.txt");
@@ -1947,6 +1952,8 @@ mod tests {
         assert_eq!(snapshot.connectivity_metadata()[0].instance_name, "u0");
         assert_eq!(snapshot.connectivity_metadata()[0].pin_name, "A");
         assert_eq!(snapshot.connectivity_metadata()[0].master_name, "INVX1");
+        assert_eq!(snapshot.connectivity_metadata()[0].pin_direction, "");
+        assert_eq!(snapshot.connectivity_metadata()[1].pin_direction, "input");
         assert_eq!(
             snapshot.net_metadata(),
             &[

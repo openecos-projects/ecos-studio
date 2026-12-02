@@ -3,7 +3,33 @@ use super::*;
 #[derive(Default)]
 pub(in crate::app) struct NetSelection {
     pub(super) highlighted: BTreeSet<ShapeId>,
-    pub(super) flylines: BTreeMap<String, bool>,
+    flylines: BTreeMap<String, bool>,
+    flyline_override_epoch: u64,
+}
+
+impl NetSelection {
+    pub(in crate::app) fn flyline_overrides(&self) -> &BTreeMap<String, bool> {
+        &self.flylines
+    }
+
+    pub(in crate::app) fn flyline_override_epoch(&self) -> u64 {
+        self.flyline_override_epoch
+    }
+
+    pub(in crate::app) fn set_flyline_override(&mut self, net: &str, shown: bool) {
+        if self.flylines.get(net) != Some(&shown) {
+            self.flylines.insert(net.to_owned(), shown);
+            self.flyline_override_epoch += 1;
+        }
+    }
+
+    pub(in crate::app) fn clear(&mut self) {
+        self.highlighted.clear();
+        if !self.flylines.is_empty() {
+            self.flylines.clear();
+            self.flyline_override_epoch += 1;
+        }
+    }
 }
 
 impl LoadedViewer {
@@ -104,7 +130,7 @@ impl LoadedViewer {
                     .on_hover_text(net)
                     .changed()
                 {
-                    self.net_selection.flylines.insert(net.to_owned(), shown);
+                    self.net_selection.set_flyline_override(net, shown);
                 }
             }
         });

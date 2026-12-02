@@ -1275,6 +1275,7 @@ fn selection_connectivity_lines_report_endpoint_context() {
             instance_name: "u0".to_string(),
             pin_name: "A".to_string(),
             master_name: "INVX1".to_string(),
+            ..chip_view_db::ConnectivityMetadata::default()
         },
         chip_view_db::ConnectivityMetadata {
             net_name: "clk".to_string(),
@@ -1307,6 +1308,7 @@ fn selection_connectivity_lines_limit_verbose_endpoint_lists() {
             instance_name: format!("u{index}"),
             pin_name: "A".to_string(),
             master_name: "INVX1".to_string(),
+            ..chip_view_db::ConnectivityMetadata::default()
         })
         .collect::<Vec<_>>();
     let endpoint_refs = endpoints.iter().collect::<Vec<_>>();
@@ -2621,8 +2623,9 @@ fn unrouted_net_guides_reuse_net_category_visibility_without_layer_filters() {
     let guide = UnroutedNetGuide {
         net_name: "clk".to_string(),
         net_kind: "clock".to_string(),
+        directed: false,
         hub: Point32 { x: 50, y: 50 },
-        pin_centers: vec![Point32 { x: 10, y: 10 }, Point32 { x: 90, y: 90 }],
+        pin_centers: [Point32 { x: 10, y: 10 }, Point32 { x: 90, y: 90 }].into(),
         bbox: Rect32 {
             lx: 10,
             ly: 10,
@@ -2666,6 +2669,7 @@ fn flyline_test_guide(hub: Point32, pin_offsets: &[Point32], bbox: Rect32) -> Un
     UnroutedNetGuide {
         net_name: "n".to_string(),
         net_kind: "signal".to_string(),
+        directed: false,
         hub,
         pin_centers: pin_offsets
             .iter()
@@ -2741,10 +2745,14 @@ fn flyline_selection_strides_lines_over_budget() {
             x: 50_000 + g * 10_000,
             y: 500_000,
         };
-        // Pins a few dbu from the hub: lines are visible on canvas but
-        // produce zero-length segments, keeping the segment budget out of
-        // play so the line stride is what gets exercised.
-        let offsets: Vec<Point32> = (0..1000).map(|i| Point32 { x: i % 7, y: i % 5 }).collect();
+        // Noncoincident pins a few dbu from the hub produce no dashes,
+        // so only the line stride limits selection.
+        let offsets: Vec<Point32> = (0..1000)
+            .map(|i| Point32 {
+                x: 1 + i % 7,
+                y: i % 5,
+            })
+            .collect();
         guides.push(flyline_test_guide(
             hub,
             &offsets,
@@ -2804,6 +2812,342 @@ fn flyline_selection_caps_total_segments() {
         segment_total += dashed_line_segment_count(begin, end, 8.0, 5.0);
     }
     assert!(segment_total <= FLYLINE_MAX_SEGMENTS_PER_FRAME);
+}
+
+fn paint_directed_flyline_test(
+    guide: UnroutedNetGuide,
+    world: Rect32,
+    canvas: egui::Rect,
+    clip: egui::Rect,
+    zoom: f32,
+    pan: egui::Vec2,
+) -> Vec<egui::epaint::ClippedShape> {
+    let context = egui::Context::default();
+    let mut visibility = ObjectVisibility::default();
+    visibility.set_category_visible(DrawingCategory::NetClock, true);
+    context
+        .run(egui::RawInput::default(), |ctx| {
+            let painter = ctx
+                .layer_painter(egui::LayerId::background())
+                .with_clip_rect(clip);
+            paint_unrouted_net_guides(
+                &painter,
+                std::slice::from_ref(&guide),
+                visibility,
+                screen_to_world_rect(canvas, world, canvas, zoom, pan),
+                world,
+                canvas,
+                zoom,
+                pan,
+            );
+        })
+        .shapes
+}
+
+#[test]
+fn directed_flylines_budget_counts_emitted_dashes_and_sink_markers() {
+    let (world, canvas) = flyline_test_world();
+    let pin_count = 30_000;
+    let shapes = paint_directed_flyline_test(
+        UnroutedNetGuide {
+            net_name: "clk".into(),
+            net_kind: "clock".into(),
+            hub: Point32 {
+                x: 500_000,
+                y: 500_000,
+            },
+            pin_centers: (0..pin_count)
+                .map(|i| Point32 {
+                    x: 560_000 + i / 1000,
+                    y: 500_000 + i % 1000,
+                })
+                .collect(),
+            bbox: world,
+            directed: true,
+        },
+        world,
+        canvas,
+        canvas,
+        1.0,
+        egui::Vec2::ZERO,
+    );
+    let dashes = shapes
+        .iter()
+        .filter(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
+        .count();
+    let sinks = shapes
+        .iter()
+        .filter(|shape| matches!(shape.shape, egui::Shape::Circle(circle) if circle.radius == 1.5))
+        .count();
+    // Every branch costs four dashes and one marker and the segment cap binds.
+    assert_eq!(dashes, 4 * sinks);
+    assert_eq!(dashes + sinks, FLYLINE_MAX_SEGMENTS_PER_FRAME);
+    assert!(sinks < pin_count as usize);
+}
+
+#[test]
+fn high_zoom_flyline_clips_dashes_without_restarting_phase() {
+    let world = Rect32 {
+        lx: 0,
+        ly: 0,
+        hx: 100,
+        hy: 100,
+    };
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+    let shapes = paint_directed_flyline_test(
+        UnroutedNetGuide {
+            net_name: "clk".into(),
+            net_kind: "clock".into(),
+            hub: Point32 { x: 0, y: 50 },
+            pin_centers: [Point32 { x: 50, y: 50 }].into(),
+            bbox: world,
+            directed: true,
+        },
+        world,
+        canvas,
+        canvas,
+        100.0,
+        egui::vec2(3.0, 0.0),
+    );
+    let segments: Vec<_> = shapes
+        .iter()
+        .filter_map(|shape| match shape.shape {
+            egui::Shape::LineSegment {
+                points: [from, to], ..
+            } => {
+                assert_eq!((from.y, to.y), (50.0, 50.0));
+                Some((from.x, to.x))
+            }
+            _ => None,
+        })
+        .collect();
+    // The driver projects to x=-4947, so the visible phase precedes x=0.
+    assert_eq!(
+        segments,
+        [
+            (-1.5, 1.0),
+            (6.0, 14.0),
+            (19.0, 27.0),
+            (32.0, 40.0),
+            (45.0, 53.0)
+        ]
+    );
+    assert!(shapes.iter().any(|shape| matches!(
+        shape.shape, egui::Shape::Circle(circle) if circle.center == egui::pos2(53.0, 50.0) && circle.radius == 1.5
+    )));
+}
+
+#[test]
+fn flyline_sink_marker_survives_subclip_between_stroke_and_marker_radii() {
+    let world = Rect32 {
+        lx: 0,
+        ly: 0,
+        hx: 100,
+        hy: 100,
+    };
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+    let clip = egui::Rect::from_min_max(egui::pos2(40.0, 51.375), canvas.max);
+    let shapes = paint_directed_flyline_test(
+        UnroutedNetGuide {
+            net_name: "clk".into(),
+            net_kind: "clock".into(),
+            hub: Point32 { x: 10, y: 50 },
+            pin_centers: [Point32 { x: 70, y: 50 }].into(),
+            bbox: world,
+            directed: true,
+        },
+        world,
+        canvas,
+        clip,
+        1.0,
+        egui::Vec2::ZERO,
+    );
+    assert!(shapes.iter().any(|shape| matches!(
+        shape.shape, egui::Shape::Circle(circle) if circle.center == egui::pos2(70.0, 50.0) && circle.radius == 1.5
+    )));
+    assert!(!shapes
+        .iter()
+        .any(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. })));
+}
+
+#[test]
+fn flyline_sink_markers_overlapping_canvas_edge_are_budgeted_and_painted() {
+    let world = Rect32 {
+        lx: 0,
+        ly: 0,
+        hx: 100_000_000,
+        hy: 100_000_000,
+    };
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 1000.0));
+    let guide = UnroutedNetGuide {
+        net_name: "clk".into(),
+        net_kind: "clock".into(),
+        hub: Point32 {
+            x: 50_000_000,
+            y: world.hy,
+        },
+        pin_centers: (0..30_000)
+            .map(|i| Point32 {
+                x: 54_500_000 + i,
+                y: world.hy,
+            })
+            .collect(),
+        bbox: Rect32 {
+            lx: 50_000_000,
+            ly: world.hy,
+            hx: 54_529_999,
+            hy: world.hy,
+        },
+        directed: true,
+    };
+    assert!(!guide.bbox.intersects(screen_to_world_rect(
+        canvas,
+        world,
+        canvas,
+        1.0,
+        egui::vec2(0.0, -0.5),
+    )));
+    let paint = |offset| {
+        paint_directed_flyline_test(
+            guide.clone(),
+            world,
+            canvas,
+            canvas,
+            1.0,
+            egui::vec2(0.0, offset),
+        )
+    };
+    let mut dashes = 0;
+    let mut markers = 0;
+    for shape in paint(-0.5) {
+        match shape.shape {
+            egui::Shape::LineSegment { .. } => dashes += 1,
+            egui::Shape::Circle(circle) => {
+                assert_eq!((circle.center.y, circle.radius), (-0.5, 1.5));
+                markers += 1;
+            }
+            other => panic!("unexpected flyline shape: {other:?}"),
+        }
+    }
+    assert_eq!(markers, FLYLINE_MAX_SEGMENTS_PER_FRAME / 5);
+    assert_eq!(dashes, 4 * markers);
+    assert!(paint(-3.0).is_empty());
+}
+
+#[test]
+fn directed_flylines_paint_from_each_driver_and_share_the_net_override() {
+    let world = Rect32 {
+        lx: 0,
+        ly: 0,
+        hx: 100,
+        hy: 100,
+    };
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+    let guides = [
+        UnroutedNetGuide {
+            net_name: "clk".into(),
+            net_kind: "clock".into(),
+            hub: Point32 { x: 10, y: 70 },
+            pin_centers: [
+                Point32 { x: 45, y: 70 },
+                Point32 { x: 10, y: 30 },
+                Point32 { x: 10, y: 70 },
+            ]
+            .into(),
+            bbox: world,
+            directed: true,
+        },
+        UnroutedNetGuide {
+            net_name: "clk".into(),
+            net_kind: "clock".into(),
+            hub: Point32 { x: 70, y: 30 },
+            pin_centers: [Point32 { x: 80, y: 30 }].into(),
+            bbox: world,
+            directed: true,
+        },
+    ];
+    let mut visibility = ObjectVisibility::default();
+    visibility.set_category_visible(DrawingCategory::NetClock, true);
+    assert_eq!(
+        select_unrouted_net_guide_lines(
+            &guides,
+            visibility,
+            world,
+            world,
+            canvas,
+            1.0,
+            egui::Vec2::ZERO,
+        ),
+        [(0, 0), (0, 1), (1, 0)],
+    );
+    let mut counts = BTreeMap::new();
+    add_unrouted_net_guide_counts(&mut counts, &guides);
+    assert_eq!(counts, BTreeMap::from([(DrawingCategory::NetClock, 3)]));
+    let context = egui::Context::default();
+    let draw = |clock_visible, override_visible| {
+        let mut visibility = ObjectVisibility::default();
+        visibility.set_category_visible(DrawingCategory::NetClock, clock_visible);
+        let overrides = BTreeMap::from([("clk".to_string(), override_visible)]);
+        let mut drawn = 0;
+        let output = context.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx
+                .layer_painter(egui::LayerId::background())
+                .with_clip_rect(canvas);
+            drawn = paint_unrouted_net_guides_with_overrides(
+                &painter,
+                &guides,
+                visibility,
+                world,
+                world,
+                canvas,
+                1.0,
+                egui::Vec2::ZERO,
+                Some(&overrides),
+            );
+        });
+        (drawn, output.shapes)
+    };
+
+    let (drawn, shapes) = draw(false, true);
+    assert_eq!(drawn, 3);
+    let to_screen = |pin| world_to_screen_point(pin, world, canvas, 1.0, egui::Vec2::ZERO);
+    let expected_segments: Vec<_> = guides
+        .iter()
+        .flat_map(|guide| {
+            guide
+                .pin_centers
+                .iter()
+                .filter(|&&sink| sink != guide.hub)
+                .flat_map(|&sink| {
+                    dashed_line_segments(to_screen(guide.hub), to_screen(sink), 8.0, 5.0)
+                })
+        })
+        .collect();
+    let mut segments = Vec::new();
+    let mut markers = Vec::new();
+    for shape in shapes {
+        match shape.shape {
+            egui::Shape::LineSegment {
+                points: [from, to], ..
+            } => segments.push((from, to)),
+            egui::Shape::Circle(circle) => markers.push((circle.center, circle.radius)),
+            other => panic!("unexpected flyline shape: {other:?}"),
+        }
+    }
+    assert_eq!(segments, expected_segments);
+    assert_eq!(
+        markers,
+        [
+            (to_screen(guides[0].hub), 3.0),
+            (to_screen(guides[0].pin_centers[0]), 1.5),
+            (to_screen(guides[0].pin_centers[1]), 1.5),
+            (to_screen(guides[1].hub), 3.0),
+        ],
+    );
+
+    let (drawn, shapes) = draw(true, false);
+    assert_eq!(drawn, 0);
+    assert!(shapes.is_empty());
 }
 
 #[test]
