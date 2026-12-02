@@ -1,11 +1,13 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import type { ResourceUpdatesDetectedItem } from '@ecos-studio/shared'
+import type { ResourceMirrorMode, ResourceUpdatesDetectedItem } from '@ecos-studio/shared'
 import {
   cancelResourceApi,
   checkResourceUpdatesApi,
   importLocalResourcePathApi,
   installResourceApi,
+  getMirrorPreferenceApi,
+  setMirrorPreferenceApi,
   listResourcesApi,
   listPdkInstallationsApi,
   pdkInstallationToResourceItem,
@@ -26,6 +28,7 @@ export const usePluginStore = defineStore('plugin', () => {
   const resources = ref<ResourceItem[]>([])
   const tools = ref<ToolInfo[]>([])
   const loading = ref(false)
+  const mirrorPreference = ref<ResourceMirrorMode>('auto')
   const refreshing = ref(false)
   const error = ref<string | null>(null)
   /** Per-tool install/uninstall errors so one failure does not block the rest of the list */
@@ -268,13 +271,26 @@ export const usePluginStore = defineStore('plugin', () => {
     _sseConnections.set(resourceId, conn)
   }
 
-  async function installResource(resourceId: string, version?: string): Promise<void> {
+  async function loadMirrorPreference() {
+    mirrorPreference.value = await getMirrorPreferenceApi()
+  }
+
+  async function setMirrorPreference(mode: ResourceMirrorMode) {
+    mirrorPreference.value = await setMirrorPreferenceApi(mode)
+  }
+
+  async function installResource(
+    resourceId: string,
+    version?: string,
+    mirrorMode?: ResourceMirrorMode,
+  ): Promise<void> {
     delete resourceErrors.value[resourceId]
     _syncLegacyToolError(resourceId)
     _setResourceStatus(resourceId, 'installing')
     _subscribeResourceProgress(resourceId)
     try {
-      await installResourceApi(resourceId, version)
+      if (mirrorMode) await installResourceApi(resourceId, version, mirrorMode)
+      else await installResourceApi(resourceId, version)
       _cancelledResources.delete(resourceId)
     } catch (e) {
       _sseConnections.get(resourceId)?.close()
@@ -457,6 +473,9 @@ export const usePluginStore = defineStore('plugin', () => {
     detectedUpdates,
     categories,
     fetchTools,
+    mirrorPreference,
+    loadMirrorPreference,
+    setMirrorPreference,
     installResource,
     updateResource,
     cancelResource,

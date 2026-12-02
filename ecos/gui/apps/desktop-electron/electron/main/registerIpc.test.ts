@@ -210,6 +210,10 @@ function registerHandlers(
       resolveStepInfo: vi.fn(),
     },
     resourceManagerService: {
+      getMirrorPreference: vi.fn(async () => 'auto' as const),
+      setMirrorPreference: vi.fn<
+        DesktopBridgeServices['resourceManagerService']['setMirrorPreference']
+      >(async (mode) => mode),
       cancelResource: vi.fn(),
       getResource: vi.fn(),
       readMpcSpec: vi.fn(),
@@ -2663,6 +2667,37 @@ describe('registerIpc', () => {
       message: 'Downloading...',
       error: null,
     })
+  })
+
+  it('validates persisted mirror modes and individual overrides at the bridge', async () => {
+    const { handlers, services } = registerHandlers()
+    const get = handlers.get(desktopApiIpcChannels.resourcesGetMirrorPreference)!
+    const set = handlers.get(desktopApiIpcChannels.resourcesSetMirrorPreference)!
+    const install = handlers.get(desktopApiIpcChannels.resourcesInstall)!
+    const event = { sender: { send: vi.fn() } }
+
+    await expect(get(event)).resolves.toBe('auto')
+    await expect(set(event, 'github')).resolves.toBe('github')
+    await expect(set(event, 'cnb')).resolves.toBe('cnb')
+    await expect(set(event, { mode: 'auto' })).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Invalid resource mirror mode' },
+    })
+    await expect(
+      install(event, { resourceId: 'tool:yosys', mirrorMode: null }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Invalid resource mirror mode' },
+    })
+    expect(services.resourceManagerService.installResource).not.toHaveBeenCalled()
+
+    await install(event, { resourceId: 'tool:yosys', mirrorMode: 'cnb' })
+    expect(services.resourceManagerService.installResource).toHaveBeenCalledWith(
+      'tool:yosys',
+      undefined,
+      expect.any(Function),
+      'cnb',
+    )
   })
 
   it('broadcasts registry changes to all live windows after a background refresh', () => {

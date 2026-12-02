@@ -100,7 +100,7 @@ export class ModelProfileService {
   async upsert(input: unknown): Promise<DesktopModelProfileState> {
     const profile = validateProfile(input)
     if (profile.wireApi !== 'responses') {
-      throw new Error('当前 Codex CLI 仅支持 responses 协议')
+      throw new Error('Codex CLI supports the Responses API only')
     }
     const stored = await this.storedProfiles()
     const index = stored.findIndex((item) => item.id === profile.id)
@@ -118,7 +118,7 @@ export class ModelProfileService {
     const next = stored.filter((profile) => profile.id !== profileId)
     const builtIn = isBuiltinProfileId(profileId)
     if (!builtIn && next.length === stored.length) {
-      throw new Error(`未知的模型配置: ${profileId}`)
+      throw new Error(`Unknown model profile: ${profileId}`)
     }
     const active = await this.activeProfile()
     await this.settingsStore.set(
@@ -138,7 +138,7 @@ export class ModelProfileService {
   async select(profileId: string): Promise<DesktopModelProfileState> {
     const profile = (await this.allProfiles()).find((item) => item.id === profileId)
     if (!profile) {
-      throw new Error(`未知的模型配置: ${profileId}`)
+      throw new Error(`Unknown model profile: ${profileId}`)
     }
     await this.settingsStore.set(DESKTOP_ACTIVE_MODEL_PROFILE_SETTING_KEY, profile.id)
     await this.materialize(profile)
@@ -148,10 +148,10 @@ export class ModelProfileService {
   async setApiKey(profileId: string, apiKey: string): Promise<DesktopModelProfileState> {
     const trimmed = apiKey.trim()
     if (!trimmed || trimmed.length > 4096) {
-      throw new Error('API Key 不能为空')
+      throw new Error('Enter an API key')
     }
     if (!(await this.allProfiles()).some((profile) => profile.id === profileId)) {
-      throw new Error(`未知的模型配置: ${profileId}`)
+      throw new Error(`Unknown model profile: ${profileId}`)
     }
     await this.settingsStore.set(modelProfileApiKeySettingKey(profileId), trimmed)
     // Saving a key implies using that profile — the “保存并使用” action.
@@ -232,7 +232,7 @@ function validateProfile(input: unknown): DesktopModelProfile {
     typeof input === 'object' && input !== null && !Array.isArray(input)
       ? (input as Record<string, unknown>)
       : null
-  if (!record) throw new Error('模型配置格式无效')
+  if (!record) throw new Error('Invalid model profile format')
   const profile: DesktopModelProfile = {
     id: String(record.id ?? ''),
     name: String(record.name ?? '').trim(),
@@ -261,10 +261,10 @@ function validateProfile(input: unknown): DesktopModelProfile {
     builtIn: isBuiltinProfileId(String(record.id ?? '')),
   }
   if (!PROFILE_ID_PATTERN.test(profile.id)) {
-    throw new Error('模型配置 id 无效')
+    throw new Error('Invalid model profile ID')
   }
   if (!profile.name || profile.name.length > 64 || /\p{Cc}/u.test(profile.name)) {
-    throw new Error('模型配置名称无效')
+    throw new Error('Invalid model profile name')
   }
   if (profile.baseUrl !== null) {
     try {
@@ -272,14 +272,14 @@ function validateProfile(input: unknown): DesktopModelProfile {
       if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error()
       if (/\p{Cc}/u.test(profile.baseUrl)) throw new Error()
     } catch {
-      throw new Error('Base URL 必须是 http(s) 地址')
+      throw new Error('Base URL must be an HTTP or HTTPS address')
     }
   }
   if (profile.wireApi !== 'responses' && profile.wireApi !== 'chat') {
-    throw new Error('wire_api 必须是 responses 或 chat')
+    throw new Error('wire_api must be responses or chat')
   }
   if (!ENV_KEY_PATTERN.test(profile.envKey)) {
-    throw new Error('API Key 环境变量名无效')
+    throw new Error('Invalid API key environment variable name')
   }
   if (profile.baseUrl === null) {
     if (
@@ -288,13 +288,13 @@ function validateProfile(input: unknown): DesktopModelProfile {
       profile.envKey !== 'OPENAI_API_KEY'
     ) {
       throw new Error(
-        '使用现有 Codex CLI 配置时，模型由 CLI 管理，Key 使用 OPENAI_API_KEY',
+        'The existing Codex CLI configuration manages the model and uses OPENAI_API_KEY',
       )
     }
     return profile
   }
   if (profile.models.length < 1 || profile.models.length > 32) {
-    throw new Error('模型列表需要 1-32 项')
+    throw new Error('A profile must have 1–32 models')
   }
   for (const model of profile.models) {
     if (
@@ -305,14 +305,14 @@ function validateProfile(input: unknown): DesktopModelProfile {
       model.contextWindow < 1024 ||
       model.contextWindow > 4_000_000
     ) {
-      throw new Error(`模型条目无效: ${model.slug || '(空)'}`)
+      throw new Error(`Invalid model entry: ${model.slug || '(empty)'}`)
     }
   }
   if (new Set(profile.models.map((model) => model.slug)).size !== profile.models.length) {
-    throw new Error('模型 slug 不能重复')
+    throw new Error('Model slugs must be unique')
   }
   if (!profile.models.some((model) => model.slug === profile.defaultModel)) {
-    throw new Error('默认模型必须在模型列表中')
+    throw new Error('Choose a default model from the model list')
   }
   return profile
 }

@@ -1,3 +1,4 @@
+import type { ResourceMirrorMode } from '@ecos-studio/shared'
 import type {
   ResourceAction as DesktopResourceAction,
   ResourceInfo as DesktopResourceInfo,
@@ -143,7 +144,8 @@ export function resourceJobToInstallProgress(job: ResourceJob): InstallProgress 
     tool: resourceName,
     phase: job.phase,
     progress: job.progress,
-    message: job.message || job.error || '',
+    message:
+      (job.phase === 'error' ? job.error : job.message) || job.message || job.error || '',
   }
 }
 
@@ -190,8 +192,24 @@ export function importLocalResourcePathApi(resourceId: string, path: string) {
   return getDesktopApi().resources.importLocalPath({ resourceId, path })
 }
 
-export function installResourceApi(resourceId: string, version?: string) {
-  return getDesktopApi().resources.install({ resourceId, version })
+export function getMirrorPreferenceApi() {
+  return getDesktopApi().resources.getMirrorPreference()
+}
+
+export function setMirrorPreferenceApi(mode: ResourceMirrorMode) {
+  return getDesktopApi().resources.setMirrorPreference(mode)
+}
+
+export function installResourceApi(
+  resourceId: string,
+  version?: string,
+  mirrorMode?: ResourceMirrorMode,
+) {
+  return getDesktopApi().resources.install({
+    resourceId,
+    version,
+    ...(mirrorMode && { mirrorMode }),
+  })
 }
 
 export function updateResourceApi(resourceId: string) {

@@ -418,7 +418,7 @@ const queryString = (value: unknown): string => {
   return typeof value === 'string' ? value : ''
 }
 
-const handleWizardCreate = async (config: WorkspaceConfig) => {
+const handleWizardCreate = async (config: WorkspaceConfig, openStepConfig = false) => {
   resetWizard()
   const success = await newProject(config)
   if (!success) return
@@ -438,7 +438,7 @@ const handleWizardCreate = async (config: WorkspaceConfig) => {
       })
     },
   })
-  requestOpenStepConfigAfterCreate()
+  if (openStepConfig) requestOpenStepConfigAfterCreate()
   router.push({
     path: '/workspace/home',
     query: workspaceRouteQuery(workspacePath, projectContext),

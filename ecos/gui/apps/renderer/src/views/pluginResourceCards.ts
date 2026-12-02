@@ -1,9 +1,12 @@
+import { useI18n } from '@/i18n'
 import {
   canImportLocalResource,
   removalActionForRow,
   rowActionForStatus,
 } from './pluginToolsRows'
 import type { ResourceRow } from './pluginToolsRows'
+
+const { t } = useI18n()
 
 export type PluginCardActionId =
   | 'install'
@@ -39,7 +42,7 @@ export function cardActionsForRow(
   if (canImportLocalResource(row)) {
     actions.push({
       id: 'import_local',
-      label: 'Import Local',
+      label: t('importLocal'),
       icon: options.importing ? 'ri-loader-4-line spin' : 'ri-folder-add-line',
       tone: 'info',
       iconOnly: true,
@@ -51,7 +54,7 @@ export function cardActionsForRow(
   if (primary === 'install' && row.statusKind !== 'error') {
     actions.push({
       id: 'install',
-      label: 'Install',
+      label: t('install'),
       icon: 'ri-download-line',
       tone: 'primary',
       iconOnly: false,
@@ -60,7 +63,7 @@ export function cardActionsForRow(
   } else if (primary === 'update' && row.statusKind !== 'error') {
     actions.push({
       id: 'update',
-      label: row.resource.update_kind === 'rebuild' ? 'Reinstall update' : 'Update',
+      label: row.resource.update_kind === 'rebuild' ? t('reinstallUpdate') : t('update'),
       icon: 'ri-refresh-line',
       tone: 'info',
       iconOnly: false,
@@ -69,7 +72,7 @@ export function cardActionsForRow(
   } else if (primary === 'replace') {
     actions.push({
       id: 'replace',
-      label: 'Replace',
+      label: t('replace'),
       icon: 'ri-loop-left-line',
       tone: 'info',
       iconOnly: false,
@@ -78,7 +81,7 @@ export function cardActionsForRow(
   } else if (primary === 'cancel') {
     actions.push({
       id: 'cancel',
-      label: 'Cancel',
+      label: t('cancel'),
       icon: 'ri-close-line',
       tone: 'danger',
       iconOnly: false,
@@ -87,7 +90,7 @@ export function cardActionsForRow(
   } else if (row.statusKind === 'error') {
     actions.push({
       id: 'retry',
-      label: 'Retry',
+      label: t('retry'),
       icon: 'ri-restart-line',
       tone: 'danger',
       iconOnly: false,
@@ -96,7 +99,7 @@ export function cardActionsForRow(
   } else if (row.statusKind !== 'installing' && row.actions.includes('validate')) {
     actions.push({
       id: 'validate',
-      label: 'Validate',
+      label: t('validate'),
       icon: 'ri-shield-check-line',
       tone: 'info',
       iconOnly: true,
@@ -108,7 +111,7 @@ export function cardActionsForRow(
   if (removal === 'remove_reference') {
     actions.push({
       id: 'remove_reference',
-      label: 'Remove',
+      label: t('remove'),
       icon: 'ri-link-unlink',
       tone: 'danger-outlined',
       iconOnly: true,
@@ -117,7 +120,7 @@ export function cardActionsForRow(
   } else if (removal === 'uninstall') {
     actions.push({
       id: 'uninstall',
-      label: 'Uninstall',
+      label: t('uninstall'),
       icon: 'ri-delete-bin-line',
       tone: 'danger-outlined',
       iconOnly: true,

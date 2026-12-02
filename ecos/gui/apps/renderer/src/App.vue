@@ -263,6 +263,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import {
   ref,
   onMounted,
@@ -369,6 +370,8 @@ import {
   isActiveWorkspaceRoute,
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
+
+const { t } = useI18n()
 
 const router = useRouter()
 const themeStore = useThemeStore()
@@ -679,7 +682,7 @@ const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => 
           if (!homeProjectButton) {
             throw new Error('Quick Start could not find the Project Management button.')
           }
-          narrate('现在打开项目管理页面，准备创建 Project。')
+          narrate(t('quickStartProjects'))
           await clickQuickStartTarget(homeProjectButton, signal, {
             offsetX: 96,
             offsetY: 96,
@@ -705,7 +708,7 @@ const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => 
             await delay(100, signal)
           }
           if (newProjectButton) {
-            narrate('项目管理页面已打开，接下来进入新建 Project。')
+            narrate(t('quickStartProjectOpen'))
             await clickQuickStartTarget(newProjectButton, signal)
             await delay(350, signal)
           }
@@ -716,7 +719,7 @@ const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => 
         mpc: QuickStartResourceSnapshot['mpc']
         pdk: QuickStartResourceSnapshot['pdk']
       }) => {
-        narrate('现在正在创建 Project，使用 GCD 示例和已准备好的 MPC 配置。')
+        narrate(t('quickStartProjectCreate'))
         if (!api.app.getQuickStartRoot) {
           throw new Error('Quick Start storage is unavailable in this desktop runtime.')
         }
@@ -779,7 +782,7 @@ const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => 
         resources: QuickStartResourceSnapshot
       }) => {
         const project = input.project as { name: string; root: string }
-        narrate('现在正在创建 Workspace。')
+        narrate(t('quickStartWorkspaceCreate'))
         const workspaceId = await nextQuickStartWorkspaceId(api, project.root)
         const workspacePath = joinLocalPath(project.root, workspaceId)
         const config: WorkspaceConfig = {
@@ -831,7 +834,7 @@ const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => 
             project_json_path: joinLocalPath(project.root, 'project.json'),
           },
         }
-        narrate('接下来配置 PDK、布局密度、顶层模块和时钟。')
+        narrate(t('quickStartConfigure'))
         const createdConfig = await driveQuickStartWorkspaceWizard(
           config,
           signal,
@@ -851,7 +854,7 @@ const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => 
         return { id: workspaceId, path: workspacePath, config: createdConfig }
       },
       handoff: async (input: { project: any; workspace: any }) => {
-        narrate('Workspace 已创建，正在打开 Workspace 页面。')
+        narrate(t('quickStartWorkspaceOpen'))
         await router.push({
           path: '/workspace/home',
           query: {
@@ -869,7 +872,7 @@ const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => 
         showStepConfigDialog.value = false
       },
       startFlow: async (input: { project: any; workspace: any }) => {
-        narrate('现在正在启动完整 RTL 到 GDS 流程。')
+        narrate(t('quickStartLaunch'))
         completedFlow = await runQuickStartFlow({
           api,
           workspaceHandle: workspaceSession.value.workspaceId,
@@ -1125,21 +1128,18 @@ async function driveQuickStartWorkspaceWizard(
   workspaceWizardInitialConfig.value = { ...config }
   showNewProjectWizard.value = true
   try {
-    for (let step = 1; step < 7; step += 1) {
-      await clickQuickStartWizardButton('Continue', step, signal)
-      if (step === 1) {
-        narrate?.('正在填写布局密度和 Workspace 目录。')
-        await showQuickStartInput(
-          'density_065_from_floorplan',
-          getPathLeafName(config.directory),
-          signal,
-        )
-      }
-    }
-    narrate?.('正在填写顶层模块 gcd 和时钟 clk。')
+    narrate?.(t('quickStartWorkspaceDirectory'))
+    await showQuickStartInput(
+      'density_065_from_floorplan',
+      getPathLeafName(config.directory),
+      signal,
+    )
+    await clickQuickStartWizardButton('continue', 1, signal)
+    narrate?.(t('quickStartTopAndClock'))
     await showQuickStartInput('top', 'gcd', signal)
     await showQuickStartInput('clk', 'clk', signal)
-    await clickQuickStartWizardButton('Create Workspace', 7, signal)
+    await clickQuickStartWizardButton('continue', 2, signal)
+    await clickQuickStartWizardButton('create', 3, signal)
     return await created
   } finally {
     quickStartWizardResolve = null
@@ -1148,7 +1148,7 @@ async function driveQuickStartWorkspaceWizard(
 }
 
 async function clickQuickStartWizardButton(
-  label: string,
+  action: 'continue' | 'create',
   expectedStep: number,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -1161,21 +1161,18 @@ async function clickQuickStartWizardButton(
       await delay(100, signal)
       continue
     }
-    button = [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        '.new-workspace-wizard-panel button',
-      ),
-    ].find(
-      (candidate) =>
-        candidate.textContent?.replace(/\s+/g, ' ').trim() === label &&
-        !candidate.disabled,
+    const candidate = wizard.querySelector<HTMLButtonElement>(
+      `[data-testid="workspace-wizard-${action}"]`,
     )
-    if (button) break
+    if (candidate && !candidate.disabled) {
+      button = candidate
+      break
+    }
     await delay(100, signal)
   }
   if (!button)
     throw new Error(
-      `Quick Start could not find an enabled ${label} button on wizard step ${expectedStep}.`,
+      `Quick Start could not find an enabled ${action} button on wizard step ${expectedStep}.`,
     )
   await clickQuickStartTarget(button, signal)
 }
@@ -1221,7 +1218,7 @@ async function showQuickStartProjectDialog(
   signal?: AbortSignal,
   narrate?: (message: string) => void,
 ): Promise<void> {
-  narrate?.('正在填写 Project 名称、设计名称和存储位置。')
+  narrate?.(t('quickStartProjectFields'))
   for (const [name, value] of [
     ['project-name', input.projectName],
     ['design-name', input.designName],
@@ -1304,7 +1301,7 @@ async function showQuickStartProjectDialog(
   }
   createButton.scrollIntoView({ behavior: 'smooth', block: 'center' })
   await delay(350, signal)
-  narrate?.('Project 信息已填写，正在提交创建。')
+  narrate?.(t('quickStartSubmitProject'))
   await clickQuickStartTarget(createButton, signal)
   for (let attempt = 0; attempt < 100; attempt += 1) {
     signal?.throwIfAborted()
@@ -1450,7 +1447,7 @@ function showCreateWorkspaceWizard() {
   showNewProjectWizard.value = true
 }
 
-const handleWizardCreate = async (config: WorkspaceConfig) => {
+const handleWizardCreate = async (config: WorkspaceConfig, openStepConfig = false) => {
   if (quickStartWizardResolve) {
     const resolve = quickStartWizardResolve
     const reject = quickStartWizardReject
@@ -1492,7 +1489,7 @@ const handleWizardCreate = async (config: WorkspaceConfig) => {
     })
     return
   }
-  requestOpenStepConfigAfterCreate()
+  if (openStepConfig) requestOpenStepConfigAfterCreate()
   router.push('/workspace')
 }
 

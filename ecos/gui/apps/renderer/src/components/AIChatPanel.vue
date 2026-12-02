@@ -314,6 +314,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import {
   computed,
   ref,
@@ -396,6 +397,8 @@ import {
   registerProjectManagedWorkspace,
   resolveManagedProjectContext,
 } from '@/utils/projectManifestRegistration'
+
+const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -1161,6 +1164,7 @@ function bindCodexProgress(): void {
       codexSetupStatus.value = {
         ...codexSetupStatus.value,
         progressMessage: event.message,
+        progressPhase: event.phase,
         progressRatio: event.progress,
         state: event.phase === 'error' ? 'error' : 'installing',
       }
@@ -1350,7 +1354,7 @@ async function pickCodexBin(): Promise<void> {
   const codex = desktopApi?.agent?.codex
   if (!desktopApi || !codex) return
   const files = await desktopApi.dialog.pickFiles({
-    title: '选择 Codex CLI 可执行文件',
+    title: t('chooseCodexExecutable'),
   })
   const selected = files?.[0]
   if (!selected) return
@@ -2011,13 +2015,9 @@ async function startQuickStart(sessionId: string): Promise<void> {
   ownerUi.isQuickStartRunning = true
   const quickStartAbortController = new AbortController()
   ownerUi.quickStartAbortController = quickStartAbortController
-  if (sessionId) messageStore.addMessage('Quick Start · GCD 示例流程')
+  if (sessionId) messageStore.addMessage(t('quickStartGcdTitle'))
   const narrationMessageId = sessionId
-    ? messageStore.addAssistantMessage(
-        '我会一步一步带你完成 Quick Start。\n\n',
-        'loading',
-        sessionId,
-      )
+    ? messageStore.addAssistantMessage(t('quickStartIntro'), 'loading', sessionId)
     : null
   const appendNarration = (message: string): void => {
     if (!narrationMessageId) return
@@ -2030,7 +2030,7 @@ async function startQuickStart(sessionId: string): Promise<void> {
       (event) => {
         if (!sessionId) return
         if (event.status === 'running' && event.stepId === 'preflight') {
-          appendNarration('我先检查 GCD 示例、ICS55 PDK 和 MPC 资源。')
+          appendNarration(t('quickStartPreflight'))
         }
         const now = Date.now()
         const output = event.output as { state?: string } | undefined
@@ -2072,10 +2072,10 @@ async function startQuickStart(sessionId: string): Promise<void> {
     )
     appendNarration(
       result.state === 'succeeded'
-        ? 'Quick Start 的完整 RTL 到 GDS 流程已执行完成。检查结果与时序指标请以实际报告为准。'
+        ? t('quickStartCompleted')
         : result.state === 'cancelled'
-          ? 'Quick Start 流程已取消。'
-          : `Quick Start 流程未完成：${result.error ?? '请查看失败阶段的日志。'}`,
+          ? t('quickStartCancelled')
+          : t('quickStartFailed', { error: result.error ?? t('quickStartFailureLogs') }),
     )
     if (sessionId && agentShell.tabs.some((tab) => tab.id === sessionId)) {
       const agent = getOptionalDesktopApi()?.agent
@@ -2094,7 +2094,7 @@ async function startQuickStart(sessionId: string): Promise<void> {
   } catch (error) {
     if (!sessionId) return
     if (quickStartAbortController.signal.aborted || isQuickStartAbort(error)) {
-      appendNarration('Quick Start 已停止。')
+      appendNarration(t('quickStartStopped'))
     } else {
       messageStore.addAssistantMessage(agentErrorMessage(error), 'error', sessionId)
     }

@@ -10,14 +10,14 @@
         class="profile-manager"
         role="dialog"
         aria-modal="true"
-        aria-label="模型配置管理"
+        :aria-label="t('modelProfileManager')"
       >
         <header class="profile-manager__header">
-          <h3 class="profile-manager__title">模型配置</h3>
+          <h3 class="profile-manager__title">{{ t('modelProfiles') }}</h3>
           <button
             type="button"
             class="profile-manager__close"
-            aria-label="关闭"
+            :aria-label="t('close')"
             @click="emit('close')"
           >
             <i class="ri-close-line" aria-hidden="true"></i>
@@ -25,7 +25,7 @@
         </header>
 
         <div class="profile-manager__body">
-          <ul class="profile-manager__list" role="listbox" aria-label="配置列表">
+          <ul class="profile-manager__list" role="listbox" :aria-label="t('profileList')">
             <li v-for="profile in state?.profiles ?? []" :key="profile.id">
               <button
                 type="button"
@@ -38,20 +38,22 @@
                 :disabled="busy"
                 @click="editProfile(profile)"
               >
-                <span class="profile-manager__item-name">{{ profile.name }}</span>
+                <span class="profile-manager__item-name">{{
+                  displayModelProfileName(profile)
+                }}</span>
                 <span class="profile-manager__item-url">{{
-                  profile.baseUrl ?? 'OpenAI 官方'
+                  profile.baseUrl ?? t('openAiOfficial')
                 }}</span>
                 <span class="profile-manager__item-badges">
                   <span
                     v-if="state?.apiKeyConfigured[profile.id]"
                     class="profile-manager__badge"
-                    >已配置</span
+                    >{{ t('configured') }}</span
                   >
                   <span
                     v-if="state?.activeProfileId === profile.id"
                     class="profile-manager__badge profile-manager__badge--active"
-                    >使用中</span
+                    >{{ t('inUse') }}</span
                   >
                 </span>
               </button>
@@ -63,15 +65,21 @@
                 :disabled="busy"
                 @click="addProfile"
               >
-                <i class="ri-add-line" aria-hidden="true"></i> 新增配置
+                <i class="ri-add-line" aria-hidden="true"></i> {{ t('addProfile') }}
               </button>
             </li>
           </ul>
 
           <form v-if="draft" class="profile-manager__form" @submit.prevent="save">
             <label class="profile-manager__field">
-              <span>名称</span>
-              <input v-model="draft.name" :disabled="busy" maxlength="64" required />
+              <span>{{ t('name') }}</span>
+              <input
+                :value="displayModelProfileName(draft)"
+                @input="draft.name = ($event.target as HTMLInputElement).value"
+                :disabled="busy"
+                maxlength="64"
+                required
+              />
             </label>
             <label v-if="draft.id === 'codex'" class="profile-manager__toggle">
               <input
@@ -80,41 +88,41 @@
                 :disabled="busy"
                 @change="useManagedEndpoint"
               />
-              <span>使用现有 Codex CLI 配置</span>
+              <span>{{ t('useLocalConfiguration') }}</span>
             </label>
             <label v-if="!inheritCodexConfig" class="profile-manager__field">
-              <span>Base URL</span>
+              <span>{{ t('baseUrl') }}</span>
               <input
                 v-model="draft.baseUrl"
                 :disabled="busy"
-                aria-label="Base URL"
+                :aria-label="t('baseUrl')"
                 placeholder="https://…"
                 required
               />
             </label>
             <details v-if="!inheritCodexConfig" class="profile-manager__advanced">
-              <summary>高级配置</summary>
+              <summary>{{ t('advancedConfiguration') }}</summary>
               <label class="profile-manager__field">
-                <span>接口协议</span>
+                <span>{{ t('apiProtocol') }}</span>
                 <input
                   value="responses"
                   readonly
-                  aria-label="接口协议"
-                  title="Codex CLI 当前仅支持 Responses API"
+                  :aria-label="t('apiProtocol')"
+                  :title="t('responsesOnly')"
                 />
               </label>
               <label class="profile-manager__field">
-                <span>Key 环境变量</span>
+                <span>{{ t('keyEnv') }}</span>
                 <input
                   v-model="draft.envKey"
                   :disabled="busy"
-                  placeholder="如 ZAI_API_KEY"
+                  :placeholder="t('keyEnvExample')"
                   required
                 />
               </label>
             </details>
             <label class="profile-manager__field">
-              <span>API Key</span>
+              <span>{{ t('apiKey') }}</span>
               <input
                 v-model="apiKey"
                 type="password"
@@ -122,9 +130,7 @@
                 spellcheck="false"
                 :disabled="busy"
                 :placeholder="
-                  state?.apiKeyConfigured[draft.id]
-                    ? '已配置（输入可更换）'
-                    : '粘贴 API Key'
+                  state?.apiKeyConfigured[draft.id] ? t('keyConfigured') : t('pasteKey')
                 "
               />
             </label>
@@ -134,7 +140,7 @@
               class="profile-manager__models"
               :disabled="busy"
             >
-              <legend>模型列表</legend>
+              <legend>{{ t('modelList') }}</legend>
               <div
                 v-for="(model, index) in draft.models"
                 :key="index"
@@ -142,14 +148,14 @@
               >
                 <input
                   v-model="model.slug"
-                  placeholder="模型 slug"
-                  aria-label="模型 slug"
+                  :placeholder="t('modelSlug')"
+                  :aria-label="t('modelSlug')"
                   required
                 />
                 <input
                   v-model="model.displayName"
-                  placeholder="显示名"
-                  aria-label="模型显示名"
+                  :placeholder="t('displayName')"
+                  :aria-label="t('modelDisplayName')"
                   required
                 />
                 <input
@@ -158,14 +164,14 @@
                   min="1024"
                   max="4000000"
                   step="1"
-                  aria-label="上下文窗口（tokens）"
-                  title="上下文窗口"
+                  :aria-label="t('contextWindowTokens')"
+                  :title="t('contextWindow')"
                   required
                 />
                 <button
                   type="button"
                   class="profile-manager__model-remove"
-                  aria-label="删除模型"
+                  :aria-label="t('deleteModel')"
                   :disabled="draft.models.length <= 1"
                   @click="draft.models.splice(index, 1)"
                 >
@@ -180,13 +186,17 @@
                   draft.models.push({ slug: '', displayName: '', contextWindow: 200000 })
                 "
               >
-                <i class="ri-add-line" aria-hidden="true"></i> 添加模型
+                <i class="ri-add-line" aria-hidden="true"></i> {{ t('addModel') }}
               </button>
             </fieldset>
 
             <label v-if="!inheritCodexConfig" class="profile-manager__field">
-              <span>默认模型</span>
-              <select v-model="draft.defaultModel" :disabled="busy" aria-label="默认模型">
+              <span>{{ t('defaultModel') }}</span>
+              <select
+                v-model="draft.defaultModel"
+                :disabled="busy"
+                :aria-label="t('defaultModel')"
+              >
                 <option
                   v-for="model in draft.models"
                   :key="model.slug"
@@ -205,7 +215,7 @@
                 class="profile-manager__action profile-manager__action--primary"
                 :disabled="busy"
               >
-                保存
+                {{ t('save') }}
               </button>
               <button
                 type="button"
@@ -213,18 +223,18 @@
                 :disabled="busy || !apiKey.trim() || !isExisting"
                 @click="saveKey"
               >
-                仅保存 Key 并使用
+                {{ t('saveKeyOnly') }}
               </button>
               <button
                 v-if="draft.builtIn"
                 type="button"
                 class="profile-manager__action"
-                aria-label="恢复默认配置"
+                :aria-label="t('restoreProfileDefaults')"
                 :disabled="busy"
                 @click="emit('delete', draft.id)"
               >
                 <i class="ri-restart-line" aria-hidden="true"></i>
-                恢复默认
+                {{ t('restoreDefaults') }}
               </button>
               <button
                 v-if="!draft.builtIn && isExisting"
@@ -233,7 +243,7 @@
                 :disabled="busy"
                 @click="emit('delete', draft.id)"
               >
-                删除
+                {{ t('delete') }}
               </button>
               <button
                 v-if="state?.activeProfileId !== draft.id"
@@ -242,11 +252,11 @@
                 :disabled="busy || !isExisting"
                 @click="emit('select', draft.id)"
               >
-                设为当前
+                {{ t('setActive') }}
               </button>
             </div>
           </form>
-          <p v-else class="profile-manager__empty">选择一个配置进行编辑，或新增配置。</p>
+          <p v-else class="profile-manager__empty">{{ t('pickProfile') }}</p>
         </div>
       </section>
     </div>
@@ -254,12 +264,16 @@
 </template>
 
 <script setup lang="ts">
+import { displayModelProfileName } from './agentProfileDisplay'
+import { useI18n } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import type {
   DesktopModelProfile,
   DesktopModelProfileState,
   DesktopModelProfileWireApi,
 } from '@ecos-studio/shared'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   open: boolean

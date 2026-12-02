@@ -1,10 +1,10 @@
 <template>
-  <section class="codex-setup" aria-label="Codex CLI 就绪">
+  <section class="codex-setup" :aria-label="t('codexReadiness')">
     <div class="codex-setup__header">
       <div class="codex-setup__heading min-w-0 flex-1">
-        <h3 class="codex-setup__title">需要 Codex CLI</h3>
+        <h3 class="codex-setup__title">{{ t('codexRequired') }}</h3>
         <p class="codex-setup__message selectable">
-          {{ status.message || defaultMessage }}
+          {{ statusMessage }}
         </p>
       </div>
       <span class="codex-setup__state" role="status">{{ stateLabel }}</span>
@@ -12,17 +12,17 @@
 
     <dl v-if="status.binPath || status.version" class="codex-setup__meta selectable">
       <div v-if="status.version" class="codex-setup__meta-row">
-        <dt>版本</dt>
+        <dt>{{ t('version') }}</dt>
         <dd>{{ status.version }}</dd>
       </div>
       <div v-if="status.binPath" class="codex-setup__meta-row">
-        <dt>路径</dt>
+        <dt>{{ t('path') }}</dt>
         <dd class="break-all">{{ status.binPath }}</dd>
       </div>
     </dl>
 
-    <div class="codex-setup__source" role="radiogroup" aria-label="模型来源">
-      <span class="codex-setup__source-label">模型来源</span>
+    <div class="codex-setup__source" role="radiogroup" :aria-label="t('modelSource')">
+      <span class="codex-setup__source-label">{{ t('modelSource') }}</span>
       <div class="codex-setup__source-options">
         <button
           v-for="profile in profiles"
@@ -37,7 +37,7 @@
           :disabled="busy"
           @click="emit('select-profile', profile.id)"
         >
-          {{ profile.name }}
+          {{ displayModelProfileName(profile) }}
         </button>
       </div>
       <button
@@ -46,13 +46,13 @@
         :disabled="busy"
         @click="emit('manage')"
       >
-        管理…
+        {{ t('manage') }}
       </button>
     </div>
 
     <form class="codex-setup__key-form" @submit.prevent="submitKey">
       <label class="codex-setup__key-label" for="codex-setup-api-key">
-        {{ activeProfile?.name ?? 'Codex' }} API Key
+        {{ t('profileApiKey', { profile: activeProfileName }) }}
       </label>
       <input
         id="codex-setup-api-key"
@@ -61,14 +61,14 @@
         class="codex-setup__key-input"
         autocomplete="off"
         spellcheck="false"
-        :placeholder="keyConfigured ? '已配置（输入可更换）' : '粘贴 API Key'"
+        :placeholder="keyConfigured ? t('keyConfigured') : t('pasteKey')"
       />
       <button
         type="submit"
         class="codex-setup__action codex-setup__action--primary"
         :disabled="busy || !apiKey.trim()"
       >
-        保存并使用
+        {{ t('saveAndUse') }}
       </button>
     </form>
 
@@ -85,7 +85,7 @@
         />
       </div>
       <p class="codex-setup__progress-text">
-        {{ status.progressMessage || '正在安装…' }}
+        {{ progressMessage }}
       </p>
     </div>
 
@@ -97,7 +97,7 @@
         :disabled="busy"
         @click="emit('install')"
       >
-        一键安装
+        {{ t('installCodex') }}
       </button>
       <button
         type="button"
@@ -105,7 +105,7 @@
         :disabled="busy"
         @click="emit('recheck')"
       >
-        重新检测
+        {{ t('recheck') }}
       </button>
       <button
         v-if="activeProfile?.baseUrl === null"
@@ -114,7 +114,7 @@
         :disabled="busy"
         @click="emit('pick-bin')"
       >
-        选择本地 codex
+        {{ t('selectCodex') }}
       </button>
       <button
         v-if="status.state === 'ready'"
@@ -123,18 +123,22 @@
         :disabled="busy"
         @click="emit('retry')"
       >
-        继续使用 Agent
+        {{ t('continueAgent') }}
       </button>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { displayModelProfileName } from './agentProfileDisplay'
+import { useI18n } from '@/i18n'
 import { computed, ref } from 'vue'
 import type {
   DesktopCodexDependencyStatus,
   DesktopModelProfile,
 } from '@ecos-studio/shared'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   busy?: boolean
@@ -153,8 +157,6 @@ const emit = defineEmits<{
   manage: []
 }>()
 
-const defaultMessage = 'ECOS Agent 依赖 Codex CLI 生成建议。请先完成安装与配置。'
-
 const apiKey = ref('')
 
 const activeProfileId = computed(
@@ -164,6 +166,46 @@ const activeProfileId = computed(
 const activeProfile = computed(() =>
   props.profiles?.find((profile) => profile.id === activeProfileId.value),
 )
+
+const activeProfileName = computed(() =>
+  activeProfile.value ? displayModelProfileName(activeProfile.value) : 'Codex',
+)
+
+const statusMessage = computed(() => {
+  switch (props.status.state) {
+    case 'missing':
+      return t(
+        props.status.platformSupportsInstall
+          ? 'codexMissingInstall'
+          : 'codexMissingManual',
+      )
+    case 'installing':
+      return t('installingCodex')
+    case 'needs_api_key':
+      return t('codexNeedsKey', { profile: activeProfileName.value })
+    case 'ready':
+      return t('codexReady', { profile: activeProfileName.value })
+    default:
+      return props.status.message || t('codexIntro')
+  }
+})
+
+const progressMessage = computed(() => {
+  switch (props.status.progressPhase) {
+    case 'downloading':
+      return t('codexDownloading', {
+        percent: Math.round((props.status.progressRatio ?? 0) * 100),
+      })
+    case 'extracting':
+      return t('codexExtracting')
+    case 'verifying':
+      return t('codexVerifying')
+    case 'done':
+      return t('codexInstalled')
+    default:
+      return props.status.progressMessage || t('installingCodex')
+  }
+})
 
 const keyConfigured = computed(
   () =>
@@ -180,15 +222,15 @@ function submitKey(): void {
 const stateLabel = computed(() => {
   switch (props.status.state) {
     case 'missing':
-      return '未安装'
+      return t('notInstalled')
     case 'installing':
-      return '安装中'
+      return t('installing')
     case 'needs_api_key':
-      return '待配置'
+      return t('needsConfiguration')
     case 'ready':
-      return '已就绪'
+      return t('ready')
     case 'error':
-      return '异常'
+      return t('error')
     default:
       return props.status.state
   }

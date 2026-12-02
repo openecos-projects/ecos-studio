@@ -189,7 +189,9 @@ describe('CodexDependencyService', () => {
       platformSupportsInstall: false,
       state: 'missing',
     })
-    await expect(service.install()).rejects.toThrow('暂不支持一键安装')
+    await expect(service.install()).rejects.toThrow(
+      'does not support installing Codex CLI',
+    )
   })
 
   it('installs from the first successful download URL and persists settings', async () => {
@@ -265,7 +267,7 @@ describe('CodexDependencyService', () => {
     })
 
     await expect(service.setBinPath(join(root, 'missing'))).rejects.toThrow(
-      '不是可执行的 Codex CLI',
+      'not an executable Codex CLI',
     )
   })
 
