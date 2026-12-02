@@ -97,6 +97,16 @@
             >
               <i class="ri-focus-3-line" aria-hidden="true" />
             </button>
+            <button
+              v-if="type.total > 0"
+              type="button"
+              class="drc-type-focus"
+              :title="t('askAgent')"
+              :aria-label="t('askAgent')"
+              @click.stop="diagnoseRule(type)"
+            >
+              <i class="ri-sparkling-2-line" aria-hidden="true" />
+            </button>
           </li>
         </ul>
       </section>
@@ -153,6 +163,7 @@
 import { computed, ref } from 'vue'
 import { StepEnum, getStepMetadata } from '@/api/type'
 import { chipViewerActions } from '@/composables/useChipViewerBridge'
+import { useAskAgent } from '@/composables/useAskAgent'
 import { useI18n } from '@/i18n'
 import FlowTrendChart from './FlowTrendChart.vue'
 import type { FlowTrendSeries } from './FlowTrendChart.vue'
@@ -167,6 +178,23 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const emit = defineEmits<{ 'chip-viewer-error': [] }>()
+
+const { askAgent } = useAskAgent()
+
+function diagnoseRule(rule: DrcLayerTypeMatrix['types'][number]) {
+  askAgent({
+    title: rule.name,
+    step: related.value.drcStepName ?? StepEnum.DRC,
+    workspacePath: props.workspacePath,
+    prompt: t('askAgentDrcPrompt', {
+      rule: rule.name,
+      count: rule.total,
+      total: props.model?.totalCount ?? '—',
+      layer: rule.maxLayer ?? '—',
+      workspace: props.workspacePath ?? '—',
+    }),
+  })
+}
 
 async function focusRule(name: string): Promise<void> {
   const workspacePath = props.workspacePath
@@ -487,7 +515,7 @@ function humanize(value: string): string {
   gap: 8px;
   grid-template-columns:
     minmax(90px, 1.2fr) minmax(60px, 2fr) 40px 44px minmax(70px, 0.8fr)
-    auto;
+    auto auto;
   padding: 2px 4px;
 }
 

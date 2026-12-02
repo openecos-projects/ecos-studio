@@ -100,6 +100,7 @@
       <TimingCriticalPaths
         v-else-if="showCriticalPaths"
         :critical-paths="criticalPathsModel"
+        :workspace-path="workspacePath"
         :focus-path="focusPath"
         :setup-corner="setupCornerTitle"
         :hold-corner="holdCornerTitle"
@@ -127,6 +128,7 @@ import TimingWnsChart from './TimingWnsChart.vue'
 import { sortStaCornerRows } from './timingFormat'
 
 const props = defineProps<{
+  workspacePath?: string
   overview: StaOverviewModel | null
   /** Pre-selected worst paths; ignored when pathsByCorner is provided. */
   criticalPaths?: StaCriticalPathsModel | null

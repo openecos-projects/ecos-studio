@@ -3,7 +3,8 @@
     :answered-option-id="answeredOptionId"
     :confirmation-text="confirmationText"
     :execution-state="executionState"
-    :rows="specRows"
+    :rows="contractRows.specRows"
+    :audit-rows="contractRows.auditRows"
     :summary="committedSummary"
     :title="displayTitle"
   />
@@ -61,46 +62,61 @@ const committedSummary = computed(() => {
   const flow = `${contract.flow_config.start_step} to ${contract.flow_config.end_step}`
   return [workspaceName, design, flow].filter(Boolean).join(' · ')
 })
-const specRows = computed<[string, string][]>(() => {
+const contractRows = computed(() => {
+  const specRows: [string, string][] = []
+  const auditRows: [string, string][] = []
   const contract = resolvedContract.value
-  if (!contract) return []
+  if (!contract) return { specRows, auditRows }
   const parameters = contract.parameters
   const mpc = contract.mpc
   const workspaceName = leafName(contract.directory)
-  return [
-    ['Project Root', contract.project_context.project_root],
-    ['Project Name', contract.project_context.project_name],
-    ['Workspace', contract.directory],
+  specRows.push(
     ['Workspace Name', workspaceName],
     ['Design Name', parameters.design],
     ['Flow', `${contract.flow_config.start_step} to ${contract.flow_config.end_step}`],
-    ['Flow Steps', contract.flow_config.steps.join(' to ')],
-    ['RTL', contract.rtl_list[0] ?? '-'],
-    ['Filelist', contract.filelist ?? '-'],
-    ['SDC', contract.sdc ?? '-'],
-    ['Design Input Mode', contract.design_input_mode],
     ['PDK', contract.pdk],
-    ['PDK Root', contract.pdk_root],
-    ['PDK Config Mode', contract.pdk_config_mode],
     ['Top Module', parameters.top_module],
     ['Clock', parameters.clock],
     ['Frequency Max (MHz)', String(parameters.frequency_max)],
-    ['Max Fanout', String(parameters.max_fanout)],
     ['Die Area Mode', parameters.die_area_mode],
-    ['Utilization', optionalValue(parameters.utilization ?? parameters.utilitization)],
+  )
+  auditRows.push(
+    ['Project Root', contract.project_context.project_root],
+    ['Project Name', contract.project_context.project_name],
+    ['Workspace', contract.directory],
+    ['Flow Steps', contract.flow_config.steps.join(' to ')],
+    ['Design Input Mode', contract.design_input_mode],
+    ['PDK Root', contract.pdk_root],
+    ['PDK Config Mode', contract.pdk_config_mode],
+    ['Max Fanout', String(parameters.max_fanout)],
     ['Margin', String(parameters.margin)],
     ['Target Density', String(parameters.target_density)],
     ['Target Overflow', String(parameters.target_overflow)],
     ['Use SoC-MPC', contract.mpc_enabled ? 'Yes' : 'No'],
-    ['SoC-MPC Template', mpc?.display_name ?? '-'],
-    ['SoC-MPC Design', mpc?.design.design_name ?? '-'],
     ['SoC-MPC Spec', mpc?.spec_path ?? '-'],
-    ['SoC-MPC Status', mpcStatus.value],
     ['Description', optionalValue(parameters.description)],
     ['Requires GUI Review', String(contract.requires_gui_review)],
     ['Setup ID', contract.setup_id],
     ['Schema Version', contract.schema_version],
-  ]
+  )
+  const utilization = parameters.utilization ?? parameters.utilitization
+  const utilizationRows = utilization === undefined ? auditRows : specRows
+  utilizationRows.push(['Utilization', optionalValue(utilization)])
+  const inputs = [
+    ['RTL', contract.rtl_list.join(' · '), contract.design_input_mode === 'rtl'],
+    ['Filelist', contract.filelist, false],
+    ['SDC', contract.sdc, false],
+  ] as const
+  for (const [label, value, primary] of inputs) {
+    ;(value || primary ? specRows : auditRows).push([label, value || '-'])
+  }
+  const mpcRows = contract.mpc_enabled ? specRows : auditRows
+  mpcRows.push(
+    ['SoC-MPC Template', mpc?.display_name ?? '-'],
+    ['SoC-MPC Design', mpc?.design.design_name ?? '-'],
+    ['SoC-MPC Status', mpcStatus.value],
+  )
+  return { specRows, auditRows }
 })
 
 watch(

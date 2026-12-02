@@ -1,8 +1,8 @@
 <template>
-  <section class="mpc-preview" aria-label="MPC template resources">
+  <section class="mpc-preview" :aria-label="t('mpcPreviewResources')">
     <header class="mpc-preview__heading">
       <div>
-        <p class="mpc-preview__eyebrow">Selected design</p>
+        <p class="mpc-preview__eyebrow">{{ t('mpcPreviewSelectedDesign') }}</p>
         <h3>{{ design.designName }}</h3>
       </div>
       <p v-if="design.directory" class="mpc-preview__directory">
@@ -12,27 +12,30 @@
 
     <section class="mpc-preview__band" aria-labelledby="mpc-resources-heading">
       <div class="mpc-preview__band-heading">
-        <p class="mpc-preview__eyebrow">MPC Resources</p>
-        <h4 id="mpc-resources-heading">Top-level design resources</h4>
+        <p class="mpc-preview__eyebrow">{{ t('mpcResourcesTitle') }}</p>
+        <h4 id="mpc-resources-heading">{{ t('mpcPreviewTopLevel') }}</h4>
       </div>
 
       <div class="mpc-preview__grid mpc-preview__grid--resources">
         <section class="mpc-preview-section">
-          <h5>Design</h5>
+          <h5>{{ t('mpcPreviewDesign') }}</h5>
           <dl class="mpc-preview-details">
-            <dt>Name</dt>
+            <dt>{{ t('mpcPreviewName') }}</dt>
             <dd>{{ design.designName }}</dd>
-            <dt>Directory</dt>
+            <dt>{{ t('mpcPreviewDirectory') }}</dt>
             <dd>{{ formatValue(design.directory) }}</dd>
             <dt>DBU</dt>
             <dd>{{ formatValue(design.dbu) }}</dd>
-            <dt>I/O pins</dt>
+            <dt>{{ t('mpcPreviewPinCount') }}</dt>
             <dd>{{ pinCount }}</dd>
           </dl>
         </section>
 
-        <section class="mpc-preview-section mpc-preview-section--geometry">
-          <h5>Die Geometry</h5>
+        <section
+          v-if="hasDieGeometry"
+          class="mpc-preview-section mpc-preview-section--geometry"
+        >
+          <h5>{{ t('mpcPreviewDieGeometry') }}</h5>
           <dl class="mpc-preview-details">
             <template v-for="[key, value] in geometryEntries(design.die)" :key="key">
               <dt>{{ labelFor(key) }}</dt>
@@ -41,8 +44,11 @@
           </dl>
         </section>
 
-        <section class="mpc-preview-section mpc-preview-section--geometry">
-          <h5>Core Geometry</h5>
+        <section
+          v-if="hasCoreGeometry"
+          class="mpc-preview-section mpc-preview-section--geometry"
+        >
+          <h5>{{ t('mpcPreviewCoreGeometry') }}</h5>
           <dl class="mpc-preview-details">
             <template v-for="[key, value] in geometryEntries(design.core)" :key="key">
               <dt>{{ labelFor(key) }}</dt>
@@ -51,8 +57,24 @@
           </dl>
         </section>
 
+        <section v-if="!hasDieGeometry && !hasCoreGeometry" class="mpc-preview-section">
+          <h5>{{ t('mpcPreviewSummary') }}</h5>
+          <dl class="mpc-preview-details">
+            <dt>{{ t('mpcPreviewPinCount') }}</dt>
+            <dd>{{ pinCount }}</dd>
+            <dt>{{ t('mpcPreviewPorts') }}</dt>
+            <dd>{{ templatePreview.ports.length }}</dd>
+            <dt>{{ t('mpcPreviewParameters') }}</dt>
+            <dd>{{ templatePreview.parameters.length }}</dd>
+            <template v-for="[key, label] in areaBounds" :key="key">
+              <dt>{{ t(label) }}</dt>
+              <dd>{{ formatValue(templatePreview.limits[key]) }}</dd>
+            </template>
+          </dl>
+        </section>
+
         <section v-if="hasEntries(design.other)" class="mpc-preview-section">
-          <h5>Other Resources</h5>
+          <h5>{{ t('mpcPreviewOtherResources') }}</h5>
           <dl class="mpc-preview-details">
             <template v-for="[key, value] in objectEntries(design.other)" :key="key">
               <dt>{{ labelFor(key) }}</dt>
@@ -62,7 +84,7 @@
         </section>
 
         <section v-if="hasEntries(design.ioPins.other)" class="mpc-preview-section">
-          <h5>I/O Metadata</h5>
+          <h5>{{ t('mpcPreviewIoMetadata') }}</h5>
           <dl class="mpc-preview-details">
             <template
               v-for="[key, value] in objectEntries(design.ioPins.other)"
@@ -79,7 +101,7 @@
           class="mpc-preview-section mpc-preview-section--wide"
         >
           <div class="mpc-preview-section__heading">
-            <h5>I/O Pins</h5>
+            <h5>{{ t('mpcPreviewPins') }}</h5>
             <span>{{ pinCount }}</span>
           </div>
           <div class="mpc-preview-table-wrap mpc-preview-table-wrap--pins">
@@ -89,7 +111,7 @@
                   <th v-for="column in pinColumns" :key="column">
                     {{ labelFor(column) }}
                   </th>
-                  <th v-if="hasPinBoundingBoxes">Bounding Box</th>
+                  <th v-if="hasPinBoundingBoxes">{{ t('mpcPreviewBoundingBox') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -110,13 +132,13 @@
 
     <section class="mpc-preview__band" aria-labelledby="core-template-heading">
       <div class="mpc-preview__band-heading">
-        <p class="mpc-preview__eyebrow">Core Template</p>
-        <h4 id="core-template-heading">Constraints and interface</h4>
+        <p class="mpc-preview__eyebrow">{{ t('mpcPreviewCoreTemplate') }}</p>
+        <h4 id="core-template-heading">{{ t('mpcPreviewConstraintsInterface') }}</h4>
       </div>
 
       <div class="mpc-preview__grid">
         <section v-if="hasEntries(templatePreview.template)" class="mpc-preview-section">
-          <h5>Template</h5>
+          <h5>{{ t('mpcPreviewTemplate') }}</h5>
           <dl class="mpc-preview-details">
             <template
               v-for="[key, value] in objectEntries(templatePreview.template)"
@@ -129,7 +151,7 @@
         </section>
 
         <section v-if="hasEntries(templatePreview.limits)" class="mpc-preview-section">
-          <h5>Design Limits</h5>
+          <h5>{{ t('mpcPreviewDesignLimits') }}</h5>
           <dl class="mpc-preview-details">
             <template
               v-for="[key, value] in objectEntries(templatePreview.limits)"
@@ -145,7 +167,7 @@
           v-if="templatePreview.parameters.length"
           class="mpc-preview-section mpc-preview-section--wide"
         >
-          <h5>Parameters</h5>
+          <h5>{{ t('mpcPreviewParameters') }}</h5>
           <div class="mpc-preview-table-wrap">
             <table class="mpc-preview-table">
               <thead>
@@ -173,7 +195,7 @@
           v-if="templatePreview.ports.length"
           class="mpc-preview-section mpc-preview-section--wide"
         >
-          <h5>Ports</h5>
+          <h5>{{ t('mpcPreviewPorts') }}</h5>
           <div class="mpc-preview-table-wrap">
             <table class="mpc-preview-table">
               <thead>
@@ -198,7 +220,7 @@
         </section>
 
         <section v-if="hasEntries(templatePreview.frameIo)" class="mpc-preview-section">
-          <h5>Frame I/O</h5>
+          <h5>{{ t('mpcPreviewFrameIo') }}</h5>
           <dl class="mpc-preview-details">
             <template
               v-for="[key, value] in objectEntries(templatePreview.frameIo)"
@@ -214,7 +236,7 @@
           v-if="hasEntries(templatePreview.templateBehavior)"
           class="mpc-preview-section"
         >
-          <h5>Template Behavior</h5>
+          <h5>{{ t('mpcPreviewBehavior') }}</h5>
           <dl class="mpc-preview-details">
             <template
               v-for="[key, value] in objectEntries(templatePreview.templateBehavior)"
@@ -230,7 +252,7 @@
           v-if="hasEntries(templatePreview.other)"
           class="mpc-preview-section mpc-preview-section--wide"
         >
-          <h5>Other Constraints</h5>
+          <h5>{{ t('mpcPreviewOtherConstraints') }}</h5>
           <dl class="mpc-preview-details">
             <template
               v-for="[key, value] in objectEntries(templatePreview.other)"
@@ -248,24 +270,44 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from '@/i18n'
 import { previewMpcCoreTemplate, type MpcSpecDesign } from '@/utils/mpcSpec'
 
 const props = defineProps<{
   design: MpcSpecDesign
 }>()
 
+const { t } = useI18n()
+const hasDieGeometry = computed(() => hasNonEmptyGeometry(props.design.die))
+const hasCoreGeometry = computed(() => hasNonEmptyGeometry(props.design.core))
 const templatePreview = computed(() => previewMpcCoreTemplate(props.design.coreTemplate))
+const areaBounds = computed(() =>
+  (
+    [
+      ['minimum_area', 'mpcPreviewMinimumArea'],
+      ['maximum_area', 'mpcPreviewMaximumArea'],
+    ] as const
+  ).filter(([key]) => isPresent(templatePreview.value.limits[key])),
+)
 const parameterColumns = computed(() => columnsFor(templatePreview.value.parameters))
 const portColumns = computed(() => columnsFor(templatePreview.value.ports))
 const pinColumns = computed(() =>
   columnsFor(props.design.ioPins.list, ['name', 'info'], new Set(['bounding_box'])),
 )
 const hasPinBoundingBoxes = computed(() =>
-  props.design.ioPins.list.some((pin) => 'bounding_box' in pin),
+  props.design.ioPins.list.some((pin) => hasPinBoundingBoxValue(pin.bounding_box)),
 )
 const pinCount = computed(
   () => props.design.ioPins.declaredCount ?? props.design.ioPins.list.length,
 )
+
+function isPresent(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== ''
+}
+
+function hasNonEmptyGeometry(value: Record<string, unknown>): boolean {
+  return Object.values(value).some(isPresent)
+}
 
 function hasEntries(value: Record<string, unknown>): boolean {
   return Object.keys(value).length > 0
@@ -321,18 +363,22 @@ function formatValue(value: unknown): string {
   return JSON.stringify(value)
 }
 
+function hasPinBoundingBoxValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0
+  if (value !== null && typeof value === 'object') {
+    return hasNonEmptyGeometry(value as Record<string, unknown>)
+  }
+  return isPresent(value)
+}
+
 function formatBoundingBox(value: unknown): string {
+  if (!hasPinBoundingBoxValue(value)) return '-'
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return formatValue(value)
   }
   const entries = geometryEntries(value as Record<string, unknown>)
-  if (
-    entries.every(([, fieldValue]) => fieldValue === undefined || fieldValue === null)
-  ) {
-    return '-'
-  }
   return entries
-    .filter(([, fieldValue]) => fieldValue !== undefined)
+    .filter(([, fieldValue]) => isPresent(fieldValue))
     .map(([key, fieldValue]) => `${labelFor(key)}: ${formatValue(fieldValue)}`)
     .join(', ')
 }

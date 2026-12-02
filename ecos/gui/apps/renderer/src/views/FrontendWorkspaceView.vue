@@ -1,32 +1,45 @@
 <template>
-  <FrontendSrcWorkspace
-    v-if="isGlobalSrcView"
-    :active-source="activeSource"
-    :file-icon="fileIcon"
-    :short-path="shortPath"
-    :source-artifacts="sourceArtifacts"
-    :source-diagnostic-label="sourceDiagnosticLabel"
-    :source-display-name="sourceDisplayName"
-    :source-focus-target="sourceFocusTarget"
-    :source-items="sourceItems"
-    @open-source="openSource"
-    @refresh="refresh"
-  />
+  <div v-if="isGlobalSrcView || isGlobalWaveView" class="frontend-inspection-host">
+    <div
+      class="frontend-inspection"
+      :class="{ 'frontend-inspection--split': isGlobalWaveView && sourceWaveSplit }"
+    >
+      <FrontendSrcWorkspace
+        v-show="isGlobalSrcView || sourceWaveSplit"
+        :key="sourceDraftScope"
+        :project-path="currentProject?.path"
+        :active-source="activeSource"
+        :file-icon="fileIcon"
+        :short-path="shortPath"
+        :source-artifacts="sourceArtifacts"
+        :source-diagnostic-label="sourceDiagnosticLabel"
+        :source-display-name="sourceDisplayName"
+        :source-focus-target="sourceFocusTarget"
+        :source-items="sourceItems"
+        @open-source="openSource"
+        @select-source="activeSource = $event"
+        @refresh="refresh"
+      />
 
-  <FrontendWaveWorkspace
-    v-if="isGlobalWaveView"
-    :active-waveform="activeWaveform"
-    :file-name="fileName"
-    :short-path="shortPath"
-    :surfer-viewer-url="surferViewerUrl"
-    :wave-items="waveItems"
-    :wave-status-message="waveStatusMessage"
-    :waveform-error="waveformError"
-    @frame-change="handleSurferFrameChange"
-    @frame-load="handleSurferFrameLoad"
-    @open-wave-external="openWaveExternal"
-    @select-waveform="selectWaveform"
-  />
+      <FrontendWaveWorkspace
+        v-if="isGlobalWaveView"
+        :split="sourceWaveSplit"
+        @toggle-split="sourceWaveSplit = !sourceWaveSplit"
+        :active-waveform="activeWaveform"
+        :file-name="fileName"
+        :short-path="shortPath"
+        :surfer-viewer-url="surferViewerUrl"
+        :viewer-reload-key="viewerReloadKey"
+        :wave-items="waveItems"
+        :wave-status-message="waveStatusMessage"
+        :waveform-error="waveformError"
+        @frame-change="handleSurferFrameChange"
+        @frame-load="handleSurferFrameLoad"
+        @open-wave-external="openWaveExternal"
+        @select-waveform="selectWaveform"
+      />
+    </div>
+  </div>
 
   <div v-show="!isGlobalSrcView && !isGlobalWaveView" class="frontend-workspace">
     <FrontendExperimentalBanner />
@@ -1970,6 +1983,10 @@ import {
 import { getDesktopApi } from '@/platform/desktop'
 import FrontendDisassemblyViewer from '@/components/frontend/FrontendDisassemblyViewer.vue'
 import FrontendExperimentalBanner from '@/components/frontend/FrontendExperimentalBanner.vue'
+import {
+  frontendSourceDraftScope,
+  frontendSourceDraftSession,
+} from '@/components/frontendSourceDraftStore'
 import FrontendSrcWorkspace from '@/components/frontend/FrontendSrcWorkspace.vue'
 import FrontendWaveWorkspace from '@/components/frontend/FrontendWaveWorkspace.vue'
 import FrontendWorkspaceQorPanel from '@/components/frontend/FrontendWorkspaceQorPanel.vue'
@@ -2456,6 +2473,10 @@ const disassemblyReloadToken = ref(0)
 const disassemblyTarget = ref({ address: '', token: 0 })
 const selectedLogPath = ref('')
 const logContent = ref('')
+const sourceWaveSplit = ref(false)
+const sourceDraftScope = computed(() =>
+  frontendSourceDraftScope(currentProject.value?.path, workspaceSession.value.sessionId),
+)
 const activeSource = ref<FrontendSourceSelection | null>(null)
 const activeWaveform = ref<WaveSelection | null>(null)
 const cachedWaveItems = ref<WaveSelection[]>([])
@@ -2509,6 +2530,10 @@ const surferReady = ref(false)
 const waveformLoading = ref(false)
 const waveformError = ref('')
 let waveformLoadToken = 0
+let activeWaveformLoadId = ''
+const viewerReloadKey = ref(0)
+let reloadedWaveformKey = ''
+let pendingWaveformKey = ''
 let loadedWaveformKey = ''
 let unsubscribeRuntimeEvents: (() => void) | null = null
 let consoleResizeStartY = 0
@@ -4010,7 +4035,9 @@ async function loadDetail(context?: DetailLoadContext): Promise<void> {
     selectedLogPath.value = preferredLogPath()
     syncDefaultCpuSelection()
     if (!activeSource.value && sourceArtifacts.value.length) {
-      activeSource.value = toSourceSelection(sourceArtifacts.value[0])
+      activeSource.value =
+        frontendSourceDraftSession(sourceDraftScope.value).sourceTabs.activeTab.value ??
+        toSourceSelection(sourceArtifacts.value[0])
     }
     await loadSelectedLog()
   } catch (err) {
@@ -4418,7 +4445,7 @@ function syncWaveSelectionFromRoute(): void {
     normalizeWorkspacePath(previousPath) !==
       normalizeWorkspacePath(activeWaveform.value.path)
   ) {
-    loadedWaveformKey = ''
+    resetWaveformLoad()
   }
   waveformError.value = ''
 }
@@ -4596,9 +4623,15 @@ function isReadableReportPath(path: string): boolean {
   return /\.(log|txt|rpt|md|csv|html?)$/i.test(path)
 }
 
-async function openSource(item: PathItem): Promise<void> {
+async function openSource(
+  item: PathItem,
+  position?: { line: number; column: number },
+): Promise<void> {
   activeSource.value = toSourceSelection(item)
-  await openGlobalSrcView()
+  sourceFocusTarget.value = position
+    ? { path: item.path, ...position, token: ++sourceFocusToken }
+    : null
+  if (!isGlobalWaveView.value || !sourceWaveSplit.value) await openGlobalSrcView()
 }
 
 function toSourceSelection(item: PathItem): FrontendSourceSelection {
@@ -4613,7 +4646,7 @@ async function openWaveform(path: string, caseName?: string): Promise<void> {
     normalizeWorkspacePath(activeWaveform.value?.path || '') !==
     normalizeWorkspacePath(path)
   ) {
-    loadedWaveformKey = ''
+    resetWaveformLoad()
   }
   activeWaveform.value = { path, caseName }
   waveformError.value = ''
@@ -4625,7 +4658,7 @@ async function selectWaveform(item: WaveSelection): Promise<void> {
     normalizeWorkspacePath(activeWaveform.value?.path || '') !==
     normalizeWorkspacePath(item.path)
   ) {
-    loadedWaveformKey = ''
+    resetWaveformLoad()
   }
   activeWaveform.value = { path: item.path, caseName: item.caseName }
   waveformError.value = ''
@@ -4672,8 +4705,7 @@ function handleSurferFrameChange(frame: HTMLIFrameElement | null): void {
   surferReady.value = false
   waveformLoading.value = false
   waveformError.value = ''
-  loadedWaveformKey = ''
-  waveformLoadToken += 1
+  resetWaveformLoad()
   if (frame) {
     requestSurferReady(frame)
     void loadCurrentWaveform()
@@ -4681,7 +4713,8 @@ function handleSurferFrameChange(frame: HTMLIFrameElement | null): void {
 }
 
 function handleSurferFrameLoad(): void {
-  loadedWaveformKey = ''
+  if (surferReady.value) return
+  resetWaveformLoad()
   waveformError.value = ''
   requestSurferReady(surferFrame.value)
   void loadCurrentWaveform()
@@ -4703,22 +4736,52 @@ function handleSurferMessage(event: MessageEvent): void {
     return
   }
 
+  if (!activeWaveformLoadId || data.loadId !== activeWaveformLoadId) return
+
+  if (data.command === 'SurferReloadRequired') {
+    const waveKey = pendingWaveformKey
+    resetWaveformLoad()
+    if (reloadedWaveformKey === waveKey) {
+      waveformLoading.value = false
+      waveformError.value =
+        'Surfer could not load this waveform after reloading the viewer.'
+      return
+    }
+    reloadedWaveformKey = waveKey
+    surferReady.value = false
+    surferFrame.value = null
+    viewerReloadKey.value += 1
+    return
+  }
+
   if (data.command === 'SurferWaveformLoaded') {
-    const activeWaveKey = normalizeWorkspacePath(activeWaveform.value?.path || '')
-    if (!data.loadId || data.loadId !== activeWaveKey) return
-    loadedWaveformKey = activeWaveKey
+    loadedWaveformKey = pendingWaveformKey
+    pendingWaveformKey = ''
+    activeWaveformLoadId = ''
     waveformLoading.value = false
     waveformError.value = ''
     return
   }
 
   if (data.command === 'SurferError') {
-    const activeWaveKey = normalizeWorkspacePath(activeWaveform.value?.path || '')
-    if (data.loadId && data.loadId !== activeWaveKey) return
+    resetWaveformLoad()
     waveformLoading.value = false
-    loadedWaveformKey = ''
     waveformError.value = data.message || 'Surfer viewer failed to initialize.'
   }
+}
+
+watch(
+  () => normalizeWorkspacePath(activeWaveform.value?.path || ''),
+  () => {
+    reloadedWaveformKey = ''
+  },
+)
+
+function resetWaveformLoad(): void {
+  waveformLoadToken += 1
+  loadedWaveformKey = ''
+  pendingWaveformKey = ''
+  activeWaveformLoadId = ''
 }
 
 async function loadCurrentWaveform(): Promise<void> {
@@ -4726,9 +4789,15 @@ async function loadCurrentWaveform(): Promise<void> {
   const frame = surferFrame.value
   if (!wave || !frame?.contentWindow) return
   const waveKey = normalizeWorkspacePath(wave.path)
-  if (surferReady.value && loadedWaveformKey === waveKey) return
+  if (
+    surferReady.value &&
+    (loadedWaveformKey === waveKey || pendingWaveformKey === waveKey)
+  )
+    return
 
-  const token = ++waveformLoadToken
+  resetWaveformLoad()
+
+  const token = waveformLoadToken
   waveformLoading.value = true
   waveformError.value = ''
 
@@ -4749,6 +4818,7 @@ async function loadCurrentWaveform(): Promise<void> {
     return
   }
 
+  pendingWaveformKey = waveKey
   try {
     const waveformUrl = await getDesktopApi().workspace.authorizeWaveform(wave.path)
     const response = await fetch(waveformUrl, { method: 'HEAD' })
@@ -4756,11 +4826,12 @@ async function loadCurrentWaveform(): Promise<void> {
     if (!response.ok) {
       throw new Error(`Cannot load waveform: ${response.status} ${response.statusText}`)
     }
+    activeWaveformLoadId = `${waveKey}#${token}`
     frame.contentWindow.postMessage(
       {
         command: 'LoadUrl',
         initialScope: 'ecos_sim_top',
-        loadId: waveKey,
+        loadId: activeWaveformLoadId,
         name: fileName(wave.path),
         url: waveformUrl,
       },
@@ -4768,7 +4839,7 @@ async function loadCurrentWaveform(): Promise<void> {
     )
   } catch (err) {
     if (token === waveformLoadToken) {
-      loadedWaveformKey = ''
+      resetWaveformLoad()
       waveformLoading.value = false
       waveformError.value = err instanceof Error ? err.message : String(err)
     }
@@ -5604,14 +5675,17 @@ watch(
 )
 
 watch(
-  () => currentProject.value?.path || '',
-  () => {
+  sourceDraftScope,
+  (scope) => {
+    activeSource.value = frontendSourceDraftSession(scope).sourceTabs.activeTab.value
+    sourceFocusTarget.value = null
     activeWaveform.value = null
     cachedWaveItems.value = []
     waveformError.value = ''
     waveformLoading.value = false
-    loadedWaveformKey = ''
+    resetWaveformLoad()
   },
+  { immediate: true },
 )
 
 watch(
@@ -5628,8 +5702,10 @@ watch(
       consoleCollapsed.value = false
       consoleTab.value = 'log'
     }
-    if (!isGlobalSrcView.value) {
-      activeSource.value = null
+    if (!isGlobalSrcView.value && !isGlobalWaveView.value) {
+      activeSource.value = frontendSourceDraftSession(
+        sourceDraftScope.value,
+      ).sourceTabs.activeTab.value
     }
     if (!isHomeView.value) {
       void loadDetail()
@@ -5671,6 +5747,46 @@ watch(visibleTabs, () => {
 </script>
 
 <style scoped>
+.frontend-inspection-host {
+  container-type: inline-size;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.frontend-inspection {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.frontend-inspection--split {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.frontend-inspection--split > :first-child {
+  border-inline-end: 1px solid var(--border-color);
+}
+
+@container (max-width: 960px) {
+  .frontend-inspection--split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .frontend-inspection--split > :first-child {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .frontend-inspection :deep(.source-layout),
+  .frontend-inspection :deep(.wave-workspace-layout) {
+    grid-template-columns: minmax(6rem, 25%) minmax(0, 1fr);
+  }
+}
+
 .frontend-workspace {
   display: flex;
   flex-direction: column;

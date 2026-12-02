@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import source from './AIChatPanel.vue?raw'
 import messageItemSource from './MessageItem.vue?raw'
+import progressSource from './QuickStartProgressCard.vue?raw'
+import programmaticSource from '@/composables/quickStartProgrammatic.ts?raw'
 
 describe('AIChatPanel flow contracts', () => {
   it('routes structured interactions through request id and dedicated answers', () => {
@@ -12,9 +14,10 @@ describe('AIChatPanel flow contracts', () => {
 
   it('keeps Quick Start on Home and exposes setup cancellation in the activity view', () => {
     expect(source).toContain("props.shell === 'home'")
-    expect(source).toContain('class="quick-start-stop"')
+    expect(source).toContain('@stop="stopQuickStart"')
+    expect(progressSource).toContain('class="quick-start-stop"')
     expect(source).toContain('stopQuickStart()')
-    expect(source).toContain('await quickStartRunner(')
+    expect(source).toContain('runQuickStart(sessionId, quickStartRunner)')
     expect(source).toContain("schema_version: 'flow-agent.activity.v1'")
     expect(source).toContain('isQuickStartChoice(interaction, answer.optionId)')
     expect(source).not.toContain(
@@ -27,16 +30,14 @@ describe('AIChatPanel flow contracts', () => {
     expect(source).toContain('await startQuickStart(sessionId)')
     expect(source).toContain('const narrationMessageId = sessionId')
     expect(source).toContain('messageStore.appendToMessage(narrationMessageId')
-    expect(source).toContain("t('quickStartPreflight')")
+    expect(programmaticSource).toContain("t('quickStartPreflight')")
     expect(source).toContain("t('quickStartCompleted')")
     expect(source).toContain('quick_start_result:')
     expect(source).toContain('operation_id: result.operationId')
     expect(source).toContain('ownerUi.isQuickStartRunning = false')
     expect(source).toContain('quickStartAbortController.signal')
     expect(source).toContain('appendNarration,')
-    expect(source).toContain(
-      'messageStore.finishStreamingMessages(sessionId ?? undefined)',
-    )
+    expect(source).toContain('messageStore.finishStreamingMessages(sessionId)')
     expect(source).toContain("else deferGuiAction(sessionId, { type: 'quick_start' })")
     expect(source).toContain('ownerUi.isRequestPending = false')
     expect(
@@ -226,8 +227,8 @@ describe('AIChatPanel flow contracts', () => {
     const connect = source.slice(start, end)
 
     expect(connect).toContain('active &&')
-    expect(connect).toContain('active.workspacePath !== workspacePath')
-    expect(connect).toContain('tab.workspacePath === workspacePath')
+    expect(connect).toContain('normalizeAskAgentWorkspacePath(active.workspacePath)')
+    expect(connect).toContain('normalizeAskAgentWorkspacePath(tab.workspacePath)')
     expect(connect).toContain('agentShell.activateTab(existing.id)')
     expect(connect).toContain('agentShell.bindTabToWorkspace(active.id, workspacePath)')
     expect(

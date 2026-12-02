@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { access, mkdtemp, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -35,6 +35,7 @@ const {
   showSaveDialog,
   mkdirMock,
   realpathMock,
+  renameMock,
   statMock,
 } = vi.hoisted(() => ({
   fromWebContents: vi.fn(),
@@ -43,6 +44,7 @@ const {
   openExternal: vi.fn(),
   openPath: vi.fn(),
   realpathMock: vi.fn<typeof import('node:fs/promises').realpath>(),
+  renameMock: vi.fn<typeof import('node:fs/promises').rename>(),
   showMessageBox: vi.fn(),
   showOpenDialog: vi.fn(),
   showSaveDialog: vi.fn(),
@@ -55,6 +57,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...actual,
     mkdir: mkdirMock,
     realpath: realpathMock.mockImplementation(actual.realpath),
+    rename: renameMock.mockImplementation(actual.rename),
     stat: statMock,
   }
 })
@@ -116,10 +119,12 @@ type RegisteredHandler = (event: { sender: unknown }, ...args: unknown[]) => unk
 
 function registerHandlers(
   agentRuntimeService?: DesktopBridgeServices['agentRuntimeService'],
+  agentQuickRunRoot?: string,
 ) {
   const handlers = new Map<string, RegisteredHandler>()
   const services = {
     agentRuntimeService,
+    agentQuickRunRoot,
     getAuthorizedWorkspaceRoot: vi.fn<(windowId: number) => string | undefined>(),
     settingsStore: {
       delete: vi.fn(),
@@ -5876,4 +5881,273 @@ describe('registerIpc', () => {
 
     expect(electronLogger.warn).not.toHaveBeenCalled()
   })
+})
+
+it('allocates Quick Start projects exclusively and cleans up only owned pending attempts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-ipc-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  mkdirMock.mockImplementation(fs.mkdir)
+  const { handlers } = registerHandlers(undefined, root)
+  const event = { sender: { id: 7 } }
+  const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+  const finalize = handlers.get(desktopApiIpcChannels.appFinalizeQuickStartProject)!
+  const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+  const project = join(root, 'gcd')
+
+  const userProject = join(root, 'existing')
+  await fs.mkdir(userProject)
+  const fakeMarker = join(userProject, '.ecos-quick-start-pending')
+  await fs.writeFile(fakeMarker, 'attempt')
+  await expect(prepare(event, 'existing', 'attempt')).resolves.toMatchObject({
+    ok: false,
+    error: { code: 'EEXIST' },
+  })
+  await expect(cleanup(event, userProject, 'attempt')).resolves.toBe(false)
+  await expect(fs.readFile(fakeMarker, 'utf8')).resolves.toBe('attempt')
+
+  const allocations = await Promise.all([
+    prepare(event, 'gcd', 'attempt'),
+    prepare(event, 'gcd', 'other'),
+  ])
+  expect(allocations).toContain(project)
+  expect(allocations).toContainEqual(expect.objectContaining({ ok: false }))
+  await expect(fs.readdir(project)).resolves.toEqual([])
+  const token = typeof allocations[0] === 'string' ? 'attempt' : 'other'
+  await writeFile(join(project, 'partial-rtl.v'), 'module gcd; endmodule')
+  const alias = join(root, 'alias')
+  await symlink(project, alias)
+  await expect(cleanup(event, alias, token)).resolves.toBe(false)
+  await expect(cleanup(event, project, 'wrong-token')).resolves.toBe(false)
+  await expect(cleanup(event, join(project, 'nested'), token)).resolves.toBe(false)
+  await expect(cleanup(event, project, token)).resolves.toBe(true)
+  await expect(access(project)).rejects.toMatchObject({ code: 'ENOENT' })
+
+  await expect(prepare(event, 'gcd', 'retry')).resolves.toBe(project)
+  await expect(finalize(event, project, 'retry')).resolves.toBeUndefined()
+  await expect(cleanup(event, project, 'retry')).resolves.toBe(false)
+  await expect(access(project)).resolves.toBeUndefined()
+  await expect(fs.readdir(project)).resolves.toEqual([])
+
+  const replaced = join(root, 'replaced')
+  await expect(prepare(event, 'replaced', 'valid-token')).resolves.toBe(replaced)
+  await fs.rename(replaced, join(root, 'moved'))
+  await fs.mkdir(replaced)
+  await fs.writeFile(join(replaced, '.ecos-quick-start-pending'), 'valid-token')
+  await expect(cleanup(event, replaced, 'valid-token')).resolves.toBe(false)
+  await expect(fs.readdir(replaced)).resolves.toEqual(['.ecos-quick-start-pending'])
+})
+
+it.each(['RTL import failed', 'Post-exchange fsync failed'])(
+  'keeps Quick Start ownership across an ECC init directory exchange when %s',
+  async (failure) => {
+    const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-init-ipc-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    mkdirMock.mockImplementation(fs.mkdir)
+    const { handlers, services } = registerHandlers(undefined, root)
+    const event = { sender: { id: 7 } }
+    const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+    const mutate = handlers.get(desktopApiIpcChannels.projectManifestMutate)!
+    const finalize = handlers.get(desktopApiIpcChannels.appFinalizeQuickStartProject)!
+    const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+    const project = join(root, 'gcd')
+    const request = {
+      projectRoot: project,
+      mutation: { type: 'create', name: 'gcd', designName: 'gcd' },
+    }
+    let originalDirectory = 0
+    let failing = true
+    services.projectManifestService.mutate.mockImplementation(
+      async (
+        input: typeof request,
+        initialize: import('../services/projectManifestService').ProjectInitializer,
+      ) => {
+        await initialize(async () => {
+          expect(input.projectRoot).toBe(project)
+          await expect(
+            cleanup(event, project, failing ? 'first' : 'retry'),
+          ).resolves.toBe(false)
+          await expect(fs.readdir(project)).resolves.toEqual([])
+          await fs.rename(project, join(root, 'old-' + originalDirectory++))
+          await fs.mkdir(project)
+          await fs.writeFile(
+            join(project, 'project.json'),
+            JSON.stringify({
+              schema_version: 1,
+              project_id: 'project',
+              name: 'gcd',
+              design_name: 'gcd',
+              root_path: project,
+              base_design: {},
+              objectives: {},
+              workspaces: [],
+            }),
+          )
+          if (failing && failure === 'Post-exchange fsync failed')
+            throw new Error(failure)
+        })
+        if (failing) throw new Error(failure)
+        return { manifest: { project_id: 'gcd' } }
+      },
+    )
+
+    await expect(prepare(event, 'gcd', 'first')).resolves.toBe(project)
+    await expect(mutate(event, request)).resolves.toMatchObject({
+      ok: false,
+      error: { message: failure },
+    })
+    await expect(cleanup(event, project, 'first')).resolves.toBe(true)
+    await expect(access(project)).rejects.toMatchObject({ code: 'ENOENT' })
+
+    failing = false
+    await expect(prepare(event, 'gcd', 'retry')).resolves.toBe(project)
+    await expect(mutate(event, request)).resolves.toEqual({
+      manifest: { project_id: 'gcd' },
+    })
+    await expect(finalize(event, project, 'retry')).resolves.toBeUndefined()
+    await expect(cleanup(event, project, 'retry')).resolves.toBe(false)
+    await expect(fs.readdir(project)).resolves.toEqual(['project.json'])
+  },
+)
+
+it('restores a foreign directory swapped in just before Quick Start cleanup stages it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-cleanup-ipc-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  mkdirMock.mockImplementation(fs.mkdir)
+  const { handlers } = registerHandlers(undefined, root)
+  const event = { sender: { id: 7 } }
+  const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+  const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+  const project = join(root, 'gcd')
+  const original = join(root, 'original')
+  await expect(prepare(event, 'gcd', 'attempt')).resolves.toBe(project)
+  renameMock.mockImplementationOnce(async (source, staged) => {
+    expect(source).toBe(project)
+    expect(staged).toMatch(/\/\.gcd\.qs-cleanup-[\w-]+$/)
+    await fs.rename(project, original)
+    await fs.mkdir(project)
+    await fs.writeFile(join(project, 'foreign.txt'), 'keep')
+    await fs.rename(source, staged)
+  })
+  await expect(cleanup(event, project, 'attempt')).resolves.toBe(false)
+  await expect(fs.readFile(join(project, 'foreign.txt'), 'utf8')).resolves.toBe('keep')
+  await expect(fs.readdir(root)).resolves.toEqual(['gcd', 'original'])
+})
+
+it.each([
+  {
+    label: 'already_exists error',
+    error: () =>
+      Object.assign(new Error('Project directory is not empty'), {
+        code: 'already_exists',
+      }),
+  },
+  {
+    label: 'non-already_exists fsync error',
+    error: () => new Error('Post-exchange fsync failed'),
+  },
+])(
+  'does not adopt or delete a foreign directory swapped in during a failed Quick Start init ($label)',
+  async ({ error }) => {
+    const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-foreign-init-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    mkdirMock.mockImplementation(fs.mkdir)
+    const { handlers, services } = registerHandlers(undefined, root)
+    const event = { sender: { id: 7 } }
+    const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+    const mutate = handlers.get(desktopApiIpcChannels.projectManifestMutate)!
+    const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+    const project = join(root, 'gcd')
+    const request = {
+      projectRoot: project,
+      mutation: { type: 'create', name: 'gcd', designName: 'gcd' },
+    }
+    services.projectManifestService.mutate.mockImplementationOnce(
+      async (
+        _input: typeof request,
+        initialize: import('../services/projectManifestService').ProjectInitializer,
+      ) => {
+        await initialize(async () => {
+          await fs.rename(project, join(root, 'original-empty'))
+          await fs.mkdir(project)
+          await fs.writeFile(join(project, 'foreign.txt'), 'keep-me')
+          throw error()
+        })
+      },
+    )
+
+    await expect(prepare(event, 'gcd', 'attempt')).resolves.toBe(project)
+    await expect(mutate(event, request)).resolves.toMatchObject({ ok: false })
+    await expect(cleanup(event, project, 'attempt')).resolves.toBe(false)
+    await expect(fs.readFile(join(project, 'foreign.txt'), 'utf8')).resolves.toBe(
+      'keep-me',
+    )
+  },
+)
+
+it('surfaces an explicit error when restoring a swapped foreign directory collides or restore rename fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ecos-quick-start-restore-collision-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  mkdirMock.mockImplementation(fs.mkdir)
+  const { handlers } = registerHandlers(undefined, root)
+  const event = { sender: { id: 7 } }
+  const prepare = handlers.get(desktopApiIpcChannels.appPrepareQuickStartProject)!
+  const cleanup = handlers.get(desktopApiIpcChannels.appCleanupQuickStartProject)!
+
+  // Branch 1: destination is occupied before restore rename runs.
+  const project = join(root, 'gcd')
+  const original = join(root, 'original')
+  await expect(prepare(event, 'gcd', 'attempt')).resolves.toBe(project)
+  let stagedPath = ''
+  renameMock.mockImplementationOnce(async (source, staged) => {
+    stagedPath = String(staged)
+    await fs.rename(project, original)
+    await fs.mkdir(project)
+    await fs.writeFile(join(project, 'foreign.txt'), 'keep')
+    await fs.rename(source, staged)
+    await fs.mkdir(project)
+    await fs.writeFile(join(project, 'colliding.txt'), 'newer')
+  })
+  const occupiedResult = await cleanup(event, project, 'attempt')
+  expect(stagedPath).toMatch(/\/\.gcd\.qs-cleanup-[\w-]+$/)
+  expect(occupiedResult).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining(stagedPath) },
+  })
+  await expect(fs.readFile(join(stagedPath, 'foreign.txt'), 'utf8')).resolves.toBe('keep')
+  await expect(fs.readFile(join(project, 'colliding.txt'), 'utf8')).resolves.toBe('newer')
+
+  // Branch 2: destination is initially absent, then restore rename itself rejects.
+  const project2 = join(root, 'gcd_2')
+  const original2 = join(root, 'original_2')
+  await expect(prepare(event, 'gcd_2', 'attempt-2')).resolves.toBe(project2)
+  let stagedPath2 = ''
+  renameMock
+    .mockImplementationOnce(async (source, staged) => {
+      stagedPath2 = String(staged)
+      await fs.rename(project2, original2)
+      await fs.mkdir(project2)
+      await fs.writeFile(join(project2, 'foreign-2.txt'), 'keep-2')
+      await fs.rename(source, staged)
+    })
+    .mockRejectedValueOnce(Object.assign(new Error('restore denied'), { code: 'EACCES' }))
+  const renameFailureResult = await cleanup(event, project2, 'attempt-2')
+  expect(stagedPath2).toMatch(/\/\.gcd_2\.qs-cleanup-[\w-]+$/)
+  expect(renameFailureResult).toMatchObject({
+    ok: false,
+    error: {
+      message: expect.stringContaining(
+        `failed to restore foreign directory from ${stagedPath2}: restore denied`,
+      ),
+    },
+  })
+  await expect(fs.readFile(join(stagedPath2, 'foreign-2.txt'), 'utf8')).resolves.toBe(
+    'keep-2',
+  )
 })

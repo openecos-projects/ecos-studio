@@ -183,56 +183,154 @@ export class SurferProtocolService {
             }
             window.setTimeout(() => waitForSurferApi(attempt + 1, forceNotify), 25);
           };
-          const injectWhenReady = (message, attempt = 0) => {
+          const injectWhenReady = (message, attempt = 0, load = null) => {
+            if (load && !isCurrent(load)) return;
             if (typeof window.inject_message === 'function') {
               window.inject_message(message);
               return;
             }
             if (attempt >= 400) {
-              postError(new Error('Surfer waveform viewer API did not become ready for host command.'));
+              const err = new Error('Surfer waveform viewer API did not become ready for host command.');
+              if (load) failLoad(load, err);
+              else postError(err);
               return;
             }
-            window.setTimeout(() => injectWhenReady(message, attempt + 1), 25);
+            window.setTimeout(() => injectWhenReady(message, attempt + 1, load), 25);
           };
           const surferModulePromise = import('./surfer.js');
-          const loadWaveformUrl = (url) => {
+          let activeLoadSeq = 0;
+          let activePollTimer = null;
+          let activeLoad = null;
+          const isCurrent = (load) => load.seq === activeLoadSeq && !load.finished;
+          const failLoad = (load, err) => {
+            if (!isCurrent(load)) return;
+            load.finished = true;
+            window.clearTimeout(activePollTimer);
+            postHostMessage('SurferError', {
+              loadId: load.decoded.loadId || '',
+              message: err && err.message ? err.message : String(err),
+            });
+          };
+
+          const fetchWaveform = window.fetch.bind(window);
+          window.fetch = async (...args) => {
+            const load = activeLoad;
+            const requestUrl = args[0]?.url ?? String(args[0]);
+            const observed = load && isCurrent(load) && requestUrl === load.decoded.url;
+            let response;
+            try {
+              response = await fetchWaveform(...args);
+            } catch (err) {
+              if (observed) failLoad(load, err);
+              throw err;
+            }
+            if (observed && isCurrent(load)) {
+              if (!response.ok) {
+                failLoad(load, new Error('Waveform request failed (' + response.status + ').'));
+              } else {
+                void observeWaveformBody(load, response);
+              }
+            }
+            return response;
+          };
+
+          const observeWaveformBody = async (load, response) => {
+            let reader;
+            try {
+              // Drain a clone without accumulating the waveform in another buffer.
+              reader = response.clone().body?.getReader();
+            } catch {
+              return;
+            }
+            try {
+              if (reader) {
+                while (isCurrent(load)) {
+                  if ((await reader.read()).done) break;
+                }
+                if (!isCurrent(load)) {
+                  void reader.cancel().catch(() => {});
+                  return;
+                }
+              }
+            } catch (err) {
+              failLoad(load, err);
+            } finally {
+              reader?.releaseLock();
+            }
+          };
+          const loadWaveformUrl = (load) => {
             injectWhenReady(JSON.stringify({
               LoadWaveformFileFromUrl: [
-                url,
+                load.decoded.url,
                 {
                   keep_unavailable: false,
                   keep_variables: false,
                 },
               ],
-            }));
+            }), 0, load);
           };
-          const waitForWaveformLoaded = async (decoded, attempt = 0) => {
+          const waitForWaveformLoaded = async (load, surferModule, attempt = 0) => {
+            if (!isCurrent(load)) return;
             try {
-              const surferModule = await surferModulePromise;
-              if (await surferModule.waves_loaded()) {
-                const initialScope = String(decoded.initialScope || '').trim();
+              const loaded = await surferModule.waves_loaded();
+              if (!isCurrent(load)) return;
+              let stateMatches = false;
+              const reusedFrame = load.hadPriorWaves || load.seq > 1;
+              if (loaded && reusedFrame) {
+                try {
+                  const state = await surferModule.get_state();
+                  stateMatches = (JSON.stringify(state) || '').includes(load.decoded.url);
+                } catch {
+                  // Retry state reporting on the next poll.
+                }
+              }
+              if (!isCurrent(load)) return;
+              if (loaded && (!reusedFrame || stateMatches)) {
+                const initialScope = String(load.decoded.initialScope || '').trim();
                 if (initialScope) {
                   const scope = { strs: [initialScope] };
                   injectWhenReady(JSON.stringify({ SetActiveScope: scope }));
                   injectWhenReady(JSON.stringify({ AddScope: scope }));
                 }
+                load.finished = true;
                 postHostMessage('SurferWaveformLoaded', {
-                  loadId: decoded.loadId || '',
-                  name: decoded.name || '',
+                  loadId: load.decoded.loadId || '',
+                  name: load.decoded.name || '',
                 });
                 return;
               }
               if (attempt >= 600) {
                 throw new Error('Surfer did not finish loading the waveform.');
               }
-              window.setTimeout(() => {
-                void waitForWaveformLoaded(decoded, attempt + 1);
+              activePollTimer = window.setTimeout(() => {
+                void waitForWaveformLoaded(load, surferModule, attempt + 1);
               }, 25);
             } catch (err) {
-              postHostMessage('SurferError', {
-                loadId: decoded.loadId || '',
-                message: err && err.message ? err.message : String(err),
-              });
+              failLoad(load, err);
+            }
+          };
+
+          const startWaveformLoad = async (decoded) => {
+            const load = { seq: ++activeLoadSeq, decoded };
+            window.clearTimeout(activePollTimer);
+            activeLoad = load;
+            try {
+              const surferModule = await surferModulePromise;
+              if (!isCurrent(load)) return;
+              if (load.seq === 1) {
+                load.hadPriorWaves = await surferModule.waves_loaded();
+                if (!isCurrent(load)) return;
+              }
+              if (typeof surferModule.get_state !== 'function' && (load.hadPriorWaves || load.seq > 1)) {
+                load.finished = true;
+                window.clearTimeout(activePollTimer);
+                postHostMessage('SurferReloadRequired', { loadId: load.decoded.loadId });
+                return;
+              }
+              loadWaveformUrl(load);
+              void waitForWaveformLoaded(load, surferModule);
+            } catch (err) {
+              failLoad(load, err);
             }
           };
           window.addEventListener('message', (event) => {
@@ -243,8 +341,7 @@ export class SurferProtocolService {
                   waitForSurferApi(0, true);
                   break;
                 case 'LoadUrl':
-                  loadWaveformUrl(decoded.url);
-                  void waitForWaveformLoaded(decoded);
+                  void startWaveformLoad(decoded);
                   break;
                 case 'ToggleMenu':
                   injectWhenReady(JSON.stringify('ToggleMenu'));

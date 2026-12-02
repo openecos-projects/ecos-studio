@@ -30,12 +30,17 @@ async function loadDesktopBridge() {
     'ecosDesktop',
     expect.any(Object),
   )
-  return contextBridgeExposeInMainWorld.mock.calls.at(-1)?.[1] as {
+  return contextBridgeExposeInMainWorld.mock.calls
+    .filter(([key]) => key === 'ecosDesktop')
+    .at(-1)?.[1] as {
     chipViewer: DesktopApi['chipViewer']
     app: {
       getVersions(): Promise<unknown>
       getEnvironmentDoctor(): Promise<unknown>
       getQuickStartResources(): Promise<unknown>
+      prepareQuickStartProject(name: string, token?: string): Promise<string>
+      finalizeQuickStartProject(root: string, token: string): Promise<void>
+      cleanupQuickStartProject(root: string, token: string): Promise<boolean>
     }
     shutdown: {
       cancel(): Promise<void>
@@ -1011,4 +1016,26 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:complete')
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:failed', 'missing bridge')
   })
+})
+
+it('forwards the Quick Start allocation token to the three storage IPC handlers', async () => {
+  const bridge = await loadDesktopBridge()
+  await bridge.app.prepareQuickStartProject('gcd', 'token')
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+    desktopApiIpcChannels.appPrepareQuickStartProject,
+    'gcd',
+    'token',
+  )
+  await bridge.app.finalizeQuickStartProject('/runs/gcd', 'token')
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+    desktopApiIpcChannels.appFinalizeQuickStartProject,
+    '/runs/gcd',
+    'token',
+  )
+  await bridge.app.cleanupQuickStartProject('/runs/gcd', 'token')
+  expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+    desktopApiIpcChannels.appCleanupQuickStartProject,
+    '/runs/gcd',
+    'token',
+  )
 })

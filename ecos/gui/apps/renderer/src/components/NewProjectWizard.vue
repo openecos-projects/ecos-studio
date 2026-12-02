@@ -1933,7 +1933,9 @@ onMounted(() => {
   void refreshWorkspaceCreationModel()
   if (standaloneWorkspace.value) return
   if (!lockProjectContext.value) void loadProjectHistoryEntries()
-  void applyProjectDefaultsForProject(projectContext.value.project_root)
+  if (projectContext.value.mode === 'select') {
+    void applyProjectDefaultsForProject(projectContext.value.project_root)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -2242,7 +2244,9 @@ const projectDesignName = ref(
 )
 const initialMpc =
   props.initialConfig?.mpc ?? props.initialConfig?.source_config?.mpc ?? null
-const projectMpc = ref<ProjectManifestMpc | null>(initialMpc)
+const projectMpc = ref<ProjectManifestMpc | null>(
+  projectContext.value.mode === 'create' ? initialMpc : null,
+)
 const projectPresetParameters = ref<Record<string, unknown>>({})
 const staParallelCornerLimit = computed(() => {
   const range = workspaceCreationModel.value?.parameters.find(
@@ -2424,7 +2428,7 @@ function createInitialProjectContext(
   }
   const projectRoot = initialProjectRoot(initialConfig)
   return {
-    mode: 'select',
+    mode: initialConfig?.mpc && !projectRoot ? 'create' : 'select',
     project_name: projectRoot ? getFileName(projectRoot) : '',
     project_root: projectRoot,
     project_json_path: projectRoot ? joinPath(projectRoot, 'project.json') : '',
@@ -3298,8 +3302,9 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
   }
   if (manifest) {
     await applyProjectManifestDefaults(manifest)
+    if (loadGeneration !== projectManifestLoadGeneration) return
   }
-  projectMpc.value = manifest?.mpc ?? initialMpc
+  projectMpc.value = manifest?.mpc ?? null
   projectPresetParameters.value = isRecord(manifest?.base_design.parameters)
     ? { ...manifest.base_design.parameters }
     : {}
@@ -3632,7 +3637,7 @@ function setProjectMode(mode: ProjectMode) {
   if (mode === 'create') {
     projectManifestLoadGeneration += 1
     selectedProjectIsFrontend.value = false
-    projectMpc.value = null
+    projectMpc.value = initialMpc
     projectManifestTopModule.value = ''
     projectDesignName.value = ''
     importedDesignSource.value = null
@@ -3648,6 +3653,8 @@ function setProjectMode(mode: ProjectMode) {
     void refreshWorkspaceCreationModel()
   }
   if (mode === 'select') {
+    projectMpc.value = null
+    config.value.mpc = null
     void applyProjectDefaultsForProject(projectContext.value.project_root)
   }
 }
@@ -3977,7 +3984,7 @@ const designSourceSummary = computed(() => effectiveSynthesisDesignInputs())
 /** Import RTL is a required project phase: a pending selection or an already
  * imported project design source must exist. MPC-backed projects take their
  * design from the managed template and skip the import. */
-const mpcDesignProject = computed(() => Boolean(config.value.mpc || projectMpc.value))
+const mpcDesignProject = computed(() => Boolean(projectMpc.value))
 
 function selectMpcTemplate(mpc: ProjectManifestMpc | null) {
   if (!mpc && projectMpc.value) config.value.parameters.top_module = ''

@@ -4,6 +4,8 @@ export const desktopApiIpcChannels = {
   appGetQuickStartResources: 'app:get-quick-start-resources',
   appGetQuickStartRoot: 'app:get-quick-start-root',
   appPrepareQuickStartProject: 'app:prepare-quick-start-project',
+  appFinalizeQuickStartProject: 'app:finalize-quick-start-project',
+  appCleanupQuickStartProject: 'app:cleanup-quick-start-project',
   windowMinimize: 'window:minimize',
   windowToggleMaximize: 'window:toggle-maximize',
   windowClose: 'window:close',

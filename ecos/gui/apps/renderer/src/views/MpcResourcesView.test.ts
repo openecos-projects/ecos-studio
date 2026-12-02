@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
 import MpcResourcesView from './MpcResourcesView.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -90,6 +91,41 @@ describe('MpcResourcesView', () => {
     expect(wrapper.text()).toContain('Top-level design resources')
     expect(wrapper.text()).toContain('Core Template')
     expect(wrapper.text()).toContain('minimum area')
+  })
+
+  it('requests a backend project wizard with the selected template snapshot', async () => {
+    mocks.listResourcesApi.mockResolvedValue([resource])
+    mocks.readMpcSpecApi.mockResolvedValue({
+      resource_id: resource.id,
+      installed_version: resource.installed_version,
+      spec_path: `${resource.path}/spec/spec.json.in`,
+      spec,
+    })
+    const wrapper = mount(MpcResourcesView)
+    await flushPromises()
+    const create = wrapper.get('.mpc-create-project')
+    expect(create.text()).toBe('Create Project with Template')
+    expect(create.attributes('disabled')).toBeUndefined()
+    await create.trigger('click')
+    expect(consumeWorkspaceWizardRequest()).toEqual({
+      initialConfig: {
+        designTool: 'backend',
+        mpc: {
+          resource_id: resource.id,
+          display_name: resource.display_name,
+          installed_version: resource.installed_version,
+          path: resource.path,
+          spec_path: `${resource.path}/spec/spec.json.in`,
+          design: {
+            index: 0,
+            design_name: 'mpc-frame-template',
+            directory: './designs/template',
+          },
+          core_template: spec.designs[0]!.core_template,
+        },
+      },
+    })
+    wrapper.unmount()
   })
 
   it('links the empty state to Resource Manager', async () => {

@@ -14,6 +14,8 @@ import {
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { QuickStartProjectStorage } from '../services/quickStartProjectStorage'
+import type { ProjectInitializer } from '../services/projectManifestService'
 import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
@@ -314,6 +316,7 @@ export interface DesktopBridgeServices {
   projectManifestService: {
     mutate(
       request: ProjectManifestMutationRequest,
+      initialize?: ProjectInitializer,
     ): Promise<ProjectManifestMutationResult>
   }
   projectDoctorService?: {
@@ -1809,18 +1812,31 @@ export function registerIpc(
     return services.quickStartResourceService.getResources()
   })
 
-  handle(desktopApiIpcChannels.appPrepareQuickStartProject, async (_event, name) => {
-    if (
-      !services.agentQuickRunRoot ||
-      typeof name !== 'string' ||
-      !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name)
-    ) {
-      throw new Error('Invalid Quick Start project name.')
-    }
-    const projectRoot = join(services.agentQuickRunRoot, name)
-    await mkdir(projectRoot, { recursive: true })
-    return projectRoot
-  })
+  const quickStartStorage = new QuickStartProjectStorage(services.agentQuickRunRoot)
+  handle(
+    desktopApiIpcChannels.appPrepareQuickStartProject,
+    (_event, name, attemptToken) =>
+      quickStartStorage.prepareQuickStartProject(name, attemptToken),
+  )
+  handle(
+    desktopApiIpcChannels.appFinalizeQuickStartProject,
+    async (_event, projectRoot, attemptToken) => {
+      if (
+        !(await quickStartStorage.settleQuickStartProject(
+          projectRoot,
+          attemptToken,
+          'finalize',
+        ))
+      ) {
+        throw new Error('Quick Start project ownership could not be verified.')
+      }
+    },
+  )
+  handle(
+    desktopApiIpcChannels.appCleanupQuickStartProject,
+    (_event, projectRoot, attemptToken) =>
+      quickStartStorage.settleQuickStartProject(projectRoot, attemptToken, 'cleanup'),
+  )
 
   handle(desktopApiIpcChannels.windowMinimize, (event) => {
     minimizeWindow(getEventWindow(event))
@@ -2090,9 +2106,21 @@ export function registerIpc(
     if (mutationBlocked && !acceptedCreationRegistration) {
       requireBackendMutationAllowed(event)
     }
-    const result = await services.projectManifestService.mutate(
-      request as unknown as ProjectManifestMutationRequest,
-    )
+    const manifestRequest = request as unknown as ProjectManifestMutationRequest
+    const result =
+      manifestRequest.mutation.type === 'create'
+        ? await quickStartStorage.withProjectCreation(
+            manifestRequest.projectRoot,
+            (initialize) =>
+              initialize
+                ? services.projectManifestService.mutate(manifestRequest, initialize)
+                : services.projectManifestService.mutate(manifestRequest),
+            {
+              name: manifestRequest.mutation.name,
+              designName: manifestRequest.mutation.designName,
+            },
+          )
+        : await services.projectManifestService.mutate(manifestRequest)
     invalidateBackendWorkspaceForSender(event.sender)
     services.backendProjectComparisonService.invalidateProject(request.projectRoot)
     return result

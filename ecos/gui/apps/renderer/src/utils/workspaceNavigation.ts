@@ -69,10 +69,8 @@ export function clearWorkspaceManagementReturnRoute(): void {
   managementReturnRoute.value = null
 }
 
-export function requestWorkspaceWizard(
-  initialConfig?: WorkspaceWizardInitialConfig,
-): void {
-  pendingWorkspaceWizard.value = { initialConfig }
+export function requestWorkspaceWizard(request: WorkspaceWizardRequest = {}): void {
+  pendingWorkspaceWizard.value = request
 }
 
 export function consumeWorkspaceWizardRequest(): WorkspaceWizardRequest | null {
