@@ -1,5 +1,5 @@
 <template>
-  <aside class="manager-sidebar" aria-label="Resource categories">
+  <aside class="manager-sidebar" :aria-label="t('resourceCategories')">
     <nav class="resource-nav">
       <button
         v-for="item in items"
@@ -20,11 +20,11 @@
         <i class="ri-question-line" aria-hidden="true"></i>
       </div>
       <div>
-        <strong>Need help?</strong>
-        <p>Learn how to add and manage resources.</p>
+        <strong>{{ t('needHelp') }}</strong>
+        <p>{{ t('learnResources') }}</p>
       </div>
       <button type="button" @click="emit('docs')">
-        View Documentation
+        {{ t('viewDocumentation') }}
         <i class="ri-external-link-line" aria-hidden="true"></i>
       </button>
     </div>
@@ -32,7 +32,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import type { CategoryFilter, SidebarItem } from '@/views/pluginManagerFilters'
+
+const { t } = useI18n()
 
 defineProps<{
   items: SidebarItem[]

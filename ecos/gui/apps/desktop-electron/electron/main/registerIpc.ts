@@ -1,3 +1,4 @@
+import { isResourceMirrorMode } from '../services/mirrorFallbackPreference'
 import {
   BrowserWindow,
   dialog,
@@ -91,6 +92,7 @@ import {
   type ResourceImportPdkRequest,
   type ResourceImportLocalRequest,
   type ResourceInstallRequest,
+  type ResourceMirrorMode,
   type ResourceJob,
   type ResourceList,
   type MpcSpecReadResult,
@@ -479,6 +481,8 @@ export interface DesktopBridgeServices {
     resolveStepInfo(request: WorkspaceStepInfoRequest): Promise<WorkspaceStepInfoResult>
   }
   resourceManagerService: {
+    getMirrorPreference(): Promise<ResourceMirrorMode>
+    setMirrorPreference(mode: ResourceMirrorMode): Promise<ResourceMirrorMode>
     listResources(): Promise<ResourceList>
     listCachedResources(): Promise<ResourceList>
     getResource(resourceId: string): Promise<unknown>
@@ -487,6 +491,7 @@ export interface DesktopBridgeServices {
       resourceId: string,
       version?: string,
       listener?: (event: ResourceJob) => void,
+      mirrorMode?: ResourceMirrorMode,
     ): Promise<unknown>
     updateResource(
       resourceId: string,
@@ -2855,6 +2860,15 @@ export function registerIpc(
     return await services.resourceManagerService.readMpcSpec(resourceId as string)
   })
 
+  handle(desktopApiIpcChannels.resourcesGetMirrorPreference, () =>
+    services.resourceManagerService.getMirrorPreference(),
+  )
+
+  handle(desktopApiIpcChannels.resourcesSetMirrorPreference, (_event, mode) => {
+    if (!isResourceMirrorMode(mode)) throw new Error('Invalid resource mirror mode')
+    return services.resourceManagerService.setMirrorPreference(mode)
+  })
+
   handle(desktopApiIpcChannels.resourcesInstall, async (event, request) => {
     const sender = event.sender
     const listener = (payload: ResourceJob): void => {
@@ -2863,11 +2877,23 @@ export function registerIpc(
         sender.send(desktopApiEventChannels.resourcesProgress, payload)
       }
     }
-    const installRequest = request as ResourceInstallRequest
+    const installRequest = request as ResourceInstallRequest | null
+    if (
+      !installRequest ||
+      typeof installRequest.resourceId !== 'string' ||
+      !installRequest.resourceId.trim() ||
+      (installRequest.version !== undefined && typeof installRequest.version !== 'string')
+    )
+      throw new Error('Invalid resource install request')
+    const { mirrorMode } = installRequest
+    if (mirrorMode !== undefined && !isResourceMirrorMode(mirrorMode)) {
+      throw new Error('Invalid resource mirror mode')
+    }
     return await services.resourceManagerService.installResource(
       installRequest.resourceId,
       installRequest.version,
       listener,
+      ...(mirrorMode === undefined ? [] : [mirrorMode]),
     )
   })
 

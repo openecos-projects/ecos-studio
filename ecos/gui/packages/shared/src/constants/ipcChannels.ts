@@ -93,6 +93,8 @@ export const desktopApiIpcChannels = {
   workspaceResourcesReadFlow: 'workspace-resources:read-flow',
   workspaceResourcesReadParameters: 'workspace-resources:read-parameters',
   workspaceResourcesResolveStepInfo: 'workspace-resources:resolve-step-info',
+  resourcesGetMirrorPreference: 'resources:get-mirror-preference',
+  resourcesSetMirrorPreference: 'resources:set-mirror-preference',
   resourcesList: 'resources:list',
   resourcesGet: 'resources:get',
   resourcesReadMpcSpec: 'resources:read-mpc-spec',

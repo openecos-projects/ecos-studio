@@ -1,3 +1,10 @@
+import {
+  canFailOver,
+  hasDownloadMirror,
+  isAbortError,
+  orderDownloadSources,
+} from './resourceDownloadPolicy'
+import { pdkDownloadSize, pdkVersionSizes } from './resourceSizeAccounting'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
 import {
@@ -36,6 +43,7 @@ import {
 import { ResourceMetadataRestoreError } from './resourceInstallErrors'
 import {
   createMirrorFallbackPreference,
+  createResourceMirrorSettings,
   type MirrorFallbackPreference,
 } from './mirrorFallbackPreference'
 import {
@@ -56,6 +64,7 @@ import {
   type ResourceInfo,
   type ResourceJob,
   type ResourceList,
+  type ResourceMirrorMode,
   type MpcSpecReadResult,
   type ResourceOperationResult,
   type ResourceStatus,
@@ -224,10 +233,11 @@ interface RegistryPostInstallStep {
 }
 
 interface RegistrySupplementalAsset {
+  cnb_url?: string | null
   path: string
   url: string
   sha256: string
-  size: number
+  size: number | null
 }
 
 interface RegistryPdkPackage extends RegistrySupplementalAsset {
@@ -442,6 +452,7 @@ export class ResourceManagerService {
   private readonly manifestPath: string
   private readonly manifestWriter: ManifestWriter
   private readonly mirrorFallback: MirrorFallbackPreference
+  private readonly mirrorSettings: ReturnType<typeof createResourceMirrorSettings>
   private readonly mpcsDir: string
   private readonly pdksDir: string
   private readonly pdkInventoryService: PdkInventoryService
@@ -489,7 +500,18 @@ export class ResourceManagerService {
     this.archiveExtractor = options.archiveExtractor ?? extractArchive
     this.sha256Verifier = options.sha256Verifier ?? verifySha256
     this.manifestWriter = options.manifestWriter ?? writeFile
+    this.mirrorSettings = createResourceMirrorSettings(
+      join(this.resourcesDir, 'download-settings.json'),
+    )
     this.mirrorFallback = options.mirrorFallback ?? createMirrorFallbackPreference()
+  }
+
+  getMirrorPreference(): Promise<ResourceMirrorMode> {
+    return this.mirrorSettings.get()
+  }
+
+  setMirrorPreference(mode: ResourceMirrorMode): Promise<ResourceMirrorMode> {
+    return this.mirrorSettings.set(mode)
   }
 
   getPdkInventoryService(): PdkInventoryService {
@@ -787,8 +809,9 @@ export class ResourceManagerService {
     resourceId: string,
     version?: string,
     listener?: (event: ResourceJob) => void,
+    mirrorMode?: ResourceMirrorMode,
   ): Promise<ResourceOperationResult> {
-    return await this.runRootInstall(resourceId, version, 'install', listener)
+    return await this.runRootInstall(resourceId, version, 'install', listener, mirrorMode)
   }
 
   private async runRootInstall(
@@ -796,7 +819,9 @@ export class ResourceManagerService {
     version: string | undefined,
     action: ResourceAction,
     listener: ((event: ResourceJob) => void) | undefined,
+    mirrorMode?: ResourceMirrorMode,
   ): Promise<ResourceOperationResult> {
+    const mode = mirrorMode ?? (await this.getMirrorPreference())
     if (this.installCoordinator.hasActiveRoot(resourceId)) {
       this.publish(listener, {
         resource_id: resourceId,
@@ -817,6 +842,7 @@ export class ResourceManagerService {
             action,
             new Set(),
             rootSubscriber,
+            mode,
           )
         } catch (error) {
           if (error instanceof ResourceMetadataRestoreError) throw error
@@ -842,6 +868,7 @@ export class ResourceManagerService {
           throw new Error(cancelMessage, { cause: error })
         }
       },
+      mode,
     )
   }
 
@@ -851,6 +878,7 @@ export class ResourceManagerService {
     action: ResourceAction,
     visiting: Set<string>,
     subscriber: ResourceInstallSubscriber<ResourceJob>,
+    mirrorMode: ResourceMirrorMode,
   ): Promise<ResourceOperationResult> {
     if (visiting.has(resourceId)) {
       throw new Error(`Resource dependency cycle detected at ${resourceId}`)
@@ -882,7 +910,9 @@ export class ResourceManagerService {
           action,
           visiting,
           operationContext,
+          mirrorMode,
         ),
+      mirrorMode,
     )
   }
 
@@ -920,6 +950,7 @@ export class ResourceManagerService {
     action: ResourceAction,
     visiting: Set<string>,
     context: ResourceInstallContext<ResourceJob>,
+    mirrorMode: ResourceMirrorMode,
   ): Promise<ResourceOperationResult> {
     const listener = context.publish
     visiting.add(resourceId)
@@ -998,6 +1029,7 @@ export class ResourceManagerService {
           dependencyAction,
           visiting,
           context,
+          mirrorMode,
         )
         throwIfAborted(context.signal)
       }
@@ -1010,6 +1042,7 @@ export class ResourceManagerService {
           action,
           listener,
           context,
+          mirrorMode,
         )
       }
       if (resourceId.startsWith('pdk:')) {
@@ -1019,6 +1052,7 @@ export class ResourceManagerService {
           action,
           listener,
           context,
+          mirrorMode,
           resourceId,
         )
       }
@@ -1029,6 +1063,7 @@ export class ResourceManagerService {
           action,
           listener,
           context,
+          mirrorMode,
         )
       }
       throw new Error(`Install is not implemented for ${resourceId}`)
@@ -1308,6 +1343,7 @@ export class ResourceManagerService {
           signal,
           undefined,
           this.mirrorFallback,
+          await this.getMirrorPreference(),
         )
         throwIfAborted(signal)
         this.publish(listener, {
@@ -1677,6 +1713,7 @@ export class ResourceManagerService {
     action: ResourceAction,
     listener: ((event: ResourceJob) => void) | undefined,
     context: ResourceInstallContext<ResourceJob>,
+    mirrorMode: ResourceMirrorMode,
   ): Promise<ResourceOperationResult> {
     const resourceId = `tool:${name}`
     const signal = context.signal
@@ -1761,6 +1798,7 @@ export class ResourceManagerService {
         signal,
         undefined,
         this.mirrorFallback,
+        mirrorMode,
       )
       await rename(partialArchive, tempArchive)
       throwIfAborted(signal)
@@ -1903,6 +1941,7 @@ export class ResourceManagerService {
     action: ResourceAction,
     listener: ((event: ResourceJob) => void) | undefined,
     context: ResourceInstallContext<ResourceJob>,
+    mirrorMode: ResourceMirrorMode,
     installationId?: string,
   ): Promise<ResourceOperationResult> {
     const resourceId = `pdk:${pdkId}`
@@ -1993,8 +2032,9 @@ export class ResourceManagerService {
         resolvedAsset.size,
       )
       let archiveFraction = 0
-      await downloadAsset(
+      await downloadAssetWithMirror(
         resolvedAsset.url,
+        resolvedAsset.cnb_url,
         partialArchive,
         this.fetchImpl,
         resolvedAsset.size,
@@ -2029,6 +2069,8 @@ export class ResourceManagerService {
             })
           },
         },
+        this.mirrorFallback,
+        mirrorMode,
       )
       await rename(partialArchive, tempArchive)
       throwIfAborted(signal)
@@ -2079,6 +2121,7 @@ export class ResourceManagerService {
         resolvedAsset.packages,
         listener,
         signal,
+        mirrorMode,
       )
       throwIfAborted(signal)
       await this.downloadSupplementalAssets(
@@ -2089,6 +2132,7 @@ export class ResourceManagerService {
         resolvedAsset.supplemental_assets,
         listener,
         signal,
+        mirrorMode,
       )
       throwIfAborted(signal)
       await this.preDownloadPdkReleaseAssets(
@@ -2199,6 +2243,7 @@ export class ResourceManagerService {
     action: ResourceAction,
     listener: ((event: ResourceJob) => void) | undefined,
     context: ResourceInstallContext<ResourceJob>,
+    mirrorMode: ResourceMirrorMode,
   ): Promise<ResourceOperationResult> {
     const resourceId = `mpc:${mpcId}`
     const signal = context.signal
@@ -2249,8 +2294,9 @@ export class ResourceManagerService {
       })
       tempArchive = preparedArchive.completedArchivePath
       partialArchive = preparedArchive.partialArchivePath
-      await downloadAsset(
+      await downloadAssetWithMirror(
         asset.url,
+        asset.cnb_url,
         partialArchive,
         this.fetchImpl,
         asset.size,
@@ -2266,6 +2312,9 @@ export class ResourceManagerService {
           })
         },
         signal,
+        undefined,
+        this.mirrorFallback,
+        mirrorMode,
       )
       await rename(partialArchive, tempArchive)
       throwIfAborted(signal)
@@ -2413,11 +2462,9 @@ export class ResourceManagerService {
     listener?: (event: ResourceJob) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    if (asset.supplemental_assets.length > 0) return
-    if (asset.post_install.length === 0) return
+    const baseUrl = dynamicPdkReleaseDownloadBaseUrl(asset, version)
+    if (!baseUrl) return
     const assetNames = await readPdkReleaseAssetNames(destination)
-    const baseUrl = releaseDownloadBaseUrl(asset.url, version)
-    if (!baseUrl || assetNames.length === 0) return
 
     for (const [index, assetName] of assetNames.entries()) {
       const targetPath = join(destination, assetName)
@@ -2463,6 +2510,7 @@ export class ResourceManagerService {
     assets: RegistrySupplementalAsset[],
     listener?: (event: ResourceJob) => void,
     signal?: AbortSignal,
+    mirrorMode: ResourceMirrorMode = 'auto',
   ): Promise<void> {
     const seenPaths = new Set<string>()
     const targets = assets.map((asset) => {
@@ -2494,8 +2542,9 @@ export class ResourceManagerService {
       }
       publishAsset()
       try {
-        await downloadAsset(
+        await downloadAssetWithMirror(
           asset.url,
+          asset.cnb_url,
           temporaryPath,
           this.fetchImpl,
           asset.size,
@@ -2510,9 +2559,11 @@ export class ResourceManagerService {
             onRetry: (attempt, maxAttempts) =>
               publishAsset(`auto-retry ${attempt}/${maxAttempts}`),
           },
+          this.mirrorFallback,
+          mirrorMode,
         )
         const actualSize = await stat(temporaryPath).then((value) => value.size)
-        if (actualSize !== asset.size) {
+        if (asset.size !== null && actualSize !== asset.size) {
           throw new Error(
             `Supplemental asset size mismatch for ${asset.path}: expected ${asset.size}, got ${actualSize}`,
           )
@@ -2539,6 +2590,7 @@ export class ResourceManagerService {
     packages: RegistryPdkPackage[],
     listener?: (event: ResourceJob) => void,
     signal?: AbortSignal,
+    mirrorMode: ResourceMirrorMode = 'auto',
   ): Promise<void> {
     const seenPaths = new Set<string>()
     const packageDestinations = packages.map((packageAsset) => {
@@ -2595,6 +2647,7 @@ export class ResourceManagerService {
             },
           },
           this.mirrorFallback,
+          mirrorMode,
         )
         const verified = await this.sha256Verifier(
           temporaryPath,
@@ -3054,6 +3107,7 @@ export class ResourceManagerService {
       managed_root: local && !local.managed ? null : this.toolsDir,
       platform,
       size: asset?.size ?? null,
+      has_mirror: hasDownloadMirror(asset),
       source: local && !local.managed ? 'local' : 'registry',
       homepage: tool.homepage,
       actions,
@@ -3284,7 +3338,9 @@ export class ResourceManagerService {
       path: null,
       managed_root: this.pdksDir,
       platform,
-      size: asset?.size ?? null,
+      ...pdkDownloadSize(pdkSizeAsset(asset)),
+      ...pdkVersionDownloadMetadata(pdk),
+      has_mirror: hasDownloadMirror(asset),
       source: 'registry',
       homepage: pdk.homepage ?? '',
       actions: isActive ? [] : ['install'],
@@ -3319,6 +3375,7 @@ export class ResourceManagerService {
       managed_root: this.mpcsDir,
       platform,
       size: asset?.size ?? null,
+      has_mirror: hasDownloadMirror(asset),
       source: 'registry',
       homepage: mpc.homepage ?? '',
       actions: isActive ? [] : ['install'],
@@ -3496,6 +3553,7 @@ export class ResourceManagerService {
       managed_root: entry.managed ? this.mpcsDir : null,
       platform: null,
       size: null,
+      has_mirror: entry.managed && hasDownloadMirror(latestAsset),
       source: entry.source || 'local',
       homepage: registryMpc?.homepage ?? '',
       actions,
@@ -3894,7 +3952,7 @@ function parsePlatformAssets(value: unknown): Record<string, PlatformAsset> {
       metadata_url: readOptionalString(asset.metadata_url),
       strip_prefix: typeof asset.strip_prefix === 'string' ? asset.strip_prefix : null,
       update_source: parseAssetUpdateSource(asset.update_source),
-      packages: parsePdkPackages(asset.packages),
+      packages: parsePdkPackages(asset.packages ?? asset.sub_packages),
       supplemental_assets: parseSupplementalAssets(asset.supplemental_assets),
       post_install: parsePostInstallSteps(asset.post_install),
     }
@@ -3918,7 +3976,7 @@ function parsePdkPackages(value: unknown): RegistryPdkPackage[] {
       url: readString(record.url).trim(),
       cnb_url: readString(record.cnb_url).trim(),
       sha256: readString(record.sha256).trim().toLowerCase(),
-      size: readNumber(record.size),
+      size: record.size == null ? null : readNumber(record.size),
       dest: readString(record.dest).trim(),
     }
   })
@@ -3931,8 +3989,9 @@ function parseSupplementalAssets(value: unknown): RegistrySupplementalAsset[] {
     return {
       path: readString(record.path).trim(),
       url: readString(record.url).trim(),
+      cnb_url: readOptionalString(record.cnb_url),
       sha256: readString(record.sha256).trim().toLowerCase(),
-      size: readNumber(record.size),
+      size: record.size == null ? null : readNumber(record.size),
     }
   })
 }
@@ -4893,6 +4952,12 @@ function pdkSnapshotToResource(
     managed_root: installation.ownership === 'managed' ? installation.root : null,
     platform: null,
     size: null,
+    ...(installation.ownership === 'managed'
+      ? {
+          ...pdkVersionDownloadMetadata(registryPdk),
+          has_mirror: hasDownloadMirror(asset),
+        }
+      : {}),
     source: installation.ownership === 'managed' ? 'registry' : 'local',
     homepage: '',
     actions: installing
@@ -5062,6 +5127,28 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`
 }
 
+function pdkVersionDownloadMetadata(pdk?: RegistryPdk) {
+  const versions = (pdk?.versions ?? []).map((version) => ({
+    version: version.version,
+    asset: pdkSizeAsset(selectPlatformAsset(version).asset),
+  }))
+  return {
+    ...pdkVersionSizes(versions),
+    mirror_available_versions: versions
+      .filter(({ asset }) => hasDownloadMirror(asset))
+      .map(({ version }) => version),
+  }
+}
+
+function pdkSizeAsset(asset: PlatformAsset | null) {
+  return (
+    asset && {
+      ...asset,
+      hasDynamicPostInstallDownloads: asset.post_install.length > 0,
+    }
+  )
+}
+
 async function downloadAssetWithMirror(
   url: string,
   mirrorUrl: string | null | undefined,
@@ -5072,78 +5159,44 @@ async function downloadAssetWithMirror(
   signal?: AbortSignal,
   hooks?: DownloadHooks,
   mirrorFallback?: MirrorFallbackPreference,
+  mode: ResourceMirrorMode = 'auto',
 ): Promise<void> {
-  const mirror = mirrorUrl?.trim() || null
-  if (mirror && mirrorFallback?.prefersMirror(url)) {
-    electronLogger.info(
-      '[resources] Skipping primary URL %s; using mirror %s (primary host failed earlier this session)',
-      url,
-      mirror,
-    )
-    try {
-      await downloadAsset(
-        mirror,
-        destination,
-        fetchImpl,
-        expectedSize,
-        onProgress,
-        signal,
-        hooks,
-      )
-      return
-    } catch (error) {
-      if (isAbortError(error) || signal?.aborted) throw error
-      await rm(destination, { force: true })
-      electronLogger.warn(
-        '[resources] Mirror download failed for %s; retrying primary URL %s: %s',
-        mirror,
-        url,
-        error instanceof Error ? error.message : String(error),
-      )
-      await downloadAsset(
-        url,
-        destination,
-        fetchImpl,
-        expectedSize,
-        onProgress,
-        signal,
-        hooks,
-      )
-      mirrorFallback.clearFailover(url)
-      return
-    }
-  }
+  const { first, second, mirror } = orderDownloadSources(
+    url,
+    mirrorUrl,
+    mode,
+    mirrorFallback?.prefersMirror(url) ?? false,
+  )
+  const download = (source: string) =>
+    downloadAsset(source, destination, fetchImpl, expectedSize, onProgress, signal, hooks)
+
   try {
-    await downloadAsset(
-      url,
-      destination,
-      fetchImpl,
-      expectedSize,
-      onProgress,
-      signal,
-      hooks,
-    )
-    mirrorFallback?.clearFailover(url)
-  } catch (error) {
-    if (isAbortError(error) || signal?.aborted || !mirror) throw error
+    await download(first)
+    if (mode === 'auto' && first === url) mirrorFallback?.clearFailover(url)
+  } catch (firstError) {
+    if (!canFailOver(second, firstError, signal)) throw firstError
     await rm(destination, { force: true })
     electronLogger.warn(
-      '[resources] Download failed for %s; trying mirror %s: %s',
-      url,
-      mirror,
-      error instanceof Error ? error.message : String(error),
+      '[resources] Download failed for %s; trying %s: %s',
+      first,
+      second,
+      firstError,
     )
-    mirrorFallback?.recordFailover(url)
-    hooks?.onMirrorSwitch?.(mirror)
-    await downloadAsset(
-      mirror,
-      destination,
-      fetchImpl,
-      expectedSize,
-      onProgress,
-      signal,
-      hooks,
-    )
+    if (second === mirror) hooks?.onMirrorSwitch?.(mirror)
+    try {
+      await download(second)
+      if (mode === 'auto') {
+        if (second === mirror) mirrorFallback?.recordFailover(url)
+        else mirrorFallback?.clearFailover(url)
+      }
+    } catch (secondError) {
+      if (isAbortError(secondError) || signal?.aborted) throw secondError
+      const message = (error: unknown) =>
+        error instanceof Error ? error.message : String(error)
+      throw new Error(`${message(firstError)}\n${message(secondError)}`, {
+        cause: secondError,
+      })
+    }
   }
 }
 
@@ -5485,13 +5538,6 @@ function formatDownloadError(error: unknown): string {
   return error.message
 }
 
-function isAbortError(error: unknown): boolean {
-  return (
-    (error instanceof DOMException && error.name === 'AbortError') ||
-    (error instanceof Error && error.name === 'AbortError')
-  )
-}
-
 function throwIfAborted(signal?: AbortSignal): void {
   if (!signal?.aborted) return
   throw new DOMException('The operation was aborted.', 'AbortError')
@@ -5559,8 +5605,12 @@ function isDownloadableReleaseAssetName(name: string): boolean {
   return /^[A-Za-z0-9._+-]+\.tar\.bz2$/.test(name)
 }
 
-function releaseDownloadBaseUrl(sourceUrl: string, version: string): string | null {
-  const parsed = parseGithubArchiveUrl(sourceUrl)
+function dynamicPdkReleaseDownloadBaseUrl(
+  asset: PlatformAsset,
+  version: string,
+): string | null {
+  if (asset.supplemental_assets.length || !asset.post_install.length) return null
+  const parsed = parseGithubArchiveUrl(asset.url)
   if (!parsed) return null
   return `https://github.com/${parsed.owner}/${parsed.repo}/releases/download/${parsed.tag || `v${version}`}`
 }
@@ -5597,7 +5647,7 @@ function validateSupplementalAsset(asset: RegistrySupplementalAsset): void {
       `Invalid SHA256 checksum for supplemental asset ${asset.path || '(unknown)'}`,
     )
   }
-  if (!Number.isSafeInteger(asset.size) || asset.size <= 0) {
+  if (asset.size !== null && (!Number.isSafeInteger(asset.size) || asset.size <= 0)) {
     throw new Error(`Invalid size for supplemental asset ${asset.path || '(unknown)'}`)
   }
 }

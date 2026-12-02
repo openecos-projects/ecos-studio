@@ -167,6 +167,8 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       }),
     },
     resources: {
+      getMirrorPreference: async () => 'auto',
+      setMirrorPreference: async (mode) => mode,
       list: async () => ({ diagnostics: [], resources: [] }),
       get: async () => {
         throw new Error('not found')

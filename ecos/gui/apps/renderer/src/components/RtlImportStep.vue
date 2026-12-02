@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { getDesktopApi } from '@/platform/desktop'
 import { isHdlFilePath, type PickedRtlSources } from '@ecos-studio/shared'
 import DesignFileTransfer from './DesignFileTransfer.vue'
+
+const { t } = useI18n()
 
 /**
  * Project-level RTL import selection (wizard step / project dialog).
@@ -341,15 +344,16 @@ const selectedCount = computed(() =>
     >
       <div class="mb-2 flex items-center justify-between">
         <h4 class="text-sm font-semibold text-(--text-primary)">
-          Imported in this project
+          {{ t('rtlImported') }}
         </h4>
         <span
           class="rounded-md bg-(--bg-secondary) px-2 py-0.5 text-xs text-(--text-secondary)"
-          >Reused from the project rtl/ folder</span
+          >{{ t('rtlReused') }}</span
         >
       </div>
       <p v-if="importedSource.filelist" class="text-xs text-(--text-secondary)">
-        Filelist: <span class="break-all">{{ importedSource.filelist }}</span>
+        {{ t('rtlFilelistHeading') }}
+        <span class="break-all">{{ importedSource.filelist }}</span>
       </p>
       <ul
         v-else-if="importedSource.rtlList.length"
@@ -364,7 +368,7 @@ const selectedCount = computed(() =>
         </li>
       </ul>
       <p class="mt-2 text-xs text-(--text-secondary)">
-        A new selection below replaces it for this creation.
+        {{ t('rtlReplace') }}
       </p>
     </div>
 
@@ -384,10 +388,9 @@ const selectedCount = computed(() =>
       >
         <i class="ri-upload-cloud-2-line text-3xl"></i>
       </div>
-      <h3 class="text-base font-bold text-(--text-primary)">Add RTL Design Files</h3>
+      <h3 class="text-base font-bold text-(--text-primary)">{{ t('rtlAdd') }}</h3>
       <p class="mt-2 text-sm text-(--text-secondary)">
-        Choose Verilog or SystemVerilog files (.v, .sv, .v.gz, or .sv.gz), or a design
-        folder.
+        {{ t('rtlChoose') }}
       </p>
       <div
         ref="browseMenu"
@@ -400,7 +403,7 @@ const selectedCount = computed(() =>
           @click="toggleBrowseMenu"
           :aria-expanded="showBrowseMenu"
         >
-          Browse
+          {{ t('browse') }}
           <i class="ri-arrow-down-s-line" :class="{ 'rotate-180': showBrowseMenu }"></i>
         </button>
         <div
@@ -413,7 +416,7 @@ const selectedCount = computed(() =>
             @click="browseRtlFiles"
           >
             <i class="ri-file-code-line text-blue-500"></i>
-            Select RTL files...
+            {{ t('rtlPickFiles') }}
           </button>
           <button
             type="button"
@@ -421,7 +424,7 @@ const selectedCount = computed(() =>
             @click="browseRtlFolder"
           >
             <i class="ri-folder-open-line text-yellow-500"></i>
-            Select design folder...
+            {{ t('rtlPickFolder') }}
           </button>
         </div>
       </div>
@@ -433,7 +436,7 @@ const selectedCount = computed(() =>
       </p>
       <p v-else-if="isScanningDirectory" class="mt-5 text-xs text-(--text-secondary)">
         <i class="ri-loader-4-line animate-spin"></i>
-        Scanning RTL files in the selected directory...
+        {{ t('rtlScanning') }}
       </p>
     </div>
 
@@ -453,7 +456,7 @@ const selectedCount = computed(() =>
         @click="applyManualSourcePath"
       >
         <i class="ri-add-line"></i>
-        Add Source
+        {{ t('rtlAddSource') }}
       </button>
     </div>
 
@@ -470,7 +473,7 @@ const selectedCount = computed(() =>
       class="rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-4"
     >
       <div class="mb-3 flex items-center justify-between">
-        <h4 class="text-sm font-semibold text-(--text-primary)">Added RTL Files</h4>
+        <h4 class="text-sm font-semibold text-(--text-primary)">{{ t('rtlAdded') }}</h4>
         <span
           class="rounded-md bg-(--bg-secondary) px-2 py-0.5 text-xs text-(--text-secondary)"
           >{{ manuallyAddedFiles.length }}</span
@@ -502,16 +505,17 @@ const selectedCount = computed(() =>
     <div class="rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-5">
       <div class="mb-4 flex items-start justify-between gap-4">
         <div>
-          <h4 class="text-sm font-semibold text-(--text-primary)">Use a Filelist</h4>
+          <h4 class="text-sm font-semibold text-(--text-primary)">
+            {{ t('rtlUseFilelist') }}
+          </h4>
           <p class="mt-1 text-xs text-(--text-secondary)">
-            Import an existing filelist instead of selecting RTL files. Exclusive with RTL
-            files; copied into the project rtl/ folder with its sources.
+            {{ t('rtlFilelistHelp') }}
           </p>
         </div>
         <span
           v-if="filelist"
           class="rounded-md border border-green-500/40 bg-green-500/10 px-2 py-1 text-xs font-semibold text-green-600"
-          >Selected</span
+          >{{ t('selected') }}</span
         >
       </div>
       <div class="flex flex-col gap-3 md:flex-row">
@@ -528,7 +532,7 @@ const selectedCount = computed(() =>
           @click="pickFilelist"
         >
           <i class="ri-upload-2-line"></i>
-          Import Filelist
+          {{ t('importFilelist') }}
         </button>
         <button
           v-if="filelist"
@@ -537,7 +541,7 @@ const selectedCount = computed(() =>
           aria-label="Clear filelist"
           @click="clearFilelist"
         >
-          Clear
+          {{ t('clear') }}
         </button>
       </div>
       <p class="mt-3 text-xs text-(--text-secondary)">

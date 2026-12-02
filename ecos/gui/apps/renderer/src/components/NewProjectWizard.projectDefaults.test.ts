@@ -193,7 +193,7 @@ describe('new workspace from persisted project design defaults', () => {
           refreshTopModuleDiscovery(): Promise<void>
         }
         await vi.waitFor(() => expect(wizard.isLoadingProjectManifest).toBe(false))
-        wizard.currentStep = 7
+        wizard.currentStep = 2
         await flushPromises()
         await wizard.refreshTopModuleDiscovery()
 

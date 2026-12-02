@@ -16,8 +16,8 @@
       <button
         type="button"
         class="absolute top-5 right-15 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/60 text-(--text-secondary) transition-colors duration-200 hover:bg-(--bg-secondary) hover:text-(--text-primary)"
-        :title="isWizardMaximized ? 'Restore window' : 'Maximize window'"
-        :aria-label="isWizardMaximized ? 'Restore window' : 'Maximize window'"
+        :title="isWizardMaximized ? t('restoreWindow') : t('maximizeWindow')"
+        :aria-label="isWizardMaximized ? t('restoreWindow') : t('maximizeWindow')"
         :aria-pressed="isWizardMaximized"
         @click="isWizardMaximized = !isWizardMaximized"
       >
@@ -29,7 +29,7 @@
       <button
         @click="closeWizard"
         class="absolute top-5 right-5 z-20 flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/60 text-(--text-secondary) transition-colors duration-200 hover:bg-(--bg-secondary) hover:text-(--text-primary)"
-        title="Close"
+        :title="t('close')"
       >
         <i class="ri-close-line text-lg"></i>
       </button>
@@ -41,66 +41,34 @@
           <div class="mb-7 pr-20 md:pr-0">
             <h1 class="text-2xl font-bold text-(--text-primary)">{{ wizardTitle }}</h1>
             <p class="mt-1 text-sm text-(--text-secondary)">
-              Build a project-scoped RTL2GDS workspace.
+              {{ t('workspaceSubtitle') }}
             </p>
             <div
               v-if="sourceContext"
               class="mt-4 rounded-lg border border-(--accent-color)/35 bg-(--accent-color)/10 p-3 text-xs"
             >
-              <p class="font-bold text-(--text-primary)">Created from</p>
+              <p class="font-bold text-(--text-primary)">{{ t('createdFrom') }}</p>
               <p class="mt-1 truncate text-(--text-secondary)">
                 {{ sourceContext.projectName || projectContext.project_name }} /
                 {{ sourceContext.workspaceName || sourceContext.workspaceId }} /
-                {{ sourceContext.step }} output
+                {{ t('sourceStepOutput', { step: sourceContext.step ?? '' }) }}
               </p>
             </div>
           </div>
 
-          <div class="grid gap-3">
-            <button
-              v-for="step in steps"
-              :key="step.id"
-              type="button"
-              class="group flex w-full cursor-default items-center gap-3 rounded-lg border px-3 py-3 text-left transition-colors duration-200"
-              :class="[
-                currentStep === step.id
-                  ? 'border-(--accent-color) bg-(--accent-color)/10 text-(--text-primary)'
-                  : step.id <= highestStep
-                    ? 'border-(--border-color) bg-(--bg-primary)/65 text-(--text-primary) hover:border-(--accent-color)/50'
-                    : 'border-(--border-color)/70 bg-transparent text-(--text-secondary)',
-              ]"
-              @click="handleStepClick(step.id)"
-            >
-              <span
-                class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-sm font-bold"
-                :class="[
-                  currentStep > step.id
-                    ? 'border-(--accent-color) bg-(--accent-color) text-white'
-                    : currentStep === step.id
-                      ? 'border-(--accent-color) bg-(--accent-color) text-white'
-                      : 'border-(--border-color) bg-(--bg-secondary)/55',
-                ]"
-              >
-                <i v-if="currentStep > step.id" class="ri-check-line text-base"></i>
-                <span v-else>{{ step.id }}</span>
-              </span>
-              <span class="min-w-0">
-                <span class="block truncate text-sm font-semibold">{{ step.title }}</span>
-                <span
-                  v-if="currentStep === step.id"
-                  class="mt-0.5 block text-[11px] font-semibold tracking-wide text-(--accent-color) uppercase"
-                  >Active</span
-                >
-              </span>
-            </button>
-          </div>
+          <WizardStepIndicator
+            :steps="steps"
+            :current-step="currentStep"
+            :highest-step="highestStep"
+            @select="handleStepClick"
+          />
         </aside>
 
         <main class="flex min-w-0 flex-1 flex-col">
           <section
             class="custom-scrollbar min-h-0 flex-1"
             :class="
-              currentStep === 6
+              currentStep === 2
                 ? 'overflow-y-auto p-4 md:p-5'
                 : 'overflow-y-auto p-6 md:p-8'
             "
@@ -108,25 +76,27 @@
             <Transition name="fade-slide" mode="out-in">
               <div
                 v-if="currentStep === 1"
-                key="project-setup"
-                class="mx-auto w-full max-w-3xl"
+                key="project-rtl"
+                class="mx-auto w-full max-w-5xl space-y-6"
               >
                 <header v-if="standaloneWorkspace" class="mb-7">
                   <h2 class="text-2xl font-bold text-(--text-primary)">
-                    Workspace Setup
+                    {{ t('workspaceSetup') }}
                   </h2>
                   <p class="mt-2 text-sm text-(--text-secondary)">
-                    Review the standalone workspace that will be updated.
+                    {{ t('standaloneUpdate') }}
                   </p>
                 </header>
 
                 <header v-else class="mb-7">
-                  <h2 class="text-2xl font-bold text-(--text-primary)">Project Setup</h2>
+                  <h2 class="text-2xl font-bold text-(--text-primary)">
+                    {{ t('projectSetup') }}
+                  </h2>
                   <p class="mt-2 text-sm text-(--text-secondary)">
                     {{
                       lockProjectContext
-                        ? 'Create a workspace in the selected backend project.'
-                        : 'Choose the project that will own this workspace, or define a project root for a new project.'
+                        ? t('selectedBackendProject')
+                        : t('chooseProject')
                     }}
                   </p>
                 </header>
@@ -137,7 +107,7 @@
                 >
                   <span
                     class="block text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                    >Workspace Path</span
+                    >{{ t('workspacePath') }}</span
                   >
                   <p
                     class="mt-2 font-mono text-sm break-all text-(--text-primary)"
@@ -173,7 +143,7 @@
                       "
                       @click="setProjectMode('select')"
                     >
-                      Select Project
+                      {{ t('selectProject') }}
                     </button>
                     <button
                       type="button"
@@ -185,7 +155,7 @@
                       "
                       @click="setProjectMode('create')"
                     >
-                      Create Project
+                      {{ t('createProject') }}
                     </button>
                   </div>
 
@@ -193,7 +163,7 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Project Root <span class="text-red-500">*</span></label
+                        >{{ t('projectRoot') }} <span class="text-red-500">*</span></label
                       >
                       <div class="flex gap-3">
                         <input
@@ -216,7 +186,7 @@
                           @click="selectProjectRoot"
                         >
                           <i class="ri-folder-open-line"></i>
-                          Browse
+                          {{ t('browse') }}
                         </button>
                       </div>
                     </div>
@@ -228,11 +198,11 @@
                       <div class="mb-3 flex items-center justify-between gap-3">
                         <span
                           class="text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                          >Recent Projects</span
+                          >{{ t('recentProjects') }}</span
                         >
-                        <span class="text-[11px] text-(--text-secondary)"
-                          >{{ projectHistory.length }} projects</span
-                        >
+                        <span class="text-[11px] text-(--text-secondary)">{{
+                          t('recentProjectCount', { count: projectHistory.length })
+                        }}</span>
                       </div>
                       <div
                         class="custom-scrollbar max-h-40 space-y-2 overflow-y-auto pr-1"
@@ -271,7 +241,7 @@
                       v-else-if="!lockProjectContext && isLoadingProjectHistory"
                       class="text-xs text-(--text-secondary)"
                     >
-                      Loading recent projects...
+                      {{ t('loadingProjects') }}
                     </p>
                     <p
                       v-else-if="!lockProjectContext && projectHistoryError"
@@ -283,7 +253,7 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Project Name</label
+                        >{{ t('projectName') }}</label
                       >
                       <input
                         v-model="projectContext.project_name"
@@ -302,7 +272,7 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Project Name <span class="text-red-500">*</span></label
+                        >{{ t('projectName') }} <span class="text-red-500">*</span></label
                       >
                       <input
                         v-model="projectContext.project_name"
@@ -318,7 +288,8 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Project Parent Path <span class="text-red-500">*</span></label
+                        >{{ t('projectParentPath') }}
+                        <span class="text-red-500">*</span></label
                       >
                       <div class="flex gap-3">
                         <input
@@ -335,7 +306,7 @@
                           @click="selectProjectParentPath"
                         >
                           <i class="ri-folder-open-line"></i>
-                          Browse
+                          {{ t('browse') }}
                         </button>
                       </div>
                     </div>
@@ -348,7 +319,7 @@
                       <div>
                         <span
                           class="block text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                          >Project Path</span
+                          >{{ t('projectPath') }}</span
                         >
                         <p
                           class="mt-1 truncate font-mono text-(--text-primary)"
@@ -360,7 +331,7 @@
                       <div>
                         <span
                           class="block text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                          >Project Metadata</span
+                          >{{ t('projectMetadata') }}</span
                         >
                         <p
                           class="mt-1 truncate font-mono text-(--text-primary)"
@@ -372,45 +343,12 @@
                     </div>
                   </div>
                 </div>
-              </div>
-
-              <div
-                v-else-if="currentStep === 2"
-                key="import-rtl"
-                class="mx-auto w-full max-w-5xl"
-              >
                 <header class="mb-7">
-                  <h2 class="text-2xl font-bold text-(--text-primary)">Import RTL</h2>
+                  <h2 class="text-2xl font-bold text-(--text-primary)">
+                    {{ t('workspaceInfo') }}
+                  </h2>
                   <p class="mt-2 text-sm text-(--text-secondary)">
-                    A required project phase: the selected RTL files or filelist are
-                    copied into the project's rtl/ folder by the ECC CLI at creation.
-                  </p>
-                </header>
-
-                <div
-                  class="rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-5"
-                >
-                  <RtlImportStep
-                    :verilog="config.rtl_list"
-                    :filelist="filelistPath"
-                    :imported-source="importedDesignSource"
-                    @update:selection="onPendingRtlChange"
-                  />
-                </div>
-                <p v-if="rtlImportBlockedReason" class="mt-4 text-xs text-red-500">
-                  {{ rtlImportBlockedReason }}
-                </p>
-              </div>
-
-              <div
-                v-else-if="currentStep === 3"
-                key="basic-info"
-                class="mx-auto w-full max-w-3xl"
-              >
-                <header class="mb-7">
-                  <h2 class="text-2xl font-bold text-(--text-primary)">Basic Info</h2>
-                  <p class="mt-2 text-sm text-(--text-secondary)">
-                    Name the workspace and confirm where it will be created.
+                    {{ t('workspaceInfoDescription') }}
                   </p>
                 </header>
 
@@ -419,7 +357,7 @@
                 >
                   <div>
                     <label class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                      >Workspace Name <span class="text-red-500">*</span></label
+                      >{{ t('workspaceName') }} <span class="text-red-500">*</span></label
                     >
                     <input
                       v-model="workspaceName"
@@ -442,20 +380,22 @@
                   </div>
 
                   <div>
-                    <label class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                      >Description</label
+                    <label
+                      class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                      >{{ t('description') }}</label
                     >
                     <textarea
                       v-model="config.parameters.description"
                       rows="3"
-                      placeholder="Optional workspace notes"
+                      :placeholder="t('workspaceNotes')"
                       class="w-full resize-none rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
                     ></textarea>
                   </div>
 
                   <div>
-                    <label class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                      >Workspace Location</label
+                    <label
+                      class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                      >{{ t('workspaceLocation') }}</label
                     >
                     <div
                       class="rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-3"
@@ -467,7 +407,7 @@
                         {{ workspaceLocation || '-' }}
                       </p>
                       <p class="mt-2 text-xs text-(--text-secondary)">
-                        project root + Workspace Name
+                        {{ t('workspaceLocationRule') }}
                       </p>
                     </div>
                     <p v-if="workspaceLocationError" class="mt-2 text-xs text-red-500">
@@ -477,473 +417,377 @@
                       v-else-if="managedWorkspacePreview"
                       class="mt-2 text-xs text-(--text-secondary)"
                     >
-                      Workspace will be created at {{ managedWorkspacePreview }}.
+                      {{
+                        t('workspaceLocationPreview', { path: managedWorkspacePreview })
+                      }}
                     </p>
                   </div>
                 </div>
-              </div>
-
-              <div
-                v-else-if="currentStep === 4"
-                key="flow-setup"
-                class="mx-auto w-full max-w-5xl"
-              >
-                <header class="mb-7">
-                  <h2 class="text-2xl font-bold text-(--text-primary)">Flow Setup</h2>
-                  <p class="mt-2 text-sm text-(--text-secondary)">
-                    Select a continuous harden flow range. Step order remains fixed.
-                  </p>
-                  <WorkspaceExecutionSettings
-                    v-model="stepSubprocess"
-                    :supported="supportsWorkspaceExecution"
-                    :inherit="Boolean(sourceContext)"
-                  />
-                  <label
-                    class="mt-4 flex cursor-pointer items-center gap-3 text-sm text-(--text-primary)"
+                <label
+                  v-if="canChooseFlowStartStep"
+                  class="flex flex-wrap items-center gap-2 text-sm"
+                >
+                  <span class="font-semibold">{{ t('startingStage') }}</span>
+                  <select
+                    id="wizard-starting-stage"
+                    :value="flowStartStep"
+                    class="rounded-lg border border-(--border-color) bg-(--bg-primary) px-2.5 py-1.5"
+                    @change="selectFlowStartStep"
                   >
-                    <input
-                      v-model="config.parameters.replay_enabled"
-                      type="checkbox"
-                      data-testid="replay-capture-toggle"
-                    />
-                    <span
-                      >Capture Replay data
-                      <span class="text-(--text-secondary)"
-                        >— view layout changes after the run completes</span
-                      ></span
+                    <option
+                      v-if="rtlEntryStage || !flowStepNames.length"
+                      :value="rtlEntryStage || flowStartStep"
                     >
-                  </label>
+                      {{ t('synthesisRtl') }}
+                    </option>
+                    <optgroup
+                      v-if="postSynthesisEntryStages.length"
+                      :label="t('postSynthesisEntry')"
+                    >
+                      <option
+                        v-for="stage in postSynthesisEntryStages"
+                        :key="stage"
+                        :value="stage"
+                      >
+                        {{ stage }}
+                      </option>
+                    </optgroup>
+                  </select>
+                </label>
+                <WorkspaceMpcSelection
+                  v-if="projectContext.mode === 'create' && !standaloneWorkspace"
+                  :model-value="projectMpc"
+                  v-model:pending="mpcTemplatePending"
+                  v-model:restore-error="mpcTemplateRestoreError"
+                  @update:model-value="selectMpcTemplate"
+                />
+                <p v-else-if="projectMpc" class="text-sm text-(--text-secondary)">
+                  {{ t('mpcTemplate') }} · {{ projectMpc.display_name }} /
+                  {{ projectMpc.design.design_name }}
+                </p>
+                <header v-if="startsFromSynthesis" class="mb-7">
+                  <h2 class="text-2xl font-bold text-(--text-primary)">
+                    {{ t('importRtl') }}
+                  </h2>
+                  <p class="mt-2 text-sm text-(--text-secondary)">
+                    {{ t('importRtlDescription') }}
+                  </p>
                 </header>
 
                 <div
+                  v-if="startsFromSynthesis"
                   class="rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-5"
                 >
-                  <div
-                    class="mb-5 grid gap-3 rounded-lg border border-(--border-color) bg-(--bg-primary)/70 p-4 text-sm md:grid-cols-3"
-                  >
+                  <RtlImportStep
+                    :verilog="config.rtl_list"
+                    :filelist="filelistPath"
+                    :imported-source="importedDesignSource"
+                    @update:selection="onPendingRtlChange"
+                  />
+                </div>
+                <p v-else class="text-sm text-(--text-secondary)">
+                  {{
+                    t(startsFromPreFloorplan ? 'netlistNextStep' : 'netlistDefNextStep')
+                  }}
+                </p>
+                <p v-if="rtlImportBlockedReason" class="mt-4 text-xs text-red-500">
+                  {{ rtlImportBlockedReason }}
+                </p>
+              </div>
+              <div
+                v-else-if="currentStep === 2"
+                key="design-pdk"
+                class="mx-auto w-full max-w-5xl space-y-6"
+              >
+                <header class="mb-7">
+                  <h2 class="text-2xl font-bold text-(--text-primary)">
+                    {{ t('specSettings') }}
+                  </h2>
+                  <p class="mt-2 text-sm text-(--text-secondary)">
+                    {{ t('specSettingsDescription') }}
+                  </p>
+                </header>
+
+                <p
+                  v-if="isLoadingProjectManifest"
+                  class="mb-5 text-sm text-(--text-secondary)"
+                >
+                  {{ t('loadingProjectConstraints') }}
+                </p>
+
+                <div
+                  class="space-y-5 rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-5"
+                >
+                  <div class="grid gap-5 md:grid-cols-2">
                     <div>
-                      <span
-                        class="block text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                        >Start Step</span
+                      <label
+                        class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                        >{{ t('designName') }} <span class="text-red-500">*</span></label
                       >
-                      <select
-                        v-if="canChooseFlowStartStep"
-                        id="workspace-flow-start"
-                        aria-label="Start Step"
-                        :value="flowStartStep"
-                        class="mt-1 w-full cursor-pointer rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-2.5 py-1.5 text-sm font-semibold text-(--text-primary) transition-colors duration-200 outline-none focus:border-(--accent-color)"
-                        @change="selectFlowStartStep"
+                      <input
+                        v-model="config.parameters.design"
+                        type="text"
+                        placeholder="gcd"
+                        :readonly="projectDesignName !== ''"
+                        class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
+                        @input="!projectDesignName && (designNameTouched = true)"
+                      />
+                    </div>
+                    <TopModuleField
+                      :model-value="
+                        topModuleIsReadOnly
+                          ? committedTopModule
+                          : String(config.parameters.top_module ?? '')
+                      "
+                      :allow-free-text="!startsFromSynthesis || topModuleAllowsFreeText"
+                      :required="startsFromSynthesis"
+                      :candidates="topModuleCandidates"
+                      :message="startsFromSynthesis ? topModuleFieldMessage : ''"
+                      :readonly-input="topModuleIsReadOnly"
+                      :suggested="topModuleSuggested"
+                      @update:model-value="config.parameters.top_module = $event"
+                      @pick="onTopModulePicked"
+                    />
+                    <div>
+                      <label
+                        class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                        >{{ t('clockSignalName') }}
+                        <span class="text-red-500">*</span></label
                       >
+                      <input
+                        v-model="config.parameters.clock"
+                        @input="clockNameEdited = true"
+                        :readonly="timingDefinesClock"
+                        :list="timingDefinesClock ? undefined : 'wizard-clock-names'"
+                        type="text"
+                        placeholder="clk"
+                        class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
+                      />
+                      <datalist id="wizard-clock-names">
                         <option
-                          v-for="step in flowStepOptions"
-                          :key="step.name"
-                          :value="step.name"
-                          :disabled="isFlowStepStartDisabled(step.name)"
-                        >
-                          {{ step.name }}
-                        </option>
-                      </select>
-                      <p v-else class="mt-1 font-semibold text-(--text-primary)">
-                        {{ flowStartStep }}
-                      </p>
+                          v-for="clock in commonClockNames"
+                          :key="clock"
+                          :value="clock"
+                        ></option>
+                      </datalist>
                     </div>
                     <div>
-                      <span
-                        class="block text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                        >End Step</span
+                      <label
+                        class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                        >{{ t('targetClockPeriod') }}
+                        <span class="text-red-500">*</span></label
                       >
-                      <p class="mt-1 font-semibold text-(--text-primary)">
-                        {{ flowEndStep }}
-                      </p>
+                      <input
+                        v-model.number="targetClockPeriod"
+                        :readonly="timingDefinesClock"
+                        :title="
+                          timingDefinesClock ? t('clockFromConstraints') : undefined
+                        "
+                        type="number"
+                        min="0"
+                        step="any"
+                        class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
+                      />
                     </div>
                     <div>
-                      <span
-                        class="block text-xs font-semibold tracking-wide text-(--text-secondary) uppercase"
-                        >Selected Steps</span
+                      <label
+                        class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                        for="workspace-max-fanout"
+                        >{{ t('maxFanout') }} <span class="text-red-500">*</span></label
                       >
-                      <p class="mt-1 font-semibold text-(--text-primary)">
-                        {{ runnableFlowSteps.length }}
+                      <input
+                        id="workspace-max-fanout"
+                        v-model.number="config.parameters.max_fanout"
+                        type="number"
+                        :min="CTS_MAX_FANOUT_RANGE[0]"
+                        :max="CTS_MAX_FANOUT_RANGE[1]"
+                        step="1"
+                        :aria-invalid="!isCtsMaxFanout(config.parameters.max_fanout)"
+                        aria-describedby="workspace-max-fanout-hint"
+                        class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
+                      />
+                      <p
+                        id="workspace-max-fanout-hint"
+                        class="mt-1 text-xs"
+                        :class="
+                          isCtsMaxFanout(config.parameters.max_fanout)
+                            ? 'text-(--text-secondary)'
+                            : 'text-red-500'
+                        "
+                      >
+                        {{
+                          t('maxFanoutHint', {
+                            min: CTS_MAX_FANOUT_RANGE[0],
+                            max: CTS_MAX_FANOUT_RANGE[1],
+                          })
+                        }}
                       </p>
                     </div>
                   </div>
 
-                  <p
-                    v-if="sourceContext"
-                    class="mb-5 rounded-lg border border-(--border-color) bg-(--bg-primary)/60 px-4 py-3 text-xs text-(--text-secondary)"
+                  <div
+                    class="rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-4"
                   >
-                    Cannot select steps before the source output. This workspace starts at
-                    {{ sourceContext.startStep || flowStartStep }} and reuses previous
-                    results from
-                    {{ sourceContext.workspaceName || sourceContext.workspaceId }}.
-                  </p>
-
-                  <p
-                    v-if="flowStepOptions.length === 0"
-                    class="rounded-lg border border-(--border-color) bg-(--bg-primary)/60 px-4 py-3 text-xs text-(--text-secondary)"
-                  >
-                    Flow steps are unavailable: the ECC runtime did not provide a flow
-                    definition. Check the runtime logs and reopen this wizard.
-                  </p>
-                  <div v-else class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     <div
-                      v-for="(step, index) in flowStepOptions"
-                      :key="step.name"
-                      class="relative"
+                      v-if="projectMpc"
+                      class="mb-4 rounded-lg border border-(--accent-color)/30 bg-(--accent-color)/8 px-3 py-2.5"
                     >
+                      <p class="text-xs font-semibold text-(--text-primary)">
+                        {{
+                          t('mpcCoreTemplate', {
+                            package: projectMpc.display_name,
+                            design: projectMpc.design.design_name,
+                          })
+                        }}
+                      </p>
+                    </div>
+                    <div class="mb-4 flex items-center justify-between gap-3">
+                      <h3 class="text-sm font-bold text-(--text-primary)">
+                        {{ t('dieArea') }}
+                      </h3>
                       <div
-                        :data-flow-step-card="step.name"
-                        class="flex h-full min-h-[104px] flex-col rounded-xl border p-4 transition-colors duration-200"
-                        :class="[
-                          isFlowStepLocked(step.name)
-                            ? 'cursor-not-allowed border-(--border-color)/60 bg-(--bg-secondary)/25 opacity-45'
-                            : isFlowStepBeforeStart(step.name)
-                              ? 'cursor-not-allowed border-(--border-color)/60 bg-(--bg-secondary)/25 opacity-45'
-                              : isFlowStepRunnable(step.name)
-                                ? 'cursor-pointer border-(--accent-color) bg-(--accent-color)/10'
-                                : 'cursor-pointer border-(--border-color) bg-(--bg-primary)/65 hover:border-(--accent-color)/45',
-                          !isFlowStepLocked(step.name) &&
-                          defaultSkippedFlowStepNames.has(step.name)
-                            ? 'border-dashed'
-                            : '',
-                        ]"
-                        @click="setFlowBoundary(step.name)"
+                        class="inline-flex rounded-lg border border-(--border-color) bg-(--bg-secondary)/40 p-1"
                       >
                         <button
                           type="button"
-                          class="flex w-full flex-1 cursor-pointer flex-col text-left disabled:cursor-not-allowed"
-                          :disabled="
-                            isFlowStepLocked(step.name) ||
-                            isFlowStepBeforeStart(step.name)
+                          class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors duration-200"
+                          :class="
+                            dieAreaMode === 'width_height'
+                              ? 'bg-(--accent-color) text-white'
+                              : 'text-(--text-secondary) hover:text-(--text-primary)'
                           "
+                          @click="dieAreaMode = 'width_height'"
                         >
-                          <span class="mb-3 flex items-center justify-between gap-3">
-                            <span class="flex min-w-0 items-center gap-2">
-                              <span
-                                class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs font-bold"
-                                :class="
-                                  isFlowStepRunnable(step.name)
-                                    ? 'border-(--accent-color) bg-(--accent-color) text-white'
-                                    : 'border-(--border-color) text-(--text-secondary)'
-                                "
-                              >
-                                <span>{{ index + 1 }}</span>
-                              </span>
-                              <span
-                                class="min-w-0 font-semibold break-words text-(--text-primary)"
-                                >{{ step.name }}</span
-                              >
-                            </span>
-                            <input
-                              type="checkbox"
-                              class="h-4 w-4 shrink-0 accent-(--accent-color)"
-                              :checked="isFlowStepRunnable(step.name)"
-                              readonly
-                              @click.prevent
-                            />
-                          </span>
-                          <span
-                            class="flex-1 text-xs leading-5 text-(--text-secondary)"
-                            >{{ step.description }}</span
-                          >
-                          <span
-                            v-if="isFlowStepLocked(step.name)"
-                            class="mt-2 text-[11px] font-semibold text-(--text-secondary)"
-                          >
-                            Reused from source
-                          </span>
-                          <span
-                            v-else-if="isFlowStepBeforeStart(step.name)"
-                            class="mt-2 text-[11px] font-semibold text-(--text-secondary)"
-                          >
-                            Before start
-                          </span>
-                          <span
-                            v-else-if="defaultSkippedFlowStepNames.has(step.name)"
-                            class="mt-2 text-[11px] font-semibold text-(--text-secondary)"
-                          >
-                            Skipped by default
-                          </span>
-                          <span
-                            v-else-if="skippableFlowStepNames.has(step.name)"
-                            class="mt-2 text-[11px] font-semibold text-(--text-secondary)"
-                          >
-                            Skippable
-                          </span>
+                          {{ t('widthHeight') }}
                         </button>
-
-                        <div
-                          v-if="
-                            sameFlowStepName(step.name, 'cts') &&
-                            isFlowStepRunnable(step.name)
+                        <button
+                          type="button"
+                          class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors duration-200"
+                          :class="
+                            dieAreaMode === 'utilization_margin'
+                              ? 'bg-(--accent-color) text-white'
+                              : 'text-(--text-secondary) hover:text-(--text-primary)'
                           "
-                          class="mt-4 border-t border-(--border-color)/70 pt-3"
-                          @click.stop
+                          @click="dieAreaMode = 'utilization_margin'"
                         >
-                          <label
-                            for="cts-clock-tree-visualization"
-                            class="flex cursor-pointer items-center gap-2.5"
-                          >
-                            <input
-                              id="cts-clock-tree-visualization"
-                              v-model="config.parameters.clock_tree"
-                              type="checkbox"
-                              class="h-4 w-4 shrink-0 accent-(--accent-color)"
-                            />
-                            <span class="text-xs font-semibold text-(--text-primary)"
-                              >Clock-tree visualization</span
-                            >
-                          </label>
-                        </div>
+                          {{ t('coreUtilization') }}
+                        </button>
+                      </div>
+                    </div>
 
-                        <div
-                          v-if="step.name === 'sta' && isFlowStepRunnable(step.name)"
-                          class="mt-4 border-t border-(--border-color)/70 pt-3"
-                          @click.stop
-                        >
+                    <template v-if="dieAreaMode === 'width_height'">
+                      <div class="grid gap-5 md:grid-cols-2">
+                        <div>
                           <label
-                            for="sta-max-parallel-corners"
-                            class="block text-xs font-semibold text-(--text-primary)"
+                            class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                            >{{ t('dieWidth') }}</label
                           >
-                            STA maximum parallel corners
-                          </label>
-                          <select
-                            v-if="staParallelCornerLimit !== null"
-                            id="sta-max-parallel-corners"
-                            v-model.number="config.parameters.sta_max_parallel_corners"
-                            class="mt-2 w-full cursor-pointer rounded-md border border-(--border-color) bg-(--bg-primary)/75 px-2 py-1.5 text-xs text-(--text-primary)"
-                          >
-                            <option
-                              v-for="count in staParallelCornerLimit"
-                              :key="count"
-                              :value="count"
-                            >
-                              {{ count }}
-                            </option>
-                          </select>
                           <input
-                            v-else
-                            id="sta-max-parallel-corners"
-                            v-model.number="config.parameters.sta_max_parallel_corners"
+                            v-model.number="config.parameters.die_width"
                             type="number"
                             min="1"
                             step="1"
-                            class="mt-2 w-full rounded-md border border-(--border-color) bg-(--bg-primary)/75 px-2 py-1.5 text-xs text-(--text-primary)"
+                            class="w-full rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
                           />
                         </div>
-
-                        <div
-                          v-if="
-                            step.name === 'macroPlacement' &&
-                            isFlowStepRunnable(step.name)
-                          "
-                          class="mt-4 border-t border-(--border-color)/70 pt-3"
-                          @click.stop
-                        >
-                          <label
-                            for="macro-manual-placement"
-                            class="flex cursor-pointer items-center gap-2.5"
-                          >
-                            <input
-                              id="macro-manual-placement"
-                              v-model="config.parameters.manual_macro_placement"
-                              type="checkbox"
-                              class="h-4 w-4 shrink-0 accent-(--accent-color)"
-                            />
-                            <span class="text-xs font-semibold text-(--text-primary)"
-                              >Manual macro placement</span
-                            >
-                          </label>
-                        </div>
-                      </div>
-                      <span
-                        v-if="index < flowStepOptions.length - 1 && (index + 1) % 4 !== 0"
-                        class="flow-step-connector"
-                        aria-hidden="true"
-                      >
-                        <span class="flow-step-connector-line"></span>
-                        <span class="flow-step-connector-dot"></span>
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div
-                v-else-if="currentStep === 5"
-                key="design-files"
-                class="mx-auto w-full max-w-5xl"
-              >
-                <header class="mb-7">
-                  <h2 class="text-2xl font-bold text-(--text-primary)">Design Files</h2>
-                  <p class="mt-2 text-sm text-(--text-secondary)">
-                    Inputs adapt to the first selected flow step. Constraints are imported
-                    here.
-                  </p>
-                </header>
-
-                <div
-                  class="grid min-h-[520px] overflow-hidden rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 lg:grid-cols-[240px_1fr]"
-                >
-                  <nav
-                    class="border-b border-(--border-color) bg-(--bg-primary)/60 p-3 lg:border-r lg:border-b-0"
-                  >
-                    <button
-                      v-for="item in designInputTypes"
-                      :key="item.key"
-                      type="button"
-                      class="mb-2 flex w-full cursor-pointer items-center justify-between rounded-lg border px-3 py-3 text-left transition-colors duration-200"
-                      :class="
-                        activeDesignInputType === item.key
-                          ? 'border-(--accent-color) bg-(--accent-color)/10'
-                          : 'border-transparent hover:border-(--border-color) hover:bg-(--bg-secondary)/60'
-                      "
-                      @click="activeDesignInputType = item.key"
-                    >
-                      <span>
-                        <span class="block text-sm font-semibold text-(--text-primary)">{{
-                          item.label
-                        }}</span>
-                        <span class="mt-1 block text-xs text-(--text-secondary)">{{
-                          item.required ? 'Required' : 'Optional'
-                        }}</span>
-                      </span>
-                      <i
-                        :class="[
-                          getDesignInputStatus(item.key)
-                            ? 'ri-checkbox-circle-fill text-green-500'
-                            : 'ri-circle-line text-(--text-secondary)',
-                        ]"
-                      ></i>
-                    </button>
-                  </nav>
-
-                  <div class="min-w-0 p-5">
-                    <div
-                      v-if="startsFromSynthesis"
-                      class="mb-5 rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-4"
-                    >
-                      <div class="flex items-start justify-between gap-4">
-                        <div class="min-w-0">
-                          <h4 class="text-sm font-semibold text-(--text-primary)">
-                            Design Source
-                          </h4>
-                          <p class="mt-1 text-xs text-(--text-secondary)">
-                            Reused from the project's imported RTL
-                            {{
-                              designSourceSummary?.filelistPath ? 'filelist' : 'files'
-                            }}.
-                          </p>
-                          <p
-                            v-if="designSourceSummary?.filelistPath"
-                            class="mt-2 truncate text-xs text-(--text-secondary)"
-                          >
-                            {{ designSourceSummary.filelistPath }}
-                          </p>
-                          <p
-                            v-else-if="designSourceSummary"
-                            class="mt-2 text-xs text-(--text-secondary)"
-                          >
-                            {{ designSourceSummary.rtlPaths.length }} RTL file{{
-                              designSourceSummary.rtlPaths.length === 1 ? '' : 's'
-                            }}
-                          </p>
-                          <p v-else class="mt-2 text-xs text-red-500">
-                            No design source available — complete the Import RTL step.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          class="shrink-0 cursor-pointer rounded-lg border border-(--border-color) px-3 py-1.5 text-xs font-semibold text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)/60"
-                          @click="jumpToStep(2)"
-                        >
-                          Change in Import RTL
-                        </button>
-                      </div>
-                    </div>
-
-                    <div
-                      class="rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-5"
-                    >
-                      <div class="mb-5 flex items-start justify-between gap-4">
                         <div>
-                          <h3 class="text-lg font-bold text-(--text-primary)">
-                            {{ activeDesignInput?.label }}
-                          </h3>
-                          <p class="mt-1 text-sm text-(--text-secondary)">
-                            {{ activeDesignInput?.description }}
-                          </p>
+                          <label
+                            class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                            >{{ t('dieHeight') }}</label
+                          >
+                          <input
+                            v-model.number="config.parameters.die_height"
+                            type="number"
+                            min="1"
+                            step="1"
+                            class="w-full rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
+                          />
                         </div>
-                        <span
-                          class="rounded-md border border-(--border-color) bg-(--bg-secondary)/55 px-2 py-1 text-xs font-semibold text-(--text-secondary)"
-                        >
-                          {{ activeDesignInput?.required ? 'Required' : 'Optional' }}
-                        </span>
                       </div>
 
-                      <div class="flex flex-col gap-3 md:flex-row">
-                        <input
-                          :value="getDesignInputPath(activeDesignInputType)"
-                          readonly
-                          type="text"
-                          :placeholder="
-                            isReconfiguringWorkspace && activeDesignInputType === 'sdc'
-                              ? 'Keep saved workspace timing constraints'
-                              : 'No file imported'
-                          "
-                          class="min-w-0 flex-1 rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none"
-                        />
-                        <button
-                          type="button"
-                          class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
-                          @click="importDesignInput(activeDesignInputType)"
-                        >
-                          <i class="ri-upload-2-line"></i>
+                      <div
+                        v-if="dieAreaMode === 'width_height' && projectMpc"
+                        class="mt-4 space-y-1 text-xs text-(--text-secondary)"
+                      >
+                        <p>
                           {{
-                            activeDesignInputType === 'sdc'
-                              ? 'Import Timing Constraints'
-                              : `Import ${activeDesignInput?.label || 'File'}`
+                            t('mpcDieAreaBounds', {
+                              min:
+                                mpcDieAreaValidation.constraint.minimumArea ??
+                                t('unspecifiedValue'),
+                              max:
+                                mpcDieAreaValidation.constraint.maximumArea ??
+                                t('unspecifiedValue'),
+                            })
                           }}
-                        </button>
+                        </p>
+                        <p v-if="mpcDieAreaValidation.area !== null">
+                          {{
+                            t('mpcCurrentDieArea', { area: mpcDieAreaValidation.area })
+                          }}
+                        </p>
+                        <p
+                          v-if="mpcDieAreaValidation.error"
+                          role="alert"
+                          class="font-medium text-red-600 dark:text-red-300"
+                        >
+                          {{ mpcDieAreaValidation.error }}
+                        </p>
                       </div>
-                      <p
-                        v-if="activeDesignInputType === 'sdc'"
-                        class="mt-3 text-xs text-(--text-secondary)"
-                      >
-                        {{
-                          isReconfiguringWorkspace && !sdcPath
-                            ? 'Using the timing constraints saved in this workspace.'
-                            : 'ECC timing input template (TOML).'
-                        }}
-                      </p>
-                      <pre
-                        v-if="
-                          activeDesignInputType === 'sdc' &&
-                          !sdcPath &&
-                          initialConfig?.savedPrimaryClocks
-                        "
-                        class="mt-2 overflow-auto text-xs"
-                        >{{ initialConfig.savedPrimaryClocks.trim() }}</pre
-                      >
-                      <p v-if="designFileError" class="mt-3 text-xs text-red-500">
-                        {{ designFileError }}
-                      </p>
+                    </template>
+
+                    <div v-else class="grid gap-5 md:grid-cols-2">
+                      <div>
+                        <label
+                          class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                          >{{ t('originCoreUtilization') }}</label
+                        >
+                        <input
+                          v-model.number="config.parameters.utilization"
+                          type="number"
+                          min="0.01"
+                          max="1"
+                          step="0.01"
+                          class="w-full rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
+                        />
+                      </div>
+                      <label class="block">
+                        <span class="mb-2 block text-sm font-semibold">{{
+                          t('coreMargin')
+                        }}</span>
+                        <input
+                          v-model.number="config.parameters.margin"
+                          type="number"
+                          min="0"
+                          step="any"
+                          class="w-full rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
+                        />
+                      </label>
                     </div>
+                    <p
+                      v-if="utilizationHint"
+                      class="mt-3 text-xs text-amber-700 dark:text-amber-300"
+                      aria-live="polite"
+                    >
+                      {{ utilizationHint }}
+                    </p>
+                    <p
+                      v-if="dieAreaMode === 'utilization_margin' && projectMpc"
+                      class="mt-4 text-xs text-(--text-secondary)"
+                    >
+                      {{ t('mpcBoundsAfterRun') }}
+                    </p>
                   </div>
                 </div>
-              </div>
-
-              <div
-                v-else-if="currentStep === 6"
-                key="pdk-config"
-                class="mx-auto flex min-h-full w-full max-w-5xl flex-col"
-              >
                 <header class="mb-4 shrink-0">
-                  <h2 class="text-xl font-bold text-(--text-primary)">PDK Config</h2>
+                  <h2 class="text-xl font-bold text-(--text-primary)">
+                    {{ t('pdkConfig') }}
+                  </h2>
                   <p class="mt-1 text-xs text-(--text-secondary)">
                     {{
                       isReconfiguringWorkspace
-                        ? 'This workspace keeps its saved PDK and resource selection.'
-                        : 'Select an imported PDK, then use ECC defaults or customize PDK resource files.'
+                        ? t('keepSavedPdk')
+                        : t('selectImportedPdk')
                     }}
                   </p>
                 </header>
@@ -955,7 +799,7 @@
                   >
                     <div class="mb-3 flex items-center justify-between gap-3">
                       <h3 class="text-sm font-bold text-(--text-primary)">
-                        Process Design Kit
+                        {{ t('processDesignKit') }}
                       </h3>
                       <button
                         type="button"
@@ -963,12 +807,33 @@
                         @click="handleImportPdk"
                       >
                         <i class="ri-add-line"></i>
-                        Import PDK
+                        {{ t('importPdk') }}
                       </button>
                     </div>
 
                     <div
-                      v-if="pdkOptions.length > 0"
+                      v-if="
+                        selectedPdk &&
+                        selectedPdk.id === autoSelectedPdkId &&
+                        pdkOptions.length === 1 &&
+                        !(canOverrideDeclaredProjectPdk && projectPdkMismatch)
+                      "
+                      class="inline-flex max-w-full items-center gap-2 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3 py-1 text-sm"
+                      :title="selectedPdk.path"
+                    >
+                      <i
+                        class="ri-checkbox-circle-line text-emerald-600"
+                        aria-hidden="true"
+                      ></i>
+                      <span class="truncate"
+                        >{{ selectedPdk.name
+                        }}{{
+                          selectedPdk.version ? ` · ${selectedPdk.version}` : ''
+                        }}</span
+                      >
+                    </div>
+                    <div
+                      v-else-if="pdkOptions.length > 0"
                       class="custom-scrollbar grid max-h-[220px] gap-2 overflow-y-auto pr-1 md:grid-cols-2"
                     >
                       <div
@@ -987,7 +852,7 @@
                           type="button"
                           class="block w-full text-left"
                           :disabled="!isPdkEligible(pdk)"
-                          :aria-pressed="selectedPdkId === pdk.id"
+                          :aria-pressed="selectedPdkId === pdk.id && !projectPdkMismatch"
                           @click="selectPdk(pdk, { userInitiated: true })"
                         >
                           <span class="mb-1 flex items-start justify-between gap-3">
@@ -1003,7 +868,9 @@
                               <span
                                 class="mt-1 ml-1 inline-block rounded-md bg-(--bg-secondary) px-2 py-0.5 text-xs text-(--text-secondary)"
                                 >{{
-                                  pdk.source === 'managed' ? 'Resource Manager' : 'Local'
+                                  pdk.source === 'managed'
+                                    ? t('resourceManager')
+                                    : t('local')
                                 }}</span
                               >
                               <span
@@ -1022,27 +889,40 @@
                               >
                                 {{
                                   pdk.readiness === 'missing'
-                                    ? 'Missing'
+                                    ? t('missing')
                                     : pdk.readiness === 'invalid'
-                                      ? 'Invalid'
-                                      : 'Unverified'
+                                      ? t('invalid')
+                                      : t('pdkUnverified')
                                 }}
                               </span>
                             </span>
                             <i
-                              v-if="selectedPdkId === pdk.id && isPdkEligible(pdk)"
+                              v-if="
+                                selectedPdkId === pdk.id &&
+                                isPdkEligible(pdk) &&
+                                !projectPdkMismatch
+                              "
                               class="ri-checkbox-circle-fill text-xl text-green-500"
                             ></i>
                             <i
-                              v-else-if="selectedPdkId === pdk.id"
+                              v-else-if="selectedPdkId === pdk.id && !isPdkEligible(pdk)"
                               class="ri-error-warning-fill text-xl text-red-500"
-                              aria-label="Selected PDK is invalid"
+                              :aria-label="t('selectedPdkInvalid')"
                             ></i>
                           </span>
                           <span
                             class="block truncate font-mono text-xs text-(--text-secondary)"
                             :title="pdk.path"
                             >{{ pdk.path }}</span
+                          >
+                          <span
+                            v-if="
+                              canOverrideDeclaredProjectPdk &&
+                              projectPdkMismatch &&
+                              isPdkEligible(pdk)
+                            "
+                            class="mt-2 block text-xs font-semibold text-(--accent-color)"
+                            >{{ t('useThisInstallation') }}</span
                           >
                         </button>
                         <span
@@ -1080,7 +960,9 @@
                             aria-hidden="true"
                           ></i>
                           {{
-                            validatingPdkId === pdk.id ? 'Checking...' : 'Re-check PDK'
+                            validatingPdkId === pdk.id
+                              ? t('checkingPdk')
+                              : t('recheckPdk')
                           }}
                         </button>
                         <button
@@ -1090,13 +972,13 @@
                           @click.stop="handleLocatePdk(pdk.id)"
                         >
                           <i class="ri-folder-open-line" aria-hidden="true"></i>
-                          Locate
+                          {{ t('locatePdk') }}
                         </button>
                         <button
                           v-if="pdk.source === 'imported' && selectedPdkId !== pdk.id"
                           type="button"
                           class="absolute top-3 right-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) opacity-0 transition-colors duration-200 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100"
-                          title="Remove PDK"
+                          :title="t('removePdk')"
                           @click.stop="handleRemovePdk(pdk.id)"
                         >
                           <i class="ri-delete-bin-line"></i>
@@ -1113,14 +995,16 @@
                       >
                         <i class="ri-database-2-line text-2xl"></i>
                       </div>
-                      <h4 class="font-semibold text-(--text-primary)">No PDK Imported</h4>
+                      <h4 class="font-semibold text-(--text-primary)">
+                        {{ t('noPdk') }}
+                      </h4>
                       <button
                         type="button"
                         class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
                         @click="handleImportPdk"
                       >
                         <i class="ri-folder-add-line"></i>
-                        Select PDK Directory
+                        {{ t('selectPdkDirectory') }}
                       </button>
                     </div>
                   </section>
@@ -1129,35 +1013,43 @@
                     class="rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-3"
                   >
                     <div class="mb-3 min-w-0 border-b border-(--border-color) pb-3">
-                      <h3 class="text-sm font-bold text-(--text-primary)">PDK Path</h3>
+                      <h3 class="text-sm font-bold text-(--text-primary)">
+                        {{ t('pdkPath') }}
+                      </h3>
                       <p class="mt-1 text-xs text-(--text-secondary)">
-                        {{ displayedPdkName || 'No PDK selected' }}
+                        {{ displayedPdkName || t('noPdkSelected') }}
                       </p>
                       <p
                         class="mt-1 font-mono text-xs break-all text-(--text-primary)"
                         :title="displayedPdkRoot"
                       >
-                        {{ displayedPdkRoot || 'No PDK path configured.' }}
+                        {{ displayedPdkRoot || t('noPdkPath') }}
                       </p>
                       <p
                         v-if="isOverridingDeclaredProjectPdk"
                         role="status"
                         class="mt-2 text-xs text-(--text-secondary)"
                       >
-                        Creating the workspace will update ecc.toml from
-                        {{ projectEccPdkConfig?.pdkRoot || projectEccPdkConfig?.pdkName }}
-                        to {{ displayedPdkRoot }}.
+                        {{
+                          t('pdkOverrideSummary', {
+                            previous:
+                              projectEccPdkConfig?.pdkRoot ||
+                              projectEccPdkConfig?.pdkName ||
+                              '',
+                            next: displayedPdkRoot,
+                          })
+                        }}
                       </p>
                       <div
                         v-if="projectPdkMismatch"
                         role="alert"
                         class="mt-2 text-xs text-amber-600"
                       >
-                        The PDK in ecc.toml does not match an available installation.
+                        {{ t('declaredPdkMismatch') }}
                         {{
                           canOverrideDeclaredProjectPdk
-                            ? 'Select an installed PDK or import the declared PDK to continue.'
-                            : 'Import the declared PDK to continue.'
+                            ? t('overrideOrImportPdk')
+                            : t('importPdkToContinue')
                         }}
                         <button
                           v-if="!isReconfiguringWorkspace && declaredProjectPdkRoot"
@@ -1169,8 +1061,8 @@
                         >
                           {{
                             isImportingDeclaredPdk
-                              ? 'Importing PDK...'
-                              : 'Import PDK from ecc.toml'
+                              ? t('importingPdk')
+                              : t('importPdkFromConfig')
                           }}
                         </button>
                       </div>
@@ -1188,12 +1080,10 @@
                       <div class="mb-2 flex items-start justify-between gap-4">
                         <div>
                           <h3 class="text-sm font-bold text-(--text-primary)">
-                            External PDK Paths
+                            {{ t('externalPdkPaths') }}
                           </h3>
                           <p class="mt-1 text-xs text-(--text-secondary)">
-                            Import macro LEF/lib pools outside the selected PDK (recorded
-                            in the project's ecc.toml). Their files join the Manual Config
-                            resource picker.
+                            {{ t('externalPdkPathsDescription') }}
                           </p>
                         </div>
                         <button
@@ -1203,20 +1093,20 @@
                           @click="handleAddExternalPdkPath"
                         >
                           <i class="ri-add-line mr-1"></i>
-                          Add External Path
+                          {{ t('addExternalPath') }}
                         </button>
                       </div>
                       <p
                         v-if="isLoadingProjectEccPdk"
                         class="text-xs text-(--text-secondary)"
                       >
-                        Loading project PDK paths...
+                        {{ t('loadingPdkPaths') }}
                       </p>
                       <p
                         v-else-if="externalPdkPaths.length === 0"
                         class="rounded-lg border border-dashed border-(--border-color) px-3 py-2 text-xs text-(--text-secondary)"
                       >
-                        No external PDK paths declared.
+                        {{ t('noExternalPdk') }}
                       </p>
                       <ul v-else class="grid gap-1.5">
                         <li
@@ -1232,7 +1122,7 @@
                           <button
                             type="button"
                             class="shrink-0 cursor-pointer rounded-md px-2 py-0.5 text-xs text-(--text-secondary) transition-colors duration-200 hover:text-red-500"
-                            title="Remove external PDK path"
+                            :title="t('removeExternalPdk')"
                             :disabled="isReconfiguringWorkspace"
                             @click="handleRemoveExternalPdkPath(path)"
                           >
@@ -1241,13 +1131,21 @@
                         </li>
                       </ul>
                     </section>
-
+                  </section>
+                  <details
+                    class="rounded-xl border border-(--border-color) p-3"
+                    :open="pdkConfigMode === 'manual'"
+                    data-testid="advanced-pdk"
+                  >
+                    <summary class="mb-3 cursor-pointer text-sm font-semibold">
+                      {{ t('advancedPdk') }}
+                    </summary>
                     <div class="mb-3">
-                      <h3 class="text-sm font-bold text-(--text-primary)">Config Mode</h3>
+                      <h3 class="text-sm font-bold text-(--text-primary)">
+                        {{ t('configMode') }}
+                      </h3>
                       <p class="mt-1 text-xs text-(--text-secondary)">
-                        Both modes require a readable PDK. Default Config uses ECC's known
-                        layout; Manual Config lets you choose resource files after the PDK
-                        passes validation.
+                        {{ t('configModeDescription') }}
                       </p>
                       <p
                         v-if="selectedPdk && !defaultConfigAvailable"
@@ -1293,7 +1191,7 @@
                         :disabled="isReconfiguringWorkspace || !defaultConfigAvailable"
                         :title="
                           defaultConfigAvailable
-                            ? 'Use ECC defaults for this PDK'
+                            ? t('useEccPdkDefaults')
                             : defaultConfigUnavailableReason
                         "
                         @click="pdkConfigMode = 'default'"
@@ -1310,12 +1208,12 @@
                           <i v-else class="ri-circle-line"></i>
                         </span>
                         <span>
-                          <span class="block text-sm font-bold text-(--text-primary)"
-                            >Default Config</span
-                          >
+                          <span class="block text-sm font-bold text-(--text-primary)">{{
+                            t('defaultConfig')
+                          }}</span>
                           <span
                             class="mt-1 block text-xs leading-5 text-(--text-secondary)"
-                            >Use ECC default PDK config for the selected PDK.</span
+                            >{{ t('useDefaultPdk') }}</span
                           >
                         </span>
                       </button>
@@ -1343,509 +1241,399 @@
                           <i v-else class="ri-circle-line"></i>
                         </span>
                         <span>
-                          <span class="block text-sm font-bold text-(--text-primary)"
-                            >Manual Config</span
-                          >
+                          <span class="block text-sm font-bold text-(--text-primary)">{{
+                            t('manualConfig')
+                          }}</span>
                           <span
                             class="mt-1 block text-xs leading-5 text-(--text-secondary)"
-                            >Customize Tech LEF, Cell LEF, and Liberty.</span
+                            >{{ t('customizePdkFiles') }}</span
                           >
                         </span>
                       </button>
                     </div>
-                  </section>
 
-                  <section
-                    class="flex min-h-[420px] flex-col rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-3"
-                  >
-                    <div class="mb-3 flex items-start justify-between gap-4">
-                      <div>
-                        <h3 class="text-sm font-bold text-(--text-primary)">
-                          {{
-                            pdkConfigMode === 'default'
-                              ? 'Effective PDK Resources'
-                              : 'Manual PDK Resources'
-                          }}
-                        </h3>
-                        <p class="mt-1 text-xs text-(--text-secondary)">
-                          {{
-                            pdkConfigMode === 'default'
-                              ? 'Files used for this workspace, including project overrides.'
-                              : 'Review each resource type, then update the selection when needed.'
-                          }}
-                        </p>
-                      </div>
-                      <span
-                        class="rounded-md bg-(--bg-primary)/70 px-2 py-1 text-xs text-(--text-secondary)"
-                      >
-                        {{ selectedPdkResourceCount }} selected
-                      </span>
-                    </div>
-                    <p
-                      v-if="
-                        pdkConfigMode === 'manual' &&
-                        activeManualPdkSelections.length === 0
-                      "
-                      class="mb-3 rounded-lg border border-amber-300/60 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-700"
+                    <section
+                      class="flex min-h-[420px] flex-col rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-3"
                     >
-                      <i class="ri-information-line mr-1" aria-hidden="true"></i>
-                      Use Select Files to choose Tech LEF, Cell LEF, and Liberty files
-                      from the selected PDK folder.
-                    </p>
-
-                    <div
-                      class="pdk-manual-resource-shell grid min-h-0 flex-1 gap-3 overflow-hidden xl:grid-cols-[200px_minmax(0,1fr)]"
-                    >
-                      <aside class="pdk-resource-category-list grid content-start gap-2">
-                        <button
-                          v-for="item in pdkWizardSteps"
-                          :key="item.key"
-                          type="button"
-                          class="flex cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-3 text-left transition-colors duration-200"
-                          :class="
-                            activePdkWizardStep === item.key
-                              ? 'border-(--accent-color) bg-(--accent-color)/10'
-                              : 'border-(--border-color) bg-(--bg-primary)/65 hover:border-(--accent-color)/40'
-                          "
-                          @click="activePdkWizardStep = item.key"
+                      <div class="mb-3 flex items-start justify-between gap-4">
+                        <div>
+                          <h3 class="text-sm font-bold text-(--text-primary)">
+                            {{
+                              pdkConfigMode === 'default'
+                                ? t('effectivePdkResources')
+                                : t('manualPdkResources')
+                            }}
+                          </h3>
+                          <p class="mt-1 text-xs text-(--text-secondary)">
+                            {{
+                              pdkConfigMode === 'default'
+                                ? t('effectivePdkFiles')
+                                : t('reviewPdkFiles')
+                            }}
+                          </p>
+                        </div>
+                        <span
+                          class="rounded-md bg-(--bg-primary)/70 px-2 py-1 text-xs text-(--text-secondary)"
                         >
-                          <span class="min-w-0">
-                            <span class="block text-sm font-bold text-(--text-primary)">{{
-                              item.title
-                            }}</span>
-                            <span
-                              class="mt-1 block text-xs leading-5 text-(--text-secondary)"
-                              >{{ item.description }}</span
-                            >
-                          </span>
-                          <span
-                            class="shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold"
+                          {{
+                            t('pdkResourcesSelectedCount', {
+                              count: selectedPdkResourceCount,
+                            })
+                          }}
+                        </span>
+                      </div>
+                      <p
+                        v-if="
+                          pdkConfigMode === 'manual' &&
+                          activeManualPdkSelections.length === 0
+                        "
+                        class="mb-3 rounded-lg border border-amber-300/60 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-700"
+                      >
+                        <i class="ri-information-line mr-1" aria-hidden="true"></i>
+                        {{ t('pdkFileInstructions') }}
+                      </p>
+
+                      <div
+                        class="pdk-manual-resource-shell grid min-h-0 flex-1 gap-3 overflow-hidden xl:grid-cols-[200px_minmax(0,1fr)]"
+                      >
+                        <aside
+                          class="pdk-resource-category-list grid content-start gap-2"
+                        >
+                          <button
+                            v-for="item in pdkWizardSteps"
+                            :key="item.key"
+                            type="button"
+                            class="flex cursor-pointer items-start justify-between gap-3 rounded-xl border px-3 py-3 text-left transition-colors duration-200"
                             :class="
                               activePdkWizardStep === item.key
-                                ? 'bg-(--accent-color) text-white'
-                                : 'bg-(--bg-secondary)/60 text-(--text-secondary)'
+                                ? 'border-(--accent-color) bg-(--accent-color)/10'
+                                : 'border-(--border-color) bg-(--bg-primary)/65 hover:border-(--accent-color)/40'
                             "
+                            @click="activePdkWizardStep = item.key"
                           >
-                            {{ displayedPdkSelections[item.key].length }}
-                          </span>
-                        </button>
-                      </aside>
+                            <span class="min-w-0">
+                              <span
+                                class="block text-sm font-bold text-(--text-primary)"
+                                >{{ item.title }}</span
+                              >
+                              <span
+                                class="mt-1 block text-xs leading-5 text-(--text-secondary)"
+                                >{{ item.description }}</span
+                              >
+                            </span>
+                            <span
+                              class="shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold"
+                              :class="
+                                activePdkWizardStep === item.key
+                                  ? 'bg-(--accent-color) text-white'
+                                  : 'bg-(--bg-secondary)/60 text-(--text-secondary)'
+                              "
+                            >
+                              {{ displayedPdkSelections[item.key].length }}
+                            </span>
+                          </button>
+                        </aside>
 
-                      <section
-                        class="pdk-resource-detail-panel flex min-h-0 flex-col rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-3"
+                        <section
+                          class="pdk-resource-detail-panel flex min-h-0 flex-col rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-3"
+                        >
+                          <header class="mb-3 flex items-start justify-between gap-4">
+                            <div class="min-w-0">
+                              <h4 class="text-sm font-bold text-(--text-primary)">
+                                {{ activePdkStep?.title }}
+                              </h4>
+                              <p class="mt-1 text-xs leading-5 text-(--text-secondary)">
+                                {{ activePdkStep?.description }}
+                              </p>
+                            </div>
+                            <button
+                              v-if="
+                                pdkConfigMode === 'manual' && !isReconfiguringWorkspace
+                              "
+                              type="button"
+                              class="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 px-3 text-xs font-semibold text-(--text-secondary) transition-colors duration-200 hover:border-(--accent-color)/45 hover:bg-(--accent-color)/10 hover:text-(--text-primary)"
+                              :title="
+                                t('selectPdkFiles', { kind: activePdkStep?.title ?? '' })
+                              "
+                              :aria-label="
+                                t('selectPdkFiles', { kind: activePdkStep?.title ?? '' })
+                              "
+                              @click="
+                                activePdkStep && openPdkResourcePicker(activePdkStep.key)
+                              "
+                            >
+                              <i
+                                class="ri-folder-open-line text-base"
+                                aria-hidden="true"
+                              ></i>
+                              {{ t('selectFiles') }}
+                            </button>
+                          </header>
+
+                          <div
+                            class="flex min-h-0 flex-1 flex-col rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-3"
+                          >
+                            <div class="mb-3 flex items-center justify-between gap-3">
+                              <div>
+                                <h5
+                                  class="text-xs font-bold tracking-wide text-(--text-secondary) uppercase"
+                                >
+                                  {{ t('selectedFiles') }}
+                                </h5>
+                              </div>
+                              <span
+                                class="rounded-md bg-(--bg-primary)/75 px-2 py-1 text-[11px] font-semibold text-(--text-secondary)"
+                              >
+                                {{ activeManualPdkSelections.length }}
+                              </span>
+                            </div>
+
+                            <div
+                              class="pdk-resource-selected-list custom-scrollbar min-h-0 flex-1 space-y-2 pr-1"
+                            >
+                              <p
+                                v-if="activeManualPdkSelections.length === 0"
+                                class="rounded-lg border border-dashed border-(--border-color) px-4 py-6 text-center text-xs text-(--text-secondary)"
+                              >
+                                {{ t('noFileSelected') }}
+                              </p>
+                              <div
+                                v-for="file in activeManualPdkSelections"
+                                :key="file"
+                                class="flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left"
+                                :title="file"
+                              >
+                                <i
+                                  class="ri-file-list-3-line mt-0.5 shrink-0 text-(--accent-color)"
+                                ></i>
+                                <span class="min-w-0">
+                                  <span
+                                    class="block truncate text-sm font-semibold text-(--text-primary)"
+                                  >
+                                    {{ displayPdkResourceName(file) }}
+                                  </span>
+                                  <span
+                                    class="mt-1 block font-mono text-[11px] leading-5 break-all text-(--text-secondary)"
+                                  >
+                                    {{ file }}
+                                  </span>
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </section>
+                      </div>
+                    </section>
+                  </details>
+                </div>
+                <details
+                  :open="!startsFromSynthesis"
+                  data-testid="advanced-design-files"
+                  class="rounded-xl border border-(--border-color) p-3"
+                >
+                  <summary class="mb-3 cursor-pointer text-sm font-semibold">
+                    {{ t('advancedDesignFiles') }}
+                  </summary>
+                  <div
+                    class="grid overflow-hidden rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 lg:grid-cols-[240px_1fr]"
+                  >
+                    <nav
+                      class="border-b border-(--border-color) bg-(--bg-primary)/60 p-3 lg:border-r lg:border-b-0"
+                    >
+                      <button
+                        v-for="item in designInputTypes"
+                        :key="item.key"
+                        type="button"
+                        class="mb-2 flex w-full cursor-pointer items-center justify-between rounded-lg border px-3 py-3 text-left transition-colors duration-200"
+                        :class="
+                          activeDesignInputType === item.key
+                            ? 'border-(--accent-color) bg-(--accent-color)/10'
+                            : 'border-transparent hover:border-(--border-color) hover:bg-(--bg-secondary)/60'
+                        "
+                        @click="activeDesignInputType = item.key"
                       >
-                        <header class="mb-3 flex items-start justify-between gap-4">
+                        <span>
+                          <span
+                            class="block text-sm font-semibold text-(--text-primary)"
+                            >{{ item.label }}</span
+                          >
+                          <span class="mt-1 block text-xs text-(--text-secondary)">{{
+                            item.required ? t('required') : t('optional')
+                          }}</span>
+                        </span>
+                        <i
+                          :class="[
+                            getDesignInputStatus(item.key)
+                              ? 'ri-checkbox-circle-fill text-green-500'
+                              : 'ri-circle-line text-(--text-secondary)',
+                          ]"
+                        ></i>
+                      </button>
+                    </nav>
+
+                    <div class="min-w-0 p-5">
+                      <div
+                        v-if="startsFromSynthesis"
+                        class="mb-5 rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-4"
+                      >
+                        <div class="flex items-start justify-between gap-4">
                           <div class="min-w-0">
-                            <h4 class="text-sm font-bold text-(--text-primary)">
-                              {{ activePdkStep?.title }}
+                            <h4 class="text-sm font-semibold text-(--text-primary)">
+                              {{ t('designSource') }}
                             </h4>
-                            <p class="mt-1 text-xs leading-5 text-(--text-secondary)">
-                              {{ activePdkStep?.description }}
+                            <p class="mt-1 text-xs text-(--text-secondary)">
+                              {{
+                                t(
+                                  designSourceSummary?.filelistPath
+                                    ? 'reusedRtlFilelist'
+                                    : 'reusedRtlFiles',
+                                )
+                              }}
+                            </p>
+                            <p
+                              v-if="designSourceSummary?.filelistPath"
+                              class="mt-2 truncate text-xs text-(--text-secondary)"
+                            >
+                              {{ designSourceSummary.filelistPath }}
+                            </p>
+                            <p
+                              v-else-if="designSourceSummary"
+                              class="mt-2 text-xs text-(--text-secondary)"
+                            >
+                              {{
+                                t('rtlSourceCount', {
+                                  count: designSourceSummary.rtlPaths.length,
+                                })
+                              }}
+                            </p>
+                            <p v-else class="mt-2 text-xs text-red-500">
+                              {{ t('noDesignSource') }}
                             </p>
                           </div>
                           <button
-                            v-if="pdkConfigMode === 'manual' && !isReconfiguringWorkspace"
                             type="button"
-                            class="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 px-3 text-xs font-semibold text-(--text-secondary) transition-colors duration-200 hover:border-(--accent-color)/45 hover:bg-(--accent-color)/10 hover:text-(--text-primary)"
-                            :title="`Select Files for ${activePdkStep?.title}`"
-                            :aria-label="`Select Files for ${activePdkStep?.title}`"
-                            @click="
-                              activePdkStep && openPdkResourcePicker(activePdkStep.key)
-                            "
+                            class="shrink-0 cursor-pointer rounded-lg border border-(--border-color) px-3 py-1.5 text-xs font-semibold text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)/60"
+                            @click="jumpToStep(1)"
                           >
-                            <i
-                              class="ri-folder-open-line text-base"
-                              aria-hidden="true"
-                            ></i>
-                            Select Files
+                            {{ t('changeImportedRtl') }}
                           </button>
-                        </header>
+                        </div>
+                      </div>
 
-                        <div
-                          class="flex min-h-0 flex-1 flex-col rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-3"
-                        >
-                          <div class="mb-3 flex items-center justify-between gap-3">
-                            <div>
-                              <h5
-                                class="text-xs font-bold tracking-wide text-(--text-secondary) uppercase"
-                              >
-                                Selected Files
-                              </h5>
-                            </div>
-                            <span
-                              class="rounded-md bg-(--bg-primary)/75 px-2 py-1 text-[11px] font-semibold text-(--text-secondary)"
-                            >
-                              {{ activeManualPdkSelections.length }}
-                            </span>
-                          </div>
-
-                          <div
-                            class="pdk-resource-selected-list custom-scrollbar min-h-0 flex-1 space-y-2 pr-1"
-                          >
-                            <p
-                              v-if="activeManualPdkSelections.length === 0"
-                              class="rounded-lg border border-dashed border-(--border-color) px-4 py-6 text-center text-xs text-(--text-secondary)"
-                            >
-                              No file selected.
+                      <div
+                        class="rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-5"
+                      >
+                        <div class="mb-5 flex items-start justify-between gap-4">
+                          <div>
+                            <h3 class="text-lg font-bold text-(--text-primary)">
+                              {{ activeDesignInput?.label }}
+                            </h3>
+                            <p class="mt-1 text-sm text-(--text-secondary)">
+                              {{ activeDesignInput?.description }}
                             </p>
-                            <div
-                              v-for="file in activeManualPdkSelections"
-                              :key="file"
-                              class="flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left"
-                              :title="file"
-                            >
-                              <i
-                                class="ri-file-list-3-line mt-0.5 shrink-0 text-(--accent-color)"
-                              ></i>
-                              <span class="min-w-0">
-                                <span
-                                  class="block truncate text-sm font-semibold text-(--text-primary)"
-                                >
-                                  {{ displayPdkResourceName(file) }}
-                                </span>
-                                <span
-                                  class="mt-1 block font-mono text-[11px] leading-5 break-all text-(--text-secondary)"
-                                >
-                                  {{ file }}
-                                </span>
-                              </span>
-                            </div>
                           </div>
-                        </div>
-                      </section>
-                    </div>
-                  </section>
-                </div>
-              </div>
-
-              <div
-                v-else-if="currentStep === 7"
-                key="spec-setting"
-                class="mx-auto w-full max-w-4xl"
-              >
-                <header class="mb-7">
-                  <h2 class="text-2xl font-bold text-(--text-primary)">Spec Setting</h2>
-                  <p class="mt-2 text-sm text-(--text-secondary)">
-                    These values are saved into the workspace home params.toml.
-                  </p>
-                </header>
-
-                <p
-                  v-if="isLoadingProjectManifest"
-                  class="mb-5 text-sm text-(--text-secondary)"
-                >
-                  Loading project constraints...
-                </p>
-
-                <div
-                  class="space-y-5 rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-5"
-                >
-                  <div class="grid gap-5 md:grid-cols-2">
-                    <div>
-                      <label
-                        class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Design Name <span class="text-red-500">*</span></label
-                      >
-                      <input
-                        v-model="config.parameters.design"
-                        type="text"
-                        placeholder="gcd"
-                        :readonly="projectDesignName !== ''"
-                        class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
-                        @input="!projectDesignName && (designNameTouched = true)"
-                      />
-                    </div>
-                    <TopModuleField
-                      :model-value="
-                        topModuleIsReadOnly
-                          ? committedTopModule
-                          : String(config.parameters.top_module ?? '')
-                      "
-                      :allow-free-text="topModuleAllowsFreeText"
-                      :candidates="topModuleCandidates"
-                      :message="topModuleFieldMessage"
-                      :readonly-input="topModuleIsReadOnly"
-                      :suggested="topModuleSuggested"
-                      @update:model-value="config.parameters.top_module = $event"
-                      @pick="onTopModulePicked"
-                    />
-                    <div>
-                      <label
-                        class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Clock Signal Name <span class="text-red-500">*</span></label
-                      >
-                      <input
-                        v-model="config.parameters.clock"
-                        :readonly="timingDefinesClock"
-                        type="text"
-                        placeholder="clk"
-                        class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >Frequency max [MHz] <span class="text-red-500">*</span></label
-                      >
-                      <input
-                        v-model.number="config.parameters.frequency_max"
-                        :readonly="timingDefinesClock"
-                        :title="
-                          timingDefinesClock
-                            ? 'Set the clock period in Design Files → Timing Constraints.'
-                            : undefined
-                        "
-                        type="number"
-                        min="1"
-                        step="1"
-                        class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        for="workspace-max-fanout"
-                        >Max Fanout <span class="text-red-500">*</span></label
-                      >
-                      <input
-                        id="workspace-max-fanout"
-                        v-model.number="config.parameters.max_fanout"
-                        type="number"
-                        :min="CTS_MAX_FANOUT_RANGE[0]"
-                        :max="CTS_MAX_FANOUT_RANGE[1]"
-                        step="1"
-                        :aria-invalid="!isCtsMaxFanout(config.parameters.max_fanout)"
-                        aria-describedby="workspace-max-fanout-hint"
-                        class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
-                      />
-                      <p
-                        id="workspace-max-fanout-hint"
-                        class="mt-1 text-xs"
-                        :class="
-                          isCtsMaxFanout(config.parameters.max_fanout)
-                            ? 'text-(--text-secondary)'
-                            : 'text-red-500'
-                        "
-                      >
-                        Integer from {{ CTS_MAX_FANOUT_RANGE[0] }} to
-                        {{ CTS_MAX_FANOUT_RANGE[1] }}.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div
-                    class="rounded-xl border border-(--border-color) bg-(--bg-primary)/65 p-4"
-                  >
-                    <div
-                      v-if="projectMpc"
-                      class="mb-4 rounded-lg border border-(--accent-color)/30 bg-(--accent-color)/8 px-3 py-2.5"
-                    >
-                      <p class="text-xs font-semibold text-(--text-primary)">
-                        MPC core template: {{ projectMpc.display_name }} /
-                        {{ projectMpc.design.design_name }}
-                      </p>
-                    </div>
-                    <div class="mb-4 flex items-center justify-between gap-3">
-                      <h3 class="text-sm font-bold text-(--text-primary)">Die Area</h3>
-                      <div
-                        class="inline-flex rounded-lg border border-(--border-color) bg-(--bg-secondary)/40 p-1"
-                      >
-                        <button
-                          type="button"
-                          class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors duration-200"
-                          :class="
-                            dieAreaMode === 'width_height'
-                              ? 'bg-(--accent-color) text-white'
-                              : 'text-(--text-secondary) hover:text-(--text-primary)'
-                          "
-                          @click="dieAreaMode = 'width_height'"
-                        >
-                          Width / Height
-                        </button>
-                        <button
-                          type="button"
-                          class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors duration-200"
-                          :class="
-                            dieAreaMode === 'utilization_margin'
-                              ? 'bg-(--accent-color) text-white'
-                              : 'text-(--text-secondary) hover:text-(--text-primary)'
-                          "
-                          @click="dieAreaMode = 'utilization_margin'"
-                        >
-                          Core Utilization
-                        </button>
-                      </div>
-                    </div>
-
-                    <template v-if="dieAreaMode === 'width_height'">
-                      <div class="grid gap-5 md:grid-cols-2">
-                        <div>
-                          <label
-                            class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                            >Width</label
+                          <span
+                            class="rounded-md border border-(--border-color) bg-(--bg-secondary)/55 px-2 py-1 text-xs font-semibold text-(--text-secondary)"
                           >
-                          <input
-                            v-model.number="config.parameters.die_width"
-                            type="number"
-                            min="1"
-                            step="1"
-                            class="w-full rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
-                          />
+                            {{
+                              activeDesignInput?.required ? t('required') : t('optional')
+                            }}
+                          </span>
                         </div>
-                        <div>
-                          <label
-                            class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                            >Height</label
-                          >
-                          <input
-                            v-model.number="config.parameters.die_height"
-                            type="number"
-                            min="1"
-                            step="1"
-                            class="w-full rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
-                          />
-                        </div>
-                      </div>
 
-                      <div
-                        v-if="dieAreaMode === 'width_height' && projectMpc"
-                        class="mt-4 space-y-1 text-xs text-(--text-secondary)"
-                      >
-                        <p>
-                          MPC die-area bounds: min
-                          {{
-                            mpcDieAreaValidation.constraint.minimumArea ??
-                            'not specified'
-                          }}, max
-                          {{
-                            mpcDieAreaValidation.constraint.maximumArea ??
-                            'not specified'
-                          }}.
-                        </p>
-                        <p v-if="mpcDieAreaValidation.area !== null">
-                          Current die area: {{ mpcDieAreaValidation.area }}.
-                        </p>
+                        <div class="flex flex-col gap-3 md:flex-row">
+                          <input
+                            :value="getDesignInputPath(activeDesignInputType)"
+                            readonly
+                            type="text"
+                            :placeholder="
+                              isReconfiguringWorkspace && activeDesignInputType === 'sdc'
+                                ? t('keepWorkspaceTiming')
+                                : t('noFileImported')
+                            "
+                            class="min-w-0 flex-1 rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none"
+                          />
+                          <button
+                            type="button"
+                            class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
+                            @click="importDesignInput(activeDesignInputType)"
+                          >
+                            <i class="ri-upload-2-line"></i>
+                            {{
+                              activeDesignInputType === 'sdc'
+                                ? t('importTiming')
+                                : t('importDesignFile', {
+                                    kind: activeDesignInput?.label || t('genericFile'),
+                                  })
+                            }}
+                          </button>
+                        </div>
                         <p
-                          v-if="mpcDieAreaValidation.error"
-                          role="alert"
-                          class="font-medium text-red-600 dark:text-red-300"
+                          v-if="activeDesignInputType === 'sdc'"
+                          class="mt-3 text-xs text-(--text-secondary)"
                         >
-                          {{ mpcDieAreaValidation.error }}
+                          {{
+                            isReconfiguringWorkspace && !sdcPath
+                              ? t('savedTimingDescription')
+                              : t('timingTemplate')
+                          }}
+                        </p>
+                        <pre
+                          v-if="
+                            activeDesignInputType === 'sdc' &&
+                            !sdcPath &&
+                            initialConfig?.savedPrimaryClocks
+                          "
+                          class="mt-2 overflow-auto text-xs"
+                          >{{ initialConfig.savedPrimaryClocks.trim() }}</pre
+                        >
+                        <p v-if="designFileError" class="mt-3 text-xs text-red-500">
+                          {{ designFileError }}
                         </p>
                       </div>
-                    </template>
-
-                    <div v-else>
-                      <div>
-                        <label
-                          class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                          >Origin Core Utilization</label
-                        >
-                        <input
-                          v-model.number="config.parameters.utilization"
-                          type="number"
-                          min="0.01"
-                          max="1"
-                          step="0.01"
-                          class="w-full rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
-                        />
-                      </div>
                     </div>
-                    <p
-                      v-if="dieAreaMode === 'utilization_margin' && projectMpc"
-                      class="mt-4 text-xs text-(--text-secondary)"
-                    >
-                      MPC die-area bounds are checked after the flow runs for this mode.
-                    </p>
                   </div>
-                </div>
-
-                <section
-                  v-if="createCheckState !== 'idle'"
-                  class="mt-5 space-y-3 rounded-xl border border-(--border-color) bg-(--bg-secondary)/20 p-5 text-sm"
-                  data-testid="workspace-create-check"
-                  aria-live="polite"
-                >
-                  <h3 class="font-semibold text-(--text-primary)">
-                    ECC pre-creation check
-                  </h3>
-                  <p
-                    v-if="createCheckState === 'checking'"
-                    class="text-(--text-secondary)"
-                  >
-                    <i class="ri-loader-4-line mr-1 animate-spin" aria-hidden="true"></i>
-                    Running Create's ECC commands on a temporary copy of the Project...
-                  </p>
-                  <p
-                    v-else-if="createCheckState === 'failed'"
-                    class="text-xs text-(--text-secondary)"
-                  >
-                    <i class="ri-information-line mr-1" aria-hidden="true"></i>
-                    ECC could not check this Workspace now. Create still runs every ECC
-                    check.
-                  </p>
-                  <p
-                    v-else-if="createCheck?.availability === 'unavailable'"
-                    class="text-xs text-(--text-secondary)"
-                    data-testid="workspace-create-check-unavailable"
-                  >
-                    <i class="ri-information-line mr-1" aria-hidden="true"></i>
-                    {{
-                      createCheck.reason ||
-                      'ECC checks this Workspace when it is created.'
-                    }}
-                  </p>
-                  <template v-else-if="createCheck">
-                    <ul v-if="createErrors.length" class="space-y-2">
-                      <li
-                        v-for="(issue, index) in createErrors"
-                        :key="`error-${index}`"
-                        class="rounded-lg border border-red-300/60 bg-red-500/5 px-3 py-2 text-xs leading-5 text-red-600"
-                        data-testid="workspace-create-check-error"
-                      >
-                        <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
-                        <span class="font-semibold">{{ issue.code }}</span>
-                        <span v-if="issueReason(issue)">: {{ issueReason(issue) }}</span>
-                        <span class="block text-(--text-secondary)"
-                          >ecc {{ issue.path }}</span
-                        >
-                      </li>
-                    </ul>
-                    <ul v-if="createWarnings.length" class="space-y-2">
-                      <li
-                        v-for="(issue, index) in createWarnings"
-                        :key="`warning-${index}`"
-                        class="rounded-lg border border-amber-300/60 bg-amber-500/5 px-3 py-2 text-xs leading-5 text-amber-700"
-                        data-testid="workspace-create-check-warning"
-                      >
-                        <i class="ri-alert-line mr-1" aria-hidden="true"></i>
-                        <span class="font-semibold">{{ issue.code }}</span>
-                        <span v-if="issueReason(issue)">: {{ issueReason(issue) }}</span>
-                        <span class="block text-(--text-secondary)"
-                          >ecc {{ issue.path }}</span
-                        >
-                      </li>
-                    </ul>
-                    <p
-                      v-if="!createErrors.length && !createWarnings.length"
-                      class="text-xs text-green-600"
-                    >
-                      <i class="ri-checkbox-circle-fill mr-1" aria-hidden="true"></i>
-                      ECC found no problems with this Workspace.
-                    </p>
-                    <p
-                      v-if="createCheck.plan"
-                      class="text-xs text-(--text-secondary)"
-                      data-testid="workspace-create-check-plan"
-                    >
-                      ECC steps: {{ createCheck.plan.steps.join(' → ') }}
-                    </p>
-                    <p class="text-xs text-(--text-secondary)">
-                      Checked by running Create's ECC commands on a temporary copy of the
-                      Project; the Project itself was not changed.
-                    </p>
-                  </template>
-                </section>
+                </details>
+              </div>
+              <div
+                v-else-if="currentStep === 3"
+                key="flow-create"
+                class="mx-auto w-full max-w-5xl space-y-6"
+              >
+                <WizardFlowScopeStep
+                  v-model:flow-end-step="flowEndStep"
+                  v-model:step-subprocess="stepSubprocess"
+                  v-model:capture-replay="config.parameters.replay_enabled"
+                  v-model:clock-tree="config.parameters.clock_tree"
+                  v-model:parallel-corners="config.parameters.sta_max_parallel_corners"
+                  v-model:manual-macro-placement="
+                    config.parameters.manual_macro_placement
+                  "
+                  v-model:open-step-configuration="openStepConfiguration"
+                  :flow-scope="flowScope"
+                  :quick-prototype-available="quickPrototypeAvailable"
+                  :supports-workspace-execution="supportsWorkspaceExecution"
+                  :source-context="sourceContext"
+                  :can-choose-flow-start-step="canChooseFlowStartStep"
+                  :flow-start-step="flowStartStep"
+                  :flow-start-index="flowStartIndex"
+                  :steps="flowScopeSteps"
+                  :runnable-step-count="runnableFlowSteps.length"
+                  :sta-parallel-corner-limit="staParallelCornerLimit"
+                  :creation-summary="creationSummary"
+                  :is-reconfiguring-workspace="isReconfiguringWorkspace"
+                  :design-and-pdk-ready="projectAndInputsReady && designAndPdkReady"
+                  @scope="selectFlowScope"
+                  @start="selectFlowStartStep"
+                  @boundary="setFlowBoundary"
+                  @review="jumpToStep(projectAndInputsReady ? 2 : 1)"
+                />
+                <WizardCreateCheck
+                  :create-check="createCheck"
+                  :create-check-state="createCheckState"
+                  :create-errors="createErrors"
+                  :create-warnings="createWarnings"
+                />
               </div>
             </Transition>
           </section>
@@ -1861,18 +1649,20 @@
                 @click="prevStep"
               >
                 <i class="ri-arrow-left-line"></i>
-                Back
+                {{ t('back') }}
               </button>
               <p
-                v-if="currentStep === 6 && !canProceed && stepFiveBlockedReason"
+                v-if="currentStep === 2 && !pdkReady && pdkBlockedReason"
                 class="text-xs leading-5 text-(--error-color)"
                 role="status"
               >
                 <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
-                {{ stepFiveBlockedReason }}
+                {{ pdkBlockedReason }}
               </p>
               <p
-                v-else-if="currentStep === 7 && topModuleReturnToDesignFiles"
+                v-else-if="
+                  currentStep === 2 && topModuleReturnToDesignFiles && startsFromSynthesis
+                "
                 class="text-xs leading-5 text-(--error-color)"
                 role="status"
               >
@@ -1882,20 +1672,30 @@
             </div>
 
             <div class="flex shrink-0 items-center gap-3">
+              <span
+                v-if="currentStep === 1 && mpcTemplatePending"
+                role="status"
+                class="text-xs text-(--text-secondary)"
+              >
+                <i class="ri-loader-4-line animate-spin" aria-hidden="true"></i>
+                {{ t('loadingMpcTemplate') }}
+              </span>
               <button
                 type="button"
                 class="cursor-pointer rounded-lg px-4 py-2.5 text-sm font-semibold text-(--text-secondary) transition-colors duration-200 hover:bg-(--bg-secondary)/55 hover:text-(--text-primary)"
                 @click="closeWizard"
               >
-                Cancel
+                {{ t('cancel') }}
               </button>
               <button
-                v-if="currentStep === 7 && topModuleReturnToDesignFiles"
+                v-if="
+                  currentStep === 2 && topModuleReturnToDesignFiles && startsFromSynthesis
+                "
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
-                @click="jumpToStep(topModuleReturnTargetStep)"
+                @click="jumpToStep(1)"
               >
-                Return to {{ startsFromSynthesis ? 'Import RTL' : 'Design Files' }}
+                {{ t('returnToRtl') }}
                 <i class="ri-arrow-left-line"></i>
               </button>
               <button
@@ -1903,12 +1703,11 @@
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 :disabled="!canProceed"
-                :title="
-                  currentStep === 6 && !canProceed ? stepFiveBlockedReason : undefined
-                "
+                :title="currentStep === 2 && !canProceed ? pdkBlockedReason : undefined"
+                data-testid="workspace-wizard-continue"
                 @click="nextStep"
               >
-                Continue
+                {{ t('continue') }}
                 <i class="ri-arrow-right-line"></i>
               </button>
               <button
@@ -1916,21 +1715,20 @@
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-bold text-white transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 :disabled="!canProceed || isCreating || createBlocked"
-                :title="
-                  createBlocked
-                    ? 'Fix the problems ECC reported before creating.'
-                    : undefined
-                "
+                :title="createBlocked ? t('eccReportedProblems') : undefined"
+                data-testid="workspace-wizard-create"
                 @click="createWorkspace"
               >
                 <i v-if="isCreating" class="ri-loader-4-line animate-spin"></i>
                 <i v-else class="ri-rocket-line"></i>
                 {{
                   isReconfiguringWorkspace
-                    ? 'Rebuild Workspace'
+                    ? t('rebuildWorkspace')
                     : isCreating
-                      ? 'Creating Workspace...'
-                      : 'Create Workspace'
+                      ? t('creatingWorkspace')
+                      : projectContext.mode === 'create' && !standaloneWorkspace
+                        ? t('createProject')
+                        : t('createWorkspace')
                 }}
               </button>
             </div>
@@ -1960,6 +1758,22 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from '@/i18n'
+import {
+  clockFrequencyMhz,
+  clockPeriodNs,
+  commonClockNames,
+  flowStepsBetween,
+  initialFlowScope,
+  presetFlowRange,
+  workspaceUtilizationHint,
+  type WorkspaceFlowScope,
+} from './wizard/wizardFlowPresets'
+import {
+  buildWizardSummary,
+  wizardCanProceed,
+  workspaceSpecsReady,
+} from './wizard/wizardSummary'
 import type { Project, WorkspaceConfig } from '../types'
 import { usePdkManager } from '../composables/usePdkManager'
 import { useWorkspace } from '../composables/useWorkspace'
@@ -1983,8 +1797,11 @@ import {
   type ProjectManifestMpc,
 } from '@ecos-studio/shared'
 import PdkResourcePickerDialog from './PdkResourcePickerDialog.vue'
-import WorkspaceExecutionSettings from './WorkspaceExecutionSettings.vue'
+import WizardCreateCheck from './wizard/WizardCreateCheck.vue'
+import WizardFlowScopeStep from './wizard/WizardFlowScopeStep.vue'
+import WizardStepIndicator from './wizard/WizardStepIndicator.vue'
 import RtlImportStep from './RtlImportStep.vue'
+import WorkspaceMpcSelection from './WorkspaceMpcSelection.vue'
 import TopModuleField from './TopModuleField.vue'
 import {
   canSubmitTopModule,
@@ -1997,7 +1814,7 @@ import { toDesktopBridgeData } from '@/api/desktopPayload'
 
 interface Emits {
   (e: 'close'): void
-  (e: 'create', config: WorkspaceConfig): void
+  (e: 'create', config: WorkspaceConfig, openStepConfig: boolean): void
   (e: 'select-frontend-project', config: WorkspaceWizardInitialConfig): void
 }
 
@@ -2093,9 +1910,16 @@ interface SourceContext {
   startStep?: string
 }
 
+const { t } = useI18n()
 const emit = defineEmits<Emits>()
 const props = defineProps<Props>()
-const wizardTitle = computed(() => props.title || 'New Workspace')
+const wizardTitle = computed(() =>
+  props.title === 'Update Workspace'
+    ? t('updateWorkspace')
+    : props.title === 'New Workspace' || !props.title
+      ? t('newWorkspace')
+      : props.title,
+)
 const standaloneWorkspace = computed(() =>
   Boolean(props.initialConfig?.standaloneWorkspace),
 )
@@ -2117,6 +1941,8 @@ onBeforeUnmount(() => {
 })
 
 const currentStep = ref(1)
+const openStepConfiguration = ref(false)
+const clockNameEdited = ref(false)
 const highestStep = ref(1)
 const isWizardMaximized = ref(false)
 const isCreating = ref(false)
@@ -2255,18 +2081,56 @@ const dieAreaMode = ref<DieAreaMode>(
   normalizeDieAreaMode(props.initialConfig?.parameters?.die_area_mode),
 )
 
-const steps = [
-  {
-    id: 1,
-    title: standaloneWorkspace.value ? 'Workspace Setup' : 'Project Setup',
-  },
-  { id: 2, title: 'Import RTL' },
-  { id: 3, title: 'Basic Info' },
-  { id: 4, title: 'Flow Setup' },
-  { id: 5, title: 'Design Files' },
-  { id: 6, title: 'PDK Config' },
-  { id: 7, title: 'Spec Setting' },
-]
+const steps = computed(() => [
+  { id: 1, title: t(startsFromSynthesis.value ? 'projectAndRtl' : 'projectAndInputs') },
+  { id: 2, title: t('designAndPdk') },
+  { id: 3, title: t('flowAndCreate') },
+])
+
+const flowScope = ref<WorkspaceFlowScope>(
+  initialFlowScope(
+    flowStartStep.value,
+    flowEndStep.value,
+    Boolean(props.initialConfig?.source_context),
+  ),
+)
+const flowStepNames = computed(() => flowStepOptions.value.map((step) => step.name))
+const rtlEntryStage = computed(() =>
+  flowStepNames.value.find((name) => sameFlowStepName(name, 'synthesis')),
+)
+const postSynthesisEntryStages = computed(() =>
+  flowStepNames.value.filter(
+    (name) => name !== rtlEntryStage.value && !isFlowStepStartDisabled(name),
+  ),
+)
+const quickPrototypeAvailable = computed(() => Boolean(resolvePreset('quick')))
+
+function resolvePreset(scope: 'full' | 'quick') {
+  if (
+    scope === 'quick' &&
+    flowStepNames.value.some(
+      (name) => sameFlowStepName(name, 'route') && isFlowStepLocked(name),
+    )
+  )
+    return null
+  return presetFlowRange(
+    scope,
+    flowStepNames.value,
+    flowStartStep.value,
+    isFlowStepStartDisabled,
+    canChooseFlowStartStep.value,
+  )
+}
+
+function selectFlowScope(scope: WorkspaceFlowScope) {
+  if (scope !== 'custom') {
+    const range = resolvePreset(scope)
+    if (!range) return
+    if (canChooseFlowStartStep.value) applyFlowStartStep(range.start)
+    flowEndStep.value = range.end
+  }
+  flowScope.value = scope
+}
 
 const discoveredFlowDefinition = computed<Record<string, unknown> | null>(() => {
   const definitions = workspaceCreationModel.value?.discovery.flowDefinitions
@@ -2336,26 +2200,28 @@ watch(workspaceCreationModel, (model) => {
 })
 
 function flowStepDescription(stepId: string): string {
-  return `${getStepMetadata(stepId)?.label ?? stepId} step.`
+  return t('wizardFlowStepDescription', {
+    step: getStepMetadata(stepId)?.label ?? stepId,
+  })
 }
 
-const pdkWizardSteps: PdkWizardStep[] = [
+const pdkWizardSteps = computed<PdkWizardStep[]>(() => [
   {
     key: 'tech_lef',
     title: 'Tech LEF',
-    description: 'Technology LEF files used by the flow.',
+    description: t('techLefDescription'),
   },
   {
     key: 'cell_lef',
     title: 'Cell LEF',
-    description: 'Cell LEF files selected from the PDK.',
+    description: t('cellLefDescription'),
   },
   {
     key: 'liberty',
     title: 'Liberty',
-    description: 'Timing library files selected from the PDK.',
+    description: t('libertyDescription'),
   },
-]
+])
 
 const projectContext = ref<ProjectContext>(
   createInitialProjectContext(props.initialConfig),
@@ -2373,7 +2239,9 @@ const supportsWorkspaceExecution = computed(
 const projectDesignName = ref(
   String(props.initialConfig?.parameters?.design ?? '').trim(),
 )
-const projectMpc = ref<ProjectManifestMpc | null>(null)
+const initialMpc =
+  props.initialConfig?.mpc ?? props.initialConfig?.source_config?.mpc ?? null
+const projectMpc = ref<ProjectManifestMpc | null>(initialMpc)
 const projectPresetParameters = ref<Record<string, unknown>>({})
 const staParallelCornerLimit = computed(() => {
   const range = workspaceCreationModel.value?.parameters.find(
@@ -2491,7 +2359,7 @@ function createInitialConfig(
       design: '',
       description: '',
       top_module: '',
-      clock: '',
+      clock: commonClockNames[0],
       frequency_max: 50,
       max_fanout: 32,
       clock_tree: false,
@@ -2528,7 +2396,7 @@ function createInitialConfig(
     flow_config: initialConfig?.flow_config ?? {
       start_step: startStep,
       end_step: endStep,
-      steps: flowStepsBetween(startStep, endStep),
+      steps: flowStepsBetween(flowStepNames.value, startStep, endStep),
     },
     pdk_config:
       initialConfig?.pdk_config ?? source_config?.pdk_config ?? defaultPdkConfig,
@@ -2720,15 +2588,6 @@ function normalizePdkConfigMode(value: unknown): 'default' | 'manual' {
   return value === 'manual' ? 'manual' : 'default'
 }
 
-function flowStepsBetween(startStep: FlowStepName, endStep: FlowStepName) {
-  const options = flowStepOptions.value
-  const startIndex = options.findIndex((step) => step.name === startStep)
-  const endIndex = options.findIndex((step) => step.name === endStep)
-  const start = Math.min(startIndex, endIndex)
-  const end = Math.max(startIndex, endIndex)
-  return options.slice(start, end + 1).map((step) => step.name)
-}
-
 function deriveManagedWorkspacePath(workspaceName: string) {
   return joinPath(managedWorkspaceRoot.value, workspaceName)
 }
@@ -2747,10 +2606,10 @@ function syncManagedWorkspaceDirectory() {
 const CHINESE_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/
 const HAS_SPACE_RE = /\s/
 const projectNameError = computed(() =>
-  validateName(projectContext.value.project_name, 'Project name'),
+  validateName(projectContext.value.project_name, t('projectName')),
 )
 const workspaceNameError = computed(() =>
-  validateName(workspaceName.value, 'Workspace name'),
+  validateName(workspaceName.value, t('workspaceName')),
 )
 const workspaceLocation = computed(() =>
   lockWorkspaceDirectory.value && props.initialConfig?.directory
@@ -2759,10 +2618,8 @@ const workspaceLocation = computed(() =>
 )
 const workspaceLocationError = computed(() => {
   if (!workspaceLocation.value) return ''
-  if (HAS_SPACE_RE.test(workspaceLocation.value))
-    return 'Workspace location cannot contain spaces'
-  if (CHINESE_CHAR_RE.test(workspaceLocation.value))
-    return 'Workspace location cannot contain Chinese characters'
+  if (HAS_SPACE_RE.test(workspaceLocation.value)) return t('workspaceLocationSpaces')
+  if (CHINESE_CHAR_RE.test(workspaceLocation.value)) return t('workspaceLocationChinese')
   return ''
 })
 
@@ -2787,8 +2644,23 @@ const selectedFlowSteps = computed(() => {
   const start = flowStartIndex.value
   if (start < 0) return []
   const end = Math.max(start, flowEndIndex.value)
-  return flowStepOptions.value.slice(start, end + 1).map((step) => step.name)
+  return flowStepsBetween(
+    flowStepNames.value,
+    flowStepNames.value[start],
+    flowStepNames.value[end],
+  )
 })
+const flowScopeSteps = computed(() =>
+  flowStepOptions.value.map((step) => ({
+    ...step,
+    startDisabled: isFlowStepStartDisabled(step.name),
+    locked: isFlowStepLocked(step.name),
+    beforeStart: isFlowStepBeforeStart(step.name),
+    runnable: isFlowStepRunnable(step.name),
+    defaultSkipped: defaultSkippedFlowStepNames.value.has(step.name),
+    skippable: skippableFlowStepNames.value.has(step.name),
+  })),
+)
 const flowStepsBeforeStart = computed<ReadonlySet<string>>(() => {
   const start = flowStartIndex.value
   if (start <= 0) return NO_FLOW_STEP_NAMES
@@ -2820,7 +2692,7 @@ const designInputTypes = computed<DesignInputType[]>(() => {
         key: 'sdc',
         label: 'SDC',
         required: false,
-        description: 'Import optional timing constraints.',
+        description: t('optionalTimingConstraints'),
       },
     ]
   }
@@ -2831,13 +2703,13 @@ const designInputTypes = computed<DesignInputType[]>(() => {
         key: 'verilog',
         label: 'Verilog',
         required: true,
-        description: 'Import the synthesized Verilog netlist for floorplan.',
+        description: t('floorplanNetlistInput'),
       },
       {
         key: 'sdc',
         label: 'SDC',
         required: false,
-        description: 'Import optional timing constraints.',
+        description: t('optionalTimingConstraints'),
       },
     ]
   }
@@ -2847,19 +2719,19 @@ const designInputTypes = computed<DesignInputType[]>(() => {
       key: 'def',
       label: 'DEF',
       required: true,
-      description: 'Import the starting DEF file for post-synthesis flow.',
+      description: t('postSynthesisDefInput'),
     },
     {
       key: 'verilog',
       label: 'Verilog',
       required: true,
-      description: 'Import the synthesized Verilog netlist.',
+      description: t('synthesizedVerilogInput'),
     },
     {
       key: 'sdc',
       label: 'SDC',
       required: false,
-      description: 'Import optional timing constraints.',
+      description: t('optionalTimingConstraints'),
     },
   ]
 })
@@ -2868,9 +2740,10 @@ const activeDesignInput = computed(() =>
   designInputTypes.value.find((item) => item.key === activeDesignInputType.value),
 )
 const activePdkStep = computed(() =>
-  pdkWizardSteps.find((item) => item.key === activePdkWizardStep.value),
+  pdkWizardSteps.value.find((item) => item.key === activePdkWizardStep.value),
 )
 const pdkOptions = computed(() => importedPdks.value)
+const autoSelectedPdkId = ref('')
 const selectedPdk = computed(() =>
   pdkOptions.value.find((pdk) => pdk.id === selectedPdkId.value),
 )
@@ -2878,14 +2751,13 @@ const defaultConfigAvailable = computed(
   () => selectedPdk.value?.readiness === 'ready' && selectedPdk.value.supportsEccDefaults,
 )
 const defaultConfigUnavailableReason = computed(() => {
-  if (!selectedPdk.value) return 'Select a PDK first.'
-  if (selectedPdk.value.readiness === 'missing') return 'The PDK path is unavailable.'
+  if (!selectedPdk.value) return t('selectPdkFirst')
+  if (selectedPdk.value.readiness === 'missing') return t('pdkPathUnavailable')
   if (selectedPdk.value.readiness === 'invalid') {
-    return selectedPdk.value.description || 'PDK validation failed.'
+    return selectedPdk.value.description || t('pdkValidationFailed')
   }
-  if (!isPdkEligible(selectedPdk.value)) return 'This PDK is not validated.'
-  if (!selectedPdk.value.supportsEccDefaults)
-    return 'ECC defaults are only available for a known PDK layout.'
+  if (!isPdkEligible(selectedPdk.value)) return t('pdkNotValidated')
+  if (!selectedPdk.value.supportsEccDefaults) return t('eccDefaultPdkLayout')
   return ''
 })
 const manualPdkDetectedFiles = ref<PdkDetectedFiles | null>(null)
@@ -2904,7 +2776,13 @@ const isLoadingProjectEccPdk = ref(false)
 let projectEccPdkLoadGeneration = 0
 let manualPdkEdited = false
 let externalPdkPathsEdited = false
-let loadedEccPdkProjectRoot = ''
+const loadedEccPdkProjectRoot = ref('')
+const needsProjectEccPdkConfig = computed(
+  () =>
+    !standaloneWorkspace.value &&
+    projectContext.value.mode === 'select' &&
+    loadedEccPdkProjectRoot.value !== projectContext.value.project_root,
+)
 const userSelectedPdkOverride = ref(false)
 const isImportingDeclaredPdk = ref(false)
 const declaredProjectPdkRoot = computed(() => {
@@ -2919,7 +2797,7 @@ const declaredProjectPdkDiffers = computed(() => {
   const declared = projectEccPdkConfig.value
   if (!declared?.exists || (!declared.pdkName && !declared.pdkRoot)) return false
   const selected = selectedPdk.value
-  if (!selected) return true
+  if (!selected || !isPdkEligible(selected)) return true
   return Boolean(
     (declared.pdkName &&
       declared.pdkName.toLowerCase() !== selected.pdkId.toLowerCase()) ||
@@ -3014,7 +2892,7 @@ interface PdkScanSource {
 /** Candidate pool = the selected PDK root plus every external macro path. */
 const pdkScanSources = computed<PdkScanSource[]>(() => [
   {
-    label: 'PDK root',
+    label: t('pdkRootGroup'),
     root: getCurrentPdkRoot(),
     detected: currentPdkDetectedFiles.value,
   },
@@ -3075,92 +2953,138 @@ const pdkPickerSources = computed(() => {
     })
 })
 const pdkRequirementItems = computed(() => [
-  { label: 'PDK selected', ready: Boolean(selectedPdk.value) },
-  { label: 'PDK eligible', ready: isPdkEligible(selectedPdk.value) },
+  { label: t('pdkSelected'), ready: Boolean(selectedPdk.value) },
+  { label: t('pdkEligible'), ready: isPdkEligible(selectedPdk.value) },
   {
     label:
       pdkConfigMode.value === 'default'
-        ? 'ECC default layout available'
-        : 'Manual resources selected',
+        ? t('eccDefaultLayout')
+        : t('manualPdkResourcesSelected'),
     ready:
       pdkConfigMode.value === 'default'
         ? defaultConfigAvailable.value
-        : pdkWizardSteps.every((step) => pdkSelections.value[step.key].length > 0),
+        : pdkWizardSteps.value.every((step) => pdkSelections.value[step.key].length > 0),
   },
 ])
 
-const canProceed = computed(() => {
-  switch (currentStep.value) {
-    case 1:
-      if (standaloneWorkspace.value) return true
-      return (
-        projectContext.value.project_root.trim() !== '' &&
+const mpcTemplatePending = ref(false)
+const mpcTemplateRestoreError = ref('')
+const projectAndInputsReady = computed(
+  () =>
+    (standaloneWorkspace.value ||
+      (projectContext.value.project_root.trim() !== '' &&
         projectContext.value.project_name.trim() !== '' &&
-        !isLoadingProjectManifest.value &&
-        !projectManifestError.value &&
-        !selectedProjectIsFrontend.value &&
-        !projectNameError.value
-      )
-    case 2:
-      return (
-        rtlImportReady() && !isLoadingProjectManifest.value && !projectManifestError.value
-      )
-    case 3:
-      return (
-        workspaceName.value.trim() !== '' &&
-        workspaceLocation.value.trim() !== '' &&
-        !workspaceNameError.value &&
-        !workspaceLocationError.value
-      )
-    case 4:
-      return selectedFlowSteps.value.length > 0
-    case 5:
-      return designFilesReady()
-    case 6:
-      if (
-        !hasSelectedPdkConfig.value ||
-        projectPdkMismatch.value ||
-        isLoadingProjectEccPdk.value ||
-        projectEccPdkError.value
-      )
-        return false
-      if (pdkConfigMode.value === 'default') {
-        if (!selectedPdk.value?.defaultResources) return defaultConfigAvailable.value
-        return pdkWizardSteps.every(
+        !projectNameError.value &&
+        !selectedProjectIsFrontend.value)) &&
+    !isLoadingProjectManifest.value &&
+    !mpcTemplatePending.value &&
+    !mpcTemplateRestoreError.value &&
+    !projectManifestError.value &&
+    workspaceName.value.trim() !== '' &&
+    workspaceLocation.value.trim() !== '' &&
+    !workspaceNameError.value &&
+    !workspaceLocationError.value &&
+    (!startsFromSynthesis.value || rtlImportReady()),
+)
+
+const pdkReady = computed(() => {
+  if (
+    !hasSelectedPdkConfig.value ||
+    projectPdkMismatch.value ||
+    needsProjectEccPdkConfig.value ||
+    isLoadingProjectEccPdk.value ||
+    projectEccPdkError.value
+  )
+    return false
+  if (pdkConfigMode.value === 'default') {
+    return selectedPdk.value?.defaultResources
+      ? pdkWizardSteps.value.every(
           (step) => effectiveDefaultPdkResources.value[step.key].length > 0,
         )
-      }
-      return (
-        pdkSelections.value.tech_lef.length > 0 &&
-        pdkSelections.value.cell_lef.length > 0 &&
-        pdkSelections.value.liberty.length > 0
-      )
-    case 7:
-      return specReady()
-    default:
-      return true
+      : defaultConfigAvailable.value
   }
+  return pdkWizardSteps.value.every((step) => pdkSelections.value[step.key].length > 0)
 })
-const stepFiveBlockedReason = computed(() => {
-  if (currentStep.value !== 6 || canProceed.value) return ''
-  if (isLoadingProjectEccPdk.value) return 'Loading the project PDK configuration.'
+
+const designAndPdkReady = computed(
+  () => designFilesReady() && pdkReady.value && specReady(),
+)
+const readyToCreate = computed(() =>
+  wizardCanProceed(
+    3,
+    projectAndInputsReady.value,
+    designAndPdkReady.value,
+    runnableFlowSteps.value.length,
+  ),
+)
+const canProceed = computed(() =>
+  wizardCanProceed(
+    currentStep.value,
+    projectAndInputsReady.value,
+    designAndPdkReady.value,
+    runnableFlowSteps.value.length,
+  ),
+)
+const targetClockPeriod = computed({
+  get: () => clockPeriodNs(config.value.parameters.frequency_max),
+  set: (period) => {
+    config.value.parameters.frequency_max = clockFrequencyMhz(period)
+  },
+})
+const utilizationHint = computed(() =>
+  workspaceUtilizationHint(
+    dieAreaMode.value,
+    Number(config.value.parameters.utilization),
+    Number(config.value.parameters.die_width),
+    Number(config.value.parameters.die_height),
+  ),
+)
+const effectiveTopModule = computed(() => {
+  const { top_module: top, design } = config.value.parameters
+  return startsFromSynthesis.value ? String(top ?? '') : firstString(top, design)
+})
+const creationSummary = computed(() =>
+  buildWizardSummary(
+    {
+      project: projectContext.value.project_name,
+      workspace: workspaceName.value,
+      source: !startsFromSynthesis.value
+        ? { kind: 'netlist', path: config.value.origin_verilog }
+        : designSourceSummary.value?.filelistPath
+          ? { kind: 'filelist' }
+          : { kind: 'rtl', count: designSourceSummary.value?.rtlPaths.length ?? 0 },
+      topModule: effectiveTopModule.value,
+      clock: String(config.value.parameters.clock ?? ''),
+      clockPeriod: targetClockPeriod.value,
+      pdk: selectedPdk.value?.name || config.value.pdk,
+      start: flowStartStep.value,
+      end: flowEndStep.value,
+    },
+    t,
+  ),
+)
+
+const pdkBlockedReason = computed(() => {
+  if (currentStep.value !== 2 || pdkReady.value) return ''
   if (projectEccPdkError.value) return projectEccPdkError.value
+  if (isLoadingProjectEccPdk.value || needsProjectEccPdkConfig.value)
+    return t('loadingProjectPdk')
   if (projectPdkMismatch.value) {
     return canOverrideDeclaredProjectPdk.value
-      ? 'Select an installed PDK or import the PDK declared in ecc.toml.'
-      : 'Import the PDK declared in ecc.toml.'
+      ? t('overrideOrImportEccPdk')
+      : t('importEccPdkToContinue')
   }
-  if (!selectedPdk.value) return 'Select a valid PDK first.'
+  if (!selectedPdk.value) return t('requirePdkSelection')
   if (!isPdkEligible(selectedPdk.value)) {
     return pdkValidationMessage(selectedPdk.value)
   }
   if (pdkConfigMode.value === 'manual') {
-    const missing = pdkWizardSteps
+    const missing = pdkWizardSteps.value
       .filter((step) => pdkSelections.value[step.key].length === 0)
       .map((step) => step.title)
-    return `Select at least one file for: ${missing.join(', ')}.`
+    return t('selectRequiredPdkFiles', { kinds: missing.join(', ') })
   }
-  return 'Complete the PDK configuration before continuing.'
+  return t('completePdkConfig')
 })
 
 watch(
@@ -3229,8 +3153,6 @@ watch([flowStartStep, flowEndStep], () => {
     config.value.origin_def = ''
     config.value.origin_verilog = ''
   } else {
-    config.value.rtl_list = []
-    filelistPath.value = ''
     if (startsFromPreFloorplan.value) {
       config.value.origin_def = ''
     }
@@ -3258,8 +3180,8 @@ watch([stepSubprocess, supportsWorkspaceExecution], syncWorkspaceConfig)
 
 function validateName(name: string, label: string) {
   if (!name) return ''
-  if (HAS_SPACE_RE.test(name)) return `${label} cannot contain spaces`
-  if (CHINESE_CHAR_RE.test(name)) return `${label} cannot contain Chinese characters`
+  if (HAS_SPACE_RE.test(name)) return t('nameContainsSpaces', { name: label })
+  if (CHINESE_CHAR_RE.test(name)) return t('nameContainsChinese', { name: label })
   return ''
 }
 
@@ -3320,7 +3242,7 @@ async function loadProjectHistoryEntries() {
     projectHistory.value = await loadProjectHistory()
   } catch (error) {
     console.warn('Failed to load project history for New Workspace wizard.', error)
-    projectHistoryError.value = 'Recent projects are unavailable.'
+    projectHistoryError.value = t('recentProjectsUnavailable')
   } finally {
     isLoadingProjectHistory.value = false
   }
@@ -3340,8 +3262,7 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
   } catch (error) {
     if (loadGeneration !== projectManifestLoadGeneration) return
     console.warn('Failed to read project manifest for New Workspace defaults.', error)
-    projectManifestError.value =
-      "The selected project's project.json could not be read. Resolve it before creating a workspace."
+    projectManifestError.value = t('workspaceProjectManifestError')
     isLoadingProjectManifest.value = false
     syncWorkspaceConfig()
     return
@@ -3379,7 +3300,7 @@ async function applyProjectDefaultsForProject(projectRoot: string) {
   if (manifest) {
     await applyProjectManifestDefaults(manifest)
   }
-  projectMpc.value = manifest?.mpc ?? null
+  projectMpc.value = manifest?.mpc ?? initialMpc
   projectPresetParameters.value = isRecord(manifest?.base_design.parameters)
     ? { ...manifest.base_design.parameters }
     : {}
@@ -3432,6 +3353,7 @@ function applyProjectFlowDefaults(
   if (nextEnd) {
     flowEndStep.value = normalizeFlowStepName(nextEnd, flowEndStep.value)
   }
+  if (nextStart || nextEnd) flowScope.value = 'custom'
   activeDesignInputType.value = initialDesignInputType(flowStartStep.value)
 }
 
@@ -3626,7 +3548,7 @@ function setStringParameterDefault(key: string, value: unknown) {
   }
 
   const currentValue = String(config.value.parameters[key] ?? '').trim()
-  if (!currentValue) {
+  if (key === 'clock' ? !clockNameEdited.value : !currentValue) {
     config.value.parameters[key] = nextValue
   }
 }
@@ -3712,6 +3634,9 @@ function setProjectMode(mode: ProjectMode) {
     projectManifestLoadGeneration += 1
     selectedProjectIsFrontend.value = false
     projectMpc.value = null
+    projectManifestTopModule.value = ''
+    projectDesignName.value = ''
+    importedDesignSource.value = null
     projectPresetParameters.value = {}
     projectManifestError.value = ''
     isLoadingProjectManifest.value = false
@@ -3741,7 +3666,7 @@ async function selectProjectFromHistory(project: Project) {
 async function selectProjectRoot() {
   if (lockProjectContext.value) return
   const result = await getDesktopApi().dialog.pickDirectory({
-    title: 'Select Project Root',
+    title: t('pickProjectRoot'),
   })
   if (!result) return
   const projectRoot = normalizePath(result)
@@ -3755,7 +3680,7 @@ async function selectProjectRoot() {
 async function selectProjectParentPath() {
   if (lockProjectContext.value) return
   const result = await getDesktopApi().dialog.pickDirectory({
-    title: 'Select Project Parent Path',
+    title: t('pickProjectParent'),
   })
   if (!result) return
   projectParentPath.value = result
@@ -3793,11 +3718,12 @@ function selectFlowStartStep(event: Event) {
     return
   }
   if (stepName === flowStartStep.value) return
-  if (!canChooseFlowStartStep.value || isFlowStepLocked(stepName)) {
+  if (!canChooseFlowStartStep.value || isFlowStepStartDisabled(stepName)) {
     target.value = flowStartStep.value
     return
   }
   applyFlowStartStep(stepName)
+  flowScope.value = 'custom'
 }
 
 function applyFlowStartStep(stepName: FlowStepName) {
@@ -3877,6 +3803,20 @@ async function loadAndSelectPdks() {
       }
     } catch {}
   }
+  // Explicit project and workspace bindings take precedence over suggestions.
+  if (!config.value.pdk_root && !config.value.pdk_installation_id) {
+    const ready = importedPdks.value.filter(
+      (pdk) =>
+        pdk.readiness === 'ready' &&
+        (!requirement ||
+          (pdk.pdkId === requirement.familyId &&
+            (!requirement.version || pdk.version === requirement.version))),
+    )
+    if (ready.length === 1) {
+      autoSelectedPdkId.value = ready[0].id
+      selectPdk(ready[0])
+    }
+  }
 }
 
 function isFlowStepLocked(stepName: FlowStepName) {
@@ -3933,7 +3873,7 @@ async function importDesignInput(type: DesignInputKey) {
     picked = await getDesktopApi().dialog.pickFiles(fileOptions)
   } catch (error) {
     designFileError.value =
-      error instanceof Error ? error.message : 'Failed to import file.'
+      error instanceof Error ? error.message : t('designFileImportFailed')
     return
   }
 
@@ -3943,8 +3883,8 @@ async function importDesignInput(type: DesignInputKey) {
   if (!isAllowedDesignInputPath(type, file)) {
     designFileError.value =
       type === 'sdc'
-        ? 'Please select a TOML, TCL, or SDC timing constraints file.'
-        : `Please select a supported ${type.toUpperCase()} file.`
+        ? t('unsupportedTimingFile')
+        : t('unsupportedDesignFile', { kind: type.toUpperCase() })
     return
   }
 
@@ -3960,20 +3900,22 @@ function getDesignFileOptions(type: DesignInputKey): DesktopFileDialogOptions | 
     case 'sdc':
       return {
         ...common,
-        title: 'Select ECC Timing Constraints',
-        filters: [{ name: 'Timing Constraints', extensions: ['toml', 'tcl', 'sdc'] }],
+        title: t('pickTimingConstraints'),
+        filters: [
+          { name: t('timingConstraintsFileType'), extensions: ['toml', 'tcl', 'sdc'] },
+        ],
       }
     case 'def':
       return {
         ...common,
-        title: 'Select DEF File',
-        filters: [{ name: 'DEF Files', extensions: ['def', 'gz'] }],
+        title: t('pickDefFile'),
+        filters: [{ name: t('defFileType'), extensions: ['def', 'gz'] }],
       }
     case 'verilog':
       return {
         ...common,
-        title: 'Select Verilog Netlist',
-        filters: [{ name: 'Verilog Files', extensions: ['v', 'sv', 'vg', 'gz'] }],
+        title: t('pickVerilogNetlist'),
+        filters: [{ name: t('verilogFileType'), extensions: ['v', 'sv', 'vg', 'gz'] }],
       }
     default:
       return null
@@ -4038,18 +3980,26 @@ const designSourceSummary = computed(() => effectiveSynthesisDesignInputs())
  * design from the managed template and skip the import. */
 const mpcDesignProject = computed(() => Boolean(config.value.mpc || projectMpc.value))
 
+function selectMpcTemplate(mpc: ProjectManifestMpc | null) {
+  if (!mpc && projectMpc.value) config.value.parameters.top_module = ''
+  projectMpc.value = mpc
+  projectManifestTopModule.value = mpc
+    ? firstString(mpc.core_template?.module, mpc.design.design_name)
+    : ''
+  syncWorkspaceConfig()
+  void refreshWorkspaceCreationModel()
+}
+
 function rtlImportReady() {
   return mpcDesignProject.value || effectiveSynthesisDesignInputs() !== null
 }
 
 const rtlImportBlockedReason = computed(() => {
-  if (currentStep.value !== 2 || rtlImportReady()) return ''
-  if (isLoadingProjectManifest.value) return 'Reading the project manifest.'
+  if (currentStep.value !== 1 || !startsFromSynthesis.value || rtlImportReady()) return ''
+  if (isLoadingProjectManifest.value) return t('readingProjectManifest')
   if (projectManifestError.value) return projectManifestError.value
-  return 'Select RTL files or a filelist to import into the project rtl/ folder.'
+  return t('rtlSelectionRequired')
 })
-
-const topModuleReturnTargetStep = computed(() => (startsFromSynthesis.value ? 2 : 5))
 
 function designFilesReady() {
   if (startsFromSynthesis.value) {
@@ -4064,11 +4014,11 @@ function designFilesReady() {
 }
 
 function pdkValidationMessage(pdk: import('../types').ImportedPdk): string {
-  if (pdk.readiness === 'missing') return pdk.description || 'PDK path is unavailable.'
+  if (pdk.readiness === 'missing') return pdk.description || t('pdkUnavailable')
   if (pdk.readiness === 'invalid') {
-    return pdk.description || 'Invalid PDK: required resource files are missing.'
+    return pdk.description || t('invalidPdkMissingFiles')
   }
-  if (pdk.readiness === 'unverified') return 'Manual PDK configuration is required.'
+  if (pdk.readiness === 'unverified') return t('manualPdkRequired')
   return ''
 }
 
@@ -4121,8 +4071,8 @@ async function handleValidatePdk(id: string): Promise<void> {
   } catch (error) {
     showToast({
       severity: 'error',
-      summary: 'PDK Check Failed',
-      detail: error instanceof Error ? error.message : 'The PDK could not be checked.',
+      summary: t('pdkCheckFailed'),
+      detail: error instanceof Error ? error.message : t('pdkCheckError'),
     })
   } finally {
     validatingPdkId.value = ''
@@ -4182,11 +4132,8 @@ async function scanManualPdkResources() {
     } catch (error) {
       showToast({
         severity: 'error',
-        summary: 'PDK Scan Failed',
-        detail:
-          error instanceof Error
-            ? error.message
-            : 'Failed to scan the current PDK folder.',
+        summary: t('pdkScanFailed'),
+        detail: error instanceof Error ? error.message : t('pdkScanError'),
         life: 15000,
       })
     }
@@ -4205,11 +4152,9 @@ async function scanExternalPdkPaths() {
       externalPdkScans.value.set(path, null)
       showToast({
         severity: 'error',
-        summary: 'External PDK Scan Failed',
+        summary: t('externalPdkScanFailed'),
         detail:
-          error instanceof Error
-            ? error.message
-            : `Failed to scan the external PDK folder ${path}.`,
+          error instanceof Error ? error.message : t('externalPdkScanError', { path }),
         life: 15000,
       })
     }
@@ -4218,7 +4163,7 @@ async function scanExternalPdkPaths() {
 
 async function handleAddExternalPdkPath() {
   const directory = await getDesktopApi().dialog.pickDirectory({
-    title: 'Select External PDK Directory',
+    title: t('pickExternalPdk'),
   })
   if (!directory) return
   if (externalPdkPaths.value.includes(directory)) return
@@ -4273,11 +4218,8 @@ async function persistExternalPdkPaths(
     }
     showToast({
       severity: 'error',
-      summary: 'External PDK Update Failed',
-      detail:
-        error instanceof Error
-          ? error.message
-          : 'Could not update the project ecc.toml external PDK paths.',
+      summary: t('externalPdkUpdateFailed'),
+      detail: error instanceof Error ? error.message : t('externalPdkUpdateError'),
       life: 5000,
     })
   }
@@ -4316,17 +4258,7 @@ async function selectDeclaredProjectPdk(
 async function loadProjectEccPdkConfig() {
   const generation = ++projectEccPdkLoadGeneration
   const projectRoot = projectContext.value.project_root
-  if (loadedEccPdkProjectRoot !== projectRoot) {
-    const initialProjectLoad = loadedEccPdkProjectRoot === ''
-    userSelectedPdkOverride.value = false
-    loadedEccPdkProjectRoot = projectRoot
-    externalPdkPathsEdited = false
-    manualPdkEdited = false
-    externalPdkPaths.value = initialProjectLoad
-      ? [...(props.initialConfig?.pdk_external_paths ?? [])]
-      : []
-    externalPdkScans.value = new Map()
-  }
+  loadedEccPdkProjectRoot.value = ''
   projectEccPdkConfig.value = null
   canonicalProjectPdkRoot.value = ''
   projectEccPdkOverrides.value = null
@@ -4350,6 +4282,8 @@ async function loadProjectEccPdkConfig() {
         },
         generation,
       )
+      if (generation === projectEccPdkLoadGeneration)
+        loadedEccPdkProjectRoot.value = projectRoot
       return
     }
     projectEccPdkConfig.value = result
@@ -4369,13 +4303,14 @@ async function loadProjectEccPdkConfig() {
       if (generation !== projectEccPdkLoadGeneration) return
       projectEccPdkOverrides.value = result.overrides
     }
+    loadedEccPdkProjectRoot.value = projectRoot
   } catch (error) {
     if (
       generation === projectEccPdkLoadGeneration &&
       projectContext.value.mode === 'select'
     ) {
       projectEccPdkError.value =
-        error instanceof Error ? error.message : 'Could not load ecc.toml.'
+        error instanceof Error ? error.message : t('readEccTomlFailed')
     }
   } finally {
     if (generation === projectEccPdkLoadGeneration) {
@@ -4394,7 +4329,7 @@ function applyEccPdkOverridesToSelections() {
   )
   if (hasSelections) return
   const effective = effectiveDefaultPdkResources.value
-  if (pdkWizardSteps.every((step) => effective[step.key].length)) {
+  if (pdkWizardSteps.value.every((step) => effective[step.key].length)) {
     pdkSelections.value = {
       tech_lef: [...effective.tech_lef],
       cell_lef: [...effective.cell_lef],
@@ -4439,39 +4374,19 @@ function updatePdkResourceSelection(files: string[]) {
 }
 
 function specReady() {
-  const params = config.value.parameters
-  const hasCoreFields =
-    String(params.design || '').trim() !== '' &&
-    canSubmitTopModule(topModuleDiscovery.value, String(params.top_module || ''), {
-      readOnlyCommitted: topModuleIsReadOnly.value,
-    }) &&
-    String(params.clock || '').trim() !== '' &&
-    Number(params.frequency_max) > 0 &&
-    isCtsMaxFanout(params.max_fanout) &&
-    Number.isInteger(params.sta_max_parallel_corners ?? 1) &&
-    Number(params.sta_max_parallel_corners ?? 1) >= 1 &&
-    (staParallelCornerLimit.value === null ||
-      Number(params.sta_max_parallel_corners ?? 1) <= staParallelCornerLimit.value)
-
-  if (!hasCoreFields || projectManifestError.value || isLoadingProjectManifest.value) {
-    return false
-  }
-  if (
-    Number(params.target_density) < 0.1 ||
-    Number(params.target_density) > 1 ||
-    Number(params.target_overflow) <= 0 ||
-    Number(params.target_overflow) > 1
-  ) {
-    return false
-  }
-  if (dieAreaMode.value === 'width_height') {
-    return (
-      Number(params.die_width) > 0 &&
-      Number(params.die_height) > 0 &&
-      !mpcDieAreaValidation.value.error
-    )
-  }
-  return Number(params.utilization ?? params.utilitization) > 0
+  if (projectManifestError.value || isLoadingProjectManifest.value) return false
+  return workspaceSpecsReady(config.value.parameters, {
+    topModuleReady:
+      !startsFromSynthesis.value ||
+      canSubmitTopModule(
+        topModuleDiscovery.value,
+        String(config.value.parameters.top_module || ''),
+        { readOnlyCommitted: topModuleIsReadOnly.value },
+      ),
+    staParallelCornerLimit: staParallelCornerLimit.value,
+    dieAreaMode: dieAreaMode.value,
+    mpcDieAreaError: Boolean(mpcDieAreaValidation.value.error),
+  })
 }
 
 function syncWorkspaceConfig() {
@@ -4554,32 +4469,24 @@ function handleWizardKeydown(event: KeyboardEvent) {
 }
 
 function nextStep() {
-  if (currentStep.value < steps.length && canProceed.value) {
-    currentStep.value += 1
-    highestStep.value = Math.max(highestStep.value, currentStep.value)
-    if (currentStep.value === 6) {
-      void ensurePdksLoaded()
-    }
-    if (currentStep.value === 7) {
-      void refreshTopModuleDiscovery()
-    }
+  if (currentStep.value < steps.value.length && canProceed.value) {
+    jumpToStep(currentStep.value + 1)
   }
 }
 
 function jumpToStep(step: number) {
   currentStep.value = step
   highestStep.value = Math.max(highestStep.value, step)
-  if (step === 6) {
-    void ensurePdksLoaded()
-  }
-  if (step === 7) {
-    void refreshTopModuleDiscovery()
-  }
 }
 
 function handleStepClick(targetStep: number) {
   if (targetStep === currentStep.value) return
-  if (targetStep < currentStep.value || targetStep <= highestStep.value) {
+  if (
+    targetStep < currentStep.value ||
+    (targetStep <= highestStep.value &&
+      canProceed.value &&
+      (targetStep < 3 || designAndPdkReady.value))
+  ) {
     jumpToStep(targetStep)
   }
 }
@@ -4607,7 +4514,11 @@ async function refreshTopModuleDiscovery() {
   // Spec step on an empty HDL discovery result.
   const mpcTopModule = mpcDesignProject.value
     ? projectManifestTopModule.value ||
-      String(config.value.parameters.top_module || '').trim()
+      String(config.value.parameters.top_module || '').trim() ||
+      firstString(
+        projectMpc.value?.core_template?.module,
+        projectMpc.value?.design.design_name,
+      )
     : ''
   if (mpcTopModule) {
     topModuleDiscovery.value = {
@@ -4662,7 +4573,7 @@ async function refreshTopModuleDiscovery() {
     if (requestToken !== topModuleDiscoveryToken) return
     topModuleDiscovery.value = {
       candidates: [],
-      reason: error instanceof Error ? error.message : 'HDL discovery failed.',
+      reason: error instanceof Error ? error.message : t('hdlDiscoveryFailed'),
       status: 'total_read_failure',
       suggested: '',
     }
@@ -4711,14 +4622,22 @@ const topModuleReturnToDesignFiles = computed(() => {
 })
 
 watch(currentStep, (step) => {
-  if (step === 6) void loadProjectEccPdkConfig()
-  if (step === 7) void refreshTopModuleDiscovery()
+  if (step !== 2) return
+  if (!topModuleDiscovery.value && !designSourceSummary.value)
+    void refreshTopModuleDiscovery()
+  void ensurePdksLoaded()
+  if (
+    !isLoadingProjectEccPdk.value &&
+    loadedEccPdkProjectRoot.value !== projectContext.value.project_root
+  )
+    void loadProjectEccPdkConfig()
 })
 
 watch(
-  () => projectContext.value.project_root,
-  (root, previousRoot) => {
-    if (previousRoot && previousRoot !== root) {
+  [() => projectContext.value.project_root, () => projectContext.value.mode],
+  ([root, mode], [previousRoot, previousMode]) => {
+    if ((previousRoot && previousRoot !== root) || mode !== previousMode) {
+      loadedEccPdkProjectRoot.value = ''
       userSelectedPdkOverride.value = false
       projectEccPdkLoadGeneration += 1
       projectEccPdkConfig.value = null
@@ -4732,7 +4651,7 @@ watch(
       externalPdkScans.value = new Map()
       pdkSelections.value = { tech_lef: [], cell_lef: [], liberty: [] }
     }
-    if (currentStep.value === 6) void loadProjectEccPdkConfig()
+    if (currentStep.value === 2) void loadProjectEccPdkConfig()
   },
 )
 
@@ -4743,10 +4662,21 @@ watch(
     config.value.rtl_list.join('|'),
     importedDesignSource.value,
     config.value.parameters.design,
+    projectManifestTopModule.value,
+    mpcDesignProject.value,
+    currentDesignInputFingerprint(),
   ],
   () => {
-    if (currentStep.value === 7) void refreshTopModuleDiscovery()
+    if (
+      designSourceSummary.value ||
+      config.value.origin_verilog ||
+      mpcDesignProject.value ||
+      currentStep.value >= 2 ||
+      topModuleDiscovery.value
+    )
+      void refreshTopModuleDiscovery()
   },
+  { immediate: true },
 )
 
 /** The config Create emits; validation checks the same one. */
@@ -4755,6 +4685,16 @@ function createConfig(): WorkspaceConfig {
   const stepId = (name: string) => ids.get(name) ?? name
   return {
     ...config.value,
+    ...(startsFromSynthesis.value
+      ? {}
+      : {
+          rtl_list: [],
+          filelist: '',
+          parameters: {
+            ...config.value.parameters,
+            top_module: effectiveTopModule.value,
+          },
+        }),
     flow_config: {
       ...config.value.flow_config,
       start_step: stepId(flowStartStep.value),
@@ -4772,22 +4712,19 @@ const {
   state: createCheckState,
   warnings: createWarnings,
 } = useWorkspaceCreateValidation(() =>
-  currentStep.value === steps.length && !lockWorkspaceDirectory.value && specReady()
+  currentStep.value === steps.value.length &&
+  !lockWorkspaceDirectory.value &&
+  readyToCreate.value
     ? createConfig()
     : null,
 )
 
-function issueReason(issue: { details: Record<string, unknown> }): string {
-  const { path, reason } = issue.details
-  return [reason, path].filter((value) => typeof value === 'string' && value).join(' ')
-}
-
 function createWorkspace() {
-  if (!specReady() || createBlocked.value) return
+  if (!readyToCreate.value || createBlocked.value) return
   syncWorkspaceConfig()
   isCreating.value = true
   try {
-    emit('create', createConfig())
+    emit('create', createConfig(), openStepConfiguration.value)
   } finally {
     isCreating.value = false
   }
@@ -4825,42 +4762,5 @@ function createWorkspace() {
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-}
-
-.flow-step-connector {
-  pointer-events: none;
-  position: absolute;
-  right: -1rem;
-  top: 50%;
-  display: none;
-  width: 1.25rem;
-  height: 10px;
-  transform: translateY(-50%);
-  align-items: center;
-  justify-content: center;
-}
-
-.flow-step-connector-line {
-  width: 100%;
-  height: 2px;
-  border-radius: 999px;
-  background: var(--accent-color);
-  opacity: 0.48;
-}
-
-.flow-step-connector-dot {
-  position: absolute;
-  right: 0;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--accent-color);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-color) 18%, transparent);
-}
-
-@media (min-width: 1280px) {
-  .flow-step-connector {
-    display: flex;
-  }
 }
 </style>

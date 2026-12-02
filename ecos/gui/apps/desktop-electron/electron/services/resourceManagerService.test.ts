@@ -731,6 +731,7 @@ describe('ResourceManagerService', () => {
     await expect(service.getResource('mpc:mpc-frame')).resolves.toMatchObject({
       type: 'mpc',
       name: 'mpc-frame',
+      has_mirror: false,
       category: 'mpc',
       status: 'available',
       available_versions: ['0.1.0'],
@@ -8606,6 +8607,104 @@ describe('ResourceManagerService', () => {
     ).toBe(archive.sha256)
   })
 
+  it('reports known PDK download sizes and flags unknown post-install downloads', async () => {
+    const root = await createTempDir('ecos-resources-')
+    const service = new ResourceManagerService({
+      ...testResourceDirs(root),
+      registryUrl: 'https://registry.example/tools.json',
+      fetchImpl: vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              schema_version: 2,
+              tools: [],
+              pdks: [
+                {
+                  id: 'ics55',
+                  display_name: 'ICS55',
+                  versions: [
+                    {
+                      version: '3.0.0',
+                      platforms: {
+                        'all-platform': {
+                          url: 'https://primary.example/ics55-3.tar',
+                          size: 10_000_000,
+                          supplemental_assets: [
+                            {
+                              path: 'macros.tar',
+                              url: 'https://primary.example/macros.tar',
+                              size: 30_000_000,
+                            },
+                          ],
+                          post_install: [{ command: ['make', 'unzip'], cwd: '.' }],
+                        },
+                      },
+                    },
+                    {
+                      version: '2.0.0',
+                      platforms: {
+                        'all-platform': {
+                          url: 'https://primary.example/ics55-2.tar',
+                          size: null,
+                          supplemental_assets: [
+                            {
+                              path: 'macros.tar',
+                              url: 'https://primary.example/macros.tar',
+                              cnb_url: 'https://mirror.example/macros.tar',
+                              size: 30 * 1024 ** 2,
+                            },
+                          ],
+                        },
+                      },
+                    },
+                    {
+                      version: '1.0.0',
+                      platforms: {
+                        'all-platform': {
+                          url: 'https://primary.example/ics55.tar',
+                          size: 10_000_000,
+                          sub_packages: [
+                            {
+                              path: 'lib.tar',
+                              url: 'https://primary.example/lib.tar',
+                              dest: 'lib',
+                              size: 110_000_000,
+                            },
+                          ],
+                          supplemental_assets: [
+                            {
+                              path: 'macros.tar',
+                              url: 'https://primary.example/macros.tar',
+                              size: 30_000_000,
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+          ),
+      ),
+    })
+    const result = await service.listResources()
+    expect(
+      result.resources.find((resource) => resource.id === 'pdk:ics55'),
+    ).toMatchObject({
+      size: 40_000_000,
+      size_partial: true,
+      has_mirror: false,
+      available_version_sizes: {
+        '3.0.0': 40_000_000,
+        '2.0.0': 30 * 1024 ** 2,
+        '1.0.0': 150_000_000,
+      },
+      partial_size_versions: ['3.0.0', '2.0.0'],
+      mirror_available_versions: ['2.0.0'],
+    })
+  })
+
   it('downloads only locked PDK supplemental assets before post-install', async () => {
     const root = await createTempDir('ecos-resources-')
     const archive = await createPdkArchive(root, {
@@ -9326,6 +9425,14 @@ describe('ResourceManagerService', () => {
       sha256Verifier: vi.fn(async () => true),
     })
 
+    const { resources } = await service.listResources()
+    expect(resources.find((resource) => resource.id === 'pdk:ics55')).toMatchObject({
+      size: archiveBytes.byteLength,
+      size_partial: true,
+      available_version_sizes: { '1.10.100': archiveBytes.byteLength },
+      partial_size_versions: ['1.10.100'],
+    })
+
     await service.installResource('pdk:ics55', '1.10.100')
 
     expect(fetchedUrls).toEqual(
@@ -10002,6 +10109,7 @@ describe('ResourceManagerService external bundle download', () => {
     root: string,
     archive: { path: string; sha256: string; size: number },
     fetchedUrls: string[],
+    onFetchAsset?: (url: string) => Promise<void>,
   ): ResourceManagerService {
     const primaryUrl = 'https://example.com/ecc-bundle.tar'
     const mirrorUrl = 'https://mirror.example/ecc-bundle.tar'
@@ -10041,6 +10149,7 @@ describe('ResourceManagerService external bundle download', () => {
           return new Response(JSON.stringify(registry))
         }
         if (!fetchedUrls.includes(text)) fetchedUrls.push(text)
+        await onFetchAsset?.(text)
         if (text === mirrorUrl) return new Response(await readFile(archive.path))
         return new Response(null, { status: 404 })
       }),
@@ -10049,6 +10158,51 @@ describe('ResourceManagerService external bundle download', () => {
       pdksDir: join(root, 'data', 'pdks'),
     })
   }
+
+  it('runs a queued CNB retry independently after an active GitHub-only install fails', async () => {
+    const root = await createTempDir('ecos-resources-')
+    const archive = await createEccBundleArchive(root)
+    const fetchedUrls: string[] = []
+    const primaryStarted = deferred()
+    const releasePrimary = deferred()
+    const retryQueued = deferred()
+    const service = createMirrorDownloadService(
+      root,
+      archive,
+      fetchedUrls,
+      async (url) => {
+        if (url === 'https://example.com/ecc-bundle.tar') {
+          primaryStarted.resolve()
+          await releasePrimary.promise
+        }
+      },
+    )
+    await expect(service.getResource('tool:ecc')).resolves.toMatchObject({
+      has_mirror: true,
+    })
+    const first = service.installResource('tool:ecc', undefined, undefined, 'github')
+    const firstResult = first.catch((error: unknown) => error)
+    await primaryStarted.promise
+    const retry = service.installResource(
+      'tool:ecc',
+      undefined,
+      (event) => {
+        if (event.phase === 'waiting_for_active_job') retryQueued.resolve()
+      },
+      'cnb',
+    )
+    await retryQueued.promise
+    expect(fetchedUrls).toEqual(['https://example.com/ecc-bundle.tar'])
+    releasePrimary.resolve()
+    await expect(firstResult).resolves.toMatchObject({
+      message: expect.stringMatching(/404/),
+    })
+    await expect(retry).resolves.toMatchObject({ resource_id: 'tool:ecc' })
+    expect(fetchedUrls).toEqual([
+      'https://example.com/ecc-bundle.tar',
+      'https://mirror.example/ecc-bundle.tar',
+    ])
+  })
 
   it('falls back to the mirror URL when a tool archive download fails', async () => {
     const root = await createTempDir('ecos-resources-')
@@ -10065,6 +10219,39 @@ describe('ResourceManagerService external bundle download', () => {
     await expect(
       readFile(join(root, 'data/tools/ecc/0.1.0-alpha.11/bin/ecc'), 'utf8'),
     ).resolves.toBe('#!/bin/sh\n')
+  })
+
+  it('persists GitHub-only mode and lets an individual install retry with CNB', async () => {
+    const root = await createTempDir('ecos-resources-')
+    const archive = await createEccBundleArchive(root)
+    const fetchedUrls: string[] = []
+    const service = createMirrorDownloadService(root, archive, fetchedUrls)
+    await expect(service.getMirrorPreference()).resolves.toBe('auto')
+    await expect(service.setMirrorPreference('github')).resolves.toBe('github')
+
+    const restarted = createMirrorDownloadService(root, archive, fetchedUrls)
+    await expect(restarted.getMirrorPreference()).resolves.toBe('github')
+    await expect(restarted.installResource('tool:ecc')).rejects.toThrow(/404/)
+    expect(fetchedUrls).toEqual(['https://example.com/ecc-bundle.tar'])
+
+    fetchedUrls.length = 0
+    await restarted.installResource('tool:ecc', undefined, undefined, 'cnb')
+    expect(fetchedUrls).toEqual(['https://mirror.example/ecc-bundle.tar'])
+    await expect(restarted.getMirrorPreference()).resolves.toBe('github')
+  })
+
+  it('prefers CNB from the persisted preference for pinned bundle downloads', async () => {
+    const root = await createTempDir('ecos-resources-')
+    const archive = await createEccBundleArchive(root)
+    const fetchedUrls: string[] = []
+    const service = createMirrorDownloadService(root, archive, fetchedUrls)
+    await service.setMirrorPreference('cnb')
+    await service.downloadRegistryAssetToDirectory({
+      resourceId: 'tool:ecc',
+      version: '0.1.0-alpha.11',
+      destinationDir: join(root, 'binaries-root'),
+    })
+    expect(fetchedUrls).toEqual(['https://mirror.example/ecc-bundle.tar'])
   })
 
   it('falls back to the mirror URL for external bundle downloads', async () => {

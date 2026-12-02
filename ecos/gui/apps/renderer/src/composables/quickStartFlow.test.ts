@@ -1,3 +1,4 @@
+import { useI18n } from '@/i18n'
 import { describe, expect, it, vi } from 'vitest'
 import type {
   DesktopApi,
@@ -109,10 +110,10 @@ describe('Quick Start flow narration', () => {
       state: 'succeeded',
     })
     expect(options.narrate.mock.calls.flat()).toEqual([
-      '正在进行 CTS（时钟树综合）：构建时钟分配网络，控制时钟偏斜和延迟。',
-      'CTS（时钟树综合）执行完成。',
-      '正在进行 Timing optimization（时序优化）：调整单元尺寸以改善时序，并对调整后的布局进行合法化。',
-      'Timing optimization（时序优化）执行完成。',
+      'Running CTS (Clock tree synthesis). Build the clock distribution network to control skew and delay.',
+      'CTS (Clock tree synthesis) completed.',
+      'Running Timing optimization (Timing optimization). Resize cells to improve timing and legalize placement.',
+      'Timing optimization (Timing optimization) completed.',
     ])
     expect(waitForOperation).toHaveBeenCalledWith({
       workspaceHandle: 'handle-1',
@@ -132,12 +133,32 @@ describe('Quick Start flow narration', () => {
       })
       expect((await runQuickStartFlow(options)).state).toBe(state)
       expect(options.narrate.mock.calls.flat()).toEqual([
-        'Synthesis（逻辑综合）复用已有结果，本次未重新执行。',
-        'route（布线）未成功完成。',
+        'Synthesis (Synthesis) reused existing results.',
+        'route (Routing) did not complete successfully.',
       ])
       expect(unsubscribe).toHaveBeenCalledOnce()
     },
   )
+
+  it('narrates the same runtime events in Chinese when selected', async () => {
+    const { setLocale } = useI18n()
+    setLocale('zh-CN')
+    try {
+      const { options, emit, waitForOperation } = fixture()
+      waitForOperation.mockImplementation(async () => {
+        emit(stage('step.started', 'route'))
+        emit(stage('step.completed', 'route'))
+        return operation('succeeded')
+      })
+      await runQuickStartFlow(options)
+      expect(options.narrate.mock.calls.flat()).toEqual([
+        '正在进行 route（布线）：为网表连接分配金属走线和过孔。',
+        'route（布线）执行完成。',
+      ])
+    } finally {
+      setLocale('en')
+    }
+  })
 
   it('ignores other workspaces and removes subscriptions when launch fails', async () => {
     const { options, emit, unsubscribe } = fixture()

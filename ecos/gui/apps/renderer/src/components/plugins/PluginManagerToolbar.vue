@@ -5,12 +5,12 @@
       <input
         v-model="searchInput"
         type="text"
-        placeholder="Search"
-        aria-label="Search resources"
+        :placeholder="t('search')"
+        :aria-label="t('searchResources')"
       />
     </label>
 
-    <div class="resource-tabs" role="tablist" aria-label="Resource status filters">
+    <div class="resource-tabs" role="tablist" :aria-label="t('statusFilters')">
       <button
         v-for="tab in tabs"
         :key="tab.id"
@@ -26,22 +26,34 @@
   </div>
 
   <div class="manager-table-meta">
-    <strong>{{ resultCount }} Resources</strong>
+    <strong>{{ t('resourceCount', { count: resultCount }) }}</strong>
     <div class="manager-table-actions">
+      <label class="mirror-source">
+        {{ t('downloadSource') }}
+        <select :value="mirrorPreference" :disabled="mirrorBusy" @change="changeMirror">
+          <option value="auto">{{ t('mirrorAuto') }}</option>
+          <option value="cnb">{{ t('mirrorCnb') }}</option>
+          <option value="github">GitHub</option>
+        </select>
+      </label>
       <button type="button" :disabled="refreshing" @click="emit('refresh')">
         <i
           :class="refreshing ? 'ri-loader-4-line spin' : 'ri-refresh-line'"
           aria-hidden="true"
         ></i>
-        Refresh
+        {{ t('refresh') }}
       </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { useI18n } from '@/i18n'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import type { ResourceMirrorMode } from '@ecos-studio/shared'
 import type { StatusFilter, StatusTabItem } from '@/views/pluginManagerFilters'
+
+const { t } = useI18n()
 
 const SEARCH_DEBOUNCE_MS = 200
 
@@ -51,13 +63,23 @@ const props = defineProps<{
   activeTab: StatusFilter
   resultCount: number
   refreshing: boolean
+  mirrorPreference: ResourceMirrorMode
+  mirrorBusy: boolean
 }>()
 
 const emit = defineEmits<{
   'update:search': [value: string]
   selectTab: [id: StatusFilter]
   refresh: []
+  mirror: [mode: ResourceMirrorMode]
 }>()
+
+function changeMirror(event: Event): void {
+  const select = event.target as HTMLSelectElement
+  const mode = select.value
+  select.value = props.mirrorPreference
+  if (mode === 'auto' || mode === 'cnb' || mode === 'github') emit('mirror', mode)
+}
 
 const searchInput = ref(props.search)
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -76,6 +98,9 @@ watch(searchInput, (value) => {
   searchDebounceTimer = setTimeout(() => {
     emit('update:search', value)
   }, SEARCH_DEBOUNCE_MS)
+})
+onBeforeUnmount(() => {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
 })
 </script>
 
@@ -195,6 +220,21 @@ watch(searchInput, (value) => {
   display: inline-flex;
   align-items: center;
   gap: 12px;
+}
+
+.mirror-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.mirror-source select {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 3px 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
 }
 
 .manager-table-meta strong {

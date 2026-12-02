@@ -106,6 +106,9 @@ async function loadDesktopBridge() {
       setActionEnabled(action: string, enabled: boolean): Promise<void>
     }
     resources: {
+      getMirrorPreference(): Promise<unknown>
+      setMirrorPreference(mode: string): Promise<unknown>
+      install(request: unknown): Promise<unknown>
       onChanged(listener: () => void): () => void
       onUpdatesDetected(listener: (event: unknown) => void): () => void
     }
@@ -132,6 +135,26 @@ async function loadDesktopBridge() {
 }
 
 describe('preload desktop bridge contract', () => {
+  it('exposes mirror preferences and forwards an install override', async () => {
+    const api = await loadDesktopBridge()
+    ipcRenderer.invoke.mockResolvedValue(undefined)
+    await api.resources.getMirrorPreference()
+    await api.resources.setMirrorPreference('github')
+    const request = { resourceId: 'tool:ecc', mirrorMode: 'cnb' }
+    await api.resources.install(request)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.resourcesGetMirrorPreference,
+    )
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.resourcesSetMirrorPreference,
+      'github',
+    )
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.resourcesInstall,
+      request,
+    )
+  })
+
   it('exposes read-only Replay settings and launches through the viewer channel', async () => {
     const bridge = await loadDesktopBridge()
     ipcRenderer.invoke.mockResolvedValue({ enabled: true })

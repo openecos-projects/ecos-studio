@@ -3,7 +3,7 @@
     <label
       for="workspace-step-execution"
       class="block text-sm font-semibold text-(--text-primary)"
-      >Analysis scheduling</label
+      >{{ t('analysisScheduling') }}</label
     >
     <select
       id="workspace-step-execution"
@@ -12,21 +12,19 @@
       aria-describedby="workspace-step-execution-help"
       class="mt-2 w-full cursor-pointer rounded-lg border border-(--border-color) bg-(--bg-primary) px-3 py-2 text-sm text-(--text-primary) disabled:cursor-not-allowed disabled:opacity-50"
     >
-      <option v-if="inherit" :value="undefined">Inherit source workspace</option>
-      <option :value="true">Parallel checks (recommended)</option>
-      <option :value="false">Sequential checks</option>
+      <option v-if="inherit" :value="undefined">{{ t('inheritSourceWorkspace') }}</option>
+      <option :value="true">{{ t('parallelChecks') }}</option>
+      <option :value="false">{{ t('sequentialChecks') }}</option>
     </select>
     <p id="workspace-step-execution-help" class="mt-2 text-xs text-(--text-secondary)">
-      {{
-        supported
-          ? 'Independent checks can run in parallel when memory permits.'
-          : 'Update ECC to configure analysis scheduling for this workspace.'
-      }}
+      {{ supported ? t('parallelChecksDescription') : t('sequentialChecksDescription') }}
     </p>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
+const { t } = useI18n()
 defineProps<{ supported: boolean; inherit?: boolean }>()
 const stepSubprocess = defineModel<boolean | undefined>({ required: true })
 </script>

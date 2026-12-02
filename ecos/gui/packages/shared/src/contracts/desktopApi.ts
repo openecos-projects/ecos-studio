@@ -21,6 +21,7 @@ import type {
   ResourceImportLocalRequest,
   ResourceInfo,
   ResourceInstallRequest,
+  ResourceMirrorMode,
   ResourceJob,
   ResourceList,
   MpcSpecReadResult,
@@ -443,6 +444,8 @@ export interface DesktopApi {
     resolveStepInfo(request: WorkspaceStepInfoRequest): Promise<WorkspaceStepInfoResult>
   }
   resources: {
+    getMirrorPreference(): Promise<ResourceMirrorMode>
+    setMirrorPreference(mode: ResourceMirrorMode): Promise<ResourceMirrorMode>
     list(): Promise<ResourceList>
     get(resourceId: string): Promise<ResourceInfo>
     readMpcSpec(resourceId: string): Promise<MpcSpecReadResult>

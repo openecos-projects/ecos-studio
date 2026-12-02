@@ -3,9 +3,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import {
   createProjectManifestDraft,
   type EccWorkspaceCreateValidationResult,
+  type MpcSpecReadResult,
   type ProjectEccPdkConfigReadResult,
   type ProjectManifest,
 } from '@ecos-studio/shared'
+import { useI18n } from '@/i18n'
 import type { Project } from '@/types'
 import type { WorkspaceWizardInitialConfig } from '@/utils/workspaceNavigation'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -92,6 +94,8 @@ const wizardMocks = vi.hoisted(() => {
     ),
     writeProjectEccPdkConfig: vi.fn(),
     scanPdkDirectory: vi.fn(),
+    listResources: vi.fn(),
+    readMpcSpec: vi.fn(),
     pickFiles: vi.fn(),
     pickDirectory: vi.fn(),
     discoverHdlModules: vi.fn(async (request: { rtlPaths?: string[] }) => {
@@ -126,6 +130,7 @@ vi.mock('../composables/useWorkspace', () => ({
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
     pdkInventory: { resolveBinding: wizardMocks.resolveBinding },
+    resources: { list: wizardMocks.listResources, readMpcSpec: wizardMocks.readMpcSpec },
     projectEccConfig: {
       read: wizardMocks.readProjectEccPdkConfig,
       write: wizardMocks.writeProjectEccPdkConfig,
@@ -179,14 +184,477 @@ const primevueStubs = {
   },
 }
 
+const readyPdk = {
+  id: 'managed-ics55',
+  name: 'Managed ICS55',
+  pdkId: 'ics55',
+  path: '/managed/ics55',
+  source: 'managed',
+  readiness: 'ready',
+  supportsEccDefaults: true,
+  defaultResources: {
+    techLef: '/managed/ics55/tech.lef',
+    cellLefs: ['/managed/ics55/cell.lef'],
+    liberty: ['/managed/ics55/cell.lib'],
+  },
+}
+
+async function chooseCustomRange(wrapper: ReturnType<typeof mount>) {
+  const custom = wrapper
+    .findAll('button')
+    .find((button) => button.text() === 'Custom Step Range')
+  await custom?.trigger('click')
+  await flushPromises()
+}
+
 describe('NewProjectWizard behavior', () => {
+  function mountNewWorkspace(initialConfig: WorkspaceWizardInitialConfig = {}) {
+    wizardMocks.importedPdks.value = [readyPdk]
+    return mount(NewProjectWizard, {
+      props: {
+        initialConfig: {
+          directory: '/projects/gcd/ws_0001',
+          parameters: { design: 'gcd' },
+          ...initialConfig,
+        },
+      },
+      global: {
+        stubs: {
+          DesignFileTransfer: true,
+          PdkResourcePickerDialog: true,
+          ...primevueStubs,
+        },
+      },
+    })
+  }
+
+  function wizardControl(wrapper: ReturnType<typeof mount>, label: string) {
+    const control = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes(label))
+    if (!control) throw new Error(`Missing wizard control: ${label}`)
+    return control
+  }
+
+  async function continueWizard(wrapper: ReturnType<typeof mount>) {
+    const next = wrapper.get<HTMLButtonElement>(
+      '[data-testid="workspace-wizard-continue"]',
+    )
+    expect(next.element.disabled).toBe(false)
+    await next.trigger('click')
+    await flushPromises()
+  }
+
+  it('requires visible confirmation to override an unavailable declaration with the sole eligible PDK', async () => {
+    wizardMocks.readProjectEccPdkConfig.mockResolvedValueOnce({
+      exists: true,
+      pdkName: 'ics55',
+      pdkRoot: '/unavailable/ics55',
+      externalPaths: [],
+      overrides: {},
+    })
+    wizardMocks.scanPdkDirectory.mockRejectedValueOnce(new Error('PDK root unavailable'))
+    const wrapper = mountNewWorkspace({ rtl_list: ['/rtl/gcd.v'] })
+    await flushPromises()
+    await continueWizard(wrapper)
+    const next = wrapper.get<HTMLButtonElement>(
+      '[data-testid="workspace-wizard-continue"]',
+    )
+    expect(next.element.disabled).toBe(true)
+    const { setLocale } = useI18n()
+    try {
+      setLocale('zh-CN')
+      await flushPromises()
+      expect(wrapper.text()).toContain('ecc.toml 中的 PDK 与任何可用安装均不匹配')
+      expect(wrapper.text()).toContain('复用项目中已导入的 RTL 文件')
+    } finally {
+      setLocale('en')
+      await flushPromises()
+    }
+    await wizardControl(wrapper, 'Use this installation').trigger('click')
+    await continueWizard(wrapper)
+    await wrapper.get('[data-testid="workspace-wizard-create"]').trigger('click')
+    expect(wrapper.emitted('create')).toEqual([
+      [
+        expect.objectContaining({
+          pdk_installation_id: readyPdk.id,
+          pdk_root: readyPdk.path,
+        }),
+        false,
+      ],
+    ])
+    wrapper.unmount()
+  })
+
+  it('requires PDK override confirmation again after switching away from a project and back', async () => {
+    const declaration = {
+      exists: true,
+      pdkName: 'ics55',
+      pdkRoot: '/unavailable/ics55',
+      externalPaths: [],
+      overrides: {},
+    }
+    let finishRead!: (value: ProjectEccPdkConfigReadResult) => void
+    wizardMocks.readProjectEccPdkConfig
+      .mockClear()
+      .mockResolvedValueOnce(declaration)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRead = resolve
+          }),
+      )
+    wizardMocks.scanPdkDirectory
+      .mockRejectedValueOnce(new Error('PDK root unavailable'))
+      .mockRejectedValueOnce(new Error('PDK root unavailable'))
+    const wrapper = mountNewWorkspace({ rtl_list: ['/rtl/gcd.v'] })
+    await flushPromises()
+    await continueWizard(wrapper)
+    const next = () =>
+      wrapper.get<HTMLButtonElement>('[data-testid="workspace-wizard-continue"]')
+    expect(next().element.disabled).toBe(true)
+    await wizardControl(wrapper, 'Use this installation').trigger('click')
+    expect(next().element.disabled).toBe(false)
+    await wizardControl(wrapper, 'Back').trigger('click')
+
+    for (const root of ['/projects/other', '/projects/gcd']) {
+      wizardMocks.pickDirectory.mockResolvedValueOnce(root)
+      await wizardControl(wrapper, 'Browse').trigger('click')
+      await flushPromises()
+    }
+    await continueWizard(wrapper)
+    expect(wizardMocks.readProjectEccPdkConfig.mock.calls).toHaveLength(2)
+    expect(wizardMocks.readProjectEccPdkConfig).toHaveBeenLastCalledWith('/projects/gcd')
+    expect(next().element.disabled).toBe(true)
+
+    finishRead(declaration)
+    await flushPromises()
+    expect(wrapper.text()).toContain('/unavailable/ics55')
+    expect(next().element.disabled).toBe(true)
+    await wizardControl(wrapper, 'Use this installation').trigger('click')
+    await continueWizard(wrapper)
+    expect(
+      wrapper.get<HTMLButtonElement>('[data-testid="workspace-wizard-create"]').element
+        .disabled,
+    ).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('creates a post-synthesis workspace through the visible stage and file controls', async () => {
+    const wrapper = mountNewWorkspace({ standaloneWorkspace: true })
+    await flushPromises()
+    const panel = wrapper.get('.new-workspace-wizard-panel')
+    const stage = wrapper.get<HTMLSelectElement>('#wizard-starting-stage')
+    expect(stage.element.value).toBe('Synthesis')
+    expect(
+      wrapper.get<HTMLButtonElement>('[data-testid="workspace-wizard-continue"]').element
+        .disabled,
+    ).toBe(true)
+    await stage.setValue('CTS')
+    expect(wrapper.findComponent(RtlImportStep).exists()).toBe(false)
+    expect(wrapper.text()).toContain('Import a synthesized netlist and a starting DEF')
+    await continueWizard(wrapper)
+    expect(panel.attributes('data-current-step')).toBe('2')
+
+    wizardMocks.pickFiles.mockResolvedValueOnce(['/inputs/start.def'])
+    await wizardControl(wrapper, 'Import DEF').trigger('click')
+    await flushPromises()
+    await wizardControl(wrapper, 'Verilog').trigger('click')
+    wizardMocks.discoverHdlModules.mockResolvedValueOnce({
+      candidates: [],
+      status: 'complete',
+      suggested: '',
+    })
+    wizardMocks.pickFiles.mockResolvedValueOnce(['/inputs/netlist.v'])
+    await wizardControl(wrapper, 'Import Verilog').trigger('click')
+    await flushPromises()
+    await continueWizard(wrapper)
+    expect(panel.attributes('data-current-step')).toBe('3')
+    expect(wizardControl(wrapper, 'Custom Step Range').attributes('aria-pressed')).toBe(
+      'true',
+    )
+    const flowStart = wrapper.get<HTMLSelectElement>('#workspace-flow-start')
+    expect(flowStart.element.value).toBe('CTS')
+    await flowStart.setValue('route')
+    await wizardControl(wrapper, 'Project & Inputs').trigger('click')
+    expect(wrapper.get<HTMLSelectElement>('#wizard-starting-stage').element.value).toBe(
+      'route',
+    )
+    await continueWizard(wrapper)
+    await continueWizard(wrapper)
+    await wrapper.get('[data-testid="workspace-wizard-create"]').trigger('click')
+    expect(wrapper.emitted('create')).toEqual([
+      [
+        expect.objectContaining({
+          design_input_mode: 'post_synthesis',
+          origin_def: '/inputs/start.def',
+          origin_verilog: '/inputs/netlist.v',
+          rtl_list: [],
+          flow_config: expect.objectContaining({ start_step: 'route' }),
+        }),
+        false,
+      ],
+    ])
+    wrapper.unmount()
+  })
+
+  it('blocks Continue while a newly selected MPC spec is pending and ignores older responses', async () => {
+    const template = (name: string) => ({
+      id: `mpc:${name}`,
+      name,
+      display_name: name,
+      type: 'mpc',
+      status: 'installed',
+      path: `/mpcs/${name}`,
+      installed_version: '1.0.0',
+      health: { status: 'ok', managed: true },
+    })
+    const spec = (name: string): MpcSpecReadResult => ({
+      resource_id: `mpc:${name}`,
+      installed_version: '1.0.0',
+      spec_path: `/mpcs/${name}/spec/spec.json.in`,
+      spec: { designs: [{ design_name: name, core_template: { module: name } }] },
+    })
+    let finishB!: (value: MpcSpecReadResult) => void
+    let finishStaleA!: (value: MpcSpecReadResult) => void
+    wizardMocks.listResources.mockResolvedValueOnce({
+      diagnostics: [],
+      resources: [template('TemplateA'), template('TemplateB')],
+    })
+    wizardMocks.readMpcSpec
+      .mockResolvedValueOnce(spec('TemplateA'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishStaleA = resolve
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishB = resolve
+          }),
+      )
+
+    const wrapper = mountNewWorkspace()
+    await flushPromises()
+    await wizardControl(wrapper, 'Create Project').trigger('click')
+    const selection = wrapper.getComponent({ name: 'WorkspaceMpcSelection' })
+    const details = selection.get<HTMLDetailsElement>('details')
+    details.element.open = true
+    await details.trigger('toggle')
+    await flushPromises()
+    const packageSelect = selection.get('select')
+    const next = wrapper.get<HTMLButtonElement>(
+      '[data-testid="workspace-wizard-continue"]',
+    )
+    await packageSelect.setValue('mpc:TemplateA')
+    await flushPromises()
+    expect(next.element.disabled).toBe(false)
+    expect(selection.get('summary').text()).toContain('TemplateA')
+
+    await packageSelect.setValue('')
+    await packageSelect.setValue('mpc:TemplateA')
+    await packageSelect.setValue('mpc:TemplateB')
+    expect(selection.get('summary').text()).not.toContain('TemplateA')
+    expect(wrapper.text()).toContain('Reading the MPC specification')
+    expect(next.element.disabled).toBe(true)
+    await next.trigger('click')
+    expect(
+      wrapper.get('.new-workspace-wizard-panel').attributes('data-current-step'),
+    ).toBe('1')
+    expect(wrapper.emitted('create')).toBeUndefined()
+
+    finishB(spec('TemplateB'))
+    await flushPromises()
+    finishStaleA(spec('TemplateA'))
+    await flushPromises()
+    expect(selection.get('summary').text()).toContain('TemplateB')
+    await continueWizard(wrapper)
+    await continueWizard(wrapper)
+    await wrapper.get('[data-testid="workspace-wizard-create"]').trigger('click')
+    expect(wrapper.emitted('create')?.[0]?.[0]).toMatchObject({
+      mpc: { resource_id: 'mpc:TemplateB' },
+      parameters: { top_module: 'TemplateB' },
+    })
+    wrapper.unmount()
+  })
+
+  it('restores the multi-design MPC selector and its selected design on returning to Step 1', async () => {
+    const resourceId = 'mpc:Frame'
+    const spec: MpcSpecReadResult = {
+      resource_id: resourceId,
+      installed_version: '1.0.0',
+      spec_path: '/mpcs/Frame/spec/spec.json.in',
+      spec: {
+        designs: ['First', 'Second'].map((name) => ({
+          design_name: name,
+          core_template: { module: name },
+        })),
+      },
+    }
+    const catalog = {
+      diagnostics: [],
+      resources: [
+        {
+          id: resourceId,
+          name: 'Frame',
+          display_name: 'Frame',
+          type: 'mpc',
+          status: 'installed',
+          path: '/mpcs/Frame',
+          installed_version: '1.0.0',
+          health: { status: 'ok', managed: true },
+        },
+      ],
+    }
+    wizardMocks.listResources
+      .mockResolvedValueOnce(catalog)
+      .mockResolvedValueOnce(catalog)
+    wizardMocks.readMpcSpec
+      .mockClear()
+      .mockResolvedValueOnce(spec)
+      .mockResolvedValueOnce(spec)
+    const wrapper = mountNewWorkspace()
+    await flushPromises()
+    await wizardControl(wrapper, 'Create Project').trigger('click')
+    const selection = () => wrapper.getComponent({ name: 'WorkspaceMpcSelection' })
+    const openCatalog = async () => {
+      const details = selection().get<HTMLDetailsElement>('details')
+      details.element.open = true
+      await details.trigger('toggle')
+      await flushPromises()
+    }
+    await openCatalog()
+    const selects = () => selection().findAll<HTMLSelectElement>('select')
+    await selects()[0].setValue(resourceId)
+    await flushPromises()
+    await selects()[1].setValue('1')
+    expect(selection().get('summary').text()).toContain('Second')
+    await continueWizard(wrapper)
+    expect(wrapper.findComponent({ name: 'WorkspaceMpcSelection' }).exists()).toBe(false)
+
+    await wizardControl(wrapper, 'Back').trigger('click')
+    await flushPromises()
+    expect(wizardMocks.readMpcSpec.mock.calls).toEqual([[resourceId], [resourceId]])
+    await openCatalog()
+    expect(selects()[1].isVisible()).toBe(true)
+    expect(
+      selects()[1]
+        .findAll('option')
+        .map((option) => option.text()),
+    ).toEqual(['First', 'Second'])
+    expect(selects()[1].element.value).toBe('1')
+    await selects()[1].setValue('0')
+    expect(selection().get('summary').text()).toContain('First')
+    wrapper.unmount()
+  })
+
+  it.each(['version mismatch', 'read failure'])(
+    'clears a stale MPC selection and blocks Continue on a %s when returning to Step 1',
+    async (failure) => {
+      const resourceId = 'mpc:Frame'
+      const catalog = (version: string) => ({
+        diagnostics: [],
+        resources: [
+          {
+            id: resourceId,
+            name: 'Frame',
+            display_name: 'Frame',
+            type: 'mpc',
+            status: 'installed',
+            path: '/mpcs/Frame',
+            installed_version: version,
+            health: { status: 'ok', managed: true },
+          },
+        ],
+      })
+      const spec = (version: string): MpcSpecReadResult => ({
+        resource_id: resourceId,
+        installed_version: version,
+        spec_path: '/mpcs/Frame/spec/spec.json.in',
+        spec: { designs: [{ design_name: 'Frame', core_template: { module: 'frame' } }] },
+      })
+      wizardMocks.listResources.mockResolvedValueOnce(catalog('1.0.0'))
+      wizardMocks.readMpcSpec.mockResolvedValueOnce(spec('1.0.0'))
+
+      const wrapper = mountNewWorkspace({ rtl_list: ['/rtl/gcd.v'] })
+      await flushPromises()
+      await wizardControl(wrapper, 'Create Project').trigger('click')
+      const selection = () => wrapper.getComponent({ name: 'WorkspaceMpcSelection' })
+      const openCatalog = async () => {
+        const details = selection().get<HTMLDetailsElement>('details')
+        details.element.open = true
+        await details.trigger('toggle')
+        await flushPromises()
+      }
+      await openCatalog()
+      await selection().get('select').setValue(resourceId)
+      await flushPromises()
+      expect(selection().props('modelValue')).toMatchObject({
+        resource_id: resourceId,
+        installed_version: '1.0.0',
+      })
+      await continueWizard(wrapper)
+      expect(
+        wrapper.get('.new-workspace-wizard-panel').attributes('data-current-step'),
+      ).toBe('2')
+
+      wizardMocks.listResources.mockResolvedValueOnce(catalog('2.0.0'))
+      if (failure === 'read failure') {
+        wizardMocks.readMpcSpec.mockRejectedValueOnce(new Error('MPC spec unavailable'))
+      } else {
+        wizardMocks.readMpcSpec.mockResolvedValueOnce(spec('2.0.0'))
+      }
+      await wizardControl(wrapper, 'Back').trigger('click')
+      await flushPromises()
+
+      const alert = () => selection().get('[role="alert"]')
+      const { t } = useI18n()
+      const expectedError =
+        failure === 'read failure'
+          ? t('mpcReadError', { error: 'Error: MPC spec unavailable' })
+          : t('mpcTemplateChanged')
+      expect(alert().text()).toBe(expectedError)
+      expect(alert().isVisible()).toBe(true)
+      expect(selection().props('modelValue')).toBeNull()
+      const next = wrapper.get<HTMLButtonElement>(
+        '[data-testid="workspace-wizard-continue"]',
+      )
+      expect(next.element.disabled).toBe(true)
+
+      await openCatalog()
+      expect(alert().text()).toBe(expectedError)
+      const packageSelect = selection().get<HTMLSelectElement>('select')
+      expect(packageSelect.element.selectedIndex).toBe(-1)
+      if (failure === 'read failure') {
+        await packageSelect.setValue('')
+        expect(selection().props('modelValue')).toBeNull()
+      } else {
+        wizardMocks.readMpcSpec.mockResolvedValueOnce(spec('2.0.0'))
+        await packageSelect.setValue(resourceId)
+        await flushPromises()
+        expect(selection().props('modelValue')).toMatchObject({
+          installed_version: '2.0.0',
+        })
+      }
+      expect(selection().find('[role="alert"]').exists()).toBe(false)
+      expect(next.element.disabled).toBe(false)
+      wrapper.unmount()
+    },
+  )
+
   it.each([true, false])(
     'preserves execution mode %s across Flow Setup edits and submission',
     async (mode) => {
+      wizardMocks.importedPdks.value = [readyPdk]
+
       const wrapper = mount(NewProjectWizard, {
         props: {
           initialConfig: {
             standaloneWorkspace: true,
+            directory: '/workspace/gcd',
+            lockWorkspaceDirectory: true,
             rtl_list: ['/rtl/gcd.v'],
             parameters: { design: 'gcd', clock: 'clk' },
             flow_config: {
@@ -214,8 +682,11 @@ describe('NewProjectWizard behavior', () => {
           parameters: Record<string, unknown>
         }
       }
-      wizard.currentStep = 4
+      wizard.currentStep = 2
       await flushPromises()
+      wizard.currentStep = 3
+      await flushPromises()
+      await chooseCustomRange(wrapper)
       const control = wrapper.get('#workspace-step-execution')
       expect((control.element as HTMLSelectElement).value).toBe(String(mode))
       expect(wizard.config.flow_config.step_subprocess).toBe(mode)
@@ -235,6 +706,7 @@ describe('NewProjectWizard behavior', () => {
           expect.objectContaining({
             flow_config: expect.objectContaining({ step_subprocess: !mode }),
           }),
+          false,
         ],
       ])
       wrapper.unmount()
@@ -267,8 +739,9 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       config: { flow_config: { step_subprocess?: boolean } }
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
     expect(wizard.config.flow_config).not.toHaveProperty('step_subprocess')
     const control = wrapper.get('#workspace-step-execution')
     expect(control.text()).toContain('Inherit source workspace')
@@ -296,8 +769,9 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       config: { flow_config: { step_subprocess?: boolean } }
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
     expect(wrapper.get('#workspace-step-execution').attributes('disabled')).toBeDefined()
     expect(wizard.config.flow_config).not.toHaveProperty('step_subprocess')
     wrapper.unmount()
@@ -345,7 +819,7 @@ describe('NewProjectWizard behavior', () => {
       },
     })
     const wizard = quickStartWizard.vm as unknown as { currentStep: number }
-    wizard.currentStep = 2
+    wizard.currentStep = 1
     await flushPromises()
 
     expect(quickStartWizard.text()).toContain('/resources/gcd/gcd.v')
@@ -354,6 +828,111 @@ describe('NewProjectWizard behavior', () => {
       .find((button) => button.text() === 'Continue')
     expect(continueButton?.attributes('disabled')).toBeUndefined()
     quickStartWizard.unmount()
+  })
+
+  it('discovers RTL on step one and reviews a single-PDK Quick Prototype with opt-in configuration', async () => {
+    wizardMocks.importedPdks.value = [readyPdk]
+    wizardMocks.discoverHdlModules.mockClear()
+    const wrapper = mount(NewProjectWizard, {
+      props: {
+        initialConfig: {
+          directory: '/projects/gcd/ws_0001',
+          lockWorkspaceDirectory: true,
+          standaloneWorkspace: true,
+          parameters: { design: 'gcd' },
+        },
+      },
+      global: {
+        stubs: {
+          DesignFileTransfer: true,
+          PdkResourcePickerDialog: true,
+          ...primevueStubs,
+        },
+      },
+    })
+    const wizardPanel = wrapper.get('.new-workspace-wizard-panel')
+    const next = () =>
+      wrapper.get<HTMLButtonElement>('[data-testid="workspace-wizard-continue"]')
+    const button = (text: string) =>
+      wrapper.findAll('button').find((item) => item.text() === text)!
+    expect(wizardPanel.attributes('data-current-step')).toBe('1')
+    expect(wrapper.findAll('aside button')).toHaveLength(3)
+    expect(next().element.disabled).toBe(true)
+
+    wrapper.getComponent(RtlImportStep).vm.$emit('update:selection', {
+      verilog: ['/rtl/gcd.v'],
+      filelist: '',
+    })
+    await flushPromises()
+    expect(wizardMocks.discoverHdlModules).toHaveBeenCalledWith(
+      expect.objectContaining({ rtlPaths: ['/rtl/gcd.v'] }),
+    )
+    await next().trigger('click')
+    await flushPromises()
+    expect(wizardPanel.attributes('data-current-step')).toBe('2')
+    expect(wrapper.get('[aria-label="Top Module Name"]').text()).toContain('gcd_top')
+    expect(wrapper.get('[title="/managed/ics55"].rounded-full').text()).toContain(
+      'Managed ICS55',
+    )
+    const overrides = wrapper.get<HTMLDetailsElement>('[data-testid="advanced-pdk"]')
+    const constraints = wrapper.get<HTMLDetailsElement>(
+      '[data-testid="advanced-design-files"]',
+    )
+    expect(overrides.element.open).toBe(false)
+    expect(constraints.element.open).toBe(false)
+    overrides.element.open = true
+    constraints.element.open = true
+    expect(overrides.text()).toContain('Manual Config')
+    expect(constraints.text()).toContain('Import Timing Constraints')
+    expect(
+      wrapper
+        .findAll('#wizard-clock-names option')
+        .map((option) => option.attributes('value')),
+    ).toContain('sys_clk')
+
+    const utilization = wrapper
+      .findAll<HTMLInputElement>('input[type="number"]')
+      .find((input) => input.attributes('max') === '1')!
+    await utilization.setValue('0.8')
+    expect(wrapper.text()).toContain('above 70%')
+    await utilization.setValue('0.05')
+    expect(wrapper.text()).toContain('below 10%')
+    await button('Width / Height').trigger('click')
+    expect(wrapper.text()).toContain('Width (µm)')
+    await button('Core Utilization').trigger('click')
+
+    await next().trigger('click')
+    await flushPromises()
+    expect(wizardPanel.attributes('data-current-step')).toBe('3')
+    expect(button('Full RTL-to-GDS').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('#workspace-flow-start').exists()).toBe(false)
+    await button('Quick Prototype').trigger('click')
+    expect(button('Quick Prototype').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.text()).toContain('Synthesis → route')
+    await chooseCustomRange(wrapper)
+    expect(wrapper.get('select[aria-label="End Step"]').element).toBeTruthy()
+    expect(wrapper.text()).toContain('Skipped by default')
+
+    const optIn = wrapper
+      .findAll('label')
+      .find((label) => label.text().includes('Open Step Configuration'))!
+    const checkbox = optIn.get<HTMLInputElement>('input')
+    expect(checkbox.element.checked).toBe(false)
+    await checkbox.setValue(true)
+    await wrapper.get('[data-testid="workspace-wizard-create"]').trigger('click')
+    expect(wrapper.emitted('create')).toEqual([
+      [
+        expect.objectContaining({
+          pdk_installation_id: readyPdk.id,
+          flow_config: expect.objectContaining({
+            start_step: 'Synthesis',
+            end_step: 'route',
+          }),
+        }),
+        true,
+      ],
+    ])
+    wrapper.unmount()
   })
 
   it('maximizes and restores the wizard without losing its current step', async () => {
@@ -368,17 +947,17 @@ describe('NewProjectWizard behavior', () => {
       },
     })
     const wizard = wrapper.vm as unknown as { currentStep: number }
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
     await wrapper.find('button[aria-label="Maximize window"]').trigger('click')
     expect(wrapper.find('.new-workspace-wizard-panel').classes()).toContain('max-w-none')
     expect(wrapper.find('.new-workspace-wizard-overlay').classes()).toContain('p-0')
-    expect(wizard.currentStep).toBe(6)
+    expect(wizard.currentStep).toBe(2)
     await wrapper.find('button[aria-label="Restore window"]').trigger('click')
     expect(wrapper.find('.new-workspace-wizard-panel').classes()).not.toContain(
       'max-w-none',
     )
-    expect(wizard.currentStep).toBe(6)
+    expect(wizard.currentStep).toBe(2)
     wrapper.unmount()
   })
 
@@ -423,7 +1002,7 @@ describe('NewProjectWizard behavior', () => {
       activePdkWizardStep: 'tech_lef' | 'cell_lef' | 'liberty'
       pdkSelections: Record<'tech_lef' | 'cell_lef' | 'liberty', string[]>
     }
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
     wizard.pdkConfigMode = 'manual'
     wizard.activePdkWizardStep = 'liberty'
@@ -492,7 +1071,7 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       projectContext: { project_root: string; project_name: string }
     }
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
     expect(wizardMocks.readProjectEccPdkConfig).toHaveBeenCalledWith('/projects/old')
     wizard.projectContext.project_root = '/projects/new'
@@ -540,7 +1119,7 @@ describe('NewProjectWizard behavior', () => {
       externalPdkPaths: string[]
       projectContext: { project_root: string }
     }
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
     expect(wizard.externalPdkPaths).toEqual(['/old/macros'])
 
@@ -609,17 +1188,17 @@ describe('NewProjectWizard behavior', () => {
     const wizard = wrapper.vm as unknown as {
       currentStep: number
       ensurePdksLoaded(): Promise<void>
-      canProceed: boolean
+      pdkReady: boolean
       config: { pdk_effective_resources?: unknown }
     }
     await wizard.ensurePdksLoaded()
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
     expect(wrapper.text()).toContain('/pdks/ics55')
     expect(wrapper.text()).toContain('/pdks/ics55/prtech/tech.lef')
     expect(wrapper.text()).toContain('3 selected')
     expect(wrapper.text()).toContain('No external PDK paths declared.')
-    expect(wizard.canProceed).toBe(true)
+    expect(wizard.pdkReady).toBe(true)
     expect(wizard.config.pdk_effective_resources).toBeUndefined()
     wrapper.unmount()
   })
@@ -661,13 +1240,13 @@ describe('NewProjectWizard behavior', () => {
     const wizard = wrapper.vm as unknown as {
       currentStep: number
       selectedPdkId: string
-      canProceed: boolean
+      pdkReady: boolean
     }
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
     expect(wizard.selectedPdkId).toBe('pdk:ics55:canonical')
     expect(wrapper.text()).toContain('/link/pdk')
-    expect(wizard.canProceed).toBe(true)
+    expect(wizard.pdkReady).toBe(true)
     wrapper.unmount()
   })
 
@@ -712,15 +1291,15 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       pdkOptions: Array<{ id: string; path: string }>
       selectedPdkId: string
-      canProceed: boolean
+      pdkReady: boolean
     }
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
     expect(wizardMocks.readProjectEccPdkConfig).toHaveBeenCalled()
     expect(wizardMocks.scanPdkDirectory).toHaveBeenCalled()
     expect(wizard.pdkOptions).toHaveLength(1)
     expect(wizard.selectedPdkId).toBe('pdk:ics55:relative')
-    expect(wizard.canProceed).toBe(true)
+    expect(wizard.pdkReady).toBe(true)
     wrapper.unmount()
   })
 
@@ -786,7 +1365,7 @@ describe('NewProjectWizard behavior', () => {
       }
       updatePdkResourceSelection(files: string[]): void
     }
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
     expect(wizard.selectedPdkId).toBe('pdk:ics55:local')
     expect(wrapper.text()).toContain('/pdks/ics55')
@@ -862,7 +1441,7 @@ describe('NewProjectWizard behavior', () => {
       },
     })
     const wizard = wrapper.vm as unknown as { currentStep: number; canProceed: boolean }
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
     expect(wrapper.text()).toContain('/pdks/other')
     expect(wrapper.text()).toContain('/macros/memory')
@@ -909,6 +1488,9 @@ describe('NewProjectWizard behavior', () => {
             },
             pdk_installation_id: installed.id,
             rtl_list: ['/rtl/demo.v'],
+            origin_def: '/rtl/demo.def',
+            origin_verilog: '/rtl/demo.v',
+            parameters: { design: 'demo', clock: 'clk' },
             ...initialConfig,
           },
         },
@@ -924,7 +1506,7 @@ describe('NewProjectWizard behavior', () => {
         currentStep: number
         config: { pdk_installation_id: string; pdk_effective_resources?: unknown }
       }
-      wizard.currentStep = 6
+      wizard.currentStep = 2
       await flushPromises()
       const button = (label: string) => {
         const found = wrapper
@@ -958,8 +1540,9 @@ describe('NewProjectWizard behavior', () => {
         ]) {
           expect(control.element.hasAttribute('disabled')).toBe(reconfigure)
         }
-        wizard.currentStep = 7
+        wizard.currentStep = 3
         await flushPromises()
+        await chooseCustomRange(wrapper)
         expect(
           button(reconfigure ? 'Rebuild Workspace' : 'Create Workspace').exists(),
         ).toBe(true)
@@ -986,10 +1569,10 @@ describe('NewProjectWizard behavior', () => {
       }
       checkSelection()
       await button('Back').trigger('click')
-      expect(wizard.currentStep).toBe(5)
+      expect(wizard.currentStep).toBe(1)
       await button('Continue').trigger('click')
       await flushPromises()
-      expect(wizard.currentStep).toBe(6)
+      expect(wizard.currentStep).toBe(2)
       checkSelection()
       wrapper.unmount()
     })
@@ -1098,7 +1681,7 @@ describe('NewProjectWizard behavior', () => {
 
     await flushPromises()
 
-    for (let step = 1; step < 6; step += 1) {
+    for (let step = 1; step < 2; step += 1) {
       const continueButton = wrapper
         .findAll('button')
         .find((button) => button.text().includes('Continue'))
@@ -1249,7 +1832,7 @@ describe('NewProjectWizard behavior', () => {
       ensurePdksLoaded(): Promise<void>
     }
     await wizard.ensurePdksLoaded()
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
 
     const locate = wrapper.findAll('button').find((button) => button.text() === 'Locate')
@@ -1303,18 +1886,18 @@ describe('NewProjectWizard behavior', () => {
       canProceed: boolean
       currentStep: number
       ensurePdksLoaded(): Promise<void>
-      stepFiveBlockedReason: string
+      pdkBlockedReason: string
     }
     await wizard.ensurePdksLoaded()
-    wizard.currentStep = 6
+    wizard.currentStep = 2
     await flushPromises()
 
     expect(wrapper.text()).toContain('Unverified')
     expect(wizard.canProceed).toBe(false)
-    expect(wizard.stepFiveBlockedReason).toContain('Tech LEF, Cell LEF, Liberty')
+    expect(wizard.pdkBlockedReason).toContain('Tech LEF, Cell LEF, Liberty')
     const footer = wrapper.get('footer')
     expect(footer.text()).toContain('Back')
-    expect(footer.get('[role="status"]').text()).toContain(wizard.stepFiveBlockedReason)
+    expect(footer.get('[role="status"]').text()).toContain(wizard.pdkBlockedReason)
     wrapper.unmount()
   })
 
@@ -1370,7 +1953,7 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       importedDesignSource: { rtlList: string[]; filelist: string } | null
     }
-    wizard.currentStep = 2
+    wizard.currentStep = 1
     await flushPromises()
     expect(wizard.importedDesignSource).toBeNull()
     expect(wizard.canProceed).toBe(false)
@@ -1538,7 +2121,7 @@ describe('NewProjectWizard behavior', () => {
     })
     await flushPromises()
     const wizard = wrapper.vm as unknown as {
-      canProceed: boolean
+      designFilesReady(): boolean
       config: { rtl_list: string[] }
       currentStep: number
       filelistPath: string
@@ -1547,7 +2130,7 @@ describe('NewProjectWizard behavior', () => {
         filelistPath: string
       } | null
     }
-    wizard.currentStep = 5
+    wizard.currentStep = 2
     wizard.config.rtl_list = ['/rtl/top.v']
     wizard.filelistPath = '/rtl/sources.f'
     await flushPromises()
@@ -1556,7 +2139,7 @@ describe('NewProjectWizard behavior', () => {
     expect(wizard.effectiveSynthesisDesignInputs()).toMatchObject({
       filelistPath: '/rtl/sources.f',
     })
-    expect(wizard.canProceed).toBe(true)
+    expect(wizard.designFilesReady()).toBe(true)
     wrapper.unmount()
   })
 
@@ -1578,7 +2161,7 @@ describe('NewProjectWizard behavior', () => {
         config: { sdc?: string }
       }
       await flushPromises()
-      wizard.currentStep = 5
+      wizard.currentStep = 2
       await flushPromises()
       const button = wrapper
         .findAll('button')
@@ -1618,7 +2201,7 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       filelistPath: string
     }
-    wizard.currentStep = 2
+    wizard.currentStep = 1
     await flushPromises()
     const picker = wrapper.findComponent(RtlImportStep)
     expect(picker.exists()).toBe(true)
@@ -1663,7 +2246,7 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       refreshTopModuleDiscovery(): Promise<void>
     }
-    wizard.currentStep = 7
+    wizard.currentStep = 2
     await wizard.refreshTopModuleDiscovery()
     await flushPromises()
     expect(wizardMocks.discoverHdlModules).toHaveBeenCalled()
@@ -1725,12 +2308,12 @@ describe('NewProjectWizard behavior', () => {
     await flushPromises()
     wizardMocks.discoverHdlModules.mockClear()
     const wizard = wrapper.vm as unknown as {
-      canProceed: boolean
+      specReady(): boolean
       currentStep: number
       refreshTopModuleDiscovery(): Promise<void>
       topModuleDiscovery: { status: string; candidates: string[]; suggested: string }
     }
-    wizard.currentStep = 7
+    wizard.currentStep = 2
     await wizard.refreshTopModuleDiscovery()
     await flushPromises()
 
@@ -1740,13 +2323,14 @@ describe('NewProjectWizard behavior', () => {
       candidates: ['gcd'],
       suggested: 'gcd',
     })
-    expect(wizard.canProceed).toBe(true)
+    expect(wizard.specReady()).toBe(true)
     expect(wrapper.text()).not.toContain('Return to Import RTL')
     wrapper.unmount()
   })
 
   describe('ECC pre-creation check', () => {
     async function mountAtSpecSetting(initialConfig: WorkspaceWizardInitialConfig = {}) {
+      wizardMocks.importedPdks.value = [readyPdk]
       wizardMocks.readProjectManagementManifest.mockResolvedValueOnce({
         schema_version: 1,
         project_type: 'backend',
@@ -1793,18 +2377,28 @@ describe('NewProjectWizard behavior', () => {
       })
       await flushPromises()
       const wizard = wrapper.vm as unknown as {
+        currentStep: number
+      }
+      wizard.currentStep = 2
+      await flushPromises()
+      return wrapper
+    }
+
+    async function mountAtReview(initialConfig: WorkspaceWizardInitialConfig = {}) {
+      const wrapper = await mountAtSpecSetting(initialConfig)
+      const wizard = wrapper.vm as unknown as {
         canProceed: boolean
         currentStep: number
         refreshTopModuleDiscovery(): Promise<void>
       }
-      wizard.currentStep = 7
+      wizard.currentStep = 3
       await wizard.refreshTopModuleDiscovery()
       await flushPromises()
       expect(wizard.canProceed).toBe(true)
       return wrapper
     }
 
-    const createButton = (wrapper: Awaited<ReturnType<typeof mountAtSpecSetting>>) =>
+    const createButton = (wrapper: Awaited<ReturnType<typeof mountAtReview>>) =>
       wrapper
         .findAll('footer button')
         .find((button) => button.text() === 'Create Workspace')!
@@ -1827,18 +2421,31 @@ describe('NewProjectWizard behavior', () => {
     ])('validates Max Fanout %s before submitting', async (fanout, valid) => {
       const wrapper = await mountAtSpecSetting()
       const input = wrapper.get('#workspace-max-fanout')
-      expect(input.attributes()).toMatchObject({ min: '1', max: '200', step: '1' })
+      expect(input.attributes()).toMatchObject({
+        min: '1',
+        max: '200',
+        step: '1',
+        'aria-describedby': 'workspace-max-fanout-hint',
+      })
+      expect(wrapper.get('#workspace-max-fanout-hint').text()).toBe(
+        'Integer from 1 to 200.',
+      )
       await input.setValue(fanout)
 
       expect(input.attributes('aria-invalid')).toBe(String(!valid))
+      const next = wrapper
+        .findAll('footer button')
+        .find((button) => button.text() === 'Continue')!
+      expect(next.attributes('disabled') === undefined).toBe(valid)
+      await next.trigger('click')
       if (valid) {
         await vi.waitFor(() =>
           expect(createButton(wrapper).attributes('disabled')).toBeUndefined(),
         )
+        await createButton(wrapper).trigger('click')
       } else {
-        expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+        expect(wrapper.find('#workspace-max-fanout').exists()).toBe(true)
       }
-      await createButton(wrapper).trigger('click')
       expect(wrapper.emitted('create')?.length ?? 0).toBe(valid ? 1 : 0)
       wrapper.unmount()
     })
@@ -1857,7 +2464,7 @@ describe('NewProjectWizard behavior', () => {
           },
         ]),
       )
-      const wrapper = await mountAtSpecSetting()
+      const wrapper = await mountAtReview()
 
       await vi.waitFor(() =>
         expect(
@@ -1893,7 +2500,7 @@ describe('NewProjectWizard behavior', () => {
           },
         ]),
       )
-      const wrapper = await mountAtSpecSetting()
+      const wrapper = await mountAtReview()
 
       await vi.waitFor(() =>
         expect(
@@ -1915,7 +2522,7 @@ describe('NewProjectWizard behavior', () => {
         issues: [],
         reason: 'Project PDK Requirement is unbound',
       })
-      const wrapper = await mountAtSpecSetting()
+      const wrapper = await mountAtReview()
 
       await vi.waitFor(() =>
         expect(
@@ -1928,7 +2535,7 @@ describe('NewProjectWizard behavior', () => {
 
     it('does not check a rebuild of the existing Workspace', async () => {
       wizardMocks.validateWorkspaceCreate.mockClear()
-      const wrapper = await mountAtSpecSetting({ lockWorkspaceDirectory: true })
+      const wrapper = await mountAtReview({ lockWorkspaceDirectory: true })
 
       expect(wrapper.find('[data-testid="workspace-create-check"]').exists()).toBe(false)
       wrapper.unmount()
@@ -1959,7 +2566,7 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       refreshTopModuleDiscovery(): Promise<void>
     }
-    wizard.currentStep = 7
+    wizard.currentStep = 2
     await wizard.refreshTopModuleDiscovery()
     await flushPromises()
     expect(wizardMocks.discoverHdlModules).toHaveBeenLastCalledWith(
@@ -1975,7 +2582,7 @@ describe('NewProjectWizard behavior', () => {
     expect(returnButton).toBeTruthy()
     await returnButton!.trigger('click')
     await flushPromises()
-    expect(wizard.currentStep).toBe(2)
+    expect(wizard.currentStep).toBe(1)
     wrapper.unmount()
   })
 
@@ -2005,7 +2612,7 @@ describe('NewProjectWizard behavior', () => {
       topModuleIsReadOnly: boolean
       config: { parameters: Record<string, unknown> }
     }
-    wizard.currentStep = 7
+    wizard.currentStep = 2
     await wizard.refreshTopModuleDiscovery()
     await flushPromises()
     expect(wizard.topModuleIsReadOnly).toBe(true)
@@ -2043,7 +2650,7 @@ describe('NewProjectWizard behavior', () => {
       refreshTopModuleDiscovery(): Promise<void>
     }
     wizard.config.rtl_list = ['/rtl/new.v']
-    wizard.currentStep = 7
+    wizard.currentStep = 2
     await wizard.refreshTopModuleDiscovery()
     await flushPromises()
     expect(wrapper.find('input[placeholder="top"]').exists()).toBe(false)
@@ -2084,8 +2691,9 @@ describe('NewProjectWizard behavior', () => {
       selectedFlowSteps: string[]
       isFlowStepSelected(stepName: string): boolean
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     const startSelect = wrapper.get('#workspace-flow-start')
     const parallelCorners = wrapper.get('#sta-max-parallel-corners')
@@ -2168,8 +2776,9 @@ describe('NewProjectWizard behavior', () => {
         }
       }
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     const replay = wrapper.get('[data-testid="replay-capture-toggle"]')
     expect((replay.element as HTMLInputElement).checked).toBe(false)
@@ -2210,14 +2819,14 @@ describe('NewProjectWizard behavior', () => {
       ).value,
     ).toBe('5')
 
-    wizard.currentStep = 5
+    wizard.currentStep = 2
     await flushPromises()
     expect(wrapper.text()).not.toContain('Import the starting DEF file')
     expect(wizard.designInputTypes).toEqual([
       expect.objectContaining({ key: 'sdc', required: false }),
     ])
 
-    wizard.currentStep = 7
+    wizard.currentStep = 2
     await flushPromises()
     expect(wrapper.text()).not.toContain('Clock-tree visualization')
     wrapper.unmount()
@@ -2242,8 +2851,9 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       config: { parameters: { manual_macro_placement: boolean } }
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     const macroCard = wrapper.get('[data-flow-step-card="macroPlacement"]')
     const manualPlacement = macroCard.get('#macro-manual-placement')
@@ -2297,8 +2907,9 @@ describe('NewProjectWizard behavior', () => {
       selectedFlowSteps: string[]
       isFlowStepSelected(stepName: string): boolean
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     await wrapper.get('#workspace-flow-start').setValue('preplace')
     await flushPromises()
@@ -2366,8 +2977,9 @@ describe('NewProjectWizard behavior', () => {
       flowStartStep: string
       selectedFlowSteps: string[]
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     expect(wizard.flowStartStep).toBe('preplace')
     expect(wizard.selectedFlowSteps[0]).toBe('preplace')
@@ -2399,8 +3011,9 @@ describe('NewProjectWizard behavior', () => {
       config: { parameters: { sta_max_parallel_corners: number } }
       refreshWorkspaceCreationModel(): Promise<void>
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
     expect(
       (wrapper.get('#sta-max-parallel-corners').element as HTMLSelectElement).value,
     ).toBe('13')
@@ -2451,8 +3064,9 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       flowStepOptions: Array<{ name: string; description: string }>
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     expect(wizard.flowStepOptions).toEqual([])
     expect(wrapper.text()).toContain('Flow steps are unavailable')
@@ -2510,8 +3124,9 @@ describe('NewProjectWizard behavior', () => {
       currentStep: number
       flowStepOptions: Array<{ name: string; description: string }>
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     expect(wizard.flowStepOptions.map((step) => step.name)).toEqual([
       'Synthesis',
@@ -2570,8 +3185,9 @@ describe('NewProjectWizard behavior', () => {
       defaultSkippedFlowStepNames: ReadonlySet<string>
       runnableFlowSteps: string[]
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     expect([...wizard.skippableFlowStepNames]).toEqual(['lec', 'Timing optimization'])
     expect([...wizard.defaultSkippedFlowStepNames]).toEqual(['lec'])
@@ -2637,8 +3253,9 @@ describe('NewProjectWizard behavior', () => {
       flowEndStep: string
       flowStepOptions: Array<{ name: string; description: string }>
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     // Default end step 'Harden' is absent from the discovered chain, so the
     // boundary resets to the last discovered step.
@@ -2678,8 +3295,9 @@ describe('NewProjectWizard behavior', () => {
       flowStartStep: string
       selectedFlowSteps: string[]
     }
-    wizard.currentStep = 4
+    wizard.currentStep = 3
     await flushPromises()
+    await chooseCustomRange(wrapper)
 
     expect(wizard.flowStartStep).toBe('preFloorplan')
     expect(wizard.selectedFlowSteps[0]).toBe('preFloorplan')
@@ -2926,6 +3544,7 @@ describe('workspace wizard project type routing', () => {
   })
 
   it('keeps backend projects on the backend flow', async () => {
+    wizardMocks.importedPdks.value = [readyPdk]
     wizardMocks.readProjectManagementManifest.mockResolvedValue({
       ...frontendManifest,
       project_type: 'backend',
@@ -2949,7 +3568,7 @@ describe('workspace wizard project type routing', () => {
       global,
     })
     await flushPromises()
-    for (let step = 0; step < 3; step += 1) {
+    for (let step = 0; step < 2; step += 1) {
       await wrapper
         .findAll('button')
         .find((item) => item.text() === 'Continue')!
@@ -2957,6 +3576,7 @@ describe('workspace wizard project type routing', () => {
       await flushPromises()
     }
     expect(wrapper.findComponent(FrontendProjectWizard).exists()).toBe(false)
+    await chooseCustomRange(wrapper)
     expect(wrapper.text()).toContain('preFloorplan')
     wrapper.unmount()
   })

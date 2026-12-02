@@ -377,6 +377,7 @@ export type {
   ResourceImportPdkRequest,
   ResourceInfo,
   ResourceInstallRequest,
+  ResourceMirrorMode,
   ResourceJob,
   ResourceList,
   MpcSpecReadResult,

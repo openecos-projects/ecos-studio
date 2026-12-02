@@ -8,6 +8,8 @@ vi.mock('@/api/plugin', () => {
     checkResourceUpdatesApi: vi.fn(),
     importLocalResourcePathApi: vi.fn(),
     installResourceApi: vi.fn(),
+    getMirrorPreferenceApi: vi.fn(),
+    setMirrorPreferenceApi: vi.fn(),
     installToolApi: vi.fn(),
     listResourcesApi: vi.fn(),
     listPdkInstallationsApi: vi.fn(async () => []),
@@ -79,6 +81,8 @@ import {
   checkResourceUpdatesApi,
   importLocalResourcePathApi,
   installResourceApi,
+  getMirrorPreferenceApi,
+  setMirrorPreferenceApi,
   listResourcesApi,
   listPdkInstallationsApi,
   removePdkInstallationApi,
@@ -175,6 +179,20 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('pluginStore', () => {
+  it('loads and saves the mirror mode and forwards per-install overrides', async () => {
+    vi.mocked(getMirrorPreferenceApi).mockResolvedValueOnce('github')
+    vi.mocked(setMirrorPreferenceApi).mockResolvedValueOnce('auto')
+    const store = usePluginStore()
+    await store.loadMirrorPreference()
+    expect(store.mirrorPreference).toBe('github')
+    await store.setMirrorPreference('auto')
+    expect(setMirrorPreferenceApi).toHaveBeenCalledWith('auto')
+    expect(store.mirrorPreference).toBe('auto')
+    await store.installResource('tool:yosys', undefined, 'cnb')
+    expect(installResourceApi).toHaveBeenCalledWith('tool:yosys', undefined, 'cnb')
+    expect(store.mirrorPreference).toBe('auto')
+  })
+
   it('preserves PDK update status and check health from the main listing', async () => {
     const pdk = makePdkResource({
       id: 'pdk:ics55:managed:1.01',
