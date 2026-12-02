@@ -1757,6 +1757,7 @@
 </template>
 
 <script setup lang="ts">
+import { isNetlistOnlyFlowEntry } from '@/utils/workspaceBranchWizardRequest'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from '@/i18n'
 import {
@@ -2675,9 +2676,7 @@ const runnableFlowSteps = computed(() =>
 const startsFromSynthesis = computed(() =>
   sameFlowStepName(flowStartStep.value, 'synthesis'),
 )
-const startsFromPreFloorplan = computed(
-  () => normalizeFlowStepName(flowStartStep.value, '') === 'preFloorplan',
-)
+const startsFromPreFloorplan = computed(() => isNetlistOnlyFlowEntry(flowStartStep.value))
 const hasSelectedPdkConfig = computed(
   () =>
     isPdkEligible(selectedPdk.value) &&

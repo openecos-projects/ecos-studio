@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+// @vitest-environment happy-dom
+
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, ref } from 'vue'
 import { useDesignReportExport } from './useDesignReportExport'
 
 const mockGetIndex = vi.fn()
@@ -41,6 +44,27 @@ describe('useDesignReportExport', () => {
     designTool?: string
   } | null>(null)
   const showToast = vi.fn()
+
+  let host: VueWrapper | undefined
+
+  function mountReportExport(options: Parameters<typeof useDesignReportExport>[0]) {
+    let report!: ReturnType<typeof useDesignReportExport>
+    host = mount(
+      defineComponent({
+        setup() {
+          report = useDesignReportExport(options)
+          return () => null
+        },
+      }),
+    )
+    return report
+  }
+
+  afterEach(() => {
+    host?.unmount()
+    host = undefined
+    vi.restoreAllMocks()
+  })
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -141,7 +165,7 @@ describe('useDesignReportExport', () => {
       name: 'gcd_run',
       designTool: 'backend',
     }
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
       workspaceSession: ref({ state: 'active', workspaceId: 'workspace-1' }),
@@ -183,7 +207,7 @@ describe('useDesignReportExport', () => {
       return null
     })
 
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
       workspaceSession: ref({ state: 'closed', workspaceId: '' }),
@@ -214,7 +238,7 @@ describe('useDesignReportExport', () => {
       return null
     })
 
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
       workspaceSession: ref({ state: 'active', workspaceId: 'workspace-1' }),
@@ -236,7 +260,7 @@ describe('useDesignReportExport', () => {
       name: 'gcd_run',
       designTool: 'frontend',
     }
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
     })
@@ -280,7 +304,7 @@ describe('useDesignReportExport', () => {
       }
       return null
     })
-    const composable = useDesignReportExport({ currentProject, showToast })
+    const composable = mountReportExport({ currentProject, showToast })
 
     composable.openDesignReportExport('text')
     await vi.waitFor(() => expect(composable.loading.value).toBe(false))
@@ -299,7 +323,7 @@ describe('useDesignReportExport', () => {
       name: 'gcd_run',
       designTool: 'frontend',
     }
-    const composable = useDesignReportExport({ currentProject, showToast })
+    const composable = mountReportExport({ currentProject, showToast })
 
     composable.openDesignReportExport()
     await vi.waitFor(() => expect(composable.loading.value).toBe(false))
@@ -366,7 +390,7 @@ describe('useDesignReportExport', () => {
       designTool: 'frontend',
     }
     mockRequestProjectPathAccess.mockResolvedValue(null)
-    const composable = useDesignReportExport({ currentProject, showToast })
+    const composable = mountReportExport({ currentProject, showToast })
 
     composable.openDesignReportExport()
     await vi.waitFor(() => expect(composable.loading.value).toBe(false))
@@ -381,7 +405,7 @@ describe('useDesignReportExport', () => {
       name: 'gcd_run',
       designTool: 'frontend',
     }
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
     })
@@ -389,10 +413,9 @@ describe('useDesignReportExport', () => {
     composable.openDesignReportExport('latex')
     await vi.waitFor(() => expect(composable.loading.value).toBe(false))
 
-    const clipboardWrite = vi.fn().mockResolvedValue(undefined)
-    Object.assign(navigator, {
-      clipboard: { writeText: clipboardWrite },
-    })
+    const clipboardWrite = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue(undefined)
 
     const copied = await composable.copyToClipboard()
     expect(copied).toBe(true)
@@ -411,7 +434,7 @@ describe('useDesignReportExport', () => {
       name: 'gcd_run',
       designTool: 'frontend',
     }
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
     })
@@ -444,7 +467,7 @@ describe('useDesignReportExport', () => {
       name: 'gcd_run',
       designTool: 'frontend',
     }
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
     })
@@ -466,7 +489,7 @@ describe('useDesignReportExport', () => {
   })
 
   it('warns when trying to open export without an active workspace', () => {
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
     })
@@ -487,7 +510,7 @@ describe('useDesignReportExport', () => {
       name: 'gcd_run',
       designTool: 'frontend',
     }
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
     })
@@ -554,7 +577,7 @@ describe('useDesignReportExport', () => {
       name: 'gcd_run',
       designTool: 'frontend',
     }
-    const composable = useDesignReportExport({
+    const composable = mountReportExport({
       currentProject,
       showToast,
     })

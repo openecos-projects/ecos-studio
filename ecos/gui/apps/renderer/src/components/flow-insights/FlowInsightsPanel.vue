@@ -117,7 +117,10 @@ import EmirPanel from './EmirPanel.vue'
 import PowerSummaryPanel from './PowerSummaryPanel.vue'
 import StaPanel from './StaPanel.vue'
 import StepDetailsPanel from './StepDetailsPanel.vue'
-import { resolveFlowInsightModules } from './flowInsightsModule'
+import {
+  resolveFlowInsightModules,
+  type FlowInsightsModuleId,
+} from './flowInsightsModule'
 import type { EmirSummaryModel } from './emirSummary'
 import type { PowerSummaryModel } from './powerSummary'
 import type { StepDetailsModel } from './stepDetails'
@@ -159,7 +162,7 @@ const props = defineProps<{
   timingIssuesArtifact?: WorkspaceArtifactDescriptor | null
   loading?: boolean
   dialogOnly?: boolean
-  selectedModule?: string | null
+  selectedModule?: FlowInsightsModuleId | null
 }>()
 
 const emit = defineEmits<{ close: []; 'chip-viewer-error': [] }>()
@@ -168,7 +171,7 @@ const DATA_SNAPSHOT_ROWS = 3
 const DATA_SNAPSHOT_COLUMNS = 3
 const DATA_SNAPSHOT_CELL_COUNT = DATA_SNAPSHOT_ROWS * DATA_SNAPSHOT_COLUMNS
 
-const activeTab = ref<string | null>(null)
+const activeTab = ref<FlowInsightsModuleId | null>(null)
 const dialogVisible = ref(false)
 const dialogMaximized = ref(false)
 
@@ -196,7 +199,7 @@ const activeModule = computed(
   () => modules.value.find((module) => module.id === activeTab.value) ?? null,
 )
 
-function openModule(moduleId: string): void {
+function openModule(moduleId: FlowInsightsModuleId): void {
   activeTab.value = moduleId
   dialogMaximized.value = false
   dialogVisible.value = true

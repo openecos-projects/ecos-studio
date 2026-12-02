@@ -50,6 +50,7 @@ vi.mock('@/components/StepConfigPanel.vue', () => ({
   }),
 }))
 
+import { StepEnum } from '@/api/type'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import WorkspaceStepConfigDialog from './WorkspaceStepConfigDialog.vue'
 
@@ -93,23 +94,90 @@ describe('WorkspaceStepConfigDialog', () => {
     wrapper.unmount()
   })
 
+  it('selects a requested floorplan substep after the catalog loads and handles a new request', async () => {
+    const wrapper = mount(WorkspaceStepConfigDialog, {
+      props: { initialStep: StepEnum.MACRO_PLACEMENT },
+    })
+    await flushPromises()
+    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Floorplan')
+    await wrapper.setProps({ initialStep: StepEnum.ROUTING })
+    await flushPromises()
+    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Route')
+    wrapper.unmount()
+  })
+
+  it('shows an explicit notice for an unavailable initial step and allows another selection', async () => {
+    const wrapper = mount(WorkspaceStepConfigDialog, {
+      props: { initialStep: StepEnum.DRC },
+    })
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe(
+      'No configurable parameters are available for DRC.',
+    )
+    expect(wrapper.find('.step-config-root').exists()).toBe(false)
+    expect(wrapper.find('button[aria-pressed="true"]').exists()).toBe(false)
+    await wrapper.get('.workspace-step-config-list button').trigger('click')
+    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Synthesis')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('counts only pre_floorplan/floorplan parameters that the Floorplan editor reads and saves', async () => {
+    testState.getModel.mockResolvedValueOnce({
+      discovery: {
+        parameterCatalog: [
+          { id: 'floorplan.core_util', appliesTo: 'pre_floorplan' },
+          { id: 'floorplan.aspect_ratio', appliesTo: 'floorplan' },
+          { id: 'floorplan.macro_only', appliesTo: 'macro_placement' },
+        ],
+      },
+    })
+    const wrapper = mount(WorkspaceStepConfigDialog, {
+      props: { initialStep: StepEnum.PRE_FLOORPLAN },
+    })
+    await flushPromises()
+    expect(wrapper.get('button[aria-pressed="true"]').text()).toBe(
+      'FloorplanECC · 2 params',
+    )
+    expect(wrapper.find('.step-config-root').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('omits the floorplan group when it has no configurable catalog entries', async () => {
+    testState.getModel.mockResolvedValueOnce({
+      discovery: {
+        parameterCatalog: [{ id: 'design.frequency_mhz', appliesTo: 'synthesis' }],
+      },
+    })
+    const wrapper = mount(WorkspaceStepConfigDialog, {
+      props: { initialStep: StepEnum.FLOORPLAN },
+    })
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toContain('Floorplan')
+    expect(wrapper.findAll('.workspace-step-config-list button')).toHaveLength(1)
+    expect(wrapper.find('.step-config-root').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('keeps dirty changes until the user confirms switching steps', async () => {
     testState.dirty = true
     const wrapper = mount(WorkspaceStepConfigDialog)
     await flushPromises()
     const { active, settle } = useConfirmDialog()
-    const synthesis = wrapper.findAll('.workspace-step-config-list button')[0]
-    expect(synthesis.attributes('aria-pressed')).toBe('false')
-    await synthesis.trigger('click')
+    const route = wrapper
+      .findAll('.workspace-step-config-list button')
+      .find((button) => button.text().startsWith('Route'))!
+    expect(route.attributes('aria-pressed')).toBe('false')
+    await route.trigger('click')
     expect(active.value?.options.confirmLabel).toBe('Discard changes')
     settle(active.value!, false)
     await flushPromises()
-    expect(synthesis.attributes('aria-pressed')).toBe('false')
+    expect(route.attributes('aria-pressed')).toBe('false')
 
-    await synthesis.trigger('click')
+    await route.trigger('click')
     settle(active.value!, true)
     await flushPromises()
-    expect(synthesis.attributes('aria-pressed')).toBe('true')
+    expect(route.attributes('aria-pressed')).toBe('true')
     wrapper.unmount()
   })
 })

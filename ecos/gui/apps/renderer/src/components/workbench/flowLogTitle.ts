@@ -1,3 +1,4 @@
+import { useI18n } from '@/i18n'
 import { formatPeakMemory, type FlowStatusNode } from './flowStatus'
 
 export interface FlowLogTitleSegment {
@@ -26,8 +27,9 @@ export function formatLiveRuntime(elapsedMs: number): string {
 export function formatFlowLogTitle(
   segment: FlowLogTitleSegment | null,
   node: FlowStatusNode | null,
+  t = useI18n().t,
 ): string {
-  const stepName = segment?.stepName.trim() || node?.label.trim() || 'Flow log'
+  const stepName = segment?.stepName.trim() || node?.label.trim() || t('flowLogLabel')
   const tool = segment?.tool.trim()
   const stepAndTool = tool ? `${stepName} · ${tool}` : stepName
   const segmentRuntime =
@@ -38,5 +40,5 @@ export function formatFlowLogTitle(
       ? (node?.peakMemoryMb ?? null)
       : segment.peakMemoryMb
 
-  return `${stepAndTool} · Runtime ${runtime} · Peak memory ${formatPeakMemory(peakMemoryMb)}`
+  return `${stepAndTool} · ${t('flowLogRuntime', { time: runtime })} · ${t('flowLogPeakMemory', { memory: formatPeakMemory(peakMemoryMb) })}`
 }
