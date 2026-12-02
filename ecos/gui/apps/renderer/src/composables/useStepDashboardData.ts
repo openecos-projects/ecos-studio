@@ -5,6 +5,7 @@ import type {
   WorkspaceStepDetail,
 } from '@ecos-studio/shared'
 import { computed, onScopeDispose, ref, watch } from 'vue'
+import { getStepMetadata } from '@/api/type'
 import { useRoute } from 'vue-router'
 import { onWorkspaceRerunPrepared } from '@/composables/homeRunArtifacts'
 import { useWorkspace } from '@/composables/useWorkspace'
@@ -388,11 +389,40 @@ export function useStepDashboardData() {
     unregisterRerun()
   })
 
+  const layoutComparisonSteps = computed(() => {
+    const overview = session.projection.data
+    const artifacts = overview?.artifacts
+    const flow = overview?.flow
+    if (
+      !artifacts ||
+      (artifacts.status !== 'ready' && artifacts.status !== 'partial') ||
+      !flow ||
+      (flow.status !== 'ready' && flow.status !== 'partial')
+    )
+      return []
+    const layouts = new Set(
+      artifacts.data.items.flatMap((artifact) =>
+        artifact.kind === 'layout_geometry' &&
+        artifact.availability === 'available' &&
+        artifact.stepId
+          ? [artifact.stepId.trim().toLowerCase()]
+          : [],
+      ),
+    )
+    return flow.data.steps.flatMap((step) =>
+      ['succeeded', 'warning', 'skipped'].includes(step.state) &&
+      layouts.has(step.stepId.trim().toLowerCase())
+        ? [{ step: getStepMetadata(step.stepId)?.path ?? step.stepId, label: step.name }]
+        : [],
+    )
+  })
+
   return {
     currentStep,
     data,
     error,
     loadTimingCorner,
+    layoutComparisonSteps,
     loading,
     refresh,
     timingDetailErrors,

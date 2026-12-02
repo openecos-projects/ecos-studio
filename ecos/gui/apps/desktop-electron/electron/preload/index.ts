@@ -10,6 +10,8 @@ import type {
   DesktopFileDialogOptions,
   DesktopRtlSourceDialogOptions,
   ChipViewerOpenRequest,
+  ChipViewerSelectionEvent,
+  ChipViewerStateEvent,
   DesktopMenuEventId,
   ProjectManifestMutationRequest,
   ResourceJob,
@@ -363,6 +365,26 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.chipViewerOpen, request),
     isOpen: (request: ChipViewerOpenRequest) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerIsOpen, request),
+    focusTarget: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerFocusTarget, request),
+    setTheme: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerSetTheme, request),
+    notifySnapshotUpdating: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, request),
+    reloadSnapshot: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerReloadSnapshot, request),
+    compareLayout: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerCompareLayout, request),
+    onStateChanged: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.chipViewerStateChanged,
+        (_event, payload) => listener(payload as ChipViewerStateEvent),
+      ),
+    onSelectionChanged: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.chipViewerSelectionChanged,
+        (_event, payload) => listener(payload as ChipViewerSelectionEvent),
+      ),
   },
   workspaceResources: {
     getIndex: () => invokeDesktop(desktopApiIpcChannels.workspaceResourcesGetIndex),

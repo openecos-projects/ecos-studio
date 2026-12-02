@@ -121,6 +121,22 @@ describe('useBackendFlowStages runtime projection', () => {
     ).toEqual([expect.objectContaining({ label: 'Place' })])
   })
 
+  it('clears a rejected optimistic start without clearing a newer start', () => {
+    const flow = useBackendFlowStages()
+    const clearStep = flow.setRunStepOngoingByPath('place')
+    expect(flow.hasOngoingRunStage.value).toBe(true)
+    clearStep()
+    expect(flow.hasOngoingRunStage.value).toBe(false)
+    const clearPrevious = flow.setFirstRunStepOngoing()
+    const clearCurrent = flow.setRunStepOngoingByPath('place')
+    clearPrevious()
+    expect(
+      flow.dynamicFlowStages.value.filter((step) => step.state === 'Ongoing'),
+    ).toEqual([expect.objectContaining({ label: 'Place' })])
+    clearCurrent()
+    expect(flow.hasOngoingRunStage.value).toBe(false)
+  })
+
   it('does not restore optimistic running state after the operation fails', () => {
     const flow = useBackendFlowStages()
     flow.setFirstRunStepOngoing()

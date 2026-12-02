@@ -1,5 +1,6 @@
-import { defineStore } from 'pinia'
+import { defineStore, getActivePinia } from 'pinia'
 import { ref } from 'vue'
+import { chipViewerActions } from '@/composables/useChipViewerBridge'
 import type { ThemeName } from '@/applications/editor'
 
 export const useThemeStore = defineStore('theme', () => {
@@ -37,6 +38,7 @@ export const useThemeStore = defineStore('theme', () => {
 
   /** 应用主题到 DOM */
   const applyTheme = (name: ThemeName) => {
+    void chipViewerActions.syncTheme(name)?.catch(() => undefined)
     if (name === 'dark') {
       document.documentElement.classList.add('dark')
     } else {
@@ -55,3 +57,8 @@ export const useThemeStore = defineStore('theme', () => {
     isDark,
   }
 })
+
+export function currentStudioTheme(): ThemeName | undefined {
+  const pinia = getActivePinia()
+  return pinia ? useThemeStore(pinia).themeName : undefined
+}

@@ -1,6 +1,20 @@
 import type { MessageKey } from './index'
 
 export default {
+  chipViewerOpen: '打开芯片查看器',
+  chipViewerHighlight: '在芯片查看器中高亮',
+  chipViewerHighlightFailed: '无法在芯片查看器中高亮',
+  chipViewerLayoutUnavailable: '请确认当前工作区中有所需的版图和分析数据。',
+  chipViewerCompareLayout: '比较版图',
+  chipViewerBaselineStep: '基准步骤',
+  chipViewerCompareFailed: '无法比较版图',
+  chipViewerSelected: '已选中 {name}',
+  chipViewerSelectedShape: '已选中图形 {id}',
+  chipViewerSavingEdits: '芯片查看器正在保存版图编辑',
+  chipViewerCloseFirst: '请先关闭芯片查看器',
+  chipViewerProtectEdits:
+    '运行流程前，请保存或放弃版图编辑，并关闭处于编辑模式的芯片查看器。',
+  chipViewerRefreshFailed: '芯片查看器无法刷新版图',
   pdkUnverified: '未验证',
   recheckPdk: '重新检查 PDK',
   checkingPdk: '检查中…',

@@ -100,6 +100,7 @@
       <TimingCriticalPaths
         v-else-if="showCriticalPaths"
         :critical-paths="criticalPathsModel"
+        :focus-path="focusPath"
         :setup-corner="setupCornerTitle"
         :hold-corner="holdCornerTitle"
       />
@@ -129,6 +130,7 @@ const props = defineProps<{
   overview: StaOverviewModel | null
   /** Pre-selected worst paths; ignored when pathsByCorner is provided. */
   criticalPaths?: StaCriticalPathsModel | null
+  focusPath?: (path: StaCriticalPath) => void
   /** Per-corner paths; enables the corner scope tabs in the panel. */
   pathsByCorner?: Array<{ corner: string; paths: StaCriticalPath[] }> | null
   runInfo?: Array<{ id: string; label: string; value: string }>

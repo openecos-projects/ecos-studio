@@ -2,6 +2,7 @@ import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
   desktopMenuEventIds,
+  type DesktopApi,
 } from '@ecos-studio/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -30,10 +31,7 @@ async function loadDesktopBridge() {
     expect.any(Object),
   )
   return contextBridgeExposeInMainWorld.mock.calls.at(-1)?.[1] as {
-    chipViewer: {
-      replaySettings(): Promise<{ enabled: boolean }>
-      open(request: unknown): Promise<unknown>
-    }
+    chipViewer: DesktopApi['chipViewer']
     app: {
       getVersions(): Promise<unknown>
       getEnvironmentDoctor(): Promise<unknown>
@@ -162,13 +160,53 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(
       desktopApiIpcChannels.chipViewerReplaySettings,
     )
-    const request = { projectPath: '/work/design/ws', step: 'replay', mode: 'replay' }
+    const request = {
+      projectPath: '/work/design/ws',
+      step: 'replay',
+      mode: 'replay',
+    } as const
     await bridge.chipViewer.open(request)
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(
       desktopApiIpcChannels.chipViewerOpen,
       request,
     )
   })
+  it('forwards commands and removes viewer event subscriptions', async () => {
+    const { chipViewer } = await loadDesktopBridge()
+    const workspacePath = '/work/demo'
+    const focus = { workspacePath, step: 'Route', kind: 'net', name: 'clk' } as const
+    const updating = { workspacePath, step: 'Route' }
+    const reload = { workspacePath }
+    const compare = { workspacePath, step: 'Route', baselineStep: 'Place' }
+    await chipViewer.focusTarget(focus)
+    await chipViewer.setTheme({ theme: 'light' })
+    await chipViewer.notifySnapshotUpdating(updating)
+    await chipViewer.reloadSnapshot(reload)
+    await chipViewer.compareLayout(compare)
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [desktopApiIpcChannels.chipViewerFocusTarget, focus],
+      [desktopApiIpcChannels.chipViewerSetTheme, { theme: 'light' }],
+      [desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, updating],
+      [desktopApiIpcChannels.chipViewerReloadSnapshot, reload],
+      [desktopApiIpcChannels.chipViewerCompareLayout, compare],
+    ])
+
+    for (const [subscribe, channel] of [
+      [chipViewer.onStateChanged, desktopApiEventChannels.chipViewerStateChanged],
+      [chipViewer.onSelectionChanged, desktopApiEventChannels.chipViewerSelectionChanged],
+    ] as const) {
+      const listener = vi.fn()
+      const unsubscribe = subscribe(listener)
+      const [subscribedChannel, eventHandler] = ipcRenderer.on.mock.calls.at(-1)!
+      expect(subscribedChannel).toBe(channel)
+      const payload = { workspacePath, step: 'Route', mode: 'view' }
+      eventHandler({ sender: 'private' }, payload)
+      expect(listener).toHaveBeenCalledExactlyOnceWith(payload)
+      unsubscribe()
+      expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, eventHandler)
+    }
+  })
+
   beforeEach(() => {
     contextBridgeExposeInMainWorld.mockReset()
     ipcRenderer.invoke.mockReset()

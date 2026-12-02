@@ -137,6 +137,11 @@ export const desktopApiIpcChannels = {
   chipViewerOpen: 'chip-viewer:open',
   chipViewerReplaySettings: 'chip-viewer:replay-settings',
   chipViewerIsOpen: 'chip-viewer:is-open',
+  chipViewerFocusTarget: 'chip-viewer:focus-target',
+  chipViewerSetTheme: 'chip-viewer:set-theme',
+  chipViewerNotifySnapshotUpdating: 'chip-viewer:notify-snapshot-updating',
+  chipViewerReloadSnapshot: 'chip-viewer:reload-snapshot',
+  chipViewerCompareLayout: 'chip-viewer:compare-layout',
   eccRuntimeEngineeringSnapshot: 'ecc:runtime-engineering-snapshot',
   eccRuntimeWaitForOperation: 'ecc:runtime-wait-operation',
   eccRuntimeSnapshot: 'ecc:runtime-snapshot',
@@ -174,6 +179,8 @@ export const desktopApiIpcChannels = {
 } as const
 
 export const desktopApiEventChannels = {
+  chipViewerStateChanged: 'chip-viewer:state-changed',
+  chipViewerSelectionChanged: 'chip-viewer:selection-changed',
   projectWorkspaceFlowsChanged: 'project-management:workspace-flows-changed',
   backendWorkspaceInvalidated: 'backend-workspace:invalidated',
   backendProjectComparisonInvalidated: 'backend-project-comparison:invalidated',

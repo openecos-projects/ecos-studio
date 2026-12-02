@@ -14,6 +14,16 @@
     <div v-for="group in pathGroups" :key="group.id" class="timing-path-group">
       <h4>{{ group.title }} · {{ group.paths.length }} paths</h4>
       <article v-for="path in group.paths" :key="path.id" class="timing-path-card">
+        <button
+          v-if="focusPath"
+          type="button"
+          class="timing-path-focus"
+          :title="t('chipViewerHighlight')"
+          :aria-label="t('chipViewerHighlight')"
+          @click="focusPath(path)"
+        >
+          <i class="ri-focus-3-line" aria-hidden="true" />
+        </button>
         <details>
           <summary>
             <strong>{{ path.id.split(':').slice(1).join(':') || path.id }}</strong>
@@ -65,6 +75,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from '@/i18n'
 import type {
   StaCriticalPath,
   StaCriticalPathsModel,
@@ -74,10 +85,13 @@ import { formatDelay, formatSlack, slackClass } from './timingFormat'
 
 const props = defineProps<{
   criticalPaths: StaCriticalPathsModel | null
+  focusPath?: (path: StaCriticalPath) => void
   /** Corner attribution shown in the group titles, e.g. the worst-slack corner. */
   setupCorner?: string | null
   holdCorner?: string | null
 }>()
+
+const { t } = useI18n()
 
 const pathGroups = computed<
   Array<{ id: string; title: string; paths: StaCriticalPath[] }>
@@ -120,6 +134,13 @@ function stageTitle(stage: StaPathStage, index: number): string {
 </script>
 
 <style scoped>
+.timing-path-focus {
+  float: right;
+  padding: 4px 8px;
+  color: var(--accent-color);
+  border-radius: 4px;
+}
+
 .timing-paths-card {
   background: color-mix(in srgb, var(--bg-primary) 74%, transparent);
   border: 1px solid var(--border-color);

@@ -9,6 +9,7 @@ import {
   startStepOperationApi,
   type RunStepResponse,
 } from '@/api/flow'
+import { useI18n } from '@/i18n'
 import type { DesignTool } from '@ecos-studio/shared'
 import {
   captureResourceStalenessContext,
@@ -89,6 +90,24 @@ export function useFlowRunner() {
     workspaceSession,
   } = useWorkspace()
   const route = useRoute()
+  const { t } = useI18n()
+
+  function showLayoutEditGuard(reason: unknown): boolean {
+    if (
+      !reason ||
+      typeof reason !== 'object' ||
+      !('code' in reason) ||
+      reason.code !== 'CHIP_VIEWER_EDIT_ACTIVE'
+    )
+      return false
+    showToast({
+      severity: 'warn',
+      summary: t('chipViewerCloseFirst'),
+      detail: t('chipViewerProtectEdits'),
+      life: 15000,
+    })
+    return true
+  }
 
   /**
    * Converts a RESOURCE_UPDATE_AVAILABLE failure into the confirmation
@@ -248,6 +267,11 @@ export function useFlowRunner() {
     state.value = StateEnum.Ongoing
     error.value = null
     try {
+      if (!isCurrentContext()) {
+        clearFlowExecutionActiveForWorkspace(directory)
+        state.value = StateEnum.Invalid
+        return null
+      }
       console.log('handleRunFlow', step)
       const versionsBeforeRunStep = { ...resourceVersions.value }
       const runSessionId = workspaceSession.value.sessionId
@@ -318,8 +342,12 @@ export function useFlowRunner() {
         state.value = StateEnum.Invalid
         return null
       }
-      console.error('Single-step run failed:', err)
       clearFlowExecutionActiveForWorkspace(directory)
+      if (showLayoutEditGuard(err)) {
+        state.value = StateEnum.Invalid
+        return null
+      }
+      console.error('Single-step run failed:', err)
       showToast({
         severity: 'error',
         summary: 'Step Error',
@@ -380,6 +408,12 @@ export function useFlowRunner() {
     state.value = StateEnum.Ongoing
     error.value = null
     try {
+      if (!isCurrentContext()) {
+        clearFlowExecutionActiveForWorkspace(directory)
+        state.value = StateEnum.Invalid
+        clearHomeRunArtifactResetAwaitingBackendStart(directory)
+        return null
+      }
       const flowLabel = designTool === 'frontend' ? 'Frontend Flow' : 'RTL2GDS'
       console.log(`Starting ${flowLabel}...`)
       const runSessionId = workspaceSession.value.sessionId
@@ -448,9 +482,13 @@ export function useFlowRunner() {
         state.value = StateEnum.Invalid
         return null
       }
-      console.error('Run-all flow failed:', err)
       clearFlowExecutionActiveForWorkspace(directory)
       clearHomeRunArtifactResetAwaitingBackendStart(directory)
+      if (showLayoutEditGuard(err)) {
+        state.value = StateEnum.Invalid
+        return null
+      }
+      console.error('Run-all flow failed:', err)
       error.value = err instanceof Error ? err.message : String(err)
       state.value = StateEnum.Imcomplete
       showToast({

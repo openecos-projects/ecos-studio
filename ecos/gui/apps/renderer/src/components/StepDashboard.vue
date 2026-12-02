@@ -276,8 +276,8 @@
                 type="button"
                 class="dashboard-icon-button"
                 :disabled="!chipViewerAvailable || chipViewerBusy"
-                title="Open Chip Viewer"
-                aria-label="Open Chip Viewer"
+                :title="t('chipViewerOpen')"
+                :aria-label="t('chipViewerOpen')"
                 @click="void openChipViewer()"
               >
                 <i
@@ -285,6 +285,14 @@
                   aria-hidden="true"
                 />
               </button>
+              <ChipViewerLayoutActions
+                v-if="currentProject?.path && chipViewerStep"
+                :workspace-path="currentProject.path"
+                :step="chipViewerStep"
+                :options="data.hasGeometry ? layoutComparisonSteps : []"
+                :disabled="!chipViewerAvailable"
+                @compare-error="showLayoutCompareError"
+              />
             </div>
           </header>
           <button
@@ -1102,6 +1110,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import { useI18n } from '@/i18n'
+import ChipViewerLayoutActions from './step-dashboard/ChipViewerLayoutActions.vue'
 import { formatStepToolName, StepEnum } from '@/api/type'
 import { useStepDashboardData } from '@/composables/useStepDashboardData'
 import { useStepConfigInfo } from '@/composables/useStepConfigInfo'
@@ -1142,6 +1152,7 @@ const {
   data,
   error,
   loadTimingCorner,
+  layoutComparisonSteps,
   loading,
   refresh,
   timingDetailErrors,
@@ -1152,6 +1163,15 @@ const { openReport, reportDialog } = useStepReportDialog(
   computed(() => data.value?.step),
 )
 const { currentProject, showToast } = useWorkspace()
+const { t } = useI18n()
+function showLayoutCompareError(): void {
+  showToast({
+    severity: 'warn',
+    summary: t('chipViewerCompareFailed'),
+    detail: t('chipViewerLayoutUnavailable'),
+    life: 6000,
+  })
+}
 const { flowStages } = useBackendFlowStages()
 const {
   loading: configLoading,

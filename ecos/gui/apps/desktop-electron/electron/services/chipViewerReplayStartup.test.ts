@@ -41,7 +41,10 @@ function createService(fail = false, options: Partial<ChipViewerServiceOptions> 
     readTextFile: async () => '',
     spawnProcess,
     viewerStartupCheckMs: 0,
-    workspaceResourceService: { resolveStepInfo: vi.fn() },
+    workspaceResourceService: {
+      resolveStepInfo: vi.fn(),
+      resolveStepInfoForWorkspace: vi.fn(),
+    },
     ...options,
   })
   return { service, child, spawnProcess, execFile }

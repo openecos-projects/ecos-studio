@@ -719,3 +719,5 @@ export {
   genericRtlFlowSteps,
   type FrontendDesignKind,
 } from './utils/frontendDesign'
+
+export type * from './contracts/chipViewerIpc.ts'
