@@ -974,7 +974,7 @@
                       <div
                         v-for="pdk in pdkOptions"
                         :key="pdk.id"
-                        class="relative rounded-lg border p-3 text-left transition-colors duration-200"
+                        class="group relative rounded-lg border p-3 text-left transition-colors duration-200"
                         :class="
                           selectedPdkId === pdk.id
                             ? 'border-(--accent-color) bg-(--accent-color)/10'
@@ -1095,7 +1095,7 @@
                         <button
                           v-if="pdk.source === 'imported' && selectedPdkId !== pdk.id"
                           type="button"
-                          class="absolute top-3 right-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) opacity-0 transition-colors duration-200 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500"
+                          class="absolute top-3 right-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) opacity-0 transition-colors duration-200 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100"
                           title="Remove PDK"
                           @click.stop="handleRemovePdk(pdk.id)"
                         >
@@ -1389,8 +1389,8 @@
                       class="mb-3 rounded-lg border border-amber-300/60 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-700"
                     >
                       <i class="ri-information-line mr-1" aria-hidden="true"></i>
-                      Select files for Tech LEF, Cell LEF, and Liberty. Use the refresh
-                      button in the panel to choose files from the selected PDK folder.
+                      Use Select Files to choose Tech LEF, Cell LEF, and Liberty files
+                      from the selected PDK folder.
                     </p>
 
                     <div
@@ -1446,13 +1446,18 @@
                           <button
                             v-if="pdkConfigMode === 'manual' && !isReconfiguringWorkspace"
                             type="button"
-                            class="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 text-(--text-secondary) transition-colors duration-200 hover:border-(--accent-color)/45 hover:bg-(--accent-color)/10 hover:text-(--text-primary)"
-                            title="Update selection"
+                            class="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 px-3 text-xs font-semibold text-(--text-secondary) transition-colors duration-200 hover:border-(--accent-color)/45 hover:bg-(--accent-color)/10 hover:text-(--text-primary)"
+                            :title="`Select Files for ${activePdkStep?.title}`"
+                            :aria-label="`Select Files for ${activePdkStep?.title}`"
                             @click="
                               activePdkStep && openPdkResourcePicker(activePdkStep.key)
                             "
                           >
-                            <i class="ri-refresh-line text-base"></i>
+                            <i
+                              class="ri-folder-open-line text-base"
+                              aria-hidden="true"
+                            ></i>
+                            Select Files
                           </button>
                         </header>
 
@@ -1846,34 +1851,37 @@
           </section>
 
           <footer
-            class="flex shrink-0 items-center justify-between border-t border-(--border-color) bg-(--bg-primary) px-6 py-4 md:px-8"
+            class="flex shrink-0 items-center justify-between gap-4 border-t border-(--border-color) bg-(--bg-primary) px-6 py-4 md:px-8"
           >
-            <button
-              v-if="currentStep > 1"
-              type="button"
-              class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)"
-              @click="prevStep"
-            >
-              <i class="ri-arrow-left-line"></i>
-              Back
-            </button>
-            <p
-              v-else-if="currentStep === 6 && !canProceed && stepFiveBlockedReason"
-              class="max-w-[52%] text-xs leading-5 text-red-500"
-            >
-              <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
-              {{ stepFiveBlockedReason }}
-            </p>
-            <p
-              v-else-if="currentStep === 7 && topModuleReturnToDesignFiles"
-              class="max-w-[52%] text-xs leading-5 text-red-500"
-            >
-              <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
-              {{ topModuleFieldMessage }}
-            </p>
-            <div v-else></div>
+            <div class="flex min-w-0 items-center gap-4">
+              <button
+                v-if="currentStep > 1"
+                type="button"
+                class="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary)/45 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)"
+                @click="prevStep"
+              >
+                <i class="ri-arrow-left-line"></i>
+                Back
+              </button>
+              <p
+                v-if="currentStep === 6 && !canProceed && stepFiveBlockedReason"
+                class="text-xs leading-5 text-(--error-color)"
+                role="status"
+              >
+                <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
+                {{ stepFiveBlockedReason }}
+              </p>
+              <p
+                v-else-if="currentStep === 7 && topModuleReturnToDesignFiles"
+                class="text-xs leading-5 text-(--error-color)"
+                role="status"
+              >
+                <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
+                {{ topModuleFieldMessage }}
+              </p>
+            </div>
 
-            <div class="flex items-center gap-3">
+            <div class="flex shrink-0 items-center gap-3">
               <button
                 type="button"
                 class="cursor-pointer rounded-lg px-4 py-2.5 text-sm font-semibold text-(--text-secondary) transition-colors duration-200 hover:bg-(--bg-secondary)/55 hover:text-(--text-primary)"

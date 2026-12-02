@@ -28,13 +28,16 @@ vi.mock('@/stores/agentShellStore', async () => {
   const agentStore = {
     homeAgentOpen: ref(false),
     workspaceAgentOpen: ref(false),
+    panelWidthPx: ref(400),
     closeHomeAgent: vi.fn(() => {
       agentStore.homeAgentOpen.value = false
     }),
     closeWorkspaceAgent: vi.fn(() => {
       agentStore.workspaceAgentOpen.value = false
     }),
-    toggleHomeAgent: vi.fn(),
+    toggleHomeAgent: vi.fn(() => {
+      agentStore.homeAgentOpen.value = !agentStore.homeAgentOpen.value
+    }),
     toggleWorkspaceAgent: vi.fn(() => {
       agentStore.workspaceAgentOpen.value = !agentStore.workspaceAgentOpen.value
     }),
@@ -59,8 +62,10 @@ vi.mock('@/components/BackgroundTasksButton.vue', () => ({
 vi.mock('@/components/ShutdownStatusButton.vue', () => ({
   default: { template: '<div />' },
 }))
+vi.mock('./AIChatPanel.vue', () => ({ default: { template: '<div />' } }))
 
 import TopBar from './TopBar.vue'
+import HomeAgentDrawer from './HomeAgentDrawer.vue'
 import { appMenuActionIds } from '@ecos-studio/shared'
 
 beforeEach(async () => {
@@ -78,7 +83,9 @@ describe('TopBar title', () => {
     testState.route.path = '/workspace/home'
     const agentStore = await import('@/stores/agentShellStore')
     const store = agentStore.useAgentShellStore()
-    const wrapper = mount(TopBar, { props: { hasWorkspace: true } })
+    const wrapper = mount(TopBar, {
+      props: { hasWorkspace: true, workspaceAgentAvailable: true },
+    })
 
     const button = wrapper.get('button[aria-label="ECOS Agent"]')
     expect(button.attributes('aria-pressed')).toBe('false')
@@ -95,6 +102,27 @@ describe('TopBar title', () => {
 
     wrapper.unmount()
   })
+
+  it.each(['/workspace/projects', '/workspace/home'])(
+    'opens the shared Agent drawer on %s without a workspace workbench',
+    async (path) => {
+      testState.route.path = path
+      const wrapper = mount(TopBar, {
+        props: { hasWorkspace: true, workspaceAgentAvailable: false },
+      })
+      const drawer = mount(HomeAgentDrawer, { global: { stubs: { Teleport: true } } })
+      const button = wrapper.get('button[aria-label="ECOS Agent"]')
+      expect(drawer.find('[role="dialog"]').exists()).toBe(false)
+      await button.trigger('click')
+      expect(button.attributes('aria-pressed')).toBe('true')
+      expect(drawer.get('[role="dialog"]').attributes('aria-label')).toBe('ECOS Agent')
+      await button.trigger('click')
+      expect(button.attributes('aria-pressed')).toBe('false')
+      expect(drawer.find('[role="dialog"]').exists()).toBe(false)
+      drawer.unmount()
+      wrapper.unmount()
+    },
+  )
   it('shows the Background Tasks identity label from the route query before project state loads', async () => {
     testState.route.path = '/workspace/home'
     testState.route.query = {
@@ -113,6 +141,51 @@ describe('TopBar title', () => {
 })
 
 describe('TopBar signoff export menu', () => {
+  it('keeps workspace actions unavailable on Project Management with a retained workspace', async () => {
+    testState.route.path = '/workspace/projects'
+    const wrapper = mount(TopBar, { props: { hasWorkspace: true } })
+    const menus = wrapper.findAll('.menu-btn')
+    expect(menus.some((button) => button.text() === 'Edit')).toBe(false)
+    expect(wrapper.find('[aria-label="Workspace shortcuts"]').exists()).toBe(false)
+    await menus.find((button) => button.text() === 'File')!.trigger('click')
+    expect(wrapper.text()).not.toContain('Export Signoff Package')
+    expect(wrapper.text()).not.toContain('Export Design Summary')
+    const update = wrapper
+      .findAll('.dropdown-item')
+      .find((button) => button.text() === 'Update Workspace')!
+    expect(update.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['MacIntel', ['⇧⌘N', '⌘N', '⌘O'], ['⌘+', '⌘−', '⌘0']],
+    [
+      'Linux x86_64',
+      ['Ctrl+Shift+N', 'Ctrl+N', 'Ctrl+O'],
+      ['Ctrl++', 'Ctrl+−', 'Ctrl+0'],
+    ],
+    ['Win32', ['Ctrl+Shift+N', 'Ctrl+N', 'Ctrl+O'], ['Ctrl++', 'Ctrl+−', 'Ctrl+0']],
+  ])(
+    'uses platform shortcut labels on %s',
+    async (platform, fileShortcuts, viewShortcuts) => {
+      const platformGetter = vi
+        .spyOn(navigator, 'platform', 'get')
+        .mockReturnValue(platform)
+      const wrapper = mount(TopBar)
+      const menus = wrapper.findAll('.menu-btn')
+      await menus.find((button) => button.text() === 'File')!.trigger('click')
+      expect(wrapper.findAll('.item-shortcut').map((label) => label.text())).toEqual(
+        fileShortcuts,
+      )
+      await menus.find((button) => button.text() === 'View')!.trigger('click')
+      expect(wrapper.findAll('.item-shortcut').map((label) => label.text())).toEqual(
+        viewShortcuts,
+      )
+      wrapper.unmount()
+      platformGetter.mockRestore()
+    },
+  )
+
   it('opens DEF layout preview from the View menu without an active workspace', async () => {
     testState.route.path = '/'
     const wrapper = mount(TopBar, { props: { hasWorkspace: false } })

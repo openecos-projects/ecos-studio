@@ -12,11 +12,15 @@
   /* Theme variables - Light (Default) */
   --bg-primary: #fdfdfc;
   --bg-secondary: #f4f6f6;
+  --bg-tertiary: #e7eceb;
   --bg-sidebar: #eef2f1;
+  --hover-bg: #e7eceb;
   --border-color: #d9e0e0;
   --text-primary: #20292f;
   --text-secondary: #5d6972;
+  --text-tertiary: #65717a;
   --accent-color: #009c83;
+  --accent-rgb: 0, 156, 131;
   --accent-text: #f8fffd;
   --topbar-bg: #fdfdfc;
   --topbar-text: #35424b;
@@ -31,6 +35,8 @@
   --success-bg: rgba(7, 134, 111, 0.12);
   --warn-color: #b76b08;
   --warn-bg: rgba(183, 107, 8, 0.12);
+  --warning-color: #8a4f06;
+  --error-color: #a92f2a;
 
   /* Match Flow Log overlay: ~4px thumb inside an 8px transparent gutter */
   --scrollbar-size: 8px;
@@ -72,11 +78,15 @@ code,
 .dark {
   --bg-primary: #18181c;
   --bg-secondary: #222226;
+  --bg-tertiary: #2c2c32;
   --bg-sidebar: #222226;
+  --hover-bg: #323239;
   --border-color: #52525b;
   --text-primary: #e3e3e8;
   --text-secondary: #a1a1aa;
+  --text-tertiary: #8d8d99;
   --accent-color: #00bfa5;
+  --accent-rgb: 0, 191, 165;
   --accent-text: #ffffff;
   --topbar-bg: #18181c;
   --topbar-text: #e3e3e8;
@@ -90,6 +100,8 @@ code,
   --success-bg: rgba(52, 211, 153, 0.15);
   --warn-color: #fbbf24;
   --warn-bg: rgba(251, 191, 36, 0.12);
+  --warning-color: var(--warn-color);
+  --error-color: var(--danger-color);
 }
 
 html,

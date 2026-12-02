@@ -10,7 +10,11 @@
       <TopBar
         :project-name="isWelcome ? null : currentProject?.name"
         :workspace-path="currentProject?.path ?? null"
-        :has-workspace="Boolean(currentProject?.path)"
+        :has-workspace="hasWorkspace"
+        :workspace-agent-available="workspaceAgentAvailable"
+        :mutations-disabled="mutationsDisabled"
+        :signoff-export-disabled="workspaceFlowRunning"
+        :workspace-update-disabled="workspaceFlowRunning"
         @menu-action="handleMenuAction"
         @step-config="showStepConfigDialog = true"
       />
@@ -30,7 +34,7 @@
         >
           <router-view />
         </div>
-        <HomeAgentDrawer v-if="!isWorkspaceRoute" />
+        <HomeAgentDrawer v-if="!workspaceAgentAvailable" />
         <ECOSTerminal
           :expanded="terminalExpanded"
           :maximized="terminalPanelMaximized"
@@ -288,6 +292,10 @@ import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
 import { useDesignReportExport } from '@/composables/useDesignReportExport'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useFlowRunner } from '@/composables/useFlowRunner'
+import {
+  isShutdownInProgress,
+  useBackgroundOperationStore,
+} from '@/stores/backgroundOperationStore'
 import { usePdkManager } from '@/composables/usePdkManager'
 import { useVersion } from '@/composables/useVersion'
 import { defViewWorkspaceIssue, launchDefView } from '@/composables/useDefViewLaunch'
@@ -356,6 +364,7 @@ import {
 import {
   type WorkspaceWizardInitialConfig,
   consumeWorkspaceWizardRequest,
+  isActiveWorkspaceRoute,
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
 
@@ -365,7 +374,7 @@ const agentShell = useAgentShellStore()
 const pluginStore = usePluginStore()
 const route = useRoute()
 const isWelcome = computed(() => route.path === '/')
-const isWorkspaceRoute = computed(() => route.path.startsWith('/workspace'))
+const isWorkspaceRoute = computed(() => isActiveWorkspaceRoute(route.path))
 const quickStartAgentPanelWidth = computed(() =>
   agentShell.homeAgentOpen
     ? Math.min(agentShell.panelWidthPx, AGENT_PANEL_DEFAULT_WIDTH)
@@ -386,7 +395,21 @@ const {
   runtimeBackendTitle,
   runtimeBackendSubtitle,
 } = useWorkspace()
-const { runAllFlow } = useFlowRunner()
+const { runAllFlow, isRunning } = useFlowRunner()
+const backgroundOperations = useBackgroundOperationStore()
+const hasWorkspace = computed(
+  () => isWorkspaceRoute.value && Boolean(currentProject.value?.path),
+)
+const workspaceAgentAvailable = computed(
+  () =>
+    isWorkspaceRoute.value &&
+    route.name !== 'TechLibrary' &&
+    currentProject.value?.designTool !== 'frontend',
+)
+const mutationsDisabled = computed(() =>
+  isShutdownInProgress(backgroundOperations.shutdownStatus.state),
+)
+const workspaceFlowRunning = computed(() => hasWorkspace.value && isRunning.value)
 const { loadPdks, pdkNameDialogVisible, pdkNameDraft, confirmPdkName, cancelPdkName } =
   usePdkManager()
 const { loadVersions } = useVersion()
@@ -430,21 +453,24 @@ function updatePdkNameDialogVisibility(visible: boolean): void {
 }
 
 watch(
-  () => [Boolean(currentProject.value?.path), isWorkspaceRoute.value] as const,
-  ([hasWorkspace, workspaceRoute]) => {
+  [hasWorkspace, mutationsDisabled, workspaceFlowRunning],
+  ([workspaceOpen, mutationsBlocked, flowRunning]) => {
     void (async () => {
       try {
         const api = desktopApi.value ?? (await waitForDesktopApi({ timeoutMs: 5000 }))
         desktopApi.value = api
         await Promise.all([
-          api.menu.setActionEnabled(appMenuActionIds.reconfigureWorkspace, hasWorkspace),
-          api.menu.setActionEnabled(appMenuActionIds.manageDesignFiles, hasWorkspace),
-          api.menu.setActionEnabled(appMenuActionIds.exportDesignMetrics, hasWorkspace),
+          api.menu.setActionEnabled(
+            appMenuActionIds.reconfigureWorkspace,
+            workspaceOpen && !mutationsBlocked && !flowRunning,
+          ),
+          api.menu.setActionEnabled(appMenuActionIds.manageDesignFiles, workspaceOpen),
+          api.menu.setActionEnabled(appMenuActionIds.exportDesignMetrics, workspaceOpen),
           api.menu.setActionEnabled(
             appMenuActionIds.exportSignoffPackage,
-            workspaceRoute,
+            workspaceOpen && !flowRunning,
           ),
-          api.menu.setActionEnabled(appMenuActionIds.exportDesignSummary, workspaceRoute),
+          api.menu.setActionEnabled(appMenuActionIds.exportDesignSummary, workspaceOpen),
         ])
       } catch (error) {
         console.warn('[App] Failed to sync workspace menu availability:', error)
@@ -1418,6 +1444,7 @@ function handleWizardClose() {
 }
 
 function showCreateWorkspaceWizard() {
+  if (mutationsDisabled.value) return
   workspaceWizardInitialConfig.value = undefined
   reconfigureWorkspacePath.value = ''
   showNewProjectWizard.value = true
@@ -1536,6 +1563,8 @@ async function syncProjectManagedWorkspace(
 }
 
 async function openWorkspaceReconfigureWizard() {
+  if (!isWorkspaceRoute.value || mutationsDisabled.value || workspaceFlowRunning.value)
+    return
   const workspacePath = currentProject.value?.path
   if (!workspacePath) {
     showToast({
@@ -1727,15 +1756,17 @@ const { handleMenuAction } = useAppMenuActions({
   showNewProjectWizard: showCreateWorkspaceWizard,
   reconfigureWorkspace: openWorkspaceReconfigureWizard,
   exportSignoffPackage: () => {
-    if (isWorkspaceRoute.value) return exportSignoffPackage()
+    if (hasWorkspace.value && !workspaceFlowRunning.value) return exportSignoffPackage()
   },
   exportDesignSummary: () => {
-    if (isWorkspaceRoute.value) openDesignReportExport()
+    if (hasWorkspace.value) openDesignReportExport()
   },
   exportDesignMetrics: () => {
-    if (isWorkspaceRoute.value) openDesignReportExport()
+    if (hasWorkspace.value) openDesignReportExport()
   },
-  manageDesignFiles: openManageDialog,
+  manageDesignFiles: () => {
+    if (hasWorkspace.value) openManageDialog()
+  },
   adjustZoom,
   viewDef: handleViewDef,
 })
