@@ -112,19 +112,23 @@ impl LoadedViewer {
         background: egui::Color32,
         activity: super::gpu_overview::CameraActivity,
     ) -> Option<Composition> {
-        let key = scene.and_then(|scene| {
-            let map = self.active_world_heatmap()?;
-            (matches!(activity, super::gpu_overview::CameraActivity::Settled)
-                && self.cpu_scene_cache.has_exact_raster(scene))
-            .then(|| {
-                Key::new(
-                    scene,
-                    map,
-                    self.unrouted_net_guides.get().is_some(),
-                    painter,
-                )
-            })
-        });
+        // A cached composition includes the base raster and its overlays.
+        // Dimming needs separate paint passes for those layers.
+        let key = scene
+            .filter(|_| !self.dims_layout_geometry())
+            .and_then(|scene| {
+                let map = self.active_world_heatmap()?;
+                (matches!(activity, super::gpu_overview::CameraActivity::Settled)
+                    && self.cpu_scene_cache.has_exact_raster(scene))
+                .then(|| {
+                    Key::new(
+                        scene,
+                        map,
+                        self.unrouted_net_guides.get().is_some(),
+                        painter,
+                    )
+                })
+            });
         let cached = key
             .as_ref()
             .and_then(|key| self.heatmap_composition.cached(key));

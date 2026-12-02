@@ -76,6 +76,8 @@ impl GpuTileData {
 
 pub struct ChipViewerApp {
     state: ViewerState,
+    ipc: Option<Box<viewer::ipc_bridge::IpcBridge>>,
+    compare_manifest: Option<PathBuf>,
     theme_initialized: bool,
     ui_theme: UiTheme,
     panels: viewer::SidePanels,
@@ -149,6 +151,9 @@ impl From<ChipViewDb> for PreparedViewer {
 }
 
 struct LoadedViewer {
+    snapshot_epoch: u64,
+    layout_diff: viewer::layout_diff::LayoutDiff,
+    explicit_timing_feature: Option<(PathBuf, timing::TimingSource)>,
     color_theme: chip_display::ColorTheme,
     start_time: Instant,
     db: std::sync::Arc<ChipViewDb>,
@@ -604,6 +609,7 @@ struct PendingFocus {
 enum FocusTransition {
     Immediate,
     Animated,
+    AnimatedWithHistory,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

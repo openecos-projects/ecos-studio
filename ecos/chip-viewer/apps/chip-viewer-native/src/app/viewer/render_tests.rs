@@ -8,7 +8,7 @@ const WORLD: Rect32 = Rect32 {
     hy: 100,
 };
 
-fn stacked_rect_viewer() -> (PathBuf, LoadedViewer) {
+pub(super) fn stacked_rect_viewer() -> (PathBuf, LoadedViewer) {
     use crate::app::tests::{temp_snapshot_dir, write_empty_geometry_file, write_empty_snapshot};
     use chipgeom_format::{
         GeometryFileKind, GeometryMetaRecord, GeometrySidMapRecord, GeometryViewTileRecord,

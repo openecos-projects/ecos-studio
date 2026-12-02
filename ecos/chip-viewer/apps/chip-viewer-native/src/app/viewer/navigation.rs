@@ -99,6 +99,12 @@ pub(in crate::app) struct Navigation {
 }
 
 impl Navigation {
+    pub(super) fn cancel_pending_focus(&mut self) {
+        self.action = None;
+        self.box_origin = None;
+        self.box_outline = None;
+    }
+
     fn record(&mut self, view: CameraView) {
         if self.history.get(self.cursor).is_some_and(|previous| {
             (previous.zoom / view.zoom - 1.0).abs() < 1e-5

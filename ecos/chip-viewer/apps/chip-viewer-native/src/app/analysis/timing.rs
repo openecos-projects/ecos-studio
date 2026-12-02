@@ -143,26 +143,21 @@ pub(super) struct TimingPanelState {
     geometry: Option<TimingPathGeometry>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum TimingSource {
+    Discover,
+    Directory,
+}
+
 impl TimingPanelState {
     pub(super) fn load(feature_dir: &Path, db: &ChipViewDb) -> Self {
-        let native = crate::geometry_maps::assets(&db.snapshot().manifest().path).map(|assets| {
-            assets
-                .into_iter()
-                .filter(|(_, a)| a.metadata["kind"] == "timing")
-                .map(|(p, _)| p)
-                .collect::<Vec<_>>()
-        });
-        let analysis = match native {
-            Ok(files) if !files.is_empty() => TimingAnalysis::load_files(feature_dir, files),
-            Ok(_) => TimingAnalysis::load(feature_dir),
-            Err(error) => {
-                let mut fallback = TimingAnalysis::load(feature_dir);
-                if fallback.paths.is_empty() {
-                    fallback.load_errors.push(error.to_string());
-                    fallback.load_error = Some(error.to_string());
-                }
-                fallback
-            }
+        Self::load_with_source(feature_dir, db, TimingSource::Discover)
+    }
+
+    fn load_with_source(feature_dir: &Path, db: &ChipViewDb, source: TimingSource) -> Self {
+        let analysis = match source {
+            TimingSource::Discover => load_discovered_timing(feature_dir, db),
+            TimingSource::Directory => TimingAnalysis::load(feature_dir),
         };
         let corner = analysis
             .paths
@@ -973,6 +968,38 @@ impl TimingPanelState {
         }
     }
 
+    pub(super) fn focus_from_studio(
+        &mut self,
+        id: Option<&str>,
+        name: Option<&str>,
+        db: &ChipViewDb,
+    ) -> Option<Option<Rect32>> {
+        let paths = &self.analysis.paths;
+        let index = id
+            .and_then(|id| paths.iter().position(|path| path.path_id == id))
+            .or_else(|| {
+                id?.parse::<usize>()
+                    .ok()
+                    .filter(|&index| index < paths.len())
+            })
+            .or_else(|| {
+                let name = name?;
+                paths
+                    .iter()
+                    .position(|path| path.path_id == name || path.display_id() == name)
+                    .or_else(|| {
+                        paths.iter().position(|path| {
+                            path.start_point.contains(name) || path.end_point.contains(name)
+                        })
+                    })
+            })?;
+        self.corner = paths[index].corner.clone();
+        self.filter = TimingViewFilter::All;
+        self.violations_only = false;
+        self.overlay_mode = TimingOverlayMode::Both;
+        Some(self.select_path(index, db))
+    }
+
     fn select_path(&mut self, path_index: usize, db: &ChipViewDb) -> Option<Rect32> {
         let path = self.analysis.paths.get(path_index)?;
         self.selected_path = Some(path_index);
@@ -992,27 +1019,61 @@ impl TimingPanelState {
     }
 }
 
+fn load_discovered_timing(feature_dir: &Path, db: &ChipViewDb) -> TimingAnalysis {
+    match crate::geometry_maps::assets(&db.snapshot().manifest().path) {
+        Ok(assets) => {
+            let files: Vec<_> = assets
+                .into_iter()
+                .filter(|(_, asset)| asset.metadata["kind"] == "timing")
+                .map(|(path, _)| path)
+                .collect();
+            if files.is_empty() {
+                TimingAnalysis::load(feature_dir)
+            } else {
+                TimingAnalysis::load_files(feature_dir, files)
+            }
+        }
+        Err(error) => {
+            let mut fallback = TimingAnalysis::load(feature_dir);
+            if fallback.paths.is_empty() {
+                fallback.load_errors.push(error.to_string());
+                fallback.load_error = Some(error.to_string());
+            }
+            fallback
+        }
+    }
+}
+
 fn timing_may_take_focus(tab: super::AnalysisTab, user_selected: bool) -> bool {
     !user_selected || tab == super::AnalysisTab::Timing
 }
 
 impl LoadedViewer {
     pub(super) fn refresh_timing(&mut self) {
-        if let Some(timing) = &self.timing {
-            let directory = timing.analysis.feature_dir.clone();
-            self.timing = None;
-            self.attach_timing_feature_dir(Some(directory));
+        self.timing = None;
+        self.timing_loading = None;
+        if let Some((directory, source)) = self.explicit_timing_feature.clone() {
+            self.start_timing_load(directory, source);
         }
     }
 
-    pub(super) fn attach_timing_feature_dir(&mut self, feature_dir: Option<PathBuf>) {
-        let Some(feature_dir) = feature_dir else {
-            return;
-        };
+    pub(super) fn configure_timing_feature_dir(&mut self, feature_dir: Option<PathBuf>) {
+        self.explicit_timing_feature =
+            feature_dir.map(|directory| (directory, TimingSource::Discover));
+        self.refresh_timing();
+    }
+
+    pub(super) fn start_timing_load(&mut self, feature_dir: PathBuf, source: TimingSource) {
         let (sender, receiver) = std::sync::mpsc::channel();
         let db = std::sync::Arc::clone(&self.db);
         std::thread::spawn(move || {
-            let _ = sender.send(TimingPanelState::load(&feature_dir, &db));
+            let timing = match source {
+                TimingSource::Discover => TimingPanelState::load(&feature_dir, &db),
+                TimingSource::Directory => {
+                    TimingPanelState::load_with_source(&feature_dir, &db, source)
+                }
+            };
+            let _ = sender.send(timing);
         });
         self.timing_loading = Some(receiver);
     }

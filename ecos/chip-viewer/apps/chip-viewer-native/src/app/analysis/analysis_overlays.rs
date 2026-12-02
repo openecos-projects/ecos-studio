@@ -26,6 +26,17 @@ pub(super) struct DrcViolation {
     pub(super) insts: Vec<String>,
 }
 
+impl DrcViolation {
+    pub(super) fn same_finding(&self, other: &Self) -> bool {
+        self.drc_type == other.drc_type
+            && self.layer == other.layer
+            && self.bbox == other.bbox
+            && self.required_size == other.required_size
+            && self.nets == other.nets
+            && self.insts == other.insts
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct DrcTypeCounts {
     pub(super) total_count: usize,
@@ -71,6 +82,17 @@ pub(super) struct AntennaViolation {
     pub(super) required_size: Option<i64>,
     pub(super) nets: Vec<String>,
     pub(super) insts: Vec<String>,
+}
+
+impl AntennaViolation {
+    pub(super) fn same_finding(&self, other: &Self) -> bool {
+        self.antenna_type == other.antenna_type
+            && self.layer == other.layer
+            && self.bbox == other.bbox
+            && self.required_size == other.required_size
+            && self.nets == other.nets
+            && self.insts == other.insts
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
