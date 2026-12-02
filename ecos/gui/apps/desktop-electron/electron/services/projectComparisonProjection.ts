@@ -151,7 +151,7 @@ export function selectRecommendation(
     : {
         workspaceId: best.workspaceId,
         score: best.overallScore,
-        reasons: [`Highest eligible QoR score: ${best.overallScore}`],
+        reasons: [`Highest eligible QoR score: ${best.overallScore.toFixed(1)}`],
       }
 }
 

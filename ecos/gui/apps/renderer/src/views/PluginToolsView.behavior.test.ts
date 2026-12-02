@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import type { ResourceItem } from '@/api/plugin'
 import PluginToolsView from './PluginToolsView.vue'
 
@@ -119,6 +120,33 @@ describe('PluginToolsView PDK behavior', () => {
     await tabs.find((button) => button.text().includes('Installed'))!.trigger('click')
     expect(wrapper.findAll('.plugin-card')).toHaveLength(1)
     expect(wrapper.find('.plugin-card').text()).toContain('Installed')
+    wrapper.unmount()
+  })
+
+  it('uninstalls a managed resource only after confirming', async () => {
+    viewMocks.store.uninstallResource.mockClear()
+    viewMocks.store.resources = [
+      pdkResource({
+        status: 'installed',
+        installed_version: '1.10.100',
+        path: '/pdks/ics55',
+        source: 'managed',
+        actions: ['uninstall'],
+      }),
+    ]
+    const wrapper = mount(PluginToolsView)
+    const uninstall = wrapper.get('button[aria-label="Uninstall"]')
+    const { active, settle } = useConfirmDialog()
+    await uninstall.trigger('click')
+    expect(active.value?.options.tone).toBe('danger')
+    settle(active.value!, false)
+    await flushPromises()
+    expect(viewMocks.store.uninstallResource).not.toHaveBeenCalled()
+
+    await uninstall.trigger('click')
+    settle(active.value!, true)
+    await flushPromises()
+    expect(viewMocks.store.uninstallResource).toHaveBeenCalledWith('pdk:ics55')
     wrapper.unmount()
   })
 

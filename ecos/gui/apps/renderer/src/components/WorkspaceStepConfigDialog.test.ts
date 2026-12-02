@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { defineComponent, ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const testState = vi.hoisted(() => ({
   getModel: vi.fn(),
+  dirty: false,
 }))
 
 vi.mock('@/composables/useBackendFlowStages', () => ({
@@ -35,10 +36,26 @@ vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({ workspaceCreationModel: { get: testState.getModel } }),
 }))
 
+vi.mock('@/components/StepConfigPanel.vue', () => ({
+  default: defineComponent({
+    template:
+      '<div class="step-config-root"><div class="workspace-step-config-heading"></div></div>',
+    setup(_props, { expose }) {
+      expose({
+        get hasUnsavedChanges() {
+          return testState.dirty
+        },
+      })
+    },
+  }),
+}))
+
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import WorkspaceStepConfigDialog from './WorkspaceStepConfigDialog.vue'
 
 describe('WorkspaceStepConfigDialog', () => {
   beforeEach(() => {
+    testState.dirty = false
     testState.getModel.mockReset().mockResolvedValue({
       discovery: {
         parameterCatalog: [
@@ -56,16 +73,7 @@ describe('WorkspaceStepConfigDialog', () => {
   })
 
   it('shows only flow steps with catalog parameters', async () => {
-    const wrapper = mount(WorkspaceStepConfigDialog, {
-      global: {
-        stubs: {
-          StepConfigPanel: {
-            template:
-              '<div class="step-config-root"><div class="workspace-step-config-heading"></div></div>',
-          },
-        },
-      },
-    })
+    const wrapper = mount(WorkspaceStepConfigDialog)
     await flushPromises()
 
     expect(wrapper.findAll('.workspace-step-config-heading')).toHaveLength(2)
@@ -82,5 +90,26 @@ describe('WorkspaceStepConfigDialog', () => {
     expect(wrapper.text()).not.toContain('Legalization')
     expect(wrapper.text()).not.toContain('Macro Placement')
     expect(wrapper.text()).not.toContain('Post Floorplan')
+    wrapper.unmount()
+  })
+
+  it('keeps dirty changes until the user confirms switching steps', async () => {
+    testState.dirty = true
+    const wrapper = mount(WorkspaceStepConfigDialog)
+    await flushPromises()
+    const { active, settle } = useConfirmDialog()
+    const synthesis = wrapper.findAll('.workspace-step-config-list button')[0]
+    expect(synthesis.attributes('aria-pressed')).toBe('false')
+    await synthesis.trigger('click')
+    expect(active.value?.options.confirmLabel).toBe('Discard changes')
+    settle(active.value!, false)
+    await flushPromises()
+    expect(synthesis.attributes('aria-pressed')).toBe('false')
+
+    await synthesis.trigger('click')
+    settle(active.value!, true)
+    await flushPromises()
+    expect(synthesis.attributes('aria-pressed')).toBe('true')
+    wrapper.unmount()
   })
 })

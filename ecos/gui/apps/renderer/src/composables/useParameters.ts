@@ -1,6 +1,7 @@
 import { normalizeFrontendDesignKind, type FrontendDesignKind } from '@ecos-studio/shared'
 import { ref, reactive, watch, computed, getCurrentScope, onScopeDispose } from 'vue'
 import { useWorkspace } from './useWorkspace'
+import { useConfirmDialog } from './useConfirmDialog'
 import { getWorkspaceRuntimeSnapshotApi } from '@/api/workspaceResources'
 import { resolveProjectPathAccess } from '@/utils/projectFs'
 import { readProjectTextFile, writeProjectTextFile } from '@/utils/projectFiles'
@@ -482,6 +483,7 @@ export function transformConfigToParameters(config: ConfigData): ParametersData 
  * 负责从 parameters.json 加载配置参数并管理状态
  */
 export function useParameters() {
+  const { requestConfirmation } = useConfirmDialog()
   const {
     currentProject,
     resourceVersions,
@@ -586,11 +588,15 @@ export function useParameters() {
     )
   }
 
-  function confirmDerivedConfigOverwrite(): boolean {
-    if (typeof globalThis.confirm !== 'function') return false
-    return globalThis.confirm(
-      'ECC detected manually modified derived configuration files. Refreshing will overwrite those edits. Continue?',
-    )
+  function confirmDerivedConfigOverwrite(): Promise<boolean> {
+    return requestConfirmation({
+      title: 'Overwrite derived configuration files?',
+      message:
+        'ECC detected manually modified derived configuration files. Refreshing will overwrite those edits.',
+      confirmLabel: 'Overwrite files',
+      cancelLabel: 'Keep edits',
+      tone: 'warn',
+    })
   }
 
   async function refreshWorkspaceConfigForSave(
@@ -602,7 +608,7 @@ export function useParameters() {
         refreshConfigApi(request),
       )
     } catch (error) {
-      if (!isDerivedConfigConflict(error) || !confirmDerivedConfigOverwrite()) {
+      if (!isDerivedConfigConflict(error) || !(await confirmDerivedConfigOverwrite())) {
         throw error
       }
       return await workspaceLifecycle.runForSession(sessionId, () =>

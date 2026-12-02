@@ -401,7 +401,11 @@ describe('BackendProjectComparisonService', () => {
     })
     expect(first.ok && first.data.recommendation).toMatchObject({
       status: 'ready',
-      data: { workspaceId: 'ws_0002', score: 84 },
+      data: {
+        workspaceId: 'ws_0002',
+        score: 84,
+        reasons: ['Highest eligible QoR score: 84.0'],
+      },
     })
     expect(first.ok && first.data.risks).toMatchObject({
       data: { items: [] },

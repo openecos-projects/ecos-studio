@@ -23,7 +23,7 @@ function insights(overrides: Partial<DashboardQorInsights> = {}): DashboardQorIn
     ],
     diagnoses: [
       {
-        id: 'timing-watch',
+        id: 'diag.timing.over_provisioned',
         state: 'WATCH',
         tone: 'warn',
         severity: 0.4,
@@ -56,7 +56,12 @@ describe('ProjectQorSnapshotPanel', () => {
     expect(wrapper.get('.dash-qphys-state').text()).toBe('PASS')
     expect(wrapper.get('.dash-qphys-bar i').attributes('style')).toContain('74.2%')
     expect(wrapper.get('.dash-section-head small').text()).toBe('74.2 · YELLOW · QoR v3')
-    expect(wrapper.get('summary').text()).toContain('timing-watch')
+    const diagnosis = wrapper.get('.dash-diagnoses summary')
+    expect(diagnosis.text()).toContain('Timing · Over-provisioned')
+    expect(diagnosis.text()).toContain('WATCH · HIGH')
+    expect(diagnosis.text()).not.toContain('diag.')
+    expect(diagnosis.attributes('title')).toBe('diag.timing.over_provisioned')
+    expect(wrapper.get('.dash-diagnosis-id').text()).toBe('diag.timing.over_provisioned')
     expect(wrapper.get('.dash-diagnosis-evidence').text()).toContain('timing.setup')
     expect(wrapper.get('.dash-diagnosis-hypothesis').text()).toBe(
       'Review clock uncertainty',
