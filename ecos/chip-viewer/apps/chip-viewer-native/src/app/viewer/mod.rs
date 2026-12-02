@@ -47,6 +47,16 @@ impl LoadedViewer {
         } else if !edit_enabled || all_visible {
             set_layer_visibility(&mut layers, true);
             object_visibility.set_all_visible(true);
+        } else {
+            for category in [
+                DrawingCategory::NetSignal,
+                DrawingCategory::NetClock,
+                DrawingCategory::NetOther,
+                DrawingCategory::PdnPower,
+                DrawingCategory::PdnGround,
+            ] {
+                object_visibility.set_category_visible(category, false);
+            }
         }
         let (analysis_loader, analysis_load_error) = analysis_paths.start_for(&db);
         let analysis_tab = if clock_tree.is_some() {
@@ -100,6 +110,7 @@ impl LoadedViewer {
             unrouted_net_guides,
             spatial_index_prewarm_started: false,
             layers,
+            hide_empty_layers: false,
             edit_enabled,
             edit_command_dir,
             edit_result_dir,
@@ -107,6 +118,7 @@ impl LoadedViewer {
             macro_toolbox_preferences:
                 crate::macro_toolbar::MacroToolboxPreferences::load_persisted(),
             query_input_mode: QueryInputMode::Search,
+            focus_query_input: false,
             search_text: String::new(),
             search_mode: SearchMode::All,
             search_highlighted: BTreeSet::new(),
@@ -175,6 +187,7 @@ impl LoadedViewer {
             wheel_camera: wheel_camera::WheelCamera::default(),
             ruler_tool: OrthogonalRuler::default(),
             object_visibility,
+            visibility_2d: None,
             coordinate_unit: CoordinateUnit::Dbu,
             view_mode: ViewMode::TwoD,
             camera_ctrl_3d: crate::nav3d::CameraController3d::default(),
@@ -896,41 +909,6 @@ impl LoadedViewer {
             });
 
             ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Theme:")
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-                let mut theme = self.color_theme;
-                egui::ComboBox::from_id_salt("single_app_color_theme")
-                    .selected_text(theme.label())
-                    .show_ui(ui, |ui| {
-                        for t in [
-                            chip_display::ColorTheme::Foundry,
-                            chip_display::ColorTheme::Classic,
-                            chip_display::ColorTheme::Vivid,
-                            chip_display::ColorTheme::DieShot,
-                            chip_display::ColorTheme::Playful,
-                            chip_display::ColorTheme::Cyber,
-                        ] {
-                            ui.selectable_value(&mut theme, t, t.label());
-                        }
-                    });
-                if theme != self.color_theme {
-                    self.color_theme = theme;
-                    let visibility = self
-                        .layers
-                        .iter()
-                        .map(|l| (l.layer_id, l.visible))
-                        .collect();
-                    self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
-                    self.view_tile_cache.clear();
-                    self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-                }
-            });
-
-            ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("Presets:").small().color(ecos_text_secondary()));
                 if ui.small_button("Engineering").on_hover_text("Foundry Palette + PBR Normal + Studio Lighting").clicked() {
@@ -993,7 +971,47 @@ impl LoadedViewer {
     }
 
     fn sidebar_physical_layers_section(&mut self, ui: &mut egui::Ui, max_height: f32) {
-        section_heading(ui, "PHYSICAL LAYERS");
+        ui.horizontal(|ui| {
+            section_heading(ui, "PHYSICAL LAYERS");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.checkbox(&mut self.hide_empty_layers, "Hide empty");
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Theme:")
+                    .small()
+                    .color(ecos_text_secondary()),
+            );
+            let mut theme = self.color_theme;
+            egui::ComboBox::from_id_salt("single_app_color_theme")
+                .selected_text(theme.label())
+                .show_ui(ui, |ui| {
+                    for t in [
+                        chip_display::ColorTheme::Foundry,
+                        chip_display::ColorTheme::Classic,
+                        chip_display::ColorTheme::Vivid,
+                        chip_display::ColorTheme::DieShot,
+                        chip_display::ColorTheme::Playful,
+                        chip_display::ColorTheme::Cyber,
+                    ] {
+                        ui.selectable_value(&mut theme, t, t.label());
+                    }
+                });
+            if theme != self.color_theme {
+                self.color_theme = theme;
+                let visibility = self
+                    .layers
+                    .iter()
+                    .map(|l| (l.layer_id, l.visible))
+                    .collect();
+                self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
+                self.view_tile_cache.clear();
+                self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
+            }
+        });
+
+        ui.add_space(2.0);
         if self.layers.is_empty() {
             ui.label(
                 egui::RichText::new("IDB layer metadata is unavailable for this snapshot.")
@@ -1036,18 +1054,28 @@ impl LoadedViewer {
             );
         }
         let mut layer_visibility_changed = false;
-        let scroll_height = (max_height - 54.0).max(72.0);
+        let scroll_height = (max_height - 78.0).max(72.0);
         egui::ScrollArea::vertical()
             .max_height(scroll_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for layer in &mut self.layers {
+                    if self.hide_empty_layers && layer.shape_count == 0 {
+                        continue;
+                    }
                     ui.horizontal(|ui| {
                         layer_visibility_changed |= ui.checkbox(&mut layer.visible, "").changed();
-                        let swatch = color32(layer.style.rgba);
+                        let [r, g, b, _] = layer.style.rgba;
+                        let swatch = egui::Color32::from_rgb(r, g, b);
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 2.0, swatch);
+                        ui.painter().rect(
+                            rect,
+                            1.0,
+                            swatch,
+                            egui::Stroke::new(1.0, ecos_text_secondary()),
+                            egui::StrokeKind::Inside,
+                        );
                         ui.label(&layer.name).on_hover_text(layer_hover_text(layer));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
@@ -1303,6 +1331,7 @@ impl LoadedViewer {
     }
 
     fn sidebar_interaction_section(&mut self, ui: &mut egui::Ui, max_height: f32) {
+        self.handle_search_shortcut(ui);
         section_heading(ui, "QUERY");
         self.query_input_ui(ui, (max_height - 22.0).max(112.0));
         if self.edit_enabled {
@@ -1462,6 +1491,10 @@ impl LoadedViewer {
                 .desired_rows(2)
                 .frame(false),
         );
+        if std::mem::take(&mut self.focus_query_input) {
+            response.request_focus();
+            response.scroll_to_me(None);
+        }
         if response.changed() {
             self.search_text = single_line_query_text(&self.search_text);
             self.schedule_search();
@@ -2437,12 +2470,7 @@ impl LoadedViewer {
             }
         }
 
-        let hidden_drc_layer_names: std::collections::HashSet<String> = self
-            .layers
-            .iter()
-            .filter(|l| !l.visible)
-            .map(|l| l.name.to_ascii_lowercase())
-            .collect();
+        let hidden_drc_layer_names = self.hidden_drc_layer_names();
 
         let visible_drc_types: std::collections::HashSet<&str> = self
             .drc_overlay
@@ -4145,26 +4173,20 @@ impl LoadedViewer {
                         });
                     }
                 } else if let Some(drc_id) = self.selected_drc {
-                    if let Some(overlay) = &self.drc_overlay {
-                        if let Some(v) = overlay.violations.iter().find(|v| v.id == drc_id) {
-                            if self.view_mode == ViewMode::ThreeD {
-                                let bbox = v.bbox;
-                                let span =
-                                    ((bbox.hx - bbox.lx).max(bbox.hy - bbox.ly) as f32).max(1.0);
-                                self.camera_ctrl_3d.focus_xy(
-                                    (bbox.lx + bbox.hx) as f32 * 0.5,
-                                    (bbox.ly + bbox.hy) as f32 * 0.5,
-                                    span * 3.0,
-                                    self.layer_stack.height(),
-                                );
-                            } else {
-                                self.pending_focus = Some(PendingFocus {
-                                    bbox: contextual_map_focus_bbox(v.bbox),
-                                    select_shape_id: None,
-                                    transition: FocusTransition::Animated,
-                                });
-                            }
-                        }
+                    if let Some(violation) = self
+                        .drc_overlay
+                        .as_ref()
+                        .and_then(|overlay| overlay.violations.iter().find(|v| v.id == drc_id))
+                    {
+                        self.focus_selected_violation(violation.bbox);
+                    }
+                } else if let Some(antenna_id) = self.selected_antenna {
+                    if let Some(violation) = self
+                        .antenna_overlay
+                        .as_ref()
+                        .and_then(|overlay| overlay.violations.iter().find(|v| v.id == antenna_id))
+                    {
+                        self.focus_selected_violation(violation.bbox);
                     }
                 } else if !self.highlighted.is_empty() {
                     self.focus_highlighted_shapes();
@@ -4184,13 +4206,6 @@ impl LoadedViewer {
                 input.key_pressed(egui::Key::Questionmark) || input.key_pressed(egui::Key::F1)
             }) {
                 self.shortcuts_overlay_visible = !self.shortcuts_overlay_visible;
-            }
-            if ui.input(|input| {
-                (input.modifiers.command || input.modifiers.ctrl) && input.key_pressed(egui::Key::F)
-            }) || ui.input(|input| input.key_pressed(egui::Key::Slash))
-            {
-                self.sidebar_info_panel = None;
-                self.query_input_mode = QueryInputMode::Search;
             }
             if ui.input(|input| {
                 input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals)
@@ -4219,8 +4234,48 @@ impl LoadedViewer {
         }
     }
 
+    fn handle_search_shortcut(&mut self, ui: &egui::Ui) {
+        let allow_slash = !ui.ctx().wants_keyboard_input();
+        if ui.input_mut(|input| {
+            input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)
+                || input.consume_key(egui::Modifiers::CTRL, egui::Key::F)
+                || (allow_slash && input.consume_key(egui::Modifiers::NONE, egui::Key::Slash))
+        }) {
+            self.sidebar_info_panel = None;
+            self.query_input_mode = QueryInputMode::Search;
+            self.focus_query_input = true;
+        }
+    }
+
+    fn focus_selected_violation(&mut self, bbox: Rect32) {
+        if self.view_mode == ViewMode::ThreeD {
+            let width = i64::from(bbox.hx) - i64::from(bbox.lx);
+            let height = i64::from(bbox.hy) - i64::from(bbox.ly);
+            self.camera_ctrl_3d.focus_xy(
+                (bbox.lx as f32 + bbox.hx as f32) * 0.5,
+                (bbox.ly as f32 + bbox.hy as f32) * 0.5,
+                width.max(height).max(1) as f32 * 3.0,
+                self.layer_stack.height(),
+            );
+        } else {
+            self.pending_focus = Some(PendingFocus {
+                bbox: contextual_map_focus_bbox(bbox),
+                select_shape_id: None,
+                transition: FocusTransition::Animated,
+            });
+        }
+    }
+
     fn switch_to_3d_mode(&mut self) {
-        if self.view_mode != ViewMode::ThreeD {
+        if self.is_gpu_active() && self.view_mode != ViewMode::ThreeD {
+            self.visibility_2d = Some(Visibility2d {
+                layers: self
+                    .layers
+                    .iter()
+                    .map(|layer| (layer.layer_id, layer.visible))
+                    .collect(),
+                objects: self.object_visibility,
+            });
             self.view_mode = ViewMode::ThreeD;
             self.pan_drag.reset();
             self.focus_animation = None;
@@ -4236,6 +4291,17 @@ impl LoadedViewer {
     fn switch_to_2d_mode(&mut self) {
         if self.view_mode != ViewMode::TwoD {
             self.view_mode = ViewMode::TwoD;
+            if let Some(visibility) = self.visibility_2d.take() {
+                for layer in &mut self.layers {
+                    layer.visible = visibility
+                        .layers
+                        .get(&layer.layer_id)
+                        .copied()
+                        .unwrap_or(false);
+                }
+                self.object_visibility = visibility.objects;
+                self.apply_object_visibility();
+            }
             self.pan_drag.reset();
             self.focus_animation = None;
             self.loading_3d_start = None;
@@ -4635,7 +4701,7 @@ impl LoadedViewer {
         pixels_per_point: f32,
         camera_activity: gpu_overview::CameraActivity,
     ) -> bool {
-        if !self.object_visibility.is_all_visible() {
+        if !self.object_visibility.allows_view_tiles() {
             self.view_tiles_latch.reset();
             return false;
         }
@@ -6356,16 +6422,19 @@ impl LoadedViewer {
         layer_visible && owner_visible
     }
 
+    fn hidden_drc_layer_names(&self) -> std::collections::HashSet<String> {
+        self.layers
+            .iter()
+            .filter(|layer| !layer.visible)
+            .map(|layer| layer.name.to_ascii_lowercase())
+            .collect()
+    }
+
     fn visible_drc_violation_count(&self, viewport: Option<Rect32>) -> usize {
         let Some(overlay) = &self.drc_overlay else {
             return 0;
         };
-        let hidden_layers: std::collections::HashSet<&str> = self
-            .layers
-            .iter()
-            .filter(|l| !l.visible)
-            .map(|l| l.name.as_str())
-            .collect();
+        let hidden_layers = self.hidden_drc_layer_names();
         let visible_types: std::collections::HashSet<&str> = overlay
             .type_states
             .iter()
@@ -6476,11 +6545,8 @@ impl LoadedViewer {
             }
         }
         self.db
-            .pick_top_shape(query_layer_ids, point)
-            .filter(|shape_id| {
-                self.db.find_shape(*shape_id).is_some_and(|shape| {
-                    self.shape_is_visible(shape) && self.shape_is_drawn_at_current_zoom(shape)
-                })
+            .pick_top_shape_where(query_layer_ids, point, |shape| {
+                self.shape_is_visible(shape) && self.shape_is_drawn_at_current_zoom(shape)
             })
     }
 
@@ -6518,12 +6584,7 @@ impl LoadedViewer {
     ) -> Option<usize> {
         let overlay = self.drc_overlay.as_ref()?;
 
-        let hidden_drc_layer_names: std::collections::HashSet<&str> = self
-            .layers
-            .iter()
-            .filter(|l| !l.visible)
-            .map(|l| l.name.as_str())
-            .collect();
+        let hidden_drc_layer_names = self.hidden_drc_layer_names();
 
         let visible_drc_types: std::collections::HashSet<&str> = overlay
             .type_states
@@ -6740,3 +6801,6 @@ impl LoadedViewer {
             });
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -163,12 +163,14 @@ struct LoadedViewer {
     unrouted_net_guides: UnroutedGuides,
     spatial_index_prewarm_started: bool,
     layers: Vec<LayerUiState>,
+    hide_empty_layers: bool,
     edit_enabled: bool,
     edit_command_dir: Option<PathBuf>,
     edit_result_dir: Option<PathBuf>,
     macro_staging: Option<MacroStagingState>,
     macro_toolbox_preferences: crate::macro_toolbar::MacroToolboxPreferences,
     query_input_mode: QueryInputMode,
+    focus_query_input: bool,
     search_text: String,
     search_mode: SearchMode,
     search_highlighted: BTreeSet<ShapeId>,
@@ -240,6 +242,7 @@ struct LoadedViewer {
     wheel_camera: wheel_camera::WheelCamera,
     ruler_tool: OrthogonalRuler,
     object_visibility: ObjectVisibility,
+    visibility_2d: Option<Visibility2d>,
     coordinate_unit: CoordinateUnit,
     view_mode: ViewMode,
     camera_ctrl_3d: crate::nav3d::CameraController3d,
@@ -268,6 +271,11 @@ struct LoadedViewer {
     status_line_buffer: String,
     shortcuts_overlay_visible: bool,
     loading_3d_start: Option<std::time::Instant>,
+}
+
+struct Visibility2d {
+    layers: BTreeMap<LayerId, bool>,
+    objects: ObjectVisibility,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -754,6 +762,7 @@ struct ObjectVisibility {
     fill: bool,
     regions: bool,
     halo: bool,
+    explicitly_hidden_categories: u32,
 }
 
 impl ObjectVisibility {
@@ -826,11 +835,11 @@ impl Default for ObjectVisibility {
     fn default() -> Self {
         Self {
             instances: crate::instance_visibility::InstanceClassVisibility::default(),
-            net_signal: false,
-            net_clock: false,
-            net_other: false,
-            pdn_power: false,
-            pdn_ground: false,
+            net_signal: true,
+            net_clock: true,
+            net_other: true,
+            pdn_power: true,
+            pdn_ground: true,
             vias: false,
             io_pin: false,
             placement: true,
@@ -841,6 +850,7 @@ impl Default for ObjectVisibility {
             fill: true,
             regions: false,
             halo: true,
+            explicitly_hidden_categories: 0,
         }
     }
 }
@@ -1014,6 +1024,14 @@ impl ObjectVisibility {
             .all(|category| self.is_category_visible(category))
     }
 
+    fn allows_view_tiles(self) -> bool {
+        // Overview tiles aggregate categories per layer. Allow the coarse
+        // overview with the default display policy, but honor explicit hides
+        // and require the primary and default-on layout categories.
+        let required = self.explicitly_hidden_categories | Self::default().gpu_visibility_mask();
+        self.gpu_visibility_mask() & required == required
+    }
+
     fn is_category_visible(self, category: DrawingCategory) -> bool {
         if let Some(class) = category.instance_class() {
             return self.instances.is_visible(class);
@@ -1039,6 +1057,12 @@ impl ObjectVisibility {
     }
 
     fn set_category_visible(&mut self, category: DrawingCategory, visible: bool) {
+        let bit = 1 << category as u8;
+        if visible {
+            self.explicitly_hidden_categories &= !bit;
+        } else {
+            self.explicitly_hidden_categories |= bit;
+        }
         if let Some(class) = category.instance_class() {
             self.instances.set_visible(class, visible);
             return;

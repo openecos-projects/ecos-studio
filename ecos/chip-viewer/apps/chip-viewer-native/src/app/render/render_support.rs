@@ -3259,15 +3259,18 @@ pub(super) fn snapshot_file_signature_changed(
 }
 
 pub(super) fn edit_result_action(result: &GeometryEditResult) -> EditResultAction {
+    // Shape 0 is a staging rectangle updated locally by the viewer. A
+    // nonzero shape still uses the snapshot for rendering and picking.
+    let reload_accepted = result.staging_revision.is_none() || result.shape_id != 0;
     let (reload_snapshot, message) = match result.status {
-        GeometryEditStatus::Accepted => (true, accepted_edit_result_message(result)),
+        GeometryEditStatus::Accepted => (reload_accepted, accepted_edit_result_message(result)),
         GeometryEditStatus::AdjustedAccepted => {
             let staging_revision = result
                 .staging_revision
                 .map(|revision| format!(" staging revision {revision}"))
                 .unwrap_or_default();
             (
-                true,
+                reload_accepted,
                 format!(
                     "edit adjusted: shape {} version {} bbox {} {} {} {}{}",
                     result.shape_id,
