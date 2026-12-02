@@ -114,6 +114,10 @@ impl ChipViewerApp {
                 );
                 Ok(())
             }
+            StudioCommand::ClearSnapshotUpdating => {
+                bridge.updating = None;
+                Ok(())
+            }
             StudioCommand::RaiseWindow => {
                 raise_window(ctx);
                 Ok(())
