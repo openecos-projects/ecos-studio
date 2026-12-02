@@ -105,8 +105,12 @@ impl GpuTileWorker {
                             ((shape.style_class & 31) as u8, shape.style_class & 32 != 0)
                         } else {
                             let category = owner
-                                .and_then(|owner| owner_cache.get(request.key.geometry_epoch, &db, owner))
-                                .map_or(crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY, |c| c as u8);
+                                .and_then(|owner| {
+                                    owner_cache.get(request.key.geometry_epoch, &db, owner)
+                                })
+                                .map_or(crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY, |c| {
+                                    c as u8
+                                });
                             let context_only = owner_type
                                 .is_some_and(|owner_type| is_context_owner_type(owner_type as u8));
                             (category, context_only)

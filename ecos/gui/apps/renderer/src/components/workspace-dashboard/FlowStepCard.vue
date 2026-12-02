@@ -116,8 +116,7 @@ const ownLayout = computed(() =>
   isUsableLayoutThumbnail(props.step.thumbnail) ? props.step.thumbnail : null,
 )
 const macroPlacementSourceAvailable = computed(
-  () =>
-    !ownLayout.value && isUsableLayoutThumbnail(props.step.macroPlacementSource),
+  () => !ownLayout.value && isUsableLayoutThumbnail(props.step.macroPlacementSource),
 )
 const layoutAvailable = computed(
   () => ownLayout.value || macroPlacementSourceAvailable.value,

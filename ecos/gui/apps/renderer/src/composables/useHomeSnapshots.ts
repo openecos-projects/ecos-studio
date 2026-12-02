@@ -1,7 +1,4 @@
-import {
-  eccFlowStepKey,
-  type WorkspaceArtifactDescriptor,
-} from '@ecos-studio/shared'
+import { eccFlowStepKey, type WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
 import { onScopeDispose, ref, watch } from 'vue'
 import { onWorkspaceRerunPrepared } from './homeRunArtifacts'
 import { useWorkspace } from './useWorkspace'
@@ -89,7 +86,11 @@ export function useHomeSnapshots() {
     for (const artifact of artifacts) {
       if (!artifact.stepId) continue
       const key = eccFlowStepKey(artifact.stepId)
-      if (artifact.kind === 'layout_geometry' && artifact.availability === 'available' && successfulSteps.has(key)) {
+      if (
+        artifact.kind === 'layout_geometry' &&
+        artifact.availability === 'available' &&
+        successfulSteps.has(key)
+      ) {
         geometryByStep.set(key, artifact)
       } else if (isSnapshotLayoutImage(artifact) && artifact.availability !== 'missing') {
         const images = imagesByStep.get(key) ?? []
@@ -110,9 +111,10 @@ export function useHomeSnapshots() {
                 artifact.sourceRevision !== undefined || successfulSteps.has(key),
             ),
           )
-          const artifact = image?.availability === 'available' ? image : geometry ?? image
+          const artifact =
+            image?.availability === 'available' ? image : (geometry ?? image)
           if (!artifact?.stepId) return null
-          const step = artifact.stepId
+          const step = artifact.stepId.trim()
           const thumbnail = (
             url: string | null,
             availability: WorkspaceArtifactDescriptor['availability'] = artifact.availability,

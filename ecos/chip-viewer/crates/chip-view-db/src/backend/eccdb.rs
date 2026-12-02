@@ -22,7 +22,8 @@ const FIRST_SHAPE_ID: u64 = 1;
 
 pub struct EccdbBackend {
     file: EccdbFile,
-    paths: [PathBuf; 1],
+    paths: Vec<PathBuf>,
+    display_paths: Vec<PathBuf>,
     design: DesignMetadata,
     catalog: Catalog,
     ranges: Vec<LayerRange>,
@@ -101,9 +102,19 @@ impl EccdbBackend {
         let catalog = Catalog::read(&file, symbols)?;
         let overview = eccdb_packs::overview(&file)?;
         let drc = eccdb_packs::drc(&file, &catalog.nets)?;
+        let display = chipgeom_reader::read_display_manifest(path)?;
+        let display_paths = display.map_or_else(Vec::new, |manifest| manifest.paths);
+        let paths = [
+            path.to_path_buf(),
+            path.with_file_name(chipgeom_reader::DISPLAY_MANIFEST),
+        ]
+        .into_iter()
+        .chain(display_paths.iter().cloned())
+        .collect();
         Ok(Self {
             file,
-            paths: [path.to_path_buf()],
+            paths,
+            display_paths,
             design,
             catalog,
             ranges,
@@ -199,6 +210,13 @@ impl ChipViewBackend for EccdbBackend {
     fn source_path(&self) -> &Path {
         &self.paths[0]
     }
+    fn display_paths(&self) -> &[PathBuf] {
+        &self.display_paths
+    }
+    fn die_bounds(&self) -> Option<Rect32> {
+        (self.die_bbox.lx < self.die_bbox.hx && self.die_bbox.ly < self.die_bbox.hy)
+            .then_some(self.die_bbox)
+    }
     fn watch_paths(&self) -> &[PathBuf] {
         &self.paths
     }
@@ -284,6 +302,20 @@ impl ChipViewBackend for EccdbBackend {
         }
         Some(&self.catalog.masters.get(instance.master_idx as usize)?.name)
     }
+    fn expanded_via_source_id(&self, shape: &ShapeRecord) -> Option<u64> {
+        let index = usize::try_from(shape.id.checked_sub(FIRST_SHAPE_ID)?).ok()?;
+        let row = self
+            .table::<RenderShapePod>(self.render.shapes)
+            .get(index)?;
+        (row.kind() == 4).then_some(row.shape_id)
+    }
+
+    fn endpoint_pin_rects(&self, instance: &str, pin: &str) -> Option<Vec<(u16, Rect32)>> {
+        self.endpoint_index
+            .get_or_init(|| super::eccdb_instancing::EndpointIndex::build(&self.file))
+            .pin_rects(&self.file, instance, pin)
+    }
+
     fn endpoint_pins(&self, requests: &[(&str, &str)]) -> Option<Vec<EndpointPinGeometry>> {
         Some(
             self.endpoint_index
@@ -457,24 +489,22 @@ impl crate::ChipViewDb {
     }
 
     pub fn open_auto(path: impl AsRef<Path>) -> Result<Self> {
-        let path = path.as_ref();
-        if Self::is_eccdb(path)? {
-            Self::open_eccdb(path)
-        } else {
-            Self::open(path)
-        }
+        Self::open(path)
     }
 
     pub fn open_auto_with_timings(path: impl AsRef<Path>) -> Result<(Self, OpenTimings)> {
-        let path = path.as_ref();
-        if Self::is_eccdb(path)? {
-            Self::open_eccdb_with_timings(path)
-        } else {
-            Self::open_internal(path, false)
-        }
+        Self::open_internal(path, false)
     }
 
-    fn is_eccdb(path: &Path) -> Result<bool> {
+    pub fn is_eccdb_path(path: &Path) -> bool {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("edb"))
+    }
+
+    pub(crate) fn is_eccdb(path: &Path) -> Result<bool> {
+        if Self::is_eccdb_path(path) {
+            return Ok(true);
+        }
         let mut magic = [0; eccdb_format::MAGIC.len()];
         let mut file =
             std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;

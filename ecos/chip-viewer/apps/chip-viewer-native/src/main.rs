@@ -31,7 +31,7 @@ mod timing_route;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use app::ChipViewerApp;
 use clap::{Parser, ValueEnum};
 
@@ -47,12 +47,16 @@ pub enum RenderMode {
 
 #[derive(Debug, Parser)]
 struct Args {
-    #[arg(long, required_unless_present = "eccdb")]
+    #[arg(long, required_unless_present_any = ["eccdb", "replay"])]
     manifest: Option<PathBuf>,
 
     /// Open a self-contained Binary v3 snapshot.
-    #[arg(long, required_unless_present = "manifest")]
+    #[arg(long, required_unless_present_any = ["manifest", "replay"])]
     eccdb: Option<PathBuf>,
+
+    /// Play an offline Replay catalog.
+    #[arg(long, conflicts_with_all = ["manifest", "eccdb"])]
+    replay: Option<PathBuf>,
 
     #[arg(long, default_value = "view", value_parser = ["view", "edit", "replay"])]
     mode: String,
@@ -539,11 +543,16 @@ fn main() -> Result<()> {
 
     let mut native_options = create_native_options(render_mode, wgpu_backends);
 
-    if args.mode == "replay" {
+    if args.replay.is_some() || args.mode == "replay" {
         native_options.viewport = native_options.viewport.with_maximized(true);
         native_options.centered = false;
         native_options.persist_window = false;
-        let mut replay = replay::ReplayApp::open(&args.manifest)?;
+        let catalog = args
+            .replay
+            .as_deref()
+            .or(args.manifest.as_deref())
+            .context("Replay requires a catalog")?;
+        let mut replay = replay::ReplayApp::open(catalog)?;
         if let Some(path) = &args.replay_progress_file {
             replay.prepare_for_launch(path)?;
         }

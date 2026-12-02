@@ -127,7 +127,13 @@ impl AnalysisData {
                         _ => {}
                     }
                 }
-                native_maps = crate::geometry_maps::categories(&assets);
+                native_maps = crate::geometry_maps::categories(
+                    &assets,
+                    paths
+                        .manifest
+                        .as_deref()
+                        .filter(|path| ChipViewDb::is_eccdb_path(path)),
+                );
             }
             Ok(None) => {}
             Err(error) => native_error = Some(error.to_string()),
@@ -143,7 +149,10 @@ impl AnalysisData {
         } else {
             paths.discover_maps(native_error)
         };
-        let embedded_drc = match db.filter(|_| paths.drc_data.is_none()).and_then(ChipViewDb::drc_source) {
+        let embedded_drc = match db
+            .filter(|_| paths.drc_data.is_none())
+            .and_then(ChipViewDb::drc_source)
+        {
             Some(DrcSource::Violations(violations)) => Some(violations),
             _ => None,
         };
@@ -202,6 +211,7 @@ impl LoadedViewer {
         self.selected_drc = None;
         (self.analysis_loader, self.analysis_load_error) = self.analysis_paths.start_for(&self.db);
         self.map_loading = None;
+        self.map_requests = None;
         self.active_heatmap = None;
         self.map_catalog = None;
         self.map_catalog_error = None;
@@ -286,7 +296,6 @@ impl LoadedViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chip_model::DrcSource;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn write_native_sidecar(directory: &Path, kind: &str) {

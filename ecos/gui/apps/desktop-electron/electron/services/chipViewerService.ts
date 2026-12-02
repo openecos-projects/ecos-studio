@@ -153,7 +153,7 @@ const defaultSpawnProcess: SpawnProcess = (file, args, options) =>
   spawnProcessCallback(file, args, options)
 
 interface LayoutImageRuntime {
-  eccPath: string
+  resolveEccPath: () => string
   env: NodeJS.ProcessEnv
 }
 
@@ -368,6 +368,17 @@ function defaultWatchDirectory(
 
 function executableName(baseName: string, platform: NodeJS.Platform): string {
   return platform === 'win32' ? `${baseName}.exe` : baseName
+}
+
+function packagedRuntimePayloadPaths(
+  binaryDir: string,
+  platform: NodeJS.Platform,
+): string[] {
+  if (platform !== 'linux') {
+    return []
+  }
+  const eccToolsPackageDir = join(binaryDir, '_internal', 'ecc_tools_bin')
+  return [eccToolsPackageDir, join(eccToolsPackageDir, 'lib')]
 }
 
 function ancestorPaths(startPath: string, maxDepth = 12): string[] {
@@ -903,14 +914,7 @@ export class ChipViewerService {
         await this.launchViewer(
           viewerPath,
           env,
-          [
-            '--manifest',
-            manifestPath,
-            '--mode',
-            'replay',
-            '--replay-progress-file',
-            progress.path,
-          ],
+          ['--replay', manifestPath, '--replay-progress-file', progress.path],
           snapshotInputs,
           release,
           session,
@@ -944,7 +948,9 @@ export class ChipViewerService {
     let macroStagingWarning: string | undefined
     let viewerSnapshotInputs = snapshotInputs
     if (mode === 'edit') {
-      const eccPath = this.resolveBinary('ecc', env, repoRoot)
+      const eccPath = snapshotInputs.eccdbPath
+        ? undefined
+        : this.resolveBinary('ecc', env, repoRoot)
       layoutEdit = await this.beginLayoutEdit(
         projectPath,
         step,
@@ -992,7 +998,14 @@ export class ChipViewerService {
         if ('path' in staging) macroStagingPath = staging.path
         else macroStagingWarning = staging.warning
       }
-      this.startEditCommandBridge({ eccPath, env }, viewerSnapshotInputs, layoutEdit)
+      this.startEditCommandBridge(
+        {
+          resolveEccPath: () => eccPath ?? this.resolveBinary('ecc', env, repoRoot),
+          env,
+        },
+        viewerSnapshotInputs,
+        layoutEdit,
+      )
     }
 
     const viewerArgs = [
@@ -1175,8 +1188,11 @@ export class ChipViewerService {
     }
     const declaredManifest = readStringInfo(layoutInfo, 'geometryManifest')
     const outputFile = defPath || imagePath || gdsPath || dbPath
+    const declaredEccdb = declaredManifest?.toLowerCase().endsWith('.edb')
+      ? declaredManifest
+      : undefined
     const manifestPath =
-      declaredManifest ||
+      (declaredEccdb ? undefined : declaredManifest) ||
       (outputFile && join(dirname(outputFile), 'geometry', 'geometry.manifest'))
     if (manifestPath) {
       await assertContainedPath(
@@ -1191,12 +1207,26 @@ export class ChipViewerService {
         ? manifestPath
         : null
 
-    const outputDirectory = viewManifest
-      ? dirname(viewManifest.toLowerCase().endsWith('.edb') ? viewManifest : dirname(viewManifest))
-      : outputFile && dirname(outputFile)
-    const eccdbPath = outputDirectory
-      ? await findEccdbSnapshot(outputDirectory, projectPath)
-      : undefined
+    const outputDirectory = declaredEccdb
+      ? dirname(declaredEccdb)
+      : viewManifest
+        ? dirname(dirname(viewManifest))
+        : outputFile && dirname(outputFile)
+    const workspaceStepDirectory = outputDirectory ? dirname(outputDirectory) : undefined
+    if (workspaceStepDirectory) {
+      await assertContainedPath(
+        projectPath,
+        workspaceStepDirectory,
+        this.realPath,
+        'Workspace step directory',
+      )
+    }
+    const eccdbPath =
+      declaredEccdb && this.fileExists(declaredEccdb)
+        ? await resolveSnapshotFile(declaredEccdb, projectPath)
+        : outputDirectory
+          ? await findEccdbSnapshot(outputDirectory, projectPath)
+          : undefined
     if (
       !eccdbPath &&
       layoutInfo.response === 'missing' &&
@@ -1239,15 +1269,8 @@ export class ChipViewerService {
       throw new Error(`Workspace step DEF does not exist: ${defPath}`)
     }
 
-    if (!outputDirectory)
+    if (!workspaceStepDirectory)
       throw new Error(`Workspace step ${step} has no output directory.`)
-    const workspaceStepDirectory = dirname(outputDirectory)
-    await assertContainedPath(
-      projectPath,
-      workspaceStepDirectory,
-      this.realPath,
-      'Workspace step directory',
-    )
     // Geometry is atomically replaced by ECC flow step runs. Keep the live
     // command/result transport outside that published artifact tree.
     const editDirectory = join(workspaceStepDirectory, '.chip-viewer', 'layout-edit')
@@ -1602,18 +1625,22 @@ export class ChipViewerService {
       }
     }
 
-    const manifestPath = snapshot.eccdbPath ? snapshot.manifestPath : edit.geometryManifestPath
-    await assertContainedPath(edit.projectPath, manifestPath, this.realPath, 'Geometry manifest')
+    const manifestPath = snapshot.eccdbPath
+      ? snapshot.manifestPath
+      : edit.geometryManifestPath
+    await assertContainedPath(
+      edit.projectPath,
+      manifestPath,
+      this.realPath,
+      'Geometry manifest',
+    )
     const manifestValues = parseGeometryManifestText(
       await this.readTextFile(manifestPath),
     )
     const mastersKey = manifestValues.get('masters')
     if (!mastersKey) throw new Error('geometry manifest is missing the masters side file')
     const mastersPath = await resolveManifestPath(manifestPath, mastersKey, this.realPath)
-    const defComponents = await readDefComponents(
-      snapshot.defPath,
-      this.readBinaryFile,
-    )
+    const defComponents = await readDefComponents(snapshot.defPath, this.readBinaryFile)
     return {
       defComponents,
       manifest: buildMacroStagingManifest({
@@ -2226,7 +2253,7 @@ export class ChipViewerService {
   ): Promise<void> {
     await this.ensureDirectory(dirname(snapshotInputs.imagePath))
     await this.execFile(
-      runtime.eccPath,
+      runtime.resolveEccPath(),
       [
         'layout-image',
         '--gds',

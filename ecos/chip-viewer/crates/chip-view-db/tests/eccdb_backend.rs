@@ -22,7 +22,15 @@ fn mapped_and_compressed_bundles_share_catalog_packs_and_queries() {
         assert_eq!(db.design_metadata(), auto.design_metadata());
         assert_eq!(db.design_metadata().design_name.as_deref(), Some("top"));
         assert_eq!(db.design_metadata().dbu_per_micron, Some(1000));
-        assert_eq!(db.watch_paths(), [fixture.path()]);
+        assert_eq!(
+            db.watch_paths(),
+            [
+                fixture.path().to_path_buf(),
+                fixture
+                    .path()
+                    .with_file_name(chipgeom_reader::DISPLAY_MANIFEST)
+            ]
+        );
         assert_eq!(db.instance_count(), 1);
         assert_eq!(
             db.layer_summaries()
@@ -125,6 +133,11 @@ fn instance_geometry_stays_out_of_base_shapes_and_expands_in_viewport() {
     assert_eq!(endpoints[0].instance_bbox, Some(rect(30, 40, 40, 50)));
     assert_eq!(endpoints[0].pin_bbox, Some(rect(31, 42, 33, 44)));
     assert_eq!(endpoints[1].pin_bbox, None);
+    assert_eq!(
+        db.endpoint_pin_rects("spacing", "M1"),
+        [(7, rect(31, 42, 33, 44))]
+    );
+    assert!(db.endpoint_pin_rects("spacing", "missing").is_empty());
     assert_eq!(db.shape_records().len(), 4);
 
     let backend = EccdbBackend::open(fixture.path()).unwrap();
@@ -174,6 +187,11 @@ fn binary_v3_projects_only_used_owner_variants() {
     let db = ChipViewDb::open_eccdb(variants.path()).unwrap();
     let stats = db.stats();
     assert_eq!((stats.owner_count, stats.name_count), (3, 3));
+    assert_eq!(
+        db.expanded_via_source_id(db.find_shape(4).unwrap()),
+        Some(93)
+    );
+    assert_eq!(db.expanded_via_source_id(db.find_shape(3).unwrap()), None);
     for (shape_id, kind, name) in [
         (1, OwnerType::InstanceHalo, "spacing"),
         (2, OwnerType::NetWireSegment, "top"),

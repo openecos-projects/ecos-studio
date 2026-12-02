@@ -41,6 +41,19 @@ pub trait ChipViewBackend: Send + Sync {
     fn design_metadata(&self) -> &DesignMetadata;
     fn source_path(&self) -> &Path;
 
+    fn die_bounds(&self) -> Option<chip_model::Rect32> {
+        let owners = chip_model::ShapeOwners::new(self.owners());
+        self.shapes()
+            .iter()
+            .find(|shape| {
+                shape.state == chip_model::ShapeState::Alive as u8
+                    && owners
+                        .for_shape(shape)
+                        .is_some_and(|owner| owner.owner_type == chip_model::OwnerType::Die as u8)
+            })
+            .map(|shape| shape.bbox)
+    }
+
     fn display_paths(&self) -> &[PathBuf] {
         &[]
     }
@@ -95,6 +108,19 @@ pub trait ChipViewBackend: Send + Sync {
     }
 
     /// Resolve endpoints from typed connectivity and placement, if available.
+    fn expanded_via_source_id(&self, _shape: &ShapeRecord) -> Option<u64> {
+        None
+    }
+
+    /// Port rectangles for backends that store instance pins outside the shape table.
+    fn endpoint_pin_rects(
+        &self,
+        _instance: &str,
+        _pin: &str,
+    ) -> Option<Vec<(u16, chip_model::Rect32)>> {
+        None
+    }
+
     fn endpoint_pins(
         &self,
         _requests: &[(&str, &str)],
@@ -232,6 +258,15 @@ impl crate::ChipViewDb {
 
     pub fn watch_paths(&self) -> &[PathBuf] {
         self.backend.watch_paths()
+    }
+
+    /// Source shape shared by the layer rectangles of one expanded via.
+    pub fn expanded_via_source_id(&self, shape: &ShapeRecord) -> Option<u64> {
+        self.backend.expanded_via_source_id(shape)
+    }
+
+    pub fn read_die_bounds(&self) -> Option<chip_model::Rect32> {
+        self.backend.die_bounds()
     }
 
     pub fn display_paths(&self) -> &[PathBuf] {

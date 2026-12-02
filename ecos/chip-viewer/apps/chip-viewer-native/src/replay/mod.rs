@@ -64,7 +64,7 @@ mod overlays3d;
 mod plan;
 mod playback;
 mod prefetch;
-mod rcx;
+pub(crate) mod rcx;
 mod retained;
 mod reveal;
 mod route;

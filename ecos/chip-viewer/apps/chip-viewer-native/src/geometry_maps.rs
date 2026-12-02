@@ -11,10 +11,17 @@ use std::{
 };
 
 pub fn assets(manifest: &Path) -> Result<Vec<(PathBuf, DisplayAsset)>> {
-    let snapshot = read_manifest(manifest)?;
+    let (units, paths) = if chip_view_db::ChipViewDb::is_eccdb_path(manifest) {
+        let Some(sidecar) = chipgeom_reader::read_display_manifest(manifest)? else {
+            return Ok(Vec::new());
+        };
+        (sidecar.dbu_per_micron, sidecar.paths)
+    } else {
+        let snapshot = read_manifest(manifest)?;
+        (snapshot.dbu_per_micron, snapshot.display)
+    };
     let mut identities = std::collections::BTreeSet::new();
-    snapshot
-        .display
+    paths
         .into_iter()
         .map(|path| {
             let data = DisplayAsset::open(&path)?;
@@ -27,11 +34,9 @@ pub fn assets(manifest: &Path) -> Result<Vec<(PathBuf, DisplayAsset)>> {
                 ),
                 "Duplicate geometry dataset identity"
             );
-            if let Some(units) = data.metadata["dbu_per_micron"].as_u64() {
+            if let Some(asset_units) = data.metadata["dbu_per_micron"].as_u64() {
                 ensure!(
-                    snapshot
-                        .dbu_per_micron
-                        .is_some_and(|dbu| u64::from(dbu) == units),
+                    units.is_some_and(|dbu| u64::from(dbu) == asset_units),
                     "Display/geometry unit mismatch"
                 );
             }
@@ -41,22 +46,39 @@ pub fn assets(manifest: &Path) -> Result<Vec<(PathBuf, DisplayAsset)>> {
 }
 
 pub fn discover(manifest: &Path) -> Result<Vec<MapCategory>> {
-    Ok(categories(&assets(manifest)?))
+    Ok(categories(&assets(manifest)?, None))
 }
 
-pub(crate) fn categories(assets: &[(PathBuf, DisplayAsset)]) -> Vec<MapCategory> {
+pub(crate) fn categories(
+    assets: &[(PathBuf, DisplayAsset)],
+    snapshot: Option<&Path>,
+) -> Vec<MapCategory> {
     let mut groups = BTreeMap::<String, MapCategory>::new();
     for (path, asset) in assets {
         let meta = &asset.metadata;
         let kind = meta["kind"].as_str().unwrap_or("");
-        if !matches!(kind, "ir" | "map" | "power") {
-            continue;
-        }
-        let group = meta["category"]
-            .as_str()
-            .or_else(|| meta["network"].as_str())
-            .unwrap_or(kind)
-            .to_owned();
+        let source = match kind {
+            "ir" | "map" | "power" => MapSource::Geometry(path.clone()),
+            "em" | "rcx" => {
+                let Some(snapshot) = snapshot else { continue };
+                MapSource::GeometryRecords {
+                    path: path.clone(),
+                    snapshot: snapshot.to_path_buf(),
+                }
+            }
+            _ => continue,
+        };
+        let group = if kind == "em" {
+            "Electromigration".to_owned()
+        } else if kind == "rcx" {
+            "Parasitic extraction".to_owned()
+        } else {
+            meta["category"]
+                .as_str()
+                .or_else(|| meta["network"].as_str())
+                .unwrap_or(kind)
+                .to_owned()
+        };
         let label = meta["label"].as_str().unwrap_or(kind);
         let item_label = if kind == "ir" {
             let layer = meta["layer"].as_str().unwrap_or("");
@@ -82,7 +104,7 @@ pub(crate) fn categories(assets: &[(PathBuf, DisplayAsset)]) -> Vec<MapCategory>
             .items
             .push(MapItem {
                 label: item_label,
-                source: MapSource::Geometry(path.clone()),
+                source,
             });
     }
     groups.into_values().collect()
@@ -165,6 +187,84 @@ pub fn load(path: &Path) -> Result<HeatmapData> {
             (minimum, maximum),
         ))
     }
+}
+
+pub(crate) fn load_records(path: &Path, snapshot: &Path) -> Result<HeatmapData> {
+    use chip_view_db::ChipViewDb;
+    use chipgeom_format::{replay_analysis::Item, OwnerType, Rect32};
+
+    let asset = DisplayAsset::open(path)?;
+    let rcx = asset.metadata["kind"] == "rcx";
+    let db = rcx.then(|| ChipViewDb::open(snapshot)).transpose()?;
+    let aliases = db.as_ref().map(|db| {
+        crate::replay::rcx::spef_aliases(db.net_metadata().iter().map(|net| net.name.as_str()))
+    });
+    let mut values = Vec::new();
+    let mut layout = BTreeMap::new();
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    let mut add = |rect: Rect32, value: f64| -> Result<()> {
+        ensure!(values.len() < 16_777_216, "Map dimensions exceed limit");
+        layout.insert((values.len(), 0), rect);
+        values.push(Some(value));
+        min = min.min(value);
+        max = max.max(value);
+        Ok(())
+    };
+    for i in 0..asset.count {
+        let item: Item = asset.record(i)?;
+        let Some(value) = item.value.filter(|value| value.is_finite()) else {
+            continue;
+        };
+        if let Some((db, aliases)) = db.as_ref().zip(aliases.as_ref()) {
+            let name = item.nets.first().unwrap_or(&item.label);
+            let name = crate::replay::rcx::native_net_name(db, aliases, name);
+            let ids = db.query_owner_name_for_owner_types(
+                name,
+                &[OwnerType::NetWireSegment, OwnerType::Via],
+            );
+            for shape in db.shape_records_by_id(&ids) {
+                add(shape.bbox, value)?;
+            }
+        } else {
+            let rects = item
+                .bboxes
+                .into_iter()
+                .chain(item.segments.into_iter().map(|[a, b]| {
+                    [
+                        a[0].min(b[0]),
+                        a[1].min(b[1]),
+                        a[0].max(b[0]),
+                        a[1].max(b[1]),
+                    ]
+                }));
+            for [lx, ly, hx, hy] in rects {
+                let (lx, ly, hx, hy) = (
+                    i32::try_from(lx)?,
+                    i32::try_from(ly)?,
+                    i32::try_from(hx)?,
+                    i32::try_from(hy)?,
+                );
+                ensure!(lx <= hx && ly <= hy, "Invalid map record bounds");
+                add(
+                    Rect32 {
+                        lx,
+                        ly,
+                        hx: hx.max(lx.saturating_add(1)),
+                        hy: hy.max(ly.saturating_add(1)),
+                    },
+                    value,
+                )?;
+            }
+        }
+    }
+    Ok(HeatmapData::geometry(
+        (values.len(), 1),
+        values,
+        layout,
+        GeometryMapKind::Grid,
+        (min, max),
+    ))
 }
 
 #[cfg(test)]

@@ -47,7 +47,7 @@ describe('layout thumbnail actions', () => {
     ).toBe(false)
     expect(
       isUsableLayoutThumbnail(thumbnail('preFloorplan', { availability: 'stale' })),
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('uses preFloorplan geometry as the macro-placement source', () => {

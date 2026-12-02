@@ -1839,7 +1839,11 @@ impl ChipViewDb {
     ) -> Result<(Self, OpenTimings)> {
         let total_start = Instant::now();
         let snapshot_start = Instant::now();
-        let backend = Box::new(LegacyEcgeomBackend::open(manifest_path)?);
+        let path = manifest_path.as_ref();
+        if Self::is_eccdb(path)? {
+            return Self::open_eccdb_with_timings(path);
+        }
+        let backend = Box::new(LegacyEcgeomBackend::open(path)?);
         Ok(Self::build(
             backend,
             build_auxiliary_indexes,
@@ -2258,6 +2262,17 @@ impl ChipViewDb {
                 )
             })
             .query(instance_name, pin_name)
+    }
+
+    /// Resolve layer-specific port rectangles for an instance pin or top-level terminal.
+    pub fn endpoint_pin_rects(&self, instance: &str, pin: &str) -> Vec<(u16, Rect32)> {
+        if let Some(rects) = self.backend.endpoint_pin_rects(instance, pin) {
+            return rects;
+        }
+        let ids = self.query_endpoint_pin_name(instance, pin);
+        self.shape_records_by_id(&ids)
+            .map(|shape| (shape.layer_id, shape.bbox))
+            .collect()
     }
 
     /// Resolves instance and pin bounding boxes for a batch of timing

@@ -176,7 +176,7 @@ impl ClockTreePanel {
 
     #[cfg(test)]
     pub(crate) fn snapshot_db(&self) -> &ChipViewDb {
-        &self.db
+        self.db.as_deref().expect("clock tree backed by a snapshot")
     }
 
     pub(crate) fn is_open(&self) -> bool {

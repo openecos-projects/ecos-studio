@@ -178,12 +178,18 @@ pub fn routing_layers(record: &Recording) -> anyhow::Result<Vec<RoutingLayer>> {
     let Some(path) = record.final_geometry_path()? else {
         return Ok(Vec::new());
     };
-    let manifest = chipgeom_reader::read_manifest(&path)?;
-    let Some(layers) = manifest.layers else {
-        return Ok(Vec::new());
+    let mut layers = if chip_view_db::ChipViewDb::is_eccdb_path(&path) {
+        chip_view_db::ChipViewDb::open(&path)?
+            .layer_metadata()
+            .to_vec()
+    } else {
+        let manifest = chipgeom_reader::read_manifest(&path)?;
+        let Some(layers) = manifest.layers else {
+            return Ok(Vec::new());
+        };
+        let verified = super::data::within(path.parent().unwrap(), &layers)?;
+        chipgeom_reader::read_layer_metadata(Some(&verified))?
     };
-    let path = super::data::within(path.parent().unwrap(), &layers)?;
-    let mut layers = chipgeom_reader::read_layer_metadata(Some(&path))?;
     layers.sort_by_key(|l| (l.order, l.layer_id));
     let stack = chip_display::heuristic_layer_stack(layers.iter().map(|l| {
         (

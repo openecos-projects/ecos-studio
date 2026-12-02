@@ -468,8 +468,7 @@ pub fn read_die_bounds(manifest: &GeometryManifest) -> Result<Option<chipgeom_fo
         .map(|shape| shape.bbox))
 }
 
-/// Read only geometry metadata, without opening shape buffers.
-pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
+fn manifest_values(path: &Path) -> Result<HashMap<String, String>> {
     use std::io::Read;
 
     const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
@@ -501,12 +500,17 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         );
     }
 
+    Ok(values)
+}
+
+fn manifest_path_resolver(path: &Path) -> Result<impl Fn(&str, &str) -> Result<PathBuf>> {
     let base = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
     let canonical_base = base.canonicalize()?;
-    let safe_path = |key: &str, value: &str| -> Result<PathBuf> {
+    Ok(move |key: &str, value: &str| -> Result<PathBuf> {
         let relative = Path::new(value);
         if relative.as_os_str().is_empty()
             || !relative
@@ -520,20 +524,67 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
             anyhow::bail!("{key} snapshot path escapes geometry directory: {value}");
         }
         Ok(candidate)
-    };
-    let drc = values
-        .get("drc")
-        .map(|value| safe_path("DRC", value))
-        .transpose()?;
+    })
+}
+
+fn display_paths(
+    values: &HashMap<String, String>,
+    safe_path: impl Fn(&str, &str) -> Result<PathBuf>,
+) -> Result<Vec<PathBuf>> {
     let mut display_keys: Vec<_> = values
         .keys()
         .filter(|key| key.starts_with("display."))
         .collect();
     display_keys.sort();
-    let display = display_keys
+    display_keys
         .into_iter()
         .map(|key| safe_path(key, &values[key]))
-        .collect::<Result<Vec<_>>>()?;
+        .collect()
+}
+
+pub const DISPLAY_MANIFEST: &str = "display.manifest";
+
+pub struct DisplayManifest {
+    pub dbu_per_micron: Option<u32>,
+    pub paths: Vec<PathBuf>,
+}
+
+/// Read the optional display sidecar beside an EccDB snapshot.
+pub fn read_display_manifest(snapshot: &Path) -> Result<Option<DisplayManifest>> {
+    let path = snapshot.with_file_name(DISPLAY_MANIFEST);
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    }
+    let directory = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    anyhow::ensure!(
+        path.canonicalize()?.starts_with(directory.canonicalize()?),
+        "Display manifest escapes snapshot directory"
+    );
+    let values = manifest_values(&path)?;
+    let dbu_per_micron = values
+        .get("dbu_per_micron")
+        .map(|value| value.parse().context("invalid dbu_per_micron"))
+        .transpose()?;
+    Ok(Some(DisplayManifest {
+        dbu_per_micron,
+        paths: display_paths(&values, manifest_path_resolver(&path)?)?,
+    }))
+}
+
+/// Read only geometry metadata, without opening shape buffers.
+pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
+    let values = manifest_values(path)?;
+    let safe_path = manifest_path_resolver(path)?;
+    let drc = values
+        .get("drc")
+        .map(|value| safe_path("DRC", value))
+        .transpose()?;
+    let display = display_paths(&values, &safe_path)?;
     let required = |key: &'static str| -> Result<&str> {
         values
             .get(key)

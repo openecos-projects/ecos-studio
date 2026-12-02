@@ -24,28 +24,43 @@ impl Metadata {
         let mut units = None;
         let mut die = None;
         if let Some(file) = record.final_geometry_path()? {
-            let manifest = chipgeom_reader::read_manifest(&file)?;
-            units = manifest.dbu_per_micron;
-            if record.manifest.geometry_detail.as_deref() == Some("shared_geometry") {
-                die = if let Some(object) = record.scene.objects.get("die") {
-                    Some(object.bbox)
-                } else {
+            let shared = record.manifest.geometry_detail.as_deref() == Some("shared_geometry");
+            let (dbu, bounds, metadata) = if chip_view_db::ChipViewDb::is_eccdb_path(&file) {
+                let db = chip_view_db::ChipViewDb::open(&file)?;
+                (
+                    db.design_metadata().dbu_per_micron,
+                    db.read_die_bounds(),
+                    db.layer_metadata().to_vec(),
+                )
+            } else {
+                let manifest = chipgeom_reader::read_manifest(&file)?;
+                let bounds = if shared && !record.scene.objects.contains_key("die") {
                     chipgeom_reader::read_die_bounds(&manifest)?
-                        .map(|b| [b.lx, b.ly, b.hx, b.hy].map(i64::from))
+                } else {
+                    None
                 };
+                let layers = manifest
+                    .layers
+                    .map(|path| crate::replay::data::within(file.parent().unwrap(), &path))
+                    .transpose()?;
+                (
+                    manifest.dbu_per_micron,
+                    bounds,
+                    chipgeom_reader::read_layer_metadata(layers.as_deref())?,
+                )
+            };
+            units = dbu;
+            if shared {
+                die = record
+                    .scene
+                    .objects
+                    .get("die")
+                    .map(|o| o.bbox)
+                    .or_else(|| bounds.map(|b| [b.lx, b.ly, b.hx, b.hy].map(i64::from)));
             }
-            if let Some(layer_path) = manifest.layers {
-                let verified = crate::replay::data::within(file.parent().unwrap(), &layer_path)?;
-                for layer in chipgeom_reader::read_layer_metadata(Some(&verified))? {
-                    layers.insert(
-                        layer.name.clone(),
-                        (
-                            layer.layer_id,
-                            LayerRole::from_metadata(&layer.name, &layer.layer_type),
-                            layer.order,
-                        ),
-                    );
-                }
+            for layer in metadata {
+                let role = LayerRole::from_metadata(&layer.name, &layer.layer_type);
+                layers.insert(layer.name, (layer.layer_id, role, layer.order));
             }
         }
         // For legacy captures collect the complete layer vocabulary, not the

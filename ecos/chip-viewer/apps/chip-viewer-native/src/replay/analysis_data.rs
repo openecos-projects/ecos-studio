@@ -13,17 +13,17 @@ pub(super) fn belongs_to_step(step: &str, kind: &str) -> bool {
 }
 
 pub fn load(record: &Recording) -> Result<Analysis> {
-    let Some(path) = &record.manifest.analysis else {
-        return Ok(Analysis::default());
-    };
-    let path = record.asset(path)?;
-    let mut data: Analysis = read(&path)?;
-    data.views
-        .retain(|view| belongs_to_step(&record.manifest.step, &view.kind));
-    expand_references(&mut data)?;
-    if data.geometry_display {
-        super::geometry_analysis::append(record, &mut data)?;
+    let mut data = Analysis::default();
+    if let Some(path) = &record.manifest.analysis {
+        data = read(&record.asset(path)?)?;
+        data.views
+            .retain(|view| belongs_to_step(&record.manifest.step, &view.kind));
+        expand_references(&mut data)?;
+        if data.geometry_display {
+            super::geometry_analysis::append(record, &mut data)?;
+        }
     }
+    super::geometry_analysis::append_embedded_drc(record, &mut data)?;
     Ok(data)
 }
 
@@ -94,10 +94,14 @@ impl ViewClip {
 }
 
 pub(super) fn catalog(record: &Recording) -> Result<Vec<ViewClip>> {
-    let Some(path) = &record.manifest.analysis else {
-        return Ok(Vec::new());
-    };
-    let mut index: Analysis = read(&record.asset(path)?)?;
+    let mut index: Analysis = record
+        .manifest
+        .analysis
+        .as_ref()
+        .map(|path| read(&record.asset(path)?))
+        .transpose()?
+        .unwrap_or_default();
+    super::geometry_analysis::append_embedded_drc(record, &mut index)?;
     if index.geometry_display {
         return super::geometry_analysis::catalog(record, &index.views);
     }

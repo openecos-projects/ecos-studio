@@ -4,17 +4,14 @@ use anyhow::{Context, Result};
 use chipgeom_format::replay_analysis::{Analysis, Item, View};
 use chipgeom_reader::display::DisplayAsset;
 use serde_json::{json, Value};
+use std::path::Path;
 
 pub fn append(record: &Recording, data: &mut Analysis) -> Result<()> {
     let path = record
         .final_geometry_path()?
         .context("Missing analysis geometry")?;
-    let manifest = chipgeom_reader::read_manifest(&path)?;
     let mut assets = crate::geometry_maps::assets(&path)?;
-    if let Some(path) = manifest.drc.filter(|p| {
-        super::analysis_data::belongs_to_step(&record.manifest.step, "drc")
-            && p.extension().is_some_and(|e| e == "gdisplay")
-    }) {
+    if let Some(path) = legacy_drc(&path, &record.manifest.step)? {
         let asset = DisplayAsset::open(&path)?;
         assets.push((path, asset));
     }
@@ -160,6 +157,64 @@ pub fn append(record: &Recording, data: &mut Analysis) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn append_embedded_drc(record: &Recording, data: &mut Analysis) -> Result<()> {
+    use chip_model::DrcSource;
+    use chip_view_db::ChipViewDb;
+
+    if !super::analysis_data::belongs_to_step(&record.manifest.step, "drc")
+        || data
+            .views
+            .iter()
+            .any(|view| view.kind == "drc" && !view.items.is_empty())
+    {
+        return Ok(());
+    }
+    let Some(path) = record
+        .final_geometry_path()?
+        .filter(|path| ChipViewDb::is_eccdb_path(path))
+    else {
+        return Ok(());
+    };
+    let db = ChipViewDb::open(path)?;
+    let Some(DrcSource::Violations(violations)) = db.drc_source() else {
+        return Ok(());
+    };
+    if violations.is_empty() && data.views.iter().any(|view| view.kind == "drc") {
+        return Ok(());
+    }
+    data.views.retain(|view| view.kind != "drc");
+    data.views.push(View {
+        label: "DRC violations".into(),
+        kind: "drc".into(),
+        basis: "final".into(),
+        unit: String::new(),
+        items: violations.iter().map(|violation| {
+            let b = violation.bbox;
+            Item {
+                label: violation.drc_type.clone(),
+                bboxes: vec![[b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()]],
+                nets: violation.nets.clone(),
+                instances: violation.insts.clone(),
+                details: json!({"layer": violation.layer, "required_size": violation.required_size}),
+                ..Default::default()
+            }
+        }).collect(),
+        summary: json!({"reported_violations":violations.len()}),
+    });
+    Ok(())
+}
+
+fn legacy_drc(path: &Path, step: &str) -> Result<Option<std::path::PathBuf>> {
+    if chip_view_db::ChipViewDb::is_eccdb_path(path)
+        || !super::analysis_data::belongs_to_step(step, "drc")
+    {
+        return Ok(None);
+    }
+    Ok(chipgeom_reader::read_manifest(path)?
+        .drc
+        .filter(|path| path.extension().is_some_and(|ext| ext == "gdisplay")))
+}
+
 fn integer(value: &Value, key: &str) -> Result<i64> {
     value[key]
         .as_i64()
@@ -193,7 +248,6 @@ pub(super) fn catalog(
     let path = record
         .final_geometry_path()?
         .context("Missing analysis geometry")?;
-    let manifest = chipgeom_reader::read_manifest(&path)?;
     let step = &record.manifest.step;
     let mut corners = std::collections::BTreeSet::new();
     let layers = std::cell::OnceCell::new();
@@ -226,9 +280,7 @@ pub(super) fn catalog(
         );
     }
     let mut assets = crate::geometry_maps::assets(&path)?;
-    if let Some(drc) = manifest.drc.filter(|p| {
-        step.eq_ignore_ascii_case("drc") && p.extension().is_some_and(|ext| ext == "gdisplay")
-    }) {
+    if let Some(drc) = legacy_drc(&path, step)? {
         let asset = DisplayAsset::open(&drc)?;
         assets.push((drc, asset));
     }

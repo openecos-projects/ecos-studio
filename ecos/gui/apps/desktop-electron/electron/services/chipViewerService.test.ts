@@ -1156,6 +1156,7 @@ describe('ChipViewerService', () => {
       await expect(service.open(request)).rejects.toThrow(alreadyOpen)
       await opening
       const args = spawnProcess.mock.calls[0]![1]
+      expect(args.slice(0, 2)).toEqual(['--replay', GEOMETRY_MANIFEST])
       const progressPath = args[args.indexOf('--replay-progress-file') + 1]!
       await expect(service.open(request)).rejects.toThrow(alreadyOpen)
       await expect(access(progressPath)).resolves.toBeUndefined()
@@ -3240,6 +3241,7 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     data: Buffer,
     step = 'preFloorplan',
     name = 'design.edb',
+    declaredOnly = false,
   ) {
     const projectPath = await realpath(
       await mkdtemp(join(tmpdir(), 'chip-viewer-eccdb-')),
@@ -3270,9 +3272,9 @@ describe('ChipViewerService Binary v3 snapshots', () => {
       stepInfoResult: {
         step,
         id: 'layout',
-        response: 'missing',
-        info: { def: defPath },
-        missing: [defPath],
+        response: declaredOnly ? 'available' : 'missing',
+        info: declaredOnly ? { geometryManifest: snapshotPath } : { def: defPath },
+        missing: declaredOnly ? [] : [defPath],
         message: [],
       },
     })
@@ -3292,7 +3294,12 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     'opens %s using --eccdb without a DEF',
     async (name) => {
       const { projectPath, step, output, service, snapshotPath, spawnProcess, viewer } =
-        await prepareWorkspace(eccdbSnapshot(), 'preFloorplan', name)
+        await prepareWorkspace(
+          eccdbSnapshot(),
+          'preFloorplan',
+          name,
+          name === 'design.edb',
+        )
       await mkdir(join(output, 'geometry'))
       await writeFile(join(output, 'geometry', 'geometry.manifest'), geometryManifest())
       if (name === 'design.edb')

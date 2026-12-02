@@ -243,18 +243,32 @@ impl Recording {
             if let Some(path) = &self.verified_geometry.borrow().manifest {
                 return Ok(Some(path.clone()));
             }
-            let root = self.shared_geometry_root()?;
-            let manifest = within(root, &root.join(&shared.manifest))?;
+            let root = self.shared_geometry_root(shared)?;
+            let relative = normalized_relative(Path::new(&shared.manifest))?;
+            let manifest = within(root, &root.join(relative))?;
             ensure!(
                 shared.files.contains_key(&shared.manifest),
                 "Unindexed geometry manifest"
             );
             for (path, expected) in &shared.files {
-                let path = within(root, &root.join(path))?;
+                let relative = normalized_relative(Path::new(path))?;
+                let path = within(root, &root.join(relative))?;
                 crate::replay::integrity::verify(&path, expected)?;
             }
-            for path in chipgeom_reader::read_manifest(&manifest)?.side_files() {
-                shared_fingerprint(root, path, shared)?;
+            if chip_view_db::ChipViewDb::is_eccdb_path(&manifest) {
+                let sidecar = manifest.with_file_name(chipgeom_reader::DISPLAY_MANIFEST);
+                if sidecar.symlink_metadata().is_ok() {
+                    within(root, &sidecar)?;
+                }
+                if let Some(display) = chipgeom_reader::read_display_manifest(&manifest)? {
+                    for path in &display.paths {
+                        shared_fingerprint(root, path, shared)?;
+                    }
+                }
+            } else {
+                for path in chipgeom_reader::read_manifest(&manifest)?.side_files() {
+                    shared_fingerprint(root, path, shared)?;
+                }
             }
             let mut cache = self.verified_geometry.borrow_mut();
             if cache.scopes > 0 {
@@ -275,14 +289,20 @@ impl Recording {
             .transpose()
     }
 
-    fn shared_geometry_root(&self) -> Result<&Path> {
+    fn shared_geometry_root(&self, shared: &SharedGeometry) -> Result<&Path> {
+        let (depth, suffix) =
+            if chip_view_db::ChipViewDb::is_eccdb_path(Path::new(&shared.manifest)) {
+                (4, "output")
+            } else {
+                (3, "output/geometry")
+            };
         let root = self
             .root
             .ancestors()
-            .nth(3)
+            .nth(depth)
             .context("Missing step geometry directory")?;
         ensure!(
-            root.starts_with(&self.workspace) && root.ends_with("output/geometry"),
+            root.starts_with(&self.workspace) && root.ends_with(suffix),
             "Invalid shared geometry root"
         );
         Ok(root)
@@ -295,8 +315,16 @@ impl Recording {
         if !shared.clock_tree {
             return Ok(None);
         }
+        if chip_view_db::ChipViewDb::is_eccdb_path(Path::new(&shared.manifest)) {
+            let path = self
+                .final_geometry_path()?
+                .context("Missing shared geometry")?;
+            return Ok(chip_view_db::ChipViewDb::open_eccdb(path)?
+                .clock_tree()?
+                .cloned());
+        }
         self.check_current()?;
-        let root = self.shared_geometry_root()?;
+        let root = self.shared_geometry_root(shared)?;
         let manifest_path = within(root, &root.join(&shared.manifest))?;
         let expected = shared
             .files
@@ -360,7 +388,7 @@ impl Recording {
         let Some(manifest_path) = self.clock_tree_path()? else {
             return Ok(None);
         };
-        let database = chipgeom_reader::GeometrySnapshot::open(manifest_path)?;
+        let database = chip_view_db::ChipViewDb::open(manifest_path)?;
         Ok(database.clock_tree()?.cloned())
     }
 

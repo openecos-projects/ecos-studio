@@ -8,6 +8,10 @@ use std::{
 #[derive(Clone, Debug)]
 pub enum MapSource {
     Geometry(PathBuf),
+    GeometryRecords {
+        path: PathBuf,
+        snapshot: PathBuf,
+    },
     Csv(PathBuf),
     Ir {
         file: PathBuf,
@@ -27,7 +31,9 @@ pub enum MapKey {
 impl MapSource {
     pub fn key(&self) -> MapKey {
         match self {
-            Self::Geometry(path) => MapKey::Geometry(path.clone()),
+            Self::Geometry(path) | Self::GeometryRecords { path, .. } => {
+                MapKey::Geometry(path.clone())
+            }
             Self::Csv(path) => MapKey::Csv(path.clone()),
             Self::Ir {
                 file, view, layer, ..
@@ -36,7 +42,7 @@ impl MapSource {
     }
     pub fn path(&self) -> &Path {
         match self {
-            Self::Geometry(path) => path,
+            Self::Geometry(path) | Self::GeometryRecords { path, .. } => path,
             Self::Csv(path) => path,
             Self::Ir { file, .. } => file,
         }
@@ -44,6 +50,9 @@ impl MapSource {
     pub fn load(&self, layout: Option<&Path>) -> Result<HeatmapData, String> {
         match self {
             Self::Geometry(path) => crate::geometry_maps::load(path).map_err(|e| format!("{e:#}")),
+            Self::GeometryRecords { path, snapshot } => {
+                crate::geometry_maps::load_records(path, snapshot).map_err(|err| format!("{err:#}"))
+            }
             Self::Csv(path) => HeatmapData::load(path, layout.ok_or("Missing layout.csv")?),
             Self::Ir { data, .. } => Ok(data.as_ref().clone()),
         }

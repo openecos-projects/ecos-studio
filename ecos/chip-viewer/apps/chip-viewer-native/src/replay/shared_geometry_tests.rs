@@ -258,3 +258,165 @@ fn maps_check_curdir_index_entries_and_unindexed_files() {
         .to_string()
         .contains("Unindexed"));
 }
+
+#[allow(dead_code)]
+#[path = "../../../../crates/chip-view-db/tests/support/bundle.rs"]
+mod binary_fixture;
+
+fn fingerprint(path: &Path) -> serde_json::Value {
+    let bytes = std::fs::read(path).unwrap();
+    json!({"size": bytes.len(), "sha256": format!("{:x}", Sha256::digest(bytes))})
+}
+
+#[test]
+fn binary_shared_geometry_verifies_display_paths_and_loads_clock_pack() {
+    let (fixture, geometry, mut record) = shared_geometry_fixture();
+    let output = geometry.parent().unwrap();
+    let snapshot = output.join("design.edb");
+    let bundle = binary_fixture::analysis_bundle(Some(1), 240);
+    std::fs::copy(bundle.path(), &snapshot).unwrap();
+    let sidecar = output.join("display.manifest");
+    let display = output.join("map.gdisplay");
+    std::fs::write(&sidecar, "dbu_per_micron=1000\ndisplay.0000=map.gdisplay\n").unwrap();
+    std::fs::write(&display, b"indexed display asset").unwrap();
+    record.manifest.shared_geometry = Some(
+        serde_json::from_value(json!({
+            "manifest": "design.edb",
+            "clock_tree": true,
+            "files": {
+                "design.edb": fingerprint(&snapshot),
+                "display.manifest": fingerprint(&sidecar)
+            }
+        }))
+        .unwrap(),
+    );
+
+    assert!(record
+        .final_geometry_path()
+        .unwrap_err()
+        .to_string()
+        .contains("Unindexed"));
+    record
+        .manifest
+        .shared_geometry
+        .as_mut()
+        .unwrap()
+        .files
+        .insert(
+            "map.gdisplay".into(),
+            serde_json::from_value(fingerprint(&display)).unwrap(),
+        );
+    assert_eq!(
+        record.final_geometry_path().unwrap(),
+        Some(snapshot.clone())
+    );
+    let db = chip_view_db::ChipViewDb::open(snapshot).unwrap();
+    assert_eq!(db.display_paths(), &[display.clone()]);
+    assert_eq!(db.read_die_bounds().unwrap().lx, -10);
+    assert_eq!(record.clock_tree().unwrap().unwrap().nodes[0].x, 240);
+    record.manifest.step = "drc".into();
+    let analysis = crate::replay::analysis_data::load(&record).unwrap();
+    assert_eq!(analysis.views[0].items.len(), 1);
+    assert_eq!(analysis.views[0].items[0].details["layer"], "met1");
+    std::fs::write(&display, b"changed display asset").unwrap();
+    assert!(record
+        .final_geometry_path()
+        .unwrap_err()
+        .to_string()
+        .contains("checksum"));
+    drop(fixture);
+}
+
+#[test]
+#[ignore = "requires ECOS_BINARY_REPLAY_WORKSPACE with the completed GCD Replay flow"]
+fn live_binary_replay_workspace() {
+    let workspace = PathBuf::from(std::env::var_os("ECOS_BINARY_REPLAY_WORKSPACE").unwrap());
+    let mut steps: Vec<_> = std::fs::read_dir(&workspace)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|step| step.join("output/geometry/replay/manifest.json").is_file())
+        .collect();
+    steps.sort();
+    assert_eq!(steps.len(), 21);
+    let mut snapshots = 0;
+    for step in steps {
+        let replay = step.join("output/geometry/replay");
+        let pointer: serde_json::Value = read(&replay.join("manifest.json")).unwrap();
+        let manifest = replay
+            .join("attempts")
+            .join(pointer["attempt_id"].as_str().unwrap())
+            .join("manifest.json");
+        let mut record = Recording::open(&workspace, &manifest).unwrap();
+        let last = record.manifest.frames.len() - 1;
+        record
+            .seek_frame(last)
+            .unwrap_or_else(|err| panic!("{}: {err:#}", step.display()));
+        let verified = record.cache_verified_geometry();
+        let Some(snapshot) = record.final_geometry_path().unwrap() else {
+            println!(
+                "{}: {} frames (report only)",
+                record.manifest.step,
+                last + 1
+            );
+            continue;
+        };
+        let db = chip_view_db::ChipViewDb::open(&snapshot).unwrap();
+        snapshots += 1;
+        let metadata = crate::replay::scene3d::Metadata::open(&record, &|| true).unwrap();
+        assert_eq!(metadata.units, db.design_metadata().dbu_per_micron);
+        assert!(!metadata.layers.is_empty());
+        let assets = crate::geometry_maps::assets(&snapshot).unwrap();
+        let analysis = crate::replay::analysis_data::load(&record)
+            .unwrap_or_else(|err| panic!("{}: {err:#}", step.display()));
+        let kinds: std::collections::BTreeSet<_> = analysis
+            .views
+            .iter()
+            .map(|view| view.kind.as_str())
+            .collect();
+        if record.manifest.step == "emir" {
+            assert_eq!(assets.len(), 16);
+            assert!(kinds.contains("ir") && kinds.contains("em"));
+            let loaded_maps = assets
+                .iter()
+                .filter(|(_, asset)| asset.metadata["kind"] == "ir")
+                .count();
+            assert!(loaded_maps > 0);
+            for (path, asset) in &assets {
+                match asset.metadata["kind"].as_str() {
+                    Some("ir") => assert!(crate::geometry_maps::load(path).unwrap().max() > 0.0),
+                    Some("em") => assert!(
+                        crate::geometry_maps::load_records(path, &snapshot)
+                            .unwrap()
+                            .cells()
+                            .count()
+                            > 0
+                    ),
+                    _ => {}
+                }
+            }
+        }
+        if record.manifest.step == "rcx" {
+            assert!(kinds.contains("rcx"));
+            for (path, asset) in &assets {
+                if asset.metadata["kind"] == "rcx" {
+                    assert!(
+                        crate::geometry_maps::load_records(path, &snapshot)
+                            .unwrap()
+                            .cells()
+                            .count()
+                            > 0
+                    );
+                }
+            }
+        }
+        println!(
+            "{}: {} frames, {} layers, {} display assets, analysis {kinds:?}",
+            record.manifest.step,
+            last + 1,
+            metadata.layers.len(),
+            assets.len()
+        );
+        drop(verified);
+    }
+    assert_eq!(snapshots, 20);
+}

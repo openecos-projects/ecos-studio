@@ -54,8 +54,14 @@ impl App for Probe {
                         return;
                     };
                     assert!(catalog.warnings.is_empty(), "{:?}", catalog.warnings);
-                    assert_eq!(catalog.categories.len(), 2);
-                    let item = catalog.categories[self.sample].items[0].clone();
+                    let ir_networks: Vec<_> = catalog
+                        .categories
+                        .iter()
+                        .flat_map(|category| &category.items)
+                        .filter(|item| item.label.contains(" · All layers [mV]"))
+                        .collect();
+                    assert_eq!(ir_networks.len(), 2);
+                    let item = ir_networks[self.sample].clone();
                     loaded.activate_map_item(&item, None);
 
                     self.selected = true;
@@ -130,6 +136,7 @@ fn real_ir_standalone_screenshots() {
             let format = cc.wgpu_render_state.as_ref().unwrap().target_format;
             let app = ChipViewerApp::open(
                 manifest,
+                false,
                 "view".into(),
                 None,
                 None,
