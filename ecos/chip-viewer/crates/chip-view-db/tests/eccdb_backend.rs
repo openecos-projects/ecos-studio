@@ -112,6 +112,8 @@ fn mapped_and_compressed_bundles_share_catalog_packs_and_queries() {
 
 #[test]
 fn instance_geometry_stays_out_of_base_shapes_and_expands_in_viewport() {
+    use std::ops::ControlFlow;
+
     let fixture = bundle::bundle(BinaryCodec::None);
     let db = ChipViewDb::open_eccdb(fixture.path()).unwrap();
     let mut geometry = Vec::new();
@@ -125,6 +127,15 @@ fn instance_geometry_stays_out_of_base_shapes_and_expands_in_viewport() {
             (rect(33, 44, 38, 49), OwnerType::Obs),
         ]
     );
+    let mut visited = Vec::new();
+    assert_eq!(
+        db.try_visit_visible_instance_geometry(rect(30, 40, 40, 50), |layer, bbox, owner| {
+            visited.push((layer, bbox, owner));
+            ControlFlow::Break(())
+        }),
+        ControlFlow::Break(())
+    );
+    assert_eq!(visited, [(7, geometry[0].0, geometry[0].1)]);
     db.visit_instance_geometry(7, rect(-20, -20, -1, -1), |_, _| {
         panic!("offscreen instance")
     });
@@ -183,25 +194,32 @@ fn binary_v3_projects_only_used_owner_variants() {
     let stats = db.stats();
     assert_eq!((stats.owner_count, stats.name_count), (2, 2));
 
-    let variants = bundle::owner_variants_bundle();
-    let db = ChipViewDb::open_eccdb(variants.path()).unwrap();
-    let stats = db.stats();
-    assert_eq!((stats.owner_count, stats.name_count), (3, 3));
-    assert_eq!(
-        db.expanded_via_source_id(db.find_shape(4).unwrap()),
-        Some(93)
-    );
-    assert_eq!(db.expanded_via_source_id(db.find_shape(3).unwrap()), None);
-    for (shape_id, kind, name) in [
-        (1, OwnerType::InstanceHalo, "spacing"),
-        (2, OwnerType::NetWireSegment, "top"),
-        (3, OwnerType::NetWireSegment, "top"),
-        (4, OwnerType::Via, "top"),
+    for (variants, expected) in [
+        (bundle::owner_variants_bundle(), "spacing"),
+        (
+            bundle::owner_variants_bundle_with_instance_name(b"\xf0\x90acing"),
+            "\u{fffd}acing",
+        ),
     ] {
-        let owner = db
-            .owner_for_shape(db.find_shape(shape_id).unwrap())
-            .unwrap();
-        assert_eq!(OwnerType::from_raw(owner.owner_type), Some(kind));
-        assert_eq!(db.owner_name(owner), Some(name));
+        let db = ChipViewDb::open_eccdb(variants.path()).unwrap();
+        let stats = db.stats();
+        assert_eq!((stats.owner_count, stats.name_count), (3, 3));
+        assert_eq!(
+            db.expanded_via_source_id(db.find_shape(4).unwrap()),
+            Some(93)
+        );
+        assert_eq!(db.expanded_via_source_id(db.find_shape(3).unwrap()), None);
+        for (shape_id, kind, name) in [
+            (1, OwnerType::InstanceHalo, expected),
+            (2, OwnerType::NetWireSegment, "top"),
+            (3, OwnerType::NetWireSegment, "top"),
+            (4, OwnerType::Via, "top"),
+        ] {
+            let owner = db
+                .owner_for_shape(db.find_shape(shape_id).unwrap())
+                .unwrap();
+            assert_eq!(OwnerType::from_raw(owner.owner_type), Some(kind));
+            assert_eq!(db.owner_name(owner), Some(name));
+        }
     }
 }

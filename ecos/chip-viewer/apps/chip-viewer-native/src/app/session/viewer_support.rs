@@ -91,7 +91,7 @@ impl eframe::App for ChipViewerApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.startup_focus_requested = true;
         }
-        self.poll_loading();
+        self.poll_loading(_frame.wgpu_render_state());
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         let mut close_after_session_action = false;
         if let ViewerState::Loaded(loaded) = &mut self.state {

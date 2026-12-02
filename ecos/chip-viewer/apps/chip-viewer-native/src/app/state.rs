@@ -57,6 +57,17 @@ struct GpuTileData {
     byte_size: usize,
 }
 
+struct GpuInstanceGeometryCache {
+    region: Rect32,
+    geometry_epoch: u64,
+    layer_visibility_hash: u64,
+    chunks: Vec<(
+        crate::canvas_gpu::GpuBufferKey,
+        Arc<Vec<crate::canvas_gpu::GpuShapeInstance>>,
+    )>,
+    last_drawn: Option<(Rect32, u32, usize)>,
+}
+
 impl GpuTileData {
     fn estimated_bytes(&self) -> usize {
         self.byte_size
@@ -264,6 +275,7 @@ struct LoadedViewer {
     gpu_frame_counter: u64,
     gpu_tile_instances:
         std::collections::HashMap<crate::canvas_gpu::GpuBufferKey, std::sync::Arc<GpuTileData>>,
+    gpu_instance_geometry_cache: Option<GpuInstanceGeometryCache>,
     gpu_tile_worker: GpuTileWorker,
     gpu_3d_instances_cache: Option<(
         u64,

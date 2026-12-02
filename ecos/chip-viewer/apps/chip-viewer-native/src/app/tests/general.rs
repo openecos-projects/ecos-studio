@@ -1019,7 +1019,7 @@ fn viewer_installs_analysis_after_geometry_loads() {
     );
     let deadline = Instant::now() + Duration::from_secs(5);
     while matches!(app.state, ViewerState::Loading(_)) {
-        app.poll_loading();
+        app.poll_loading(None);
         assert!(Instant::now() < deadline, "geometry load timed out");
         thread::sleep(Duration::from_millis(1));
     }

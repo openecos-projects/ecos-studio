@@ -58,13 +58,22 @@ pub fn analysis_bundle(drc_type: Option<u32>, clock_x: i32) -> TestFile {
 
 #[allow(dead_code)]
 pub fn owner_variants_bundle() -> TestFile {
-    build_bundle(
-        BinaryCodec::None,
-        fixture::fixture(),
-        true,
-        BUS_BITS,
-        Some(1),
-    )
+    owner_variants_bundle_with_instance_name(b"spacing")
+}
+
+pub fn owner_variants_bundle_with_instance_name(instance_name: &[u8; 7]) -> TestFile {
+    let mut chunks = fixture::fixture();
+    let symbols = chunks
+        .iter_mut()
+        .find(|chunk| chunk.kind == Kind::SymbolTable as u32)
+        .unwrap();
+    let header: SymbolTableHeader =
+        bytemuck::pod_read_unaligned(&symbols.bytes[..size_of::<SymbolTableHeader>()]);
+    let offset = header.arena.offset as usize + b"top".len();
+    let bytes = &mut symbols.bytes[offset..offset + instance_name.len()];
+    assert_eq!(bytes, b"spacing");
+    bytes.copy_from_slice(instance_name);
+    build_bundle(BinaryCodec::None, chunks, true, BUS_BITS, Some(1))
 }
 
 fn build_bundle(

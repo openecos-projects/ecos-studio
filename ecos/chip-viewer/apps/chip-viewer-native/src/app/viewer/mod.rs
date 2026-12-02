@@ -197,6 +197,7 @@ impl LoadedViewer {
             visibility_rules_cache: VisibilityRulesCache::default(),
             gpu_canvas,
             gpu_tile_instances: std::collections::HashMap::new(),
+            gpu_instance_geometry_cache: None,
             gpu_tile_worker,
             gpu_3d_instances_cache: None,
             perf_3d: Perf3dState::default(),
@@ -1971,6 +1972,7 @@ impl LoadedViewer {
         if self.visibility_rules_cache.epoch != self.geometry_epoch
             || self.visibility_rules_cache.layer_visibility_hash != visibility_hash
         {
+            self.gpu_instance_geometry_cache = None;
             self.visibility_rules_cache = VisibilityRulesCache {
                 epoch: self.geometry_epoch,
                 layer_visibility_hash: visibility_hash,

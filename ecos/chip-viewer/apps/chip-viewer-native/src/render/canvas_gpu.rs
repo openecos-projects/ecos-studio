@@ -7,6 +7,7 @@ mod rendering_tests;
 pub const PATTERN_MIN_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_MIN_SIZE_PX;
 pub const PATTERN_FRAME_FADE_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_FRAME_FADE_SIZE_PX;
 pub const MIN_SHAPE_SCREEN_SIZE: f32 = 2.0;
+pub(crate) const DEFAULT_INSTANCE_BUFFER_LIMIT: usize = 128 * 1024 * 1024;
 
 /// Drawing-category sentinel packed for shapes without a category. The GPU
 /// shader and CPU visible counting treat it as always visible so
@@ -39,6 +40,12 @@ pub struct GpuShapeInstance {
     pub frame_rgba: u32,
     pub pattern_bits: u32,
     pub line_width_px: f32,
+}
+
+impl GpuShapeInstance {
+    pub(crate) fn drawing_category(&self) -> u8 {
+        ((self.pattern_bits >> 18) & 0x1f) as u8
+    }
 }
 
 pub const GPU_TILE_SIZE_DBU: i32 = 600_000;
@@ -77,6 +84,7 @@ pub struct GpuCanvasState {
     pub enabled: bool,
     pub failed: bool,
     pub target_format: wgpu::TextureFormat,
+    pub(crate) instance_buffer_limit: usize,
 }
 
 impl GpuCanvasState {
@@ -94,6 +102,7 @@ impl GpuCanvasState {
             enabled,
             failed: false,
             target_format,
+            instance_buffer_limit: DEFAULT_INSTANCE_BUFFER_LIMIT,
         }
     }
 
@@ -102,6 +111,7 @@ impl GpuCanvasState {
             enabled: false,
             failed: false,
             target_format,
+            instance_buffer_limit: DEFAULT_INSTANCE_BUFFER_LIMIT,
         }
     }
 }
@@ -526,33 +536,16 @@ mod tests {
     #[test]
     fn gpu_instances_pack_category_and_zoom_visibility_without_changing_stride() {
         let style = chip_display::LayerStyle::default_for_layer(1, chip_display::ColorTheme::Vivid);
-        let instances = build_gpu_instances(
-            [
-                (
-                    chip_view_db::ShapeGeometry::Rect(chip_model::Rect32 {
-                        lx: 0,
-                        ly: 0,
-                        hx: 10,
-                        hy: 10,
-                    }),
-                    style,
-                    3,
-                    false,
-                ),
-                (
-                    chip_view_db::ShapeGeometry::Rect(chip_model::Rect32 {
-                        lx: 10,
-                        ly: 0,
-                        hx: 20,
-                        hy: 10,
-                    }),
-                    style,
-                    16,
-                    true,
-                ),
-            ]
-            .into_iter(),
-        );
+        let bounds = chip_view_db::ShapeGeometry::Rect(chip_model::Rect32 {
+            lx: 0,
+            ly: 0,
+            hx: 10,
+            hy: 10,
+        });
+        let instances = [
+            pack_gpu_instance(bounds.clone(), style, 3, false),
+            pack_gpu_instance(bounds, style, 16, true),
+        ];
 
         assert_eq!(std::mem::size_of::<GpuShapeInstance>(), 32);
         assert_eq!(std::mem::size_of::<CanvasUniform>(), 64);
@@ -898,23 +891,6 @@ pub fn pack_gpu_instance(
         pattern_bits,
         line_width_px: style.line_width_px as f32,
     }
-}
-
-pub fn build_gpu_instances(
-    shapes: impl Iterator<
-        Item = (
-            chip_view_db::ShapeGeometry,
-            chip_display::LayerStyle,
-            u8,
-            bool,
-        ),
-    >,
-) -> Vec<GpuShapeInstance> {
-    let mut instances = Vec::with_capacity(shapes.size_hint().0);
-    for (geometry, style, category, context_only) in shapes {
-        instances.push(pack_gpu_instance(geometry, style, category, context_only));
-    }
-    instances
 }
 
 struct HeatmapGpuResources {

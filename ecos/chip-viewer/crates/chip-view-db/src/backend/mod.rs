@@ -1,3 +1,4 @@
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -158,6 +159,21 @@ pub trait ChipViewBackend: Send + Sync {
     ) {
     }
 
+    /// Visits viewport-local library geometry, stopping callbacks on `Break`.
+    fn try_visit_instance_geometry(
+        &self,
+        bbox: chip_model::Rect32,
+        visit: &mut dyn FnMut(u16, chip_model::Rect32, chip_model::OwnerType) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let mut flow = ControlFlow::Continue(());
+        self.visit_instance_geometry(bbox, &mut |layer, bounds, owner| {
+            if flow.is_continue() {
+                flow = visit(layer, bounds, owner);
+            }
+        });
+        flow
+    }
+
     fn layer_metadata(&self) -> &[LayerMetadata] {
         &[]
     }
@@ -301,6 +317,15 @@ impl crate::ChipViewDb {
         mut visit: impl FnMut(u16, chip_model::Rect32, chip_model::OwnerType),
     ) {
         self.backend.visit_instance_geometry(bbox, &mut visit);
+    }
+
+    /// Visits viewport-local instance geometry until the visitor returns `Break`.
+    pub fn try_visit_visible_instance_geometry(
+        &self,
+        bbox: chip_model::Rect32,
+        mut visit: impl FnMut(u16, chip_model::Rect32, chip_model::OwnerType) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        self.backend.try_visit_instance_geometry(bbox, &mut visit)
     }
 
     pub fn source_path(&self) -> &Path {
