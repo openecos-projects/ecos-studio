@@ -35,7 +35,7 @@
             class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
           >
             <i
-              class="ri-book-open-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
+              class="ri-folder-open-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
             ></i>
           </div>
           <span class="text-sm font-medium text-(--text-primary)">Open Workspace</span>
@@ -49,7 +49,7 @@
             class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
           >
             <i
-              class="ri-folder-open-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
+              class="ri-folder-add-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
             ></i>
           </div>
           <span class="text-sm font-medium text-(--text-primary)">New Workspace</span>
@@ -64,7 +64,7 @@
             Recent Workspaces
           </h2>
           <button
-            v-if="recentProjects.length > 3"
+            v-if="backendRecentProjects.length > 3"
             @click="showAllProjects = !showAllProjects"
             class="flex cursor-pointer items-center gap-1 text-sm text-(--accent-color) transition-opacity hover:opacity-80"
           >
@@ -73,14 +73,14 @@
               <i class="ri-arrow-up-s-line"></i>
             </template>
             <template v-else>
-              View All ({{ recentProjects.length }})
+              View All ({{ backendRecentProjects.length }})
               <i class="ri-arrow-right-s-line"></i>
             </template>
           </button>
         </div>
 
         <div
-          v-if="recentProjects.length === 0"
+          v-if="backendRecentProjects.length === 0"
           class="rounded-xl border border-dashed border-(--border-color) bg-(--bg-secondary)/50 py-16 text-center text-(--text-secondary)"
         >
           <i class="ri-folder-2-line mb-4 block text-5xl opacity-30"></i>
@@ -256,9 +256,14 @@ type ProjectWorkspaceInitialConfig = Partial<WorkspaceConfig> & {
 
 const initialWizardConfig = ref<ProjectWorkspaceInitialConfig | undefined>(undefined)
 
-const displayedProjects = computed(() => {
-  return showAllProjects.value ? recentProjects.value : recentProjects.value.slice(0, 3)
-})
+const backendRecentProjects = computed(() =>
+  recentProjects.value.filter((project) => project.designTool !== 'frontend'),
+)
+const displayedProjects = computed(() =>
+  showAllProjects.value
+    ? backendRecentProjects.value
+    : backendRecentProjects.value.slice(0, 3),
+)
 
 onMounted(async () => {
   await loadRecentProjects()

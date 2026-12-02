@@ -4,15 +4,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { StateEnum } from '@/api/type'
 import { frontendSourceLanguageForPath } from './frontendSourceLanguage'
 
-const { runStepApi, getInfoApi, readText } = vi.hoisted(() => ({
-  runStepApi: vi.fn(),
-  getInfoApi: vi.fn(),
-  readText: vi.fn(),
-}))
+const { runStepApi, getInfoApi, readText, writeText, editSource, editorContent } =
+  vi.hoisted(() => ({
+    runStepApi: vi.fn(),
+    getInfoApi: vi.fn(),
+    readText: vi.fn(),
+    writeText: vi.fn(),
+    editSource: vi.fn<(text: string) => void>(),
+    editorContent: vi.fn<() => string>(),
+  }))
 vi.mock('@/api/flow', () => ({ runStepApi, getInfoApi }))
 vi.mock('@/utils/projectFiles', () => ({
   readOptionalProjectTextFileTail: readText,
-  writeProjectTextFile: vi.fn(),
+  writeProjectTextFile: writeText,
 }))
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({
@@ -33,12 +37,31 @@ vi.mock('./monacoRuntime', () => ({
     Uri: { from: vi.fn() },
     editor: {
       setModelMarkers: vi.fn(),
-      create: () => ({
-        addCommand: vi.fn(),
-        setModel: vi.fn(),
-        dispose: vi.fn(),
-        onDidChangeModelContent: () => ({ dispose: vi.fn() }),
-      }),
+      create: () => {
+        let model: { getValue(): string; setValue(value: string): void } | null = null
+        let handleChange: (() => void) | undefined
+        editorContent.mockImplementation(() => model?.getValue() ?? '')
+        editSource.mockImplementation((value) => {
+          model?.setValue(value)
+          handleChange?.()
+        })
+        return {
+          addCommand: vi.fn(),
+          setModel: (nextModel: typeof model) => {
+            model = nextModel
+          },
+          updateOptions: vi.fn(),
+          dispose: vi.fn(),
+          onDidChangeModelContent: (handler: () => void) => {
+            handleChange = handler
+            return {
+              dispose: () => {
+                handleChange = undefined
+              },
+            }
+          },
+        }
+      },
       createModel: () => {
         let content = ''
         return {
@@ -57,6 +80,94 @@ vi.mock('./monacoRuntime', () => ({
 
 import FrontendSourceEditor from './FrontendSourceEditor.vue'
 import { useResourceStalenessGuard } from '@/composables/useResourceStalenessGuard'
+
+describe('Source drafts', () => {
+  const core = { label: 'core.sv', path: 'core.sv' }
+  const other = { label: 'other.v', path: 'other.v' }
+  const coreDraft = 'module edited_core; endmodule'
+
+  beforeEach(() => {
+    const files = new Map([
+      [core.path, 'module core; endmodule'],
+      [other.path, 'module other; endmodule'],
+    ])
+    readText.mockReset().mockImplementation(async (path: string) => ({
+      content: files.get(path),
+      truncated: false,
+    }))
+    writeText.mockReset().mockImplementation(async (path: string, value: string) => {
+      files.set(path, value)
+    })
+  })
+
+  it('restores per-file drafts and clears a draft after reloading or saving', async () => {
+    const wrapper = mount(FrontendSourceEditor, { props: { source: core } })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    editSource(coreDraft)
+    await wrapper.setProps({ source: other })
+    await flushPromises()
+    expect(editorContent()).toBe('module other; endmodule')
+    expect(wrapper.get('.source-state').text()).toBe('Saved')
+    editSource('module edited_other; endmodule')
+    await wrapper.setProps({ source: null })
+    await wrapper.setProps({ source: core })
+    await flushPromises()
+    expect(editorContent()).toBe(coreDraft)
+    expect(wrapper.get('.source-state').text()).toBe('Unsaved')
+    expect(wrapper.get('button[title="Save"]').attributes('disabled')).toBeUndefined()
+    await wrapper.get('button[title="Save"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(core.path, coreDraft, {
+      projectPath: '/work/demo',
+    })
+
+    await wrapper.setProps({ source: other })
+    await flushPromises()
+    expect(editorContent()).toBe('module edited_other; endmodule')
+    expect(wrapper.get('.source-state').text()).toBe('Unsaved')
+    await wrapper.get('button[title="Reload"]').trigger('click')
+    await flushPromises()
+    expect(editorContent()).toBe('module other; endmodule')
+    expect(wrapper.get('.source-state').text()).toBe('Saved')
+
+    await wrapper.setProps({ source: core })
+    await flushPromises()
+    expect(editorContent()).toBe(coreDraft)
+    expect(wrapper.get('.source-state').text()).toBe('Saved')
+    await wrapper.setProps({ source: other })
+    await flushPromises()
+    expect(editorContent()).toBe('module other; endmodule')
+    expect(wrapper.get('.source-state').text()).toBe('Saved')
+    wrapper.unmount()
+  })
+
+  it('clears the saved draft when the write finishes after a source switch', async () => {
+    const wrapper = mount(FrontendSourceEditor, { props: { source: core } })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    let finishWrite!: () => void
+    writeText.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishWrite = resolve
+        }),
+    )
+    editSource(coreDraft)
+    await wrapper.vm.$nextTick()
+    await wrapper.get('button[title="Save"]').trigger('click')
+    await wrapper.setProps({ source: other })
+    await flushPromises()
+    readText.mockResolvedValueOnce({ content: coreDraft, truncated: false })
+    finishWrite()
+    await flushPromises()
+    await wrapper.setProps({ source: core })
+    await flushPromises()
+    expect(editorContent()).toBe(coreDraft)
+    expect(wrapper.get('.source-state').text()).toBe('Saved')
+    wrapper.unmount()
+  })
+})
 
 describe('Lint resource confirmation', () => {
   beforeEach(() => {
@@ -80,6 +191,7 @@ describe('Lint resource confirmation', () => {
       const wrapper = mount(FrontendSourceEditor, {
         props: { source: { label: 'core.sv', path: 'core.sv' } },
       })
+      await vi.dynamicImportSettled()
       await flushPromises()
       const lintButton = wrapper.get('button.text-action')
       await vi.waitFor(() => expect(lintButton.attributes('disabled')).toBeUndefined())

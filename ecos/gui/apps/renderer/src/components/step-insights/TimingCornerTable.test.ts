@@ -74,11 +74,16 @@ describe('TimingCornerTable', () => {
       [1, 2, 6],
     ])
     expect(rows[0]!.findAll('td')[2]!.attributes('title')).toContain('NVP total')
+    expect(rows[0]!.findAll('td')[0]!.classes()).toContain('is-bad')
+    expect(rows[0]!.findAll('td')[2]!.classes()).toContain('is-bad')
+    expect(rows[1]!.findAll('td')[6]!.classes()).not.toContain('is-bad')
     expect(rows[1]!.findAll('td')[1]!.attributes('title')).toContain(
       'Source of the Worst-row value',
     )
     expect(rows[2]!.findAll('td')[2]!.text()).toBe('8')
-    expect(wrapper.text()).toContain('red does not necessarily mean a violation')
+    expect(wrapper.get('.timing-source-legend').text()).toContain(
+      'Red values indicate timing violations.',
+    )
   })
 
   it('highlights all tied sources even for positive/zero slack but never missing metrics', () => {
@@ -98,8 +103,10 @@ describe('TimingCornerTable', () => {
     })
     for (const row of wrapper.findAll('tbody tr').slice(0, 2)) {
       const cells = row.findAll('td')
-      expect(cells[0]!.classes()).toContain('is-worst-source')
-      expect(cells[1]!.classes()).toContain('is-worst-source')
+      for (const index of [0, 1, 3, 6]) {
+        expect(cells[index]!.classes()).toContain('is-worst-source')
+        expect(cells[index]!.classes()).not.toContain('is-bad')
+      }
       expect(cells[4]!.classes()).not.toContain('is-worst-source')
       expect(cells[5]!.classes()).not.toContain('is-worst-source')
     }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { getDesktopApi } from '@/platform/desktop'
 import { isHdlFilePath, type PickedRtlSources } from '@ecos-studio/shared'
 import DesignFileTransfer from './DesignFileTransfer.vue'
@@ -43,6 +43,7 @@ const scannedRtlFiles = ref<string[]>([])
 const directorySelectedFiles = ref<string[]>([])
 const manuallyAddedFiles = ref<string[]>([...props.verilog])
 const showBrowseMenu = ref(false)
+const browseMenu = ref<HTMLElement | null>(null)
 const manualSourcePath = ref('')
 
 function uniquePaths(paths: string[]) {
@@ -99,6 +100,15 @@ function toggleBrowseMenu() {
   showBrowseMenu.value = !showBrowseMenu.value
 }
 
+function handleClickOutside(event: MouseEvent) {
+  if (event.target instanceof Node && !browseMenu.value?.contains(event.target)) {
+    closeBrowseMenu()
+  }
+}
+
+onMounted(() => document.addEventListener('click', handleClickOutside, true))
+onUnmounted(() => document.removeEventListener('click', handleClickOutside, true))
+
 function showDirectoryUploadFailurePrompt() {
   manualFilePickError.value = DIRECTORY_UPLOAD_FAILURE_MESSAGE
 }
@@ -111,7 +121,7 @@ async function browseRtlFiles() {
   let result: PickedRtlSources | null = null
   try {
     result = await getDesktopApi().dialog.pickRtlSources({
-      multiple: false,
+      multiple: true,
       title: 'Select RTL Design Files',
     })
   } catch (error) {
@@ -133,7 +143,7 @@ async function browseRtlFiles() {
   const hdlFiles = result.files.filter((path) => isHdlFilePath(path))
   if (hdlFiles.length === 0) {
     manualFilePickError.value =
-      'Please select RTL design files only (.v, .sv, .vhd, .vhdl, or .gz-compressed HDL).'
+      'Please select Verilog or SystemVerilog files (.v, .sv, .v.gz, or .sv.gz).'
     return
   }
 
@@ -284,6 +294,11 @@ function setFilelist(path: string) {
   emitSelection({ verilog: [], filelist: path })
 }
 
+function clearFilelist() {
+  if (manualSourcePath.value.trim() === props.filelist) manualSourcePath.value = ''
+  emitSelection({ verilog: [], filelist: '' })
+}
+
 /**
  * Classify a manually entered source path (Quick Start project dialog):
  * filelist-like paths become the filelist selection, HDL paths join the
@@ -308,7 +323,7 @@ function applyManualSourcePath() {
   onManualSourceInput()
   if (isAllowedFilelistPath(path) || isHdlFilePath(path)) return
   manualFilePickError.value =
-    'Enter an RTL source file (.v, .sv, .vhd, .vhdl, .gz) or a filelist path.'
+    'Enter an RTL source file (.v, .sv, .v.gz, or .sv.gz) or a filelist path.'
 }
 
 const selectedCount = computed(() =>
@@ -371,13 +386,19 @@ const selectedCount = computed(() =>
       </div>
       <h3 class="text-base font-bold text-(--text-primary)">Add RTL Design Files</h3>
       <p class="mt-2 text-sm text-(--text-secondary)">
-        Supports .v, .sv, .vhd, .vhdl, and .gz-compressed RTL files or a design folder.
+        Choose Verilog or SystemVerilog files (.v, .sv, .v.gz, or .sv.gz), or a design
+        folder.
       </p>
-      <div class="relative mt-5 inline-block">
+      <div
+        ref="browseMenu"
+        class="relative mt-5 inline-block"
+        @keydown.esc="closeBrowseMenu"
+      >
         <button
           type="button"
           class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
           @click="toggleBrowseMenu"
+          :aria-expanded="showBrowseMenu"
         >
           Browse
           <i class="ri-arrow-down-s-line" :class="{ 'rotate-180': showBrowseMenu }"></i>
@@ -508,6 +529,15 @@ const selectedCount = computed(() =>
         >
           <i class="ri-upload-2-line"></i>
           Import Filelist
+        </button>
+        <button
+          v-if="filelist"
+          type="button"
+          class="shrink-0 cursor-pointer rounded-lg border border-(--border-color) px-4 py-2.5 text-sm font-semibold text-(--text-primary) hover:bg-(--hover-bg)"
+          aria-label="Clear filelist"
+          @click="clearFilelist"
+        >
+          Clear
         </button>
       </div>
       <p class="mt-3 text-xs text-(--text-secondary)">
