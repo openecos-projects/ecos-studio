@@ -188,6 +188,7 @@ impl LoadedViewer {
         self.active_heatmap = None;
         self.map_catalog = None;
         self.map_catalog_error = None;
+        self.violations = viewer::ViolationBrowsers::default();
         self.drc_overlay = None;
         self.antenna_overlay = None;
         self.lvs_analysis = None;

@@ -63,6 +63,10 @@ pub(super) mod sparse_rects;
 #[path = "cpu_retained_regions.rs"]
 pub(super) mod retained_regions;
 
+#[path = "cpu_png_snapshot.rs"]
+mod png_snapshot;
+pub(in crate::app) use png_snapshot::render_png_viewport;
+
 #[cfg(test)]
 #[path = "cpu_scene_tests.rs"]
 mod tests;

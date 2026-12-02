@@ -32,44 +32,49 @@ pub(super) fn color32(rgba: [u8; 4]) -> egui::Color32 {
 }
 
 pub(super) fn ecos_canvas() -> egui::Color32 {
-    egui::Color32::from_rgb(24, 24, 28)
+    theme_fonts::palette([24, 24, 28], [250, 251, 253])
 }
 
 pub(super) fn ecos_panel() -> egui::Color32 {
-    egui::Color32::from_rgb(34, 34, 38)
+    theme_fonts::palette([34, 34, 38], [239, 242, 247])
 }
 
 pub(crate) fn ecos_border() -> egui::Color32 {
-    egui::Color32::from_rgb(54, 54, 58)
+    theme_fonts::palette([54, 54, 58], [177, 185, 198])
 }
 
 pub(super) fn ecos_text_primary() -> egui::Color32 {
-    egui::Color32::from_rgb(227, 227, 232)
+    theme_fonts::palette([227, 227, 232], [26, 34, 49])
 }
 
 pub(crate) fn ecos_text_secondary() -> egui::Color32 {
-    egui::Color32::from_rgb(161, 161, 170)
+    theme_fonts::palette([161, 161, 170], [74, 86, 104])
 }
 
 pub(super) fn ecos_info_text() -> egui::Color32 {
-    egui::Color32::from_rgb(216, 216, 224)
+    theme_fonts::palette([216, 216, 224], [40, 51, 70])
 }
 
 pub(crate) fn ecos_accent() -> egui::Color32 {
-    egui::Color32::from_rgb(0, 191, 165)
+    theme_fonts::palette([0, 191, 165], [0, 106, 92])
 }
 
 pub(crate) fn ecos_warning() -> egui::Color32 {
-    egui::Color32::from_rgb(251, 191, 36)
+    theme_fonts::palette([251, 191, 36], [143, 85, 0])
 }
 
-pub(super) fn apply_ecos_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
+pub(super) fn apply_ecos_theme(ctx: &egui::Context, theme: UiTheme) {
+    theme_fonts::set_palette(theme);
+    ctx.set_theme(match theme {
+        UiTheme::Dark => egui::Theme::Dark,
+        UiTheme::Light => egui::Theme::Light,
+    });
+    let mut visuals = theme.visuals();
     visuals.override_text_color = Some(ecos_text_primary());
     visuals.panel_fill = ecos_panel();
     visuals.window_fill = ecos_panel();
     visuals.extreme_bg_color = ecos_canvas();
-    visuals.faint_bg_color = egui::Color32::from_rgb(40, 40, 45);
+    visuals.faint_bg_color = theme_fonts::palette([40, 40, 45], [230, 235, 242]);
     visuals.window_stroke = egui::Stroke::new(1.0_f32, ecos_border());
     visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(0, 191, 165, 48);
     visuals.selection.stroke = egui::Stroke::new(1.0_f32, ecos_accent());
@@ -77,9 +82,9 @@ pub(super) fn apply_ecos_theme(ctx: &egui::Context) {
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
     visuals.widgets.inactive.bg_fill = ecos_canvas();
     visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(39, 57, 57);
+    visuals.widgets.hovered.bg_fill = theme_fonts::palette([39, 57, 57], [218, 237, 234]);
     visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
-    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(35, 72, 66);
+    visuals.widgets.active.bg_fill = theme_fonts::palette([35, 72, 66], [195, 226, 220]);
     visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
     ctx.set_visuals(visuals);
 
@@ -1883,8 +1888,25 @@ pub(super) fn paint_unrouted_net_guides(
     zoom: f32,
     pan: egui::Vec2,
 ) -> usize {
-    let selected =
-        select_unrouted_net_guide_lines(guides, visibility, viewport, world, canvas, zoom, pan);
+    paint_unrouted_net_guides_with_overrides(
+        painter, guides, visibility, viewport, world, canvas, zoom, pan, None,
+    )
+}
+
+pub(super) fn paint_unrouted_net_guides_with_overrides(
+    painter: &egui::Painter,
+    guides: &[UnroutedNetGuide],
+    visibility: ObjectVisibility,
+    viewport: Rect32,
+    world: Rect32,
+    canvas: egui::Rect,
+    zoom: f32,
+    pan: egui::Vec2,
+    overrides: Option<&BTreeMap<String, bool>>,
+) -> usize {
+    let selected = select_guide_lines(
+        guides, visibility, viewport, world, canvas, zoom, pan, overrides,
+    );
     let clip = painter.clip_rect();
     let cull = clip != canvas
         && painter.ctx().tessellation_options(|options| {
@@ -1934,6 +1956,7 @@ pub(super) fn paint_unrouted_net_guides(
 /// within `FLYLINE_MAX_LINES_PER_FRAME` and a segment budget within
 /// `FLYLINE_MAX_SEGMENTS_PER_FRAME`, so panning and zooming paint a bounded
 /// amount of work instead of every flyline in the design.
+#[cfg(test)]
 pub(super) fn select_unrouted_net_guide_lines(
     guides: &[UnroutedNetGuide],
     visibility: ObjectVisibility,
@@ -1943,10 +1966,27 @@ pub(super) fn select_unrouted_net_guide_lines(
     zoom: f32,
     pan: egui::Vec2,
 ) -> Vec<(usize, usize)> {
+    select_guide_lines(guides, visibility, viewport, world, canvas, zoom, pan, None)
+}
+
+fn select_guide_lines(
+    guides: &[UnroutedNetGuide],
+    visibility: ObjectVisibility,
+    viewport: Rect32,
+    world: Rect32,
+    canvas: egui::Rect,
+    zoom: f32,
+    pan: egui::Vec2,
+    overrides: Option<&BTreeMap<String, bool>>,
+) -> Vec<(usize, usize)> {
     let mut total_lines = 0usize;
     let mut visible_guides = Vec::new();
     for (guide_index, guide) in guides.iter().enumerate() {
-        if !unrouted_net_guide_is_visible(guide, visibility, viewport) {
+        let visible = match overrides.and_then(|overrides| overrides.get(&guide.net_name)) {
+            Some(shown) => *shown && guide.bbox.intersects(viewport),
+            None => unrouted_net_guide_is_visible(guide, visibility, viewport),
+        };
+        if !visible {
             continue;
         }
         if flyline_screen_span_px(guide.bbox, world, canvas, zoom, pan) < FLYLINE_MIN_SCREEN_SPAN_PX
@@ -2604,119 +2644,6 @@ pub(super) fn nearest_orthogonal_edge_snap(
         }
     }
     nearest.map(|(_, point)| point)
-}
-
-pub(super) fn ruler_distances(points: &[Point32], preview: Option<Point32>) -> (i64, i64) {
-    let mut x_distance = 0i64;
-    let mut y_distance = 0i64;
-    let mut add_segment = |begin: Point32, end: Point32| {
-        x_distance += (i64::from(end.x) - i64::from(begin.x)).abs();
-        y_distance += (i64::from(end.y) - i64::from(begin.y)).abs();
-    };
-    for pair in points.windows(2) {
-        add_segment(pair[0], pair[1]);
-    }
-    if let (Some(begin), Some(end)) = (points.last().copied(), preview) {
-        add_segment(begin, end);
-    }
-    (x_distance, y_distance)
-}
-
-pub(super) fn ruler_status_line(
-    points: &[Point32],
-    preview: Option<Point32>,
-    active: bool,
-    unit: CoordinateUnit,
-    dbu_per_micron: Option<u32>,
-) -> Option<String> {
-    (!points.is_empty()).then(|| {
-        let (x_distance, y_distance) = ruler_distances(points, preview);
-        format!(
-            "ruler{}: X {}, Y {}",
-            if active { "" } else { " done" },
-            format_distance_i64(x_distance, unit, dbu_per_micron),
-            format_distance_i64(y_distance, unit, dbu_per_micron)
-        )
-    })
-}
-
-pub(super) fn paint_orthogonal_ruler(
-    painter: &egui::Painter,
-    points: &[Point32],
-    preview: Option<Point32>,
-    snap_point: Option<Point32>,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-    unit: CoordinateUnit,
-    dbu_per_micron: Option<u32>,
-) {
-    if points.is_empty() {
-        return;
-    }
-    let color = egui::Color32::from_rgb(240, 197, 78);
-    let stroke = egui::Stroke::new(1.75, color);
-    let paint_segment = |begin: Point32, end: Point32, pending: bool| {
-        let begin_screen = world_to_screen_point(begin, world, canvas, zoom, pan);
-        let end_screen = world_to_screen_point(end, world, canvas, zoom, pan);
-        if pending {
-            paint_dashed_line(painter, begin_screen, end_screen, stroke, 6.0, 4.0);
-        } else {
-            painter.line_segment([begin_screen, end_screen], stroke);
-        }
-        if begin == end {
-            return;
-        }
-        let horizontal = begin.y == end.y;
-        let distance = if horizontal {
-            (i64::from(end.x) - i64::from(begin.x)).abs()
-        } else {
-            (i64::from(end.y) - i64::from(begin.y)).abs()
-        };
-        let label = format!(
-            "{} {}",
-            if horizontal { "X" } else { "Y" },
-            format_distance_i64(distance, unit, dbu_per_micron)
-        );
-        let midpoint = begin_screen + (end_screen - begin_screen) * 0.5;
-        let (position, align) = if horizontal {
-            (
-                midpoint + egui::vec2(0.0, -5.0),
-                egui::Align2::CENTER_BOTTOM,
-            )
-        } else {
-            (midpoint + egui::vec2(5.0, 0.0), egui::Align2::LEFT_CENTER)
-        };
-        painter.text(
-            position + egui::vec2(1.0, 1.0),
-            align,
-            &label,
-            egui::FontId::monospace(11.0),
-            egui::Color32::from_black_alpha(220),
-        );
-        painter.text(position, align, label, egui::FontId::monospace(11.0), color);
-    };
-
-    for pair in points.windows(2) {
-        paint_segment(pair[0], pair[1], false);
-    }
-    if let (Some(begin), Some(end)) = (points.last().copied(), preview) {
-        paint_segment(begin, end, true);
-    }
-    for point in points {
-        let screen = world_to_screen_point(*point, world, canvas, zoom, pan);
-        painter.circle_filled(screen, 3.25, color);
-        painter.circle_stroke(screen, 4.25, egui::Stroke::new(1.0, ecos_canvas()));
-    }
-    if let Some(point) = preview {
-        let screen = world_to_screen_point(point, world, canvas, zoom, pan);
-        painter.circle_stroke(screen, 3.5, egui::Stroke::new(1.5, color));
-    }
-    if let Some(point) = snap_point {
-        let screen = world_to_screen_point(point, world, canvas, zoom, pan);
-        painter.circle_stroke(screen, 6.5, egui::Stroke::new(1.5, color));
-    }
 }
 
 pub(super) fn paint_ruler_tool_icon(
@@ -3673,12 +3600,7 @@ pub(super) fn selection_detail_lines(
         format!("kind: {}", shape_kind_label(shape.kind)),
         format!("state: {}", shape_state_label(shape.state)),
         format!("version: {}", shape.version),
-        format!("layer: {}", shape.layer_id),
         format!("flags: 0x{:04x}", shape.flags),
-        format!(
-            "bbox: {} {} {} {}",
-            shape.bbox.lx, shape.bbox.ly, shape.bbox.hx, shape.bbox.hy
-        ),
     ];
 
     if let Some(owner) = owner {
@@ -3948,15 +3870,11 @@ pub(super) fn focus_view_on_bbox(
     target: Rect32,
     canvas: egui::Rect,
 ) -> (f32, egui::Vec2) {
-    let world_width = (i64::from(world.hx) - i64::from(world.lx)).max(1) as f32;
-    let world_height = (i64::from(world.hy) - i64::from(world.ly)).max(1) as f32;
     let canvas_width = canvas.width().max(1.0);
     let canvas_height = canvas.height().max(1.0);
-    let base_scale = (canvas_width / world_width)
-        .min(canvas_height / world_height)
-        .max(0.001);
-    let target_width = (target.hx - target.lx).max(1) as f32;
-    let target_height = (target.hy - target.ly).max(1) as f32;
+    let base_scale = world_to_screen_scale(world, canvas, 1.0).max(f32::MIN_POSITIVE);
+    let target_width = (i64::from(target.hx) - i64::from(target.lx)).max(1) as f32;
+    let target_height = (i64::from(target.hy) - i64::from(target.ly)).max(1) as f32;
     let target_scale =
         (canvas_width / target_width).min(canvas_height / target_height) * FOCUS_VIEWPORT_FILL;
     let zoom = (target_scale / base_scale).clamp(1.0, 50_000.0);

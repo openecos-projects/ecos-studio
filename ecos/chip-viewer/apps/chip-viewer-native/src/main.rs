@@ -50,6 +50,9 @@ struct Args {
     #[arg(long)]
     manifest: PathBuf,
 
+    #[arg(long, value_enum, default_value = "dark")]
+    theme: app::UiTheme,
+
     #[arg(long, default_value = "view", value_parser = ["view", "edit", "replay"])]
     mode: String,
 
@@ -547,6 +550,7 @@ fn main() -> Result<()> {
             "Chip Viewer · Replay",
             native_options,
             Box::new(move |cc| {
+                app::install_cjk_fonts(&cc.egui_ctx);
                 replay.configure_renderer(cc);
                 Ok(Box::new(replay))
             }),
@@ -590,26 +594,30 @@ fn main() -> Result<()> {
                 RenderMode::EguiOnly => RenderMode::EguiOnly,
             };
 
-            Ok(Box::new(ChipViewerApp::open(
-                manifest,
-                mode,
-                edit_command_dir,
-                edit_result_dir,
-                edit_dirty,
-                macro_staging_file,
-                drc_data,
-                drc_statis,
-                antenna_data,
-                antenna_statis,
-                lvs_data,
-                map_root,
-                sta_feature_dir,
-                _cc.wgpu_render_state
-                    .as_ref()
-                    .map(|s| s.target_format)
-                    .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
-                actual_render_mode,
-            )))
+            app::install_cjk_fonts(&_cc.egui_ctx);
+            Ok(Box::new(
+                ChipViewerApp::open(
+                    manifest,
+                    mode,
+                    edit_command_dir,
+                    edit_result_dir,
+                    edit_dirty,
+                    macro_staging_file,
+                    drc_data,
+                    drc_statis,
+                    antenna_data,
+                    antenna_statis,
+                    lvs_data,
+                    map_root,
+                    sta_feature_dir,
+                    _cc.wgpu_render_state
+                        .as_ref()
+                        .map(|s| s.target_format)
+                        .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
+                    actual_render_mode,
+                )
+                .with_theme(args.theme),
+            ))
         }),
     );
 
@@ -679,6 +687,22 @@ fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> any
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_flag_accepts_values_and_defaults_to_dark() {
+        let args = ["chip-viewer-native", "--manifest", "geometry.manifest"];
+        assert_eq!(
+            Args::try_parse_from(args).unwrap().theme,
+            app::UiTheme::Dark
+        );
+        assert_eq!(
+            Args::try_parse_from(args.into_iter().chain(["--theme", "light"]))
+                .unwrap()
+                .theme,
+            app::UiTheme::Light
+        );
+        assert!(Args::try_parse_from(args.into_iter().chain(["--theme", "blue"])).is_err());
+    }
 
     #[test]
     fn test_egui_only_explicitly_selects_glow_renderer() {

@@ -424,18 +424,6 @@ fn screen_to_world_delta_flips_y() {
 }
 
 #[test]
-fn orthogonal_ruler_commits_points_and_calculates_distances() {
-    let mut ruler = OrthogonalRuler::default();
-    ruler.start(Point32 { x: 100, y: 200 });
-    ruler.commit(Point32 { x: 400, y: 200 });
-    ruler.finish();
-
-    let (dx, dy) = ruler_distances(&ruler.points, None);
-    assert_eq!(dx, 300);
-    assert_eq!(dy, 0);
-}
-
-#[test]
 fn format_distance_i64_handles_dbu_and_microns() {
     assert_eq!(
         format_distance_i64(2500, CoordinateUnit::Dbu, Some(2000)),
@@ -1046,7 +1034,7 @@ fn viewer_installs_analysis_after_geometry_loads() {
 }
 
 #[test]
-fn selection_detail_lines_include_shape_bbox_and_owner_context() {
+fn selection_detail_lines_include_shape_and_owner_context() {
     let shape = chipgeom_format::ShapeRecord {
         id: 42,
         version: 3,
@@ -1085,9 +1073,7 @@ fn selection_detail_lines_include_shape_bbox_and_owner_context() {
             "kind: line",
             "state: alive",
             "version: 3",
-            "layer: 7",
             "flags: 0x0010",
-            "bbox: 10 20 30 40",
             "owner: net_wire_segment 123",
             "owner flags: 0x0020",
             "name: clk",
