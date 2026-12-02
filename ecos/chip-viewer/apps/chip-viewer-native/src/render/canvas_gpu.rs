@@ -7,20 +7,7 @@ mod rendering_tests;
 pub const PATTERN_MIN_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_MIN_SIZE_PX;
 pub const PATTERN_FRAME_FADE_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_FRAME_FADE_SIZE_PX;
 pub const MIN_SHAPE_SCREEN_SIZE: f32 = 2.0;
-pub(crate) const MASKED_LAYER_SLOTS: u8 = 128;
-/// Overflow layers are filtered during instance construction. Layout and
-/// heatmap instances also use this unmasked slot.
-pub(crate) const UNMASKED_LAYER_SLOT: u8 = MASKED_LAYER_SLOTS;
-
-pub(crate) fn layer_slot_visible(mask: [u32; 4], slot: u8) -> bool {
-    slot >= MASKED_LAYER_SLOTS || mask[usize::from(slot / 32)] & (1 << (slot % 32)) != 0
-}
-
-pub(crate) fn split_world_center(center: [f64; 2]) -> ([i32; 2], [f32; 2]) {
-    let integral = center.map(|value| value as i32);
-    let fractional = std::array::from_fn(|axis| (center[axis] - f64::from(integral[axis])) as f32);
-    (integral, fractional)
-}
+pub(crate) const DEFAULT_INSTANCE_BUFFER_LIMIT: usize = 128 * 1024 * 1024;
 
 /// Drawing-category sentinel packed for shapes without a category. The GPU
 /// shader and CPU visible counting treat it as always visible so
@@ -74,23 +61,13 @@ pub struct GpuShapeInstance {
     pub width: f32,
 }
 
-const MAX_GPU_TILE_SIZE_DBU: i32 = 600_000;
-const MIN_GPU_TILE_SIZE_DBU: i32 = 120_000;
-
-/// Choose one grid for the entire snapshot so panning and zooming can reuse buffers.
-pub(crate) fn gpu_tile_size_dbu(bbox: chipgeom_format::Rect32, shape_count: usize) -> i32 {
-    let width = f64::from(bbox.hx) - f64::from(bbox.lx);
-    let height = f64::from(bbox.hy) - f64::from(bbox.ly);
-    if shape_count <= 500_000
-        || width <= 0.0
-        || height <= 0.0
-        || width.max(height) <= f64::from(MIN_GPU_TILE_SIZE_DBU)
-    {
-        return MAX_GPU_TILE_SIZE_DBU;
+impl GpuShapeInstance {
+    pub(crate) fn drawing_category(&self) -> u8 {
+        ((self.pattern_bits >> 18) & 0x1f) as u8
     }
-    let target = (width * height * 300_000.0 / shape_count as f64).sqrt();
-    (target.round() as i32).clamp(MIN_GPU_TILE_SIZE_DBU, MAX_GPU_TILE_SIZE_DBU)
 }
+
+pub const GPU_TILE_SIZE_DBU: i32 = 600_000;
 
 pub fn tile_coords_for_bbox(bbox: chip_model::Rect32, tile_size: i32) -> Vec<(i32, i32)> {
     if tile_size <= 0 {
@@ -125,6 +102,7 @@ pub struct GpuCanvasState {
     pub enabled: bool,
     pub failed: bool,
     pub target_format: wgpu::TextureFormat,
+    pub(crate) instance_buffer_limit: usize,
 }
 
 impl GpuCanvasState {
@@ -142,6 +120,7 @@ impl GpuCanvasState {
             enabled,
             failed: false,
             target_format,
+            instance_buffer_limit: DEFAULT_INSTANCE_BUFFER_LIMIT,
         }
     }
 
@@ -150,6 +129,7 @@ impl GpuCanvasState {
             enabled: false,
             failed: false,
             target_format,
+            instance_buffer_limit: DEFAULT_INSTANCE_BUFFER_LIMIT,
         }
     }
 }
@@ -628,35 +608,16 @@ mod tests {
     #[test]
     fn gpu_instances_pack_category_and_zoom_visibility_without_changing_stride() {
         let style = chip_display::LayerStyle::default_for_layer(1, chip_display::ColorTheme::Vivid);
-        let instances = build_gpu_instances(
-            [
-                (
-                    chip_view_db::ShapeGeometry::Rect(chip_model::Rect32 {
-                        lx: 0,
-                        ly: 0,
-                        hx: 10,
-                        hy: 10,
-                    }),
-                    style,
-                    3,
-                    false,
-                    127,
-                ),
-                (
-                    chip_view_db::ShapeGeometry::Rect(chip_model::Rect32 {
-                        lx: 10,
-                        ly: 0,
-                        hx: 20,
-                        hy: 10,
-                    }),
-                    style,
-                    16,
-                    true,
-                    UNMASKED_LAYER_SLOT,
-                ),
-            ]
-            .into_iter(),
-        );
+        let bounds = chip_view_db::ShapeGeometry::Rect(chip_model::Rect32 {
+            lx: 0,
+            ly: 0,
+            hx: 10,
+            hy: 10,
+        });
+        let instances = [
+            pack_gpu_instance(bounds.clone(), style, 3, false),
+            pack_gpu_instance(bounds, style, 16, true),
+        ];
 
         assert_eq!(std::mem::size_of::<GpuShapeInstance>(), 32);
         assert_eq!(std::mem::size_of::<CanvasUniform>(), 96);
@@ -1109,30 +1070,6 @@ pub fn pack_gpu_instance(
             _ => f32::from(style.line_width_px),
         },
     }
-}
-
-pub fn build_gpu_instances(
-    shapes: impl Iterator<
-        Item = (
-            chip_view_db::ShapeGeometry,
-            chip_display::LayerStyle,
-            u8,
-            bool,
-            u8,
-        ),
-    >,
-) -> Vec<GpuShapeInstance> {
-    let mut instances = Vec::with_capacity(shapes.size_hint().0);
-    for (geometry, style, category, context_only, layer_slot) in shapes {
-        instances.push(pack_gpu_instance(
-            geometry,
-            style,
-            category,
-            context_only,
-            layer_slot,
-        ));
-    }
-    instances
 }
 
 struct HeatmapGpuResources {

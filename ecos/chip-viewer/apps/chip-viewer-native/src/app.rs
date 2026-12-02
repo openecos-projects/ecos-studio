@@ -286,7 +286,7 @@ impl ChipViewerApp {
         }
     }
 
-    fn poll_loading(&mut self) {
+    fn poll_loading(&mut self, render_state: Option<&egui_wgpu::RenderState>) {
         let next_state = match &mut self.state {
             ViewerState::Loading(loading) => match loading.receiver.try_recv() {
                 Ok(Ok(prepared)) => {
@@ -315,9 +315,13 @@ impl ChipViewerApp {
                         loading.target_format,
                         loading.render_mode,
                     );
-                    loaded.configure_domain(loading.edit_domain);
-                    loaded.readonly_while_running = loading.readonly_while_running;
-                    loaded.configure_timing_feature_dir(loading.sta_feature_dir.take());
+                    if let Some((gpu, state)) = loaded.gpu_canvas.as_mut().zip(render_state) {
+                        let limits = state.device.limits();
+                        gpu.instance_buffer_limit =
+                            u64::from(limits.max_storage_buffer_binding_size)
+                                .min(limits.max_buffer_size) as usize;
+                    }
+                    loaded.attach_timing_feature_dir(loading.sta_feature_dir.clone());
                     Some(ViewerState::Loaded(loaded))
                 }
                 Ok(Err(err)) => Some(ViewerState::Error(err)),

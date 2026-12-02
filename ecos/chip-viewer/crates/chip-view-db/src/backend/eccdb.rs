@@ -1,4 +1,5 @@
 use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -462,9 +463,19 @@ impl ChipViewBackend for EccdbBackend {
             .map_err(|err| anyhow::anyhow!("{err}"))
     }
     fn visit_instance_geometry(&self, bbox: Rect32, visit: &mut dyn FnMut(u16, Rect32, OwnerType)) {
+        let _ = self.try_visit_instance_geometry(bbox, &mut |layer, bounds, owner| {
+            visit(layer, bounds, owner);
+            ControlFlow::Continue(())
+        });
+    }
+    fn try_visit_instance_geometry(
+        &self,
+        bbox: Rect32,
+        visit: &mut dyn FnMut(u16, Rect32, OwnerType) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         self.instance_index
             .get_or_init(|| InstanceIndex::build(&self.file))
-            .visit(&self.file, bbox, visit);
+            .visit(&self.file, bbox, visit)
     }
     fn mapped_bytes(&self) -> GeometryMappedBytes {
         let shapes = self

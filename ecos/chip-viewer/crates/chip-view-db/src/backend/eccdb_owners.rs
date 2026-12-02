@@ -4,8 +4,6 @@ use chip_model::{GeometryNameRecord, OwnerRef, OwnerType};
 use eccdb_format::{RenderDrawingCategory, RenderOwnerPod, RenderShapePod};
 use eccdb_reader::{EccdbFile, PodTableView};
 
-use super::eccdb_catalog;
-
 #[derive(Default)]
 pub(super) struct Owners {
     pub(super) records: Vec<OwnerRef>,
@@ -108,11 +106,17 @@ pub(super) fn project_owners(
                 .map(|object| object.name_sym),
             _ => None,
         };
-        let name = sym
-            .map(|sym| eccdb_catalog::name(symbols, sym))
-            .unwrap_or_default();
-        let name_offset = projected.strings.len() as u64;
-        projected.strings.extend_from_slice(name.as_bytes());
+        let name_offset = projected.strings.len();
+        if let Some(bytes) = sym.and_then(|sym| symbols.get_bytes(sym).ok().flatten()) {
+            if std::str::from_utf8(bytes).is_ok() {
+                projected.strings.extend_from_slice(bytes);
+            } else {
+                projected
+                    .strings
+                    .extend_from_slice(String::from_utf8_lossy(bytes).as_bytes());
+            }
+        }
+        let name_size = projected.strings.len() - name_offset;
 
         let mut variants = [
             (Base, base_type),
@@ -131,13 +135,13 @@ pub(super) fn project_owners(
                 path0: row.object_index,
                 ..Default::default()
             };
-            if !name.is_empty() {
+            if name_size != 0 {
                 owner.name_id = u32::try_from(projected.names.len() + 1).unwrap_or(0);
                 projected.names.push(GeometryNameRecord {
                     owner_type: owner.owner_type,
                     owner_id: owner.owner_id,
-                    name_offset,
-                    name_size: name.len() as u32,
+                    name_offset: name_offset as u64,
+                    name_size: name_size as u32,
                     ..Default::default()
                 });
             }

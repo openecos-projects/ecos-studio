@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 
 use chip_model::{EndpointPinGeometry, OwnerType, Rect32};
 use eccdb_format::{PointPod, RectPod};
-use eccdb_reader::{EccdbFile, Orientation, PlacedGeometry};
+use eccdb_reader::{EccdbFile, MasterGeometryKind, Orientation};
 use rstar::{RTree, RTreeObject, AABB};
 
 use super::eccdb::rect;
@@ -51,10 +52,10 @@ impl InstanceIndex {
         &self,
         file: &EccdbFile,
         bbox: Rect32,
-        visit: &mut dyn FnMut(u16, Rect32, OwnerType),
-    ) {
+        visit: &mut dyn FnMut(u16, Rect32, OwnerType) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         let (Ok(instances), Ok(library)) = (file.instances(), file.lib_masters()) else {
-            return;
+            return ControlFlow::Continue(());
         };
         for entry in self
             .0
@@ -63,29 +64,25 @@ impl InstanceIndex {
             let Some(instance) = instances.records.get(entry.index) else {
                 continue;
             };
-            let Ok(geometry) = library.expand_instance(instance) else {
-                continue;
-            };
-            let pins = geometry
-                .pins
-                .into_iter()
-                .flat_map(|pin| pin.geometry)
-                .map(|shape| (shape, OwnerType::InstancePinPortShape));
-            let obs = geometry
-                .obstructions
-                .into_iter()
-                .map(|shape| (shape, OwnerType::Obs));
-            for (shape, owner) in pins.chain(obs) {
-                let Some((id, bounds)) = placed_bounds(&shape) else {
-                    continue;
-                };
-                if let Ok(layer) = u16::try_from(id) {
-                    if bbox.intersects(bounds) {
-                        visit(layer, bounds, owner);
+            // Malformed instances return an error before invoking the visitor.
+            library
+                .try_visit_instance_bounds(instance, |id, bounds, kind| {
+                    let bounds = rect(bounds);
+                    if !bbox.intersects(bounds) {
+                        return ControlFlow::Continue(());
                     }
-                }
-            }
+                    let Ok(layer) = u16::try_from(id) else {
+                        return ControlFlow::Continue(());
+                    };
+                    let owner = match kind {
+                        MasterGeometryKind::Pin => OwnerType::InstancePinPortShape,
+                        MasterGeometryKind::Obstruction => OwnerType::Obs,
+                    };
+                    visit(layer, bounds, owner)
+                })
+                .unwrap_or(ControlFlow::Continue(()))?;
         }
+        ControlFlow::Continue(())
     }
 }
 
@@ -126,6 +123,7 @@ impl EndpointIndex {
         };
         let mut index = Self::default();
         if let Ok(instances) = file.instances() {
+            index.instances = HashMap::with_capacity(instances.records.len());
             index
                 .instances
                 .extend(
@@ -139,6 +137,8 @@ impl EndpointIndex {
                 );
         }
         if let Ok(netlist) = file.netlist() {
+            index.block_pins =
+                HashMap::with_capacity(netlist.block_pins.len().min(netlist.block_terms.len()));
             for pin in netlist.block_pins.iter() {
                 let Some(term) = netlist.block_terms.get(pin.term_index as usize) else {
                     continue;
@@ -169,16 +169,15 @@ impl EndpointIndex {
         let library = file.lib_masters().ok()?;
         instance_bounds(library, instance)?;
         let symbols = file.symbols().ok()?;
-        Some(
-            instance_pin_geometry(library, instance, symbols, pin_name)
-                .into_iter()
-                .flatten()
-                .filter_map(|shape| {
-                    let (layer, bbox) = placed_bounds(&shape)?;
-                    Some((layer.try_into().ok()?, bbox))
-                })
-                .collect(),
-        )
+        let mut rects = Vec::new();
+        if let Some(term_offset) = instance_term_offset(library, instance, symbols, pin_name) {
+            let _ = library.visit_instance_term_bounds(instance, term_offset, |layer, bbox| {
+                if let Ok(layer) = layer.try_into() {
+                    rects.push((layer, rect(bbox)));
+                }
+            });
+        }
+        Some(rects)
     }
 
     pub(super) fn resolve(
@@ -213,11 +212,20 @@ impl EndpointIndex {
                 if instance_bbox.is_none() {
                     return EndpointPinGeometry::default();
                 }
-                let pin_bbox = instance_pin_geometry(library, instance, symbols, pin_name)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|shape| placed_bounds(&shape).map(|(_, bbox)| bbox))
-                    .reduce(crate::union_rect);
+                let pin_bbox = instance_term_offset(library, instance, symbols, pin_name).and_then(
+                    |term_offset| {
+                        let mut pin_bbox = None;
+                        library
+                            .visit_instance_term_bounds(instance, term_offset, |_, bbox| {
+                                let bbox = rect(bbox);
+                                pin_bbox = Some(
+                                    pin_bbox.map_or(bbox, |bounds| crate::union_rect(bounds, bbox)),
+                                );
+                            })
+                            .ok()?;
+                        pin_bbox
+                    },
+                );
                 EndpointPinGeometry {
                     pin_bbox,
                     instance_bbox,
@@ -227,49 +235,21 @@ impl EndpointIndex {
     }
 }
 
-fn instance_pin_geometry(
+fn instance_term_offset(
     library: eccdb_reader::LibMastersView<'_>,
     instance: &eccdb_format::InstancePod,
     symbols: eccdb_reader::SymbolTableView<'_>,
     pin_name: &str,
-) -> Option<Vec<PlacedGeometry>> {
+) -> Option<u32> {
     let master = library.masters.get(instance.master_idx as usize)?;
     let terms = library
         .terms
         .subrange(master.term_first, master.term_count)
         .ok()?;
-    let term = terms
+    let offset = terms
         .iter()
         .position(|term| symbols.get(term.name_sym).ok().flatten() == Some(pin_name))?;
-    let geometry = library.expand_instance(instance).ok()?;
-    geometry.pins.into_iter().nth(term).map(|pin| pin.geometry)
-}
-
-fn placed_bounds(shape: &PlacedGeometry) -> Option<(u32, Rect32)> {
-    match shape {
-        PlacedGeometry::Rectangle(row) => Some((row.layer_id, rect(row.bbox))),
-        PlacedGeometry::Polygon {
-            layer_id, points, ..
-        } => Some((*layer_id, rect(polygon_bounds(points)?))),
-    }
-}
-
-fn polygon_bounds(points: &[PointPod]) -> Option<RectPod> {
-    let first = points.first()?;
-    Some(points[1..].iter().fold(
-        RectPod {
-            xl: first.x,
-            yl: first.y,
-            xh: first.x,
-            yh: first.y,
-        },
-        |bounds, point| RectPod {
-            xl: bounds.xl.min(point.x),
-            yl: bounds.yl.min(point.y),
-            xh: bounds.xh.max(point.x),
-            yh: bounds.yh.max(point.y),
-        },
-    ))
+    Some(offset as u32)
 }
 
 pub(super) fn visit_tech_via(

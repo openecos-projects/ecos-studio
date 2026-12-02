@@ -26,5 +26,6 @@ pub use render::{RenderLayer, RenderView};
 pub use symbols::SymbolTableView;
 pub use table::PodTableView;
 pub use transform::{
-    transform_point, transform_rect, InstanceGeometry, Orientation, PlacedGeometry, PlacedMasterPin,
+    transform_point, transform_rect, InstanceGeometry, MasterGeometryKind, Orientation,
+    PlacedGeometry, PlacedMasterPin,
 };
