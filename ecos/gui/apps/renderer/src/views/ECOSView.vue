@@ -1,10 +1,12 @@
 <template>
   <div
-    class="relative flex h-full w-full flex-col items-center justify-center overflow-hidden text-(--text-primary)"
+    class="relative flex h-full w-full flex-col items-center overflow-y-auto text-(--text-primary)"
   >
-    <div class="relative z-10 flex w-full max-w-4xl flex-col items-center px-8">
+    <div
+      class="relative z-10 my-auto flex w-full max-w-4xl shrink-0 flex-col items-center px-5 py-8 sm:px-8"
+    >
       <!-- Logo + Title -->
-      <div class="mb-10 flex items-center justify-center">
+      <div class="mb-6 flex items-center justify-center">
         <div class="relative">
           <div
             class="absolute -inset-4 rounded-full bg-(--accent-color)/10 blur-xl"
@@ -19,7 +21,7 @@
       </div>
 
       <!-- Design Tools -->
-      <div class="mb-8 w-full max-w-2xl">
+      <div class="mb-6 w-full max-w-2xl">
         <h3
           class="mb-3 px-1 text-xs font-semibold tracking-wider text-(--text-secondary) uppercase"
         >
@@ -65,79 +67,107 @@
         </div>
       </div>
 
-      <!-- Quick links -->
-      <div class="mb-8 w-full max-w-2xl">
-        <div class="grid grid-cols-2 gap-4">
+      <div class="mb-6 grid w-full max-w-2xl gap-3">
+        <section
+          aria-labelledby="environment-readiness-heading"
+          class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3"
+        >
           <div>
-            <div class="space-y-2">
-              <button
-                @click="navigateToTools"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left transition-all duration-200 hover:border-(--accent-color)"
-              >
-                <i class="ri-tools-line text-lg text-(--accent-color)"></i>
-                <span class="min-w-0 flex-1">
-                  <span class="block text-sm font-medium text-(--text-primary)"
-                    >Resource Manager</span
-                  >
-                  <span class="block truncate text-xs text-(--text-secondary)"
-                    >EDA tools and PDKs</span
-                  >
+            <h2 id="environment-readiness-heading" class="text-sm font-semibold">
+              Environment readiness
+            </h2>
+            <p
+              class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-(--text-secondary)"
+            >
+              <span v-if="pluginStore.error">Resource status unavailable</span>
+              <template v-else-if="resourcesReady || pluginStore.resources.length">
+                <span>{{ resourceCounts.installed }} installed</span>
+                <span>{{ resourceCounts.missing }} missing</span>
+                <span>{{ resourceCounts.updates }} with updates</span>
+                <span v-if="resourceCounts.attention">
+                  {{ resourceCounts.attention }} need attention
                 </span>
-                <span
-                  v-if="resourceUpdateCount > 0"
-                  class="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-400"
-                  title="Updates available"
-                >
-                  {{ resourceUpdateCount }}
-                </span>
-                <i
-                  class="ri-arrow-right-s-line text-lg text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
-                ></i>
-              </button>
-
-              <button
-                @click="handleNotReady"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left opacity-50 transition-all duration-200 hover:border-(--accent-color)"
-              >
-                <i class="ri-puzzle-line text-lg text-(--text-secondary)"></i>
-                <span class="text-sm text-(--text-primary)">IP Catalog</span>
-              </button>
-            </div>
+              </template>
+              <span v-else>Checking resources…</span>
+            </p>
           </div>
+          <button
+            type="button"
+            class="home-link flex items-center gap-2 rounded-md border border-(--border-color) px-3 py-2 text-xs font-medium"
+            @click="navigateToTools"
+          >
+            <i class="ri-tools-line" aria-hidden="true"></i>
+            Resource Manager
+            <i class="ri-arrow-right-s-line" aria-hidden="true"></i>
+          </button>
+        </section>
 
-          <div>
-            <div class="space-y-2">
-              <button
-                @click="navigateToMpcResources"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left transition-all duration-200 hover:border-(--accent-color)"
-              >
-                <i class="ri-layout-grid-line text-lg text-(--accent-color)"></i>
-                <span class="min-w-0 flex-1">
-                  <span class="block text-sm font-medium text-(--text-primary)"
-                    >MPC Resources</span
-                  >
-                  <span class="block truncate text-xs text-(--text-secondary)"
-                    >Templates and core constraints</span
-                  >
-                </span>
-                <i
-                  class="ri-arrow-right-s-line text-lg text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
-                ></i>
-              </button>
-
-              <button
-                @click="handleNotReady"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left opacity-50 transition-all duration-200 hover:border-(--accent-color)"
-              >
-                <i class="ri-bar-chart-box-line text-lg text-(--text-secondary)"></i>
-                <span class="text-sm text-(--text-primary)">Benchmarks</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <button
+          type="button"
+          @click="navigateToMpcResources"
+          class="home-link flex w-full items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left"
+        >
+          <i
+            class="ri-layout-grid-line text-lg text-(--accent-color)"
+            aria-hidden="true"
+          ></i>
+          <span class="min-w-0 flex-1">
+            <span class="block text-sm font-medium">MPC Resources</span>
+            <span class="block text-xs text-(--text-secondary)"
+              >Templates and core constraints</span
+            >
+          </span>
+          <i
+            class="ri-arrow-right-s-line text-lg text-(--text-secondary)"
+            aria-hidden="true"
+          ></i>
+        </button>
       </div>
+
+      <section
+        v-if="recentWorkspaces.length"
+        aria-labelledby="recent-workspaces-heading"
+        class="mb-6 w-full max-w-2xl"
+      >
+        <h2 id="recent-workspaces-heading" class="mb-2 px-1 text-sm font-semibold">
+          Recent projects and workspaces
+        </h2>
+        <ul
+          class="divide-y divide-(--border-color) overflow-hidden rounded-lg border border-(--border-color) bg-(--bg-secondary)"
+        >
+          <li v-for="project in recentWorkspaces" :key="project.id">
+            <button
+              type="button"
+              class="home-link flex w-full items-center gap-3 px-4 py-2 text-left"
+              :title="project.path"
+              :disabled="openingWorkspace || project.workspaceRecognized === false"
+              @click="openRecentWorkspace(project)"
+            >
+              <i class="ri-folder-line text-(--accent-color)" aria-hidden="true"></i>
+              <span class="min-w-0 flex-1 truncate text-sm font-medium">{{
+                project.name
+              }}</span>
+              <span class="text-xs text-(--text-secondary)">
+                {{
+                  project.workspaceRecognized === false
+                    ? 'Unavailable'
+                    : project.designTool === 'frontend'
+                      ? 'Frontend'
+                      : 'Backend'
+                }}
+              </span>
+              <i
+                v-if="project.workspaceRecognized !== false"
+                class="ri-arrow-right-s-line text-(--text-secondary)"
+                aria-hidden="true"
+              ></i>
+            </button>
+          </li>
+        </ul>
+      </section>
+
       <!-- ECC command line tools: install, reinstall, and uninstall -->
-      <CliInstallerCard class="mb-8 w-full max-w-2xl" />
+      <CliInstallerCard class="mb-6 w-full max-w-2xl" />
 
       <!-- Project Management entry -->
       <button
@@ -157,24 +187,38 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
+import { useWorkspace } from '@/composables/useWorkspace'
 import { usePluginStore } from '@/stores/pluginStore'
+import type { Project } from '@/types'
+import {
+  resolveProjectRouteContextForWorkspace,
+  workspaceRouteQueryFromProjectContext,
+} from '@/utils/projectManifestRegistration'
 
 const router = useRouter()
 const pluginStore = usePluginStore()
+const { currentProject, recentProjects, openProject } = useWorkspace()
+const resourcesReady = ref(false)
+const openingWorkspace = ref(false)
 
-const resourceUpdateCount = computed(
-  () =>
-    pluginStore.resources.filter((resource) => resource.status === 'update_available')
-      .length,
-)
+const recentWorkspaces = computed(() => recentProjects.value.slice(0, 3))
+const resourceCounts = computed(() => {
+  const counts = { installed: 0, missing: 0, updates: 0, attention: 0 }
+  for (const { status } of pluginStore.resources) {
+    if (status === 'installed') counts.installed += 1
+    else if (status === 'available' || status === 'missing') counts.missing += 1
+    else if (status === 'update_available') counts.updates += 1
+    else if (status === 'invalid' || status === 'error') counts.attention += 1
+  }
+  return counts
+})
 
-onMounted(() => {
-  // Home is the landing view: a silent fetch registers the push subscriptions
-  // (resources-changed / updates-detected) and feeds the update badge.
-  void pluginStore.fetchTools({ silent: true })
+onMounted(async () => {
+  await pluginStore.fetchTools({ silent: true })
+  resourcesReady.value = true
 })
 
 const navigateToECC = () => router.push('/ecc')
@@ -182,7 +226,39 @@ const navigateToFE = () => router.push('/fe')
 const navigateToProjects = () => router.push('/projects')
 const navigateToTools = () => router.push('/tools')
 const navigateToMpcResources = () => router.push('/mpc')
-const handleNotReady = () => {
-  /* placeholder */
+
+async function openRecentWorkspace(project: Project): Promise<void> {
+  if (openingWorkspace.value) return
+  openingWorkspace.value = true
+  try {
+    if (!(await openProject(project))) return
+    if (project.designTool === 'frontend') {
+      await router.push('/workspace')
+      return
+    }
+    const workspacePath = currentProject.value?.path ?? project.path
+    const projectContext = await resolveProjectRouteContextForWorkspace(workspacePath)
+    await router.push({
+      path: '/workspace/home',
+      query: workspaceRouteQueryFromProjectContext(workspacePath, projectContext),
+    })
+  } finally {
+    openingWorkspace.value = false
+  }
 }
 </script>
+
+<style scoped>
+.home-link:enabled {
+  cursor: pointer;
+}
+
+.home-link:enabled:hover {
+  background: color-mix(in srgb, var(--accent-color) 8%, var(--bg-secondary));
+}
+
+.home-link:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+</style>

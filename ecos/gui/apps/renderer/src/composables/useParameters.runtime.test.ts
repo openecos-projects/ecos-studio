@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope } from 'vue'
+import { useConfirmDialog } from './useConfirmDialog'
 
 const {
   currentProject,
@@ -213,6 +214,7 @@ describe('useParameters desktop bridge integration', () => {
   })
 
   afterEach(() => {
+    useConfirmDialog().dismissAll()
     vi.useRealTimers()
     clearFlowExecutionActiveForWorkspace('/workspace/demo')
   })
@@ -287,9 +289,6 @@ describe('useParameters desktop bridge integration', () => {
         message: ['refreshed'],
         response: 'success',
       })
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
-
     const parameters = useParameters()
     await vi.waitFor(() => {
       expect(readProjectTextFile).toHaveBeenCalledWith(
@@ -299,10 +298,14 @@ describe('useParameters desktop bridge integration', () => {
 
     parameters.config.design = 'updated_demo'
 
-    await expect(parameters.saveParameters()).resolves.toBe(true)
-    expect(confirm).toHaveBeenCalledWith(
-      'ECC detected manually modified derived configuration files. Refreshing will overwrite those edits. Continue?',
-    )
+    const { active, settle } = useConfirmDialog()
+    const save = parameters.saveParameters()
+    await vi.waitFor(() => {
+      expect(active.value?.options.message).toContain('manually modified')
+    })
+    expect(refreshConfigApi).toHaveBeenCalledOnce()
+    settle(active.value!, true)
+    await expect(save).resolves.toBe(true)
     expect(refreshConfigApi).toHaveBeenNthCalledWith(1, {
       cmd: 'refresh_config',
       data: {
@@ -318,7 +321,6 @@ describe('useParameters desktop bridge integration', () => {
         workspaceHandle: 'workspace-demo',
       },
     })
-    vi.unstubAllGlobals()
   })
 
   it('does not force a refresh when modified derived configs are rejected', async () => {
@@ -328,9 +330,6 @@ describe('useParameters desktop bridge integration', () => {
         code: 'derived_configs_modified',
       }),
     )
-    const confirm = vi.fn(() => false)
-    vi.stubGlobal('confirm', confirm)
-
     const parameters = useParameters()
     await vi.waitFor(() => {
       expect(readProjectTextFile).toHaveBeenCalledWith(
@@ -340,13 +339,15 @@ describe('useParameters desktop bridge integration', () => {
 
     parameters.config.design = 'updated_demo'
 
-    await expect(parameters.saveParameters()).resolves.toBe(false)
-    expect(confirm).toHaveBeenCalledOnce()
+    const { active, settle } = useConfirmDialog()
+    const save = parameters.saveParameters()
+    await vi.waitFor(() => expect(active.value).toBeDefined())
+    settle(active.value!, false)
+    await expect(save).resolves.toBe(false)
     expect(refreshConfigApi).toHaveBeenCalledOnce()
     expect(refreshConfigApi).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ force: true }) }),
     )
-    vi.unstubAllGlobals()
   })
 
   it('updates a managed backend Workspace through ECC without writing derived parameters', async () => {

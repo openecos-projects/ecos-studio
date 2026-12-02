@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import type { EccBackgroundOperation } from '@ecos-studio/shared'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,6 +12,7 @@ vi.mock('@/platform/desktop', () => ({
   }),
 }))
 
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import ProjectBackgroundOperationPanel from './ProjectBackgroundOperationPanel.vue'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 
@@ -41,10 +42,6 @@ describe('ProjectBackgroundOperationPanel', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     execute.mockResolvedValue({ accepted: true })
-    vi.stubGlobal(
-      'confirm',
-      vi.fn(() => true),
-    )
   })
 
   it('does not expose Runtime log inspection from the Project task strip', () => {
@@ -74,6 +71,10 @@ describe('ProjectBackgroundOperationPanel', () => {
     expect(wrapper.text()).not.toContain('Revision')
     expect(wrapper.text()).not.toContain('operation-1')
     await wrapper.get('button[aria-label="Cancel background Flow"]').trigger('click')
+    expect(execute).not.toHaveBeenCalled()
+    const { active, settle } = useConfirmDialog()
+    settle(active.value!, true)
+    await flushPromises()
     expect(execute).toHaveBeenCalledWith({
       command: 'workspace.cancel',
       payload: { operationId: 'operation-1', workspaceHandle: 'handle-1' },

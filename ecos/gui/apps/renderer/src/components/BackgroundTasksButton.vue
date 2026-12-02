@@ -196,6 +196,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { backgroundTaskIdentityLabel } from '@/components/backgroundTaskIdentity'
 import { useWorkspace } from '@/composables/useWorkspace'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
 import { useAgentShellStore } from '@/stores/agentShellStore'
@@ -211,6 +212,7 @@ import { useWorkspaceCreation } from '@/utils/workspaceNavigation'
 
 const router = useRouter()
 const store = useBackgroundOperationStore()
+const { requestConfirmation } = useConfirmDialog()
 const optimizationEpisodes = useOptimizationEpisodeStore()
 const agentShell = useAgentShellStore()
 const messageStore = useMessageStore()
@@ -422,14 +424,26 @@ async function cancel(operation: EccBackgroundOperation): Promise<void> {
   if (
     operation.cancelRequested ||
     operation.interruptibility === 'forbidden' ||
-    !confirm(
-      `Cancel the Flow running in ${taskLabel(operation.workspaceDirectory)}?\n\nThe Runtime will stop at the next supported cancellation boundary.`,
-    )
+    !(await requestConfirmation({
+      title: 'Cancel background Flow?',
+      message: `Cancel the Flow running in ${taskLabel(operation.workspaceDirectory)}? The Runtime will stop at the next supported cancellation boundary.`,
+      confirmLabel: 'Cancel Flow',
+      cancelLabel: 'Keep running',
+      tone: 'warn',
+    }))
   ) {
     return
   }
+  const current = operations.value.find(
+    (candidate) =>
+      candidate.operationId === operation.operationId &&
+      candidate.workspaceHandle === operation.workspaceHandle,
+  )
+  if (!current || current.cancelRequested || current.interruptibility === 'forbidden')
+    return
+
   try {
-    await store.cancelOperation(operation)
+    await store.cancelOperation(current)
   } catch (error) {
     notifications.addNotification({
       key: `background-cancel:${operation.operationId}`,
