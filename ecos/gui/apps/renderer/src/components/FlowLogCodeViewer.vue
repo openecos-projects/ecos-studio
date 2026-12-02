@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type * as Monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from '@/i18n'
 import { useThemeStore } from '@/stores/themeStore'
 import {
   computeFlowLogContextMenuStyle,
@@ -27,16 +28,26 @@ const props = withDefaults(
     missing?: boolean
     loading?: boolean
     ariaLabel?: string
+    startAtTop?: boolean
   }>(),
   {
     channelKey: 'flow-step-log',
     live: false,
     missing: false,
     loading: false,
-    ariaLabel: 'Flow step log',
   },
 )
 
+const { t } = useI18n()
+const ariaLabel = computed(() => props.ariaLabel ?? t('flowLogStepLabel'))
+const fallback = ref<HTMLElement | null>(null)
+const fallbackFind = ref<HTMLInputElement | null>(null)
+const fallbackFindOpen = ref(false)
+const fallbackQuery = ref('')
+const fallbackLine = ref<number>()
+const fallbackLines = computed(() =>
+  runtimeError.value ? presentLog(props.content) : [],
+)
 const themeStore = useThemeStore()
 const editorHost = ref<HTMLElement | null>(null)
 const flowLogContextMenuRef = ref<HTMLElement | null>(null)
@@ -54,10 +65,11 @@ const flowLogContextMenu = ref<{
 const flowLogContextMenuFeedback = ref<'copied' | 'failed' | null>(null)
 const flowLogContextMenuCopying = ref(false)
 const flowLogContextMenuCopyLabel = computed(() => {
-  if (flowLogContextMenuCopying.value) return 'Copying...'
-  if (flowLogContextMenuFeedback.value === 'copied') return 'Copied'
-  if (flowLogContextMenuFeedback.value === 'failed') return 'Copy failed'
-  return 'Copy'
+  if (flowLogContextMenuCopying.value) return t('flowLogCopyingSelection')
+  if (flowLogContextMenuFeedback.value === 'copied') return t('copied')
+  if (flowLogContextMenuFeedback.value === 'failed')
+    return t('flowLogCopySelectionFailed')
+  return t('copy')
 })
 
 let monaco: typeof Monaco | null = null
@@ -66,6 +78,8 @@ let applyTheme: ((theme: 'light' | 'dark') => void) | null = null
 let activeChannelKey = ''
 let viewerId = 0
 let viewerDisposed = false
+let pendingReveal: number | undefined
+let findPending = false
 let pendingSyncRaf: number | null = null
 let pendingTailScrollRaf: number | null = null
 let flowLogContextMenuFeedbackTimer: ReturnType<typeof setTimeout> | null = null
@@ -87,8 +101,8 @@ onMounted(async () => {
       model: null,
       readOnly: true,
       domReadOnly: true,
-      readOnlyMessage: { value: 'Flow log output is read-only.' },
-      ariaLabel: props.ariaLabel,
+      readOnlyMessage: { value: t('flowLogReadOnly') },
+      ariaLabel: ariaLabel.value,
       automaticLayout: true,
       wordWrap: 'on',
       wrappingIndent: 'same',
@@ -131,6 +145,16 @@ onMounted(async () => {
   } finally {
     runtimeLoading.value = false
   }
+  await nextTick()
+  if (viewerDisposed) return
+  if (pendingReveal !== undefined) {
+    revealLine(pendingReveal)
+    pendingReveal = undefined
+  }
+  if (findPending) {
+    openFind()
+    findPending = false
+  }
 })
 
 watch(
@@ -169,6 +193,61 @@ onBeforeUnmount(() => {
   models.clear()
   monaco = null
 })
+
+function revealLine(lineNumber: number): void {
+  if (runtimeLoading.value) {
+    pendingReveal = lineNumber
+    return
+  }
+  if (editor && !runtimeError.value) {
+    cancelPendingAnimationFrames()
+    syncActiveModel()
+    cancelPendingAnimationFrames()
+    const model = editor.getModel()
+    if (!model || lineNumber < 1 || lineNumber > model.getLineCount()) return
+    editor.setSelection({
+      startLineNumber: lineNumber,
+      endLineNumber: lineNumber,
+      startColumn: 1,
+      endColumn: model.getLineMaxColumn(lineNumber),
+    })
+    editor.revealLineInCenter(lineNumber)
+    editor.focus()
+    return
+  }
+  fallbackLine.value = lineNumber
+  fallback.value
+    ?.querySelector(`[data-line="${lineNumber}"]`)
+    ?.scrollIntoView?.({ block: 'center' })
+}
+
+function openFind(): void {
+  if (runtimeLoading.value) {
+    findPending = true
+    return
+  }
+  if (editor && !runtimeError.value) {
+    syncActiveModel()
+    editor.focus()
+    void editor.getAction('actions.find')?.run()
+  } else if (runtimeError.value) {
+    fallbackFindOpen.value = true
+    void nextTick(() => fallbackFind.value?.focus())
+  }
+}
+
+function findFallbackMatch(): void {
+  const query = fallbackQuery.value.toLowerCase()
+  if (!query) return
+  const matches = fallbackLines.value.filter((line) =>
+    line.text.toLowerCase().includes(query),
+  )
+  const next =
+    matches.find((line) => line.number > (fallbackLine.value ?? 0)) ?? matches[0]
+  if (next) revealLine(next.number)
+}
+
+defineExpose({ revealLine, openFind })
 
 function scheduleActiveModelSync(): void {
   if (pendingSyncRaf !== null) return
@@ -231,7 +310,7 @@ function syncActiveModel(): void {
     activeChannelKey = channelKey
     if (record.viewState) {
       editor.restoreViewState(record.viewState)
-    } else {
+    } else if (!props.startAtTop) {
       scheduleScrollViewerToTail()
     }
   } else if (shouldFollowTail && update.kind !== 'none') {
@@ -387,7 +466,7 @@ function onFlowLogContextMenuKeydown(event: KeyboardEvent): void {
     :aria-label="ariaLabel"
   >
     <div
-      v-show="!isViewerEmpty"
+      v-show="!isViewerEmpty && !runtimeError"
       class="flow-log-viewer-editor-wrap monaco-widget-overflow-host"
       :class="{ 'is-live': live }"
       @contextmenu="onViewerContextMenu"
@@ -404,27 +483,49 @@ function onFlowLogContextMenuKeydown(event: KeyboardEvent): void {
       <p>
         {{
           loading
-            ? 'Loading log content…'
+            ? t('flowLogReadContent')
             : missing
-              ? 'Log file not found'
-              : 'No log content yet'
+              ? t('flowLogMissing')
+              : t('flowLogNoContent')
         }}
       </p>
-      <span v-if="loading">Reading the selected step log on demand.</span>
-      <span v-else-if="missing"
-        >The selected step did not produce a readable log file.</span
-      >
-      <span v-else>Select a started step or wait for the current step to emit logs.</span>
+      <span v-if="loading">{{ t('flowLogReadingOnDemand') }}</span>
+      <span v-else-if="missing">{{ t('flowLogMissingDetail') }}</span>
+      <span v-else>{{ t('flowLogWaitingDetail') }}</span>
     </div>
 
     <div
-      v-if="runtimeError || (runtimeLoading && !isViewerEmpty)"
-      class="flow-log-overlay"
+      v-if="runtimeError && !isViewerEmpty"
+      class="flow-log-fallback"
+      @keydown.ctrl.f.prevent="openFind"
+      @keydown.meta.f.prevent="openFind"
     >
-      <i
-        :class="runtimeError ? 'ri-error-warning-line' : 'ri-loader-4-line animate-spin'"
-      ></i>
-      <span>{{ runtimeError || 'Loading log viewer...' }}</span>
+      <input
+        v-if="fallbackFindOpen"
+        ref="fallbackFind"
+        v-model="fallbackQuery"
+        type="search"
+        :aria-label="t('flowReportFind')"
+        @input="fallbackLine = undefined"
+        @keydown.enter="findFallbackMatch"
+      />
+      <ol ref="fallback" tabindex="0" :aria-label="ariaLabel">
+        <li
+          v-for="line in fallbackLines"
+          :key="line.number"
+          :data-line="line.number"
+          :class="[
+            `ecos-log-line-${line.tone}`,
+            { highlighted: fallbackLine === line.number },
+          ]"
+        >
+          {{ line.text }}
+        </li>
+      </ol>
+    </div>
+    <div v-if="runtimeLoading && !isViewerEmpty" class="flow-log-overlay">
+      <i class="ri-loader-4-line animate-spin" aria-hidden="true" />
+      <span>{{ t('flowLogViewerLoading') }}</span>
     </div>
 
     <Teleport to="body">
@@ -434,7 +535,7 @@ function onFlowLogContextMenuKeydown(event: KeyboardEvent): void {
         class="flow-log-context-menu"
         :style="flowLogContextMenu.style"
         role="menu"
-        aria-label="Selected log text actions"
+        :aria-label="t('flowLogSelectionActions')"
       >
         <button
           ref="flowLogContextMenuCopyButtonRef"
@@ -481,6 +582,32 @@ function onFlowLogContextMenuKeydown(event: KeyboardEvent): void {
   overflow: hidden;
 }
 
+.flow-log-fallback {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.flow-log-fallback ol {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 8px 8px 3.5em;
+  list-style: decimal;
+  font:
+    12px/19px ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.flow-log-fallback li {
+  min-height: 19px;
+}
+.flow-log-fallback .highlighted {
+  outline: 1px solid var(--accent-color);
+}
 .flow-log-overlay {
   position: absolute;
   inset: 0;

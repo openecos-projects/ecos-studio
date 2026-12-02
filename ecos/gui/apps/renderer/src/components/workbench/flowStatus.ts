@@ -1,3 +1,5 @@
+import { useI18n } from '@/i18n'
+
 export type FlowNodeStatus =
   | 'queued'
   | 'running'
@@ -69,20 +71,16 @@ export function flowStatusSummary(nodes: readonly FlowStatusNode[]): FlowStatusS
 }
 
 export function statusLabel(status: FlowNodeStatus): string {
-  switch (status) {
-    case 'succeeded':
-      return 'Succeeded'
-    case 'running':
-      return 'Running'
-    case 'warning':
-      return 'Completed with warnings'
-    case 'failed':
-      return 'Failed'
-    case 'skipped':
-      return 'Skipped'
-    default:
-      return 'Queued'
-  }
+  const { t } = useI18n()
+  const labels = {
+    succeeded: 'flowStepSucceeded',
+    running: 'flowStepRunning',
+    warning: 'flowStepWarning',
+    failed: 'flowStepFailed',
+    skipped: 'flowStepSkipped',
+    queued: 'flowStepQueued',
+  } as const
+  return t(labels[status])
 }
 
 export function statusIcon(status: FlowNodeStatus): string {

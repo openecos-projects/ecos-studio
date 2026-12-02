@@ -29,7 +29,7 @@ export interface FlowInsightsModuleAvailability {
   hint: string
 }
 
-export interface FlowInsightsModuleDescriptor {
+interface FlowInsightsModuleDefinition {
   id: string
   title: string
   icon: string
@@ -39,7 +39,7 @@ export interface FlowInsightsModuleDescriptor {
   ) => FlowInsightsModuleAvailability
 }
 
-export const FLOW_INSIGHT_MODULES: FlowInsightsModuleDescriptor[] = [
+export const FLOW_INSIGHT_MODULES = [
   {
     id: 'power',
     title: 'Power',
@@ -112,7 +112,16 @@ export const FLOW_INSIGHT_MODULES: FlowInsightsModuleDescriptor[] = [
       hint: context.sta ? 'Corner WNS / TNS overview' : 'Waiting for sta step',
     }),
   },
-]
+] as const satisfies readonly FlowInsightsModuleDefinition[]
+
+export type FlowInsightsModuleId = (typeof FLOW_INSIGHT_MODULES)[number]['id']
+export type FlowInsightsModuleDescriptor = FlowInsightsModuleDefinition & {
+  id: FlowInsightsModuleId
+}
+
+export function isFlowInsightsModuleId(value: unknown): value is FlowInsightsModuleId {
+  return FLOW_INSIGHT_MODULES.some(({ id }) => id === value)
+}
 
 export function resolveFlowInsightModules(
   context: FlowInsightsAvailabilityContext,

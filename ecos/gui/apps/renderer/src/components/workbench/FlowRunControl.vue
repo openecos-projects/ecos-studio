@@ -13,18 +13,29 @@
         aria-hidden="true"
       />
     </button>
+    <button
+      v-if="cancelableOperation"
+      type="button"
+      class="flow-run-stop-button"
+      :aria-label="t('flowStopLabel')"
+      :title="t('flowStopLabel')"
+      :disabled="canceling || cancelableOperation.cancelRequested"
+      @click="void stopFlow()"
+    >
+      <i class="ri-stop-fill" aria-hidden="true" />
+      {{ t('flowStop') }}
+    </button>
   </div>
 
   <Dialog
     v-model:visible="rerunConfirmationVisible"
     modal
-    :header="`Run ${runTargetLabel} again?`"
+    :header="t('flowRerunHeader', { target: runTargetLabel })"
     :style="{ width: 'min(420px, calc(100vw - 32px))' }"
     :draggable="false"
   >
     <p class="flow-run-dialog-copy">
-      {{ runTargetLabel }} has already finished. Running it again will replace its current
-      execution results.
+      {{ t('flowRerunMessage', { target: runTargetLabel }) }}
     </p>
     <div class="flow-run-dialog-actions">
       <button
@@ -32,22 +43,24 @@
         class="flow-run-dialog-button"
         @click="rerunConfirmationVisible = false"
       >
-        Cancel
+        {{ t('cancel') }}
       </button>
       <button
         type="button"
         class="flow-run-dialog-button is-primary"
         @click="confirmRerun"
       >
-        Run again
+        {{ t('flowRerunConfirm') }}
       </button>
     </div>
   </Dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
+import { normalizeLocalPath } from '@ecos-studio/shared'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { StateEnum } from '@/api/type'
 import { useCurrentStage } from '@/composables/useCurrentStage'
 import { useFlowRunner } from '@/composables/useFlowRunner'
@@ -81,6 +94,47 @@ const {
 } = useWorkspace()
 const optimizationEpisodes = useOptimizationEpisodeStore()
 const { t } = useI18n()
+const backgroundOperations = useBackgroundOperationStore()
+const canceling = ref(false)
+const cancelableOperation = computed(() => {
+  // The session's workspaceId is the ECC runtime handle. workspace.cancel requires
+  // both a non-empty operationId and workspaceHandle, so ignore handleless records.
+  const handle = workspaceSession.value.workspaceId?.trim() ?? ''
+  const directory = normalizeLocalPath(currentProject.value?.path ?? '')
+  const active = backgroundOperations.operations.filter(
+    ({ state, workspaceHandle, operationId }) =>
+      (state === 'running' || state === 'queued') &&
+      Boolean(workspaceHandle?.trim()) &&
+      Boolean(operationId?.trim()),
+  )
+  const candidates = handle
+    ? active.filter((operation) => operation.workspaceHandle?.trim() === handle)
+    : active.filter(
+        (operation) =>
+          Boolean(directory) &&
+          normalizeLocalPath(operation.workspaceDirectory) === directory,
+      )
+  return candidates.find((operation) => operation.interruptibility !== 'forbidden')
+})
+
+async function stopFlow(): Promise<void> {
+  const operation = cancelableOperation.value
+  if (!operation || operation.cancelRequested || canceling.value) return
+  canceling.value = true
+  try {
+    await backgroundOperations.cancelOperation(operation)
+  } catch (error) {
+    showToast({
+      severity: 'error',
+      summary: t('flowStopFailed'),
+      detail: error instanceof Error ? error.message : String(error),
+      life: 6000,
+    })
+  } finally {
+    canceling.value = false
+  }
+}
+
 const viewer = useChipViewerBridge(() => currentProject.value?.path)
 const chipViewerSaving = viewer.saving
 const latestRuntimeEvent = computed(
@@ -108,7 +162,7 @@ const flowRunControlDisabled = computed(
 const targetStep = computed(() => props.step ?? currentStage.value)
 const isHomeStage = computed(() => !props.step && currentStage.value === 'home')
 const runTargetLabel = computed(
-  () => props.step ?? (isHomeStage.value ? 'the full flow' : 'this step'),
+  () => props.step ?? t(isHomeStage.value ? 'flowRerunFullFlow' : 'flowRerunThisStep'),
 )
 const runButtonLabel = computed(() =>
   parentRunGuarded.value
@@ -141,9 +195,40 @@ const needsRerunConfirmation = computed(() =>
   isHomeStage.value ? hasFinishedFlow.value : hasFinishedStep.value,
 )
 
+const runTarget = computed(() => ({
+  workspacePath: currentProject.value?.path,
+  sessionId: workspaceSession.value.sessionId,
+  step: targetStep.value,
+  fullFlow: isHomeStage.value,
+}))
+type RunTarget = typeof runTarget.value
+const rerunTarget = ref<RunTarget | null>(null)
+
+function isCurrentRunTarget(target: RunTarget): boolean {
+  const current = runTarget.value
+  return (
+    target.workspacePath === current.workspacePath &&
+    target.sessionId === current.sessionId &&
+    target.step === current.step &&
+    target.fullFlow === current.fullFlow
+  )
+}
+
+watch(
+  runTarget,
+  () => {
+    if (rerunTarget.value && !isCurrentRunTarget(rerunTarget.value)) {
+      rerunConfirmationVisible.value = false
+      rerunTarget.value = null
+    }
+  },
+  { flush: 'sync' },
+)
+
 async function handleRunRequest(): Promise<void> {
   if (flowRunControlDisabled.value) return
   if (needsRerunConfirmation.value) {
+    rerunTarget.value = runTarget.value
     rerunConfirmationVisible.value = true
     return
   }
@@ -151,26 +236,25 @@ async function handleRunRequest(): Promise<void> {
 }
 
 async function confirmRerun(): Promise<void> {
+  const target = rerunTarget.value
+  const visible = rerunConfirmationVisible.value
   rerunConfirmationVisible.value = false
-  await executeRun(true)
+  rerunTarget.value = null
+  if (visible && target && isCurrentRunTarget(target)) await executeRun(true, target)
 }
 
-async function executeRun(rerun: boolean): Promise<void> {
+async function executeRun(rerun: boolean, target = runTarget.value): Promise<void> {
   if (flowRunControlDisabled.value) return
 
-  if (!(await ensureApiReady())) {
-    await refreshFlowStages()
-    return
-  }
-
   preparingRerun.value = true
-  const workspacePath = currentProject.value?.path
-  const sessionId = workspaceSession.value.sessionId
-  const step = targetStep.value
-  const fullFlow = isHomeStage.value
+  const { step, fullFlow } = target
   try {
+    if (!(await ensureApiReady())) {
+      if (isCurrentRunTarget(target)) await refreshFlowStages()
+      return
+    }
     await viewer.whenHydrated()
-    if (workspacePath !== currentProject.value?.path || !canRunWithViewer()) return
+    if (!isCurrentRunTarget(target) || !canRunWithViewer()) return
 
     const eventBeforeStart = latestRuntimeEvent.value
     const result = fullFlow
@@ -178,15 +262,14 @@ async function executeRun(rerun: boolean): Promise<void> {
       : await runFlow({
           rerun,
           resetDependents: rerun,
-          ...(props.step ? { step: props.step } : {}),
+          ...(props.step ? { step } : {}),
         })
     const started = fullFlow
       ? result?.state === 'queued' || result?.state === 'running'
       : result?.state === StateEnum.Ongoing
     if (
       !started ||
-      workspacePath !== currentProject.value?.path ||
-      sessionId !== workspaceSession.value.sessionId ||
+      !isCurrentRunTarget(target) ||
       eventBeforeStart !== latestRuntimeEvent.value
     )
       return
@@ -219,10 +302,17 @@ function canRunWithViewer(): boolean {
 
 <style scoped>
 .flow-run-control {
-  display: flex;
+  display: inline-flex;
+  gap: 4px;
+}
+.flow-run-control .flow-run-stop-button {
+  width: auto;
+  padding-inline: 6px;
+  color: var(--danger-color);
 }
 
-.flow-run-icon-button {
+.flow-run-icon-button,
+.flow-run-stop-button {
   align-items: center;
   background: transparent;
   border: 1px solid var(--border-color);
@@ -236,7 +326,8 @@ function canRunWithViewer(): boolean {
   width: 25px;
 }
 
-.flow-run-icon-button:hover:not(:disabled) {
+.flow-run-icon-button:hover:not(:disabled),
+.flow-run-stop-button:hover:not(:disabled) {
   border-color: var(--accent-color);
   color: var(--accent-color);
 }
@@ -252,7 +343,8 @@ function canRunWithViewer(): boolean {
   opacity: 0.85;
 }
 
-.flow-run-icon-button:disabled {
+.flow-run-icon-button:disabled,
+.flow-run-stop-button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }

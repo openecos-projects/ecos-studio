@@ -7,10 +7,10 @@ export interface PresentedLogLine {
 }
 
 const ERROR_PATTERN =
-  /(?:%Error(?:-[A-Za-z0-9_]+)?\b|\b(?:error|fatal(?: error)?)\s*(?::|\bat\b)|^\s*(?:\[[^\]]+\]\s*)*ERROR\b|\b(?:failed|failure|mismatch|timeout|timed out|bad trap|aborted)\b|\b(?:cannot|can't)\s+(?:open|load|find|read|build|compile|link|execute)\b|\bnot found\b|\bmissing (?:file|image|symbol|reference)\b|\b[1-9]\d*\s+(?:errors?|failures?|mismatches?)\b|\b(?:errors?|failures?|mismatches?)\s*[:=]\s*[1-9]\d*\b|\b(?:exit(?:ed)? with (?:code|status)|return code)\s+[1-9]\d*\b)/i
+  /(?:%Error(?:-[A-Za-z0-9_]+)?\b|^\s*(?:\[[^\]]+\]\s*)*\[(?:error|fatal)\]|\b(?:error|fatal(?: error)?)\s*(?::|\bat\b)|^\s*(?:\[[^\]]+\]\s*)*ERROR\b|\b(?:failed|failure|mismatch|timeout|timed out|bad trap|aborted)\b|\b(?:cannot|can't)\s+(?:open|load|find|read|build|compile|link|execute)\b|\bnot found\b|\bmissing (?:file|image|symbol|reference)\b|\b[1-9]\d*\s+(?:errors?|failures?|mismatches?)\b|\b(?:errors?|failures?|mismatches?)\s*[:=]\s*[1-9]\d*\b|\b(?:exit(?:ed)? with (?:code|status)|return code)\s+[1-9]\d*\b)/i
 
 const WARNING_PATTERN =
-  /(?:%Warning(?:-[A-Za-z0-9_]+)?\b|\bwarning\s*:|^\s*(?:\[[^\]]+\]\s*)*WARN(?:ING)?\b|\b[1-9]\d*\s+warnings?\b|\bwarnings?\s*[:=]\s*[1-9]\d*\b)/i
+  /(?:%Warning(?:-[A-Za-z0-9_]+)?\b|^\s*(?:\[[^\]]+\]\s*)*\[warn(?:ing)?\]|\bwarning\s*:|^\s*(?:\[[^\]]+\]\s*)*WARN(?:ING)?\b|\b[1-9]\d*\s+warnings?\b|\bwarnings?\s*[:=]\s*[1-9]\d*\b)/i
 
 const SUCCESS_PATTERN =
   /(?:\b(?:pass|passed|success|successful|successfully|completed|finished|good trap)\b|\[(?:pass|passed|success|ok)\]|\b(?:no|0)\s+(?:errors?|failures?|mismatches?)\b|\b(?:errors?|failures?|mismatches?)\s*[:=]\s*0\b|\b0\s+failed\b|\bfailed\s*[:=]\s*0\b)/i

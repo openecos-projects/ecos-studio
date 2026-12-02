@@ -7,6 +7,7 @@ import AgentModelSettingsMenu from '@/components/AgentModelSettingsMenu.vue'
 import AgentProfileManagerDialog from '@/components/AgentProfileManagerDialog.vue'
 import type { DesktopModelProfileState } from '@ecos-studio/shared'
 import en from './en'
+import zhCN from './zh-CN'
 import { useI18n } from './index'
 
 const cjk = /\p{Script=Han}/u
@@ -38,6 +39,10 @@ describe('renderer localization', () => {
     const { locale } = useI18n()
     expect(locale.value).toBe('en')
     expect(Object.values(en).filter((message) => cjk.test(message))).toEqual([])
+  })
+
+  it('keeps catalog keys identical across locales', () => {
+    expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort())
   })
 
   it('reactively interpolates messages and keeps document and storage in sync', () => {

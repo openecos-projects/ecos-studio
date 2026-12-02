@@ -11,8 +11,12 @@
         type="button"
         class="step-state"
         :class="`is-${step.status}`"
-        :title="`${statusLabel(step.status)} — run ${step.label}`"
-        :aria-label="`${statusLabel(step.status)} — run ${step.label}`"
+        :title="
+          t('flowStepRunStatus', { status: statusLabel(step.status), step: step.label })
+        "
+        :aria-label="
+          t('flowStepRunStatus', { status: statusLabel(step.status), step: step.label })
+        "
         :disabled="step.status === 'running'"
         @click="$emit('run', step)"
       >
@@ -26,11 +30,11 @@
       </button>
       <dl>
         <div>
-          <dt>Time</dt>
+          <dt>{{ t('flowStepTime') }}</dt>
           <dd>{{ step.runtime || '--' }}</dd>
         </div>
         <div>
-          <dt>Peak</dt>
+          <dt>{{ t('flowStepPeak') }}</dt>
           <dd>{{ formatPeakMemory(step.peakMemoryMb) }}</dd>
         </div>
       </dl>
@@ -41,23 +45,34 @@
       :disabled="!layoutAvailable"
       :aria-label="
         macroPlacementSourceAvailable
-          ? 'Place macros from preFloorplan layout'
-          : `Open ${step.label} layout`
+          ? t('flowStepPlaceMacrosLabel')
+          : t('flowStepOpenNamedLayout', { step: step.label })
       "
       :title="layoutTitle"
       @click="$emit('layout', step)"
     >
-      <img v-if="ownLayout?.url" :src="ownLayout.url" :alt="`${step.label} layout`" />
+      <img
+        v-if="ownLayout?.url"
+        :src="ownLayout.url"
+        :alt="t('flowStepLayoutImage', { step: step.label })"
+      />
       <span v-else-if="ownLayout"
-        ><i class="ri-cpu-line" aria-hidden="true" /> Open layout</span
+        ><i class="ri-cpu-line" aria-hidden="true" /> {{ t('flowStepOpenLayout') }}</span
       >
       <span v-else-if="macroPlacementSourceAvailable"
-        ><i class="ri-drag-move-2-line" aria-hidden="true" /> Place macros</span
+        ><i class="ri-drag-move-2-line" aria-hidden="true" />
+        {{ t('flowStepPlaceMacros') }}</span
       >
-      <span v-else><i class="ri-image-2-line" aria-hidden="true" /> No layout</span>
+      <span v-else
+        ><i class="ri-image-2-line" aria-hidden="true" />
+        {{ t('flowStepNoLayout') }}</span
+      >
     </button>
     <div class="step-checks">
-      <span :class="`check-${step.checkState}`" :title="`Checklist: ${step.checkState}`">
+      <span
+        :class="`check-${step.checkState}`"
+        :title="t('flowStepChecklistState', { state: checkStateLabel })"
+      >
         <i
           :class="
             step.checkState === 'passed'
@@ -68,26 +83,49 @@
           "
           aria-hidden="true"
         />
-        {{ step.checkState }}
+        {{ checkStateLabel }}
       </span>
       <button
         type="button"
-        :aria-label="`${step.label} checklist details`"
+        :aria-label="t('flowStepChecklistDetails', { step: step.label })"
         @click="$emit('checklist', step)"
       >
-        Details
+        {{ t('details') }}
       </button>
     </div>
     <footer>
       <button
         type="button"
-        :aria-label="`${step.label} reports`"
+        :aria-label="t('flowStepReportsLabel', { step: step.label })"
         @click="$emit('reports', step)"
       >
-        Reports
+        {{ t('flowStepReports') }}
       </button>
-      <button type="button" :aria-label="`${step.label} log`" @click="$emit('log', step)">
-        Log
+      <button
+        type="button"
+        :aria-label="t('flowStepLogLabel', { step: step.label })"
+        @click="$emit('log', step)"
+      >
+        {{ t('flowStepLog') }}
+      </button>
+      <button
+        v-if="configurable"
+        type="button"
+        :aria-label="t('flowConfigureStep', { step: step.label })"
+        :title="t('flowConfigureStep', { step: step.label })"
+        @click="$emit('configure', step)"
+      >
+        <i class="ri-settings-3-line" aria-hidden="true" />
+      </button>
+      <button
+        v-if="isForkableFlowStep(step)"
+        type="button"
+        :disabled="!hasNextStep || step.status !== 'succeeded'"
+        :aria-label="t('flowForkStep', { step: step.label })"
+        :title="t('flowForkStep', { step: step.label })"
+        @click="$emit('fork', step)"
+      >
+        <i class="ri-git-branch-line" aria-hidden="true" />
       </button>
     </footer>
   </article>
@@ -95,6 +133,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { isForkableFlowStep } from '@/composables/useStepForkAction'
+import { useI18n } from '@/i18n'
 import {
   formatPeakMemory,
   statusIcon,
@@ -103,14 +143,29 @@ import {
 import type { DashboardFlowStep } from './flowDashboardData'
 import { isUsableLayoutThumbnail } from './layoutThumbnail'
 
-const props = defineProps<{ step: DashboardFlowStep }>()
+const props = defineProps<{
+  step: DashboardFlowStep
+  hasNextStep?: boolean
+  configurable?: boolean
+}>()
+const { t } = useI18n()
 defineEmits<{
   run: [step: DashboardFlowStep]
   layout: [step: DashboardFlowStep]
   checklist: [step: DashboardFlowStep]
   reports: [step: DashboardFlowStep]
   log: [step: DashboardFlowStep]
+  configure: [step: DashboardFlowStep]
+  fork: [step: DashboardFlowStep]
 }>()
+
+const checkLabels = {
+  passed: 'flowStepCheckPassed',
+  blocked: 'flowStepCheckBlocked',
+  warning: 'flowStepCheckWarning',
+  unavailable: 'flowStepCheckUnavailable',
+} as const
+const checkStateLabel = computed(() => t(checkLabels[props.step.checkState]))
 
 const ownLayout = computed(() =>
   isUsableLayoutThumbnail(props.step.thumbnail) ? props.step.thumbnail : null,
@@ -125,9 +180,12 @@ const layoutAvailable = computed(
 )
 const layoutTitle = computed(() => {
   if (macroPlacementSourceAvailable.value) {
-    return 'Open the preFloorplan layout to place macros'
+    return t('flowStepPlaceMacrosTitle')
   }
-  return props.step.thumbnail?.reason ?? `Open ${props.step.label} in Chip Viewer`
+  return (
+    props.step.thumbnail?.reason ??
+    t('flowStepOpenChipViewer', { step: props.step.label })
+  )
 })
 </script>
 

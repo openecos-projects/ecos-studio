@@ -1,3 +1,4 @@
+import zhCN from '@/i18n/zh-CN'
 import { describe, expect, it } from 'vitest'
 import { checklistBadgeTone, parseChecklistEvidence } from './checklistEvidenceFormat'
 
@@ -68,5 +69,28 @@ describe('checklistBadgeTone', () => {
     ['unavailable', false, 'neutral'],
   ])('uses %s and its blocked flag (%s) to select %s', (state, blocked, tone) => {
     expect(checklistBadgeTone(state, blocked)).toBe(tone)
+  })
+})
+
+it('translates preview values and the raw JSON fallback', () => {
+  const preview = parseChecklistEvidence(
+    JSON.stringify({
+      enabled: true,
+      disabled: false,
+      notes: [],
+      ...Object.fromEntries(
+        Array.from({ length: 200 }, (_, index) => [`field_${index}`, index]),
+      ),
+    }),
+    (key) => zhCN[key],
+  )
+  expect(preview).toMatchObject({
+    kind: 'object',
+    rows: expect.arrayContaining([
+      { label: 'Enabled', value: { kind: 'text', text: '是' } },
+      { label: 'Disabled', value: { kind: 'text', text: '否' } },
+      { label: 'Notes', value: { kind: 'text', text: '无条目' } },
+      { label: '更多', value: { kind: 'text', text: '查看原始 JSON' } },
+    ]),
   })
 })
