@@ -1900,12 +1900,39 @@ fn object_visibility_default_matches_startup_drawing_data() {
             DrawingCategory::InstanceStdCell,
             DrawingCategory::InstanceFiller,
             DrawingCategory::Halo,
+            DrawingCategory::NetSignal,
+            DrawingCategory::NetClock,
+            DrawingCategory::NetOther,
             DrawingCategory::Placement,
             DrawingCategory::Boundaries,
             DrawingCategory::Fill,
+            DrawingCategory::PdnPower,
+            DrawingCategory::PdnGround,
         ]
     );
     assert!(!visibility.is_all_visible());
+}
+
+#[test]
+fn default_object_visibility_allows_view_tiles_until_a_category_is_hidden() {
+    let default = ObjectVisibility::default();
+    assert!(default.allows_view_tiles());
+    assert!(!ObjectVisibility {
+        net_signal: false,
+        ..default
+    }
+    .allows_view_tiles());
+    let mut without_std_cells = default;
+    without_std_cells.instances.stdcell = false;
+    assert!(!without_std_cells.allows_view_tiles());
+
+    let mut visibility = default;
+    visibility.set_category_visible(DrawingCategory::Vias, true);
+    assert!(visibility.allows_view_tiles());
+    visibility.set_category_visible(DrawingCategory::Vias, false);
+    assert!(!visibility.allows_view_tiles());
+    visibility.set_category_visible(DrawingCategory::Vias, true);
+    assert!(visibility.allows_view_tiles());
 }
 
 #[test]
@@ -2622,6 +2649,8 @@ fn unrouted_net_guides_reuse_net_category_visibility_without_layer_filters() {
     };
     let mut visibility = ObjectVisibility::default();
 
+    assert!(unrouted_net_guide_is_visible(&guide, visibility, viewport));
+    visibility.set_category_visible(DrawingCategory::NetClock, false);
     assert!(!unrouted_net_guide_is_visible(&guide, visibility, viewport));
 
     visibility.set_category_visible(DrawingCategory::NetClock, true);
@@ -3659,6 +3688,24 @@ fn edit_result_action_reloads_for_accepted_adjusted_and_conflict() {
 }
 
 #[test]
+fn edit_result_action_skips_reload_only_for_local_staging_rectangles() {
+    for status in [
+        GeometryEditStatus::Accepted,
+        GeometryEditStatus::AdjustedAccepted,
+    ] {
+        let mut result = edit_result(status);
+        result.shape_id = 0;
+        assert!(edit_result_action(&result).reload_snapshot);
+
+        result.staging_revision = Some(1);
+        assert!(!edit_result_action(&result).reload_snapshot);
+
+        result.shape_id = 7;
+        assert!(edit_result_action(&result).reload_snapshot);
+    }
+}
+
+#[test]
 fn edit_result_action_does_not_reload_for_rejected() {
     let rejected = edit_result_action(&edit_result(GeometryEditStatus::Rejected));
 
@@ -3887,7 +3934,7 @@ pub(super) fn write_empty_snapshot(path: &Path, include_delta: bool) {
     write_manifest(path, include_delta);
 }
 
-fn close_test_loaded_viewer(test_name: &str) -> (PathBuf, LoadedViewer) {
+pub(super) fn close_test_loaded_viewer(test_name: &str) -> (PathBuf, LoadedViewer) {
     let dir = temp_snapshot_dir(test_name);
     write_empty_snapshot(&dir, false);
     let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
@@ -4262,7 +4309,7 @@ fn accepted_staged_macro_edit_updates_local_staging_rect() {
     assert_eq!(command.requested_bbox, moved);
     assert_eq!(command_json["placement_status"], "placed");
 
-    loaded.finish_macro_edit_result(&GeometryEditResult {
+    let result = GeometryEditResult {
         command_id: 1,
         shape_id: 0,
         new_version: 0,
@@ -4271,9 +4318,18 @@ fn accepted_staged_macro_edit_updates_local_staging_rect() {
         status: GeometryEditStatus::Accepted,
         committed_bbox: moved,
         message: None,
-        geometry_manifest_path: None,
-    });
+        geometry_manifest_path: Some(dir.join("geometry.manifest").to_string_lossy().into_owned()),
+    };
+    let source_db = Arc::clone(&loaded.db);
+    let result_path = &loaded.pending_edit.as_ref().unwrap().result_path;
+    fs::write(result_path, serde_json::to_vec(&result).unwrap()).unwrap();
 
+    loaded.poll_edit_result();
+
+    assert!(loaded.pending_reload.is_none());
+    assert!(loaded.pending_edit.is_none());
+    assert!(loaded.session_dirty);
+    assert!(Arc::ptr_eq(&source_db, &loaded.db));
     let staging = loaded.macro_staging.as_ref().expect("macro staging");
     let staged = &staging.staged[0];
     assert_eq!(staged.rect, moved);

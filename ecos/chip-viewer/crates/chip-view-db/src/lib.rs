@@ -612,6 +612,16 @@ impl LayerShapeIndex {
         layer_ids: &[u16],
         point: Point32,
     ) -> Option<ShapeId> {
+        self.pick_top_shape_where(shapes, layer_ids, point, |_| true)
+    }
+
+    fn pick_top_shape_where(
+        &self,
+        shapes: &[ShapeRecord],
+        layer_ids: &[u16],
+        point: Point32,
+        mut predicate: impl FnMut(&ShapeRecord) -> bool,
+    ) -> Option<ShapeId> {
         layer_ids
             .iter()
             .flat_map(|layer_id| {
@@ -622,6 +632,7 @@ impl LayerShapeIndex {
                 shape.state == ShapeState::Alive as u8
                     && is_pickable_shape_kind(shape.kind)
                     && rect_contains_point(shape.bbox, point)
+                    && predicate(shape)
             })
             .max()
             .map(|index| shapes[index].id)
@@ -2602,6 +2613,17 @@ impl ChipViewDb {
             .pick_top_shape(self.snapshot.shapes(), layer_ids, point)
     }
 
+    /// Picks the last matching shape in snapshot record order at the given point.
+    pub fn pick_top_shape_where(
+        &self,
+        layer_ids: &[u16],
+        point: Point32,
+        predicate: impl FnMut(&ShapeRecord) -> bool,
+    ) -> Option<ShapeId> {
+        self.layer_index
+            .pick_top_shape_where(self.snapshot.shapes(), layer_ids, point, predicate)
+    }
+
     pub fn owner_name(&self, owner: &OwnerRef) -> Option<&str> {
         self.name_index()
             .name_for_owner(owner.owner_type, owner.owner_id)
@@ -3351,6 +3373,23 @@ mod tests {
         );
         assert_eq!(
             index.pick_top_rect(&shapes, &[3], Point32 { x: 25, y: 5 }),
+            None
+        );
+    }
+
+    #[test]
+    fn layer_shape_index_picks_under_filtered_shape() {
+        let shapes = [shape(40, 3), shape(10, 3)];
+        let index = LayerShapeIndex::from_shapes(&shapes);
+        let point = Point32 { x: 5, y: 5 };
+
+        assert_eq!(index.pick_top_shape(&shapes, &[3], point), Some(10));
+        assert_eq!(
+            index.pick_top_shape_where(&shapes, &[3], point, |shape| shape.id == 40),
+            Some(40)
+        );
+        assert_eq!(
+            index.pick_top_shape_where(&shapes, &[3], point, |_| false),
             None
         );
     }
