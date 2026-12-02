@@ -73,7 +73,7 @@ impl GpuTileWorker {
                     let shape_ids = db.query_layers_intersect(&request.layer_ids, request.bbox);
                     let mut instances = Vec::with_capacity(shape_ids.len());
                     let mut labels = Vec::new();
-                    let mut counts = [[0; 32]; 2];
+                    let mut counts = BTreeMap::new();
                     for (index, shape_id) in shape_ids.into_iter().enumerate() {
                         if index % 4096 == 0 && !is_current() {
                             break;
@@ -93,16 +93,11 @@ impl GpuTileWorker {
                         let owner_category = owner.and_then(|owner| {
                             owner_cache.get(request.key.geometry_epoch, &db, owner)
                         });
-                        if shape_uses_layer_visibility(shape, owner_type)
-                            && !request.layers.is_layer_visible(shape.layer_id)
-                        {
-                            continue;
-                        }
-                        let Some(style) =
-                            visible_style_for_shape_fast(shape, owner, owner_type, &request.layers)
-                        else {
+                        let Some(base_style) = request.layers.get_style(shape.layer_id) else {
                             continue;
                         };
+                        let style = style_for_shape(*base_style, owner);
+                        let layer_slot = request.layers.gpu_slot(shape.layer_id);
                         let geometry = db.shape_geometry(shape);
                         let category = owner_category.map_or(
                             crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
@@ -112,7 +107,8 @@ impl GpuTileWorker {
                             .is_some_and(|owner_type| is_context_owner_type(owner_type as u8));
                         // Avoid OwnerNameIndex lookups for shapes whose geometry or owner type
                         // cannot produce a label (vias, rows, fills, blockages, lines, points).
-                        if matches!(geometry, ShapeGeometry::Rect(_))
+                        if request.key.zoom_tier != 0
+                            && matches!(geometry, ShapeGeometry::Rect(_))
                             && owner
                                 .zip(owner_type)
                                 .and_then(|(owner, owner_type)| shape_label_kind(owner_type, owner))
@@ -126,15 +122,19 @@ impl GpuTileWorker {
                             ) {
                                 label.category = category;
                                 label.context_only = context_only;
+                                label.layer_slot = layer_slot;
                                 labels.push(label);
                             }
                         }
-                        counts[usize::from(context_only)][usize::from(category)] += 1;
+                        *counts
+                            .entry((layer_slot, category, context_only))
+                            .or_default() += 1;
                         instances.push(crate::canvas_gpu::pack_gpu_instance(
                             geometry,
                             style,
                             category,
                             context_only,
+                            layer_slot,
                         ));
                     }
                     if !is_current() {
@@ -151,7 +151,7 @@ impl GpuTileWorker {
                     let data = Arc::new(GpuTileData {
                         instances,
                         labels,
-                        category_counts: counts,
+                        visibility_counts: counts,
                         byte_size,
                     });
                     if outgoing.send((request.key, data)).is_err() {
@@ -172,7 +172,7 @@ impl GpuTileWorker {
     }
 
     pub(super) fn set_view_state(&mut self, epoch: u64, layers: u64) {
-        // Object and zoom visibility are applied by the GPU; only geometry and layer changes invalidate jobs.
+        // Object and zoom visibility are applied by the GPU; only geometry and overflow visibility changes invalidate jobs.
         self.active_epoch.store(epoch, Ordering::Relaxed);
         self.active_layers.store(layers, Ordering::Relaxed);
         self.pending
@@ -204,7 +204,7 @@ impl GpuTileWorker {
         &mut self,
         key: crate::canvas_gpu::GpuBufferKey,
         bbox: Rect32,
-        layer_ids: &[LayerId],
+        layer_ui: &[LayerUiState],
         layers: &LayerRenderIndex,
     ) -> Result<(), &'static str> {
         if self.pending.contains(&key) {
@@ -213,7 +213,7 @@ impl GpuTileWorker {
         let request = TileRequest {
             key,
             bbox,
-            layer_ids: layer_ids.to_vec(),
+            layer_ids: gpu_layers::GpuLayerVisibility::query_ids(layer_ui),
             layers: layers.clone(),
         };
         match self.requests.try_send(request) {

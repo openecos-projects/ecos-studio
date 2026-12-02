@@ -48,12 +48,13 @@ struct GpuCachedLabel {
     kind: ShapeLabelKind,
     category: u8,
     context_only: bool,
+    layer_slot: u8,
 }
 
 struct GpuTileData {
     instances: std::sync::Arc<Vec<crate::canvas_gpu::GpuShapeInstance>>,
     labels: Vec<GpuCachedLabel>,
-    category_counts: [[usize; 32]; 2],
+    visibility_counts: BTreeMap<(u8, u8, bool), usize>,
     byte_size: usize,
 }
 
@@ -62,21 +63,13 @@ impl GpuTileData {
         self.byte_size
     }
 
-    fn visible_count(&self, visibility_mask: u32, show_context: bool) -> usize {
-        (0..32)
-            .filter(|&category| {
-                category == crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY
-                    || visibility_mask & (1 << category) != 0
+    fn visible_count(&self, uniform: &crate::canvas_gpu::CanvasUniform) -> usize {
+        self.visibility_counts
+            .iter()
+            .filter(|&(&(slot, category, context_only), _)| {
+                uniform.shape_visible(slot, category, context_only)
             })
-            .map(|category| {
-                let category = usize::from(category);
-                self.category_counts[0][category]
-                    + if show_context {
-                        self.category_counts[1][category]
-                    } else {
-                        0
-                    }
-            })
+            .map(|(_, count)| count)
             .sum()
     }
 }
@@ -244,6 +237,7 @@ struct LoadedViewer {
     object_visibility: ObjectVisibility,
     visibility_2d: Option<Visibility2d>,
     coordinate_unit: CoordinateUnit,
+    show_debug_hud: bool,
     view_mode: ViewMode,
     camera_ctrl_3d: crate::nav3d::CameraController3d,
     show_3d_grid: bool,
@@ -261,16 +255,11 @@ struct LoadedViewer {
     gpu_tile_instances:
         std::collections::HashMap<crate::canvas_gpu::GpuBufferKey, std::sync::Arc<GpuTileData>>,
     gpu_tile_worker: GpuTileWorker,
-    gpu_3d_instances_cache: Option<(
-        u64,
-        Rect32,
-        std::sync::Arc<Vec<crate::canvas_gpu3d::GpuShapeInstance3d>>,
-    )>,
+    gpu_3d_worker: gpu3d_worker::Gpu3dWorker,
     perf_3d: Perf3dState,
     label_collector: ShapeLabelCollector,
     status_line_buffer: String,
     shortcuts_overlay_visible: bool,
-    loading_3d_start: Option<std::time::Instant>,
 }
 
 struct Visibility2d {
@@ -377,7 +366,8 @@ fn build_heatmap_instances(
             rect_dbu: [rect.lx, rect.ly, rect.hx, rect.hy],
             fill_rgba: crate::canvas_gpu::pack_rgba_u32(color.to_array()),
             frame_rgba: 0,               // no outline
-            pattern_bits: (0 << 16) | 1, // shape_type=rect, pattern=solid
+            pattern_bits: 1 | (u32::from(crate::canvas_gpu::UNMASKED_LAYER_SLOT) << 24)
+                | (u32::from(crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY) << 18),
             line_width_px: 0.0,
         });
     }
@@ -1255,6 +1245,7 @@ struct VisibilityRulesCache {
 struct LayerRenderIndex {
     visible_layer_map: BTreeMap<LayerId, bool>,
     style_map: BTreeMap<LayerId, LayerStyle>,
+    gpu_slots: BTreeMap<LayerId, u8>,
 }
 
 impl LayerRenderIndex {
@@ -1270,7 +1261,12 @@ impl LayerRenderIndex {
         Self {
             visible_layer_map,
             style_map,
+            gpu_slots: gpu_layers::physical_layers(layers).map(|(slot, layer)| (layer.layer_id, slot)).collect(),
         }
+    }
+
+    fn gpu_slot(&self, layer_id: LayerId) -> u8 {
+        self.gpu_slots.get(&layer_id).copied().unwrap_or(crate::canvas_gpu::UNMASKED_LAYER_SLOT)
     }
 
     fn visibility_hash(&self) -> u64 {
@@ -1492,7 +1488,7 @@ impl CoordinateUnit {
     fn label(self) -> &'static str {
         match self {
             CoordinateUnit::Dbu => "DBU",
-            CoordinateUnit::Micron => "um",
+            CoordinateUnit::Micron => "µm",
         }
     }
 

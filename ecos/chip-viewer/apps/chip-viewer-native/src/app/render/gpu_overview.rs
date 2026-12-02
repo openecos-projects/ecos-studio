@@ -254,12 +254,15 @@ fn overview_tile_instance(
     style: LayerStyle,
     tile: &chipgeom_format::GeometryViewTileRecord,
     lod: u8,
+    layer_slot: u8,
 ) -> crate::canvas_gpu::GpuShapeInstance {
     // Pure fill: pattern 1 (solid), shape type 0 (rect), category 31
     // (uncategorized, so the visibility mask never culls it), no context
     // flag, and a zero-alpha frame so the shader's edge stroke stays
     // invisible exactly like the CPU `rect_filled` overview path.
-    let pattern_bits = 1 | ((crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY as u32) << 18);
+    let pattern_bits = 1
+        | (u32::from(crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY) << 18)
+        | (u32::from(layer_slot) << 24);
     crate::canvas_gpu::GpuShapeInstance {
         rect_dbu: {
             let rect = overview_tile_rect(tile, lod);
@@ -318,16 +321,19 @@ impl LoadedViewer {
         canvas: egui::Rect,
         pixels_per_point: f32,
         is_interacting: bool,
+        layer_visibility_mask: [u32; 4],
     ) -> crate::canvas_gpu::CanvasUniform {
         let gpu_scale = world_to_screen_scale(world, canvas, self.zoom);
-        let world_cx = (world.lx + world.hx) as f32 * 0.5;
-        let world_cy = (world.ly + world.hy) as f32 * 0.5;
+        let [cx, cy] = world_center_dbu(world);
+        let (center_i, center_frac) = crate::canvas_gpu::split_world_center([
+            cx - f64::from(self.pan.x) / f64::from(gpu_scale),
+            cy + f64::from(self.pan.y) / f64::from(gpu_scale),
+        ]);
         crate::canvas_gpu::CanvasUniform {
-            world_center_dbu: [world_cx, world_cy],
-            canvas_center_px: [
-                canvas.width() * 0.5 + self.pan.x,
-                canvas.height() * 0.5 + self.pan.y,
-            ],
+            layer_visibility_mask,
+            world_center_dbu_i: center_i,
+            world_center_dbu_frac: center_frac,
+            canvas_center_px: [canvas.width() * 0.5, canvas.height() * 0.5],
             scale_px_per_dbu: gpu_scale,
             pixels_per_point,
             pattern_min_size_px: crate::canvas_gpu::PATTERN_MIN_SIZE_PX,
@@ -338,7 +344,7 @@ impl LoadedViewer {
             visibility_mask: self.object_visibility.gpu_visibility_mask(),
             show_context: u32::from(self.zoom > 1.25),
             pattern_frame_fade_size_px: crate::canvas_gpu::PATTERN_FRAME_FADE_SIZE_PX,
-            reserved: 0,
+            reserved: [0; 3],
         }
     }
 
@@ -350,7 +356,7 @@ impl LoadedViewer {
     /// per-frame viewport: at overview zoom the viewport spans the die
     /// anyway, and the fixed query bounds keep the buffer key stable
     /// while panning, so the instance upload happens only when the lod,
-    /// layer visibility, or geometry epoch changes. Off-screen instances
+    /// overflow layer visibility, or geometry epoch changes. Off-screen instances
     /// are culled by the paint scissor.
     pub(super) fn paint_gpu_2d_overview(
         &mut self,
@@ -358,40 +364,44 @@ impl LoadedViewer {
         canvas: egui::Rect,
         world: Rect32,
         view_lod: u8,
-        visible_layers: &BTreeMap<LayerId, LayerStyle>,
+        visibility: &gpu_layers::GpuLayerVisibility,
     ) -> usize {
-        let visibility_hash = layers_visibility_hash(&self.layers);
+        let buffer_key = visibility.buffer_key(
+            self.geometry_epoch,
+            i32::MIN,
+            i32::MIN + i32::from(view_lod),
+            OVERVIEW_ZOOM_TIER,
+        );
         self.gpu_tile_instances.retain(|key, _| {
-            key.geometry_epoch == self.geometry_epoch
-                && key.layer_visibility_hash == visibility_hash
+            key.geometry_epoch == buffer_key.geometry_epoch
+                && key.layer_visibility_hash == buffer_key.layer_visibility_hash
         });
-
-        let buffer_key = crate::canvas_gpu::GpuBufferKey {
-            geometry_epoch: self.geometry_epoch,
-            tile_x: i32::MIN,
-            // The sentinel tile coordinate marks this as an overview
-            // buffer; the lod rides in `tile_y` so a lod switch uploads a
-            // fresh buffer instead of reusing the previous lod's tiles.
-            tile_y: i32::MIN + i32::from(view_lod),
-            zoom_tier: OVERVIEW_ZOOM_TIER,
-            layer_visibility_hash: visibility_hash,
-            object_visibility_bits: 0,
-        };
 
         if !self.gpu_tile_instances.contains_key(&buffer_key) {
             let mut instances = Vec::new();
-            for (layer_id, style) in visible_layers {
-                let tiles = self
-                    .view_tile_cache
-                    .visible_tiles(&self.db, view_lod, *layer_id, world);
-                instances.reserve(tiles.len());
-                for tile in tiles.iter() {
-                    instances.push(overview_tile_instance(*style, tile, view_lod));
+            let mut visibility_counts = BTreeMap::new();
+            let mut layers: Vec<_> = gpu_layers::physical_layers(&self.layers).collect();
+            layers.sort_unstable_by_key(|(_, layer)| layer.layer_id);
+            for (slot, layer) in layers {
+                if slot == crate::canvas_gpu::UNMASKED_LAYER_SLOT && !layer.visible {
+                    continue;
                 }
+                let tiles =
+                    self.view_tile_cache
+                        .visible_tiles(&self.db, view_lod, layer.layer_id, world);
+                instances.extend(
+                    tiles
+                        .iter()
+                        .map(|tile| overview_tile_instance(layer.style, tile, view_lod, slot)),
+                );
+                *visibility_counts
+                    .entry((
+                        slot,
+                        crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
+                        false,
+                    ))
+                    .or_default() += tiles.len();
             }
-            let mut category_counts = [[0usize; 32]; 2];
-            category_counts[0][crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY as usize] =
-                instances.len();
             let byte_size =
                 instances.len() * std::mem::size_of::<crate::canvas_gpu::GpuShapeInstance>();
             self.gpu_tile_instances.insert(
@@ -399,14 +409,20 @@ impl LoadedViewer {
                 std::sync::Arc::new(GpuTileData {
                     instances: std::sync::Arc::new(instances),
                     labels: Vec::new(),
-                    category_counts,
+                    visibility_counts,
                     byte_size,
                 }),
             );
         }
         let tile_instances = &self.gpu_tile_instances[&buffer_key];
-        let uniform = self.gpu_canvas_uniform(world, canvas, ui.ctx().pixels_per_point(), false);
-        let drawn = tile_instances.visible_count(uniform.visibility_mask, true);
+        let uniform = self.gpu_canvas_uniform(
+            world,
+            canvas,
+            ui.ctx().pixels_per_point(),
+            false,
+            visibility.mask,
+        );
+        let drawn = tile_instances.visible_count(&uniform);
         let target_format = self
             .gpu_canvas
             .as_ref()

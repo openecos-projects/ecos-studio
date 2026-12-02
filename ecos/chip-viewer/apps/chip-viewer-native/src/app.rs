@@ -49,6 +49,12 @@ mod cpu_raster;
 #[path = "app/cpu/cpu_scene.rs"]
 mod cpu_scene;
 mod display_data;
+#[path = "app/render/gpu3d_instances.rs"]
+mod gpu3d_instances;
+#[path = "app/render/gpu3d_worker.rs"]
+mod gpu3d_worker;
+#[path = "app/render/gpu_layers.rs"]
+mod gpu_layers;
 #[path = "app/render/gpu_overview.rs"]
 mod gpu_overview;
 #[path = "app/render/gpu_tile_worker.rs"]

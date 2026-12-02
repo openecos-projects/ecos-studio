@@ -7,16 +7,32 @@ mod rendering_tests;
 pub const PATTERN_MIN_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_MIN_SIZE_PX;
 pub const PATTERN_FRAME_FADE_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_FRAME_FADE_SIZE_PX;
 pub const MIN_SHAPE_SCREEN_SIZE: f32 = 2.0;
+pub(crate) const MASKED_LAYER_SLOTS: u8 = 128;
+/// Overflow layers are filtered during instance construction. Layout and
+/// heatmap instances also use this unmasked slot.
+pub(crate) const UNMASKED_LAYER_SLOT: u8 = MASKED_LAYER_SLOTS;
+
+pub(crate) fn layer_slot_visible(mask: [u32; 4], slot: u8) -> bool {
+    slot >= MASKED_LAYER_SLOTS || mask[usize::from(slot / 32)] & (1 << (slot % 32)) != 0
+}
+
+pub(crate) fn split_world_center(center: [f64; 2]) -> ([i32; 2], [f32; 2]) {
+    let integral = center.map(|value| value as i32);
+    let fractional = std::array::from_fn(|axis| (center[axis] - f64::from(integral[axis])) as f32);
+    (integral, fractional)
+}
 
 /// Drawing-category sentinel packed for shapes without a category. The GPU
 /// shader and CPU visible counting treat it as always visible so
 /// uncategorized shapes stay drawn regardless of the visibility mask.
 pub(crate) const UNCATEGORIZED_DRAWING_CATEGORY: u8 = 31;
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CanvasUniform {
-    pub world_center_dbu: [f32; 2],
+    pub layer_visibility_mask: [u32; 4],
+    pub world_center_dbu_i: [i32; 2],
+    pub world_center_dbu_frac: [f32; 2],
     pub canvas_center_px: [f32; 2],
     pub scale_px_per_dbu: f32,
     pub pixels_per_point: f32,
@@ -28,7 +44,16 @@ pub struct CanvasUniform {
     pub visibility_mask: u32,
     pub show_context: u32,
     pub pattern_frame_fade_size_px: f32,
-    pub reserved: u32,
+    pub reserved: [u32; 3],
+}
+
+impl CanvasUniform {
+    pub(crate) fn shape_visible(&self, slot: u8, category: u8, context_only: bool) -> bool {
+        layer_slot_visible(self.layer_visibility_mask, slot)
+            && (category == UNCATEGORIZED_DRAWING_CATEGORY
+                || self.visibility_mask & (1 << category) != 0)
+            && (!context_only || self.show_context != 0)
+    }
 }
 
 #[repr(C)]
@@ -67,11 +92,10 @@ pub struct GpuBufferKey {
     pub tile_x: i32,
     pub tile_y: i32,
     pub zoom_tier: u8,
+    /// Visibility of layers beyond the uniform mask. Zero if all layers fit.
     pub layer_visibility_hash: u64,
     pub object_visibility_bits: u32,
 }
-
-impl GpuBufferKey {}
 
 pub struct GpuCanvasState {
     pub enabled: bool,
@@ -135,7 +159,9 @@ pub fn pack_rgba_u32(rgba: [u8; 4]) -> u32 {
 
 pub const WGSL_CANVAS_SHADER: &str = r#"
 struct CanvasUniform {
-    world_center_dbu: vec2<f32>,
+    layer_visibility_mask: vec4<u32>,
+    world_center_dbu_i: vec2<i32>,
+    world_center_dbu_frac: vec2<f32>,
     canvas_center_px: vec2<f32>,
     scale_px_per_dbu: f32,
     pixels_per_point: f32,
@@ -147,7 +173,9 @@ struct CanvasUniform {
     visibility_mask: u32,
     show_context: u32,
     pattern_frame_fade_size_px: f32,
-    reserved: u32,
+    reserved0: u32,
+    reserved1: u32,
+    reserved2: u32,
 };
 
 struct GpuShapeInstance {
@@ -181,6 +209,31 @@ fn unpack_rgba(packed: u32) -> vec4<f32> {
     return vec4<f32>(r, g, b, a);
 }
 
+fn relative_dbu(position: i32, center: i32) -> f32 {
+    // Integer subtraction preserves nearby DBUs even at large world offsets.
+    // On signed overflow the distance is already too large to need unit precision.
+    let relative = position - center;
+    if ((position ^ center) & (position ^ relative)) < 0 {
+        return f32(position) - f32(center);
+    }
+    return f32(relative);
+}
+
+fn screen_position(position: vec2<i32>) -> vec2<f32> {
+    let relative = vec2<f32>(
+        relative_dbu(position.x, u_canvas.world_center_dbu_i.x),
+        relative_dbu(position.y, u_canvas.world_center_dbu_i.y)
+    ) - u_canvas.world_center_dbu_frac;
+    return u_canvas.canvas_center_px + vec2<f32>(relative.x, -relative.y) * u_canvas.scale_px_per_dbu;
+}
+
+fn layer_is_visible(slot: u32) -> bool {
+    if slot >= 128u {
+        return true;
+    }
+    return (u_canvas.layer_visibility_mask[slot / 32u] & (1u << (slot % 32u))) != 0u;
+}
+
 @vertex
 fn vs_main(
     @builtin(vertex_index) vertex_index: u32,
@@ -192,6 +245,7 @@ fn vs_main(
     // visible regardless of the mask. Cull hidden and zero-alpha instances
     // in the vertex stage so they never reach rasterization.
     if (category < 31u && (u_canvas.visibility_mask & (1u << category)) == 0u)
+        || !layer_is_visible(inst.pattern_bits >> 24u)
         || ((inst.pattern_bits & (1u << 23u)) != 0u && u_canvas.show_context == 0u)
         || ((inst.fill_rgba >> 24u) == 0u && (inst.frame_rgba >> 24u) == 0u) {
         var culled: VertexOutput;
@@ -217,31 +271,17 @@ fn vs_main(
     var line_p2_px = vec2<f32>(0.0);
 
     if shape_type == 0u {
-        // Rect
-        let world_min = vec2<f32>(f32(inst.rect_dbu.x), f32(inst.rect_dbu.y));
-        let world_max = vec2<f32>(f32(inst.rect_dbu.z), f32(inst.rect_dbu.w));
-
-        screen_min = vec2<f32>(
-            u_canvas.canvas_center_px.x + (world_min.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
-            u_canvas.canvas_center_px.y - (world_max.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
-        );
-        screen_max = vec2<f32>(
-            u_canvas.canvas_center_px.x + (world_max.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
-            u_canvas.canvas_center_px.y - (world_min.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
-        );
+        let lower = screen_position(inst.rect_dbu.xy);
+        let upper = screen_position(inst.rect_dbu.zw);
+        screen_min = vec2<f32>(lower.x, upper.y);
+        screen_max = vec2<f32>(upper.x, lower.y);
+        let expansion = max(vec2<f32>(u_canvas.min_shape_screen_size) - (screen_max - screen_min),
+                            vec2<f32>(0.0)) * 0.5;
+        screen_min -= expansion;
+        screen_max += expansion;
     } else if shape_type == 1u {
-        // Line
-        let p1_world = vec2<f32>(f32(inst.rect_dbu.x), f32(inst.rect_dbu.y));
-        let p2_world = vec2<f32>(f32(inst.rect_dbu.z), f32(inst.rect_dbu.w));
-
-        let p1_screen = vec2<f32>(
-            u_canvas.canvas_center_px.x + (p1_world.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
-            u_canvas.canvas_center_px.y - (p1_world.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
-        );
-        let p2_screen = vec2<f32>(
-            u_canvas.canvas_center_px.x + (p2_world.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
-            u_canvas.canvas_center_px.y - (p2_world.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
-        );
+        let p1_screen = screen_position(inst.rect_dbu.xy);
+        let p2_screen = screen_position(inst.rect_dbu.zw);
 
         let w = max(inst.line_width_px, u_canvas.min_shape_screen_size) * 0.5;
         screen_min = min(p1_screen, p2_screen) - vec2<f32>(w);
@@ -251,12 +291,7 @@ fn vs_main(
         line_p1_px = p1_screen - screen_min;
         line_p2_px = p2_screen - screen_min;
     } else {
-        // Point
-        let p_world = vec2<f32>(f32(inst.rect_dbu.x), f32(inst.rect_dbu.y));
-        let p_screen = vec2<f32>(
-            u_canvas.canvas_center_px.x + (p_world.x - u_canvas.world_center_dbu.x) * u_canvas.scale_px_per_dbu,
-            u_canvas.canvas_center_px.y - (p_world.y - u_canvas.world_center_dbu.y) * u_canvas.scale_px_per_dbu
-        );
+        let p_screen = screen_position(inst.rect_dbu.xy);
         let r = max(u_canvas.min_shape_screen_size, 2.0);
         screen_min = p_screen - vec2<f32>(r);
         screen_max = p_screen + vec2<f32>(r);
@@ -538,6 +573,7 @@ mod tests {
                     style,
                     3,
                     false,
+                    127,
                 ),
                 (
                     chip_view_db::ShapeGeometry::Rect(chipgeom_format::Rect32 {
@@ -549,13 +585,16 @@ mod tests {
                     style,
                     16,
                     true,
+                    UNMASKED_LAYER_SLOT,
                 ),
             ]
             .into_iter(),
         );
 
         assert_eq!(std::mem::size_of::<GpuShapeInstance>(), 32);
-        assert_eq!(std::mem::size_of::<CanvasUniform>(), 64);
+        assert_eq!(std::mem::size_of::<CanvasUniform>(), 96);
+        assert_eq!(instances[0].pattern_bits >> 24, 127);
+        assert_eq!(instances[1].pattern_bits >> 24, 128);
         assert_eq!((instances[0].pattern_bits >> 18) & 0x1f, 3);
         assert_eq!((instances[1].pattern_bits >> 18) & 0x1f, 16);
         assert_eq!((instances[0].pattern_bits >> 23) & 1, 0);
@@ -867,6 +906,7 @@ pub fn pack_gpu_instance(
     style: chip_display::LayerStyle,
     category: u8,
     context_only: bool,
+    layer_slot: u8,
 ) -> GpuShapeInstance {
     let (rect_dbu, shape_type) = match geometry {
         chip_view_db::ShapeGeometry::Rect(rect) => ([rect.lx, rect.ly, rect.hx, rect.hy], 0u32),
@@ -886,7 +926,8 @@ pub fn pack_gpu_instance(
     let pattern_bits = (shape_type << 16)
         | pattern_id
         | ((category as u32) << 18)
-        | (u32::from(context_only) << 23);
+        | (u32::from(context_only) << 23)
+        | (u32::from(layer_slot) << 24);
 
     GpuShapeInstance {
         rect_dbu,
@@ -905,12 +946,19 @@ pub fn build_gpu_instances(
             chip_display::LayerStyle,
             u8,
             bool,
+            u8,
         ),
     >,
 ) -> Vec<GpuShapeInstance> {
     let mut instances = Vec::with_capacity(shapes.size_hint().0);
-    for (geometry, style, category, context_only) in shapes {
-        instances.push(pack_gpu_instance(geometry, style, category, context_only));
+    for (geometry, style, category, context_only, layer_slot) in shapes {
+        instances.push(pack_gpu_instance(
+            geometry,
+            style,
+            category,
+            context_only,
+            layer_slot,
+        ));
     }
     instances
 }
