@@ -21,7 +21,7 @@ use regex::Regex;
 use rstar::{RTree, RTreeObject, AABB};
 
 mod backend;
-pub use backend::{ChipViewBackend, EccdbBackend, LayerRange};
+pub use backend::{eccdb_metadata, ChipViewBackend, EccdbBackend, LayerRange};
 mod layer_ranges;
 use backend::LegacyEcgeomBackend;
 use layer_ranges::LayerIndices;
@@ -2150,8 +2150,16 @@ impl ChipViewDb {
         self.backend.connectivity_metadata()
     }
 
+    pub fn try_connectivity_metadata(&self) -> Result<&[ConnectivityMetadata]> {
+        self.backend.try_connectivity_metadata()
+    }
+
     pub fn net_metadata(&self) -> &[NetMetadata] {
         self.backend.net_metadata()
+    }
+
+    pub fn try_net_metadata(&self) -> Result<&[NetMetadata]> {
+        self.backend.try_net_metadata()
     }
 
     pub fn net_kind_for_name(&self, net_name: &str) -> Option<&str> {
@@ -2197,8 +2205,30 @@ impl ChipViewDb {
         self.backend.bus_metadata()
     }
 
+    pub fn try_bus_metadata(&self) -> Result<&[BusMetadata]> {
+        self.backend.try_bus_metadata()
+    }
+
+    /// Counts buses without projecting their metadata in Binary v3. May load the netlist.
+    pub fn bus_count(&self) -> usize {
+        self.backend.bus_count()
+    }
+
+    pub fn try_bus_count(&self) -> Result<usize> {
+        self.backend.try_bus_count()
+    }
+
     pub fn group_metadata(&self) -> &[GroupMetadata] {
         self.backend.group_metadata()
+    }
+
+    pub fn try_group_metadata(&self) -> Result<&[GroupMetadata]> {
+        self.backend.try_group_metadata()
+    }
+
+    /// Counts groups without projecting their metadata in Binary v3.
+    pub fn group_count(&self) -> usize {
+        self.backend.group_count()
     }
 
     pub fn bus_by_name(&self, name: &str) -> Option<&BusMetadata> {

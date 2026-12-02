@@ -1,9 +1,12 @@
 use anyhow::Result;
-use chip_model::{ClockTreeSnapshot, DrcViolation, GeometryViewTileRecord, NetMetadata, Rect32};
+use chip_model::{ClockTreeSnapshot, DrcViolation, GeometryViewTileRecord, Rect32};
 use eccdb_format::BinaryV3ChunkType as Chunk;
 use eccdb_reader::EccdbFile;
 
-use super::eccdb::{optional, rect};
+use super::{
+    eccdb::{optional, rect},
+    eccdb_catalog::name,
+};
 
 #[derive(Default)]
 pub(super) struct Overview {
@@ -75,9 +78,14 @@ pub(super) fn overview(file: &EccdbFile) -> Result<Overview> {
     Ok(result)
 }
 
-pub(super) fn drc(file: &EccdbFile, nets: &[NetMetadata]) -> Result<Option<Vec<DrcViolation>>> {
+pub(super) fn drc(file: &EccdbFile) -> Result<Option<Vec<DrcViolation>>> {
     let Some(pack) = optional(file, Chunk::PackDrcPod, EccdbFile::drc)? else {
         return Ok(None);
+    };
+    let netlist = if pack.violations.iter().any(|row| row.net_count != 0) {
+        optional(file, Chunk::DesignNetlistCsrPod, EccdbFile::netlist)?
+    } else {
+        None
     };
     let mut violations = Vec::with_capacity(pack.violations.len());
     for (id, violation) in pack.violations.iter().enumerate() {
@@ -86,8 +94,8 @@ pub(super) fn drc(file: &EccdbFile, nets: &[NetMetadata]) -> Result<Option<Vec<D
             .violation_nets(violation)?
             .iter()
             .filter_map(|&index| usize::try_from(index).ok())
-            .filter_map(|index| nets.get(index))
-            .map(|net| net.name.clone())
+            .filter_map(|index| netlist.and_then(|view| view.nets.get(index)))
+            .map(|net| name(pack.symbols, net.name_sym))
             .collect();
         violations.push(DrcViolation {
             id,
@@ -102,11 +110,13 @@ pub(super) fn drc(file: &EccdbFile, nets: &[NetMetadata]) -> Result<Option<Vec<D
     Ok(Some(violations))
 }
 
-pub(super) fn clock_tree(file: &EccdbFile) -> eccdb_reader::Result<ClockTreeSnapshot> {
-    let pack = file.clock_tree()?;
+pub(super) fn clock_tree(file: &EccdbFile) -> Result<Option<ClockTreeSnapshot>> {
+    let Some(pack) = optional(file, Chunk::PackClockTreePod, EccdbFile::clock_tree)? else {
+        return Ok(None);
+    };
     // The clock pack carries the established ECOS clock-tree POD schema.
     // bytemuck checks the wire layouts at compile time.
-    Ok(ClockTreeSnapshot {
+    Ok(Some(ClockTreeSnapshot {
         meta: bytemuck::cast(*pack.meta),
         clocks: pack.clocks.iter().copied().map(bytemuck::cast).collect(),
         roots: pack.roots.iter().copied().collect(),
@@ -114,5 +124,5 @@ pub(super) fn clock_tree(file: &EccdbFile) -> eccdb_reader::Result<ClockTreeSnap
         edges: pack.edges.iter().copied().map(bytemuck::cast).collect(),
         timing: pack.timing.iter().copied().map(bytemuck::cast).collect(),
         strings: pack.strings.to_vec(),
-    })
+    }))
 }

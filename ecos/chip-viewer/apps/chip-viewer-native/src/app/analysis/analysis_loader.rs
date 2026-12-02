@@ -22,9 +22,7 @@ impl AnalysisPaths {
         let mut paths = self.clone();
         let source = db.source_path();
         paths.manifest = (!db.display_paths().is_empty()).then(|| source.to_path_buf());
-        if let (true, Some(DrcSource::Sidecar(path))) =
-            (paths.owns_manifest_sidecar("drc"), db.drc_source())
-        {
+        if let (true, Some(path)) = (paths.owns_manifest_sidecar("drc"), db.drc_sidecar_path()) {
             paths.drc_data = Some(path.to_path_buf());
         }
         paths.fallback_map_roots = [
@@ -149,13 +147,13 @@ impl AnalysisData {
         } else {
             paths.discover_maps(native_error)
         };
-        let embedded_drc = match db
-            .filter(|_| paths.drc_data.is_none())
-            .and_then(ChipViewDb::drc_source)
-        {
-            Some(DrcSource::Violations(violations)) => Some(violations),
-            _ => None,
-        };
+        let embedded_drc = db
+            .filter(|db| paths.drc_data.is_none() && db.has_embedded_drc())
+            .map_or(Ok(None), |db| db.try_drc_source())
+            .map(|source| match source {
+                Some(DrcSource::Violations(violations)) => Some(violations),
+                _ => None,
+            });
         Self {
             drc_overlay: DrcOverlay::load(paths.drc_data, paths.drc_stats, embedded_drc),
             antenna_overlay: paths
@@ -178,19 +176,17 @@ impl AnalysisLoader {
         paths: AnalysisPaths,
         db: Option<Arc<ChipViewDb>>,
     ) -> std::io::Result<Option<Self>> {
-        if !matches!(
-            db.as_deref().and_then(ChipViewDb::drc_source),
-            Some(DrcSource::Violations(_))
-        ) && [
-            &paths.manifest,
-            &paths.drc_data,
-            &paths.drc_stats,
-            &paths.antenna_data,
-            &paths.lvs_data,
-            &paths.map_root,
-        ]
-        .into_iter()
-        .all(Option::is_none)
+        if !db.as_deref().is_some_and(ChipViewDb::has_embedded_drc)
+            && [
+                &paths.manifest,
+                &paths.drc_data,
+                &paths.drc_stats,
+                &paths.antenna_data,
+                &paths.lvs_data,
+                &paths.map_root,
+            ]
+            .into_iter()
+            .all(Option::is_none)
             && paths.fallback_map_roots.iter().all(Option::is_none)
         {
             return Ok(None);
@@ -296,7 +292,71 @@ impl LoadedViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chip_view_db::ChipViewBackend;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[derive(Default)]
+    struct EmbeddedDrcBackend {
+        design: chip_model::DesignMetadata,
+    }
+
+    impl ChipViewBackend for EmbeddedDrcBackend {
+        fn design_metadata(&self) -> &chip_model::DesignMetadata {
+            &self.design
+        }
+
+        fn source_path(&self) -> &Path {
+            Path::new("snapshot.eccdb")
+        }
+
+        fn watch_paths(&self) -> &[PathBuf] {
+            &[]
+        }
+
+        fn shapes(&self) -> &[chip_model::ShapeRecord] {
+            &[]
+        }
+
+        fn owners(&self) -> &[chip_model::OwnerRef] {
+            &[]
+        }
+
+        fn has_embedded_drc(&self) -> bool {
+            true
+        }
+
+        fn drc_sidecar_path(&self) -> Option<&Path> {
+            None
+        }
+
+        fn drc_source(&self) -> Option<DrcSource<'_>> {
+            self.try_drc_source().unwrap_or_default()
+        }
+
+        fn try_drc_source(&self) -> anyhow::Result<Option<DrcSource<'_>>> {
+            assert_eq!(thread::current().name(), Some("chip-viewer-analysis"));
+            anyhow::bail!("embedded DRC decode failed")
+        }
+    }
+
+    #[test]
+    fn start_for_loads_embedded_drc_only_on_the_analysis_worker() {
+        let db = Arc::new(ChipViewDb::from_backend(
+            Box::<EmbeddedDrcBackend>::default(),
+        ));
+        let (loader, error) = AnalysisPaths::default().start_for(&db);
+        assert!(error.is_none());
+        let data = loader
+            .unwrap()
+            .receiver
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+
+        assert_eq!(
+            data.drc_overlay.unwrap().load_error.as_deref(),
+            Some("embedded DRC decode failed")
+        );
+    }
 
     fn write_native_sidecar(directory: &Path, kind: &str) {
         use chipgeom_format::display::{HEADER_SIZE, MAGIC, RECORDS, VERSION};

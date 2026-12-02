@@ -179,9 +179,7 @@ pub fn routing_layers(record: &Recording) -> anyhow::Result<Vec<RoutingLayer>> {
         return Ok(Vec::new());
     };
     let mut layers = if chip_view_db::ChipViewDb::is_eccdb_path(&path) {
-        chip_view_db::ChipViewDb::open(&path)?
-            .layer_metadata()
-            .to_vec()
+        chip_view_db::eccdb_metadata::read_layer_metadata(&path)?
     } else {
         let manifest = chipgeom_reader::read_manifest(&path)?;
         let Some(layers) = manifest.layers else {

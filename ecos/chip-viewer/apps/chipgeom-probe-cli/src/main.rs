@@ -139,6 +139,11 @@ fn main() -> Result<()> {
             ))
         })
         .flatten();
+    // Validate the metadata needed by both report formats after the cold query.
+    db.try_net_metadata()?;
+    db.try_connectivity_metadata()?;
+    db.try_bus_metadata()?;
+    db.try_group_metadata()?;
     let clock_tree = db.clock_tree()?;
     let stats = db.stats();
     let memory_stats = db.memory_stats();

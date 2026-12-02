@@ -9,8 +9,40 @@ use fixture::{rect, Chunk, Sections};
 
 pub use fixture::TestFile;
 
+const BUS_BITS: &[u32] = &[1, 0];
+
 pub fn bundle(codec: BinaryCodec) -> TestFile {
-    build_bundle(codec, fixture::fixture(), false)
+    build_bundle(codec, fixture::fixture(), false, BUS_BITS, Some(1))
+}
+
+#[allow(dead_code)]
+pub fn bundle_with_grid_only_floorplan(codec: BinaryCodec) -> TestFile {
+    build_bundle(codec, fixture::fixture(), false, BUS_BITS, None)
+}
+
+#[allow(dead_code)]
+pub fn bundle_with_invalid_bus_bits() -> TestFile {
+    build_bundle(BinaryCodec::None, fixture::fixture(), false, &[1], Some(1))
+}
+
+#[allow(dead_code)]
+pub fn corrupt_chunks(source: &TestFile, kinds: &[Kind]) -> TestFile {
+    let file = fixture::open_snapshot(source.path()).unwrap();
+    let mut bytes = file.mapped_bytes().to_vec();
+    for &kind in kinds {
+        let entry = file.entry(kind).unwrap();
+        bytes[entry.file_offset as usize] ^= 0xff;
+    }
+    TestFile::new(&bytes)
+}
+
+#[allow(dead_code)]
+pub fn bundle_without_packs(codec: BinaryCodec) -> TestFile {
+    let mut chunks = fixture::fixture();
+    chunks.retain(|chunk| {
+        ![Kind::PackDrcPod as u32, Kind::PackClockTreePod as u32].contains(&chunk.kind)
+    });
+    build_bundle(codec, chunks, false, BUS_BITS, Some(1))
 }
 
 #[allow(dead_code)]
@@ -19,15 +51,29 @@ pub fn analysis_bundle(drc_type: Option<u32>, clock_x: i32) -> TestFile {
         BinaryCodec::None,
         fixture::fixture_with_analysis("MET1", drc_type, clock_x),
         false,
+        BUS_BITS,
+        Some(1),
     )
 }
 
 #[allow(dead_code)]
 pub fn owner_variants_bundle() -> TestFile {
-    build_bundle(BinaryCodec::None, fixture::fixture(), true)
+    build_bundle(
+        BinaryCodec::None,
+        fixture::fixture(),
+        true,
+        BUS_BITS,
+        Some(1),
+    )
 }
 
-fn build_bundle(codec: BinaryCodec, mut chunks: Vec<Chunk>, owner_variants: bool) -> TestFile {
+fn build_bundle(
+    codec: BinaryCodec,
+    mut chunks: Vec<Chunk>,
+    owner_variants: bool,
+    bus_bits: &[u32],
+    group_member_count: Option<u32>,
+) -> TestFile {
     let mut global = DesignGlobalPod::zeroed();
     global.design_name_sym = 1;
     global.dbu_per_micron = 1000;
@@ -151,7 +197,7 @@ fn build_bundle(codec: BinaryCodec, mut chunks: Vec<Chunk>, owner_variants: bool
         bit_count: 2,
         ..BusPod::zeroed()
     }]);
-    let bus_bits = section.table(&[1u32, 0]);
+    let bus_bits = section.table(bus_bits);
     let archive = section.add(&[]);
     chunks.push(Chunk::public(
         Kind::DesignNetlistCsrPod,
@@ -169,22 +215,23 @@ fn build_bundle(codec: BinaryCodec, mut chunks: Vec<Chunk>, owner_variants: bool
     ));
 
     let mut section = Sections::new::<FloorplanHeader>();
-    let objects = section.table(&[
-        FloorplanObjectPod {
-            kind: 2,
-            count_x: 10,
-            step_x: 5,
-            count: 1,
-            ..FloorplanObjectPod::zeroed()
-        },
-        FloorplanObjectPod {
+    let mut objects = vec![FloorplanObjectPod {
+        kind: 2,
+        count_x: 10,
+        step_x: 5,
+        count: 1,
+        ..FloorplanObjectPod::zeroed()
+    }];
+    if let Some(count) = group_member_count {
+        objects.push(FloorplanObjectPod {
             kind: 5,
             name_sym: 1,
             first: 1,
-            count: 1,
+            count,
             ..FloorplanObjectPod::zeroed()
-        },
-    ]);
+        });
+    }
+    let objects = section.table(&objects);
     let rectangles = section.table::<LayerRectPod>(&[]);
     let polygons = section.table::<LayerPolygonPod>(&[]);
     let points = section.table::<PointPod>(&[]);

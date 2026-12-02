@@ -1,5 +1,6 @@
 use super::*;
 
+mod diagnostics;
 mod instance_geometry;
 
 #[cfg(test)]
@@ -103,6 +104,7 @@ impl LoadedViewer {
             grid_bounds,
             drawing_category_counts,
             unrouted_net_guides,
+            netlist_diagnostic_counts: None,
             spatial_index_prewarm_started: false,
             layers,
             edit_enabled,
@@ -626,9 +628,17 @@ impl LoadedViewer {
         let requests = self
             .map_requests
             .get_or_insert_with(display_data::map_worker);
+        let db = match &item.source {
+            crate::map_source::MapSource::GeometryRecords { snapshot, .. }
+                if snapshot == self.db.source_path() =>
+            {
+                Some(Arc::clone(&self.db))
+            }
+            _ => None,
+        };
         let (sender, receiver) = mpsc::channel();
         if requests
-            .send((item.clone(), layout_path.map(Path::to_path_buf), sender))
+            .send((item.clone(), layout_path.map(Path::to_path_buf), db, sender))
             .is_ok()
         {
             self.map_loading = Some(receiver);
@@ -1522,34 +1532,6 @@ impl LoadedViewer {
         }
         let endpoints = selection_connectivity_endpoints(&self.db, owner, owner_name);
         for line in selection_connectivity_lines(&endpoints) {
-            info_panel_label(ui, line);
-        }
-    }
-
-    fn diagnostics_panel(&mut self, ui: &mut egui::Ui) {
-        section_heading(ui, "DIAGNOSTICS");
-        for line in design_metadata_lines(self.db.design_metadata()) {
-            info_panel_label(ui, line);
-        }
-        for line in semantic_metadata_lines(
-            self.db.site_metadata().len(),
-            self.db.master_metadata().len(),
-            self.db.via_metadata().len(),
-            self.db.grid_metadata().len(),
-            self.db.connectivity_metadata().len(),
-            self.db.net_metadata().len(),
-            self.db.bus_metadata().len(),
-            self.db.group_metadata().len(),
-        ) {
-            info_panel_label(ui, line);
-        }
-        for line in diagnostics_lines(
-            &self.db.memory_stats(),
-            &self.db.delta_stats(),
-            self.db.view_tile_count(),
-            self.render_cache.stats(),
-            self.view_tile_cache.stats(),
-        ) {
             info_panel_label(ui, line);
         }
     }
@@ -6152,6 +6134,7 @@ impl LoadedViewer {
         start_drawing_category_data(Arc::clone(&db), Arc::clone(&counts), Arc::clone(&guides));
         self.layers = layer_ui_states_from_summaries(layer_catalog, &visibility, self.color_theme);
         self.db = db;
+        self.netlist_diagnostic_counts = None;
         self.reload_snapshot_analysis();
         self.gpu_tile_worker = GpuTileWorker::new(std::sync::Arc::clone(&self.db));
         let guide_db = std::sync::Arc::clone(&self.db);

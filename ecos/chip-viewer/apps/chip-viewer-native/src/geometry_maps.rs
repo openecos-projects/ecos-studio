@@ -4,6 +4,7 @@ use crate::{
     map_source::MapSource,
 };
 use anyhow::{ensure, Context, Result};
+use chip_view_db::ChipViewDb;
 use chipgeom_reader::{display::DisplayAsset, read_manifest};
 use std::{
     collections::BTreeMap,
@@ -189,16 +190,30 @@ pub fn load(path: &Path) -> Result<HeatmapData> {
     }
 }
 
-pub(crate) fn load_records(path: &Path, snapshot: &Path) -> Result<HeatmapData> {
-    use chip_view_db::ChipViewDb;
+pub(crate) fn load_records(
+    path: &Path,
+    snapshot: &Path,
+    live_db: Option<&ChipViewDb>,
+) -> Result<HeatmapData> {
     use chipgeom_format::{replay_analysis::Item, OwnerType, Rect32};
 
     let asset = DisplayAsset::open(path)?;
-    let rcx = asset.metadata["kind"] == "rcx";
-    let db = rcx.then(|| ChipViewDb::open(snapshot)).transpose()?;
-    let aliases = db.as_ref().map(|db| {
-        crate::replay::rcx::spef_aliases(db.net_metadata().iter().map(|net| net.name.as_str()))
-    });
+    let opened;
+    let rcx = if asset.metadata["kind"] == "rcx" {
+        let db = match live_db {
+            Some(db) => db,
+            None => {
+                opened = ChipViewDb::open(snapshot)?;
+                &opened
+            }
+        };
+        let aliases = crate::replay::rcx::spef_aliases(
+            db.try_net_metadata()?.iter().map(|net| net.name.as_str()),
+        );
+        Some((db, aliases))
+    } else {
+        None
+    };
     let mut values = Vec::new();
     let mut layout = BTreeMap::new();
     let mut min = f64::INFINITY;
@@ -216,7 +231,7 @@ pub(crate) fn load_records(path: &Path, snapshot: &Path) -> Result<HeatmapData> 
         let Some(value) = item.value.filter(|value| value.is_finite()) else {
             continue;
         };
-        if let Some((db, aliases)) = db.as_ref().zip(aliases.as_ref()) {
+        if let Some((db, aliases)) = &rcx {
             let name = item.nets.first().unwrap_or(&item.label);
             let name = crate::replay::rcx::native_net_name(db, aliases, name);
             let ids = db.query_owner_name_for_owner_types(

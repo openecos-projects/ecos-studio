@@ -47,7 +47,7 @@ pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
         .map(|master| master.name.as_str())
         .collect();
     let nets: HashMap<_, _> = db
-        .connectivity_metadata()
+        .try_connectivity_metadata()?
         .iter()
         .map(|p| {
             (

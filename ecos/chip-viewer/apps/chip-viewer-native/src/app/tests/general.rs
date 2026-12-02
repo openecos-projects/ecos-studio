@@ -1263,7 +1263,18 @@ fn design_metadata_lines_report_manifest_context_when_available() {
 #[test]
 fn semantic_metadata_lines_report_site_and_master_counts() {
     assert_eq!(
-        semantic_metadata_lines(2, 3, 4, 5, 6, 7, 8, 9),
+        semantic_metadata_lines(
+            2,
+            3,
+            4,
+            5,
+            Some(&NetlistDiagnosticCounts {
+                endpoints: 6,
+                nets: 7,
+                buses: 8
+            }),
+            9,
+        ),
         vec![
             "sites: 2".to_string(),
             "masters: 3".to_string(),

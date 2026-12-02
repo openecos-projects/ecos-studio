@@ -26,12 +26,8 @@ impl Metadata {
         if let Some(file) = record.final_geometry_path()? {
             let shared = record.manifest.geometry_detail.as_deref() == Some("shared_geometry");
             let (dbu, bounds, metadata) = if chip_view_db::ChipViewDb::is_eccdb_path(&file) {
-                let db = chip_view_db::ChipViewDb::open(&file)?;
-                (
-                    db.design_metadata().dbu_per_micron,
-                    db.read_die_bounds(),
-                    db.layer_metadata().to_vec(),
-                )
+                let summary = chip_view_db::eccdb_metadata::read_header_summary(&file)?;
+                (summary.dbu_per_micron, summary.die_bounds, summary.layers)
             } else {
                 let manifest = chipgeom_reader::read_manifest(&file)?;
                 let bounds = if shared && !record.scene.objects.contains_key("die") {

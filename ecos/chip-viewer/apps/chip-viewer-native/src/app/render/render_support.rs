@@ -3369,21 +3369,29 @@ pub(super) fn semantic_metadata_lines(
     master_count: usize,
     via_count: usize,
     grid_count: usize,
-    connectivity_count: usize,
-    net_count: usize,
-    bus_count: usize,
+    netlist: Option<&NetlistDiagnosticCounts>,
     group_count: usize,
 ) -> Vec<String> {
-    vec![
+    let mut lines = vec![
         format!("sites: {site_count}"),
         format!("masters: {master_count}"),
         format!("via definitions: {via_count}"),
         format!("grid definitions: {grid_count}"),
-        format!("connectivity endpoints: {connectivity_count}"),
-        format!("net definitions: {net_count}"),
-        format!("buses: {bus_count}"),
-        format!("groups: {group_count}"),
-    ]
+    ];
+    if let Some(NetlistDiagnosticCounts {
+        endpoints,
+        nets,
+        buses,
+    }) = netlist
+    {
+        lines.extend([
+            format!("connectivity endpoints: {endpoints}"),
+            format!("net definitions: {nets}"),
+            format!("buses: {buses}"),
+        ]);
+    }
+    lines.push(format!("groups: {group_count}"));
+    lines
 }
 
 pub(super) fn cache_stats_line(label: &str, stats: RenderCacheStats) -> String {

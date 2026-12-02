@@ -95,14 +95,20 @@ impl DrcOverlay {
     pub(super) fn load(
         data_path: Option<PathBuf>,
         statis_path: Option<PathBuf>,
-        embedded: Option<&[DrcViolation]>,
+        embedded: anyhow::Result<Option<&[DrcViolation]>>,
     ) -> Option<Self> {
-        if data_path.is_none() && statis_path.is_none() && embedded.is_none() {
+        if data_path.is_none() && statis_path.is_none() && matches!(&embedded, Ok(None)) {
             return None;
         }
 
         let mut load_error = None;
-        let mut violations = embedded.unwrap_or_default().to_vec();
+        let mut violations = match embedded {
+            Ok(violations) => violations.unwrap_or_default().to_vec(),
+            Err(err) => {
+                load_error = Some(format!("{err:#}"));
+                Vec::new()
+            }
+        };
         let mut counts = BTreeMap::new();
 
         if let Some(path) = data_path.as_deref() {

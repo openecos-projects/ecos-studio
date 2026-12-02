@@ -319,9 +319,7 @@ impl Recording {
             let path = self
                 .final_geometry_path()?
                 .context("Missing shared geometry")?;
-            return Ok(chip_view_db::ChipViewDb::open_eccdb(path)?
-                .clock_tree()?
-                .cloned());
+            return chip_view_db::eccdb_metadata::read_clock_tree(path);
         }
         self.check_current()?;
         let root = self.shared_geometry_root(shared)?;
@@ -388,6 +386,9 @@ impl Recording {
         let Some(manifest_path) = self.clock_tree_path()? else {
             return Ok(None);
         };
+        if chip_view_db::ChipViewDb::is_eccdb_path(&manifest_path) {
+            return chip_view_db::eccdb_metadata::read_clock_tree(manifest_path);
+        }
         let database = chip_view_db::ChipViewDb::open(manifest_path)?;
         Ok(database.clock_tree()?.cloned())
     }

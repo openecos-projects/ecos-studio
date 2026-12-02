@@ -2,6 +2,11 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Condvar;
 
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../../../crates/chip-view-db/tests/support/bundle.rs"]
+mod fixture;
+
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(180);
 pub(super) const SEARCH_RESULT_LIMIT: usize = 1_000;
 
@@ -177,19 +182,23 @@ fn run_search(
     request: &SearchRequest,
     is_current: &(dyn Fn() -> bool + Sync),
 ) -> Option<SearchResult> {
-    match Regex::new(&request.query) {
+    let result = match Regex::new(&request.query) {
         Ok(pattern) => request
             .mode
             .query_shape_ids_bounded(&request.db, &pattern, &is_current)
-            .map(|bounded| SearchResult {
-                shape_ids: bounded.shape_ids.into_iter().collect(),
-                truncated: bounded.truncated,
-                error: None,
-            }),
+            .map_err(|error| format!("{error:#}")),
+        Err(error) => Err(format!("Invalid search pattern: {error}")),
+    };
+    match result {
+        Ok(bounded) => bounded.map(|bounded| SearchResult {
+            shape_ids: bounded.shape_ids.into_iter().collect(),
+            truncated: bounded.truncated,
+            error: None,
+        }),
         Err(error) => Some(SearchResult {
             shape_ids: BTreeSet::new(),
             truncated: false,
-            error: Some(format!("Invalid search pattern: {error}")),
+            error: Some(error),
         }),
     }
 }
@@ -197,6 +206,67 @@ fn run_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_search_reports_corrupt_snapshot_chunks() {
+        use eccdb_format::{BinaryCodec, BinaryV3ChunkType as Chunk};
+
+        let snapshot = fixture::bundle(BinaryCodec::Zlib);
+        let corrupt_netlist = fixture::corrupt_chunks(&snapshot, &[Chunk::DesignNetlistCsrPod]);
+        let corrupt_instances = fixture::corrupt_chunks(&snapshot, &[Chunk::DesignInstancesPod]);
+        let invalid_bus_bits = fixture::bundle_with_invalid_bus_bits();
+        let netlist_error = format!(
+            "chunk {:#x} CRC mismatch",
+            Chunk::DesignNetlistCsrPod as u32
+        );
+        let instances_error = format!("chunk {:#x} CRC mismatch", Chunk::DesignInstancesPod as u32);
+
+        for (mode, snapshot, expected) in [
+            (SearchMode::Net, &corrupt_netlist, netlist_error.as_str()),
+            (
+                SearchMode::Instance,
+                &corrupt_instances,
+                instances_error.as_str(),
+            ),
+            (SearchMode::All, &corrupt_netlist, netlist_error.as_str()),
+            (
+                SearchMode::All,
+                &corrupt_instances,
+                instances_error.as_str(),
+            ),
+            (SearchMode::Pin, &corrupt_netlist, netlist_error.as_str()),
+            (SearchMode::Bus, &corrupt_netlist, netlist_error.as_str()),
+            (
+                SearchMode::Group,
+                &corrupt_instances,
+                instances_error.as_str(),
+            ),
+            (SearchMode::Bus, &invalid_bus_bits, "POD table record range"),
+        ] {
+            let request = SearchRequest {
+                generation: 0,
+                query: ".*".into(),
+                mode,
+                db: Arc::new(ChipViewDb::open_eccdb(snapshot.path()).unwrap()),
+            };
+            let result = run_search(&request, &|| true).unwrap();
+            let error = result.error.expect(mode.label());
+            assert!(error.contains(expected), "{error}");
+            assert!(result.shape_ids.is_empty());
+            assert!(!result.truncated);
+        }
+    }
+
+    #[test]
+    fn grid_only_floorplan_group_metadata_skips_corrupt_instances() {
+        use eccdb_format::{BinaryCodec, BinaryV3ChunkType as Chunk};
+
+        let snapshot = fixture::bundle_with_grid_only_floorplan(BinaryCodec::Zlib);
+        let corrupt_instances = fixture::corrupt_chunks(&snapshot, &[Chunk::DesignInstancesPod]);
+        let db = ChipViewDb::open_eccdb(corrupt_instances.path()).unwrap();
+        assert_eq!(db.grid_metadata().len(), 1);
+        assert!(db.try_group_metadata().unwrap().is_empty());
+    }
 
     fn take_result(worker: &mut SearchWorker) -> SearchResult {
         let deadline = Instant::now() + Duration::from_secs(5);

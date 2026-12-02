@@ -121,6 +121,12 @@ struct PreparedViewer {
 type DrawingCategoryCounts = Arc<OnceLock<BTreeMap<DrawingCategory, usize>>>;
 type UnroutedGuides = Arc<OnceLock<Vec<UnroutedNetGuide>>>;
 
+struct NetlistDiagnosticCounts {
+    endpoints: usize,
+    nets: usize,
+    buses: usize,
+}
+
 fn start_drawing_category_data(
     db: Arc<ChipViewDb>,
     counts: DrawingCategoryCounts,
@@ -161,6 +167,7 @@ struct LoadedViewer {
     grid_bounds: Option<Rect32>,
     drawing_category_counts: DrawingCategoryCounts,
     unrouted_net_guides: UnroutedGuides,
+    netlist_diagnostic_counts: Option<Arc<OnceLock<Result<NetlistDiagnosticCounts, String>>>>,
     spatial_index_prewarm_started: bool,
     layers: Vec<LayerUiState>,
     edit_enabled: bool,
@@ -1351,18 +1358,20 @@ impl SearchMode {
         db: &ChipViewDb,
         pattern: &Regex,
         is_current: &(impl Fn() -> bool + Sync),
-    ) -> Option<chip_view_db::BoundedShapeSearch> {
-        match self {
+    ) -> anyhow::Result<Option<chip_view_db::BoundedShapeSearch>> {
+        Ok(match self {
             SearchMode::All | SearchMode::Net | SearchMode::Instance => {
+                let owner_types = self.owner_types();
+                db.try_validate_owner_names(owner_types)?;
                 db.query_owner_name_pattern_bounded(
                     pattern,
-                    self.owner_types(),
+                    owner_types,
                     search_worker::SEARCH_RESULT_LIMIT,
                     is_current,
                 )
             }
             SearchMode::Pin => bounded_metadata_search(
-                db.connectivity_metadata()
+                db.try_connectivity_metadata()?
                     .iter()
                     .map(|endpoint| endpoint.pin_name.as_str()),
                 pattern,
@@ -1370,20 +1379,22 @@ impl SearchMode {
                 |name| db.query_pin_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current),
             ),
             SearchMode::Bus => bounded_metadata_search(
-                db.bus_metadata().iter().map(|bus| bus.name.as_str()),
+                db.try_bus_metadata()?.iter().map(|bus| bus.name.as_str()),
                 pattern,
                 is_current,
                 |name| db.query_bus_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current),
             ),
             SearchMode::Group => bounded_metadata_search(
-                db.group_metadata().iter().map(|group| group.name.as_str()),
+                db.try_group_metadata()?
+                    .iter()
+                    .map(|group| group.name.as_str()),
                 pattern,
                 is_current,
                 |name| {
                     db.query_group_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current)
                 },
             ),
-        }
+        })
     }
 }
 

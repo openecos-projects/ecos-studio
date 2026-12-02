@@ -31,6 +31,21 @@ fn complete_analysis(viewer: &mut LoadedViewer) {
 }
 
 #[test]
+fn corrupt_embedded_drc_reaches_the_overlay_load_error() {
+    let snapshot = fixture::analysis_bundle(Some(2), 120);
+    let kind = eccdb_format::BinaryV3ChunkType::PackDrcPod;
+    let corrupt = fixture::corrupt_chunks(&snapshot, &[kind]);
+    let mut viewer = viewer(corrupt.path(), Default::default());
+    complete_analysis(&mut viewer);
+
+    let overlay = viewer.drc_overlay.as_ref().unwrap();
+    let error = overlay.load_error.as_deref().unwrap();
+    let expected = format!("chunk {:#x} CRC mismatch", kind as u32);
+    assert!(error.contains(&expected), "{error}");
+    assert!(overlay.violations.is_empty());
+}
+
+#[test]
 fn binary_v3_hidden_metal_layer_filters_rendering_and_picking() {
     let snapshot = fixture::analysis_bundle(Some(2), 120);
     let stats = fixture::TestFile::new(b"Type,MET1,total\nspacing,1,1\n");

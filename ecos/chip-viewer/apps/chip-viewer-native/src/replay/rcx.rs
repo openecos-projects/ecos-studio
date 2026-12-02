@@ -25,7 +25,7 @@ impl RcxOverlay {
             .final_geometry_path()?
             .context("No recorded native geometry for RCX")?;
         let db = chip_view_db::ChipViewDb::open(path)?;
-        let aliases = spef_aliases(db.net_metadata().iter().map(|n| n.name.as_str()));
+        let aliases = spef_aliases(db.try_net_metadata()?.iter().map(|n| n.name.as_str()));
         let mut nets = BTreeMap::<String, Arc<Net>>::new();
         let mut overlay = Self::default();
         for view in &data.views {
