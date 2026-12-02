@@ -1869,9 +1869,15 @@ pub(super) fn paint_parameterized_grid_overlay(
     drawn
 }
 
+#[path = "flyline_dashes.rs"]
+mod flyline_dashes;
+use flyline_dashes::FlylineDashes;
+
 /// Flylines collapse into visual noise below this on-screen span, so they
 /// are skipped entirely (most valuable at extreme zoom-out).
 const FLYLINE_MIN_SCREEN_SPAN_PX: f32 = 6.0;
+const FLYLINE_SINK_MIN_LENGTH_PX: f32 = 14.0;
+const FLYLINE_SINK_RADIUS_PX: f32 = 1.5;
 /// Per-frame caps for flyline painting. Without them, a full-chip view of a
 /// multi-million-pin design pushes hundreds of thousands of dashed segments
 /// into the painter every frame, which exhausts memory while zooming.
@@ -1922,21 +1928,23 @@ pub(super) fn paint_unrouted_net_guides_with_overrides(
         if painted_hub_for != Some(guide_index) {
             painted_hub_for = Some(guide_index);
             if canvas.contains(hub) {
-                painter.circle_filled(hub, 2.5, stroke.color);
+                let radius = if guide.directed { 3.0 } else { 2.5 };
+                painter.circle_filled(hub, radius, stroke.color);
             }
         }
         let endpoint =
             world_to_screen_point(guide.pin_centers[pin_index], world, canvas, zoom, pan);
-        let mut segments = dash_segments(hub, endpoint, 8.0, 5.0).peekable();
-        drawn += usize::from(segments.peek().is_some());
+        let clip_margin = flyline_clip_margin(guide);
+        let dashes = FlylineDashes::clipped(hub, endpoint, canvas.expand(clip_margin));
+        drawn += usize::from(dashes.as_ref().is_some_and(|dashes| dashes.len() != 0));
         if cull
             && !screen_line_bounds(hub, endpoint)
-                .expand(stroke.width)
+                .expand(clip_margin)
                 .intersects(clip)
         {
             continue;
         }
-        for [begin, end] in segments {
+        for [begin, end] in dashes.iter().flat_map(FlylineDashes::segments) {
             if !cull
                 || screen_line_bounds(begin, end)
                     .expand(stroke.width)
@@ -1944,6 +1952,11 @@ pub(super) fn paint_unrouted_net_guides_with_overrides(
             {
                 painter.line_segment([begin, end], stroke);
             }
+        }
+        if flyline_has_sink_marker(guide, hub, endpoint, canvas)
+            && (!cull || clip.expand(FLYLINE_SINK_RADIUS_PX).contains(endpoint))
+        {
+            painter.circle_filled(endpoint, FLYLINE_SINK_RADIUS_PX, stroke.color);
         }
     }
     drawn
@@ -1979,12 +1992,31 @@ fn select_guide_lines(
     pan: egui::Vec2,
     overrides: Option<&BTreeMap<String, bool>>,
 ) -> Vec<(usize, usize)> {
+    let expanded_viewport = union_rect(
+        viewport,
+        screen_to_world_rect(
+            canvas.expand(FLYLINE_SINK_RADIUS_PX),
+            world,
+            canvas,
+            zoom,
+            pan,
+        ),
+    );
+    let visible_pin_end = |hub, hub_world, pin, line_clip| {
+        if pin == hub_world {
+            return None;
+        }
+        let end = world_to_screen_point(pin, world, canvas, zoom, pan);
+        screen_line_bounds(hub, end)
+            .intersects(line_clip)
+            .then_some(end)
+    };
     let mut total_lines = 0usize;
     let mut visible_guides = Vec::new();
     for (guide_index, guide) in guides.iter().enumerate() {
         let visible = match overrides.and_then(|overrides| overrides.get(&guide.net_name)) {
-            Some(shown) => *shown && guide.bbox.intersects(viewport),
-            None => unrouted_net_guide_is_visible(guide, visibility, viewport),
+            Some(shown) => *shown && guide.bbox.intersects(expanded_viewport),
+            None => unrouted_net_guide_is_visible(guide, visibility, expanded_viewport),
         };
         if !visible {
             continue;
@@ -1994,18 +2026,16 @@ fn select_guide_lines(
             continue;
         }
         let hub = world_to_screen_point(guide.hub, world, canvas, zoom, pan);
-        let pin_hits: Vec<usize> = guide
+        let line_clip = canvas.expand(flyline_clip_margin(guide));
+        let line_count = guide
             .pin_centers
             .iter()
-            .enumerate()
-            .filter(|(_, pin)| {
-                screen_line_bounds(hub, world_to_screen_point(**pin, world, canvas, zoom, pan))
-                    .intersects(canvas)
-            })
-            .map(|(pin_index, _)| pin_index)
-            .collect();
-        total_lines += pin_hits.len();
-        visible_guides.push((guide_index, guide, hub, pin_hits));
+            .filter(|&&pin| visible_pin_end(hub, guide.hub, pin, line_clip).is_some())
+            .count();
+        if line_count != 0 {
+            total_lines += line_count;
+            visible_guides.push((guide_index, hub));
+        }
     }
     if total_lines == 0 {
         return Vec::new();
@@ -2014,15 +2044,22 @@ fn select_guide_lines(
     let mut selected = Vec::new();
     let mut line_no = 0usize;
     let mut segments_left = FLYLINE_MAX_SEGMENTS_PER_FRAME;
-    for (guide_index, guide, hub, pin_hits) in visible_guides {
-        for pin_index in pin_hits {
-            if line_no % stride != 0 {
-                line_no += 1;
+    for (guide_index, hub) in visible_guides {
+        let guide = &guides[guide_index];
+        let line_clip = canvas.expand(flyline_clip_margin(guide));
+        for (pin_index, &pin) in guide.pin_centers.iter().enumerate() {
+            let Some(end) = visible_pin_end(hub, guide.hub, pin, line_clip) else {
+                continue;
+            };
+            let take_line = line_no % stride == 0;
+            line_no += 1;
+            if !take_line {
                 continue;
             }
-            line_no += 1;
-            let end = world_to_screen_point(guide.pin_centers[pin_index], world, canvas, zoom, pan);
-            let segment_count = dashed_line_segment_count(hub, end, 8.0, 5.0);
+            let segment_count = FlylineDashes::clipped(hub, end, line_clip)
+                .as_ref()
+                .map_or(0, FlylineDashes::len)
+                + usize::from(flyline_has_sink_marker(guide, hub, end, canvas));
             if segment_count > segments_left {
                 continue;
             }
@@ -2031,6 +2068,23 @@ fn select_guide_lines(
         }
     }
     selected
+}
+
+fn flyline_clip_margin(guide: &UnroutedNetGuide) -> f32 {
+    unrouted_net_guide_stroke(net_kind_drawing_category(Some(&guide.net_kind)))
+        .width
+        .max(FLYLINE_SINK_RADIUS_PX)
+}
+
+fn flyline_has_sink_marker(
+    guide: &UnroutedNetGuide,
+    hub: egui::Pos2,
+    sink: egui::Pos2,
+    canvas: egui::Rect,
+) -> bool {
+    guide.directed
+        && canvas.expand(FLYLINE_SINK_RADIUS_PX).contains(sink)
+        && (sink - hub).length_sq() >= FLYLINE_SINK_MIN_LENGTH_PX.powi(2)
 }
 
 pub(super) fn flyline_screen_span_px(
@@ -2044,7 +2098,8 @@ pub(super) fn flyline_screen_span_px(
     screen.width().hypot(screen.height())
 }
 
-/// Segment count of a dashed line without allocating.
+/// Segment count of an unclipped dashed line without allocating.
+#[cfg(test)]
 pub(super) fn dashed_line_segment_count(
     begin: egui::Pos2,
     end: egui::Pos2,

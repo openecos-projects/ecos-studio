@@ -1908,7 +1908,7 @@ impl LoadedViewer {
         let dim_layout = self.dims_layout_geometry();
         let cache_cpu_overlays = !dim_layout
             && !self.is_gpu_active()
-            && self.net_selection.flylines.is_empty()
+            && self.net_selection.flyline_overrides().is_empty()
             && self.active_world_heatmap().is_none();
         let hover_world_point = ui
             .ctx()
@@ -2389,7 +2389,7 @@ impl LoadedViewer {
                         canvas,
                         self.zoom,
                         self.pan,
-                        Some(&self.net_selection.flylines),
+                        Some(self.net_selection.flyline_overrides()),
                     )
                 })
         };
@@ -2410,6 +2410,7 @@ impl LoadedViewer {
                     self.cpu_scene_cache.raster_key()?,
                     heatmap,
                     guides.is_some(),
+                    self.net_selection.flyline_override_epoch(),
                 )
             });
             if let Some(preview) = pan_preview {
@@ -5237,7 +5238,7 @@ impl LoadedViewer {
         self.db = db;
         self.snapshot_epoch += 1;
         self.invalidate_diff_snapshot();
-        self.net_selection = NetSelection::default();
+        self.net_selection.clear();
         let graph_open = self.clock_tree.as_ref().is_some_and(|tree| tree.is_open());
         self.clock_tree = crate::clock_tree::ClockTreePanel::new(Arc::clone(&self.db));
         if let Some(tree) = self.clock_tree.as_mut().filter(|_| graph_open) {

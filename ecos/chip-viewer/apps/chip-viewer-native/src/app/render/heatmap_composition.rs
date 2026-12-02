@@ -25,14 +25,16 @@ struct OverlayStyle {
     colors_revision: Arc<()>,
     opacity: f32,
     guides_ready: bool,
+    flyline_override_epoch: u64,
 }
 
 impl OverlayStyle {
-    fn new(heatmap: &ActiveHeatmap, guides_ready: bool) -> Self {
+    fn new(heatmap: &ActiveHeatmap, guides_ready: bool, flyline_override_epoch: u64) -> Self {
         Self {
             colors_revision: Arc::clone(&heatmap.colors_revision),
             opacity: heatmap.opacity,
             guides_ready,
+            flyline_override_epoch,
         }
     }
 
@@ -40,6 +42,7 @@ impl OverlayStyle {
         Arc::ptr_eq(&self.colors_revision, &other.colors_revision)
             && self.opacity == other.opacity
             && self.guides_ready == other.guides_ready
+            && self.flyline_override_epoch == other.flyline_override_epoch
     }
 }
 
@@ -48,17 +51,18 @@ impl Key {
         scene: &CpuScene,
         heatmap: &ActiveHeatmap,
         guides_ready: bool,
+        flyline_override_epoch: u64,
         painter: &egui::Painter,
     ) -> Self {
         Self {
             scene: scene.key().clone(),
             generation: scene.generation,
-            style: OverlayStyle::new(heatmap, guides_ready),
+            style: OverlayStyle::new(heatmap, guides_ready, flyline_override_epoch),
             clip: painter.clip_rect(),
         }
     }
 
-    fn matches(&self, other: &Self) -> bool {
+    pub(super) fn matches(&self, other: &Self) -> bool {
         self.generation == other.generation
             && self.scene == other.scene
             && self.style.matches(&other.style)
@@ -125,6 +129,7 @@ impl LoadedViewer {
                         scene,
                         map,
                         self.unrouted_net_guides.get().is_some(),
+                        self.net_selection.flyline_override_epoch(),
                         painter,
                     )
                 })
@@ -161,8 +166,13 @@ impl HeatmapComposition {
         scene: &SceneKey,
         heatmap: &ActiveHeatmap,
         guides_ready: bool,
+        flyline_override_epoch: u64,
     ) -> Option<PanPreview> {
-        self.paint_pan_with_style(painter, scene, &OverlayStyle::new(heatmap, guides_ready))
+        self.paint_pan_with_style(
+            painter,
+            scene,
+            &OverlayStyle::new(heatmap, guides_ready, flyline_override_epoch),
+        )
     }
 
     fn paint_pan_with_style(
@@ -352,6 +362,7 @@ pub(in crate::app) fn check_composition(
             colors_revision: Arc::new(()),
             opacity: 0.65,
             guides_ready: true,
+            flyline_override_epoch: 0,
         },
         clip: scene.key().canvas(),
     };
