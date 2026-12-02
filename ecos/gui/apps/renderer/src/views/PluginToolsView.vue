@@ -80,6 +80,7 @@ import PluginManagerSidebar from '@/components/plugins/PluginManagerSidebar.vue'
 import PluginManagerToolbar from '@/components/plugins/PluginManagerToolbar.vue'
 import PluginResourceCardGrid from '@/components/plugins/PluginResourceCardGrid.vue'
 import { usePluginStore } from '@/stores/pluginStore'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { usePdkManager } from '@/composables/usePdkManager'
 import { getDesktopApi } from '@/platform/desktop'
 import {
@@ -101,6 +102,7 @@ import type { CategoryFilter, StatusFilter } from './pluginManagerFilters'
 
 const router = useRouter()
 const pluginStore = usePluginStore()
+const { requestConfirmation } = useConfirmDialog()
 const { importPdk } = usePdkManager()
 
 const searchQuery = ref('')
@@ -212,7 +214,16 @@ async function handleRowRemove(row: ResourceRow): Promise<void> {
   const confirmMsg = isDestructive
     ? `Are you sure you want to uninstall "${row.name}"? This action cannot be undone.`
     : `Remove reference to "${row.name}"?`
-  if (!confirm(confirmMsg)) return
+  if (
+    !(await requestConfirmation({
+      title: isDestructive ? 'Uninstall resource?' : 'Remove resource reference?',
+      message: confirmMsg,
+      confirmLabel: isDestructive ? 'Uninstall' : 'Remove reference',
+      cancelLabel: 'Cancel',
+      tone: isDestructive ? 'danger' : 'warn',
+    }))
+  )
+    return
 
   if (action === 'remove_reference') {
     if (row.type === 'pdk') {

@@ -33,9 +33,15 @@
     <p v-else class="dash-qphys-empty">QoR v3 Snapshot unavailable</p>
     <div v-if="insights.diagnoses.length > 0" class="dash-diagnoses">
       <details v-for="diagnosis in insights.diagnoses" :key="diagnosis.id">
-        <summary :class="dashboardToneClass(diagnosis.tone)">
-          {{ diagnosis.state }} · {{ diagnosis.id }} · {{ diagnosis.confidence }}
+        <summary :title="diagnosis.id">
+          {{ formatDiagnosisTitle(diagnosis.id) }}
+          <small :class="dashboardToneClass(diagnosis.tone)">
+            {{ diagnosis.state }} · {{ diagnosis.confidence }}
+          </small>
         </summary>
+        <p class="dash-diagnosis-id">
+          <code>{{ diagnosis.id }}</code>
+        </p>
         <p v-if="diagnosis.severity !== null">
           Severity {{ diagnosis.severity.toFixed(2) }}
         </p>
@@ -93,7 +99,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { DashboardQorInsights } from './projectDashboard'
-import { dashboardToneClass } from './projectDashboard'
+import { formatDiagnosisTitle } from './diagnosisFormat'
+import { dashboardToneClass, formatScore } from './projectDashboard'
 
 const props = defineProps<{
   insights: DashboardQorInsights
@@ -105,7 +112,7 @@ const headerNote = computed(() => {
   if (insights.scalarStatus === 'NOT_RATED' || insights.score === null) {
     return 'NR · QoR v3'
   }
-  return `${insights.score.toFixed(1)} · ${insights.scalarStatus} · QoR v3`
+  return `${formatScore(insights.score)} · ${insights.scalarStatus} · QoR v3`
 })
 
 function formatIndex(value: number | null): string {
@@ -349,6 +356,16 @@ function formatPower(totalUw: number | null, budgetUw: number | null): string {
   cursor: pointer;
   font-size: 12px;
   font-weight: 700;
+}
+
+.dash-diagnoses summary small {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.dash-diagnosis-id {
+  overflow-wrap: anywhere;
 }
 
 .dash-diagnoses p {

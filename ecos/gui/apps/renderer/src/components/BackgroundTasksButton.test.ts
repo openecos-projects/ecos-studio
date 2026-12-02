@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import type { EccBackgroundOperation } from '@ecos-studio/shared'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -55,6 +55,7 @@ vi.mock('@/utils/projectManagementRead', () => ({
   discoverProjectForWorkspace,
 }))
 
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import BackgroundTasksButton from './BackgroundTasksButton.vue'
 import NotificationCenter from './NotificationCenter.vue'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -110,10 +111,6 @@ describe('BackgroundTasksButton', () => {
         workspaces: [{ workspace_path: directory }],
       }
     })
-    vi.stubGlobal(
-      'confirm',
-      vi.fn(() => true),
-    )
   })
 
   it('shows Flow and creation tasks without shifting the trigger', async () => {
@@ -338,7 +335,16 @@ describe('BackgroundTasksButton', () => {
     store.operations = [operation()]
     const wrapper = mount(BackgroundTasksButton)
     await wrapper.get('.background-tasks-trigger').trigger('click')
+    const { active, settle } = useConfirmDialog()
     await wrapper.get('.background-task-cancel').trigger('click')
+    expect(testState.execute).not.toHaveBeenCalled()
+    settle(active.value!, false)
+    await flushPromises()
+    expect(testState.execute).not.toHaveBeenCalled()
+
+    await wrapper.get('.background-task-cancel').trigger('click')
+    settle(active.value!, true)
+    await flushPromises()
     expect(testState.execute).toHaveBeenCalledWith({
       command: 'workspace.cancel',
       payload: { operationId: 'operation-1', workspaceHandle: 'handle-1' },

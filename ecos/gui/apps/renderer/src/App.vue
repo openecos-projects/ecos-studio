@@ -53,6 +53,7 @@
 
     <!-- 全局 Toast 通知 -->
     <Toast position="top-right" class="app-toast" />
+    <AppConfirmDialog />
     <ChipViewerOpeningStatus />
 
     <!-- 全局新建工程向导 -->
@@ -321,6 +322,7 @@ import WorkspaceWizard from '@/components/WorkspaceWizard.vue'
 import DesignFilesManageDialog from '@/components/DesignFilesManageDialog.vue'
 import WorkspaceSnapshotRecoveryDialog from '@/components/WorkspaceSnapshotRecoveryDialog.vue'
 import ResourceStalenessDialog from '@/components/ResourceStalenessDialog.vue'
+import AppConfirmDialog from '@/components/AppConfirmDialog.vue'
 import WorkspaceStepConfigDialog from '@/components/WorkspaceStepConfigDialog.vue'
 import { getWorkspaceRuntimeSnapshotApi } from '@/api/workspaceResources'
 import { workspaceReconfigureInitialConfig } from '@/utils/workspaceReconfigure'
@@ -530,7 +532,9 @@ watch(
   { flush: 'post' },
 )
 
-const stepConfigDialogRef = ref<{ hasUnsavedChanges: boolean } | null>(null)
+const stepConfigDialogRef = ref<{ confirmDiscardChanges: () => Promise<boolean> } | null>(
+  null,
+)
 const workspaceWizardInitialConfig = ref<WorkspaceWizardInitialConfig | undefined>()
 const reconfigureWorkspacePath = ref('')
 const pendingWorkspaceUpdateConfig = ref<WorkspaceConfig | null>(null)
@@ -548,14 +552,10 @@ watch(
   { flush: 'sync' },
 )
 
-function closeStepConfigDialog(): void {
-  if (
-    stepConfigDialogRef.value?.hasUnsavedChanges &&
-    !confirm('Discard unsaved configuration changes?')
-  ) {
-    return
-  }
-  showStepConfigDialog.value = false
+async function closeStepConfigDialog(): Promise<void> {
+  const dialog = stepConfigDialogRef.value
+  if (dialog && !(await dialog.confirmDiscardChanges())) return
+  if (dialog === stepConfigDialogRef.value) showStepConfigDialog.value = false
 }
 
 function updateStepConfigDialogVisibility(visible: boolean): void {
@@ -563,7 +563,7 @@ function updateStepConfigDialogVisibility(visible: boolean): void {
     showStepConfigDialog.value = true
     return
   }
-  closeStepConfigDialog()
+  void closeStepConfigDialog()
 }
 const pendingWorkspaceUpdatePath = ref('')
 const showWorkspaceUpdateBackupDialog = ref(false)

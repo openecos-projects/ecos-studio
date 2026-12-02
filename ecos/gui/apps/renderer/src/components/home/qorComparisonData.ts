@@ -233,8 +233,7 @@ export function formatQorValue(value: number | null | undefined, unit?: string):
 }
 
 export function formatQorScore(score: number | null | undefined): string {
-  if (score === null || score === undefined) return 'NR'
-  return Number.isInteger(score) ? String(score) : score.toFixed(1)
+  return score?.toFixed(1) ?? 'NR'
 }
 
 export function qorScoreTone(

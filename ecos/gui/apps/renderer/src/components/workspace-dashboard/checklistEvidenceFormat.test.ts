@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest'
+import { checklistBadgeTone, parseChecklistEvidence } from './checklistEvidenceFormat'
+
+describe('parseChecklistEvidence', () => {
+  it('humanizes object fields and formats the values of nested arrays', () => {
+    expect(
+      parseChecklistEvidence(
+        '{"timing_slack_ns":-0.012345,"isReady":false,"DRCCount":[2,null],"empty":{}}',
+      ),
+    ).toEqual({
+      kind: 'object',
+      rows: [
+        { label: 'Timing slack ns', value: { kind: 'text', text: '-0.012345' } },
+        { label: 'Is Ready', value: { kind: 'text', text: 'No' } },
+        {
+          label: 'DRC Count',
+          value: {
+            kind: 'array',
+            rows: [
+              { label: '0', value: { kind: 'text', text: '2' } },
+              { label: '1', value: { kind: 'text', text: '—' } },
+            ],
+          },
+        },
+        { label: 'Empty', value: { kind: 'text', text: 'No fields' } },
+      ],
+    })
+  })
+
+  it('recognizes empty and nonempty arrays', () => {
+    expect(parseChecklistEvidence('[]')).toEqual({ kind: 'text', text: 'No items' })
+    expect(parseChecklistEvidence('[true]')).toEqual({
+      kind: 'array',
+      rows: [{ label: '0', value: { kind: 'text', text: 'Yes' } }],
+    })
+  })
+
+  it.each(['plain report', '{"incomplete":', '"a string"', '42', 'null'])(
+    'leaves %s as plain evidence',
+    (text) => {
+      expect(parseChecklistEvidence(text)).toBeNull()
+    },
+  )
+
+  it('bounds the preview of large records', () => {
+    const text = JSON.stringify(Array.from({ length: 500 }, (_, index) => index))
+    const preview = parseChecklistEvidence(text)
+    expect(preview?.kind).toBe('array')
+    if (preview?.kind !== 'array') throw new Error('Expected array evidence')
+    expect(preview.rows).toHaveLength(201)
+    expect(preview.rows[preview.rows.length - 1]?.value).toEqual({
+      kind: 'text',
+      text: 'See Raw JSON',
+    })
+  })
+})
+
+describe('checklistBadgeTone', () => {
+  it.each([
+    ['PASS', false, 'success'],
+    ['attention', false, 'warn'],
+    ['warn', false, 'warn'],
+    ['warning', false, 'warn'],
+    ['fail', false, 'danger'],
+    ['failed', false, 'danger'],
+    ['blocked', false, 'danger'],
+    ['attention', true, 'danger'],
+    ['unavailable', false, 'neutral'],
+  ])('uses %s and its blocked flag (%s) to select %s', (state, blocked, tone) => {
+    expect(checklistBadgeTone(state, blocked)).toBe(tone)
+  })
+})

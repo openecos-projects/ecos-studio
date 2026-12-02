@@ -55,6 +55,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { catalogAppliesToFlowStep, formatStepToolName, StepEnum } from '@/api/type'
 import StepConfigPanel from '@/components/StepConfigPanel.vue'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { getDesktopApi } from '@/platform/desktop'
 import { isWorkspaceFlowSetupParameter } from '@/utils/stepConfigParameterVisibility'
 
@@ -63,6 +64,8 @@ const {
   error: flowError,
   isLoading: flowLoading,
 } = useBackendFlowStages()
+const { requestConfirmation } = useConfirmDialog()
+let discardPending = false
 const catalogApplies = ref<string[] | null>(null)
 const catalogError = ref<string | null>(null)
 const loading = computed(() => flowLoading.value || catalogApplies.value === null)
@@ -148,25 +151,50 @@ const selectedTool = computed(
 
 watch(
   configurableSteps,
-  (steps) => {
-    if (steps.some((item) => item.step === selectedStep.value)) return
-    if (selectedStep.value && !confirmDiscardChanges()) return
-    selectedStep.value = steps[0]?.step
+  async (steps) => {
+    const previous = selectedStep.value
+    if (steps.some((item) => item.step === previous)) return
+    if (previous && !(await confirmDiscardChanges())) return
+    if (
+      selectedStep.value === previous &&
+      !configurableSteps.value.some((item) => item.step === previous)
+    ) {
+      selectedStep.value = configurableSteps.value[0]?.step
+    }
   },
   { immediate: true },
 )
 
-function selectStep(step: StepEnum): void {
-  if (step === selectedStep.value) return
-  if (!confirmDiscardChanges()) return
-  selectedStep.value = step
+async function selectStep(step: StepEnum): Promise<void> {
+  const previous = selectedStep.value
+  if (step === previous || !(await confirmDiscardChanges())) return
+  if (
+    selectedStep.value === previous &&
+    configurableSteps.value.some((item) => item.step === step)
+  ) {
+    selectedStep.value = step
+  }
 }
 
-function confirmDiscardChanges(): boolean {
-  return !hasUnsavedChanges.value || confirm('Discard unsaved configuration changes?')
+async function confirmDiscardChanges(): Promise<boolean> {
+  if (discardPending) return false
+  if (!hasUnsavedChanges.value) return true
+
+  discardPending = true
+  try {
+    return await requestConfirmation({
+      title: 'Discard configuration changes?',
+      message: 'Your unsaved step configuration changes will be lost.',
+      confirmLabel: 'Discard changes',
+      cancelLabel: 'Keep editing',
+      tone: 'warn',
+    })
+  } finally {
+    discardPending = false
+  }
 }
 
-defineExpose({ hasUnsavedChanges })
+defineExpose({ confirmDiscardChanges })
 </script>
 
 <style scoped>

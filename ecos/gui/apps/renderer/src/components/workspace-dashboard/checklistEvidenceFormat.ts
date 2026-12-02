@@ -1,0 +1,69 @@
+export type EvidenceValue =
+  | { kind: 'text'; text: string }
+  | { kind: 'object' | 'array'; rows: { label: string; value: EvidenceValue }[] }
+
+type JsonValue =
+  | null
+  | string
+  | number
+  | boolean
+  | JsonValue[]
+  | { [key: string]: JsonValue }
+
+export function parseChecklistEvidence(text: string): EvidenceValue | null {
+  let parsed: JsonValue
+  try {
+    parsed = JSON.parse(text) as JsonValue
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object') return null
+
+  // Keep the preview bounded. The raw disclosure always contains the full record.
+  let remainingRows = 200
+  function format(value: JsonValue, depth: number): EvidenceValue {
+    if (typeof value === 'boolean') {
+      return { kind: 'text', text: value ? 'Yes' : 'No' }
+    }
+    if (value === null || typeof value !== 'object') {
+      return { kind: 'text', text: value === null ? '—' : String(value) || '""' }
+    }
+
+    const array = Array.isArray(value)
+    const entries = Object.entries(value)
+    const rows: { label: string; value: EvidenceValue }[] = []
+    if (depth === 8 || entries.length === 0) {
+      return {
+        kind: 'text',
+        text: entries.length ? 'See Raw JSON' : array ? 'No items' : 'No fields',
+      }
+    }
+    for (const [key, entry] of entries) {
+      if (remainingRows === 0) {
+        rows.push({ label: 'More', value: { kind: 'text', text: 'See Raw JSON' } })
+        break
+      }
+      remainingRows -= 1
+      rows.push({ label: formatFieldName(key), value: format(entry, depth + 1) })
+    }
+    return { kind: array ? 'array' : 'object', rows }
+  }
+
+  return format(parsed, 0)
+}
+
+function formatFieldName(key: string): string {
+  const words = key
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+    .replace(/[_.-]+/g, ' ')
+    .trim()
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : key || '""'
+}
+
+export function checklistBadgeTone(state: string, blocked: boolean): string {
+  const status = state.trim().toLowerCase()
+  if (blocked || ['fail', 'failed', 'blocked'].includes(status)) return 'danger'
+  if (['attention', 'warn', 'warning'].includes(status)) return 'warn'
+  return status === 'pass' ? 'success' : 'neutral'
+}

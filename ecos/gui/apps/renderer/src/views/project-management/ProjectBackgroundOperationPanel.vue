@@ -70,6 +70,7 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
 import { computed, ref } from 'vue'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { useNotificationStore } from '@/stores/notificationStore'
 
@@ -80,6 +81,7 @@ const props = defineProps<{
 defineEmits<{ (event: 'open-workspace'): void }>()
 
 const store = useBackgroundOperationStore()
+const { requestConfirmation } = useConfirmDialog()
 const notifications = useNotificationStore()
 const { finalizations, operations } = storeToRefs(store)
 const busy = ref(false)
@@ -118,15 +120,28 @@ const stateIcon = computed(() => {
 
 async function cancelOperation(): Promise<void> {
   const current = operation.value
-  if (
-    !current ||
-    current.cancelRequested ||
-    current.interruptibility === 'forbidden' ||
-    !confirm(`Cancel the Flow running in ${workspaceName.value}?`)
-  )
+  if (!current || current.cancelRequested || current.interruptibility === 'forbidden') {
     return
+  }
+
   await runAction(async () => {
-    await store.cancelOperation(current)
+    const accepted = await requestConfirmation({
+      title: 'Cancel background Flow?',
+      message: `Cancel the Flow running in ${workspaceName.value}?`,
+      confirmLabel: 'Cancel Flow',
+      cancelLabel: 'Keep running',
+      tone: 'warn',
+    })
+    const latest = operation.value
+    if (
+      accepted &&
+      latest?.operationId === current.operationId &&
+      latest.workspaceHandle === current.workspaceHandle &&
+      !latest.cancelRequested &&
+      latest.interruptibility !== 'forbidden'
+    ) {
+      await store.cancelOperation(latest)
+    }
   }, 'Flow cancellation failed')
 }
 
