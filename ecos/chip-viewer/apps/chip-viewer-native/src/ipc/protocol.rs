@@ -4,10 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::UiTheme;
 
-const CAPABILITIES: [&str; 8] = [
+const CAPABILITIES: [&str; 9] = [
     "focus_target",
     "set_theme",
     "notify_snapshot_updating",
+    "clear_snapshot_updating",
     "reload_snapshot",
     "raise_window",
     "compare_manifest",
@@ -137,6 +138,7 @@ pub(crate) enum StudioCommand {
         step: Option<String>,
         message: Option<String>,
     },
+    ClearSnapshotUpdating,
     ReloadSnapshot(SnapshotPaths),
     SetCompareManifest {
         manifest: Option<PathBuf>,
@@ -189,6 +191,24 @@ mod tests {
         assert_eq!(
             to_value(ViewerEvent::Closing).unwrap(),
             json!({"type":"closing"})
+        );
+    }
+
+    #[test]
+    fn clear_snapshot_updating_uses_the_flat_command_format() {
+        let wire = json!({"type":"clear_snapshot_updating","request_id":"clear"});
+        let command = Command {
+            request_id: Some("clear".into()),
+            action: StudioCommand::ClearSnapshotUpdating,
+        };
+        assert_eq!(to_value(&command).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Command>(wire).unwrap(), command);
+        assert_eq!(
+            serde_json::from_value::<Command>(json!({"type":"clear_snapshot_updating"})).unwrap(),
+            Command {
+                request_id: None,
+                action: StudioCommand::ClearSnapshotUpdating,
+            }
         );
     }
 
