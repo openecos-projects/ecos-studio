@@ -112,7 +112,7 @@ impl OffscreenRenderer {
         };
         let renderer = unsafe { gl.get_parameter_string(glow::RENDERER) };
         let sparse_profile = sparse_rects::certified_profile(&gl);
-        if renderer != expected_renderer && (!cfg!(test) || !expected_renderer.is_empty()) {
+        if !expected_renderer.is_empty() && renderer != expected_renderer {
             return Err(format!(
                 "offscreen renderer {renderer} differs from {expected_renderer}"
             ));

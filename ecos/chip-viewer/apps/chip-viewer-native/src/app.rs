@@ -74,6 +74,8 @@ mod session_close;
 #[path = "app/session/snapshot_reload.rs"]
 mod snapshot_reload;
 mod step_view;
+mod theme_fonts;
+pub(crate) use theme_fonts::{install_cjk_fonts, UiTheme};
 #[path = "app/analysis/timing.rs"]
 mod timing;
 #[path = "app/viewer/mod.rs"]
@@ -204,9 +206,16 @@ impl ChipViewerApp {
                 render_mode,
             }),
             theme_initialized: false,
+            ui_theme: UiTheme::default(),
+            panels: viewer::SidePanels::default(),
             startup_focus_requested: false,
             benchmark_started_at: Instant::now(),
         }
+    }
+
+    pub(crate) fn with_theme(mut self, theme: UiTheme) -> Self {
+        self.ui_theme = theme;
+        self
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {

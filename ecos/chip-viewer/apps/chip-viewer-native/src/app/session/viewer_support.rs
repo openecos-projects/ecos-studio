@@ -84,7 +84,7 @@ impl eframe::App for ChipViewerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let update_started = Instant::now();
         if !self.theme_initialized {
-            apply_ecos_theme(ctx);
+            apply_ecos_theme(ctx, self.ui_theme);
             self.theme_initialized = true;
         }
         if !self.startup_focus_requested {
@@ -141,8 +141,38 @@ impl eframe::App for ChipViewerApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+        egui::TopBottomPanel::top("chip_viewer_header").show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let loaded = match &mut self.state {
+                    ViewerState::Loaded(loaded) => Some(loaded),
+                    _ => None,
+                };
+                let has_left = loaded.as_ref().is_some_and(|viewer| {
+                    viewer.macro_staging.is_some() || viewer.has_analysis_panel()
+                });
+                self.panels.controls(ui, has_left);
+                let target = self.ui_theme.opposite();
+                if ui
+                    .small_button(target.label())
+                    .on_hover_text("Switch UI theme")
+                    .clicked()
+                {
+                    self.ui_theme = target;
+                    apply_ecos_theme(ctx, target);
+                }
+                if let Some(loaded) = loaded {
+                    if self.panels.right_collapsed {
+                        loaded.handle_search_shortcut(ui);
+                        self.panels.right_collapsed = !loaded.focus_query_input;
+                    }
+                    loaded.navigation_toolbar(ui);
+                    loaded.screenshot_button(ui);
+                    loaded.screenshot.status_ui(ui);
+                }
+            });
+        });
         if let ViewerState::Loaded(loaded) = &mut self.state {
-            if loaded.macro_staging.is_some() {
+            if !self.panels.left_collapsed && loaded.macro_staging.is_some() {
                 egui::SidePanel::left("chip_viewer_macro_tools")
                     .resizable(true)
                     .min_width(268.0)
@@ -151,7 +181,10 @@ impl eframe::App for ChipViewerApp {
                     .frame(egui::Frame::side_top_panel(&ctx.style()).fill(ecos_panel()))
                     .show(ctx, |ui| loaded.macro_toolbar(ui));
             }
-            if loaded.macro_staging.is_none() && loaded.has_analysis_panel() {
+            if !self.panels.left_collapsed
+                && loaded.macro_staging.is_none()
+                && loaded.has_analysis_panel()
+            {
                 egui::SidePanel::left("chip_viewer_analysis")
                     .resizable(true)
                     .min_width(240.0)
@@ -160,12 +193,14 @@ impl eframe::App for ChipViewerApp {
                     .show(ctx, |ui| loaded.analysis_sidebar(ui));
             }
         }
-        egui::SidePanel::right("chip_viewer_operations")
-            .resizable(true)
-            .min_width(280.0)
-            .max_width(460.0)
-            .default_width(320.0)
-            .show(ctx, |ui| self.sidebar(ui));
+        if !self.panels.right_collapsed {
+            egui::SidePanel::right("chip_viewer_operations")
+                .resizable(true)
+                .min_width(280.0)
+                .max_width(460.0)
+                .default_width(320.0)
+                .show(ctx, |ui| self.sidebar(ui));
+        }
         if let ViewerState::Loaded(loaded) = &mut self.state {
             if loaded.analysis_tab == AnalysisTab::Timing && loaded.has_selected_timing_path() {
                 egui::TopBottomPanel::bottom("chip_viewer_timing_timeline")
