@@ -61,6 +61,49 @@ describe('MpcTemplatePreview', () => {
     expect(wrapper.findAll('.mpc-preview-section--geometry')).toHaveLength(2)
   })
 
+  it('substitutes a template summary for empty geometry and omits empty pin boxes', () => {
+    const wrapper = mount(MpcTemplatePreview, {
+      props: {
+        design: {
+          ...design,
+          die: { width: null, height: '' },
+          core: { width: undefined, height: null },
+          ioPins: { ...design.ioPins, list: [design.ioPins.list[0]!] },
+        },
+      },
+    })
+    expect(wrapper.findAll('.mpc-preview-section--geometry')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Bounding Box')
+    const summary = wrapper
+      .findAll('.mpc-preview-section')
+      .find((section) => section.get('h5').text() === 'Template Summary')!
+    expect(summary.findAll('dd').map((item) => item.text())).toEqual([
+      '2',
+      '1',
+      '0',
+      '100',
+      '10000',
+    ])
+  })
+
+  it.each([[1, 2, 3, 4], 0, '1 2 3 4'].map((box) => ({ box })))(
+    'shows the Bounding Box column for $box',
+    ({ box }) => {
+      const wrapper = mount(MpcTemplatePreview, {
+        props: {
+          design: {
+            ...design,
+            ioPins: { ...design.ioPins, list: [{ name: 'pin', bounding_box: box }] },
+          },
+        },
+      })
+      expect(wrapper.text()).toContain('Bounding Box')
+      expect(wrapper.get('.mpc-preview-table-wrap--pins tbody tr').text()).toContain(
+        Array.isArray(box) ? JSON.stringify(box) : String(box),
+      )
+    },
+  )
+
   it('keeps unknown pin and geometry fields while formatting empty geometry values', () => {
     const wrapper = mount(MpcTemplatePreview, { props: { design } })
     const pinTable = wrapper.find('.mpc-preview-table-wrap--pins table')

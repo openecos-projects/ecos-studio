@@ -167,7 +167,9 @@ export function useStepForkAction() {
         },
         nextWorkspaceId(project, occupied),
       )
-      requestWorkspaceWizard(buildWorkspaceBranchWizardRequest(project, draft))
+      requestWorkspaceWizard({
+        initialConfig: buildWorkspaceBranchWizardRequest(project, draft),
+      })
     } catch (error) {
       if (current()) warn(error instanceof Error ? error.message : String(error))
     } finally {

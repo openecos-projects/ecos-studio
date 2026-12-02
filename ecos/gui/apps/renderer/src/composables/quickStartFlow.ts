@@ -15,6 +15,82 @@ export interface QuickStartFlowResult {
   error?: string
 }
 
+export interface QuickStartOperation {
+  workspaceHandle: string
+  operationId: string
+  workspacePath: string
+}
+
+export class QuickStartUnsettledFlowError extends Error {
+  constructor(
+    message: string,
+    readonly operation: QuickStartOperation,
+  ) {
+    super(message)
+    this.name = 'QuickStartUnsettledFlowError'
+  }
+}
+
+async function cancelQuickStartOperation(
+  api: DesktopApi,
+  workspaceHandle: string,
+  operationId: string,
+): Promise<void> {
+  const result = await api.productCommands.execute({
+    command: 'workspace.cancel',
+    payload: { workspaceHandle, operationId },
+  })
+  if (!('accepted' in result) || !result.accepted || result.operationId !== operationId) {
+    throw new Error(t('quickStartCancelNotAccepted'))
+  }
+}
+
+async function waitForQuickStartTerminal(
+  runtime: NonNullable<DesktopApi['ecc']['runtime']>,
+  operation: QuickStartOperation,
+): Promise<QuickStartFlowResult> {
+  const { workspaceHandle, operationId, workspacePath } = operation
+  try {
+    const terminal = await runtime.waitForOperation({ workspaceHandle, operationId })
+    if (
+      terminal.operationId !== operationId ||
+      (terminal.state !== 'succeeded' &&
+        terminal.state !== 'failed' &&
+        terminal.state !== 'cancelled')
+    ) {
+      throw new Error(t('missingTerminalExecution'))
+    }
+    return {
+      workspacePath,
+      operationId,
+      state: terminal.state,
+      ...(terminal.error?.message ? { error: terminal.error.message } : {}),
+    }
+  } catch (error) {
+    throw new QuickStartUnsettledFlowError(
+      error instanceof Error ? error.message : String(error),
+      operation,
+    )
+  }
+}
+
+export async function retryQuickStartStop(
+  api: DesktopApi,
+  operation: QuickStartOperation,
+): Promise<QuickStartFlowResult> {
+  const runtime = api.ecc.runtime
+  if (!runtime) throw new Error(t('eccRuntimeApiUnavailable'))
+  const cancellationError = await cancelQuickStartOperation(
+    api,
+    operation.workspaceHandle,
+    operation.operationId,
+  ).catch((error: unknown) => error)
+  // ECC may already have finished by the time cancellation is retried.
+  return await waitForQuickStartTerminal(runtime, operation).catch((error: unknown) => {
+    throw cancellationError ?? error
+  })
+}
+
 // Keyed by the shared ECC flow catalog so a catalog change fails typecheck
 // here instead of silently losing a step's narration.
 const STAGES = {
@@ -79,6 +155,7 @@ export async function runQuickStartFlow(options: {
   onStarted: (operation: EccRuntimeOperation) => Promise<void>
   narrate: (message: string) => void
   signal?: AbortSignal
+  registerStop?: (stop: () => Promise<void>) => void
 }): Promise<QuickStartFlowResult> {
   const { api, workspaceHandle, workspacePath, narrate } = options
   const runtime = api.ecc.runtime
@@ -88,19 +165,15 @@ export async function runQuickStartFlow(options: {
   let operationId = ''
   const earlyEvents: EccRuntimeProtocolEvent[] = []
   const seen = new Set<string>()
-  const cancel = () => {
-    void options.api.productCommands
-      .execute({
-        command: 'workspace.cancel',
-        payload: { workspaceHandle, operationId },
-      })
-      .catch((error: unknown) => {
-        narrate(
-          t('stageCancelFailed', {
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        )
-      })
+  const requestCancel = () => cancelQuickStartOperation(api, workspaceHandle, operationId)
+  const cancelOnAbort = () => {
+    void requestCancel().catch((error: unknown) => {
+      narrate(
+        t('stageCancelFailed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    })
   }
   const report = (event: EccRuntimeProtocolEvent) => {
     if (event.event.operationId !== operationId) return
@@ -124,29 +197,31 @@ export async function runQuickStartFlow(options: {
     else earlyEvents.push(event)
   })
   try {
-    const operation = await options.start()
+    const launch = options.start()
+    options.registerStop?.(async () => {
+      if (await launch) await requestCancel()
+    })
+    const operation = await launch
     if (!operation) throw new Error(t('runAllDidNotStart'))
     operationId = operation.operationId
     earlyEvents.forEach(report)
     earlyEvents.length = 0
-    await options.onStarted(operation)
-    options.signal?.addEventListener('abort', cancel, { once: true })
-    if (options.signal?.aborted) cancel()
-    const terminal = await runtime.waitForOperation({ workspaceHandle, operationId })
-    if (
-      terminal.operationId !== operationId ||
-      !['succeeded', 'failed', 'cancelled'].includes(terminal.state)
-    ) {
-      throw new Error(t('missingTerminalExecution'))
-    }
-    return {
-      workspacePath,
+    options.signal?.addEventListener('abort', cancelOnAbort, { once: true })
+    if (options.signal?.aborted) cancelOnAbort()
+    void (async () => {
+      try {
+        await options.onStarted(operation)
+      } catch (error) {
+        console.warn('Quick Start could not write the running flow receipt.', error)
+      }
+    })()
+    return await waitForQuickStartTerminal(runtime, {
+      workspaceHandle,
       operationId,
-      state: terminal.state as QuickStartFlowResult['state'],
-      ...(terminal.error?.message ? { error: terminal.error.message } : {}),
-    }
+      workspacePath,
+    })
   } finally {
-    options.signal?.removeEventListener('abort', cancel)
+    options.signal?.removeEventListener('abort', cancelOnAbort)
     unsubscribe()
   }
 }

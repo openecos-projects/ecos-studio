@@ -37,6 +37,7 @@ export interface FlowLogSegment {
 }
 
 export interface FlowLogViewProps {
+  workspacePath?: string
   activeStepName: string
   contentByKey: Record<string, string>
   ensureContent: (segment: FlowLogSegment) => Promise<boolean>

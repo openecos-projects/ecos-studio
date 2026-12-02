@@ -22,7 +22,7 @@
           {{ activeTerminalRecord.cwdPath }}
         </span>
       </div>
-      <div ref="terminalActions" class="terminal-actions" aria-label="Terminal actions">
+      <div class="terminal-actions" aria-label="Terminal actions">
         <button
           class="terminal-icon-button"
           type="button"
@@ -33,22 +33,23 @@
           <i class="ri-add-line" aria-hidden="true"></i>
         </button>
         <button
-          class="terminal-icon-button terminal-icon-button--compact"
+          class="terminal-icon-button"
           type="button"
-          title="Terminal Profiles"
-          aria-label="Terminal Profiles"
-          @click.stop="toggleProfilesMenu"
+          :title="t('terminalFind')"
+          :aria-label="t('terminalFind')"
+          :aria-expanded="findOpen"
+          @click="openFind"
         >
-          <i class="ri-arrow-down-s-line" aria-hidden="true"></i>
+          <i class="ri-search-line" aria-hidden="true"></i>
         </button>
         <button
           class="terminal-icon-button"
           type="button"
-          title="More Actions"
-          aria-label="More Actions"
-          @click.stop="toggleMoreMenu"
+          :title="t('terminalClear')"
+          :aria-label="t('terminalClear')"
+          @click="activeTerminalRecord?.terminal.clear()"
         >
-          <i class="ri-more-line" aria-hidden="true"></i>
+          <i class="ri-eraser-line" aria-hidden="true"></i>
         </button>
         <span class="terminal-action-separator" aria-hidden="true"></span>
         <button
@@ -72,29 +73,14 @@
         >
           <i class="ri-close-line" aria-hidden="true"></i>
         </button>
-        <div v-if="showProfilesMenu" class="terminal-menu terminal-profile-menu">
-          <button
-            type="button"
-            class="terminal-menu-item"
-            @click="createAndActivateTerminal"
-          >
-            Default shell
-          </button>
-        </div>
-        <div v-if="showMoreMenu" class="terminal-menu terminal-more-menu">
-          <button
-            type="button"
-            class="terminal-menu-item"
-            @click="toggleMaximizeFromMenu"
-          >
-            {{ maximized ? 'Restore Panel' : 'Maximize Panel' }}
-          </button>
-          <button type="button" class="terminal-menu-item" @click="closePanel">
-            Close Panel
-          </button>
-        </div>
       </div>
     </div>
+    <TerminalFindBar
+      v-if="findOpen"
+      ref="findBar"
+      :search-addon="activeTerminalRecord?.searchAddon"
+      @close="closeFind()"
+    />
     <div ref="terminalBody" class="terminal-body">
       <div ref="terminalWorkspace" class="terminal-workspace">
         <div class="terminal-surfaces">
@@ -157,6 +143,53 @@
         </div>
       </div>
     </div>
+    <div
+      v-if="menu"
+      ref="menuElement"
+      role="menu"
+      class="terminal-menu"
+      :aria-label="t('terminalContextMenu')"
+      :style="{
+        left: `${menu.left}px`,
+        top: `${menu.top}px`,
+        maxWidth: `${menu.maxWidth}px`,
+        maxHeight: `${menu.maxHeight}px`,
+      }"
+    >
+      <button
+        role="menuitem"
+        type="button"
+        class="terminal-menu-item"
+        :disabled="!menu.selection"
+        @click="runMenuAction('copy')"
+      >
+        {{ t('terminalCopy') }}
+      </button>
+      <button
+        role="menuitem"
+        type="button"
+        class="terminal-menu-item"
+        @click="runMenuAction('paste')"
+      >
+        {{ t('terminalPaste') }}
+      </button>
+      <button
+        role="menuitem"
+        type="button"
+        class="terminal-menu-item"
+        @click="runMenuAction('find')"
+      >
+        {{ t('terminalFind') }}
+      </button>
+      <button
+        role="menuitem"
+        type="button"
+        class="terminal-menu-item"
+        @click="runMenuAction('clear')"
+      >
+        {{ t('terminalClear') }}
+      </button>
+    </div>
   </section>
 </template>
 
@@ -171,12 +204,14 @@ import {
   watch,
 } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
-import { Terminal, type IDisposable, type ITheme } from '@xterm/xterm'
+import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { getDesktopApi } from '@/platform/desktop'
-import { copyTerminalSelection, readTerminalClipboard } from './terminalClipboard'
+import { useI18n } from '@/i18n'
+import TerminalFindBar from './TerminalFindBar.vue'
+import { useTerminalTools } from './useTerminalTools'
 import '@xterm/xterm/css/xterm.css'
 
 const props = defineProps<{
@@ -254,25 +289,34 @@ interface TerminalRecord {
   sessionId: string | null
   shellStartPromise: Promise<void> | null
   surfaceElement: HTMLElement | null
-  selectionChangeListener: IDisposable | null
-  contextMenuHandler: ((event: MouseEvent) => void) | null
+  searchAddon: SearchAddon
+  unbindTools?: () => void
   terminal: Terminal
 }
 
 const terminalPanel = ref<HTMLElement | null>(null)
 const terminalBody = ref<HTMLElement | null>(null)
 const terminalWorkspace = ref<HTMLElement | null>(null)
-const terminalActions = ref<HTMLElement | null>(null)
 const terminalRecords = shallowRef<TerminalRecord[]>([])
 const activeTerminalId = ref<string | null>(null)
-const showProfilesMenu = ref(false)
-const showMoreMenu = ref(false)
 const terminalSessionListWidth = ref(DEFAULT_TERMINAL_SESSION_LIST_WIDTH)
 const activeTerminalRecord = computed(
   () =>
     terminalRecords.value.find((record) => record.localId === activeTerminalId.value) ??
     null,
 )
+const { t } = useI18n()
+const {
+  findOpen,
+  findBar,
+  menu,
+  menuElement,
+  openFind,
+  closeFind,
+  closeMenu,
+  bindTerminalTools,
+  runMenuAction,
+} = useTerminalTools(terminalPanel, activeTerminalRecord, () => props.expanded)
 const terminalSessionListStyle = computed(() => ({
   width: `${terminalSessionListWidth.value}px`,
   flexBasis: `${terminalSessionListWidth.value}px`,
@@ -319,14 +363,13 @@ function createTerminalRecord(): TerminalRecord {
     sessionId: null,
     shellStartPromise: null,
     surfaceElement: null,
-    selectionChangeListener: null,
-    contextMenuHandler: null,
+    searchAddon: new SearchAddon(),
     terminal,
   }
 
   terminal.loadAddon(fitAddon)
   terminal.loadAddon(new WebLinksAddon())
-  terminal.loadAddon(new SearchAddon())
+  terminal.loadAddon(record.searchAddon)
   terminal.onData((data) => {
     handleData(record, data)
   })
@@ -345,45 +388,9 @@ function setTerminalSurface(
   if (!record.opened) {
     record.terminal.open(element)
     record.opened = true
-    bindTerminalClipboard(record)
+    record.unbindTools = bindTerminalTools(record)
     fitTerminalAfterLayout()
   }
-}
-
-function bindTerminalClipboard(record: TerminalRecord) {
-  record.selectionChangeListener = record.terminal.onSelectionChange(() => {
-    const selection = record.terminal.getSelection()
-    void copyTerminalSelection(selection).catch(() => {
-      /* Clipboard permissions may be unavailable in packaged environments. */
-    })
-  })
-
-  const terminalElement = record.terminal.element
-  if (!terminalElement) return
-
-  record.contextMenuHandler = (event: MouseEvent) => {
-    event.preventDefault()
-    record.terminal.focus()
-
-    void readTerminalClipboard()
-      .then((text) => {
-        if (text) record.terminal.paste(text)
-      })
-      .catch(() => {
-        /* Clipboard permissions may be unavailable in packaged environments. */
-      })
-  }
-  terminalElement.addEventListener('contextmenu', record.contextMenuHandler)
-}
-
-function unbindTerminalClipboard(record: TerminalRecord) {
-  record.selectionChangeListener?.dispose()
-  record.selectionChangeListener = null
-
-  if (record.contextMenuHandler && record.terminal.element) {
-    record.terminal.element.removeEventListener('contextmenu', record.contextMenuHandler)
-  }
-  record.contextMenuHandler = null
 }
 
 function findRecordBySessionId(sessionId: string) {
@@ -509,7 +516,7 @@ async function ensureActiveTerminal() {
 }
 
 async function createAndActivateTerminal() {
-  closeTerminalMenus()
+  closeMenu()
   const record = createTerminalRecord()
   terminalRecords.value = [...terminalRecords.value, record]
   activeTerminalId.value = record.localId
@@ -539,7 +546,7 @@ async function activateTerminal(localId: string) {
 }
 
 async function deleteTerminal(localId: string) {
-  closeTerminalMenus()
+  closeMenu()
   const recordIndex = terminalRecords.value.findIndex(
     (record) => record.localId === localId,
   )
@@ -552,7 +559,7 @@ async function deleteTerminal(localId: string) {
   )
 
   await stopShellSession(record)
-  unbindTerminalClipboard(record)
+  record.unbindTools?.()
   record.terminal.dispose()
   record.surfaceElement = null
   terminalRecords.value = remainingRecords
@@ -581,33 +588,8 @@ async function deleteTerminal(localId: string) {
 }
 
 function closePanel() {
-  closeTerminalMenus()
+  closeMenu()
   emit('collapse')
-}
-
-function closeTerminalMenus() {
-  showProfilesMenu.value = false
-  showMoreMenu.value = false
-}
-
-function closeTerminalMenusOutside(event: PointerEvent) {
-  if (terminalActions.value?.contains(event.target as Node)) return
-  closeTerminalMenus()
-}
-
-function toggleProfilesMenu() {
-  showProfilesMenu.value = !showProfilesMenu.value
-  showMoreMenu.value = false
-}
-
-function toggleMoreMenu() {
-  showMoreMenu.value = !showMoreMenu.value
-  showProfilesMenu.value = false
-}
-
-function toggleMaximizeFromMenu() {
-  closeTerminalMenus()
-  emit('toggleMaximize')
 }
 
 function handleShellData(event: { data: string; sessionId: string }) {
@@ -734,8 +716,6 @@ function stopSessionListResize() {
 }
 
 onMounted(() => {
-  document.addEventListener('pointerdown', closeTerminalMenusOutside)
-
   const shell = getDesktopApi().shell
   unsubscribeShellData = shell.onData(handleShellData)
   unsubscribeShellExit = shell.onExit(handleShellExit)
@@ -749,7 +729,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', closeTerminalMenusOutside)
   unsubscribeShellData?.()
   unsubscribeShellExit?.()
   stopTerminalPanelResize()
@@ -757,7 +736,7 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   for (const record of terminalRecords.value) {
     void stopShellSession(record)
-    unbindTerminalClipboard(record)
+    record.unbindTools?.()
     record.terminal.dispose()
   }
 })
@@ -768,6 +747,9 @@ watch(
     if (expanded) {
       await ensureActiveTerminal()
       fitTerminalAfterLayout()
+    } else {
+      closeFind(false)
+      closeMenu()
     }
   },
 )
@@ -790,11 +772,9 @@ watch(
 
 <style scoped>
 .ecos-terminal-panel {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 80;
+  position: relative;
+  flex: 0 0 auto;
+  max-height: 100%;
   height: var(--terminal-panel-height, min(300px, 42vh));
   min-height: 160px;
   display: flex;
@@ -902,30 +882,16 @@ watch(
   font-size: 16px;
 }
 
-.terminal-icon-button--compact {
-  width: 18px;
-  margin-left: -6px;
-}
-
-.terminal-icon-button--compact i {
-  font-size: 15px;
-}
-
 .terminal-menu {
+  overflow: auto;
   position: absolute;
-  top: 30px;
-  right: 0;
   z-index: 5;
-  min-width: 156px;
+  width: 156px;
   padding: 4px;
   border: 1px solid var(--border-color);
   border-radius: 4px;
   background: var(--bg-secondary);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
-}
-
-.terminal-profile-menu {
-  right: 78px;
 }
 
 .terminal-menu-item {
@@ -943,7 +909,12 @@ watch(
   text-align: left;
 }
 
-.terminal-menu-item:hover,
+.terminal-menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.terminal-menu-item:hover:not(:disabled),
 .terminal-menu-item:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--accent-color) 18%, var(--bg-secondary));

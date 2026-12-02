@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type {
   StaCriticalPath,
   StaCriticalPathsModel,
 } from '../flow-insights/flowInsightsData'
 import TimingCriticalPaths from './TimingCriticalPaths.vue'
+
+const askAgent = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useAskAgent', () => ({ useAskAgent: () => ({ askAgent }) }))
 
 function path(
   id: string,
@@ -84,4 +87,25 @@ describe('TimingCriticalPaths', () => {
     await wrapper.find('summary').trigger('click')
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
   })
+})
+
+it('offers diagnosis only for failing paths and includes the timing context', async () => {
+  const failing = {
+    ...path('failure', 'hold', -0.2),
+    startPoint: 'u0/Q',
+    endPoint: 'u9/A',
+  }
+  const wrapper = mount(TimingCriticalPaths, {
+    props: { criticalPaths: { setup: [path('passing', 'setup', 0.1)], hold: [failing] } },
+  })
+  expect(wrapper.findAll('[aria-label="Ask Agent"]')).toHaveLength(1)
+  await wrapper.get('[aria-label="Ask Agent"]').trigger('click')
+  expect(askAgent).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      title: 'failure',
+      prompt: expect.stringContaining(
+        'Check: hold\nCorner: MAX_125/RCworst\nSlack: -0.2 ns\nEndpoints: u0/Q → u9/A\nStages: 2',
+      ),
+    }),
+  )
 })

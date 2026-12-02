@@ -23,9 +23,9 @@ export function useAgentPanelResize(containerRef: Ref<HTMLElement | null>) {
   function maxWidthForContainer(): number {
     const container = containerRef.value
     if (!container) return AGENT_PANEL_MAX_WIDTH
-    const rect = container.getBoundingClientRect()
-    // Keep enough room for the editor / home content.
-    const room = Math.floor(rect.width - 320)
+    const guideWidth =
+      container.querySelector('.user-guide-panel')?.getBoundingClientRect().width ?? 0
+    const room = Math.floor(container.getBoundingClientRect().width - guideWidth - 320)
     return Math.min(AGENT_PANEL_MAX_WIDTH, Math.max(AGENT_PANEL_MIN_WIDTH, room))
   }
 

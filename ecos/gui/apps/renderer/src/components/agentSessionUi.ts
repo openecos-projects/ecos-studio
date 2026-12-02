@@ -1,4 +1,6 @@
 import { reactive } from 'vue'
+import type { QuickStartOperation } from '@/composables/quickStartFlow'
+import type { QuickStartWorkflowEvent } from '@/composables/quickStartWorkflow'
 import type {
   DesktopAgentEvent,
   DesktopAgentInteractionRequest,
@@ -46,6 +48,13 @@ export interface AgentSessionUiState {
   isConnecting: boolean
   isRequestPending: boolean
   isQuickStartRunning: boolean
+  unsettledQuickStartOperation?: QuickStartOperation
+  quickStartStopping: boolean
+  quickStartStopError: string
+  quickStartCompletion?: Promise<boolean>
+  quickStartRequestStop?: () => Promise<void>
+  quickStartSteps: Partial<Record<string, QuickStartWorkflowEvent['status']>>
+  quickStartNarration: string
   quickStartAbortController?: AbortController
   isInterruptPending: boolean
   isWorkspaceCreationPending: boolean
@@ -93,6 +102,10 @@ export function createAgentSessionUiState(): AgentSessionUiState {
     isConnecting: false,
     isRequestPending: false,
     isQuickStartRunning: false,
+    quickStartStopping: false,
+    quickStartStopError: '',
+    quickStartSteps: {},
+    quickStartNarration: '',
     isInterruptPending: false,
     isWorkspaceCreationPending: false,
     isWorkspaceRerunPending: false,

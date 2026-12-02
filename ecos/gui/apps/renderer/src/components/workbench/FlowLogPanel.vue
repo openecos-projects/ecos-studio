@@ -51,6 +51,9 @@
           v-model="filter"
           :result="filtered"
           :hints="hints"
+          :step="selectedSegment.stepName"
+          :workspace-path="workspacePath"
+          :excerpt="diagnosticExcerpt"
           @jump="void jumpToError('panel')"
           @dismiss="dismissed.add($event)"
         />
@@ -117,7 +120,11 @@
           v-model="filter"
           :result="filtered"
           :hints="hints"
+          :step="selectedSegment.stepName"
+          :workspace-path="workspacePath"
+          :excerpt="diagnosticExcerpt"
           @jump="void jumpToError('dialog')"
+          @diagnose="dialogVisible = false"
           @dismiss="dismissed.add($event)"
         />
         <div
@@ -192,6 +199,14 @@ const filter = ref<FlowLogFilter>({
   collapseDividers: true,
 })
 const filtered = computed(() => filterFlowLog(selectedContent.value, filter.value))
+const diagnosticExcerpt = computed(() => {
+  const lines = selectedContent.value.split('\n')
+  const start = Math.max(0, (filtered.value.stats.firstErrorLine ?? 1) - 3)
+  return lines
+    .slice(start, start + 8)
+    .join('\n')
+    .slice(0, 1800)
+})
 const filterEmpty = computed(
   () => filtered.value.stats.total > 0 && filtered.value.lineNumbers.length === 0,
 )

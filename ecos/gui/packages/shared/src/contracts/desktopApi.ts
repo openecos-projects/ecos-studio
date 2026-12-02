@@ -334,7 +334,9 @@ export interface DesktopApi {
     getEnvironmentDoctor(): Promise<EnvironmentDoctorResult>
     getQuickStartResources?(): Promise<QuickStartBuiltinResources>
     getQuickStartRoot?(): Promise<string>
-    prepareQuickStartProject?(name: string): Promise<string>
+    prepareQuickStartProject?(name: string, attemptToken?: string): Promise<string>
+    finalizeQuickStartProject?(projectRoot: string, attemptToken: string): Promise<void>
+    cleanupQuickStartProject?(projectRoot: string, attemptToken: string): Promise<boolean>
   }
   productCommands: ProductCommandApi
   workspaceCreationModel: WorkspaceCreationModelApi

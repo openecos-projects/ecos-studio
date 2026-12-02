@@ -24,6 +24,16 @@
         >
           <i class="ri-focus-3-line" aria-hidden="true" />
         </button>
+        <button
+          v-if="path.slackNs !== null && path.slackNs < 0"
+          type="button"
+          class="timing-path-focus"
+          :title="t('askAgent')"
+          :aria-label="t('askAgent')"
+          @click="diagnosePath(group.id, path)"
+        >
+          <i class="ri-sparkling-2-line" aria-hidden="true" />
+        </button>
         <details>
           <summary>
             <strong>{{ path.id.split(':').slice(1).join(':') || path.id }}</strong>
@@ -75,6 +85,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useAskAgent } from '@/composables/useAskAgent'
 import { useI18n } from '@/i18n'
 import type {
   StaCriticalPath,
@@ -84,6 +95,7 @@ import type {
 import { formatDelay, formatSlack, slackClass } from './timingFormat'
 
 const props = defineProps<{
+  workspacePath?: string
   criticalPaths: StaCriticalPathsModel | null
   focusPath?: (path: StaCriticalPath) => void
   /** Corner attribution shown in the group titles, e.g. the worst-slack corner. */
@@ -92,6 +104,23 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+
+const { askAgent } = useAskAgent()
+
+function diagnosePath(type: string, path: StaCriticalPath) {
+  askAgent({
+    title: path.id,
+    workspacePath: props.workspacePath,
+    prompt: t('askAgentTimingPrompt', {
+      type,
+      corner: path.corner ?? '—',
+      slack: path.slackNs ?? '—',
+      start: path.startPoint || '—',
+      end: path.endPoint || '—',
+      stages: path.stageCount,
+    }),
+  })
+}
 
 const pathGroups = computed<
   Array<{ id: string; title: string; paths: StaCriticalPath[] }>

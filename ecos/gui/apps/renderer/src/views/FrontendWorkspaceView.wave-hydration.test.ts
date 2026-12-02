@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
-import { defineComponent, nextTick, reactive, ref } from 'vue'
+import { defineComponent, markRaw, nextTick, reactive, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FrontendWorkspaceView from './FrontendWorkspaceView.vue'
 
@@ -28,6 +28,7 @@ interface SimulationDetail {
 }
 
 const testState = vi.hoisted(() => ({
+  authorizeWaveform: vi.fn(),
   getWorkspaceResourceIndexApi: vi.fn(),
   loadFrontendStepDetailApi: vi.fn(),
   onRuntimeEvent: vi.fn(() => vi.fn()),
@@ -88,7 +89,7 @@ vi.mock('@/platform/desktop', () => ({
       events: { onEvent: testState.onRuntimeEvent },
     },
     workspace: {
-      authorizeWaveform: vi.fn(),
+      authorizeWaveform: testState.authorizeWaveform,
       openWaveformExternal: vi.fn(),
     },
   }),
@@ -107,6 +108,9 @@ const WaveWorkspaceStub = defineComponent({
   props: {
     activeWaveform: { type: Object, default: null },
     waveItems: { type: Array, default: () => [] },
+    waveStatusMessage: { type: String, default: '' },
+    waveformError: { type: String, default: '' },
+    viewerReloadKey: { type: Number, default: 0 },
   },
   template: '<div data-testid="wave-workspace" />',
 })
@@ -149,6 +153,129 @@ describe('FrontendWorkspaceView waveform hydration', () => {
   afterEach(() => {
     wrapper?.unmount()
     wrapper = null
+    vi.unstubAllGlobals()
+  })
+
+  it('opens and closes the source split while keeping the Wave view mounted', async () => {
+    wrapper = mountView()
+    await flushPromises()
+    const wave = wrapper.getComponent(WaveWorkspaceStub)
+    const src = wrapper.get<HTMLElement>('frontend-src-workspace-stub').element
+    expect(src.style.display).toBe('none')
+    wave.vm.$emit('toggle-split')
+    await nextTick()
+    expect(wrapper.find('.frontend-inspection--split').exists()).toBe(true)
+    expect(src.style.display).toBe('')
+    wave.vm.$emit('toggle-split')
+    await nextTick()
+    expect(src.style.display).toBe('none')
+    expect(wrapper.getComponent(WaveWorkspaceStub).vm).toBe(wave.vm)
+  })
+
+  it('ignores delayed A and B acknowledgements when A is loaded again in the same iframe', async () => {
+    const authorize = testState.authorizeWaveform
+    authorize
+      .mockReset()
+      .mockImplementation(
+        async () => `ecos-surfer://viewer/wave?token=${authorize.mock.calls.length}`,
+      )
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true })),
+    )
+    const route = testState.route as { query: { path?: string } }
+    route.query.path = '/workspace/a/a.vcd'
+    testState.loadFrontendStepDetailApi.mockResolvedValue(simDetail('A'))
+    testState.resolveWorkspaceStepInfoApi.mockResolvedValue(waveResponse(caseFor('A')))
+    wrapper = mountView()
+    await flushPromises()
+    const wave = wrapper.getComponent(WaveWorkspaceStub)
+    const postMessage = vi.fn()
+    const frameWindow = { postMessage }
+    wave.vm.$emit('frame-change', markRaw({ contentWindow: frameWindow }))
+    const receive = (command: string, loadId?: string) =>
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: frameWindow as unknown as Window,
+          data: { source: 'ecos-surfer', command, loadId, message: 'stale error' },
+        }),
+      )
+    receive('SurferReady')
+    await flushPromises()
+    route.query.path = '/workspace/a/b.vcd'
+    await flushPromises()
+    route.query.path = '/workspace/a/a.vcd'
+    await flushPromises()
+
+    const loads = postMessage.mock.calls
+      .map(([message]) => message)
+      .filter((message) => message.command === 'LoadUrl')
+    expect(loads).toHaveLength(3)
+    const [first, second, current] = loads.map((load) => load.loadId)
+    expect(first).toMatch(/a\.vcd#\d+$/)
+    expect(second).toMatch(/b\.vcd#\d+$/)
+    expect(current).toMatch(/a\.vcd#\d+$/)
+    expect(Number(current.split('#')[1])).toBeGreaterThan(Number(second.split('#')[1]))
+    expect(loads[2]?.url).not.toBe(loads[0]?.url)
+    // A successful authorization and fetch still leave the view loading.
+    expect(wave.props('waveStatusMessage')).toContain('Loading')
+
+    receive('SurferWaveformLoaded', first)
+    receive('SurferError', second)
+    await nextTick()
+    expect(wave.props('waveStatusMessage')).toContain('Loading')
+    expect(wave.props('waveformError')).toBe('')
+    receive('SurferWaveformLoaded', current)
+    await nextTick()
+    expect(wave.props('waveStatusMessage')).toBe('')
+  })
+
+  it('reloads once for the active Surfer load and ignores stale reload requests', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true })),
+    )
+    const route = testState.route as { query: { path?: string } }
+    route.query.path = '/workspace/a/a.vcd'
+    testState.loadFrontendStepDetailApi.mockResolvedValue(simDetail('A'))
+    testState.resolveWorkspaceStepInfoApi.mockResolvedValue(waveResponse(caseFor('A')))
+    wrapper = mountView()
+    await flushPromises()
+    const wave = wrapper.getComponent(WaveWorkspaceStub)
+    const connectFrame = async () => {
+      const frameWindow = { postMessage: vi.fn() }
+      const receive = (command: string, loadId?: string) =>
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: frameWindow as unknown as Window,
+            data: { source: 'ecos-surfer', command, loadId },
+          }),
+        )
+      wave.vm.$emit('frame-change', markRaw({ contentWindow: frameWindow }))
+      receive('SurferReady')
+      await flushPromises()
+      const load = frameWindow.postMessage.mock.calls
+        .map(([message]) => message)
+        .find((message) => message.command === 'LoadUrl')
+      expect(load?.loadId).toMatch(/a\.vcd#\d+$/)
+      return { receive, loadId: load!.loadId }
+    }
+
+    const first = await connectFrame()
+    first.receive('SurferReloadRequired', 'stale')
+    await nextTick()
+    expect(wave.props('viewerReloadKey')).toBe(0)
+    first.receive('SurferReloadRequired', first.loadId)
+    await nextTick()
+    expect(wave.props('viewerReloadKey')).toBe(1)
+
+    const fresh = await connectFrame()
+    expect(fresh.loadId).not.toBe(first.loadId)
+    first.receive('SurferReloadRequired', first.loadId)
+    fresh.receive('SurferReloadRequired', fresh.loadId)
+    await nextTick()
+    expect(wave.props('viewerReloadKey')).toBe(1)
+    expect(wave.props('waveformError')).toContain('after reloading')
   })
 
   it('keeps workspace B state when workspace A detail resolves last', async () => {

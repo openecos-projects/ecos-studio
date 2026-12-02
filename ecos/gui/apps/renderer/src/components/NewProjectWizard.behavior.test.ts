@@ -79,9 +79,9 @@ const wizardMocks = vi.hoisted(() => {
     locatePdk: vi.fn(),
     showToast: vi.fn(),
     loadProjectHistory: vi.fn<() => Promise<Project[]>>(async () => []),
-    readProjectManagementManifest: vi.fn<() => Promise<ProjectManifest | null>>(
-      async () => null,
-    ),
+    readProjectManagementManifest: vi.fn<
+      (path: string) => Promise<ProjectManifest | null>
+    >(async () => null),
     resolveBinding: vi.fn(),
     readProjectEccPdkConfig: vi.fn<() => Promise<ProjectEccPdkConfigReadResult>>(
       async () => ({
@@ -395,6 +395,102 @@ describe('NewProjectWizard behavior', () => {
         false,
       ],
     ])
+    wrapper.unmount()
+  })
+
+  it('opens a template-only request in create mode with the selected MPC design', async () => {
+    const mpc = {
+      resource_id: 'mpc:Frame',
+      installed_version: '1.0.0',
+      display_name: 'Frame',
+      path: '/mpcs/Frame',
+      spec_path: '/mpcs/Frame/spec/spec.json.in',
+      design: { index: 1, design_name: 'Second' },
+      core_template: { module: 'Second' },
+    }
+    wizardMocks.readMpcSpec.mockResolvedValueOnce({
+      resource_id: mpc.resource_id,
+      installed_version: mpc.installed_version,
+      spec_path: mpc.spec_path,
+      spec: {
+        designs: [
+          { design_name: 'First', core_template: { module: 'First' } },
+          { design_name: 'Second', core_template: mpc.core_template },
+        ],
+      },
+    })
+    const wrapper = mountNewWorkspace({
+      directory: undefined,
+      designTool: 'backend',
+      mpc,
+    })
+    await flushPromises()
+    const selection = wrapper.getComponent({ name: 'WorkspaceMpcSelection' })
+    expect(selection.props('modelValue')).toEqual(mpc)
+    expect(selection.get('summary').text()).toContain('Frame / Second')
+    wrapper.unmount()
+  })
+
+  it('clears the catalog MPC when selecting an existing project without RTL', async () => {
+    wizardMocks.readMpcSpec.mockResolvedValueOnce({
+      resource_id: 'mpc:Frame',
+      installed_version: '1.0.0',
+      spec_path: '/mpcs/Frame/spec/spec.json.in',
+      spec: { designs: [{ design_name: 'Frame', core_template: { module: 'Frame' } }] },
+    })
+    const wrapper = mountNewWorkspace({
+      directory: undefined,
+      designTool: 'backend',
+      mpc: {
+        resource_id: 'mpc:Frame',
+        installed_version: '1.0.0',
+        display_name: 'Catalog Frame',
+        path: '/mpcs/Frame',
+        spec_path: '/mpcs/Frame/spec/spec.json.in',
+        design: { index: 0, design_name: 'Frame' },
+        core_template: { module: 'Frame' },
+      },
+    })
+    await flushPromises()
+    expect(
+      wrapper.getComponent({ name: 'WorkspaceMpcSelection' }).props('modelValue'),
+    ).toMatchObject({
+      resource_id: 'mpc:Frame',
+    })
+    const projectRoot = '/projects/existing'
+    wizardMocks.pickDirectory.mockResolvedValueOnce(projectRoot)
+    const manifest: ProjectManifest = {
+      schema_version: 1,
+      project_type: 'backend',
+      project_id: 'proj_existing',
+      name: 'existing',
+      design_name: 'existing',
+      description: '',
+      root_path: projectRoot,
+      created_at: '2026-09-01T00:00:00.000Z',
+      updated_at: '2026-09-01T00:00:00.000Z',
+      base_design: { rtl_list: [], top_module: '' },
+      objectives: { primary: 'timing', directions: {} },
+      workspaces: [],
+      mpc: null,
+      best_workspace: null,
+      qor_baseline: null,
+    }
+    wizardMocks.readProjectManagementManifest.mockImplementation(async (path: string) =>
+      path === projectRoot ? manifest : null,
+    )
+    await wizardControl(wrapper, 'Select Project').trigger('click')
+    await wizardControl(wrapper, 'Browse').trigger('click')
+    await flushPromises()
+    const state = (
+      wrapper.vm as unknown as { $: { setupState: Record<string, unknown> } }
+    ).$.setupState
+    expect(state.projectMpc).toBeNull()
+    expect(state.mpcDesignProject).toBe(false)
+    expect(
+      wrapper.get<HTMLButtonElement>('[data-testid="workspace-wizard-continue"]').element
+        .disabled,
+    ).toBe(true)
     wrapper.unmount()
   })
 

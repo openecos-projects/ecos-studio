@@ -2247,13 +2247,13 @@ function closeWorkspaceDraftDialog() {
 async function continueWorkspaceDraft() {
   if (!branchDraft.value) return
   const draft = branchDraft.value
-  requestWorkspaceWizard(
-    buildWorkspaceBranchWizardRequest(
+  requestWorkspaceWizard({
+    initialConfig: buildWorkspaceBranchWizardRequest(
       selectedProject.value,
       draft,
       `Created from ${draft.sourceWorkspaceId} ${draft.step} output`,
     ),
-  )
+  })
   closeWorkspaceDraftDialog()
 }
 
@@ -2516,20 +2516,22 @@ async function createWorkspaceForProject(project: ProjectManagementProject) {
   const workspaceId = await nextAvailableWorkspaceId(project)
   if (!workspaceId) return
   requestWorkspaceWizard({
-    directory: joinProjectPath(project.path, workspaceId),
-    designTool: project.projectType,
-    lockWorkspaceDirectory: true,
-    managedWorkspaceRoot: project.path,
-    parameters: {
-      design: project.designName,
-      description: 'Created from Project Management',
-    },
-    project_context: {
-      mode: 'select',
-      project_name: project.name,
-      project_root: project.path,
-      project_json_path: joinProjectPath(project.path, 'project.json'),
-      project_id: project.id,
+    initialConfig: {
+      directory: joinProjectPath(project.path, workspaceId),
+      designTool: project.projectType,
+      lockWorkspaceDirectory: true,
+      managedWorkspaceRoot: project.path,
+      parameters: {
+        design: project.designName,
+        description: 'Created from Project Management',
+      },
+      project_context: {
+        mode: 'select',
+        project_name: project.name,
+        project_root: project.path,
+        project_json_path: joinProjectPath(project.path, 'project.json'),
+        project_id: project.id,
+      },
     },
   })
 }

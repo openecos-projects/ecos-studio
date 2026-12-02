@@ -1040,6 +1040,7 @@
   </Dialog>
 
   <TimingAnalysisDialog
+    :workspace-path="currentProject?.path"
     :visible="showTimingAnalysis"
     :header="timingDialogTitle"
     :overview="data?.timingAnalysis?.overview ?? null"

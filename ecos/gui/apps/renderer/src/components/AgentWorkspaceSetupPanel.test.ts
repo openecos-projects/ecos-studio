@@ -97,6 +97,37 @@ describe('AgentWorkspaceSetupPanel', () => {
     vi.useRealTimers()
   })
 
+  it('shows the run summary and places audit fields behind a collapsed disclosure', () => {
+    const wrapper = mount(AgentWorkspaceSetupPanel, {
+      props: { contract: { ...workspaceContract, mpc_enabled: false } },
+    })
+    const primary = wrapper.get('.contract-panel > .contract-table-shell')
+    for (const label of [
+      'Workspace Name',
+      'Design Name',
+      'Top Module',
+      'Frequency Max (MHz)',
+      'RTL',
+    ]) {
+      expect(primary.text()).toContain(label)
+    }
+    expect(primary.text()).not.toContain('Project Root')
+    expect(primary.text()).not.toContain('SoC-MPC Template')
+    const audit = wrapper.get('.contract-audit-details')
+    expect(audit.attributes('open')).toBeUndefined()
+    expect(audit.get('summary').text()).toMatch(/^Audit & advanced details \(\d+\)$/)
+    for (const label of [
+      'Project Root',
+      'Setup ID',
+      'PDK Config Mode',
+      'Filelist',
+      'Use SoC-MPC',
+    ]) {
+      expect(audit.text()).toContain(label)
+    }
+    wrapper.unmount()
+  })
+
   it('resolves and injects the selected MPC before workspace creation', async () => {
     mocks.listResourcesApi
       .mockResolvedValueOnce([registryMpc])
@@ -342,9 +373,10 @@ describe('AgentWorkspaceSetupPanel', () => {
     expect(source).not.toContain('Use a SoC-MPC template for this workspace')
   })
 
-  it('renders the complete resolved specification in a two-column table', () => {
+  it('renders the resolved specification and audit details in the contract panel', () => {
     expect(source).toContain('AgentExecutionContractPanel')
-    expect(source).toContain(':rows="specRows"')
+    expect(source).toContain(':rows="contractRows.specRows"')
+    expect(source).toContain(':audit-rows="contractRows.auditRows"')
     for (const field of [
       'Workspace',
       'Flow',

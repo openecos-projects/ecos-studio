@@ -185,7 +185,12 @@ export async function executeQuickStartWorkflow(
       completed.add(step.id)
     } catch (error) {
       event('failed')
-      throw new Error(`Quick Start step ${step.id} failed: ${errorMessage(error)}`)
+      throw Object.assign(
+        new Error(`Quick Start step ${step.id} failed: ${errorMessage(error)}`),
+        {
+          cause: error,
+        },
+      )
     }
   }
   return { bindings, definition }

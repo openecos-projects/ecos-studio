@@ -4,7 +4,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import DrcPanel from './DrcPanel.vue'
 
-const focusTarget = vi.hoisted(() => vi.fn())
+const { focusTarget, askAgent } = vi.hoisted(() => ({
+  focusTarget: vi.fn(),
+  askAgent: vi.fn(),
+}))
+vi.mock('@/composables/useAskAgent', () => ({ useAskAgent: () => ({ askAgent }) }))
 vi.mock('@/platform/desktop', () => ({
   getOptionalDesktopApi: () => ({ chipViewer: { focusTarget } }),
 }))
@@ -35,6 +39,17 @@ it('cross-probes a DRC rule from its committed layout and reports unavailable da
     bbox: null,
   })
   expect(wrapper.find('.drc-type-list .is-active').exists()).toBe(false)
+  await wrapper.get('[aria-label="Ask Agent"]').trigger('click')
+  expect(askAgent).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      step: 'drc',
+      title: 'MetalSpacing',
+      workspacePath: '/work/demo',
+      prompt: expect.stringContaining(
+        'Rule: MetalSpacing\nViolations for rule: 2\nTotal violations: 2\nTop layer: met1',
+      ),
+    }),
+  )
   focusTarget.mockRejectedValueOnce(new Error('No saved layout data'))
   await button.trigger('click')
   await flushPromises()

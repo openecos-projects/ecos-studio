@@ -4,30 +4,30 @@
       <button
         type="button"
         class="mpc-icon-button"
-        aria-label="Back to ECOS"
-        title="Back to ECOS"
+        :aria-label="t('mpcCatalogBack')"
+        :title="t('mpcCatalogBack')"
         @click="goHome"
       >
         <i class="ri-arrow-left-line" aria-hidden="true"></i>
       </button>
 
       <div class="mpc-catalog-title">
-        <p>MPC Catalog</p>
-        <h1>MPC Resources</h1>
-        <span>Installed templates and core constraints</span>
+        <p>{{ t('mpcCatalogTitle') }}</p>
+        <h1>{{ t('mpcResourcesTitle') }}</h1>
+        <span>{{ t('mpcCatalogSubtitle') }}</span>
       </div>
 
       <div class="mpc-catalog-actions">
         <button type="button" class="mpc-command-button" @click="openResourceManager">
           <i class="ri-tools-line" aria-hidden="true"></i>
-          <span>Manage</span>
+          <span>{{ t('mpcCatalogManage') }}</span>
         </button>
         <button
           type="button"
           class="mpc-icon-button"
           :disabled="isLoadingResources"
-          aria-label="Refresh MPC resources"
-          title="Refresh MPC resources"
+          :aria-label="t('mpcCatalogRefresh')"
+          :title="t('mpcCatalogRefresh')"
           @click="loadResources"
         >
           <i
@@ -43,32 +43,32 @@
     <main class="mpc-catalog-content">
       <div v-if="isLoadingResources" class="mpc-catalog-state" role="status">
         <i class="ri-loader-4-line is-spinning" aria-hidden="true"></i>
-        <strong>Loading MPC resources</strong>
+        <strong>{{ t('mpcCatalogLoading') }}</strong>
       </div>
 
       <div v-else-if="resourceError" class="mpc-catalog-state is-error" role="alert">
         <i class="ri-error-warning-line" aria-hidden="true"></i>
-        <strong>MPC resources could not be loaded</strong>
+        <strong>{{ t('mpcCatalogLoadFailed') }}</strong>
         <p>{{ resourceError }}</p>
         <button type="button" class="mpc-command-button" @click="loadResources">
           <i class="ri-refresh-line" aria-hidden="true"></i>
-          <span>Retry</span>
+          <span>{{ t('mpcCatalogRetry') }}</span>
         </button>
       </div>
 
       <div v-else-if="mpcEntries.length === 0" class="mpc-catalog-state">
         <i class="ri-layout-grid-line" aria-hidden="true"></i>
-        <strong>No installed MPC resources</strong>
+        <strong>{{ t('mpcCatalogEmpty') }}</strong>
         <button type="button" class="mpc-command-button" @click="openResourceManager">
           <i class="ri-tools-line" aria-hidden="true"></i>
-          <span>Open Resource Manager</span>
+          <span>{{ t('mpcCatalogOpenManager') }}</span>
         </button>
       </div>
 
       <div v-else class="mpc-catalog-workspace">
-        <aside class="mpc-resource-list" aria-label="Installed MPC resources">
+        <aside class="mpc-resource-list" :aria-label="t('mpcCatalogInstalledResources')">
           <div class="mpc-resource-list__heading">
-            <span>Installed</span>
+            <span>{{ t('mpcCatalogInstalled') }}</span>
             <b>{{ mpcEntries.length }}</b>
           </div>
 
@@ -103,8 +103,8 @@
                 >
                   {{
                     selectedEntry.resource.update_kind === 'rebuild'
-                      ? 'Republished'
-                      : 'Update available'
+                      ? t('mpcCatalogRepublished')
+                      : t('mpcCatalogUpdate')
                   }}
                 </span>
               </div>
@@ -115,7 +115,7 @@
             </div>
 
             <label v-if="designs.length > 1" class="mpc-design-select">
-              <span>Design</span>
+              <span>{{ t('mpcPreviewDesign') }}</span>
               <select v-model="selectedDesignIndex">
                 <option
                   v-for="design in designs"
@@ -126,24 +126,33 @@
                 </option>
               </select>
             </label>
+            <button
+              type="button"
+              class="mpc-command-button mpc-create-project"
+              :disabled="!selectedDesign || isLoadingSpec"
+              @click="createProjectWithTemplate"
+            >
+              <i class="ri-add-line" aria-hidden="true"></i>
+              {{ t('mpcCatalogCreateProject') }}
+            </button>
           </header>
 
           <div v-if="isLoadingSpec" class="mpc-detail-state" role="status">
             <i class="ri-loader-4-line is-spinning" aria-hidden="true"></i>
-            <span>Loading MPC specification</span>
+            <span>{{ t('mpcCatalogSpecLoading') }}</span>
           </div>
 
           <div v-else-if="specError" class="mpc-detail-state is-error" role="alert">
             <i class="ri-error-warning-line" aria-hidden="true"></i>
             <div>
-              <strong>Specification could not be loaded</strong>
+              <strong>{{ t('mpcCatalogSpecFailed') }}</strong>
               <p>{{ specError }}</p>
             </div>
             <button
               type="button"
               class="mpc-icon-button"
-              aria-label="Retry specification"
-              title="Retry specification"
+              :aria-label="t('mpcCatalogSpecRetry')"
+              :title="t('mpcCatalogSpecRetry')"
               @click="loadMpcSpec(selectedEntry.resource.id)"
             >
               <i class="ri-refresh-line" aria-hidden="true"></i>
@@ -167,7 +176,13 @@ import {
   projectMpcOptionFromResource,
   type ProjectManifestMpcCandidate,
 } from '@/utils/projectManagement'
-import { parseMpcSpecDesigns, type MpcSpecDesign } from '@/utils/mpcSpec'
+import { useI18n } from '@/i18n'
+import { requestWorkspaceWizard } from '@/utils/workspaceNavigation'
+import {
+  createProjectManifestMpcSnapshot,
+  parseMpcSpecDesigns,
+  type MpcSpecDesign,
+} from '@/utils/mpcSpec'
 
 interface MpcCatalogEntry {
   candidate: ProjectManifestMpcCandidate
@@ -175,6 +190,7 @@ interface MpcCatalogEntry {
 }
 
 const router = useRouter()
+const { t } = useI18n()
 const mpcEntries = ref<MpcCatalogEntry[]>([])
 const selectedResourceId = ref('')
 const designs = ref<MpcSpecDesign[]>([])
@@ -207,6 +223,15 @@ const selectedUpdateCheckFootnote = computed(() =>
 onMounted(() => {
   void loadResources()
 })
+
+function createProjectWithTemplate() {
+  if (!selectedEntry.value || !selectedDesign.value || isLoadingSpec.value) return
+  const mpc = createProjectManifestMpcSnapshot(
+    selectedEntry.value.candidate,
+    selectedDesign.value,
+  )
+  requestWorkspaceWizard({ initialConfig: { mpc, designTool: 'backend' } })
+}
 
 function goHome() {
   void router.push('/')
@@ -248,7 +273,7 @@ async function loadResources(): Promise<void> {
     if (generation !== resourceLoadGeneration) return
     mpcEntries.value = []
     selectedResourceId.value = ''
-    resourceError.value = errorMessage(error, 'Unable to list managed MPC resources.')
+    resourceError.value = errorMessage(error, t('mpcCatalogLoadFailed'))
   } finally {
     if (generation === resourceLoadGeneration) {
       isLoadingResources.value = false
@@ -282,7 +307,7 @@ async function loadMpcSpec(resourceId: string): Promise<void> {
       result.installed_version !== entry.candidate.installed_version ||
       normalizePath(result.spec_path) !== normalizePath(entry.candidate.spec_path)
     ) {
-      throw new Error('The MPC resource changed while its specification was loading.')
+      throw new Error(t('mpcTemplateChanged'))
     }
 
     const parsedDesigns = parseMpcSpecDesigns(result.spec)
@@ -290,7 +315,7 @@ async function loadMpcSpec(resourceId: string): Promise<void> {
     selectedDesignIndex.value = parsedDesigns[0].index
   } catch (error) {
     if (generation !== specLoadGeneration) return
-    specError.value = errorMessage(error, 'Unable to read the MPC specification.')
+    specError.value = errorMessage(error, t('mpcCatalogSpecFailed'))
   } finally {
     if (generation === specLoadGeneration) {
       isLoadingSpec.value = false
@@ -308,6 +333,16 @@ function errorMessage(error: unknown, fallback: string): string {
 </script>
 
 <style scoped>
+.mpc-command-button.mpc-create-project:not(:disabled) {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: white;
+}
+.mpc-create-project:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .mpc-catalog-view {
   position: relative;
   z-index: 1;
@@ -519,6 +554,7 @@ function errorMessage(error: unknown, fallback: string): string {
 
 .mpc-resource-detail__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 18px;

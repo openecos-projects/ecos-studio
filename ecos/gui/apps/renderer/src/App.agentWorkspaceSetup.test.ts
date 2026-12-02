@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ECC_FLOW_STEPS } from '@ecos-studio/shared'
 import source from './App.vue?raw'
-import wizardSource from './components/NewProjectWizard.vue?raw'
+import quickStartSource from './composables/quickStartProgrammatic.ts?raw'
 
 describe('agent workspace creation', () => {
   it('consumes workspace wizard requests from project management', () => {
@@ -117,205 +116,25 @@ describe('workspace update', () => {
 })
 
 describe('quick start resources', () => {
-  it('positions both creation dialogs beside the Agent for the entire Quick Start', () => {
-    expect(source).toContain(
-      ':class="{ \'app-wrapper--quick-start\': quickStartRunning }"',
+  it('delegates to deterministic project creation, workspace creation, and handoff', () => {
+    expect(source).toContain('createProgrammaticQuickStart')
+    expect(quickStartSource).toContain("path: '/projects'")
+    expect(quickStartSource).toContain('await createManagedProject(')
+    expect(quickStartSource).toContain(
+      'await api.workspace.registerProjectRoot(projectRoot)',
     )
-    expect(source).toContain('const quickStartRunning = ref(false)')
-    expect(source).toContain('quickStartRunning.value = true')
-    expect(source).toContain('quickStartRunning.value = false')
-    expect(source).toContain(
-      "'--home-agent-drawer-width': `${quickStartAgentPanelWidth}px`",
+    expect(quickStartSource).toContain('await newProject(config, { shouldActivate })')
+    expect(quickStartSource).toContain(
+      'await syncProjectManagedWorkspace(config, config.directory)',
     )
-    expect(source).toContain('agentShell.homeAgentOpen')
-    expect(source).toContain('.app-wrapper--quick-start :deep(.project-modal-scrim)')
-    expect(source).toContain(
-      '.app-wrapper--quick-start :deep(.new-workspace-wizard-overlay)',
+    expect(quickStartSource).toContain("path: '/workspace/home'")
+    expect(quickStartSource).toContain('quick_start_run.json')
+  })
+
+  it('has no simulated cursor, DOM queries, or timed walkthrough', () => {
+    expect(source).not.toMatch(/quickStartCursor|driveQuickStartWorkspaceWizard/)
+    expect(quickStartSource).not.toMatch(
+      /querySelector|setTimeout|delay\(|showStepConfigDialog/,
     )
-    expect(source).toContain('right: var(--home-agent-drawer-width)')
-    expect(wizardSource).not.toContain('new-workspace-wizard-overlay--quick-start')
-  })
-
-  it('renders a click-aware cursor and target highlight', () => {
-    expect(source).toContain(':class="{ \'is-clicking\': quickStartCursor.clicking }"')
-    expect(source).toContain('.quick-start-cursor::after')
-    expect(source).toContain('.quick-start-cursor i')
-    expect(source).toContain('quick-start-cursor-ripple')
-    expect(source).toContain('quick-start-target-highlight')
-  })
-
-  it('hides the cursor when Quick Start is idle', () => {
-    expect(source).toContain('v-if="quickStartCursor.visible"')
-  })
-
-  it('mounts the cursor before moving it to the first target', () => {
-    const start = source.indexOf('async function moveQuickStartCursor')
-    const end = source.indexOf('function joinLocalPath', start)
-    const moveSource = source.slice(start, end)
-
-    expect(moveSource).toContain('quickStartCursor.visible = true')
-    expect(moveSource).toContain('await nextTick()')
-    expect(moveSource).toContain('quickStartCursor.left = left')
-    expect(moveSource).toContain('quickStartCursor.top = top')
-    expect(moveSource).toContain('await delay(120, signal)')
-  })
-
-  it('uses the visible Project Management entry instead of routing around it', () => {
-    const navigateStart = source.indexOf("if (surface === 'project-management')")
-    const navigateEnd = source.indexOf('createProject: async', navigateStart)
-    const navigateSource = source.slice(navigateStart, navigateEnd)
-
-    expect(navigateSource).toContain("'.project-management-entry'")
-    expect(navigateSource).toContain(
-      'Quick Start could not find the Project Management button.',
-    )
-    expect(navigateSource).toContain('offsetX: 96')
-    expect(navigateSource).toContain('offsetY: 96')
-    expect(navigateSource).toContain('clickQuickStartTarget(homeProjectButton')
-    expect(navigateSource).not.toContain("router.push('/projects')")
-  })
-
-  it('resolves ICS55 through the inventory-aware resource lookup', () => {
-    const start = source.indexOf('async function resolveQuickStartResources')
-    const end = source.indexOf('function resourceHealth', start)
-
-    const resolverSource = source.slice(start, end)
-    expect(resolverSource).toContain('api.app.getQuickStartResources')
-    expect(resolverSource).toContain('await api.app.getQuickStartResources()')
-    expect(resolverSource).toContain("api.resources.get('pdk:ics55')")
-    expect(resolverSource).toContain('api.resources.importPdkPath')
-    expect(resolverSource).not.toContain('/home/ekko/Desktop/ECOS/gcd.v')
-  })
-
-  it('passes the resolved PDK installation and requirement into the workspace wizard', () => {
-    const start = source.indexOf('const config: WorkspaceConfig =')
-    const end = source.indexOf('const createdConfig', start)
-    const workspaceSource = source.slice(start, end)
-
-    expect(workspaceSource).toContain('pdk_installation_id: input.resources.pdk?.id')
-    expect(workspaceSource).toContain("familyId: 'ics55'")
-    expect(workspaceSource).toContain('manualConfig: null')
-  })
-
-  it('remounts the already-open project wizard before applying Quick Start design inputs', () => {
-    const start = source.indexOf('async function driveQuickStartWorkspaceWizard')
-    const end = source.indexOf('async function clickQuickStartWizardButton', start)
-    const driver = source.slice(start, end)
-
-    expect(driver).toMatch(
-      /showNewProjectWizard\.value = false\s+await nextTick\(\)\s+workspaceWizardInitialConfig\.value = \{ \.\.\.config \}\s+showNewProjectWizard\.value = true/,
-    )
-  })
-
-  it('fills and closes the existing New Project dialog', () => {
-    const createStart = source.indexOf('createProject: async')
-    const createEnd = source.indexOf('createWorkspace: async', createStart)
-    const createSource = source.slice(createStart, createEnd)
-
-    expect(createSource).toContain('showQuickStartProjectDialog')
-    expect(createSource).toContain('projectName,')
-    expect(createSource).toContain("designName: 'gcd'")
-    expect(createSource).toContain('projectRoot,')
-    expect(createSource).toContain('mpcId: input.mpc?.id')
-    expect(createSource).toContain('registerProjectRoot(projectRoot)')
-    expect(source).toContain('clickQuickStartTarget(createButton')
-    expect(source).toContain(
-      'clickQuickStartProjectWorkspaceButton(input.projectName, signal)',
-    )
-    expect(source).toContain('Loading MPC design specification')
-    expect(source).toContain(
-      "createButton.scrollIntoView({ behavior: 'smooth', block: 'center' })",
-    )
-    expect(source).toContain('typeQuickStartInput(field, value, signal)')
-    expect(source).toContain("await showQuickStartInput('top', 'gcd', signal)")
-    expect(source).toContain("await showQuickStartInput('clk', 'clk', signal)")
-  })
-
-  it('types visible Quick Start values instead of only showing the cursor', () => {
-    expect(source).toContain('getPathLeafName(config.directory)')
-    expect(source).not.toContain("await showQuickStartInput('gcd', 'gcd', signal)")
-    expect(source).toContain("await showQuickStartInput('top', 'gcd', signal)")
-    expect(source).toContain("await showQuickStartInput('clk', 'clk', signal)")
-    const workspaceStart = source.indexOf('const config: WorkspaceConfig =')
-    const workspaceEnd = source.indexOf('const createdConfig', workspaceStart)
-    const workspaceSource = source.slice(workspaceStart, workspaceEnd)
-    expect(workspaceSource).toContain("design: 'gcd'")
-    expect(workspaceSource).toContain('steps: [...ECC_FLOW_STEPS],')
-    expect([...ECC_FLOW_STEPS]).toEqual([
-      'Synthesis',
-      'lec',
-      'preFloorplan',
-      'macroPlacement',
-      'postFloorplan',
-      'preplace',
-      'place',
-      'diff_sizing',
-      'CTS',
-      'legalization',
-      'Timing optimization',
-      'route',
-      'filler',
-      'lvs',
-      'drc',
-      'antennaCheck',
-      'postRouteLec',
-      'RCX',
-      'sta',
-      'powerAnalysis',
-      'emir',
-      'Harden',
-    ])
-    expect(workspaceSource).toContain("top_module: ''")
-    expect(workspaceSource).toContain("clock: ''")
-    expect(source).toContain('input.value += character')
-    expect(source).toContain("new Event('input', { bubbles: true })")
-  })
-
-  it('forwards cancellation through the workflow and wizard driver', () => {
-    expect(source).toContain(
-      'const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) =>',
-    )
-    expect(source).toContain('runQuickStartWorkflow(host, onEvent, signal)')
-    expect(source).toContain('signal?.throwIfAborted()')
-    expect(source).toContain('await delay(2000, signal)')
-    expect(source).toContain('quickStartCursor.clicking = true')
-  })
-
-  it('keeps one Project-scoped run record and no dead handoff query', () => {
-    const createWorkspaceStart = source.indexOf('createWorkspace: async')
-    const handoffStart = source.indexOf('handoff: async', createWorkspaceStart)
-    const startFlowStart = source.indexOf('startFlow: async', handoffStart)
-    const hostEnd = source.indexOf('await runQuickStartWorkflow', startFlowStart)
-
-    const createWorkspaceSource = source.slice(createWorkspaceStart, handoffStart)
-    expect(createWorkspaceSource).toContain('writeQuickStartRunRecord(api, workspacePath')
-    expect(createWorkspaceSource).toContain("schema_version: 'ecos.quick_start.run.v1'")
-    expect(source.slice(startFlowStart, hostEnd)).toContain(
-      'writeQuickStartRunRecord(api, input.workspace.path',
-    )
-    expect(source.slice(handoffStart, startFlowStart)).not.toContain("quickStart: '1'")
-  })
-
-  it('leaves Quick Start terminal receipt reconciliation to the Electron runtime path', () => {
-    const startFlowStart = source.indexOf('startFlow: async')
-    const hostEnd = source.indexOf('await runQuickStartWorkflow', startFlowStart)
-    const startFlowSource = source.slice(startFlowStart, hostEnd)
-
-    expect(startFlowSource).toContain(
-      'writeQuickStartRunRecord(api, input.workspace.path',
-    )
-    expect(startFlowSource).toContain("status: 'flow_running'")
-    expect(startFlowSource).toContain('await runQuickStartFlow({')
-    expect(startFlowSource).toContain(
-      'workspaceHandle: workspaceSession.value.workspaceId',
-    )
-    expect(startFlowSource).not.toContain('waitForRuntimeOperation')
-    expect(startFlowSource).not.toContain("status: 'flow_completed'")
-    expect(startFlowSource).not.toContain("status: 'flow_failed'")
-  })
-
-  it('routes Quick Start workspace creation and execution through the generic Runtime', () => {
-    expect(source).toContain('newProject(config)')
-    expect(source).toContain('runAllFlow({ rerun: false })')
   })
 })

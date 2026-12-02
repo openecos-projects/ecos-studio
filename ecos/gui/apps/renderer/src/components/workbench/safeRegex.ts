@@ -340,18 +340,75 @@ function matches(states: State[], start: number, line: string): boolean {
   return false
 }
 
+// Native consumers backtrack, so each branch may vary the width of only one atom.
+function isSafeForNativeRegex(expression: Expression): boolean {
+  const branches = expression.type === 'choice' ? expression.items : [expression]
+  return branches.every((branch) => {
+    const atoms = branch.type === 'sequence' ? branch.items : [branch]
+    let variableWidth = false
+    return atoms.every((atom) => {
+      if (atom.type === 'char' || atom.type === 'start' || atom.type === 'end')
+        return true
+      if (atom.type !== 'repeat' || atom.item.type !== 'char') return false
+      if (atom.min === atom.max) return true
+      if (variableWidth) return false
+      variableWidth = true
+      return true
+    })
+  })
+}
+
+function parsePattern(pattern: string, flags: '' | 'i' = ''): Expression {
+  if (pattern.length > MAX_PATTERN_LENGTH) throw new RegexError('length')
+  return new Parser(pattern, flags === 'i' ? canonical : (code) => code).parse()
+}
+
+const MAX_TERMINAL_REPETITION = 32
+const MAX_TERMINAL_MATCH_LENGTH = 128
+
+export function validateTerminalFindRegex(
+  pattern: string,
+): { ok: true } | { ok: false; reason: SafeRegexError | 'terminalBounds' } {
+  try {
+    const expression = parsePattern(pattern)
+    if (!isSafeForNativeRegex(expression)) return { ok: false, reason: 'complexity' }
+
+    const branches = expression.type === 'choice' ? expression.items : [expression]
+    for (const branch of branches) {
+      const atoms = branch.type === 'sequence' ? branch.items : [branch]
+      let maxLength = 0
+      for (const atom of atoms) {
+        if (atom.type === 'repeat') {
+          if (atom.max > MAX_TERMINAL_REPETITION)
+            return { ok: false, reason: 'terminalBounds' }
+          maxLength += atom.max
+        } else if (atom.type === 'char') {
+          maxLength++
+        }
+      }
+      // xterm revisits overlapping matches when searching backwards.
+      if (maxLength > MAX_TERMINAL_MATCH_LENGTH)
+        return { ok: false, reason: 'terminalBounds' }
+    }
+    return { ok: true }
+  } catch (error) {
+    if (!(error instanceof RegexError)) throw error
+    return { ok: false, reason: error.reason }
+  }
+}
+
 export function compileSafeRegex(
   pattern: string,
   flags: '' | 'i' = '',
+  options: { native?: boolean } = {},
 ):
   | { ok: true; test: (line: string) => boolean }
   | { ok: false; error: string; reason: SafeRegexError } {
   try {
-    if (pattern.length > MAX_PATTERN_LENGTH) throw new RegexError('length')
-    const expression = new Parser(
-      pattern,
-      flags === 'i' ? canonical : (code) => code,
-    ).parse()
+    const expression = parsePattern(pattern, flags)
+    if (options.native && !isSafeForNativeRegex(expression)) {
+      throw new RegexError('complexity')
+    }
     const { states, start } = compile(expression)
     return { ok: true, test: (line) => matches(states, start, line) }
   } catch (error) {
