@@ -4255,6 +4255,7 @@ fn accepted_staged_macro_edit_updates_local_staging_rect() {
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::Gpu,
     );
+    let original = loaded.macro_staging.as_ref().unwrap().staged[0].clone();
     let moved = Rect32 {
         lx: 15_000,
         ly: 20_000,
@@ -4326,6 +4327,53 @@ fn accepted_staged_macro_edit_updates_local_staging_rect() {
     assert_eq!(staging.status_of(&staged.name), PlacementStatus::Placed);
     assert!(!staging.queue.is_busy());
     assert!(staging.message.is_none());
+
+    use crate::macro_history::HistoryAction;
+    for (action, command_id, expected_rect, expected_orient, expected_status, dirty) in [
+        (
+            HistoryAction::Undo,
+            2,
+            original.rect,
+            original.orient,
+            "unplaced",
+            false,
+        ),
+        (
+            HistoryAction::Redo,
+            3,
+            moved,
+            MacroOrientation::R90,
+            "placed",
+            true,
+        ),
+    ] {
+        loaded.run_macro_history(action);
+        let path = command_dir.join(format!("command-{command_id}.json"));
+        let command: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(command["placement_status"], expected_status);
+        let command: GeometryEditCommand = serde_json::from_value(command).unwrap();
+        assert_eq!(
+            (command.shape_id, command.requested_bbox),
+            (0, expected_rect)
+        );
+        let result = GeometryEditResult {
+            command_id,
+            committed_bbox: expected_rect,
+            staging_revision: Some(command_id),
+            ..result.clone()
+        };
+        let result_path = &loaded.pending_edit.as_ref().unwrap().result_path;
+        fs::write(result_path, serde_json::to_vec(&result).unwrap()).unwrap();
+        loaded.poll_edit_result();
+        let staging = loaded.macro_staging.as_ref().unwrap();
+        let entry = &staging.staged[0];
+        assert_eq!((entry.rect, entry.orient), (expected_rect, expected_orient));
+        assert_eq!(staging.status_of(&entry.name).as_str(), expected_status);
+        assert_eq!(loaded.session_dirty, dirty);
+        assert!(loaded.pending_reload.is_none());
+        assert!(Arc::ptr_eq(&source_db, &loaded.db));
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

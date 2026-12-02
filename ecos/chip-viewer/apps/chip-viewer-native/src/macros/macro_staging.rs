@@ -165,6 +165,7 @@ impl<'a> IntoIterator for &'a MacroSelection {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StagedMacro {
     pub name: String,
     pub master: String,

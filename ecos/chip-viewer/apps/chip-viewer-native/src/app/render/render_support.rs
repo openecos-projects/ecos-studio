@@ -3551,44 +3551,6 @@ pub(super) fn overlay_shape_ids(
     overlay
 }
 
-pub(super) fn shape_xy_rect(geometry: ShapeGeometry) -> Option<Rect32> {
-    match geometry {
-        ShapeGeometry::Rect(rect) => Some(rect),
-        ShapeGeometry::Line(line) => {
-            let width = line.width.abs().max(80);
-            let half = (width / 2).max(40);
-            if line.begin.y == line.end.y {
-                Some(Rect32 {
-                    lx: line.begin.x.min(line.end.x),
-                    ly: line.begin.y.saturating_sub(half),
-                    hx: line.begin.x.max(line.end.x),
-                    hy: line.begin.y.saturating_add(half),
-                })
-            } else if line.begin.x == line.end.x {
-                Some(Rect32 {
-                    lx: line.begin.x.saturating_sub(half),
-                    ly: line.begin.y.min(line.end.y),
-                    hx: line.begin.x.saturating_add(half),
-                    hy: line.begin.y.max(line.end.y),
-                })
-            } else {
-                Some(Rect32 {
-                    lx: line.begin.x.min(line.end.x).saturating_sub(half),
-                    ly: line.begin.y.min(line.end.y).saturating_sub(half),
-                    hx: line.begin.x.max(line.end.x).saturating_add(half),
-                    hy: line.begin.y.max(line.end.y).saturating_add(half),
-                })
-            }
-        }
-        ShapeGeometry::Point(point) => Some(Rect32 {
-            lx: point.point.x.saturating_sub(80),
-            ly: point.point.y.saturating_sub(80),
-            hx: point.point.x.saturating_add(80),
-            hy: point.point.y.saturating_add(80),
-        }),
-    }
-}
-
 pub(super) fn selection_detail_lines(
     shape: &ShapeRecord,
     owner: Option<&OwnerRef>,

@@ -107,7 +107,7 @@ fn stacked_rect_viewer() -> (PathBuf, LoadedViewer) {
 }
 
 #[test]
-fn pick_shape_at_3d_skips_layers_above_the_z_cut() {
+fn pick_shape_at_3d_uses_the_clipped_box_on_all_axes() {
     use crate::camera3d::Vec3;
     let (dir, mut viewer) = stacked_rect_viewer();
     let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0));
@@ -121,12 +121,12 @@ fn pick_shape_at_3d_skips_layers_above_the_z_cut() {
         viewer.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[1, 2]),
         Some(2)
     );
-    viewer.z_cut_ratio_3d = 0.3;
+    viewer.slice_3d.z.set_max(0.7);
     assert_eq!(
         viewer.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[1, 2]),
         Some(2)
     );
-    viewer.z_cut_ratio_3d = 0.5;
+    viewer.slice_3d.z.set_max(0.5);
     assert_eq!(
         viewer.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[1, 2]),
         Some(1)
@@ -135,6 +135,99 @@ fn pick_shape_at_3d_skips_layers_above_the_z_cut() {
         viewer.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[2]),
         None
     );
+    viewer.slice_3d.z.set_max(0.9);
+    viewer.slice_3d.z.set_min(0.5);
+    assert_eq!(
+        viewer.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[1]),
+        None
+    );
+    assert_eq!(
+        viewer.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[1, 2]),
+        Some(2)
+    );
+    for axis in [0, 1] {
+        let range = if axis == 0 {
+            &mut viewer.slice_3d.x
+        } else {
+            &mut viewer.slice_3d.y
+        };
+        range.set_max(0.4);
+        assert_eq!(
+            viewer.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[1, 2]),
+            None
+        );
+        let range = if axis == 0 {
+            &mut viewer.slice_3d.x
+        } else {
+            &mut viewer.slice_3d.y
+        };
+        range.set_max(1.0);
+        range.set_min(0.6);
+        assert_eq!(
+            viewer.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[1, 2]),
+            None
+        );
+        let range = if axis == 0 {
+            &mut viewer.slice_3d.x
+        } else {
+            &mut viewer.slice_3d.y
+        };
+        range.set_min(0.4);
+        range.set_max(0.6);
+        assert_eq!(
+            viewer.pick_shape_at_3d(canvas.center(), canvas, WORLD, &[1, 2]),
+            Some(2)
+        );
+        if axis == 0 {
+            viewer.slice_3d.x = Default::default();
+        } else {
+            viewer.slice_3d.y = Default::default();
+        }
+    }
+    drop(viewer);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn world_heatmap_renders_with_a_macro_drag_and_a_different_analysis_tab() {
+    let (dir, mut viewer) = stacked_rect_viewer();
+    let staging_path = dir.join("macro-staging.json");
+    fs::write(&staging_path, r#"{"schema":1,"macros":[]}"#).unwrap();
+    viewer.macro_staging = MacroStagingState::load(&staging_path, &viewer.db);
+    assert!(viewer.macro_staging.is_some());
+    let values = dir.join("values.csv");
+    let layout = dir.join("layout.csv");
+    fs::write(&values, "0,1\n").unwrap();
+    fs::write(
+        &layout,
+        "pixel_row,pixel_col,lx,ly,ux,uy\n0,0,0,0,50,100\n0,1,50,0,100,100\n",
+    )
+    .unwrap();
+    viewer.active_heatmap = Some(ActiveHeatmap::new(
+        "Density".into(),
+        HeatmapData::load(&values, &layout).unwrap(),
+    ));
+    viewer.analysis_tab = AnalysisTab::Drc;
+    viewer.edit_enabled = true;
+    viewer.macro_interaction = Some(MacroCanvasInteraction::GroupDrag(MacroGroupDrag::new(
+        vec![],
+    )));
+    let ctx = egui::Context::default();
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0));
+    let draw = |viewer: &LoadedViewer| {
+        ctx.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx
+                .layer_painter(egui::LayerId::background())
+                .with_clip_rect(canvas);
+            viewer.paint_heatmap_overlay(&painter, canvas, WORLD);
+        })
+        .shapes
+        .iter()
+        .any(|shape| matches!(shape.shape, egui::Shape::Mesh(_)))
+    };
+    assert!(draw(&viewer));
+    viewer.edit_enabled = false;
+    assert!(!draw(&viewer));
     drop(viewer);
     fs::remove_dir_all(dir).unwrap();
 }

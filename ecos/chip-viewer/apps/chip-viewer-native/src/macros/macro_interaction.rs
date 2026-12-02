@@ -119,14 +119,24 @@ impl MacroGroupDrag {
     ) {
         let mut dx = i64::from(dx);
         let mut dy = i64::from(dy);
-        if let (Some(snap), Some(bounds)) = (snap, placement_bounds(&self.originals)) {
-            if let Some(translated) = translate_rect(bounds, dx, dy) {
-                let snapped = snap.snap_rect(translated);
-                dx += i64::from(snapped.lx) - i64::from(translated.lx);
-                dy += i64::from(snapped.ly) - i64::from(translated.ly);
-            }
+        if let Some((snap, translated)) = snap.zip(
+            placement_bounds(&self.originals).and_then(|bounds| translate_rect(bounds, dx, dy)),
+        ) {
+            let snapped = core
+                .filter(|core| {
+                    !self.contains_staged
+                        || crate::macro_staging::rect_fits_inside(translated, *core)
+                })
+                .and_then(|core| snap.snap_rect_within(translated, core))
+                .unwrap_or_else(|| snap.snap_rect(translated));
+            dx += i64::from(snapped.lx) - i64::from(translated.lx);
+            dy += i64::from(snapped.ly) - i64::from(translated.ly);
         }
-        self.update(dx as i32, dy as i32, core);
+        if let (Ok(dx), Ok(dy)) = (i32::try_from(dx), i32::try_from(dy)) {
+            self.update(dx, dy, core);
+        } else {
+            self.invalidate("group move exceeds the supported coordinate range");
+        }
     }
 
     pub(crate) fn update(&mut self, dx: i32, dy: i32, core: Option<Rect32>) {

@@ -10,12 +10,20 @@ mod controls3d;
 mod geometry_maps;
 mod instance_visibility;
 mod ir_drop;
+#[path = "macros/macro_flylines.rs"]
+mod macro_flylines;
+#[path = "macros/macro_history.rs"]
+mod macro_history;
 #[path = "macros/macro_interaction.rs"]
 mod macro_interaction;
+#[path = "macros/macro_keepouts.rs"]
+mod macro_keepouts;
 #[path = "macros/macro_ops.rs"]
 mod macro_ops;
 #[path = "macros/macro_orient.rs"]
 mod macro_orient;
+#[path = "macros/macro_snap.rs"]
+mod macro_snap;
 #[path = "macros/macro_staging.rs"]
 mod macro_staging;
 #[path = "macros/macro_toolbar.rs"]
@@ -26,6 +34,8 @@ mod map_source;
 mod nav3d;
 mod power_map;
 mod replay;
+#[path = "render/slice3d.rs"]
+mod slice3d;
 mod timing;
 mod timing_route;
 
