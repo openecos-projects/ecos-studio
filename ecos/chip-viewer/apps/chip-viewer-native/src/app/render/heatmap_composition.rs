@@ -113,9 +113,8 @@ impl LoadedViewer {
         activity: super::gpu_overview::CameraActivity,
     ) -> Option<Composition> {
         let key = scene.and_then(|scene| {
-            let map = self.active_heatmap.as_ref()?;
-            (self.analysis_tab == super::AnalysisTab::Map
-                && matches!(activity, super::gpu_overview::CameraActivity::Settled)
+            let map = self.active_world_heatmap()?;
+            (matches!(activity, super::gpu_overview::CameraActivity::Settled)
                 && self.cpu_scene_cache.has_exact_raster(scene))
             .then(|| {
                 Key::new(

@@ -179,7 +179,28 @@ impl eframe::App for ChipViewerApp {
                     .max_width(520.0)
                     .default_width(292.0)
                     .frame(egui::Frame::side_top_panel(&ctx.style()).fill(ecos_panel()))
-                    .show(ctx, |ui| loaded.macro_toolbar(ui));
+                    .show(ctx, |ui| {
+                        let mut analysis = ui
+                            .data_mut(|data| {
+                                data.get_temp::<bool>(egui::Id::new("macro_analysis_sidebar"))
+                            })
+                            .unwrap_or(false)
+                            && loaded.has_analysis_panel();
+                        if loaded.has_analysis_panel() {
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(&mut analysis, false, "Macro tools");
+                                ui.selectable_value(&mut analysis, true, "Analysis");
+                            });
+                            ui.data_mut(|data| {
+                                data.insert_temp(egui::Id::new("macro_analysis_sidebar"), analysis)
+                            });
+                        }
+                        if analysis {
+                            loaded.analysis_sidebar(ui);
+                        } else {
+                            loaded.macro_toolbar(ui);
+                        }
+                    });
             }
             if !self.panels.left_collapsed
                 && loaded.macro_staging.is_none()

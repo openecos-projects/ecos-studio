@@ -35,7 +35,7 @@ impl ShadingStyle {
     }
 }
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CanvasUniform3d {
     pub view_proj: [[f32; 4]; 4],
@@ -45,7 +45,7 @@ pub struct CanvasUniform3d {
     pub distance: f32,
     pub bg_color: [f32; 4],
     pub render_flags: u32,
-    pub z_cut: f32,
+    pub _pad_slice: u32,
     pub shading_mode: u32,
     pub time: f32,
     pub lighting_mode: u32,
@@ -56,6 +56,8 @@ pub struct CanvasUniform3d {
     pub replay_band_to: [f32; 4],
     /// Layer transition fraction, DRC glare reduction, two unused components.
     pub replay_blend: [f32; 4],
+    pub slice_min: [f32; 4],
+    pub slice_max: [f32; 4],
 }
 
 #[repr(C)]
@@ -81,7 +83,7 @@ impl CanvasUniform3d {
         bg_color: [f32; 4],
         show_grid: bool,
         show_fog: bool,
-        z_cut: f32,
+        slice: crate::slice3d::SliceBounds,
         shading_style: ShadingStyle,
         lighting_preset: chip_display::LightingPreset,
         time: f32,
@@ -119,7 +121,7 @@ impl CanvasUniform3d {
             distance: camera.distance,
             bg_color,
             render_flags: flags,
-            z_cut,
+            _pad_slice: 0,
             shading_mode: shading_style as u32,
             time,
             lighting_mode: lighting_preset as u32,
@@ -129,6 +131,8 @@ impl CanvasUniform3d {
             replay_band_from: [-f32::MAX, f32::MAX, 1.0, 1.0],
             replay_band_to: [-f32::MAX, f32::MAX, 1.0, 1.0],
             replay_blend: [0.0; 4],
+            slice_min: slice.min,
+            slice_max: slice.max,
         }
     }
 }
@@ -225,7 +229,9 @@ pub fn layer_style_rgba_3d(style: &chip_display::LayerStyle, _alpha: f32) -> [u8
     [rgb[0], rgb[1], rgb[2], 255]
 }
 
-fn geometry_to_instance(geometry: chip_view_db::ShapeGeometry) -> Option<([i32; 4], u32)> {
+pub(crate) fn geometry_to_instance(
+    geometry: chip_view_db::ShapeGeometry,
+) -> Option<([i32; 4], u32)> {
     match geometry {
         chip_view_db::ShapeGeometry::Rect(rect) => {
             if rect.hx <= rect.lx || rect.hy <= rect.ly {
@@ -317,7 +323,7 @@ struct Uniform3d {
     distance: f32,
     bg_color: vec4<f32>,
     render_flags: u32,
-    z_cut: f32,
+    _pad_slice: u32,
     shading_mode: u32,
     time: f32,
     lighting_mode: u32,
@@ -329,6 +335,8 @@ struct Uniform3d {
     replay_band_from: vec4<f32>,
     replay_band_to: vec4<f32>,
     replay_blend: vec4<f32>,
+    slice_min: vec4<f32>,
+    slice_max: vec4<f32>,
 };
 
 struct Instance3d {
@@ -488,15 +496,6 @@ fn vs_main(
     out.instance_idx = instance_index;
 
     let inst = s_instances[instance_index];
-    let is_ground_grid = (inst.flags & 4u) != 0u;
-
-    if !is_ground_grid && u_scene.z_cut > 0.0 && inst.z0 > u_scene.z_cut {
-        out.clip_position = vec4<f32>(0.0, 0.0, 0.0, 0.0);
-        out.world_normal = vec3<f32>(0.0, 0.0, 1.0);
-        out.world_position = vec3<f32>(0.0);
-        return out;
-    }
-
     var face_normals = array<vec3<f32>, 6>(
         vec3<f32>(0.0, 0.0, -1.0),
         vec3<f32>(0.0, 0.0, 1.0),
@@ -523,8 +522,19 @@ fn vs_main(
         min_xy = mix(inst.from_rect.xy, min_xy, f);
         max_xy = mix(inst.from_rect.zw, max_xy, f);
     }
-    let z0 = inst.z0 * u_scene.z_scale;
-    let z1 = inst.z1 * u_scene.z_scale;
+    // Intersect the box before building its faces so cross-sections have caps.
+    let lower = max(vec3<f32>(min_xy, inst.z0 * u_scene.z_scale), u_scene.slice_min.xyz);
+    let upper = min(vec3<f32>(max_xy, inst.z1 * u_scene.z_scale), u_scene.slice_max.xyz);
+    if any(lower > upper) || (inst.flags & 4u) != 0u {
+        out.clip_position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        out.world_normal = vec3<f32>(0.0, 0.0, 1.0);
+        out.world_position = vec3<f32>(0.0);
+        return out;
+    }
+    min_xy = lower.xy;
+    max_xy = upper.xy;
+    let z0 = lower.z;
+    let z1 = upper.z;
 
     var position = vec3<f32>(0.0);
     if face == 0u {
@@ -590,7 +600,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
 
-    if (in.world_position.z > u_scene.z_cut * u_scene.z_scale) {
+    // Allow rounding in perspective interpolation along the generated caps.
+    let epsilon = max(abs(in.world_position) * 0.00000025, vec3<f32>(0.0001));
+    if any(in.world_position < u_scene.slice_min.xyz - epsilon)
+        || any(in.world_position > u_scene.slice_max.xyz + epsilon) {
         discard;
     }
 
@@ -806,7 +819,7 @@ struct Uniform3d {
     distance: f32,
     bg_color: vec4<f32>,
     render_flags: u32,
-    z_cut: f32,
+    _pad_slice: u32,
     shading_mode: u32,
     time: f32,
     lighting_mode: u32,
@@ -818,6 +831,8 @@ struct Uniform3d {
     replay_band_from: vec4<f32>,
     replay_band_to: vec4<f32>,
     replay_blend: vec4<f32>,
+    slice_min: vec4<f32>,
+    slice_max: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u_scene: Uniform3d;
@@ -1680,12 +1695,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scene_shader_parses_and_validates_with_naga() {
-        use wgpu::naga::{front::wgsl, valid};
-        let module = wgsl::parse_str(WGSL_SCENE_SHADER).unwrap();
-        valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
-            .validate(&module)
-            .unwrap();
+    fn scene_and_grid_wgsl_match_the_aligned_uniform() {
+        use std::mem::{align_of, offset_of, size_of};
+        use wgpu::naga::{front::wgsl, valid, TypeInner};
+        assert_eq!(align_of::<CanvasUniform3d>(), 16);
+        assert_eq!(size_of::<CanvasUniform3d>() % 16, 0);
+        for shader in [WGSL_SCENE_SHADER, WGSL_GRID_SHADER] {
+            let module = wgsl::parse_str(shader).unwrap();
+            valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
+                .validate(&module)
+                .unwrap();
+            let uniform = module
+                .types
+                .iter()
+                .find(|(_, ty)| ty.name.as_deref() == Some("Uniform3d"))
+                .unwrap()
+                .1;
+            let TypeInner::Struct { members, span } = &uniform.inner else {
+                panic!("expected a uniform struct");
+            };
+            assert_eq!(*span as usize, size_of::<CanvasUniform3d>());
+            for (name, offset) in [
+                ("slice_min", offset_of!(CanvasUniform3d, slice_min)),
+                ("slice_max", offset_of!(CanvasUniform3d, slice_max)),
+            ] {
+                let member = members
+                    .iter()
+                    .find(|m| m.name.as_deref() == Some(name))
+                    .unwrap();
+                assert_eq!(member.offset as usize, offset);
+                assert_eq!(offset % 16, 0);
+            }
+        }
     }
 
     #[test]
@@ -1724,7 +1765,7 @@ mod tests {
             [0.0; 4],
             false,
             false,
-            100.0,
+            crate::slice3d::Slice3d::default().bounds(Default::default(), 100.0),
             ShadingStyle::Cartoon,
             chip_display::LightingPreset::Laboratory,
             0.5,
@@ -2045,7 +2086,7 @@ mod tests {
                     [0.1, 0.1, 0.1, 1.0],
                     true,
                     true,
-                    1e9,
+                    crate::slice3d::Slice3d::default().bounds(Default::default(), 100.0),
                     shading_style,
                     lighting_preset,
                     1.5,

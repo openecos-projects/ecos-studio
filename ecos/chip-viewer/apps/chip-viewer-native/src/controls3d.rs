@@ -36,109 +36,53 @@ pub fn scale(ui: &mut Ui, value: &mut f32) {
     });
 }
 
-pub fn z_cut(ui: &mut Ui, value: &mut f32) {
+pub fn slice(ui: &mut Ui, slice: &mut crate::slice3d::Slice3d) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - 145.0).clamp(35.0, 100.0);
-        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.label("3D slice");
         if ui
-            .small_button("-")
-            .on_hover_text("Decrease Z-cut to show more layers")
+            .small_button("Reset")
+            .on_hover_text("Reset all slice bounds")
             .clicked()
         {
-            step(value, 1.0, -0.05, 0.0..=1.0);
-        }
-        ui.add(Slider::new(value, 0.0..=1.0).show_value(false))
-            .on_hover_text("Adjust the visible layer stack");
-        if ui
-            .small_button("+")
-            .on_hover_text("Increase Z-cut to show fewer layers")
-            .clicked()
-        {
-            step(value, 1.0, 0.05, 0.0..=1.0);
-        }
-        ui.label("Z-Cut");
-        let mut percent = *value * 100.0;
-        if ui
-            .add(
-                egui::DragValue::new(&mut percent)
-                    .speed(1.0)
-                    .range(0.0..=100.0)
-                    .suffix("%"),
-            )
-            .changed()
-        {
-            *value = percent / 100.0;
+            *slice = Default::default();
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn z_cut_buttons_decrease_on_the_left_and_increase_on_the_right() {
-        let ctx = egui::Context::default();
-        let mut value = 0.5;
-        let mut draw = |events| {
-            ctx.run(
-                egui::RawInput {
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| z_cut(ui, &mut value));
-                },
-            )
-        };
-        let output = draw(Vec::new());
-        let button = |label| {
-            output
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == label => {
-                        Some(text.pos + text.galley.rect.center().to_vec2())
-                    }
-                    _ => None,
-                })
-                .unwrap()
-        };
-        let minus = button("-");
-        let plus = button("+");
-        assert!(minus.x < plus.x);
-        for pos in [minus, plus] {
-            let _ = draw(vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ]);
-            let expected = if pos == minus { "45%" } else { "50%" };
-            let output = draw(Vec::new());
-            assert!(output.shapes.iter().any(|shape| matches!(
-                &shape.shape, egui::Shape::Text(text) if text.galley.text().trim() == expected
-            )));
-        }
-        assert!((value - 0.5).abs() < 1e-6);
-    }
-
-    #[test]
-    fn steps_respect_limits() {
-        let mut scale = 6.0;
-        step(&mut scale, 1.2, 0.0, 0.05..=6.0);
-        assert_eq!(scale, 6.0);
-        let mut layers = 0.0;
-        step(&mut layers, 1.0, -0.05, 0.0..=1.0);
-        assert_eq!(layers, 0.0);
+    for (axis, range) in [
+        ("Z", &mut slice.z),
+        ("X", &mut slice.x),
+        ("Y", &mut slice.y),
+    ] {
+        let [min, max] = range.ratios();
+        let mut min_pct = min * 100.0;
+        let mut max_pct = max * 100.0;
+        ui.horizontal(|ui| {
+            ui.label(axis);
+            if ui
+                .add(
+                    egui::DragValue::new(&mut min_pct)
+                        .speed(0.5)
+                        .range(0.0..=max * 100.0)
+                        .prefix("Min ")
+                        .suffix("%"),
+                )
+                .on_hover_text("Lower slice bound")
+                .changed()
+            {
+                range.set_min(min_pct / 100.0);
+            }
+            if ui
+                .add(
+                    egui::DragValue::new(&mut max_pct)
+                        .speed(0.5)
+                        .range(range.ratios()[0] * 100.0..=100.0)
+                        .prefix("Max ")
+                        .suffix("%"),
+                )
+                .on_hover_text("Upper slice bound")
+                .changed()
+            {
+                range.set_max(max_pct / 100.0);
+            }
+        });
     }
 }

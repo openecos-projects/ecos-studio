@@ -200,6 +200,15 @@ impl ActiveHeatmap {
     }
 }
 
+impl super::LoadedViewer {
+    pub(in crate::app) fn active_world_heatmap(&self) -> Option<&ActiveHeatmap> {
+        self.active_heatmap.as_ref().filter(|_| {
+            self.analysis_tab == super::AnalysisTab::Map
+                || (self.edit_enabled && self.macro_staging.is_some())
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
