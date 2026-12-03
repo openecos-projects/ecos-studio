@@ -564,10 +564,7 @@
                     <button
                       type="button"
                       class="empty-state-action"
-                      @click="
-                        searchQuery = ''
-                        projectTypeFilter = 'all'
-                      "
+                      @click="clearProjectFilters"
                     >
                       Clear filters
                     </button>
@@ -1321,6 +1318,10 @@ const mutationsDisabled = computed(() =>
 
 const searchQuery = ref('')
 const projectTypeFilter = ref<'all' | 'backend' | 'frontend'>('all')
+function clearProjectFilters() {
+  searchQuery.value = ''
+  projectTypeFilter.value = 'all'
+}
 const designNameTouched = ref(false)
 const selectedProjectId = ref<string | null>(null)
 
