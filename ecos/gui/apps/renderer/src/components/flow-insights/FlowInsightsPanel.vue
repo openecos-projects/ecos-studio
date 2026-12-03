@@ -43,7 +43,7 @@
     <Dialog
       v-model:visible="dialogVisible"
       v-model:maximized="dialogMaximized"
-      class="data-snapshot-dialog"
+      class="data-snapshot-dialog workspace-report-dialog"
       modal
       maximizable
       :header="activeModule?.title ?? 'Data Snapshot'"
@@ -323,8 +323,6 @@ watch(
 .data-snapshot-dialog-body {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
   min-width: 0;
 }
 
@@ -335,32 +333,5 @@ watch(
 
 .flow-insights-loading .spin {
   animation: motion-spin var(--motion-spin-duration) linear infinite;
-}
-</style>
-
-<!-- Dialog teleports to body; keep maximize layout rules unscoped. -->
-<style>
-.data-snapshot-dialog.p-dialog-maximized {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  max-height: 100vh;
-  width: 100vw;
-}
-
-.data-snapshot-dialog.p-dialog-maximized .p-dialog-content {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  height: auto !important;
-  max-height: none !important;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.data-snapshot-dialog.p-dialog-maximized .data-snapshot-dialog-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
 }
 </style>

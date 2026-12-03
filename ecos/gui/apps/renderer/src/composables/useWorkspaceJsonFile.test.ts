@@ -5,14 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const testState = vi.hoisted(() => ({
   currentProject: null as Ref<{ path: string } | null> | null,
   readOptionalProjectTextFile: vi.fn(),
+  getIndex: vi.fn(),
+  resourceVersions: null as Ref<{ all: number }> | null,
   session: null as Record<string, any> | null,
 }))
 
 vi.mock('./useWorkspace', () => ({
-  useWorkspace: () => ({ currentProject: testState.currentProject }),
+  useWorkspace: () => ({
+    currentProject: testState.currentProject,
+    resourceVersions: testState.resourceVersions,
+  }),
 }))
 vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => testState.session,
+}))
+vi.mock('@/api/workspaceResources', () => ({
+  getWorkspaceResourceIndexApi: testState.getIndex,
 }))
 vi.mock('@/utils/projectFiles', () => ({
   readOptionalProjectTextFile: testState.readOptionalProjectTextFile,
@@ -38,7 +46,9 @@ describe('useWorkspaceJsonFile', () => {
   beforeEach(() => {
     scope = effectScope()
     testState.currentProject = ref({ path: '/project/ws-a' })
+    testState.resourceVersions = ref({ all: 0 })
     testState.session = reactive({
+      generation: 1,
       projection: {
         data: {
           revision: {
@@ -49,6 +59,7 @@ describe('useWorkspaceJsonFile', () => {
       },
     })
     testState.readOptionalProjectTextFile.mockReset()
+    testState.getIndex.mockReset()
   })
 
   afterEach(() => {
@@ -71,6 +82,64 @@ describe('useWorkspaceJsonFile', () => {
     )
     expect(result.loading.value).toBe(false)
     expect(result.error.value).toBeNull()
+  })
+
+  it('refreshes when the session or all resources change at the same revision', async () => {
+    testState.readOptionalProjectTextFile
+      .mockResolvedValueOnce('{"label":"initial"}')
+      .mockResolvedValueOnce('{"label":"new session"}')
+      .mockResolvedValueOnce('{"label":"new resources"}')
+    const result = scope.run(() =>
+      useWorkspaceJsonFile('feature/result.json', parseLabel, 'Result is invalid.'),
+    )!
+    await vi.waitFor(() => expect(result.data.value?.label).toBe('initial'))
+    testState.session!.generation++
+    await vi.waitFor(() => expect(result.data.value?.label).toBe('new session'))
+    testState.resourceVersions!.value.all++
+    await vi.waitFor(() => expect(result.data.value?.label).toBe('new resources'))
+  })
+
+  it('loads canonical feature paths for a symlink and ignores an older index', async () => {
+    const root = '/real/workspace'
+    const feature = joinFeature('latest')
+    function joinFeature(name: string) {
+      return `${root}/powerAnalysis_ecc/feature/${name}.json`
+    }
+    const index = (path: string) => ({
+      root,
+      status: 'ready',
+      flow: {
+        steps: [
+          {
+            name: 'powerAnalysis',
+            resources: { feature: { step: { exists: true, path } } },
+          },
+        ],
+      },
+    })
+    let resolveOld!: (value: ReturnType<typeof index>) => void
+    testState.getIndex
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveOld = resolve
+        }),
+      )
+      .mockResolvedValueOnce(index(feature))
+    testState.readOptionalProjectTextFile.mockResolvedValue('{"label":"canonical"}')
+    const result = scope.run(() =>
+      useWorkspaceJsonFile(
+        { stepId: 'power_analysis' },
+        parseLabel,
+        'Result is invalid.',
+      ),
+    )!
+    testState.resourceVersions!.value.all++
+    await vi.waitFor(() => expect(result.data.value?.label).toBe('canonical'))
+    resolveOld(index(joinFeature('outdated')))
+    await flushPromises()
+    expect(testState.readOptionalProjectTextFile.mock.calls).toEqual([
+      [feature, { projectPath: '/project/ws-a' }],
+    ])
   })
 
   it('treats a missing optional file as empty without an error', async () => {

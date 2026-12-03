@@ -103,7 +103,9 @@ describe('StaPanel', () => {
       .find((entry) => entry.text().includes('View full timing issues'))!
     await button.trigger('click')
     await vi.waitFor(() =>
-      expect(wrapper.text()).toContain('No timing issues were reported'),
+      expect(wrapper.get('.sta-issues-dialog.workspace-report-dialog').text()).toContain(
+        'No timing issues were reported',
+      ),
     )
     expect(wrapper.find('.timing-path-card').exists()).toBe(true)
     wrapper.unmount()

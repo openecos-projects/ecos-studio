@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::map_source::{MapKey, MapSource};
 use chipgeom_format::{Point32, Rect32};
 use serde::Deserialize;
 
@@ -22,12 +24,17 @@ pub struct MapCategory {
 #[derive(Clone, Debug)]
 pub struct MapItem {
     pub label: String,
-    pub csv_path: PathBuf,
+    pub source: MapSource,
 }
 
 #[derive(Clone, Debug)]
 pub struct HeatmapData {
-    values: Vec<Vec<Option<f64>>>,
+    values: Vec<Option<f64>>,
+    rows: usize,
+    columns: usize,
+    instance_power: bool,
+    matched_instances: usize,
+    ir_drop: bool,
     layout: BTreeMap<(usize, usize), Rect32>,
     min: f64,
     max: f64,
@@ -43,8 +50,58 @@ struct LayoutRecord {
     uy: i32,
 }
 
+/// Power maps are published beside the snapshot; placement maps remain in feature/.
+pub fn power_map_root(manifest: &Path) -> Option<PathBuf> {
+    let root = manifest.parent()?.join("power");
+    root.join("power_map/layout.csv").is_file().then_some(root)
+}
+
+const MAP_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAP_CELLS: usize = 16_777_216;
+
+pub(crate) fn check_map_file_size(path: &Path, size: u64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        size <= MAP_FILE_BYTES,
+        "Map input exceeds 64 MiB: {}",
+        path.display()
+    );
+    Ok(())
+}
+
+pub(crate) fn read_map_file(root: &Path, path: &Path) -> anyhow::Result<Vec<u8>> {
+    let path = crate::replay::data::within(root, path)?;
+    let metadata = path.metadata()?;
+    anyhow::ensure!(
+        metadata.is_file(),
+        "Map input must be a regular file: {}",
+        path.display()
+    );
+    check_map_file_size(&path, metadata.len())?;
+    let mut bytes = Vec::new();
+    fs::File::open(&path)?
+        .take(MAP_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAP_FILE_BYTES,
+        "Map input exceeds 64 MiB"
+    );
+    Ok(bytes)
+}
+
 impl MapCatalog {
     pub fn discover(root: &Path) -> Result<Self, String> {
+        let mut catalog = Self::discover_csv(root)?;
+        match crate::map_source::discover_ir(root) {
+            Ok(mut ir) => {
+                ir.append(&mut catalog.categories);
+                catalog.categories = ir;
+            }
+            Err(error) => catalog.warnings.insert(0, error),
+        }
+        Ok(catalog)
+    }
+
+    pub(crate) fn discover_csv(root: &Path) -> Result<Self, String> {
         let entries = fs::read_dir(root)
             .map_err(|err| format!("failed to read map root {}: {err}", root.display()))?;
         let mut category_directories = entries
@@ -61,7 +118,7 @@ impl MapCatalog {
         let mut categories = Vec::new();
         let mut warnings = Vec::new();
         for (id, directory) in category_directories {
-            match discover_category(&id, &directory) {
+            match discover_category(root, &id, &directory) {
                 Ok(category) if !category.items.is_empty() => categories.push(category),
                 Ok(_) => {}
                 Err(err) => warnings.push(err),
@@ -71,6 +128,17 @@ impl MapCatalog {
             categories,
             warnings,
         })
+    }
+
+    pub fn default_power_item(&self) -> Option<(MapItem, Option<PathBuf>)> {
+        let category = self.categories.iter().find(|c| c.id == "power_map")?;
+        let item = category.items.iter().find(|i| {
+            i.source
+                .path()
+                .file_name()
+                .is_some_and(|n| n == "total_power_w.csv")
+        })?;
+        Some((item.clone(), category.layout_path.clone()))
     }
 
     pub fn item_count(&self) -> usize {
@@ -84,10 +152,10 @@ impl MapCatalog {
         self.item_count() == 0
     }
 
-    pub fn find_item_by_csv(&self, path: &Path) -> Option<(&MapItem, Option<&Path>)> {
+    pub fn find_item(&self, key: &MapKey) -> Option<(&MapItem, Option<&Path>)> {
         for category in &self.categories {
             for item in &category.items {
-                if item.csv_path == path {
+                if &item.source.key() == key {
                     return Some((item, category.layout_path.as_deref()));
                 }
             }
@@ -97,9 +165,54 @@ impl MapCatalog {
 }
 
 impl HeatmapData {
+    pub(crate) fn estimated_heap_bytes(&self) -> usize {
+        // B-tree nodes also store child links and unused slots. Budget twice
+        // the payload per cell plus space for links.
+        let layout = self
+            .layout
+            .len()
+            .saturating_mul(2 * std::mem::size_of::<((usize, usize), Rect32)>() + 16);
+        self.values
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Option<f64>>())
+            .saturating_add(layout)
+            .saturating_add(std::mem::size_of::<Self>() + 64)
+    }
+
+    pub fn geometry(
+        dimensions: (usize, usize),
+        values: Vec<Option<f64>>,
+        layout: BTreeMap<(usize, usize), Rect32>,
+        kind: GeometryMapKind,
+        range: (f64, f64),
+    ) -> Self {
+        Self {
+            values,
+            rows: dimensions.0,
+            columns: dimensions.1,
+            matched_instances: if matches!(kind, GeometryMapKind::Power) {
+                layout.len()
+            } else {
+                0
+            },
+            layout,
+            instance_power: matches!(kind, GeometryMapKind::Power),
+            ir_drop: matches!(kind, GeometryMapKind::Ir),
+            min: if range.0.is_finite() { range.0 } else { 0.0 },
+            max: if range.1.is_finite() { range.1 } else { 0.0 },
+        }
+    }
     pub fn load(csv_path: &Path, layout_path: &Path) -> Result<Self, String> {
-        let values = read_value_matrix(csv_path)?;
-        let layout = read_layout(layout_path)?;
+        let category = csv_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let root = category
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(category);
+        let values = read_value_matrix(&map_bytes(root, csv_path)?, csv_path)?;
+        let layout = read_layout(&map_bytes(root, layout_path)?, layout_path)?;
         let mut finite_values = values.iter().flatten().filter_map(|value| *value);
         let first = finite_values
             .next()
@@ -107,26 +220,91 @@ impl HeatmapData {
         let (min, max) = finite_values.fold((first, first), |(min, max), value| {
             (min.min(value), max.max(value))
         });
+        let metadata = root.join("metadata.json");
+        let instance_power = match metadata.symlink_metadata() {
+            Ok(_) => serde_json::from_slice::<serde_json::Value>(&map_bytes(root, &metadata)?)
+                .is_ok_and(|value| value["schema"] == "ecos.power.geometry.v1"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.to_string()),
+        };
+        let matched_instances = if instance_power {
+            layout
+                .keys()
+                .filter(|&&(r, c)| {
+                    values
+                        .get(r)
+                        .and_then(|row| row.get(c))
+                        .is_some_and(Option::is_some)
+                })
+                .count()
+        } else {
+            0
+        };
         Ok(Self {
-            values,
+            matched_instances,
+            rows: values.len(),
+            columns: values.first().map_or(0, Vec::len),
+            values: values.into_iter().flatten().collect(),
+            instance_power,
+            ir_drop: false,
             layout,
             min,
             max,
         })
     }
 
+    pub fn ir_drop(
+        values: Vec<Vec<Option<f64>>>,
+        layout: BTreeMap<(usize, usize), Rect32>,
+        maximum: f64,
+    ) -> Self {
+        Self {
+            rows: values.len(),
+            columns: values.first().map_or(0, Vec::len),
+            values: values.into_iter().flatten().collect(),
+            layout,
+            min: 0.0,
+            max: maximum,
+            matched_instances: 0,
+            instance_power: false,
+            ir_drop: true,
+        }
+    }
+
+    pub fn is_ir_drop(&self) -> bool {
+        self.ir_drop
+    }
+
+    pub fn default_colormap(&self) -> ColormapMode {
+        if self.ir_drop {
+            ColormapMode::Inferno
+        } else {
+            ColormapMode::default()
+        }
+    }
+
+    pub fn is_instance_power(&self) -> bool {
+        self.instance_power
+    }
+
+    pub fn matched_instances(&self) -> usize {
+        self.matched_instances
+    }
+
     pub fn rows(&self) -> usize {
-        self.values.len()
+        self.rows
     }
 
     pub fn columns(&self) -> usize {
-        self.values.first().map_or(0, Vec::len)
+        self.columns
     }
 
     pub fn value(&self, row: usize, column: usize) -> Option<f64> {
+        if row >= self.rows || column >= self.columns {
+            return None;
+        }
         self.values
-            .get(row)
-            .and_then(|values| values.get(column))
+            .get(row * self.columns + column)
             .copied()
             .flatten()
     }
@@ -147,7 +325,7 @@ impl HeatmapData {
         let value = self.value(row, column)?;
         let range = self.max - self.min;
         if range.abs() <= f64::EPSILON {
-            return Some(0.5);
+            return Some(if self.ir_drop { 0.0 } else { 0.5 });
         }
         Some(((value - self.min) / range).clamp(0.0, 1.0) as f32)
     }
@@ -335,7 +513,10 @@ impl HeatmapData {
     /// (`pixel_row` steps x, `pixel_col` steps y), so each axis takes the
     /// larger step of the two neighbor directions; a zero result means the
     /// pitch is unknown and callers must keep every cell.
-    pub fn core_pitch(&self) -> Option<(i32, i32)> {
+    pub fn core_pitch(&self) -> Option<(i64, i64)> {
+        if self.ir_drop {
+            return None;
+        } // IR grids have no synthetic placement boundary ring.
         let rows = self.rows();
         let cols = self.columns();
         if rows < 3 || cols < 3 {
@@ -346,8 +527,9 @@ impl HeatmapData {
         let a = self.layout.get(&(r, c))?;
         let b = self.layout.get(&(r, c + 1))?;
         let d = self.layout.get(&(r + 1, c))?;
-        let pitch_x = (b.lx - a.lx).abs().max((d.lx - a.lx).abs());
-        let pitch_y = (b.ly - a.ly).abs().max((d.ly - a.ly).abs());
+        let distance = |a: i32, b: i32| (i64::from(a) - i64::from(b)).abs();
+        let pitch_x = distance(b.lx, a.lx).max(distance(d.lx, a.lx));
+        let pitch_y = distance(b.ly, a.ly).max(distance(d.ly, a.ly));
         if pitch_x <= 0 || pitch_y <= 0 {
             return None;
         }
@@ -393,11 +575,14 @@ impl HeatmapData {
     pub fn cell_at_world_point(&self, point: Point32) -> Option<(usize, usize)> {
         let pitch = self.core_pitch();
         for ((row, col), bbox) in &self.layout {
+            if self.ir_drop && (point.x == bbox.hx || point.y == bbox.hy) {
+                continue;
+            }
             if point.x >= bbox.lx && point.x <= bbox.hx && point.y >= bbox.ly && point.y <= bbox.hy
             {
                 if let Some((px, py)) = pitch {
-                    let w = bbox.hx - bbox.lx;
-                    let h = bbox.hy - bbox.ly;
+                    let w = i64::from(bbox.hx) - i64::from(bbox.lx);
+                    let h = i64::from(bbox.hy) - i64::from(bbox.ly);
                     if (w - px).abs() * 4 > px || (h - py).abs() * 4 > py {
                         continue;
                     }
@@ -417,6 +602,7 @@ pub enum ColormapMode {
     Turbo,
     Viridis,
     Plasma,
+    Inferno,
 }
 
 impl ColormapMode {
@@ -425,6 +611,7 @@ impl ColormapMode {
             Self::Turbo => "Turbo",
             Self::Viridis => "Viridis",
             Self::Plasma => "Plasma",
+            Self::Inferno => "Inferno",
         }
     }
 
@@ -434,6 +621,7 @@ impl ColormapMode {
             Self::Turbo => colormap_turbo(t),
             Self::Viridis => colormap_viridis(t),
             Self::Plasma => colormap_plasma(t),
+            Self::Inferno => colormap_inferno(t),
         };
         [
             (r.clamp(0.0, 1.0) * 255.0) as u8,
@@ -460,6 +648,26 @@ fn colormap_viridis(x: f32) -> (f32, f32, f32) {
     (r, g, b)
 }
 
+fn colormap_inferno(x: f32) -> (f32, f32, f32) {
+    const STOPS: [[f32; 3]; 9] = [
+        [0., 0., 4.],
+        [31., 12., 72.],
+        [85., 15., 109.],
+        [136., 34., 106.],
+        [186., 54., 85.],
+        [227., 89., 51.],
+        [249., 140., 10.],
+        [249., 201., 50.],
+        [252., 255., 164.],
+    ];
+    let position = x * 8.0;
+    let index = (position as usize).min(7);
+    let t = position - index as f32;
+    let color: [f32; 3] =
+        std::array::from_fn(|c| (STOPS[index][c] * (1.0 - t) + STOPS[index + 1][c] * t) / 255.0);
+    (color[0], color[1], color[2])
+}
+
 fn colormap_plasma(x: f32) -> (f32, f32, f32) {
     let r = 0.050 + x * (2.204 + x * (-2.485 + x * 1.231));
     let g = 0.030 + x * (-0.160 + x * (2.894 - x * 1.764));
@@ -467,7 +675,7 @@ fn colormap_plasma(x: f32) -> (f32, f32, f32) {
     (r, g, b)
 }
 
-fn discover_category(id: &str, directory: &Path) -> Result<MapCategory, String> {
+fn discover_category(root: &Path, id: &str, directory: &Path) -> Result<MapCategory, String> {
     let entries = fs::read_dir(directory)
         .map_err(|err| format!("failed to read map category {}: {err}", directory.display()))?;
     let mut csv_paths = entries
@@ -488,17 +696,30 @@ fn discover_category(id: &str, directory: &Path) -> Result<MapCategory, String> 
             .unwrap_or_default()
     });
 
+    let layout_path = directory.join("layout.csv");
+    for path in csv_paths
+        .iter()
+        .chain(layout_path.exists().then_some(&layout_path))
+    {
+        crate::replay::data::within(root, path).map_err(|error| error.to_string())?;
+    }
     let items = csv_paths
         .into_iter()
         .filter_map(|csv_path| {
             let stem = csv_path.file_stem()?.to_string_lossy().into_owned();
             Some(MapItem {
-                label: humanize_identifier(&stem),
-                csv_path,
+                label: if id == "power_map" {
+                    format!(
+                        "{} power [W]",
+                        humanize_identifier(stem.trim_end_matches("_power_w"))
+                    )
+                } else {
+                    humanize_identifier(&stem)
+                },
+                source: MapSource::Csv(csv_path),
             })
         })
         .collect();
-    let layout_path = directory.join("layout.csv");
     Ok(MapCategory {
         id: id.to_string(),
         label: humanize_category(id),
@@ -507,12 +728,15 @@ fn discover_category(id: &str, directory: &Path) -> Result<MapCategory, String> 
     })
 }
 
-fn read_value_matrix(path: &Path) -> Result<Vec<Vec<Option<f64>>>, String> {
+fn map_bytes(root: &Path, path: &Path) -> Result<Vec<u8>, String> {
+    read_map_file(root, path).map_err(|err| format!("{}: {err:#}", path.display()))
+}
+
+fn read_value_matrix(bytes: &[u8], path: &Path) -> Result<Vec<Vec<Option<f64>>>, String> {
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
-        .from_path(path)
-        .map_err(|err| format!("failed to open map CSV {}: {err}", path.display()))?;
+        .from_reader(bytes);
     let mut values = Vec::new();
     let mut expected_columns = None;
     for (row_index, record) in reader.records().enumerate() {
@@ -539,6 +763,12 @@ fn read_value_matrix(path: &Path) -> Result<Vec<Vec<Option<f64>>>, String> {
         } else {
             expected_columns = Some(record.len());
         }
+        if values.len() >= MAP_CELLS / record.len() {
+            return Err(format!(
+                "map CSV exceeds {MAP_CELLS} cells: {}",
+                path.display()
+            ));
+        }
         let mut row = Vec::with_capacity(record.len());
         for (column_index, field) in record.iter().enumerate() {
             let field = field.trim();
@@ -564,9 +794,8 @@ fn read_value_matrix(path: &Path) -> Result<Vec<Vec<Option<f64>>>, String> {
     Ok(values)
 }
 
-fn read_layout(path: &Path) -> Result<BTreeMap<(usize, usize), Rect32>, String> {
-    let mut reader = csv::Reader::from_path(path)
-        .map_err(|err| format!("failed to open map layout {}: {err}", path.display()))?;
+fn read_layout(bytes: &[u8], path: &Path) -> Result<BTreeMap<(usize, usize), Rect32>, String> {
+    let mut reader = csv::Reader::from_reader(bytes);
     let mut layout = BTreeMap::new();
 
     for record in reader.deserialize::<LayoutRecord>() {
@@ -623,6 +852,127 @@ mod tests {
         directory
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn map_pitch_and_hit_testing_accept_full_coordinate_range() {
+        let full = Rect32 {
+            lx: i32::MIN,
+            ly: i32::MIN,
+            hx: i32::MAX,
+            hy: i32::MAX,
+        };
+        let layout = BTreeMap::from([
+            ((1, 1), full),
+            (
+                (1, 2),
+                Rect32 {
+                    lx: i32::MAX,
+                    ..full
+                },
+            ),
+            (
+                (2, 1),
+                Rect32 {
+                    ly: i32::MAX,
+                    ..full
+                },
+            ),
+        ]);
+        let grid = HeatmapData::geometry(
+            (3, 3),
+            vec![Some(1.0); 9],
+            layout,
+            GeometryMapKind::Grid,
+            (1.0, 1.0),
+        );
+        assert_eq!(grid.core_pitch(), Some((4_294_967_295, 4_294_967_295)));
+        assert_eq!(
+            grid.cell_at_world_point(Point32 { x: 0, y: 0 }),
+            Some((1, 1))
+        );
+    }
+
+    #[test]
+    fn map_inputs_reject_symlink_escapes() {
+        use std::os::unix::fs::symlink;
+
+        let fixture = crate::replay::data::tests::Fixture::new();
+        let root = fixture.0.join("maps");
+        let category = root.join("placement_map");
+        fs::create_dir_all(&category).unwrap();
+        let layout = category.join("layout.csv");
+        let values = category.join("values.csv");
+        fs::write(&layout, "pixel_row,pixel_col,lx,ly,ux,uy\n0,0,0,0,1,1\n").unwrap();
+        fs::write(fixture.0.join("decoy"), "1").unwrap();
+        symlink(fixture.0.join("decoy"), &values).unwrap();
+        assert!(HeatmapData::load(&values, &layout)
+            .unwrap_err()
+            .contains("escapes"));
+        assert!(MapCatalog::discover_csv(&root).unwrap().warnings[0].contains("escapes"));
+        fs::remove_file(&values).unwrap();
+        fs::write(&values, "1").unwrap();
+        symlink(fixture.0.join("decoy"), root.join("metadata.json")).unwrap();
+        assert!(HeatmapData::load(&values, &layout)
+            .unwrap_err()
+            .contains("escapes"));
+        symlink(fixture.0.join("decoy"), root.join("ir_drop.json")).unwrap();
+        assert!(crate::map_source::discover_ir(&root)
+            .unwrap_err()
+            .contains("escapes"));
+    }
+
+    #[test]
+    fn map_inputs_reject_oversized_files() {
+        let fixture = crate::replay::data::tests::Fixture::new();
+        let path = fixture.0.join("oversized.csv");
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(MAP_FILE_BYTES + 1)
+            .unwrap();
+        assert!(read_map_file(&fixture.0, &path)
+            .unwrap_err()
+            .to_string()
+            .contains("64 MiB"));
+    }
+
+    #[test]
+    fn power_maps_use_actual_instance_bounds_and_default_to_total_watts() {
+        let root = std::env::temp_dir().join(format!("ecos-power-maps-{}", std::process::id()));
+        let map = root.join("power/power_map");
+        std::fs::create_dir_all(&map).unwrap();
+        std::fs::write(
+            map.join("layout.csv"),
+            "pixel_row,pixel_col,lx,ly,ux,uy\n0,0,10,20,50,30\n1,0,100,200,105,207\n",
+        )
+        .unwrap();
+        for component in ["internal", "total"] {
+            std::fs::write(map.join(format!("{component}_power_w.csv")), "0.01\n0.02\n").unwrap();
+        }
+        std::fs::write(
+            root.join("power/metadata.json"),
+            r#"{"schema":"ecos.power.geometry.v1"}"#,
+        )
+        .unwrap();
+        let map_root = power_map_root(&root.join("geometry.manifest.json")).unwrap();
+        let catalog = MapCatalog::discover(&map_root).unwrap();
+        let (item, layout) = catalog.default_power_item().unwrap();
+        assert_eq!(item.label, "total power [W]");
+        let data = HeatmapData::load(item.source.path(), &layout.unwrap()).unwrap();
+        assert!(data.is_instance_power());
+        assert_eq!(data.value(1, 0), Some(0.02));
+        assert_eq!(
+            data.bbox(1, 0),
+            Some(Rect32 {
+                lx: 100,
+                ly: 200,
+                hx: 105,
+                hy: 207
+            })
+        );
+        assert_eq!(data.core_pitch(), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn discovers_map_categories_from_csv_without_png_previews() {
         let root = temp_directory("map-catalog");
@@ -643,7 +993,7 @@ mod tests {
         assert_eq!(catalog.categories[0].label, "DENSITY");
         assert_eq!(catalog.categories[0].items.len(), 1);
         assert_eq!(
-            catalog.categories[0].items[0].csv_path,
+            catalog.categories[0].items[0].source.path(),
             density.join("place_density.csv")
         );
         fs::remove_dir_all(root).unwrap();
@@ -769,7 +1119,12 @@ mod tests {
             })
             .collect::<BTreeMap<_, _>>();
         let zero_x = HeatmapData {
-            values: vec![vec![Some(1.0); 3]; 3],
+            matched_instances: 0,
+            instance_power: false,
+            ir_drop: false,
+            values: vec![Some(1.0); 9],
+            rows: 3,
+            columns: 3,
             layout: zero_x_layout,
             min: 1.0,
             max: 1.0,
@@ -783,7 +1138,7 @@ mod tests {
         let values = root.join("density.csv");
         fs::write(&values, "0.0,0.5\n1.0\n").unwrap();
 
-        let error = read_value_matrix(&values).unwrap_err();
+        let error = read_value_matrix(&fs::read(&values).unwrap(), &values).unwrap_err();
 
         assert!(error.contains("expected 2"));
         fs::remove_dir_all(root).unwrap();
@@ -915,4 +1270,10 @@ mod tests {
 
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+pub enum GeometryMapKind {
+    Grid,
+    Power,
+    Ir,
 }

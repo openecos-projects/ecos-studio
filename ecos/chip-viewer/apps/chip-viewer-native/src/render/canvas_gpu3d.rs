@@ -50,6 +50,12 @@ pub struct CanvasUniform3d {
     pub time: f32,
     pub lighting_mode: u32,
     pub _pad_uniform: [u32; 3],
+    pub replay_classes_from: [f32; 4],
+    pub replay_classes_to: [f32; 4],
+    pub replay_band_from: [f32; 4],
+    pub replay_band_to: [f32; 4],
+    /// Layer transition fraction, DRC glare reduction, two unused components.
+    pub replay_blend: [f32; 4],
 }
 
 #[repr(C)]
@@ -63,6 +69,9 @@ pub struct GpuShapeInstance3d {
     pub semantic_info: u32,
     pub flags: u32,
     pub _pad: [u32; 2],
+    /// World-coordinate animation start; zero duration keeps static viewer behavior.
+    pub from_rect: [f32; 4],
+    pub animation: [f32; 4], // start, duration, mode (1 reveal, 2 move), reserved
 }
 
 impl CanvasUniform3d {
@@ -115,6 +124,11 @@ impl CanvasUniform3d {
             time,
             lighting_mode: lighting_preset as u32,
             _pad_uniform: [0; 3],
+            replay_classes_from: [1.0; 4],
+            replay_classes_to: [1.0; 4],
+            replay_band_from: [-f32::MAX, f32::MAX, 1.0, 1.0],
+            replay_band_to: [-f32::MAX, f32::MAX, 1.0, 1.0],
+            replay_blend: [0.0; 4],
         }
     }
 }
@@ -151,7 +165,8 @@ pub fn build_gpu_instances_3d_with_flags(
         ),
     >,
 ) -> Vec<GpuShapeInstance3d> {
-    let mut instances = Vec::new();
+    let capacity = shapes.size_hint().0.min(MAX_3D_INSTANCES);
+    let mut instances = Vec::with_capacity(capacity);
     for (geometry, style, role, material, z0, z1, extra_flags) in shapes {
         if instances.len() >= MAX_3D_INSTANCES {
             break;
@@ -172,6 +187,8 @@ pub fn build_gpu_instances_3d_with_flags(
             semantic_info,
             flags: flags | extra_flags,
             _pad: [0, 0],
+            from_rect: [0.0; 4],
+            animation: [0.0; 4],
         });
     }
     instances
@@ -195,6 +212,8 @@ pub fn slab_instance(
         semantic_info,
         flags,
         _pad: [0, 0],
+        from_rect: [0.0; 4],
+        animation: [0.0; 4],
     }
 }
 
@@ -267,6 +286,7 @@ fn line_to_rect_dbu(line: chipgeom_format::LinePayload) -> [i32; 4] {
 pub const FLAG_GROUND_GRID: u32 = 4;
 pub const FLAG_SELECTED: u32 = 8;
 pub const FLAG_HIGHLIGHTED: u32 = 16;
+pub const FLAG_REPLAY_CHANGED: u32 = 512;
 pub const FLAG_OVERVIEW_TILE: u32 = 64;
 pub const FLAG_CLOCK_TREE_PARENT: u32 = 128;
 pub const FLAG_CLOCK_TREE_CHILD: u32 = 256;
@@ -288,6 +308,8 @@ pub fn ground_grid_instance(world: chipgeom_format::Rect32) -> GpuShapeInstance3
         semantic_info: 0,
         flags: FLAG_GROUND_GRID,
         _pad: [0, 0],
+        from_rect: [0.0; 4],
+        animation: [0.0; 4],
     }
 }
 
@@ -307,6 +329,11 @@ struct Uniform3d {
     _pad0: u32,
     _pad1: u32,
     _pad2: u32,
+    replay_classes_from: vec4<f32>,
+    replay_classes_to: vec4<f32>,
+    replay_band_from: vec4<f32>,
+    replay_band_to: vec4<f32>,
+    replay_blend: vec4<f32>,
 };
 
 struct Instance3d {
@@ -319,6 +346,8 @@ struct Instance3d {
     flags: u32,
     _pad0: u32,
     _pad1: u32,
+    from_rect: vec4<f32>,
+    animation: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u_scene: Uniform3d;
@@ -491,8 +520,14 @@ fn vs_main(
     );
 
     let uv = face_uvs[corner];
-    let min_xy = vec2<f32>(f32(inst.rect_dbu.x), f32(inst.rect_dbu.y));
-    let max_xy = vec2<f32>(f32(inst.rect_dbu.z), f32(inst.rect_dbu.w));
+    var min_xy = vec2<f32>(f32(inst.rect_dbu.x), f32(inst.rect_dbu.y));
+    var max_xy = vec2<f32>(f32(inst.rect_dbu.z), f32(inst.rect_dbu.w));
+    if inst.animation.y > 0.0 {
+        let t = clamp((u_scene.time - inst.animation.x) / inst.animation.y, 0.0, 1.0);
+        let f = t * t * (3.0 - 2.0 * t);
+        min_xy = mix(inst.from_rect.xy, min_xy, f);
+        max_xy = mix(inst.from_rect.zw, max_xy, f);
+    }
     let z0 = inst.z0 * u_scene.z_scale;
     let z1 = inst.z1 * u_scene.z_scale;
 
@@ -517,9 +552,44 @@ fn vs_main(
     return out;
 }
 
+fn replay_coverage(inst: Instance3d, classes: vec4<f32>, band: vec4<f32>) -> f32 {
+    let z = (inst.z0 + inst.z1) * 0.5;
+    var coverage = 1.0;
+    if z < band.x { coverage = band.z; }
+    if z > band.y { coverage = band.w; }
+    return coverage * classes[min(inst._pad1, 3u)];
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let pixel_size_dbu = max(fwidth(in.world_position.x), fwidth(in.world_position.y));
     let inst = s_instances[in.instance_idx];
+    var coverage = mix(
+        replay_coverage(inst, u_scene.replay_classes_from, u_scene.replay_band_from),
+        replay_coverage(inst, u_scene.replay_classes_to, u_scene.replay_band_to),
+        u_scene.replay_blend.x);
+    // Reveal intervals identify changed routing even when touched flags are absent.
+    let is_active_route = inst.animation.z == 1.0 && inst._pad1 == 2u;
+    let reroute = u_scene.replay_blend.w;
+    if reroute > 0.01 {
+        if is_active_route {
+            coverage = 1.0;
+        } else {
+            coverage *= mix(1.0, 0.22, reroute);
+        }
+    }
+    let staged_reveal = inst.animation.z == 1.0;
+    let reveal_t = clamp((u_scene.time - inst.animation.x) / max(inst.animation.y, 0.0001), 0.0, 1.0);
+    if staged_reveal {
+        coverage *= smoothstep(0.0, 1.0, reveal_t);
+    }
+    // Coverage fade also removes depth samples, so hidden power metal cannot
+    // occlude cells. Stable screen-space dithering needs neither sorted copies
+    // of the scene nor a wall-clock animation; the target is supersampled.
+    let bayer = array<f32, 16>(0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5,
+        3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5);
+    let pixel = vec2<u32>(in.clip_position.xy) % vec2<u32>(4u);
+    if coverage <= bayer[pixel.y * 4u + pixel.x] / 16.0 { discard; }
 
     if ((inst.flags & 4u) != 0u) {
         discard;
@@ -543,7 +613,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_via_mat = (mat.material_kind == 6u || mat.role_id == 2u || (mat.role_id >= 50u && mat.role_id <= 80u));
     let contact_ao = select(1.0, 0.82, is_via_mat && is_sidewall > 0.8);
 
-    let pixel_size_dbu = max(fwidth(in.world_position.x), fwidth(in.world_position.y));
     let feature_w_px = f32(inst.rect_dbu.z - inst.rect_dbu.x) / max(pixel_size_dbu, 1.0);
     let feature_h_px = f32(inst.rect_dbu.w - inst.rect_dbu.y) / max(pixel_size_dbu, 1.0);
     let min_feature_px = min(feature_w_px, feature_h_px);
@@ -552,9 +621,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let is_overview = (inst.flags & 64u) != 0u;
     let feature_fade = select(smoothstep(4.0, 12.0, min_feature_px), 0.0, is_overview);
 
+    var bounds = vec4<f32>(inst.rect_dbu);
+    if inst.animation.y > 0.0 {
+        let t = clamp((u_scene.time - inst.animation.x) / inst.animation.y, 0.0, 1.0);
+        bounds = mix(inst.from_rect, bounds, t * t * (3.0 - 2.0 * t));
+    }
     let pos_xy = in.world_position.xy;
-    let d_min = min(abs(pos_xy.x - f32(inst.rect_dbu.x)), abs(pos_xy.y - f32(inst.rect_dbu.y)));
-    let d_max = min(abs(pos_xy.x - f32(inst.rect_dbu.z)), abs(pos_xy.y - f32(inst.rect_dbu.w)));
+    let d_min = min(abs(pos_xy.x - bounds.x), abs(pos_xy.y - bounds.y));
+    let d_max = min(abs(pos_xy.x - bounds.z), abs(pos_xy.y - bounds.w));
     let edge_dist_px = min(d_min, d_max) / max(pixel_size_dbu, 1.0);
     let bevel_edge = smoothstep(1.5, 0.0, edge_dist_px) * feature_fade * max(n.z, 0.0) * 0.08 * freq_damp;
 
@@ -650,7 +724,40 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         color = mix(color, vec3<f32>(1.00, 0.65, 0.25), 0.55);
     }
 
-    color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+    if ((inst.flags & 512u) != 0u) {
+        let highlight = mix(vec3<f32>(0.93, 0.70, 0.78), vec3<f32>(1.0, 0.69, 0.31), step(0.01, u_scene.replay_blend.z));
+        if u_scene.replay_blend.z > 0.01 {
+            let pulse = 0.88 + 0.12 * sin(u_scene.time * 6.28318);
+            color = mix(color, highlight * pulse, 0.72);
+        } else {
+            color = mix(color, highlight, 0.7);
+        }
+    } else {
+        color *= 1.0 - u_scene.replay_blend.z;
+    }
+    if staged_reveal {
+        let t = reveal_t;
+        if is_active_route {
+            if reroute > 0.01 {
+                color = mix(color, vec3<f32>(1.0, 0.78, 0.32), 0.32 * reroute);
+            }
+            if t > 0.0 && t < 1.0 {
+                let growth = vec2<f32>(inst.rect_dbu.zw) - inst.from_rect.zw;
+                let along_x = growth.x >= growth.y;
+                let to_front = abs(pos_xy - bounds.zw);
+                let distance = select(to_front.y, to_front.x, along_x);
+                let front = 1.0 - smoothstep(0.0, max(pixel_size_dbu, 1.0) * 5.0, distance);
+                let spark = sin(t * 3.14159265) * (1.0 - 0.35 * t);
+                color = mix(color, vec3<f32>(0.48, 0.96, 1.0) * 1.18, spark * front * 0.62);
+            }
+        }
+        if inst._pad1 == 3u {
+            let spark = sin(t * 3.14159265) * (1.0 - 0.35 * t);
+            color = mix(color, vec3<f32>(1.0, 0.84, 0.36) * 1.18, spark * 0.58);
+        }
+        alpha = 1.0;
+    }
+    color = clamp(color * (1.0 - u_scene.replay_blend.y), vec3<f32>(0.0), vec3<f32>(1.0));
 
     return vec4<f32>(color, alpha);
 }
@@ -711,6 +818,11 @@ struct Uniform3d {
     _pad0: u32,
     _pad1: u32,
     _pad2: u32,
+    replay_classes_from: vec4<f32>,
+    replay_classes_to: vec4<f32>,
+    replay_band_from: vec4<f32>,
+    replay_band_to: vec4<f32>,
+    replay_blend: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u_scene: Uniform3d;
@@ -805,7 +917,7 @@ struct OffscreenTarget {
     height: u32,
 }
 
-struct CanvasGpu3dResources {
+struct CanvasGpu3dResources<const REPLAY: bool = false> {
     scene_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
     grid_vertex_buffer: wgpu::Buffer,
@@ -816,13 +928,16 @@ struct CanvasGpu3dResources {
     uniform_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
     scene_bind_group: wgpu::BindGroup,
+    scene_bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     current_key: Option<u64>,
     instance_count: u32,
+    capacity: usize,
+    uploaded: Vec<GpuShapeInstance3d>,
     offscreen: Option<OffscreenTarget>,
 }
 
-impl CanvasGpu3dResources {
+impl<const REPLAY: bool> CanvasGpu3dResources<REPLAY> {
     fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Option<Self> {
         if device.limits().max_storage_buffers_per_shader_stage < 1 {
             log::warn!("GPU device lacks storage buffers; 3D GPU canvas disabled");
@@ -836,7 +951,7 @@ impl CanvasGpu3dResources {
         });
         let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Canvas 3D Persistent Instance Buffer"),
-            size: (MAX_3D_INSTANCES * std::mem::size_of::<GpuShapeInstance3d>()) as u64,
+            size: std::mem::size_of::<GpuShapeInstance3d>() as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1098,9 +1213,12 @@ impl CanvasGpu3dResources {
             uniform_buffer,
             instance_buffer,
             scene_bind_group,
+            scene_bind_group_layout,
             sampler,
             current_key: None,
             instance_count: 0,
+            capacity: 1,
+            uploaded: Vec::new(),
             offscreen: None,
         })
     }
@@ -1182,17 +1300,69 @@ impl CanvasGpu3dResources {
         });
     }
 
-    fn ensure_scene(&mut self, queue: &wgpu::Queue, instances: &[GpuShapeInstance3d], key: u64) {
-        if self.current_key == Some(key) && self.instance_count == instances.len() as u32 {
+    fn ensure_scene(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &[GpuShapeInstance3d],
+        key: u64,
+    ) {
+        let limit = (device.limits().max_storage_buffer_binding_size as u64)
+            .min(device.limits().max_buffer_size) as usize
+            / std::mem::size_of::<GpuShapeInstance3d>();
+        let count = instances.len().min(MAX_3D_INSTANCES).min(limit);
+        if self.current_key == Some(key) && self.instance_count == count as u32 {
             return;
         }
-        if !instances.is_empty() {
-            let count = instances.len().min(MAX_3D_INSTANCES);
-            queue.write_buffer(
-                &self.instance_buffer,
-                0,
-                bytemuck::cast_slice(&instances[..count]),
-            );
+        let required = count.max(1);
+        if required > self.capacity {
+            self.uploaded.clear();
+            self.capacity = required.next_power_of_two().min(limit);
+            self.instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Canvas 3D instance capacity"),
+                size: (self.capacity * std::mem::size_of::<GpuShapeInstance3d>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Canvas 3D resized instances"),
+                layout: &self.scene_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.instance_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+        }
+        if count > 0 {
+            let stride = std::mem::size_of::<GpuShapeInstance3d>();
+            let next = bytemuck::cast_slice::<_, u8>(&instances[..count]);
+            let previous = bytemuck::cast_slice::<_, u8>(&self.uploaded);
+            let first = (0..count).find(|i| {
+                previous.get(i * stride..(i + 1) * stride)
+                    != Some(&next[i * stride..(i + 1) * stride])
+            });
+            if let Some(first) = first {
+                let last = (first..count)
+                    .rfind(|i| {
+                        previous.get(i * stride..(i + 1) * stride)
+                            != Some(&next[i * stride..(i + 1) * stride])
+                    })
+                    .unwrap()
+                    + 1;
+                queue.write_buffer(
+                    &self.instance_buffer,
+                    (first * stride) as u64,
+                    &next[first * stride..last * stride],
+                );
+            }
+            self.uploaded.clear();
+            self.uploaded.extend_from_slice(&instances[..count]);
             self.instance_count = count as u32;
         } else {
             self.instance_count = 0;
@@ -1201,7 +1371,7 @@ impl CanvasGpu3dResources {
     }
 }
 
-pub struct CanvasGpu3dCallback {
+pub struct CanvasGpu3dCallback<const REPLAY: bool = false> {
     pub uniform: CanvasUniform3d,
     pub instances: Arc<Vec<GpuShapeInstance3d>>,
     pub instances_key: u64,
@@ -1209,7 +1379,7 @@ pub struct CanvasGpu3dCallback {
     pub target_format: wgpu::TextureFormat,
 }
 
-impl egui_wgpu::CallbackTrait for CanvasGpu3dCallback {
+impl<const REPLAY: bool> egui_wgpu::CallbackTrait for CanvasGpu3dCallback<REPLAY> {
     fn prepare(
         &self,
         device: &wgpu::Device,
@@ -1221,18 +1391,21 @@ impl egui_wgpu::CallbackTrait for CanvasGpu3dCallback {
         if device.limits().max_storage_buffers_per_shader_stage < 1 {
             return Vec::new();
         }
-        if callback_resources.get::<CanvasGpu3dResources>().is_none() {
-            if let Some(res) = CanvasGpu3dResources::new(device, self.target_format) {
+        if callback_resources
+            .get::<CanvasGpu3dResources<REPLAY>>()
+            .is_none()
+        {
+            if let Some(res) = CanvasGpu3dResources::<REPLAY>::new(device, self.target_format) {
                 callback_resources.insert(res);
             }
         }
-        let Some(resources) = callback_resources.get_mut::<CanvasGpu3dResources>() else {
+        let Some(resources) = callback_resources.get_mut::<CanvasGpu3dResources<REPLAY>>() else {
             return Vec::new();
         };
         let width = self.target_pixels[0].max(1);
         let height = self.target_pixels[1].max(1);
         resources.ensure_offscreen(device, width, height);
-        resources.ensure_scene(queue, &self.instances, self.instances_key);
+        resources.ensure_scene(device, queue, &self.instances, self.instances_key);
         queue.write_buffer(
             &resources.uniform_buffer,
             0,
@@ -1289,7 +1462,7 @@ impl egui_wgpu::CallbackTrait for CanvasGpu3dCallback {
         render_pass: &mut wgpu::RenderPass<'static>,
         callback_resources: &egui_wgpu::CallbackResources,
     ) {
-        let Some(resources) = callback_resources.get::<CanvasGpu3dResources>() else {
+        let Some(resources) = callback_resources.get::<CanvasGpu3dResources<REPLAY>>() else {
             return;
         };
         let Some(offscreen) = resources.offscreen.as_ref() else {
@@ -1512,6 +1685,160 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scene_shader_parses_and_validates_with_naga() {
+        use wgpu::naga::{front::wgsl, valid};
+        let module = wgsl::parse_str(WGSL_SCENE_SHADER).unwrap();
+        valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
+            .validate(&module)
+            .unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "render-pixel-tests"), ignore)]
+    fn staged_reveal_preserves_background_at_uncovered_samples_in_both_draw_orders() {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&Default::default()))
+        else {
+            return;
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default(), None)).unwrap();
+        let mut resources =
+            CanvasGpu3dResources::<true>::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb)
+                .unwrap();
+        const SIZE: u32 = 64;
+        resources.ensure_offscreen(&device, SIZE, SIZE);
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("reveal regression resolve target"),
+            size: wgpu::Extent3d {
+                width: SIZE,
+                height: SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let target_view = target.create_view(&Default::default());
+        let mut uniform = CanvasUniform3d::from_camera(
+            OrbitCamera::default(),
+            1.0,
+            [0.0; 4],
+            false,
+            false,
+            100.0,
+            ShadingStyle::Cartoon,
+            chip_display::LightingPreset::Laboratory,
+            0.5,
+        );
+        uniform.view_proj = [
+            [0.01, 0.0, 0.0, 0.0],
+            [0.0, 0.01, 0.0, 0.0],
+            [0.0, 0.0, 0.01, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        uniform.z_scale = 1.0;
+        queue.write_buffer(&resources.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
+        let back = GpuShapeInstance3d {
+            rect_dbu: [-100, -100, 100, 100],
+            z0: 65.0,
+            z1: 70.0,
+            fill_rgba: pack_rgba_u32([0, 255, 0, 255]),
+            material_params: 0,
+            semantic_info: 0,
+            flags: 0,
+            _pad: [0, 0],
+            from_rect: [0.0; 4],
+            animation: [0.0; 4],
+        };
+        let front = GpuShapeInstance3d {
+            z0: 10.0,
+            z1: 15.0,
+            fill_rgba: pack_rgba_u32([255, 0, 0, 255]),
+            from_rect: [-100.0, -100.0, 100.0, 100.0],
+            animation: [0.0, 1.0, 1.0, 0.0],
+            ..back
+        };
+        let mut render = |instances: [GpuShapeInstance3d; 2], key| {
+            resources.ensure_scene(&device, &queue, &instances, key);
+            let offscreen = resources.offscreen.as_ref().unwrap();
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("revealing slab over opaque background"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &offscreen.msaa_color_view,
+                        resolve_target: Some(&target_view),
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Discard,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &offscreen.msaa_depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                pass.set_pipeline(&resources.scene_pipeline);
+                pass.set_bind_group(0, &resources.scene_bind_group, &[]);
+                pass.draw(0..36, 0..2);
+            }
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(SIZE * SIZE * 4),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                target.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(SIZE * 4),
+                        rows_per_image: None,
+                    },
+                },
+                target.size(),
+            );
+            queue.submit([encoder.finish()]);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    sender.send(result).unwrap()
+                });
+            device.poll(wgpu::Maintain::Wait);
+            receiver.recv().unwrap().unwrap();
+            let pixels = buffer.slice(..).get_mapped_range().to_vec();
+            pixels
+        };
+        let front_first = render([front, back], 1);
+        let back_first = render([back, front], 2);
+        assert!(
+            front_first == back_first,
+            "staged reveal depends on draw order"
+        );
+        let row = (SIZE * SIZE / 2 * 4) as usize;
+        let pixels = front_first[row + 16..row + 48].chunks_exact(4);
+        assert!(pixels
+            .clone()
+            .any(|p| p[0] > 180 && p[1] < 150 && p[3] == 255));
+        assert!(pixels
+            .clone()
+            .any(|p| p[1] > 180 && p[0] < 150 && p[3] == 255));
+        assert!(pixels.clone().all(|p| p[0].max(p[1]) > 180 && p[3] == 255));
+    }
+
+    #[test]
     fn line_instances_use_axis_aligned_thickness() {
         let instances = build_gpu_instances_3d(std::iter::once((
             chip_view_db::ShapeGeometry::Line(chipgeom_format::LinePayload {
@@ -1533,7 +1860,7 @@ mod tests {
     #[test]
     fn uniform_and_instance_layouts_are_aligned() {
         assert_eq!(std::mem::size_of::<CanvasUniform3d>() % 16, 0);
-        assert_eq!(std::mem::size_of::<GpuShapeInstance3d>(), 48);
+        assert_eq!(std::mem::size_of::<GpuShapeInstance3d>(), 80);
         assert_eq!(std::mem::size_of::<GpuShapeInstance3d>() % 16, 0);
     }
 
@@ -1688,7 +2015,7 @@ mod tests {
             return;
         };
         let Some(mut resources) =
-            CanvasGpu3dResources::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb)
+            CanvasGpu3dResources::<false>::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb)
         else {
             return;
         };
@@ -1703,6 +2030,8 @@ mod tests {
                 semantic_info: 0,
                 flags: 0,
                 _pad: [0, 0],
+                from_rect: [0.0; 4],
+                animation: [0.0; 4],
             },
             ground_grid_instance(chipgeom_format::Rect32 {
                 lx: -5000,
@@ -1711,7 +2040,7 @@ mod tests {
                 hy: 5000,
             }),
         ];
-        resources.ensure_scene(&queue, &instances, 1);
+        resources.ensure_scene(&device, &queue, &instances, 1);
 
         for &shading_style in ShadingStyle::ALL {
             for &lighting_preset in chip_display::LightingPreset::ALL {
@@ -1794,10 +2123,15 @@ mod tests {
             return;
         };
         let Some(resources) =
-            CanvasGpu3dResources::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb)
+            CanvasGpu3dResources::<false>::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb)
         else {
             return;
         };
         assert_eq!(resources.grid_vertex_count, 404);
     }
+}
+
+/// Drop only the optional Replay viewport resources when it is closed.
+pub fn release_replay_resources(resources: &mut egui_wgpu::CallbackResources) {
+    resources.remove::<CanvasGpu3dResources<true>>();
 }

@@ -11,6 +11,7 @@ import { isWorkspaceStepDirectory } from '../workspaceStepDirectory'
 
 const PROJECT_MAX_BYTES = 4 * 1024 * 1024
 const FLOW_MAX_BYTES = 4 * 1024 * 1024
+const SUPPORTED_FLOW_SCHEMA_VERSIONS = new Set<number>([1, 3])
 // ECC publishes JSON via a same-directory temp file + atomic rename, so a
 // read can briefly race the replacement and observe ENOENT on the old path.
 const ENOENT_RETRY_ATTEMPTS = 2
@@ -99,7 +100,8 @@ export async function readWorkspaceFlowFile(path: string): Promise<PersistedFlow
 export function parseWorkspaceFlow(raw: unknown): PersistedFlow {
   if (
     !isRecord(raw) ||
-    raw.schema_version !== 3 ||
+    typeof raw.schema_version !== 'number' ||
+    !SUPPORTED_FLOW_SCHEMA_VERSIONS.has(raw.schema_version) ||
     !Array.isArray(raw.steps) ||
     raw.steps.length > 4096
   ) {
@@ -113,10 +115,6 @@ export function parseWorkspaceFlow(raw: unknown): PersistedFlow {
       typeof value.name !== 'string' ||
       !value.name ||
       value.name.length > 256 ||
-      typeof value.directory !== 'string' ||
-      !/^[A-Za-z0-9_@.-]+$/.test(value.directory) ||
-      value.directory === '.' ||
-      value.directory === '..' ||
       typeof value.state !== 'string' ||
       !value.state ||
       value.state.length > 64 ||
@@ -166,7 +164,7 @@ export function parseWorkspaceFlow(raw: unknown): PersistedFlow {
             ...(checklistFailedItems.length ? { checklistFailedItems } : {}),
           }
         : {}),
-      directory: value.directory,
+      directory: typeof value.directory === 'string' ? value.directory : '',
       ...(checklistStatus === 'passed' ||
       checklistStatus === 'blocked' ||
       checklistStatus === 'attention' ||

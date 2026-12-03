@@ -18,6 +18,7 @@
         <output class="motion-tabular">{{ Math.round(zoom * 100) }}%</output></label
       >
       <FlowRunControl />
+      <ReplayControl />
       <button
         type="button"
         class="flow-fit"
@@ -219,6 +220,7 @@ import { computed, nextTick, onScopeDispose, ref, shallowRef, useId, watch } fro
 import Dialog from 'primevue/dialog'
 import { eccFlowStepKey } from '@ecos-studio/shared'
 import FlowRunControl from '@/components/workbench/FlowRunControl.vue'
+import ReplayControl from '@/components/workbench/ReplayControl.vue'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
 import {
   useHomeSnapshots,

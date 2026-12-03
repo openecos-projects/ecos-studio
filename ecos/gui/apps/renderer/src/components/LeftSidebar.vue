@@ -11,7 +11,7 @@
       ]"
     >
       <span
-        class="absolute top-2 bottom-2 left-0 w-1 origin-center rounded-r-full bg-(--accent-color) transition-[opacity,transform] duration-fast ease-enter"
+        class="duration-fast ease-enter absolute top-2 bottom-2 left-0 w-1 origin-center rounded-r-full bg-(--accent-color) transition-[opacity,transform]"
         :class="
           currentStage === 'home'
             ? 'scale-y-100 opacity-100 shadow-[0_0_10px_var(--accent-color)]'
@@ -56,7 +56,7 @@
       ]"
     >
       <span
-        class="absolute top-2 bottom-2 left-0 w-1 origin-center rounded-r-full bg-(--accent-color) transition-[opacity,transform] duration-fast ease-enter"
+        class="duration-fast ease-enter absolute top-2 bottom-2 left-0 w-1 origin-center rounded-r-full bg-(--accent-color) transition-[opacity,transform]"
         :class="
           currentStage === stage.id
             ? 'scale-y-100 opacity-100 shadow-[0_0_10px_var(--accent-color)]'
@@ -80,7 +80,9 @@
     v-model:visible="showMetrics"
     modal
     header="Metrics"
-    :style="{ width: 'min(560px, calc(100vw - 32px))' }"
+    class="workspace-report-dialog workspace-report-dialog--metrics"
+    :style="{ width: 'min(680px, calc(100vw - 40px))' }"
+    :content-style="{ maxHeight: 'min(72vh, 680px)', overflow: 'auto' }"
     :draggable="false"
   >
     <section aria-label="Chip basic info">
@@ -227,9 +229,6 @@ function workspaceStageLink(moduleId: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-section + section {
-  margin-top: 16px;
 }
 h3 {
   color: var(--text-primary);

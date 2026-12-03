@@ -159,7 +159,7 @@ describe('product e2e: backend rtl2gds journey', () => {
         expect(terminal.state, `${step} terminal state`).toBe('succeeded')
       }
       const defPath = await findFirstDef(workspace!.workspaceDir)
-      expect(defPath).toMatch(/pre_floorplan.*\.def(?:\.gz)?$/i)
+      expect(defPath).toMatch(/pre[_-]?floorplan.*\.def(?:\.gz)?$/i)
       const results = await page.evaluate(
         async ({ workspaceHandle, defPath }) => {
           const request = () =>

@@ -102,6 +102,7 @@ import {
 } from './createdProjectRoot'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
 import { blockedFlowStep, failedRunSteps, terminalState } from './operationOutcome'
+import { stepSubprocessArgs } from './workspaceExecution'
 import { CandidateOperations, isCandidateOperationId } from './candidateOperations'
 import { buildOperationDiagnostics } from './operationDiagnostics'
 import {
@@ -204,6 +205,7 @@ export class EccCliRuntimeService {
   private catalog: Record<string, unknown> | null = null
   private contractCheck: Promise<void> | null = null
   private contractRuntimeId = 'ecc-cli-contract-1'
+  private supportsWorkspaceExecution = false
   private generation = 0
 
   constructor(private readonly options: EccCliRuntimeServiceOptions) {
@@ -430,7 +432,10 @@ export class EccCliRuntimeService {
       this.cli.run(['param', 'list', '--all', '--plain']),
       this.cli.run(['flow', 'list', '--plain']),
     ])
-    this.catalog = buildCatalog(parameters.stdout, flows.stdout)
+    this.catalog = {
+      ...buildCatalog(parameters.stdout, flows.stdout),
+      workspaceExecutionConfig: this.supportsWorkspaceExecution,
+    }
     return this.catalog
   }
 
@@ -531,6 +536,7 @@ export class EccCliRuntimeService {
     request: EccWorkspaceCreateRequest,
   ): Promise<EccWorkspaceCreateResult> {
     await this.ensureContract()
+    this.validateWorkspaceExecution(request.workspaceSpec)
     if (!request.projectRoot?.trim()) {
       throw new Error('Workspace creation requires an existing Project root.')
     }
@@ -905,6 +911,8 @@ export class EccCliRuntimeService {
     request: EccWorkspaceUpdateRequest,
   ): Promise<EccWorkspaceUpdateResult> {
     const session = this.requireSession(request.workspaceHandle)
+    await this.ensureContract()
+    this.validateWorkspaceExecution(request.workspaceSpec)
     const currentConfiguration = await this.readWorkspaceConfiguration(session.directory)
     const rtlImport = workspaceRtlImport(
       request,
@@ -928,6 +936,7 @@ export class EccCliRuntimeService {
       )
     }
 
+    const flow = isRecord(request.workspaceSpec.flow) ? request.workspaceSpec.flow : {}
     await this.runWorkspaceMutation(
       session,
       workspaceRefreshArgs({
@@ -935,6 +944,7 @@ export class EccCliRuntimeService {
         expectedWorkspaceRevision: request.expectedWorkspaceRevision,
         force: true,
         keepBackup: request.retainBackup === true,
+        stepSubprocess: flow.stepSubprocess,
         projectRoot: session.projectRoot,
         workspaceId: session.workspaceId,
       }),
@@ -2333,6 +2343,7 @@ ${message}`)
           )
         }
         const version = typeof value.ecc === 'string' ? value.ecc : 'unknown'
+        this.supportsWorkspaceExecution = value.workspace_execution_config === 1
         this.contractRuntimeId = `tool:ecc@${version}`
           .replace(/[^A-Za-z0-9._:@+-]/g, '-')
           .slice(0, 128)
@@ -2342,6 +2353,13 @@ ${message}`)
         throw error
       })
     return this.contractCheck
+  }
+
+  private validateWorkspaceExecution(spec: Record<string, unknown>): void {
+    const value = isRecord(spec.flow) ? spec.flow.stepSubprocess : undefined
+    if (stepSubprocessArgs(value).length && !this.supportsWorkspaceExecution) {
+      throw new Error('Update ECC to configure step execution for this workspace.')
+    }
   }
 
   private invalidate(): void {
@@ -2682,6 +2700,7 @@ export function workspaceRefreshArgs(options: {
   keepBackup?: boolean
   projectRoot: string
   workspaceId: string
+  stepSubprocess?: unknown
 }): string[] {
   return [
     'workspace',
@@ -2697,6 +2716,7 @@ export function workspaceRefreshArgs(options: {
     '--no-wait',
     ...(options.force ? ['--force'] : []),
     ...(options.keepBackup ? ['--keep-backup'] : []),
+    ...stepSubprocessArgs(options.stepSubprocess),
   ]
 }
 

@@ -86,17 +86,11 @@ function rowSummary(count: number): string {
 </script>
 
 <style scoped>
-.step-details-panel {
-  min-height: 100%;
-  padding: 20px;
-}
-
 .step-details-header {
   align-items: flex-start;
   display: flex;
   gap: 16px;
   justify-content: space-between;
-  margin-bottom: 18px;
 }
 
 .step-details-header h3,

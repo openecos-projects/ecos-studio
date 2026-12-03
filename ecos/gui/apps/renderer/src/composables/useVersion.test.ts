@@ -230,6 +230,7 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       onExit: () => () => undefined,
     },
     chipViewer: {
+      replaySettings: async () => ({ enabled: false }),
       isOpen: async () => ({ open: false }),
       onStateChanged: () => () => undefined,
       open: async () => ({

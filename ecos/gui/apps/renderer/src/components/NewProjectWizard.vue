@@ -506,6 +506,26 @@
                   <p class="mt-2 text-sm text-(--text-secondary)">
                     Select a continuous harden flow range. Step order remains fixed.
                   </p>
+                  <WorkspaceExecutionSettings
+                    v-model="stepSubprocess"
+                    :supported="supportsWorkspaceExecution"
+                    :inherit="Boolean(sourceContext)"
+                  />
+                  <label
+                    class="mt-4 flex cursor-pointer items-center gap-3 text-sm text-(--text-primary)"
+                  >
+                    <input
+                      v-model="config.parameters.replay_enabled"
+                      type="checkbox"
+                      data-testid="replay-capture-toggle"
+                    />
+                    <span
+                      >Capture Replay data
+                      <span class="text-(--text-secondary)"
+                        >— view layout changes after the run completes</span
+                      ></span
+                    >
+                  </label>
                 </header>
 
                 <div
@@ -521,6 +541,7 @@
                       >
                       <select
                         v-if="canChooseFlowStartStep"
+                        id="workspace-flow-start"
                         aria-label="Start Step"
                         :value="flowStartStep"
                         :disabled="
@@ -771,7 +792,10 @@
                         </label>
 
                         <div
-                          v-if="step.name === 'cts' && isFlowStepRunnable(step.name)"
+                          v-if="
+                            sameFlowStepName(step.name, 'cts') &&
+                            isFlowStepRunnable(step.name)
+                          "
                           class="mt-4 border-t border-(--border-color)/70 pt-3"
                           @click.stop
                         >
@@ -982,7 +1006,7 @@
                           readonly
                           type="text"
                           :placeholder="
-                            lockWorkspaceDirectory && activeDesignInputType === 'sdc'
+                            isReconfiguringWorkspace && activeDesignInputType === 'sdc'
                               ? 'Keep saved workspace timing constraints'
                               : 'No file imported'
                           "
@@ -1005,8 +1029,11 @@
                         v-if="activeDesignInputType === 'sdc'"
                         class="mt-3 text-xs text-(--text-secondary)"
                       >
-                        Optional. Choose or drop the timing template from ecc init, or
-                        another .tcl or .toml file with the five ECC timing fields.
+                        {{
+                          isReconfiguringWorkspace && !sdcPath
+                            ? 'Using the timing constraints saved in this workspace.'
+                            : 'Optional. Choose or drop the timing template from ecc init, or another .tcl or .toml file with the five ECC timing fields.'
+                        }}
                       </p>
                       <pre
                         v-if="
@@ -1081,7 +1108,7 @@
                           class="block w-full text-left"
                           :disabled="!isPdkEligible(pdk)"
                           :aria-pressed="selectedPdkId === pdk.id"
-                          @click="selectPdk(pdk)"
+                          @click="selectPdk(pdk, { userInitiated: true })"
                         >
                           <span class="mb-1 flex items-start justify-between gap-3">
                             <span>
@@ -1225,30 +1252,49 @@
                     <div class="mb-3 min-w-0 border-b border-(--border-color) pb-3">
                       <h3 class="text-sm font-bold text-(--text-primary)">PDK Path</h3>
                       <p class="mt-1 text-xs text-(--text-secondary)">
-                        {{
-                          projectEccPdkConfig?.pdkName ||
-                          selectedPdk?.pdkId ||
-                          'No PDK selected'
-                        }}
+                        {{ displayedPdkName || 'No PDK selected' }}
                       </p>
                       <p
                         class="mt-1 font-mono text-xs break-all text-(--text-primary)"
-                        :title="projectEccPdkConfig?.pdkRoot || getCurrentPdkRoot()"
+                        :title="displayedPdkRoot"
                       >
-                        {{
-                          projectEccPdkConfig?.pdkRoot ||
-                          getCurrentPdkRoot() ||
-                          'No PDK path configured.'
-                        }}
+                        {{ displayedPdkRoot || 'No PDK path configured.' }}
                       </p>
                       <p
+                        v-if="isOverridingDeclaredProjectPdk"
+                        role="status"
+                        class="mt-2 text-xs text-(--text-secondary)"
+                      >
+                        Creating the workspace will update ecc.toml from
+                        {{ projectEccPdkConfig?.pdkRoot || projectEccPdkConfig?.pdkName }}
+                        to {{ displayedPdkRoot }}.
+                      </p>
+                      <div
                         v-if="projectPdkMismatch"
                         role="alert"
                         class="mt-2 text-xs text-amber-600"
                       >
                         The PDK in ecc.toml does not match an available installation.
-                        Select or import that PDK to continue.
-                      </p>
+                        {{
+                          canOverrideDeclaredProjectPdk
+                            ? 'Select an installed PDK or import the declared PDK to continue.'
+                            : 'Import the declared PDK to continue.'
+                        }}
+                        <button
+                          v-if="!isReconfiguringWorkspace && declaredProjectPdkRoot"
+                          type="button"
+                          data-testid="import-declared-pdk-button"
+                          :disabled="isImportingDeclaredPdk"
+                          class="mt-1 inline-flex cursor-pointer items-center gap-1 font-semibold text-(--accent-color) hover:underline disabled:cursor-wait disabled:opacity-60"
+                          @click="handleImportDeclaredProjectPdk"
+                        >
+                          {{
+                            isImportingDeclaredPdk
+                              ? 'Importing PDK...'
+                              : 'Import PDK from ecc.toml'
+                          }}
+                        </button>
+                      </div>
                       <p
                         v-if="projectEccPdkError"
                         role="alert"
@@ -1993,7 +2039,13 @@
                   aria-hidden="true"
                 ></i>
                 <i v-else class="ri-rocket-line" aria-hidden="true"></i>
-                {{ creationPending ? 'Creating Workspace...' : 'Create Workspace' }}
+                {{
+                  creationPending
+                    ? 'Creating Workspace...'
+                    : isReconfiguringWorkspace
+                      ? 'Rebuild Workspace'
+                      : 'Create Workspace'
+                }}
               </button>
             </div>
           </footer>
@@ -2028,10 +2080,11 @@ import { useWorkspace } from '../composables/useWorkspace'
 import { useWorkspaceCreationModel } from '../composables/useWorkspaceCreationModel'
 import { useWorkspaceCreateValidation } from '../composables/useWorkspaceCreateValidation'
 import { getDesktopApi } from '@/platform/desktop'
+import type { WorkspaceWizardInitialConfig } from '@/utils/workspaceNavigation'
 import { loadProjectHistory } from '@/utils/projectHistory'
 import { readProjectManagementManifest } from '@/utils/projectManagementRead'
 import { validateMpcDieArea } from '@/utils/mpcWorkspace'
-import { FLOW_START_DISABLED_STEPS, getStepMetadata } from '@/api/type'
+import { FLOW_START_DISABLED_STEPS, getStepMetadata, sameFlowStepName } from '@/api/type'
 import {
   projectIdFromName,
   type DesktopFileDialogOptions,
@@ -2042,6 +2095,7 @@ import {
   type ProjectManifestMpc,
 } from '@ecos-studio/shared'
 import PdkResourcePickerDialog from './PdkResourcePickerDialog.vue'
+import WorkspaceExecutionSettings from './WorkspaceExecutionSettings.vue'
 import RtlImportStep from './RtlImportStep.vue'
 import TopModuleField from './TopModuleField.vue'
 import {
@@ -2057,15 +2111,6 @@ interface Emits {
   (e: 'close'): void
   (e: 'create', config: WorkspaceConfig): void
   (e: 'select-frontend-project', config: WorkspaceWizardInitialConfig): void
-}
-
-type WorkspaceWizardInitialConfig = Partial<WorkspaceConfig> & {
-  managedWorkspaceRoot?: string
-  deriveDirectoryFromDesign?: boolean
-  lockProjectContext?: boolean
-  lockWorkspaceDirectory?: boolean
-  savedPrimaryClocks?: string
-  standaloneWorkspace?: boolean
 }
 
 interface Props {
@@ -2177,8 +2222,10 @@ const initialDesignInputFingerprint = designInputFingerprint({
     ...(props.initialConfig?.rtl_list ?? []),
     ...(props.initialConfig?.source_config?.rtl_list ?? []),
   ].filter(Boolean),
-  startsFromSynthesis:
-    (props.initialConfig?.flow_config?.start_step ?? 'synthesis') === 'synthesis',
+  startsFromSynthesis: sameFlowStepName(
+    props.initialConfig?.flow_config?.start_step ?? 'synthesis',
+    'synthesis',
+  ),
 })
 const {
   model: workspaceCreationModel,
@@ -2276,11 +2323,16 @@ const filelistPath = ref(initialFilelistPath)
 const sdcPath = ref(
   props.initialConfig?.sdc ?? props.initialConfig?.source_config?.sdc ?? '',
 )
+const isReconfiguringWorkspace = computed(() =>
+  Boolean(
+    props.initialConfig?.reconfigureWorkspace || props.title === 'Update Workspace',
+  ),
+)
 const timingDefinesClock = computed(() =>
   Boolean(
-    props.initialConfig?.lockWorkspaceDirectory &&
+    isReconfiguringWorkspace.value &&
     (sdcPath.value ||
-      props.initialConfig.savedPrimaryClocks
+      props.initialConfig?.savedPrimaryClocks
         ?.split('\n')
         .some((line) => line.trim() && !line.trimStart().startsWith('#'))),
   ),
@@ -2419,6 +2471,14 @@ const projectContext = ref<ProjectContext>(
 )
 
 const config = ref<WorkspaceConfig>(createInitialConfig(props.initialConfig))
+const stepSubprocess = ref(
+  props.initialConfig?.flow_config?.step_subprocess ??
+    props.initialConfig?.source_config?.flow_config?.step_subprocess ??
+    (props.initialConfig?.source_context ? undefined : true),
+)
+const supportsWorkspaceExecution = computed(
+  () => workspaceCreationModel.value?.discovery.workspaceExecutionConfig === true,
+)
 const projectDesignName = ref(
   String(props.initialConfig?.parameters?.design ?? '').trim(),
 )
@@ -2470,6 +2530,7 @@ const lockPdkSelection = computed(() =>
   Boolean(
     lockWorkspaceDirectory.value &&
     (props.initialConfig?.replaceExistingWorkspace ||
+      props.initialConfig?.reconfigureWorkspace ||
       props.title === 'Update Workspace' ||
       props.initialConfig?.pdk_root),
   ),
@@ -2486,6 +2547,7 @@ const {
   importedPdks,
   loadPdks,
   importPdk: doImportPdk,
+  importPdkByPath,
   removePdk,
   locatePdk,
   validatePdk,
@@ -2551,6 +2613,7 @@ function createInitialConfig(
       frequency_max: 50,
       max_fanout: 32,
       clock_tree: false,
+      replay_enabled: false,
       manual_macro_placement: false,
       sta_max_parallel_corners: 1,
       die_area_mode: dieAreaMode.value,
@@ -2682,8 +2745,8 @@ const SYSTEM_PARAMETER_DEFAULTS: Record<string, number> = {
 }
 
 function initialDesignInputType(startStep: FlowStepName): DesignInputKey {
-  if (startStep === 'pre_floorplan') return 'verilog'
-  if (startStep !== 'synthesis') return 'def'
+  if (sameFlowStepName(startStep, 'pre_floorplan')) return 'verilog'
+  if (!sameFlowStepName(startStep, 'synthesis')) return 'def'
   // The RTL/filelist selection moved to the Import RTL step; synthesis entry
   // only offers workspace-level SDC here.
   return 'sdc'
@@ -2741,6 +2804,13 @@ function normalizeDieAreaMode(value: unknown): DieAreaMode {
  * cycle; new payloads only carry the canonical keys.
  */
 function normalizeInitialParameters(parameters: Record<string, unknown>) {
+  if (parameters.replay_enabled === undefined) {
+    parameters.replay_enabled =
+      firstBoolean(
+        parameters['replay.enabled'],
+        isRecord(parameters.replay) ? parameters.replay.enabled : undefined,
+      ) ?? false
+  }
   if (parameters.utilization === undefined && parameters.utilitization !== undefined) {
     parameters.utilization = parameters.utilitization
   }
@@ -2842,8 +2912,12 @@ const runnableFlowSteps = computed(() =>
 const flowSetupReady = computed(
   () => !isLoadingWorkspaceCreationModel.value && selectedFlowSteps.value.length > 0,
 )
-const startsFromSynthesis = computed(() => flowStartStep.value === 'synthesis')
-const startsFromPreFloorplan = computed(() => flowStartStep.value === 'pre_floorplan')
+const startsFromSynthesis = computed(() =>
+  sameFlowStepName(flowStartStep.value, 'synthesis'),
+)
+const startsFromPreFloorplan = computed(() =>
+  sameFlowStepName(flowStartStep.value, 'pre_floorplan'),
+)
 const hasSelectedPdkConfig = computed(
   () =>
     isPdkEligible(selectedPdk.value) &&
@@ -2927,7 +3001,17 @@ let projectEccPdkLoadGeneration = 0
 let manualPdkEdited = false
 let externalPdkPathsEdited = false
 let loadedEccPdkProjectRoot = ''
-const projectPdkMismatch = computed(() => {
+const userSelectedPdkOverride = ref(false)
+const isImportingDeclaredPdk = ref(false)
+const declaredProjectPdkRoot = computed(() => {
+  const declared = projectEccPdkConfig.value
+  if (!declared?.exists || !declared.pdkRoot) return ''
+  return (
+    canonicalProjectPdkRoot.value ||
+    resolveProjectRelativePath(projectContext.value.project_root, declared.pdkRoot)
+  )
+})
+const declaredProjectPdkDiffers = computed(() => {
   const declared = projectEccPdkConfig.value
   if (!declared?.exists || (!declared.pdkName && !declared.pdkRoot)) return false
   const selected = selectedPdk.value
@@ -2935,11 +3019,35 @@ const projectPdkMismatch = computed(() => {
   return Boolean(
     (declared.pdkName &&
       declared.pdkName.toLowerCase() !== selected.pdkId.toLowerCase()) ||
-    (declared.pdkRoot &&
-      normalizePath(canonicalProjectPdkRoot.value || declared.pdkRoot) !==
-        normalizePath(selected.path)),
+    (declared.pdkRoot && declaredProjectPdkRoot.value !== normalizePath(selected.path)),
   )
 })
+const canOverrideDeclaredProjectPdk = computed(
+  () => !isReconfiguringWorkspace.value && !sourceContext.value,
+)
+const isOverridingDeclaredProjectPdk = computed(
+  () =>
+    canOverrideDeclaredProjectPdk.value &&
+    userSelectedPdkOverride.value &&
+    isPdkEligible(selectedPdk.value) &&
+    declaredProjectPdkDiffers.value,
+)
+const projectPdkMismatch = computed(
+  () => declaredProjectPdkDiffers.value && !isOverridingDeclaredProjectPdk.value,
+)
+const displayedPdkName = computed(
+  () =>
+    (!isOverridingDeclaredProjectPdk.value && projectEccPdkConfig.value?.pdkName) ||
+    selectedPdk.value?.pdkId,
+)
+const displayedPdkRoot = computed(
+  () =>
+    (!isOverridingDeclaredProjectPdk.value && projectEccPdkConfig.value?.pdkRoot) ||
+    getCurrentPdkRoot(),
+)
+const applicablePdkOverrides = computed(() =>
+  declaredProjectPdkDiffers.value ? null : projectEccPdkOverrides.value,
+)
 const effectiveDefaultPdkResources = computed<Record<PdkResourceKey, string[]>>(() => {
   const defaults = selectedPdk.value?.defaultResources
   if (
@@ -2949,7 +3057,7 @@ const effectiveDefaultPdkResources = computed<Record<PdkResourceKey, string[]>>(
   ) {
     return { tech_lef: [], cell_lef: [], liberty: [] }
   }
-  const overrides = projectEccPdkOverrides.value
+  const overrides = applicablePdkOverrides.value
   const root = projectEccPdkConfig.value?.pdkRoot || getCurrentPdkRoot()
   const resolve = (file: string) => resolvePdkFileIn(file, root)
   return {
@@ -2970,7 +3078,7 @@ const effectiveDefaultPdkResources = computed<Record<PdkResourceKey, string[]>>(
   }
 })
 const hasProjectPdkResourceOverrides = computed(() => {
-  const overrides = projectEccPdkOverrides.value
+  const overrides = applicablePdkOverrides.value
   return Boolean(
     overrides &&
     (overrides.tech !== undefined ||
@@ -3138,7 +3246,11 @@ const stepFiveBlockedReason = computed(() => {
   if (currentStep.value !== 6 || canProceed.value) return ''
   if (isLoadingProjectEccPdk.value) return 'Loading the project PDK configuration.'
   if (projectEccPdkError.value) return projectEccPdkError.value
-  if (projectPdkMismatch.value) return 'Select the PDK installation declared in ecc.toml.'
+  if (projectPdkMismatch.value) {
+    return canOverrideDeclaredProjectPdk.value
+      ? 'Select an installed PDK or import the PDK declared in ecc.toml.'
+      : 'Import the PDK declared in ecc.toml.'
+  }
   if (!selectedPdk.value) return 'Select a valid PDK first.'
   if (!isPdkEligible(selectedPdk.value)) {
     return pdkValidationMessage(selectedPdk.value)
@@ -3243,6 +3355,7 @@ watch(selectedPdk, (selected) => {
     pdkConfigMode.value = 'manual'
 })
 watch(pdkSelections, syncWorkspaceConfig, { deep: true })
+watch([stepSubprocess, supportsWorkspaceExecution], syncWorkspaceConfig)
 
 function validateName(name: string, label: string) {
   if (!name) return ''
@@ -3475,7 +3588,7 @@ async function applyProjectDesignFileDefaults(
     if (
       importedDesignSource.value &&
       selectionUntouched &&
-      !lockWorkspaceDirectory.value
+      !isReconfiguringWorkspace.value
     ) {
       config.value.rtl_list = []
       filelistPath.value = ''
@@ -4087,7 +4200,11 @@ function isPdkEligible(pdk?: import('../types').ImportedPdk): boolean {
   )
 }
 
-function selectPdk(pdk: import('../types').ImportedPdk) {
+function selectPdk(
+  pdk: import('../types').ImportedPdk,
+  options?: { userInitiated?: boolean },
+) {
+  const previousPdkId = selectedPdkId.value
   selectedPdkId.value = pdk.id
   config.value.pdk = pdk.pdkId
   config.value.pdk_root = pdk.path
@@ -4098,8 +4215,21 @@ function selectPdk(pdk: import('../types').ImportedPdk) {
     manualConfig: null,
   }
   manualPdkDetectedFiles.value = pdk.detectedFiles ?? null
+  if (
+    options?.userInitiated &&
+    canOverrideDeclaredProjectPdk.value &&
+    isPdkEligible(pdk)
+  ) {
+    userSelectedPdkOverride.value = true
+  }
   if (pdk.readiness !== 'ready' || !pdk.supportsEccDefaults) {
     pdkConfigMode.value = 'manual'
+  }
+  if (!manualPdkEdited && !isReconfiguringWorkspace.value) {
+    if (previousPdkId !== pdk.id) {
+      pdkSelections.value = { tech_lef: [], cell_lef: [], liberty: [] }
+    }
+    applyEccPdkOverridesToSelections()
   }
   syncWorkspaceConfig()
   void refreshWorkspaceCreationModel()
@@ -4126,7 +4256,22 @@ async function handleValidatePdk(id: string): Promise<void> {
 async function handleImportPdk() {
   const pdk = await doImportPdk()
   if (pdk) {
-    selectPdk(pdk)
+    selectPdk(pdk, { userInitiated: true })
+  }
+}
+
+async function handleImportDeclaredProjectPdk() {
+  const root = declaredProjectPdkRoot.value
+  if (!root || !importPdkByPath || isImportingDeclaredPdk.value) return
+  const generation = projectEccPdkLoadGeneration
+  isImportingDeclaredPdk.value = true
+  try {
+    const imported = await importPdkByPath(root)
+    if (imported && generation === projectEccPdkLoadGeneration) {
+      selectPdk(imported, { userInitiated: true })
+    }
+  } finally {
+    isImportingDeclaredPdk.value = false
   }
 }
 
@@ -4279,6 +4424,7 @@ async function selectDeclaredProjectPdk(
   }
   if (generation !== projectEccPdkLoadGeneration) return
   canonicalProjectPdkRoot.value = root
+  if (userSelectedPdkOverride.value && isPdkEligible(selectedPdk.value)) return
   const candidates = pdkOptions.value.filter(
     (pdk) =>
       (!declared.pdkName || pdk.pdkId.toLowerCase() === declared.pdkName.toLowerCase()) &&
@@ -4296,6 +4442,7 @@ async function loadProjectEccPdkConfig() {
   const projectRoot = projectContext.value.project_root
   if (loadedEccPdkProjectRoot !== projectRoot) {
     const initialProjectLoad = loadedEccPdkProjectRoot === ''
+    userSelectedPdkOverride.value = false
     loadedEccPdkProjectRoot = projectRoot
     externalPdkPathsEdited = false
     manualPdkEdited = false
@@ -4318,7 +4465,7 @@ async function loadProjectEccPdkConfig() {
     if (generation !== projectEccPdkLoadGeneration) return
     await ensurePdksLoaded()
     if (generation !== projectEccPdkLoadGeneration) return
-    if (lockWorkspaceDirectory.value && props.initialConfig?.pdk_root) {
+    if (isReconfiguringWorkspace.value && props.initialConfig?.pdk_root) {
       await selectDeclaredProjectPdk(
         {
           ...result,
@@ -4364,7 +4511,7 @@ async function loadProjectEccPdkConfig() {
 }
 
 function applyEccPdkOverridesToSelections() {
-  const overrides = projectEccPdkOverrides.value
+  const overrides = applicablePdkOverrides.value
   if (manualPdkEdited) return
   const hasSelections = (['tech_lef', 'cell_lef', 'liberty'] as PdkResourceKey[]).some(
     (key) => (pdkSelections.value[key] ?? []).length > 0,
@@ -4659,7 +4806,7 @@ function onTopModulePicked(value: string) {
 }
 
 const topModuleIsReadOnly = computed(() => {
-  if (!lockWorkspaceDirectory.value || !committedTopModule) return false
+  if (!isReconfiguringWorkspace.value || !committedTopModule) return false
   return currentDesignInputFingerprint() === initialDesignInputFingerprint
 })
 const topModuleAllowsFreeText = computed(() => {
@@ -4709,6 +4856,7 @@ watch(
       lecInsertion.value = ''
       removedLecChecks.clear()
       maxParallelSteps.value = ''
+      userSelectedPdkOverride.value = false
       projectEccPdkLoadGeneration += 1
       projectEccPdkConfig.value = null
       projectEccPdkOverrides.value = null
@@ -4746,6 +4894,9 @@ function workspaceFlowConfig(): WorkspaceConfig['flow_config'] {
     start_step: stepId(flowStartStep.value),
     end_step: stepId(flowEndStep.value),
     steps: selectedFlowSteps.value.map(stepId),
+    ...(supportsWorkspaceExecution.value && stepSubprocess.value !== undefined
+      ? { step_subprocess: stepSubprocess.value }
+      : {}),
     ...(sourceContext.value || standaloneWorkspace.value
       ? {}
       : {

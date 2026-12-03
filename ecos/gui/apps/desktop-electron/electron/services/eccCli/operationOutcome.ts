@@ -1,6 +1,6 @@
 import type { PersistedFlow } from './persistedState'
 
-const ADVISORY_STEPS = new Set(['antenna_check', 'emir'])
+const ADVISORY_STEPS = new Set(['antenna_check', 'antennaCheck', 'emir'])
 
 export interface BlockedFlowStep {
   failedItems: string[]

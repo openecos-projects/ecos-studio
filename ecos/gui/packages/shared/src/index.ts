@@ -191,6 +191,7 @@ export type {
   ChipViewerOpenResult,
   ChipViewerOpenStatus,
   ChipViewerStateChangedEvent,
+  ReplayLoadingProgress,
   PdkDetectedFiles,
   ScannedPdkDirectory,
   ScannedRtlDirectory,

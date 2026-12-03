@@ -56,6 +56,7 @@ export interface WorkspaceParameters {
   utilitization?: number
   margin?: number
   manual_macro_placement?: boolean
+  replay_enabled?: boolean
 }
 
 export interface WorkspaceConfig {
@@ -90,6 +91,8 @@ export interface WorkspaceConfig {
     insert_steps?: string[]
     remove_steps?: string[]
     max_parallel_steps?: number
+    /** Workspace-local option stored in home/flow.json. */
+    step_subprocess?: boolean
   }
   pdk_config?: {
     mode?: 'default' | 'manual'

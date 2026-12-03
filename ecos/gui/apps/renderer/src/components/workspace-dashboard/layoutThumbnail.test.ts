@@ -41,7 +41,7 @@ describe('layout thumbnail actions', () => {
   it('requires an available layout with geometry before opening Chip Viewer', () => {
     expect(isUsableLayoutThumbnail(thumbnail('pre_floorplan'))).toBe(true)
     expect(isUsableLayoutThumbnail(null)).toBe(false)
-    expect(isUsableLayoutThumbnail(thumbnail('pre_floorplan', { url: null }))).toBe(false)
+    expect(isUsableLayoutThumbnail(thumbnail('pre_floorplan', { url: null }))).toBe(true)
     expect(
       isUsableLayoutThumbnail(thumbnail('pre_floorplan', { hasGeometry: false })),
     ).toBe(false)

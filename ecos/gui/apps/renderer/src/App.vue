@@ -94,40 +94,40 @@
           role="presentation"
           @click.self="cancelWorkspaceUpdateBackup"
         >
-        <section
-          class="workspace-update-backup-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="workspace-update-backup-title"
-        >
-          <p class="workspace-update-backup-eyebrow">Update Workspace</p>
-          <h2 id="workspace-update-backup-title">Back Up Workspace Before Updating?</h2>
-          <p>Keep a copy of the current workspace before replacing it.</p>
-          <div class="workspace-update-backup-actions">
-            <button
-              type="button"
-              class="workspace-update-backup-secondary"
-              @click="cancelWorkspaceUpdateBackup"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              class="workspace-update-backup-secondary"
-              @click="runWorkspaceUpdate(false)"
-            >
-              Skip Backup
-            </button>
-            <button
-              type="button"
-              class="workspace-update-backup-primary"
-              @click="confirmWorkspaceUpdateBackup"
-            >
-              Back Up &amp; Update
-            </button>
-          </div>
-        </section>
-      </div>
+          <section
+            class="workspace-update-backup-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="workspace-update-backup-title"
+          >
+            <p class="workspace-update-backup-eyebrow">Update Workspace</p>
+            <h2 id="workspace-update-backup-title">Back Up Workspace Before Updating?</h2>
+            <p>Keep a copy of the current workspace before replacing it.</p>
+            <div class="workspace-update-backup-actions">
+              <button
+                type="button"
+                class="workspace-update-backup-secondary"
+                @click="cancelWorkspaceUpdateBackup"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="workspace-update-backup-secondary"
+                @click="runWorkspaceUpdate(false)"
+              >
+                Skip Backup
+              </button>
+              <button
+                type="button"
+                class="workspace-update-backup-primary"
+                @click="confirmWorkspaceUpdateBackup"
+              >
+                Back Up &amp; Update
+              </button>
+            </div>
+          </section>
+        </div>
       </Transition>
     </Teleport>
 
@@ -377,16 +377,10 @@ import {
   type ProjectRouteContext,
 } from '@/utils/projectManifestRegistration'
 import {
+  type WorkspaceWizardInitialConfig,
   consumeWorkspaceWizardRequest,
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
-
-type WorkspaceWizardInitialConfig = Partial<WorkspaceConfig> & {
-  managedWorkspaceRoot?: string
-  deriveDirectoryFromDesign?: boolean
-  lockWorkspaceDirectory?: boolean
-  standaloneWorkspace?: boolean
-}
 
 const router = useRouter()
 const themeStore = useThemeStore()

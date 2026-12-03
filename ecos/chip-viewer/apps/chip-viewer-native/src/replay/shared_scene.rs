@@ -1,0 +1,191 @@
+//! Reconstruct the static Replay object table from the verified native snapshot.
+use anyhow::{ensure, Context, Result};
+use chip_view_db::{ChipViewDb, OwnerLocalInfo, ShapeGeometry};
+use chipgeom_format::{replay::Object, OwnerType, Rect32, ShapeState};
+use serde_json::json;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+
+pub(super) type Objects = Arc<BTreeMap<String, Arc<Object>>>;
+
+// IDB computes a pin's average from both corners of each port rectangle.
+#[derive(Default)]
+struct PinAverage {
+    x: i64,
+    y: i64,
+    corners: i64,
+}
+
+impl PinAverage {
+    fn include(&mut self, bbox: Rect32) {
+        self.x += i64::from(bbox.lx) + i64::from(bbox.hx);
+        self.y += i64::from(bbox.ly) + i64::from(bbox.hy);
+        self.corners += 2;
+    }
+
+    fn position(&self) -> [i64; 2] {
+        [self.x / self.corners, self.y / self.corners]
+    }
+}
+
+pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
+    let snapshot = db.snapshot();
+    let layers: HashMap<_, _> = snapshot
+        .layer_metadata()
+        .iter()
+        .map(|layer| (layer.layer_id, layer.name.as_str()))
+        .collect();
+    // ReplayCapture uses the last registered name for each owner, including aliases.
+    let names: HashMap<_, _> = snapshot
+        .name_records()
+        .iter()
+        .filter_map(|n| Some(((n.owner_type, n.owner_id), snapshot.owner_name(n)?)))
+        .collect();
+    let macros: HashSet<_> = db
+        .master_metadata()
+        .iter()
+        .filter(|master| master.master_type.starts_with("BLOCK"))
+        .map(|master| master.name.as_str())
+        .collect();
+    let nets: HashMap<_, _> = db
+        .connectivity_metadata()
+        .iter()
+        .map(|p| {
+            (
+                (p.instance_name.as_str(), p.pin_name.as_str()),
+                p.net_name.as_str(),
+            )
+        })
+        .collect();
+    let mut instances = HashMap::new();
+    let mut pin_averages = HashMap::<(u32, &str), PinAverage>::new();
+    let mut ordinals = HashMap::new();
+    let mut objects = BTreeMap::new();
+
+    for shape in snapshot
+        .shapes()
+        .iter()
+        .filter(|s| s.state == ShapeState::Alive as u8)
+    {
+        let owner = db
+            .owner_for_shape(shape)
+            .context("Missing shared geometry owner")?;
+        let name = names
+            .get(&(owner.owner_type, owner.owner_id))
+            .copied()
+            .unwrap_or("");
+        let kind = match OwnerType::from_raw(owner.owner_type) {
+            Some(OwnerType::InstancePinPortShape) => {
+                pin_averages
+                    .entry((owner.path0, name))
+                    .or_default()
+                    .include(shape.bbox);
+                continue;
+            }
+            Some(OwnerType::Obs) => continue,
+            Some(OwnerType::None) => "none",
+            None => "unknown",
+            Some(OwnerType::InstanceBBox) => "instance",
+            Some(OwnerType::InstanceHalo) => "halo",
+            Some(OwnerType::IoPinPortShape | OwnerType::PinPortShape) => "pin",
+            Some(OwnerType::NetWireSegment) => "wire",
+            Some(OwnerType::SpecialWireSegment) => "pdn",
+            _ => ChipViewDb::owner_type_label(owner.owner_type),
+        };
+        let b = shape.bbox;
+        ensure!(
+            b.lx <= b.hx && b.ly <= b.hy,
+            "Invalid shared geometry bounds"
+        );
+        let bbox = [b.lx, b.ly, b.hx, b.hy].map(i64::from);
+        let mut object = Object {
+            kind: kind.into(),
+            name: name.into(),
+            bbox,
+            layer: String::new(),
+            master: String::new(),
+            orient: None,
+            attributes: BTreeMap::new(),
+        };
+        let id = if kind == "instance" {
+            let info = db.owner_local_name(owner).and_then(OwnerLocalInfo::parse);
+            if let Some(master) = info.as_ref().and_then(|i| i.field("master")) {
+                object.master = master.into();
+                if macros.contains(master) {
+                    object.kind = "macro".into();
+                }
+            }
+            // The exporter only emits placed, fixed or cover instance bboxes.
+            object.attributes.insert("placed".into(), true.into());
+            object.attributes.insert("pins".into(), json!({}));
+            let id = format!("inst:{name}");
+            instances.insert(owner.path0, id.clone());
+            id
+        } else {
+            object.layer = layers
+                .get(&shape.layer_id)
+                .map_or_else(|| shape.layer_id.to_string(), |s| s.to_string());
+            if kind == "via" {
+                let parent = OwnerType::from_raw((owner.owner_id >> 56) as u8);
+                let net_kind = match parent {
+                    Some(OwnerType::NetWireSegment) => "signal",
+                    Some(OwnerType::SpecialWireSegment) => "power",
+                    _ => "pin",
+                };
+                object.attributes.insert("net_kind".into(), net_kind.into());
+            }
+            if let ShapeGeometry::Line(line) = db.shape_geometry(shape) {
+                object.attributes.insert("segment".into(), json!({
+                    "begin":[line.begin.x,line.begin.y],"end":[line.end.x,line.end.y],"width":line.width
+                }));
+            }
+            match kind {
+                "die" | "core" => kind.into(),
+                "halo" => format!("halo:{name}"),
+                _ => shape_key(&object, &mut ordinals)?,
+            }
+        };
+        objects.insert(id, Arc::new(object));
+    }
+    for ((instance, pin), average) in pin_averages {
+        if let Some(object) = instances.get(&instance).and_then(|id| objects.get_mut(id)) {
+            let object = Arc::make_mut(object);
+            let net = nets
+                .get(&(object.name.as_str(), pin))
+                .copied()
+                .unwrap_or("");
+            object.attributes.get_mut("pins").unwrap()[pin] =
+                json!({"net":net,"position":average.position()});
+        }
+    }
+    Ok(Arc::new(objects))
+}
+
+// Mirror ecc::replay::ShapeKeys (FNV-1a of sorted, compact JSON plus a duplicate ordinal).
+fn shape_key(object: &Object, ordinals: &mut HashMap<u64, usize>) -> Result<String> {
+    #[derive(serde::Serialize)]
+    struct CanonicalShape<'a> {
+        bbox: [i64; 4],
+        kind: &'a str,
+        layer: &'a str,
+        name: &'a str,
+        #[serde(flatten)]
+        attributes: &'a BTreeMap<String, serde_json::Value>,
+    }
+    // The optional net_kind and segment keys follow name in lexical order.
+    let fields = CanonicalShape {
+        bbox: object.bbox,
+        kind: &object.kind,
+        layer: &object.layer,
+        name: &object.name,
+        attributes: &object.attributes,
+    };
+    let mut hash = 14695981039346656037u64;
+    for byte in serde_json::to_vec(&fields)? {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
+    }
+    let ordinal = ordinals.entry(hash).or_default();
+    let key = format!("g:{}:{hash:016x}:{ordinal}", object.kind);
+    *ordinal += 1;
+    Ok(key)
+}

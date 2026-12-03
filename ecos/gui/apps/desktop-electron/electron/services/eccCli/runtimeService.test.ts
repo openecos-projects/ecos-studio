@@ -136,6 +136,69 @@ function request(
 }
 
 describe('ECC CLI workspace command planning', () => {
+  it.each([true, false])(
+    'sets execution mode %s on workspace lifecycle commands only',
+    (mode) => {
+      const input = request()
+      input.workspaceSpec.flow = {
+        ...(input.workspaceSpec.flow as object),
+        stepSubprocess: mode,
+      }
+      const flag = mode ? '--step-subprocess' : '--no-step-subprocess'
+      const fresh = workspaceCreateCommands(input, '/projects/demo')
+      expect(fresh[1]).toContain(flag)
+      expect(fresh[0]).not.toContain(flag)
+      expect(projectSettingsArgs(input)).not.toContain(
+        `execution.step_subprocess=${mode}`,
+      )
+      input.deriveFrom = { workspaceId: 'source' }
+      expect(workspaceCreateCommands(input, '/projects/demo')[0]).toContain(flag)
+      expect(
+        workspaceRefreshArgs({
+          commandId: 'refresh',
+          projectRoot: '/projects/demo',
+          workspaceId: 'ws_1',
+          stepSubprocess: mode,
+        }),
+      ).toContain(flag)
+    },
+  )
+
+  it.each(['false', 0, null])(
+    'rejects invalid execution mode %s before planning mutations',
+    (mode) => {
+      const input = request()
+      input.workspaceSpec.flow = {
+        ...(input.workspaceSpec.flow as object),
+        stepSubprocess: mode,
+      }
+      expect(() => workspaceCreateCommands(input, '/projects/demo')).toThrow(
+        'must be a boolean',
+      )
+    },
+  )
+
+  it('sets Replay through ECC CLI for fresh and derived workspaces without changing flow selection', () => {
+    const input = request()
+    const flow = structuredClone(input.workspaceSpec.flow)
+    input.workspaceSpec.parameters = { 'replay.enabled': true }
+    expect(workspaceCreateCommands(input, '/projects/demo')[1]).toContain(
+      'replay.enabled=true',
+    )
+    input.deriveFrom = { sourceStep: 'placement', workspaceId: 'ws_source' }
+    expect(workspaceCreateCommands(input, '/projects/demo')[1]).toEqual([
+      'param',
+      'apply',
+      '--project',
+      '/projects/demo',
+      '--workspace',
+      'ws_1',
+      '--no-wait',
+      '--set',
+      'replay.enabled=true',
+    ])
+    expect(input.workspaceSpec.flow).toEqual(flow)
+  })
   it('persists the selected STA limit through CLI for fresh and derived workspaces', () => {
     const input = request()
     input.workspaceSpec.parameters = { 'sta.max_parallel_corners': 3 }
@@ -839,10 +902,22 @@ describe('ECC CLI Workspace update transaction', () => {
     return service
   }
 
+  const contract = {
+    exitCode: 0,
+    stderr: '',
+    stdout: JSON.stringify({
+      schema_version: 2,
+      runtime: 'ECC CLI',
+      cli_contract: 1,
+      workspace_execution_config: 1,
+    }),
+  }
+
   it('persists Wizard project settings, refreshes with a backup, and applies parameters', async () => {
     const input = request()
     const commands: string[][] = []
     vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args) => {
+      if (args[0] === 'version') return contract
       commands.push([...args])
       return { exitCode: 0, stderr: '', stdout: '' }
     })

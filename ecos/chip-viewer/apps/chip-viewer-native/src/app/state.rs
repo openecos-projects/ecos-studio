@@ -109,6 +109,7 @@ struct LoadingViewer {
 }
 
 struct PreparedViewer {
+    step_view: Option<step_view::StepView>,
     db: std::sync::Arc<ChipViewDb>,
     stats: SnapshotStats,
     grid_bounds: Option<Rect32>,
@@ -142,6 +143,7 @@ impl From<ChipViewDb> for PreparedViewer {
         let layer_catalog = db.layer_catalog();
         Self {
             db: std::sync::Arc::new(db),
+            step_view: None,
             stats,
             grid_bounds,
             drawing_category_counts,
@@ -213,17 +215,21 @@ struct LoadedViewer {
     selected_lvs_group: Option<usize>,
     show_all_lvs: bool,
     timing: Option<timing::TimingPanelState>,
+    timing_loading: Option<Receiver<timing::TimingPanelState>>,
     clock_tree: Option<crate::clock_tree::ClockTreePanel>,
     map_catalog: Option<MapCatalog>,
     map_catalog_error: Option<String>,
     analysis_tab: AnalysisTab,
     expanded_map_categories: BTreeSet<String>,
-    selected_map_item: Option<PathBuf>,
+    selected_map_item: Option<crate::map_source::MapKey>,
     previous_map_item: Option<(crate::map_data::MapItem, Option<PathBuf>)>,
     active_heatmap: Option<ActiveHeatmap>,
     heatmap_composition: heatmap_composition::HeatmapComposition,
     map_item_error: Option<String>,
     analysis_loader: Option<analysis_loader::AnalysisLoader>,
+    analysis_paths: analysis_loader::AnalysisPaths,
+    map_loading: Option<Receiver<Result<ActiveHeatmap, String>>>,
+    map_requests: Option<mpsc::Sender<display_data::MapRequest>>,
     analysis_load_error: Option<String>,
     analysis_tab_user_selected: bool,
     selected_map_bbox: Option<Rect32>,
@@ -333,13 +339,13 @@ struct ActiveHeatmap {
     instances: std::cell::OnceCell<std::sync::Arc<Vec<crate::canvas_gpu::GpuShapeInstance>>>,
 }
 
-fn heatmap_core_cell(rect: Rect32, pitch: Option<(i32, i32)>) -> bool {
+fn heatmap_core_cell(rect: Rect32, pitch: Option<(i64, i64)>) -> bool {
     let Some((px, py)) = pitch else { return true };
     // The irregular boundary ring extends beyond the core. Allow the grid
     // writer's rounding of interior cells within the existing 5% tolerance.
-    let within_pitch = |lo: i32, hi: i32, step: i32| {
+    let within_pitch = |lo: i32, hi: i32, step: i64| {
         let width = (i64::from(hi) - i64::from(lo)).abs();
-        (width - i64::from(step)).abs() * 20 <= i64::from(step)
+        (width - step).abs() * 20 <= step
     };
     within_pitch(rect.lx, rect.hx, px) && within_pitch(rect.ly, rect.hy, py)
 }
@@ -385,7 +391,7 @@ impl ActiveHeatmap {
     }
 
     fn new(title: String, data: HeatmapData) -> Self {
-        let colormap_mode = ColormapMode::default();
+        let colormap_mode = data.default_colormap();
         let threshold = 0.0;
         let invert_threshold = false;
         Self {
@@ -943,7 +949,8 @@ impl DrawingCategory {
             Self::PdnPower => "Power net special wire segments (e.g. VDD, VCC).",
             Self::PdnGround => "Ground net special wire segments (e.g. VSS, GND).",
             Self::Vias => "Via owners are drawn on their assigned physical layer.",
-            Self::Placement | Self::Tracks | Self::GCells | Self::Obstructions => {
+            Self::Placement => "Show standard-cell placement rows.",
+            Self::Tracks | Self::GCells | Self::Obstructions => {
                 "Context geometry is shown after zooming in to keep the fitted route view readable."
             }
             _ => "Toggle this geometry category in the layout canvas.",

@@ -93,7 +93,9 @@ describe('RTL workspace navigation', () => {
     expect(navButtons[1]?.element).toBe(metricsButton.element)
     await metricsButton.trigger('click')
     await nextTick()
-    const dialogText = document.body.textContent ?? ''
+    const dialog = document.body.querySelector('[role="dialog"]')
+    expect(dialog?.classList.contains('workspace-report-dialog')).toBe(true)
+    const dialogText = dialog?.textContent ?? ''
     // Chip basic info renders above the key metrics section.
     expect(dialogText.indexOf('Chip Basic Info')).toBeGreaterThanOrEqual(0)
     expect(dialogText.indexOf('Chip Basic Info')).toBeLessThan(

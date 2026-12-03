@@ -50,7 +50,7 @@
       :visible="issuesVisible"
       modal
       maximizable
-      class="sta-issues-dialog"
+      class="sta-issues-dialog workspace-report-dialog"
       header="STA timing issues"
       :style="{ width: 'min(1080px, calc(100vw - 40px))' }"
       :content-style="{ height: 'min(72vh, 680px)', overflow: 'auto' }"
@@ -257,33 +257,5 @@ const fullIssuesModel = computed<StaCriticalPathsModel | null>(() => {
 
 .sta-issues-state .spin {
   animation: motion-spin var(--motion-spin-duration) linear infinite;
-}
-
-</style>
-
-<!-- Dialog teleports to body; keep maximize layout rules unscoped. -->
-<style>
-.sta-issues-dialog.p-dialog-maximized {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  max-height: 100vh;
-  width: 100vw;
-}
-
-.sta-issues-dialog.p-dialog-maximized .p-dialog-content {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  height: auto !important;
-  max-height: none;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.sta-issues-dialog.p-dialog-maximized .p-dialog-content > * {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
 }
 </style>

@@ -7,6 +7,7 @@ import {
   requireRecord,
   requireString,
 } from './cliValues'
+import { stepSubprocessArgs } from './workspaceExecution'
 
 function workspaceFlowArgs(spec: Record<string, unknown>): string[] {
   const flow = isRecord(spec.flow) ? spec.flow : {}
@@ -257,6 +258,7 @@ export function workspaceCreateCommands(
 ): string[][] {
   const workspaceId = requireWorkspaceId(basename(resolve(request.targetDirectory)))
   const flow = validateWorkspaceCreationFlow(request)
+  const executionArgs = stepSubprocessArgs(flow.stepSubprocess)
   if (request.deriveFrom) {
     const sourceId = requireWorkspaceId(request.deriveFrom.workspaceId)
     if (
@@ -283,6 +285,7 @@ export function workspaceCreateCommands(
         '--command-id',
         request.commandId,
         '--no-wait',
+        ...executionArgs,
         '--',
         sourceId,
         workspaceId,
@@ -325,6 +328,7 @@ export function workspaceCreateCommands(
       request.commandId,
       '--no-wait',
       ...workspaceFlowArgs(request.workspaceSpec),
+      ...executionArgs,
       ...parameterArgs(request.workspaceSpec.parameters),
       '--',
       workspaceId,

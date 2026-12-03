@@ -6,7 +6,10 @@ mod canvas_gpu;
 #[path = "render/canvas_gpu3d.rs"]
 mod canvas_gpu3d;
 mod clock_tree;
+mod controls3d;
+mod geometry_maps;
 mod instance_visibility;
+mod ir_drop;
 #[path = "macros/macro_interaction.rs"]
 mod macro_interaction;
 #[path = "macros/macro_ops.rs"]
@@ -18,9 +21,13 @@ mod macro_staging;
 #[path = "macros/macro_toolbar.rs"]
 mod macro_toolbar;
 mod map_data;
+mod map_source;
 #[path = "render/nav3d.rs"]
 mod nav3d;
+mod power_map;
+mod replay;
 mod timing;
+mod timing_route;
 
 use std::path::{Path, PathBuf};
 
@@ -43,8 +50,12 @@ struct Args {
     #[arg(long)]
     manifest: PathBuf,
 
-    #[arg(long, default_value = "view", value_parser = ["view", "edit"])]
+    #[arg(long, default_value = "view", value_parser = ["view", "edit", "replay"])]
     mode: String,
+
+    /// App-owned startup status file for the unified Studio loading dialog.
+    #[arg(long)]
+    replay_progress_file: Option<PathBuf>,
 
     #[arg(long)]
     edit_command_dir: Option<PathBuf>,
@@ -522,7 +533,26 @@ fn main() -> Result<()> {
     );
     eprintln!("ECOS eframe: selected mode = {:?}", render_mode);
 
-    let native_options = create_native_options(render_mode, wgpu_backends);
+    let mut native_options = create_native_options(render_mode, wgpu_backends);
+
+    if args.mode == "replay" {
+        native_options.viewport = native_options.viewport.with_maximized(true);
+        native_options.centered = false;
+        native_options.persist_window = false;
+        let mut replay = replay::ReplayApp::open(&args.manifest)?;
+        if let Some(path) = &args.replay_progress_file {
+            replay.prepare_for_launch(path)?;
+        }
+        let result = eframe::run_native(
+            "Chip Viewer · Replay",
+            native_options,
+            Box::new(move |cc| {
+                replay.configure_renderer(cc);
+                Ok(Box::new(replay))
+            }),
+        );
+        return finish_native(result, render_mode);
+    }
 
     let manifest = args.manifest.clone();
     let mode = args.mode.clone();
@@ -583,6 +613,10 @@ fn main() -> Result<()> {
         }),
     );
 
+    finish_native(run_result, render_mode)
+}
+
+fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> anyhow::Result<()> {
     match run_result {
         Ok(()) => Ok(()),
         Err(err) => {

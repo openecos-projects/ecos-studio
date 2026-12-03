@@ -297,6 +297,7 @@ const desktopBridge = {
     onExit: () => () => undefined,
   },
   chipViewer: {
+    replaySettings: async () => ({ enabled: false }),
     isOpen: async () => ({ open: false }),
     onStateChanged: () => () => undefined,
     open: async () => ({

@@ -1,4 +1,4 @@
-import { isLayoutFlowStep, type WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
+import { type WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
 import { onScopeDispose, ref, watch } from 'vue'
 import { onWorkspaceRerunPrepared } from './homeRunArtifacts'
 import { useWorkspace } from './useWorkspace'
@@ -86,28 +86,44 @@ export function useHomeSnapshots() {
         .filter((step) => step.state === 'succeeded' || step.state === 'skipped')
         .map((step) => step.stepId.trim().toLowerCase()),
     )
-    const images = artifacts
-      .filter(
-        (artifact) =>
-          artifact.kind === 'layout_image' &&
-          artifact.availability !== 'missing' &&
-          artifact.stepId &&
-          isLayoutFlowStep(artifact.stepId) &&
-          (artifact.sourceRevision !== undefined ||
-            successfulSteps.has(artifact.stepId.trim().toLowerCase())),
-      )
-      .slice(0, 16)
-    const geometrySteps = new Set(
-      availableArtifacts(artifacts, 'layout_geometry').map((artifact) =>
-        artifact.stepId?.trim().toLowerCase(),
-      ),
+    const images = artifacts.filter(
+      (artifact) =>
+        artifact.kind === 'layout_image' &&
+        artifact.availability !== 'missing' &&
+        artifact.stepId &&
+        (artifact.sourceRevision !== undefined ||
+          successfulSteps.has(artifact.stepId.trim().toLowerCase())),
     )
+
+    const geometries = availableArtifacts(artifacts, 'layout_geometry').filter(
+      (artifact) =>
+        artifact.stepId && successfulSteps.has(artifact.stepId.trim().toLowerCase()),
+    )
+    const geometryByStep = new Map(
+      geometries.map((artifact) => [artifact.stepId!.trim().toLowerCase(), artifact]),
+    )
+    const imageSteps = new Set(
+      images
+        .filter((image) => image.availability === 'available')
+        .map((image) => image.stepId!.trim().toLowerCase()),
+    )
+    const entries = [
+      ...images.filter(
+        (image) =>
+          image.availability === 'available' ||
+          !geometryByStep.has(image.stepId!.trim().toLowerCase()),
+      ),
+      ...geometries.filter(
+        (geometry) => !imageSteps.has(geometry.stepId!.trim().toLowerCase()),
+      ),
+    ]
     loading.value = true
     error.value = null
     try {
       const thumbnails = await Promise.all(
-        images.map(async (artifact) => {
-          const step = artifact.stepId!
+        entries.map(async (artifact) => {
+          const step = artifact.stepId!.trim()
+          const geometry = geometryByStep.get(step.toLowerCase())
           const thumbnail = (
             url: string | null,
             availability: WorkspaceArtifactDescriptor['availability'] = artifact.availability,
@@ -118,20 +134,38 @@ export function useHomeSnapshots() {
             label: `${step} Layout`,
             step,
             url,
-            hasGeometry: geometrySteps.has(step.trim().toLowerCase()),
+            hasGeometry: !!geometry,
             availability,
             reason,
           })
-          if (artifact.availability !== 'available') return thumbnail(null)
+          if (
+            artifact.kind === 'layout_geometry' ||
+            artifact.availability !== 'available'
+          )
+            return thumbnail(null)
+          const readFailed = (reason: string) =>
+            geometry
+              ? {
+                  ...thumbnail(null),
+                  id: geometry.artifactId,
+                  availability: geometry.availability,
+                }
+              : thumbnail(null, 'stale', reason)
           const artifactRevision = artifact.sourceRevision ?? revision
           const cacheId = `${contextId}:${session.generation}:${artifactRevision}:${artifact.artifactId}`
           let url = layoutUrls.get(cacheId)
           if (!url) {
-            const result = await getDesktopApi().backendWorkspace.getArtifact({
-              artifactId: artifact.artifactId,
-              workspaceContextId: contextId,
-              workspaceRevision: artifactRevision,
-            })
+            let result
+            try {
+              result = await getDesktopApi().backendWorkspace.getArtifact({
+                artifactId: artifact.artifactId,
+                workspaceContextId: contextId,
+                workspaceRevision: artifactRevision,
+              })
+            } catch (cause) {
+              if (!geometry) throw cause
+              return readFailed('ARTIFACT_READ_FAILED')
+            }
             if (
               version !== requestVersion ||
               result.workspaceContextId !== contextId ||
@@ -140,17 +174,13 @@ export function useHomeSnapshots() {
               return null
             }
             if (result.artifact.status !== 'ready') {
-              return thumbnail(
-                null,
-                'stale',
-                result.artifact.issues[0]?.code ?? 'ARTIFACT_READ_FAILED',
-              )
+              return readFailed(result.artifact.issues[0]?.code ?? 'ARTIFACT_READ_FAILED')
             }
             if (
               result.artifact.data.artifactId !== artifact.artifactId ||
               !result.artifact.data.bytes
             ) {
-              return null
+              return readFailed('ARTIFACT_READ_FAILED')
             }
             const bytes = result.artifact.data.bytes
             url = URL.createObjectURL(

@@ -1,8 +1,12 @@
 import { EventEmitter } from 'node:events'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
   desktopMenuEventIds,
+  type ChipViewerOpenStatus,
   type EccRuntimeEvent,
   type EccBackgroundOperationProjection,
   type DesktopShutdownStatus,
@@ -27,6 +31,7 @@ const {
   showOpenDialog,
   showSaveDialog,
   mkdirMock,
+  realpathMock,
   statMock,
 } = vi.hoisted(() => ({
   fromWebContents: vi.fn(),
@@ -34,6 +39,7 @@ const {
   mkdirMock: vi.fn(),
   openExternal: vi.fn(),
   openPath: vi.fn(),
+  realpathMock: vi.fn<typeof import('node:fs/promises').realpath>(),
   showMessageBox: vi.fn(),
   showOpenDialog: vi.fn(),
   showSaveDialog: vi.fn(),
@@ -45,6 +51,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     mkdir: mkdirMock,
+    realpath: realpathMock.mockImplementation(actual.realpath),
     stat: statMock,
   }
 })
@@ -369,7 +376,7 @@ function registerHandlers(
       write: vi.fn(),
     },
     chipViewerService: {
-      isOpen: vi.fn(),
+      isOpen: vi.fn<DesktopBridgeServices['chipViewerService']['isOpen']>(),
       onStateChanged: vi.fn(
         (_listener: (event: ChipViewerStateChangedEvent) => void) => () => undefined,
       ),
@@ -3330,28 +3337,129 @@ describe('registerIpc', () => {
     })
   })
 
+  it('reads Replay settings only from the registered workspace', async () => {
+    const { handlers, services } = registerHandlers()
+    const root = await mkdtemp(join(tmpdir(), 'ecos-replay-ipc-'))
+    const actual =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    try {
+      await actual.mkdir(join(root, 'home'))
+      await writeFile(join(root, 'home/params.toml'), '[params.replay]\nenabled = true\n')
+      services.workspaceService.getProjectRoot.mockResolvedValue(root)
+      await expect(
+        handlers.get(desktopApiIpcChannels.chipViewerReplaySettings)?.(
+          { sender: {} },
+          '/untrusted/path',
+        ),
+      ).resolves.toEqual({ enabled: true })
+      expect(services.workspaceService.getProjectRoot).toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it.each([desktopApiIpcChannels.chipViewerOpen, desktopApiIpcChannels.chipViewerIsOpen])(
+    'rejects Replay requests outside the active workspace on %s',
+    async (channel) => {
+      const { handlers, services } = registerHandlers()
+      await expect(
+        handlers.get(channel)?.(
+          { sender: {} },
+          {
+            mode: 'replay',
+            projectPath: tmpdir(),
+            step: 'replay',
+          },
+        ),
+      ).resolves.toMatchObject({ ok: false })
+      for (const invalid of [
+        null,
+        [],
+        { projectPath: ' ', step: 'a' },
+        { projectPath: '/work/demo', step: ' ' },
+        { projectPath: '/work/demo', step: 'a', mode: 'other' },
+      ])
+        await expect(
+          handlers.get(channel)?.({ sender: {} }, invalid),
+        ).resolves.toMatchObject({ ok: false })
+      expect(services.chipViewerService.open).not.toHaveBeenCalled()
+      expect(services.chipViewerService.isOpen).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['ENOENT', 'EACCES'])(
+    'uses a uniform viewer authorization error for %s',
+    async (code) => {
+      const { handlers, services } = registerHandlers()
+      const request = {
+        projectPath: '/work/private/path',
+        step: 'replay',
+        mode: 'replay',
+      }
+      realpathMock.mockRejectedValueOnce(
+        Object.assign(new Error(`${code}: ${request.projectPath}`), { code }),
+      )
+
+      await expect(
+        handlers.get(desktopApiIpcChannels.chipViewerOpen)?.({ sender: {} }, request),
+      ).resolves.toEqual({
+        error: { message: 'Chip Viewer requires the active workspace', name: 'Error' },
+        ok: false,
+      })
+      expect(services.chipViewerService.open).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    desktopApiIpcChannels.chipViewerReplaySettings,
+    desktopApiIpcChannels.chipViewerIsOpen,
+  ])('silences workspace teardown warnings on %s', async (channel) => {
+    const { handlers, services } = registerHandlers()
+    services.workspaceService.getProjectRoot.mockRejectedValue(
+      Object.assign(new Error('Project root is not registered'), {
+        code: 'PROJECT_ROOT_NOT_REGISTERED',
+      }),
+    )
+    await expect(
+      handlers.get(channel)?.(
+        { sender: {} },
+        { projectPath: '/work/demo', step: 'replay', mode: 'replay' },
+      ),
+    ).resolves.toMatchObject({
+      error: { code: 'PROJECT_ROOT_NOT_REGISTERED' },
+      ok: false,
+    })
+    expect(electronLogger.warn).not.toHaveBeenCalled()
+  })
+
   it('delegates chip viewer launches to the chip viewer service', async () => {
     const { handlers, services } = registerHandlers()
+    const projectPath = process.cwd()
+    services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
     const event = { sender: { id: 'web-contents' } }
     const request = {
       mode: 'edit',
-      projectPath: '/tmp/project',
+      projectPath,
       step: 'Floorplan',
     }
     services.chipViewerService.open.mockResolvedValue({
-      geometryManifestPath:
-        '/tmp/project/Floorplan_ecc/output/geometry/geometry.manifest',
+      geometryManifestPath: join(
+        projectPath,
+        'Floorplan_ecc/output/geometry/geometry.manifest',
+      ),
       spawned: true,
-      workspaceStepDirectory: '/tmp/project/Floorplan_ecc',
+      workspaceStepDirectory: join(projectPath, 'Floorplan_ecc'),
     })
 
     await expect(
       handlers.get(desktopApiIpcChannels.chipViewerOpen)?.(event, request),
     ).resolves.toEqual({
-      geometryManifestPath:
-        '/tmp/project/Floorplan_ecc/output/geometry/geometry.manifest',
+      geometryManifestPath: join(
+        projectPath,
+        'Floorplan_ecc/output/geometry/geometry.manifest',
+      ),
       spawned: true,
-      workspaceStepDirectory: '/tmp/project/Floorplan_ecc',
+      workspaceStepDirectory: join(projectPath, 'Floorplan_ecc'),
     })
 
     expect(services.chipViewerService.open).toHaveBeenCalledWith(request)
@@ -3359,9 +3467,11 @@ describe('registerIpc', () => {
 
   it('reports whether a step Chip Viewer is still open', async () => {
     const { handlers, services } = registerHandlers()
+    const projectPath = process.cwd()
+    services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
     const event = { sender: { id: 'web-contents' } }
-    const request = { projectPath: '/tmp/project', step: 'Floorplan' }
-    services.chipViewerService.isOpen.mockReturnValue({ open: true })
+    const request = { projectPath, step: 'Floorplan' }
+    services.chipViewerService.isOpen.mockResolvedValue({ open: true })
 
     await expect(
       handlers.get(desktopApiIpcChannels.chipViewerIsOpen)?.(event, request),
@@ -3393,6 +3503,32 @@ describe('registerIpc', () => {
       event,
     )
     expect(destroyedSend).not.toHaveBeenCalled()
+  })
+
+  it('returns native Replay loading progress through the viewer status channel', async () => {
+    const { handlers, services } = registerHandlers()
+    const projectPath = process.cwd()
+    services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
+    const event = { sender: { id: 'web-contents' } }
+    const request = { projectPath, step: 'replay', mode: 'replay' }
+    const status: ChipViewerOpenStatus = {
+      open: true,
+      saving: true,
+      replayLoading: {
+        state: 'loading',
+        phase: 'Finding layout changes',
+        name: 'route',
+        step: 12,
+        steps: 22,
+        frame: 18,
+        frames: 69,
+      },
+    }
+    services.chipViewerService.isOpen.mockResolvedValue(status)
+    await expect(
+      handlers.get(desktopApiIpcChannels.chipViewerIsOpen)?.(event, request),
+    ).resolves.toEqual(status)
+    expect(services.chipViewerService.isOpen).toHaveBeenCalledWith(request)
   })
 
   it('republishes layout-edit revision bumps on the subscribed workspace handle', async () => {

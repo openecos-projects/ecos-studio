@@ -30,6 +30,7 @@ interface CreationJournal {
 export function createShutdownCoordinator(
   runtime: RuntimeHost,
   journal: CreationJournal,
+  disposeViewer?: () => Promise<void>,
 ): ShutdownCoordinator {
   const withoutDetachedFlows = (
     projection: EccBackgroundOperationProjection,
@@ -48,8 +49,9 @@ export function createShutdownCoordinator(
 
   let coordinator!: ShutdownCoordinator
   coordinator = new ShutdownCoordinator({
-    approve: (scope) => {
+    approve: async (scope) => {
       if (scope.kind === 'application') {
+        await disposeViewer?.()
         for (const window of BrowserWindow.getAllWindows()) {
           confirmWindowClose(window)
         }

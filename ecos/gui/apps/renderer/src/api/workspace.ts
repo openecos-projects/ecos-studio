@@ -103,6 +103,12 @@ export function backendWorkspaceOptions(
     return mapped && mapped.trim() ? mapped : fallback
   }
   const clockTreeSpecKey = parameterDisplayIndex?.clock_tree?.trim() ?? ''
+  const replaySpecKey = parameterDisplayIndex?.replay_enabled?.trim() ?? ''
+  if (parameters.replay_enabled === true && !replaySpecKey) {
+    throw new Error(
+      'The installed ECC runtime does not support Replay capture. Update ECC first.',
+    )
+  }
   const manualMacroPlacementSpecKey =
     parameterDisplayIndex?.manual_macro_placement?.trim() ?? ''
   const inputs: Array<{ inputId: string; role: string }> = []
@@ -291,6 +297,9 @@ export function backendWorkspaceOptions(
         ...(config.flow_config?.max_parallel_steps !== undefined
           ? { maxParallelSteps: config.flow_config.max_parallel_steps }
           : {}),
+        ...(config.flow_config?.step_subprocess !== undefined
+          ? { stepSubprocess: config.flow_config.step_subprocess }
+          : {}),
         ...(startStep && endStep
           ? {
               fromStepId: startStep,
@@ -387,6 +396,7 @@ export function backendWorkspaceOptions(
               [clockTreeSpecKey]: parameters.clock_tree === true,
             }
           : {}),
+        ...(replaySpecKey ? { [replaySpecKey]: parameters.replay_enabled === true } : {}),
         ...(macroPlacementApplies &&
         manualMacroPlacementSpecKey &&
         hasOverride('manual_macro_placement')
