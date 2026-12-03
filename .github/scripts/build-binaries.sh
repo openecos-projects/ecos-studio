@@ -15,38 +15,6 @@ build_agent_provider() {
   bash "$REPO_ROOT/.github/scripts/build-agent.sh"
 }
 
-build_candidate_runtime() {
-  local candidate_dir="$REPO_ROOT/ecos/agent"
-  local wheel_dir="$REPO_ROOT/ecc/dist/native-wheels"
-  cd "$REPO_ROOT/ecc"
-  if command -v gh >/dev/null 2>&1; then
-    rm -rf "$wheel_dir"
-    mkdir -p "$wheel_dir"
-    uv run --no-project --python 3.11 .github/scripts/download-native-wheel.py \
-      "openecos-projects/ecc-dreamplace" \
-      "chipcompiler/thirdparty/ecc-dreamplace" \
-      "ecc-dreamplace-wheel" "$wheel_dir"
-    uv run --no-project --python 3.11 .github/scripts/download-native-wheel.py \
-      "openecos-projects/ecc-tools" \
-      "chipcompiler/thirdparty/ecc-tools" \
-      "ecc-tools-wheel" "$wheel_dir"
-    uv venv --python 3.11 --clear
-    uv pip install --python .venv/bin/python --no-deps "$wheel_dir"/*.whl
-    uv sync --locked --python 3.11 --inexact \
-      --no-install-package ecc-dreamplace \
-      --no-install-package ecc-tools-bin
-  else
-    uv sync --locked --python 3.11 \
-      --no-build-isolation-package ecc-dreamplace \
-      --no-build-isolation-package ecc-tools-bin
-  fi
-  uv run --no-sync pyinstaller --noconfirm \
-    --distpath "$candidate_dir/dist" \
-    --workpath "$candidate_dir/build/candidate-runtime" \
-    "$candidate_dir/candidate_runtime/candidate-runtime.spec"
-  "$candidate_dir/dist/ecos-candidate-runtime/ecos-candidate-runtime" version
-}
-
 is_portable_sizer_runtime() {
   local root="$1"
   [[ -n "$root" &&
@@ -137,7 +105,6 @@ validate_packaged_binaries() {
   local missing=0
 
   local required_files=(
-    "$agent_dir/candidate-runtime/ecos-candidate-runtime"
     "$binary_dir/chip-viewer-native"
     "$binary_dir/sizer/bin/Sizer"
     "$binary_dir/sizer/libexec/Sizer"
@@ -179,11 +146,10 @@ fi
 
 build_chip_viewer
 build_agent_provider
-build_candidate_runtime
 prepare_sizer_runtime
 
-# The standalone ECC CLI still comes from the registry. The Studio candidate
-# executable carries the native libraries it needs for isolated optimization.
+# ECC is deliberately NOT staged: packages stay slim and acquire the pinned
+# ECC bundle from the registry on first run (the CLI installer's slim path).
 cd "$REPO_ROOT"
 if [[ -d ecos/gui/apps/desktop-electron/resources/binaries/sizer ]]; then
   find ecos/gui/apps/desktop-electron/resources/binaries/sizer -type d -exec chmod u+w {} +
@@ -194,5 +160,4 @@ cp ecos/chip-viewer/target/release/chip-viewer-native ecos/gui/apps/desktop-elec
 stage_sizer_runtime
 cp ecos/agent/dist/ecos-agent ecos/gui/apps/desktop-electron/resources/agent
 cp ecos/agent/agent-provider.packaged.json ecos/gui/apps/desktop-electron/resources/agent/agent-provider.json
-cp -a ecos/agent/dist/ecos-candidate-runtime ecos/gui/apps/desktop-electron/resources/agent/candidate-runtime
 validate_packaged_binaries

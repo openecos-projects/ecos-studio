@@ -28,7 +28,6 @@ import { ProjectWorkspaceFlowService } from '../services/projectWorkspaceFlowSer
 import { prepareDesktopLogs } from '../services/desktopLogPaths'
 import {
   createEccRuntimeEnv,
-  resolveCandidateRuntimeLaunch,
   resolveDurableEccExecutable,
   resolveEccExecutable,
   resolveExternalEccBinDir,
@@ -285,7 +284,6 @@ function getDesktopServices() {
   })
   eccRuntimeService = new EccCliRuntimeService({
     mainLogFile,
-    resolveCandidateLaunch: () => resolveCandidateRuntimeLaunch(eccRuntimeOptions),
     envProvider: runtimeEnvProvider,
     resolveLaunch: async () => {
       const executable = resolveDurableEccExecutable(eccRuntimeOptions)

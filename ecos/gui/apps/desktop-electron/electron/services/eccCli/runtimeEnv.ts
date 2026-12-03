@@ -264,31 +264,6 @@ function resolveDevelopmentEccBinDir(options: EccRuntimeEnvOptions): string | nu
   return null
 }
 
-export function resolveCandidateRuntimeLaunch(options: EccRuntimeEnvOptions) {
-  const packaged = join(
-    resolvePackagedResourcesPath(options),
-    'agent',
-    'candidate-runtime',
-    'ecos-candidate-runtime',
-  )
-  if (options.platform === 'linux') {
-    if (existsSync(packaged)) return { command: packaged }
-    const root = options.isPackaged ? null : findRepoRootFromAppPath(options.appPath)
-    if (root) {
-      const python = join(root, 'ecc', '.venv', 'bin', 'python')
-      if (existsSync(python)) {
-        return {
-          command: python,
-          args: ['-I', join(root, 'ecos', 'agent', 'candidate_runtime', 'main.py')],
-        }
-      }
-    }
-  }
-  throw new Error(
-    'Studio candidate runtime is unavailable. Set up the ECC runtime and try again.',
-  )
-}
-
 export function resolveEccExecutable(options: EccRuntimeEnvOptions): string | null {
   const executableName = packagedEccExecutableName(options.platform)
 
