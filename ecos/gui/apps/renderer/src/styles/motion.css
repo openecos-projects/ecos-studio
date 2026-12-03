@@ -129,18 +129,6 @@
 
 /* ---------- Shared <Transition> names ---------- */
 
-/* Fade: overlays, scrims, status text, loading -> content handoffs. */
-.motion-fade-enter-active {
-  transition: opacity var(--motion-duration-base) var(--motion-ease-enter);
-}
-.motion-fade-leave-active {
-  transition: opacity var(--motion-duration-fast) var(--motion-ease-exit);
-}
-.motion-fade-enter-from,
-.motion-fade-leave-to {
-  opacity: 0;
-}
-
 /*
  * Pop: anchored popovers, dropdowns and menus. They grow out of their trigger;
  * set --motion-origin on the element (default: top center).
@@ -160,7 +148,8 @@
 .motion-pop-enter-from,
 .motion-pop-leave-to {
   opacity: 0;
-  transform: translateY(calc(var(--motion-distance-sm) * -1)) scale(var(--motion-scale-sm));
+  transform: translateY(calc(var(--motion-distance-sm) * -1))
+    scale(var(--motion-scale-sm));
 }
 
 /* Pop up: same as pop, for surfaces anchored above their trigger. */
@@ -402,27 +391,6 @@ dialog[open]::backdrop {
   transform: rotate(180deg);
 }
 
-/*
- * Collapsible region using the grid-rows technique: height animates without
- * measuring, and the content keeps its natural layout. Use only on small/light
- * disclosures (never wrap Monaco or long virtualized lists).
- */
-.motion-collapse {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows var(--motion-duration-base) var(--motion-ease-standard),
-    opacity var(--motion-duration-base) var(--motion-ease-standard);
-}
-.motion-collapse > * {
-  min-height: 0;
-  overflow: hidden;
-}
-.motion-collapse.is-collapsed {
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-
 /* ---------- PrimeVue overlays share the same language ----------
  * PrimeVue 4 (Aura) drives overlays with keyframes; retime them with our
  * tokens and keep animations compositor-only (transform + opacity).
@@ -464,7 +432,8 @@ dialog[open]::backdrop {
 @keyframes motion-anchored-overlay-enter {
   from {
     opacity: 0;
-    transform: translateY(calc(var(--motion-distance-sm) * -1)) scale(var(--motion-scale-md));
+    transform: translateY(calc(var(--motion-distance-sm) * -1))
+      scale(var(--motion-scale-md));
   }
 }
 @keyframes motion-anchored-overlay-leave {

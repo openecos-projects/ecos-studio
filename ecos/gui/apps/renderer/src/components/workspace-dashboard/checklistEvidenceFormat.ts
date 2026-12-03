@@ -26,7 +26,7 @@ function normalizePath(path: string): string {
   return path.trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
 }
 
-export function isHiddenInternalEvidencePath(path: string): boolean {
+function isHiddenInternalEvidencePath(path: string): boolean {
   const normalized = normalizePath(path)
   return (
     INTERNAL_WORKSPACE_PATHS.has(normalized) ||
@@ -35,7 +35,7 @@ export function isHiddenInternalEvidencePath(path: string): boolean {
   )
 }
 
-export function isNavigableEvidencePath(path: string): boolean {
+function isNavigableEvidencePath(path: string): boolean {
   const normalized = normalizePath(path)
   if (!normalized || normalized.startsWith('home/') || normalized.includes('/home/')) {
     return false

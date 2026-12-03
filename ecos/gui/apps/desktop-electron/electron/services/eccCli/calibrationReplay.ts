@@ -72,7 +72,7 @@ export async function releaseCalibrationReplay(
   }
 }
 
-export async function verifyCalibrationReplay(
+async function verifyCalibrationReplay(
   source: { directory: string; projectId: string; workspaceId: string },
   directory: string,
   workspaceId: string,
