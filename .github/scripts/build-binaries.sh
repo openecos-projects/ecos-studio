@@ -17,10 +17,29 @@ build_agent_provider() {
 
 build_candidate_runtime() {
   local candidate_dir="$REPO_ROOT/ecos/agent"
+  local wheel_dir="$REPO_ROOT/ecc/dist/native-wheels"
   cd "$REPO_ROOT/ecc"
-  uv sync --locked --python 3.11 \
-    --no-build-isolation-package ecc-dreamplace \
-    --no-build-isolation-package ecc-tools-bin
+  if command -v gh >/dev/null 2>&1; then
+    rm -rf "$wheel_dir"
+    mkdir -p "$wheel_dir"
+    uv run --no-project --python 3.11 .github/scripts/download-native-wheel.py \
+      "openecos-projects/ecc-dreamplace" \
+      "chipcompiler/thirdparty/ecc-dreamplace" \
+      "ecc-dreamplace-wheel" "$wheel_dir"
+    uv run --no-project --python 3.11 .github/scripts/download-native-wheel.py \
+      "openecos-projects/ecc-tools" \
+      "chipcompiler/thirdparty/ecc-tools" \
+      "ecc-tools-wheel" "$wheel_dir"
+    uv venv --python 3.11 --clear
+    uv pip install --python .venv/bin/python --no-deps "$wheel_dir"/*.whl
+    uv sync --locked --python 3.11 --inexact \
+      --no-install-package ecc-dreamplace \
+      --no-install-package ecc-tools-bin
+  else
+    uv sync --locked --python 3.11 \
+      --no-build-isolation-package ecc-dreamplace \
+      --no-build-isolation-package ecc-tools-bin
+  fi
   uv run --no-sync pyinstaller --noconfirm \
     --distpath "$candidate_dir/dist" \
     --workpath "$candidate_dir/build/candidate-runtime" \
