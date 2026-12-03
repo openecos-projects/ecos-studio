@@ -70,7 +70,7 @@ import type {
   ProjectManifestMutation,
   ProjectRuntimeProcessEntry,
 } from '@ecos-studio/shared'
-import { eccFlowStepKey } from '@ecos-studio/shared'
+import { assertWorkspaceCreateMaxFanout, eccFlowStepKey } from '@ecos-studio/shared'
 import { electronLogger } from '../logger'
 import { isPathWithinRoot } from '../pathScope'
 import { normalizeWorkspacePath } from '../workspacePath'
@@ -443,6 +443,7 @@ export class EccCliRuntimeService {
   async validateWorkspaceCreate(
     request: EccWorkspaceCreateValidationRequest,
   ): Promise<EccWorkspaceCreateValidationResult> {
+    assertWorkspaceCreateMaxFanout(request.workspaceSpec.parameters)
     if (request.deriveFrom) {
       throw new Error('A derived Workspace cannot be checked before it is created.')
     }

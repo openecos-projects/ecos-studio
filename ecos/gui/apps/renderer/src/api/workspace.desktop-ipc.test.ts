@@ -59,6 +59,40 @@ describe('workspace desktop bridge', () => {
     vi.resetModules()
   })
 
+  it.each([0, 201, 1.5, NaN])(
+    'rejects Max Fanout %s before creation IPC',
+    async (fanout) => {
+      const execute = vi.fn()
+      setWindow({ ecosDesktop: { productCommands: { execute } } })
+      const { backendWorkspaceOptions, createWorkspaceApi } = await import('./workspace')
+      const draft = backendWorkspaceOptions(
+        {
+          directory: '/project/ws_0001',
+          pdk: 'ics55',
+          pdk_root: '/pdks/ics55',
+          origin_def: '',
+          origin_verilog: '',
+          rtl_list: [],
+          parameters: {
+            clock: 'clk',
+            core_utilization: 0.5,
+            design: 'demo',
+            frequency_max: 100,
+            max_fanout: fanout,
+            target_density: 0.6,
+            top_module: 'top',
+          },
+        },
+        '/project/ws_0001',
+      )
+
+      expect(() => createWorkspaceApi(draft)).toThrow(
+        'Max Fanout must be an integer from 1 to 200.',
+      )
+      expect(execute).not.toHaveBeenCalled()
+    },
+  )
+
   it('sends a structured-cloneable request when wizard config is reactive', async () => {
     const create = vi.fn(async (request: unknown) => {
       expect(() => structuredClone(request)).not.toThrow()

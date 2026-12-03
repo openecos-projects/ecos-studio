@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Literal, Mapping
 
 from ecos_agent.ecc_contracts import ECCParameterPatchItem, ECCStepName
+from ecos_agent.workspace.contracts import CTS_MAX_FANOUT_MAX, CTS_MAX_FANOUT_MIN
 
 KnobSurface = Literal["parameters", "step_config"]
 
@@ -215,7 +216,7 @@ _SPECS: tuple[KnobSpec, ...] = (
         "integer",
         config=_cts("max_fanout"),
         parameters=_parameters("Max fanout"),
-        bounds=(1, 200),
+        bounds=(CTS_MAX_FANOUT_MIN, CTS_MAX_FANOUT_MAX),
     ),
     KnobSpec("cts.routing_layer", ECCStepName.CTS, "int_list", config=_cts("routing_layer")),
     KnobSpec("cts.buffer_type", ECCStepName.CTS, "str_list", config=_cts("buffer_type")),

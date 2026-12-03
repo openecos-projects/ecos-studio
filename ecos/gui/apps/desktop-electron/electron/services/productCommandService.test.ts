@@ -301,6 +301,25 @@ describe('executeProductCommand Workspace creation', () => {
     ).rejects.toThrow('Product Command requires projectRoot')
   })
 
+  it('rejects invalid Max Fanout before preparing workspace creation', async () => {
+    const prepareCreate = vi.fn()
+    await expect(
+      executeProductCommand(
+        {
+          command: 'workspace.create',
+          payload: {
+            commandId: 'command-1',
+            targetDirectory: '/projects/demo/ws_1',
+            workspaceBindings: {},
+            workspaceSpec: { parameters: { 'cts.max_fanout': 201 } },
+          },
+        },
+        { prepareCreate } as never,
+      ),
+    ).rejects.toThrow('Max Fanout must be an integer from 1 to 200.')
+    expect(prepareCreate).not.toHaveBeenCalled()
+  })
+
   it('journals registration failure and releases the uncommitted Runtime handle', async () => {
     const failCreate = vi.fn().mockResolvedValue(undefined)
     const releaseWorkspace = vi.fn().mockResolvedValue({ ok: true })
