@@ -121,20 +121,10 @@ const AUTHORIZED_KNOBS = {
     'cts.root_input_slew',
     'cts.max_sink_tran',
     'cts.max_cap',
-    'cts.wirelength_unit_um',
-    'cts.wirelength_iterations',
-    'cts.slew_steps',
-    'cts.cap_steps',
     'cts.wire_width',
     'cts.max_fanout',
     'cts.routing_layer',
     'cts.buffer_type',
-    'cts.char_buf_redundancy_pct',
-    'cts.force_branch_buffer',
-    'cts.htree_depth_explore_window',
-    'cts.htree_topology_tolerance',
-    'cts.enable_analytical_htree',
-    'cts.enable_sink_clustering',
   ]),
   legalization: new Set([
     'legalization.cell_padding_x',
@@ -157,14 +147,11 @@ const RANGED_KNOBS = new Map<string, readonly [number, number]>([
   ['place.target_overflow', [0, 1]],
   ['place.gp_noise_ratio', [0, 1]],
   ['cts.skew_bound', [0, 1]],
+  ['cts.max_fanout', [1, 200]],
 ])
 const INTEGER_KNOBS = new Set([
   'place.num_threads',
-  'cts.wirelength_iterations',
-  'cts.slew_steps',
-  'cts.cap_steps',
   'cts.max_fanout',
-  'cts.htree_depth_explore_window',
   'legalization.bndry_padding_x',
   'legalization.bndry_padding_y',
   'legalization.num_threads',
@@ -176,9 +163,6 @@ const ZERO_BASED_INTEGER_KNOBS = new Set([
 ])
 const BOOLEAN_KNOBS = new Set([
   'place.routability_opt',
-  'cts.force_branch_buffer',
-  'cts.enable_analytical_htree',
-  'cts.enable_sink_clustering',
   'legalization.detailed_place_flag',
   'legalization.deterministic',
   'route.enable_timing',
@@ -471,13 +455,23 @@ function isAuthorizedValue(
 ): boolean {
   const { knob_id: knobId, value } = item
   const range = RANGED_KNOBS.get(knobId)
-  if (range) return typeof value === 'number' && value >= range[0] && value <= range[1]
   if (ZERO_BASED_INTEGER_KNOBS.has(knobId)) {
-    return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    return (
+      typeof value === 'number' &&
+      Number.isInteger(value) &&
+      value >= 0 &&
+      (!range || (value >= range[0] && value <= range[1]))
+    )
   }
   if (INTEGER_KNOBS.has(knobId)) {
-    return typeof value === 'number' && Number.isInteger(value) && value >= 1
+    return (
+      typeof value === 'number' &&
+      Number.isInteger(value) &&
+      value >= 1 &&
+      (!range || (value >= range[0] && value <= range[1]))
+    )
   }
+  if (range) return typeof value === 'number' && value >= range[0] && value <= range[1]
   if (BOOLEAN_KNOBS.has(knobId)) return typeof value === 'boolean'
   if (knobId === 'cts.routing_layer') {
     return (
