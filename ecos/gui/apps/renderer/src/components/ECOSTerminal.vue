@@ -6,163 +6,163 @@
       class="ecos-terminal-panel"
       aria-label="Terminal"
     >
-    <div
-      class="terminal-resize-handle"
-      aria-hidden="true"
-      @pointerdown="handleResizePointerDown"
-    ></div>
-    <div class="terminal-header">
-      <div class="terminal-title">
-        <i class="ri-terminal-box-line" aria-hidden="true"></i>
-        <span>Terminal</span>
-        <span
-          v-if="activeTerminalRecord?.cwdPath"
-          class="terminal-cwd"
-          :title="activeTerminalRecord.cwdPath"
-        >
-          {{ activeTerminalRecord.cwdPath }}
-        </span>
-      </div>
-      <div ref="terminalActions" class="terminal-actions" aria-label="Terminal actions">
-        <button
-          class="terminal-icon-button"
-          type="button"
-          title="New Terminal"
-          aria-label="New Terminal"
-          @click="createAndActivateTerminal"
-        >
-          <i class="ri-add-line" aria-hidden="true"></i>
-        </button>
-        <button
-          class="terminal-icon-button terminal-icon-button--compact"
-          type="button"
-          title="Terminal Profiles"
-          aria-label="Terminal Profiles"
-          :aria-expanded="showProfilesMenu"
-          @click.stop="toggleProfilesMenu"
-        >
-          <i class="ri-arrow-down-s-line motion-chevron-down" aria-hidden="true"></i>
-        </button>
-        <button
-          class="terminal-icon-button"
-          type="button"
-          title="More Actions"
-          aria-label="More Actions"
-          @click.stop="toggleMoreMenu"
-        >
-          <i class="ri-more-line" aria-hidden="true"></i>
-        </button>
-        <span class="terminal-action-separator" aria-hidden="true"></span>
-        <button
-          class="terminal-icon-button"
-          type="button"
-          :title="maximized ? 'Restore Panel' : 'Maximize Panel'"
-          :aria-label="maximized ? 'Restore Panel' : 'Maximize Panel'"
-          @click="$emit('toggleMaximize')"
-        >
-          <i
-            :class="maximized ? 'ri-fullscreen-exit-line' : 'ri-fullscreen-line'"
-            aria-hidden="true"
-          ></i>
-        </button>
-        <button
-          class="terminal-icon-button"
-          type="button"
-          title="Close Panel"
-          aria-label="Close Panel"
-          @click="closePanel"
-        >
-          <i class="ri-close-line" aria-hidden="true"></i>
-        </button>
-        <Transition name="motion-pop">
-          <div v-if="showProfilesMenu" class="terminal-menu terminal-profile-menu">
-            <button
-              type="button"
-              class="terminal-menu-item"
-              @click="createAndActivateTerminal"
-            >
-              Default shell
-            </button>
-          </div>
-        </Transition>
-        <Transition name="motion-pop">
-          <div v-if="showMoreMenu" class="terminal-menu terminal-more-menu">
-            <button
-              type="button"
-              class="terminal-menu-item"
-              @click="toggleMaximizeFromMenu"
-            >
-              {{ maximized ? 'Restore Panel' : 'Maximize Panel' }}
-            </button>
-            <button type="button" class="terminal-menu-item" @click="closePanel">
-              Close Panel
-            </button>
-          </div>
-        </Transition>
-      </div>
-    </div>
-    <div ref="terminalBody" class="terminal-body">
-      <div ref="terminalWorkspace" class="terminal-workspace">
-        <div class="terminal-surfaces">
-          <div
-            v-for="record in terminalRecords"
-            :key="record.localId"
-            :ref="(element) => setTerminalSurface(record, element)"
-            v-show="record.localId === activeTerminalId"
-            class="terminal-surface"
-            :class="{ 'terminal-surface--active': record.localId === activeTerminalId }"
-          ></div>
-        </div>
-        <div
-          v-if="terminalRecords.length > 0"
-          class="terminal-session-resize-handle"
-          aria-hidden="true"
-          @pointerdown="handleSessionListResizePointerDown"
-        ></div>
-        <div
-          v-if="terminalRecords.length > 0"
-          class="terminal-session-list"
-          role="tablist"
-          aria-label="Terminal session list"
-          :style="terminalSessionListStyle"
-        >
-          <div
-            v-for="record in terminalRecords"
-            :key="record.localId"
-            class="terminal-session-item"
-            :class="{
-              'terminal-session-item--active': record.localId === activeTerminalId,
-            }"
+      <div
+        class="terminal-resize-handle"
+        aria-hidden="true"
+        @pointerdown="handleResizePointerDown"
+      ></div>
+      <div class="terminal-header">
+        <div class="terminal-title">
+          <i class="ri-terminal-box-line" aria-hidden="true"></i>
+          <span>Terminal</span>
+          <span
+            v-if="activeTerminalRecord?.cwdPath"
+            class="terminal-cwd"
+            :title="activeTerminalRecord.cwdPath"
           >
-            <button
-              class="terminal-session-activate"
-              type="button"
-              role="tab"
-              :aria-selected="record.localId === activeTerminalId"
-              :title="getTerminalRecordTitle(record)"
-              @click="activateTerminal(record.localId)"
+            {{ activeTerminalRecord.cwdPath }}
+          </span>
+        </div>
+        <div ref="terminalActions" class="terminal-actions" aria-label="Terminal actions">
+          <button
+            class="terminal-icon-button"
+            type="button"
+            title="New Terminal"
+            aria-label="New Terminal"
+            @click="createAndActivateTerminal"
+          >
+            <i class="ri-add-line" aria-hidden="true"></i>
+          </button>
+          <button
+            class="terminal-icon-button terminal-icon-button--compact"
+            type="button"
+            title="Terminal Profiles"
+            aria-label="Terminal Profiles"
+            :aria-expanded="showProfilesMenu"
+            @click.stop="toggleProfilesMenu"
+          >
+            <i class="ri-arrow-down-s-line motion-chevron-down" aria-hidden="true"></i>
+          </button>
+          <button
+            class="terminal-icon-button"
+            type="button"
+            title="More Actions"
+            aria-label="More Actions"
+            @click.stop="toggleMoreMenu"
+          >
+            <i class="ri-more-line" aria-hidden="true"></i>
+          </button>
+          <span class="terminal-action-separator" aria-hidden="true"></span>
+          <button
+            class="terminal-icon-button"
+            type="button"
+            :title="maximized ? 'Restore Panel' : 'Maximize Panel'"
+            :aria-label="maximized ? 'Restore Panel' : 'Maximize Panel'"
+            @click="$emit('toggleMaximize')"
+          >
+            <i
+              :class="maximized ? 'ri-fullscreen-exit-line' : 'ri-fullscreen-line'"
+              aria-hidden="true"
+            ></i>
+          </button>
+          <button
+            class="terminal-icon-button"
+            type="button"
+            title="Close Panel"
+            aria-label="Close Panel"
+            @click="closePanel"
+          >
+            <i class="ri-close-line" aria-hidden="true"></i>
+          </button>
+          <Transition name="motion-pop">
+            <div v-if="showProfilesMenu" class="terminal-menu terminal-profile-menu">
+              <button
+                type="button"
+                class="terminal-menu-item"
+                @click="createAndActivateTerminal"
+              >
+                Default shell
+              </button>
+            </div>
+          </Transition>
+          <Transition name="motion-pop">
+            <div v-if="showMoreMenu" class="terminal-menu terminal-more-menu">
+              <button
+                type="button"
+                class="terminal-menu-item"
+                @click="toggleMaximizeFromMenu"
+              >
+                {{ maximized ? 'Restore Panel' : 'Maximize Panel' }}
+              </button>
+              <button type="button" class="terminal-menu-item" @click="closePanel">
+                Close Panel
+              </button>
+            </div>
+          </Transition>
+        </div>
+      </div>
+      <div ref="terminalBody" class="terminal-body">
+        <div ref="terminalWorkspace" class="terminal-workspace">
+          <div class="terminal-surfaces">
+            <div
+              v-for="record in terminalRecords"
+              :key="record.localId"
+              :ref="(element) => setTerminalSurface(record, element)"
+              v-show="record.localId === activeTerminalId"
+              class="terminal-surface"
+              :class="{ 'terminal-surface--active': record.localId === activeTerminalId }"
+            ></div>
+          </div>
+          <div
+            v-if="terminalRecords.length > 0"
+            class="terminal-session-resize-handle"
+            aria-hidden="true"
+            @pointerdown="handleSessionListResizePointerDown"
+          ></div>
+          <div
+            v-if="terminalRecords.length > 0"
+            class="terminal-session-list"
+            role="tablist"
+            aria-label="Terminal session list"
+            :style="terminalSessionListStyle"
+          >
+            <div
+              v-for="record in terminalRecords"
+              :key="record.localId"
+              class="terminal-session-item"
+              :class="{
+                'terminal-session-item--active': record.localId === activeTerminalId,
+              }"
             >
-              <i class="ri-terminal-box-line" aria-hidden="true"></i>
-              <span>{{ record.label }}</span>
-              <i
-                v-if="record.exitCode !== null"
-                class="ri-alert-line terminal-session-warning"
-                aria-hidden="true"
-              ></i>
-            </button>
-            <button
-              class="terminal-session-delete"
-              type="button"
-              title="Close Terminal"
-              aria-label="Close Terminal"
-              @click.stop="deleteTerminal(record.localId)"
-            >
-              <i class="ri-delete-bin-line" aria-hidden="true"></i>
-            </button>
+              <button
+                class="terminal-session-activate"
+                type="button"
+                role="tab"
+                :aria-selected="record.localId === activeTerminalId"
+                :title="getTerminalRecordTitle(record)"
+                @click="activateTerminal(record.localId)"
+              >
+                <i class="ri-terminal-box-line" aria-hidden="true"></i>
+                <span>{{ record.label }}</span>
+                <i
+                  v-if="record.exitCode !== null"
+                  class="ri-alert-line terminal-session-warning"
+                  aria-hidden="true"
+                ></i>
+              </button>
+              <button
+                class="terminal-session-delete"
+                type="button"
+                title="Close Terminal"
+                aria-label="Close Terminal"
+                @click.stop="deleteTerminal(record.localId)"
+              >
+                <i class="ri-delete-bin-line" aria-hidden="true"></i>
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
     </section>
   </Transition>
 </template>

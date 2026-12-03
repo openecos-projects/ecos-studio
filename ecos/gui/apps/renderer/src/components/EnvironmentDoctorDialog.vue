@@ -374,5 +374,4 @@ watch(
 .doctor-secondary:hover {
   color: var(--text-primary);
 }
-
 </style>

@@ -142,5 +142,4 @@ const emit = defineEmits<{
 .spin {
   animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
-
 </style>

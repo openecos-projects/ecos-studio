@@ -552,5 +552,4 @@ function onAction(id: PluginCardActionId): void {
 .spin {
   animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
-
 </style>

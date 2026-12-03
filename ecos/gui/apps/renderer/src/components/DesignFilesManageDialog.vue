@@ -8,8 +8,8 @@
               Manage RTL Design Files
             </h3>
             <p class="mt-1 text-xs text-(--text-secondary)">
-              Browse folders or files, then use the transfer panel to add or remove RTL from
-              this workspace.
+              Browse folders or files, then use the transfer panel to add or remove RTL
+              from this workspace.
             </p>
           </div>
           <button
@@ -23,216 +23,223 @@
           </button>
         </div>
 
-      <div class="design-files-dialog-body">
-        <p v-if="loading" class="flex items-center gap-2 text-sm text-(--text-secondary)">
-          <i class="ri-loader-4-line animate-spin"></i>
-          Loading workspace RTL files...
-        </p>
-        <p v-else-if="loadError" class="text-sm text-red-500">{{ loadError }}</p>
-
-        <template v-else>
-          <div
-            class="relative rounded-2xl border-2 border-dashed p-6 text-center transition-colors"
-            :class="
-              isDraggingFiles
-                ? 'border-(--accent-color) bg-(--accent-color)/5'
-                : 'border-(--border-color) bg-(--bg-secondary)/20'
-            "
-            @dragover.prevent="isDraggingFiles = true"
-            @dragleave.prevent="isDraggingFiles = false"
-            @drop.prevent="handleFileDrop"
-          >
-            <div class="flex flex-col items-center">
-              <div
-                class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-(--border-color) bg-(--bg-secondary)/50"
-              >
-                <i class="ri-upload-cloud-2-line text-3xl text-(--text-secondary)"></i>
-              </div>
-              <h4 class="mb-1 text-base font-semibold text-(--text-primary)">
-                Add RTL Design Files
-              </h4>
-              <p class="mb-4 max-w-md text-sm text-(--text-secondary)">
-                Browse individual HDL files or scan a design folder to populate the
-                transfer panel.
-              </p>
-              <div ref="browseMenuRef" class="relative">
-                <button
-                  type="button"
-                  class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-6 py-2.5 font-medium text-white transition-opacity hover:opacity-90"
-                  :aria-expanded="showBrowseMenu"
-                  @click="toggleBrowseMenu"
-                >
-                  Browse
-                  <i
-                    class="ri-arrow-down-s-line motion-chevron-down"
-                    :class="{ 'is-open': showBrowseMenu }"
-                    aria-hidden="true"
-                  ></i>
-                </button>
-                <Transition name="motion-pop">
-                  <div
-                    v-if="showBrowseMenu"
-                    class="absolute top-[calc(100%+0.5rem)] left-1/2 z-20 w-56 -translate-x-1/2 overflow-hidden rounded-xl border border-(--border-color) bg-(--bg-primary) shadow-lg"
-                  >
-                  <button
-                    type="button"
-                    class="flex w-full items-center gap-2 px-4 py-3 text-left text-sm text-(--text-primary) hover:bg-(--bg-secondary)/60"
-                    @click="browseRtlFiles"
-                  >
-                    <i class="ri-file-code-line text-blue-500"></i>
-                    Select RTL files...
-                  </button>
-                  <button
-                    type="button"
-                    class="flex w-full items-center gap-2 border-t border-(--border-color)/60 px-4 py-3 text-left text-sm text-(--text-primary) hover:bg-(--bg-secondary)/60"
-                    @click="browseRtlFolder"
-                  >
-                    <i class="ri-folder-open-line text-yellow-500/80"></i>
-                    Select design folder...
-                  </button>
-                  </div>
-                </Transition>
-              </div>
-
-              <div
-                v-if="isScanningDirectory"
-                class="mt-4 flex items-center justify-center gap-2 text-sm text-(--text-secondary)"
-              >
-                <i class="ri-loader-4-line animate-spin"></i>
-                Scanning RTL files in the selected directory...
-              </div>
-              <p v-else-if="manualFilePickError" class="mt-4 text-xs text-red-500">
-                {{ manualFilePickError }}
-              </p>
-              <p v-else-if="directoryScanError" class="mt-4 text-xs text-red-500">
-                {{ directoryScanError }}
-              </p>
-            </div>
-          </div>
-
-          <DesignFileTransfer
-            v-if="rtlSourceDirectory && scannedRtlFiles.length > 0"
-            class="mt-6"
-            :root-path="rtlSourceDirectory"
-            :all-files="scannedRtlFiles"
-            :selected-files="directorySelectedFiles"
-            @update:selected-files="updateDirectorySelectedFiles"
-          />
-
+        <div class="design-files-dialog-body">
           <p
-            v-else-if="
-              rtlSourceDirectory && !isScanningDirectory && scannedRtlFiles.length === 0
-            "
-            class="mt-4 flex items-center gap-1 text-xs text-(--text-secondary)"
+            v-if="loading"
+            class="flex items-center gap-2 text-sm text-(--text-secondary)"
           >
-            <i class="ri-information-line"></i>
-            No RTL files were found in the selected directory.
+            <i class="ri-loader-4-line animate-spin"></i>
+            Loading workspace RTL files...
           </p>
+          <p v-else-if="loadError" class="text-sm text-red-500">{{ loadError }}</p>
 
-          <div class="mt-6 space-y-3">
-            <div class="flex items-center justify-between">
-              <h4 class="text-sm font-semibold text-(--text-primary)">
-                Workspace RTL Files
-                <span class="ml-2 rounded-full bg-(--bg-secondary) px-2 py-0.5 text-xs">{{
-                  workingPaths.length
-                }}</span>
-              </h4>
-            </div>
-            <p
-              v-if="workingPaths.length === 0"
-              class="px-1 text-sm text-(--text-secondary)"
+          <template v-else>
+            <div
+              class="relative rounded-2xl border-2 border-dashed p-6 text-center transition-colors"
+              :class="
+                isDraggingFiles
+                  ? 'border-(--accent-color) bg-(--accent-color)/5'
+                  : 'border-(--border-color) bg-(--bg-secondary)/20'
+              "
+              @dragover.prevent="isDraggingFiles = true"
+              @dragleave.prevent="isDraggingFiles = false"
+              @drop.prevent="handleFileDrop"
             >
-              No RTL files in this workspace yet. Browse files or a folder above to add
-              some.
-            </p>
-            <div v-else class="custom-scrollbar max-h-52 space-y-2 overflow-y-auto pr-1">
-              <div
-                v-for="file in workingPaths"
-                :key="file"
-                class="group flex items-center justify-between rounded-xl border border-(--border-color) bg-(--bg-secondary)/30 px-4 py-3 transition-colors hover:bg-(--bg-secondary)/60"
-              >
-                <div class="flex min-w-0 items-center gap-3">
-                  <i class="ri-file-code-line shrink-0 text-blue-500"></i>
-                  <div class="min-w-0">
-                    <p class="truncate text-sm font-medium text-(--text-primary)">
-                      {{ basename(file) }}
-                    </p>
-                    <p class="truncate text-xs text-(--text-secondary) opacity-70">
-                      {{ file }}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-(--text-secondary) opacity-0 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500"
-                  title="Remove from workspace"
-                  @click="removeWorkspaceFile(file)"
+              <div class="flex flex-col items-center">
+                <div
+                  class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-(--border-color) bg-(--bg-secondary)/50"
                 >
-                  <i class="ri-delete-bin-line"></i>
-                </button>
+                  <i class="ri-upload-cloud-2-line text-3xl text-(--text-secondary)"></i>
+                </div>
+                <h4 class="mb-1 text-base font-semibold text-(--text-primary)">
+                  Add RTL Design Files
+                </h4>
+                <p class="mb-4 max-w-md text-sm text-(--text-secondary)">
+                  Browse individual HDL files or scan a design folder to populate the
+                  transfer panel.
+                </p>
+                <div ref="browseMenuRef" class="relative">
+                  <button
+                    type="button"
+                    class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-6 py-2.5 font-medium text-white transition-opacity hover:opacity-90"
+                    :aria-expanded="showBrowseMenu"
+                    @click="toggleBrowseMenu"
+                  >
+                    Browse
+                    <i
+                      class="ri-arrow-down-s-line motion-chevron-down"
+                      :class="{ 'is-open': showBrowseMenu }"
+                      aria-hidden="true"
+                    ></i>
+                  </button>
+                  <Transition name="motion-pop">
+                    <div
+                      v-if="showBrowseMenu"
+                      class="absolute top-[calc(100%+0.5rem)] left-1/2 z-20 w-56 -translate-x-1/2 overflow-hidden rounded-xl border border-(--border-color) bg-(--bg-primary) shadow-lg"
+                    >
+                      <button
+                        type="button"
+                        class="flex w-full items-center gap-2 px-4 py-3 text-left text-sm text-(--text-primary) hover:bg-(--bg-secondary)/60"
+                        @click="browseRtlFiles"
+                      >
+                        <i class="ri-file-code-line text-blue-500"></i>
+                        Select RTL files...
+                      </button>
+                      <button
+                        type="button"
+                        class="flex w-full items-center gap-2 border-t border-(--border-color)/60 px-4 py-3 text-left text-sm text-(--text-primary) hover:bg-(--bg-secondary)/60"
+                        @click="browseRtlFolder"
+                      >
+                        <i class="ri-folder-open-line text-yellow-500/80"></i>
+                        Select design folder...
+                      </button>
+                    </div>
+                  </Transition>
+                </div>
+
+                <div
+                  v-if="isScanningDirectory"
+                  class="mt-4 flex items-center justify-center gap-2 text-sm text-(--text-secondary)"
+                >
+                  <i class="ri-loader-4-line animate-spin"></i>
+                  Scanning RTL files in the selected directory...
+                </div>
+                <p v-else-if="manualFilePickError" class="mt-4 text-xs text-red-500">
+                  {{ manualFilePickError }}
+                </p>
+                <p v-else-if="directoryScanError" class="mt-4 text-xs text-red-500">
+                  {{ directoryScanError }}
+                </p>
               </div>
             </div>
-          </div>
-        </template>
-      </div>
 
-      <div class="design-files-dialog-footer">
-        <button
-          type="button"
-          class="dialog-btn dialog-btn-secondary"
-          :disabled="saving"
-          @click="handleCancel"
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          class="dialog-btn dialog-btn-primary"
-          :disabled="loading || saving || !hasChanges"
-          @click="handleSave"
-        >
-          <i v-if="saving" class="ri-loader-4-line mr-1 animate-spin"></i>
-          Save Changes
-        </button>
-      </div>
-    </div>
+            <DesignFileTransfer
+              v-if="rtlSourceDirectory && scannedRtlFiles.length > 0"
+              class="mt-6"
+              :root-path="rtlSourceDirectory"
+              :all-files="scannedRtlFiles"
+              :selected-files="directorySelectedFiles"
+              @update:selected-files="updateDirectorySelectedFiles"
+            />
 
-    <div v-if="showRunResultsConfirm" class="design-files-confirm-overlay">
-      <div class="design-files-confirm-dialog">
-        <h4 class="text-base font-semibold text-(--text-primary)">
-          Keep Current Run Results?
-        </h4>
-        <p class="mt-2 text-sm leading-relaxed text-(--text-secondary)">
-          RTL design files were updated. Do you want to keep the existing flow run results
-          and artifacts in this workspace?
-        </p>
-        <p class="mt-3 text-xs leading-relaxed text-(--text-secondary)">
-          Choosing
-          <span class="font-medium text-(--text-primary)">Clear and Reset</span> reuses
-          the same cleanup logic as ReRun: step outputs are removed and home/flow state is
-          reset.
-        </p>
-        <div class="design-files-confirm-actions">
+            <p
+              v-else-if="
+                rtlSourceDirectory && !isScanningDirectory && scannedRtlFiles.length === 0
+              "
+              class="mt-4 flex items-center gap-1 text-xs text-(--text-secondary)"
+            >
+              <i class="ri-information-line"></i>
+              No RTL files were found in the selected directory.
+            </p>
+
+            <div class="mt-6 space-y-3">
+              <div class="flex items-center justify-between">
+                <h4 class="text-sm font-semibold text-(--text-primary)">
+                  Workspace RTL Files
+                  <span
+                    class="ml-2 rounded-full bg-(--bg-secondary) px-2 py-0.5 text-xs"
+                    >{{ workingPaths.length }}</span
+                  >
+                </h4>
+              </div>
+              <p
+                v-if="workingPaths.length === 0"
+                class="px-1 text-sm text-(--text-secondary)"
+              >
+                No RTL files in this workspace yet. Browse files or a folder above to add
+                some.
+              </p>
+              <div
+                v-else
+                class="custom-scrollbar max-h-52 space-y-2 overflow-y-auto pr-1"
+              >
+                <div
+                  v-for="file in workingPaths"
+                  :key="file"
+                  class="group flex items-center justify-between rounded-xl border border-(--border-color) bg-(--bg-secondary)/30 px-4 py-3 transition-colors hover:bg-(--bg-secondary)/60"
+                >
+                  <div class="flex min-w-0 items-center gap-3">
+                    <i class="ri-file-code-line shrink-0 text-blue-500"></i>
+                    <div class="min-w-0">
+                      <p class="truncate text-sm font-medium text-(--text-primary)">
+                        {{ basename(file) }}
+                      </p>
+                      <p class="truncate text-xs text-(--text-secondary) opacity-70">
+                        {{ file }}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-(--text-secondary) opacity-0 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500"
+                    title="Remove from workspace"
+                    @click="removeWorkspaceFile(file)"
+                  >
+                    <i class="ri-delete-bin-line"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <div class="design-files-dialog-footer">
           <button
             type="button"
             class="dialog-btn dialog-btn-secondary"
-            :disabled="clearingRunResults"
-            @click="handleKeepRunResults"
+            :disabled="saving"
+            @click="handleCancel"
           >
-            Keep Results
+            Cancel
           </button>
           <button
             type="button"
-            class="dialog-btn dialog-btn-danger"
-            :disabled="clearingRunResults"
-            @click="handleClearRunResults"
+            class="dialog-btn dialog-btn-primary"
+            :disabled="loading || saving || !hasChanges"
+            @click="handleSave"
           >
-            <i v-if="clearingRunResults" class="ri-loader-4-line mr-1 animate-spin"></i>
-            Clear and Reset
+            <i v-if="saving" class="ri-loader-4-line mr-1 animate-spin"></i>
+            Save Changes
           </button>
         </div>
       </div>
-    </div>
+
+      <div v-if="showRunResultsConfirm" class="design-files-confirm-overlay">
+        <div class="design-files-confirm-dialog">
+          <h4 class="text-base font-semibold text-(--text-primary)">
+            Keep Current Run Results?
+          </h4>
+          <p class="mt-2 text-sm leading-relaxed text-(--text-secondary)">
+            RTL design files were updated. Do you want to keep the existing flow run
+            results and artifacts in this workspace?
+          </p>
+          <p class="mt-3 text-xs leading-relaxed text-(--text-secondary)">
+            Choosing
+            <span class="font-medium text-(--text-primary)">Clear and Reset</span> reuses
+            the same cleanup logic as ReRun: step outputs are removed and home/flow state
+            is reset.
+          </p>
+          <div class="design-files-confirm-actions">
+            <button
+              type="button"
+              class="dialog-btn dialog-btn-secondary"
+              :disabled="clearingRunResults"
+              @click="handleKeepRunResults"
+            >
+              Keep Results
+            </button>
+            <button
+              type="button"
+              class="dialog-btn dialog-btn-danger"
+              :disabled="clearingRunResults"
+              @click="handleClearRunResults"
+            >
+              <i v-if="clearingRunResults" class="ri-loader-4-line mr-1 animate-spin"></i>
+              Clear and Reset
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   </Transition>
 </template>

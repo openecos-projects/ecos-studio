@@ -30,7 +30,7 @@
         <button
           type="button"
           @click="handleOpenProject"
-          class="group flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-[color,background-color,border-color,transform] duration-fast ease-standard hover:-translate-y-0.5 hover:border-(--accent-color) hover:bg-(--bg-sidebar) active:translate-y-0"
+          class="group duration-fast ease-standard flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-[color,background-color,border-color,transform] hover:-translate-y-0.5 hover:border-(--accent-color) hover:bg-(--bg-sidebar) active:translate-y-0"
         >
           <div
             class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
@@ -45,7 +45,7 @@
         <button
           type="button"
           @click="openWizard"
-          class="group flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-[color,background-color,border-color,transform] duration-fast ease-standard hover:-translate-y-0.5 hover:border-(--accent-color) hover:bg-(--bg-sidebar) active:translate-y-0"
+          class="group duration-fast ease-standard flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-[color,background-color,border-color,transform] hover:-translate-y-0.5 hover:border-(--accent-color) hover:bg-(--bg-sidebar) active:translate-y-0"
         >
           <div
             class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
@@ -194,7 +194,7 @@
               <button
                 type="button"
                 @click.stop="handleRemoveRecent(project.id)"
-                class="cursor-pointer rounded-lg p-1.5 opacity-45 transition-[color,background-color,opacity] duration-fast group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-red-500/10"
+                class="duration-fast cursor-pointer rounded-lg p-1.5 opacity-45 transition-[color,background-color,opacity] group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-red-500/10"
                 title="Remove from list"
                 aria-label="Remove from list"
               >

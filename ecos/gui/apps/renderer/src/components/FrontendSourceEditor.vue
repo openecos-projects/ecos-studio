@@ -927,5 +927,4 @@ button:disabled {
 .spin {
   animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
-
 </style>

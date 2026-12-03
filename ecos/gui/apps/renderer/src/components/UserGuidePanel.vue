@@ -8,34 +8,34 @@
       :style="{ width: panelWidthStyle }"
       @click="handleContentClick"
     >
-    <div class="user-guide-panel__header">
-      <div class="user-guide-panel__title">
-        <i class="ri-book-open-line" aria-hidden="true"></i>
-        <span>User Guide</span>
+      <div class="user-guide-panel__header">
+        <div class="user-guide-panel__title">
+          <i class="ri-book-open-line" aria-hidden="true"></i>
+          <span>User Guide</span>
+        </div>
+        <button
+          type="button"
+          class="user-guide-panel__close"
+          title="Close user guide"
+          aria-label="Close user guide"
+          @click="closePanel"
+        >
+          <i class="ri-close-line" aria-hidden="true"></i>
+        </button>
       </div>
-      <button
-        type="button"
-        class="user-guide-panel__close"
-        title="Close user guide"
-        aria-label="Close user guide"
-        @click="closePanel"
-      >
-        <i class="ri-close-line" aria-hidden="true"></i>
-      </button>
-    </div>
-    <div
-      ref="contentRef"
-      class="user-guide-panel__body markdown-body selectable"
-      v-html="renderedGuide"
-    ></div>
-    <div
-      class="user-guide-panel-resize-handle"
-      title="Resize User Guide panel"
-      aria-label="Resize User Guide panel"
-      role="separator"
-      aria-orientation="vertical"
-      @pointerdown="onResizePointerDown"
-    ></div>
+      <div
+        ref="contentRef"
+        class="user-guide-panel__body markdown-body selectable"
+        v-html="renderedGuide"
+      ></div>
+      <div
+        class="user-guide-panel-resize-handle"
+        title="Resize User Guide panel"
+        aria-label="Resize User Guide panel"
+        role="separator"
+        aria-orientation="vertical"
+        @pointerdown="onResizePointerDown"
+      ></div>
     </aside>
   </Transition>
 </template>

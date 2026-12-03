@@ -24,105 +24,107 @@
         role="dialog"
         aria-label="Notifications"
       >
-      <header class="notification-header">
-        <div>
-          <p class="notification-eyebrow">Activity</p>
-          <h2>Notifications</h2>
-        </div>
-        <div class="notification-header-actions">
-          <button
-            type="button"
-            class="notification-icon-button"
-            aria-label="Mark all notifications as read"
-            title="Mark all as read"
-            :disabled="!unreadCount"
-            @click="markAllRead"
-          >
-            <i class="ri-check-double-line" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            class="notification-icon-button notification-icon-button--danger"
-            aria-label="Clear all notifications"
-            title="Clear all"
-            :disabled="!notifications.length"
-            @click="clear"
-          >
-            <i class="ri-delete-bin-6-line" aria-hidden="true" />
-          </button>
-        </div>
-      </header>
-
-      <span class="sr-only" role="status">{{ exportStatus?.message }}</span>
-
-      <div v-if="!notifications.length" class="notification-empty">
-        <i class="ri-checkbox-circle-line" aria-hidden="true" />
-        <span>No notifications</span>
-      </div>
-
-      <TransitionGroup v-else name="motion-list" tag="ul" class="notification-list">
-        <li
-          v-for="notification in notifications"
-          :key="notification.id"
-          class="notification-item"
-          :class="`notification-item--${notification.severity}`"
-          :data-unread="!notification.read"
-          @click="markRead(notification.id)"
-        >
-          <span class="notification-status" aria-hidden="true">
-            <i :class="iconFor(notification.severity)" />
-          </span>
-          <div class="notification-body selectable">
-            <div class="notification-item-heading">
-              <strong>{{ notification.title }}</strong>
-              <time :datetime="new Date(notification.createdAt).toISOString()">
-                {{ formatTime(notification.createdAt) }}
-              </time>
-            </div>
-            <p>{{ notification.message }}</p>
+        <header class="notification-header">
+          <div>
+            <p class="notification-eyebrow">Activity</p>
+            <h2>Notifications</h2>
+          </div>
+          <div class="notification-header-actions">
             <button
-              v-if="notification.agentSessionId"
               type="button"
-              class="notification-agent-action"
-              @click.stop="
-                openAgentProgress(notification.id, notification.agentSessionId)
-              "
+              class="notification-icon-button"
+              aria-label="Mark all notifications as read"
+              title="Mark all as read"
+              :disabled="!unreadCount"
+              @click="markAllRead"
             >
-              <i class="ri-sparkling-2-line" aria-hidden="true" />
-              <span>Open Agent Progress</span>
+              <i class="ri-check-double-line" aria-hidden="true" />
             </button>
-            <details
-              v-if="notification.detail || notification.logFile"
-              class="notification-detail"
+            <button
+              type="button"
+              class="notification-icon-button notification-icon-button--danger"
+              aria-label="Clear all notifications"
+              title="Clear all"
+              :disabled="!notifications.length"
+              @click="clear"
             >
-              <summary>View details</summary>
-              <pre v-if="notification.detail">{{ notification.detail }}</pre>
-              <code v-if="notification.logFile">Log: {{ notification.logFile }}</code>
+              <i class="ri-delete-bin-6-line" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        <span class="sr-only" role="status">{{ exportStatus?.message }}</span>
+
+        <div v-if="!notifications.length" class="notification-empty">
+          <i class="ri-checkbox-circle-line" aria-hidden="true" />
+          <span>No notifications</span>
+        </div>
+
+        <TransitionGroup v-else name="motion-list" tag="ul" class="notification-list">
+          <li
+            v-for="notification in notifications"
+            :key="notification.id"
+            class="notification-item"
+            :class="`notification-item--${notification.severity}`"
+            :data-unread="!notification.read"
+            @click="markRead(notification.id)"
+          >
+            <span class="notification-status" aria-hidden="true">
+              <i :class="iconFor(notification.severity)" />
+            </span>
+            <div class="notification-body selectable">
+              <div class="notification-item-heading">
+                <strong>{{ notification.title }}</strong>
+                <time :datetime="new Date(notification.createdAt).toISOString()">
+                  {{ formatTime(notification.createdAt) }}
+                </time>
+              </div>
+              <p>{{ notification.message }}</p>
               <button
-                v-if="notification.diagnostics"
+                v-if="notification.agentSessionId"
                 type="button"
                 class="notification-agent-action"
-                :disabled="Boolean(exporting)"
-                @click.stop="exportDiagnostics(notification.id, notification.diagnostics)"
+                @click.stop="
+                  openAgentProgress(notification.id, notification.agentSessionId)
+                "
               >
-                Save run diagnostics
+                <i class="ri-sparkling-2-line" aria-hidden="true" />
+                <span>Open Agent Progress</span>
               </button>
-              <p v-if="exportStatus?.id === notification.id">
-                {{ exportStatus.message }}
-              </p>
-            </details>
-          </div>
-          <button
-            type="button"
-            class="notification-icon-button notification-dismiss"
-            aria-label="Dismiss notification"
-            title="Dismiss"
-            @click.stop="remove(notification.id)"
-          >
-            <i class="ri-close-line" aria-hidden="true" />
-          </button>
-        </li>
-      </TransitionGroup>
+              <details
+                v-if="notification.detail || notification.logFile"
+                class="notification-detail"
+              >
+                <summary>View details</summary>
+                <pre v-if="notification.detail">{{ notification.detail }}</pre>
+                <code v-if="notification.logFile">Log: {{ notification.logFile }}</code>
+                <button
+                  v-if="notification.diagnostics"
+                  type="button"
+                  class="notification-agent-action"
+                  :disabled="Boolean(exporting)"
+                  @click.stop="
+                    exportDiagnostics(notification.id, notification.diagnostics)
+                  "
+                >
+                  Save run diagnostics
+                </button>
+                <p v-if="exportStatus?.id === notification.id">
+                  {{ exportStatus.message }}
+                </p>
+              </details>
+            </div>
+            <button
+              type="button"
+              class="notification-icon-button notification-dismiss"
+              aria-label="Dismiss notification"
+              title="Dismiss"
+              @click.stop="remove(notification.id)"
+            >
+              <i class="ri-close-line" aria-hidden="true" />
+            </button>
+          </li>
+        </TransitionGroup>
       </section>
     </Transition>
   </div>

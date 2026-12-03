@@ -10,7 +10,9 @@
         <Transition name="motion-icon" mode="out-in">
           <i
             :key="status.phase"
-            :class="status.phase === 'started' ? 'ri-checkbox-circle-line' : 'ri-cpu-line'"
+            :class="
+              status.phase === 'started' ? 'ri-checkbox-circle-line' : 'ri-cpu-line'
+            "
             aria-hidden="true"
           />
         </Transition>

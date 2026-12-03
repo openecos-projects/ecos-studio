@@ -212,5 +212,4 @@ async function rebuild(): Promise<void> {
 .snapshot-recovery-spinner {
   animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
-
 </style>

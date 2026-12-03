@@ -22,26 +22,26 @@
           role="dialog"
           aria-label="Close status"
         >
-        <header class="shutdown-status-header">
-          <strong>Closing ECOS Studio</strong>
-          <span role="status" aria-live="polite">{{ blockerLabel }}</span>
-        </header>
-        <p v-if="shutdownStatus.issue" class="shutdown-status-issue">
-          {{ shutdownStatus.issue }}
-        </p>
-        <button type="button" class="shutdown-view-tasks" @click="openBackgroundTasks">
-          <i class="ri-progress-3-line" aria-hidden="true"></i>
-          <span>View Background Tasks</span>
-        </button>
-        <div v-if="shutdownStatus.state !== 'forcing'" class="shutdown-status-actions">
-          <button type="button" class="shutdown-keep-open" @click="keepAppOpen">
-            Keep App Open
+          <header class="shutdown-status-header">
+            <strong>Closing ECOS Studio</strong>
+            <span role="status" aria-live="polite">{{ blockerLabel }}</span>
+          </header>
+          <p v-if="shutdownStatus.issue" class="shutdown-status-issue">
+            {{ shutdownStatus.issue }}
+          </p>
+          <button type="button" class="shutdown-view-tasks" @click="openBackgroundTasks">
+            <i class="ri-progress-3-line" aria-hidden="true"></i>
+            <span>View Background Tasks</span>
           </button>
-          <button type="button" class="shutdown-force" @click="reviewShutdownOptions">
-            Force Quit...
-          </button>
-        </div>
-      </section>
+          <div v-if="shutdownStatus.state !== 'forcing'" class="shutdown-status-actions">
+            <button type="button" class="shutdown-keep-open" @click="keepAppOpen">
+              Keep App Open
+            </button>
+            <button type="button" class="shutdown-force" @click="reviewShutdownOptions">
+              Force Quit...
+            </button>
+          </div>
+        </section>
       </Transition>
     </div>
   </Transition>

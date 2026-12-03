@@ -30,7 +30,7 @@
           <button
             type="button"
             @click="navigateToFE"
-            class="group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-[color,background-color,border-color,transform] duration-fast ease-standard hover:-translate-y-0.5 hover:border-(--accent-color) active:translate-y-0"
+            class="group duration-fast ease-standard flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-[color,background-color,border-color,transform] hover:-translate-y-0.5 hover:border-(--accent-color) active:translate-y-0"
           >
             <div
               class="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-(--bg-primary)"
@@ -50,7 +50,7 @@
           <button
             type="button"
             @click="navigateToECC"
-            class="group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-[color,background-color,border-color,transform] duration-fast ease-standard hover:-translate-y-0.5 hover:border-(--accent-color) active:translate-y-0"
+            class="group duration-fast ease-standard flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-[color,background-color,border-color,transform] hover:-translate-y-0.5 hover:border-(--accent-color) active:translate-y-0"
           >
             <div
               class="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
