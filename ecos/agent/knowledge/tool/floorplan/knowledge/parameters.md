@@ -115,6 +115,33 @@
 
 **Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
 
+<a id="parameter.floorplan.io_placer_io_cell_auto_resize_enable"></a>
+## parameter.floorplan.io_placer_io_cell_auto_resize_enable
+
+**Meaning:** The `io_placer.io_cell.auto_resize.enable` configuration field for Floorplan.
+
+**Role:** It is parsed by the underlying stage tool and has effect only when that tool consumes the field.
+
+**Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
+
+<a id="parameter.floorplan.io_placer_io_cell_definition_file_path"></a>
+## parameter.floorplan.io_placer_io_cell_definition_file_path
+
+**Meaning:** The `io_placer.io_cell.definition_file_path` configuration field for Floorplan.
+
+**Role:** It is parsed by the underlying stage tool and has effect only when that tool consumes the field.
+
+**Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
+
+<a id="parameter.floorplan.io_placer_io_cell_power_target_group_spacing"></a>
+## parameter.floorplan.io_placer_io_cell_power_target_group_spacing
+
+**Meaning:** The `io_placer.io_cell.power.target_group_spacing` configuration field for Floorplan.
+
+**Role:** It is parsed by the underlying stage tool and has effect only when that tool consumes the field.
+
+**Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
+
 <a id="parameter.floorplan.io_placer_io_layer_list"></a>
 ## parameter.floorplan.io_placer_io_layer_list
 
@@ -169,12 +196,39 @@
 
 **Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
 
+<a id="parameter.floorplan.pdn_generator_core_ground_net"></a>
+## parameter.floorplan.pdn_generator_core_ground_net
+
+**Meaning:** The `pdn_generator.core_ground_net` configuration field for Floorplan.
+
+**Role:** It is parsed by the underlying stage tool and has effect only when that tool consumes the field.
+
+**Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
+
+<a id="parameter.floorplan.pdn_generator_core_power_net"></a>
+## parameter.floorplan.pdn_generator_core_power_net
+
+**Meaning:** The `pdn_generator.core_power_net` configuration field for Floorplan.
+
+**Role:** It is parsed by the underlying stage tool and has effect only when that tool consumes the field.
+
+**Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
+
 <a id="parameter.floorplan.pdn_generator_global_connect"></a>
 ## parameter.floorplan.pdn_generator_global_connect
 
 **Meaning:** The global power/ground connection rules.
 
 **Role:** It maps instance pins to named power and ground nets before PDN construction.
+
+**Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
+
+<a id="parameter.floorplan.pdn_generator_io_core_connect_enable"></a>
+## parameter.floorplan.pdn_generator_io_core_connect_enable
+
+**Meaning:** The `pdn_generator.io_core_connect.enable` configuration field for Floorplan.
+
+**Role:** It is parsed by the underlying stage tool and has effect only when that tool consumes the field.
 
 **Source evidence:** **ecc.runner**, **ecc.module**, **config.floorplan**
 
