@@ -189,20 +189,23 @@ above.
 
 ECC renamed its persisted step names and directory stems in
 `feat(runtime)!: add step workers (#380)` (2026-11-19). The GUI tolerates both
-spellings through `normalizeFlowStepName`; the following still assume the
-pre-rename spellings or literal directory names and must move to the §1 table
-and ledger-resolved directories:
+spellings through `normalizeFlowStepName`, and the Python agent translates at
+the ECC boundary (`ecc_contracts.persisted_step_name`) and reads `home/flow.json`
+under either spelling (`matches_flow_step_name`). Still to migrate:
 
-- `agent/src/ecos_agent/ecc_contracts.py` `ECCStepName` values are the RPC
-  stage ids; every call that names a step to ECC (`candidate.rerun`
-  `targetStep`/`endStep`, flow.json matching) must translate to the ECC
-  persisted name.
-- `agent/src/ecos_agent/optimization/observations.py` `_STAGE_DIRECTORIES`
-  and `_require_successful_stage` compare exact names and literal directories.
+- Step-directory stems: the readers in
+  `agent/src/ecos_agent/optimization/observations.py`,
+  `optimization/parameter_config.py` and `optimization/geometry.py` address
+  step directories by their pre-rename stems (`Synthesis_yosys`, `sta_ecc`,
+  ...). They must resolve each step's directory through its `home/flow.json`
+  record instead (§2); today they work on trees that carry the old stems.
 - `gui/packages/shared/src/utils/projectManagementSummary.ts` path literals.
 - `gui/packages/shared/src/contracts/eccRuntime.ts`
   `EccRuntimeProtocolPayload.type` union lists `operation.changed`,
   `execution.progress`, `workspace.committed`, `artifact.changed`, which the
   runtime does not emit; §5 lists the emitted types.
+- The TS RPC clients send GUI stage ids in `candidate.rerun`
+  `targetStep`/`endStep`; they must send ECC persisted names like the Python
+  adapter does.
 - e2e fixtures (`e2e/agent-home-options.e2e.ts`, agent test fixtures) build
   pre-rename trees; they follow the readers.

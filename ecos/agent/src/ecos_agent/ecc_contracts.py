@@ -45,6 +45,55 @@ class ECCStepName(StrEnum):
     HARDEN = "Harden"
 
 
+#: The names ECC persists for these stage ids (`ecc/chipcompiler/data/types.py`),
+#: pinned by `ecos/agent/docs/ecc-agent-rpc.md`. ECC renamed its persisted step
+#: names in `feat(runtime)!: add step workers` (#380); the stage ids above are
+#: the spellings ECOS speaks internally, so every call that names a step to
+#: ECC and every read of `home/flow.json` goes through the helpers below
+#: instead of comparing one spelling.
+ECC_PERSISTED_STEP_NAMES: dict[str, str] = {
+    ECCStepName.SYNTHESIS.value: "synthesis",
+    ECCStepName.LEC.value: "lec",
+    ECCStepName.PRE_FLOORPLAN.value: "pre_floorplan",
+    ECCStepName.MACRO_PLACEMENT.value: "macro_placement",
+    ECCStepName.POST_FLOORPLAN.value: "post_floorplan",
+    ECCStepName.PREPLACE.value: "preplace",
+    ECCStepName.PLACEMENT.value: "placement",
+    ECCStepName.DIFF_SIZING.value: "diff_sizing",
+    ECCStepName.CTS.value: "cts",
+    ECCStepName.LEGALIZATION.value: "legalization",
+    ECCStepName.TIMING_OPT.value: "timing_optimization",
+    ECCStepName.ROUTING.value: "routing",
+    ECCStepName.FILLER.value: "filler",
+    ECCStepName.LVS.value: "lvs",
+    ECCStepName.DRC.value: "drc",
+    ECCStepName.ANTENNA_CHECK.value: "antenna_check",
+    ECCStepName.POST_ROUTE_LEC.value: "post_route_lec",
+    ECCStepName.RCX.value: "rcx",
+    ECCStepName.STA.value: "sta",
+    ECCStepName.POWER_ANALYSIS.value: "power_analysis",
+    ECCStepName.EMIR.value: "emir",
+    ECCStepName.HARDEN.value: "harden",
+    # The shared floorplan configuration key: an RPC candidate target that is
+    # not a flow step.
+    "Floorplan": "floorplan",
+}
+
+
+def persisted_step_name(stage: str) -> str:
+    """The step name ECC persists for an RPC-level stage id.
+
+    Unpinned names (``lec@synthesis``) pass through unchanged: they are
+    already ECC names.
+    """
+    return ECC_PERSISTED_STEP_NAMES.get(stage, stage)
+
+
+def matches_flow_step_name(name: object, stage: str) -> bool:
+    """Whether a ``home/flow.json`` step name is *stage* under either spelling."""
+    return isinstance(name, str) and name in (stage, persisted_step_name(stage))
+
+
 _KNOB_ID = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 _UNSAFE_VALUE = re.compile(r"[\x00-\x1f`]|(?:\.\.)|[;&|]|\$\(")
 ParameterPatchScalar = StrictBool | StrictInt | StrictFloat | StrictStr
