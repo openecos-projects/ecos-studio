@@ -1,3 +1,4 @@
+import type { DesktopAgentWorkspaceRerunParameterPatch } from '@ecos-studio/shared'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   clearWorkspaceParameterCatalogCache,
@@ -8,6 +9,60 @@ import {
   readAgentWorkspaceParameterValues,
   resolveAgentWorkspaceKnobs,
 } from './agentWorkspaceParameterUpdates'
+
+const CTS_PATCH: DesktopAgentWorkspaceRerunParameterPatch[] = [
+  { knob_id: 'cts.skew_bound', value: 0.08 },
+  { knob_id: 'cts.max_buf_tran', value: 0.12 },
+  { knob_id: 'cts.root_input_slew', value: 0.05 },
+  { knob_id: 'cts.max_sink_tran', value: 0.15 },
+  { knob_id: 'cts.max_cap', value: 0.2 },
+  { knob_id: 'cts.max_fanout', value: 16 },
+  { knob_id: 'cts.routing_layer', value: [2, 4] },
+  { knob_id: 'cts.buffer_type', value: ['BUF_X1', 'BUF_X2'] },
+]
+const CTS_PARAMETERS = {
+  'cts.skew_bound': '0.08',
+  'cts.max_buf_tran': '0.12',
+  'cts.root_input_slew': '0.05',
+  'cts.max_sink_tran': '0.15',
+  'cts.max_cap': '0.2',
+  'cts.max_fanout': 16,
+  'cts.routing_layer': [2, 4],
+  'cts.buffer_type': ['BUF_X1', 'BUF_X2'],
+}
+
+// CTS entries with knob ids from the current ECC workspace_spec.describe catalog.
+const CTS_CATALOG_DISCOVERY = {
+  parameterCatalog: [
+    {
+      id: 'cts.max_fanout',
+      type: 'int',
+      range: [1, 200],
+      display_key: 'max_fanout',
+      knob_id: 'cts.max_fanout',
+    },
+    { id: 'cts.skew_bound', type: 'str', knob_id: 'cts.skew_bound' },
+    { id: 'cts.max_buf_tran', type: 'str', knob_id: 'cts.max_buf_tran' },
+    { id: 'cts.root_input_slew', type: 'str', knob_id: 'cts.root_input_slew' },
+    { id: 'cts.max_sink_tran', type: 'str', knob_id: 'cts.max_sink_tran' },
+    { id: 'cts.max_cap', type: 'str', knob_id: 'cts.max_cap' },
+    { id: 'cts.routing_layer', type: 'list[int]', knob_id: 'cts.routing_layer' },
+    { id: 'cts.buffer_type', type: 'list[str]', knob_id: 'cts.buffer_type' },
+  ],
+}
+
+const RETIRED_CTS_PATCH: DesktopAgentWorkspaceRerunParameterPatch[] = [
+  { knob_id: 'cts.wirelength_unit_um', value: 0.5 },
+  { knob_id: 'cts.wirelength_iterations', value: 4 },
+  { knob_id: 'cts.slew_steps', value: 4 },
+  { knob_id: 'cts.cap_steps', value: 4 },
+  { knob_id: 'cts.char_buf_redundancy_pct', value: 0.1 },
+  { knob_id: 'cts.force_branch_buffer', value: true },
+  { knob_id: 'cts.htree_depth_explore_window', value: 2 },
+  { knob_id: 'cts.htree_topology_tolerance', value: 0.1 },
+  { knob_id: 'cts.enable_analytical_htree', value: true },
+  { knob_id: 'cts.enable_sink_clustering', value: true },
+]
 
 const CATALOG_DISCOVERY = {
   parameterCatalog: [
@@ -51,6 +106,13 @@ afterEach(() => {
 })
 
 describe('Agent Workspace parameter mapping', () => {
+  it('shapes the common CTS knobs from the cold-cache fallback', () => {
+    expect(deriveAgentWorkspaceParameterUpdates(CTS_PATCH)).toEqual({
+      workspace_parameters: CTS_PARAMETERS,
+      step_configurations: [],
+    })
+  })
+
   it('reads logical values only from ECC canonical domain projections', () => {
     const values = readAgentWorkspaceParameterValues(
       {
@@ -119,7 +181,234 @@ describe('Agent Workspace parameter mapping', () => {
   })
 })
 
-describe('catalog-driven Agent Workspace knob table', () => {
+// This suite covers ECC workspace parameter projection. The static rerun
+// allowlists in workspaceRerun.ts and ecos/agent intentionally exclude the ten retired CTS knobs.
+describe('catalog-driven Agent Workspace parameter mapping', () => {
+  it.each([
+    { name: 'a cold cache', catalog: null },
+    { name: 'the current CTS catalog', catalog: CTS_CATALOG_DISCOVERY },
+  ])('enforces the CTS max fanout bound with $name', ({ catalog }) => {
+    clearWorkspaceParameterCatalogCache()
+    if (catalog) rememberWorkspaceParameterCatalog(catalog)
+
+    expect(
+      deriveAgentWorkspaceParameterUpdates([{ knob_id: 'cts.max_fanout', value: 200 }]),
+    ).toEqual({
+      workspace_parameters: { 'cts.max_fanout': 200 },
+      step_configurations: [],
+    })
+    expect(
+      deriveAgentWorkspaceParameterUpdates([{ knob_id: 'cts.max_fanout', value: 201 }]),
+    ).toBeNull()
+  })
+
+  it.each([
+    { name: 'wider', range: [0.05, 1.0], accepted: 0.95, rejected: [0.98, 0.08] },
+    { name: 'tighter', range: [0.2, 0.8], accepted: 0.8, rejected: [0.85, 0.15] },
+  ])(
+    'intersects the Studio density range with a $name catalog range',
+    ({ range, accepted, rejected }) => {
+      const knob_id = 'place.target_density'
+      rememberWorkspaceParameterCatalog({
+        parameterCatalog: [
+          { id: knob_id, knob_id, type: 'number', appliesTo: 'placement', range },
+        ],
+      })
+
+      expect(
+        deriveAgentWorkspaceParameterUpdates([{ knob_id, value: accepted }]),
+      ).toEqual({
+        workspace_parameters: { [`placement:${knob_id}`]: accepted },
+        step_configurations: [],
+      })
+      for (const value of rejected) {
+        expect(deriveAgentWorkspaceParameterUpdates([{ knob_id, value }])).toBeNull()
+      }
+    },
+  )
+
+  it.each([
+    ['place.num_threads', 'place.num_threads', [0, 64], [1, 64], [1, 64], [0, 65]],
+    [
+      'place.density_weight',
+      'place.density_weight',
+      [-1, 1],
+      [0, 1],
+      [0, 1],
+      [-0.5, 1.5],
+    ],
+    [
+      'place.cell_padding_x',
+      'place.cell_padding_x',
+      [-5, 10],
+      [0, 10],
+      [0, 10],
+      [-1, 11],
+    ],
+    [
+      'design.frequency_max',
+      'design.frequency_mhz',
+      [-10, 5000],
+      [0, 5000],
+      [1, 5000],
+      [-1, 0, 5001],
+    ],
+  ] as const)(
+    'preserves the built-in minimum and catalog maximum for %s',
+    (knob_id, id, range, effectiveRange, accepted, rejected) => {
+      const step = id.startsWith('place.') ? 'placement' : 'synthesis'
+      rememberWorkspaceParameterCatalog({
+        parameterCatalog: [{ id, knob_id, range, appliesTo: step }],
+      })
+      const parameter = step === 'placement' ? `placement:${id}` : id
+
+      expect(resolveAgentWorkspaceKnobs()[knob_id].range).toEqual(effectiveRange)
+      for (const value of accepted) {
+        expect(deriveAgentWorkspaceParameterUpdates([{ knob_id, value }])).toEqual({
+          workspace_parameters: { [parameter]: value },
+          step_configurations: [],
+        })
+      }
+      for (const value of rejected) {
+        expect(deriveAgentWorkspaceParameterUpdates([{ knob_id, value }])).toBeNull()
+      }
+    },
+  )
+
+  it('enforces a tighter catalog range for CTS max fanout', () => {
+    rememberWorkspaceParameterCatalog({
+      parameterCatalog: [
+        { id: 'cts.max_fanout', knob_id: 'cts.max_fanout', type: 'int', range: [1, 64] },
+      ],
+    })
+
+    expect(
+      deriveAgentWorkspaceParameterUpdates([{ knob_id: 'cts.max_fanout', value: 64 }]),
+    ).toEqual({
+      workspace_parameters: { 'cts.max_fanout': 64 },
+      step_configurations: [],
+    })
+    expect(
+      deriveAgentWorkspaceParameterUpdates([{ knob_id: 'cts.max_fanout', value: 65 }]),
+    ).toBeNull()
+  })
+
+  it('rejects values when the Studio and catalog ranges are disjoint', () => {
+    const knob_id = 'cts.max_fanout'
+    rememberWorkspaceParameterCatalog({
+      parameterCatalog: [{ id: knob_id, knob_id, type: 'int', range: [201, 250] }],
+    })
+
+    expect(deriveAgentWorkspaceParameterUpdates([{ knob_id, value: 200 }])).toBeNull()
+    expect(deriveAgentWorkspaceParameterUpdates([{ knob_id, value: 201 }])).toBeNull()
+  })
+
+  it('projects all eight CTS workspace knobs advertised by the current catalog', () => {
+    rememberWorkspaceParameterCatalog(CTS_CATALOG_DISCOVERY)
+
+    expect(Object.keys(resolveAgentWorkspaceKnobs()).sort()).toEqual(
+      CTS_PATCH.map(({ knob_id }) => knob_id).sort(),
+    )
+    expect(readAgentWorkspaceParameterValues(CTS_PARAMETERS, {})).toEqual(
+      Object.fromEntries(CTS_PATCH.map(({ knob_id, value }) => [knob_id, value])),
+    )
+    expect(deriveAgentWorkspaceParameterUpdates(CTS_PATCH)).toEqual({
+      workspace_parameters: CTS_PARAMETERS,
+      step_configurations: [],
+    })
+    expect(
+      deriveAgentWorkspaceParameterUpdates([{ knob_id: 'cts.skew_bound', value: 1.01 }]),
+    ).toBeNull()
+  })
+
+  it('preserves value shaping for retired CTS knobs explicitly advertised by a runtime', () => {
+    rememberWorkspaceParameterCatalog({
+      parameterCatalog: [
+        // These numeric-string entries use the types emitted by ECC d3d15f2b.
+        {
+          id: 'cts.wirelength_iterations',
+          knob_id: 'cts.wirelength_iterations',
+          type: 'str',
+        },
+        { id: 'cts.slew_steps', knob_id: 'cts.slew_steps', type: 'str' },
+        { id: 'cts.cap_steps', knob_id: 'cts.cap_steps', type: 'str' },
+        {
+          id: 'cts.enable_analytical_htree',
+          knob_id: 'cts.enable_analytical_htree',
+          type: 'bool',
+        },
+      ],
+    })
+
+    expect(Object.keys(resolveAgentWorkspaceKnobs()).sort()).toEqual([
+      'cts.cap_steps',
+      'cts.enable_analytical_htree',
+      'cts.slew_steps',
+      'cts.wirelength_iterations',
+    ])
+    expect(
+      readAgentWorkspaceParameterValues(
+        {
+          'cts.wirelength_iterations': '3',
+          'cts.slew_steps': '10',
+          'cts.cap_steps': '10',
+          'cts.enable_analytical_htree': 1,
+        },
+        {},
+      ),
+    ).toEqual({
+      'cts.wirelength_iterations': 3,
+      'cts.slew_steps': 10,
+      'cts.cap_steps': 10,
+      'cts.enable_analytical_htree': true,
+    })
+    expect(
+      deriveAgentWorkspaceParameterUpdates([
+        { knob_id: 'cts.wirelength_iterations', value: 4 },
+        { knob_id: 'cts.slew_steps', value: 8 },
+        { knob_id: 'cts.cap_steps', value: 12 },
+        { knob_id: 'cts.enable_analytical_htree', value: true },
+      ]),
+    ).toEqual({
+      workspace_parameters: {
+        'cts.wirelength_iterations': '4',
+        'cts.slew_steps': '8',
+        'cts.cap_steps': '12',
+        'cts.enable_analytical_htree': 1,
+      },
+      step_configurations: [],
+    })
+    for (const knob_id of [
+      'cts.wirelength_iterations',
+      'cts.slew_steps',
+      'cts.cap_steps',
+    ]) {
+      for (const value of [4.5, 0, '4']) {
+        expect(deriveAgentWorkspaceParameterUpdates([{ knob_id, value }])).toBeNull()
+      }
+    }
+  })
+
+  it.each([
+    { name: 'a cold cache', catalog: null },
+    {
+      name: 'a catalog without knob ids',
+      catalog: {
+        parameterCatalog: [{ id: 'cts.wirelength_iterations', type: 'str' }],
+      },
+    },
+    { name: 'the current catalog', catalog: CTS_CATALOG_DISCOVERY },
+  ])('excludes all retired CTS knobs with $name', ({ catalog }) => {
+    clearWorkspaceParameterCatalogCache()
+    if (catalog) rememberWorkspaceParameterCatalog(catalog)
+
+    const knobs = resolveAgentWorkspaceKnobs()
+    for (const patch of RETIRED_CTS_PATCH) {
+      expect(knobs).not.toHaveProperty([patch.knob_id])
+      expect(deriveAgentWorkspaceParameterUpdates([patch])).toBeNull()
+    }
+  })
+
   it('whitelists catalog knob ids and maps them to the catalog spec keys', () => {
     rememberWorkspaceParameterCatalog(CATALOG_DISCOVERY)
     const knobs = resolveAgentWorkspaceKnobs()

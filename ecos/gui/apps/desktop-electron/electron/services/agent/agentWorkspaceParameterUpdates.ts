@@ -71,7 +71,7 @@ const builtinKnobs: Record<string, Knob> = {
     ...workspace('place.routability_opt_flag', 'boolean'),
     transform: (value) => (value ? 1 : 0),
   },
-  'cts.max_fanout': workspace('cts.max_fanout', 'integer'),
+  'cts.max_fanout': workspace('cts.max_fanout', 'integer', [1, 200]),
   'route.bottom_layer': workspace('route.bottom_layer', 'string'),
   'route.top_layer': workspace('route.top_layer', 'string'),
   'place.density_weight': workspace('place.density_weight', 'number'),
@@ -82,9 +82,6 @@ const builtinKnobs: Record<string, Knob> = {
   'cts.root_input_slew': numericString('cts.root_input_slew', 'number'),
   'cts.max_sink_tran': numericString('cts.max_sink_tran', 'number'),
   'cts.max_cap': numericString('cts.max_cap', 'number'),
-  'cts.wirelength_iterations': numericString('cts.wirelength_iterations', 'integer'),
-  'cts.slew_steps': numericString('cts.slew_steps', 'integer'),
-  'cts.cap_steps': numericString('cts.cap_steps', 'integer'),
   'cts.routing_layer': workspace('cts.routing_layer', 'int-list'),
   'cts.buffer_type': workspace('cts.buffer_type', 'str-list'),
   'route.thread_number': numericString('route.RT.-thread_number', 'integer'),
@@ -92,6 +89,14 @@ const builtinKnobs: Record<string, Knob> = {
     ...workspace('route.RT.-enable_timing', 'boolean'),
     transform: (value) => (value ? '1' : '0'),
   },
+}
+
+// Older ECC catalogs can advertise these numeric-string parameters as str.
+// Preserve their integer shaping when the runtime explicitly lists their knob ids.
+const legacyCatalogKnobShaping: Record<string, Knob> = {
+  'cts.wirelength_iterations': numericString('cts.wirelength_iterations', 'integer'),
+  'cts.slew_steps': numericString('cts.slew_steps', 'integer'),
+  'cts.cap_steps': numericString('cts.cap_steps', 'integer'),
 }
 
 function catalogValueKind(type: unknown): ValueKind | null {
@@ -133,13 +138,26 @@ function catalogRange(
   return [min, max]
 }
 
+function intersectKnownRange(known: Knob, entryRange: Knob['range']): Knob['range'] {
+  if (!entryRange) return known.range
+  const baseRange =
+    known.range ??
+    (known.kind === 'integer'
+      ? [1, Infinity]
+      : known.kind === 'number' || known.kind === 'positive'
+        ? [0, Infinity]
+        : undefined)
+  if (!baseRange) return entryRange
+  return [Math.max(baseRange[0], entryRange[0]), Math.min(baseRange[1], entryRange[1])]
+}
+
 function knobFromCatalogEntry(
   knobId: string,
   entry: WorkspaceParameterCatalogEntry,
 ): Knob | null {
   const specKey = typeof entry.id === 'string' ? entry.id : ''
   if (!specKey) return null
-  const builtin = builtinKnobs[knobId]
+  const known = builtinKnobs[knobId] ?? legacyCatalogKnobShaping[knobId]
   const applies = entry.appliesTo ?? entry.applies
   const applicableSteps =
     typeof applies === 'string'
@@ -152,13 +170,13 @@ function knobFromCatalogEntry(
       : []
   const scoped = specKey.startsWith('place.')
   const step = scoped && applicableSteps.length === 1 ? applicableSteps[0] : undefined
-  if (builtin)
+  if (known)
     return {
-      ...builtin,
+      ...known,
       parameter: specKey,
       step,
       applicableSteps,
-      range: catalogRange(entry),
+      range: intersectKnownRange(known, catalogRange(entry)),
     }
   const kind = catalogValueKind(entry.type)
   if (!kind) return null
@@ -174,8 +192,9 @@ function knobFromCatalogEntry(
 /**
  * Resolve the Agent knob table. When the cached ECC parameter catalog
  * carries knob_id fields, the catalog is authoritative for the whitelist and
- * the knob -> spec-key mapping; known knobs keep their built-in value
- * shaping, and catalog-only knobs are validated from the catalog type/range.
+ * the knob -> spec-key mapping. Known knobs keep their built-in kinds and
+ * transforms and intersect their bounds with any catalog range. Other knobs use the
+ * catalog type and range.
  * When the catalog has no knob_id fields (old ECC) or the cache is cold,
  * fall back to the built-in table.
  */

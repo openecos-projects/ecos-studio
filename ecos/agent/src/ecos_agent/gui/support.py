@@ -5,13 +5,20 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from decimal import Context, Decimal
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from ecos_agent.codex.provider import CodexProviderError, create_required_codex_provider
 from ecos_agent.gui.contracts import GuiChatResponseProposal
 from ecos_agent.knowledge.contracts import SourceSearchProposal, StageRoutingProposal
-from ecos_agent.workspace.contracts import GUI_WORKSPACE_FLOW_STEPS, GuiWorkspaceSetupProposal
+from ecos_agent.workspace.contracts import (
+    CTS_MAX_FANOUT_MAX,
+    CTS_MAX_FANOUT_MIN,
+    CTS_MAX_FANOUT_RULE,
+    GUI_WORKSPACE_FLOW_STEPS,
+    GuiWorkspaceSetupProposal,
+)
 from ecos_agent.gui.messages import (
     confirmation_menu,
     default_value_prompt,
@@ -19,6 +26,7 @@ from ecos_agent.gui.messages import (
     flow_end_prompt,
     home_ready_prompt,
     home_ready_choice,
+    max_fanout_prompt,
     number_prompt,
     operation_choice,
     operation_prompt,
@@ -55,7 +63,12 @@ from ecos_agent.workspace.setup import (
 
 # Allow paths after whitespace or common separators such as ':' / fullwidth '：'.
 _EXPLICIT_PATH_TOKEN = re.compile(r"(?:(?<!\S)|(?<=[:：=]))(?:~|/|\.?\.?/)\S+")
-_NUMBER_TOKEN = re.compile(r"(?<![0-9.])(\d+(?:\.\d+)?)(?![0-9.])")
+_NUMBER_LITERAL = r"[+-]?(?:\d+(?:,\d{3})*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_NUMBER_TOKEN = re.compile(rf"(?<![0-9.])({_NUMBER_LITERAL})(?![0-9.])")
+_FANOUT_TARGET = re.compile(
+    rf"(?i)(?:fanout|扇出)\s*(?:\([^)]*\)\s*)?(?:(?:from\b|从)?\s*{_NUMBER_LITERAL}\s*)?"
+    rf"(?:\bto\b|=|改为|设为|改成|为|到)\s*{_NUMBER_TOKEN.pattern}"
+)
 _WORKSPACE_NAME_TOKEN = re.compile(r"\b(ws_\d{1,8})\b", re.IGNORECASE)
 _SPEC_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _WORKSPACE_CREATE_RESULT_PREFIX = "workspace_create_result:"
@@ -70,8 +83,8 @@ _PATH_FIELD_HINTS: tuple[tuple[tuple[str, ...], str, str], ...] = (
     (("sdc", "约束"), "sdc_path", "sdc"),
 )
 _NUMBER_FIELD_HINTS: tuple[tuple[tuple[str, ...], str, float, float], ...] = (
+    (("fanout", "扇出"), "max_fanout", CTS_MAX_FANOUT_MIN, CTS_MAX_FANOUT_MAX),
     (("frequency", "频率", "mhz"), "frequency_mhz", 1.0, 10_000.0),
-    (("fanout", "扇出"), "max_fanout", 1.0, 1_000_000.0),
     (("utilization", "utilitization", "利用率"), "utilitization", 0.01, 1.0),
     (("density", "密度"), "target_density", 0.01, 1.0),
     (("overflow", "溢出"), "target_overflow", 0.0, 1.0),
@@ -342,20 +355,31 @@ def _deterministic_path_field_updates(text: str, message: str) -> dict[str, str]
     return by_field
 
 
-def _deterministic_number_field_updates(text: str, message: str) -> dict[str, float] | None:
+def _deterministic_number_field_updates(text: str, message: str) -> dict[str, float | int] | None:
     """Return number updates, or None when a number is ambiguous across fields."""
-    numbers = [float(match.group(1)) for match in _NUMBER_TOKEN.finditer(message)]
-    if not numbers:
+    tokens = _NUMBER_TOKEN.findall(message)
+    if not tokens:
         return {}
-    updates: dict[str, float] = {}
+    updates: dict[str, float | int] = {}
     claimed_values: set[float] = set()
+    numbers = [float(token.replace(",", "")) for token in tokens]
     for hints, field, lower, upper in _NUMBER_FIELD_HINTS:
         if not any(_message_has_hint(text, hint) for hint in hints):
             continue
-        candidates = [value for value in numbers if lower <= value <= upper]
-        if len(candidates) != 1:
-            return None
-        value = candidates[0]
+        if field == "max_fanout":
+            target = _FANOUT_TARGET.search(message)
+            if target is None and len(tokens) != 1:
+                return None
+            token = target.group(1) if target else tokens[0]
+            fanout = Decimal(token.replace(",", ""), context=Context(traps=[]))
+            if not fanout.is_finite() or not lower <= fanout <= upper or fanout != fanout.to_integral_value():
+                raise ValueError(CTS_MAX_FANOUT_RULE)
+            value = int(fanout)
+        else:
+            candidates = [number for number in numbers if lower <= number <= upper]
+            if len(candidates) != 1:
+                return None
+            value = candidates[0]
         if value in claimed_values and field not in updates:
             return None
         updates[field] = value
@@ -364,32 +388,8 @@ def _deterministic_number_field_updates(text: str, message: str) -> dict[str, fl
 
 
 def _spec_field_correction(**overrides: object) -> GuiWorkspaceSetupProposal:
-    payload: dict[str, object] = {
-        "schema_version": "flow-agent.gui_workspace_setup_proposal.v1",
-        "workspace_name": None,
-        "description": None,
-        "design_name": None,
-        "top_module": None,
-        "clock_name": None,
-        "frequency_mhz": None,
-        "max_fanout": None,
-        "flow_start": None,
-        "flow_end": None,
-        "die_area_mode": None,
-        "utilitization": None,
-        "margin": None,
-        "die_width": None,
-        "die_height": None,
-        "target_density": None,
-        "target_overflow": None,
-        "project_root": None,
-        "rtl_path": None,
-        "filelist_path": None,
-        "sdc_path": None,
-        "pdk_root": None,
-        "summary": "No correction.",
-    }
-    payload.update(overrides)
+    payload: dict[str, object] = dict.fromkeys(GuiWorkspaceSetupProposal.model_fields)
+    payload.update(schema_version="flow-agent.gui_workspace_setup_proposal.v1", **overrides)
     return GuiWorkspaceSetupProposal.model_validate(payload)
 
 
@@ -519,7 +519,7 @@ def _prompt_for_phase(session: Any) -> str:
         "workspace_top": default_value_prompt(session.language, "Top Module Name", session.workspace_setup.top_module),
         "workspace_clock": default_value_prompt(session.language, "Clock Signal Name", session.workspace_setup.clock_name),
         "workspace_frequency": number_prompt(session.language, "Frequency Max (MHz)", session.workspace_setup.frequency_mhz, 1, 10_000),
-        "workspace_max_fanout": number_prompt(session.language, "Max Fanout", session.workspace_setup.max_fanout, 1, 1_000_000),
+        "workspace_max_fanout": max_fanout_prompt(session.language),
         "workspace_utilization": number_prompt(session.language, "Die Area Utilization", session.workspace_setup.utilitization, 0.01, 1),
         "workspace_density": number_prompt(session.language, "Placement Target Density", session.workspace_setup.target_density, 0.01, 1),
         "workspace_overflow": number_prompt(session.language, "Placement Target Overflow", session.workspace_setup.target_overflow, 0, 1),

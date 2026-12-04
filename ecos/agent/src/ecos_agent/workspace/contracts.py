@@ -2,11 +2,14 @@ import math
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ecos_agent.ecc_contracts import ECCStepName
 
 GUI_WORKSPACE_FLOW_STEPS = tuple(step.value for step in ECCStepName)
+CTS_MAX_FANOUT_MIN = 1
+CTS_MAX_FANOUT_MAX = 200
+CTS_MAX_FANOUT_RULE = f"Max Fanout must be an integer from {CTS_MAX_FANOUT_MIN} to {CTS_MAX_FANOUT_MAX}"
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -22,7 +25,9 @@ class GuiWorkspaceSetupProposal(BaseModel):
     top_module: str | None
     clock_name: str | None
     frequency_mhz: float | None
-    max_fanout: float | None
+    max_fanout: int | None = Field(
+        strict=True, ge=CTS_MAX_FANOUT_MIN, le=CTS_MAX_FANOUT_MAX
+    )
     flow_start: str | None
     flow_end: str | None
     die_area_mode: Literal["utilitization_margin", "width_height"] | None
@@ -81,7 +86,6 @@ class GuiWorkspaceSetupProposal(BaseModel):
 
     @field_validator(
         "frequency_mhz",
-        "max_fanout",
         "utilitization",
         "margin",
         "die_width",
@@ -107,8 +111,6 @@ class GuiWorkspaceSetupProposal(BaseModel):
     def validate_ranges(self) -> "GuiWorkspaceSetupProposal":
         if self.frequency_mhz is not None and not 1 <= self.frequency_mhz <= 10_000:
             raise ValueError("workspace frequency is outside the supported range")
-        if self.max_fanout is not None and not 1 <= self.max_fanout <= 1_000_000:
-            raise ValueError("workspace max fanout is outside the supported range")
         if self.utilitization is not None and not 0.01 <= self.utilitization <= 1:
             raise ValueError("workspace utilization is outside the supported range")
         if self.margin is not None and self.margin < 0:

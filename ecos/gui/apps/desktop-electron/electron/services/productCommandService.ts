@@ -1,3 +1,4 @@
+import { assertWorkspaceCreateMaxFanout } from '@ecos-studio/shared'
 import type {
   EccCandidateCapabilitiesRequest,
   EccCandidateResumeRequest,
@@ -105,6 +106,7 @@ export async function executeProductCommand(
     return { completed: false }
   }
   if (request.command === 'workspace.create') {
+    assertWorkspaceCreateMaxFanout(request.payload.workspaceSpec.parameters)
     const prepared = await context.prepareCreate(request.payload)
     const creation = await context.beginCreate?.({
       ...prepared,

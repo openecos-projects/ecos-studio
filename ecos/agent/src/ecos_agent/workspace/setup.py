@@ -193,7 +193,9 @@ def normalize_identifier(value: str, *, label: str) -> str:
     return candidate
 
 
-def parse_number(value: str, *, label: str, lower: float, upper: float, default: float) -> float:
+def parse_number(
+    value: str, *, label: str, lower: float, upper: float, default: float, integer: bool = False
+) -> float:
     if not value.strip():
         return default
     try:
@@ -202,7 +204,9 @@ def parse_number(value: str, *, label: str, lower: float, upper: float, default:
         raise ValueError(f"{label} must be a number") from exc
     if not lower <= number <= upper:
         raise ValueError(f"{label} must be between {lower:g} and {upper:g}")
-    return number
+    if integer and not number.is_integer():
+        raise ValueError(f"{label} must be an integer")
+    return int(number) if integer else number
 
 
 def workspace_search_roots(project_root: str) -> tuple[str, ...]:

@@ -25,7 +25,12 @@ from ecos_agent.knowledge.contracts import (
     SourceSearchProposal,
     StageRoutingProposal,
 )
-from ecos_agent.workspace.contracts import GUI_WORKSPACE_FLOW_STEPS, GuiWorkspaceSetupProposal
+from ecos_agent.workspace.contracts import (
+    CTS_MAX_FANOUT_MAX,
+    CTS_MAX_FANOUT_MIN,
+    GUI_WORKSPACE_FLOW_STEPS,
+    GuiWorkspaceSetupProposal,
+)
 from ecos_agent.ecc_contracts import ECCParameterPatchItem
 from ecos_agent.optimization.parameters.effective_domain import EffectiveDomainSnapshot
 from ecos_agent.hashing import canonical_sha256
@@ -541,7 +546,11 @@ def _gui_workspace_setup_output_schema() -> dict[str, Any]:
             "top_module": {"type": ["string", "null"], "maxLength": 128},
             "clock_name": {"type": ["string", "null"], "maxLength": 128},
             "frequency_mhz": {"type": ["number", "null"]},
-            "max_fanout": {"type": ["number", "null"]},
+            "max_fanout": {
+                "type": ["integer", "null"],
+                "minimum": CTS_MAX_FANOUT_MIN,
+                "maximum": CTS_MAX_FANOUT_MAX,
+            },
             "flow_start": {"type": "null"},
             "flow_end": {
                 "type": ["string", "null"],

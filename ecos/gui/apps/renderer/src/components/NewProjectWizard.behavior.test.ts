@@ -1846,6 +1846,32 @@ describe('NewProjectWizard behavior', () => {
       plan: { steps: ['synthesis', 'floorplan'] },
     })
 
+    it.each([
+      [1, true],
+      [200, true],
+      [0, false],
+      [-1, false],
+      [201, false],
+      [1.5, false],
+    ])('validates Max Fanout %s before submitting', async (fanout, valid) => {
+      const wrapper = await mountAtSpecSetting()
+      const input = wrapper.get('#workspace-max-fanout')
+      expect(input.attributes()).toMatchObject({ min: '1', max: '200', step: '1' })
+      await input.setValue(fanout)
+
+      expect(input.attributes('aria-invalid')).toBe(String(!valid))
+      if (valid) {
+        await vi.waitFor(() =>
+          expect(createButton(wrapper).attributes('disabled')).toBeUndefined(),
+        )
+      } else {
+        expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+      }
+      await createButton(wrapper).trigger('click')
+      expect(wrapper.emitted('create')?.length ?? 0).toBe(valid ? 1 : 0)
+      wrapper.unmount()
+    })
+
     it('checks the Workspace Create would make and blocks on ECC errors', async () => {
       wizardMocks.validateWorkspaceCreate.mockResolvedValueOnce(
         checkResult([

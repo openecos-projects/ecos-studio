@@ -43,6 +43,7 @@ import {
   desktopAgentParameterWriteFiles,
   hasSafeJsonPath,
   agentParameterIdentity,
+  isCtsMaxFanout,
   parameterWritesMatchPatch,
 } from '@ecos-studio/shared'
 import type {
@@ -1839,7 +1840,7 @@ function readWorkspaceSetupParameters(
   const description = readWorkspaceSetupDescription(record.description)
   const frequency = readFiniteNumber(record.frequency_max, 1, 10_000)
   const margin = readFiniteNumber(record.margin, 0, 1_000_000)
-  const maxFanout = readFiniteNumber(record.max_fanout, 1, 1_000_000)
+  const maxFanout = record.max_fanout
   const density = readFiniteNumber(record.target_density, 0.01, 1)
   const overflow = readFiniteNumber(record.target_overflow, 0, 1)
   // Accept the legacy misspelled forms ('utilitization', 'utilitization_margin')
@@ -1859,7 +1860,7 @@ function readWorkspaceSetupParameters(
     dieAreaMode === null ||
     frequency === null ||
     margin === null ||
-    maxFanout === null ||
+    !isCtsMaxFanout(maxFanout) ||
     density === null ||
     overflow === null
   ) {
