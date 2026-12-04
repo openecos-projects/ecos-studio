@@ -1,3 +1,4 @@
+use egui::{style::WidgetVisuals, Color32, Stroke};
 use std::path::{Path, PathBuf};
 
 #[derive(
@@ -35,10 +36,101 @@ impl UiTheme {
 
     pub(super) fn visuals(self) -> egui::Visuals {
         match self {
-            Self::Dark => egui::Visuals::dark(),
-            Self::Light => egui::Visuals::light(),
+            Self::Dark => {
+                let mut visuals = egui::Visuals::dark();
+                let accent = Color32::from_rgb(56, 189, 248);
+                let foreground = Color32::from_rgb(241, 245, 249);
+                let muted = Color32::from_rgb(203, 213, 225);
+                let border = Color32::from_rgb(38, 52, 74);
+                visuals.panel_fill = Color32::from_rgb(11, 17, 30);
+                visuals.window_fill = Color32::from_rgb(15, 23, 42);
+                visuals.extreme_bg_color = Color32::from_rgb(7, 11, 20);
+                visuals.faint_bg_color = Color32::from_rgb(18, 28, 46);
+                visuals.code_bg_color = Color32::from_rgb(10, 16, 28);
+                visuals.hyperlink_color = accent;
+                visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(14, 165, 233, 72);
+                visuals.selection.stroke = Stroke::new(1.0, accent);
+                visuals.window_stroke = Stroke::new(1.0, border);
+                visuals.override_text_color = None;
+                let widgets = &mut visuals.widgets;
+                set_widget_colors(
+                    &mut widgets.noninteractive,
+                    visuals.panel_fill,
+                    border,
+                    muted,
+                );
+                set_widget_colors(
+                    &mut widgets.inactive,
+                    Color32::from_rgb(22, 32, 51),
+                    border,
+                    muted,
+                );
+                set_widget_colors(
+                    &mut widgets.hovered,
+                    Color32::from_rgb(29, 42, 66),
+                    border,
+                    foreground,
+                );
+                set_widget_colors(
+                    &mut widgets.active,
+                    Color32::from_rgb(26, 52, 77),
+                    accent,
+                    foreground,
+                );
+                visuals
+            }
+            Self::Light => {
+                let mut visuals = egui::Visuals::light();
+                let accent = Color32::from_rgb(2, 132, 199);
+                let foreground = Color32::from_rgb(15, 23, 42);
+                let muted = Color32::from_rgb(51, 65, 85);
+                let border = Color32::from_rgb(203, 213, 225);
+                visuals.panel_fill = Color32::from_rgb(235, 240, 247);
+                visuals.window_fill = Color32::WHITE;
+                visuals.extreme_bg_color = Color32::from_rgb(244, 247, 251);
+                visuals.faint_bg_color = Color32::from_rgb(236, 242, 249);
+                visuals.hyperlink_color = accent;
+                visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(2, 132, 199, 44);
+                visuals.selection.stroke = Stroke::new(1.0, accent);
+                visuals.window_stroke = Stroke::new(1.0, border);
+                let widgets = &mut visuals.widgets;
+                set_widget_colors(
+                    &mut widgets.noninteractive,
+                    visuals.panel_fill,
+                    border,
+                    muted,
+                );
+                set_widget_colors(
+                    &mut widgets.inactive,
+                    Color32::from_rgb(226, 233, 243),
+                    border,
+                    muted,
+                );
+                set_widget_colors(
+                    &mut widgets.hovered,
+                    Color32::from_rgb(230, 238, 248),
+                    border,
+                    foreground,
+                );
+                set_widget_colors(
+                    &mut widgets.active,
+                    Color32::from_rgb(219, 234, 254),
+                    accent,
+                    foreground,
+                );
+                visuals
+            }
         }
     }
+}
+
+fn set_widget_colors(widget: &mut WidgetVisuals, fill: Color32, border: Color32, text: Color32) {
+    widget.bg_fill = fill;
+    if widget.weak_bg_fill != Color32::TRANSPARENT {
+        widget.weak_bg_fill = fill;
+    }
+    widget.bg_stroke.color = border;
+    widget.fg_stroke.color = text;
 }
 
 thread_local! {
@@ -138,6 +230,36 @@ mod tests {
         assert!(UiTheme::from_str("blue", false).is_err());
         assert!(!UiTheme::Light.visuals().dark_mode);
         assert!(UiTheme::Dark.visuals().dark_mode);
+    }
+
+    #[test]
+    fn dark_visuals_use_obsidian_chrome() {
+        let visuals = UiTheme::Dark.visuals();
+        assert_eq!(visuals.panel_fill, Color32::from_rgb(11, 17, 30));
+        assert_eq!(visuals.window_fill, Color32::from_rgb(15, 23, 42));
+        assert_eq!(
+            visuals.selection.bg_fill,
+            Color32::from_rgba_unmultiplied(14, 165, 233, 72)
+        );
+        assert_eq!(
+            visuals.selection.stroke,
+            Stroke::new(1.0, Color32::from_rgb(56, 189, 248))
+        );
+    }
+
+    #[test]
+    fn light_visuals_use_cleanroom_chrome() {
+        let visuals = UiTheme::Light.visuals();
+        assert_eq!(visuals.panel_fill, Color32::from_rgb(235, 240, 247));
+        assert_eq!(visuals.window_fill, Color32::WHITE);
+        assert_eq!(
+            visuals.selection.bg_fill,
+            Color32::from_rgba_unmultiplied(2, 132, 199, 44)
+        );
+        assert_eq!(
+            visuals.selection.stroke,
+            Stroke::new(1.0, Color32::from_rgb(2, 132, 199))
+        );
     }
 
     #[test]

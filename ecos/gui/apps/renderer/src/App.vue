@@ -29,6 +29,7 @@
             :maximized="terminalPanelMaximized"
             :project-path="currentProject?.path ?? null"
             :theme-name="themeStore.themeName"
+            :theme-preset="themeStore.themePreset"
             @collapse="terminalExpanded = false"
             @height-change="handleTerminalHeightChange"
             @toggle-maximize="toggleTerminalMaximized"

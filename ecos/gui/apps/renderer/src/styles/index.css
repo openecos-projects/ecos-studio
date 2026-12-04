@@ -1,5 +1,6 @@
 /* Tailwind CSS v4 with PrimeVue CSS Layer Integration */
 @import 'tailwindcss';
+@import './themes.css';
 @import './workspaceReportDialog.css';
 
 :root {
@@ -8,45 +9,6 @@
     Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.5;
   font-weight: 400;
-
-  /* Theme variables - Light (Default) */
-  --bg-primary: #fdfdfc;
-  --bg-secondary: #f4f6f6;
-  --bg-tertiary: #e7eceb;
-  --bg-sidebar: #eef2f1;
-  --hover-bg: #e7eceb;
-  --border-color: #d9e0e0;
-  --text-primary: #20292f;
-  --text-secondary: #5d6972;
-  --text-tertiary: #65717a;
-  --accent-color: #009c83;
-  --accent-rgb: 0, 156, 131;
-  --accent-text: #f8fffd;
-  --topbar-bg: #fdfdfc;
-  --topbar-text: #35424b;
-  --status-bar-height: 24px;
-
-  /* Semantic status color tokens */
-  --info-color: #2679b9;
-  --info-bg: #e7f2fb;
-  --danger-color: #be3b36;
-  --danger-bg: #fdf0ef;
-  --success-color: #07866f;
-  --success-bg: rgba(7, 134, 111, 0.12);
-  --warn-color: #b76b08;
-  --warn-bg: rgba(183, 107, 8, 0.12);
-  --warning-color: #8a4f06;
-  --error-color: #a92f2a;
-
-  /* Match Flow Log overlay: ~4px thumb inside an 8px transparent gutter */
-  --scrollbar-size: 8px;
-  --scrollbar-thumb-inset: 2px;
-  --scrollbar-radius: 9999px;
-  --scrollbar-track: transparent;
-  --scrollbar-thumb: color-mix(in srgb, var(--text-secondary) 18%, transparent);
-  --scrollbar-thumb-hover: color-mix(in srgb, var(--text-secondary) 36%, transparent);
-
-  color-scheme: light dark;
 
   /* 禁用浏览器的自动缩放 */
   -webkit-text-size-adjust: 100%;
@@ -73,35 +35,6 @@ code,
 .selectable * {
   -webkit-user-select: text;
   user-select: text;
-}
-
-.dark {
-  --bg-primary: #18181c;
-  --bg-secondary: #222226;
-  --bg-tertiary: #2c2c32;
-  --bg-sidebar: #222226;
-  --hover-bg: #323239;
-  --border-color: #52525b;
-  --text-primary: #e3e3e8;
-  --text-secondary: #a1a1aa;
-  --text-tertiary: #8d8d99;
-  --accent-color: #00bfa5;
-  --accent-rgb: 0, 191, 165;
-  --accent-text: #ffffff;
-  --topbar-bg: #18181c;
-  --topbar-text: #e3e3e8;
-
-  /* Semantic status color tokens - dark mode */
-  --info-color: #60a5fa;
-  --info-bg: rgba(96, 165, 250, 0.15);
-  --danger-color: #f87171;
-  --danger-bg: rgba(248, 113, 113, 0.12);
-  --success-color: #34d399;
-  --success-bg: rgba(52, 211, 153, 0.15);
-  --warn-color: #fbbf24;
-  --warn-bg: rgba(251, 191, 36, 0.12);
-  --warning-color: var(--warn-color);
-  --error-color: var(--danger-color);
 }
 
 html,

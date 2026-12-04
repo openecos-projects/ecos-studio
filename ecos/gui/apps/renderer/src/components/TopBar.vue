@@ -20,7 +20,10 @@
           </button>
           <!-- 下拉菜单 -->
           <Transition name="dropdown">
-            <div v-if="activeMenu === menu.action && menu.children" class="dropdown-menu">
+            <div
+              v-if="activeMenu === menu.action && menu.children"
+              class="dropdown-menu glass-popover"
+            >
               <template v-for="(item, idx) in menu.children" :key="idx">
                 <div v-if="item.separator" class="dropdown-separator" />
                 <button
@@ -95,12 +98,15 @@
       <ShutdownStatusButton />
       <NotificationCenter />
       <button
+        type="button"
         @click="toggleTheme"
         class="window-btn theme-btn"
-        :title="isDark ? 'Switch to light theme' : 'Switch to dark theme'"
+        :title="themeToggleLabel"
+        :aria-label="themeToggleLabel"
       >
         <i :class="isDark ? 'ri-sun-line' : 'ri-moon-line'" class="text-base"></i>
       </button>
+      <ThemePaletteButton />
       <template v-if="desktopApi">
         <!-- 最小化 -->
         <button @click="handleMinimize" class="window-btn" aria-label="Minimize window">
@@ -176,7 +182,7 @@
     <Transition name="dropdown">
       <div
         v-if="quickMenuOpen && isWorkspaceRoute"
-        class="quick-dropdown-menu"
+        class="quick-dropdown-menu glass-popover"
         :style="quickMenuStyle"
         @click.stop
       >
@@ -209,6 +215,8 @@ import type { AppMenuAction } from '@ecos-studio/shared'
 import { appMenuActionIds } from '@ecos-studio/shared'
 import { ref, onMounted, onUnmounted, computed, nextTick, toRef } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useI18n } from '@/i18n'
+import ThemePaletteButton from './ThemePaletteButton.vue'
 import { useThemeStore } from '@/stores/themeStore'
 import { useAgentShellStore } from '@/stores/agentShellStore'
 import { useUserGuideStore } from '@/stores/userGuideStore'
@@ -278,6 +286,10 @@ const userGuide = useUserGuideStore()
 const { homeAgentOpen, workspaceAgentOpen } = storeToRefs(agentShell)
 const { open: userGuideOpen } = storeToRefs(userGuide)
 const isDark = computed(() => themeStore.themeName === 'dark')
+const { t } = useI18n()
+const themeToggleLabel = computed(() =>
+  t(isDark.value ? 'themeSwitchToLight' : 'themeSwitchToDark'),
+)
 const usesWorkspaceAgent = computed(
   () => isWorkspaceRoute.value && props.workspaceAgentAvailable,
 )
@@ -496,6 +508,7 @@ const toggleQuickMenu = async () => {
 }
 
 function closeForOverlay(event: Event): void {
+  if ((event as CustomEvent<string>).detail === 'theme-palette') activeMenu.value = null
   if ((event as CustomEvent<string>).detail !== 'workspace-shortcuts') {
     quickMenuOpen.value = false
   }
@@ -630,7 +643,7 @@ const handleClose = async () => {
   user-select: none;
   -webkit-user-select: none;
   background: var(--topbar-bg);
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
   position: relative;
   z-index: 100;
   cursor: default;
@@ -713,12 +726,7 @@ const handleClose = async () => {
   left: 0;
   min-width: 220px;
   padding: 4px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
   border-radius: 8px;
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.35),
-    0 2px 8px rgba(0, 0, 0, 0.2);
   z-index: 1000;
 }
 
@@ -745,16 +753,16 @@ const handleClose = async () => {
 }
 
 .dropdown-item:hover {
-  background: var(--accent-color);
-  color: #fff;
+  background: var(--hover-bg);
+  color: var(--text-primary);
 }
 
 .dropdown-item:hover .item-icon {
-  color: #fff;
+  color: var(--accent-color);
 }
 
 .dropdown-item:hover .item-shortcut {
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--text-secondary);
 }
 
 .dropdown-item:disabled {
@@ -880,12 +888,7 @@ const handleClose = async () => {
   position: fixed;
   min-width: 218px;
   padding: 6px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
   border-radius: 8px;
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.35),
-    0 2px 8px rgba(0, 0, 0, 0.2);
   z-index: 1000;
 }
 
@@ -908,12 +911,12 @@ const handleClose = async () => {
 }
 
 .quick-dropdown-item:hover {
-  background: var(--accent-color);
-  color: #fff;
+  background: var(--hover-bg);
+  color: var(--text-primary);
 }
 
 .quick-dropdown-item:hover .item-icon {
-  color: #fff;
+  color: var(--accent-color);
 }
 
 .quick-dropdown-item:disabled {
@@ -942,7 +945,7 @@ const handleClose = async () => {
 }
 
 .window-btn:hover {
-  background: var(--bg-secondary);
+  background: var(--hover-bg);
   color: var(--text-primary);
 }
 
