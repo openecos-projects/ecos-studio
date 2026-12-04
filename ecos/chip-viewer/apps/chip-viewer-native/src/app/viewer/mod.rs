@@ -911,7 +911,7 @@ impl LoadedViewer {
                 ui.separator();
                 if ui
                     .selectable_label(self.show_3d_grid, "Grid")
-                    .on_hover_text("Toggle floor grid (Key: G)")
+                    .on_hover_text("Toggle floor grid (Shift+G)")
                     .clicked()
                 {
                     self.show_3d_grid = !self.show_3d_grid;
@@ -3521,13 +3521,33 @@ impl LoadedViewer {
         world: Rect32,
         canvas: egui::Rect,
     ) {
+        if self.go_to_is_open() {
+            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                self.close_go_to(ui.ctx());
+            }
+            return;
+        }
+        if self.shortcuts_overlay_visible
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.shortcuts_overlay_visible = false;
+            return;
+        }
+        self.focus_coordinate_target(ui, world, canvas);
+        self.poll_timing_violation_step(ui.ctx());
+        if navigation::plain_shortcut(ui, egui::Key::G) {
+            self.open_go_to();
+            return;
+        }
+        if navigation::plain_shortcut(ui, egui::Key::C) {
+            self.copy_cursor_coordinate(ui, world, canvas);
+        }
+        self.handle_violation_shortcut(ui);
         if !navigation::text_input_focused(ui.ctx()) {
             self.handle_macro_history_shortcuts(ui);
             self.handle_macro_placement_keyboard_shortcuts(ui);
             if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                if self.shortcuts_overlay_visible {
-                    self.shortcuts_overlay_visible = false;
-                } else if self.ruler_tool.enabled {
+                if self.ruler_tool.enabled {
                     self.ruler_tool.cancel();
                 } else if self.selected.is_some()
                     || !self.highlighted.is_empty()
@@ -3568,7 +3588,8 @@ impl LoadedViewer {
             }
             if ui.input(|input| {
                 input.key_pressed(egui::Key::F) || input.key_pressed(egui::Key::Home)
-            }) {
+            }) || navigation::plain_shortcut(ui, egui::Key::Num0)
+            {
                 self.focus_animation = None;
                 if self.view_mode == ViewMode::ThreeD {
                     let aspect = (canvas.width() / canvas.height().max(1.0)).max(0.2);
@@ -3605,10 +3626,13 @@ impl LoadedViewer {
                     self.camera_ctrl_3d.set_front();
                 }
             }
-            if ui.input(|input| input.key_pressed(egui::Key::G)) {
-                if self.view_mode == ViewMode::ThreeD {
-                    self.show_3d_grid = !self.show_3d_grid;
-                }
+            if self.view_mode == ViewMode::ThreeD
+                && ui.input_mut(|input| {
+                    input.modifiers == egui::Modifiers::SHIFT
+                        && input.consume_key(egui::Modifiers::SHIFT, egui::Key::G)
+                })
+            {
+                self.show_3d_grid = !self.show_3d_grid;
             }
             if ui.input(|input| input.key_pressed(egui::Key::H)) {
                 if self.active_heatmap.is_some() {
@@ -5010,7 +5034,12 @@ impl LoadedViewer {
     }
 
     pub(super) fn show_shortcuts_overlay(&mut self, ctx: &egui::Context) {
+        self.coordinate_dialog(ctx);
         if !self.shortcuts_overlay_visible {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.shortcuts_overlay_visible = false;
             return;
         }
         let mut open = true;
@@ -5020,119 +5049,103 @@ impl LoadedViewer {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_min_width(420.0);
-                ui.add_space(2.0);
-
-                let render_shortcut_row = |ui: &mut egui::Ui, key: &str, desc: &str| {
-                    ui.horizontal(|ui| {
-                        ui.set_min_height(22.0);
-                        egui::Frame::NONE
-                            .fill(ecos_canvas())
-                            .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
-                            .corner_radius(4)
-                            .inner_margin(egui::Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(key)
-                                        .monospace()
-                                        .size(11.0)
-                                        .strong()
-                                        .color(ecos_accent()),
-                                );
-                            });
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new(desc)
-                                .size(12.0)
-                                .color(ecos_text_primary()),
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.screen_rect().height() * 0.75).min(620.0))
+                    .show(ui, |ui| {
+                        let mut section = |label, rows: &[(&str, &str)]| {
+                            ui.label(egui::RichText::new(label).strong().small());
+                            egui::Grid::new(label)
+                                .min_col_width(130.0)
+                                .spacing(egui::vec2(12.0, 4.0))
+                                .show(ui, |ui| {
+                                    for &(keys, description) in rows {
+                                        egui::Frame::NONE
+                                            .fill(ecos_canvas())
+                                            .stroke(egui::Stroke::new(1.0, ecos_border()))
+                                            .corner_radius(4)
+                                            .inner_margin(egui::Margin::symmetric(6, 2))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    egui::RichText::new(keys)
+                                                        .monospace()
+                                                        .small()
+                                                        .color(ecos_accent()),
+                                                );
+                                            });
+                                        ui.label(description);
+                                        ui.end_row();
+                                    }
+                                });
+                            ui.add_space(8.0);
+                        };
+                        section(
+                            "Navigation",
+                            &[
+                                ("F / 0 / Home", "Fit layout"),
+                                ("+ / −", "Zoom in / out"),
+                                ("Arrows", "Pan"),
+                                ("G", "Go to Coordinate"),
+                                ("C", "Copy cursor coordinate"),
+                                ("B", "Bookmarks (2D)"),
+                                ("[ / ]", "View history back / forward (2D)"),
+                                ("Alt+← / Alt+→", "View history back / forward (2D)"),
+                                ("Alt+[ / Alt+]", "Toggle analysis / layers panel"),
+                                ("Z", "Focus selected object"),
+                                ("Q", "Switch 2D / 3D"),
+                                ("Wheel", "Zoom / dolly"),
+                                ("Shift+Drag", "Box zoom (2D) / fine orbit (3D)"),
+                                ("Ctrl+Drag", "Move at 4× speed"),
+                                ("Middle / Right Drag", "Pan viewport"),
+                                ("Left Drag (3D)", "Orbit / turntable"),
+                                ("1 / T · 2 / I · 3", "Top / isometric / front (3D)"),
+                                ("Shift+G", "Toggle floor grid (3D)"),
+                            ],
+                        );
+                        section(
+                            "Inspection",
+                            &[
+                                ("R / K", "Ruler measure"),
+                                (
+                                    "V / Shift+V",
+                                    "Next / previous DRC, antenna or timing violation",
+                                ),
+                                ("Ctrl+F or /", "Search"),
+                                ("F3 / Shift+F3", "Next / previous query match"),
+                                (
+                                    "N / Shift+N",
+                                    "Next / previous DRC, antenna or heatmap item",
+                                ),
+                                ("Space", "Toggle previous heatmap"),
+                                ("H", "Hide active heatmap"),
+                                ("Shift+[ / Shift+]", "Decrease / increase heatmap opacity"),
+                                ("Ctrl+Shift+S", "Export viewport as PNG"),
+                                ("? / F1", "Toggle keyboard shortcuts"),
+                                (
+                                    "Esc",
+                                    "Close window, cancel measurement, or clear selection",
+                                ),
+                            ],
+                        );
+                        section(
+                            "Macro editing",
+                            &[
+                                ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo macro placement"),
+                                ("Ctrl+Y", "Redo macro placement"),
+                                (
+                                    "Shift / Ctrl + Click",
+                                    "Add or remove a macro from selection",
+                                ),
+                                ("Ctrl+Arrows", "Nudge selected macros"),
+                                ("Ctrl+[ / Ctrl+]", "Rotate selected macros"),
+                                ("Ctrl+Shift+Arrows", "Align selected macro edges"),
+                                ("Ctrl+Shift+C / M", "Align horizontal / vertical centers"),
+                                ("Drag Empty Area", "Marquee select macros"),
+                                ("Drag Selected Macro", "Move the selected macro group"),
+                            ],
                         );
                     });
-                };
-
-                ui.label(
-                    egui::RichText::new("2D / 3D NAVIGATION")
-                        .small()
-                        .strong()
-                        .color(ecos_text_secondary()),
-                );
-                render_shortcut_row(ui, "Q", "Toggle 2D / 3D Layer Stack View");
-                render_shortcut_row(ui, "F  or  Home", "Fit entire design to viewport");
-                render_shortcut_row(ui, "Z", "Zoom / focus to selected object");
-                render_shortcut_row(ui, "+  /  -", "Zoom in / Zoom out (Dolly in 3D)");
-                render_shortcut_row(ui, "Scroll Wheel", "Distance-proportional Zoom / Dolly");
-                render_shortcut_row(ui, "Shift + Left Drag", "Box zoom in 2D / fine orbit in 3D");
-                render_shortcut_row(ui, "Ctrl + Drag", "Fast speed boost (4.0×)");
-                render_shortcut_row(ui, "Middle / Right Drag", "Pan viewport (2D & 3D)");
-                render_shortcut_row(ui, "Left Drag (3D)", "Orbit / Turntable rotate in 3D");
-                render_shortcut_row(ui, "Arrow Keys", "Pan 10% (2D) / Shift Pivot (3D)");
-
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("3D VIEW PRESETS")
-                        .small()
-                        .strong()
-                        .color(ecos_text_secondary()),
-                );
-                render_shortcut_row(ui, "1  or  T", "Top View (+Z look-down)");
-                render_shortcut_row(ui, "2  or  I", "Isometric View");
-                render_shortcut_row(ui, "3", "Front View (stack cross-section)");
-                render_shortcut_row(ui, "G", "Toggle Ground Grid floor plane");
-
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("TOOLS & INSPECTION")
-                        .small()
-                        .strong()
-                        .color(ecos_text_secondary()),
-                );
-                render_shortcut_row(ui, "K  or  R", "Toggle Ruler / Measurement tool");
-                render_shortcut_row(
-                    ui,
-                    "Esc",
-                    "Cancel ruler draft, clear selection, or close popup",
-                );
-                render_shortcut_row(ui, "Alt + Left / Right", "View history");
-                render_shortcut_row(ui, "[ / ]", "Toggle left / right panels");
-                render_shortcut_row(ui, "F3 / Shift + F3", "Next / previous query match");
-                render_shortcut_row(
-                    ui,
-                    "N / Shift + N",
-                    "Next / previous DRC or Antenna violation",
-                );
-                render_shortcut_row(ui, "Ctrl + Shift + S", "Export viewport as PNG");
-                render_shortcut_row(ui, "Ctrl + F  or  /", "Focus search query");
-                render_shortcut_row(ui, "?  or  F1", "Toggle Keyboard Shortcuts overlay");
-                if self.macro_staging.is_some() {
-                    render_shortcut_row(
-                        ui,
-                        "Shift/Ctrl/Cmd + Click",
-                        "Add or remove a macro from the selection",
-                    );
-                    render_shortcut_row(ui, "Drag Empty Area", "Select macros with a marquee");
-                    render_shortcut_row(ui, "Drag Selected Macro", "Move the selected macro group");
-                }
-
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("HEATMAP & MAP ANALYSIS")
-                        .small()
-                        .strong()
-                        .color(ecos_text_secondary()),
-                );
-                render_shortcut_row(
-                    ui,
-                    "Space",
-                    "A/B Map Quick-Toggle (switch with previous map)",
-                );
-                render_shortcut_row(ui, "N  /  Shift + N", "Focus Next / Prev Peak hotspot");
-                render_shortcut_row(ui, "H", "Toggle active heatmap visibility");
-                render_shortcut_row(ui, "Shift + [ / ]", "Decrease / Increase heatmap opacity");
-                render_shortcut_row(ui, "Drag on Legend", "Slide threshold cutoff in minimap");
-                ui.add_space(4.0);
             });
-        if !open {
-            self.shortcuts_overlay_visible = false;
-        }
+        self.shortcuts_overlay_visible = open;
     }
 
     pub(super) fn poll_external_snapshot_refresh(&mut self) {

@@ -1,12 +1,15 @@
 use super::*;
 use chip_display::LayerRole;
 
+const PROFILE_LIMIT: usize = 12;
+
 #[derive(Clone, Copy)]
 enum Preset {
     All,
     Metals,
     MetalVia,
     Cells,
+    PowerPins,
 }
 
 impl Preset {
@@ -35,14 +38,43 @@ impl Preset {
                 role,
                 LayerRole::Overlap | LayerRole::Row | LayerRole::Implant | LayerRole::MasterSlice
             ),
+            Self::PowerPins => matches!(role, LayerRole::TopMetal { .. } | LayerRole::Rdl),
         }
     }
+
+    fn includes_layer(self, name: &str, layer_type: &str) -> bool {
+        self.includes(LayerRole::from_metadata(name, layer_type))
+            || matches!(self, Self::PowerPins)
+                && [name, layer_type].into_iter().any(is_power_or_pin_layer)
+    }
+}
+
+fn is_power_or_pin_layer(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    let roles = [
+        "power", "pg", "pin", "pins", "pad", "pads", "topmetal", "rdl",
+    ];
+    let matches_role =
+        |token: &str| roles.contains(&token.trim_end_matches(|c: char| c.is_ascii_digit()));
+    value
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(matches_role)
+        || value
+            .strip_prefix("top")
+            .and_then(|rest| {
+                rest.trim_start_matches(['-', '_', ' '])
+                    .strip_prefix("metal")
+            })
+            .is_some_and(|suffix| suffix.chars().all(|c| c.is_ascii_digit()))
 }
 
 #[derive(Default)]
 pub(in crate::app) struct LayerPanel {
     filter: String,
     solo: Option<Solo>,
+    profiles: BTreeMap<String, BTreeMap<LayerId, bool>>,
+    profile_name: String,
+    profile_error: Option<&'static str>,
 }
 
 struct Solo {
@@ -55,6 +87,33 @@ fn matches_filter(name: &str, id: LayerId, filter: &str) -> bool {
 }
 
 impl LayerPanel {
+    fn save_profile(
+        &mut self,
+        name: &str,
+        layers: impl IntoIterator<Item = (LayerId, bool)>,
+    ) -> Result<(), &'static str> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Enter a profile name");
+        }
+        if self.profiles.len() >= PROFILE_LIMIT && !self.profiles.contains_key(name) {
+            return Err("Delete a profile before adding another (limit: 12)");
+        }
+        self.profiles
+            .insert(name.to_owned(), layers.into_iter().collect());
+        Ok(())
+    }
+
+    fn apply_profile(&mut self, name: &str) -> Option<&BTreeMap<LayerId, bool>> {
+        let visibility = self.profiles.get(name)?;
+        self.solo = None;
+        Some(visibility)
+    }
+
+    fn delete_profile(&mut self, name: &str) -> bool {
+        self.profiles.remove(name).is_some()
+    }
+
     fn toggle_solo(
         &mut self,
         id: LayerId,
@@ -87,12 +146,12 @@ impl LoadedViewer {
                 ("Metals", Preset::Metals),
                 ("Metal + Via", Preset::MetalVia),
                 ("Cells", Preset::Cells),
+                ("Power / Pins", Preset::PowerPins),
             ] {
                 if ui.small_button(label).clicked() {
                     self.layer_panel.solo = None;
                     for layer in &mut self.layers {
-                        layer.visible = preset
-                            .includes(LayerRole::from_metadata(&layer.name, &layer.layer_type));
+                        layer.visible = preset.includes_layer(&layer.name, &layer.layer_type);
                     }
                     self.apply_object_visibility();
                 }
@@ -115,6 +174,7 @@ impl LoadedViewer {
                 self.layers.len()
             ));
         });
+        let profile_height = self.layer_profiles_ui(ui);
         let via_count = self.drawing_category_shape_count(DrawingCategory::Vias);
         if via_count > 0
             && !self.layers.iter().any(|layer| {
@@ -129,7 +189,7 @@ impl LoadedViewer {
         let mut changed = false;
         let mut solo_layer = None;
         egui::ScrollArea::vertical()
-            .max_height((max_height - 130.0).max(44.0))
+            .max_height((max_height - 130.0 - profile_height).max(44.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for layer in &mut self.layers {
@@ -208,6 +268,84 @@ impl LoadedViewer {
             self.apply_object_visibility();
         }
     }
+
+    fn layer_profiles_ui(&mut self, ui: &mut egui::Ui) -> f32 {
+        let panel = &mut self.layer_panel;
+        let mut apply = None;
+        let mut delete = None;
+        let response = ui.collapsing("Profiles", |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut panel.profile_name)
+                        .hint_text("Profile name")
+                        .char_limit(64)
+                        .desired_width(105.0),
+                );
+                if ui
+                    .small_button("Save")
+                    .on_hover_text("Save or update by name")
+                    .clicked()
+                {
+                    let name = std::mem::take(&mut panel.profile_name);
+                    panel.profile_error = panel
+                        .save_profile(
+                            &name,
+                            self.layers
+                                .iter()
+                                .map(|layer| (layer.layer_id, layer.visible)),
+                        )
+                        .err();
+                    if panel.profile_error.is_some() {
+                        panel.profile_name = name;
+                    }
+                }
+            });
+            if let Some(error) = panel.profile_error {
+                ui.colored_label(ecos_warning(), error);
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("layer-profiles")
+                .max_height(96.0)
+                .show(ui, |ui| {
+                    for name in panel.profiles.keys() {
+                        ui.push_id(name, |ui| {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .small_button("×")
+                                    .on_hover_text("Delete profile")
+                                    .clicked()
+                                {
+                                    delete = Some(name.clone());
+                                }
+                                if ui
+                                    .small_button(name)
+                                    .on_hover_text("Apply profile")
+                                    .clicked()
+                                {
+                                    apply = Some(name.clone());
+                                }
+                            });
+                        });
+                    }
+                });
+        });
+        if let Some(name) = delete {
+            panel.delete_profile(&name);
+            panel.profile_error = None;
+        }
+        if let Some(visibility) = apply.as_deref().and_then(|name| panel.apply_profile(name)) {
+            for layer in &mut self.layers {
+                if let Some(visible) = visibility.get(&layer.layer_id) {
+                    layer.visible = *visible;
+                }
+            }
+            self.apply_object_visibility();
+        }
+        response.header_response.rect.height()
+            + response
+                .body_response
+                .map_or(0.0, |body| body.rect.height())
+    }
 }
 
 #[cfg(test)]
@@ -258,5 +396,59 @@ mod tests {
         assert_eq!(visible(Preset::Metals), ["MET1", "LI"]);
         assert_eq!(visible(Preset::MetalVia), ["MET1", "V1", "LI"]);
         assert_eq!(visible(Preset::Cells), ["OVERLAP", "PO"]);
+    }
+
+    #[test]
+    fn power_pin_preset_matches_metadata_and_layer_names_without_substrings() {
+        for (name, kind) in [
+            ("M1", "POWER"),
+            ("MET1_PG", "ROUTING"),
+            ("power_rail", ""),
+            ("M2.PIN", ""),
+            ("PAD3", ""),
+            ("TOP-METAL2", ""),
+            ("T4M1", ""),
+            ("RDL1", ""),
+        ] {
+            assert!(
+                Preset::PowerPins.includes_layer(name, kind),
+                "{name} {kind}"
+            );
+        }
+        for name in ["MET1", "V1", "SPRING", "SPINDLE", "PADDING", "POWERLESS"] {
+            assert!(!Preset::PowerPins.includes_layer(name, ""), "{name}");
+        }
+    }
+
+    #[test]
+    fn profiles_capture_visibility_clear_solo_and_support_deletion() {
+        let mut panel = LayerPanel::default();
+        let visibility = BTreeMap::from([(1, true), (2, false)]);
+        assert_eq!(panel.save_profile(" Pins ", visibility.clone()), Ok(()));
+        panel.toggle_solo(2, visibility.clone());
+        assert_eq!(panel.apply_profile("missing"), None);
+        assert!(panel.solo.is_some());
+        assert_eq!(panel.apply_profile("Pins"), Some(&visibility));
+        assert!(panel.solo.is_none());
+        assert!(panel.delete_profile("Pins"));
+        assert!(!panel.delete_profile("Pins"));
+        assert_eq!(panel.apply_profile("Pins"), None);
+    }
+
+    #[test]
+    fn profiles_accept_updates_at_capacity_and_reject_empty_names() {
+        let mut panel = LayerPanel::default();
+        assert!(panel.save_profile("  ", []).is_err());
+        for n in 0..PROFILE_LIMIT {
+            assert_eq!(panel.save_profile(&n.to_string(), [(1, true)]), Ok(()));
+        }
+        assert!(panel.save_profile("extra", []).is_err());
+        assert_eq!(panel.save_profile("0", [(1, false)]), Ok(()));
+        assert_eq!(
+            panel.apply_profile("0"),
+            Some(&BTreeMap::from([(1, false)]))
+        );
+        assert!(panel.delete_profile("1"));
+        assert_eq!(panel.save_profile("extra", []), Ok(()));
     }
 }

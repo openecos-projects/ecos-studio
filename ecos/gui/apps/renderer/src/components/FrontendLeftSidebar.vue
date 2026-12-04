@@ -2,23 +2,24 @@
   <div class="flex h-full">
     <div class="flex min-h-0 flex-col">
       <nav
-        class="flex min-h-0 w-[64px] flex-1 shrink-0 flex-col overflow-y-auto border-r border-(--border-color) bg-(--bg-sidebar) py-3"
+        class="flex min-h-0 w-[64px] flex-1 shrink-0 flex-col overflow-y-auto border-r border-(--border-subtle) bg-(--bg-secondary) py-3"
         aria-label="Frontend flow navigation"
       >
         <router-link
           v-for="stage in sidebarStages"
           :key="stage.path"
           :to="workspaceStageLink(stage.path)"
-          class="group relative mb-1 flex flex-col items-center justify-center py-4 transition-all"
+          class="group relative mx-1 mb-1 flex flex-col items-center justify-center rounded-md py-3 transition-colors hover:bg-(--bg-elevated) hover:shadow-(--shadow-card)"
+          :aria-current="currentStage === stage.path ? 'page' : undefined"
           :class="[
             currentStage === stage.path
-              ? 'text-(--accent-color)'
+              ? 'bg-(--accent-soft) text-(--accent-color)'
               : 'text-(--text-secondary)',
           ]"
         >
           <span
             v-if="currentStage === stage.path"
-            class="absolute top-2 bottom-2 left-0 w-1 rounded-r-full bg-(--accent-color) shadow-[0_0_10px_var(--accent-color)]"
+            class="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-(--accent-color) shadow-[0_0_8px_var(--accent-color)]"
             aria-hidden="true"
           />
 
@@ -30,27 +31,27 @@
             />
             <i
               v-if="!stage.virtual && normalizedState(stage.state) === 'success'"
-              class="ri-checkbox-circle-fill absolute -top-1 -right-1 rounded-full bg-(--bg-sidebar) text-[10px] text-green-500"
+              class="ri-checkbox-circle-fill absolute -top-1 -right-1 rounded-full bg-(--bg-secondary) text-[10px] text-(--success-color)"
               aria-label="Completed"
             />
             <i
               v-else-if="!stage.virtual && normalizedState(stage.state) === 'running'"
-              class="ri-loader-4-line absolute -top-1 -right-1 animate-spin rounded-full bg-(--bg-sidebar) text-[10px] text-blue-400"
+              class="ri-loader-4-line absolute -top-1 -right-1 animate-spin rounded-full bg-(--bg-secondary) text-[10px] text-(--accent-color)"
               aria-label="Running"
             />
             <i
               v-else-if="!stage.virtual && normalizedState(stage.state) === 'pending'"
-              class="ri-time-line absolute -top-1 -right-1 rounded-full bg-(--bg-sidebar) text-[10px] text-(--text-secondary)"
+              class="ri-time-line absolute -top-1 -right-1 rounded-full bg-(--bg-secondary) text-[10px] text-(--text-secondary)"
               aria-label="Pending"
             />
             <i
               v-else-if="!stage.virtual && normalizedState(stage.state) === 'failed'"
-              class="ri-error-warning-fill absolute -top-1 -right-1 rounded-full bg-(--bg-sidebar) text-[10px] text-red-500"
+              class="ri-error-warning-fill absolute -top-1 -right-1 rounded-full bg-(--bg-secondary) text-[10px] text-(--danger-color)"
               aria-label="Failed"
             />
             <i
               v-else-if="!stage.virtual && normalizedState(stage.state) === 'incomplete'"
-              class="ri-indeterminate-circle-fill absolute -top-1 -right-1 rounded-full bg-(--bg-sidebar) text-[10px] text-amber-500"
+              class="ri-indeterminate-circle-fill absolute -top-1 -right-1 rounded-full bg-(--bg-secondary) text-[10px] text-(--warn-color)"
               aria-label="Incomplete"
             />
           </span>
@@ -72,10 +73,10 @@
 
     <aside
       v-if="showWorkspaceProgressPanel"
-      class="flex w-[240px] max-w-[300px] min-w-[200px] shrink-0 flex-col overflow-hidden border-r border-(--border-color) bg-(--bg-primary)"
+      class="flex w-[240px] max-w-[300px] min-w-[200px] shrink-0 flex-col overflow-hidden border-r border-(--border-subtle) bg-(--bg-primary)"
       aria-label="Frontend flow overview"
     >
-      <header class="border-b border-(--border-color) px-4 py-4">
+      <header class="border-b border-(--border-subtle) px-4 py-4">
         <div class="flex items-center gap-3">
           <i class="ri-flow-chart text-xl text-(--text-secondary)" aria-hidden="true" />
           <div>
@@ -90,26 +91,44 @@
       </header>
 
       <section
-        class="border-b border-(--border-color) bg-(--bg-secondary)/30 px-4 py-3"
+        class="border-b border-(--border-subtle) bg-(--bg-secondary) px-4 py-3"
         aria-label="Frontend flow status summary"
       >
         <div class="grid grid-cols-4 gap-2">
-          <div class="flex flex-col items-center rounded-lg bg-green-500/10 p-2">
-            <strong class="text-[14px] text-green-500">{{ flowStats.success }}</strong>
-            <span class="text-[8px] text-green-500/80 uppercase">Done</span>
+          <div
+            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--success-bg) p-2 shadow-(--shadow-card)"
+          >
+            <strong
+              class="font-mono-tech text-[14px] text-(--success-color) tabular-nums"
+              >{{ flowStats.success }}</strong
+            >
+            <span class="text-[8px] text-(--success-color) uppercase">Done</span>
           </div>
-          <div class="flex flex-col items-center rounded-lg bg-blue-500/10 p-2">
-            <strong class="text-[14px] text-blue-400">{{ flowStats.ongoing }}</strong>
-            <span class="text-[8px] text-blue-400/80 uppercase">Run</span>
+          <div
+            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--accent-soft) p-2 shadow-(--shadow-card)"
+          >
+            <strong
+              class="font-mono-tech text-[14px] text-(--accent-color) tabular-nums"
+              >{{ flowStats.ongoing }}</strong
+            >
+            <span class="text-[8px] text-(--accent-color) uppercase">Run</span>
           </div>
-          <div class="flex flex-col items-center rounded-lg bg-red-500/10 p-2">
-            <strong class="text-[14px] text-red-500">{{ flowStats.failed }}</strong>
-            <span class="text-[8px] text-red-500/80 uppercase">Fail</span>
+          <div
+            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--danger-bg) p-2 shadow-(--shadow-card)"
+          >
+            <strong
+              class="font-mono-tech text-[14px] text-(--danger-color) tabular-nums"
+              >{{ flowStats.failed }}</strong
+            >
+            <span class="text-[8px] text-(--danger-color) uppercase">Fail</span>
           </div>
-          <div class="flex flex-col items-center rounded-lg bg-(--bg-secondary) p-2">
-            <strong class="text-[14px] text-(--text-secondary)">{{
-              flowStats.pending
-            }}</strong>
+          <div
+            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--bg-secondary) p-2 shadow-(--shadow-card)"
+          >
+            <strong
+              class="font-mono-tech text-[14px] text-(--text-secondary) tabular-nums"
+              >{{ flowStats.pending }}</strong
+            >
             <span class="text-[8px] text-(--text-secondary)/80 uppercase">Wait</span>
           </div>
         </div>
@@ -119,11 +138,11 @@
             <span class="text-[10px] text-(--text-secondary) uppercase"
               >Total Progress</span
             >
-            <strong class="text-[11px] text-(--accent-color)">
+            <strong class="font-mono-tech text-[11px] text-(--accent-color) tabular-nums">
               {{ flowStats.success }}/{{ flowStats.total }}
             </strong>
           </div>
-          <div class="h-1.5 overflow-hidden rounded-full bg-(--bg-secondary)">
+          <div class="h-1.5 overflow-hidden rounded-full bg-(--bg-tertiary)">
             <div
               class="h-full rounded-full bg-(--accent-color) transition-all duration-500"
               :style="{ width: `${flowProgressPercent}%` }"
@@ -151,10 +170,10 @@
             v-for="(stage, index) in runStages"
             :key="stage.path"
             :to="workspaceStageLink(stage.path)"
-            class="group relative flex items-center gap-3 rounded-lg p-2 transition-all hover:bg-(--bg-secondary)/50"
+            class="group relative flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-(--bg-elevated) hover:shadow-(--shadow-card)"
             :class="{
-              'bg-(--bg-secondary)/30': normalizedState(stage.state) === 'running',
-              'bg-(--accent-color)/10': currentStage === stage.path,
+              'bg-(--bg-elevated)': normalizedState(stage.state) === 'running',
+              'bg-(--accent-soft)': currentStage === stage.path,
             }"
           >
             <span
@@ -162,9 +181,9 @@
               class="absolute top-[42px] left-[22px] h-[calc(100%-34px)] w-0.5"
               :class="
                 normalizedState(stage.state) === 'success'
-                  ? 'bg-green-500/50'
+                  ? 'bg-(--success-color)/50'
                   : normalizedState(stage.state) === 'running'
-                    ? 'bg-linear-to-b from-blue-400/50 to-(--border-color)'
+                    ? 'bg-linear-to-b from-(--accent-color)/50 to-(--border-color)'
                     : 'bg-(--border-color)'
               "
               aria-hidden="true"
@@ -173,37 +192,43 @@
             <span class="relative shrink-0">
               <span
                 v-if="normalizedState(stage.state) === 'success'"
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 border-green-500 bg-green-500/20"
+                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--success-color) bg-(--success-bg)"
               >
-                <i class="ri-check-line text-sm text-green-500" aria-hidden="true" />
+                <i
+                  class="ri-check-line text-sm text-(--success-color)"
+                  aria-hidden="true"
+                />
               </span>
               <span
                 v-else-if="normalizedState(stage.state) === 'running'"
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 border-blue-400 bg-blue-500/20"
+                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--accent-color) bg-(--accent-soft)"
               >
                 <i
-                  class="ri-loader-4-line animate-spin text-sm text-blue-400"
+                  class="ri-loader-4-line animate-spin text-sm text-(--accent-color)"
                   aria-hidden="true"
                 />
               </span>
               <span
                 v-else-if="normalizedState(stage.state) === 'failed'"
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 border-red-500 bg-red-500/20"
+                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--danger-color) bg-(--danger-bg)"
               >
-                <i class="ri-close-line text-sm text-red-500" aria-hidden="true" />
+                <i
+                  class="ri-close-line text-sm text-(--danger-color)"
+                  aria-hidden="true"
+                />
               </span>
               <span
                 v-else-if="normalizedState(stage.state) === 'incomplete'"
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 border-amber-500 bg-amber-500/20"
+                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--warn-color) bg-(--warn-bg)"
               >
                 <i
-                  class="ri-indeterminate-circle-fill text-sm text-amber-500"
+                  class="ri-indeterminate-circle-fill text-sm text-(--warn-color)"
                   aria-hidden="true"
                 />
               </span>
               <span
                 v-else
-                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 border-(--border-color) bg-(--bg-secondary)"
+                class="flex h-[30px] w-[30px] items-center justify-center rounded-full border border-(--border-subtle) bg-(--bg-secondary)"
               >
                 <i :class="stage.icon" class="text-[10px] text-(--text-secondary)" />
               </span>
@@ -219,7 +244,7 @@
                 </strong>
                 <span
                   v-if="normalizedState(stage.state) === 'running'"
-                  class="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400"
+                  class="h-1.5 w-1.5 animate-pulse rounded-full bg-(--accent-color)"
                   aria-hidden="true"
                 />
               </span>
@@ -228,7 +253,7 @@
                   normalizedState(stage.state) === 'success' &&
                   (stage.runtime || stage['peak memory (mb)'])
                 "
-                class="flex items-center gap-3 text-[10px] text-(--text-secondary)"
+                class="font-mono-tech flex items-center gap-3 text-[10px] text-(--text-secondary) tabular-nums"
               >
                 <span v-if="stage['peak memory (mb)']">
                   <i class="ri-ram-line" aria-hidden="true" />
@@ -367,13 +392,13 @@ function normalizedState(state: string): DisplayState {
 function stageLabelClass(state: string): string {
   switch (normalizedState(state)) {
     case 'success':
-      return 'text-green-500'
+      return 'text-(--success-color)'
     case 'running':
-      return 'text-blue-400'
+      return 'text-(--accent-color)'
     case 'failed':
-      return 'text-red-500'
+      return 'text-(--danger-color)'
     case 'incomplete':
-      return 'text-amber-500'
+      return 'text-(--warn-color)'
     default:
       return 'text-(--text-primary)'
   }
