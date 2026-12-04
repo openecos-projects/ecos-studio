@@ -1,0 +1,170 @@
+// @vitest-environment happy-dom
+
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { defineComponent, inject, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useThemeStore } from '@/stores/themeStore'
+import type { Project } from '@/types'
+import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
+import { SHELL_ACTIONS_KEY } from './shellActions'
+import { useShellController } from './useShellController'
+
+const currentProject = ref<Project | null>(null)
+const demo = {
+  id: 'ws-gcd',
+  name: 'GCD',
+  path: '/design/workspaces/gcd',
+  lastOpened: new Date(),
+}
+const recentProjects = ref<Project[]>([])
+const openProject = vi.fn(async (project: Project) => {
+  currentProject.value = project
+  return true
+})
+vi.mock('@/composables/useWorkspace', () => ({
+  useWorkspace: () => ({ currentProject, recentProjects, openProject }),
+}))
+vi.mock('@/utils/projectManifestRegistration', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/projectManifestRegistration')>()),
+  resolveProjectRouteContextForWorkspace: async () => ({
+    projectRoot: '/design',
+    projectName: 'Demo',
+  }),
+}))
+
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  currentProject.value = null
+  recentProjects.value = []
+  openProject.mockClear()
+})
+afterEach(() => {
+  consumeWorkspaceWizardRequest()
+})
+
+async function mountController() {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      '/',
+      '/projects',
+      '/workspace/home',
+      '/workspace/projects',
+      '/ecc',
+      '/fe',
+      '/mpc',
+      '/tools',
+    ].map((path) => ({
+      path,
+      component: { template: '<div />' },
+    })),
+  })
+  await router.push('/')
+  const options = {
+    toggleTerminal: vi.fn(),
+    openTerminal: vi.fn(),
+    openTasks: vi.fn(),
+    openStepConfig: vi.fn(),
+    exportReport: vi.fn(),
+    manageFiles: vi.fn(),
+    mutationsDisabled: vi.fn(() => false),
+  }
+  const pinia = createPinia()
+  let controller!: ReturnType<typeof useShellController>
+  const child = defineComponent({
+    setup: () => ({ actions: inject(SHELL_ACTIONS_KEY) }),
+    template: '<button @click="actions.openDoctor()">Doctor</button>',
+  })
+  const host = defineComponent({
+    components: { Child: child },
+    setup() {
+      controller = useShellController(options)
+    },
+    template: '<Child />',
+  })
+  const wrapper = mount(host, { global: { plugins: [pinia, router] } })
+  function select(id: string): void {
+    const command = controller.commands.value.find((item) => item.id === id)
+    if (!command) throw new Error(`Missing command ${id}`)
+    controller.selectCommand(command)
+  }
+  return { wrapper, controller, router, options, select, theme: useThemeStore(pinia) }
+}
+
+describe('shell controller', () => {
+  it('takes global shortcuts, toggles the palette, and exposes child actions', async () => {
+    const { wrapper, controller, options } = await mountController()
+    const keyboard = (key: string, init: KeyboardEventInit = {}) =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key, cancelable: true, ...init }),
+      )
+    expect(keyboard('k', { ctrlKey: true })).toBe(false)
+    expect(controller.overlay.value).toBe('palette')
+    expect(keyboard('k', { metaKey: true, repeat: true })).toBe(false)
+    expect(controller.overlay.value).toBe('palette')
+    keyboard('k', { metaKey: true })
+    expect(controller.overlay.value).toBe(null)
+    keyboard('?')
+    expect(controller.overlay.value).toBe('shortcuts')
+    keyboard('`', { ctrlKey: true })
+    expect(options.toggleTerminal).toHaveBeenCalledOnce()
+    await wrapper.get('button').trigger('click')
+    expect(controller.showDoctorDialog.value).toBe(true)
+    wrapper.unmount()
+    keyboard('`', { ctrlKey: true })
+    expect(options.toggleTerminal).toHaveBeenCalledOnce()
+  })
+
+  it('dispatches navigation, appearance, tools, and workspace wizard commands', async () => {
+    const { controller, options, router, select, theme } = await mountController()
+    controller.actions.openCommandPalette()
+    select('frontend')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/fe')
+    expect(controller.overlay.value).toBe(null)
+    select('foundry-emerald')
+    expect(theme.themePreset).toBe('foundry-emerald')
+    select('themeMode')
+    expect(theme.themeName).toBe('light')
+    select('tasks')
+    await flushPromises()
+    expect(options.openTasks).toHaveBeenCalledOnce()
+    select('newBackend')
+    expect(consumeWorkspaceWizardRequest()).toEqual({
+      initialConfig: { designTool: 'backend' },
+    })
+    options.mutationsDisabled.mockReturnValue(true)
+    select('newBackend')
+    expect(consumeWorkspaceWizardRequest()).toBeNull()
+  })
+
+  it('opens recents with project context and executes workspace commands', async () => {
+    const { options, router, select } = await mountController()
+    recentProjects.value = [demo]
+    select(`recent:${demo.path}`)
+    await flushPromises()
+    expect(openProject).toHaveBeenCalledWith(demo)
+    const query = { projectRoot: '/design', projectName: 'Demo', workspaceId: 'gcd' }
+    expect(router.currentRoute.value).toMatchObject({ path: '/workspace/home', query })
+    select('report')
+    select('files')
+    select('liveTerminal')
+    select('stepConfig')
+    expect(options.exportReport).toHaveBeenCalledOnce()
+    expect(options.manageFiles).toHaveBeenCalledOnce()
+    expect(options.openTerminal).toHaveBeenCalledOnce()
+    expect(options.openStepConfig).toHaveBeenCalledOnce()
+    select('workspaceProjects')
+    await flushPromises()
+    expect(router.currentRoute.value).toMatchObject({
+      path: '/workspace/projects',
+      query,
+    })
+    select('flow')
+    await flushPromises()
+    expect(router.currentRoute.value).toMatchObject({ path: '/workspace/home', query })
+    expect(openProject).toHaveBeenCalledOnce()
+  })
+})

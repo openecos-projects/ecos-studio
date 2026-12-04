@@ -22,6 +22,7 @@
         tabindex="0"
         aria-label="Scrollable flow diagram"
         @wheel="onFlowWheel"
+        @keydown.self="onFlowKeydown"
         @pointerdown="startPan"
         @pointermove="movePan"
         @pointerup="endPan"
@@ -339,6 +340,15 @@ async function setZoom(value: number, pointer?: { x: number; y: number }): Promi
     )
     viewport.scrollTop = Math.max(0, originY * nextZoom + canvasOffset.value.y - anchor.y)
   }
+}
+function onFlowKeydown(event: KeyboardEvent): void {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (event.key === '0') fitDiagram()
+  else if (event.key === '+' || event.key === '=')
+    void setZoom(zoom.value + FLOW_ZOOM.step)
+  else if (event.key === '-') void setZoom(zoom.value - FLOW_ZOOM.step)
+  else return
+  event.preventDefault()
 }
 function onFlowWheel(event: WheelEvent): void {
   if (!event.ctrlKey) return

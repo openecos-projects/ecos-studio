@@ -49,7 +49,20 @@
     <div class="topbar-drag-spacer" data-window-drag-region aria-hidden="true"></div>
 
     <div class="topbar-center">
-      <span class="project-name">{{ titleLabel }}</span>
+      <button
+        type="button"
+        class="command-trigger-btn"
+        :title="t('shellCommandPalette')"
+        :aria-label="t('shellCommandPalette')"
+        aria-haspopup="dialog"
+        @click="openCommandPalette"
+      >
+        <i class="ri-search-line" aria-hidden="true" />
+        <span class="project-name">{{
+          titleLabel || t(sectionTitles[route.path] ?? 'shellCommandPalette')
+        }}</span>
+        <kbd class="shell-shortcut">{{ paletteShortcut }}</kbd>
+      </button>
     </div>
 
     <!-- 右侧：窗口控制按钮 -->
@@ -75,6 +88,7 @@
       <button
         type="button"
         class="window-btn"
+        v-if="isAgentSlotAvailable()"
         :class="{ active: chatButtonActive }"
         title="ECOS Agent"
         aria-label="ECOS Agent"
@@ -94,7 +108,7 @@
       >
         <i class="ri-book-open-line text-base" aria-hidden="true"></i>
       </button>
-      <BackgroundTasksButton />
+      <BackgroundTasksButton ref="backgroundTasks" />
       <ShutdownStatusButton />
       <NotificationCenter />
       <button
@@ -215,10 +229,15 @@ import type { AppMenuAction } from '@ecos-studio/shared'
 import { appMenuActionIds } from '@ecos-studio/shared'
 import { ref, onMounted, onUnmounted, computed, nextTick, toRef } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useI18n } from '@/i18n'
+import { useI18n, type MessageKey } from '@/i18n'
 import ThemePaletteButton from './ThemePaletteButton.vue'
 import { useThemeStore } from '@/stores/themeStore'
-import { useAgentShellStore } from '@/stores/agentShellStore'
+import {
+  isAgentSlotAvailable,
+  isAgentSlotOpen,
+  toggleAgentSlot,
+} from '@/shell/agentSlotBridge'
+import { commandPaletteShortcut } from '@/shell/shellActions'
 import { useUserGuideStore } from '@/stores/userGuideStore'
 import { useRoute, useRouter } from 'vue-router'
 import { getDesktopApi } from '@/platform/desktop'
@@ -251,6 +270,15 @@ interface Menu {
 
 const route = useRoute()
 const router = useRouter()
+const sectionTitles: Readonly<Record<string, MessageKey>> = {
+  '/': 'shellDashboard',
+  '/ecc': 'shellBackend',
+  '/fe': 'shellFrontend',
+  '/tools': 'shellResourceManager',
+  '/mpc': 'shellMpcResources',
+  '/projects': 'shellProjectHub',
+  '/workspace/projects': 'shellProjectHub',
+}
 const isWorkspaceRoute = computed(() => isActiveWorkspaceRoute(route.path))
 const workspaceProjectRoot = computed(() => queryString(route.query.projectRoot))
 const workspaceProjectName = computed(() => queryString(route.query.projectName))
@@ -259,7 +287,6 @@ const props = defineProps<{
   projectName?: string | null
   workspacePath?: string | null
   hasWorkspace?: boolean
-  workspaceAgentAvailable?: boolean
   mutationsDisabled?: boolean
   signoffExportDisabled?: boolean
   workspaceUpdateDisabled?: boolean
@@ -268,6 +295,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'menu-action', action: AppMenuAction): void
   (e: 'step-config'): void
+  (e: 'open-command-palette'): void
 }>()
 
 const titleLabel = useWorkspaceTitle({
@@ -281,21 +309,17 @@ const workspaceFocusId = computed(
 )
 
 const themeStore = useThemeStore()
-const agentShell = useAgentShellStore()
 const userGuide = useUserGuideStore()
-const { homeAgentOpen, workspaceAgentOpen } = storeToRefs(agentShell)
 const { open: userGuideOpen } = storeToRefs(userGuide)
 const isDark = computed(() => themeStore.themeName === 'dark')
 const { t } = useI18n()
 const themeToggleLabel = computed(() =>
   t(isDark.value ? 'themeSwitchToLight' : 'themeSwitchToDark'),
 )
-const usesWorkspaceAgent = computed(
-  () => isWorkspaceRoute.value && props.workspaceAgentAvailable,
-)
-const chatButtonActive = computed(() =>
-  usesWorkspaceAgent.value ? workspaceAgentOpen.value : homeAgentOpen.value,
-)
+const chatButtonActive = computed(isAgentSlotOpen)
+const paletteShortcut = commandPaletteShortcut(navigator.platform)
+const backgroundTasks = ref<InstanceType<typeof BackgroundTasksButton> | null>(null)
+defineExpose({ openBackgroundTasks: () => backgroundTasks.value?.openTasks() })
 const isMac = /Mac/i.test(navigator.platform)
 const shortcutModifier = isMac ? '⌘' : 'Ctrl+'
 const shiftedShortcutModifier = isMac ? '⇧⌘' : 'Ctrl+Shift+'
@@ -310,11 +334,13 @@ const toggleTheme = () => {
 function handleAgentChatClick(): void {
   activeMenu.value = null
   quickMenuOpen.value = false
-  if (usesWorkspaceAgent.value) {
-    agentShell.toggleWorkspaceAgent()
-  } else {
-    agentShell.toggleHomeAgent()
-  }
+  toggleAgentSlot()
+}
+
+function openCommandPalette(): void {
+  activeMenu.value = null
+  quickMenuOpen.value = false
+  emit('open-command-palette')
 }
 
 function handleUserGuideClick(): void {
@@ -830,7 +856,7 @@ const handleClose = async () => {
   height: 100%;
 }
 
-/* 中间标题层 - 始终居中，但不接管点击 */
+/* Only the command trigger receives pointer events in the centered layer. */
 .topbar-center {
   position: absolute;
   inset: 0;
@@ -840,6 +866,29 @@ const handleClose = async () => {
   justify-content: center;
   pointer-events: none;
   z-index: 0;
+}
+
+.command-trigger-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: min(30vw, 380px);
+  max-width: calc(100% - 32px);
+  height: 27px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+}
+
+.command-trigger-btn:hover {
+  border-color: var(--accent-color);
+  background: var(--accent-soft);
 }
 
 .project-name {
@@ -975,9 +1024,13 @@ body.window-maximized .window-btn-close {
   border-radius: 0;
 }
 
-/* 响应式：在小屏幕上隐藏中间的项目名称 */
-@media (max-width: 900px) {
-  .project-name {
+@media (max-width: 960px) {
+  .command-trigger-btn {
+    width: auto;
+  }
+
+  .command-trigger-btn .project-name,
+  .command-trigger-btn kbd {
     display: none;
   }
 }

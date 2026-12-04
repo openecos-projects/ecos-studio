@@ -1,0 +1,180 @@
+<script setup lang="ts">
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from '@/i18n'
+import { isActiveWorkspaceRoute } from '@/utils/workspaceNavigation'
+
+defineProps<{
+  workspaceOpen: boolean
+  activeCount: number
+  resourcesNeedAttention: boolean
+}>()
+const emit = defineEmits<{
+  'open-workspace': []
+  'open-doctor': []
+  'open-shortcuts': []
+}>()
+
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const items = [
+  { path: '/', label: 'shellDashboard', icon: 'ri-home-5-line' },
+  { path: '/projects', label: 'shellProjects', icon: 'ri-folder-chart-line' },
+  { path: '/workspace/home', label: 'shellActiveWorkspace', icon: 'ri-cpu-line' },
+  { path: '/tools', label: 'shellResourcesPdk', icon: 'ri-tools-line' },
+  { path: '/mpc', label: 'shellMpcTemplates', icon: 'ri-layout-grid-line' },
+] as const
+
+function isCurrent(path: string): boolean {
+  if (path === '/workspace/home') return isActiveWorkspaceRoute(route.path)
+  return (
+    route.path === path || (path === '/projects' && route.path === '/workspace/projects')
+  )
+}
+
+function navigate(path: string): void {
+  if (path === '/workspace/home') emit('open-workspace')
+  else void router.push(path)
+}
+</script>
+
+<template>
+  <nav class="activity-rail" :aria-label="t('shellGlobalNavigation')">
+    <div class="rail-group">
+      <span
+        v-for="item in items"
+        :key="item.path"
+        :title="
+          t(
+            item.path === '/workspace/home' && !workspaceOpen
+              ? 'shellNoWorkspace'
+              : item.label,
+          )
+        "
+      >
+        <button
+          type="button"
+          :title="
+            t(
+              item.path === '/workspace/home' && !workspaceOpen
+                ? 'shellNoWorkspace'
+                : item.label,
+            )
+          "
+          :aria-label="t(item.label)"
+          :aria-description="
+            item.path === '/workspace/home' && !workspaceOpen
+              ? t('shellNoWorkspace')
+              : undefined
+          "
+          :aria-current="isCurrent(item.path) ? 'page' : undefined"
+          :disabled="item.path === '/workspace/home' && !workspaceOpen"
+          @click="navigate(item.path)"
+        >
+          <i :class="item.icon" aria-hidden="true" />
+          <span
+            v-if="item.path === '/workspace/home' && activeCount"
+            class="rail-dot shell-live-dot"
+            role="img"
+            :aria-label="t('shellActiveJobs', { count: activeCount })"
+          />
+          <span
+            v-if="item.path === '/tools' && resourcesNeedAttention"
+            class="rail-dot rail-warning"
+            role="img"
+            :aria-label="t('shellResourcesAttention')"
+          />
+        </button>
+      </span>
+    </div>
+    <div class="rail-group">
+      <button
+        type="button"
+        :title="t('shellDoctor')"
+        :aria-label="t('shellDoctor')"
+        @click="emit('open-doctor')"
+      >
+        <i class="ri-stethoscope-line" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        :title="t('shellShortcuts') + ' (?)'"
+        :aria-label="t('shellShortcuts')"
+        @click="emit('open-shortcuts')"
+      >
+        <i class="ri-keyboard-line" aria-hidden="true" />
+      </button>
+    </div>
+  </nav>
+</template>
+
+<style scoped>
+.activity-rail {
+  display: flex;
+  flex: 0 0 52px;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow-y: auto;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+}
+
+.rail-group {
+  display: grid;
+  gap: 4px;
+  padding: 7px 5px;
+}
+
+.activity-rail button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 41px;
+  height: 40px;
+  border-radius: 6px;
+  font-size: 19px;
+}
+
+.activity-rail button:enabled {
+  cursor: pointer;
+}
+
+.activity-rail button:enabled:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.activity-rail button[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--accent-color);
+}
+
+.activity-rail button[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  width: 3px;
+  height: 22px;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent-color);
+  box-shadow: var(--glow-accent);
+}
+
+.activity-rail button:disabled i {
+  opacity: 0.4;
+}
+
+.rail-dot {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+}
+
+.rail-warning {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn-color);
+}
+</style>

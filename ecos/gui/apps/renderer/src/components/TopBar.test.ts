@@ -69,6 +69,8 @@ vi.mock('./AIChatPanel.vue', () => ({ default: { template: '<div />' } }))
 import TopBar from './TopBar.vue'
 import HomeAgentDrawer from './HomeAgentDrawer.vue'
 import { useI18n } from '@/i18n'
+import { registerAgentSlotAdapter } from '@/shell/agentSlotBridge'
+import { createLegacyAgentAdapter } from '@/shell/legacyAgentAdapter'
 import { appMenuActionIds } from '@ecos-studio/shared'
 
 beforeEach(async () => {
@@ -85,13 +87,25 @@ beforeEach(async () => {
   testState.route.query = {}
 })
 
+afterEach(() => {
+  registerAgentSlotAdapter(null)
+})
+
 describe('TopBar title', () => {
+  it('emits the command palette action and hides the Agent without an adapter', async () => {
+    const wrapper = mount(TopBar)
+    expect(wrapper.find('[aria-label="ECOS Agent"]').exists()).toBe(false)
+    await wrapper.get('.command-trigger-btn').trigger('click')
+    expect(wrapper.emitted('open-command-palette')).toHaveLength(1)
+    wrapper.unmount()
+  })
   it('toggles the workspace Agent panel from the workspace route', async () => {
     testState.route.path = '/workspace/home'
     const agentStore = await import('@/stores/agentShellStore')
     const store = agentStore.useAgentShellStore()
+    registerAgentSlotAdapter(createLegacyAgentAdapter(() => true))
     const wrapper = mount(TopBar, {
-      props: { hasWorkspace: true, workspaceAgentAvailable: true },
+      props: { hasWorkspace: true },
     })
 
     const button = wrapper.get('button[aria-label="ECOS Agent"]')
@@ -114,8 +128,9 @@ describe('TopBar title', () => {
     'opens the shared Agent drawer on %s without a workspace workbench',
     async (path) => {
       testState.route.path = path
+      registerAgentSlotAdapter(createLegacyAgentAdapter(() => false))
       const wrapper = mount(TopBar, {
-        props: { hasWorkspace: true, workspaceAgentAvailable: false },
+        props: { hasWorkspace: true },
       })
       const drawer = mount(HomeAgentDrawer, { global: { stubs: { Teleport: true } } })
       const button = wrapper.get('button[aria-label="ECOS Agent"]')
