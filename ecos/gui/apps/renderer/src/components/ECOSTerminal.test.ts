@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, mount } from '@vue/test-utils'
+import type { ITerminalOptions } from '@xterm/xterm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const testState = vi.hoisted(() => {
@@ -17,7 +18,7 @@ const testState = vi.hoisted(() => {
     readonly dispose = vi.fn()
     selection = ''
 
-    constructor() {
+    constructor(readonly options: ITerminalOptions) {
       FakeTerminal.instances.push(this)
     }
 
@@ -369,5 +370,25 @@ it('bounds native reverse search steps on a 10,000-character wrapped line', asyn
     expect(steps).toBeLessThanOrEqual(line.length + 1)
   } finally {
     terminal.dispose()
+  }
+})
+
+it('updates an existing terminal when the preset or mode changes', async () => {
+  const wrapper = mountTerminal(true)
+  try {
+    await flushPromises()
+    const terminal = testState.FakeTerminal.instances[0]!
+    expect(terminal.options.theme?.background).toBe('#F4F7FB')
+
+    await wrapper.setProps({ themePreset: 'foundry-emerald' })
+    expect(terminal.options.theme?.background).toBe('#F3F8F7')
+    expect(terminal.options.theme?.cursor).toBe('#059669')
+
+    await wrapper.setProps({ themeName: 'dark' })
+    expect(terminal.options.theme?.background).toBe('#061110')
+    expect(terminal.options.theme?.cursor).toBe('#10B981')
+    expect(testState.FakeTerminal.instances).toEqual([terminal])
+  } finally {
+    wrapper.unmount()
   }
 })

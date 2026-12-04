@@ -210,6 +210,11 @@ import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { getDesktopApi } from '@/platform/desktop'
 import { useI18n } from '@/i18n'
+import {
+  DEFAULT_THEME_PRESET,
+  getThemePreset,
+  type ThemePresetId,
+} from '@/styles/themePresets'
 import TerminalFindBar from './TerminalFindBar.vue'
 import { useTerminalTools } from './useTerminalTools'
 import '@xterm/xterm/css/xterm.css'
@@ -219,6 +224,7 @@ const props = defineProps<{
   maximized: boolean
   projectPath: string | null
   themeName: 'light' | 'dark'
+  themePreset?: ThemePresetId
 }>()
 
 const emit = defineEmits<{
@@ -227,52 +233,6 @@ const emit = defineEmits<{
   toggleMaximize: []
 }>()
 
-const terminalThemes: Record<'light' | 'dark', ITheme> = {
-  dark: {
-    background: '#18181c',
-    black: '#18181c',
-    blue: '#3b8eea',
-    brightBlack: '#9a9a9a',
-    brightBlue: '#6cb6ff',
-    brightCyan: '#4ec9b0',
-    brightGreen: '#23d18b',
-    brightMagenta: '#d670d6',
-    brightRed: '#f14c4c',
-    brightWhite: '#f2f2f2',
-    brightYellow: '#dcdcaa',
-    cursor: '#e3e3e8',
-    cyan: '#4ec9b0',
-    foreground: '#e3e3e8',
-    green: '#23d18b',
-    magenta: '#bc3fbc',
-    red: '#f14c4c',
-    selectionBackground: '#264f78',
-    white: '#e3e3e8',
-    yellow: '#dcdcaa',
-  },
-  light: {
-    background: '#ffffff',
-    black: '#111827',
-    blue: '#2563eb',
-    brightBlack: '#6b7280',
-    brightBlue: '#1d4ed8',
-    brightCyan: '#0e7490',
-    brightGreen: '#047857',
-    brightMagenta: '#7e22ce',
-    brightRed: '#b91c1c',
-    brightWhite: '#111827',
-    brightYellow: '#b45309',
-    cursor: '#111827',
-    cyan: '#0891b2',
-    foreground: '#111827',
-    green: '#047857',
-    magenta: '#9333ea',
-    red: '#dc2626',
-    selectionBackground: '#bfdbfe',
-    white: '#374151',
-    yellow: '#ca8a04',
-  },
-}
 const MIN_TERMINAL_PANEL_HEIGHT = 160
 const TERMINAL_PANEL_MARGIN = 56
 const DEFAULT_TERMINAL_SESSION_LIST_WIDTH = 150
@@ -333,7 +293,11 @@ let sessionListResizePointerId: number | null = null
 const pendingShellData = new Map<string, string[]>()
 
 function getTerminalTheme(): ITheme {
-  return { ...terminalThemes[props.themeName] }
+  return {
+    ...getThemePreset(props.themePreset ?? DEFAULT_THEME_PRESET).terminalThemes[
+      props.themeName
+    ],
+  }
 }
 
 function applyTerminalThemeToRecords() {
@@ -762,12 +726,9 @@ watch(
   },
 )
 
-watch(
-  () => props.themeName,
-  () => {
-    applyTerminalThemeToRecords()
-  },
-)
+watch([() => props.themeName, () => props.themePreset], () => {
+  applyTerminalThemeToRecords()
+})
 </script>
 
 <style scoped>

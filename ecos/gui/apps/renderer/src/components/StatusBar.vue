@@ -53,8 +53,8 @@ const guiVersion = computed(() => versions.value?.gui ?? '')
   align-items: center;
   gap: 10px;
   padding: 0 12px;
-  background: var(--bg-secondary);
-  border-top: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border-subtle);
   user-select: none;
 }
 

@@ -2,12 +2,14 @@
 
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const testState = vi.hoisted(() => ({
   route: { path: '/workspace/demo', query: {} },
   routerPush: vi.fn(),
   routerReplace: vi.fn(),
+  themeStore: vi.fn(),
+  toggleTheme: vi.fn(),
   desktopApi: {
     window: {
       isMaximized: vi.fn().mockResolvedValue(false),
@@ -21,7 +23,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: testState.routerPush, replace: testState.routerReplace }),
 }))
 vi.mock('@/stores/themeStore', () => ({
-  useThemeStore: () => ({ themeName: 'light', toggleTheme: vi.fn() }),
+  useThemeStore: testState.themeStore,
 }))
 vi.mock('@/stores/agentShellStore', async () => {
   const { ref } = await import('vue')
@@ -66,6 +68,7 @@ vi.mock('./AIChatPanel.vue', () => ({ default: { template: '<div />' } }))
 
 import TopBar from './TopBar.vue'
 import HomeAgentDrawer from './HomeAgentDrawer.vue'
+import { useI18n } from '@/i18n'
 import { appMenuActionIds } from '@ecos-studio/shared'
 
 beforeEach(async () => {
@@ -74,6 +77,10 @@ beforeEach(async () => {
   store.closeHomeAgent()
   store.closeWorkspaceAgent()
   vi.clearAllMocks()
+  testState.themeStore.mockReturnValue({
+    themeName: 'light',
+    toggleTheme: testState.toggleTheme,
+  })
   testState.route.path = '/workspace/demo'
   testState.route.query = {}
 })
@@ -338,5 +345,98 @@ describe('TopBar signoff export menu', () => {
     expect(updateWorkspace!.attributes('title')).toContain('flow is running')
 
     wrapper.unmount()
+  })
+})
+
+describe('TopBar theme palette', () => {
+  afterEach(() => {
+    useI18n().setLocale('en')
+  })
+
+  it('keeps the mode toggle clickable and tolerates a partial theme store', async () => {
+    const wrapper = mount(TopBar, { attachTo: document.body })
+    try {
+      await wrapper.get('.theme-btn').trigger('click')
+      expect(testState.toggleTheme).toHaveBeenCalledOnce()
+
+      await wrapper.get('.theme-palette-btn').trigger('click')
+      const cards =
+        document.body.querySelectorAll<HTMLButtonElement>('.theme-preset-card')
+      expect(cards).toHaveLength(4)
+      expect(cards[0]?.textContent).toContain('Cleanroom Ceramic')
+      expect(cards[0]?.getAttribute('aria-pressed')).toBe('true')
+      cards[3]?.click()
+      expect(document.body.querySelector('.theme-palette-popover')).not.toBeNull()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('selects presets and modes live in the current locale', async () => {
+    const { reactive } = await import('vue')
+    const theme = reactive({
+      themeName: 'light',
+      themePreset: 'silicon-obsidian',
+      setThemePreset: vi.fn((id: string) => {
+        theme.themePreset = id
+      }),
+      setTheme: vi.fn((mode: string) => {
+        theme.themeName = mode
+      }),
+    })
+    testState.themeStore.mockReturnValue(theme)
+    useI18n().setLocale('zh-CN')
+    const wrapper = mount(TopBar, { attachTo: document.body })
+    try {
+      await wrapper.get('.theme-palette-btn').trigger('click')
+      const popover = document.body.querySelector('.theme-palette-popover')!
+      expect(popover.getAttribute('aria-label')).toBe('主题配色')
+      const card = popover.querySelector<HTMLButtonElement>(
+        '[data-theme-option="amber-litho"]',
+      )!
+      expect(card.textContent).toContain('钨金白瓷')
+      card.click()
+      await nextTick()
+      expect(theme.setThemePreset).toHaveBeenCalledExactlyOnceWith('amber-litho')
+      expect(card.getAttribute('aria-pressed')).toBe('true')
+      expect(card.querySelector('.preset-check')).not.toBeNull()
+
+      popover.querySelector<HTMLButtonElement>('.theme-mode-picker button')!.click()
+      await nextTick()
+      expect(theme.setTheme).toHaveBeenCalledExactlyOnceWith('dark')
+      expect(card.textContent).toContain('光刻琥珀')
+      expect(card.getAttribute('aria-pressed')).toBe('true')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('dismisses on Escape, outside click, and opening another topbar overlay', async () => {
+    const wrapper = mount(TopBar, { attachTo: document.body })
+    const trigger = wrapper.get('.theme-palette-btn')
+    const popover = () => document.body.querySelector('.theme-palette-popover')
+    try {
+      await trigger.trigger('click')
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+      expect(popover()?.contains(document.activeElement)).toBe(true)
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await nextTick()
+      expect(popover()).toBeNull()
+      expect(document.activeElement).toBe(trigger.element)
+
+      await trigger.trigger('click')
+      document.body.click()
+      await nextTick()
+      expect(popover()).toBeNull()
+
+      await trigger.trigger('click')
+      document.dispatchEvent(
+        new CustomEvent('ecos-topbar-overlay-open', { detail: 'notifications' }),
+      )
+      await nextTick()
+      expect(popover()).toBeNull()
+    } finally {
+      wrapper.unmount()
+    }
   })
 })
