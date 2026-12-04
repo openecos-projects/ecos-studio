@@ -31,6 +31,145 @@ fn press_canvas_key(viewer: &mut LoadedViewer, key: egui::Key) {
     });
 }
 
+#[test]
+fn shortcut_windows_toggle_and_go_to_centers_on_enter() {
+    let (dir, mut viewer) = close_test_loaded_viewer("coordinate-dialog");
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+    let frame = |viewer: &mut LoadedViewer, input| {
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                viewer.handle_canvas_keyboard_shortcuts(ui, WORLD, canvas);
+            });
+            viewer.show_shortcuts_overlay(ctx);
+        });
+    };
+    let press = |key| key_input(key, egui::Modifiers::NONE);
+    frame(&mut viewer, press(egui::Key::Questionmark));
+    assert!(viewer.shortcuts_overlay_visible);
+    frame(&mut viewer, press(egui::Key::Questionmark));
+    assert!(!viewer.shortcuts_overlay_visible);
+    frame(&mut viewer, press(egui::Key::Questionmark));
+    frame(&mut viewer, press(egui::Key::Escape));
+    assert!(!viewer.shortcuts_overlay_visible);
+
+    viewer.coordinate_unit = CoordinateUnit::Dbu;
+    frame(&mut viewer, press(egui::Key::G));
+    assert!(viewer.go_to_is_open());
+    frame(&mut viewer, press(egui::Key::Escape));
+    assert!(!viewer.go_to_is_open());
+    frame(&mut viewer, press(egui::Key::G));
+    frame(&mut viewer, press(egui::Key::Enter));
+    assert!(viewer.go_to_is_open());
+    frame(
+        &mut viewer,
+        egui::RawInput {
+            events: vec![egui::Event::Paste("12, 84".into())],
+            ..Default::default()
+        },
+    );
+    frame(&mut viewer, press(egui::Key::Enter));
+    assert!(!viewer.go_to_is_open());
+    frame(&mut viewer, Default::default());
+    assert_eq!(
+        screen_to_world_point(canvas.center(), WORLD, canvas, viewer.zoom, viewer.pan),
+        Point32 { x: 12, y: 84 }
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn go_to_copy_and_help_shortcuts_respect_text_entry() {
+    let (dir, mut viewer) = close_test_loaded_viewer("viewer-text-shortcuts");
+    let ctx = egui::Context::default();
+    let mut text = String::new();
+    for key in [
+        egui::Key::G,
+        egui::Key::C,
+        egui::Key::Questionmark,
+        egui::Key::V,
+    ] {
+        let output = ctx.run(key_input(key, egui::Modifiers::NONE), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.text_edit_singleline(&mut text).request_focus();
+                viewer.handle_canvas_keyboard_shortcuts(ui, WORLD, ui.max_rect());
+            });
+        });
+        assert!(!viewer.go_to_is_open());
+        assert!(!viewer.shortcuts_overlay_visible);
+        assert!(output.platform_output.commands.is_empty());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn copy_coordinate_writes_clipboard_and_shows_confirmation() {
+    let (dir, mut viewer) = close_test_loaded_viewer("copy-coordinate");
+    viewer.coordinate_unit = CoordinateUnit::Dbu;
+    let ctx = egui::Context::default();
+    let mut input = key_input(egui::Key::C, egui::Modifiers::NONE);
+    input
+        .events
+        .push(egui::Event::PointerMoved(egui::pos2(50.0, 50.0)));
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+    let output = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            viewer.handle_canvas_keyboard_shortcuts(ui, WORLD, canvas);
+            viewer.navigation_toolbar(ui);
+        });
+    });
+    assert_eq!(
+        output.platform_output.commands,
+        [egui::OutputCommand::CopyText("50, 50 DBU".into())]
+    );
+    assert!(output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Copied 50, 50 DBU")
+    }));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn v_and_shift_v_step_and_focus_active_drc_violations() {
+    let (dir, mut viewer) = close_test_loaded_viewer("step-drc");
+    let report = dir.join("drc.json");
+    fs::write(
+        &report,
+        r#"{"drc":{"number":2,"distribution":{"Spacing":{"number":2,"layers":{"MET1":{
+            "number":2,"list":[{"llx":10,"lly":20,"urx":30,"ury":40},
+                               {"llx":40,"lly":50,"urx":55,"ury":65}]
+        }}}}}}"#,
+    )
+    .unwrap();
+    viewer.drc_overlay = DrcOverlay::load(Some(report), None);
+    let rows = &viewer.drc_overlay.as_ref().unwrap().violations;
+    let targets = [(rows[0].id, rows[0].bbox), (rows[1].id, rows[1].bbox)];
+    viewer.analysis_tab = AnalysisTab::Drc;
+    for (modifiers, index) in [
+        (egui::Modifiers::NONE, 0),
+        (egui::Modifiers::NONE, 1),
+        (egui::Modifiers::SHIFT, 0),
+        (egui::Modifiers::SHIFT, 1),
+    ] {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(key_input(egui::Key::V, modifiers), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                viewer.handle_canvas_keyboard_shortcuts(ui, WORLD, ui.max_rect());
+            });
+        });
+        assert_eq!(viewer.selected_drc, Some(targets[index].0));
+        assert_eq!(
+            viewer.pending_focus.take(),
+            Some(PendingFocus {
+                bbox: contextual_map_focus_bbox(targets[index].1),
+                select_shape_id: None,
+                transition: FocusTransition::Animated,
+            })
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 fn enable_gpu_state(viewer: &mut LoadedViewer) {
     viewer.gpu_canvas = Some(crate::canvas_gpu::GpuCanvasState {
         enabled: true,

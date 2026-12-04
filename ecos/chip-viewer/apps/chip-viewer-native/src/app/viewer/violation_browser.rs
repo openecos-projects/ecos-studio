@@ -1,10 +1,39 @@
 use super::match_browser::Step;
 use super::*;
+use crate::timing::TimingAnalysis;
+use std::sync::mpsc;
 
 #[derive(Default)]
 pub(in crate::app) struct ViolationBrowsers {
     drc: Browser,
     antenna: Browser,
+    timing: TimingViolations,
+}
+
+#[derive(Default)]
+struct TimingViolations {
+    paths: Vec<String>,
+    cursor: Option<usize>,
+    loading: Option<mpsc::Receiver<Vec<String>>>,
+    pending: Option<Step>,
+    loaded: bool,
+}
+
+impl TimingViolations {
+    fn next_path(&mut self, step: Step) -> Option<&str> {
+        let index = step.index(self.cursor, self.paths.len())?;
+        self.cursor = Some(index);
+        Some(&self.paths[index])
+    }
+}
+
+fn timing_violation_ids(analysis: &TimingAnalysis) -> Vec<String> {
+    analysis
+        .paths
+        .iter()
+        .filter(|path| path.is_violation())
+        .map(|path| path.display_id())
+        .collect()
 }
 
 #[derive(Default)]
@@ -215,6 +244,103 @@ impl Browser {
 }
 
 impl LoadedViewer {
+    pub(super) fn handle_violation_shortcut(&mut self, ui: &egui::Ui) {
+        let Some(step) = Step::shortcut(ui, egui::Key::V) else {
+            return;
+        };
+        if self.analysis_tab == AnalysisTab::Timing {
+            self.queue_timing_violation_step(ui.ctx(), step);
+        } else {
+            self.step_violation(step);
+        }
+    }
+
+    fn queue_timing_violation_step(&mut self, ctx: &egui::Context, step: Step) {
+        if !self
+            .timing
+            .as_ref()
+            .is_some_and(timing::TimingPanelState::has_paths)
+        {
+            return;
+        }
+        let browser = &mut self.violations.timing;
+        browser.pending = Some(step);
+        if !browser.loaded && browser.loading.is_none() {
+            // The timing panel owns the report and exposes selection by display ID.
+            // Index only the IDs needed for stepping, using the panel's report source.
+            let manifest = self.db.snapshot().manifest().path.clone();
+            let (directory, source) = self.explicit_timing_feature.clone().unwrap_or_else(|| {
+                let directory = manifest
+                    .parent()
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                (directory.to_path_buf(), timing::TimingSource::Discover)
+            });
+            let (sender, receiver) = mpsc::channel();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let files = match source {
+                    timing::TimingSource::Directory => Vec::new(),
+                    timing::TimingSource::Discover => crate::geometry_maps::assets(&manifest)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|(path, asset)| {
+                            (asset.metadata["kind"] == "timing").then_some(path)
+                        })
+                        .collect(),
+                };
+                let analysis = if files.is_empty() {
+                    TimingAnalysis::load(&directory)
+                } else {
+                    TimingAnalysis::load_files(&directory, files)
+                };
+                let _ = sender.send(timing_violation_ids(&analysis));
+                ctx.request_repaint();
+            });
+            browser.loading = Some(receiver);
+        }
+        self.poll_timing_violation_step(ctx);
+    }
+
+    pub(super) fn poll_timing_violation_step(&mut self, ctx: &egui::Context) {
+        let browser = &mut self.violations.timing;
+        if self.timing_loading.is_some() {
+            *browser = TimingViolations::default();
+            return;
+        }
+        if self.analysis_tab != AnalysisTab::Timing {
+            browser.pending = None;
+        }
+        if let Some(receiver) = &browser.loading {
+            match receiver.try_recv() {
+                Ok(paths) => {
+                    browser.paths = paths;
+                    browser.loaded = true;
+                    browser.loading = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    *browser = TimingViolations::default();
+                    return;
+                }
+            }
+        }
+        let Some(step) = browser.pending.take() else {
+            return;
+        };
+        let Some(path) = browser.next_path(step) else {
+            return;
+        };
+        if let Some(Some(bbox)) = self
+            .timing
+            .as_mut()
+            .and_then(|timing| timing.focus_from_studio(None, Some(path), &self.db))
+        {
+            self.focus_selected_violation(bbox);
+            ctx.request_repaint();
+        }
+    }
+
     pub(super) fn violation_browser_ui(&mut self, ui: &mut egui::Ui, tab: AnalysisTab) {
         let action = ui
             .push_id(tab as u8, |ui| match tab {
@@ -275,6 +401,51 @@ impl LoadedViewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timing_steps_wrap_across_violating_setup_and_hold_paths() {
+        let (directory, viewer) = crate::app::tests::close_test_loaded_viewer("timing-violations");
+        let report = directory.join("timing_paths.json");
+        let path = |id, analysis_type, slack_ns| {
+            serde_json::json!({
+                "path_id": id,
+                "analysis_type": analysis_type,
+                "path_group": "clk",
+                "start_point": "in",
+                "end_point": "out",
+                "launch_clock": "clk",
+                "capture_clock": "clk",
+                "check_type": analysis_type,
+                "slack_ns": slack_ns,
+                "stages": []
+            })
+        };
+        fs::write(
+            &report,
+            serde_json::json!({
+                "schema_version": 1,
+                "corner": "typical",
+                "paths": [
+                    path("hold", "hold", -1),
+                    path("met", "setup", 0),
+                    path("setup", "setup", -2)
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let analysis = TimingAnalysis::load_files(&directory, vec![report]);
+        let mut browser = TimingViolations {
+            paths: timing_violation_ids(&analysis),
+            ..Default::default()
+        };
+        assert_eq!(browser.paths, ["typical:setup", "typical:hold"]);
+        assert_eq!(browser.next_path(Step::Previous), Some("typical:hold"));
+        assert_eq!(browser.next_path(Step::Next), Some("typical:setup"));
+        assert_eq!(browser.next_path(Step::Previous), Some("typical:hold"));
+        drop(viewer);
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn drc_filters_by_layer_and_antenna_filters_by_rule_or_net() {

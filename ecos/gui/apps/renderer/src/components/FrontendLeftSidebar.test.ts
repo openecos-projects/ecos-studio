@@ -14,7 +14,15 @@ vi.mock('@/composables/useFlowRunner', () => ({
 }))
 vi.mock('@/composables/useFlowStages', () => ({
   useFlowStages: () => ({
-    flowStages: ref([]),
+    flowStages: ref([
+      {
+        label: 'Sim',
+        path: 'sim',
+        group: 'run',
+        icon: 'ri-play-line',
+        state: '',
+      },
+    ]),
     hasOngoingRunStage: ref(false),
     refreshFlowStages: vi.fn(),
     setFirstRunStepOngoing: vi.fn(),
@@ -30,5 +38,19 @@ it('keeps the full flow control available on Wave', async () => {
   await run.trigger('click')
   await flushPromises()
   expect(runAllFlow).toHaveBeenCalledExactlyOnceWith({ rerun: false })
+  wrapper.unmount()
+})
+
+it('marks the current stage in the flow navigation', () => {
+  const wrapper = mount(FrontendLeftSidebar, {
+    global: {
+      stubs: {
+        RouterLink: { template: '<a><slot /></a>' },
+      },
+    },
+  })
+  const activeStage = wrapper.get('nav a[aria-current="page"]')
+  expect(activeStage.text()).toBe('Wave')
+  expect(activeStage.find('span[aria-hidden="true"]').exists()).toBe(true)
   wrapper.unmount()
 })

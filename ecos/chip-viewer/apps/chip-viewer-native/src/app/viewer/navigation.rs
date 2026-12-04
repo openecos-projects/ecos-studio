@@ -1,30 +1,95 @@
 use super::*;
 
+const BOOKMARK_LIMIT: usize = 64;
+const BOOKMARK_NAME_LIMIT: usize = 80;
+const BOOKMARK_NOTE_LIMIT: usize = 256;
+const BOOKMARK_JSON_LIMIT: usize = 256 * 1024;
 const HISTORY_LIMIT: usize = 64;
 const WHEEL_COMMIT_SECONDS: f64 = 0.18;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 struct CameraView {
     zoom: f32,
-    world_offset: egui::Vec2,
+    world_offset: [f32; 2],
 }
 
 impl CameraView {
     fn capture(world: Rect32, canvas: egui::Rect, zoom: f32, pan: egui::Vec2) -> Self {
         Self {
             zoom,
-            world_offset: pan / world_to_screen_scale(world, canvas, zoom),
+            world_offset: (pan / world_to_screen_scale(world, canvas, zoom)).into(),
         }
     }
 
     fn pan(self, world: Rect32, canvas: egui::Rect) -> egui::Vec2 {
-        self.world_offset * world_to_screen_scale(world, canvas, self.zoom)
+        egui::Vec2::from(self.world_offset) * world_to_screen_scale(world, canvas, self.zoom)
     }
 }
 
 pub(super) fn text_input_focused(ctx: &egui::Context) -> bool {
     ctx.memory(|memory| memory.focused())
         .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
+}
+
+pub(super) fn plain_shortcut(ui: &egui::Ui, key: egui::Key) -> bool {
+    !text_input_focused(ui.ctx())
+        && ui.input_mut(|input| {
+            input.modifiers == egui::Modifiers::NONE
+                && input.consume_key(egui::Modifiers::NONE, key)
+        })
+}
+
+struct GoToDialog {
+    unit: CoordinateUnit,
+    x: String,
+    y: String,
+    error: Option<&'static str>,
+    focus_x: bool,
+}
+
+fn parse_coordinate_input(
+    x: &str,
+    y: &str,
+    unit: CoordinateUnit,
+    dbu_per_micron: Option<u32>,
+) -> Result<Point32, &'static str> {
+    let (x, y) = if y.trim().is_empty() {
+        x.split_once(',').unwrap_or((x, y))
+    } else {
+        (x, y)
+    };
+    let scale = match unit {
+        CoordinateUnit::Dbu => 1.0,
+        CoordinateUnit::Micron => dbu_per_micron
+            .filter(|&scale| scale > 0)
+            .map(f64::from)
+            .ok_or("Micron units are unavailable for this layout")?,
+    };
+    let parse = |value: &str| {
+        let value = value
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| "Enter valid X and Y coordinates")?;
+        let dbu = (value * scale).round();
+        if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&dbu) {
+            return Err("Coordinates exceed the supported DBU range");
+        }
+        Ok(dbu as i32)
+    };
+    Ok(Point32 {
+        x: parse(x)?,
+        y: parse(y)?,
+    })
+}
+
+fn format_cursor_coordinate(point: Point32, unit: CoordinateUnit, dbu: Option<u32>) -> String {
+    if let Some(scale) = dbu.filter(|&scale| scale > 0 && unit == CoordinateUnit::Micron) {
+        let x = f64::from(point.x) / f64::from(scale);
+        let y = f64::from(point.y) / f64::from(scale);
+        format!("{x:.2}, {y:.2} µm")
+    } else {
+        format!("{}, {} DBU", point.x, point.y)
+    }
 }
 
 #[derive(Default)]
@@ -55,13 +120,18 @@ impl SidePanels {
                     available,
                     egui::Button::new(label).small().selected(!*collapsed),
                 )
+                .on_hover_text(if key == egui::Key::OpenBracket {
+                    "Alt+["
+                } else {
+                    "Alt+]"
+                })
                 .clicked();
             if clicked
                 || available
                     && shortcuts
                     && ui.input_mut(|input| {
-                        input.modifiers == egui::Modifiers::NONE
-                            && input.consume_key(egui::Modifiers::NONE, key)
+                        input.modifiers == egui::Modifiers::ALT
+                            && input.consume_key(egui::Modifiers::ALT, key)
                     })
             {
                 *collapsed = !*collapsed;
@@ -70,8 +140,11 @@ impl SidePanels {
     }
 }
 
+#[derive(Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 struct Bookmark {
     name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
     camera: CameraView,
 }
 
@@ -95,12 +168,116 @@ pub(in crate::app) struct Navigation {
     bookmarks: Vec<Bookmark>,
     bookmark_name: String,
     bookmark_number: usize,
+    bookmark_note: String,
+    bookmark_import: Option<String>,
+    bookmark_status: Option<String>,
+    go_to: Option<GoToDialog>,
+    coordinate_target: Option<Point32>,
+    coordinate_toast: Option<(String, f64)>,
     action: Option<HistoryAction>,
 }
 
 impl Navigation {
+    fn bookmarks_menu(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.bookmark_name)
+                    .hint_text(format!("View {}", self.bookmark_number + 1))
+                    .char_limit(BOOKMARK_NAME_LIMIT)
+                    .desired_width(140.0),
+            );
+            if ui
+                .add_enabled(
+                    self.bookmarks.len() < BOOKMARK_LIMIT,
+                    egui::Button::new("Save").small(),
+                )
+                .clicked()
+            {
+                self.action = Some(HistoryAction::SaveBookmark);
+                self.bookmark_status = None;
+            }
+        });
+        ui.add(
+            egui::TextEdit::singleline(&mut self.bookmark_note)
+                .hint_text("Optional note")
+                .char_limit(BOOKMARK_NOTE_LIMIT)
+                .desired_width(180.0),
+        );
+        let mut remove = None;
+        egui::ScrollArea::vertical()
+            .max_height(180.0)
+            .show(ui, |ui| {
+                for (index, bookmark) in self.bookmarks.iter_mut().enumerate() {
+                    ui.push_id(index, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .small_button("×")
+                                .on_hover_text("Delete bookmark")
+                                .clicked()
+                            {
+                                remove = Some(index);
+                            }
+                            if ui.button(&bookmark.name).clicked() {
+                                self.action = Some(HistoryAction::Bookmark(index));
+                                ui.memory_mut(|memory| memory.close_popup());
+                            }
+                        });
+                        ui.add(
+                            egui::TextEdit::singleline(&mut bookmark.note)
+                                .hint_text("Optional note")
+                                .char_limit(BOOKMARK_NOTE_LIMIT)
+                                .desired_width(180.0),
+                        );
+                    });
+                }
+            });
+        if let Some(index) = remove {
+            self.bookmarks.remove(index);
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.small_button("Copy JSON").clicked() {
+                self.bookmark_status = Some(match self.export_bookmarks_json() {
+                    Ok(json) => {
+                        ui.ctx().copy_text(json);
+                        "Copied bookmark JSON".into()
+                    }
+                    Err(error) => format!("Could not export bookmarks: {error}"),
+                });
+            }
+            if ui.small_button("Import JSON").clicked() {
+                self.bookmark_import = self.bookmark_import.is_none().then(String::new);
+                self.bookmark_status = None;
+            }
+        });
+        if let Some(input) = self.bookmark_import.as_mut() {
+            ui.add(
+                egui::TextEdit::multiline(input)
+                    .hint_text("Paste bookmark JSON")
+                    .char_limit(BOOKMARK_JSON_LIMIT)
+                    .desired_width(260.0)
+                    .desired_rows(4),
+            );
+            if ui.small_button("Merge bookmarks").clicked() {
+                let input = self.bookmark_import.take().unwrap_or_default();
+                self.bookmark_status = Some(match self.import_bookmarks_json(&input) {
+                    Ok(count) => format!("Imported {count} new bookmarks"),
+                    Err(error) => {
+                        self.bookmark_import = Some(input);
+                        error
+                    }
+                });
+            }
+        }
+        if let Some(status) = &self.bookmark_status {
+            ui.small(status);
+        }
+    }
+
     pub(super) fn cancel_pending_focus(&mut self) {
         self.action = None;
+        self.coordinate_target = None;
         self.box_origin = None;
         self.box_outline = None;
     }
@@ -108,7 +285,9 @@ impl Navigation {
     fn record(&mut self, view: CameraView) {
         if self.history.get(self.cursor).is_some_and(|previous| {
             (previous.zoom / view.zoom - 1.0).abs() < 1e-5
-                && (previous.world_offset - view.world_offset).length() < 0.01
+                && (egui::Vec2::from(previous.world_offset) - egui::Vec2::from(view.world_offset))
+                    .length()
+                    < 0.01
         }) {
             return;
         }
@@ -121,6 +300,9 @@ impl Navigation {
     }
 
     fn save_bookmark(&mut self, camera: CameraView) {
+        if self.bookmarks.len() >= BOOKMARK_LIMIT {
+            return;
+        }
         self.bookmark_number += 1;
         let entered = std::mem::take(&mut self.bookmark_name);
         let name = if entered.trim().is_empty() {
@@ -128,7 +310,50 @@ impl Navigation {
         } else {
             entered.trim().to_owned()
         };
-        self.bookmarks.push(Bookmark { name, camera });
+        let note = std::mem::take(&mut self.bookmark_note);
+        self.bookmarks.push(Bookmark { name, note, camera });
+    }
+
+    fn export_bookmarks_json(&self) -> serde_json::Result<String> {
+        serde_json::to_string_pretty(&self.bookmarks)
+    }
+
+    fn import_bookmarks_json(&mut self, input: &str) -> Result<usize, String> {
+        if input.len() > BOOKMARK_JSON_LIMIT {
+            return Err("Bookmark JSON is too large".into());
+        }
+        let imported: Vec<Bookmark> =
+            serde_json::from_str(input).map_err(|err| format!("Invalid bookmark JSON: {err}"))?;
+        if imported.len() > BOOKMARK_LIMIT {
+            return Err(format!("Import up to {BOOKMARK_LIMIT} bookmarks at a time"));
+        }
+        if imported.iter().any(|bookmark| {
+            bookmark.name.trim().is_empty()
+                || bookmark.name.chars().count() > BOOKMARK_NAME_LIMIT
+                || bookmark.note.chars().count() > BOOKMARK_NOTE_LIMIT
+                || !(0.001..=50_000.0).contains(&bookmark.camera.zoom)
+                || bookmark
+                    .camera
+                    .world_offset
+                    .iter()
+                    .any(|offset| !offset.is_finite() || offset.abs() > i64::from(u32::MAX) as f32)
+        }) {
+            return Err("Bookmark name, note, or camera is out of range".into());
+        }
+        let mut unique = Vec::new();
+        for bookmark in imported {
+            if !self.bookmarks.contains(&bookmark) && !unique.contains(&bookmark) {
+                unique.push(bookmark);
+            }
+        }
+        let count = unique.len();
+        if self.bookmarks.len() + count > BOOKMARK_LIMIT {
+            return Err(format!(
+                "Delete bookmarks to make room (limit: {BOOKMARK_LIMIT})"
+            ));
+        }
+        self.bookmarks.extend(unique);
+        Ok(count)
     }
 
     fn recall(&mut self, action: HistoryAction, current: CameraView) -> Option<CameraView> {
@@ -154,7 +379,7 @@ impl Navigation {
             HistoryAction::Fit => {
                 let camera = CameraView {
                     zoom: 1.0,
-                    world_offset: egui::Vec2::ZERO,
+                    world_offset: [0.0; 2],
                 };
                 self.record(camera);
                 Some(camera)
@@ -166,7 +391,8 @@ impl Navigation {
 
 impl LoadedViewer {
     pub(in crate::app) fn navigation_toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.add_enabled_ui(self.view_mode == ViewMode::TwoD, |ui| {
+        let in_2d = self.view_mode == ViewMode::TwoD;
+        ui.add_enabled_ui(in_2d, |ui| {
             let nav = &mut self.navigation;
             if ui
                 .add_enabled(nav.cursor > 0, egui::Button::new("←").small())
@@ -185,44 +411,184 @@ impl LoadedViewer {
             {
                 nav.action = Some(HistoryAction::Forward);
             }
-            ui.menu_button("Bookmarks", |ui| {
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut nav.bookmark_name)
-                            .hint_text(format!("View {}", nav.bookmark_number + 1))
-                            .desired_width(105.0),
-                    );
-                    if ui.small_button("Save").clicked() {
-                        nav.action = Some(HistoryAction::SaveBookmark);
+            let bookmarks = ui.small_button("Bookmarks").on_hover_text("Bookmarks (B)");
+            let popup = egui::Id::new("chip-viewer-viewport-bookmarks");
+            if in_2d {
+                if bookmarks.clicked() || nav.go_to.is_none() && plain_shortcut(ui, egui::Key::B) {
+                    ui.memory_mut(|memory| memory.toggle_popup(popup));
+                }
+                egui::popup::popup_below_widget(
+                    ui,
+                    popup,
+                    &bookmarks,
+                    egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+                    |ui| nav.bookmarks_menu(ui),
+                );
+            } else {
+                ui.memory_mut(|memory| {
+                    if memory.is_popup_open(popup) {
+                        memory.close_popup();
                     }
                 });
-                let mut remove = None;
-                egui::ScrollArea::vertical()
-                    .max_height(180.0)
-                    .show(ui, |ui| {
-                        for (index, bookmark) in nav.bookmarks.iter().enumerate() {
-                            ui.push_id(index, |ui| {
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .small_button("×")
-                                        .on_hover_text("Delete bookmark")
-                                        .clicked()
-                                    {
-                                        remove = Some(index);
-                                    }
-                                    if ui.button(&bookmark.name).clicked() {
-                                        nav.action = Some(HistoryAction::Bookmark(index));
-                                        ui.close_menu();
-                                    }
-                                });
-                            });
-                        }
-                    });
-                if let Some(index) = remove {
-                    nav.bookmarks.remove(index);
+            }
+        });
+        if ui
+            .small_button("Go to")
+            .on_hover_text("Go to Coordinate (G)")
+            .clicked()
+        {
+            self.open_go_to();
+        }
+        if let Some((message, until)) = &self.navigation.coordinate_toast {
+            let now = ui.input(|input| input.time);
+            if now < *until {
+                ui.label(egui::RichText::new(message).small().monospace().weak());
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(until - now));
+            }
+        }
+    }
+
+    pub(super) fn open_go_to(&mut self) {
+        self.shortcuts_overlay_visible = false;
+        let dbu = self.db.snapshot().manifest().dbu_per_micron;
+        self.navigation.go_to = Some(GoToDialog {
+            unit: if self.coordinate_unit.is_available(dbu) {
+                self.coordinate_unit
+            } else {
+                CoordinateUnit::Dbu
+            },
+            x: String::new(),
+            y: String::new(),
+            error: None,
+            focus_x: true,
+        });
+    }
+
+    pub(super) fn go_to_is_open(&self) -> bool {
+        self.navigation.go_to.is_some()
+    }
+
+    pub(super) fn coordinate_dialog(&mut self, ctx: &egui::Context) {
+        if self.go_to_is_open()
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.close_go_to(ctx);
+            return;
+        }
+        let Some(dialog) = self.navigation.go_to.as_mut() else {
+            return;
+        };
+        let dbu = self.db.snapshot().manifest().dbu_per_micron;
+        let enter =
+            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let mut open = true;
+        egui::Window::new("Go to Coordinate")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for unit in [CoordinateUnit::Micron, CoordinateUnit::Dbu] {
+                        ui.add_enabled_ui(unit.is_available(dbu), |ui| {
+                            ui.selectable_value(&mut dialog.unit, unit, unit.label());
+                        });
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("X");
+                    let x = ui.add(egui::TextEdit::singleline(&mut dialog.x).desired_width(105.0));
+                    if std::mem::take(&mut dialog.focus_x) {
+                        x.request_focus();
+                    }
+                    ui.label("Y");
+                    ui.add(egui::TextEdit::singleline(&mut dialog.y).desired_width(105.0));
+                });
+                if ui.button("Go").clicked() || enter {
+                    match parse_coordinate_input(&dialog.x, &dialog.y, dialog.unit, dbu) {
+                        Ok(point) => self.navigation.coordinate_target = Some(point),
+                        Err(error) => dialog.error = Some(error),
+                    }
+                }
+                if let Some(error) = dialog.error {
+                    ui.colored_label(ecos_warning(), error);
                 }
             });
-        });
+        if !open || self.navigation.coordinate_target.is_some() {
+            self.navigation.go_to = None;
+            ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn close_go_to(&mut self, ctx: &egui::Context) {
+        self.navigation.go_to = None;
+        if let Some(id) = ctx.memory(|memory| memory.focused()) {
+            ctx.memory_mut(|memory| memory.surrender_focus(id));
+        }
+    }
+
+    pub(super) fn focus_coordinate_target(
+        &mut self,
+        ui: &egui::Ui,
+        world: Rect32,
+        canvas: egui::Rect,
+    ) {
+        if !canvas.is_positive() {
+            return;
+        }
+        let Some(point) = self.navigation.coordinate_target.take() else {
+            return;
+        };
+        self.pending_focus = None;
+        self.pan_drag.reset();
+        if self.view_mode == ViewMode::ThreeD {
+            let distance = self.camera_ctrl_3d.target.distance;
+            self.camera_ctrl_3d.focus_xy(
+                point.x as f32,
+                point.y as f32,
+                distance / 2.4,
+                self.layer_stack.height(),
+            );
+            ui.ctx().request_repaint();
+        } else {
+            let pan = canvas.center()
+                - world_to_screen_point(point, world, canvas, self.zoom, egui::Vec2::ZERO);
+            self.record_camera(world, canvas);
+            self.record_focus_target(world, canvas, self.zoom, pan);
+            self.animate_camera(ui.ctx(), self.zoom, pan);
+        }
+    }
+
+    pub(super) fn copy_cursor_coordinate(
+        &mut self,
+        ui: &egui::Ui,
+        world: Rect32,
+        canvas: egui::Rect,
+    ) {
+        let point = ui
+            .input(|input| input.pointer.hover_pos())
+            .filter(|&pos| {
+                canvas.is_positive() && canvas.contains(pos) && ui.rect_contains_pointer(canvas)
+            })
+            .and_then(|pos| match self.view_mode {
+                ViewMode::TwoD => Some(screen_to_world_point(
+                    pos, world, canvas, self.zoom, self.pan,
+                )),
+                ViewMode::ThreeD => self.hover_world_point_3d(pos, canvas),
+            });
+        let Some(point) = point else {
+            return;
+        };
+        let text = format_cursor_coordinate(
+            point,
+            self.coordinate_unit,
+            self.db.snapshot().manifest().dbu_per_micron,
+        );
+        ui.ctx().copy_text(text.clone());
+        self.navigation.coordinate_toast =
+            Some((format!("Copied {text}"), ui.input(|input| input.time) + 2.5));
+        ui.ctx().request_repaint();
     }
 
     fn camera_view(&self, world: Rect32, canvas: egui::Rect) -> CameraView {
@@ -235,14 +601,27 @@ impl LoadedViewer {
             self.navigation.record(current);
         }
         let mut action = self.navigation.action.take();
-        if !text_input_focused(ui.ctx()) {
-            for (key, item) in [
-                (egui::Key::ArrowLeft, HistoryAction::Back),
-                (egui::Key::ArrowRight, HistoryAction::Forward),
-            ] {
-                if ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, key)) {
-                    action = Some(item);
-                }
+        for (key, alias, item) in [
+            (
+                egui::Key::OpenBracket,
+                egui::Key::ArrowLeft,
+                HistoryAction::Back,
+            ),
+            (
+                egui::Key::CloseBracket,
+                egui::Key::ArrowRight,
+                HistoryAction::Forward,
+            ),
+        ] {
+            if self.navigation.go_to.is_none()
+                && (plain_shortcut(ui, key)
+                    || !text_input_focused(ui.ctx())
+                        && ui.input_mut(|input| {
+                            input.modifiers == egui::Modifiers::ALT
+                                && input.consume_key(egui::Modifiers::ALT, alias)
+                        }))
+            {
+                action = Some(item);
             }
         }
         if let Some(target) = action.and_then(|action| self.navigation.recall(action, current)) {
@@ -418,6 +797,116 @@ mod tests {
     use super::*;
 
     #[test]
+    fn coordinates_parse_signed_pairs_units_and_dbu_boundaries() {
+        assert_eq!(
+            parse_coordinate_input(" -124.50, 88.25 ", "", CoordinateUnit::Micron, Some(1000)),
+            Ok(Point32 {
+                x: -124_500,
+                y: 88_250
+            })
+        );
+        assert_eq!(
+            parse_coordinate_input("2147483647", "-2147483648", CoordinateUnit::Dbu, None),
+            Ok(Point32 {
+                x: i32::MAX,
+                y: i32::MIN
+            })
+        );
+        assert_eq!(
+            parse_coordinate_input(" 1.25e-2 ", "-0.0125", CoordinateUnit::Micron, Some(200)),
+            Ok(Point32 { x: 3, y: -3 })
+        );
+    }
+
+    #[test]
+    fn coordinates_reject_invalid_or_unrepresentable_values() {
+        for (x, y) in [
+            ("", ""),
+            ("4", ""),
+            ("pin", "5"),
+            ("1,2,3", ""),
+            ("1,2", "3"),
+            ("NaN", "0"),
+            ("1", "inf"),
+            ("2147483648", "0"),
+            ("0", "-2147483649"),
+        ] {
+            assert!(
+                parse_coordinate_input(x, y, CoordinateUnit::Dbu, None).is_err(),
+                "{x:?}, {y:?}"
+            );
+        }
+        for dbu in [None, Some(0)] {
+            assert!(parse_coordinate_input("1", "2", CoordinateUnit::Micron, dbu).is_err());
+        }
+        assert!(parse_coordinate_input("1e30", "0", CoordinateUnit::Micron, Some(1000)).is_err());
+    }
+
+    #[test]
+    fn cursor_coordinate_uses_selected_units_with_dbu_fallback() {
+        let point = Point32 {
+            x: 124_500,
+            y: -88_250,
+        };
+        assert_eq!(
+            format_cursor_coordinate(point, CoordinateUnit::Micron, Some(1000)),
+            "124.50, -88.25 µm"
+        );
+        assert_eq!(
+            format_cursor_coordinate(point, CoordinateUnit::Dbu, Some(1000)),
+            "124500, -88250 DBU"
+        );
+        assert_eq!(
+            format_cursor_coordinate(point, CoordinateUnit::Micron, None),
+            "124500, -88250 DBU"
+        );
+    }
+
+    #[test]
+    fn bookmarks_round_trip_with_notes_and_merge_unique_records() {
+        let mut source = Navigation {
+            bookmark_name: "Pad ring".into(),
+            bookmark_note: "Check VDD pins".into(),
+            ..Default::default()
+        };
+        source.save_bookmark(CameraView {
+            zoom: 2.0,
+            world_offset: [-1.0, 1.0],
+        });
+        let json = source.export_bookmarks_json().unwrap();
+        let mut target = Navigation::default();
+        let legacy = r#"[{"name":"Start","camera":{"zoom":1.0,"world_offset":[0.0,0.0]}}]"#;
+        assert_eq!(target.import_bookmarks_json(legacy), Ok(1));
+        assert_eq!(target.bookmarks[0].note, "");
+        assert_eq!(target.import_bookmarks_json(&json), Ok(1));
+        assert_eq!(target.import_bookmarks_json(&json), Ok(0));
+        assert_eq!(target.bookmarks[1..], source.bookmarks);
+    }
+
+    #[test]
+    fn bookmark_import_rejects_invalid_or_oversized_data_atomically() {
+        let mut nav = Navigation::default();
+        let camera = CameraView {
+            zoom: 1.0,
+            world_offset: [0.0; 2],
+        };
+        for _ in 0..BOOKMARK_LIMIT {
+            nav.save_bookmark(camera);
+        }
+        let original = nav.export_bookmarks_json().unwrap();
+        nav.save_bookmark(camera);
+        for input in [
+            "invalid JSON".into(),
+            " ".repeat(BOOKMARK_JSON_LIMIT + 1),
+            r#"[{"name":"New","camera":{"zoom":1.0,"world_offset":[0.0,0.0]}}]"#.into(),
+            r#"[{"name":"New","camera":{"zoom":0.0,"world_offset":[0.0,0.0]}}]"#.into(),
+        ] {
+            assert!(nav.import_bookmarks_json(&input).is_err());
+            assert_eq!(nav.export_bookmarks_json().unwrap(), original);
+        }
+    }
+
+    #[test]
     fn box_zoom_centers_and_fits_dragged_area() {
         let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
         let world = Rect32 {
@@ -447,10 +936,11 @@ mod tests {
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: egui::Modifiers::NONE,
+            modifiers: egui::Modifiers::ALT,
         };
         let input = || egui::RawInput {
             events: vec![key.clone()],
+            modifiers: egui::Modifiers::ALT,
             ..Default::default()
         };
         let id = egui::Id::new("test-navigation-input");
@@ -479,7 +969,7 @@ mod tests {
         let mut nav = Navigation::default();
         let view = |x| CameraView {
             zoom: 1.0,
-            world_offset: egui::vec2(x, 0.0),
+            world_offset: [x, 0.0],
         };
         nav.record(view(0.0));
         nav.recall(HistoryAction::SaveBookmark, view(0.0));
@@ -501,5 +991,51 @@ mod tests {
         nav.recall(HistoryAction::Back, view(0.0));
         nav.record(view(100.0));
         assert_eq!(nav.recall(HistoryAction::Forward, view(100.0)), None);
+    }
+
+    #[test]
+    fn brackets_recall_history_and_b_opens_bookmarks() {
+        let (directory, mut viewer) = crate::app::tests::close_test_loaded_viewer("nav-shortcuts");
+        let ctx = egui::Context::default();
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let world = Rect32 {
+            lx: 0,
+            ly: 0,
+            hx: 100,
+            hy: 100,
+        };
+        viewer.record_camera(world, canvas);
+        viewer.zoom = 2.0;
+        viewer.record_camera(world, canvas);
+        for (key, zoom) in [
+            (egui::Key::OpenBracket, 1.0),
+            (egui::Key::CloseBracket, 2.0),
+            (egui::Key::B, 2.0),
+        ] {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    viewer.navigation_frame(ui, world, canvas);
+                    viewer.navigation_toolbar(ui);
+                    if key == egui::Key::B {
+                        let popup = egui::Id::new("chip-viewer-viewport-bookmarks");
+                        assert!(ui.memory(|memory| memory.is_popup_open(popup)));
+                    }
+                });
+            });
+            assert_eq!(viewer.zoom, zoom);
+        }
+        drop(viewer);
+        fs::remove_dir_all(directory).unwrap();
     }
 }
