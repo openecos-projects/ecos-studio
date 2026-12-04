@@ -390,6 +390,19 @@ describe('WorkspaceStepConfigDialog', () => {
     wrapper.unmount()
   })
 
+  it('reports committed inline parameter values for iteration snapshots', async () => {
+    testState.flowProjectionAvailable = true
+    const wrapper = await mountDialog(StepEnum.PLACEMENT, true)
+    await wrapper.get('.step-config-root input').setValue('0.7')
+    expect(wrapper.emitted('saved')).toBeUndefined()
+    await clickButton(wrapper, 'Save active')
+    await flushPromises()
+    expect(wrapper.emitted('saved')).toEqual([
+      [new Map([['placement:place.target_density', 0.7]])],
+    ])
+    wrapper.unmount()
+  })
+
   it('requires confirmation for a routing edit when flow state is unavailable', async () => {
     testState.flowProjectionAvailable = false
     testState.routeParameter = 'route.bottom_layer'
@@ -747,9 +760,9 @@ function activateWorkspace(workspaceId: string) {
   lifecycle.activateSession(scope.sessionId, { workspaceRevision: 1 })
 }
 
-async function mountDialog(initialStep?: StepEnum) {
+async function mountDialog(initialStep?: StepEnum, inline = false) {
   const wrapper = mount(WorkspaceStepConfigDialog, {
-    props: { initialStep },
+    props: { initialStep, inline },
     global: {
       stubs: {
         Dialog: { props: ['header'], template: '<div>{{ header }}<slot /></div>' },

@@ -66,6 +66,42 @@ export function uniqueWorkspaceId(preferred: string, occupied: Set<string>): str
 }
 
 type PlanError = 'source' | 'prefix' | 'key' | 'values' | 'frequency' | 'density'
+type PlanResult = { plan: SweepPlan; error?: never } | { plan?: never; error: PlanError }
+
+export function planRecipeSweep(input: {
+  sourceWorkspaceId: string
+  prefix: string
+  changes: readonly { key: string; current: number; proposed: number }[]
+  requestedStep?: string
+  occupiedIds: readonly string[]
+}): PlanResult {
+  const prefix = input.prefix.trim()
+  if (!input.sourceWorkspaceId) return { error: 'source' }
+  if (!/^[a-z][a-z0-9_-]{0,39}$/i.test(prefix)) return { error: 'prefix' }
+  if (!input.changes.length) return { error: 'values' }
+  const occupied = new Set(input.occupiedIds.map((id) => id.toLowerCase()))
+  const variants = (['current', 'proposed'] as const).map((version, index) => ({
+    id: uniqueWorkspaceId(`${prefix}_${index === 0 ? 'a' : 'b'}`, occupied),
+    sets: input.changes.map(
+      (change) => `${change.key}=${JSON.stringify(change[version])}`,
+    ),
+  }))
+  return {
+    plan: {
+      sourceWorkspaceId: input.sourceWorkspaceId,
+      prefix,
+      fromStep: earliestAffectedStep(
+        input.changes.map(({ key }) => key.slice(key.indexOf(':') + 1)),
+        input.requestedStep,
+      ),
+      kind: 'parameter',
+      variants,
+      summary: input.changes
+        .map(({ key, current, proposed }) => `${key} ${current} → ${proposed}`)
+        .join(', '),
+    },
+  }
+}
 export function planParameterSweep(input: {
   sourceWorkspaceId: string
   prefix: string
@@ -74,7 +110,7 @@ export function planParameterSweep(input: {
   values: string
   requestedStep?: string
   occupiedIds?: readonly string[]
-}): { plan: SweepPlan; error?: never } | { plan?: never; error: PlanError } {
+}): PlanResult {
   const prefix = input.prefix.trim()
   const key = input.kind === 'frequency' ? frequencyKey : normalizedKey(input.key.trim())
   if (!input.sourceWorkspaceId) return { error: 'source' }

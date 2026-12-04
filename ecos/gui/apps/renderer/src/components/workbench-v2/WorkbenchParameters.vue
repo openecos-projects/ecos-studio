@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
-import type { EccWorkspaceStepConfigurationReadResult } from '@ecos-studio/shared'
+import type {
+  EccWorkspaceStepConfigurationReadResult,
+  WorkspaceIterationSnapshot,
+} from '@ecos-studio/shared'
 import { readWorkspaceStepConfigurationApi } from '@/api/workspace'
 import { sameFlowStepName, StepEnum } from '@/api/type'
 import { configurableFlowStep } from '@/composables/stepConfigDialogState'
 import WorkspaceStepConfigDialog from '@/components/WorkspaceStepConfigDialog.vue'
-import type { createStepConfigSession } from '@/components/step-config/stepConfigSession'
+import {
+  type createStepConfigSession,
+  workspaceParameterKey,
+} from '@/components/step-config/stepConfigSession'
 import { toStepParameterMeta } from '@/components/step-config/stepConfigMetadata'
 import PpaRecipeBar from './PpaRecipeBar.vue'
 import {
@@ -15,6 +21,7 @@ import {
   type RecipeMetrics,
   type RecipeParameter,
 } from './ppaRecipes'
+import { prepareSnapshot } from './workbenchSnapshots'
 import type { JourneyStep } from './workspaceJourney'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 const props = defineProps<{
@@ -26,12 +33,17 @@ const props = defineProps<{
   recipe?: RecipeId
   applyRequest: number
   busy: boolean
+  sweepAvailable?: boolean
+  snapshot?: WorkspaceIterationSnapshot
 }>()
 const emit = defineEmits<{
   fork: [recipe: PpaRecipe]
   select: [recipe: RecipeId]
   selectStep: [step: string]
   configuration: []
+  sweep: [recipe: PpaRecipe]
+  saved: [sets: string[], source: NonNullable<WorkspaceIterationSnapshot['source']>]
+  snapshotHandled: []
 }>()
 const { label, w } = useWorkbenchI18n()
 const selected = computed(() =>
@@ -49,6 +61,10 @@ type Available = Extract<EccWorkspaceStepConfigurationReadResult, { status: 'ava
 const records = shallowRef<{ step: StepEnum; keys: string[]; config: Available }[]>([])
 const notice = shallowRef('')
 const loading = shallowRef(false)
+const restoring = shallowRef(false)
+const editor = shallowRef<InstanceType<typeof WorkspaceStepConfigDialog>>()
+const recipeValues = new Map<string, number>()
+let restored = false
 const sessionRef = shallowRef<ReturnType<typeof createStepConfigSession>>()
 const parameters = computed<RecipeParameter[]>(() =>
   records.value.flatMap(({ keys, config }) =>
@@ -133,6 +149,8 @@ function fill(session: ReturnType<typeof createStepConfigSession>, recipe: PpaRe
           config.parameters.map((record) => [record.param, toStepParameterMeta(record)]),
         ),
       )
+    for (const { key, proposed } of changes)
+      recipeValues.set(workspaceParameterKey(config.stepId, key), proposed)
     session.updateDraft(step, {
       ...session.draftFor(step),
       ...Object.fromEntries(changes.map(({ key, proposed }) => [key, proposed])),
@@ -161,6 +179,87 @@ watch(
   },
   { immediate: true, flush: 'post' },
 )
+watch(
+  [() => props.snapshot, sessionRef, editor],
+  async ([snapshot, session, dialog], _, cleanup) => {
+    if (!snapshot || !session || !dialog) return
+    const { workspaceHandle, revision } = props
+    if (
+      !workspaceHandle ||
+      revision === undefined ||
+      props.busy ||
+      session.pending.value.size
+    ) {
+      notice.value = label(
+        'Finish pending parameter edits before applying a snapshot.',
+        '请先完成待处理的参数编辑，再应用快照。',
+      )
+      emit('snapshotHandled')
+      return
+    }
+    let current = true
+    cleanup(() => {
+      current = false
+    })
+    restoring.value = true
+    try {
+      const stage = await prepareSnapshot(
+        snapshot,
+        props.steps,
+        workspaceHandle,
+        revision,
+      )
+      if (!current || workspaceHandle !== props.workspaceHandle) return
+      if (revision !== props.revision || props.busy || session.pending.value.size) {
+        notice.value = label(
+          'Workspace parameters changed. Apply the snapshot again.',
+          '工作区参数已更改，请重新应用快照。',
+        )
+        return
+      }
+      const step = stage(session)
+      if (!session.pending.value.size) {
+        notice.value = label(
+          'These snapshot values are already applied.',
+          '此快照的参数值已应用。',
+        )
+        return
+      }
+      restored = true
+      if (step) emit('selectStep', step)
+      await dialog.requestSave()
+    } catch (error) {
+      if (current)
+        notice.value = label(
+          `Unable to apply snapshot · ${String(error)}`,
+          `无法应用快照 · ${String(error)}`,
+        )
+    } finally {
+      restoring.value = false
+      if (current) emit('snapshotHandled')
+    }
+  },
+  { flush: 'post' },
+)
+
+function recordSave(parameters: Map<string, unknown>) {
+  const sets = Array.from(parameters, ([key, value]) => `${key}=${JSON.stringify(value)}`)
+  const fromRecipe = Array.from(parameters).some(
+    ([key, value]) => recipeValues.get(key) === value,
+  )
+  for (const key of parameters.keys()) recipeValues.delete(key)
+  emit('saved', sets, restored ? 'restore' : fromRecipe ? 'recipe' : 'manual')
+}
+watch(
+  () => sessionRef.value?.pending.value.size,
+  (size) => {
+    if (!size) {
+      restored = false
+      recipeValues.clear()
+    }
+  },
+)
+
 function rememberSession(session: ReturnType<typeof createStepConfigSession>) {
   sessionRef.value = session
 }
@@ -168,10 +267,12 @@ function rememberSession(session: ReturnType<typeof createStepConfigSession>) {
 
 <template>
   <WorkspaceStepConfigDialog
+    ref="editor"
     inline
     :initial-step="selected"
     :initial-step-request="applyRequest"
     @select="emit('selectStep', $event)"
+    @saved="recordSave"
   >
     <template #toolbar="{ session, locked }">
       <div class="wb-stack wb-card" :ref="() => rememberSession(session)">
@@ -179,10 +280,12 @@ function rememberSession(session: ReturnType<typeof createStepConfigSession>) {
           :parameters="parameters"
           :metrics="metrics"
           :selected="recipe"
-          :busy="busy || locked || loading"
+          :busy="busy || locked || loading || restoring"
+          :sweep-available="sweepAvailable"
           @select="emit('select', $event)"
           @fill="fill(session, $event)"
           @fork="emit('fork', $event)"
+          @sweep="emit('sweep', $event)"
         />
         <div class="wb-row">
           <button class="wb-button" @click="emit('configuration')">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watchPostEffect } from 'vue'
 import type { SweepBatchRecord } from '@ecos-studio/shared'
 import { rollupSweepBatch, type SweepWorkspace } from './sweepPlanner'
 import { useProjectHubI18n } from './projectHubI18n'
@@ -11,6 +11,7 @@ const props = defineProps<{
   protectedIds: Set<string>
   paretoIds: Set<string>
   disabled?: boolean
+  focusedBatch?: string
 }>()
 const emit = defineEmits<{
   baseline: [id: string]
@@ -27,13 +28,27 @@ const summaries = computed(() =>
       ...rollupSweepBatch(batch, props.workspaces, props.protectedIds),
     })),
 )
+watchPostEffect(() => {
+  const target = summaries.value.find(({ batch }) => batch.id === props.focusedBatch)
+  if (target)
+    document
+      .getElementById(`sweep-batch-${target.batch.id}`)
+      ?.scrollIntoView?.({ block: 'start' })
+})
 const present = computed(() => new Set(props.workspaces.map(({ id }) => id)))
 </script>
 
 <template>
   <section v-if="summaries.length" class="hub-card tech-card">
     <h2>{{ t('sweepBatches') }}</h2>
-    <details v-for="summary in summaries" :key="summary.batch.id" class="hub-batch" open>
+    <details
+      v-for="summary in summaries"
+      :id="`sweep-batch-${summary.batch.id}`"
+      :key="summary.batch.id"
+      class="hub-batch"
+      :class="{ 'hub-batch-focused': summary.batch.id === focusedBatch }"
+      open
+    >
       <summary>
         <strong class="font-mono-tech">{{ summary.batch.prefix }}</strong>
         <span class="hub-pill" :data-tone="summary.status">{{ t(summary.status) }}</span>
@@ -95,3 +110,10 @@ const present = computed(() => new Set(props.workspaces.map(({ id }) => id)))
     </details>
   </section>
 </template>
+
+<style scoped>
+.hub-batch-focused {
+  border-inline-start: 3px solid var(--accent-color);
+  background: var(--accent-soft);
+}
+</style>

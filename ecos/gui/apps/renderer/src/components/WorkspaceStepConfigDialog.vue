@@ -173,7 +173,11 @@ const props = defineProps<{
   initialStepRequest?: number
   inline?: boolean
 }>()
-const emit = defineEmits<{ close: []; select: [step: string] }>()
+const emit = defineEmits<{
+  close: []
+  select: [step: string]
+  saved: [parameters: Map<string, unknown>]
+}>()
 const { t } = useI18n()
 const knowledgeCopy = useParameterKnowledgeCopy()
 const {
@@ -201,9 +205,15 @@ const {
   save,
   saveError,
   saving,
-} = useStagedStepConfigSave(session, dynamicFlowStages, flowProjectionAvailable, () => {
-  if (!props.inline) emit('close')
-})
+} = useStagedStepConfigSave(
+  session,
+  dynamicFlowStages,
+  flowProjectionAvailable,
+  () => {
+    if (!props.inline) emit('close')
+  },
+  props.inline ? (parameters) => emit('saved', parameters) : undefined,
+)
 const pendingCount = computed(() =>
   [...pending.value.values()].reduce((total, changes) => total + changes.length, 0),
 )
@@ -331,7 +341,7 @@ async function discardAll() {
   }
 }
 
-defineExpose({ confirmDiscardChanges })
+defineExpose({ confirmDiscardChanges, requestSave })
 </script>
 
 <style scoped>

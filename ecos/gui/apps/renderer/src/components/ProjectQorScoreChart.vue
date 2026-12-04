@@ -595,7 +595,7 @@ function formatScore(score: number | null): string {
 }
 
 .qor-chart-bandline {
-  stroke: color-mix(in srgb, var(--warn-color) 78%, #b45309);
+  stroke: var(--warn-color);
   stroke-width: 1;
   stroke-dasharray: 2.8 2.2;
   vector-effect: non-scaling-stroke;

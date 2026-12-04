@@ -82,7 +82,9 @@ describe('command indexing', () => {
     })
     expect([...new Set(commands.map(({ group }) => group))]).toEqual(commandGroups)
     expect(
-      commands.filter(({ group }) => group === 'workspace').map(({ id }) => id),
+      commands
+        .filter(({ group, action }) => group === 'workspace' && action.id !== 'workbench')
+        .map(({ id }) => id),
     ).toEqual([
       'flow',
       'stepConfig',
@@ -139,5 +141,59 @@ describe('command indexing', () => {
     expect(commands.find(({ id }) => id === 'themeMode')?.label).toBe(
       zhCN.themeSwitchToDark,
     )
+  })
+})
+
+it('indexes every workbench destination only for a backend workspace', () => {
+  const options = {
+    recentProjects: [],
+    currentProject: workspace,
+    dark: false,
+    translate,
+  }
+  const commands = buildCommandIndex(options)
+  expect(
+    commands
+      .filter(({ action }) => action.id === 'workbench')
+      .map(({ action }) => action),
+  ).toEqual([
+    { id: 'workbench', tab: 'flow' },
+    { id: 'workbench', tab: 'logs' },
+    ...['qor', 'timing', 'drc', 'power', 'checklist', 'trends'].map((analysis) => ({
+      id: 'workbench',
+      tab: 'analysis',
+      analysis,
+    })),
+    ...['params', 'layout', 'iterations', 'signoff'].map((tab) => ({
+      id: 'workbench',
+      tab,
+    })),
+  ])
+  const frontend = buildCommandIndex({
+    ...options,
+    currentProject: { ...workspace, designTool: 'frontend' },
+    flowSteps: [{ stepId: 'cts', name: 'Clock Tree Synthesis' }],
+  })
+  expect(frontend.some(({ action }) => action.id === 'workbench')).toBe(false)
+})
+
+it.each([
+  ['cts', 'CTS', 'Clock Tree Synthesis'],
+  ['placement', 'place', 'Place'],
+  ['sta', 'sta', 'Static Timing Analysis'],
+  ['drc', 'drc', 'Design Rule Check'],
+  ['routing', 'route', 'Route'],
+])('ranks %s as a direct workspace flow step', (query, stepId, name) => {
+  const commands = buildCommandIndex({
+    recentProjects: [],
+    currentProject: workspace,
+    dark: true,
+    translate,
+    flowSteps: [{ stepId, name }],
+  })
+  expect(rankCommands(commands, query)[0]?.action).toEqual({
+    id: 'workbench',
+    tab: 'flow',
+    step: stepId,
   })
 })

@@ -103,7 +103,7 @@ const emit = defineEmits<{
 }>()
 
 const themeStore = useThemeStore()
-const { themeName } = storeToRefs(themeStore)
+const { themeName, themePreset } = storeToRefs(themeStore)
 const chartElement = ref<HTMLElement | null>(null)
 let chart: echarts.ECharts | null = null
 let resizeObserver: ResizeObserver | null = null
@@ -281,6 +281,7 @@ async function renderChart(): Promise<void> {
 
   chart.setOption(
     {
+      color: palette,
       animationDuration: hasAnimatedSeries.value ? 900 : 180,
       animationEasing: hasAnimatedSeries.value ? 'cubicOut' : 'cubicInOut',
       grid: {
@@ -372,7 +373,13 @@ async function renderChart(): Promise<void> {
           borderRadius: item.type === 'bar' && !item.stack ? [3, 3, 0, 0] : 0,
           opacity: item.animated ? 0.92 : 1,
         },
-        lineStyle: item.dashed ? { type: 'dashed' } : undefined,
+        lineStyle:
+          item.type === 'line'
+            ? {
+                color: item.color ?? palette[index % palette.length],
+                ...(item.dashed ? { type: 'dashed' } : {}),
+              }
+            : undefined,
         symbol: item.symbol ?? 'circle',
         symbolRotate: item.symbolRotate,
         symbolSize: item.symbol ? 9 : 6,
@@ -422,7 +429,7 @@ watch(
   { deep: true, immediate: true },
 )
 
-watch(themeName, async () => {
+watch([themeName, themePreset], async () => {
   disposeChart()
   await renderChart()
 })

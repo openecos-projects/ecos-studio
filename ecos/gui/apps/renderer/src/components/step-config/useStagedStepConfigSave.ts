@@ -17,6 +17,7 @@ import { sameFlowStepName } from '@/api/type'
 import {
   externalParameterConflicts,
   restoredInheritedParameters,
+  workspaceParameterKey,
   splitStepParameterPatch,
   type createStepConfigSession,
 } from './stepConfigSession'
@@ -41,6 +42,7 @@ export function useStagedStepConfigSave(
   stages: Readonly<Ref<BackendFlowStage[]>>,
   flowProjectionAvailable: Readonly<Ref<boolean>> | undefined,
   close: () => void,
+  onSaved?: (parameters: Map<string, unknown>) => void,
 ) {
   const { t } = useI18n()
   const { showToast } = useWorkspace()
@@ -125,6 +127,7 @@ export function useStagedStepConfigSave(
     previewOpen.value = false
     let nextRevision = revision
     const savedSteps: string[] = []
+    const savedParameters = new Map<string, unknown>()
     let failedStep: string | undefined
     let allSaved = false
     let refreshRequired = false
@@ -245,10 +248,25 @@ export function useStagedStepConfigSave(
           if (isCurrent()) failedSave.value = t('stepConfigRefreshEffectiveFailed')
           return
         } finally {
-          if (isCurrent()) drafts.markSaved(changes, effective)
+          if (isCurrent()) {
+            if (onSaved) {
+              for (const { param, after } of changes) {
+                const replacement =
+                  after === null
+                    ? effective.find((record) => record.param === param)?.value
+                    : after
+                if (replacement != null) {
+                  const key = workspaceParameterKey(persistedStepId, param)
+                  savedParameters.set(key, replacement)
+                }
+              }
+            }
+            drafts.markSaved(changes, effective)
+          }
         }
       }
       allSaved = true
+      if (savedParameters.size) onSaved?.(savedParameters)
       if (!rerun || !impact.earliestStepId) return
       await viewer.whenHydrated()
       if (!isCurrent()) return
@@ -297,6 +315,7 @@ export function useStagedStepConfigSave(
       }
     } finally {
       if (isCurrent()) {
+        if (!allSaved && savedParameters.size) onSaved?.(savedParameters)
         if (refreshRequired) invalidate(scope.sessionId)
         saving.value = false
       }

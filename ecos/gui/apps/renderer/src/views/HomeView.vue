@@ -25,8 +25,23 @@
           :viewer-available="Boolean(latestLayout)"
           @action="action"
           @navigate="navigate"
+          :project-available="Boolean(projectContext)"
+          :baseline-available="
+            Boolean(projectContext && baselineId && baselineId !== studioWorkspaceId)
+          "
           @tune="tuneClock"
-        />
+          @compare="compareInProjectHub"
+          @project-config="openProjectConfig()"
+        >
+          <template v-if="studioMetadata && studioWorkspaceId" #annotations>
+            <WorkspaceAnnotationEditor
+              :key="workspacePath"
+              :annotation="annotation"
+              :disabled="savingAnnotation"
+              @save="studio.saveAnnotation"
+            />
+          </template>
+        </WorkspaceWorkbenchHeader>
         <WorkspaceStatusBanners
           :journey="journey"
           :operation="latest"
@@ -46,6 +61,35 @@
           @fix="fix"
           @source="openSource"
         />
+        <DesignSpecCard
+          v-if="studioMetadata"
+          compact
+          show-actions
+          :targets="studioMetadata.specTargets"
+          :metrics="specMetrics"
+          :frequency-mhz="configuration?.frequencyMaxMhz"
+          :disabled="savingAnnotation"
+          @navigate-action="navigateSpecAction"
+          @save="saveSpec"
+        />
+        <div v-if="sweepCompletion" class="wb-row wb-card workspace-notice" role="status">
+          <span>{{
+            label(
+              `Created ${sweepCompletion.created} of 2 sweep workspaces.`,
+              `已创建 ${sweepCompletion.created}/2 个扫描工作区。`,
+            )
+          }}</span>
+          <RouterLink
+            :to="
+              projectHubLocation({
+                hubTab: 'analysis',
+                sweepBatch: sweepCompletion.batchId,
+              })
+            "
+          >
+            {{ label('View Sweep Batch', '查看扫描批次') }}
+          </RouterLink>
+        </div>
         <nav class="wb-row workspace-tabs" :aria-label="w('workspace')">
           <button
             v-for="id in workbenchTabs"
@@ -147,7 +191,7 @@
           <EngineeringAnalysisHub
             :tab="analysisTab"
             :workspace-path="workspacePath"
-            :project-root="manifest?.root_path"
+            :project-root="projectContext?.projectRoot ?? manifest?.root_path"
             :project-id="manifest?.project_id"
             :comparison="comparison"
             :findings="findings"
@@ -183,6 +227,9 @@
             @close="showConfiguration = false"
           />
           <WorkbenchParameters
+            :key="workspaceSession.sessionId"
+            :snapshot="snapshotToApply"
+            :sweep-available="Boolean(projectContext)"
             :workspace-handle="workspaceSession.workspaceId"
             :revision="revision"
             :steps="steps"
@@ -190,7 +237,10 @@
             :metrics="recipeMetrics"
             :recipe="recipe"
             :apply-request="applyRequest"
-            :busy="busy"
+            :busy="busy || experimentPending"
+            @saved="recordParameterSave"
+            @snapshot-handled="snapshotToApply = undefined"
+            @sweep="experiments.openSweep"
             @select="recipe = $event"
             @fork="forkRecipe"
             @select-step="navigate('params', undefined, $event)"
@@ -232,7 +282,14 @@
               {{ w('projectHub') }}
             </button>
           </div>
-          <WorkbenchRunHistory :runs="runs" @log="openRunLog" />
+          <WorkbenchRunHistory
+            :runs="runs"
+            :snapshots="snapshots"
+            :disabled="busy || experimentPending"
+            @log="openRunLog"
+            @apply-snapshot="applySnapshot"
+            @fork-snapshot="forkSnapshot"
+          />
           <section v-if="iterations.length" class="tech-card wb-card wb-stack">
             <h3>{{ w('params') }}</h3>
             <details v-for="item in iterations" :key="item.workspace_id">
@@ -255,6 +312,17 @@
       </main>
     </template>
   </WorkspaceWorkbench>
+  <ParameterSweepModal
+    v-if="recipeSweep && studioWorkspaceId"
+    :recipe="recipeSweep"
+    :source-id="studioWorkspaceId"
+    :workspaces="[{ id: studioWorkspaceId }]"
+    :occupied-ids="occupiedSweepIds"
+    :busy="experimentPending"
+    :error="sweepError"
+    @close="sweepRecipe = undefined"
+    @create="experiments.launchSweep"
+  />
   <PreRunPreflightDialog
     :visible="dialog !== null"
     :issues="dialog === 'reset' ? [] : checks"
@@ -278,7 +346,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { EccRuntimeOperation } from '@ecos-studio/shared'
+import type {
+  DesignSpecTargets,
+  EccRuntimeOperation,
+  WorkspaceIterationSnapshot,
+} from '@ecos-studio/shared'
 import { resetFlowApi } from '@/api/flow'
 import { CMDEnum } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
@@ -341,7 +413,16 @@ import {
 } from '@/components/workbench-v2/useWorkbenchOverview'
 import { useWorkbenchLogView } from '@/components/workbench-v2/useWorkbenchLogView'
 import { useWorkbenchFork } from '@/components/workbench-v2/useWorkbenchFork'
+import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
+import DesignSpecCard from '@/components/project-hub/DesignSpecCard.vue'
+import ParameterSweepModal from '@/components/project-hub/ParameterSweepModal.vue'
+import WorkspaceAnnotationEditor from '@/components/project-hub/WorkspaceAnnotationEditor.vue'
+import type { SpecActionKind } from '@/components/project-hub/specContract'
+import { useWorkbenchStudioMeta } from '@/components/workbench-v2/useWorkbenchStudioMeta'
+import { useWorkbenchExperiments } from '@/components/workbench-v2/useWorkbenchExperiments'
+import { workspaceParameterKey } from '@/components/step-config/stepConfigSession'
 import '@/components/workbench-v2/workbench.css'
+import '@/components/project-hub/projectHub.css'
 
 const { t } = useI18n()
 const { w, label } = useWorkbenchI18n()
@@ -368,7 +449,7 @@ const name = computed(
 const { projectedSteps, isLoading: flowLoading } = useBackendFlowStages()
 const findings = computed(() => sectionData(overview.value?.checklist)?.findings ?? [])
 const { forkFromStep } = useStepForkAction()
-const { comparison, flowInsights, telemetry, recipeMetrics, gates } =
+const { comparison, flowInsights, telemetry, recipeMetrics, specMetrics, gates } =
   useWorkbenchOverview(overview)
 const { isRunning, runFlow, runAllFlow } = useFlowRunner()
 const viewer = useChipViewerBridge(workspacePath)
@@ -423,6 +504,7 @@ const selectedIndex = computed(() =>
 const selectedNode = computed(() => nodes.value[selectedIndex.value])
 const recipe = ref<RecipeId>()
 const applyRequest = ref(0)
+const snapshotToApply = ref<WorkspaceIterationSnapshot>()
 const paramsMounted = ref(false)
 const showConfiguration = ref(false)
 const source = ref<{ file: string; line: number; content: string }>()
@@ -452,6 +534,7 @@ watch([workspacePath, () => workspaceSession.value.sessionId], () => {
   rangeOpen.value = false
   recipe.value = undefined
   applyRequest.value = 0
+  snapshotToApply.value = undefined
   showConfiguration.value = false
   source.value = undefined
 })
@@ -518,6 +601,54 @@ const {
   computed(() => freshness.value?.status),
   computed(() => journey.value.awaitingMacros),
 )
+const studio = useWorkbenchStudioMeta({
+  path: workspacePath,
+  sessionId: () => workspaceSession.value.sessionId,
+  identity: computed(() => overview.value?.identity),
+  manifest,
+  report,
+})
+const {
+  context: projectContext,
+  workspaceId: studioWorkspaceId,
+  metadata: studioMetadata,
+  saving: savingAnnotation,
+  annotation,
+  snapshots,
+} = studio
+const baselineId = computed(
+  () =>
+    manifest.value?.qor_baseline?.workspace_id ??
+    comparison.value?.baselineWorkspaceId ??
+    overview.value?.identity.baselineWorkspaceId,
+)
+const experiments = useWorkbenchExperiments({
+  studio,
+  manifest,
+  busy,
+  report,
+  refresh: readPreflight,
+})
+const {
+  recipe: sweepRecipe,
+  completion: sweepCompletion,
+  pending: experimentPending,
+  occupiedIds: occupiedSweepIds,
+  sweepError,
+} = experiments
+const recipeSweep = computed(() => {
+  const current = sweepRecipe.value
+  if (!current) return undefined
+  return {
+    prefix: current.id,
+    fromStep: current.earliestAffectedStep,
+    changes: current.changes.map((change) => ({
+      ...change,
+      key: workspaceParameterKey(change.step, change.key),
+    })),
+  }
+})
+
 const iterations = computed(
   () =>
     manifest.value?.workspaces.filter(
@@ -695,8 +826,18 @@ async function confirmPreflight() {
 }
 function fixIssue(issue: PreRunIssue) {
   dialog.value = null
-  if (issue.id === 'rtl' || issue.id === 'pdk' || issue.id === 'top')
-    showConfiguration.value = true
+  if (
+    issue.id === 'rtl' ||
+    issue.id === 'pdk' ||
+    issue.id === 'top' ||
+    issue.id === 'clock'
+  ) {
+    if (projectContext.value) {
+      openProjectConfig(issue.id === 'rtl')
+      return
+    }
+    if (issue.id !== 'clock') showConfiguration.value = true
+  }
   navigate(issue.targetTab)
 }
 function fix(hint: FailureAction) {
@@ -705,7 +846,13 @@ function fix(hint: FailureAction) {
   else if (hint === 'open_logs')
     navigate('logs', undefined, diagnosis.value?.step ?? undefined)
   else {
-    if (hint === 'open_config') showConfiguration.value = true
+    if (hint === 'open_config') {
+      if (projectContext.value) {
+        openProjectConfig()
+        return
+      }
+      showConfiguration.value = true
+    }
     navigate('params', undefined, diagnosis.value?.step ?? undefined)
   }
 }
@@ -780,16 +927,81 @@ function forkSelected() {
   const next = step && forkTargets.value.get(step.id)
   if (step && next) void forkFromStep(step, next)
 }
-function openProjectHub() {
-  const project = manifest.value
-  void router.push({
+function projectHubLocation(extra: Record<string, string> = {}) {
+  const root = projectContext.value?.projectRoot ?? manifest.value?.root_path
+  const id = studioWorkspaceId.value
+  return {
     path: '/workspace/projects',
     query: {
-      projectRoot: project?.root_path,
-      workspacePath: workspacePath.value,
-      workspaceId: comparison.value?.workspaceId,
+      projectRoot: root,
+      workspaceId: id,
+      ...(root && id
+        ? { returnWs: id, returnWsPath: workspacePath.value }
+        : { workspacePath: workspacePath.value }),
+      ...extra,
     },
+  }
+}
+function openProjectHub(extra?: Record<string, string>) {
+  rememberWorkspaceManagementReturnRoute(route)
+  void router.push(projectHubLocation(extra))
+}
+function compareInProjectHub() {
+  if (!baselineId.value || !studioWorkspaceId.value) return
+  openProjectHub({
+    hubTab: 'analysis',
+    analysisView: 'compare',
+    compareA: baselineId.value,
+    compareB: studioWorkspaceId.value,
   })
+}
+function openProjectConfig(sources = false) {
+  openProjectHub(
+    sources ? { hubTab: 'config', configView: 'sources' } : { hubTab: 'config' },
+  )
+}
+function navigateSpecAction(action: SpecActionKind) {
+  if (action === 'clock_tune') tuneClock()
+  else if (action === 'area_tune') {
+    recipe.value = 'area'
+    navigate('params', undefined, 'preFloorplan')
+  } else {
+    navigate(
+      'analysis',
+      ({ timing_tune: 'timing', drc_inspect: 'drc', power_inspect: 'power' } as const)[
+        action
+      ],
+    )
+  }
+}
+async function saveSpec(specTargets: DesignSpecTargets) {
+  const root = projectContext.value?.projectRoot
+  if (!root) return
+  try {
+    await studio.update(root, { specTargets })
+  } catch (error) {
+    report(error)
+  }
+}
+function recordParameterSave(
+  sets: string[],
+  source: NonNullable<WorkspaceIterationSnapshot['source']>,
+) {
+  const title = {
+    manual: label('Parameter edit', '参数编辑'),
+    recipe: label('PPA recipe', 'PPA 方案'),
+    restore: label('Applied snapshot', '已应用快照'),
+  }
+  void studio.recordIteration(sets, source, title[source])
+}
+function applySnapshot(snapshot: WorkspaceIterationSnapshot) {
+  if (busy.value || experimentPending.value) return
+  snapshotToApply.value = snapshot
+  navigate('params')
+}
+async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
+  const id = await experiments.forkSnapshot(snapshot)
+  if (id) openProjectHub({ hubTab: 'details', workspaceId: id })
 }
 </script>
 
@@ -805,6 +1017,10 @@ function openProjectHub() {
   background-color: var(--bg-primary);
   color: var(--text-primary);
   font-size: 13px;
+}
+.workspace-notice {
+  background: var(--accent-soft);
+  border-inline-start: 3px solid var(--accent-color);
 }
 .workspace-tabs {
   position: sticky;

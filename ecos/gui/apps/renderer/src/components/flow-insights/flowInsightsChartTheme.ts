@@ -16,11 +16,11 @@ export interface FlowInsightsChartTokens {
 }
 
 export const FLOW_INSIGHTS_LIGHT_TOKENS: FlowInsightsChartTokens = {
-  textPrimary: '#20292f',
-  textSecondary: '#5d6972',
-  border: '#d9e0e0',
-  bg: '#fdfdfc',
-  accent: '#009c83',
+  textPrimary: '#0f172a',
+  textSecondary: '#475569',
+  border: 'rgba(15, 23, 42, 0.12)',
+  bg: '#f4f7fb',
+  accent: '#0284c7',
   success: '#07866f',
   warn: '#b76b08',
   danger: '#be3b36',
@@ -28,11 +28,11 @@ export const FLOW_INSIGHTS_LIGHT_TOKENS: FlowInsightsChartTokens = {
 }
 
 export const FLOW_INSIGHTS_DARK_TOKENS: FlowInsightsChartTokens = {
-  textPrimary: '#e3e3e8',
-  textSecondary: '#a1a1aa',
-  border: '#52525b',
-  bg: '#18181c',
-  accent: '#00bfa5',
+  textPrimary: '#f1f5f9',
+  textSecondary: '#94a3b8',
+  border: 'rgba(148, 163, 184, 0.20)',
+  bg: '#070b14',
+  accent: '#38bdf8',
   success: '#34d399',
   warn: '#fbbf24',
   danger: '#f87171',
