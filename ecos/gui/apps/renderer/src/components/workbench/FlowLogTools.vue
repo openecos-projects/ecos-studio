@@ -1,15 +1,17 @@
 <template>
   <div class="flow-log-tools">
     <div class="flow-log-filters" role="group" :aria-label="t('flowLogFilters')">
-      <button
-        v-for="pill in pills"
-        :key="pill.severity"
-        type="button"
-        :aria-pressed="filter.severity === pill.severity"
-        @click="filter = { ...filter, severity: pill.severity }"
-      >
-        {{ pill.label }}
-      </button>
+      <template v-if="!hideSeverity">
+        <button
+          v-for="pill in pills"
+          :key="pill.severity"
+          type="button"
+          :aria-pressed="filter.severity === pill.severity"
+          @click="filter = { ...filter, severity: pill.severity }"
+        >
+          {{ pill.label }}
+        </button>
+      </template>
       <input
         type="search"
         :aria-label="t('flowLogSearch')"
@@ -93,6 +95,7 @@ import type { filterFlowLog, FlowLogFilter, FlowLogSeverity } from './flowLogFil
 
 const props = defineProps<{
   result: ReturnType<typeof filterFlowLog>
+  hideSeverity?: boolean
   hints: FlowDiagnostic[]
   step: string
   excerpt: string

@@ -1,3 +1,5 @@
+import { extractLogSourceLinks, type LogSourceLocation } from './logSourceLinks'
+
 export type FailureCategory =
   | 'flow_gate'
   | 'design_data'
@@ -16,15 +18,13 @@ export interface FailureDiagnosis {
   step: string | null
   summary: string
   excerpt: string[]
-  location: { file: string; line: number } | null
+  location: LogSourceLocation | null
   suggestions: string[]
   actionHint: FailureAction
   fingerprint: string
 }
 export const relevantErrorLine =
   /\b(error|fatal|failed|failure|exception|killed|timeout|out of memory)\b/i
-const sourceLocation =
-  /(?:^|[\s"'(])((?:[A-Za-z]:)?[^\s"'()]+\.(?:svh?|vh?|vhdl?|sdc|tcl|f|vlog)):(\d+)(?=[:\s)'"]|$)/i
 export function diagnoseFailure(
   input: {
     step?: string
@@ -40,7 +40,9 @@ export function diagnoseFailure(
     .map((line) => line.trim())
     .filter(Boolean)
   const errors = lines
-    .filter((line) => relevantErrorLine.test(line) || sourceLocation.test(line))
+    .filter(
+      (line) => relevantErrorLine.test(line) || extractLogSourceLinks(line).length > 0,
+    )
     .slice(-6)
   const evidence = [
     input.code,
@@ -49,7 +51,14 @@ export function diagnoseFailure(
   ]
     .filter(Boolean)
     .join('\n')
-  const location = evidence.match(sourceLocation)
+  const location =
+    extractLogSourceLinks(input.message ?? '')[0] ??
+    errors
+      .filter((line) => relevantErrorLine.test(line))
+      .reverse()
+      .map((line) => extractLogSourceLinks(line)[0])
+      .find(Boolean) ??
+    extractLogSourceLinks(evidence)[0]
   let category: FailureCategory = 'unknown'
   let actionHint: FailureAction = 'open_logs'
   let suggestion = label(
@@ -110,8 +119,8 @@ export function diagnoseFailure(
     category,
     input.step,
     input.code,
-    location?.[1],
-    location?.[2],
+    location?.file,
+    location?.line,
     errors[errors.length - 1] ?? input.message,
   ]
     .join('|')
@@ -124,7 +133,7 @@ export function diagnoseFailure(
     step: input.step || null,
     summary,
     excerpt: errors.length ? errors : lines.slice(-6),
-    location: location ? { file: location[1], line: Number(location[2]) } : null,
+    location: location ?? null,
     suggestions: [suggestion],
     actionHint,
     fingerprint: (hash >>> 0).toString(16).padStart(8, '0').slice(0, 7),

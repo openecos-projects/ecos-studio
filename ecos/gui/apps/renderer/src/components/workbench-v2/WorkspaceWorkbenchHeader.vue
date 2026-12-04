@@ -26,6 +26,9 @@ defineProps<{
   viewerAvailable: boolean
   baselineAvailable?: boolean
   projectAvailable?: boolean
+  workspaces?: { id: string; name: string; baseline: boolean; locked: boolean }[]
+  workspaceId?: string
+  switching?: boolean
 }>()
 const emit = defineEmits<{
   action: [
@@ -42,6 +45,7 @@ const emit = defineEmits<{
   tune: []
   compare: []
   projectConfig: []
+  switchWorkspace: [id: string]
   navigate: [tab: WorkbenchTab, analysis?: AnalysisTab]
 }>()
 const compact = ref(false)
@@ -56,12 +60,31 @@ function exportReport() {
   menu.value?.removeAttribute('open')
   emit('navigate', 'signoff')
 }
+function switchWorkspace(event: Event, selectedId?: string) {
+  const input = event.target as HTMLSelectElement
+  const id = input.value
+  input.value = selectedId ?? ''
+  if (id && id !== selectedId) emit('switchWorkspace', id)
+}
 </script>
 
 <template>
   <header class="flow-header wb-stack tech-card wb-card">
     <div class="wb-row identity">
-      <h1>{{ name }}</h1>
+      <h1 :title="name">{{ name }}</h1>
+      <select
+        v-if="workspaces && workspaces.length >= 2"
+        class="wb-input workspace-switcher"
+        :aria-label="w('switchWorkspace')"
+        :value="workspaceId"
+        :disabled="switching"
+        @change="switchWorkspace($event, workspaceId)"
+      >
+        <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">
+          {{ workspace.name }}{{ workspace.baseline ? ` ★ ${w('baseline')}` : ''
+          }}{{ workspace.locked ? ` 🔒 ${w('locked')}` : '' }}
+        </option>
+      </select>
       <span v-if="revision !== undefined" class="wb-pill font-mono-tech"
         >r{{ revision }}</span
       >
@@ -70,7 +93,7 @@ function exportReport() {
         <span v-if="top" class="wb-pill font-mono-tech">{{ top }}</span>
         <button
           class="wb-button font-mono-tech"
-          :title="w('tuneClock')"
+          :title="w('inspectClock')"
           @click="emit('tune')"
         >
           {{ frequency ? `${frequency} MHz` : w('tuneClock') }}
@@ -192,7 +215,20 @@ function exportReport() {
 <style scoped>
 .identity h1 {
   font-size: 18px;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-switcher {
+  max-width: min(13rem, 32vw);
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+@media (min-width: 1200px) {
+  .identity {
+    flex-wrap: nowrap;
+  }
 }
 .compact {
   margin-inline-start: auto;

@@ -11,9 +11,9 @@ import { useWorkbenchI18n } from './workbenchV2I18n'
 const props = defineProps<{ diagnosis: FailureDiagnosis }>()
 const emit = defineEmits<{
   fix: [action: FailureAction]
-  source: [location: NonNullable<FailureDiagnosis['location']>]
+  'open-source': [location: NonNullable<FailureDiagnosis['location']>]
 }>()
-const { w } = useWorkbenchI18n()
+const { w, openSourceLabel } = useWorkbenchI18n()
 const feedback = ref('')
 watch(
   () => props.diagnosis.fingerprint,
@@ -42,9 +42,9 @@ async function copy() {
       <button
         v-if="diagnosis.location"
         class="wb-button font-mono-tech"
-        @click="emit('source', diagnosis.location)"
+        @click="emit('open-source', diagnosis.location)"
       >
-        {{ diagnosis.location.file }}:{{ diagnosis.location.line }}
+        {{ openSourceLabel(`${diagnosis.location.file}:${diagnosis.location.line}`) }}
       </button>
       <button class="wb-button wb-primary" @click="emit('fix', diagnosis.actionHint)">
         {{ w('fix') }} ·

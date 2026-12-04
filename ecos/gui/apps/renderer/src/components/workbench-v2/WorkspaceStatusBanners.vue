@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
+import type { SpecActionKind } from '@/components/project-hub/specContract'
+import type { WorkbenchSpecScorecard } from './workbenchSpecScorecard'
 import type { buildWorkspaceJourney } from './workspaceJourney'
 import type { FailureAction, FailureDiagnosis } from './failureDiagnosis'
 import type { TelemetryItem } from './WorkspaceWorkbenchHeader.vue'
@@ -15,6 +17,10 @@ defineProps<{
   stoppable: boolean
   viewerAvailable: boolean
   items: TelemetryItem[]
+  score?: WorkbenchSpecScorecard
+  isBaseline?: boolean
+  canSetBaseline?: boolean
+  settingBaseline?: boolean
 }>()
 const emit = defineEmits<{
   logs: []
@@ -25,9 +31,11 @@ const emit = defineEmits<{
   resume: []
   restart: []
   fix: [action: FailureAction]
-  source: [location: NonNullable<FailureDiagnosis['location']>]
+  'open-source': [location: NonNullable<FailureDiagnosis['location']>]
+  'set-baseline': []
+  'fix-gap': [action: SpecActionKind]
 }>()
-const { w } = useWorkbenchI18n()
+const { w, passedTargetsLabel } = useWorkbenchI18n()
 </script>
 <template>
   <article
@@ -65,7 +73,7 @@ const { w } = useWorkbenchI18n()
     v-else-if="diagnosis"
     :diagnosis="diagnosis"
     @fix="emit('fix', $event)"
-    @source="emit('source', $event)"
+    @open-source="emit('open-source', $event)"
   />
   <div
     v-else-if="freshness"
@@ -82,6 +90,12 @@ const { w } = useWorkbenchI18n()
   >
     <div class="wb-row">
       <strong class="wb-good">{{ w('finished') }}</strong>
+      <span v-if="score?.overall === 'pass'" class="wb-pill wb-good">
+        {{ passedTargetsLabel(score.passed, score.total) }}
+      </span>
+      <span v-else-if="score?.overall === 'gap' && score.topGap" class="wb-pill wb-warn">
+        {{ w('specGap') }}: {{ w(score.topGap.label) }} {{ score.topGap.delta }}
+      </span>
       <span v-if="operation?.state === 'succeeded'" class="wb-pill tabular-nums"
         >{{ w('duration') }}
         {{ Math.max(0, (operation.updatedAt - operation.createdAt) / 1000).toFixed(1) }}
@@ -95,13 +109,26 @@ const { w } = useWorkbenchI18n()
         class="wb-pill font-mono-tech"
         >{{ item.value }}</span
       >
-    </div>
-    <div class="wb-row">
+      <button
+        v-if="score?.overall === 'pass' && canSetBaseline && !isBaseline"
+        class="wb-button wb-primary"
+        :disabled="settingBaseline"
+        @click="emit('set-baseline')"
+      >
+        {{ w('setBaseline') }}
+      </button>
+      <button
+        v-else-if="score?.overall === 'gap' && score.topGap"
+        class="wb-button wb-primary"
+        @click="emit('fix-gap', score.topGap.action)"
+      >
+        {{ w('fix') }} {{ w(score.topGap.actionLabel) }}
+      </button>
       <button class="wb-button" @click="emit('analysis')">{{ w('analysis') }}</button>
       <button class="wb-button" :disabled="!viewerAvailable" @click="emit('viewer')">
         {{ w('viewer') }}
       </button>
-      <button class="wb-button" @click="emit('signoff')">{{ w('signoff') }}</button>
+      <button class="wb-button" @click="emit('signoff')">{{ w('goToSignoff') }}</button>
     </div>
   </article>
 </template>

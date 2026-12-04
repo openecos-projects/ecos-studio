@@ -16,7 +16,11 @@
           :revision="revision"
           :pdk="configuration?.pdk"
           :top="configuration?.topModule"
-          :frequency="configuration?.frequencyMaxMhz"
+          :frequency="clockFrequency"
+          :workspaces="siblings"
+          :workspace-id="studioWorkspaceId"
+          :switching="switching"
+          @switch-workspace="switchWorkspace"
           :freshness="freshness?.status"
           :items="telemetry"
           :journey="journey"
@@ -29,7 +33,7 @@
           :baseline-available="
             Boolean(projectContext && baselineId && baselineId !== studioWorkspaceId)
           "
-          @tune="tuneClock"
+          @tune="clockOpen = true"
           @compare="compareInProjectHub"
           @project-config="openProjectConfig()"
         >
@@ -60,7 +64,13 @@
           @resume="action('resume')"
           @restart="check('restart')"
           @fix="fix"
-          @source="openSource"
+          :score="score"
+          :is-baseline="isBaseline"
+          :can-set-baseline="canSetBaseline"
+          :setting-baseline="settingBaseline"
+          @set-baseline="setBaseline"
+          @fix-gap="fixSpecGap"
+          @open-source="openSource"
         />
         <DesignSpecCard
           v-if="studioMetadata"
@@ -76,10 +86,7 @@
         />
         <div v-if="sweepCompletion" class="wb-row wb-card workspace-notice" role="status">
           <span>{{
-            label(
-              `Created ${sweepCompletion.created} of 2 sweep workspaces.`,
-              `已创建 ${sweepCompletion.created}/2 个扫描工作区。`,
-            )
+            sweepCreatedLabel(sweepCompletion.created, sweepCompletion.total)
           }}</span>
           <RouterLink
             :to="
@@ -148,47 +155,19 @@
             />
           </Transition>
         </section>
-        <section
+        <WorkbenchLogsTab
           v-else-if="tab === 'logs'"
-          class="workbench-body wb-stack full-logs"
-          :aria-label="w('logs')"
-        >
-          <div class="wb-row">
-            <label class="wb-row"
-              >{{ w('flow') }}
-              <select
-                class="wb-input"
-                :value="stepId ?? ''"
-                @change="selectLogStep(($event.target as HTMLSelectElement).value)"
-              >
-                <option value="">{{ w('live') }}</option>
-                <option v-for="step in logSteps" :key="step" :value="step">
-                  {{ step }}
-                </option>
-              </select>
-            </label>
-            <button v-if="selectedRun" class="wb-button" @click="clearLog()">
-              {{ w('live') }}
-            </button>
-          </div>
-          <div v-if="selectedRun" class="tech-card wb-card">
-            <p v-if="logLoading" role="status">
-              {{ label('Loading run log…', '正在加载运行日志…') }}
-            </p>
-            <pre v-else class="wb-log font-mono-tech">{{ historyLog || w('empty') }}</pre>
-          </div>
-          <BackendLiveLogDock
-            v-else
-            inline
-            v-bind="selectedLogView"
-            :key="stepId ?? 'live'"
-          />
-          <WorkbenchRunHistory
-            :runs="runs"
-            :current="selectedRun?.operationId"
-            @log="log"
-          />
-        </section>
+          :step="stepId"
+          :steps="logSteps"
+          :log-view="selectedLogView"
+          :selected-run="selectedRun"
+          :history-log="historyLog"
+          :log-loading="logLoading"
+          :runs="runs"
+          @select-step="selectLogStep"
+          @open-source="openSource"
+          @log="log"
+        />
         <section v-else-if="tab === 'analysis'" class="workbench-body">
           <EngineeringAnalysisHub
             :tab="analysisTab"
@@ -221,6 +200,7 @@
           </div>
           <WorkspaceDesignConfiguration
             v-if="showConfiguration"
+            ref="configurationEditor"
             :configuration="configuration"
             :inputs="preflightInputs"
             :revision="revision"
@@ -314,15 +294,28 @@
       </main>
     </template>
   </WorkspaceWorkbench>
+  <ClockOverrideDialog
+    v-if="clockOpen"
+    :frequency="clockFrequency"
+    :constraint="clockConstraint"
+    :loading="clockLoading"
+    :sources-available="Boolean(projectRoot)"
+    :sweep-available="Boolean(projectContext && !busy && !experimentPending)"
+    @close="clockOpen = false"
+    @source="openClockSource"
+    @params="tuneClock"
+    @sweep="openFrequencySweep"
+  />
   <ParameterSweepModal
-    v-if="recipeSweep && studioWorkspaceId"
+    v-if="sweep && studioWorkspaceId"
+    :initial-kind="sweep === 'frequency' ? 'frequency' : 'parameter'"
     :recipe="recipeSweep"
     :source-id="studioWorkspaceId"
     :workspaces="[{ id: studioWorkspaceId }]"
     :occupied-ids="occupiedSweepIds"
     :busy="experimentPending"
     :error="sweepError"
-    @close="sweepRecipe = undefined"
+    @close="sweep = undefined"
     @create="experiments.launchSweep"
   />
   <PreRunPreflightDialog
@@ -346,7 +339,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type {
   DesignSpecTargets,
@@ -367,7 +360,6 @@ import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { useI18n } from '@/i18n'
 import { readProjectTextFile } from '@/utils/projectFiles'
 import WorkspaceWorkbench from '@/components/workbench/WorkspaceWorkbench.vue'
-import BackendLiveLogDock from '@/components/workbench/BackendLiveLogDock.vue'
 import DesignFilesManageDialog from '@/components/DesignFilesManageDialog.vue'
 import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
 import { dashboardFlowSteps } from '@/components/workspace-dashboard/flowDashboardData'
@@ -375,6 +367,18 @@ import { workspaceResultFreshnessNotice } from '@/components/home/dashboardData'
 import { hasChipViewerEdits } from '@/components/step-config/useStagedStepConfigSave'
 import WorkspaceWorkbenchHeader from '@/components/workbench-v2/WorkspaceWorkbenchHeader.vue'
 import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
+import ClockOverrideDialog from '@/components/workbench-v2/ClockOverrideDialog.vue'
+import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
+import { useClockInspector } from '@/components/workbench-v2/useClockInspector'
+import { useWorkbenchProject } from '@/components/workbench-v2/useWorkbenchProject'
+import {
+  projectSourcePath,
+  type LogSourceLocation,
+} from '@/components/workbench-v2/logSourceLinks'
+import {
+  specGapDestination,
+  workbenchSpecScorecard,
+} from '@/components/workbench-v2/workbenchSpecScorecard'
 import StepDetailDrawer, {
   type StepRunAction,
 } from '@/components/workbench-v2/StepDetailDrawer.vue'
@@ -402,7 +406,6 @@ import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
 import {
   diagnoseFailure,
   type FailureAction,
-  type FailureDiagnosis,
 } from '@/components/workbench-v2/failureDiagnosis'
 import { useWorkbenchRuns } from '@/components/workbench-v2/useWorkbenchRuns'
 import { useWorkbenchPreflight } from '@/components/workbench-v2/useWorkbenchPreflight'
@@ -427,7 +430,7 @@ import '@/components/workbench-v2/workbench.css'
 import '@/components/project-hub/projectHub.css'
 
 const { t } = useI18n()
-const { w, label } = useWorkbenchI18n()
+const { w, label, sweepCreatedLabel } = useWorkbenchI18n()
 const route = useRoute()
 const router = useRouter()
 const { currentProject, workspaceSession, invalidateWorkspaceResources } = useWorkspace()
@@ -509,6 +512,7 @@ const applyRequest = ref(0)
 const snapshotToApply = ref<WorkspaceIterationSnapshot>()
 const paramsMounted = ref(false)
 const showConfiguration = ref(false)
+const configurationEditor = ref<InstanceType<typeof WorkspaceDesignConfiguration>>()
 const source = ref<{ file: string; line: number; content: string }>()
 const dialog = ref<'run' | 'restart' | 'inspect' | 'reset' | null>(null)
 const confirmationDescription = computed(() =>
@@ -624,6 +628,45 @@ const baselineId = computed(
     comparison.value?.baselineWorkspaceId ??
     overview.value?.identity.baselineWorkspaceId,
 )
+const projectRoot = computed(
+  () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
+)
+const {
+  siblings,
+  switching,
+  switchWorkspace,
+  isBaseline,
+  canSetBaseline,
+  settingBaseline,
+  setBaseline,
+} = useWorkbenchProject({
+  manifest,
+  metadata: studioMetadata,
+  baselineId,
+  workspaceId: studioWorkspaceId,
+  workspacePath,
+  refresh: async () => {
+    await session.refresh()
+  },
+  report,
+})
+const score = computed(() =>
+  workbenchSpecScorecard(studioMetadata.value?.specTargets, specMetrics.value),
+)
+const clockFrequency = computed(
+  () => configuration.value?.frequencyMaxMhz ?? preflightInputs.value.frequencyMhz,
+)
+const {
+  visible: clockOpen,
+  loading: clockLoading,
+  constraint: clockConstraint,
+} = useClockInspector(
+  projectRoot,
+  computed(() => manifest.value?.base_design.sdc),
+)
+watch([workspacePath, () => workspaceSession.value.sessionId], () => {
+  clockOpen.value = false
+})
 const experiments = useWorkbenchExperiments({
   studio,
   manifest,
@@ -632,15 +675,15 @@ const experiments = useWorkbenchExperiments({
   refresh: readPreflight,
 })
 const {
-  recipe: sweepRecipe,
+  sweep,
   completion: sweepCompletion,
   pending: experimentPending,
   occupiedIds: occupiedSweepIds,
   sweepError,
 } = experiments
 const recipeSweep = computed(() => {
-  const current = sweepRecipe.value
-  if (!current) return undefined
+  const current = sweep.value
+  if (!current || current === 'frequency') return undefined
   return {
     prefix: current.id,
     fromStep: current.earliestAffectedStep,
@@ -719,7 +762,7 @@ const freshnessNotice = computed(() =>
 )
 function navigate(next: WorkbenchTab, analysis?: AnalysisTab, step?: string) {
   if (next !== 'logs') clearLog()
-  void router.push({
+  return router.push({
     path: route.path,
     query: workbenchQuery(route.query, next, { analysis, step }),
     hash: route.hash,
@@ -743,9 +786,12 @@ function analysisForStep(id: string): AnalysisTab {
   if (['sta', 'cts', 'diffsizing', 'timingoptimization'].includes(step)) return 'timing'
   return 'trends'
 }
-function tuneClock() {
+async function tuneClock() {
+  clockOpen.value = false
   showConfiguration.value = true
-  navigate('params', undefined, 'Synthesis')
+  await navigate('params', undefined, 'Synthesis')
+  await nextTick()
+  configurationEditor.value?.focusClock()
 }
 function applyTiming() {
   recipe.value = 'timing'
@@ -858,7 +904,18 @@ function fix(hint: FailureAction) {
     navigate('params', undefined, diagnosis.value?.step ?? undefined)
   }
 }
-async function openSource(location: NonNullable<FailureDiagnosis['location']>) {
+function openClockSource(file: string) {
+  clockOpen.value = false
+  openProjectSource(file)
+}
+function openFrequencySweep() {
+  clockOpen.value = false
+  void experiments.openSweep('frequency')
+}
+async function openSource(location: LogSourceLocation) {
+  const root = projectRoot.value
+  const file = root && projectSourcePath(location.file, root, workspacePath.value)
+  if (file && openProjectSource(file, location.line)) return
   const path = workspacePath.value
   if (!path) return
   navigate('params', undefined, diagnosis.value?.step ?? undefined)
@@ -930,7 +987,7 @@ function forkSelected() {
   if (step && next) void forkFromStep(step, next)
 }
 function projectHubLocation(extra: Record<string, string> = {}) {
-  const root = projectContext.value?.projectRoot ?? manifest.value?.root_path
+  const root = projectRoot.value
   const id = studioWorkspaceId.value
   return {
     path: '/workspace/projects',
@@ -947,6 +1004,25 @@ function projectHubLocation(extra: Record<string, string> = {}) {
 function openProjectHub(extra?: Record<string, string>) {
   rememberWorkspaceManagementReturnRoute(route)
   void router.push(projectHubLocation(extra))
+}
+function openProjectSource(file: string, line?: number) {
+  const root = projectRoot.value
+  const id = studioWorkspaceId.value
+  const path = workspacePath.value
+  if (!root || !id || !path) return false
+  rememberWorkspaceManagementReturnRoute(route)
+  void router.push({
+    path: '/workspace/projects',
+    query: {
+      projectRoot: root,
+      hubTab: 'sources',
+      file,
+      ...(line === undefined ? {} : { line: String(line) }),
+      returnWs: id,
+      returnWsPath: path,
+    },
+  })
+  return true
 }
 function compareInProjectHub() {
   if (!baselineId.value || !studioWorkspaceId.value) return
@@ -975,6 +1051,12 @@ function navigateSpecAction(action: SpecActionKind) {
       ],
     )
   }
+}
+function fixSpecGap(action: SpecActionKind) {
+  const destination = specGapDestination[action]
+  if (destination.tab === 'analysis') navigate('analysis', destination.analysis)
+  else if (action === 'clock_tune') tuneClock()
+  else navigateSpecAction(action)
 }
 async function saveSpec(specTargets: DesignSpecTargets) {
   const root = projectContext.value?.projectRoot
@@ -1063,12 +1145,6 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
 .slide-leave-to {
   transform: translateX(100%);
   opacity: 0;
-}
-.full-logs :deep(.flow-log-panel:not(.is-collapsed)) {
-  height: max(45vh, 330px);
-}
-.full-logs :deep(.wb-log) {
-  max-height: 65vh;
 }
 @media (prefers-reduced-motion: reduce) {
   .slide-enter-active,

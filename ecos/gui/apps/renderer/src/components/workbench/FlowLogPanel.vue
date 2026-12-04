@@ -50,6 +50,7 @@
       >
         <FlowLogTools
           v-model="filter"
+          :hide-severity="severity !== undefined"
           :result="filtered"
           :hints="hints"
           :step="selectedSegment.stepName"
@@ -161,7 +162,7 @@ import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'
 import FlowLogCodeViewer from '@/components/FlowLogCodeViewer.vue'
 import FlowLogTools from './FlowLogTools.vue'
-import { filterFlowLog, type FlowLogFilter } from './flowLogFilter'
+import { filterFlowLog, type FlowLogFilter, type FlowLogSeverity } from './flowLogFilter'
 import { detectFlowDiagnostics } from './flowDiagnostics'
 import { copyFlowLogText } from '@/components/flowLogCopy'
 import { matchingFlowLogSegments, selectedFlowLogSegment } from './flowLogSelection'
@@ -201,6 +202,21 @@ const filter = ref<FlowLogFilter>({
   regex: false,
   collapseDividers: true,
 })
+const severity = defineModel<FlowLogSeverity>('severity')
+watch(
+  severity,
+  (value) => {
+    if (value !== undefined && value !== filter.value.severity)
+      filter.value = { ...filter.value, severity: value }
+  },
+  { immediate: true },
+)
+watch(
+  () => filter.value.severity,
+  (value) => {
+    if (severity.value !== undefined) severity.value = value
+  },
+)
 const filtered = computed(() => filterFlowLog(selectedContent.value, filter.value))
 const diagnosticExcerpt = computed(() => {
   const lines = selectedContent.value.split('\n')

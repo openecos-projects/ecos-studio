@@ -12,6 +12,7 @@ const props = defineProps<{
   occupiedIds: string[]
   busy?: boolean
   error?: string
+  initialKind?: 'parameter' | 'frequency'
   recipe?: {
     prefix: string
     fromStep?: string
@@ -21,7 +22,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; create: [plan: SweepPlan] }>()
 const t = useProjectHubI18n()
 const sourceWorkspaceId = ref(props.sourceId || props.workspaces[0]?.id || '')
-const kind = ref<SweepBatchRecord['kind']>('parameter')
+const kind = ref<SweepBatchRecord['kind']>(props.initialKind ?? 'parameter')
 const prefix = ref(props.recipe?.prefix ?? 'sweep')
 const key = ref('place.target_density')
 const values = ref('')

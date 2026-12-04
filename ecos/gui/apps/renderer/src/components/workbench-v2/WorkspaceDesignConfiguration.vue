@@ -24,6 +24,8 @@ const draft = ref({
 })
 const original = ref({ ...draft.value })
 const saving = ref(false)
+const frequencyInput = ref<HTMLInputElement>()
+defineExpose({ focusClock: () => frequencyInput.value?.focus() })
 watch(
   () =>
     [
@@ -134,6 +136,7 @@ async function save() {
         >{{ label('Frequency (MHz)', '频率 (MHz)') }}
         <input
           v-model.number="draft.frequency"
+          ref="frequencyInput"
           class="wb-input"
           min="0.000001"
           step="any"
