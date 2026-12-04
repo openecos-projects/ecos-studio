@@ -721,3 +721,5 @@ export {
 } from './utils/frontendDesign'
 
 export type * from './contracts/chipViewerIpc.ts'
+
+export * from './contracts/studioMeta.ts'

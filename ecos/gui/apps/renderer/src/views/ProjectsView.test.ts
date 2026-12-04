@@ -313,6 +313,53 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(wrapper.find('.row-action-menu').classes()).toContain('row-action-menu--above')
   })
 
+  it('persists signoff targets and applies Studio locks to workspace actions', async () => {
+    const { studioMetaApi } = await import('@/api/studioMeta')
+    const wrapper = shallowMount(ProjectsView)
+    try {
+      await flushPromises()
+      expect(wrapper.find('design-spec-card-stub').exists()).toBe(true)
+      wrapper
+        .getComponent({ name: 'DesignSpecCard' })
+        .vm.$emit('save', { maxDrcCount: 0 })
+      await flushPromises()
+      expect((await studioMetaApi.read(testState.project.path)).specTargets).toEqual({
+        maxDrcCount: 0,
+      })
+
+      await wrapper.get('button[aria-label="More actions for ws_0001"]').trigger('click')
+      const detailTab = wrapper
+        .findAll('.hub-tabs button')
+        .find((button) => button.text() === 'Workspace Details & Annotations')
+      await detailTab?.trigger('click')
+      expect(wrapper.find('workspace-annotation-editor-stub').exists()).toBe(true)
+      wrapper.getComponent({ name: 'WorkspaceAnnotationEditor' }).vm.$emit('save', {
+        tags: ['signoff'],
+        note: 'Candidate',
+        pinned: true,
+      })
+      await flushPromises()
+      const archive = wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Archive workspace')
+      expect(archive?.attributes('disabled')).toBeDefined()
+      const deletes = wrapper
+        .findAll('button')
+        .filter((button) => button.text() === 'Delete workspace')
+      expect(deletes.length).toBeGreaterThan(0)
+      expect(deletes.every((button) => button.attributes('disabled') !== undefined)).toBe(
+        true,
+      )
+      expect(wrapper.text()).toContain('signoff')
+    } finally {
+      await studioMetaApi.update(testState.project.path, {
+        specTargets: null,
+        workspaceAnnotations: { ws_0001: { tags: [], note: '', pinned: false } },
+      })
+      wrapper.unmount()
+    }
+  })
+
   it('requests the workspace wizard from a project row New action', async () => {
     const wrapper = shallowMount(ProjectsView)
     await flushPromises()

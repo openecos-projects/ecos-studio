@@ -9,6 +9,7 @@ import type {
   WorkspaceDirectoryReplacement,
 } from '@ecos-studio/shared'
 import { isPathWithinRoot } from './pathScope'
+import { studioMetaService } from './studioMetaService'
 import { validateProjectManifestMutation } from './projectManifestMutationValidation'
 import type { FrontendProjectManifestService } from './frontendProjectManifestService'
 
@@ -83,17 +84,30 @@ export class ProjectManifestService {
       this.projectScopeProvider.resolveProjectCreationRoot
         ? await this.projectScopeProvider.resolveProjectCreationRoot(request.projectRoot)
         : await this.projectScopeProvider.resolveProjectRoot(request.projectRoot)
-    return await this.enqueue(projectRoot, async () => {
-      if (
-        (request.mutation.type === 'create' &&
-          request.mutation.projectType === 'frontend') ||
-        (await this.frontend?.load(projectRoot))
-      ) {
-        if (!this.frontend) throw new Error('Frontend project management is unavailable.')
-        return await this.frontend.mutate(projectRoot, request.mutation)
-      }
-      return await this.mutateThroughRuntime(projectRoot, request.mutation, initialize)
-    })
+    const mutate = () =>
+      this.enqueue(projectRoot, async () => {
+        if (
+          (request.mutation.type === 'create' &&
+            request.mutation.projectType === 'frontend') ||
+          (await this.frontend?.load(projectRoot))
+        ) {
+          if (!this.frontend)
+            throw new Error('Frontend project management is unavailable.')
+          return await this.frontend.mutate(projectRoot, request.mutation)
+        }
+        return await this.mutateThroughRuntime(projectRoot, request.mutation, initialize)
+      })
+    if (
+      request.mutation.type === 'delete-workspace' ||
+      request.mutation.type === 'archive-workspace'
+    ) {
+      return await studioMetaService.withUnpinnedWorkspace(
+        projectRoot,
+        request.mutation.workspaceId,
+        mutate,
+      )
+    }
+    return await mutate()
   }
 
   async load(requestedProjectRoot: string): Promise<ProjectManifest> {

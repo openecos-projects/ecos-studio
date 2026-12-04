@@ -42,6 +42,7 @@ interface SessionOptions extends Omit<
     request: ChipViewerOpenRequest,
     mode: ChipViewerIpcMode,
     baseline?: string,
+    fixedScope?: boolean,
   ): Promise<ChipViewerOpenResult>
 }
 
@@ -165,13 +166,27 @@ export class ChipViewerSessions {
       baselineStep,
       baselineManifest,
     )
+    await this.compareSavedLayout(workspacePath, step, baseline)
+  }
+
+  async compareSavedLayout(
+    workspacePath: string,
+    step: string,
+    baseline: string,
+    fixedScope = false,
+  ): Promise<void> {
     const session = this.processes.find(workspacePath, 'view')
     if (!session) {
-      await this.options.launch({ projectPath: workspacePath, step }, 'view', baseline)
+      await this.options.launch(
+        { projectPath: workspacePath, step },
+        'view',
+        baseline,
+        fixedScope,
+      )
       return
     }
     await this.processes.waitForConnection(session)
-    await this.switchSnapshot(session, step, baseline)
+    await this.switchSnapshot(session, step, baseline, fixedScope)
     await this.raise(session)
   }
 
@@ -350,10 +365,11 @@ export class ChipViewerSessions {
     session: ViewerSession,
     step: string,
     baseline?: string,
+    fixedScope = false,
   ): Promise<void> {
     const snapshot =
       step !== session.state.step
-        ? await this.options.resolveSnapshot(session.workspacePath, step)
+        ? await this.options.resolveSnapshot(session.workspacePath, step, fixedScope)
         : undefined
     const target =
       snapshot?.result.geometryManifestPath ?? session.result.geometryManifestPath

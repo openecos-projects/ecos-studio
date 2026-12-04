@@ -328,7 +328,11 @@ export type WorkspaceOpenOrFocusResult =
       previousPath?: string
     }
 
+import type { StudioMetaApi } from './studioMeta.ts'
+export type { StudioMetaApi } from './studioMeta.ts'
+
 export interface DesktopApi {
+  studioMeta?: StudioMetaApi
   app: {
     getVersions(): Promise<VersionInfo>
     getEnvironmentDoctor(): Promise<EnvironmentDoctorResult>
@@ -460,6 +464,7 @@ export interface DesktopApi {
     setTheme(request: ChipViewerThemeRequest): Promise<void>
     notifySnapshotUpdating(request: ChipViewerNotifyUpdatingRequest): Promise<void>
     reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void>
+    canCompareProjectLayouts?(request: ChipViewerCompareLayoutRequest): Promise<boolean>
     compareLayout(request: ChipViewerCompareLayoutRequest): Promise<void>
     onStateChanged(listener: (event: ChipViewerStateEvent) => void): () => void
     onSelectionChanged(listener: (event: ChipViewerSelectionEvent) => void): () => void

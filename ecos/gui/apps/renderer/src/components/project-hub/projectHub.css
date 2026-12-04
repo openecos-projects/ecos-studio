@@ -1,0 +1,239 @@
+.hub-tabs,
+.hub-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.hub-tabs {
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.hub-between {
+  justify-content: space-between;
+}
+
+.hub-card {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 1rem;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.6rem;
+}
+
+.hub-card h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.95rem;
+}
+
+.hub-card button,
+.hub-tabs button,
+.hub-sweep-form button,
+.hub-readiness button,
+.hub-page-back {
+  min-height: 1.875rem;
+  padding: 0.25rem 0.6rem;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 0.35rem;
+  cursor: pointer;
+}
+
+.hub-card button:hover:not(:disabled),
+.hub-tabs button:hover,
+.hub-tabs button[aria-pressed='true'],
+.hub-card button[aria-pressed='true'],
+.hub-readiness button:hover {
+  border-color: var(--accent-color);
+  background: var(--accent-soft);
+}
+
+.hub-card button:disabled,
+.hub-sweep-form button:disabled {
+  color: var(--text-secondary);
+  cursor: default;
+  opacity: 0.6;
+}
+
+.hub-field,
+.hub-form label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.hub-card :is(input:not([type='checkbox']), select, textarea),
+.hub-form :is(input, select, textarea) {
+  width: auto;
+  max-width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border-color);
+  border-radius: 0.35rem;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+
+.hub-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.75rem;
+}
+
+.hub-span {
+  grid-column: 1 / -1;
+}
+
+.hub-pill,
+.hub-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: fit-content;
+  padding: 0.15rem 0.5rem;
+  border-radius: 0.35rem;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  font-size: 0.75rem;
+}
+
+.hub-chip button {
+  min-height: 0;
+  border: 0;
+  padding: 0 0.15rem;
+}
+
+.hub-pill:is([data-tone='pass'], [data-tone='succeeded'], [data-tone='improvement']) {
+  color: var(--success-color);
+  background: color-mix(in srgb, var(--success-color) 12%, var(--bg-primary));
+}
+
+.hub-error,
+.hub-pill:is(
+  [data-tone='gap'],
+  [data-tone='fail'],
+  [data-tone='failed'],
+  [data-tone='regression']
+) {
+  color: var(--danger-color);
+}
+
+.hub-pill[data-tone='pending'] {
+  color: var(--warn-color);
+}
+
+.hub-pill[data-tone='running'] {
+  color: var(--accent-color);
+}
+
+.hub-note,
+.hub-lineage-copy small {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.hub-table-scroll {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.hub-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.hub-table :is(th, td) {
+  padding: 0.45rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.hub-table thead th {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.hub-parameter-change {
+  background: var(--accent-soft);
+}
+
+.hub-comparison-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 1rem;
+}
+
+.hub-radar {
+  height: 16rem;
+}
+
+.hub-lineage-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hub-lineage-item {
+  position: relative;
+  margin-inline-start: calc(var(--hub-depth) * 0.85rem);
+  padding: 0.25rem 0;
+}
+
+.hub-lineage-child::before {
+  position: absolute;
+  inset: -0.3rem auto auto -0.8rem;
+  width: 0.8rem;
+  height: 1.65rem;
+  border-inline-start: 1px solid var(--accent-color);
+  border-bottom: 1px solid var(--accent-color);
+  content: '';
+}
+
+.hub-lineage-node {
+  padding: 0.55rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.35rem;
+  background: var(--bg-primary);
+}
+
+.hub-lineage-copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.2rem;
+}
+
+.hub-readiness {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+  gap: 0.5rem;
+}
+
+.hub-readiness button {
+  display: grid;
+  gap: 0.35rem;
+  justify-items: start;
+  text-align: left;
+}
+
+.hub-batch,
+.hub-batch-variant {
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.hub-batch summary {
+  cursor: pointer;
+}
+
+.hub-batch summary > * {
+  margin-inline-end: 0.5rem;
+}
