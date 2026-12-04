@@ -2326,12 +2326,22 @@ function unavailableCreateCheck(error: unknown): EccWorkspaceCreateValidationRes
 /**
  * Build the `ecc rtl import` argv that copies the request's pending RTL
  * selection into the project rtl/ directory. RTL/filelist inputs on a
- * non-derived create mean "import into the project"; reuse sends none.
+ * non-derived create mean "import into the project"; reuse sends none. An
+ * ECC-FE handoff manifest imports through `--from-fe`, which carries the
+ * frontend's verified RTL, constraints and filelist.
  */
 export function rtlImportArgs(
   projectRoot: string,
-  selection: { filelist?: string | null; verilog?: string[] | null },
+  selection: {
+    filelist?: string | null
+    verilog?: string[] | null
+    feHandoff?: string | null
+  },
 ): string[] | null {
+  const feHandoff =
+    typeof selection.feHandoff === 'string' && selection.feHandoff.trim()
+      ? selection.feHandoff
+      : null
   const filelist =
     typeof selection.filelist === 'string' && selection.filelist.trim()
       ? selection.filelist
@@ -2339,8 +2349,14 @@ export function rtlImportArgs(
   const verilog = (selection.verilog ?? []).filter(
     (path) => typeof path === 'string' && path.trim(),
   )
-  if (filelist && verilog.length) {
-    throw new Error('RTL import accepts either a filelist or Verilog files, not both.')
+  const sources = Number(feHandoff !== null) + Number(filelist !== null) + Number(verilog.length > 0)
+  if (sources > 1) {
+    throw new Error(
+      'RTL import accepts a filelist, Verilog files or an ECC-FE handoff, not several.',
+    )
+  }
+  if (feHandoff) {
+    return ['rtl', 'import', '--project', projectRoot, '--from-fe', feHandoff, '--plain']
   }
   if (filelist) {
     return ['rtl', 'import', '--project', projectRoot, '--filelist', filelist, '--plain']
@@ -2878,13 +2894,15 @@ function requireNonNegativeInteger(value: unknown): number {
 function rtlImportSelection(value: unknown): {
   filelist?: string | null
   verilog?: string[] | null
+  feHandoff?: string | null
 } {
   if (!isRecord(value)) return {}
   const filelist = optionalString(value.filelist)
+  const feHandoff = optionalString(value.feHandoff)
   const verilog = Array.isArray(value.verilog)
     ? value.verilog.filter((item): item is string => typeof item === 'string')
     : []
-  return { filelist, verilog }
+  return { filelist, feHandoff, verilog }
 }
 
 function parseBoolean(value: unknown): boolean {

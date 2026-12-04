@@ -102,6 +102,7 @@ function validateProjectManifestRtlImport(value: unknown): void {
   if (value === undefined || value === null) return
   const rtlImport = requireRecord(value, 'Project manifest create rtlImport')
   requireOptionalString(rtlImport.filelist, 'Project manifest create rtlImport filelist')
+  requireOptionalString(rtlImport.feHandoff, 'Project manifest create rtlImport feHandoff')
   if (
     rtlImport.verilog !== undefined &&
     rtlImport.verilog !== null &&
@@ -114,14 +115,17 @@ function validateProjectManifestRtlImport(value: unknown): void {
   }
   const hasFilelist =
     typeof rtlImport.filelist === 'string' && rtlImport.filelist.trim() !== ''
+  const hasFeHandoff =
+    typeof rtlImport.feHandoff === 'string' && rtlImport.feHandoff.trim() !== ''
   const verilog = Array.isArray(rtlImport.verilog) ? rtlImport.verilog : []
-  if (hasFilelist && verilog.length) {
+  const sources = Number(hasFilelist) + Number(verilog.length > 0) + Number(hasFeHandoff)
+  if (sources > 1) {
     throw new Error(
-      'Project manifest create rtlImport must set either filelist or verilog, not both',
+      'Project manifest create rtlImport must set only one of filelist, verilog or feHandoff',
     )
   }
-  if (!hasFilelist && !verilog.length) {
-    throw new Error('Project manifest create rtlImport must set filelist or verilog')
+  if (!sources) {
+    throw new Error('Project manifest create rtlImport must set filelist, verilog or feHandoff')
   }
 }
 

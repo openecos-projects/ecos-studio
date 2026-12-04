@@ -36,6 +36,9 @@ class GuiWorkspaceSetupProposal(BaseModel):
     rtl_path: str | None
     filelist_path: str | None
     sdc_path: str | None
+    #: ECC-FE handoff manifest (`handoff.json`) or its directory; the RTL it
+    #: lists was verified by the frontend flow and imports with --from-fe.
+    fe_handoff_path: str | None = None
     pdk_root: str | None
     summary: str
 

@@ -25,11 +25,13 @@ export async function prepareAgentWorkspaceConfig(
     const projectRoot = projectContext.project_root
     const projectName = projectContext.project_name.trim() || leafName(projectRoot)
     const designName = String(config.parameters.design ?? '').trim() || projectName
-    const rtlImport = config.filelist
-      ? { filelist: config.filelist }
-      : config.rtl_list.length
-        ? { verilog: [...config.rtl_list] }
-        : undefined
+    const rtlImport = config.fe_handoff
+      ? { feHandoff: config.fe_handoff }
+      : config.filelist
+        ? { filelist: config.filelist }
+        : config.rtl_list.length
+          ? { verilog: [...config.rtl_list] }
+          : undefined
     try {
       manifest = await mutateProjectManifest(projectRoot, {
         type: 'create',

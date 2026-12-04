@@ -34,6 +34,17 @@ describe('validateProjectManifestMutation create rtlImport', () => {
     ).not.toThrow()
   })
 
+  it('accepts an exclusive ECC-FE handoff selection', () => {
+    expect(() =>
+      validateProjectManifestMutation({
+        type: 'create',
+        name: 'demo',
+        designName: 'gcd',
+        rtlImport: { feHandoff: '/inputs/handoff.json' },
+      }),
+    ).not.toThrow()
+  })
+
   it('rejects selecting both a filelist and verilog files', () => {
     expect(() =>
       validateProjectManifestMutation({
@@ -42,7 +53,18 @@ describe('validateProjectManifestMutation create rtlImport', () => {
         designName: 'gcd',
         rtlImport: { filelist: '/inputs/files.f', verilog: ['/inputs/a.v'] },
       }),
-    ).toThrow('not both')
+    ).toThrow('only one of filelist, verilog or feHandoff')
+  })
+
+  it('rejects selecting both a handoff and another source', () => {
+    expect(() =>
+      validateProjectManifestMutation({
+        type: 'create',
+        name: 'demo',
+        designName: 'gcd',
+        rtlImport: { feHandoff: '/inputs/handoff.json', filelist: '/inputs/files.f' },
+      }),
+    ).toThrow('only one of filelist, verilog or feHandoff')
   })
 
   it('rejects an empty selection', () => {
@@ -53,7 +75,7 @@ describe('validateProjectManifestMutation create rtlImport', () => {
         designName: 'gcd',
         rtlImport: {},
       }),
-    ).toThrow('must set filelist or verilog')
+    ).toThrow('must set filelist, verilog or feHandoff')
   })
 
   it('rejects verilog entries that are not non-empty strings', () => {
