@@ -8,6 +8,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type {
   DesignRuntimeEvent,
   FlowStepSummary,
+  ProjectManifest,
   WorkspaceOverviewCore,
 } from '@ecos-studio/shared'
 import { resetSharedFlowLogWorkspaceState } from '@/composables/useBackendFlowLogs'
@@ -18,6 +19,23 @@ import { createEmptyStudioMeta } from '@ecos-studio/shared'
 
 const workspacePath = '/projects/demo/ws_0001'
 const workspaceHandle = 'handle-demo'
+const projectRoot = '/projects/demo'
+const currentProject = ref({ path: workspacePath })
+const openProject = vi.fn()
+const refresh = vi.fn()
+const running = ref(false)
+const manifest = ref<ProjectManifest | null>(null)
+const mutate = vi.fn()
+const readConstraint = vi.fn()
+const desktop = {
+  projectManagement: {
+    discoverProject: async () => manifest.value,
+    listProjectEntries: async () => [],
+  },
+  projectManifest: { mutate },
+  workspace: { readOptionalProjectTextFile: readConstraint },
+  runtime: { workspace: { stepOutputs: async () => ({ sdc: null }) } },
+}
 const events = ref<DesignRuntimeEvent[]>([])
 const resolution = ref<{ projectRoot: string } | null>(null)
 const overview = ref<Partial<WorkspaceOverviewCore>>()
@@ -32,7 +50,8 @@ vi.mock('@/api/studioMeta', () => ({ studioMetaApi: { read: vi.fn(), update: vi.
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({
     backendRuntimeEvents: events,
-    currentProject: ref({ path: workspacePath }),
+    currentProject,
+    openProject,
     showToast: vi.fn(),
     workspaceSession: ref({ sessionId: 'session-demo', workspaceId: workspaceHandle }),
   }),
@@ -40,6 +59,7 @@ vi.mock('@/composables/useWorkspace', () => ({
 vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => ({
     workspaceContextId: 'demo',
+    refresh,
     projection: {
       get data() {
         return overview.value
@@ -51,15 +71,19 @@ vi.mock('@/stores/backgroundOperationStore', () => ({
   useBackgroundOperationStore: () => ({ operations: [] }),
 }))
 vi.mock('@/composables/useFlowRunner', () => ({
-  isFlowExecutionActiveForWorkspace: () => true,
+  isFlowExecutionActiveForWorkspace: () => running.value,
   useFlowRunner: () => ({ isRunning: ref(false), runFlow: vi.fn(), runAllFlow: vi.fn() }),
 }))
 vi.mock('@/api/workspaceResources', () => ({
   readWorkspaceParametersResourceApi: async () => null,
+  getWorkspaceRuntimeSnapshotApi: async () => null,
   getWorkspaceResourceIndexApi: async () => ({ flow: { steps: [] } }),
 }))
 vi.mock('@/composables/useBackendFlowStages', () => ({
-  useBackendFlowStages: () => ({ isLoading: ref(false), projectedSteps }),
+  useBackendFlowStages: () => ({
+    isLoading: ref(false),
+    projectedSteps,
+  }),
 }))
 vi.mock('@/composables/useFlowInsights', () => ({
   useFlowInsights: () => ({
@@ -97,6 +121,14 @@ vi.mock('@/composables/useChecklistEvidence', () => ({
 
 beforeEach(() => {
   resetSharedFlowLogWorkspaceState()
+  vi.unstubAllGlobals()
+  manifest.value = null
+  currentProject.value = { path: workspacePath }
+  running.value = false
+  openProject.mockReset()
+  refresh.mockReset()
+  mutate.mockReset()
+  readConstraint.mockReset().mockResolvedValue(null)
   events.value = []
   resolution.value = null
   overview.value = undefined
@@ -131,6 +163,7 @@ async function render(query = '?keep=1') {
             '<section v-if="visible" role="dialog" :aria-label="header"><h2>{{ header }}</h2><slot /></section>',
         },
         FlowLogCodeViewer: { props: ['content'], template: '<pre>{{ content }}</pre>' },
+        WorkbenchParameters: true,
       },
     },
   })
@@ -202,6 +235,7 @@ function emitStepEvent(
 }
 
 it('opens the live dock mid-run, appends one cursorless chunk and preserves loaded step content', async () => {
+  running.value = true
   const { wrapper } = await render()
   try {
     emitStepEvent('step.completed', 'Synthesis', { finalLog: 'synthesis finished\n' })
@@ -225,6 +259,260 @@ it('opens the live dock mid-run, appends one cursorless chunk and preserves load
     wrapper.unmount()
   }
 })
+
+function managedProject() {
+  resolution.value = { projectRoot }
+  overview.value = {
+    identity: { workspaceName: 'Experiment', workspaceId: 'ws_0001' },
+    configuration: {
+      status: 'ready',
+      issues: [],
+      data: {
+        pdk: 'ics55',
+        topModule: 'gcd',
+        design: 'gcd',
+        clock: 'clk',
+        frequencyMaxMhz: 100,
+        dieArea: null,
+        coreUtilization: null,
+        maxFanout: null,
+        mpcDisplayName: null,
+        mpcConstraints: null,
+      },
+    },
+  }
+  const entry = (id: string, name: string): ProjectManifest['workspaces'][number] => ({
+    workspace_id: id,
+    name,
+    workspace_path: projectRoot + '/' + id,
+    source_workspace_id: null,
+    branch_from: null,
+    start_step: 'Synthesis',
+    end_step: 'harden',
+    status: 'not_started',
+    created_at: '',
+    updated_at: '',
+    parameter_patch: {},
+  })
+  const project: ProjectManifest = {
+    schema_version: 1,
+    project_type: 'backend',
+    project_id: 'demo',
+    name: 'Demo',
+    design_name: 'gcd',
+    description: '',
+    root_path: projectRoot,
+    created_at: '',
+    updated_at: '',
+    base_design: { sdc: 'constraints/design.sdc' },
+    objectives: { primary: '', directions: {} },
+    mpc: null,
+    best_workspace: null,
+    qor_baseline: { workspace_id: 'ws_0002', reason: '' },
+    workspaces: [entry('ws_0001', 'Experiment'), entry('ws_0002', 'Control')],
+  }
+  manifest.value = project
+  vi.stubGlobal('ecosDesktop', desktop)
+  vi.mocked(studioMetaApi.read).mockResolvedValue(createEmptyStudioMeta())
+  return project
+}
+
+it('switches to a registered sibling directly and keeps the project route context', async () => {
+  managedProject()
+  openProject.mockImplementation(async (target, options) => {
+    expect(options.shouldActivate()).toBe(true)
+    currentProject.value = target
+    return true
+  })
+  const { wrapper, router } = await render(
+    '?keep=1&tab=flow&step=CTS&workspaceId=ws_0001',
+  )
+  try {
+    await wrapper.get('.workspace-switcher').setValue('ws_0002')
+    await flushPromises()
+    expect(openProject).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Control', path: '/projects/demo/ws_0002' }),
+      expect.objectContaining({
+        designTool: 'backend',
+        projectContext: { projectRoot, projectName: 'Demo' },
+      }),
+    )
+    expect(router.currentRoute.value.query).toEqual({
+      keep: '1',
+      projectRoot,
+      projectName: 'Demo',
+      workspaceId: 'ws_0002',
+      tab: 'flow',
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it.each(['sources', 'params', 'sweep'] as const)(
+  'opens the clock inspector and takes the %s action',
+  async (action) => {
+    managedProject()
+    readConstraint.mockImplementation(async (path) =>
+      path.endsWith('/constraints/design.sdc')
+        ? 'create_clock -period 12.5 [get_ports clk]'
+        : null,
+    )
+    const { wrapper, router } = await render()
+    try {
+      await wrapper
+        .get('[title="Inspect clock & SDC timing constraint"]')
+        .trigger('click')
+      await flushPromises()
+      const dialog = wrapper.get('[aria-label="Clock & SDC Quick Inspector"]')
+      expect(dialog.text()).toContain('12.5 ns · 80 MHz')
+      const name = {
+        sources: 'Open SDC in Project Sources',
+        params: 'Open Parameters & Recipes',
+        sweep: 'Fork Frequency Experiment',
+      }[action]
+      await dialog
+        .findAll('button')
+        .find((button) => button.text() === name)!
+        .trigger('click')
+      await flushPromises()
+      if (action === 'sources') {
+        expect(router.currentRoute.value).toMatchObject({
+          path: '/workspace/projects',
+          query: {
+            projectRoot,
+            hubTab: 'sources',
+            file: 'constraints/design.sdc',
+            returnWs: 'ws_0001',
+            returnWsPath: workspacePath,
+          },
+        })
+      } else if (action === 'params') {
+        expect(router.currentRoute.value.query).toMatchObject({
+          tab: 'params',
+          step: 'Synthesis',
+        })
+        expect(wrapper.find('.design-fields').exists()).toBe(true)
+      } else {
+        const mode = wrapper.get('select:has(option[value="frequency"])')
+          .element as HTMLSelectElement
+        expect(mode.value).toBe('frequency')
+      }
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
+
+it('sets the passing workspace as the project baseline in one click', async () => {
+  const project = managedProject()
+  projectedSteps.value = [{ stepId: 'sta', name: 'STA', state: 'succeeded', order: 1 }]
+  sta.value = { worstSetup: { wns: 0.2 }, corners: [] }
+  vi.mocked(studioMetaApi.read).mockResolvedValue({
+    ...createEmptyStudioMeta(),
+    specTargets: { minSetupWnsNs: 0 },
+  })
+  mutate.mockResolvedValue({
+    manifest: { ...project, qor_baseline: { workspace_id: 'ws_0001', reason: '' } },
+  })
+  const { wrapper } = await render()
+  try {
+    expect(wrapper.text()).toContain('All 1/1 Spec Targets Passed')
+    const baseline = () =>
+      wrapper.findAll('button').find((item) => item.text() === 'Set as QoR Baseline')
+    await baseline()!.trigger('click')
+    await flushPromises()
+    expect(mutate).toHaveBeenCalledOnce()
+    expect(mutate).toHaveBeenCalledWith({
+      projectRoot,
+      mutation: { type: 'select-qor-baseline', workspaceId: 'ws_0001' },
+    })
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(baseline()).toBeUndefined()
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('jumps directly to Timing from a completed run with a setup spec gap', async () => {
+  managedProject()
+  projectedSteps.value = [{ stepId: 'sta', name: 'STA', state: 'succeeded', order: 1 }]
+  sta.value = { worstSetup: { wns: -0.2 }, corners: [] }
+  vi.mocked(studioMetaApi.read).mockResolvedValue({
+    ...createEmptyStudioMeta(),
+    specTargets: { minSetupWnsNs: 0 },
+  })
+  const { wrapper, router } = await render()
+  try {
+    expect(wrapper.text()).toContain('Spec Gap: Setup WNS -0.2 ns')
+    await wrapper
+      .findAll('button')
+      .find((item) => item.text() === 'Fix Timing')!
+      .trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({
+      tab: 'analysis',
+      analysisTab: 'timing',
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it.each(['failure', 'live log'] as const)(
+  'opens the %s source at its exact project line',
+  async (entry) => {
+    managedProject()
+    if (entry === 'failure')
+      projectedSteps.value = [
+        { stepId: 'Synthesis', name: 'Synthesis', state: 'failed', order: 1 },
+      ]
+    const { wrapper, router } = await render(entry === 'live log' ? '?tab=logs' : '')
+    try {
+      emitStepEvent('step.log', 'Synthesis', {
+        chunk: 'WARNING design.sdc:4: review constraint\nERROR line 42 of rtl/gcd.v\n',
+      })
+      await flushPromises()
+      if (entry === 'live log') {
+        await wrapper.get('.full-logs select').setValue('Synthesis')
+        await flushPromises()
+        expect(router.currentRoute.value.query.step).toBe('Synthesis')
+        await wrapper
+          .findAll('.full-logs button')
+          .find((item) => item.text() === 'Errors 1')!
+          .trigger('click')
+        expect(wrapper.get('.backend-live-log-dock pre').text()).toBe(
+          'ERROR line 42 of rtl/gcd.v',
+        )
+        expect(wrapper.get('.source-links').text()).not.toContain('design.sdc')
+      }
+      await wrapper
+        .findAll('button')
+        .find(
+          (item) =>
+            item.text() ===
+            (entry === 'failure'
+              ? 'Open rtl/gcd.v:42 in Sources'
+              : 'rtl/gcd.v:42 → Jump to Source'),
+        )!
+        .trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value).toMatchObject({
+        path: '/workspace/projects',
+        query: {
+          projectRoot,
+          hubTab: 'sources',
+          file: 'rtl/gcd.v',
+          line: '42',
+          returnWs: 'ws_0001',
+          returnWsPath: workspacePath,
+        },
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
 
 it('opens a failing spec criterion inline and compares the managed workspace with its baseline', async () => {
   resolution.value = { projectRoot: '/projects/demo' }

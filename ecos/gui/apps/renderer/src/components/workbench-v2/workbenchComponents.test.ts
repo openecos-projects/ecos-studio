@@ -5,6 +5,13 @@ import { expect, it, vi } from 'vitest'
 import PreRunPreflightDialog from './PreRunPreflightDialog.vue'
 import RuleLayerMatrix from './RuleLayerMatrix.vue'
 import RunRangeDialog from './RunRangeDialog.vue'
+import ClockOverrideDialog from './ClockOverrideDialog.vue'
+import WorkspaceWorkbenchHeader from './WorkspaceWorkbenchHeader.vue'
+import WorkspaceStatusBanners from './WorkspaceStatusBanners.vue'
+import JobFailureCard from './JobFailureCard.vue'
+import { diagnoseFailure } from './failureDiagnosis'
+import { buildWorkspaceJourney } from './workspaceJourney'
+import { workbenchSpecScorecard } from './workbenchSpecScorecard'
 import { buildPreRunIssues } from './preRunChecks'
 import { buildCliRunCommand } from './useWorkbenchRuns'
 const stubs = {
@@ -13,6 +20,113 @@ const stubs = {
     template: '<section v-if="visible" role="dialog"><slot /></section>',
   },
 }
+
+it('puts the sibling selector in the title row and shows baseline and lock markers', async () => {
+  const wrapper = mount(WorkspaceWorkbenchHeader, {
+    props: {
+      name: 'Experiment',
+      frequency: 100,
+      items: [],
+      journey: buildWorkspaceJourney([]),
+      workspaceId: 'exp',
+      busy: false,
+      running: false,
+      viewerAvailable: false,
+      workspaces: [
+        { id: 'exp', name: 'Experiment', baseline: false, locked: false },
+        { id: 'base', name: 'Baseline run', baseline: true, locked: true },
+      ],
+    },
+  })
+  try {
+    const selector = wrapper.get('.identity select')
+    expect(selector.get('[value="base"]').text()).toBe(
+      'Baseline run ★ Baseline 🔒 Locked',
+    )
+    await selector.setValue('base')
+    expect(wrapper.emitted('switchWorkspace')).toEqual([['base']])
+    await wrapper.get('[title="Inspect clock & SDC timing constraint"]').trigger('click')
+    expect(wrapper.emitted('tune')).toEqual([[]])
+    await wrapper.setProps({
+      workspaces: [{ id: 'exp', name: 'Experiment', baseline: false, locked: false }],
+    })
+    expect(wrapper.find('select').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('previews frequency and period in both directions and opens the detected constraint', async () => {
+  const wrapper = mount(ClockOverrideDialog, {
+    props: {
+      frequency: 100,
+      constraint: { file: 'design.sdc', periodNs: 12.5 },
+      loading: false,
+      sourcesAvailable: true,
+      sweepAvailable: true,
+    },
+    global: { stubs },
+  })
+  try {
+    expect(wrapper.text()).toContain('12.5 ns · 80 MHz')
+    expect(wrapper.text()).toContain('create_clock -period')
+    const [frequency, period] = wrapper.findAll('input')
+    expect(period.element.value).toBe('10')
+    await frequency.setValue('125')
+    expect(period.element.value).toBe('8')
+    await period.setValue('20')
+    expect(frequency.element.value).toBe('50')
+    await wrapper.get('.wb-primary').trigger('click')
+    expect(wrapper.emitted('source')).toEqual([['design.sdc']])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('shows live spec status, exposes completion actions, and hides the baseline action when selected', async () => {
+  const wrapper = mount(WorkspaceStatusBanners, {
+    props: {
+      journey: buildWorkspaceJourney([{ id: 'sta', state: 'succeeded' }]),
+      score: workbenchSpecScorecard({ minSetupWnsNs: 0 }, { setupWnsNs: 0.12 }),
+      tail: '',
+      items: [],
+      stoppable: false,
+      viewerAvailable: true,
+      canSetBaseline: true,
+    },
+  })
+  try {
+    expect(wrapper.text()).toContain('All 1/1 Spec Targets Passed')
+    expect(wrapper.text()).toContain('Open Chip Viewer')
+    expect(wrapper.text()).toContain('Go to Signoff')
+    await wrapper.get('.wb-primary').trigger('click')
+    expect(wrapper.emitted('set-baseline')).toEqual([[]])
+    await wrapper.setProps({ isBaseline: true })
+    expect(wrapper.find('.wb-primary').exists()).toBe(false)
+    await wrapper.setProps({
+      score: workbenchSpecScorecard({ maxDrcCount: 0 }, { drcCount: 2 }),
+    })
+    expect(wrapper.text()).toContain('Spec Gap: DRC violations -2')
+    expect(wrapper.get('.wb-primary').text()).toContain('Fix DRC')
+    await wrapper.get('.wb-primary').trigger('click')
+    expect(wrapper.emitted('fix-gap')).toEqual([['drc_inspect']])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('opens the source line extracted from a failure diagnostic', async () => {
+  const wrapper = mount(JobFailureCard, {
+    props: { diagnosis: diagnoseFailure({ message: 'Error on line 42 of rtl/gcd.v' }) },
+  })
+  try {
+    await wrapper.get('button.font-mono-tech').trigger('click')
+    expect(wrapper.text()).toContain('Open rtl/gcd.v:42 in Sources')
+    expect(wrapper.emitted('open-source')).toEqual([[{ file: 'rtl/gcd.v', line: 42 }]])
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it('blocks preflight errors, emits the Fix target and permits a warning override', async () => {
   const errors = buildPreRunIssues({})

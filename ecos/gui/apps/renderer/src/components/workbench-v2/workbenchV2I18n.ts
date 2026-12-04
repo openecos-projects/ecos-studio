@@ -27,6 +27,43 @@ const messages = {
   compact: ['Compact', '紧凑'],
   expanded: ['Expanded', '展开'],
   tuneClock: ['Tune Clock', '调整时钟'],
+  switchWorkspace: ['Switch workspace', '切换工作区'],
+  locked: ['Locked', '已锁定'],
+  inspectClock: ['Inspect clock & SDC timing constraint', '查看时钟与 SDC 时序约束'],
+  clockInspector: ['Clock & SDC Quick Inspector', '时钟与 SDC 快速查看'],
+  configuredClock: ['Configured target', '配置目标'],
+  constrainedClock: ['Primary clock in timing file', '时序文件中的主时钟'],
+  clockFrequency: ['Preview frequency (MHz)', '预览频率 (MHz)'],
+  clockPeriod: ['Preview period (ns)', '预览周期 (ns)'],
+  clockFileLoading: ['Checking project timing files…', '正在检查项目时序文件…'],
+  clockFileMissing: [
+    'No project timing constraint file found.',
+    '未找到项目时序约束文件。',
+  ],
+  clockRule: [
+    'The first create_clock -period in primary_clocks sets the main clock period and effective frequency. When primary_clocks is present, change its period to change the clock. Otherwise the flow can use design.frequency_mhz to generate the clock constraint.',
+    'primary_clocks 中首条 create_clock 的 -period 决定主时钟周期和实际频率。若定义了 primary_clocks，请修改其周期来调整时钟。否则流程可使用 design.frequency_mhz 生成时钟约束。',
+  ],
+  openSdc: ['Open SDC in Project Sources', '在项目源文件中打开 SDC'],
+  openParams: ['Open Parameters & Recipes', '打开参数与优化方案'],
+  forkFrequency: ['Fork Frequency Experiment', '派生频率实验'],
+  allLiveLogs: ['All / Live Stream', '全部 / 实时日志'],
+  logStep: ['Log step', '日志步骤'],
+  logErrors: ['Errors', '错误'],
+  logWarnings: ['Warnings', '警告'],
+  foundInLog: ['Found in log', '日志中的源文件'],
+  jumpToSource: ['Jump to Source', '跳转到源文件'],
+  loadingRunLog: ['Loading run log…', '正在加载运行日志…'],
+  setBaseline: ['Set as QoR Baseline', '设为 QoR 基线'],
+  goToSignoff: ['Go to Signoff', '前往签核'],
+  specGap: ['Spec Gap', '规格差距'],
+  specFrequency: ['Frequency', '频率'],
+  specSetup: ['Setup WNS', '建立 WNS'],
+  specHold: ['Hold WNS', '保持 WNS'],
+  specArea: ['Die area', '芯片面积'],
+  specDrc: ['DRC violations', 'DRC 违规'],
+  specPower: ['Total power', '总功耗'],
+  specIrDrop: ['IR drop', 'IR 压降'],
   run: ['Run Full Flow', '运行完整流程'],
   resume: ['Resume (--resume)', '继续运行 (--resume)'],
   range: ['Run Range', '运行区间'],
@@ -124,5 +161,17 @@ export function useWorkbenchI18n() {
   return {
     label,
     w: (key: keyof typeof messages) => label(messages[key][0], messages[key][1]),
+    openSourceLabel: (location: string) =>
+      label(`Open ${location} in Sources`, `在源文件中打开 ${location}`),
+    passedTargetsLabel: (passed: number, total: number) =>
+      label(
+        `All ${passed}/${total} Spec Targets Passed`,
+        `全部 ${passed}/${total} 项规格目标已通过`,
+      ),
+    sweepCreatedLabel: (created: number, total: number) =>
+      label(
+        `Created ${created} of ${total} sweep workspaces.`,
+        `已创建 ${created}/${total} 个扫描工作区。`,
+      ),
   }
 }

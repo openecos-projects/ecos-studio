@@ -1,14 +1,16 @@
 <template>
   <div class="backend-live-log-dock">
-    <FlowLogPanel v-bind="props" :selected-node="null" />
+    <FlowLogPanel v-bind="props" v-model:severity="severity" :selected-node="null" />
   </div>
 </template>
 
 <script setup lang="ts">
 import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
 import FlowLogPanel from './FlowLogPanel.vue'
+import type { FlowLogSeverity } from './flowLogFilter'
 
 const props = defineProps<FlowLogViewProps & { inline?: boolean }>()
+const severity = defineModel<FlowLogSeverity>('severity')
 </script>
 
 <style scoped>

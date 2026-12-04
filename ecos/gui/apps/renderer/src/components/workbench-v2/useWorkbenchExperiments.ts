@@ -24,12 +24,12 @@ export function useWorkbenchExperiments(options: {
 }) {
   const { studio, report } = options
   const pending = ref(false)
-  const recipe = shallowRef<PpaRecipe>()
+  const sweep = shallowRef<PpaRecipe | 'frequency'>()
   const occupiedIds = ref<string[]>([])
-  const completion = shallowRef<{ batchId: string; created: number }>()
+  const completion = shallowRef<{ batchId: string; created: number; total: number }>()
   const sweepError = ref('')
   watch([studio.context, studio.workspaceId], () => {
-    recipe.value = undefined
+    sweep.value = undefined
     completion.value = undefined
     sweepError.value = ''
   })
@@ -57,8 +57,13 @@ export function useWorkbenchExperiments(options: {
     return { root, project, source, current }
   }
 
-  async function openSweep(option: PpaRecipe) {
-    if (pending.value || options.busy.value || !option.changes.length) return
+  async function openSweep(option: PpaRecipe | 'frequency') {
+    if (
+      pending.value ||
+      options.busy.value ||
+      (option !== 'frequency' && !option.changes.length)
+    )
+      return
     pending.value = true
     try {
       const active = await workspace()
@@ -73,7 +78,7 @@ export function useWorkbenchExperiments(options: {
         ),
       ]
       sweepError.value = ''
-      recipe.value = option
+      sweep.value = option
     } catch (error) {
       report(error)
     } finally {
@@ -82,7 +87,7 @@ export function useWorkbenchExperiments(options: {
   }
 
   async function launchSweep(plan: SweepPlan) {
-    if (!recipe.value || pending.value || options.busy.value) return
+    if (!sweep.value || pending.value || options.busy.value) return
     pending.value = true
     sweepError.value = ''
     try {
@@ -95,13 +100,17 @@ export function useWorkbenchExperiments(options: {
         (patch) => studio.update(active.root, patch),
       )
       if (active.current()) {
-        recipe.value = undefined
-        completion.value = { batchId: result.batch.id, created: result.created }
+        sweep.value = undefined
+        completion.value = {
+          batchId: result.batch.id,
+          created: result.created,
+          total: plan.variants.length,
+        }
         await options.refresh()
       }
       if (result.failures.length) report(new Error(result.failures.join('\n')))
     } catch (error) {
-      if (recipe.value)
+      if (sweep.value)
         sweepError.value = error instanceof Error ? error.message : String(error)
       report(error)
     } finally {
@@ -152,7 +161,7 @@ export function useWorkbenchExperiments(options: {
 
   return {
     pending,
-    recipe,
+    sweep,
     occupiedIds,
     completion,
     sweepError,
