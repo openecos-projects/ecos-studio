@@ -108,6 +108,10 @@ import {
 import { rehearseWorkspaceCreate } from './workspaceCreateRehearsal'
 import { forkWorkspace } from './workspaceFork'
 import {
+  inspectExistingProjectTiming,
+  type ExistingProjectTiming,
+} from './workspaceCreateTiming'
+import {
   watchWorkspaceOperationFiles,
   type WorkspaceOperationFileWatcher,
 } from './workspaceFileWatcher'
@@ -514,7 +518,7 @@ export class EccCliRuntimeService {
         projectRoot,
         targetDirectory: resolve(request.targetDirectory),
         targetPath,
-        commands: (scratchRoot) => {
+        commands: async (scratchRoot) => {
           const scratchRequest = {
             ...createRequest,
             projectRoot: scratchRoot,
@@ -522,12 +526,13 @@ export class EccCliRuntimeService {
           }
           const init = projectInitArgs(scratchRequest, scratchRoot)
           const rtlImport = workspaceCreateRtlImport(scratchRequest, scratchRoot)
+          const options = await workspaceCreateOptions(scratchRequest, scratchRoot)
           return [
             ...(init ? [init] : []),
             ...(rtlImport
               ? [retriesRtlImport ? [...rtlImport, '--force'] : rtlImport]
               : []),
-            ...workspaceCreateCommands(scratchRequest, scratchRoot),
+            ...workspaceCreateCommands(scratchRequest, scratchRoot, options),
           ]
         },
       }),
@@ -563,9 +568,10 @@ export class EccCliRuntimeService {
       }
       projectRoot = await this.initializedProjectRoot(requestedProjectRoot)
       const rtlImport = this.retryableRtlImport(request, projectRoot)
+      const options = await workspaceCreateOptions(request, projectRoot)
       const commands = [
         ...(rtlImport ? [rtlImport] : []),
-        ...workspaceCreateCommands(request, projectRoot),
+        ...workspaceCreateCommands(request, projectRoot, options),
       ]
       for (const args of commands) {
         running = args
@@ -2550,11 +2556,30 @@ function workspaceCreateRtlImport(
   })
 }
 
+interface WorkspaceCreateOptions {
+  existingProjectTiming?: ExistingProjectTiming
+}
+
+async function workspaceCreateOptions(
+  request: EccWorkspaceCreateRequest,
+  projectRoot: string,
+): Promise<WorkspaceCreateOptions> {
+  if (
+    request.deriveFrom ||
+    request.projectMode === 'create' ||
+    inputRolePaths(request).has('sdc')
+  ) {
+    return {}
+  }
+  return { existingProjectTiming: await inspectExistingProjectTiming(projectRoot) }
+}
+
 export function projectSettingsArgs(
   request: Pick<
     EccWorkspaceCreateRequest,
-    'workspaceSpec' | 'workspaceBindings' | 'eccPdkConfig'
+    'workspaceSpec' | 'workspaceBindings' | 'eccPdkConfig' | 'projectMode'
   >,
+  options?: WorkspaceCreateOptions,
 ): string[] {
   const spec = request.workspaceSpec
   const bindings = request.workspaceBindings
@@ -2563,6 +2588,10 @@ export function projectSettingsArgs(
   const flow = requireRecord(spec.flow)
   const pdkBindings = requireRecord(bindings.pdk)
   const byRole = inputRolePaths(request)
+  const sdc = byRole.get('sdc')?.[0]
+  const unsetSdc =
+    !sdc &&
+    (request.projectMode === 'create' || options?.existingProjectTiming === 'placeholder')
   const parameters = isRecord(spec.parameters) ? spec.parameters : {}
   const set = (key: string, value: unknown): string[] => {
     if (typeof value === 'string' && value.trim()) return ['--set', `${key}=${value}`]
@@ -2585,7 +2614,7 @@ export function projectSettingsArgs(
     ...set('design.frequency_mhz', parameters['design.frequency_mhz']),
     ...set('design.netlist', byRole.get('netlist')?.[0]),
     ...set('design.def', byRole.get('def')?.[0]),
-    ...set('design.sdc', byRole.get('sdc')?.[0]),
+    ...(unsetSdc ? ['--unset', 'design.sdc'] : set('design.sdc', sdc)),
     ...set('pdk.name', pdk.familyId),
     ...set('pdk.root', pdkBindings.root),
     ...set('pdk.external_paths', pdkConfig?.externalPaths),
@@ -2663,6 +2692,7 @@ export function projectManifestCreateArgs(
 export function workspaceCreateCommands(
   request: EccWorkspaceCreateRequest,
   projectRoot: string,
+  options?: WorkspaceCreateOptions,
 ): string[][] {
   const workspaceId = basename(resolve(request.targetDirectory))
   const executionArgs = stepSubprocessArgs(
@@ -2712,13 +2742,17 @@ export function workspaceCreateCommands(
         : []),
     ]
   }
+  // A timing input can own the clock even when project apply stores a frequency.
+  const preserveSdc =
+    inputRolePaths(request).has('sdc') ||
+    (request.projectMode !== 'create' && options?.existingProjectTiming === 'preserve')
   return [
     [
       'project',
       'apply',
       '--project',
       projectRoot,
-      ...projectSettingsArgs(request),
+      ...projectSettingsArgs(request, options),
       '--no-wait',
     ],
     [
@@ -2734,7 +2768,10 @@ export function workspaceCreateCommands(
       '--no-wait',
       ...workspaceFlowArgs(request.workspaceSpec),
       ...executionArgs,
-      ...parameterArgs(request.workspaceSpec.parameters),
+      ...parameterArgs(
+        request.workspaceSpec.parameters,
+        preserveSdc ? 'design.frequency_mhz' : undefined,
+      ),
     ],
   ]
 }
@@ -2818,12 +2855,11 @@ async function legacyOriginRtlImportArgs(
   return rtlImportArgs(session.projectRoot, { verilog })
 }
 
-function parameterArgs(value: unknown): string[] {
+function parameterArgs(value: unknown, omitKey?: string): string[] {
   if (!isRecord(value)) return []
-  return Object.entries(value).flatMap(([key, parameter]) => [
-    '--set',
-    `${key}=${encodeCliValue(parameter)}`,
-  ])
+  return Object.entries(value)
+    .filter(([key]) => key !== omitKey)
+    .flatMap(([key, parameter]) => ['--set', `${key}=${encodeCliValue(parameter)}`])
 }
 
 function encodeCliValue(value: unknown): string {

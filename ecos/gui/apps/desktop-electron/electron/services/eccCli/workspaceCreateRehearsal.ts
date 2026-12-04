@@ -41,7 +41,7 @@ export interface WorkspaceCreateRehearsal {
    * The ECC argv Create runs, in order, for the same request aimed at a
    * Project at `scratchRoot` (including `init` for a new Project).
    */
-  commands(scratchRoot: string): string[][]
+  commands(scratchRoot: string): string[][] | Promise<string[][]>
 }
 
 const COMMAND_TIMEOUT_MS = 120_000
@@ -88,7 +88,7 @@ export async function rehearseWorkspaceCreate(
         }
       }
     }
-    for (const args of rehearsal.commands(scratchRoot)) {
+    for (const args of await rehearsal.commands(scratchRoot)) {
       // Create runs its commands in the Project root; `init` creates it.
       const cwd = args[0] === 'init' ? scratchParent : scratchRoot
       const outcome = await runCommand(cli, args, cwd)
