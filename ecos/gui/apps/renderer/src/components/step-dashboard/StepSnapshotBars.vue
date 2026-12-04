@@ -32,7 +32,7 @@ const props = withDefaults(
 )
 
 const themeStore = useThemeStore()
-const { themeName } = storeToRefs(themeStore)
+const { themeName, themePreset } = storeToRefs(themeStore)
 const chartElement = ref<HTMLElement | null>(null)
 let chart: echarts.ECharts | null = null
 let resizeObserver: ResizeObserver | null = null
@@ -146,7 +146,7 @@ watch(
   { deep: true, immediate: true },
 )
 
-watch(themeName, async () => {
+watch([themeName, themePreset], async () => {
   disposeChart()
   await renderChart()
 })

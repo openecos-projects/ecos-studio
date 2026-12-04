@@ -1,6 +1,6 @@
 import { computed, reactive, type InjectionKey } from 'vue'
 import { getStepMetadata, StepEnum } from '@/api/type'
-import type { EccWorkspaceParameterRecord } from '@ecos-studio/shared'
+import { eccFlowStepKey, type EccWorkspaceParameterRecord } from '@ecos-studio/shared'
 import {
   cloneParameterValue,
   parameterValueSignature,
@@ -41,6 +41,12 @@ export function runtimeConfigurationStep(step: StepEnum): StepEnum {
 // In ECC 4aca99e5 all place.* schemas have a primary DreamPlace config target.
 export function isStepScopedParameter(param: string): boolean {
   return param.startsWith('place.')
+}
+
+export function workspaceParameterKey(step: string, param: string): string {
+  if (!isStepScopedParameter(param)) return param
+  const stepId = eccFlowStepKey(step) === 'placement' ? 'placement' : step
+  return `${stepId}:${param}`
 }
 
 function overrideKey(stepId: string, param: string) {

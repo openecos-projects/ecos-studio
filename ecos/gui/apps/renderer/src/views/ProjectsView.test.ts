@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -40,7 +41,7 @@ const testState = vi.hoisted(() => ({
 }))
 
 vi.mock('vue-router', () => ({
-  useRoute: () => testState.route,
+  useRoute: () => reactive(testState.route),
   useRouter: () => ({ push: testState.routerPush, replace: vi.fn() }),
 }))
 vi.mock('../composables/useWorkspace', async () => {
@@ -923,6 +924,58 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(projectsViewStyles).toMatch(
       /\.mpc-selection-dialog__body\s*\{[\s\S]*?overflow-y: auto;/,
     )
+  })
+
+  it('opens a linked comparison, reacts to config links, and returns to the originating workspace', async () => {
+    const route = reactive(testState.route)
+    route.query = {
+      projectRoot: '/projects/demo',
+      workspaceId: 'ws_0001',
+      hubTab: 'analysis',
+      analysisView: 'compare',
+      compareA: 'ws_baseline',
+      compareB: 'ws_0001',
+      returnWs: 'ws_0001',
+      returnWsPath: '/projects/demo/ws_0001',
+    }
+    testState.openProject.mockResolvedValue(true)
+    const wrapper = shallowMount(ProjectsView)
+    await flushPromises()
+    try {
+      const panel = wrapper.getComponent({ name: 'WorkspaceComparePanel' })
+      expect(panel.props()).toMatchObject({ a: 'ws_baseline', b: 'ws_0001' })
+      expect(wrapper.get('.hub-return-banner').text()).toContain(
+        'Editing from Workspace ws_0001',
+      )
+      route.query = { ...route.query, hubTab: 'config', configView: 'sources' }
+      await flushPromises()
+      expect(wrapper.findComponent({ name: 'WorkspaceComparePanel' }).exists()).toBe(
+        false,
+      )
+      expect(
+        wrapper
+          .findAll('.hub-tabs [aria-pressed="true"]')
+          .some((button) => button.text() === 'Sources'),
+      ).toBe(true)
+      await wrapper.get('.hub-return-banner button').trigger('click')
+      await flushPromises()
+      expect(testState.openProject).toHaveBeenCalledWith(
+        expect.objectContaining({ path: '/projects/demo/ws_0001' }),
+        expect.objectContaining({
+          projectContext: { projectRoot: '/projects/demo', projectName: 'demo' },
+        }),
+      )
+      expect(testState.routerPush).toHaveBeenCalledWith({
+        path: '/workspace/home',
+        query: {
+          projectRoot: '/projects/demo',
+          projectName: 'demo',
+          workspaceId: 'ws_0001',
+        },
+      })
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('avoids full-screen blur while the nested MPC dialog is scrolling', () => {

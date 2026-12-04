@@ -10,6 +10,26 @@
         </div>
       </header>
 
+      <aside
+        v-if="hubRoute.returnId || hubRoute.returnPath"
+        class="hub-row hub-between hub-return-banner"
+      >
+        <span
+          >{{ hubT('editingFromWorkspace') }}
+          <strong class="font-mono-tech">{{
+            hubRoute.returnId || basenamePath(hubRoute.returnPath)
+          }}</strong></span
+        >
+        <button
+          class="hub-page-back"
+          type="button"
+          :disabled="returningToWorkspace"
+          @click="returnToWorkspace"
+        >
+          {{ hubT('returnToWorkspace') }}
+        </button>
+      </aside>
+
       <div
         v-if="selectedProjectRuntimeIssues.length"
         class="project-maintenance-warning"
@@ -620,6 +640,12 @@
               />
               <SweepBatchBoard
                 :batches="hub.currentMeta.sweepBatches"
+                :focused-batch="
+                  normalizePath(hubRoute.projectRoot) ===
+                  normalizePath(selectedProject.path)
+                    ? hubRoute.sweepBatch
+                    : undefined
+                "
                 :workspaces="hub.sweepWorkspaces"
                 :protected-ids="hub.protectedIds"
                 :pareto-ids="hub.paretoIds"
@@ -1372,6 +1398,7 @@ import WorkspaceComparePanel from '@/components/project-hub/WorkspaceComparePane
 import ParameterSweepModal from '@/components/project-hub/ParameterSweepModal.vue'
 import SweepBatchBoard from '@/components/project-hub/SweepBatchBoard.vue'
 import ProjectReadinessStrip from '@/components/project-hub/ProjectReadinessStrip.vue'
+import { readProjectHubRoute } from '@/components/project-hub/projectHubRoute'
 import { useProjectHub } from '@/components/project-hub/useProjectHub'
 import { useProjectHubI18n } from '@/components/project-hub/projectHubI18n'
 import type { SpecActionKind } from '@/components/project-hub/specContract'
@@ -1593,7 +1620,16 @@ watch(
   },
 )
 
-const projectSources = computed<Project[]>(() => projectHistory.value)
+const routeProject = ref<Project>()
+const projectSources = computed<Project[]>(() => {
+  const linked = routeProject.value
+  return linked &&
+    !projectHistory.value.some(
+      ({ path }) => normalizePath(path) === normalizePath(linked.path),
+    )
+    ? [...projectHistory.value, linked]
+    : projectHistory.value
+})
 
 const activeModal = computed<ModalId | null>(() => {
   if (showNewProjectDialog.value) return 'new-project'
@@ -1778,6 +1814,8 @@ const selectedWorkspace = computed<ProjectWorkspace | null>(() => {
   )
 })
 const hubT = useProjectHubI18n()
+const hubRoute = computed(() => readProjectHubRoute(route.query))
+const returningToWorkspace = ref(false)
 const hubTabs = ['overview', 'details', 'config'] as const
 const hubManifest = computed(() => projectManifests.value[selectedProject.value.path])
 const hubComparison = computed(() =>
@@ -1799,6 +1837,7 @@ const hub = reactive(
     manifest: hubManifest,
     selectedId: selectedWorkspaceId,
     comparison: hubComparison,
+    routeQuery: () => route.query,
     refresh: refreshProjectManifests,
     reportError: reportHubError,
   }),
@@ -2194,6 +2233,25 @@ function selectSelectedProjectWorkspace(workspaceId: string) {
 }
 
 async function applyRouteProjectFocus(): Promise<boolean> {
+  const projectRoot = normalizePath(queryString(route.query.projectRoot))
+  if (routeProject.value && normalizePath(routeProject.value.path) !== projectRoot) {
+    routeProject.value = undefined
+  }
+  if (
+    projectRoot &&
+    !projectSources.value.some(({ path }) => normalizePath(path) === projectRoot)
+  ) {
+    const requestRoute = route.fullPath
+    const manifest = await readProjectManagementManifest(projectRoot).catch(() => null)
+    if (route.fullPath !== requestRoute) return false
+    if (manifest) {
+      routeProject.value = projectFromManifest(manifest, projectRoot)
+      projectManifests.value = {
+        ...projectManifests.value,
+        [routeProject.value.path]: manifest,
+      }
+    }
+  }
   const focus = resolveProjectManagementRouteFocus({
     projectRoot: queryString(route.query.projectRoot),
     workspaceId: queryString(route.query.workspaceId),
@@ -2629,37 +2687,96 @@ async function continueWorkspaceDraft() {
   closeWorkspaceDraftDialog()
 }
 
+async function returnToWorkspace() {
+  if (returningToWorkspace.value) return
+  const { projectRoot, returnPath, returnId } = hubRoute.value
+  const project = projectCards.value.find(({ model }) =>
+    projectRoot
+      ? normalizePath(model.path) === normalizePath(projectRoot)
+      : model.workspaces.some(({ workspacePath, id }) =>
+          returnPath
+            ? normalizePath(workspacePath) === normalizePath(returnPath)
+            : id === returnId,
+        ),
+  )?.model
+  const workspace = project?.workspaces.find(({ workspacePath, id }) =>
+    returnPath
+      ? normalizePath(workspacePath) === normalizePath(returnPath)
+      : id === returnId,
+  )
+  if (!workspace && !returnPath) {
+    reportHubError(new Error(hubT('workspaceUnavailable')))
+    return
+  }
+  returningToWorkspace.value = true
+  try {
+    await openWorkspace(
+      project,
+      workspace ?? {
+        id: returnId || basenamePath(returnPath),
+        workspacePath: returnPath,
+      },
+      true,
+    )
+  } catch (error) {
+    reportHubError(error)
+  } finally {
+    returningToWorkspace.value = false
+  }
+}
+
 async function openWorkspace(
-  project: ProjectManagementProject,
-  workspace: ProjectWorkspace,
+  project: ProjectManagementProject | undefined,
+  workspace: Pick<ProjectWorkspace, 'id' | 'workspacePath'>,
+  returning = false,
 ) {
   closeRowActionMenus()
   const originFullPath = normalizeProjectManagementLocation(route.fullPath)
   const originWorkspacePath = currentProject.value?.path
-  const success = await openProject(
-    {
-      id: workspace.workspacePath,
-      name: `${project.name}/${workspace.id}`,
-      path: workspace.workspacePath,
-      lastOpened: new Date(),
-    },
-    {
-      designTool: project.projectType,
-      projectContext: {
-        projectRoot: project.path,
-        projectName: project.name,
+  const alreadyOpen =
+    returning &&
+    normalizePath(originWorkspacePath ?? '') === normalizePath(workspace.workspacePath)
+  const success =
+    alreadyOpen ||
+    (await openProject(
+      {
+        id: workspace.workspacePath,
+        name: project ? `${project.name}/${workspace.id}` : workspace.id,
+        path: workspace.workspacePath,
+        lastOpened: new Date(),
       },
-      shouldActivate: () =>
-        normalizeProjectManagementLocation(route.fullPath) === originFullPath &&
-        normalizePath(currentProject.value?.path ?? '') ===
-          normalizePath(originWorkspacePath ?? ''),
-    },
-  )
+      {
+        designTool: project?.projectType,
+        projectContext: project
+          ? {
+              projectRoot: project.path,
+              projectName: project.name,
+            }
+          : undefined,
+        shouldActivate: () =>
+          normalizeProjectManagementLocation(route.fullPath) === originFullPath &&
+          normalizePath(currentProject.value?.path ?? '') ===
+            normalizePath(originWorkspacePath ?? ''),
+      },
+    ))
   if (success) {
     if (normalizeProjectManagementLocation(route.fullPath) === originFullPath) {
+      const savedRoute = returning ? consumeWorkspaceManagementReturnRoute() : null
+      const savedQuery =
+        savedRoute && typeof savedRoute === 'object' && 'query' in savedRoute
+          ? savedRoute.query
+          : undefined
+      const query = project
+        ? workspaceRouteQuery(project, workspace.workspacePath, workspace.id)
+        : {}
       await router.push({
         path: '/workspace/home',
-        query: workspaceRouteQuery(project, workspace.workspacePath, workspace.id),
+        query:
+          alreadyOpen &&
+          savedQuery?.workspaceId === workspace.id &&
+          savedQuery?.projectRoot === project?.path
+            ? { ...savedQuery, ...query }
+            : query,
       })
     } else {
       showToast({
@@ -2675,7 +2792,7 @@ async function openWorkspace(
       summary: 'Workspace not opened',
       detail: `${workspace.workspacePath} is not available yet.`,
     })
-    if (route.fullPath === originFullPath) {
+    if (!returning && route.fullPath === originFullPath) {
       const returnRoute = consumeWorkspaceManagementReturnRoute() ?? '/workspace/home'
       await router.replace(returnRoute)
     }

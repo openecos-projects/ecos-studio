@@ -24,6 +24,8 @@ defineProps<{
   busy: boolean
   running: boolean
   viewerAvailable: boolean
+  baselineAvailable?: boolean
+  projectAvailable?: boolean
 }>()
 const emit = defineEmits<{
   action: [
@@ -38,6 +40,8 @@ const emit = defineEmits<{
       | 'reset',
   ]
   tune: []
+  compare: []
+  projectConfig: []
   navigate: [tab: WorkbenchTab, analysis?: AnalysisTab]
 }>()
 const compact = ref(false)
@@ -149,6 +153,12 @@ function exportReport() {
       >
         {{ w('viewer') }}
       </button>
+      <button v-if="baselineAvailable" class="wb-button" @click="emit('compare')">
+        {{ label('Compare vs Baseline', '与基准比较') }}
+      </button>
+      <button v-if="projectAvailable" class="wb-button" @click="emit('projectConfig')">
+        {{ label('Edit Project Config', '编辑项目配置') }}
+      </button>
       <details ref="menu" class="more">
         <summary class="wb-button">{{ w('more') }}</summary>
         <div class="wb-stack wb-card glass-popover">
@@ -176,6 +186,7 @@ function exportReport() {
       @logs="emit('navigate', 'logs')"
       @analysis="emit('navigate', 'analysis')"
     />
+    <slot name="annotations" />
   </header>
 </template>
 <style scoped>

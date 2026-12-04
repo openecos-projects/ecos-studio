@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import Dialog from 'primevue/dialog'
 import { flowStepRegistry } from '@ecos-studio/shared'
 import type { SweepBatchRecord } from '@ecos-studio/shared'
-import { planParameterSweep, type SweepPlan } from './sweepPlanner'
+import { planParameterSweep, planRecipeSweep, type SweepPlan } from './sweepPlanner'
 import { useProjectHubI18n } from './projectHubI18n'
 
 const props = defineProps<{
@@ -12,26 +12,39 @@ const props = defineProps<{
   occupiedIds: string[]
   busy?: boolean
   error?: string
+  recipe?: {
+    prefix: string
+    fromStep?: string
+    changes: readonly { key: string; current: number; proposed: number }[]
+  }
 }>()
 const emit = defineEmits<{ close: []; create: [plan: SweepPlan] }>()
 const t = useProjectHubI18n()
 const sourceWorkspaceId = ref(props.sourceId || props.workspaces[0]?.id || '')
 const kind = ref<SweepBatchRecord['kind']>('parameter')
-const prefix = ref('sweep')
+const prefix = ref(props.recipe?.prefix ?? 'sweep')
 const key = ref('place.target_density')
 const values = ref('')
 const requestedStep = ref('')
 const steps = flowStepRegistry.filter((step) => !step.flowStartDisabled)
 const result = computed(() =>
-  planParameterSweep({
-    kind: kind.value,
-    sourceWorkspaceId: sourceWorkspaceId.value,
-    prefix: prefix.value,
-    key: key.value,
-    values: values.value,
-    requestedStep: requestedStep.value,
-    occupiedIds: props.occupiedIds,
-  }),
+  props.recipe
+    ? planRecipeSweep({
+        sourceWorkspaceId: props.sourceId,
+        prefix: prefix.value,
+        changes: props.recipe.changes,
+        requestedStep: props.recipe.fromStep,
+        occupiedIds: props.occupiedIds,
+      })
+    : planParameterSweep({
+        kind: kind.value,
+        sourceWorkspaceId: sourceWorkspaceId.value,
+        prefix: prefix.value,
+        key: key.value,
+        values: values.value,
+        requestedStep: requestedStep.value,
+        occupiedIds: props.occupiedIds,
+      }),
 )
 </script>
 
@@ -41,7 +54,7 @@ const result = computed(() =>
     modal
     :closable="!busy"
     :close-on-escape="!busy"
-    :header="t('sweep')"
+    :header="t(recipe ? 'abSweep' : 'sweep')"
     :style="{ width: 'min(38rem, 94vw)' }"
     @update:visible="!$event && emit('close')"
   >
@@ -51,7 +64,7 @@ const result = computed(() =>
     >
       <label
         ><span>{{ t('source') }}</span
-        ><select v-model="sourceWorkspaceId" :disabled="busy">
+        ><select v-model="sourceWorkspaceId" :disabled="busy || !!recipe">
           <option
             v-for="workspace in workspaces"
             :key="workspace.id"
@@ -61,7 +74,7 @@ const result = computed(() =>
           </option>
         </select></label
       >
-      <label
+      <label v-if="!recipe"
         ><span>{{ t('sweep') }}</span
         ><select v-model="kind" :disabled="busy">
           <option value="parameter">{{ t('sweep') }}</option>
@@ -72,7 +85,7 @@ const result = computed(() =>
         ><span>{{ t('prefix') }}</span
         ><input v-model="prefix" required :disabled="busy"
       /></label>
-      <label
+      <label v-if="!recipe"
         ><span>{{ t('startStep') }}</span
         ><select v-model="requestedStep" :disabled="busy">
           <option value="">{{ t('earliest') }}</option>
@@ -81,11 +94,11 @@ const result = computed(() =>
           </option>
         </select></label
       >
-      <label v-if="kind === 'parameter'" class="hub-span"
+      <label v-if="!recipe && kind === 'parameter'" class="hub-span"
         ><span>{{ t('parameter') }}</span
         ><input v-model="key" required :disabled="busy"
       /></label>
-      <label class="hub-span"
+      <label v-if="!recipe" class="hub-span"
         ><span>{{ t(kind === 'frequency' ? 'frequencies' : 'values') }}</span
         ><input
           v-model="values"
@@ -102,9 +115,29 @@ const result = computed(() =>
           >{{ variant.id }}</span
         >
       </div>
-      <p v-else-if="values && result.error" class="hub-span hub-error" role="status">
+      <p
+        v-else-if="(recipe || values) && result.error"
+        class="hub-span hub-error"
+        role="status"
+      >
         {{ t(`${result.error}Error`) }}
       </p>
+      <table v-if="recipe" class="hub-table hub-span">
+        <thead>
+          <tr>
+            <th>{{ t('parameter') }}</th>
+            <th>{{ t('control') }}</th>
+            <th>{{ t('variant') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="change in recipe.changes" :key="change.key">
+            <th scope="row">{{ change.key }}</th>
+            <td>{{ change.current }}</td>
+            <td>{{ change.proposed }}</td>
+          </tr>
+        </tbody>
+      </table>
       <p v-if="error" class="hub-error hub-span" role="alert">{{ error }}</p>
       <div class="hub-row hub-span">
         <button type="submit" :disabled="busy || !result.plan">

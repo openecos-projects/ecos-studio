@@ -24,6 +24,21 @@ export function useWorkbenchOverview(
   const { summary: power } = usePowerSummary()
   const { summary: lvs } = useLvsSummary()
   const { summary: antenna } = useAntennaSummary()
+  const specMetrics = computed(() => {
+    const frequency = configuration.value?.frequencyMaxMhz
+    const setup = sta.value?.worstSetup?.wns
+    const period =
+      frequency && frequency > 0 && setup != null ? 1000 / frequency - setup : null
+    const powerUw = buildPowerBreakdown(power.value)?.totalUw
+    return {
+      frequencyMhz: period !== null && period > 0 ? 1000 / period : undefined,
+      setupWnsNs: setup,
+      holdWnsNs: sta.value?.worstHold?.wns,
+      dieAreaUm2: configuration.value?.dieArea,
+      drcCount: drc.value?.totalCount,
+      powerMw: powerUw === undefined ? undefined : powerUw / 1000,
+    }
+  })
   const recipeMetrics = computed(() => ({
     setupWns: sta.value?.worstSetup?.wns,
     drcCount: drc.value?.totalCount,
@@ -138,7 +153,7 @@ export function useWorkbenchOverview(
     },
   ])
 
-  return { comparison, flowInsights, telemetry, recipeMetrics, gates }
+  return { comparison, flowInsights, telemetry, recipeMetrics, specMetrics, gates }
 }
 
 export function sectionData<T>(section: ReadSection<T> | undefined): T | undefined {

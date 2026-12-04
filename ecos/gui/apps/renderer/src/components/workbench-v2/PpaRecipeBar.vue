@@ -15,11 +15,13 @@ const props = defineProps<{
   metrics: RecipeMetrics
   selected?: RecipeId
   busy?: boolean
+  sweepAvailable?: boolean
 }>()
 const emit = defineEmits<{
   select: [id: RecipeId]
   fill: [recipe: PpaRecipe]
   fork: [recipe: PpaRecipe]
+  sweep: [recipe: PpaRecipe]
 }>()
 const { w, label } = useWorkbenchI18n()
 const intensity = ref<RecipeIntensity>('balanced')
@@ -104,6 +106,14 @@ const selected = computed(
           @click="emit('fork', selected)"
         >
           {{ w('experiment') }}
+        </button>
+        <button
+          v-if="sweepAvailable && selected.changes.length"
+          class="wb-button"
+          :disabled="busy"
+          @click="emit('sweep', selected)"
+        >
+          {{ label('A/B Sweep', 'A/B 参数扫描') }}
         </button>
       </div>
     </div>

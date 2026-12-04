@@ -6,6 +6,8 @@ import { defineComponent, inject, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useThemeStore } from '@/stores/themeStore'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import type { WorkspaceOverviewCore } from '@ecos-studio/shared'
 import type { Project } from '@/types'
 import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
 import { SHELL_ACTIONS_KEY } from './shellActions'
@@ -90,7 +92,15 @@ async function mountController() {
     if (!command) throw new Error(`Missing command ${id}`)
     controller.selectCommand(command)
   }
-  return { wrapper, controller, router, options, select, theme: useThemeStore(pinia) }
+  return {
+    wrapper,
+    controller,
+    router,
+    options,
+    select,
+    theme: useThemeStore(pinia),
+    session: useBackendWorkspaceSession(pinia),
+  }
 }
 
 describe('shell controller', () => {
@@ -167,4 +177,47 @@ describe('shell controller', () => {
     expect(router.currentRoute.value).toMatchObject({ path: '/workspace/home', query })
     expect(openProject).toHaveBeenCalledOnce()
   })
+})
+
+it('routes palette tab and live step selections with the active workspace context', async () => {
+  const { session, router, select, controller } = await mountController()
+  currentProject.value = demo
+  select('workbench:drc')
+  await flushPromises()
+  const context = { projectRoot: '/design', projectName: 'Demo', workspaceId: 'gcd' }
+  expect(router.currentRoute.value).toMatchObject({
+    path: '/workspace/home',
+    query: { ...context, tab: 'analysis', analysisTab: 'drc' },
+  })
+  expect(controller.commands.value.some(({ id }) => id === 'step:CTS')).toBe(false)
+  session.projection = {
+    status: 'ready',
+    data: {
+      identity: { workspaceName: 'gcd', displayPath: demo.path },
+      flow: {
+        status: 'ready',
+        data: {
+          steps: [
+            {
+              stepId: 'CTS',
+              name: 'Clock Tree Synthesis',
+              order: 1,
+              state: 'not-started',
+            },
+          ],
+        },
+        issues: [],
+      },
+    } as WorkspaceOverviewCore,
+  }
+  select('step:CTS')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({
+    ...context,
+    tab: 'flow',
+    step: 'CTS',
+  })
+  session.projection.data!.identity.displayPath = '/different/ws'
+  expect(controller.commands.value.some(({ id }) => id === 'step:CTS')).toBe(false)
+  expect(openProject).not.toHaveBeenCalled()
 })

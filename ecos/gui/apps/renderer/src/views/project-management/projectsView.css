@@ -1923,3 +1923,11 @@
   padding: 2px 4px;
   text-decoration: underline;
 }
+
+.hub-return-banner {
+  padding: 0.55rem 0.8rem;
+  border-inline-start: 3px solid var(--accent-color);
+  border-radius: 0.25rem;
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}

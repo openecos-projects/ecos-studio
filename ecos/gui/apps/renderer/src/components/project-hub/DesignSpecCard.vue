@@ -15,6 +15,7 @@ const props = defineProps<{
   frequencyMhz?: number | null
   disabled?: boolean
   compact?: boolean
+  showActions?: boolean
 }>()
 const emit = defineEmits<{
   save: [targets: DesignSpecTargets]
@@ -134,7 +135,7 @@ function save() {
             </td>
             <td>
               <button
-                v-if="item.advice && !compact"
+                v-if="item.advice && (!compact || showActions)"
                 type="button"
                 :title="t(`${item.id}Advice`)"
                 @click="emit('navigate-action', item.actionKind, item.id)"

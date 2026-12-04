@@ -3,6 +3,7 @@ import {
   joinLocalPath,
   type ProjectManifest,
 } from '@ecos-studio/shared'
+import { workspaceParameterKey } from '@/components/step-config/stepConfigSession'
 import { closeWorkspaceApi, createWorkspaceApi } from '@/api/workspace'
 import { getDesktopApi } from '@/platform/desktop'
 import type {
@@ -64,7 +65,11 @@ export async function createProjectHubFork(
   const parameters = Object.fromEntries(
     variant.sets.map((set) => {
       const separator = set.indexOf('=')
-      return [set.slice(0, separator), JSON.parse(set.slice(separator + 1)) as unknown]
+      const key = set.slice(0, separator)
+      return [
+        workspaceParameterKey('placement', key),
+        JSON.parse(set.slice(separator + 1)) as unknown,
+      ]
     }),
   )
   const flowFrom =

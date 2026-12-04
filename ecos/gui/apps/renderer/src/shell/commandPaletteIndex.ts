@@ -1,3 +1,8 @@
+import { eccFlowStepKey, type FlowStepSummary } from '@ecos-studio/shared'
+import type {
+  AnalysisTab,
+  WorkbenchTab,
+} from '@/components/workbench-v2/workbenchNavigation'
 import type { MessageKey } from '@/i18n'
 import type { ThemePresetId } from '@/styles/themePresets'
 import type { Project } from '@/types'
@@ -19,6 +24,33 @@ const workspaceCommands = [
   ['files', 'shellDesignFiles', 'ri-file-code-line', 'sources rtl'],
   ['liveTerminal', 'shellLiveTerminal', 'ri-terminal-box-line', 'workspace console'],
 ] as const
+
+const workbenchCommands = [
+  ['flow', 'shellTabFlow', 'ri-flow-chart', 'dag flow steps'],
+  ['logs', 'shellTabLogs', 'ri-terminal-box-line', 'live logs'],
+  ['analysis', 'shellTabQor', 'ri-bar-chart-box-line', 'engineering qor metrics', 'qor'],
+  ['analysis', 'shellTabTiming', 'ri-timer-line', 'timing sta setup hold', 'timing'],
+  ['analysis', 'shellTabDrc', 'ri-shield-check-line', 'drc antenna lvs', 'drc'],
+  ['analysis', 'shellTabPower', 'ri-flashlight-line', 'rcx power emir', 'power'],
+  ['analysis', 'shellTabChecklist', 'ri-list-check-3', 'signoff gates', 'checklist'],
+  [
+    'analysis',
+    'shellTabTrends',
+    'ri-line-chart-line',
+    'step db trends resources',
+    'trends',
+  ],
+  ['params', 'shellTabParameters', 'ri-settings-3-line', 'parameters ppa recipes'],
+  ['layout', 'shellTabLayout', 'ri-layout-grid-line', 'floorplan layout viewer'],
+  ['iterations', 'shellTabIterations', 'ri-history-line', 'iterations snapshots runs'],
+  ['signoff', 'shellTabSignoff', 'ri-verified-badge-line', 'signoff center'],
+] as const satisfies readonly (readonly [
+  WorkbenchTab,
+  MessageKey,
+  string,
+  string,
+  AnalysisTab?,
+])[]
 
 const navigationCommands = [
   ['dashboard', 'shellDashboard', 'ri-home-5-line', 'home'],
@@ -59,12 +91,16 @@ export interface PaletteCommand {
   keywords?: string
   shortcut?: string
   icon: string
-  action: { id: StaticCommandId } | { id: 'recent'; project: Project }
+  action:
+    | { id: StaticCommandId }
+    | { id: 'recent'; project: Project }
+    | { id: 'workbench'; tab: WorkbenchTab; analysis?: AnalysisTab; step?: string }
 }
 
 export function buildCommandIndex(options: {
   recentProjects: readonly Project[]
   currentProject?: Project | null
+  flowSteps?: readonly Pick<FlowStepSummary, 'stepId' | 'name'>[]
   dark: boolean
   translate: (key: MessageKey) => string
   searchLabel?: (key: MessageKey) => string
@@ -107,8 +143,36 @@ export function buildCommandIndex(options: {
     }
   }
 
+  const workbench: PaletteCommand[] = []
+  if (currentProject && currentProject.designTool !== 'frontend') {
+    for (const [tab, label, icon, keywords, analysis] of workbenchCommands) {
+      workbench.push({
+        id: `workbench:${analysis ?? tab}`,
+        group: 'workspace',
+        label: translate(label),
+        detail: currentProject.name,
+        icon,
+        keywords: [searchLabel(label), keywords].join(' '),
+        action: { id: 'workbench', tab, analysis },
+      })
+    }
+    for (const { stepId, name } of options.flowSteps ?? []) {
+      const aliases = `${eccFlowStepKey(stepId)} ${stepId.replace(/([a-z])([A-Z])/g, '$1 $2')}`
+      workbench.push({
+        id: `step:${stepId}`,
+        group: 'workspace',
+        label: name || stepId,
+        detail: `${translate('shellTabFlow')} · ${currentProject.name}`,
+        keywords: `${stepId} ${aliases} ${name} ${searchLabel('shellTabFlow')}`,
+        icon: 'ri-node-tree',
+        action: { id: 'workbench', tab: 'flow', step: stepId },
+      })
+    }
+  }
+
   return [
     ...recent,
+    ...workbench,
     ...(currentProject
       ? workspaceCommands.map((entry) => make('workspace', entry, currentProject.name))
       : []),
@@ -165,6 +229,9 @@ export function rankCommands(
         label,
         normalize(command.detail ?? ''),
         normalize(command.keywords ?? ''),
+        ...(command.action.id === 'workbench' && command.action.step
+          ? [normalize(command.action.step), eccFlowStepKey(command.action.step)]
+          : []),
       ]
       let score = 0
       for (const token of tokens) {

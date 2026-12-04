@@ -1,13 +1,14 @@
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import {
   createEmptyStudioMeta,
+  normalizeLocalPath,
   type ProjectManifest,
   type ProjectStudioMeta,
   type StudioMetaPatch,
-  type SweepBatchRecord,
-  type WorkspaceIterationSnapshot,
   type BackendProjectComparison,
 } from '@ecos-studio/shared'
+import type { LocationQuery } from 'vue-router'
+import { readProjectHubRoute } from './projectHubRoute'
 import { studioMetaApi } from '@/api/studioMeta'
 import { listProjectManagementEntries } from '@/utils/projectManagementRead'
 import type { ProjectManagementProject } from '@/utils/projectManagement'
@@ -21,6 +22,7 @@ import {
   sweepWorkspaceStatus,
   workspaceParameters,
 } from './projectHubWorkspaces'
+import { createProjectSweep } from './projectSweep'
 import { earliestAffectedStep, uniqueWorkspaceId, type SweepPlan } from './sweepPlanner'
 
 export function useProjectHub(options: {
@@ -29,6 +31,7 @@ export function useProjectHub(options: {
   selectedId: Ref<string>
   comparison: Ref<BackendProjectComparison | null>
   refresh: () => Promise<void>
+  routeQuery?: () => LocationQuery
   reportError: (error: unknown) => void
 }) {
   const { project, manifest, selectedId, comparison, refresh, reportError } = options
@@ -169,10 +172,6 @@ export function useProjectHub(options: {
   watch(
     () => project.value.path,
     async (root) => {
-      tab.value = 'overview'
-      overview.value = 'lineage'
-      config.value = 'config'
-      pair.value = undefined
       sweepOpen.value = false
       metadataFailed.value = false
       if (!root) return
@@ -181,6 +180,21 @@ export function useProjectHub(options: {
       } catch {
         if (project.value.path === root) metadataFailed.value = true
       }
+    },
+    { immediate: true },
+  )
+
+  watch(
+    [() => project.value.path, () => options.routeQuery?.()],
+    ([root, query]) => {
+      const incoming = readProjectHubRoute(query ?? {})
+      const matches =
+        !incoming.projectRoot ||
+        normalizeLocalPath(incoming.projectRoot) === normalizeLocalPath(root)
+      tab.value = matches ? incoming.tab : 'overview'
+      overview.value = matches ? incoming.overview : 'lineage'
+      config.value = matches ? incoming.config : 'config'
+      pair.value = matches ? incoming.pair : undefined
     },
     { immediate: true },
   )
@@ -241,40 +255,15 @@ export function useProjectHub(options: {
     const root = current.path
     busy.value = true
     sweepError.value = ''
-    const batch: SweepBatchRecord = {
-      id: crypto.randomUUID(),
-      prefix: plan.prefix,
-      sourceWorkspaceId: source.id,
-      fromStep: plan.fromStep,
-      createdAt: new Date().toISOString(),
-      workspaceIds: plan.variants.map(({ id }) => id),
-      kind: plan.kind,
-      summary: plan.summary,
-    }
-    const failures: string[] = []
-    const iterations: WorkspaceIterationSnapshot[] = []
     try {
-      cache(root, await studioMetaApi.update(root, { sweepBatches: [batch] }))
-      for (const variant of plan.variants) {
-        try {
-          await createProjectHubFork(current, source, plan.fromStep, variant)
-          iterations.push({
-            id: crypto.randomUUID(),
-            workspaceId: variant.id,
-            createdAt: batch.createdAt,
-            label: batch.prefix,
-            sets: variant.sets,
-            source: 'recipe',
-          })
-        } catch (error) {
-          failures.push(
-            `${variant.id}: ${error instanceof Error ? error.message : String(error)}`,
-          )
-        }
-      }
-      if (iterations.length) {
-        cache(root, await studioMetaApi.update(root, { iterations }))
-      }
+      const { failures } = await createProjectSweep(
+        current,
+        source,
+        plan,
+        async (patch) => {
+          cache(root, await studioMetaApi.update(root, patch))
+        },
+      )
       if (root === project.value.path) {
         sweepOpen.value = false
         tab.value = 'overview'
