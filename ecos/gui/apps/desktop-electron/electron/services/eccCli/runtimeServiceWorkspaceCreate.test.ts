@@ -16,6 +16,14 @@ afterEach(async () => {
 })
 
 const VERSION = JSON.stringify({ schema_version: 2, runtime: 'ECC CLI', cli_contract: 1 })
+const TIMING_TEMPLATE = 'timing_constraints_template.tcl'
+const DEFAULT_TIMING = `
+primary_clocks = 'create_clock -name CLK_clk -period 10 [get_ports clk]'
+generated_clocks = ''
+clock_groups = ''
+io_constraints = ''
+timing_exceptions = ''
+`
 
 type Handler = (args: string[]) => Promise<string | Error> | string | Error
 
@@ -209,6 +217,10 @@ describe('ECC CLI Workspace creation validation', () => {
     expect(checked.map((args) => normalized(args, scratchRoot, root))).toEqual(
       created.map((args) => normalized(plain(args), root, root)),
     )
+    expect(created[1]).toContain('design.sdc=/inputs/design.sdc')
+    expect(created[1]).toContain('design.frequency_mhz=100')
+    expect(created[1]).not.toContain('--unset')
+    expect(created[2]).not.toContain('design.frequency_mhz=100')
     expect(scratchRoot).not.toBe(root)
     expect(copy).toEqual({
       entries: ['constraints', 'ecc.toml', 'project.json', 'rtl'],
@@ -224,6 +236,83 @@ describe('ECC CLI Workspace creation validation', () => {
     delete after[join(root, 'ws_1', 'home', 'flow.json')]
     expect(after).toEqual(before)
   })
+
+  it.each([
+    {
+      name: 'untouched template',
+      sdc: TIMING_TEMPLATE,
+      timing: DEFAULT_TIMING,
+      unset: true,
+      override: true,
+    },
+    {
+      name: 'edited template',
+      sdc: TIMING_TEMPLATE,
+      timing: DEFAULT_TIMING.replace('-period 10', '-period 20'),
+      unset: false,
+      override: false,
+    },
+    {
+      name: 'custom timing path',
+      sdc: 'constraints/top.sdc',
+      timing: DEFAULT_TIMING,
+      unset: false,
+      override: false,
+    },
+    {
+      name: 'absent timing input',
+      sdc: undefined,
+      timing: DEFAULT_TIMING,
+      unset: false,
+      override: true,
+    },
+  ])(
+    'uses the same timing policy for rehearsal and Create with $name',
+    async ({ sdc, timing, unset, override }) => {
+      const root = await existingProject()
+      await writeFile(
+        join(root, 'ecc.toml'),
+        sdc ? `[design]\nsdc = '${sdc}'\n` : '[design]\n',
+      )
+      await writeFile(join(root, TIMING_TEMPLATE), timing)
+      const input = request(root)
+      input.workspaceBindings.inputs = {}
+      input.workspaceSpec.parameters = { 'design.frequency_mhz': 50 }
+      input.workspaceSpec.design = {
+        ...(input.workspaceSpec.design as object),
+        clockPort: 'core_clk',
+      }
+      const runtime = service()
+      const commands = mockCli(eccEffect)
+      const { commandId: _commandId, ...checkRequest } = input
+
+      const result = await runtime.validateWorkspaceCreate(checkRequest)
+      expect(result).toMatchObject({
+        availability: 'checked',
+        issues: [],
+        plan: { steps: ['synthesis', 'floorplan'] },
+      })
+      await runtime.createWorkspace(input)
+
+      const [checkApply, checkCreate, apply, create] = commands
+      const scratchRoot = commandProject(checkApply!)
+      expect(commands.map((args) => args.slice(0, 2))).toEqual([
+        ['project', 'apply'],
+        ['workspace', 'create'],
+        ['project', 'apply'],
+        ['workspace', 'create'],
+      ])
+      expect(normalized(checkApply!, scratchRoot, root)).toEqual(plain(apply!))
+      expect(normalized(checkCreate!, scratchRoot, root)).toEqual(
+        normalized(plain(create!), root, root),
+      )
+      expect(apply).toContain('design.frequency_mhz=50')
+      expect(apply).toContain('design.clock_port=core_clk')
+      expect(apply?.includes('--unset')).toBe(unset)
+      expect(apply?.includes('design.sdc')).toBe(unset)
+      expect(create?.includes('design.frequency_mhz=50')).toBe(override)
+    },
+  )
 
   it('reports the first failing command with real Project paths', async () => {
     const root = await existingProject()
@@ -247,12 +336,15 @@ describe('ECC CLI Workspace creation validation', () => {
       return await eccEffect(args)
     })
 
-    const result = await runtime.validateWorkspaceCreate(validation(root))
+    const input = validation(root)
+    input.workspaceSpec.parameters = { 'design.frequency_mhz': -5 }
+    const result = await runtime.validateWorkspaceCreate(input)
 
     expect(commands.map((args) => args.slice(0, 2))).toEqual([
       ['rtl', 'import'],
       ['project', 'apply'],
     ])
+    expect(commands[1]).toContain('design.frequency_mhz=-5')
     expect(result).toEqual({
       availability: 'checked',
       issues: [
@@ -281,10 +373,13 @@ describe('ECC CLI Workspace creation validation', () => {
     roots.push(base)
     const root = join(base, 'demo')
     const runtime = service()
-    const options = { projectMode: 'create' as const, projectName: 'Demo' }
+    const input = request(root, { projectMode: 'create', projectName: 'Demo' })
+    input.workspaceBindings.inputs = { rtl: '/inputs/design.v' }
+    input.workspaceSpec.parameters = { 'design.frequency_mhz': 50 }
+    const { commandId: _commandId, ...checkRequest } = input
 
     const checked = mockCli(eccEffect)
-    const result = await runtime.validateWorkspaceCreate(validation(root, options))
+    const result = await runtime.validateWorkspaceCreate(checkRequest)
     const scratchRoot = commandProject(checked[0]!)
     expect(await readdir(base)).toEqual([])
     vi.restoreAllMocks()
@@ -294,7 +389,7 @@ describe('ECC CLI Workspace creation validation', () => {
       workspaceHandle: 'handle-1',
       workspaceRevision: 1,
     })
-    await runtime.createWorkspace(request(root, options))
+    await runtime.createWorkspace(input)
 
     expect(scratchRoot).toMatch(/\/demo$/)
     expect(checked.map((args) => normalized(args, scratchRoot, root))).toEqual(
@@ -306,6 +401,10 @@ describe('ECC CLI Workspace creation validation', () => {
       'project',
       'workspace',
     ])
+    expect(created[2]).toContain('--unset')
+    expect(created[2]).toContain('design.sdc')
+    expect(created[2]).toContain('design.frequency_mhz=50')
+    expect(created[3]).toContain('design.frequency_mhz=50')
     expect(result.availability).toBe('checked')
   })
 
