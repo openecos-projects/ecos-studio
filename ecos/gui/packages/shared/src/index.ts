@@ -723,3 +723,4 @@ export {
 export type * from './contracts/chipViewerIpc.ts'
 
 export * from './contracts/studioMeta.ts'
+export type * from './contracts/studioStorage.ts'

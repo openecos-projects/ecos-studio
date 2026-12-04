@@ -2,7 +2,10 @@
   <div class="resource-manager-view">
     <div class="manager-scrim" aria-hidden="true"></div>
 
-    <section class="manager-dialog" aria-labelledby="resource-manager-title">
+    <section
+      class="manager-dialog glass-popover"
+      aria-labelledby="resource-manager-title"
+    >
       <button
         type="button"
         class="manager-close"
@@ -17,6 +20,15 @@
         <p>
           {{ t('resourceManagerDescription') }}
         </p>
+        <button
+          class="manager-storage-button"
+          type="button"
+          :disabled="storageOpening"
+          @click="openStorage"
+        >
+          <i class="ri-hard-drive-3-line" aria-hidden="true"></i>
+          {{ storageCopy.title }}
+        </button>
       </header>
 
       <CliInstallerCard />
@@ -29,7 +41,7 @@
           @docs="openDocs"
         />
 
-        <main class="manager-content-panel">
+        <main class="manager-content-panel tech-card">
           <PluginManagerToolbar
             v-model:search="searchQuery"
             :tabs="tabItems"
@@ -76,6 +88,12 @@
         </main>
       </div>
     </section>
+    <StorageDrawer
+      :open="storageOpen"
+      :project-roots="storageRoots"
+      @close="storageOpen = false"
+      @open-project="openStorageProject"
+    />
   </div>
 </template>
 
@@ -85,6 +103,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { ResourceMirrorMode } from '@ecos-studio/shared'
 import PluginQuickSetupSuites from '@/components/plugins/PluginQuickSetupSuites.vue'
 import { useRouter } from 'vue-router'
+import StorageDrawer from '@/components/storage/StorageDrawer.vue'
+import { useStorageI18n } from '@/components/storage/storageI18n'
+import { loadProjectHistory } from '@/utils/projectHistory'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
 import PluginFrontendReadiness from '@/components/plugins/PluginFrontendReadiness.vue'
 import PluginManagerSidebar from '@/components/plugins/PluginManagerSidebar.vue'
@@ -114,6 +135,27 @@ import type { CategoryFilter, StatusFilter } from './pluginManagerFilters'
 const { t } = useI18n()
 
 const router = useRouter()
+const storageCopy = useStorageI18n()
+const storageOpen = ref(false)
+const storageOpening = ref(false)
+const storageRoots = ref<string[]>([])
+
+async function openStorage() {
+  storageOpening.value = true
+  try {
+    storageRoots.value = (await loadProjectHistory()).map(({ path }) => path)
+  } catch {
+    storageRoots.value = []
+  } finally {
+    storageOpen.value = true
+    storageOpening.value = false
+  }
+}
+
+function openStorageProject(projectRoot: string) {
+  storageOpen.value = false
+  void router.push({ name: 'Projects', query: { projectRoot } })
+}
 const pluginStore = usePluginStore()
 const { requestConfirmation } = useConfirmDialog()
 const { importPdk } = usePdkManager()
@@ -326,14 +368,8 @@ async function openDocs(): Promise<void> {
 <style scoped>
 /* ---- Layout ---- */
 .resource-manager-view {
-  --success-color: #2f9f6f;
-  --success-bg: color-mix(in srgb, var(--success-color) 14%, transparent);
   --info-color: var(--accent-color);
-  --info-bg: color-mix(in srgb, var(--info-color) 14%, transparent);
-  --warn-color: #d99a2b;
-  --warn-bg: color-mix(in srgb, var(--warn-color) 14%, transparent);
-  --danger-color: #d85d5d;
-  --danger-bg: color-mix(in srgb, var(--danger-color) 14%, transparent);
+  --info-bg: var(--accent-soft);
   --dialog-inline-gutter: clamp(24px, 6vw, 96px);
   --dialog-block-gutter: clamp(28px, 7vh, 64px);
   position: relative;
@@ -352,7 +388,7 @@ async function openDocs(): Promise<void> {
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: rgba(17, 24, 39, 0.32);
+  background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
 }
 
 /* ---- Dialog ---- */
@@ -367,10 +403,8 @@ async function openDocs(): Promise<void> {
   margin: 0 auto;
   padding: clamp(24px, 3.2vh, 36px) clamp(24px, 3vw, 38px) clamp(24px, 3.4vh, 38px);
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border-color) 92%, transparent);
+  border: 1px solid var(--border-subtle);
   border-radius: 16px;
-  background: color-mix(in srgb, var(--bg-primary) 94%, transparent);
-  box-shadow: 0 34px 90px rgba(15, 23, 42, 0.24);
 }
 
 .manager-close {
@@ -436,9 +470,7 @@ async function openDocs(): Promise<void> {
   padding: 16px;
   overflow: hidden;
   border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-primary) 78%, transparent);
+  border-radius: 12px;
 }
 
 .resource-error {
@@ -450,13 +482,28 @@ async function openDocs(): Promise<void> {
   font-size: 12px;
 }
 
-/* ---- Dark mode overrides ---- */
-:global(.dark) .manager-scrim {
-  background: rgba(0, 0, 0, 0.4);
+.manager-storage-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 5px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
 }
 
-:global(.dark) .manager-dialog {
-  box-shadow: 0 34px 90px rgba(0, 0, 0, 0.4);
+.manager-storage-button:hover:not(:disabled),
+.manager-close:hover {
+  color: var(--accent-color);
+  background: var(--accent-soft);
+}
+
+.manager-storage-button:disabled {
+  cursor: wait;
 }
 
 /* ---- Responsive ---- */

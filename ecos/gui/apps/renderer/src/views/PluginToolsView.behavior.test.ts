@@ -8,6 +8,7 @@ import PluginToolsView from './PluginToolsView.vue'
 
 const viewMocks = vi.hoisted(() => ({
   push: vi.fn(),
+  loadProjectHistory: vi.fn(async () => [{ path: '/work/gcd' }]),
   importPdk: vi.fn(async () => ({ id: 'pdk-installation:ics55' })),
   getDesktopApi: vi.fn(() => ({
     dialog: { pickDirectory: vi.fn() },
@@ -36,6 +37,9 @@ const viewMocks = vi.hoisted(() => ({
   },
 }))
 
+vi.mock('@/utils/projectHistory', () => ({
+  loadProjectHistory: viewMocks.loadProjectHistory,
+}))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: viewMocks.push }) }))
 vi.mock('@/stores/pluginStore', () => ({ usePluginStore: () => viewMocks.store }))
 vi.mock('@/composables/usePdkManager', () => ({
@@ -76,6 +80,24 @@ function pdkResource(overrides: Partial<ResourceItem>): ResourceItem {
     ...overrides,
   }
 }
+
+it('opens the storage drawer with project history and routes to Project Hub', async () => {
+  const wrapper = mount(PluginToolsView, { global: { stubs: { StorageDrawer: true } } })
+  try {
+    await wrapper.get('.manager-storage-button').trigger('click')
+    await flushPromises()
+    const drawer = wrapper.getComponent({ name: 'StorageDrawer' })
+    expect(drawer.props('open')).toBe(true)
+    expect(drawer.props('projectRoots')).toEqual(['/work/gcd'])
+    drawer.vm.$emit('open-project', '/work/gcd')
+    expect(viewMocks.push).toHaveBeenLastCalledWith({
+      name: 'Projects',
+      query: { projectRoot: '/work/gcd' },
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 describe('PluginToolsView PDK behavior', () => {
   it('loads the selected download source and applies a per-install CNB override', async () => {

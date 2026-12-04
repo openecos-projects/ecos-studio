@@ -65,11 +65,11 @@
         </button>
       </div>
 
-      <div v-else class="mpc-catalog-workspace">
+      <div v-else class="mpc-catalog-workspace tech-card">
         <aside class="mpc-resource-list" :aria-label="t('mpcCatalogInstalledResources')">
           <div class="mpc-resource-list__heading">
             <span>{{ t('mpcCatalogInstalled') }}</span>
-            <b>{{ mpcEntries.length }}</b>
+            <b class="font-mono-tech tabular-nums">{{ mpcEntries.length }}</b>
           </div>
 
           <button
@@ -85,7 +85,9 @@
             </span>
             <span class="mpc-resource-row__copy">
               <strong>{{ entry.resource.display_name }}</strong>
-              <small>{{ entry.candidate.installed_version }}</small>
+              <small class="font-mono-tech">{{
+                entry.candidate.installed_version
+              }}</small>
             </span>
             <i class="ri-arrow-right-s-line" aria-hidden="true"></i>
           </button>
@@ -96,7 +98,9 @@
             <div>
               <div class="mpc-resource-detail__identity">
                 <h2>{{ selectedEntry.resource.display_name }}</h2>
-                <span>{{ selectedEntry.candidate.installed_version }}</span>
+                <span class="font-mono-tech">{{
+                  selectedEntry.candidate.installed_version
+                }}</span>
                 <span
                   v-if="selectedEntry.resource.status === 'update_available'"
                   class="is-update"
@@ -108,7 +112,7 @@
                   }}
                 </span>
               </div>
-              <p>{{ selectedEntry.candidate.spec_path }}</p>
+              <p class="font-mono-tech">{{ selectedEntry.candidate.spec_path }}</p>
               <p v-if="selectedUpdateCheckFootnote" class="mpc-update-check">
                 {{ selectedUpdateCheckFootnote }}
               </p>
@@ -334,9 +338,9 @@ function errorMessage(error: unknown, fallback: string): string {
 
 <style scoped>
 .mpc-command-button.mpc-create-project:not(:disabled) {
-  background: var(--accent-color);
+  background: var(--accent-soft);
   border-color: var(--accent-color);
-  color: white;
+  color: var(--text-primary);
 }
 .mpc-create-project:disabled {
   opacity: 0.5;
@@ -354,6 +358,7 @@ function errorMessage(error: unknown, fallback: string): string {
   overflow-x: hidden;
   overflow-y: auto;
   color: var(--text-primary);
+  background: var(--bg-secondary);
 }
 
 .mpc-catalog-header {
@@ -364,7 +369,7 @@ function errorMessage(error: unknown, fallback: string): string {
   width: min(1240px, calc(100% - 48px));
   margin: 0 auto;
   padding: 24px 0 18px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .mpc-catalog-title p,
@@ -409,7 +414,7 @@ function errorMessage(error: unknown, fallback: string): string {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   color: var(--text-primary);
   background: var(--bg-secondary);
@@ -457,16 +462,15 @@ function errorMessage(error: unknown, fallback: string): string {
   width: 100%;
   min-height: 560px;
   overflow: hidden;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-primary) 96%, var(--bg-secondary));
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
 }
 
 .mpc-resource-list {
   min-width: 0;
   padding: 14px 10px;
-  border-right: 1px solid var(--border-color);
-  background: color-mix(in srgb, var(--bg-secondary) 64%, transparent);
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
 }
 
 .mpc-resource-list__heading {
@@ -483,7 +487,7 @@ function errorMessage(error: unknown, fallback: string): string {
 .mpc-resource-list__heading b {
   min-width: 20px;
   padding: 2px 5px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
   text-align: center;
 }
@@ -505,12 +509,12 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 .mpc-resource-row:hover {
-  background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+  background: var(--bg-elevated);
 }
 
 .mpc-resource-row.is-selected {
   border-color: color-mix(in srgb, var(--accent-color) 42%, var(--border-color));
-  background: color-mix(in srgb, var(--accent-color) 8%, var(--bg-primary));
+  background: var(--accent-soft);
 }
 
 .mpc-resource-row__icon {
@@ -518,7 +522,7 @@ function errorMessage(error: unknown, fallback: string): string {
   width: 34px;
   height: 34px;
   place-items: center;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
   color: var(--accent-color);
   background: var(--bg-primary);
@@ -559,7 +563,7 @@ function errorMessage(error: unknown, fallback: string): string {
   justify-content: space-between;
   gap: 18px;
   padding-bottom: 16px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .mpc-resource-detail__identity {
@@ -577,7 +581,7 @@ function errorMessage(error: unknown, fallback: string): string {
 
 .mpc-resource-detail__identity span {
   padding: 3px 6px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 7px;
   color: var(--text-secondary);
   font-size: 10px;
@@ -585,7 +589,8 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 .mpc-resource-detail__identity span.is-update {
-  color: var(--accent-color);
+  color: var(--text-primary);
+  background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent-color) 42%, var(--border-color));
 }
 
@@ -594,7 +599,6 @@ function errorMessage(error: unknown, fallback: string): string {
   margin-top: 6px;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10px;
 }
 
@@ -713,7 +717,7 @@ function errorMessage(error: unknown, fallback: string): string {
 
   .mpc-resource-list {
     border-right: 0;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .mpc-resource-detail {

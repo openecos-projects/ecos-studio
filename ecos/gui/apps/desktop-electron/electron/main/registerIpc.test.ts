@@ -31,6 +31,7 @@ const {
   openExternal,
   openPath,
   showMessageBox,
+  showItemInFolder,
   showOpenDialog,
   showSaveDialog,
   mkdirMock,
@@ -46,6 +47,7 @@ const {
   realpathMock: vi.fn<typeof import('node:fs/promises').realpath>(),
   renameMock: vi.fn<typeof import('node:fs/promises').rename>(),
   showMessageBox: vi.fn(),
+  showItemInFolder: vi.fn(),
   showOpenDialog: vi.fn(),
   showSaveDialog: vi.fn(),
   statMock: vi.fn(),
@@ -78,6 +80,7 @@ vi.mock('electron', () => ({
   shell: {
     openExternal,
     openPath,
+    showItemInFolder,
   },
 }))
 
@@ -548,6 +551,35 @@ describe('registerIpc', () => {
     expect(Array.from(handlers.keys()).sort()).toEqual(
       Object.values(desktopApiIpcChannels).sort(),
     )
+  })
+
+  it('scans Studio storage and scopes folder access to the inspecting window', async () => {
+    const { handlers } = registerHandlers()
+    const root = await mkdtemp(join(tmpdir(), 'ecos-studio-storage-ipc-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    await writeFile(
+      join(root, 'project.json'),
+      JSON.stringify({
+        project_id: 'storage-project',
+        name: 'Storage Project',
+        workspaces: [],
+      }),
+    )
+    openPath.mockResolvedValue('')
+    const sender = { id: 7 }
+    const inspect = handlers.get(desktopApiIpcChannels.studioStorageInspect)!
+    const openFolder = handlers.get(desktopApiIpcChannels.studioStorageOpenInFolder)!
+    await expect(inspect({ sender }, root)).resolves.toMatchObject({ ok: false })
+    await expect(openFolder({ sender }, root)).resolves.toBe(false)
+    await expect(inspect({ sender }, [root])).resolves.toMatchObject({
+      projects: [{ projectRoot: root, name: 'Storage Project' }],
+    })
+    await expect(openFolder({ sender: { id: 8 } }, root)).resolves.toBe(false)
+    await expect(openFolder({ sender }, root)).resolves.toBe(true)
+    expect(openPath).toHaveBeenCalledExactlyOnceWith(root)
+    const manifest = join(root, 'project.json')
+    await expect(openFolder({ sender }, manifest)).resolves.toBe(true)
+    expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(manifest)
   })
 
   it('reads and writes Studio metadata only for existing projects', async () => {

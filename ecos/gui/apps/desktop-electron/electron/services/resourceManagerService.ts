@@ -514,6 +514,10 @@ export class ResourceManagerService {
     return this.mirrorSettings.set(mode)
   }
 
+  getStorageRoots(): readonly string[] {
+    return [this.toolsDir, this.pdksDir, this.mpcsDir, this.cacheDir]
+  }
+
   getPdkInventoryService(): PdkInventoryService {
     return this.pdkInventoryService
   }

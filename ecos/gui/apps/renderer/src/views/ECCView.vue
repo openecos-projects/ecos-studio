@@ -1,11 +1,11 @@
 <template>
   <div
-    class="relative flex min-h-full w-full flex-col items-center overflow-x-hidden overflow-y-auto py-8 text-(--text-primary)"
+    class="relative flex min-h-full w-full flex-col items-center overflow-x-hidden overflow-y-auto bg-(--bg-primary) px-4 pt-20 pb-8 text-(--text-primary)"
   >
     <!-- 返回按钮 -->
     <button
       @click="goBack"
-      class="absolute top-6 left-6 z-20 flex cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-3 py-2 text-sm text-(--text-secondary) transition-all duration-200 hover:border-(--accent-color) hover:text-(--accent-color)"
+      class="absolute top-6 left-6 z-20 flex cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-elevated) px-3 py-2 text-sm text-(--text-secondary) transition-all duration-200 hover:border-(--accent-color) hover:text-(--accent-color)"
     >
       <i class="ri-arrow-left-line"></i>
       <span>Back to ECOS</span>
@@ -13,11 +13,9 @@
 
     <div class="relative z-10 my-auto flex w-full flex-col items-center">
       <!-- Logo 和标题 -->
-      <div class="mb-12 flex items-center justify-center">
+      <div class="mb-8 flex items-center justify-center">
         <div class="relative">
-          <div
-            class="absolute -inset-4 rounded-full bg-(--accent-color)/10 blur-xl"
-          ></div>
+          <div class="absolute -inset-4 rounded-full bg-(--accent-soft) blur-xl"></div>
           <i class="ri-cpu-line relative text-6xl text-(--accent-color)"></i>
         </div>
         <div class="ml-5 flex flex-col">
@@ -26,13 +24,13 @@
       </div>
 
       <!-- 操作按钮 -->
-      <div class="mb-16 flex gap-5">
+      <div class="mb-10 flex flex-wrap justify-center gap-4">
         <button
           @click="handleOpenProject"
-          class="group flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:scale-[1.02] hover:border-(--accent-color) hover:bg-(--bg-sidebar) hover:shadow-(--accent-color)/5 hover:shadow-lg"
+          class="tech-card group flex w-52 cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-subtle) px-6 py-5 transition-colors hover:border-(--accent-color) hover:bg-(--bg-tertiary) focus-visible:outline-2 focus-visible:outline-(--accent-color)"
         >
           <div
-            class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
+            class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--accent-soft) transition-colors group-hover:bg-(--bg-tertiary)"
           >
             <i
               class="ri-folder-open-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
@@ -43,10 +41,10 @@
 
         <button
           @click="openWizard"
-          class="group flex min-w-[180px] cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-color) bg-(--bg-secondary) px-8 py-6 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:scale-[1.02] hover:border-(--accent-color) hover:bg-(--bg-sidebar) hover:shadow-(--accent-color)/5 hover:shadow-lg"
+          class="tech-card group flex w-52 cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-subtle) px-6 py-5 transition-colors hover:border-(--accent-color) hover:bg-(--bg-tertiary) focus-visible:outline-2 focus-visible:outline-(--accent-color)"
         >
           <div
-            class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
+            class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--accent-soft) transition-colors group-hover:bg-(--bg-tertiary)"
           >
             <i
               class="ri-folder-add-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
@@ -81,11 +79,11 @@
 
         <div
           v-if="backendRecentProjects.length === 0"
-          class="rounded-xl border border-dashed border-(--border-color) bg-(--bg-secondary)/50 py-16 text-center text-(--text-secondary)"
+          class="tech-card rounded-xl border border-(--border-subtle) py-12 text-center text-(--text-secondary)"
         >
-          <i class="ri-folder-2-line mb-4 block text-5xl opacity-30"></i>
+          <i class="ri-folder-2-line mb-4 block text-4xl text-(--accent-color)"></i>
           <p class="text-sm">No recent workspaces</p>
-          <p class="mt-2 text-xs opacity-60">
+          <p class="mt-2 text-xs">
             Click "New Workspace" to start your chip design journey
           </p>
         </div>
@@ -97,11 +95,11 @@
           <div
             v-for="project in displayedProjects"
             :key="project.id"
-            class="group flex w-full items-center justify-between rounded-xl border bg-(--bg-secondary) px-5 py-4 text-left transition-all duration-200"
+            class="tech-card group flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition-all duration-200"
             :class="
               project.workspaceRecognized === false
                 ? 'cursor-default border-(--border-color) opacity-55'
-                : 'cursor-pointer border-(--border-color) hover:border-(--accent-color) hover:bg-(--bg-sidebar) hover:shadow-md'
+                : 'cursor-pointer border-(--border-subtle) hover:border-(--accent-color) hover:bg-(--bg-sidebar) hover:shadow-md'
             "
             @click="project.workspaceRecognized !== false && handleOpenRecent(project)"
           >
@@ -110,14 +108,14 @@
                 class="flex h-10 w-10 items-center justify-center rounded-lg transition-colors"
                 :class="
                   project.workspaceRecognized === false
-                    ? 'bg-red-500/10'
-                    : 'bg-(--accent-color)/10 group-hover:bg-(--accent-color)/20'
+                    ? 'bg-(--danger-bg)'
+                    : 'bg-(--accent-soft) group-hover:bg-(--accent-color)/20'
                 "
               >
                 <i
                   :class="
                     project.workspaceRecognized === false
-                      ? 'ri-folder-warning-line text-lg text-red-400'
+                      ? 'ri-folder-warning-line text-lg text-(--error-color)'
                       : 'ri-folder-line text-lg text-(--accent-color)'
                   "
                 ></i>
@@ -136,7 +134,7 @@
                   </p>
                   <span
                     v-if="project.pdk"
-                    class="shrink-0 rounded bg-(--accent-color)/10 px-1.5 py-0.5 text-[10px] font-medium text-(--accent-color)"
+                    class="shrink-0 rounded bg-(--accent-soft) px-1.5 py-0.5 text-[10px] font-medium text-(--text-primary)"
                   >
                     {{ project.pdk }}
                   </span>
@@ -150,17 +148,17 @@
                 </div>
                 <p
                   v-if="project.completedSteps != null && project.totalSteps"
-                  class="mt-0.5 text-[11px] text-(--text-secondary)"
+                  class="font-mono-tech mt-0.5 text-[11px] text-(--text-secondary) tabular-nums"
                 >
                   {{ project.completedSteps }}/{{ project.totalSteps }} steps
                 </p>
                 <div class="mt-0.5 flex items-center gap-2">
-                  <p class="truncate text-xs text-(--text-secondary)">
+                  <p class="font-mono-tech truncate text-xs text-(--text-secondary)">
                     {{ project.path }}
                   </p>
                   <span
                     v-if="project.workspaceRecognized === false"
-                    class="shrink-0 rounded bg-red-500/10 px-1.5 py-0.5 text-[10px] font-medium text-red-400"
+                    class="shrink-0 rounded bg-(--danger-bg) px-1.5 py-0.5 text-[10px] font-medium text-(--error-color)"
                   >
                     Workspace not recognized
                   </span>
@@ -169,8 +167,8 @@
                     class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
                     :class="
                       project.committedFreshness === 'stale'
-                        ? 'bg-amber-500/10 text-amber-500'
-                        : 'bg-(--accent-color)/10 text-(--accent-color)'
+                        ? 'bg-(--warn-bg) text-(--warning-color)'
+                        : 'bg-(--accent-soft) text-(--text-primary)'
                     "
                     :title="project.committedVerifiedAt"
                   >
@@ -185,17 +183,17 @@
             </div>
             <div class="flex items-center gap-2">
               <span
-                class="text-xs whitespace-nowrap text-(--text-secondary) transition-colors group-hover:text-(--text-primary)"
+                class="font-mono-tech text-xs whitespace-nowrap text-(--text-secondary) tabular-nums transition-colors group-hover:text-(--text-primary)"
               >
                 {{ formatDate(project.lastOpened) }}
               </span>
               <button
                 @click.stop="handleRemoveRecent(project.id)"
-                class="cursor-pointer rounded-lg p-1.5 opacity-0 transition-all group-hover:opacity-100 hover:bg-red-500/10"
+                class="cursor-pointer rounded-lg p-1.5 opacity-0 transition-all group-hover:opacity-100 hover:bg-(--danger-bg) focus-visible:opacity-100"
                 title="Remove from list"
               >
                 <i
-                  class="ri-close-line text-sm text-(--text-secondary) hover:text-red-500"
+                  class="ri-close-line text-sm text-(--text-secondary) hover:text-(--error-color)"
                 ></i>
               </button>
               <i
@@ -497,14 +495,15 @@ const formatDate = (date: Date) => {
 
 function statusBadgeClass(status: ProjectStatus): string {
   const map: Record<ProjectStatus, string> = {
-    success: 'bg-emerald-500/15 text-emerald-400',
-    warning: 'bg-amber-500/15 text-amber-400',
-    failed: 'bg-red-500/15 text-red-400',
-    running: 'bg-blue-500/15 text-blue-400',
-    in_progress: 'bg-amber-500/15 text-amber-400',
-    not_started: 'bg-gray-500/15 text-gray-400',
+    success:
+      'bg-(--success-bg) text-[color:color-mix(in_srgb,var(--success-color),var(--text-primary)_38%)]',
+    warning: 'bg-(--warn-bg) text-(--warning-color)',
+    failed: 'bg-(--danger-bg) text-(--error-color)',
+    running: 'bg-(--accent-soft) text-(--text-primary)',
+    in_progress: 'bg-(--warn-bg) text-(--warning-color)',
+    not_started: 'bg-(--bg-tertiary) text-(--text-secondary)',
   }
-  return map[status] || 'bg-gray-500/15 text-gray-400'
+  return map[status] || 'bg-(--bg-tertiary) text-(--text-secondary)'
 }
 
 function statusLabel(status: ProjectStatus): string {

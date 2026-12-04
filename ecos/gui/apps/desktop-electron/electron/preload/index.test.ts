@@ -35,6 +35,7 @@ async function loadDesktopBridge() {
     .at(-1)?.[1] as {
     chipViewer: DesktopApi['chipViewer']
     studioMeta: NonNullable<DesktopApi['studioMeta']>
+    studioStorage: NonNullable<DesktopApi['studioStorage']>
     app: {
       getVersions(): Promise<unknown>
       getEnvironmentDoctor(): Promise<unknown>
@@ -157,6 +158,17 @@ describe('preload desktop bridge contract', () => {
       desktopApiIpcChannels.resourcesInstall,
       request,
     )
+  })
+
+  it('forwards Studio storage through its dedicated channels', async () => {
+    const bridge = await loadDesktopBridge()
+    const roots = ['/work/demo']
+    await bridge.studioStorage.inspect(roots)
+    await bridge.studioStorage.openInFolder(roots[0]!)
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [desktopApiIpcChannels.studioStorageInspect, roots],
+      [desktopApiIpcChannels.studioStorageOpenInFolder, roots[0]],
+    ])
   })
 
   it('forwards Studio metadata and project layout availability via the typed bridge', async () => {
