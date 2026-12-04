@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Literal, Mapping
 
 from ecos_agent.ecc_contracts import ECCParameterPatchItem, ECCStepName
+from ecos_agent.workspace.contracts import CTS_MAX_FANOUT_MAX, CTS_MAX_FANOUT_MIN
 
 KnobSurface = Literal["parameters", "step_config"]
 
@@ -208,15 +209,6 @@ _SPECS: tuple[KnobSpec, ...] = (
     KnobSpec("cts.root_input_slew", ECCStepName.CTS, "number", config=_cts("root_input_slew")),
     KnobSpec("cts.max_sink_tran", ECCStepName.CTS, "number", config=_cts("max_sink_tran")),
     KnobSpec("cts.max_cap", ECCStepName.CTS, "number", config=_cts("max_cap")),
-    KnobSpec("cts.wirelength_unit_um", ECCStepName.CTS, "number", config=_cts("wirelength_unit_um")),
-    KnobSpec(
-        "cts.wirelength_iterations",
-        ECCStepName.CTS,
-        "integer",
-        config=_cts("wirelength_iterations"),
-    ),
-    KnobSpec("cts.slew_steps", ECCStepName.CTS, "integer", config=_cts("slew_steps")),
-    KnobSpec("cts.cap_steps", ECCStepName.CTS, "integer", config=_cts("cap_steps")),
     KnobSpec("cts.wire_width", ECCStepName.CTS, "number", config=_cts("wire_width")),
     KnobSpec(
         "cts.max_fanout",
@@ -224,42 +216,10 @@ _SPECS: tuple[KnobSpec, ...] = (
         "integer",
         config=_cts("max_fanout"),
         parameters=_parameters("Max fanout"),
+        bounds=(CTS_MAX_FANOUT_MIN, CTS_MAX_FANOUT_MAX),
     ),
     KnobSpec("cts.routing_layer", ECCStepName.CTS, "int_list", config=_cts("routing_layer")),
     KnobSpec("cts.buffer_type", ECCStepName.CTS, "str_list", config=_cts("buffer_type")),
-    KnobSpec(
-        "cts.char_buf_redundancy_pct",
-        ECCStepName.CTS,
-        "number",
-        config=_cts("char_buf_redundancy_pct"),
-    ),
-    KnobSpec(
-        "cts.force_branch_buffer", ECCStepName.CTS, "boolean", config=_cts("force_branch_buffer")
-    ),
-    KnobSpec(
-        "cts.htree_depth_explore_window",
-        ECCStepName.CTS,
-        "integer",
-        config=_cts("htree_depth_explore_window"),
-    ),
-    KnobSpec(
-        "cts.htree_topology_tolerance",
-        ECCStepName.CTS,
-        "number",
-        config=_cts("htree_topology_tolerance"),
-    ),
-    KnobSpec(
-        "cts.enable_analytical_htree",
-        ECCStepName.CTS,
-        "boolean",
-        config=_cts("enable_analytical_htree"),
-    ),
-    KnobSpec(
-        "cts.enable_sink_clustering",
-        ECCStepName.CTS,
-        "boolean",
-        config=_cts("enable_sink_clustering"),
-    ),
     # -- Legalization --------------------------------------------------------
     KnobSpec(
         "legalization.cell_padding_x",
@@ -386,6 +346,10 @@ def validate_value(item: ECCParameterPatchItem) -> None:
     elif kind == "integer":
         if type(value) is not int or value < 1:
             raise ValueError(f"{item.knob_id} must be an integer >= 1")
+        if spec.bounds is not None:
+            lower, upper = spec.bounds
+            if not lower <= value <= upper:
+                raise ValueError(f"{item.knob_id} is outside {lower:g}..{upper:g}")
     elif kind == "zero_based_integer":
         if type(value) is not int or value < 0:
             raise ValueError(f"{item.knob_id} must be an integer >= 0")

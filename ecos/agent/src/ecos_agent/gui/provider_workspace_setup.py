@@ -26,6 +26,8 @@ from ecos_agent.gui.contracts import (
 )
 from ecos_agent.knowledge.contracts import SourceSearchProposal, StageRoutingProposal
 from ecos_agent.workspace.contracts import (
+    CTS_MAX_FANOUT_MAX,
+    CTS_MAX_FANOUT_MIN,
     GuiWorkspaceSetupProposal,
 )
 from ecos_agent.knowledge.bundle import KnowledgeAnswer
@@ -53,6 +55,7 @@ from ecos_agent.gui.messages import (
     keep_parameters_choice,
     known_project_choice,
     language_for_text,
+    max_fanout_prompt,
     number_default_choice,
     number_prompt,
     mpc_choice,
@@ -481,12 +484,14 @@ class ProviderWorkspaceSetupMixin:
         self._emit(
             session,
             "message",
-            number_prompt(session.language, "Max Fanout", session.workspace_setup.max_fanout, 1, 1_000_000),
+            max_fanout_prompt(session.language),
         )
         self._emit_phase_choice(session)
 
     def _select_max_fanout(self, session: _Session, message: str) -> None:
-        value = self._number_or_repeat(session, message, "Max Fanout", 1, 1_000_000)
+        value = self._number_or_repeat(
+            session, message, "Max Fanout", CTS_MAX_FANOUT_MIN, CTS_MAX_FANOUT_MAX, integer=True
+        )
         if value is None:
             return
         self._update_workspace_setup(session, max_fanout=value)
@@ -532,14 +537,24 @@ class ProviderWorkspaceSetupMixin:
         self._show_workspace_contract(session)
 
     def _number_or_repeat(
-        self, session: _Session, message: str, label: str, lower: float, upper: float
+        self, session: _Session, message: str, label: str, lower: float, upper: float,
+        *, integer: bool = False,
     ) -> float | None:
         current = _number_default(session.workspace_setup, label)
         message = resolve_emptyable_answer(message)
         try:
-            return parse_number(message, label=label, lower=lower, upper=upper, default=current)
-        except ValueError:
-            pass
+            return parse_number(
+                message, label=label, lower=lower, upper=upper, default=current, integer=integer
+            )
+        except ValueError as exc:
+            if integer:
+                try:
+                    float(message)
+                except ValueError:
+                    pass  # Let the proposal parser interpret prose.
+                else:
+                    self._repeat_invalid(session, label, str(exc), max_fanout_prompt)
+                    return None
         try:
             field = _NUMERIC_FIELDS[label]
             proposal = GuiWorkspaceSetupProposal.model_validate(
@@ -564,7 +579,9 @@ class ProviderWorkspaceSetupMixin:
             value = getattr(proposal, field)
             if value is None:
                 raise ValueError("Codex did not provide a value for this field")
-            return parse_number(str(value), label=label, lower=lower, upper=upper, default=current)
+            return parse_number(
+                str(value), label=label, lower=lower, upper=upper, default=current, integer=integer
+            )
         except (CodexProviderError, ValueError) as exc:
             self._check_interrupted(session)
             self._raise_if_interrupted(exc)
@@ -573,7 +590,11 @@ class ProviderWorkspaceSetupMixin:
                 "message",
                 invalid_value(session.language, label, "Unable to interpret a valid in-range value"),
             )
-            self._emit(session, "message", number_prompt(session.language, label, current, lower, upper))
+            prompt = (
+                max_fanout_prompt(session.language) if integer
+                else number_prompt(session.language, label, current, lower, upper)
+            )
+            self._emit(session, "message", prompt)
             self._emit_retry_or_phase_choice(session)
             return None
 

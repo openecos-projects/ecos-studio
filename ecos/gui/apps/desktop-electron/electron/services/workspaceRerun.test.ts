@@ -95,7 +95,93 @@ function contractFor(
   }
 }
 
+async function ctsRerunContract(): Promise<DesktopAgentWorkspaceRerunContract> {
+  const { source, flow, artifact } = await writeSourceWorkspace()
+  return {
+    ...contractFor(source, flow, artifact),
+    target_step: 'CTS',
+    end_step: 'CTS',
+    rerun_id: 'gcd_rerun_cts',
+    target_workspace: `${source}_rerun_cts`,
+    source_stage_artifact: 'CTS_ecc/output/gcd_CTS.def.gz',
+    source_stage_artifact_sha256: sha256('stale'),
+    parameter_patch: [],
+    workspace_parameters: {},
+  }
+}
+
 describe('prepareWorkspaceRerun', () => {
+  it('accepts the supported CTS knobs and preserves their patch value types', async () => {
+    const contract = await ctsRerunContract()
+    contract.parameter_patch = [
+      { knob_id: 'cts.skew_bound', value: 1 },
+      { knob_id: 'cts.max_buf_tran', value: 0.12 },
+      { knob_id: 'cts.root_input_slew', value: 0.05 },
+      { knob_id: 'cts.max_sink_tran', value: 0.15 },
+      { knob_id: 'cts.max_cap', value: 0.2 },
+      { knob_id: 'cts.wire_width', value: 0.08 },
+      { knob_id: 'cts.max_fanout', value: 200 },
+      { knob_id: 'cts.routing_layer', value: [2, 4] },
+      { knob_id: 'cts.buffer_type', value: ['BUF_X1', 'BUF_X2'] },
+    ]
+
+    await expect(prepareWorkspaceRerun(contract)).resolves.toEqual({
+      directory: contract.target_workspace,
+    })
+    const persisted = JSON.parse(
+      await readFile(
+        join(
+          contract.target_workspace,
+          'home',
+          'flow_agent_workspace_rerun_contract.v1.json',
+        ),
+        'utf8',
+      ),
+    )
+    expect(persisted.parameter_patch).toEqual(contract.parameter_patch)
+  })
+
+  it.each([
+    ['cts.wirelength_unit_um', 0.5],
+    ['cts.wirelength_iterations', 4],
+    ['cts.slew_steps', 4],
+    ['cts.cap_steps', 4],
+    ['cts.char_buf_redundancy_pct', 0.1],
+    ['cts.force_branch_buffer', true],
+    ['cts.htree_depth_explore_window', 2],
+    ['cts.htree_topology_tolerance', 0.1],
+    ['cts.enable_analytical_htree', true],
+    ['cts.enable_sink_clustering', true],
+  ])('rejects the retired CTS knob %s before staging', async (knob_id, value) => {
+    const contract = await ctsRerunContract()
+    contract.parameter_patch = [{ knob_id, value }]
+
+    await expect(prepareWorkspaceRerun(contract)).rejects.toThrow(
+      'Workspace rerun contract is invalid.',
+    )
+    await expect(readdir(contract.target_workspace)).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
+  it.each([
+    ['cts.skew_bound', -0.01],
+    ['cts.skew_bound', 1.01],
+    ['cts.max_fanout', 201],
+    ['cts.max_fanout', 0],
+    ['cts.max_fanout', 1.5],
+    ['cts.wire_width', '0.08'],
+    ['cts.routing_layer', ['MET2']],
+    ['cts.buffer_type', [2]],
+  ])('rejects %s with invalid value %j', async (knob_id, value) => {
+    const contract = await ctsRerunContract()
+    contract.parameter_patch = [{ knob_id, value }]
+
+    await expect(prepareWorkspaceRerun(contract)).rejects.toThrow(
+      'Workspace rerun contract is invalid.',
+    )
+  })
+
   it('creates the target workspace and persists the frozen rerun contract', async () => {
     const { artifact, flow, source } = await writeSourceWorkspace()
     const contract = contractFor(source, flow, artifact)

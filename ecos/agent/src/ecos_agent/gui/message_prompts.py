@@ -4,7 +4,11 @@ import json
 import re
 from typing import Any
 
-from ecos_agent.workspace.contracts import GUI_WORKSPACE_FLOW_STEPS
+from ecos_agent.workspace.contracts import (
+    CTS_MAX_FANOUT_MAX,
+    CTS_MAX_FANOUT_MIN,
+    GUI_WORKSPACE_FLOW_STEPS,
+)
 
 # Choice option values cannot be empty through the desktop bridge validator.
 # Handlers map this sentinel back to an empty free-text answer.
@@ -268,6 +272,15 @@ def number_prompt(language: str, label: str, value: object, lower: float, upper:
         language,
         f"{label} 是什么？范围 {lower:g}-{upper:g}；可点击使用下方默认值，或输入其他数值。",
         f"What is {label}? Range {lower:g}-{upper:g}; use the default below, or enter another value.",
+    )
+
+
+def max_fanout_prompt(language: str) -> str:
+    return _prompt(
+        language,
+        f"Max Fanout 是什么？请输入 {CTS_MAX_FANOUT_MIN} 到 {CTS_MAX_FANOUT_MAX} 之间的整数，或使用下方默认值。",
+        f"What is Max Fanout? Enter an integer from {CTS_MAX_FANOUT_MIN} to "
+        f"{CTS_MAX_FANOUT_MAX}, or use the default below.",
     )
 
 
