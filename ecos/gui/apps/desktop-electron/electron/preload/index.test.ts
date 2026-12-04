@@ -34,6 +34,7 @@ async function loadDesktopBridge() {
     .filter(([key]) => key === 'ecosDesktop')
     .at(-1)?.[1] as {
     chipViewer: DesktopApi['chipViewer']
+    studioMeta: NonNullable<DesktopApi['studioMeta']>
     app: {
       getVersions(): Promise<unknown>
       getEnvironmentDoctor(): Promise<unknown>
@@ -156,6 +157,29 @@ describe('preload desktop bridge contract', () => {
       desktopApiIpcChannels.resourcesInstall,
       request,
     )
+  })
+
+  it('forwards Studio metadata and project layout availability via the typed bridge', async () => {
+    const bridge = await loadDesktopBridge()
+    const root = '/work/demo'
+    const patch = { specTargets: { maxDrcCount: 0 } }
+    const pair = {
+      workspacePath: '/work/demo/b',
+      step: 'Route',
+      projectComparison: {
+        projectRoot: root,
+        workspaceId: 'b',
+        baselineWorkspaceId: 'a',
+      },
+    }
+    await bridge.studioMeta.read(root)
+    await bridge.studioMeta.update(root, patch)
+    await bridge.chipViewer.canCompareProjectLayouts!(pair)
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [desktopApiIpcChannels.studioMetaRead, root],
+      [desktopApiIpcChannels.studioMetaUpdate, root, patch],
+      [desktopApiIpcChannels.chipViewerCanCompareProjectLayouts, pair],
+    ])
   })
 
   it('exposes read-only Replay settings and launches through the viewer channel', async () => {

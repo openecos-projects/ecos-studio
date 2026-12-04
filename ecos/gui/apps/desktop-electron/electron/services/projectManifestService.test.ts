@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { studioMetaService } from './studioMetaService'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   ProjectManifestService,
   type ProjectManifestReplacementProvider,
@@ -82,6 +86,8 @@ describe('ProjectManifestService', () => {
   })
 
   it('delegates Manifest mutation to the ECC Runtime', async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), 'ecos-manifest-mutation-'))
+    onTestFinished(() => rm(projectRoot, { recursive: true, force: true }))
     const { callRuntime, service } = createService(
       vi.fn().mockResolvedValue(emptyManifest),
     )
@@ -100,6 +106,23 @@ describe('ProjectManifestService', () => {
       root_path: projectRoot,
       workspaces: [],
     })
+  })
+
+  it('blocks both deletion and archive of a pinned workspace before calling ECC', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ecos-manifest-pin-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const { callRuntime, service } = createService(
+      vi.fn().mockResolvedValue(emptyManifest),
+    )
+    await studioMetaService.update(root, {
+      workspaceAnnotations: { 'ws-1': { note: '', tags: [], pinned: true } },
+    })
+    for (const type of ['archive-workspace', 'delete-workspace'] as const) {
+      await expect(
+        service.mutate({ projectRoot: root, mutation: { type, workspaceId: 'ws-1' } }),
+      ).rejects.toThrow('Unlock workspace')
+    }
+    expect(callRuntime).not.toHaveBeenCalled()
   })
 
   it('resolves a new project through the creation path without requiring the directory', async () => {
@@ -221,6 +244,8 @@ describe('ProjectManifestService', () => {
   })
 
   it('delegates backend directory deletion entirely to ECC CLI', async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), 'ecos-manifest-mutation-'))
+    onTestFinished(() => rm(projectRoot, { recursive: true, force: true }))
     const callRuntime = vi
       .fn()
       .mockResolvedValueOnce({

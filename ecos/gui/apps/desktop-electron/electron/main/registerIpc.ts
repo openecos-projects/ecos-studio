@@ -15,6 +15,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { QuickStartProjectStorage } from '../services/quickStartProjectStorage'
+import { studioMetaService } from '../services/studioMetaService'
 import type { ProjectInitializer } from '../services/projectManifestService'
 import {
   desktopApiEventChannels,
@@ -211,6 +212,7 @@ function isShutdownBlockedProductCommand(value: unknown): boolean {
 
 const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.productCommandExecute,
+  desktopApiIpcChannels.studioMetaUpdate,
   desktopApiIpcChannels.projectManifestMutate,
   desktopApiIpcChannels.workspaceExecuteFlowAgentRerun,
   desktopApiIpcChannels.workspaceWriteProjectTextFile,
@@ -2065,6 +2067,24 @@ export function registerIpc(
     await services.settingsStore.delete(key as string)
   })
 
+  async function requireStudioProject(projectRoot: unknown): Promise<string> {
+    const root = await studioMetaService.resolveProjectDirectory(projectRoot)
+    if (!(await services.projectManagementReadService?.readManifest(root))) {
+      throw new Error('Studio metadata requires an existing project')
+    }
+    return root
+  }
+
+  handle(
+    desktopApiIpcChannels.studioMetaRead,
+    async (_event, root) =>
+      await studioMetaService.read(await requireStudioProject(root)),
+  )
+  handle(desktopApiIpcChannels.studioMetaUpdate, async (event, root, patch) => {
+    requireBackendMutationAllowed(event)
+    return await studioMetaService.update(await requireStudioProject(root), patch)
+  })
+
   handle(desktopApiIpcChannels.projectManifestMutate, async (event, request) => {
     if (!isRecord(request))
       throw new Error('Project manifest mutation request must be an object')
@@ -2777,8 +2797,17 @@ export function registerIpc(
     return replaySettings(await services.workspaceService.getProjectRoot())
   })
 
-  registerChipViewerCommands(handle, services.chipViewerService, () =>
-    services.workspaceService.getProjectRoot(),
+  registerChipViewerCommands(
+    handle,
+    services.chipViewerService,
+    () => services.workspaceService.getProjectRoot(),
+    async (path) => {
+      const root =
+        await services.workspaceService.authorizeProjectManagementReadRoot(path)
+      const manifest = await services.projectManagementReadService?.readManifest(root)
+      return manifest ? { root, manifest } : null
+    },
+    (path) => services.workspaceService.requestProjectPathAccess(path),
   )
   const sendViewerEvent = (
     channel: string,

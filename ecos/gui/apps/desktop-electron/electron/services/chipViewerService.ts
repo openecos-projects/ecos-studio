@@ -681,8 +681,15 @@ export class ChipViewerService {
       },
       resolveBaseline: (path, step, manifest) =>
         this.snapshotResolver.resolveBaseline(path, step, manifest),
-      launch: (request, mode, baseline) =>
-        this.openOnce(request.step, request.projectPath, mode, request, baseline),
+      launch: (request, mode, baseline, fixedScope) =>
+        this.openOnce(
+          request.step,
+          request.projectPath,
+          mode,
+          request,
+          baseline,
+          fixedScope,
+        ),
     })
   }
 
@@ -734,6 +741,7 @@ export class ChipViewerService {
     mode: ChipViewerMode,
     request: ChipViewerOpenRequest,
     compareManifest?: string,
+    fixedScope = false,
   ): Promise<ChipViewerOpenResult> {
     if (mode === 'replay') {
       const manifestPath = await buildReplayCatalog(projectPath)
@@ -803,6 +811,7 @@ export class ChipViewerService {
       projectPath,
       step,
       mode,
+      fixedScope,
     )
     if (
       compareManifest &&
@@ -982,6 +991,21 @@ export class ChipViewerService {
   reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void> {
     return this.nativeViewers.run(request.workspacePath, () =>
       this.nativeViewers.reloadSnapshot(request),
+    )
+  }
+
+  async projectLayoutManifest(workspacePath: string, step: string): Promise<string> {
+    return (await this.snapshotResolver.resolveSaved(workspacePath, step, 'view', true))
+      .manifestPath
+  }
+
+  compareProjectLayouts(
+    workspacePath: string,
+    step: string,
+    baselineManifest: string,
+  ): Promise<void> {
+    return this.nativeViewers.run(workspacePath, () =>
+      this.nativeViewers.compareSavedLayout(workspacePath, step, baselineManifest, true),
     )
   }
 

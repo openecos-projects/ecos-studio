@@ -1,0 +1,106 @@
+import {
+  flowStepRegistry,
+  joinLocalPath,
+  type ProjectManifest,
+} from '@ecos-studio/shared'
+import { closeWorkspaceApi, createWorkspaceApi } from '@/api/workspace'
+import { getDesktopApi } from '@/platform/desktop'
+import type {
+  ProjectManagementProject,
+  ProjectWorkspace,
+} from '@/utils/projectManagement'
+import type { SweepStatus, SweepVariant } from './sweepPlanner'
+
+export function workspaceParameters(
+  manifest: ProjectManifest | undefined,
+  id: string,
+): Record<string, unknown> {
+  const design = manifest?.base_design
+  const workspace = manifest?.workspaces.find(({ workspace_id }) => workspace_id === id)
+  const parameters = { ...design?.parameters, ...workspace?.parameter_patch }
+  const frequency = frequencySetting(design)
+  if (
+    !Object.prototype.hasOwnProperty.call(parameters, 'design.frequency_mhz') &&
+    frequency !== undefined
+  ) {
+    parameters['design.frequency_mhz'] = frequency
+  }
+  return parameters
+}
+
+export function frequencySetting(
+  design: ProjectManifest['base_design'] | undefined,
+): number | undefined {
+  const raw = design as
+    | (ProjectManifest['base_design'] & { frequency_mhz?: unknown })
+    | undefined
+  return parseFrequency(
+    raw?.frequency_mhz ??
+      raw?.parameters?.['design.frequency_mhz'] ??
+      raw?.parameters?.frequency_max,
+  )
+}
+
+export function parseFrequency(value: unknown): number | undefined {
+  if (typeof value !== 'number' && typeof value !== 'string') return undefined
+  const frequency = Number(value)
+  return Number.isFinite(frequency) && frequency > 0 ? frequency : undefined
+}
+
+export function sweepWorkspaceStatus(workspace: ProjectWorkspace): SweepStatus {
+  const state = workspace.flowStatusHint.state
+  if (state === 'success' || state === 'warning') return 'succeeded'
+  if (state === 'failed' || workspace.status === 'archived') return 'failed'
+  if (state === 'running') return 'running'
+  return 'queued'
+}
+
+export async function createProjectHubFork(
+  project: ProjectManagementProject,
+  source: ProjectWorkspace,
+  fromStep: string,
+  variant: SweepVariant,
+): Promise<void> {
+  const parameters = Object.fromEntries(
+    variant.sets.map((set) => {
+      const separator = set.indexOf('=')
+      return [set.slice(0, separator), JSON.parse(set.slice(separator + 1)) as unknown]
+    }),
+  )
+  const flowFrom =
+    flowStepRegistry.find(({ id }) => id === fromStep)?.eccNames[0] ?? fromStep
+  const endNames =
+    flowStepRegistry.find(({ id }) => id === source.endStep)?.eccNames ?? []
+  const flowThrough = endNames[endNames.length - 1] ?? source.endStep
+  const response = await createWorkspaceApi({
+    designTool: 'backend',
+    projectMode: 'select',
+    projectRoot: project.path,
+    projectId: project.id,
+    projectName: project.name,
+    targetDirectory: joinLocalPath(project.path, variant.id),
+    deriveFrom: { workspaceId: source.id },
+    workspaceBindings: {},
+    workspaceSpec: {
+      schemaVersion: 1,
+      design: {
+        name: project.designName,
+        topModule: project.topModule ?? project.designName,
+      },
+      flow: { flowId: 'rtl2gds', fromStepId: flowFrom, throughStepId: flowThrough },
+      parameters,
+      pdk: { mode: 'default', familyId: project.pdk ?? '' },
+    },
+  })
+  try {
+    if (response.data.creationId) {
+      await getDesktopApi().productCommands.execute({
+        command: 'workspace.completeCreation',
+        payload: { creationId: response.data.creationId },
+      })
+    }
+  } finally {
+    if (response.data.workspaceHandle)
+      await closeWorkspaceApi(response.data.workspaceHandle)
+  }
+}

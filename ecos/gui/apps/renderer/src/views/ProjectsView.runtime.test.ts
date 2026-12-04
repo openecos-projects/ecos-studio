@@ -75,6 +75,7 @@ describe('ProjectsView runtime mounting', () => {
     await flushPromises()
 
     expect(wrapper.find('.resource-manager-view').exists()).toBe(true)
-    expect(wrapper.find('#project-manager-title').text()).toBe('Project Management')
+    expect(wrapper.find('#project-manager-title').text()).toBe('Project Hub')
+    expect(wrapper.find('.project-hub').exists()).toBe(true)
   })
 })

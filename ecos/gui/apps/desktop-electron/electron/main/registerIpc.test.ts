@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { access, mkdtemp, writeFile, rm, symlink } from 'node:fs/promises'
+import { access, lstat, mkdtemp, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -392,6 +392,8 @@ function registerHandlers(
       notifySnapshotUpdating: vi.fn(),
       reloadSnapshot: vi.fn(),
       compareLayout: vi.fn(),
+      projectLayoutManifest: vi.fn(),
+      compareProjectLayouts: vi.fn(),
       onStateChanged: undefined as ((event: ChipViewerStateEvent) => void) | undefined,
       onSelectionChanged: undefined as
         | ((event: ChipViewerSelectionEvent) => void)
@@ -546,6 +548,87 @@ describe('registerIpc', () => {
     expect(Array.from(handlers.keys()).sort()).toEqual(
       Object.values(desktopApiIpcChannels).sort(),
     )
+  })
+
+  it('reads and writes Studio metadata only for existing projects', async () => {
+    const { handlers, services } = registerHandlers()
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    const root = await fs.mkdtemp(join(tmpdir(), 'ecos-studio-meta-ipc-'))
+    onTestFinished(() => fs.rm(root, { recursive: true, force: true }))
+    statMock.mockImplementation(fs.stat)
+    mkdirMock.mockImplementation(fs.mkdir)
+    const sender = { id: 7 }
+    const read = handlers.get(desktopApiIpcChannels.studioMetaRead)!
+    const update = handlers.get(desktopApiIpcChannels.studioMetaUpdate)!
+    services.projectManagementReadService.readManifest.mockResolvedValueOnce(null)
+    await expect(read({ sender }, root)).resolves.toMatchObject({ ok: false })
+    services.projectManagementReadService.readManifest.mockResolvedValue({
+      project_id: 'demo',
+    })
+    const patch = {
+      workspaceAnnotations: { a: { pinned: true, tags: ['fast'], note: '' } },
+    }
+    await expect(update({ sender }, root, patch)).resolves.toMatchObject(patch)
+    await expect(read({ sender }, root)).resolves.toMatchObject(patch)
+    expect((await lstat(join(root, '.ecos', 'studio_meta.json'))).isFile()).toBe(true)
+  })
+
+  it('requires both layout workspaces to be registered in the selected project', async () => {
+    const { handlers, services } = registerHandlers()
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    const root = await fs.mkdtemp(join(tmpdir(), 'ecos-layout-pair-'))
+    onTestFinished(() => fs.rm(root, { recursive: true, force: true }))
+    for (const id of ['a', 'b']) {
+      await fs.mkdir(join(root, id))
+      await writeFile(join(root, id, 'geometry.manifest'), 'layout')
+    }
+    const api = services.chipViewerService
+    services.workspaceService.authorizeProjectManagementReadRoot.mockResolvedValue(root)
+    services.workspaceService.requestProjectPathAccess.mockImplementation(
+      async (path: string) => path,
+    )
+    services.projectManagementReadService.readManifest.mockResolvedValue({
+      workspaces: [
+        { workspace_id: 'a', workspace_path: 'a' },
+        { workspace_id: 'b', workspace_path: 'b' },
+      ],
+    })
+    api.projectLayoutManifest.mockImplementation(async (path: string) =>
+      join(path, 'geometry.manifest'),
+    )
+    const pair = {
+      workspacePath: join(root, 'b'),
+      step: 'Route',
+      projectComparison: {
+        projectRoot: root,
+        workspaceId: 'b',
+        baselineWorkspaceId: 'a',
+      },
+    }
+    const available = handlers.get(
+      desktopApiIpcChannels.chipViewerCanCompareProjectLayouts,
+    )!
+    const compare = handlers.get(desktopApiIpcChannels.chipViewerCompareLayout)!
+    const event = { sender: { id: 7 } }
+    await expect(available(event, pair)).resolves.toBe(true)
+    await compare(event, pair)
+    expect(api.compareProjectLayouts).toHaveBeenCalledExactlyOnceWith(
+      join(root, 'b'),
+      'Route',
+      join(root, 'a', 'geometry.manifest'),
+    )
+    await expect(
+      available(event, {
+        ...pair,
+        projectComparison: { ...pair.projectComparison, baselineWorkspaceId: 'unknown' },
+      }),
+    ).resolves.toBe(false)
+    await expect(
+      compare(event, { ...pair, workspacePath: join(root, 'a') }),
+    ).resolves.toMatchObject({ ok: false })
+    expect(api.compareProjectLayouts).toHaveBeenCalledTimes(1)
   })
 
   it('validates Workspace creation without binding the PDK or registering the root', async () => {

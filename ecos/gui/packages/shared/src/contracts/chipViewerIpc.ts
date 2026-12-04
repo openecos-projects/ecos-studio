@@ -30,6 +30,11 @@ export interface ChipViewerCompareLayoutRequest extends ChipViewerWorkspaceReque
   step: string
   baselineStep?: string
   baselineManifest?: string
+  projectComparison?: {
+    projectRoot: string
+    baselineWorkspaceId: string
+    workspaceId: string
+  }
 }
 
 export interface ChipViewerNotifyUpdatingRequest extends ChipViewerWorkspaceRequest {

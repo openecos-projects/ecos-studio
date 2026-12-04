@@ -180,6 +180,12 @@ const desktopApi: DesktopApi = {
     set: (key, value) => invokeDesktop(desktopApiIpcChannels.settingsSet, key, value),
     delete: (key) => invokeDesktop(desktopApiIpcChannels.settingsDelete, key),
   },
+  studioMeta: {
+    read: (projectRoot) =>
+      invokeDesktop(desktopApiIpcChannels.studioMetaRead, projectRoot),
+    update: (projectRoot, patch) =>
+      invokeDesktop(desktopApiIpcChannels.studioMetaUpdate, projectRoot, patch),
+  },
   projectManifest: {
     mutate: (request: ProjectManifestMutationRequest) =>
       invokeDesktop(desktopApiIpcChannels.projectManifestMutate, request),
@@ -389,6 +395,8 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, request),
     reloadSnapshot: (request) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerReloadSnapshot, request),
+    canCompareProjectLayouts: (request) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerCanCompareProjectLayouts, request),
     compareLayout: (request) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerCompareLayout, request),
     onStateChanged: (listener) =>

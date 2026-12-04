@@ -2,16 +2,11 @@
   --project-manager-bg: color-mix(in srgb, var(--bg-secondary) 92%, var(--bg-primary));
   --project-list-bg: color-mix(in srgb, var(--bg-secondary) 82%, var(--bg-primary));
   --project-tree-bg: color-mix(in srgb, var(--bg-secondary) 70%, var(--bg-primary));
-  --success-color: #2f9f6f;
   --success-bg: color-mix(in srgb, var(--success-color) 14%, transparent);
   --info-color: var(--accent-color);
   --info-bg: color-mix(in srgb, var(--info-color) 14%, transparent);
-  --warn-color: #d99a2b;
   --warn-bg: color-mix(in srgb, var(--warn-color) 14%, transparent);
-  --danger-color: #d85d5d;
   --danger-bg: color-mix(in srgb, var(--danger-color) 14%, transparent);
-  --dialog-inline-gutter: clamp(16px, 3vw, 48px);
-  --dialog-block-gutter: clamp(16px, 4vh, 36px);
   position: relative;
   display: flex;
   align-items: center;
@@ -23,57 +18,14 @@
   isolation: isolate;
 }
 
-.manager-dialog {
+.project-hub {
   position: relative;
-  z-index: 2;
   display: flex;
   flex-direction: column;
-  width: min(1652px, calc(100% - 44px));
-  height: min(980px, calc(100% - 44px));
-  min-height: min(600px, calc(100% - var(--dialog-block-gutter)));
-  padding: 24px;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border-color) 92%, transparent);
-  border-radius: 14px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
   background: var(--bg-primary);
-  box-shadow: 0 18px 28px rgba(17, 24, 39, 0.12);
-  transition: border-radius 0.18s ease;
-}
-
-.manager-dialog.maximized {
-  width: calc(100% - 8px);
-  height: calc(100% - 8px);
-  min-height: 0;
-  border-radius: 8px;
-}
-
-.manager-window-controls {
-  position: absolute;
-  top: 24px;
-  right: 22px;
-  z-index: 4;
-  display: inline-flex;
-  gap: 6px;
-}
-
-.manager-window-button {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  color: var(--text-secondary);
-  background: transparent;
-  cursor: pointer;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease;
-}
-
-.manager-window-button:hover {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
 .manager-close {
@@ -105,10 +57,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  min-height: 44px;
-  padding: 0 156px 12px 0;
-  margin: 0 -24px 14px;
-  padding-left: 24px;
+  min-height: 54px;
+  padding: 0.65rem 1rem;
+  margin: 0;
   border-bottom: 1px solid var(--border-color);
 }
 
@@ -152,8 +103,8 @@
 
 .manager-grid {
   display: grid;
-  grid-template-columns: minmax(330px, 390px) minmax(780px, 1fr);
-  gap: 18px;
+  grid-template-columns: minmax(250px, 320px) minmax(0, 1fr);
+  gap: 0;
   min-height: 0;
   overflow: visible;
   flex: 1 1 auto;
@@ -168,9 +119,10 @@
 .manager-sidebar {
   display: flex;
   flex-direction: column;
-  padding: 18px 16px;
+  padding: 0.75rem;
   overflow: visible;
-  border: 1px solid color-mix(in srgb, var(--border-color) 88%, transparent);
+  border-inline-end: 1px solid var(--border-subtle);
+  border-radius: 0;
   background: var(--project-list-bg);
 }
 
@@ -942,8 +894,9 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  padding: 8px 4px 4px 8px;
-  overflow: hidden;
+  padding: 1rem;
+  gap: 0.75rem;
+  overflow: auto;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -973,13 +926,46 @@
   display: flex;
   min-height: 0;
   flex-direction: column;
-  flex: 1 1 auto;
-  overflow: hidden;
+  flex: 0 0 auto;
+  overflow: visible;
 }
 
 .project-analysis-shell > :last-child {
-  min-height: 0;
+  min-height: 36rem;
   flex: 1 1 auto;
+}
+
+.hub-stack {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.hub-project-title h2,
+.hub-project-title p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hub-project-title p,
+.hub-definition-list dt {
+  color: var(--text-secondary);
+}
+
+.hub-definition-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  margin: 0;
+}
+
+.hub-definition-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hub-sources {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .legend-list {
@@ -1889,17 +1875,11 @@
 
 @media (max-width: 1180px) {
   .manager-grid {
-    grid-template-columns: minmax(220px, 250px) minmax(560px, 1fr);
+    grid-template-columns: minmax(220px, 250px) minmax(0, 1fr);
   }
 }
 
 @media (max-width: 900px) {
-  .manager-dialog {
-    width: calc(100% - 18px);
-    height: calc(100% - 18px);
-    padding: 18px;
-  }
-
   .manager-grid {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(180px, 34vh) minmax(0, 1fr);
@@ -1917,9 +1897,8 @@
 }
 .project-maintenance-warning {
   align-items: center;
-  background: color-mix(in srgb, var(--warning-color, #b7791f) 12%, var(--bg-secondary));
-  border-block: 1px solid
-    color-mix(in srgb, var(--warning-color, #b7791f) 45%, transparent);
+  background: color-mix(in srgb, var(--warn-color) 12%, var(--bg-secondary));
+  border-block: 1px solid color-mix(in srgb, var(--warn-color) 45%, transparent);
   color: var(--text-primary);
   display: flex;
   font-size: 12px;
