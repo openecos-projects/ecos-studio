@@ -1,29 +1,43 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'
 import { formatParameterTitle } from './stepConfigMetadata'
 import type { DownstreamInvalidation } from './stepInvalidationPreview'
 
-defineProps<{
+const props = defineProps<{
+  inline?: boolean
   preview: DownstreamInvalidation | null
   saving?: boolean
   disabled?: boolean
 }>()
 const emit = defineEmits<{ cancel: []; save: [rerun: boolean] }>()
 const { t } = useI18n()
+const container = computed(() =>
+  props.inline
+    ? { class: 'tech-card wb-card' }
+    : {
+        visible: props.preview !== null,
+        modal: true,
+        header: t('stepConfigPreviewTitle'),
+        draggable: false,
+        closable: !props.saving,
+        closeOnEscape: !props.saving,
+        style: { width: 'min(580px, calc(100vw - 32px))' },
+        'onUpdate:visible': (visible: boolean) => {
+          if (!visible && !props.saving) emit('cancel')
+        },
+      },
+)
 </script>
 
 <template>
-  <Dialog
-    :visible="preview !== null"
-    modal
-    :header="t('stepConfigPreviewTitle')"
-    :draggable="false"
-    :closable="!saving"
-    :close-on-escape="!saving"
-    :style="{ width: 'min(580px, calc(100vw - 32px))' }"
-    @update:visible="!$event && !saving && emit('cancel')"
+  <component
+    v-if="!inline || preview"
+    :is="inline ? 'section' : Dialog"
+    v-bind="container"
   >
+    <h3 v-if="inline" class="mb-2 font-semibold">{{ t('stepConfigPreviewTitle') }}</h3>
     <div
       v-if="preview"
       class="max-h-[55vh] space-y-4 overflow-auto text-xs text-(--text-primary)"
@@ -110,5 +124,5 @@ const { t } = useI18n()
         }}
       </button>
     </div>
-  </Dialog>
+  </component>
 </template>

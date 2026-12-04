@@ -8,7 +8,7 @@
 import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
 import FlowLogPanel from './FlowLogPanel.vue'
 
-const props = defineProps<FlowLogViewProps>()
+const props = defineProps<FlowLogViewProps & { inline?: boolean }>()
 </script>
 
 <style scoped>

@@ -1,5 +1,9 @@
 <template>
-  <section class="workspace-flow-dashboard" aria-label="Flow diagram">
+  <section
+    class="flow-diagram"
+    :class="{ 'workspace-flow-dashboard': !inlineDetails }"
+    aria-label="Flow diagram"
+  >
     <FlowDiagramToolbar
       :zoom="zoom"
       :minimum-zoom="minimumZoom"
@@ -98,6 +102,8 @@
               v-for="node in positionedSteps"
               :key="node.step.id"
               :step="node.step"
+              :inline-details="inlineDetails"
+              @details="emit('details', $event)"
               :configurable="canConfigure(node.step.path)"
               class="positioned-step"
               :style="{ left: `${node.x}px`, top: `${node.y}px` }"
@@ -107,13 +113,15 @@
               @log="openDetails('log', $event)"
               :has-next-step="nextForkSteps.has(node.step.id)"
               @layout="openLayout"
-              @configure="openStepConfigDialog(configurableFlowStep($event.path))"
+              @configure="configure($event)"
               @fork="emit('fork', $event, nextForkSteps.get($event.id) ?? '')"
             />
             <FlowSignoffCard
               v-if="signoffPosition"
               class="positioned-step"
               :style="{ left: `${signoffPosition.x}px`, top: `${signoffPosition.y}px` }"
+              :inline-review="inlineDetails"
+              @review="emit('signoff')"
               :eligible="checksPassed && steps[steps.length - 1]?.status === 'succeeded'"
             />
           </div>
@@ -140,6 +148,7 @@
       @close="closeDetails"
     />
     <Dialog
+      v-if="!inlineDetails"
       :visible="Boolean(selectedStep && detailKind === 'run')"
       modal
       :header="`Run ${selectedStep?.label ?? 'step'}`"
@@ -206,11 +215,19 @@ import { useFlowDiagramPan } from './useFlowDiagramPan'
 import { FLOW_ZOOM, useCenteredFlowViewport } from './useCenteredFlowViewport'
 import { FLOW_CARD, flowGraphLayout } from './flowGraphLayout'
 
-defineProps<{ liveLogOpen?: boolean; log: FlowLogViewProps }>()
+const props = defineProps<{
+  liveLogOpen?: boolean
+  log: FlowLogViewProps
+  inlineDetails?: boolean
+  snapshots?: HomeLayoutThumbnail[]
+}>()
 const emit = defineEmits<{
   layout: [thumbnail: HomeLayoutThumbnail]
   fork: [step: DashboardFlowStep, nextStep: string]
   'toggle-log': []
+  details: [step: DashboardFlowStep]
+  configure: [step: DashboardFlowStep]
+  signoff: []
 }>()
 const { t } = useI18n()
 const { projectedSteps, dynamicFlowStages, isLoading, error } = useBackendFlowStages()
@@ -219,7 +236,10 @@ function canConfigure(path: string): boolean {
   const step = configurableFlowStep(path)
   return configurableSteps.value.some((entry) => entry.step === step)
 }
-const { layoutThumbnails } = useHomeSnapshots()
+const snapshots = props.snapshots === undefined ? useHomeSnapshots() : undefined
+const layoutThumbnails = computed(
+  () => props.snapshots ?? snapshots?.layoutThumbnails.value ?? [],
+)
 const session = useBackendWorkspaceSession()
 const arrowId = `flow-arrow-${useId()}`
 const zoom = ref(0.75)
@@ -292,8 +312,16 @@ function edgePath(edge: FlowEdge): string {
   return flowEdgePath(from, to, edge.route, layout.value.collectorY, heading)
 }
 function openDetails(kind: typeof detailKind.value, step: DashboardFlowStep): void {
+  if (props.inlineDetails) {
+    emit('details', step)
+    return
+  }
   selectedId.value = step.id
   detailKind.value = kind
+}
+function configure(step: DashboardFlowStep): void {
+  if (props.inlineDetails) emit('configure', step)
+  else openStepConfigDialog(configurableFlowStep(step.path))
 }
 function closeDetails(): void {
   selectedId.value = null
@@ -374,7 +402,7 @@ watch(selectedStep, (step) => {
 </script>
 
 <style scoped>
-.workspace-flow-dashboard {
+.flow-diagram {
   container-type: inline-size;
   display: flex;
   flex-direction: column;

@@ -48,55 +48,56 @@
       </button>
     </div>
 
-    <Dialog
-      :visible="issuesVisible"
-      modal
-      maximizable
-      class="sta-issues-dialog workspace-report-dialog"
-      header="STA timing issues"
-      :style="{ width: 'min(1080px, calc(100vw - 40px))' }"
-      :content-style="{ height: 'min(72vh, 680px)', overflow: 'auto' }"
-      :draggable="false"
-      @update:visible="closeIssues"
-    >
-      <div v-if="issuesState.status === 'loading'" class="sta-issues-state">
-        <i class="ri-loader-4-line spin" aria-hidden="true" />
-        <span>Loading the full timing issue list</span>
-      </div>
-      <div
-        v-else-if="issuesState.status === 'unavailable'"
-        class="sta-issues-state is-error"
-      >
-        <i class="ri-error-warning-line" aria-hidden="true" />
-        <span>{{ staTimingIssuesLabel(issuesState.code) }}</span>
-      </div>
-      <template v-else-if="issuesState.status === 'ready'">
-        <p v-if="issuesState.missingCorners.length" class="sta-issues-missing">
+    <template v-if="issuesVisible">
+      <component :is="inline ? 'section' : Dialog" v-bind="issuesContainer">
+        <button
+          v-if="inline"
+          type="button"
+          class="sta-full-list-button"
+          @click="closeIssues"
+        >
+          {{ t('cancel') }}
+        </button>
+        <div v-if="issuesState.status === 'loading'" class="sta-issues-state">
+          <i class="ri-loader-4-line spin" aria-hidden="true" />
+          <span>Loading the full timing issue list</span>
+        </div>
+        <div
+          v-else-if="issuesState.status === 'unavailable'"
+          class="sta-issues-state is-error"
+        >
           <i class="ri-error-warning-line" aria-hidden="true" />
-          <span
-            >No committed timing paths for
-            {{ issuesState.missingCorners.join(', ') }}.</span
-          >
-        </p>
-        <p v-if="!issuesState.issues.length" class="sta-issues-state" role="status">
-          <i class="ri-checkbox-circle-line" aria-hidden="true" />
-          No timing issues were reported in this STA analysis. Corner timing paths are
-          available separately in the main Timing panel.
-        </p>
-        <TimingCriticalPaths
-          v-else
-          :critical-paths="fullIssuesModel"
-          :workspace-path="workspacePath"
-          :focus-path="workspacePath ? focusTimingPath : undefined"
-        />
-      </template>
-    </Dialog>
+          <span>{{ staTimingIssuesLabel(issuesState.code) }}</span>
+        </div>
+        <template v-else-if="issuesState.status === 'ready'">
+          <p v-if="issuesState.missingCorners.length" class="sta-issues-missing">
+            <i class="ri-error-warning-line" aria-hidden="true" />
+            <span
+              >No committed timing paths for
+              {{ issuesState.missingCorners.join(', ') }}.</span
+            >
+          </p>
+          <p v-if="!issuesState.issues.length" class="sta-issues-state" role="status">
+            <i class="ri-checkbox-circle-line" aria-hidden="true" />
+            No timing issues were reported in this STA analysis. Corner timing paths are
+            available separately in the main Timing panel.
+          </p>
+          <TimingCriticalPaths
+            v-else
+            :critical-paths="fullIssuesModel"
+            :workspace-path="workspacePath"
+            :focus-path="workspacePath ? focusTimingPath : undefined"
+          />
+        </template>
+      </component>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import Dialog from 'primevue/dialog'
+import { useI18n } from '@/i18n'
 import type { WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
 import TimingAnalysisPanel from '../step-insights/TimingAnalysisPanel.vue'
 import TimingCriticalPaths from '../step-insights/TimingCriticalPaths.vue'
@@ -114,6 +115,7 @@ import type {
 } from './flowInsightsData'
 
 const props = defineProps<{
+  inline?: boolean
   model: StaOverviewModel | null
   workspacePath?: string
   criticalPaths?: StaCriticalPathsModel | null
@@ -123,6 +125,23 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ 'chip-viewer-error': [] }>()
+const { t } = useI18n()
+const issuesContainer = computed(() =>
+  props.inline
+    ? { class: 'sta-issues-inline' }
+    : {
+        visible: true,
+        modal: true,
+        maximizable: true,
+        draggable: false,
+        class: 'sta-issues-dialog workspace-report-dialog',
+        header: 'STA timing issues',
+        style: { width: 'min(1080px, calc(100vw - 40px))' },
+        contentStyle: { height: 'min(72vh, 680px)', overflow: 'auto' },
+        'onUpdate:visible': closeIssues,
+      },
+)
+defineExpose({ focusTimingPath })
 
 async function focusTimingPath(path: StaCriticalPath): Promise<void> {
   const workspacePath = props.workspacePath

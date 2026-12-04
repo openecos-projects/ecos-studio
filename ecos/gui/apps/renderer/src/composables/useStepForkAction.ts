@@ -22,6 +22,7 @@ import {
   missingWorkspaceBranchArtifacts,
 } from '@/utils/workspaceBranchWizardRequest'
 import { requestWorkspaceWizard } from '@/utils/workspaceNavigation'
+import type { WorkspaceParameters } from '@/types'
 import { useWorkspace } from './useWorkspace'
 
 const forkStages = [
@@ -70,7 +71,11 @@ export function useStepForkAction() {
   const { t } = useI18n()
   let pending = false
 
-  async function forkFromStep(step: DashboardFlowStep, nextStep: string): Promise<void> {
+  async function forkFromStep(
+    step: DashboardFlowStep,
+    nextStep: string,
+    parameters?: Partial<WorkspaceParameters>,
+  ): Promise<void> {
     if (
       pending ||
       !isValidForkEntryStep(nextStep) ||
@@ -167,9 +172,10 @@ export function useStepForkAction() {
         },
         nextWorkspaceId(project, occupied),
       )
-      requestWorkspaceWizard({
-        initialConfig: buildWorkspaceBranchWizardRequest(project, draft),
-      })
+      const initialConfig = buildWorkspaceBranchWizardRequest(project, draft)
+      if (parameters && initialConfig.parameters)
+        Object.assign(initialConfig.parameters, parameters)
+      requestWorkspaceWizard({ initialConfig })
     } catch (error) {
       if (current()) warn(error instanceof Error ? error.message : String(error))
     } finally {

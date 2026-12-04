@@ -1,0 +1,111 @@
+.wb-stack {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+.wb-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+.wb-card {
+  padding: 12px;
+  min-width: 0;
+}
+.wb-card h2,
+.wb-card h3 {
+  font-weight: 650;
+}
+.wb-muted {
+  color: var(--text-secondary);
+}
+.wb-good {
+  color: var(--success-color);
+}
+.wb-bad {
+  color: var(--error-color);
+}
+.wb-warn {
+  color: var(--warning-color);
+}
+.wb-button,
+.wb-input {
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  padding: 5px 9px;
+  font-size: 12px;
+  min-height: 29px;
+}
+.wb-button {
+  cursor: pointer;
+}
+.wb-button:hover:not(:disabled),
+.wb-button[aria-pressed='true'],
+.wb-button[aria-current='page'] {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+}
+.wb-button:focus-visible,
+.wb-input:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+.wb-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wb-primary {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--accent-text);
+}
+.wb-button.wb-primary:hover:not(:disabled) {
+  color: var(--accent-text);
+  filter: brightness(1.1);
+}
+.wb-pill {
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.wb-table-wrap {
+  overflow: auto;
+}
+.wb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.wb-table th,
+.wb-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: start;
+}
+.wb-table th {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.wb-log {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-primary);
+}
+.wb-dialog {
+  width: min(620px, calc(100vw - 28px));
+}
+.wb-divider {
+  border-block-end: 1px solid var(--border-color);
+}
