@@ -15,6 +15,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { QuickStartProjectStorage } from '../services/quickStartProjectStorage'
+import { StudioStorageService } from '../services/studioStorageService'
 import { studioMetaService } from '../services/studioMetaService'
 import type { ProjectInitializer } from '../services/projectManifestService'
 import {
@@ -490,6 +491,7 @@ export interface DesktopBridgeServices {
     resolveStepInfo(request: WorkspaceStepInfoRequest): Promise<WorkspaceStepInfoResult>
   }
   resourceManagerService: {
+    getStorageRoots?(): readonly string[]
     getMirrorPreference(): Promise<ResourceMirrorMode>
     setMirrorPreference(mode: ResourceMirrorMode): Promise<ResourceMirrorMode>
     listResources(): Promise<ResourceList>
@@ -2066,6 +2068,19 @@ export function registerIpc(
   handle(desktopApiIpcChannels.settingsDelete, async (_event, key) => {
     await services.settingsStore.delete(key as string)
   })
+
+  const studioStorage = new StudioStorageService({
+    resourceRoots: services.resourceManagerService.getStorageRoots?.(),
+    requireProjectManifest: true,
+    openPath: (path) => shell.openPath(path),
+    showItemInFolder: (path) => shell.showItemInFolder(path),
+  })
+  handle(desktopApiIpcChannels.studioStorageInspect, (event, projectRoots) =>
+    studioStorage.inspect(projectRoots, event.sender),
+  )
+  handle(desktopApiIpcChannels.studioStorageOpenInFolder, (event, path) =>
+    studioStorage.openInFolder(path, event.sender),
+  )
 
   async function requireStudioProject(projectRoot: unknown): Promise<string> {
     const root = await studioMetaService.resolveProjectDirectory(projectRoot)

@@ -180,6 +180,12 @@ const desktopApi: DesktopApi = {
     set: (key, value) => invokeDesktop(desktopApiIpcChannels.settingsSet, key, value),
     delete: (key) => invokeDesktop(desktopApiIpcChannels.settingsDelete, key),
   },
+  studioStorage: {
+    inspect: (roots) =>
+      invokeDesktop(desktopApiIpcChannels.studioStorageInspect, [...roots]),
+    openInFolder: (path) =>
+      invokeDesktop(desktopApiIpcChannels.studioStorageOpenInFolder, path),
+  },
   studioMeta: {
     read: (projectRoot) =>
       invokeDesktop(desktopApiIpcChannels.studioMetaRead, projectRoot),

@@ -27,6 +27,8 @@ export const desktopApiIpcChannels = {
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   settingsDelete: 'settings:delete',
+  studioStorageInspect: 'studio-storage:inspect',
+  studioStorageOpenInFolder: 'studio-storage:open-in-folder',
   studioMetaRead: 'studio-meta:read',
   studioMetaUpdate: 'studio-meta:update',
   projectManifestMutate: 'project-manifest:mutate',

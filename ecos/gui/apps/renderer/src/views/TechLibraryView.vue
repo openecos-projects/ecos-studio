@@ -283,7 +283,10 @@ onMounted(() => {
     <header class="tech-topbar">
       <div class="title-block">
         <h1>Tech Library</h1>
-        <div class="source-pill" :title="techData?.summary.packageRoot || ''">
+        <div
+          class="source-pill font-mono-tech tabular-nums"
+          :title="techData?.summary.packageRoot || ''"
+        >
           <i class="ri-database-2-line"></i>
           <span>{{ techData ? sourceLabel : 'Workspace tech package' }}</span>
         </div>
@@ -312,7 +315,10 @@ onMounted(() => {
             <i :class="section.icon"></i>
             <span>{{ section.label }}</span>
           </span>
-          <span v-if="sectionCount(section.id) !== null" class="count-badge">
+          <span
+            v-if="sectionCount(section.id) !== null"
+            class="count-badge font-mono-tech tabular-nums"
+          >
             {{ sectionCount(section.id) }}
           </span>
         </button>
@@ -322,31 +328,41 @@ onMounted(() => {
         <div class="summary-bar">
           <div class="summary-source">
             <span class="summary-label">PDK</span>
-            <strong>{{ techData.summary.pdk || 'Unknown' }}</strong>
+            <strong class="font-mono-tech tabular-nums">{{
+              techData.summary.pdk || 'Unknown'
+            }}</strong>
             <span>{{ techData.summary.design || 'Unknown design' }}</span>
           </div>
           <div class="summary-metrics" aria-label="Tech resource counts">
             <div>
               <span>Layers</span>
-              <strong>{{ techData.summary.layerCount }}</strong>
+              <strong class="font-mono-tech tabular-nums">{{
+                techData.summary.layerCount
+              }}</strong>
             </div>
             <div>
               <span>Sites</span>
-              <strong>{{ techData.summary.siteCount }}</strong>
+              <strong class="font-mono-tech tabular-nums">{{
+                techData.summary.siteCount
+              }}</strong>
             </div>
             <div>
               <span>Vias</span>
-              <strong>{{ techData.summary.viaCount }}</strong>
+              <strong class="font-mono-tech tabular-nums">{{
+                techData.summary.viaCount
+              }}</strong>
             </div>
             <div>
               <span>Cells</span>
-              <strong>{{ techData.summary.cellMasterCount }}</strong>
+              <strong class="font-mono-tech tabular-nums">{{
+                techData.summary.cellMasterCount
+              }}</strong>
             </div>
           </div>
         </div>
 
         <div v-if="activeSection === 'overview'" class="overview-panel">
-          <section class="package-summary">
+          <section class="package-summary tech-card">
             <div class="panel-heading">
               <i class="ri-file-list-3-line"></i>
               <div>
@@ -362,7 +378,7 @@ onMounted(() => {
             </dl>
           </section>
 
-          <section class="resource-summary" aria-label="Tech Library resources">
+          <section class="resource-summary tech-card" aria-label="Tech Library resources">
             <div class="resource-summary-header">
               <span>Resources</span>
               <strong>4 groups</strong>
@@ -378,7 +394,9 @@ onMounted(() => {
                 <i :class="section.icon"></i>
                 <span>{{ section.label }}</span>
               </span>
-              <strong>{{ sectionCount(section.id) }}</strong>
+              <strong class="font-mono-tech tabular-nums">{{
+                sectionCount(section.id)
+              }}</strong>
               <i class="ri-arrow-right-s-line"></i>
             </button>
           </section>
@@ -399,7 +417,11 @@ onMounted(() => {
             </label>
           </div>
 
-          <div class="data-table" role="grid" :aria-label="activeSectionConfig.label">
+          <div
+            class="data-table tech-card"
+            role="grid"
+            :aria-label="activeSectionConfig.label"
+          >
             <div class="data-table-header" role="row">
               <span v-for="column in tableHeader" :key="column" role="columnheader">{{
                 column
@@ -419,7 +441,13 @@ onMounted(() => {
                 <span
                   v-for="(cell, index) in rowCells(row)"
                   :key="`${index}-${cell}`"
-                  :class="index === 0 ? 'row-id' : index === 1 ? 'row-name' : 'row-meta'"
+                  :class="
+                    index === 0
+                      ? 'row-id font-mono-tech tabular-nums'
+                      : index === 1
+                        ? 'row-name'
+                        : 'row-meta font-mono-tech tabular-nums'
+                  "
                   role="gridcell"
                 >
                   {{ cell }}
@@ -442,13 +470,13 @@ onMounted(() => {
         class="tech-inspector"
         :class="{ fieldsOnly: !hasPreview }"
       >
-        <section v-if="hasPreview" class="preview-panel">
+        <section v-if="hasPreview" class="preview-panel tech-card">
           <div class="inspector-heading">
             <div>
               <span>Preview</span>
               <strong>{{ selected ? itemName(selected) : 'No selection' }}</strong>
             </div>
-            <span class="mode-chip">{{ previewMode }}</span>
+            <span class="mode-chip font-mono-tech tabular-nums">{{ previewMode }}</span>
           </div>
           <TechPreviewCanvas
             :mode="previewMode"
@@ -458,7 +486,7 @@ onMounted(() => {
           />
         </section>
 
-        <section class="inspector-fields">
+        <section class="inspector-fields tech-card">
           <div class="inspector-heading">
             <div>
               <span>Inspector</span>
@@ -508,8 +536,8 @@ onMounted(() => {
   gap: 16px;
   min-height: 62px;
   padding: 12px 18px;
-  border-bottom: 1px solid var(--border-color);
-  background: color-mix(in srgb, var(--bg-primary) 88%, var(--bg-secondary));
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
 }
 
 .title-block {
@@ -538,7 +566,7 @@ h2 {
 .source-pill,
 .reload-button,
 .mode-chip {
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
 }
@@ -580,7 +608,7 @@ h2 {
   gap: 8px;
   height: 34px;
   padding: 0 12px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   cursor: pointer;
 }
@@ -625,7 +653,7 @@ h2 {
   flex-direction: column;
   gap: 6px;
   padding: 12px;
-  border-right: 1px solid var(--border-color);
+  border-right: 1px solid var(--border-subtle);
   background: var(--bg-sidebar);
 }
 
@@ -699,7 +727,7 @@ h2 {
   display: grid;
   grid-template-columns: minmax(210px, 0.95fr) minmax(320px, 1.55fr);
   min-height: 72px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-secondary);
 }
 
@@ -708,7 +736,7 @@ h2 {
   align-content: center;
   gap: 2px;
   padding: 12px 16px;
-  border-right: 1px solid var(--border-color);
+  border-right: 1px solid var(--border-subtle);
 }
 
 .summary-label,
@@ -768,9 +796,8 @@ dt {
 .package-summary,
 .inspector-fields,
 .preview-panel {
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
 }
 
 .package-summary {
@@ -836,9 +863,8 @@ dd {
   display: grid;
   align-content: start;
   overflow: hidden;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
 }
 
 .resource-summary-header,
@@ -852,7 +878,7 @@ dd {
 .resource-summary-header {
   min-height: 40px;
   padding: 0 14px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .resource-summary-header span {
@@ -885,7 +911,7 @@ dd {
 }
 
 .resource-row:hover {
-  background: color-mix(in srgb, var(--accent-color) 7%, transparent);
+  background: var(--accent-soft);
 }
 
 .resource-name {
@@ -927,7 +953,7 @@ dd {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 14px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .section-title {
@@ -954,7 +980,7 @@ dd {
   width: min(300px, 48%);
   height: 34px;
   padding: 0 10px;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
@@ -997,7 +1023,7 @@ dd {
 .data-table-header {
   min-height: 32px;
   padding: 0 14px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-subtle);
   background: color-mix(in srgb, var(--bg-secondary) 82%, var(--bg-primary));
   color: var(--text-secondary);
   font-size: 10px;
@@ -1026,11 +1052,11 @@ dd {
 }
 
 .data-row:hover {
-  background: color-mix(in srgb, var(--accent-color) 7%, transparent);
+  background: var(--accent-soft);
 }
 
 .data-row.selected {
-  background: color-mix(in srgb, var(--accent-color) 11%, transparent);
+  background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px
     color-mix(in srgb, var(--accent-color) 44%, var(--border-color));
 }
@@ -1075,8 +1101,8 @@ dd {
   gap: 12px;
   overflow: auto;
   padding: 12px;
-  border-left: 1px solid var(--border-color);
-  background: color-mix(in srgb, var(--bg-primary) 88%, var(--bg-secondary));
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
 }
 
 .tech-inspector.fieldsOnly {
@@ -1179,7 +1205,7 @@ dd {
   .tech-inspector {
     grid-column: 2;
     flex-direction: row;
-    border-top: 1px solid var(--border-color);
+    border-top: 1px solid var(--border-subtle);
     border-left: 0;
   }
 
@@ -1223,7 +1249,7 @@ dd {
     flex-direction: row;
     overflow-x: auto;
     border-right: 0;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .nav-item {
