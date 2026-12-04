@@ -53,14 +53,15 @@ describeReal('ECC CLI runtime real integration', () => {
         pdkRoot,
         rtl,
       )
+      request.workspaceSpec.parameters = { 'design.frequency_mhz': 50 }
       const before = await treeContents(projectRoot)
 
       const result = await service.validateWorkspaceCreate(request)
+      expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([])
       expect(result).toMatchObject({
         availability: 'checked',
         plan: { steps: ['synthesis'] },
       })
-      expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([])
 
       const invalid = await service.validateWorkspaceCreate({
         ...request,
@@ -100,11 +101,11 @@ describeReal('ECC CLI runtime real integration', () => {
         projectRoot: newProjectRoot,
         targetDirectory: join(newProjectRoot, 'ws_0001'),
       })
+      expect(newProject.issues.filter((issue) => issue.severity === 'error')).toEqual([])
       expect(newProject).toMatchObject({
         availability: 'checked',
         plan: { steps: ['synthesis'] },
       })
-      expect(newProject.issues.filter((issue) => issue.severity === 'error')).toEqual([])
       await expect(access(newProjectRoot)).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await createCheckCopies()).toEqual(copiesBefore)
     } finally {

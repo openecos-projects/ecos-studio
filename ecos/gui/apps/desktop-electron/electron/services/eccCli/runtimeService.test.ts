@@ -344,6 +344,28 @@ describe('ECC CLI workspace command planning', () => {
     expect(workspaceCreateCommands(input, '/projects/demo')).toHaveLength(2)
   })
 
+  it('keeps the Project frequency and other Workspace parameters with explicit timing', () => {
+    const input = request({ projectMode: 'select' })
+    const [apply, create] = workspaceCreateCommands(input, '/projects/demo', {
+      existingProjectTiming: 'placeholder',
+    })
+    expect(apply).toContain('design.sdc=/inputs/design.sdc')
+    expect(apply).toContain('design.frequency_mhz=500')
+    expect(apply).not.toContain('--unset')
+    expect(create).toContain('place.density=0.63')
+    expect(create).not.toContain('design.frequency_mhz=500')
+  })
+
+  it('uses the new Project defaults when called without timing options', () => {
+    const input = request()
+    input.workspaceBindings.inputs = {}
+    expect(projectSettingsArgs(input)).toContain('--unset')
+    expect(projectSettingsArgs(input)).toContain('design.sdc')
+    expect(workspaceCreateCommands(input, '/projects/demo')[1]).toContain(
+      'design.frequency_mhz=500',
+    )
+  })
+
   it('derives without applying Project settings or creating a blank Workspace', () => {
     const input = request({
       deriveFrom: { sourceStep: 'placement', workspaceId: 'ws_source' },
