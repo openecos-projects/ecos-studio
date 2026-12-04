@@ -10,6 +10,7 @@ export function useCenteredFlowViewport(
   zoom: Ref<number>,
   workspaceKey: Readonly<Ref<unknown>>,
   contentReady?: Readonly<Ref<boolean>>,
+  fitPadding = FIT_PADDING,
 ) {
   const autoFitReady = contentReady ?? ref(false)
   const minimumZoom = ref<number>(FLOW_ZOOM.min)
@@ -61,8 +62,8 @@ export function useCenteredFlowViewport(
     const element = viewport.value
     if (!element) return false
     measure(element, false)
-    const availableWidth = element.clientWidth - FIT_PADDING * 2
-    const availableHeight = element.clientHeight - FIT_PADDING * 2
+    const availableWidth = element.clientWidth - fitPadding * 2
+    const availableHeight = element.clientHeight - fitPadding * 2
     if (
       availableWidth <= 0 ||
       availableHeight <= 0 ||

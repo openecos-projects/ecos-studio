@@ -63,6 +63,7 @@ const navigationCommands = [
 ] as const
 
 const toolCommands = [
+  ['storage', 'shellLocalStorage', 'ri-hard-drive-2-line', 'disk space cache cleanup'],
   ['doctor', 'shellRunDoctor', 'ri-stethoscope-line', 'diagnostics check environment'],
   ['terminal', 'shellToggleTerminal', 'ri-terminal-box-line', 'console shell', 'Ctrl+`'],
   ['shortcuts', 'shellShowShortcuts', 'ri-keyboard-line', 'key bindings help', '?'],

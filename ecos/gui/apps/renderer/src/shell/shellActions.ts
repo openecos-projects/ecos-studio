@@ -3,6 +3,7 @@ import type { InjectionKey } from 'vue'
 export interface ShellActions {
   openCommandPalette: () => void
   openDoctor: () => void
+  openStorage: () => void
   openShortcuts: () => void
   openNewBackendWizard: () => void
   toggleTerminal: () => void

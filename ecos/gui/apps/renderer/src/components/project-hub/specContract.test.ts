@@ -6,6 +6,16 @@ const record = (metricName: string, value: number) =>
   ({ metricName, value }) as ProjectQorMetricRecord
 
 describe('Design Spec', () => {
+  it.each([0, -1])('treats a die area of %s as pending', (dieAreaUm2) => {
+    const score = evaluateDesignSpec({ maxDieAreaUm2: 12000 }, { dieAreaUm2 })
+    expect(score.overall).toBe('pending')
+    expect(score.items[0]).toMatchObject({
+      status: 'pending',
+      actualText: '—',
+      deltaText: '',
+    })
+  })
+
   it('reports unset, pending, pass and gap with zero targets intact', () => {
     expect(evaluateDesignSpec({ notes: 'draft' }, {}).overall).toBe('unset')
     expect(evaluateDesignSpec({ maxDrcCount: 0 }, { drcCount: NaN }).overall).toBe(

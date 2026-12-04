@@ -47,7 +47,6 @@ function mountHome() {
   const shell = {
     openDoctor: vi.fn(),
     openNewBackendWizard: vi.fn(),
-    openCommandPalette: vi.fn(),
   }
   const pinia = createPinia()
   const wrapper = mount(ECOSView, {
@@ -156,12 +155,14 @@ describe('ECOSView', () => {
 
   it('connects the global shell actions from the dashboard', async () => {
     const wrapper = mountHome()
-    await wrapper.get('header button').trigger('click')
-    await wrapper.get('header button:last-child').trigger('click')
+    expect(wrapper.get('header.dashboard-heading-row').find('button').exists()).toBe(
+      false,
+    )
+    expect(wrapper.text()).not.toContain('Command Palette')
+    await wrapper.get('.dashboard-hero .dashboard-button--primary').trigger('click')
     const strip = wrapper.get('section[aria-labelledby="environment-readiness-heading"]')
     await strip.get('button:last-child').trigger('click')
     expect(wrapper.shell.openNewBackendWizard).toHaveBeenCalledOnce()
-    expect(wrapper.shell.openCommandPalette).toHaveBeenCalledOnce()
     expect(wrapper.shell.openDoctor).toHaveBeenCalledOnce()
   })
 

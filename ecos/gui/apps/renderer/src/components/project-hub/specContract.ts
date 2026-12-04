@@ -97,6 +97,10 @@ export function finiteMetric(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+export function positiveDieArea(value: unknown): number | null {
+  return finiteMetric(value) && value > 0 ? value : null
+}
+
 export function metricText(value: number, unit = ''): string {
   return `${Number(value.toPrecision(5))}${unit ? ` ${unit}` : ''}`
 }
@@ -114,7 +118,12 @@ export function evaluateDesignSpec(
       const expected = targets?.[target]
       if (!finiteMetric(expected)) return []
       const candidate = metrics?.[metric]
-      const actual = finiteMetric(candidate) ? candidate : null
+      const actual =
+        metric === 'dieAreaUm2'
+          ? positiveDieArea(candidate)
+          : finiteMetric(candidate)
+            ? candidate
+            : null
       const margin = actual === null ? null : (actual - expected) * direction
       const status = margin === null ? 'pending' : margin >= 0 ? 'pass' : 'fail'
       return [
@@ -173,7 +182,7 @@ export function extractSpecMetricsFromComparison(
         : extreme('min', 'achieved_frequency_mhz', 'fmax_mhz'),
     setupWnsNs,
     holdWnsNs: extreme('min', 'sta_hold_wns', 'hold_wns'),
-    dieAreaUm2: values(['die_area']).find((value) => value > 0),
+    dieAreaUm2: positiveDieArea(values(['die_area']).find((value) => value > 0)),
     drcCount: extreme('max', 'drc_count'),
     powerMw: powerMw ?? (powerUw === undefined ? undefined : powerUw / 1000),
     irDropMv: extreme('max', 'emir_ir_drop', 'ir_drop_mv', 'emir_ir_drop_mv'),

@@ -50,8 +50,8 @@
               left: `${canvasOffset.x}px`,
               top: `${canvasOffset.y}px`,
               transform: `scale(${zoom})`,
-              '--flow-step-width': `${FLOW_CARD.width}px`,
-              '--flow-step-height': `${FLOW_CARD.height}px`,
+              '--flow-step-width': `${layout.card.width}px`,
+              '--flow-step-height': `${layout.card.height}px`,
             }"
           >
             <div
@@ -213,7 +213,7 @@ import StepLogDialog from './StepLogDialog.vue'
 import FlowSignoffCard from './FlowSignoffCard.vue'
 import { useFlowDiagramPan } from './useFlowDiagramPan'
 import { FLOW_ZOOM, useCenteredFlowViewport } from './useCenteredFlowViewport'
-import { FLOW_CARD, flowGraphLayout } from './flowGraphLayout'
+import { flowGraphLayout } from './flowGraphLayout'
 
 const props = defineProps<{
   liveLogOpen?: boolean
@@ -268,7 +268,7 @@ const topology = computed(() =>
   withSignoffMilestone(buildFlowTopology(steps.value), steps.value),
 )
 const nextForkSteps = computed(() => nextForkTargets(steps.value))
-const layout = computed(() => flowGraphLayout(topology.value))
+const layout = computed(() => flowGraphLayout(topology.value, props.inlineDetails))
 const positions = computed(() => layout.value.positions)
 const signoffPosition = computed(() => positions.value.get(SIGNOFF_MILESTONE_ID))
 const positionedSteps = computed(() =>
@@ -287,6 +287,7 @@ const { surfaceSize, canvasOffset, minimumZoom, fitToViewport, markUserZoomed } 
     zoom,
     computed(() => session.workspaceContextId),
     flowContentReady,
+    props.inlineDetails ? 12 : undefined,
   )
 const selectedStep = computed(
   () => steps.value.find((step) => step.id === selectedId.value) ?? null,
@@ -309,7 +310,14 @@ function edgePath(edge: FlowEdge): string {
   const from = positions.value.get(edge.from)!
   const to = positions.value.get(edge.to)!
   const heading = layout.value.lanes.find((lane) => lane.rowTop === to.y)?.heading
-  return flowEdgePath(from, to, edge.route, layout.value.collectorY, heading)
+  return flowEdgePath(
+    from,
+    to,
+    edge.route,
+    layout.value.collectorY,
+    heading,
+    layout.value.card,
+  )
 }
 function openDetails(kind: typeof detailKind.value, step: DashboardFlowStep): void {
   if (props.inlineDetails) {

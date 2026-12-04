@@ -60,8 +60,8 @@
   cursor: default;
 }
 .wb-primary {
-  background: var(--accent-solid);
-  border-color: var(--accent-solid);
+  background: var(--accent-color);
+  border-color: var(--accent-color);
   color: var(--accent-text);
 }
 .wb-button.wb-primary:hover:not(:disabled) {

@@ -242,6 +242,20 @@ it('opens a failing spec criterion inline and compares the managed workspace wit
   })
   const { wrapper, router } = await render()
   try {
+    const spec = wrapper.get('.spec-summary')
+    expect(spec.get('.spec-target').text()).toBe('Setup ≥ 0 ns')
+    expect(spec.get('.spec-metric').text()).toContain('(-0.2 ns)')
+    expect(wrapper.find('.hub-table').exists()).toBe(false)
+    await spec
+      .findAll('button')
+      .find((button) => button.text() === 'Expand')!
+      .trigger('click')
+    expect(wrapper.get('.hub-table').text()).toContain('Setup WNS')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Collapse')!
+      .trigger('click')
+    expect(wrapper.find('.hub-table').exists()).toBe(false)
     await wrapper
       .findAll('button')
       .find((item) => item.text() === 'Inspect timing')!
@@ -292,6 +306,45 @@ it('persists a workspace pin through studio metadata', async () => {
       workspaceAnnotations: { ws_0001: expect.objectContaining({ pinned: true }) },
     })
     expect(pin.attributes('aria-pressed')).toBe('true')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('keeps workspace annotation edits in a draft until Save', async () => {
+  resolution.value = { projectRoot: '/projects/demo' }
+  vi.mocked(studioMetaApi.read).mockResolvedValue(createEmptyStudioMeta())
+  vi.mocked(studioMetaApi.update).mockImplementation(async (_, patch) => ({
+    ...createEmptyStudioMeta(),
+    ...patch,
+  }))
+  const { wrapper } = await render()
+  try {
+    const annotation = wrapper.get('.annotation-compact')
+    const action = (label: string) =>
+      annotation.findAll('button').find((button) => button.text() === label)!
+    expect(annotation.text()).toContain('Add workspace note…')
+    expect(annotation.find('textarea').exists()).toBe(false)
+    await action('Edit').trigger('click')
+    await annotation.get('textarea').setValue('Discard this')
+    await annotation.get('input').setValue('temporary')
+    await annotation.get('form').trigger('submit')
+    await action('Cancel').trigger('click')
+    expect(studioMetaApi.update).not.toHaveBeenCalled()
+    expect(annotation.find('textarea').exists()).toBe(false)
+
+    await action('Edit').trigger('click')
+    await annotation.get('input').setValue('baseline')
+    await annotation.get('textarea').setValue('Initial run')
+    await action('Save').trigger('click')
+    await flushPromises()
+    expect(studioMetaApi.update).toHaveBeenCalledWith('/projects/demo', {
+      workspaceAnnotations: {
+        ws_0001: expect.objectContaining({ tags: ['baseline'], note: 'Initial run' }),
+      },
+    })
+    expect(annotation.get('.annotation-preview').text()).toBe('Initial run')
+    expect(annotation.find('textarea').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }

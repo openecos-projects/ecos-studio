@@ -55,7 +55,7 @@
               <div class="relative">
                 <button
                   type="button"
-                  class="inline-flex items-center gap-2 rounded-xl bg-(--accent-color) px-6 py-2.5 font-medium text-white hover:opacity-90"
+                  class="inline-flex items-center gap-2 rounded-xl bg-(--accent-color) px-6 py-2.5 font-medium text-(--accent-text) hover:opacity-90"
                   @click="toggleBrowseMenu"
                 >
                   Browse
@@ -699,7 +699,7 @@ onUnmounted(() => {
 .dialog-btn-primary {
   border: none;
   background: var(--accent-color);
-  color: white;
+  color: var(--accent-text);
 }
 
 .dialog-btn-danger {

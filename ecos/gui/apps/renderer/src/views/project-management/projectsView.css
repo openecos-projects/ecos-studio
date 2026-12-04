@@ -103,7 +103,7 @@
 
 .manager-grid {
   display: grid;
-  grid-template-columns: minmax(250px, 320px) minmax(0, 1fr);
+  grid-template-columns: 336px minmax(0, 1fr);
   gap: 0;
   min-height: 0;
   overflow: visible;
@@ -142,14 +142,12 @@
 }
 
 .project-list-toolbar {
-  display: flex;
-  align-items: center;
+  display: grid;
   gap: 8px;
   min-width: 0;
 }
 
 .project-list-toolbar .sidebar-search {
-  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -260,7 +258,7 @@
 
 .project-tree-row-shell {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
+  grid-template-columns: 24px minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -297,6 +295,14 @@
   justify-content: flex-end;
   gap: 5px;
   min-width: 58px;
+}
+
+.project-tree-actions {
+  grid-column: 2;
+}
+
+.workspace-tree-actions {
+  min-width: 0;
 }
 
 .project-collapse-toggle[aria-expanded='true'] {
@@ -418,9 +424,9 @@
 }
 
 .project-toolbar-action.primary {
-  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 10%, var(--bg-primary));
+  border-color: var(--accent-color);
+  color: var(--accent-text);
+  background: var(--accent-color);
 }
 
 .project-toolbar-action:hover,

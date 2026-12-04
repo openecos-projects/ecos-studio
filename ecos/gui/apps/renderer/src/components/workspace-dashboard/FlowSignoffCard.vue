@@ -2,6 +2,7 @@
   <article
     v-bind="$attrs"
     class="flow-signoff-card"
+    :class="{ 'flow-signoff-card--compact': inlineReview }"
     aria-label="Signoff delivery milestone"
   >
     <header>Signoff</header>
@@ -63,6 +64,15 @@ const {
   color: var(--text-primary);
   font-size: 10px;
   text-align: center;
+}
+.flow-signoff-card--compact {
+  padding: 4px 6px;
+}
+.flow-signoff-card--compact i {
+  font-size: 20px;
+}
+.flow-signoff-card--compact button {
+  padding-block: 2px;
 }
 header {
   align-self: flex-start;

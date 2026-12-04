@@ -114,12 +114,13 @@ describe('command indexing', () => {
       'amber-litho',
     ])
     expect(commands.filter(({ group }) => group === 'tools').map(({ id }) => id)).toEqual(
-      ['doctor', 'terminal', 'shortcuts', 'tasks'],
+      ['storage', 'doctor', 'terminal', 'shortcuts', 'tasks'],
     )
     expect(
       commands.filter(({ group }) => group === 'recent').map(({ action }) => action),
     ).toEqual([{ id: 'recent', project: workspace }])
     expect(rankCommands(commands, 'gcd flow')[0]?.id).toBe('recent:/design/gcd')
+    expect(rankCommands(commands, 'storage cleanup')[0]?.id).toBe('storage')
     expect(rankCommands(commands, 'dark obsidian')[0]?.id).toBe('silicon-obsidian')
     expect(rankCommands(commands, 'ics55 gcd_core')[0]?.id).toBe('recent:/design/gcd')
   })

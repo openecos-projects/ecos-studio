@@ -28,6 +28,9 @@ const openProject = vi.fn(async (project: Project) => {
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({ currentProject, recentProjects, openProject }),
 }))
+vi.mock('@/utils/projectHistory', () => ({
+  loadProjectHistory: async () => [{ path: '/design/' }, { path: '/other-project' }],
+}))
 vi.mock('@/utils/projectManifestRegistration', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/projectManifestRegistration')>()),
   resolveProjectRouteContextForWorkspace: async () => ({
@@ -104,6 +107,27 @@ async function mountController() {
 }
 
 describe('shell controller', () => {
+  it('opens storage from the tools command and routes a selected project to the hub', async () => {
+    currentProject.value = demo
+    recentProjects.value = [demo]
+    const { controller, router, select } = await mountController()
+    expect(controller.commands.value.find(({ id }) => id === 'storage')?.group).toBe(
+      'tools',
+    )
+    select('storage')
+    await flushPromises()
+
+    expect(controller.storageOpen.value).toBe(true)
+    expect(controller.knownProjectRoots.value.sort()).toEqual([
+      '/design',
+      '/other-project',
+    ])
+    controller.openProjectInHub('/design')
+    await flushPromises()
+    expect(controller.storageOpen.value).toBe(false)
+    expect(router.currentRoute.value.fullPath).toBe('/projects?projectRoot=/design')
+  })
+
   it('takes global shortcuts, toggles the palette, and exposes child actions', async () => {
     const { wrapper, controller, options } = await mountController()
     const keyboard = (key: string, init: KeyboardEventInit = {}) =>

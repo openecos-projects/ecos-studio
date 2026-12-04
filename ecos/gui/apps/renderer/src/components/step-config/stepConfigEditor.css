@@ -130,8 +130,8 @@
   gap: 4px;
   padding: 5px 12px;
   border: none;
-  background: #6366f1;
-  color: white;
+  background: var(--accent-color);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -140,7 +140,7 @@
 }
 
 .step-config-root .btn-primary:hover:not(:disabled) {
-  background: #4f46e5;
+  box-shadow: var(--glow-accent);
 }
 
 .step-config-root .btn-primary:disabled {

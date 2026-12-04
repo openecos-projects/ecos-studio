@@ -89,6 +89,7 @@
       </div>
     </section>
     <StorageDrawer
+      v-if="!shell"
       :open="storageOpen"
       :project-roots="storageRoots"
       @close="storageOpen = false"
@@ -99,13 +100,14 @@
 
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref } from 'vue'
 import type { ResourceMirrorMode } from '@ecos-studio/shared'
 import PluginQuickSetupSuites from '@/components/plugins/PluginQuickSetupSuites.vue'
 import { useRouter } from 'vue-router'
 import StorageDrawer from '@/components/storage/StorageDrawer.vue'
 import { useStorageI18n } from '@/components/storage/storageI18n'
 import { loadProjectHistory } from '@/utils/projectHistory'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
 import PluginFrontendReadiness from '@/components/plugins/PluginFrontendReadiness.vue'
 import PluginManagerSidebar from '@/components/plugins/PluginManagerSidebar.vue'
@@ -135,12 +137,17 @@ import type { CategoryFilter, StatusFilter } from './pluginManagerFilters'
 const { t } = useI18n()
 
 const router = useRouter()
+const shell = inject(SHELL_ACTIONS_KEY, null)
 const storageCopy = useStorageI18n()
 const storageOpen = ref(false)
 const storageOpening = ref(false)
 const storageRoots = ref<string[]>([])
 
 async function openStorage() {
+  if (shell) {
+    shell.openStorage()
+    return
+  }
   storageOpening.value = true
   try {
     storageRoots.value = (await loadProjectHistory()).map(({ path }) => path)
