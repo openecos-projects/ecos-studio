@@ -1,5 +1,5 @@
 import { open, readdir, stat } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { eccFlowStepKey, isObsoleteFlowStepName } from '@ecos-studio/shared'
 import type {
   WorkspaceResourceFile,
@@ -9,9 +9,12 @@ import type {
   WorkspaceStepInfoResult,
   WorkspaceStepResource,
   WorkspaceTechResources,
+  EccPersistedEngineeringSnapshot,
 } from '@ecos-studio/shared'
 import type { ProjectScopeProvider } from './workspaceService'
 import { isWorkspaceStepDirectory } from './workspaceStepDirectory'
+import { isPathWithinRoot } from './pathScope'
+import { readPersistedEngineeringSnapshot } from './eccCli/engineeringSnapshotReader'
 import {
   locateWorkspaceParametersFile,
   parseWorkspaceParametersText,
@@ -32,7 +35,7 @@ interface WorkspaceResourceServiceOptions {
 }
 
 interface FlowStepInput {
-  directory?: string
+  directory: string
   name: string
   tool: string
   state: string
@@ -180,9 +183,12 @@ export class WorkspaceResourceService {
                 step !== null && !isObsoleteFlowStepName(step.name),
             )
         : []
+    const snapshot = await readPersistedEngineeringSnapshot(root, undefined, 7, (path) =>
+      this.projectScopeProvider.requestProjectPathAccess(path),
+    ).catch(() => null)
     const flowSteps = await Promise.all(
       steps.map((step) =>
-        this.buildStepResource(root, design, topModule, step, statErrors),
+        this.buildStepResource(root, design, topModule, step, statErrors, snapshot),
       ),
     )
     const tech = await this.discoverTechResources(root, design, flowSteps, statErrors)
@@ -196,6 +202,7 @@ export class WorkspaceResourceService {
     return {
       index: {
         root,
+        ...(snapshot ? { engineeringArtifacts: snapshot.artifacts } : {}),
         design,
         topModule,
         pdk,
@@ -222,12 +229,10 @@ export class WorkspaceResourceService {
     topModule: string,
     step: FlowStepInput,
     errors: string[],
+    snapshot: EccPersistedEngineeringSnapshot | null,
   ): Promise<WorkspaceStepResource> {
     const tool = step.tool || 'unknown'
-    const directory = join(
-      root,
-      step.directory ?? workspaceStepDirectoryName(step.name, tool),
-    )
+    const directory = join(root, step.directory)
     const resources = createEmptyBuckets()
     const toolKey = tool.toLowerCase()
 
@@ -252,6 +257,7 @@ export class WorkspaceResourceService {
       addUnknownResources(resources, directory, step.name)
     }
 
+    if (snapshot) applyIndexedResources(resources, root, step.name, snapshot)
     await this.discoverReportFiles(resources, directory, errors)
     await this.describeBuckets(resources, errors)
 
@@ -738,7 +744,6 @@ export function workspaceStepDirectoryName(stepName: string, tool: string): stri
   }
   return `${stepName}_${tool}`
 }
-
 function workspaceStepFileName(stepName: string, tool: string): string {
   if (tool.toLowerCase() === 'sizer') {
     return stepName.trim().split(/\s+/).join('_').toLowerCase()
@@ -758,6 +763,45 @@ function createEmptyBuckets(): StepFileBuckets {
     subflow: {},
     checklist: {},
     config: {},
+  }
+}
+
+function applyIndexedResources(
+  resources: StepFileBuckets,
+  root: string,
+  step: string,
+  snapshot: EccPersistedEngineeringSnapshot,
+): void {
+  const outputs = snapshot.stepOutputs?.steps.find((entry) => entry.step === step)
+  for (const kind of ['def', 'verilog'] as const) {
+    const artifact = outputs?.[kind]
+    if (artifact?.exists) {
+      const path = resolve(root, artifact.path)
+      if (path !== root && isPathWithinRoot(path, root))
+        resources.output[kind] = createFile(path, 'output')
+    }
+  }
+  for (const artifact of snapshot.artifacts) {
+    if (artifact.stepId !== step || artifact.availability !== 'available') continue
+    const path = resolve(root, artifact.reference)
+    if (path === root || !isPathWithinRoot(path, root)) continue
+    switch (artifact.kind) {
+      case 'layout_image':
+        resources.output.image = createFile(path, 'layout-image')
+        break
+      case 'layout_geometry':
+        resources.output.geometryManifest = createFile(path, 'output')
+        break
+      case 'qor_metrics':
+        resources.analysis.metrics = createFile(path, 'metrics')
+        break
+      case 'qor_summary':
+        resources.analysis.summary = createFile(path, 'analysis')
+        break
+      case 'qor_hotspots':
+        resources.analysis.hotspots = createFile(path, 'analysis')
+        break
+    }
   }
 }
 
@@ -1026,18 +1070,19 @@ function isWorkspaceResourceFile(value: unknown): value is WorkspaceResourceFile
 
 function readFlowStep(value: unknown, directoryRequired: boolean): FlowStepInput | null {
   if (!isRecord(value)) return null
-  const directory = value.directory
-  if (
-    (directoryRequired || directory !== undefined) &&
-    !isWorkspaceStepDirectory(directory)
-  ) {
-    return null
-  }
   const name = typeof value.name === 'string' ? value.name : ''
   if (!name) return null
 
+  const tool = typeof value.tool === 'string' ? value.tool : ''
+  const directory = isFrontendTool(tool.toLowerCase())
+    ? `${name}_${tool}`
+    : value.directory
+  if (!isWorkspaceStepDirectory(directory)) {
+    if (!directoryRequired && directory === undefined) return null
+    throw new Error('Invalid flow step directory.')
+  }
   return {
-    ...(typeof directory === 'string' ? { directory } : {}),
+    directory,
     name,
     tool: typeof value.tool === 'string' ? value.tool : 'unknown',
     state: typeof value.state === 'string' ? value.state : '',

@@ -1,3 +1,4 @@
+import { readBestOptimizationCandidate } from './optimizationCandidateResult'
 import type {
   DesktopAgentEvent,
   DesktopAgentInteractionAnswerRequest,
@@ -69,6 +70,10 @@ export class AgentRuntimeManager implements AgentProviderRuntime {
   private reconcileOptimizationStop?: (
     episode: DesktopAgentOptimizationEpisodeSummary,
   ) => Promise<void>
+  private cleanupOptimizationCandidates?: (
+    episode: DesktopAgentOptimizationEpisodeSummary,
+  ) => Promise<void>
+  private readonly optimizationCleanupsInFlight = new Set<string>()
   private readonly optimizationInvalidationListeners = new Set<
     (generation: number) => void
   >()
@@ -192,6 +197,12 @@ export class AgentRuntimeManager implements AgentProviderRuntime {
     reconcile: (episode: DesktopAgentOptimizationEpisodeSummary) => Promise<void>,
   ): void {
     this.reconcileOptimizationStop = reconcile
+  }
+
+  setOptimizationCandidateCleanup(
+    cleanup: (episode: DesktopAgentOptimizationEpisodeSummary) => Promise<void>,
+  ): void {
+    this.cleanupOptimizationCandidates = cleanup
   }
 
   async getModelSettings(
@@ -398,19 +409,6 @@ export class AgentRuntimeManager implements AgentProviderRuntime {
     })
   }
 
-  markOptimizationEpisodeCleaned(episodeId: string): void {
-    const episode = this.optimizationEpisodes.get(episodeId)
-    if (!episode || !TERMINAL_OPTIMIZATION_STATES.has(episode.state)) {
-      throw new Error('Optimization cleanup requires a terminal Episode.')
-    }
-    if (episode.cleanupState === 'completed') return
-    this.publishOptimizationEpisode({
-      ...episode,
-      cleanupState: 'completed',
-      updatedAt: Date.now(),
-    })
-  }
-
   async prepareOptimizationShutdown(
     request: DesktopAgentInterruptRequest,
   ): Promise<void> {
@@ -559,6 +557,10 @@ export class AgentRuntimeManager implements AgentProviderRuntime {
     ) {
       throw new Error('Optimization Episode is unavailable for this Agent Session.')
     }
+    if (request.action === 'cleanup') {
+      await this.cleanupFinishedEpisode(episode)
+      return
+    }
     const provider = this.providerForRequest(request)
     if (request.action === 'resume' && episode.state === 'interrupted') {
       if (
@@ -654,16 +656,41 @@ export class AgentRuntimeManager implements AgentProviderRuntime {
       )
       return
     }
-    if (request.action === 'retry') {
-      throw new Error(
-        'No independently verified recovery source exists for this Episode; Parent remains guarded.',
-      )
-    }
     await provider.sendMessage({
       message: request.action,
       providerId,
       sessionId: request.sessionId,
     })
+  }
+
+  private async cleanupFinishedEpisode(
+    episode: DesktopAgentOptimizationEpisodeSummary,
+  ): Promise<void> {
+    const id = episode.episodeId
+    if (!TERMINAL_OPTIMIZATION_STATES.has(episode.state)) {
+      throw new Error(
+        'Finish or stop the optimization before deleting its candidate files.',
+      )
+    }
+    if (episode.cleanupState === 'completed') return
+    if (!this.cleanupOptimizationCandidates || !episode.parentWorkspaceDirectory) {
+      throw new Error('Candidate cleanup is unavailable for this optimization.')
+    }
+    if (this.optimizationCleanupsInFlight.has(id)) {
+      throw new Error('Candidate cleanup is already in progress.')
+    }
+    this.optimizationCleanupsInFlight.add(id)
+    try {
+      await this.cleanupOptimizationCandidates(episode)
+      const current = this.optimizationEpisodes.get(id) ?? episode
+      this.publishOptimizationEpisode(
+        { ...current, cleanupState: 'completed' },
+        true,
+        'Candidate files were deleted, but Studio could not save the cleanup status.',
+      )
+    } finally {
+      this.optimizationCleanupsInFlight.delete(id)
+    }
   }
 
   syncEnvironmentOverrides(
@@ -776,6 +803,7 @@ export class AgentRuntimeManager implements AgentProviderRuntime {
       episodeId: payload.episode_id,
       inFlightCount: payload.in_flight ?? previous?.inFlightCount ?? 0,
       optimization: payload,
+      bestCandidate: payload.best_candidate ?? previous?.bestCandidate,
       parentWorkspaceDirectory,
       ...(context?.workspaceId || previous?.parentWorkspaceId
         ? { parentWorkspaceId: context?.workspaceId ?? previous?.parentWorkspaceId }
@@ -837,15 +865,17 @@ export class AgentRuntimeManager implements AgentProviderRuntime {
   private publishOptimizationEpisode(
     episode: DesktopAgentOptimizationEpisodeSummary,
     requirePersistence = false,
+    persistenceError = 'Unable to persist Optimization Episode outcome; Parent remains guarded.',
   ): void {
     const previous = this.optimizationEpisodes.get(episode.episodeId)
-    this.optimizationEpisodes.set(episode.episodeId, episode)
+    const next = TERMINAL_OPTIMIZATION_STATES.has(episode.state)
+      ? { ...episode, finishedAt: previous?.finishedAt ?? episode.updatedAt }
+      : episode
+    this.optimizationEpisodes.set(next.episodeId, next)
     if (!this.persistOptimizationProjection() && requirePersistence) {
       if (previous) this.optimizationEpisodes.set(episode.episodeId, previous)
       else this.optimizationEpisodes.delete(episode.episodeId)
-      throw new Error(
-        'Unable to persist Optimization Episode outcome; Parent remains guarded.',
-      )
+      throw new Error(persistenceError)
     }
     this.optimizationGeneration += 1
     for (const listener of this.optimizationInvalidationListeners) {
@@ -979,6 +1009,7 @@ const DRAINABLE_OPTIMIZATION_STATES = new Set<DesktopAgentOptimizationEpisodeSta
 ])
 const NOTIFICATION_OPTIMIZATION_STATES = new Set<DesktopAgentOptimizationEpisodeState>([
   'completed',
+  'failed',
   'needs_attention',
   'interrupted',
   'stopped',
@@ -998,6 +1029,7 @@ function optimizationEpisodeState(
     case 'interrupted':
     case 'completed':
     case 'stopped':
+    case 'failed':
       return value
     case 'error':
     case 'escalated':
@@ -1093,8 +1125,17 @@ function readOptimizationEpisodeSummary(
         }
       : {}),
     ...(value.cleanupState ? { cleanupState: value.cleanupState } : {}),
+    bestCandidate: readBestOptimizationCandidate(value.bestCandidate),
     providerId: value.providerId,
     startedAt: value.startedAt,
+    ...(TERMINAL_OPTIMIZATION_STATES.has(state)
+      ? {
+          finishedAt:
+            typeof value.finishedAt === 'number' && Number.isFinite(value.finishedAt)
+              ? value.finishedAt
+              : value.updatedAt,
+        }
+      : {}),
     state,
     turnCount: value.turnCount,
     updatedAt: value.updatedAt,

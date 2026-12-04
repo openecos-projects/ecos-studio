@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopAgentActivity } from '@ecos-studio/shared'
+import { useMessageStore } from '@/stores/messageStore'
 import AgentActivityStream from './AgentActivityStream.vue'
 
 const base = {
@@ -186,6 +188,59 @@ describe('AgentActivityStream', () => {
 
     expect(wrapper.get('.activity-stream__toggle').text()).toContain('Worked for 1s')
     expect(wrapper.get('.activity-stream__toggle').text()).not.toContain('ms')
+  })
+
+  it('keeps timing a turn when activity continues after streaming was finalized', async () => {
+    vi.useFakeTimers()
+    const store = useMessageStore(createPinia())
+    store.setActiveSessionId('session-1')
+    const stage = {
+      ...base,
+      itemId: 'local-stage-identification',
+      kind: 'tool_call' as const,
+      tool: 'Identified place stage',
+    }
+    const search = {
+      ...stage,
+      itemId: 'local-source-search',
+      startedAt: 9000,
+      tool: 'Searched workspace sources',
+    }
+
+    vi.setSystemTime(1000)
+    store.upsertAgentEvent({ activity: stage, type: 'activity' })
+    vi.setSystemTime(1200)
+    store.finishStreamingMessages()
+    const message = store.messages[0]!
+    const wrapper = mount(AgentActivityStream, {
+      props: { activity: message.activity!, status: message.status },
+    })
+    const toggle = wrapper.get('.activity-stream__toggle')
+
+    vi.setSystemTime(9000)
+    store.upsertAgentEvent({
+      activity: { ...stage, durationMs: 8000, status: 'completed' },
+      type: 'activity',
+    })
+    store.upsertAgentEvent({ activity: search, type: 'activity' })
+    await wrapper.setProps({ status: message.status })
+    expect(toggle.text()).toBe('Working for 8s')
+
+    vi.setSystemTime(21000)
+    store.upsertAgentEvent({
+      activity: { ...search, durationMs: 12000, status: 'completed' },
+      type: 'activity',
+    })
+    vi.setSystemTime(22900)
+    store.finishStreamingMessages()
+    await wrapper.setProps({ status: message.status })
+
+    expect(toggle.text()).toBe('Worked for 22s')
+    await toggle.trigger('click')
+    expect(
+      wrapper.findAll('.activity-item__duration').map((duration) => duration.text()),
+    ).toEqual(['8s', '12s'])
+    wrapper.unmount()
   })
 
   it('expands a failed command with bounded-output context', () => {

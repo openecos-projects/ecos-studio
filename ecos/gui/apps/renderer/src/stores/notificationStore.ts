@@ -1,6 +1,20 @@
 import { computed, ref } from 'vue'
+import { normalizeLocalPath } from '@ecos-studio/shared'
 
 export type AppNotificationSeverity = 'error' | 'warn' | 'info'
+
+export interface RunDiagnosticsIdentity {
+  workspaceDirectory: string
+  workspaceHandle?: string
+  operationId: string
+}
+
+export function runNotificationKey({
+  workspaceDirectory,
+  operationId,
+}: RunDiagnosticsIdentity) {
+  return JSON.stringify([normalizeLocalPath(workspaceDirectory), operationId])
+}
 
 export interface AppNotification {
   agentSessionId?: string
@@ -10,6 +24,7 @@ export interface AppNotification {
   message: string
   detail?: string
   logFile?: string
+  diagnostics?: RunDiagnosticsIdentity
   key?: string
   createdAt: number
   read: boolean
@@ -37,11 +52,18 @@ function addNotification(
 
   const duplicate = notifications.value.find(
     (item) =>
+      (!item.diagnostics ||
+        !input.diagnostics ||
+        runNotificationKey(item.diagnostics) === runNotificationKey(input.diagnostics)) &&
       item.severity === input.severity &&
       item.message === message &&
       Date.now() - item.createdAt < 5000,
   )
-  if (duplicate) return
+  if (duplicate) {
+    if (input.diagnostics && !duplicate.diagnostics)
+      duplicate.diagnostics = input.diagnostics
+    return
+  }
 
   notifications.value.unshift({
     ...input,

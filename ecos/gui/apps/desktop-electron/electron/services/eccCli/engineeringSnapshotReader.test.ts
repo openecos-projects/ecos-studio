@@ -27,7 +27,10 @@ function fixtureText(name: string): string {
         'Run these tests from the ECOS Studio monorepo with the ecc/ submodule checked out.',
     )
   }
-  return readFileSync(resolve(FIXTURE_ROOT, name), 'utf8')
+  // ECC's published section fixtures still use the v6 envelope.
+  const fixture = JSON.parse(readFileSync(resolve(FIXTURE_ROOT, name), 'utf8'))
+  if (fixture.schemaVersion === 6) fixture.schemaVersion = 7
+  return JSON.stringify(fixture)
 }
 
 describe('readPersistedEngineeringSnapshot', () => {
@@ -54,7 +57,7 @@ describe('readPersistedEngineeringSnapshot', () => {
       'workspace-fixture-v6',
     )
 
-    expect(snapshot.schemaVersion).toBe(6)
+    expect(snapshot.schemaVersion).toBe(7)
     expect(snapshot.workspaceId).toBe('workspace-fixture-v6')
     expect(snapshot.cause).toBe('workspace.created')
     expect(snapshot.metrics.length).toBeGreaterThan(0)
@@ -91,7 +94,11 @@ describe('readPersistedEngineeringSnapshot', () => {
         }),
       )
 
-      const snapshot = await readPersistedEngineeringSnapshot(directory)
+      const snapshot = await readPersistedEngineeringSnapshot(
+        directory,
+        undefined,
+        schemaVersion as 6 | 7,
+      )
 
       expect(snapshot.schemaVersion).toBe(schemaVersion)
       expect(snapshot.workspaceSpec).toEqual(workspaceSpec)
@@ -100,7 +107,7 @@ describe('readPersistedEngineeringSnapshot', () => {
     },
   )
 
-  it.each([4, 6, 7])(
+  it.each([7])(
     'accepts v%s snapshots without optional workspace configuration',
     async (schemaVersion) => {
       const snapshot = JSON.parse(fixtureText('v6-valid.json'))
@@ -153,5 +160,29 @@ describe('readPersistedEngineeringSnapshot', () => {
     await expect(
       readPersistedEngineeringSnapshot(directory, 'workspace-other'),
     ).rejects.toThrow('ENGINEERING_WORKSPACE_ID_MISMATCH')
+  })
+
+  it.each([
+    '/outside/report.def',
+    '\\outside\\report.def',
+    'C:report.def',
+    '../out.def',
+    '.',
+    './.',
+  ])('omits step outputs with an out-of-workspace path (%s)', async (path) => {
+    writeFileSync(
+      join(directory, 'home', 'engineering-snapshot.json'),
+      JSON.stringify({
+        ...JSON.parse(fixtureText('v6-valid.json')),
+        stepOutputs: {
+          directory: '.',
+          design: 'demo',
+          sdc: { path, exists: true },
+          steps: [],
+        },
+      }),
+    )
+    const snapshot = await readPersistedEngineeringSnapshot(directory)
+    expect(snapshot.stepOutputs).toBeUndefined()
   })
 })

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { PdkInventoryService } from './pdkInventoryService'
 import { validateWorkspaceCreate } from './workspaceCreateValidation'
-import { prepareWorkspaceCreateBinding } from './workspacePdkBindings'
+import { bindNewProjectPdk, prepareWorkspaceCreateBinding } from './workspacePdkBindings'
 
 const CHECKED = { availability: 'checked' as const, issues: [] }
 
@@ -116,7 +116,7 @@ describe('Workspace creation validation request', () => {
     expect(services.eccRuntimeService.validateWorkspaceCreate).not.toHaveBeenCalled()
   })
 
-  it('stops a new Project where creation stops with a real PDK inventory', async () => {
+  it('resolves a new Project PDK before ECC assigns its Project ID', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ecos-create-validation-'))
     try {
       const pdkRoot = join(root, 'ics55')
@@ -145,22 +145,57 @@ describe('Workspace creation validation request', () => {
         targetDirectory: join(root, 'new-project', 'ws_1'),
       }
       const services = {
-        eccRuntimeService: { validateWorkspaceCreate: vi.fn() },
+        eccRuntimeService: {
+          validateWorkspaceCreate: vi.fn().mockResolvedValue(CHECKED),
+        },
         pdkInventoryService: inventory,
       }
 
-      await expect(validateWorkspaceCreate(services, newProject)).resolves.toEqual({
-        availability: 'unavailable',
-        issues: [],
-        reason: 'Project ID is required',
+      await expect(validateWorkspaceCreate(services, newProject)).resolves.toEqual(
+        CHECKED,
+      )
+      await expect(inventory.listBindings()).resolves.toEqual([])
+      expect(services.eccRuntimeService.validateWorkspaceCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceBindings: { inputs: {}, pdk: { root: pdkRoot } },
+        }),
+      )
+      const prepared = await prepareWorkspaceCreateBinding(
+        { pdkInventoryService: inventory },
+        {
+          ...newProject,
+          commandId: 'create-1',
+        },
+      )
+      expect(prepared.pdkInstallationId).toBe(installation.id)
+      await expect(inventory.listBindings()).resolves.toEqual([])
+
+      const projectId = 'proj_demo_0123456789'
+      await mkdir(newProject.projectRoot)
+      await writeFile(
+        join(newProject.projectRoot, 'project.json'),
+        JSON.stringify({
+          schema_version: 1,
+          project_id: projectId,
+          name: 'demo',
+          design_name: 'gcd',
+          root_path: newProject.projectRoot,
+          base_design: {},
+          objectives: {},
+          workspaces: [],
+        }),
+      )
+      await bindNewProjectPdk(services, newProject.projectRoot, {
+        installationId: prepared.pdkInstallationId!,
+        requirement: prepared.pdkRequirement!,
       })
-      await expect(
-        prepareWorkspaceCreateBinding(
-          { pdkInventoryService: inventory },
-          { ...newProject, commandId: 'create-1' },
-        ),
-      ).rejects.toThrow('Project ID is required')
-      expect(services.eccRuntimeService.validateWorkspaceCreate).not.toHaveBeenCalled()
+      await expect(inventory.listBindings()).resolves.toEqual([
+        {
+          installationId: installation.id,
+          projectId,
+          projectRoot: newProject.projectRoot,
+        },
+      ])
     } finally {
       await rm(root, { force: true, recursive: true })
     }

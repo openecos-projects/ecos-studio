@@ -256,7 +256,11 @@ async function runCommand(
   cwd: string,
 ): Promise<CommandOutcome> {
   // Create's commands print ECC's human format; `--plain` gives parseable records.
-  const argv = args.includes('--plain') ? args : [...args, '--plain']
+  const argv = [...args]
+  if (!argv.includes('--plain')) {
+    const separator = argv.indexOf('--')
+    argv.splice(separator === -1 ? argv.length : separator, 0, '--plain')
+  }
   try {
     const { stdout } = await cli.run(argv, { cwd, timeoutMs: COMMAND_TIMEOUT_MS })
     return { status: 'succeeded', records: plainRecords(stdout) }

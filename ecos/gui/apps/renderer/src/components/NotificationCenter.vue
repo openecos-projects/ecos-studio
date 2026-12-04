@@ -10,110 +10,165 @@
       @click="toggle"
     >
       <i class="ri-notification-3-line" aria-hidden="true" />
-      <span v-if="unreadCount" class="notification-count">{{ unreadCountLabel }}</span>
+      <Transition name="motion-icon">
+        <span v-if="unreadCount" class="notification-count motion-tabular">{{
+          unreadCountLabel
+        }}</span>
+      </Transition>
     </button>
 
-    <section
-      v-if="open"
-      class="notification-panel"
-      role="dialog"
-      aria-label="Notifications"
-    >
-      <header class="notification-header">
-        <div>
-          <p class="notification-eyebrow">Activity</p>
-          <h2>Notifications</h2>
-        </div>
-        <div class="notification-header-actions">
-          <button
-            type="button"
-            class="notification-icon-button"
-            aria-label="Mark all notifications as read"
-            title="Mark all as read"
-            :disabled="!unreadCount"
-            @click="markAllRead"
-          >
-            <i class="ri-check-double-line" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            class="notification-icon-button"
-            aria-label="Clear all notifications"
-            title="Clear all"
-            :disabled="!notifications.length"
-            @click="clear"
-          >
-            <i class="ri-delete-bin-6-line" aria-hidden="true" />
-          </button>
-        </div>
-      </header>
-
-      <div v-if="!notifications.length" class="notification-empty">
-        <i class="ri-checkbox-circle-line" aria-hidden="true" />
-        <span>No notifications</span>
-      </div>
-
-      <ul v-else class="notification-list">
-        <li
-          v-for="notification in notifications"
-          :key="notification.id"
-          class="notification-item"
-          :class="`notification-item--${notification.severity}`"
-          :data-unread="!notification.read"
-          @click="markRead(notification.id)"
-        >
-          <span class="notification-status" aria-hidden="true">
-            <i :class="iconFor(notification.severity)" />
-          </span>
-          <div class="notification-body selectable">
-            <div class="notification-item-heading">
-              <strong>{{ notification.title }}</strong>
-              <time :datetime="new Date(notification.createdAt).toISOString()">
-                {{ formatTime(notification.createdAt) }}
-              </time>
-            </div>
-            <p>{{ notification.message }}</p>
-            <button
-              v-if="notification.agentSessionId"
-              type="button"
-              class="notification-agent-action"
-              @click.stop="
-                openAgentProgress(notification.id, notification.agentSessionId)
-              "
-            >
-              <i class="ri-sparkling-2-line" aria-hidden="true" />
-              <span>Open Agent Progress</span>
-            </button>
-            <details
-              v-if="notification.detail || notification.logFile"
-              class="notification-detail"
-            >
-              <summary>View details</summary>
-              <pre v-if="notification.detail">{{ notification.detail }}</pre>
-              <code v-if="notification.logFile">Log: {{ notification.logFile }}</code>
-            </details>
+    <Transition name="motion-pop">
+      <section
+        v-if="open"
+        class="notification-panel"
+        role="dialog"
+        aria-label="Notifications"
+      >
+        <header class="notification-header">
+          <div>
+            <p class="notification-eyebrow">Activity</p>
+            <h2>Notifications</h2>
           </div>
-          <button
-            type="button"
-            class="notification-icon-button notification-dismiss"
-            aria-label="Dismiss notification"
-            title="Dismiss"
-            @click.stop="remove(notification.id)"
+          <div class="notification-header-actions">
+            <button
+              type="button"
+              class="notification-icon-button"
+              aria-label="Mark all notifications as read"
+              title="Mark all as read"
+              :disabled="!unreadCount"
+              @click="markAllRead"
+            >
+              <i class="ri-check-double-line" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="notification-icon-button notification-icon-button--danger"
+              aria-label="Clear all notifications"
+              title="Clear all"
+              :disabled="!notifications.length"
+              @click="clear"
+            >
+              <i class="ri-delete-bin-6-line" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        <span class="sr-only" role="status">{{ exportStatus?.message }}</span>
+
+        <div v-if="!notifications.length" class="notification-empty">
+          <i class="ri-checkbox-circle-line" aria-hidden="true" />
+          <span>No notifications</span>
+        </div>
+
+        <TransitionGroup v-else name="motion-list" tag="ul" class="notification-list">
+          <li
+            v-for="notification in notifications"
+            :key="notification.id"
+            class="notification-item"
+            :class="`notification-item--${notification.severity}`"
+            :data-unread="!notification.read"
+            @click="markRead(notification.id)"
           >
-            <i class="ri-close-line" aria-hidden="true" />
-          </button>
-        </li>
-      </ul>
-    </section>
+            <span class="notification-status" aria-hidden="true">
+              <i :class="iconFor(notification.severity)" />
+            </span>
+            <div class="notification-body selectable">
+              <div class="notification-item-heading">
+                <strong>{{ notification.title }}</strong>
+                <time :datetime="new Date(notification.createdAt).toISOString()">
+                  {{ formatTime(notification.createdAt) }}
+                </time>
+              </div>
+              <p>{{ notification.message }}</p>
+              <button
+                v-if="notification.agentSessionId"
+                type="button"
+                class="notification-agent-action"
+                @click.stop="
+                  openAgentProgress(notification.id, notification.agentSessionId)
+                "
+              >
+                <i class="ri-sparkling-2-line" aria-hidden="true" />
+                <span>Open Agent Progress</span>
+              </button>
+              <details
+                v-if="notification.detail || notification.logFile"
+                class="notification-detail"
+              >
+                <summary>View details</summary>
+                <pre v-if="notification.detail">{{ notification.detail }}</pre>
+                <code v-if="notification.logFile">Log: {{ notification.logFile }}</code>
+                <button
+                  v-if="notification.diagnostics"
+                  type="button"
+                  class="notification-agent-action"
+                  :disabled="Boolean(exporting)"
+                  @click.stop="
+                    exportDiagnostics(notification.id, notification.diagnostics)
+                  "
+                >
+                  Save run diagnostics
+                </button>
+                <p v-if="exportStatus?.id === notification.id">
+                  {{ exportStatus.message }}
+                </p>
+              </details>
+            </div>
+            <button
+              type="button"
+              class="notification-icon-button notification-dismiss"
+              aria-label="Dismiss notification"
+              title="Dismiss"
+              @click.stop="remove(notification.id)"
+            >
+              <i class="ri-close-line" aria-hidden="true" />
+            </button>
+          </li>
+        </TransitionGroup>
+      </section>
+    </Transition>
   </div>
 </template>
 
 <script setup lang="ts">
+import { getDesktopApi } from '@/platform/desktop'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   useNotificationStore,
   type AppNotificationSeverity,
+  type RunDiagnosticsIdentity,
 } from '@/stores/notificationStore'
+
+const exporting = ref('')
+const exportStatus = ref<{ id: string; message: string } | null>(null)
+
+async function exportDiagnostics(id: string, request: RunDiagnosticsIdentity) {
+  if (exporting.value) return
+  exporting.value = id
+  exportStatus.value = null
+  try {
+    const api = getDesktopApi()
+    const result = await api.ecc.runtime?.operationLog({
+      ...request,
+      includeDiagnostics: true,
+    })
+    if (!result?.diagnostics) throw new Error('Run diagnostics are unavailable.')
+    const saved = await api.dialog.saveFile({
+      title: 'Save run diagnostics',
+      defaultPath: `ecc-run-${request.operationId}.txt`,
+      filters: [{ name: 'Text', extensions: ['txt'] }],
+      content: result.diagnostics,
+    })
+    if (saved) exportStatus.value = { id, message: 'Run diagnostics saved.' }
+  } catch (error) {
+    exportStatus.value = {
+      id,
+      message: error instanceof Error ? error.message : String(error),
+    }
+  } finally {
+    exporting.value = ''
+  }
+}
 
 const open = ref(false)
 const root = ref<HTMLElement | null>(null)
@@ -195,9 +250,9 @@ function formatTime(timestamp: number): string {
   color: var(--text-secondary);
   cursor: pointer;
   transition:
-    border-color 140ms ease,
-    color 140ms ease,
-    background 140ms ease;
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .notification-trigger {
@@ -222,6 +277,12 @@ function formatTime(timestamp: number): string {
   background: var(--bg-primary);
 }
 
+.notification-icon-button--danger:hover:not(:disabled) {
+  border-color: var(--danger-color);
+  color: var(--danger-color);
+  background: var(--danger-bg);
+}
+
 .notification-count {
   position: absolute;
   top: 2px;
@@ -240,6 +301,7 @@ function formatTime(timestamp: number): string {
 }
 
 .notification-panel {
+  --motion-origin: top right;
   position: absolute;
   top: 42px;
   right: 0;

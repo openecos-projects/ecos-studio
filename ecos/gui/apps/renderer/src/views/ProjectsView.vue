@@ -20,11 +20,17 @@
           :title="isDialogMaximized ? 'Restore' : 'Maximize'"
           @click="toggleDialogMaximized"
         >
-          <i
-            :class="
-              isDialogMaximized ? 'ri-collapse-diagonal-line' : 'ri-expand-diagonal-line'
-            "
-          ></i>
+          <Transition name="motion-icon" mode="out-in">
+            <i
+              :key="isDialogMaximized ? 'restore' : 'max'"
+              :class="
+                isDialogMaximized
+                  ? 'ri-collapse-diagonal-line'
+                  : 'ri-expand-diagonal-line'
+              "
+              aria-hidden="true"
+            ></i>
+          </Transition>
         </button>
         <button
           type="button"
@@ -52,30 +58,31 @@
         <span>Project runtime registry needs maintenance.</span>
       </div>
 
-      <div
-        v-if="selectedProjectMigration"
-        class="project-maintenance-warning"
-        role="alert"
-      >
-        <i class="ri-lock-line" aria-hidden="true"></i>
-        <span>Legacy project is read-only: {{ selectedProjectMigration.reason }}</span>
-        <button type="button" class="inline-action" @click="refreshProjectManifests">
-          Retry migration
-        </button>
-      </div>
-
       <div class="manager-grid">
         <aside class="manager-sidebar" aria-label="Projects">
           <div class="project-list-panel" aria-label="Projects">
             <div class="project-list-toolbar">
               <div class="resource-search sidebar-search">
-                <i class="ri-search-line"></i>
+                <i class="ri-search-line" aria-hidden="true"></i>
                 <input
                   v-model="searchQuery"
                   type="text"
                   aria-label="Search projects or workspaces"
                   placeholder="Search project or workspace"
+                  @keydown.esc.stop="searchQuery = ''"
                 />
+                <Transition name="motion-icon">
+                  <button
+                    v-if="searchQuery"
+                    type="button"
+                    class="sidebar-search-clear"
+                    title="Clear search"
+                    aria-label="Clear search"
+                    @click="searchQuery = ''"
+                  >
+                    <i class="ri-close-circle-fill" aria-hidden="true"></i>
+                  </button>
+                </Transition>
               </div>
               <div class="project-list-actions">
                 <button
@@ -98,7 +105,34 @@
               </div>
             </div>
 
-            <div class="project-list" aria-label="Project list">
+            <div
+              v-if="showProjectTypeFilter"
+              class="project-type-filter"
+              role="group"
+              aria-label="Filter projects by type"
+            >
+              <button
+                v-for="option in projectTypeFilterOptions"
+                :key="option.value"
+                type="button"
+                class="project-type-filter-btn"
+                :class="{ active: projectTypeFilter === option.value }"
+                :aria-pressed="projectTypeFilter === option.value"
+                @click="projectTypeFilter = option.value"
+              >
+                <span>{{ option.label }}</span>
+                <span class="project-type-filter-count motion-tabular">{{
+                  option.count
+                }}</span>
+              </button>
+            </div>
+
+            <TransitionGroup
+              name="motion-list"
+              tag="div"
+              class="project-list"
+              aria-label="Project list"
+            >
               <article
                 v-for="project in visibleProjectCards"
                 :key="project.source.id"
@@ -128,11 +162,10 @@
                     @click="toggleProjectWorkspaceList(project.model.id)"
                   >
                     <i
-                      :class="
-                        projectWorkspaceListExpanded(project.model.id)
-                          ? 'ri-arrow-down-s-line'
-                          : 'ri-arrow-right-s-line'
-                      "
+                      class="ri-arrow-right-s-line motion-chevron"
+                      :class="{
+                        'is-open': projectWorkspaceListExpanded(project.model.id),
+                      }"
                       aria-hidden="true"
                     ></i>
                   </button>
@@ -173,7 +206,7 @@
                     <button
                       type="button"
                       class="row-primary-action"
-                      :disabled="projectMutationsDisabled(project.model)"
+                      :disabled="mutationsDisabled"
                       :aria-label="`New workspace in ${project.model.name}`"
                       @click="createWorkspaceForProject(project.model)"
                     >
@@ -190,42 +223,45 @@
                     >
                       <i class="ri-more-2-fill" aria-hidden="true"></i>
                     </button>
-                    <div
-                      v-if="projectActionMenuId === project.model.id"
-                      class="row-action-menu"
-                      :class="{
-                        'row-action-menu--above': rowActionMenuPlacement === 'above',
-                      }"
-                      role="group"
-                      :aria-label="`More actions for ${project.model.name}`"
-                    >
-                      <button
-                        type="button"
-                        class="row-action-menu-item"
-                        :disabled="projectMutationsDisabled(project.model)"
-                        @click="importWorkspaceIntoProject(project.model)"
+                    <Transition name="motion-pop">
+                      <div
+                        v-if="projectActionMenuId === project.model.id"
+                        class="row-action-menu"
+                        :class="{
+                          'row-action-menu--above': rowActionMenuPlacement === 'above',
+                        }"
+                        role="group"
+                        :aria-label="`More actions for ${project.model.name}`"
                       >
-                        <i class="ri-file-add-line" aria-hidden="true"></i>
-                        <span>Import workspace</span>
-                      </button>
-                      <button
-                        v-if="project.model.projectType === 'backend'"
-                        type="button"
-                        class="row-action-menu-item"
-                        @click="checkProjectRegistration(project.source.path)"
-                      >
-                        <i class="ri-shield-check-line" aria-hidden="true"></i>
-                        <span>Check project</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="row-action-menu-item danger"
-                        @click="requestDeleteProject(project.source)"
-                      >
-                        <i class="ri-delete-bin-line" aria-hidden="true"></i>
-                        <span>Remove project</span>
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          class="row-action-menu-item"
+                          :disabled="mutationsDisabled"
+                          @click="importWorkspaceIntoProject(project.model)"
+                        >
+                          <i class="ri-file-add-line" aria-hidden="true"></i>
+                          <span>Import workspace</span>
+                        </button>
+                        <button
+                          v-if="project.model.projectType === 'backend'"
+                          type="button"
+                          class="row-action-menu-item"
+                          @click="checkProjectRegistration(project.source.path)"
+                        >
+                          <i class="ri-shield-check-line" aria-hidden="true"></i>
+                          <span>Check project</span>
+                        </button>
+                        <div class="row-action-menu-divider" aria-hidden="true"></div>
+                        <button
+                          type="button"
+                          class="row-action-menu-item danger"
+                          @click="requestDeleteProject(project.source)"
+                        >
+                          <i class="ri-link-unlink" aria-hidden="true"></i>
+                          <span>Remove project</span>
+                        </button>
+                      </div>
+                    </Transition>
                   </div>
                 </div>
 
@@ -275,12 +311,14 @@
                           project.model.id === selectedProjectId &&
                           workspace.id === selectedWorkspaceId
                         "
+                        title="Click to inspect · Double-click to open"
                         @click="selectWorkspace(project.model.id, workspace.id)"
+                        @dblclick="openWorkspace(project.model, workspace)"
                       >
                         <span class="workspace-tree-copy">
                           <strong>{{ workspace.id }}</strong>
                           <small
-                            >{{ workspace.startStep }} -> {{ workspace.endStep }}</small
+                            >{{ workspace.startStep }} → {{ workspace.endStep }}</small
                           >
                           <em v-if="workspace.sourceWorkspaceId"
                             >from {{ workspace.sourceWorkspaceId }} /
@@ -340,114 +378,127 @@
                         >
                           <i class="ri-more-2-fill" aria-hidden="true"></i>
                         </button>
-                        <div
-                          v-if="
-                            workspaceTargetMatches(
-                              workspaceActionMenuTarget,
-                              project.model.id,
-                              workspace.id,
-                            )
-                          "
-                          class="row-action-menu"
-                          :class="{
-                            'row-action-menu--above': rowActionMenuPlacement === 'above',
-                          }"
-                          role="group"
-                          :aria-label="`More actions for ${workspace.id}`"
-                        >
-                          <button
-                            v-if="project.model.projectType === 'backend'"
-                            type="button"
-                            class="row-action-menu-item workspace-flow-trigger"
-                            @click="
-                              toggleWorkspaceFlowPopover(project.model.id, workspace.id)
+                        <Transition name="motion-pop">
+                          <div
+                            v-if="
+                              workspaceTargetMatches(
+                                workspaceActionMenuTarget,
+                                project.model.id,
+                                workspace.id,
+                              )
                             "
+                            class="row-action-menu"
+                            :class="{
+                              'row-action-menu--above':
+                                rowActionMenuPlacement === 'above',
+                            }"
+                            role="group"
+                            :aria-label="`More actions for ${workspace.id}`"
                           >
-                            <i class="ri-git-branch-line" aria-hidden="true"></i>
-                            <span>Create from output</span>
-                          </button>
-                          <button
-                            type="button"
-                            class="row-action-menu-item danger"
-                            :disabled="projectMutationsDisabled(project.model)"
-                            @click="
-                              requestDeleteWorkspace(project.model.id, workspace.id)
-                            "
-                          >
-                            <i class="ri-delete-bin-line" aria-hidden="true"></i>
-                            <span>Delete workspace</span>
-                          </button>
-                        </div>
+                            <button
+                              v-if="project.model.projectType === 'backend'"
+                              type="button"
+                              class="row-action-menu-item workspace-flow-trigger"
+                              @click="
+                                toggleWorkspaceFlowPopover(project.model.id, workspace.id)
+                              "
+                            >
+                              <i class="ri-git-branch-line" aria-hidden="true"></i>
+                              <span>Create from output</span>
+                            </button>
+                            <div
+                              v-if="project.model.projectType === 'backend'"
+                              class="row-action-menu-divider"
+                              aria-hidden="true"
+                            ></div>
+                            <button
+                              type="button"
+                              class="row-action-menu-item danger"
+                              :disabled="mutationsDisabled"
+                              @click="
+                                requestDeleteWorkspace(project.model.id, workspace.id)
+                              "
+                            >
+                              <i class="ri-delete-bin-line" aria-hidden="true"></i>
+                              <span>Delete workspace</span>
+                            </button>
+                          </div>
+                        </Transition>
                       </div>
                     </div>
 
-                    <div
-                      v-if="
-                        workspaceTargetMatches(
-                          popoverWorkspaceTarget,
-                          project.model.id,
-                          workspace.id,
-                        ) && selectedPopoverWorkspace
-                      "
-                      class="workspace-flow-popover workspace-flow-popover--floating"
-                      :class="
-                        workspacePopoverPlacementClass(project.model.id, workspace.id)
-                      "
-                      :style="workspacePopoverStyle"
-                      role="dialog"
-                      aria-label="Workspace Flow Steps"
-                    >
-                      <header>
-                        <strong>Workspace Flow Steps</strong>
-                        <small
-                          >{{ selectedPopoverWorkspace.id }} ·
-                          {{ selectedPopoverWorkspace.startStep }} ->
-                          {{ selectedPopoverWorkspace.endStep }}</small
-                        >
-                      </header>
-                      <p
-                        v-if="popoverBranchRows.status === 'loading'"
-                        class="popover-step-empty"
-                      >
-                        Loading step outputs…
-                      </p>
-                      <p
-                        v-else-if="popoverBranchRows.status === 'error'"
-                        class="popover-step-empty"
-                      >
-                        Step outputs unavailable.
-                        <button
-                          type="button"
-                          class="popover-step-retry"
-                          @click="retryWorkspaceStepOutputs"
-                        >
-                          Retry
-                        </button>
-                      </p>
-                      <p
-                        v-else-if="!popoverBranchRows.rows.length"
-                        class="popover-step-empty"
-                      >
-                        No committed flow steps.
-                      </p>
-                      <button
-                        v-for="row in popoverBranchRows.rows"
-                        :key="`${selectedPopoverWorkspace.id}-${row.step}`"
-                        type="button"
-                        class="popover-step-row"
-                        :disabled="!row.canCreateWorkspace"
-                        @click.stop="
-                          row.canCreateWorkspace &&
-                          startWorkspaceFromPopoverStep(selectedPopoverWorkspace.id, row)
+                    <Transition name="motion-pop">
+                      <div
+                        v-if="
+                          workspaceTargetMatches(
+                            popoverWorkspaceTarget,
+                            project.model.id,
+                            workspace.id,
+                          ) && selectedPopoverWorkspace
                         "
+                        class="workspace-flow-popover workspace-flow-popover--floating"
+                        :class="
+                          workspacePopoverPlacementClass(project.model.id, workspace.id)
+                        "
+                        :style="workspacePopoverStyle"
+                        role="dialog"
+                        aria-label="Workspace Flow Steps"
                       >
-                        <span>{{ row.step }}</span>
-                        <em :class="stepStatusClass(row.status)">{{ row.label }}</em>
-                        <span v-if="row.canCreateWorkspace" class="popover-step-add">
-                          <i class="ri-add-line"></i>
-                        </span>
-                      </button>
-                    </div>
+                        <header>
+                          <strong>Workspace Flow Steps</strong>
+                          <small
+                            >{{ selectedPopoverWorkspace.id }} ·
+                            {{ selectedPopoverWorkspace.startStep }} →
+                            {{ selectedPopoverWorkspace.endStep }}</small
+                          >
+                        </header>
+                        <p
+                          v-if="popoverBranchRows.status === 'loading'"
+                          class="popover-step-empty"
+                        >
+                          Loading step outputs…
+                        </p>
+                        <p
+                          v-else-if="popoverBranchRows.status === 'error'"
+                          class="popover-step-empty"
+                        >
+                          Step outputs unavailable.
+                          <button
+                            type="button"
+                            class="popover-step-retry"
+                            @click="retryWorkspaceStepOutputs"
+                          >
+                            Retry
+                          </button>
+                        </p>
+                        <p
+                          v-else-if="!popoverBranchRows.rows.length"
+                          class="popover-step-empty"
+                        >
+                          No committed flow steps.
+                        </p>
+                        <button
+                          v-for="row in popoverBranchRows.rows"
+                          :key="`${selectedPopoverWorkspace.id}-${row.step}`"
+                          type="button"
+                          class="popover-step-row"
+                          :disabled="!row.canCreateWorkspace"
+                          @click.stop="
+                            row.canCreateWorkspace &&
+                            startWorkspaceFromPopoverStep(
+                              selectedPopoverWorkspace.id,
+                              row,
+                            )
+                          "
+                        >
+                          <span>{{ row.step }}</span>
+                          <em :class="stepStatusClass(row.status)">{{ row.label }}</em>
+                          <span v-if="row.canCreateWorkspace" class="popover-step-add">
+                            <i class="ri-add-line"></i>
+                          </span>
+                        </button>
+                      </div>
+                    </Transition>
                   </div>
                   <button
                     v-if="workspaceListCanToggle(project.model)"
@@ -487,7 +538,7 @@
                     <button
                       type="button"
                       class="empty-state-action primary"
-                      :disabled="projectMutationsDisabled(project.model)"
+                      :disabled="mutationsDisabled"
                       @click="createWorkspaceForProject(project.model)"
                     >
                       New workspace
@@ -495,7 +546,7 @@
                     <button
                       type="button"
                       class="empty-state-action"
-                      :disabled="projectMutationsDisabled(project.model)"
+                      :disabled="mutationsDisabled"
                       @click="importWorkspaceIntoProject(project.model)"
                     >
                       Import workspace
@@ -504,18 +555,18 @@
                 </div>
               </article>
 
-              <div v-if="projectCards.length === 0" class="empty-state">
-                <template v-if="searchQuery.trim()">
+              <div v-if="projectCards.length === 0" key="empty-state" class="empty-state">
+                <template v-if="searchQuery.trim() || projectTypeFilter !== 'all'">
                   <i class="ri-search-line" aria-hidden="true"></i>
                   <strong>No matching projects</strong>
-                  <span>Try another name, or clear the search to see all projects.</span>
+                  <span>Try another name, or clear the filters to see all projects.</span>
                   <div class="empty-state-actions">
                     <button
                       type="button"
                       class="empty-state-action"
-                      @click="searchQuery = ''"
+                      @click="clearProjectFilters"
                     >
-                      Clear search
+                      Clear filters
                     </button>
                   </div>
                 </template>
@@ -544,7 +595,7 @@
                   </div>
                 </template>
               </div>
-            </div>
+            </TransitionGroup>
             <button
               v-if="projectListCanToggle"
               type="button"
@@ -592,7 +643,7 @@
             <ProjectAnalysisPanel
               :findings="projectComparisonSession.findings"
               :project="selectedProject"
-              :mutations-disabled="selectedProjectMutationsDisabled"
+              :mutations-disabled="mutationsDisabled"
               :selected-analysis-tab="selectedAnalysisTab"
               :selected-step="selectedStep"
               :selected-workspace-id="selectedWorkspaceId"
@@ -610,505 +661,546 @@
       </div>
     </section>
 
-    <div v-if="showNewProjectDialog" class="project-modal-scrim" role="presentation">
-      <section
-        ref="newProjectDialog"
-        class="project-modal-dialog new-project-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="new-project-title"
-        @keydown="handleModalKeydown($event, 'new-project')"
-      >
-        <button
-          type="button"
-          class="manager-close modal-close"
-          aria-label="Close new project"
-          @click="closeNewProjectDialog"
+    <Transition name="motion-modal">
+      <div v-if="showNewProjectDialog" class="project-modal-scrim" role="presentation">
+        <section
+          ref="newProjectDialog"
+          class="project-modal-dialog new-project-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-project-title"
+          @keydown="handleModalKeydown($event, 'new-project')"
         >
-          <i class="ri-close-line"></i>
-        </button>
-        <header>
-          <p class="manager-eyebrow">Project root</p>
-          <h2 id="new-project-title">New Project</h2>
-        </header>
+          <button
+            type="button"
+            class="manager-close modal-close"
+            aria-label="Close new project"
+            @click="closeNewProjectDialog"
+          >
+            <i class="ri-close-line"></i>
+          </button>
+          <header>
+            <p class="manager-eyebrow">Project root</p>
+            <h2 id="new-project-title">New Project</h2>
+          </header>
 
-        <label class="form-field">
-          <span>Project Name</span>
-          <input
-            v-model="projectRootDraft.name"
-            type="text"
-            placeholder="project_name"
-            name="project-name"
-            data-dialog-initial-focus
-          />
-        </label>
-
-        <label class="form-field">
-          <span>Design Name</span>
-          <input
-            v-model="projectRootDraft.designName"
-            type="text"
-            placeholder="gcd"
-            name="design-name"
-          />
-        </label>
-
-        <fieldset class="project-type-field">
-          <legend>Project Type</legend>
-          <div class="project-type-segmented">
-            <button
-              type="button"
-              class="project-type-option"
-              :aria-pressed="projectRootDraft.projectType === 'backend'"
-              @click="projectRootDraft.projectType = 'backend'"
-            >
-              <i class="ri-layout-grid-line" aria-hidden="true"></i>
-              <span>Backend</span>
-            </button>
-            <button
-              type="button"
-              class="project-type-option"
-              :aria-pressed="projectRootDraft.projectType === 'frontend'"
-              @click="projectRootDraft.projectType = 'frontend'"
-            >
-              <i class="ri-code-s-slash-line" aria-hidden="true"></i>
-              <span>Frontend</span>
-            </button>
-          </div>
-        </fieldset>
-
-        <label class="form-field">
-          <span>Project Storage Location</span>
-          <div class="path-picker">
-            <input
-              v-model="projectRootDraft.directory"
-              type="text"
-              readonly
-              placeholder="/path/to/project_root"
-              name="project-storage-location"
-              @click="selectProjectStorageLocation"
-            />
-            <button type="button" @click="selectProjectStorageLocation">Browse</button>
-          </div>
-        </label>
-
-        <template v-if="projectRootDraft.projectType === 'backend'">
           <label class="form-field">
-            <span>Managed MPC</span>
-            <div class="flex items-center gap-2">
+            <span>Project Name</span>
+            <input
+              v-model="projectRootDraft.name"
+              type="text"
+              placeholder="project_name"
+              name="project-name"
+              data-dialog-initial-focus
+              @input="syncDesignNameFromProjectName"
+            />
+          </label>
+
+          <label class="form-field">
+            <span>Design Name</span>
+            <input
+              v-model="projectRootDraft.designName"
+              type="text"
+              placeholder="gcd"
+              name="design-name"
+              @input="designNameTouched = true"
+            />
+          </label>
+
+          <fieldset class="project-type-field">
+            <legend>Project Type</legend>
+            <div class="project-type-segmented">
               <button
                 type="button"
-                class="secondary-button min-w-0 flex-1 text-left"
-                data-managed-mpc-selector
-                :disabled="isLoadingProjectMpcs"
-                @click="openProjectMpcSelection"
+                class="project-type-option"
+                :aria-pressed="projectRootDraft.projectType === 'backend'"
+                @click="projectRootDraft.projectType = 'backend'"
               >
-                <span class="truncate">
-                  {{
-                    selectedProjectMpcCandidate
-                      ? `${selectedProjectMpcCandidate.display_name} (${selectedProjectMpcCandidate.installed_version})`
-                      : 'No MPC selected'
-                  }}
-                </span>
+                <i class="ri-layout-grid-line" aria-hidden="true"></i>
+                <span>Backend</span>
               </button>
               <button
-                v-if="selectedProjectMpcCandidate"
                 type="button"
-                class="secondary-button"
-                @click="clearProjectMpcSelection"
+                class="project-type-option"
+                :aria-pressed="projectRootDraft.projectType === 'frontend'"
+                @click="projectRootDraft.projectType = 'frontend'"
               >
-                Clear
+                <i class="ri-code-s-slash-line" aria-hidden="true"></i>
+                <span>Frontend</span>
               </button>
+            </div>
+          </fieldset>
+
+          <label class="form-field">
+            <span>Project Storage Location</span>
+            <div class="path-picker">
+              <input
+                v-model="projectRootDraft.directory"
+                type="text"
+                readonly
+                placeholder="/path/to/project_root"
+                name="project-storage-location"
+                @click="selectProjectStorageLocation"
+              />
+              <button type="button" @click="selectProjectStorageLocation">Browse</button>
             </div>
           </label>
-          <p v-if="isLoadingProjectMpcs" class="modal-help">Loading managed MPCs...</p>
-          <p v-else-if="projectMpcLoadError" class="modal-help">
-            Managed MPCs could not be loaded. You can still create this project without
-            one.
-          </p>
-          <p v-else-if="projectMpcs.length === 0" class="modal-help">
-            No eligible managed MPCs are installed.
-          </p>
-          <p v-if="isLoadingProjectMpcSpec" class="modal-help">
-            Loading MPC design specification...
-          </p>
-          <p v-else-if="projectMpcSpecError" class="modal-error">
-            {{ projectMpcSpecError }}
-          </p>
-          <template v-if="selectedProjectMpcCandidate && selectedProjectMpcDesign">
-            <label v-if="projectMpcDesigns.length > 1" class="form-field">
-              <span>MPC Design</span>
-              <select v-model="selectedProjectMpcDesignIndex">
-                <option
-                  v-for="design in projectMpcDesigns"
-                  :key="design.index"
-                  :value="design.index"
+
+          <template v-if="projectRootDraft.projectType === 'backend'">
+            <label class="form-field">
+              <span>Managed MPC</span>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  class="secondary-button min-w-0 flex-1 text-left"
+                  data-managed-mpc-selector
+                  :disabled="isLoadingProjectMpcs"
+                  @click="openProjectMpcSelection"
                 >
-                  {{ design.designName }}
-                </option>
-              </select>
-            </label>
-            <MpcTemplatePreview :design="selectedProjectMpcDesign" />
-          </template>
-          <div class="form-field project-rtl-import">
-            <span>Import RTL</span>
-            <RtlImportStep
-              :verilog="projectRtlSelection.verilog"
-              :filelist="projectRtlSelection.filelist"
-              show-manual-path
-              manual-input-name="project-rtl-source"
-              @update:selection="projectRtlSelection = $event"
-            />
-            <p class="modal-help">
-              Required: the selected RTL files or filelist are copied into the project's
-              rtl/ folder by <code>ecc rtl import</code> at creation. A managed MPC wraps
-              this design in its frame template.
-            </p>
-          </div>
-        </template>
-
-        <p class="modal-help">Project manifest: {{ projectManifestPreview }}</p>
-        <p v-if="projectRootError" class="modal-error">{{ projectRootError }}</p>
-
-        <footer class="modal-actions">
-          <button type="button" class="secondary-button" @click="closeNewProjectDialog">
-            Cancel
-          </button>
-          <button type="button" class="primary-button" @click="createProjectFolderDraft">
-            <i class="ri-check-line"></i>
-            <span>Create</span>
-          </button>
-        </footer>
-      </section>
-    </div>
-
-    <div
-      v-if="showProjectMpcSelection"
-      class="project-modal-scrim mpc-selection-scrim"
-      role="presentation"
-    >
-      <section
-        ref="projectMpcSelectionDialog"
-        class="project-modal-dialog mpc-selection-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="project-mpc-selection-title"
-        @keydown="handleModalKeydown($event, 'project-mpc-selection')"
-      >
-        <button
-          type="button"
-          class="manager-close modal-close"
-          aria-label="Close managed MPC selection"
-          @click="cancelProjectMpcSelection"
-        >
-          <i class="ri-close-line"></i>
-        </button>
-        <header class="mpc-selection-dialog__header">
-          <div>
-            <p class="manager-eyebrow">Project template</p>
-            <h2 id="project-mpc-selection-title">Select Managed MPC</h2>
-            <p>Choose the template that defines this backend project.</p>
-          </div>
-        </header>
-
-        <div class="mpc-selection-dialog__body">
-          <section
-            class="mpc-selection-dialog__picker"
-            aria-labelledby="mpc-picker-title"
-          >
-            <div class="mpc-selection-dialog__section-heading">
-              <div>
-                <p class="mpc-selection-dialog__label">Available templates</p>
-                <h3 id="mpc-picker-title">Managed MPC</h3>
+                  <span class="truncate">
+                    {{
+                      selectedProjectMpcCandidate
+                        ? `${selectedProjectMpcCandidate.display_name} (${selectedProjectMpcCandidate.installed_version})`
+                        : 'No MPC selected'
+                    }}
+                  </span>
+                </button>
+                <button
+                  v-if="selectedProjectMpcCandidate"
+                  type="button"
+                  class="secondary-button"
+                  @click="clearProjectMpcSelection"
+                >
+                  Clear
+                </button>
               </div>
-              <span v-if="projectMpcs.length" class="mpc-selection-dialog__count">
-                {{ projectMpcs.length }} installed
-              </span>
-            </div>
-
-            <div v-if="isLoadingProjectMpcs" class="mpc-selection-dialog__state">
-              <i class="ri-loader-4-line ri-spin" aria-hidden="true"></i>
-              <span>Loading managed MPCs...</span>
-            </div>
-            <div
-              v-else-if="projectMpcLoadError"
-              class="mpc-selection-dialog__state is-error"
-            >
-              {{ projectMpcLoadError }}
-            </div>
-            <div v-else-if="projectMpcs.length === 0" class="mpc-selection-dialog__state">
-              No eligible managed MPCs are installed.
-            </div>
-            <div v-else class="mpc-selection-dialog__options">
-              <button
-                v-for="mpc in projectMpcs"
-                :key="mpc.resource_id"
-                type="button"
-                class="mpc-selection-option"
-                :class="{
-                  'is-selected': mpc.resource_id === projectRootDraft.mpcId,
-                }"
-                :data-resource-id="mpc.resource_id"
-                :aria-pressed="mpc.resource_id === projectRootDraft.mpcId"
-                @click="selectProjectMpcCandidate(mpc.resource_id)"
-              >
-                <span class="mpc-selection-option__icon" aria-hidden="true">
-                  <i class="ri-layout-grid-line"></i>
-                </span>
-                <span class="mpc-selection-option__copy">
-                  <strong>{{ mpc.display_name }}</strong>
-                  <small>Version {{ mpc.installed_version }}</small>
-                </span>
-                <span class="mpc-selection-option__status">
-                  <span v-if="mpc.resource_id === projectRootDraft.mpcId">Selected</span>
-                  <i
-                    v-if="mpc.resource_id === projectRootDraft.mpcId"
-                    class="ri-check-line"
-                    aria-hidden="true"
-                  ></i>
-                </span>
-              </button>
-            </div>
-          </section>
-
-          <div v-if="isLoadingProjectMpcSpec" class="mpc-selection-dialog__state">
-            <i class="ri-loader-4-line ri-spin" aria-hidden="true"></i>
-            <span>Loading MPC design specification...</span>
-          </div>
-          <p v-else-if="projectMpcSpecError" class="mpc-selection-dialog__state is-error">
-            {{ projectMpcSpecError }}
-          </p>
-          <template v-else-if="selectedProjectMpcCandidate && selectedProjectMpcDesign">
-            <label v-if="projectMpcDesigns.length > 1" class="form-field">
-              <span>MPC Design</span>
-              <select v-model="selectedProjectMpcDesignIndex">
-                <option
-                  v-for="design in projectMpcDesigns"
-                  :key="design.index"
-                  :value="design.index"
-                >
-                  {{ design.designName }}
-                </option>
-              </select>
             </label>
-            <MpcTemplatePreview :design="selectedProjectMpcDesign" />
+            <p v-if="isLoadingProjectMpcs" class="modal-help">Loading managed MPCs...</p>
+            <p v-else-if="projectMpcLoadError" class="modal-help">
+              Managed MPCs could not be loaded. You can still create this project without
+              one.
+            </p>
+            <p v-else-if="projectMpcs.length === 0" class="modal-help">
+              No eligible managed MPCs are installed.
+            </p>
+            <p v-if="isLoadingProjectMpcSpec" class="modal-help">
+              Loading MPC design specification...
+            </p>
+            <p v-else-if="projectMpcSpecError" class="modal-error">
+              {{ projectMpcSpecError }}
+            </p>
+            <template v-if="selectedProjectMpcCandidate && selectedProjectMpcDesign">
+              <label v-if="projectMpcDesigns.length > 1" class="form-field">
+                <span>MPC Design</span>
+                <select v-model="selectedProjectMpcDesignIndex">
+                  <option
+                    v-for="design in projectMpcDesigns"
+                    :key="design.index"
+                    :value="design.index"
+                  >
+                    {{ design.designName }}
+                  </option>
+                </select>
+              </label>
+              <MpcTemplatePreview :design="selectedProjectMpcDesign" />
+            </template>
+            <div class="form-field project-rtl-import">
+              <span>Import RTL</span>
+              <RtlImportStep
+                :verilog="projectRtlSelection.verilog"
+                :filelist="projectRtlSelection.filelist"
+                show-manual-path
+                manual-input-name="project-rtl-source"
+                @update:selection="projectRtlSelection = $event"
+              />
+              <p class="modal-help">
+                Required: the selected RTL files or filelist are copied into the project's
+                rtl/ folder by <code>ecc rtl import</code> at creation. A managed MPC
+                wraps this design in its frame template.
+              </p>
+            </div>
           </template>
-        </div>
 
-        <footer class="modal-actions mpc-selection-dialog__actions">
-          <p v-if="projectMpcSelectionError" class="modal-error">
-            {{ projectMpcSelectionError }}
-          </p>
-          <span v-else class="mpc-selection-dialog__hint">
-            <i class="ri-information-line" aria-hidden="true"></i>
-            You can change this later in the project manifest.
-          </span>
-          <div class="mpc-selection-dialog__action-buttons">
-            <button
-              type="button"
-              class="secondary-button"
-              @click="cancelProjectMpcSelection"
-            >
+          <p class="modal-help">Project manifest: {{ projectManifestPreview }}</p>
+          <p v-if="projectRootError" class="modal-error">{{ projectRootError }}</p>
+
+          <footer class="modal-actions">
+            <button type="button" class="secondary-button" @click="closeNewProjectDialog">
               Cancel
             </button>
             <button
               type="button"
               class="primary-button"
-              :disabled="
-                isLoadingProjectMpcs || isLoadingProjectMpcSpec || !selectedProjectMpc
-              "
-              @click="confirmProjectMpcSelection"
+              @click="createProjectFolderDraft"
             >
               <i class="ri-check-line"></i>
-              <span>Use template</span>
+              <span>Create</span>
             </button>
-          </div>
-        </footer>
-      </section>
-    </div>
+          </footer>
+        </section>
+      </div>
+    </Transition>
 
-    <div v-if="branchDraft" class="project-modal-scrim" role="presentation">
-      <section
-        ref="workspaceDraftDialog"
-        class="project-modal-dialog branch-draft-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="branch-draft-title"
-        @keydown="handleModalKeydown($event, 'workspace-draft')"
+    <Transition name="motion-modal">
+      <div
+        v-if="showProjectMpcSelection"
+        class="project-modal-scrim mpc-selection-scrim"
+        role="presentation"
+        @click.self="cancelProjectMpcSelection"
       >
-        <button
-          type="button"
-          class="manager-close modal-close"
-          aria-label="Close create workspace dialog"
-          @click="closeWorkspaceDraftDialog"
+        <section
+          ref="projectMpcSelectionDialog"
+          class="project-modal-dialog mpc-selection-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="project-mpc-selection-title"
+          @keydown="handleModalKeydown($event, 'project-mpc-selection')"
         >
-          <i class="ri-close-line"></i>
-        </button>
-        <header>
-          <p class="manager-eyebrow">Workspace branch</p>
-          <h2 id="branch-draft-title">Create Workspace</h2>
-          <p>{{ branchDraft.sourceWorkspaceId }} / {{ branchDraft.step }} output</p>
-        </header>
-
-        <code class="modal-path">{{ branchDraft.targetWorkspacePath }}</code>
-
-        <div class="branch-artifacts">
-          <strong>Input Artifacts</strong>
-          <dl>
-            <div>
-              <dt>Source output</dt>
-              <dd>{{ branchDraft.sourceOutputPath }}</dd>
-            </div>
-            <div v-if="branchDraft.originDef">
-              <dt>DEF</dt>
-              <dd>{{ branchDraft.originDef }}</dd>
-            </div>
-            <div v-if="branchDraft.originVerilog">
-              <dt>Verilog</dt>
-              <dd>{{ branchDraft.originVerilog }}</dd>
-            </div>
-            <div v-if="branchDraft.originSdc">
-              <dt>SDC</dt>
-              <dd>{{ branchDraft.originSdc }}</dd>
-            </div>
-          </dl>
-        </div>
-
-        <footer class="modal-actions">
           <button
             type="button"
-            class="secondary-button"
-            data-dialog-initial-focus
+            class="manager-close modal-close"
+            aria-label="Close managed MPC selection"
+            @click="cancelProjectMpcSelection"
+          >
+            <i class="ri-close-line"></i>
+          </button>
+          <header class="mpc-selection-dialog__header">
+            <div>
+              <p class="manager-eyebrow">Project template</p>
+              <h2 id="project-mpc-selection-title">Select Managed MPC</h2>
+              <p>Choose the template that defines this backend project.</p>
+            </div>
+          </header>
+
+          <div class="mpc-selection-dialog__body">
+            <section
+              class="mpc-selection-dialog__picker"
+              aria-labelledby="mpc-picker-title"
+            >
+              <div class="mpc-selection-dialog__section-heading">
+                <div>
+                  <p class="mpc-selection-dialog__label">Available templates</p>
+                  <h3 id="mpc-picker-title">Managed MPC</h3>
+                </div>
+                <span v-if="projectMpcs.length" class="mpc-selection-dialog__count">
+                  {{ projectMpcs.length }} installed
+                </span>
+              </div>
+
+              <div v-if="isLoadingProjectMpcs" class="mpc-selection-dialog__state">
+                <i class="ri-loader-4-line motion-spin" aria-hidden="true"></i>
+                <span>Loading managed MPCs...</span>
+              </div>
+              <div
+                v-else-if="projectMpcLoadError"
+                class="mpc-selection-dialog__state is-error"
+              >
+                {{ projectMpcLoadError }}
+              </div>
+              <div
+                v-else-if="projectMpcs.length === 0"
+                class="mpc-selection-dialog__state"
+              >
+                No eligible managed MPCs are installed.
+              </div>
+              <div v-else class="mpc-selection-dialog__options">
+                <button
+                  v-for="mpc in projectMpcs"
+                  :key="mpc.resource_id"
+                  type="button"
+                  class="mpc-selection-option"
+                  :class="{
+                    'is-selected': mpc.resource_id === projectRootDraft.mpcId,
+                  }"
+                  :data-resource-id="mpc.resource_id"
+                  :aria-pressed="mpc.resource_id === projectRootDraft.mpcId"
+                  @click="selectProjectMpcCandidate(mpc.resource_id)"
+                >
+                  <span class="mpc-selection-option__icon" aria-hidden="true">
+                    <i class="ri-layout-grid-line"></i>
+                  </span>
+                  <span class="mpc-selection-option__copy">
+                    <strong>{{ mpc.display_name }}</strong>
+                    <small>Version {{ mpc.installed_version }}</small>
+                  </span>
+                  <span class="mpc-selection-option__status">
+                    <span v-if="mpc.resource_id === projectRootDraft.mpcId"
+                      >Selected</span
+                    >
+                    <i
+                      v-if="mpc.resource_id === projectRootDraft.mpcId"
+                      class="ri-check-line"
+                      aria-hidden="true"
+                    ></i>
+                  </span>
+                </button>
+              </div>
+            </section>
+
+            <div v-if="isLoadingProjectMpcSpec" class="mpc-selection-dialog__state">
+              <i class="ri-loader-4-line motion-spin" aria-hidden="true"></i>
+              <span>Loading MPC design specification...</span>
+            </div>
+            <p
+              v-else-if="projectMpcSpecError"
+              class="mpc-selection-dialog__state is-error"
+            >
+              {{ projectMpcSpecError }}
+            </p>
+            <template v-else-if="selectedProjectMpcCandidate && selectedProjectMpcDesign">
+              <label v-if="projectMpcDesigns.length > 1" class="form-field">
+                <span>MPC Design</span>
+                <select v-model="selectedProjectMpcDesignIndex">
+                  <option
+                    v-for="design in projectMpcDesigns"
+                    :key="design.index"
+                    :value="design.index"
+                  >
+                    {{ design.designName }}
+                  </option>
+                </select>
+              </label>
+              <MpcTemplatePreview :design="selectedProjectMpcDesign" />
+            </template>
+          </div>
+
+          <footer class="modal-actions mpc-selection-dialog__actions">
+            <p v-if="projectMpcSelectionError" class="modal-error">
+              {{ projectMpcSelectionError }}
+            </p>
+            <span v-else class="mpc-selection-dialog__hint">
+              <i class="ri-information-line" aria-hidden="true"></i>
+              You can change this later in the project manifest.
+            </span>
+            <div class="mpc-selection-dialog__action-buttons">
+              <button
+                type="button"
+                class="secondary-button"
+                @click="cancelProjectMpcSelection"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="primary-button"
+                :disabled="
+                  isLoadingProjectMpcs || isLoadingProjectMpcSpec || !selectedProjectMpc
+                "
+                @click="confirmProjectMpcSelection"
+              >
+                <i class="ri-check-line"></i>
+                <span>Use template</span>
+              </button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </Transition>
+
+    <Transition name="motion-modal">
+      <div
+        v-if="branchDraft"
+        class="project-modal-scrim"
+        role="presentation"
+        @click.self="closeWorkspaceDraftDialog"
+      >
+        <section
+          ref="workspaceDraftDialog"
+          class="project-modal-dialog branch-draft-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="branch-draft-title"
+          @keydown="handleModalKeydown($event, 'workspace-draft')"
+        >
+          <button
+            type="button"
+            class="manager-close modal-close"
+            aria-label="Close create workspace dialog"
             @click="closeWorkspaceDraftDialog"
           >
-            Cancel
+            <i class="ri-close-line"></i>
           </button>
-          <button type="button" class="primary-button" @click="continueWorkspaceDraft">
-            <i class="ri-arrow-right-line"></i>
-            <span>Continue</span>
-          </button>
-        </footer>
-      </section>
-    </div>
+          <header>
+            <p class="manager-eyebrow">Workspace branch</p>
+            <h2 id="branch-draft-title">Create Workspace</h2>
+            <p>{{ branchDraft.sourceWorkspaceId }} / {{ branchDraft.step }} output</p>
+          </header>
 
-    <div v-if="pendingDeleteWorkspaceId" class="project-modal-scrim" role="presentation">
-      <section
-        ref="deleteWorkspaceDialog"
-        class="project-modal-dialog confirm-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="delete-workspace-title"
-        @keydown="handleModalKeydown($event, 'delete-workspace')"
+          <code class="modal-path">{{ branchDraft.targetWorkspacePath }}</code>
+
+          <div class="branch-artifacts">
+            <strong>Input Artifacts</strong>
+            <dl>
+              <div>
+                <dt>Source output</dt>
+                <dd>{{ branchDraft.sourceOutputPath }}</dd>
+              </div>
+              <div v-if="branchDraft.originDef">
+                <dt>DEF</dt>
+                <dd>{{ branchDraft.originDef }}</dd>
+              </div>
+              <div v-if="branchDraft.originVerilog">
+                <dt>Verilog</dt>
+                <dd>{{ branchDraft.originVerilog }}</dd>
+              </div>
+              <div v-if="branchDraft.originSdc">
+                <dt>SDC</dt>
+                <dd>{{ branchDraft.originSdc }}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <footer class="modal-actions">
+            <button
+              type="button"
+              class="secondary-button"
+              data-dialog-initial-focus
+              @click="closeWorkspaceDraftDialog"
+            >
+              Cancel
+            </button>
+            <button type="button" class="primary-button" @click="continueWorkspaceDraft">
+              <i class="ri-arrow-right-line"></i>
+              <span>Continue</span>
+            </button>
+          </footer>
+        </section>
+      </div>
+    </Transition>
+
+    <Transition name="motion-modal">
+      <div
+        v-if="pendingDeleteWorkspaceId"
+        class="project-modal-scrim"
+        role="presentation"
+        @click.self="closeDeleteWorkspaceDialog"
       >
-        <button
-          type="button"
-          class="manager-close modal-close"
-          aria-label="Close delete workspace dialog"
-          @click="closeDeleteWorkspaceDialog"
+        <section
+          ref="deleteWorkspaceDialog"
+          class="project-modal-dialog confirm-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-workspace-title"
+          @keydown="handleModalKeydown($event, 'delete-workspace')"
         >
-          <i class="ri-close-line"></i>
-        </button>
-        <header>
-          <p class="manager-eyebrow">Confirm delete</p>
-          <h2 id="delete-workspace-title">Delete Workspace</h2>
-        </header>
-        <p class="modal-help">
-          Remove {{ pendingDeleteWorkspaceId }} from project.json. Keep workspace data is
-          checked by default.
-        </p>
-        <label class="workspace-delete-option">
-          <input
-            v-model="keepWorkspaceDataOnDelete"
-            type="checkbox"
-            :disabled="pendingDeleteWorkspaceIsExternal"
-          />
-          <span>
-            <strong>Keep workspace data</strong>
-            <small v-if="pendingDeleteWorkspaceIsExternal">
-              External workspace data cannot be deleted from Project Management. The
-              manifest entry only will be removed.
-            </small>
-            <small v-else-if="keepWorkspaceDataOnDelete">
-              Workspace folder will remain at
-              {{ pendingDeleteWorkspace?.workspacePath || '-' }}.
-            </small>
-            <small v-else>
-              Workspace folder {{ pendingDeleteWorkspace?.workspacePath || '-' }} will be
-              deleted.
-            </small>
-          </span>
-        </label>
-        <p v-if="deleteWorkspaceError" class="modal-error" role="alert">
-          {{ deleteWorkspaceError }}
-        </p>
-        <footer class="modal-actions">
           <button
             type="button"
-            class="secondary-button"
-            data-dialog-initial-focus
+            class="manager-close modal-close"
+            aria-label="Close delete workspace dialog"
             @click="closeDeleteWorkspaceDialog"
           >
-            Cancel
+            <i class="ri-close-line"></i>
           </button>
-          <button
-            type="button"
-            class="secondary-button danger"
-            :disabled="selectedProjectMutationsDisabled"
-            @click="confirmDeleteWorkspace"
-          >
-            <i class="ri-delete-bin-line"></i>
-            <span>{{ deleteWorkspaceError ? 'Retry delete' : 'Delete' }}</span>
-          </button>
-        </footer>
-      </section>
-    </div>
+          <header>
+            <p class="manager-eyebrow">Confirm delete</p>
+            <h2 id="delete-workspace-title">Delete Workspace</h2>
+          </header>
+          <p class="modal-help">
+            Remove {{ pendingDeleteWorkspaceId }} from this project? Keep workspace files
+            is checked by default.
+          </p>
+          <label class="workspace-delete-option">
+            <input
+              v-model="keepWorkspaceDataOnDelete"
+              type="checkbox"
+              :disabled="pendingDeleteWorkspaceIsExternal"
+            />
+            <span>
+              <strong>Keep workspace files</strong>
+              <small v-if="pendingDeleteWorkspaceIsExternal">
+                External workspace files cannot be deleted from Project Management. Only
+                the link to this project will be removed.
+              </small>
+              <small v-else-if="keepWorkspaceDataOnDelete">
+                Workspace folder will remain at
+                {{ pendingDeleteWorkspace?.workspacePath || '-' }}.
+              </small>
+              <small v-else>
+                Workspace folder {{ pendingDeleteWorkspace?.workspacePath || '-' }} will
+                be deleted.
+              </small>
+            </span>
+          </label>
+          <p v-if="deleteWorkspaceError" class="modal-error" role="alert">
+            {{ deleteWorkspaceError }}
+          </p>
+          <footer class="modal-actions">
+            <button
+              type="button"
+              class="secondary-button"
+              data-dialog-initial-focus
+              @click="closeDeleteWorkspaceDialog"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="secondary-button danger"
+              :disabled="mutationsDisabled"
+              @click="confirmDeleteWorkspace"
+            >
+              <i class="ri-delete-bin-line"></i>
+              <span>{{ deleteWorkspaceError ? 'Retry delete' : 'Delete' }}</span>
+            </button>
+          </footer>
+        </section>
+      </div>
+    </Transition>
 
-    <div v-if="pendingDeleteProject" class="project-modal-scrim" role="presentation">
-      <section
-        ref="deleteProjectDialog"
-        class="project-modal-dialog confirm-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="remove-project-title"
-        @keydown="handleModalKeydown($event, 'delete-project')"
+    <Transition name="motion-modal">
+      <div
+        v-if="pendingDeleteProject"
+        class="project-modal-scrim"
+        role="presentation"
+        @click.self="closeDeleteProjectDialog"
       >
-        <button
-          type="button"
-          class="manager-close modal-close"
-          aria-label="Close remove project dialog"
-          @click="closeDeleteProjectDialog"
+        <section
+          ref="deleteProjectDialog"
+          class="project-modal-dialog confirm-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="remove-project-title"
+          @keydown="handleModalKeydown($event, 'delete-project')"
         >
-          <i class="ri-close-line"></i>
-        </button>
-        <header>
-          <p class="manager-eyebrow">Confirm removal</p>
-          <h2 id="remove-project-title">Remove from Project Management</h2>
-        </header>
-        <p class="modal-help">
-          Remove {{ pendingDeleteProject.name }} from this list? The project folder and
-          project.json on disk will be kept. Use Import Project to add it back later.
-        </p>
-        <footer class="modal-actions">
           <button
             type="button"
-            class="secondary-button"
-            data-dialog-initial-focus
+            class="manager-close modal-close"
+            aria-label="Close remove project dialog"
             @click="closeDeleteProjectDialog"
           >
-            Cancel
+            <i class="ri-close-line"></i>
           </button>
-          <button
-            type="button"
-            class="secondary-button danger"
-            :disabled="selectedProjectMutationsDisabled"
-            @click="confirmDeleteProject"
-          >
-            <i class="ri-subtract-line"></i>
-            <span>Remove</span>
-          </button>
-        </footer>
-      </section>
-    </div>
+          <header>
+            <p class="manager-eyebrow">Confirm removal</p>
+            <h2 id="remove-project-title">Remove from Project Management</h2>
+          </header>
+          <p class="modal-help">
+            Remove {{ pendingDeleteProject.name }} from Project Management? Your project
+            folder and files on disk will be kept. Use Import Project to add it back
+            later.
+          </p>
+          <footer class="modal-actions">
+            <button
+              type="button"
+              class="secondary-button"
+              data-dialog-initial-focus
+              @click="closeDeleteProjectDialog"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="secondary-button danger"
+              :disabled="mutationsDisabled"
+              @click="confirmDeleteProject"
+            >
+              <i class="ri-subtract-line"></i>
+              <span>Remove</span>
+            </button>
+          </footer>
+        </section>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -1225,7 +1317,18 @@ const mutationsDisabled = computed(() =>
 )
 
 const searchQuery = ref('')
+const projectTypeFilter = ref<'all' | 'backend' | 'frontend'>('all')
+function clearProjectFilters() {
+  searchQuery.value = ''
+  projectTypeFilter.value = 'all'
+}
+const designNameTouched = ref(false)
 const selectedProjectId = ref<string | null>(null)
+
+function syncDesignNameFromProjectName() {
+  if (designNameTouched.value) return
+  projectRootDraft.value.designName = projectRootDraft.value.name
+}
 const selectedWorkspaceId = ref('')
 const expandedProjectIds = ref<Set<string>>(new Set())
 const workspacePreviewProjectIds = ref<Set<string>>(new Set())
@@ -1392,9 +1495,36 @@ const projectCards = computed<ProjectCard[]>(() => {
       ),
     }))
 
-  if (!query) return cards
-  return cards.filter((project) => projectCardMatchesSearch(project, query))
+  const typeFiltered =
+    projectTypeFilter.value === 'all'
+      ? cards
+      : cards.filter((project) => project.model.projectType === projectTypeFilter.value)
+  if (!query) return typeFiltered
+  return typeFiltered.filter((project) => projectCardMatchesSearch(project, query))
 })
+
+const projectTypeCounts = computed(() => {
+  let backend = 0
+  let frontend = 0
+  for (const project of projectSources.value) {
+    if (project.projectType === 'frontend') frontend += 1
+    else backend += 1
+  }
+  return { all: projectSources.value.length, backend, frontend }
+})
+
+const showProjectTypeFilter = computed(
+  () => projectTypeCounts.value.backend > 0 && projectTypeCounts.value.frontend > 0,
+)
+
+const projectTypeFilterOptions = computed(
+  () =>
+    [
+      { value: 'all', label: 'All', count: projectTypeCounts.value.all },
+      { value: 'backend', label: 'Backend', count: projectTypeCounts.value.backend },
+      { value: 'frontend', label: 'Frontend', count: projectTypeCounts.value.frontend },
+    ] as const,
+)
 
 function projectComparisonForProject(projectRoot: string) {
   const comparison = projectComparisonSession.projection.data
@@ -1408,7 +1538,9 @@ function projectExecutionOperations(projectRoot: string, workspaceId: string) {
   )
 }
 
-const searchShowsAll = computed(() => Boolean(searchQuery.value.trim()))
+const searchShowsAll = computed(
+  () => Boolean(searchQuery.value.trim()) || projectTypeFilter.value !== 'all',
+)
 const visibleProjectCards = computed(() =>
   previewList(projectCards.value, {
     limit: PROJECT_PREVIEW_LIMIT,
@@ -1488,20 +1620,6 @@ const selectedProject = computed<ProjectManagementProject>(() => {
 const selectedProjectRuntimeIssues = computed(
   () => projectManifests.value[selectedProject.value.path]?.runtime_process_issues ?? [],
 )
-const selectedProjectMigration = computed(
-  () => projectManifests.value[selectedProject.value.path]?.project_migration ?? null,
-)
-const selectedProjectMutationsDisabled = computed(
-  () => mutationsDisabled.value || Boolean(selectedProjectMigration.value),
-)
-
-function projectMutationsDisabled(project: ProjectManagementProject): boolean {
-  return (
-    mutationsDisabled.value ||
-    Boolean(projectManifests.value[project.path]?.project_migration)
-  )
-}
-
 const selectedWorkspace = computed<ProjectWorkspace | null>(() => {
   return (
     selectedProject.value.workspaces.find(
@@ -1575,13 +1693,13 @@ function branchStepStatus(state: string): ProjectStepStatus {
 
 function branchStepLabel(status: ProjectStepStatus): string {
   const map: Record<ProjectStepStatus, string> = {
-    success: 'S',
-    warning: 'W',
-    reused: 'R',
-    skipped: '-',
-    unstart: 'U',
-    running: '...',
-    failed: '!',
+    success: 'Succeeded',
+    warning: 'Warning',
+    reused: 'Reused',
+    skipped: 'Skipped',
+    unstart: 'Not started',
+    running: 'Running',
+    failed: 'Failed',
   }
   return map[status]
 }
@@ -1620,8 +1738,11 @@ const popoverBranchRows = computed<{
       const nextStep =
         result.steps
           .slice(index + 1)
-          .find((candidate) => !FLOW_START_DISABLED_STEPS.has(candidate.step))?.step ??
-        entry.step
+          .find(
+            (candidate) =>
+              !candidate.step.startsWith('lec@') &&
+              !FLOW_START_DISABLED_STEPS.has(candidate.step),
+          )?.step ?? entry.step
       return {
         step: entry.step,
         nextStep,
@@ -2683,6 +2804,7 @@ async function removeProjectFromHistory(project: Project) {
 function openNewProjectDialog() {
   closeRowActionMenus()
   projectRootError.value = ''
+  designNameTouched.value = false
   projectRootDraft.value = {
     name: '',
     designName: '',

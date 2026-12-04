@@ -6,12 +6,14 @@
     </span>
     <button
       class="status-terminal-toggle"
+      :class="{ active: terminalExpanded }"
       type="button"
+      :aria-pressed="Boolean(terminalExpanded)"
       :title="terminalExpanded ? 'Hide terminal' : 'Show terminal'"
       @click="$emit('toggle-terminal')"
     >
       <i class="ri-terminal-box-line" aria-hidden="true"></i>
-      <span>{{ terminalExpanded ? 'Terminal' : 'Terminal' }}</span>
+      <span>Terminal</span>
     </button>
   </div>
 </template>
@@ -63,11 +65,19 @@ const guiVersion = computed(() => versions.value?.gui ?? '')
   background: transparent;
   font-size: 12px;
   cursor: pointer;
+  transition:
+    color var(--motion-duration-instant) var(--motion-ease-standard),
+    background-color var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
-.status-terminal-toggle:hover {
+.status-terminal-toggle:hover,
+.status-terminal-toggle.active {
   color: var(--text-primary);
-  background: var(--hover-bg);
+  background: var(--hover-bg, color-mix(in srgb, var(--text-primary) 8%, transparent));
+}
+
+.status-terminal-toggle.active {
+  color: var(--accent-color);
 }
 
 .status-terminal-toggle i {

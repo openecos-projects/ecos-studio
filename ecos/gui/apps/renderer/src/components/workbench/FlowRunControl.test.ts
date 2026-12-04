@@ -9,15 +9,41 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const episodeForParent = vi.hoisted(() => vi.fn())
 const dynamicFlowStages = vi.hoisted(() => ({ value: [] as Array<{ state: string }> }))
+const activeRun = vi.hoisted(() => ({ value: null as any }))
+const activeOperation = vi.hoisted(() => ({ value: undefined as any }))
+const cancelOperation = vi.hoisted(() => vi.fn())
 const runStep = vi.hoisted(() => vi.fn())
 const viewerStatus = vi.hoisted(() => vi.fn())
+const viewerStateSubscription = vi.hoisted(() => ({
+  listener: undefined as
+    | ((event: {
+        projectPath: string
+        step?: string
+        open: boolean
+        saving: boolean
+      }) => void)
+    | undefined,
+  unsubscribe: vi.fn(),
+}))
 
 vi.mock('@/platform/desktop', () => ({
-  getDesktopApi: () => ({ chipViewer: { isOpen: viewerStatus } }),
+  getDesktopApi: () => ({
+    chipViewer: {
+      isOpen: viewerStatus,
+      onStateChanged: (listener: typeof viewerStateSubscription.listener) => {
+        viewerStateSubscription.listener = listener
+        return viewerStateSubscription.unsubscribe
+      },
+    },
+  }),
 }))
 
 vi.mock('@/stores/optimizationEpisodeStore', () => ({
   useOptimizationEpisodeStore: () => ({ episodeForParent }),
+}))
+
+vi.mock('@/stores/backgroundOperationStore', () => ({
+  useBackgroundOperationStore: () => ({ cancelOperation }),
 }))
 
 vi.mock('@/composables/useCurrentStage', () => ({
@@ -30,6 +56,8 @@ vi.mock('@/composables/useFlowRunner', () => ({
 
 vi.mock('@/composables/useBackendFlowStages', () => ({
   useBackendFlowStages: () => ({
+    activeRun,
+    activeOperation,
     dynamicFlowStages,
     refreshFlowStages: vi.fn(),
     setFirstRunStepOngoing: vi.fn(),
@@ -60,14 +88,87 @@ const source = readFileSync(
 describe('FlowRunControl Agent capture', () => {
   beforeEach(() => {
     dynamicFlowStages.value = []
+    activeRun.value = null
+    activeOperation.value = undefined
     episodeForParent.mockReset()
+    cancelOperation.mockReset().mockResolvedValue(undefined)
     viewerStatus.mockReset().mockResolvedValue({ open: false, saving: false })
     runStep.mockReset().mockResolvedValue(null)
+    viewerStateSubscription.listener = undefined
+    viewerStateSubscription.unsubscribe.mockReset()
   })
 
   it('starts the flow without owning Agent artifact capture', () => {
     expect(source).not.toContain('startFlowRunArtifactCapture')
     expect(source).not.toContain('useFlowRunArtifacts')
+    expect(source).not.toContain('setInterval')
+  })
+
+  it('syncs initial state and follows matching state events until unmount', async () => {
+    const wrapper = mount(FlowRunControl, {
+      global: { stubs: { Dialog: true } },
+    })
+    await flushPromises()
+
+    expect(viewerStatus).toHaveBeenCalledWith({
+      projectPath: '/work/demo',
+      step: 'home',
+    })
+    expect(viewerStateSubscription.listener).toBeTypeOf('function')
+
+    viewerStateSubscription.listener?.({
+      projectPath: '/work/./demo',
+      step: 'home',
+      open: true,
+      saving: true,
+    })
+    await flushPromises()
+    expect(wrapper.get('button.flow-run-start-button').attributes('title')).toBe(
+      'Chip Viewer is saving layout edits',
+    )
+
+    viewerStateSubscription.listener?.({
+      projectPath: '/work/other',
+      open: false,
+      saving: false,
+    })
+    await flushPromises()
+    expect(wrapper.get('button.flow-run-start-button').attributes('title')).toBe(
+      'Chip Viewer is saving layout edits',
+    )
+
+    viewerStatus.mockResolvedValueOnce({ open: false, saving: true })
+    await wrapper.setProps({ step: 'Route' })
+    await flushPromises()
+    expect(viewerStatus).toHaveBeenLastCalledWith({
+      projectPath: '/work/demo',
+      step: 'Route',
+    })
+
+    viewerStateSubscription.listener?.({
+      projectPath: '/work/demo',
+      step: 'Place',
+      open: false,
+      saving: false,
+    })
+    await flushPromises()
+    expect(wrapper.get('button.flow-run-start-button').attributes('title')).toBe(
+      'Chip Viewer is saving layout edits',
+    )
+
+    viewerStateSubscription.listener?.({
+      projectPath: '/work/demo',
+      step: 'Route',
+      open: false,
+      saving: false,
+    })
+    await flushPromises()
+    expect(wrapper.get('button.flow-run-start-button').attributes('title')).toBe(
+      'Run current step',
+    )
+
+    wrapper.unmount()
+    expect(viewerStateSubscription.unsubscribe).toHaveBeenCalledOnce()
   })
 
   it('uses the dashboard target for rerun confirmation, viewer checks, and execution', async () => {
@@ -124,5 +225,56 @@ describe('FlowRunControl Agent capture', () => {
     expect(button.attributes('aria-busy')).toBe('true')
     expect(button.get('i').classes()).toContain('ri-loader-4-line')
     expect(button.get('i').classes()).not.toContain('ri-play-fill')
+  })
+
+  it('shows an inline Cancel button and cancels the active workspace operation', async () => {
+    activeRun.value = {
+      operationId: 'operation-1',
+      state: 'running',
+      cancellable: true,
+    }
+    activeOperation.value = {
+      operationId: 'operation-1',
+      workspaceHandle: 'workspace-handle',
+      cancelRequested: false,
+    }
+    const wrapper = mount(FlowRunControl, {
+      global: { stubs: { Dialog: true } },
+    })
+
+    const cancel = wrapper.get('button.flow-run-cancel-button')
+    expect(cancel.text()).toBe('Cancel')
+    expect(cancel.attributes('aria-label')).toBe('Cancel running flow')
+    expect(
+      wrapper.get('button.flow-run-start-button').attributes('disabled'),
+    ).toBeDefined()
+
+    await cancel.trigger('click')
+
+    expect(cancelOperation).toHaveBeenCalledWith(activeOperation.value)
+    wrapper.unmount()
+  })
+
+  it('shows a disabled cancelling state after cancellation is requested', () => {
+    activeRun.value = {
+      operationId: 'operation-1',
+      state: 'cancelling',
+      cancellable: false,
+    }
+    activeOperation.value = {
+      operationId: 'operation-1',
+      workspaceHandle: 'workspace-handle',
+      cancelRequested: true,
+    }
+    const wrapper = mount(FlowRunControl, {
+      global: { stubs: { Dialog: true } },
+    })
+
+    const cancel = wrapper.get('button.flow-run-cancel-button')
+    expect(cancel.text()).toBe('Cancelling…')
+    expect(cancel.attributes('disabled')).toBeDefined()
+    expect(cancel.attributes('aria-label')).toBe('Cancelling flow')
+    expect(cancelOperation).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 })

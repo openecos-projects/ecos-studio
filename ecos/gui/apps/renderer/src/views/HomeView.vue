@@ -1,192 +1,268 @@
 <template>
-  <WorkspaceWorkbench
-    flow-title="Flow status"
-    :loading="flowLoading"
-    :nodes="[]"
-    agent-only
-  >
-    <template #left>
-      <main
-        class="home-dashboard"
-        :class="{ 'has-stale': staleRevision !== null }"
-        aria-label="Workspace dashboard"
-      >
-        <div
-          v-if="staleResultNotice"
-          class="home-dashboard-stale"
-          role="status"
-          :title="staleResultNotice.detail"
-          :aria-description="staleResultNotice.detail"
+  <div class="home-view-root">
+    <WorkspaceWorkbench>
+      <template #left>
+        <Splitter
+          layout="vertical"
+          class="home-flow-splitter"
+          :class="{ 'is-inspector-collapsed': !selectedStep }"
+          :gutter-size="7"
+          @resizeend="saveInspectorSizes($event.sizes)"
+          :pt="{ gutterHandle: { 'aria-label': 'Resize step inspector' } }"
         >
-          <i class="ri-history-line" aria-hidden="true" />
-          <span>{{ staleResultNotice.message }}</span>
-        </div>
-        <WorkspaceFlowDashboard @layout="requestLayoutThumbnail">
-          <template #overview>
-            <section class="dashboard-section status-card qor-card flow-status-card">
-              <header class="dashboard-section-header">
-                <div><h2>Quality of Results</h2></div>
-              </header>
-              <div class="qor-overview">
-                <div class="qor-score-hero" :class="`is-${qorScoreTone}`">
-                  <span>QoR v3 score</span>
-                  <div>
-                    <strong>{{ qorScoreValue }}</strong>
-                    <small v-if="qorScoreValue !== 'NR'">/ 100</small>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="status-detail-link"
-                  title="View QoR details"
-                  @click="void openQorDetails()"
-                >
-                  QoR details <i class="ri-arrow-right-up-line" aria-hidden="true" />
-                </button>
-              </div>
-            </section>
-
-            <section
-              class="dashboard-section status-card flow-status-card signoff-overview-card"
+          <SplitterPanel
+            :size="inspectorSizes[0]"
+            :min-size="MIN_PANEL_SIZE"
+            class="home-flow-canvas"
+          >
+            <main
+              class="home-dashboard"
+              :class="{ 'has-stale': staleResultNotice }"
+              aria-label="Workspace dashboard"
             >
-              <header class="dashboard-section-header">
-                <div><h2>Signoff Checklist</h2></div>
-              </header>
-              <div class="status-card-content">
-                <StatusPieChart
-                  label="Checklist status distribution"
-                  :slices="checklistSlices"
-                  :center-primary="checklistCenterPrimary"
-                  :center-secondary="checklistCenterSecondary"
-                />
-                <div class="status-summary-content" :class="`is-${checklistStatusTone}`">
-                  <div>
-                    <strong class="status-summary-title">{{ checklistTitle }}</strong>
-                    <p :title="checklistSummaryLabel">{{ checklistSummaryLabel }}</p>
-                  </div>
-                  <dl class="status-count-list">
-                    <div v-if="checklistSummary.total" class="is-pass">
-                      <dt>Passing</dt>
-                      <dd>{{ checklistSummary.passed }}/{{ checklistSummary.total }}</dd>
-                    </div>
-                    <div v-if="checklistSummary.total" class="is-blocked">
-                      <dt>Blocked</dt>
-                      <dd>{{ checklistSummary.blocked }}/{{ checklistSummary.total }}</dd>
-                    </div>
-                    <div v-if="checklistSummary.total" class="is-warning">
-                      <dt>Warning</dt>
-                      <dd>{{ checklistSummary.warning }}/{{ checklistSummary.total }}</dd>
-                    </div>
-                    <div v-if="checklistSummary.unavailable" class="is-unavailable">
-                      <dt>Unavailable</dt>
-                      <dd>
-                        {{ checklistSummary.unavailable }}/{{ checklistSummary.total }}
-                      </dd>
-                    </div>
-                  </dl>
-                  <button
-                    type="button"
-                    class="status-detail-link"
-                    title="View checklist details"
-                    @click="showChecklist = true"
-                  >
-                    Sign-off details
-                    <i class="ri-arrow-right-up-line" aria-hidden="true" />
-                  </button>
-                </div>
+              <div
+                v-if="staleResultNotice"
+                class="home-dashboard-stale"
+                role="status"
+                :title="staleResultNotice.detail"
+                :aria-description="staleResultNotice.detail"
+              >
+                <i class="ri-history-line" aria-hidden="true" />
+                <span>{{ staleResultNotice.message }}</span>
               </div>
-            </section>
-          </template>
-        </WorkspaceFlowDashboard>
-      </main>
-      <FlowInsightsPanel
-        dialog-only
-        :selected-module="selectedInsight"
-        @close="closeInsight"
-        :steps="flowInsightSteps"
-        :step-resources="flowInsightResources"
-        :db-trends="flowInsightDbTrends"
-        :instance-composition="flowInsightComposition"
-        :drc="flowInsightDrc"
-        :drc-related="flowInsightDrcRelated"
-        :sta="flowInsightSta"
-        :power-summary="powerSummary"
-        :power-summary-loading="powerSummaryLoading"
-        :power-summary-error="powerSummaryError"
-        :lvs-summary="lvsSummary"
-        :lvs-summary-loading="lvsSummaryLoading"
-        :lvs-summary-error="lvsSummaryError"
-        :antenna-summary="antennaSummary"
-        :antenna-summary-loading="antennaSummaryLoading"
-        :antenna-summary-error="antennaSummaryError"
-        :sta-critical-paths="flowInsightStaPaths"
-        :timing-artifacts="flowInsightTimingArtifacts"
-        :timing-issues-artifact="flowInsightTimingIssuesArtifact"
-        :loading="flowInsightsLoading"
-      />
-    </template>
-  </WorkspaceWorkbench>
+              <WorkspaceFlowDashboard
+                ref="flowDashboard"
+                v-model:selected-step-id="selectedStepId"
+                @layout="requestLayoutThumbnail"
+                @inspect-step="inspectorTab = $event.tab"
+              >
+                <template #overview>
+                  <section
+                    class="dashboard-section status-card qor-card flow-status-card"
+                  >
+                    <header class="dashboard-section-header">
+                      <div><h2>Quality of Results</h2></div>
+                    </header>
+                    <div class="qor-overview">
+                      <div class="qor-score-hero" :class="`is-${qorScoreTone}`">
+                        <span>QoR v3 score</span>
+                        <div class="motion-tabular">
+                          <strong>{{ qorScoreValue }}</strong>
+                          <small v-if="qorScoreValue !== 'NR'">/ 100</small>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="status-detail-link"
+                        title="View QoR details"
+                        @click="void openQorDetails()"
+                      >
+                        QoR details
+                        <i class="ri-arrow-right-up-line" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </section>
 
-  <MacroPlacementOpenDialog
-    v-model:visible="showMacroPlacementOpen"
-    @edit="void openPendingLayout('edit')"
-    @view="void openPendingLayout('view')"
-  />
+                  <section
+                    class="dashboard-section status-card flow-status-card signoff-overview-card"
+                  >
+                    <header class="dashboard-section-header">
+                      <div><h2>Signoff Checklist</h2></div>
+                    </header>
+                    <div class="status-card-content">
+                      <StatusPieChart
+                        label="Checklist status distribution"
+                        :slices="checklistSlices"
+                        :center-primary="checklistCenterPrimary"
+                        :center-secondary="checklistCenterSecondary"
+                      />
+                      <div
+                        class="status-summary-content"
+                        :class="`is-${checklistStatusTone}`"
+                      >
+                        <div>
+                          <strong class="status-summary-title">{{
+                            checklistTitle
+                          }}</strong>
+                          <p :title="checklistSummaryLabel">
+                            {{ checklistSummaryLabel }}
+                          </p>
+                        </div>
+                        <dl class="status-count-list motion-tabular">
+                          <div v-if="checklistSummary.total" class="is-pass">
+                            <dt>Passing</dt>
+                            <dd>
+                              {{ checklistSummary.passed }}/{{ checklistSummary.total }}
+                            </dd>
+                          </div>
+                          <div v-if="checklistSummary.total" class="is-blocked">
+                            <dt>Blocked</dt>
+                            <dd>
+                              {{ checklistSummary.blocked }}/{{ checklistSummary.total }}
+                            </dd>
+                          </div>
+                          <div v-if="checklistSummary.total" class="is-warning">
+                            <dt>Warning</dt>
+                            <dd>
+                              {{ checklistSummary.warning }}/{{ checklistSummary.total }}
+                            </dd>
+                          </div>
+                          <div v-if="checklistSummary.unavailable" class="is-unavailable">
+                            <dt>Unavailable</dt>
+                            <dd>
+                              {{ checklistSummary.unavailable }}/{{
+                                checklistSummary.total
+                              }}
+                            </dd>
+                          </div>
+                        </dl>
+                        <button
+                          type="button"
+                          class="status-detail-link"
+                          title="View checklist details"
+                          @click="showChecklist = true"
+                        >
+                          Sign-off details
+                          <i class="ri-arrow-right-up-line" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                </template>
+              </WorkspaceFlowDashboard>
+            </main>
+          </SplitterPanel>
+          <SplitterPanel
+            :size="inspectorSizes[1]"
+            :min-size="MIN_PANEL_SIZE"
+            class="home-flow-inspector"
+          >
+            <FlowRunControl
+              v-if="selectedStep"
+              :key="selectedStep.id"
+              :step="selectedStep.id"
+              :status="selectedStep.status"
+              v-slot="actions"
+            >
+              <StepInspectorDock
+                :step="selectedStep"
+                :workspace-path="currentProject?.path ?? ''"
+                :workspace-revision="workspaceRevision"
+                v-model:active-tab="inspectorTab"
+                :run-disabled="actions.disabled"
+                :can-cancel="actions.canCancel"
+                :cancelling="actions.cancelling"
+                @close="closeInspector"
+                @run-step="actions.run()"
+                @run-from-step="actions.runFrom()"
+                @cancel-run="actions.cancel()"
+                @open-layout="requestStepLayout"
+                @ask-agent="askAgentAboutStep"
+              />
+            </FlowRunControl>
+          </SplitterPanel>
+        </Splitter>
+        <FlowInsightsPanel
+          dialog-only
+          :selected-module="selectedInsight"
+          @close="closeInsight"
+          :steps="flowInsightSteps"
+          :step-resources="flowInsightResources"
+          :db-trends="flowInsightDbTrends"
+          :instance-composition="flowInsightComposition"
+          :drc="flowInsightDrc"
+          :drc-related="flowInsightDrcRelated"
+          :sta="flowInsightSta"
+          :power-summary="powerSummary"
+          :power-summary-loading="powerSummaryLoading"
+          :power-summary-error="powerSummaryError"
+          :lvs-summary="lvsSummary"
+          :lvs-summary-loading="lvsSummaryLoading"
+          :lvs-summary-error="lvsSummaryError"
+          :antenna-summary="antennaSummary"
+          :antenna-summary-loading="antennaSummaryLoading"
+          :antenna-summary-error="antennaSummaryError"
+          :sta-critical-paths="flowInsightStaPaths"
+          :timing-artifacts="flowInsightTimingArtifacts"
+          :timing-issues-artifact="flowInsightTimingIssuesArtifact"
+          :loading="flowInsightsLoading"
+        />
+      </template>
+    </WorkspaceWorkbench>
 
-  <Dialog
-    v-model:visible="showChecklist"
-    modal
-    header="Checklist Details"
-    :style="{ width: 'min(920px, calc(100vw - 32px))' }"
-    :draggable="false"
-  >
-    <div v-if="resolvedChecklistItems.length" class="checklist-detail-list">
-      <section
-        v-for="item in resolvedChecklistItems"
-        :key="item.id"
-        :class="`is-${item.state}`"
-      >
-        <div>
-          <strong>{{ item.title }}</strong
-          ><span>{{ item.step }}</span>
-        </div>
-        <p>{{ item.summary }}</p>
-        <p v-if="item.reconciled" class="checklist-reconciled">
-          Reconciled with the committed flow: {{ item.reconciled.previousState }} → pass
-          ({{ item.reconciled.committedFlowState }})
-        </p>
-        <button
-          type="button"
-          class="checklist-evidence-toggle"
-          @click="toggleChecklistEvidence(item.id)"
+    <MacroPlacementOpenDialog
+      v-model:visible="showMacroPlacementOpen"
+      @edit="void openPendingLayout('edit')"
+      @view="void openPendingLayout('view')"
+    />
+
+    <Dialog
+      v-model:visible="showChecklist"
+      modal
+      header="Checklist Details"
+      :style="{ width: 'min(920px, calc(100vw - 32px))' }"
+      :draggable="false"
+    >
+      <div v-if="resolvedChecklistItems.length" class="checklist-detail-list">
+        <section
+          v-for="item in resolvedChecklistItems"
+          :key="item.id"
+          :class="`is-${item.state}`"
         >
-          {{ expandedEvidenceId === item.id ? 'Hide evidence' : 'View evidence' }}
-        </button>
-        <template v-if="expandedEvidenceId === item.id">
-          <pre v-if="evidenceText(item.id) !== null" class="checklist-evidence-record">{{
-            evidenceText(item.id)
-          }}</pre>
-          <p v-else-if="evidenceErrorLabel(item.id)" class="dialog-empty">
-            {{ evidenceErrorLabel(item.id) }}
+          <div>
+            <strong>{{ item.title }}</strong
+            ><span>{{ item.step }}</span>
+          </div>
+          <p>{{ item.summary }}</p>
+          <p v-if="item.reconciled" class="checklist-reconciled">
+            Reconciled with the committed flow: {{ item.reconciled.previousState }} → pass
+            ({{ item.reconciled.committedFlowState }})
           </p>
-          <p v-else class="dialog-empty">Loading evidence…</p>
-        </template>
-      </section>
-    </div>
-    <p v-else class="dialog-empty">No checklist detail is available.</p>
-  </Dialog>
+          <button
+            type="button"
+            class="checklist-evidence-toggle"
+            @click="toggleChecklistEvidence(item.id)"
+          >
+            {{ expandedEvidenceId === item.id ? 'Hide evidence' : 'View evidence' }}
+          </button>
+          <template v-if="expandedEvidenceId === item.id">
+            <pre
+              v-if="evidenceText(item.id) !== null"
+              class="checklist-evidence-record"
+              >{{ evidenceText(item.id) }}</pre
+            >
+            <p v-else-if="evidenceErrorLabel(item.id)" class="dialog-empty">
+              {{ evidenceErrorLabel(item.id) }}
+            </p>
+            <p v-else class="dialog-empty">Loading evidence…</p>
+          </template>
+        </section>
+      </div>
+      <p v-else class="dialog-empty">No checklist detail is available.</p>
+    </Dialog>
 
-  <HomeQorComparisonDialog
-    v-model:visible="showQor"
-    :detail="qorDetail"
-    :empty-label="qorDetailsEmptyLabel"
-  />
+    <HomeQorComparisonDialog
+      v-model:visible="showQor"
+      :detail="qorDetail"
+      :empty-label="qorDetailsEmptyLabel"
+    />
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Dialog from 'primevue/dialog'
+import Splitter from 'primevue/splitter'
+import SplitterPanel from 'primevue/splitterpanel'
+import FlowRunControl from '@/components/workbench/FlowRunControl.vue'
+import StepInspectorDock from '@/components/workspace-dashboard/StepInspectorDock.vue'
+import { isAdvisoryFinding } from '@/components/workspace-dashboard/advisoryAcknowledgements'
+import {
+  STEP_INSPECTOR_TABS,
+  type InspectorTab,
+} from '@/components/workspace-dashboard/stepInspectorTabs'
+import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDashboardData'
 import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
 import MacroPlacementOpenDialog from '@/components/workspace-dashboard/MacroPlacementOpenDialog.vue'
 import {
@@ -211,8 +287,7 @@ import {
   qorScoreTone as getQorScoreTone,
 } from '@/components/home/qorComparisonData'
 import HomeQorComparisonDialog from '@/components/home/HomeQorComparisonDialog.vue'
-import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
-import { useBackendFlowLogs } from '@/composables/useBackendFlowLogs'
+import { isFlowExecutionActiveForWorkspace } from '@/composables/useFlowRunner'
 import { type HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { useFlowInsights } from '@/composables/useFlowInsights'
 import { usePowerSummary } from '@/composables/usePowerSummary'
@@ -221,6 +296,7 @@ import { useBackendWorkspaceQor } from '@/composables/useBackendWorkspaceQor'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { beginChipViewerOpening } from '@/composables/chipViewerOpeningStatus'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { useAgentShellStore } from '@/stores/agentShellStore'
 import { getDesktopApi } from '@/platform/desktop'
 import {
   buildChipViewerOpenRequest,
@@ -230,6 +306,124 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const inspectorTab = ref<InspectorTab>('overview')
+const MIN_PANEL_SIZE = 25
+const INSPECTOR_SIZES_KEY = 'ecos-studio.workspace.inspector-sizes'
+const inspectorSizes = readInspectorSizes()
+
+function readInspectorSizes(): [number, number] {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved: unknown = JSON.parse(
+        window.localStorage.getItem(INSPECTOR_SIZES_KEY) ?? 'null',
+      )
+      if (Array.isArray(saved)) {
+        const sizes = normalizeInspectorSizes(saved)
+        if (sizes) return sizes
+      }
+    } catch {
+      // Storage may be unavailable or contain invalid JSON.
+    }
+  }
+  return [58, 42]
+}
+
+function normalizeInspectorSizes(sizes: readonly unknown[]): [number, number] | null {
+  const [canvas, inspector] = sizes
+  if (
+    sizes.length !== 2 ||
+    typeof canvas !== 'number' ||
+    !Number.isFinite(canvas) ||
+    canvas <= 0 ||
+    typeof inspector !== 'number' ||
+    !Number.isFinite(inspector) ||
+    inspector <= 0
+  )
+    return null
+  const canvasPercent = Math.min(
+    100 - MIN_PANEL_SIZE,
+    Math.max(MIN_PANEL_SIZE, (canvas / (canvas + inspector)) * 100),
+  )
+  return [canvasPercent, 100 - canvasPercent]
+}
+
+function saveInspectorSizes(sizes: number[]): void {
+  if (typeof window === 'undefined') return
+  const normalized = normalizeInspectorSizes(sizes)
+  if (!normalized) return
+  try {
+    window.localStorage.setItem(INSPECTOR_SIZES_KEY, JSON.stringify(normalized))
+  } catch {
+    // The splitter remains usable when storage is unavailable.
+  }
+}
+const selectedStepId = computed<string | null>({
+  get: () => (typeof route.query.step === 'string' ? route.query.step : null),
+  set: (step) => {
+    const { step: _step, ...query } = route.query
+    void router.replace({
+      path: route.path,
+      query: step === null ? query : { ...query, step },
+      hash: route.hash,
+    })
+  },
+})
+const flowDashboard = useTemplateRef('flowDashboard')
+const selectedStep = computed(() => flowDashboard.value?.selectedFlowStep ?? null)
+function closeInspector(): void {
+  const focused = document.activeElement
+  if (focused?.closest('.home-flow-inspector')) flowDashboard.value?.focusCanvas()
+  selectedStepId.value = null
+}
+
+function onWorkspaceKeydown(event: KeyboardEvent): void {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return
+
+  const blockedTarget =
+    'input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="alertdialog"]'
+  if (
+    (event.target instanceof Element && event.target.closest(blockedTarget)) ||
+    document.activeElement?.closest(blockedTarget) ||
+    document.querySelector('dialog[open], [aria-modal="true"]')
+  )
+    return
+
+  const dashboard = flowDashboard.value
+  if (!dashboard) return
+  switch (event.key.toLowerCase()) {
+    case 'arrowleft':
+    case 'arrowright':
+      dashboard.selectAdjacentStep(event.key === 'ArrowLeft' ? -1 : 1)
+      break
+    case 'escape':
+      if (!selectedStep.value) return
+      closeInspector()
+      break
+    case 'f':
+    case '0':
+      dashboard.fitDiagram()
+      break
+    default: {
+      if (!selectedStep.value || !/^[1-5]$/.test(event.key)) return
+      const tab = STEP_INSPECTOR_TABS[Number(event.key) - 1]
+      if (!tab) return
+      inspectorTab.value = tab.id
+    }
+  }
+  event.preventDefault()
+}
+
+onMounted(() => window.addEventListener('keydown', onWorkspaceKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onWorkspaceKeydown))
+
 const selectedInsight = computed(() =>
   typeof route.query.insight === 'string' ? route.query.insight : null,
 )
@@ -240,21 +434,49 @@ function closeInsight(): void {
 }
 
 const { currentProject, showToast } = useWorkspace()
+const agentShell = useAgentShellStore()
 const backendWorkspaceSession = useBackendWorkspaceSession()
 const workspaceOverview = computed(() => backendWorkspaceSession.projection.data)
-const resultFreshness = computed(() => workspaceOverview.value?.resultFreshness)
-const staleRevision = computed(() => {
-  const freshness = resultFreshness.value
-  return freshness?.status === 'stale' || freshness?.status === 'mixed'
-    ? (freshness.staleRevision ?? null)
-    : null
+const workspaceRevision = computed(() => {
+  const revision = workspaceOverview.value?.revision
+  return revision?.status === 'ready' || revision?.status === 'partial'
+    ? revision.data.workspaceRevision
+    : undefined
 })
-const { isLoading: flowLoading } = useBackendFlowStages()
-const { currentWorkspaceFlowExecutionActive } = useBackendFlowLogs()
+
+function askAgentAboutStep(payload: {
+  step: DashboardFlowStep
+  failedChecklistItems: string[]
+}): void {
+  const checklistItemIds = new Set(payload.failedChecklistItems)
+  const checklistLines = payload.step.checklist
+    .filter((finding) => checklistItemIds.has(finding.id))
+    .map(
+      (finding) => '- [' + finding.state + '] ' + finding.title + ': ' + finding.summary,
+    )
+  const prompt = [
+    'Can you help me investigate this workspace flow step?',
+    '',
+    'Step: ' + payload.step.label + ' (' + payload.step.id + ')',
+    'State: ' + payload.step.status,
+    ...(payload.step.failureMessage ? ['Failure: ' + payload.step.failureMessage] : []),
+    ...(checklistLines.length
+      ? ['Checklist items needing attention:', ...checklistLines]
+      : []),
+  ].join('\n')
+
+  agentShell.requestWorkspaceAgentPrompt({
+    prompt,
+    workspacePath: currentProject.value?.path,
+    stepId: payload.step.id,
+    autoSend: false,
+  })
+}
+const resultFreshness = computed(() => workspaceOverview.value?.resultFreshness)
 const staleResultNotice = computed(() => {
   return workspaceResultFreshnessNotice(
     resultFreshness.value,
-    currentWorkspaceFlowExecutionActive.value,
+    isFlowExecutionActiveForWorkspace(currentProject.value?.path),
   )
 })
 const checklistItems = computed(() => {
@@ -314,9 +536,17 @@ function evidenceErrorLabel(findingId: string): string | null {
   const state = evidenceState(findingId)
   return state?.status === 'unavailable' ? checklistEvidenceLabel(state.code) : null
 }
-const checklistSlices = computed(() => checklistPieSlices(resolvedChecklistItems.value))
+const checklistStatusItems = computed(() =>
+  resolvedChecklistItems.value.map((finding) => {
+    if (finding.blocked) return { state: 'failed' }
+    if (isAdvisoryFinding(finding)) return { state: 'warning' }
+    const state = finding.state.trim().toLowerCase()
+    return { state: state === 'fail' ? 'failed' : state }
+  }),
+)
+const checklistSlices = computed(() => checklistPieSlices(checklistStatusItems.value))
 const checklistSummary = computed(() =>
-  checklistStatusSummary(resolvedChecklistItems.value),
+  checklistStatusSummary(checklistStatusItems.value),
 )
 const qorDetail = computed(() =>
   buildHomeQorDetailModel(qorComparisonState.value.comparison),
@@ -381,6 +611,13 @@ function canOpenLayoutThumbnail(thumbnail: HomeLayoutThumbnail): boolean {
   })
 }
 
+function requestStepLayout(step: DashboardFlowStep): void {
+  if (isUsableLayoutThumbnail(step.thumbnail)) requestLayoutThumbnail(step.thumbnail)
+  else if (isUsableLayoutThumbnail(step.macroPlacementSource)) {
+    requestLayoutThumbnail(step.macroPlacementSource)
+  }
+}
+
 function requestLayoutThumbnail(thumbnail: HomeLayoutThumbnail): void {
   if (isMacroPlacementLayoutStep(thumbnail.step)) {
     pendingLayoutThumbnail.value = thumbnail
@@ -435,6 +672,49 @@ async function openLayoutThumbnail(
 </script>
 
 <style scoped>
+.home-view-root {
+  display: flex;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.home-flow-splitter {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  border: 0;
+  background: var(--bg-primary);
+}
+.home-flow-canvas,
+.home-flow-inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.home-flow-splitter > :deep(.p-splitter-gutter) {
+  background: var(--border-color);
+  cursor: row-resize;
+}
+.home-flow-splitter > :deep(.p-splitter-gutter:hover),
+.home-flow-splitter > :deep(.p-splitter-gutter:focus-within) {
+  background: var(--accent-color);
+}
+.home-flow-splitter > :deep(.p-splitter-gutter > .p-splitter-gutter-handle) {
+  width: 42px;
+}
+.is-inspector-collapsed .home-flow-canvas {
+  flex-basis: 100% !important;
+}
+.is-inspector-collapsed .home-flow-inspector,
+.is-inspector-collapsed > :deep(.p-splitter-gutter) {
+  display: none;
+}
 .home-dashboard {
   --dashboard-surface: color-mix(in srgb, var(--bg-primary) 94%, var(--bg-secondary));
   --dashboard-soft-surface: color-mix(
@@ -446,7 +726,7 @@ async function openLayoutThumbnail(
   box-sizing: border-box;
   display: grid;
   gap: 8px;
-  grid-template-rows: minmax(min-content, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   min-width: 0;
@@ -455,7 +735,7 @@ async function openLayoutThumbnail(
 }
 
 .home-dashboard.has-stale {
-  grid-template-rows: auto minmax(min-content, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .home-dashboard-stale {
@@ -554,246 +834,6 @@ async function openLayoutThumbnail(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dashboard-section-header i {
-  color: var(--accent-color);
-  font-size: 14px;
-}
-
-.dashboard-badge,
-.dashboard-muted {
-  color: var(--text-secondary);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.dashboard-badge {
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  padding: 2px 5px;
-}
-
-.dashboard-icon-button {
-  align-items: center;
-  background: transparent;
-  border: 0;
-  color: var(--text-secondary);
-  cursor: pointer;
-  display: inline-flex;
-  height: 24px;
-  justify-content: center;
-  padding: 0;
-  width: 24px;
-}
-
-.dashboard-icon-button:hover {
-  color: var(--accent-color);
-}
-.dashboard-icon-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-.dashboard-icon-button i {
-  color: inherit;
-}
-
-.dashboard-parameter-grid {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  margin: 0;
-  min-height: 0;
-  padding: 8px;
-}
-
-.dashboard-parameter-grid > div {
-  background: var(--dashboard-soft-surface);
-  border: 1px solid var(--dashboard-border);
-  border-radius: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  justify-content: flex-start;
-  min-height: min-content;
-  min-width: 0;
-  padding: 8px 9px;
-}
-
-.constraint-list {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.constraint-list dt {
-  color: var(--text-secondary);
-  flex: 0 0 auto;
-  font-size: 11px;
-  line-height: 1.2;
-  margin: 0;
-}
-
-.constraint-list dd {
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25;
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.port-definition-link {
-  align-items: center;
-  background: transparent;
-  border: 0;
-  color: var(--accent-color);
-  cursor: pointer;
-  display: inline-flex;
-  font-size: 12px;
-  gap: 4px;
-  margin: auto 10px 9px;
-  padding: 0;
-  width: fit-content;
-}
-
-.layout-thumbnail-grid {
-  display: grid;
-  flex: 1;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-template-rows: repeat(4, minmax(0, 1fr));
-  min-height: 0;
-  padding: 7px;
-}
-
-.layout-thumbnail-cell {
-  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 82%, transparent);
-  border-right: 1px solid color-mix(in srgb, var(--border-color) 82%, transparent);
-  min-height: 0;
-  min-width: 0;
-}
-
-.layout-thumbnail-cell:nth-child(4n) {
-  border-right: 0;
-}
-
-.layout-thumbnail-cell:nth-child(n + 13) {
-  border-bottom: 0;
-}
-
-.layout-thumbnail-cell button {
-  align-items: stretch;
-  background: transparent;
-  border: 0;
-  color: var(--text-secondary);
-  cursor: pointer;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-  padding: 6% 7% 4%;
-  position: relative;
-  width: 100%;
-}
-
-.layout-thumbnail-cell button:hover:not(:disabled),
-.layout-thumbnail-cell button:focus-visible:not(:disabled) {
-  background: rgba(var(--accent-rgb, 59, 130, 246), 0.08);
-  outline: none;
-}
-
-.layout-thumbnail-cell button:disabled {
-  cursor: not-allowed;
-  opacity: 0.58;
-}
-
-.layout-thumbnail-cell img {
-  align-self: stretch;
-  background: var(--dashboard-soft-surface);
-  border: 1px solid var(--dashboard-border);
-  border-radius: 3px;
-  display: block;
-  height: 100%;
-  min-height: 0;
-  object-fit: contain;
-  width: 100%;
-}
-
-.layout-thumbnail-placeholder {
-  align-items: center;
-  background: var(--dashboard-soft-surface);
-  border: 1px solid var(--dashboard-border);
-  border-radius: 3px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  justify-content: center;
-  min-height: 0;
-}
-
-.layout-thumbnail-placeholder i {
-  animation: none;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 18px;
-  padding: 0;
-  position: static;
-}
-
-.layout-thumbnail-placeholder small {
-  font-size: 9px;
-}
-
-.layout-thumbnail-cell i {
-  animation: layout-thumbnail-spin 0.8s linear infinite;
-  align-self: center;
-  background: color-mix(in srgb, var(--bg-primary) 84%, transparent);
-  border-radius: 50%;
-  color: var(--accent-color);
-  font-size: 16px;
-  justify-self: center;
-  padding: 3px;
-  position: absolute;
-}
-
-.layout-thumbnail-cell span {
-  align-self: end;
-  font-size: 10px;
-  line-height: 1.2;
-  max-width: 100%;
-  overflow: hidden;
-  padding-top: 4%;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@keyframes layout-thumbnail-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.dashboard-empty {
-  align-items: center;
-  color: var(--text-secondary);
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  font-size: 12px;
-  gap: 6px;
-  justify-content: center;
-  min-height: 0;
-  padding: 8px;
-  text-align: center;
-}
-.dashboard-empty i {
-  font-size: 20px;
-  opacity: 0.6;
-}
-.dashboard-empty.compact {
-  min-height: 40px;
 }
 
 .status-card-content,
@@ -906,8 +946,7 @@ async function openLayoutThumbnail(
   line-height: 1.25;
 }
 
-.status-summary-content p,
-.qor-summary-content p {
+.status-summary-content p {
   color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.4;
@@ -942,16 +981,13 @@ async function openLayoutThumbnail(
   white-space: nowrap;
 }
 
-.status-summary-content.is-pass .status-summary-title,
-.qor-summary-content.is-pass .status-summary-title {
+.status-summary-content.is-pass .status-summary-title {
   color: var(--success-color);
 }
-.status-summary-content.is-warning .status-summary-title,
-.qor-summary-content.is-warning .status-summary-title {
+.status-summary-content.is-warning .status-summary-title {
   color: var(--warn-color);
 }
-.status-summary-content.is-blocked .status-summary-title,
-.qor-summary-content.is-blocked .status-summary-title {
+.status-summary-content.is-blocked .status-summary-title {
   color: var(--danger-color);
 }
 .status-count-list > .is-blocked dt,
@@ -985,30 +1021,8 @@ async function openLayoutThumbnail(
   padding: 0;
 }
 
-.qor-summary-content .status-detail-link {
-  margin-top: 0;
-}
-
 .status-detail-link:hover {
   color: var(--text-primary);
-}
-
-.qor-step-status {
-  background: var(--text-secondary);
-  border-radius: 50%;
-  content: '';
-  flex: 0 0 auto;
-  height: 6px;
-  width: 6px;
-}
-.qor-step-status.is-pass {
-  background: var(--success-color);
-}
-.qor-step-status.is-blocked {
-  background: var(--danger-color);
-}
-.qor-step-status.is-incomplete {
-  background: var(--warning-color);
 }
 
 .qor-overview {
@@ -1021,28 +1035,6 @@ async function openLayoutThumbnail(
   font-size: 13px;
 }
 
-.flow-insights-card {
-  min-width: 0;
-  padding: 8px 9px 9px;
-}
-
-.dashboard-detail-table {
-  border-collapse: collapse;
-  font-size: 12px;
-  min-width: 100%;
-  width: 100%;
-}
-.dashboard-detail-table th,
-.dashboard-detail-table td {
-  border-bottom: 1px solid var(--border-color);
-  padding: 8px;
-  text-align: left;
-  vertical-align: top;
-}
-.dashboard-detail-table th {
-  color: var(--text-secondary);
-  font-weight: 600;
-}
 .dialog-empty {
   color: var(--text-secondary);
   font-size: 12px;

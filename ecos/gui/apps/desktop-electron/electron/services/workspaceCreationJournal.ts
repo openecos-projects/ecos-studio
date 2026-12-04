@@ -23,6 +23,7 @@ import {
   normalizeCreationPath,
   projectCreationRecord,
   sanitizedRecord,
+  stageRank,
   type CreationJournalRecord,
 } from './workspaceCreationJournalRecord'
 import {
@@ -42,6 +43,10 @@ interface InvalidJournal {
 export interface WorkspaceCreationJournalOptions
   extends WorkspaceCreationRegistrationOptions, CreationPathAuthorizer {
   directory: string
+  bindNewProjectPdk?(
+    projectRoot: string,
+    pdk: NonNullable<CreationJournalRecord['intent']['newProjectPdk']>,
+  ): Promise<void>
   inspectWorkspaceIdentity(
     targetDirectory: string,
   ): Promise<{ workspaceId?: string; workspaceRevision?: number }>
@@ -119,6 +124,7 @@ export class WorkspaceCreationJournal {
       projectRoot,
       targetDirectory,
       request.projectId,
+      request.projectMode === 'create',
     )
     const record: CreationJournalRecord = {
       ...registrations,
@@ -126,7 +132,19 @@ export class WorkspaceCreationJournal {
       createdAt: now,
       creationId: randomUUID(),
       intent: {
-        ...(request.projectId ? { projectId: request.projectId } : {}),
+        ...(request.projectId && request.projectMode !== 'create'
+          ? { projectId: request.projectId }
+          : {}),
+        ...(request.projectMode === 'create' &&
+        request.pdkInstallationId &&
+        request.pdkRequirement
+          ? {
+              newProjectPdk: {
+                installationId: request.pdkInstallationId,
+                requirement: request.pdkRequirement,
+              },
+            }
+          : {}),
         projectRoot,
         workspaceBindings: sanitizedRecord(request.workspaceBindings),
         workspaceSpec: sanitizedRecord(request.workspaceSpec),
@@ -288,6 +306,23 @@ export class WorkspaceCreationJournal {
         await this.updateUnfinished(record, issue)
         return { recovered: false, issue }
       }
+      if (
+        record.intent.newProjectPdk &&
+        stageRank(record.stage) < stageRank('manifest-registered')
+      ) {
+        try {
+          if (!this.options.bindNewProjectPdk)
+            throw new Error('Project PDK binding is unavailable.')
+          await this.options.bindNewProjectPdk(
+            record.intent.projectRoot,
+            record.intent.newProjectPdk,
+          )
+        } catch (error) {
+          const issue = error instanceof Error ? error.message : String(error)
+          await this.updateUnfinished(record, issue)
+          return { recovered: false, issue }
+        }
+      }
       const withManifest = await this.advance(
         await confirmManifestRegistration(this.options, record, true),
         'manifest-registered',
@@ -361,6 +396,8 @@ export class WorkspaceCreationJournal {
         if (record !== parsed) await this.write(record)
         try {
           if (
+            (!record.intent.newProjectPdk ||
+              stageRank(record.stage) >= stageRank('manifest-registered')) &&
             (await isUnambiguouslyComplete(this.options, record)) &&
             workspaceCreationIdentityMatches(
               record,

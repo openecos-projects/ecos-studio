@@ -1,10 +1,10 @@
-import { ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { getDesktopApi } from '@/platform/desktop'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 
 export type ChecklistEvidenceState =
   | { status: 'loading' }
-  | { status: 'ready'; text: string }
+  | { status: 'ready'; text: string; item: unknown }
   | { status: 'unavailable'; code: string }
 
 export function checklistEvidenceLabel(code: string): string {
@@ -29,23 +29,34 @@ export function checklistEvidenceLabel(code: string): string {
  * projection renders the list; expanding a finding loads its original
  * checklist.json record through the backend artifact channel.
  */
-export function useChecklistEvidence() {
+export function useChecklistEvidence(revisionOverride?: () => number | undefined) {
   const session = useBackendWorkspaceSession()
   const expandedFindingId = ref<string | null>(null)
   const states = ref<Record<string, ChecklistEvidenceState>>({})
   let requestVersion = 0
 
-  watch(
-    () => session.generation,
-    () => {
-      requestVersion += 1
-      expandedFindingId.value = null
-      states.value = {}
-    },
-  )
+  const revision = computed(() => {
+    const section = session.projection.data?.revision
+    return (
+      revisionOverride?.() ??
+      (section?.status === 'ready' || section?.status === 'partial'
+        ? section.data.workspaceRevision
+        : null)
+    )
+  })
+  watch([() => session.workspaceContextId, () => session.generation, revision], () => {
+    requestVersion += 1
+    expandedFindingId.value = null
+    states.value = {}
+  })
+  onScopeDispose(() => {
+    requestVersion += 1
+  })
 
   function evidenceState(findingId: string): ChecklistEvidenceState | null {
-    return states.value[findingId] ?? null
+    return Object.prototype.hasOwnProperty.call(states.value, findingId)
+      ? states.value[findingId]!
+      : null
   }
 
   async function toggleFinding(findingId: string): Promise<void> {
@@ -54,14 +65,10 @@ export function useChecklistEvidence() {
       return
     }
     expandedFindingId.value = findingId
-    if (states.value[findingId]) return
-    const version = ++requestVersion
+    if (evidenceState(findingId)) return
+    const version = requestVersion
     const contextId = session.workspaceContextId
-    const revision = session.projection.data?.revision
-    const workspaceRevision =
-      revision && (revision.status === 'ready' || revision.status === 'partial')
-        ? revision.data.workspaceRevision
-        : null
+    const workspaceRevision = revision.value
     if (!contextId || workspaceRevision === null) {
       states.value = {
         ...states.value,
@@ -70,6 +77,11 @@ export function useChecklistEvidence() {
       return
     }
     const generation = session.generation
+    const isCurrent = () =>
+      version === requestVersion &&
+      session.workspaceContextId === contextId &&
+      session.generation === generation &&
+      revision.value === workspaceRevision
     states.value = { ...states.value, [findingId]: { status: 'loading' } }
     try {
       const result = await getDesktopApi().backendWorkspace.getChecklistEvidence({
@@ -77,13 +89,7 @@ export function useChecklistEvidence() {
         workspaceContextId: contextId,
         workspaceRevision,
       })
-      if (
-        version !== requestVersion ||
-        session.workspaceContextId !== contextId ||
-        session.generation !== generation
-      ) {
-        return
-      }
+      if (!isCurrent()) return
       if (
         result.evidence.status !== 'ready' ||
         result.evidence.data.findingId !== findingId
@@ -105,10 +111,11 @@ export function useChecklistEvidence() {
         [findingId]: {
           status: 'ready',
           text: JSON.stringify(result.evidence.data.item, null, 2),
+          item: result.evidence.data.item,
         },
       }
     } catch {
-      if (version !== requestVersion) return
+      if (!isCurrent()) return
       states.value = {
         ...states.value,
         [findingId]: { status: 'unavailable', code: 'ARTIFACT_READ_FAILED' },

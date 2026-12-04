@@ -38,17 +38,17 @@ describe('centered flow viewport', () => {
 
   it('initializes a large graph at its center', async () => {
     const { element, scope } = await setup(1200, 900)
-    expect(element.scrollLeft).toBe(250)
-    expect(element.scrollTop).toBe(187.5)
+    expect(element.scrollLeft).toBe(450)
+    expect(element.scrollTop).toBe(337.5)
     scope.stop()
   })
 
-  it('centers a small graph without requiring scroll space', async () => {
+  it('centers a small graph with pan headroom around the viewport', async () => {
     const { element, result, scope } = await setup(200, 100)
-    expect(result.surfaceSize.value).toEqual({ width: 400, height: 300 })
-    expect(result.canvasOffset.value).toEqual({ x: 125, y: 112.5 })
-    expect(element.scrollLeft).toBe(0)
-    expect(element.scrollTop).toBe(0)
+    expect(result.surfaceSize.value).toEqual({ width: 550, height: 375 })
+    expect(result.canvasOffset.value).toEqual({ x: 200, y: 150 })
+    expect(element.scrollLeft).toBe(75)
+    expect(element.scrollTop).toBe(37.5)
     scope.stop()
   })
 
@@ -59,13 +59,13 @@ describe('centered flow viewport', () => {
     Object.defineProperty(element, 'clientWidth', { configurable: true, value: 500 })
     window.dispatchEvent(new Event('resize'))
     await nextTick()
-    expect(element.scrollLeft).toBe(50)
+    expect(element.scrollLeft).toBe(100)
     expect(element.scrollTop).toBe(80)
     workspace.value = 'second'
     await nextTick()
     await nextTick()
-    expect(element.scrollLeft).toBe(200)
-    expect(element.scrollTop).toBe(187.5)
+    expect(element.scrollLeft).toBe(450)
+    expect(element.scrollTop).toBe(337.5)
     scope.stop()
   })
 
@@ -87,10 +87,10 @@ describe('centered flow viewport', () => {
 
     await result.fitToViewport()
 
-    expect(zoom.value).toBe(0.25)
-    expect(element.scrollLeft).toBe(0)
-    expect(element.scrollTop).toBe(0)
-    expect(result.canvasOffset.value).toEqual({ x: 50, y: 37.5 })
+    expect(zoom.value).toBe(0.5)
+    expect(element.scrollLeft).toBe(300)
+    expect(element.scrollTop).toBe(225)
+    expect(result.canvasOffset.value).toEqual({ x: 200, y: 150 })
     scope.stop()
   })
 
@@ -101,9 +101,9 @@ describe('centered flow viewport', () => {
     ready.value = true
     await settle()
 
-    expect(zoom.value).toBe(0.25)
-    expect(element.scrollLeft).toBe(0)
-    expect(element.scrollTop).toBe(0)
+    expect(zoom.value).toBe(0.5)
+    expect(element.scrollLeft).toBe(300)
+    expect(element.scrollTop).toBe(225)
     scope.stop()
   })
 
@@ -111,13 +111,13 @@ describe('centered flow viewport', () => {
     const { zoom, graphWidth, ready, scope } = await setup(1200, 900)
     ready.value = true
     await settle()
-    expect(zoom.value).toBe(0.25)
+    expect(zoom.value).toBe(0.5)
 
-    zoom.value = 0.5
+    zoom.value = 0.8
     graphWidth.value = 800
     await settle()
 
-    expect(zoom.value).toBe(0.5)
+    expect(zoom.value).toBe(0.8)
     scope.stop()
   })
 
@@ -128,14 +128,46 @@ describe('centered flow viewport', () => {
     )
     ready.value = true
     await settle()
-    expect(zoom.value).toBe(0.25)
+    expect(zoom.value).toBe(0.5)
 
     graphWidth.value = 200
     graphHeight.value = 100
     workspace.value = 'second'
     await settle()
 
-    expect(zoom.value).toBe(1.5)
+    expect(zoom.value).toBe(1.75)
+    scope.stop()
+  })
+
+  it('preserves the pre-clamp focal point when widening the viewport after closing a side panel', async () => {
+    const { element, result, scope } = await setup(1200, 900)
+    // Scroll near the right side while the viewport is 400px wide (surface width = 1300).
+    result.panTo(1100, 450)
+    expect(element.scrollLeft).toBe(825)
+
+    // Simulate closing Agent/User Guide: viewport widens to 600px before surface grows,
+    // so the browser clamps scrollLeft to oldScrollWidth - newClientWidth = 1300 - 600 = 700.
+    Object.defineProperties(element, {
+      clientWidth: { configurable: true, value: 600 },
+      scrollWidth: { configurable: true, value: 1300 },
+    })
+    element.scrollLeft = 700
+    window.dispatchEvent(new Event('resize'))
+    await settle()
+
+    expect(result.canvasOffset.value.x).toBe(300)
+    expect(element.scrollLeft).toBe(825)
+    scope.stop()
+  })
+
+  it('syncs viewport size before panning immediately after a side panel resizes the diagram', async () => {
+    const { element, result, scope } = await setup(1200, 900)
+    Object.defineProperty(element, 'clientWidth', { configurable: true, value: 260 })
+
+    result.panTo(600, 450)
+
+    expect(result.canvasOffset.value.x).toBe(130)
+    expect(element.scrollLeft).toBe(450)
     scope.stop()
   })
 })

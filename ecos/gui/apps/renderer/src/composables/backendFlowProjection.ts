@@ -1,3 +1,4 @@
+import { isObsoleteFlowStepName } from '@ecos-studio/shared'
 import type {
   DesignRuntimeEvent,
   EccRuntimeStepSnapshot,
@@ -56,31 +57,41 @@ function checklistStatusValue(
     : undefined
 }
 
-export function isObsoleteBackendFlowStep(value: string): boolean {
-  return value.toLowerCase().replace(/[\s_-]/g, '') === 'fixfanout'
-}
-
 export function projectRuntimeFlowSteps(
   runtimeSteps: readonly EccRuntimeStepSnapshot[],
+  committed: readonly FlowStepSummary[] = [],
 ): FlowStepSummary[] {
+  const committedById = new Map(committed.map((step) => [step.stepId, step]))
   return runtimeSteps.flatMap((step, order) => {
-    if (isObsoleteBackendFlowStep(step.name)) return []
-    const runtimeSeconds = parseRuntimeSeconds(step.runtime)
+    if (isObsoleteFlowStepName(step.name)) return []
+    const planned = committedById.get(step.name)
+    const state = normalizeState(step.state, 'unknown')
+    const active = state === 'running' || state === 'not-started'
+    const runtimeSeconds = active ? null : parseRuntimeSeconds(step.runtime)
+    const checklistStatus: FlowStepSummary['checklistStatus'] | undefined = active
+      ? 'unknown'
+      : (step.checklistStatus ??
+        checklistStatusValue(step.checklist_status) ??
+        checklistStatusValue(step.checklist))
     return [
       {
+        stage: planned?.stage,
+        inputProducers: planned?.inputProducers,
+        designSource: planned?.designSource,
         name: step.name,
         order,
-        peakMemoryMb: step.peakMemory,
+        ...(active ? {} : { peakMemoryMb: step.peakMemory }),
         ...(runtimeSeconds === null ? {} : { runtimeSeconds }),
-        state: normalizeState(step.state, 'unknown'),
+        state,
         stepId: step.name,
-        ...(step.tool ? { toolId: step.tool } : {}),
-        ...(() => {
-          const checklistStatus =
-            checklistStatusValue(step.checklist_status) ??
-            checklistStatusValue(step.checklist)
-          return checklistStatus ? { checklistStatus } : {}
-        })(),
+        category: step.category || planned?.category,
+        inputStep: step.inputStep || planned?.inputStep,
+        directory: step.directory || planned?.directory,
+        toolId: step.tool || planned?.toolId,
+        ...(checklistStatus ? { checklistStatus } : {}),
+        ...(state === 'failed' && step.failureMessage
+          ? { failureMessage: step.failureMessage }
+          : {}),
       },
     ]
   })
@@ -102,7 +113,7 @@ export function projectBackendFlowSteps(
   const steps = committed
     .filter(
       (step) =>
-        !isObsoleteBackendFlowStep(step.stepId) && !isObsoleteBackendFlowStep(step.name),
+        !isObsoleteFlowStepName(step.stepId) && !isObsoleteFlowStepName(step.name),
     )
     .map((step) => ({ ...step }))
 
@@ -157,12 +168,7 @@ export function projectBackendFlowSteps(
           ? event.step
           : ''
     if (!stepName) continue
-    if (isObsoleteBackendFlowStep(stepName)) continue
-    if (started) {
-      for (const step of steps) {
-        if (step.state === 'running') step.state = 'not-started'
-      }
-    }
+    if (isObsoleteFlowStepName(stepName)) continue
     const key = stepKey(stepName)
     let step = steps.find(
       (candidate) => stepKey(candidate.stepId) === key || stepKey(candidate.name) === key,
@@ -188,6 +194,19 @@ export function projectBackendFlowSteps(
         ? 'failed'
         : 'succeeded'
     step.state = normalizeState(data.state, fallback)
+    if (started) clearStepAttempt(step)
+    const error = data.error
+    const failureMessage =
+      typeof error === 'string'
+        ? error
+        : error && typeof error === 'object' && 'message' in error
+          ? error.message
+          : null
+    if (step.state === 'failed' && typeof failureMessage === 'string') {
+      step.failureMessage = failureMessage.split('\n', 1)[0]?.trim().slice(0, 240)
+    } else {
+      delete step.failureMessage
+    }
     const checklist = data.checklist_status ?? data.checklist
     if (
       checklist &&
@@ -203,4 +222,11 @@ export function projectBackendFlowSteps(
   }
 
   return steps.sort((left, right) => left.order - right.order)
+}
+
+export function clearStepAttempt(step: FlowStepSummary): void {
+  delete step.runtimeSeconds
+  delete step.peakMemoryMb
+  delete step.failureMessage
+  step.checklistStatus = 'unknown'
 }

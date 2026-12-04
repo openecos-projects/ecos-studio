@@ -33,7 +33,7 @@ function engineeringSnapshot(): EccPersistedEngineeringSnapshot {
     hotspotPreview: { hotspotCount: 0, hotspots: [], hotspotsTruncated: false },
     metrics: [],
     parameters: {},
-    schemaVersion: 6,
+    schemaVersion: 7,
     signoffAssessment: { status: 'ready', groups: [], risks: [] },
     timingPreview: { issueCount: 0, issues: [], issuesTruncated: false },
     workspaceId: 'engineering-workspace',
@@ -274,48 +274,46 @@ describe('ProjectManagementReadService', () => {
     expect(access).toHaveBeenCalledWith(join(projectRoot, 'project.json'))
   })
 
-  it('reuses workspace design defaults without treating generated timing as project input', async () => {
-    const { projectRoot, workspaceRoot } = await createProject()
-    const manifestPath = join(projectRoot, 'project.json')
-    const original = JSON.parse(await readFile(manifestPath, 'utf8'))
-    await writeFile(
-      manifestPath,
-      JSON.stringify({
-        ...original,
-        base_design: { sdc: 'timing_constraints_template.tcl' },
-      }),
-    )
-    const readWorkspaceConfiguration = vi.fn().mockResolvedValue({
-      workspaceSpec: {
-        design: { name: 'gcd', topModule: 'gcd_top', clockPort: 'clk_i' },
-        inputs: [
-          { inputId: 'rtl-main', role: 'rtl' },
-          { inputId: 'rtl-helper', role: 'rtl' },
-          { inputId: 'constraints', role: 'sdc' },
-        ],
-      },
-      workspaceBindings: {
-        inputs: {
-          'rtl-main': `${workspaceRoot}/origin/gcd.v`,
-          'rtl-helper': `${workspaceRoot}/origin/helper.sv`,
-          constraints: `${workspaceRoot}/origin/pre_CTS/TYP_25_TYPICAL.tcl`,
+  it.each(['timing_constraints_template.tcl', undefined])(
+    'reuses Workspace design defaults and preserves the Project timing input %s',
+    async (sdc) => {
+      const { projectRoot, workspaceRoot } = await createProject()
+      const manifestPath = join(projectRoot, 'project.json')
+      const persisted = JSON.parse(await readFile(manifestPath, 'utf8'))
+      persisted.base_design = { sdc }
+      await writeFile(manifestPath, JSON.stringify(persisted))
+      const readWorkspaceConfiguration = vi.fn().mockResolvedValue({
+        workspaceSpec: {
+          design: { name: 'gcd', topModule: 'gcd_top', clockPort: 'clk_i' },
+          inputs: [
+            { inputId: 'rtl-main', role: 'rtl' },
+            { inputId: 'rtl-helper', role: 'rtl' },
+            { inputId: 'constraints', role: 'sdc' },
+          ],
         },
-      },
-    })
+        workspaceBindings: {
+          inputs: {
+            'rtl-main': `${workspaceRoot}/origin/gcd.v`,
+            'rtl-helper': `${workspaceRoot}/origin/helper.sv`,
+            constraints: `${workspaceRoot}/origin/pre_CTS/TYP_25_TYPICAL.tcl`,
+          },
+        },
+      })
 
-    const manifest = await createReadService(
-      undefined,
-      readWorkspaceConfiguration,
-    ).readManifest(projectRoot)
+      const manifest = await createReadService(
+        undefined,
+        readWorkspaceConfiguration,
+      ).readManifest(projectRoot)
 
-    expect(readWorkspaceConfiguration).toHaveBeenCalledWith(workspaceRoot)
-    expect(manifest?.base_design).toMatchObject({
-      clock: 'clk_i',
-      rtl_list: [`${workspaceRoot}/origin/gcd.v`, `${workspaceRoot}/origin/helper.sv`],
-      sdc: 'timing_constraints_template.tcl',
-      top_module: 'gcd_top',
-    })
-  })
+      expect(readWorkspaceConfiguration).toHaveBeenCalledWith(workspaceRoot)
+      expect(manifest?.base_design).toMatchObject({
+        clock: 'clk_i',
+        rtl_list: [`${workspaceRoot}/origin/gcd.v`, `${workspaceRoot}/origin/helper.sv`],
+        top_module: 'gcd_top',
+      })
+      expect(manifest?.base_design.sdc).toBe(sdc)
+    },
+  )
 
   it('rejects undeclared workspaces for Step Configuration reads', async () => {
     const { projectRoot } = await createProject()
@@ -374,39 +372,6 @@ describe('ProjectManagementReadService', () => {
     await expect(service.readManifest(emptyRoot)).resolves.toBeNull()
     expect(load).not.toHaveBeenCalled()
     await expect(readdir(emptyRoot)).resolves.toEqual([])
-  })
-
-  it('still delegates legacy runs layouts to the manifest reader', async () => {
-    const legacyRoot = await mkdtemp(join(tmpdir(), 'ecos-project-management-legacy-'))
-    temporaryDirectories.push(legacyRoot)
-    await mkdir(join(legacyRoot, 'runs', 'ws_0001'), { recursive: true })
-    const manifest = projectManifestForPresentation(
-      {
-        schema_version: 1,
-        project_id: 'proj_legacy',
-        name: 'legacy',
-        design_name: 'legacy',
-        description: '',
-        root_path: legacyRoot,
-        created_at: '2026-08-09T00:00:00.000Z',
-        updated_at: '2026-08-09T00:00:00.000Z',
-        objectives: { primary: 'timing', directions: {} },
-        base_design: { parameters: {}, rtl_list: [] },
-        workspaces: [],
-        mpc: null,
-        best_workspace: null,
-        qor_baseline: null,
-      } as EccProjectManifest,
-      legacyRoot,
-    )
-    const load = vi.fn().mockResolvedValue(manifest)
-    const service = new ProjectManagementReadService({
-      discover: async () => null,
-      load,
-    })
-
-    await expect(service.readManifest(legacyRoot)).resolves.toBe(manifest)
-    expect(load).toHaveBeenCalledWith(legacyRoot)
   })
 
   it('requires a valid manifest before listing project root entries', async () => {

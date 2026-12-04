@@ -1,26 +1,33 @@
 <template>
-  <div
-    v-if="status"
-    class="chip-viewer-opening-status"
-    :class="`is-${status.phase}`"
-    :role="status.phase === 'started' ? 'status' : undefined"
-  >
-    <div class="chip-viewer-opening-status__copy">
-      <i
-        :class="status.phase === 'started' ? 'ri-checkbox-circle-line' : 'ri-cpu-line'"
-        aria-hidden="true"
-      />
-      <div>
-        <strong>{{ status.message }}</strong>
-        <small v-if="status.detail">{{ status.detail }}</small>
+  <Transition name="motion-pop">
+    <div
+      v-if="status"
+      class="chip-viewer-opening-status"
+      :class="`is-${status.phase}`"
+      :role="status.phase === 'started' ? 'status' : undefined"
+    >
+      <div class="chip-viewer-opening-status__copy">
+        <Transition name="motion-icon" mode="out-in">
+          <i
+            :key="status.phase"
+            :class="
+              status.phase === 'started' ? 'ri-checkbox-circle-line' : 'ri-cpu-line'
+            "
+            aria-hidden="true"
+          />
+        </Transition>
+        <div>
+          <strong>{{ status.message }}</strong>
+          <small v-if="status.detail">{{ status.detail }}</small>
+        </div>
       </div>
+      <progress
+        v-if="status.phase === 'opening'"
+        class="chip-viewer-opening-status__progress"
+        :aria-label="status.message"
+      />
     </div>
-    <progress
-      v-if="status.phase === 'opening'"
-      class="chip-viewer-opening-status__progress"
-      :aria-label="status.message"
-    />
-  </div>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -45,7 +52,7 @@ const status = useChipViewerOpeningStatus()
   box-shadow: 0 4px 16px color-mix(in srgb, var(--text-primary) 16%, transparent);
   color: var(--text-primary);
   pointer-events: none;
-  transform: translateX(-50%);
+  translate: -50% 0;
 }
 
 .chip-viewer-opening-status__copy {

@@ -480,10 +480,7 @@ onMounted(() => {
       <i :class="isLoading ? 'ri-loader-4-line spin' : 'ri-database-2-line'"></i>
       <h2>{{ isLoading ? 'Loading Tech Library' : 'No Tech Library Available' }}</h2>
       <p>
-        {{
-          error ||
-          'Expected a view package such as gcd_view or place_dreamplace/output/gcd_place_view.'
-        }}
+        {{ error || 'Select the view package directory exported by ECC.' }}
       </p>
     </main>
   </div>
@@ -642,8 +639,8 @@ h2 {
   cursor: pointer;
   text-align: left;
   transition:
-    background 140ms ease,
-    color 140ms ease;
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .nav-item:hover {
@@ -1021,8 +1018,8 @@ dd {
   cursor: pointer;
   text-align: left;
   transition:
-    background 120ms ease,
-    box-shadow 120ms ease;
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .data-row:hover {
@@ -1155,7 +1152,7 @@ dd {
 }
 
 .spin {
-  animation: spin 0.9s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 @media (max-width: 1180px) {
@@ -1246,12 +1243,6 @@ dd {
   .tech-inspector {
     grid-column: auto;
     flex-direction: column;
-  }
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
   }
 }
 </style>

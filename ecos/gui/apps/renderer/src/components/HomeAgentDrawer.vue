@@ -1,29 +1,26 @@
 <template>
-  <!-- Share the app stacking context so TopBar popovers stay above the drawer. -->
-  <Teleport to="#app">
-    <Transition name="home-agent-drawer">
-      <aside
-        v-if="homeAgentOpen"
-        class="home-agent-drawer"
-        role="dialog"
-        aria-modal="false"
-        aria-label="ECOS Agent"
-        :style="{ width: panelWidthStyle }"
-      >
-        <div
-          class="agent-panel-resize-handle"
-          title="Resize Agent panel"
-          aria-label="Resize Agent panel"
-          role="separator"
-          aria-orientation="vertical"
-          @pointerdown="onResizePointerDown"
-        ></div>
-        <div class="home-agent-drawer__body">
-          <AIChatPanel shell="home" class="home-agent-drawer__chat" />
-        </div>
-      </aside>
-    </Transition>
-  </Teleport>
+  <Transition name="motion-drawer-right">
+    <aside
+      v-if="homeAgentOpen"
+      class="home-agent-drawer"
+      role="dialog"
+      aria-modal="false"
+      aria-label="ECOS Agent"
+      :style="{ width: widthOverride ?? panelWidthStyle }"
+    >
+      <div
+        class="agent-panel-resize-handle"
+        title="Resize Agent panel"
+        aria-label="Resize Agent panel"
+        role="separator"
+        aria-orientation="vertical"
+        @pointerdown="onResizePointerDown"
+      ></div>
+      <div class="home-agent-drawer__body">
+        <AIChatPanel shell="home" class="home-agent-drawer__chat" />
+      </div>
+    </aside>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -33,9 +30,11 @@ import AIChatPanel from './AIChatPanel.vue'
 import { useAgentPanelResize } from '@/composables/useAgentPanelResize'
 import { useAgentShellStore } from '@/stores/agentShellStore'
 
+defineProps<{ widthOverride?: string }>()
+
 const agentShell = useAgentShellStore()
 const { homeAgentOpen } = storeToRefs(agentShell)
-/** Use viewport as the width budget for the fixed right drawer. */
+/** Use the viewport as the width budget for the right drawer. */
 const viewportRef = ref<HTMLElement | null>(
   typeof document !== 'undefined' ? document.documentElement : null,
 )
@@ -44,10 +43,9 @@ const { panelWidthStyle, onResizePointerDown } = useAgentPanelResize(viewportRef
 
 <style scoped>
 .home-agent-drawer {
-  position: fixed;
-  top: var(--topbar-height, 40px);
+  position: absolute;
+  inset-block: 0;
   right: 0;
-  bottom: var(--status-bar-height, 24px);
   z-index: 40;
   display: flex;
   min-width: 280px;
@@ -57,11 +55,6 @@ const { panelWidthStyle, onResizePointerDown } = useAgentPanelResize(viewportRef
   /* Keep the same surface as the shell so the drawer is not a solid square slab. */
   background: var(--bg-primary);
   box-shadow: -6px 0 24px rgb(0 0 0 / 6%);
-}
-
-/* Keep the walkthrough visible while Quick Start drives the underlying page. */
-.home-agent-drawer:has(.quick-start-stop) {
-  max-width: min(400px, calc(100vw - 320px));
 }
 
 .agent-panel-resize-handle {
@@ -80,20 +73,20 @@ const { panelWidthStyle, onResizePointerDown } = useAgentPanelResize(viewportRef
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 3px;
-  width: 1px;
-  background: transparent;
+  left: 2px;
+  width: 2px;
+  background: var(--accent-color);
+  opacity: 0;
+  transform: scaleX(0.5);
   transition:
-    background-color 120ms ease,
-    width 120ms ease,
-    left 120ms ease;
+    opacity var(--motion-duration-instant) var(--motion-ease-standard),
+    transform var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .agent-panel-resize-handle:hover::before,
 :global(body.agent-panel-resizing) .agent-panel-resize-handle::before {
-  left: 2px;
-  width: 2px;
-  background: var(--accent-color);
+  opacity: 1;
+  transform: scaleX(1);
 }
 
 .home-agent-drawer__body {
@@ -110,18 +103,5 @@ const { panelWidthStyle, onResizePointerDown } = useAgentPanelResize(viewportRef
   flex: 1;
   flex-direction: column;
   overflow: hidden;
-}
-
-.home-agent-drawer-enter-active,
-.home-agent-drawer-leave-active {
-  transition:
-    transform 0.18s ease,
-    opacity 0.18s ease;
-}
-
-.home-agent-drawer-enter-from,
-.home-agent-drawer-leave-to {
-  transform: translateX(12px);
-  opacity: 0;
 }
 </style>

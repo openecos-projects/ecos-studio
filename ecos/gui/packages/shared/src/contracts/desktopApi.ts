@@ -63,6 +63,8 @@ import type {
 import type {
   DesktopAgentEvent,
   DesktopAgentOptimizationEpisodeControlRequest,
+  DesktopAgentRetainOptimizationCandidateRequest,
+  DesktopAgentRetainedWorkspace,
   DesktopAgentOptimizationEpisodeNotificationAckRequest,
   DesktopAgentOptimizationEpisodeInvalidatedEvent,
   DesktopAgentOptimizationEpisodeProjection,
@@ -293,6 +295,13 @@ export interface ReplayLoadingProgress {
   frames: number
 }
 
+export interface ChipViewerStateChangedEvent {
+  projectPath: string
+  step?: string
+  open: boolean
+  saving: boolean
+}
+
 export interface WorkspaceDirectoryReplacement {
   id: string
   targetPath: string
@@ -324,6 +333,7 @@ export interface DesktopApi {
     toggleMaximize(): Promise<void>
     close(): Promise<void>
     setTitle(title: string): Promise<void>
+    setTitleBarColors(color: string, symbolColor: string): Promise<void>
     isMaximized(): Promise<boolean>
     setZoomFactor(factor: number): Promise<void>
     create(options?: { initialRoute?: string }): Promise<void>
@@ -372,6 +382,7 @@ export interface DesktopApi {
     repairConsistency(projectRoot: string): Promise<ProjectDoctorRepairResult>
   }
   dialog: {
+    pathForDroppedFile(file: File): string
     pickDirectory(options?: DesktopDirectoryDialogOptions): Promise<string | null>
     pickFiles(options?: DesktopFileDialogOptions): Promise<string[] | null>
     saveFile(options?: DesktopSaveFileDialogOptions): Promise<string | null>
@@ -435,6 +446,7 @@ export interface DesktopApi {
     replaySettings(): Promise<{ enabled: boolean }>
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
     isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
+    onStateChanged(listener: (event: ChipViewerStateChangedEvent) => void): () => void
   }
   workspaceResources: {
     getIndex(): Promise<WorkspaceResourceIndex>
@@ -492,6 +504,9 @@ export interface DesktopApi {
   ecc: EccRuntimeApi
   shutdown?: DesktopShutdownApi
   agent?: {
+    retainOptimizationCandidate(
+      request: DesktopAgentRetainOptimizationCandidateRequest,
+    ): Promise<DesktopAgentRetainedWorkspace>
     controlOptimizationEpisode(
       request: DesktopAgentOptimizationEpisodeControlRequest,
     ): Promise<void>

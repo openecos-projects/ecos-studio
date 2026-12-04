@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
@@ -10,6 +10,7 @@ import type {
   DesktopFileDialogOptions,
   DesktopRtlSourceDialogOptions,
   ChipViewerOpenRequest,
+  ChipViewerStateChangedEvent,
   DesktopMenuEventId,
   ProjectManifestMutationRequest,
   ResourceJob,
@@ -107,6 +108,8 @@ const desktopApi: DesktopApi = {
     toggleMaximize: () => invokeDesktop(desktopApiIpcChannels.windowToggleMaximize),
     close: () => invokeDesktop(desktopApiIpcChannels.windowClose),
     setTitle: (title) => invokeDesktop(desktopApiIpcChannels.windowSetTitle, title),
+    setTitleBarColors: (color, symbolColor) =>
+      invokeDesktop(desktopApiIpcChannels.windowSetTitleBarColors, color, symbolColor),
     isMaximized: () => invokeDesktop(desktopApiIpcChannels.windowIsMaximized),
     setZoomFactor: (factor) =>
       invokeDesktop(desktopApiIpcChannels.windowSetZoomFactor, factor),
@@ -255,6 +258,7 @@ const desktopApi: DesktopApi = {
       ),
   },
   dialog: {
+    pathForDroppedFile: (file) => webUtils.getPathForFile(file),
     pickDirectory: (options?: DesktopDirectoryDialogOptions) =>
       invokeDesktop(desktopApiIpcChannels.dialogPickDirectory, options),
     pickFiles: (options?: DesktopFileDialogOptions) =>
@@ -362,6 +366,11 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.chipViewerOpen, request),
     isOpen: (request: ChipViewerOpenRequest) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerIsOpen, request),
+    onStateChanged: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.chipViewerStateChanged,
+        (_event, payload: unknown) => listener(payload as ChipViewerStateChangedEvent),
+      ),
   },
   workspaceResources: {
     getIndex: () => invokeDesktop(desktopApiIpcChannels.workspaceResourcesGetIndex),
@@ -488,6 +497,8 @@ const desktopApi: DesktopApi = {
         invokeDesktop(desktopApiIpcChannels.eccRuntimeEngineeringSnapshot, request),
       operationProjection: () =>
         invokeDesktop(desktopApiIpcChannels.eccRuntimeOperationProjection),
+      runHistory: (request) =>
+        invokeDesktop(desktopApiIpcChannels.eccRuntimeRunHistory, request),
       operationLog: (request) =>
         invokeDesktop(desktopApiIpcChannels.eccRuntimeOperationLog, request),
       onOperationProjectionInvalidated: (listener) =>
@@ -504,6 +515,8 @@ const desktopApi: DesktopApi = {
     },
   },
   agent: {
+    retainOptimizationCandidate: (request) =>
+      invokeDesktop(desktopApiIpcChannels.agentRetainOptimizationCandidate, request),
     controlOptimizationEpisode: (request) =>
       invokeDesktop(desktopApiIpcChannels.agentOptimizationControl, request),
     acknowledgeOptimizationEpisodeNotification: (

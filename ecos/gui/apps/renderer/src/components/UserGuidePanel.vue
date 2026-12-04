@@ -1,41 +1,43 @@
 <template>
-  <aside
-    v-if="open"
-    class="user-guide-panel"
-    role="complementary"
-    aria-label="User Guide"
-    :style="{ width: panelWidthStyle }"
-    @click="handleContentClick"
-  >
-    <div class="user-guide-panel__header">
-      <div class="user-guide-panel__title">
-        <i class="ri-book-open-line" aria-hidden="true"></i>
-        <span>User Guide</span>
+  <Transition name="motion-drawer-left">
+    <aside
+      v-if="open"
+      class="user-guide-panel"
+      role="complementary"
+      aria-label="User Guide"
+      :style="{ width: panelWidthStyle }"
+      @click="handleContentClick"
+    >
+      <div class="user-guide-panel__header">
+        <div class="user-guide-panel__title">
+          <i class="ri-book-open-line" aria-hidden="true"></i>
+          <span>User Guide</span>
+        </div>
+        <button
+          type="button"
+          class="user-guide-panel__close"
+          title="Close user guide"
+          aria-label="Close user guide"
+          @click="closePanel"
+        >
+          <i class="ri-close-line" aria-hidden="true"></i>
+        </button>
       </div>
-      <button
-        type="button"
-        class="user-guide-panel__close"
-        title="Close user guide"
-        aria-label="Close user guide"
-        @click="closePanel"
-      >
-        <i class="ri-close-line" aria-hidden="true"></i>
-      </button>
-    </div>
-    <div
-      ref="contentRef"
-      class="user-guide-panel__body markdown-body selectable"
-      v-html="renderedGuide"
-    ></div>
-    <div
-      class="user-guide-panel-resize-handle"
-      title="Resize User Guide panel"
-      aria-label="Resize User Guide panel"
-      role="separator"
-      aria-orientation="vertical"
-      @pointerdown="onResizePointerDown"
-    ></div>
-  </aside>
+      <div
+        ref="contentRef"
+        class="user-guide-panel__body markdown-body selectable"
+        v-html="renderedGuide"
+      ></div>
+      <div
+        class="user-guide-panel-resize-handle"
+        title="Resize User Guide panel"
+        aria-label="Resize User Guide panel"
+        role="separator"
+        aria-orientation="vertical"
+        @pointerdown="onResizePointerDown"
+      ></div>
+    </aside>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -135,7 +137,13 @@ function assignHeadingIds(): void {
 function scrollToAnchor(id: string): void {
   if (!id) return
   const target = contentRef.value?.querySelector(`#${CSS.escape(id)}`)
-  target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  target?.scrollIntoView({
+    behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    block: 'start',
+  })
 }
 
 function handleContentClick(event: MouseEvent): void {
@@ -216,8 +224,8 @@ watch(open, async (isOpen) => {
   cursor: pointer;
   font-size: 15px;
   transition:
-    background-color 0.15s,
-    color 0.15s;
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .user-guide-panel__close:hover {
@@ -250,20 +258,20 @@ watch(open, async (isOpen) => {
   position: absolute;
   top: 0;
   bottom: 0;
-  right: 3px;
-  width: 1px;
-  background: transparent;
+  right: 2px;
+  width: 2px;
+  background: var(--accent-color);
+  opacity: 0;
+  transform: scaleX(0.5);
   transition:
-    background-color 120ms ease,
-    width 120ms ease,
-    right 120ms ease;
+    opacity var(--motion-duration-instant) var(--motion-ease-standard),
+    transform var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .user-guide-panel-resize-handle:hover::before,
 :global(body.user-guide-panel-resizing) .user-guide-panel-resize-handle::before {
-  right: 2px;
-  width: 2px;
-  background: var(--accent-color);
+  opacity: 1;
+  transform: scaleX(1);
 }
 
 .markdown-body {

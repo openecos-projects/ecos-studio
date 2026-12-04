@@ -1,4 +1,5 @@
 import type {
+  DesktopAgentOptimizationEpisodeNotificationState,
   DesktopAgentOptimizationEpisodeState,
   DesktopAgentOptimizationEpisodeSummary,
 } from '@ecos-studio/shared'
@@ -92,7 +93,14 @@ export const useOptimizationEpisodeStore = defineStore('optimizationEpisodes', (
     sessionId: string | null | undefined,
   ): DesktopAgentOptimizationEpisodeSummary | null {
     if (!sessionId) return null
-    return episodes.value.find((episode) => episode.agentSessionId === sessionId) ?? null
+    const matches = episodes.value.filter(
+      (episode) => episode.agentSessionId === sessionId,
+    )
+    return (
+      matches.find((episode) => !isTerminalEpisode(episode.state)) ??
+      matches[matches.length - 1] ??
+      null
+    )
   }
 
   function episodeForParent(
@@ -123,9 +131,22 @@ export const useOptimizationEpisodeStore = defineStore('optimizationEpisodes', (
 
   async function control(
     sessionId: string,
-    action: 'pause' | 'resume' | 'retry' | 'stop',
+    action: 'pause' | 'resume' | 'stop',
   ): Promise<void> {
     const episode = episodeForSession(sessionId)
+    await controlEpisode(episode, action)
+  }
+
+  async function cleanup(episodeId: string): Promise<void> {
+    const episode = episodes.value.find((entry) => entry.episodeId === episodeId)
+    await controlEpisode(episode, 'cleanup')
+    await refresh()
+  }
+
+  async function controlEpisode(
+    episode: DesktopAgentOptimizationEpisodeSummary | null | undefined,
+    action: 'pause' | 'resume' | 'stop' | 'cleanup',
+  ): Promise<void> {
     const agent = getDesktopApi().agent
     if (!agent || !episode) {
       throw new Error('Optimization Episode is unavailable for this Agent Session.')
@@ -134,15 +155,20 @@ export const useOptimizationEpisodeStore = defineStore('optimizationEpisodes', (
       action,
       episodeId: episode.episodeId,
       providerId: episode.providerId,
-      sessionId,
+      sessionId: episode.agentSessionId,
     })
   }
 
   function waitForTerminal(sessionId: string): Promise<void> {
-    if (isTerminalEpisode(episodeForSession(sessionId)?.state)) return Promise.resolve()
+    const episodeId = episodeForSession(sessionId)?.episodeId
+    const isDone = () => {
+      const episode = episodes.value.find((entry) => entry.episodeId === episodeId)
+      return !episode || isTerminalEpisode(episode.state)
+    }
+    if (isDone()) return Promise.resolve()
     return new Promise((resolve) => {
       const stop = watch(episodes, () => {
-        if (!isTerminalEpisode(episodeForSession(sessionId)?.state)) return
+        if (!isDone()) return
         stop()
         resolve()
       })
@@ -158,7 +184,7 @@ export const useOptimizationEpisodeStore = defineStore('optimizationEpisodes', (
       nextStates.set(episode.episodeId, episode.state)
       const previous = observedStates.get(episode.episodeId)
       const persistedNotification = episode.notificationStates?.includes(
-        episode.state as 'completed' | 'needs_attention' | 'interrupted' | 'stopped',
+        episode.state as DesktopAgentOptimizationEpisodeNotificationState,
       )
       const notify =
         persistedNotification ??
@@ -170,7 +196,9 @@ export const useOptimizationEpisodeStore = defineStore('optimizationEpisodes', (
       notifications.addNotification({
         agentSessionId: episode.agentSessionId,
         key: `optimization:${episode.episodeId}:${episode.state}`,
-        message: presentation.message,
+        message: ['failed', 'needs_attention'].includes(episode.state)
+          ? episode.optimization.rejection_reason || presentation.message
+          : presentation.message,
         severity: presentation.severity,
         title: presentation.title,
       })
@@ -178,11 +206,7 @@ export const useOptimizationEpisodeStore = defineStore('optimizationEpisodes', (
         episodeId: episode.episodeId,
         providerId: episode.providerId,
         sessionId: episode.agentSessionId,
-        state: episode.state as
-          | 'completed'
-          | 'needs_attention'
-          | 'interrupted'
-          | 'stopped',
+        state: episode.state as DesktopAgentOptimizationEpisodeNotificationState,
       })
     }
     observedStates = nextStates
@@ -193,6 +217,7 @@ export const useOptimizationEpisodeStore = defineStore('optimizationEpisodes', (
     generation,
     issue,
     control,
+    cleanup,
     dispose,
     episodeForParent,
     episodeForSession,
@@ -223,6 +248,7 @@ const TERMINAL_STATES = new Set<DesktopAgentOptimizationEpisodeState>([
 ])
 const NOTIFICATION_STATES = new Set<DesktopAgentOptimizationEpisodeState>([
   'completed',
+  'failed',
   'needs_attention',
   'interrupted',
   'stopped',
@@ -244,6 +270,13 @@ function notificationForEpisode(state: DesktopAgentOptimizationEpisodeState): {
       message: 'The background Optimization Episode completed.',
       severity: 'info',
       title: 'Optimization completed',
+    }
+  }
+  if (state === 'failed') {
+    return {
+      message: 'The background Optimization Episode failed.',
+      severity: 'error',
+      title: 'Optimization failed',
     }
   }
   if (state === 'needs_attention') {

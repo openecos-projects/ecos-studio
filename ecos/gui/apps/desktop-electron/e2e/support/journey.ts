@@ -91,6 +91,7 @@ export interface CreateWorkspaceInput {
   projectRoot: string
   projectId: string
   workspaceName?: string
+  flowRange?: { fromStepId: string; throughStepId: string }
   designName: string
   topModule: string
   clockPort: string
@@ -135,7 +136,7 @@ export async function createDefaultWorkspace(
       inputMode: 'rtl',
       inputs: workspaceInputs.map(({ inputId, role }) => ({ inputId, role })),
       pdk: { familyId: 'ics55', mode: 'default' },
-      flow: { flowId: 'rtl2gds' },
+      flow: { flowId: 'rtl2gds', ...input.flowRange },
       parameters: {
         'design.frequency_mhz': input.frequencyMhz,
         ...input.parameters,
@@ -218,7 +219,10 @@ export async function openWorkspaceInUi(page: Page, ws: WorkspaceJourney): Promi
   await page.evaluate(() => {
     window.location.hash = '#/projects'
   })
-  const openButton = page.locator('button[aria-label^="Open workspace"]').first()
+  const openButton = page.getByRole('button', {
+    name: `Open workspace ${basename(ws.workspaceDir)}`,
+    exact: true,
+  })
   await openButton.waitFor({ state: 'visible', timeout: 60_000 })
   await openButton.click()
   await page.waitForFunction(
@@ -384,6 +388,16 @@ export async function readOperationLog(
     { workspaceHandle: ws.workspaceHandle, operationId },
   )
   return result.content
+}
+
+export async function typeTerminalCommand(page: Page, command: string): Promise<void> {
+  const terminal = page.locator('.ecos-terminal-panel')
+  if (!(await terminal.isVisible())) await page.locator('.status-terminal-toggle').click()
+  const input = page.locator('.xterm-helper-textarea')
+  await input.waitFor({ state: 'attached' })
+  await input.click()
+  await page.keyboard.insertText(command)
+  await page.keyboard.press('Enter')
 }
 
 interface OverviewStep {

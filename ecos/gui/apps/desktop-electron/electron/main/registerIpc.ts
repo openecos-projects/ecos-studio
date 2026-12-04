@@ -7,7 +7,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   desktopApiEventChannels,
@@ -34,6 +34,7 @@ import {
   type EccRuntimeEvent,
   type EccRuntimeOperation,
   type EccRuntimeOperationRequest,
+  type EccRunHistoryRequest,
   type EccCandidateCapabilitiesRequest,
   type EccCandidateResumeRequest,
   type EccCandidateRerunRequest,
@@ -72,6 +73,7 @@ import {
   type ChipViewerOpenRequest,
   type ChipViewerOpenResult,
   type ChipViewerOpenStatus,
+  type ChipViewerStateChangedEvent,
   type DesktopAgentEvent,
   type DesktopAgentOptimizationEpisodeControlRequest,
   type DesktopAgentOptimizationEpisodeProjection,
@@ -87,6 +89,7 @@ import {
   type DesktopAgentStartRequest,
   type DesktopAgentStartSessionRequest,
   type DesktopAgentOptimizationEpisodeSummary,
+  type DesktopAgentRetainedWorkspace,
   type DesktopCodexInstallProgressEvent,
   type ResourceImportPdkRequest,
   type ResourceImportLocalRequest,
@@ -118,7 +121,7 @@ import {
 } from '@ecos-studio/shared'
 import type { AgentProviderRuntime } from '../services/agent/agentProviderContract'
 import {
-  AGENT_STEP_OPTION_STEPS,
+  agentStepOptionSteps,
   readAgentWorkspaceParameterValues,
 } from '../services/agent/agentWorkspaceParameterUpdates'
 import { recordAgentOperationAssociation } from '../services/agent/agentOperationAssociations'
@@ -152,6 +155,7 @@ import { rememberWorkspaceParameterCatalog } from '../services/workspaceParamete
 import {
   authorizeBackendProjectRootForCreate,
   prepareWorkspaceCreateBinding,
+  bindNewProjectPdk,
   prepareWorkspaceOpenBinding,
 } from '../services/workspacePdkBindings'
 import { registerBackgroundLifecycleIpc } from './registerBackgroundLifecycleIpc'
@@ -193,12 +197,11 @@ function isShutdownBlockedProductCommand(value: unknown): boolean {
     'workspace.abandonCreation',
     'candidate.rerun',
     'candidate.resume',
-    'optimization.adoptCandidate',
-    'optimization.cleanup',
   ].includes(value.command)
 }
 
 const acceptedWorkChannels = new Set<string>([
+  desktopApiIpcChannels.agentRetainOptimizationCandidate,
   desktopApiIpcChannels.productCommandExecute,
   desktopApiIpcChannels.projectManifestMutate,
   desktopApiIpcChannels.workspaceExecuteFlowAgentRerun,
@@ -225,6 +228,9 @@ export interface DesktopBridgeServices {
     setOptimizationStopReconciler?(
       reconcile: (episode: DesktopAgentOptimizationEpisodeSummary) => Promise<void>,
     ): void
+    setOptimizationCandidateCleanup?(
+      cleanup: (episode: DesktopAgentOptimizationEpisodeSummary) => Promise<void>,
+    ): void
     controlOptimizationEpisode?(
       request: DesktopAgentOptimizationEpisodeControlRequest,
     ): Promise<void>
@@ -240,7 +246,6 @@ export interface DesktopBridgeServices {
       workspaceRevision: number,
       directory: string,
     ): void
-    markOptimizationEpisodeCleaned?(episodeId: string): void
     syncEnvironmentOverrides?(
       overrides: Record<string, string | undefined>,
       request?: DesktopAgentStartRequest,
@@ -463,6 +468,7 @@ export interface DesktopBridgeServices {
   chipViewerService: {
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
     isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>
+    onStateChanged(listener: (event: ChipViewerStateChangedEvent) => void): () => void
     isWorkspaceMutationBusy?(workspaceHandle: string): boolean
     onWorkspaceRevisionChanged?: (
       notification: ChipViewerWorkspaceRevisionNotification,
@@ -553,6 +559,20 @@ export interface DesktopBridgeServices {
   }
   eccRuntimeService: {
     cancelOperation(request: EccRuntimeOperationRequest): Promise<unknown>
+    stopOptimizationCandidates(
+      workspaceHandle: string,
+      episodePrefix: string,
+    ): Promise<void>
+    retainOptimizationCandidate(
+      workspaceHandle: string,
+      candidateId: string,
+      manifestSha256: string,
+      target: string,
+    ): Promise<DesktopAgentRetainedWorkspace>
+    cleanupOptimizationCandidates?(
+      workspaceHandle: string,
+      episodePrefix: string,
+    ): Promise<void>
     candidateCapabilities(request: EccCandidateCapabilitiesRequest): Promise<unknown>
     candidateRerun(request: EccCandidateRerunRequest): Promise<unknown>
     candidateResume(request: EccCandidateResumeRequest): Promise<unknown>
@@ -577,11 +597,16 @@ export interface DesktopBridgeServices {
     operationProjection(): EccBackgroundOperationProjection
     reconcileOperationProjection?(): Promise<EccBackgroundOperationProjection>
     operationLog(request: EccRuntimeOperationRequest): Promise<unknown>
+    runHistory(request: EccRunHistoryRequest): Promise<unknown>
     operationStatus(request: EccRuntimeOperationRequest): Promise<EccRuntimeOperation>
     waitForOperation(request: EccRuntimeOperationRequest): Promise<EccRuntimeOperation>
     openWorkspace(
       request: EccWorkspaceOpenRequest,
     ): Promise<{ directory: string; workspaceHandle: string }>
+    withTemporaryWorkspace?<T>(
+      directory: string,
+      use: (opened: { directory: string; workspaceHandle: string }) => Promise<T>,
+    ): Promise<T>
     readWorkspaceBindingRequirement(directory: string): Promise<Record<string, unknown>>
     readWorkspaceConfiguration(directory: string): Promise<ProjectWorkspaceConfiguration>
     refreshConfig(request: EccWorkspaceHandleRequest): Promise<unknown>
@@ -624,7 +649,11 @@ export interface DesktopBridgeServices {
     begin(
       ownerWindowId: number,
       request: EccWorkspaceCreateRequest,
-    ): Promise<{ creationId: string; targetDirectory: string }>
+    ): Promise<{
+      creationId: string
+      intent?: { projectRoot: string }
+      targetDirectory: string
+    }>
     complete(creationId: string, ownerWindowId: number): Promise<void>
     continueInitialization(
       creationId: string,
@@ -1094,6 +1123,8 @@ export function registerIpc(
     ownsWorkspaceHandle: (sender, workspaceHandle) =>
       workspaceHandleSubscriptions.get(workspaceHandle)?.sender === sender ||
       releasedWorkspaceHandleOwnerIds.get(workspaceHandle) === sender.id,
+    workspaceHandleForDirectory: (sender, directory) =>
+      workspaceHandleForSender(sender, directory, 'backend'),
     runtime: services.eccRuntimeService,
     shutdown: services.shutdownCoordinator,
   })
@@ -1176,7 +1207,8 @@ export function registerIpc(
     if (
       payload.type === 'operation.completed' ||
       payload.type === 'operation.failed' ||
-      payload.type === 'operation.cancelled'
+      payload.type === 'operation.cancelled' ||
+      payload.type === 'operation.unknown'
     ) {
       return true
     }
@@ -1265,64 +1297,93 @@ export function registerIpc(
    * partially applied save can leave Python's displayed values briefly stale;
    * the upgrade path is a host `workspace.parameters` query command.
    */
+  const withAgentWorkspace = async <T>(
+    directory: string,
+    use: (opened: { directory: string; workspaceHandle: string }) => Promise<T>,
+  ): Promise<T> => {
+    const runtime = services.eccRuntimeService
+    if (runtime.withTemporaryWorkspace)
+      return await runtime.withTemporaryWorkspace(directory, use)
+    return await use(await runtime.openWorkspace({ directory }))
+  }
+
   const resolveAgentWorkspaceContext = async (
     directory: string,
-  ): Promise<AgentWorkspaceContext> => {
-    const opened = await services.eccRuntimeService.openWorkspace({ directory })
-    const workspaceHandle = workspaceHandleFromResult(opened)
-    if (!workspaceHandle) throw new Error('ECC Workspace handle is unavailable.')
-    const snapshot = await services.eccRuntimeService.workspaceSnapshot({
-      workspaceHandle,
-    })
-    if (
-      !isRecord(snapshot) ||
-      typeof snapshot.directory !== 'string' ||
-      normalizeWorkspacePath(snapshot.directory) !== normalizeWorkspacePath(directory)
-    ) {
-      throw new Error('Agent Workspace context does not match its ECC session.')
-    }
-    const configuration = isRecord(snapshot.configuration) ? snapshot.configuration : null
-    const workspaceSpec = isRecord(configuration?.workspaceSpec)
-      ? configuration.workspaceSpec
-      : null
-    if (!workspaceSpec) throw new Error('ECC Workspace configuration is unavailable.')
-    const engineeringSnapshot = isRecord(snapshot.engineeringSnapshot)
-      ? snapshot.engineeringSnapshot
-      : null
-    const workspaceRevision = engineeringSnapshot?.workspaceRevision
-    if (!Number.isInteger(workspaceRevision) || Number(workspaceRevision) < 1) {
-      throw new Error('ECC Workspace Revision is unavailable.')
-    }
-    const stepConfigurations: Record<string, Record<string, unknown>> = {}
-    await Promise.all(
-      AGENT_STEP_OPTION_STEPS.map(async (step) => {
-        try {
-          const result = await services.eccRuntimeService.readWorkspaceStepConfiguration({
-            step,
-            workspaceHandle,
-          })
-          if (result.status !== 'available') return
-          stepConfigurations[step] = Object.fromEntries(
-            result.parameters.map((parameter) => [parameter.param, parameter.value]),
-          )
-        } catch {
-          // The step is not part of this Workspace flow; it contributes no options.
+  ): Promise<AgentWorkspaceContext> =>
+    await withAgentWorkspace(directory, async (opened) => {
+      const workspaceHandle = workspaceHandleFromResult(opened)
+      if (!workspaceHandle) throw new Error('ECC Workspace handle is unavailable.')
+      const snapshot = await services.eccRuntimeService.workspaceSnapshot({
+        workspaceHandle,
+      })
+      if (
+        !isRecord(snapshot) ||
+        typeof snapshot.directory !== 'string' ||
+        normalizeWorkspacePath(snapshot.directory) !== normalizeWorkspacePath(directory)
+      ) {
+        throw new Error('Agent Workspace context does not match its ECC session.')
+      }
+      const configuration = isRecord(snapshot.configuration)
+        ? snapshot.configuration
+        : null
+      const workspaceSpec = isRecord(configuration?.workspaceSpec)
+        ? configuration.workspaceSpec
+        : null
+      if (!workspaceSpec) throw new Error('ECC Workspace configuration is unavailable.')
+      const engineeringSnapshot = isRecord(snapshot.engineeringSnapshot)
+        ? snapshot.engineeringSnapshot
+        : null
+      const workspaceRevision = engineeringSnapshot?.workspaceRevision
+      if (!Number.isInteger(workspaceRevision) || Number(workspaceRevision) < 1) {
+        throw new Error('ECC Workspace Revision is unavailable.')
+      }
+      rememberWorkspaceParameterCatalog(
+        await services.eccRuntimeService.describeWorkspaceSpec(),
+      )
+      const stepConfigurations: Record<string, Record<string, unknown>> = {}
+      await Promise.all(
+        agentStepOptionSteps().map(async (step) => {
+          try {
+            const result =
+              await services.eccRuntimeService.readWorkspaceStepConfiguration({
+                step,
+                workspaceHandle,
+              })
+            if (result.status !== 'available') return
+            stepConfigurations[step] = Object.fromEntries(
+              result.parameters.map((parameter) => [parameter.param, parameter.value]),
+            )
+          } catch {
+            // The step is not part of this Workspace flow; it contributes no options.
+          }
+        }),
+      )
+      const projectedParameters = isRecord(workspaceSpec.parameters)
+        ? { ...workspaceSpec.parameters }
+        : {}
+      const parameters = isRecord(snapshot.parameters) ? snapshot.parameters : {}
+      if (parameters.frequency_max !== undefined)
+        projectedParameters['design.frequency_mhz'] = parameters.frequency_max
+      if (isRecord(parameters.step_params)) {
+        for (const [step, stored] of Object.entries(parameters.step_params)) {
+          if (!isRecord(stored)) continue
+          for (const [name, value] of Object.entries(stored))
+            projectedParameters[`${step}:${name}`] = value
         }
-      }),
-    )
-    const design = isRecord(workspaceSpec.design) ? workspaceSpec.design : null
-    return {
-      workspaceHandle,
-      workspaceRevision: Number(workspaceRevision),
-      workspaceParameterValues: readAgentWorkspaceParameterValues(
-        workspaceSpec,
-        stepConfigurations,
-      ),
-      ...(typeof design?.name === 'string' && design.name
-        ? { workspaceDesignId: design.name }
-        : {}),
-    }
-  }
+      }
+      const design = isRecord(workspaceSpec.design) ? workspaceSpec.design : null
+      return {
+        workspaceHandle,
+        workspaceRevision: Number(workspaceRevision),
+        workspaceParameterValues: readAgentWorkspaceParameterValues(
+          projectedParameters,
+          stepConfigurations,
+        ),
+        ...(typeof design?.name === 'string' && design.name
+          ? { workspaceDesignId: design.name }
+          : {}),
+      }
+    })
 
   const refreshAgentSessionWorkspaceContext = async (
     sender: IpcMainInvokeEvent['sender'],
@@ -1379,86 +1440,47 @@ export function registerIpc(
 
   services.agentRuntimeService?.setOptimizationStopReconciler?.(async (episode) => {
     const parent = episode.parentWorkspaceDirectory
-    const context = await resolveAgentWorkspaceContext(parent)
-    if (context.workspaceRevision !== episode.parentWorkspaceRevision) {
-      throw new Error('Optimization Parent Revision changed; Stop needs attention.')
-    }
-    const candidatesRoot = join(parent, '.agent', 'candidates')
-    let candidates: string[] = []
-    try {
-      if (!(await lstat(candidatesRoot)).isDirectory()) {
-        throw new Error('Optimization candidate directory is not a directory.')
+    await withAgentWorkspace(parent, async ({ workspaceHandle }) => {
+      const context = await resolveAgentWorkspaceContext(parent)
+      if (context.workspaceRevision !== episode.parentWorkspaceRevision) {
+        throw new Error('Optimization Parent Revision changed; Stop needs attention.')
       }
-      const prefix = `candidate-${createHash('sha256').update(episode.episodeId).digest('hex').slice(0, 16)}-`
-      candidates = (await readdir(candidatesRoot)).filter((name) =>
-        name.startsWith(prefix),
-      )
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-    const workspaces = [{ directory: parent, handle: context.workspaceHandle }]
-    for (const name of candidates) {
-      const directory = join(candidatesRoot, name)
-      if (!(await lstat(directory)).isDirectory()) {
-        throw new Error(
-          'Optimization candidate evidence is incomplete; Parent remains guarded.',
-        )
-      }
-      const opened = await services.eccRuntimeService.openWorkspace({ directory })
-      const handle = workspaceHandleFromResult(opened)
-      if (!handle) throw new Error('Optimization candidate ECC handle is unavailable.')
-      workspaces.push({ directory, handle })
-    }
-    for (const workspace of workspaces) {
       const snapshot = await services.eccRuntimeService.workspaceSnapshot({
-        workspaceHandle: workspace.handle,
+        workspaceHandle,
       })
       if (
         !isRecord(snapshot) ||
         typeof snapshot.directory !== 'string' ||
-        !Array.isArray(snapshot.operations)
+        normalizeWorkspacePath(snapshot.directory) !== normalizeWorkspacePath(parent) ||
+        !Array.isArray(snapshot.operations) ||
+        snapshot.operations.some(
+          (operation) =>
+            !isRecord(operation) ||
+            !['succeeded', 'failed', 'cancelled', 'interrupted', 'unknown'].includes(
+              String(operation.state),
+            ),
+        )
       ) {
-        throw new Error('ECC Operation evidence is unavailable; Parent remains guarded.')
+        throw new Error('Parent ECC Operation evidence is unavailable or active.')
       }
-      if (
-        normalizeWorkspacePath(snapshot.directory) !==
-        normalizeWorkspacePath(workspace.directory)
-      ) {
-        throw new Error('Optimization ECC Operation evidence has a different Workspace.')
-      }
-      for (const operation of snapshot.operations) {
-        if (
-          !isRecord(operation) ||
-          typeof operation.operationId !== 'string' ||
-          typeof operation.state !== 'string'
-        ) {
-          throw new Error('ECC Operation evidence is invalid; Parent remains guarded.')
-        }
-        if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(operation.state))
-          continue
-        if (workspace.directory === parent) {
-          throw new Error('Parent has an active ECC Operation; Parent remains guarded.')
-        }
-        const request = {
-          workspaceHandle: workspace.handle,
-          operationId: operation.operationId,
-        }
-        await services.eccRuntimeService.cancelOperation(request)
-        let terminal = false
-        for (let attempt = 0; attempt < 40; attempt += 1) {
-          const status = await services.eccRuntimeService.operationStatus(request)
-          if (
-            ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(status.state)
-          ) {
-            terminal = true
-            break
-          }
-          await new Promise((done) => setTimeout(done, 250))
-        }
-        if (!terminal)
-          throw new Error('ECC Operation has not stopped; Parent remains guarded.')
-      }
+      await services.eccRuntimeService.stopOptimizationCandidates(
+        workspaceHandle,
+        optimizationCandidatePrefix(episode.episodeId),
+      )
+    })
+  })
+
+  services.agentRuntimeService?.setOptimizationCandidateCleanup?.(async (episode) => {
+    const ecc = services.eccRuntimeService
+    if (!ecc.cleanupOptimizationCandidates) {
+      throw new Error('ECC candidate cleanup is unavailable.')
     }
+    await withAgentWorkspace(episode.parentWorkspaceDirectory, ({ workspaceHandle }) =>
+      ecc.cleanupOptimizationCandidates!(
+        workspaceHandle,
+        optimizationCandidatePrefix(episode.episodeId),
+      ),
+    )
   })
 
   const deliverDirectoryScopedEvent = (
@@ -1602,6 +1624,12 @@ export function registerIpc(
       },
     })
   }
+  services.chipViewerService.onStateChanged((event) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue
+      window.webContents.send(desktopApiEventChannels.chipViewerStateChanged, event)
+    }
+  })
 
   services.agentRuntimeService?.onEvent((payload) => {
     if (!payload.providerId || !payload.sessionId) return
@@ -1740,11 +1768,13 @@ export function registerIpc(
   const workspaceHandleForSender = (
     sender: IpcMainInvokeEvent['sender'],
     directory: string,
+    designTool?: DesignTool,
   ): string | null => {
     const normalizedDirectory = normalizeWorkspacePath(directory)
     for (const [workspaceHandle, subscription] of workspaceHandleSubscriptions) {
       if (
         subscription.sender === sender &&
+        (!designTool || subscription.designTool === designTool) &&
         subscription.directories.has(normalizedDirectory)
       ) {
         return workspaceHandle
@@ -1765,11 +1795,9 @@ export function registerIpc(
     )
   }
 
-  const optimizationEpisodeCommands = registerOptimizationEpisodeIpc({
+  registerOptimizationEpisodeIpc({
     handle,
     runtime: services.agentRuntimeService,
-    updateWorkspaceStepConfiguration: (request) =>
-      services.eccRuntimeService.updateWorkspaceStepConfiguration(request),
     getWindowDirectory: (sender) => {
       const window = BrowserWindow.fromWebContents(sender)
       return window ? workspaceWindowRegistry.getPathForWindow(window) : null
@@ -1780,6 +1808,29 @@ export function registerIpc(
       [...agentSessionSubscriptions.values()].map((subscription) => subscription.sender),
     trackAgentSession,
     requireAgentSessionOwner,
+    retainOptimizationCandidate: async (event, episode, name) => {
+      requireBackendMutationAllowed(event)
+      const candidate = episode.bestCandidate
+      if (
+        !candidate?.candidate_id.startsWith(
+          optimizationCandidatePrefix(episode.episodeId),
+        )
+      ) {
+        throw new Error('The candidate does not belong to this Optimization Episode.')
+      }
+      const result = await withAgentWorkspace(
+        episode.parentWorkspaceDirectory,
+        ({ workspaceHandle }) =>
+          services.eccRuntimeService.retainOptimizationCandidate(
+            workspaceHandle,
+            candidate.candidate_id,
+            candidate.manifest_sha256,
+            name,
+          ),
+      )
+      services.backendProjectComparisonService.invalidateWorkspace(result.directory)
+      return result
+    },
     resolveAgentWorkspaceContext,
   })
 
@@ -1839,6 +1890,21 @@ export function registerIpc(
 
   handle(desktopApiIpcChannels.windowSetTitle, (event, title) => {
     setWindowTitle(getEventWindow(event), title as string)
+  })
+
+  handle(desktopApiIpcChannels.windowSetTitleBarColors, (event, color, symbolColor) => {
+    const hexColor = /^#[\da-f]{6}$/i
+    if (
+      typeof color !== 'string' ||
+      typeof symbolColor !== 'string' ||
+      !hexColor.test(color) ||
+      !hexColor.test(symbolColor)
+    ) {
+      throw new Error('Title bar colors must be six-digit hexadecimal colors')
+    }
+    if (process.platform === 'win32') {
+      getEventWindow(event).setTitleBarOverlay({ color, symbolColor })
+    }
   })
 
   handle(desktopApiIpcChannels.windowIsMaximized, (event) => {
@@ -1919,7 +1985,23 @@ export function registerIpc(
       throw new Error('Workspace rerun source is not bound to this window.')
     }
     pendingWorkspaceReruns.delete(token)
-    const prepared = await prepareWorkspaceRerun(pending.contract)
+    requireBackendMutationAllowed(event)
+    const contract = pending.contract
+    const prepared = await prepareWorkspaceRerun(contract, async () => {
+      const workspaceHandle = workspaceHandleForSender(event.sender, sourceWorkspace)
+      if (!workspaceHandle) throw new Error('Workspace rerun source is not open.')
+      const derived = await services.eccRuntimeService.deriveWorkspace({
+        workspaceHandle,
+        directory: contract.source_workspace,
+        targetDirectory: contract.target_workspace,
+        resetFromStep: contract.target_step,
+        commandId: contract.rerun_id,
+      })
+      await services.eccRuntimeService.releaseWorkspace({
+        workspaceHandle: derived.workspaceHandle,
+      })
+      return { directory: derived.directory }
+    })
     const executionToken = randomUUID()
     pendingWorkspaceRerunExecutions.set(executionToken, pending)
     return { ...prepared, executionToken }
@@ -3018,7 +3100,6 @@ export function registerIpc(
           code: 'OPTIMIZATION_PARENT_GUARDED',
         })
       },
-      adoptOptimizationCandidate: optimizationEpisodeCommands.adoptOptimizationCandidate,
       beginCreate: services.workspaceCreationJournal
         ? (createRequest) =>
             services.workspaceCreationJournal!.begin(ownerWindowId, createRequest)
@@ -3038,7 +3119,6 @@ export function registerIpc(
               ownerWindowId,
             )
         : undefined,
-      cleanupOptimizationEpisode: optimizationEpisodeCommands.cleanupOptimizationEpisode,
       failCreate: services.workspaceCreationJournal
         ? (creationId, error) =>
             services.workspaceCreationJournal!.markUnfinished(
@@ -3073,6 +3153,7 @@ export function registerIpc(
         invalidateBackendWorkspaceForSender(event.sender)
         services.backendProjectComparisonService.invalidateWorkspace(workspaceDirectory)
       },
+      bindNewProjectPdk: (root, pdk) => bindNewProjectPdk(services, root, pdk),
       prepareCreate: async (createRequest) => {
         // Updates already own a live workspace handle. Registering the parent
         // here would redirect subsequent dashboard reads away from that workspace.
@@ -4003,6 +4084,11 @@ function readAgentInterruptRequest(value: unknown): DesktopAgentInterruptRequest
     providerId: readAgentProviderId(record),
     sessionId: readAgentSessionId(record.sessionId),
   }
+}
+
+function optimizationCandidatePrefix(episodeId: string): string {
+  const digest = createHash('sha256').update(episodeId).digest('hex').slice(0, 16)
+  return `candidate-${digest}-`
 }
 
 function readWorkspaceRerunToken(value: unknown): string {

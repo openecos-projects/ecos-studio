@@ -60,7 +60,9 @@
         <i
           class="ri-file-settings-line mb-3 text-4xl text-(--text-secondary) opacity-40"
         ></i>
-        <p class="text-[12px] leading-relaxed text-(--text-secondary)">N/A</p>
+        <p class="text-[12px] leading-relaxed text-(--text-secondary)">
+          No editable configuration for this step
+        </p>
         <p
           v-if="runtimeMessages.length"
           class="mt-2 text-[10px] break-words text-(--text-secondary) opacity-80"
@@ -121,8 +123,8 @@
                     :disabled="loading || isSavingStepConfig"
                     @click="onReloadAll"
                   >
-                    <i class="ri-refresh-line"></i>
-                    Reload
+                    <i class="ri-refresh-line" aria-hidden="true"></i>
+                    Reload from Disk
                   </button>
                   <button
                     type="button"
@@ -135,8 +137,8 @@
                     "
                     @click="resetStepConfig"
                   >
-                    <i class="ri-arrow-go-back-line"></i>
-                    Reset
+                    <i class="ri-arrow-go-back-line" aria-hidden="true"></i>
+                    Discard Edits
                   </button>
                   <button
                     type="button"

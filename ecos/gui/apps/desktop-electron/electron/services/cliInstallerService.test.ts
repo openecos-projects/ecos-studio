@@ -225,6 +225,7 @@ describe('CliInstallerService', () => {
       ['--version'],
       expect.objectContaining({ timeout: expect.any(Number) }),
     )
+    expect(spawn).toHaveBeenCalledTimes(1)
     expect(events.at(-1)).toMatchObject({ phase: 'done', progress: 1 })
   })
 

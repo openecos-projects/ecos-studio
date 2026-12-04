@@ -59,7 +59,6 @@ describe('AgentProviderProcessRuntime', () => {
         cancelOperation: vi.fn(),
         openWorkspace: vi.fn(),
         operationStatus: vi.fn(),
-        waitForOperation: vi.fn(),
         startFlowOperation: vi.fn().mockRejectedValue(
           Object.assign(new Error('Resource updates are available for: Yosys'), {
             code: 'RESOURCE_UPDATE_AVAILABLE',
@@ -268,7 +267,6 @@ describe('AgentProviderProcessRuntime', () => {
       openWorkspace: vi.fn(),
       operationStatus: vi.fn(),
       startFlowOperation: vi.fn(),
-      waitForOperation: vi.fn(),
       workspaceSession: vi.fn().mockResolvedValue({ workspaceHandle: 'handle-1' }),
     }
     const runtime = new AgentProviderProcessRuntime({
@@ -339,7 +337,6 @@ describe('AgentProviderProcessRuntime', () => {
       }),
       operationStatus: vi.fn(),
       startFlowOperation: vi.fn(),
-      waitForOperation: vi.fn(),
     }
     const runtime = new AgentProviderProcessRuntime({
       host,
@@ -442,7 +439,7 @@ describe('AgentProviderProcessRuntime', () => {
     })
   })
 
-  it('records operation associations for host execution commands', async () => {
+  it('routes host execution commands to the current Workspace handle and records associations', async () => {
     resetAgentOperationAssociations()
     const harness = createSpawnHarness()
     const host = {
@@ -453,8 +450,7 @@ describe('AgentProviderProcessRuntime', () => {
       openWorkspace: vi.fn(),
       operationStatus: vi.fn(),
       startFlowOperation: vi.fn().mockResolvedValue({ operationId: 'op-run' }),
-      waitForOperation: vi.fn(),
-      workspaceSession: vi.fn().mockResolvedValue({ workspaceHandle: 'handle-1' }),
+      workspaceSession: vi.fn().mockResolvedValue({ workspaceHandle: 'handle-2' }),
     }
     const runtime = new AgentProviderProcessRuntime({
       host,
@@ -495,6 +491,11 @@ describe('AgentProviderProcessRuntime', () => {
     }
 
     await vi.waitFor(() => {
+      expect(host.candidateRerun).toHaveBeenCalledWith({ workspaceHandle: 'handle-2' })
+      expect(host.candidateResume).toHaveBeenCalledWith({ workspaceHandle: 'handle-2' })
+      expect(host.startFlowOperation).toHaveBeenCalledWith({
+        workspaceHandle: 'handle-2',
+      })
       expect(getAgentOperationAssociation('codex', 'op-run')).toMatchObject({
         command: 'workspace.run',
       })
@@ -1658,7 +1659,7 @@ describe('AgentProviderProcessRuntime', () => {
         end_step: 'place',
         source_flow_json_sha256: 'a'.repeat(64),
         source_stage_artifact_sha256: 'b'.repeat(64),
-        workspace_parameters: { 'place.target_density': 0.55 },
+        workspace_parameters: { 'placement:place.target_density': 0.55 },
         step_configurations: [],
       }),
     })

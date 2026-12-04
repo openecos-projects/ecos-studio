@@ -2,7 +2,7 @@
   <div
     class="app-wrapper"
     :class="{ 'app-wrapper--quick-start': quickStartRunning }"
-    :style="{ '--home-agent-drawer-width': `${quickStartAgentPanelWidth}px` }"
+    :style="{ '--home-agent-drawer-width': quickStartDrawerWidth ?? '0px' }"
   >
     <!-- 主应用容器 -->
     <div class="app-container">
@@ -11,6 +11,9 @@
         :project-name="isWelcome ? null : currentProject?.name"
         :workspace-path="currentProject?.path ?? null"
         :has-workspace="Boolean(currentProject?.path)"
+        :mutations-disabled="flowRunning"
+        :workspace-update-disabled="flowRunning"
+        :signoff-export-disabled="flowRunning"
         @menu-action="handleMenuAction"
         @step-config="showStepConfigDialog = true"
       />
@@ -28,9 +31,22 @@
           class="app-content"
           :class="{ 'app-content--terminal-safe-area': terminalExpanded }"
         >
-          <router-view />
+          <router-view
+            v-if="!route.meta.requiresProject || currentProject?.path"
+            v-slot="{ Component }"
+          >
+            <Transition name="motion-swap" mode="out-in">
+              <component :is="Component" />
+            </Transition>
+          </router-view>
+          <p v-else class="m-auto p-4 text-sm text-(--text-secondary)" role="status">
+            Restoring workspace…
+          </p>
         </div>
-        <HomeAgentDrawer v-if="!isWorkspaceRoute" />
+        <HomeAgentDrawer
+          v-if="!isWorkspaceRoute"
+          :width-override="quickStartDrawerWidth"
+        />
         <ECOSTerminal
           :expanded="terminalExpanded"
           :maximized="terminalPanelMaximized"
@@ -39,6 +55,15 @@
           @collapse="terminalExpanded = false"
           @height-change="handleTerminalHeightChange"
           @toggle-maximize="toggleTerminalMaximized"
+        />
+        <WorkspaceWizard
+          v-if="showNewProjectWizard"
+          :title="workspaceWizardTitle"
+          :initial-config="workspaceWizardInitialConfig"
+          :creation-pending="workspaceWizardCreating"
+          :creation-error="workspaceWizardError"
+          @close="handleWizardClose"
+          @create="handleWizardCreate"
         />
       </div>
       <StatusBar
@@ -51,15 +76,6 @@
     <Toast position="top-right" class="app-toast" />
     <ChipViewerOpeningStatus />
 
-    <!-- 全局新建工程向导 -->
-    <WorkspaceWizard
-      v-if="showNewProjectWizard"
-      :title="workspaceWizardTitle"
-      :initial-config="workspaceWizardInitialConfig"
-      @close="handleWizardClose"
-      @create="handleWizardCreate"
-    />
-
     <div
       v-if="quickStartCursor.visible"
       class="quick-start-cursor"
@@ -71,46 +87,48 @@
     </div>
 
     <Teleport to="body">
-      <div
-        v-if="showWorkspaceUpdateBackupDialog"
-        class="workspace-update-backup-overlay"
-        role="presentation"
-        @click.self="cancelWorkspaceUpdateBackup"
-      >
-        <section
-          class="workspace-update-backup-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="workspace-update-backup-title"
+      <Transition name="motion-modal">
+        <div
+          v-if="showWorkspaceUpdateBackupDialog"
+          class="workspace-update-backup-overlay"
+          role="presentation"
+          @click.self="cancelWorkspaceUpdateBackup"
         >
-          <p class="workspace-update-backup-eyebrow">Update Workspace</p>
-          <h2 id="workspace-update-backup-title">Backup Original Workspace?</h2>
-          <p>Keep a copy of the current workspace before replacing it.</p>
-          <div class="workspace-update-backup-actions">
-            <button
-              type="button"
-              class="workspace-update-backup-secondary"
-              @click="cancelWorkspaceUpdateBackup"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              class="workspace-update-backup-secondary"
-              @click="runWorkspaceUpdate(false)"
-            >
-              Do Not Backup
-            </button>
-            <button
-              type="button"
-              class="workspace-update-backup-primary"
-              @click="confirmWorkspaceUpdateBackup"
-            >
-              Backup Original
-            </button>
-          </div>
-        </section>
-      </div>
+          <section
+            class="workspace-update-backup-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="workspace-update-backup-title"
+          >
+            <p class="workspace-update-backup-eyebrow">Update Workspace</p>
+            <h2 id="workspace-update-backup-title">Back Up Workspace Before Updating?</h2>
+            <p>Keep a copy of the current workspace before replacing it.</p>
+            <div class="workspace-update-backup-actions">
+              <button
+                type="button"
+                class="workspace-update-backup-secondary"
+                @click="cancelWorkspaceUpdateBackup"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="workspace-update-backup-secondary"
+                @click="runWorkspaceUpdate(false)"
+              >
+                Skip Backup
+              </button>
+              <button
+                type="button"
+                class="workspace-update-backup-primary"
+                @click="confirmWorkspaceUpdateBackup"
+              >
+                Back Up &amp; Update
+              </button>
+            </div>
+          </section>
+        </div>
+      </Transition>
     </Teleport>
 
     <AboutDialog v-model="showAboutDialog" />
@@ -216,7 +234,13 @@
       :draggable="false"
       @update:visible="runPromptSession = ''"
     >
-      <p>{{ currentProject?.path }}</p>
+      <p class="text-sm text-(--text-primary)">
+        Workspace configuration has been updated. Run the flow now to regenerate design
+        outputs?
+      </p>
+      <p class="mt-2 truncate font-mono text-xs text-(--text-secondary)">
+        {{ currentProject?.path }}
+      </p>
       <div class="workspace-update-backup-actions">
         <button
           type="button"
@@ -281,7 +305,6 @@ import { useRouter, useRoute } from 'vue-router'
 import { useThemeStore } from '@/stores/themeStore'
 import { useAgentShellStore } from '@/stores/agentShellStore'
 import { usePluginStore } from '@/stores/pluginStore'
-import { AGENT_PANEL_DEFAULT_WIDTH } from '@/composables/agentPanelWidth'
 import { useAppMenuActions } from '@/composables/useAppMenuActions'
 import { useAppWindowClose } from '@/composables/useAppWindowClose'
 import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
@@ -366,11 +389,6 @@ const pluginStore = usePluginStore()
 const route = useRoute()
 const isWelcome = computed(() => route.path === '/')
 const isWorkspaceRoute = computed(() => route.path.startsWith('/workspace'))
-const quickStartAgentPanelWidth = computed(() =>
-  agentShell.homeAgentOpen
-    ? Math.min(agentShell.panelWidthPx, AGENT_PANEL_DEFAULT_WIDTH)
-    : 0,
-)
 const zoomFactors = [0.8, 0.9, 1, 1.1, 1.25, 1.4] as const
 const zoomFactor = ref<(typeof zoomFactors)[number]>(1)
 const zoomSettingKey = 'ui.zoomFactor'
@@ -386,7 +404,7 @@ const {
   runtimeBackendTitle,
   runtimeBackendSubtitle,
 } = useWorkspace()
-const { runAllFlow } = useFlowRunner()
+const { runAllFlow, isRunning: flowRunning } = useFlowRunner()
 const { loadPdks, pdkNameDialogVisible, pdkNameDraft, confirmPdkName, cancelPdkName } =
   usePdkManager()
 const { loadVersions } = useVersion()
@@ -424,6 +442,11 @@ const {
 })
 const desktopApi = ref<DesktopApi | null>(getOptionalDesktopApi())
 const quickStartRunning = ref(false)
+const quickStartDrawerWidth = computed(() =>
+  quickStartRunning.value && !isWorkspaceRoute.value && agentShell.homeAgentOpen
+    ? `${Math.min(agentShell.panelWidthPx, 400)}px`
+    : undefined,
+)
 
 function updatePdkNameDialogVisibility(visible: boolean): void {
   if (!visible) cancelPdkName()
@@ -506,18 +529,31 @@ watch(
 
 const stepConfigDialogRef = ref<{ hasUnsavedChanges: boolean } | null>(null)
 const workspaceWizardInitialConfig = ref<WorkspaceWizardInitialConfig | undefined>()
+const workspaceWizardCreating = ref(false)
+const workspaceWizardError = ref('')
+let workspaceWizardSessionToken = 0
 const reconfigureWorkspacePath = ref('')
 const pendingWorkspaceUpdateConfig = ref<WorkspaceConfig | null>(null)
 const pendingWorkspaceWizardRequest = useWorkspaceWizardRequest()
+
+function openWorkspaceWizard(options?: {
+  initialConfig?: WorkspaceWizardInitialConfig
+  reconfigurePath?: string
+}): void {
+  workspaceWizardSessionToken += 1
+  workspaceWizardError.value = ''
+  wizardRevision.value = undefined
+  workspaceWizardInitialConfig.value = options?.initialConfig
+  reconfigureWorkspacePath.value = options?.reconfigurePath ?? ''
+  showNewProjectWizard.value = true
+}
 
 watch(
   pendingWorkspaceWizardRequest,
   (request) => {
     if (!request) return
     consumeWorkspaceWizardRequest()
-    workspaceWizardInitialConfig.value = request.initialConfig
-    reconfigureWorkspacePath.value = ''
-    showNewProjectWizard.value = true
+    openWorkspaceWizard({ initialConfig: request.initialConfig })
   },
   { flush: 'sync' },
 )
@@ -634,13 +670,13 @@ const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => 
     const api = desktopApi.value ?? (await waitForDesktopApi())
     desktopApi.value = api
     const versions = await api.app.getVersions()
-    const resources = await resolveQuickStartResources(api)
     let completedFlow: QuickStartFlowResult | undefined
     const host = {
       appVersion: versions.gui,
-      listResources: async () => resources,
+      listResources: () => resolveQuickStartResources(api),
       navigate: async (surface: string) => {
         if (surface === 'project-management') {
+          if (route.name !== 'ECOS') await router.push({ name: 'ECOS' })
           let homeProjectButton: HTMLButtonElement | undefined
           for (let attempt = 0; attempt < 100; attempt += 1) {
             signal?.throwIfAborted()
@@ -791,8 +827,8 @@ const runQuickStart: QuickStartRunner = async (onEvent, signal, onNarration) => 
           pdk_config_mode: 'default',
           pdk_config: { mode: 'default', tech_lef: [], cell_lef: [], liberty: [] },
           flow_config: {
-            start_step: 'Synthesis',
-            end_step: 'Harden',
+            start_step: 'synthesis',
+            end_step: 'harden',
             // Full ECC flow catalog, identical to the agent wizard's default
             // range (product decision 2026-09-13, see ecos/agent/docs/diff.md #7).
             steps: [...ECC_FLOW_STEPS],
@@ -900,7 +936,12 @@ async function resolveQuickStartResources(
       }
     }
   }
-  const listed = (await api.resources.list()).resources
+  const [inventory, environment] = await Promise.allSettled([
+    api.resources.list(),
+    api.app.getEnvironmentDoctor(),
+  ])
+  if (inventory.status === 'rejected') throw inventory.reason
+  const listed = inventory.value.resources
   let pdkCandidate = await api.resources.get('pdk:ics55').catch(() => undefined)
   const ready = (resource: ResourceInfo | undefined) =>
     Boolean(
@@ -989,6 +1030,21 @@ async function resolveQuickStartResources(
         : 'MPC mpc:mpc-frame is not installed (no matching Resource Management identity).',
     )
   }
+  const toolIssues =
+    environment.status === 'fulfilled'
+      ? environment.value.components
+          .filter(
+            (item) => item.component !== 'pdk' && item.required && item.status !== 'pass',
+          )
+          .map((item) => item.component)
+      : ['ECC 运行环境']
+  if (environment.status === 'rejected') {
+    diagnostics.push(
+      environment.reason instanceof Error
+        ? environment.reason.message
+        : String(environment.reason),
+    )
+  }
   return {
     design,
     diagnostics: [...(builtin?.diagnostics ?? []), ...diagnostics],
@@ -1003,6 +1059,7 @@ async function resolveQuickStartResources(
           version: mpc.installed_version!,
         }
       : null,
+    toolIssues,
   }
 }
 
@@ -1096,8 +1153,7 @@ async function driveQuickStartWorkspaceWizard(
   })
   showNewProjectWizard.value = false
   await nextTick()
-  workspaceWizardInitialConfig.value = { ...config }
-  showNewProjectWizard.value = true
+  openWorkspaceWizard({ initialConfig: { ...config } })
   try {
     for (let step = 1; step < 7; step += 1) {
       await clickQuickStartWizardButton('Continue', step, signal)
@@ -1276,7 +1332,13 @@ async function showQuickStartProjectDialog(
   if (!createButton || createButton.disabled) {
     throw new Error('Quick Start could not find an enabled Create button.')
   }
-  createButton.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  createButton.scrollIntoView({
+    behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    block: 'center',
+  })
   await delay(350, signal)
   narrate?.('Project 信息已填写，正在提交创建。')
   await clickQuickStartTarget(createButton, signal)
@@ -1402,6 +1464,8 @@ function toggleTerminalMaximized() {
 }
 
 function resetWorkspaceWizard() {
+  workspaceWizardSessionToken += 1
+  workspaceWizardError.value = ''
   showNewProjectWizard.value = false
   workspaceWizardInitialConfig.value = undefined
   reconfigureWorkspacePath.value = ''
@@ -1418,12 +1482,11 @@ function handleWizardClose() {
 }
 
 function showCreateWorkspaceWizard() {
-  workspaceWizardInitialConfig.value = undefined
-  reconfigureWorkspacePath.value = ''
-  showNewProjectWizard.value = true
+  openWorkspaceWizard()
 }
 
 const handleWizardCreate = async (config: WorkspaceConfig) => {
+  if (workspaceWizardCreating.value) return
   if (quickStartWizardResolve) {
     const resolve = quickStartWizardResolve
     const reject = quickStartWizardReject
@@ -1450,9 +1513,26 @@ const handleWizardCreate = async (config: WorkspaceConfig) => {
     return
   }
 
-  resetWorkspaceWizard()
-  const success = await newProject(config)
-  if (!success) return
+  const wizardSession = workspaceWizardSessionToken
+  if (config.designTool === 'frontend') resetWorkspaceWizard()
+  workspaceWizardError.value = ''
+  workspaceWizardCreating.value = true
+  try {
+    if (!(await newProject(config))) {
+      if (
+        config.designTool !== 'frontend' &&
+        showNewProjectWizard.value &&
+        wizardSession === workspaceWizardSessionToken
+      ) {
+        workspaceWizardError.value =
+          lastWorkspaceCreationError.value || 'Workspace creation failed.'
+      }
+      return
+    }
+    if (wizardSession === workspaceWizardSessionToken) resetWorkspaceWizard()
+  } finally {
+    workspaceWizardCreating.value = false
+  }
 
   await syncProjectManagedWorkspace(config)
   if (config.designTool === 'frontend') {
@@ -1559,29 +1639,36 @@ async function openWorkspaceReconfigureWizard() {
       await api.workspace.registerProjectReadRoot(projectContext.projectRoot)
     }
 
+    const session = workspaceSession.value
+    const wizardToken = workspaceWizardSessionToken
+    let initialConfig: WorkspaceWizardInitialConfig
+    let revision: number | undefined
     if (currentProject.value?.designTool === 'frontend') {
-      workspaceWizardInitialConfig.value = await buildReconfigureWizardInitialConfig(
+      initialConfig = await buildReconfigureWizardInitialConfig(
         normalizedWorkspacePath,
         projectContext,
       )
     } else {
-      const session = workspaceSession.value
       if (session.state !== 'active' || !session.workspaceId)
         throw new Error('Workspace is not ready.')
       const snapshot = await getWorkspaceRuntimeSnapshotApi(session.workspaceId)
-      if (workspaceSession.value.sessionId !== session.sessionId) return
-      wizardRevision.value =
+      revision =
         snapshot.engineeringSnapshot?.workspaceRevision ??
         session.workspaceRevision ??
         undefined
-      workspaceWizardInitialConfig.value = workspaceReconfigureInitialConfig(
+      initialConfig = workspaceReconfigureInitialConfig(
         snapshot,
         normalizedWorkspacePath,
         projectContext,
       )
     }
-    reconfigureWorkspacePath.value = normalizedWorkspacePath
-    showNewProjectWizard.value = true
+    if (
+      workspaceSession.value.sessionId !== session.sessionId ||
+      workspaceWizardSessionToken !== wizardToken
+    )
+      return
+    openWorkspaceWizard({ initialConfig, reconfigurePath: normalizedWorkspacePath })
+    wizardRevision.value = revision
   } catch (error) {
     console.error('Failed to prepare workspace reconfiguration:', error)
     showToast({
@@ -1868,6 +1955,9 @@ onMounted(async () => {
       await router.replace({ path: route.path, query: nextQuery })
     },
   })
+  if (route.meta.requiresProject && !currentProject.value?.path) {
+    await router.replace({ name: 'ECC' })
+  }
 
   document.addEventListener('selectstart', handleSelectStart)
 
@@ -1934,7 +2024,7 @@ onUnmounted(() => {
   border: 3px solid var(--border-color, rgba(128, 128, 128, 0.35));
   border-top-color: var(--accent-color, #4a9eff);
   border-radius: 50%;
-  animation: runtime-backend-spin 0.75s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 .runtime-backend-title {
@@ -1952,22 +2042,24 @@ onUnmounted(() => {
   line-height: 1.45;
 }
 
-@keyframes runtime-backend-spin {
-  to {
-    transform: rotate(360deg);
-  }
+.runtime-backend-overlay-enter-active {
+  transition: opacity var(--motion-duration-base) var(--motion-ease-enter);
 }
 
-.runtime-backend-overlay-enter-active,
 .runtime-backend-overlay-leave-active {
-  transition: opacity 0.22s ease;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-exit);
 }
 
-.runtime-backend-overlay-enter-active .runtime-backend-panel,
+.runtime-backend-overlay-enter-active .runtime-backend-panel {
+  transition:
+    transform var(--motion-duration-slow) var(--motion-ease-spring),
+    opacity var(--motion-duration-base) var(--motion-ease-enter);
+}
+
 .runtime-backend-overlay-leave-active .runtime-backend-panel {
   transition:
-    transform 0.22s ease,
-    opacity 0.22s ease;
+    transform var(--motion-duration-fast) var(--motion-ease-exit),
+    opacity var(--motion-duration-fast) var(--motion-ease-exit);
 }
 
 .runtime-backend-overlay-enter-from,
@@ -1977,8 +2069,8 @@ onUnmounted(() => {
 
 .runtime-backend-overlay-enter-from .runtime-backend-panel,
 .runtime-backend-overlay-leave-to .runtime-backend-panel {
-  transform: scale(0.96);
-  opacity: 0.85;
+  transform: scale(var(--motion-scale-md));
+  opacity: 0;
 }
 
 /*
@@ -2075,11 +2167,19 @@ onUnmounted(() => {
   position: relative;
 }
 
+.app-wrapper--quick-start :deep(.project-modal-scrim),
+.app-wrapper--quick-start :deep(.new-workspace-wizard-overlay) {
+  background-color: rgb(0 0 0 / 18%);
+}
+
+.app-wrapper--quick-start :deep(.new-workspace-wizard-overlay) {
+  position: absolute;
+}
+
 @media (min-width: 1280px) {
   .app-wrapper--quick-start :deep(.project-modal-scrim),
   .app-wrapper--quick-start :deep(.new-workspace-wizard-overlay) {
     right: var(--home-agent-drawer-width);
-    overflow: hidden;
   }
 }
 
@@ -2093,8 +2193,8 @@ onUnmounted(() => {
     drop-shadow(0 3px 5px rgb(0 0 0 / 42%));
   transform: translate(-50%, -50%);
   transition:
-    left 1s cubic-bezier(0.22, 1, 0.36, 1),
-    top 1s cubic-bezier(0.22, 1, 0.36, 1);
+    left 1s var(--motion-ease-standard),
+    top 1s var(--motion-ease-standard);
 }
 
 .quick-start-cursor::after {
@@ -2128,8 +2228,8 @@ onUnmounted(() => {
   outline-offset: 3px;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-color) 24%, transparent);
   transition:
-    outline-color 150ms ease,
-    box-shadow 150ms ease;
+    outline-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 @keyframes quick-start-cursor-press {
@@ -2151,7 +2251,7 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .quick-start-cursor {
-    transition-duration: 100ms;
+    transition-duration: var(--motion-duration-instant);
   }
 
   .quick-start-cursor.is-clicking i,
@@ -2291,10 +2391,10 @@ body.window-maximized .app-container {
   font-weight: 650;
   cursor: pointer;
   transition:
-    background-color 0.15s,
-    border-color 0.15s,
-    color 0.15s,
-    opacity 0.15s;
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .workspace-update-backup-primary {

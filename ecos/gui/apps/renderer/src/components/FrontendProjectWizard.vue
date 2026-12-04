@@ -104,7 +104,7 @@
             ref="wizardScrollRef"
             class="custom-scrollbar flex-1 overflow-y-auto p-8 md:p-12"
           >
-            <Transition name="fade-slide" mode="out-in">
+            <Transition name="motion-swap" mode="out-in">
               <section
                 v-if="currentStep === 1"
                 key="step1"
@@ -1037,7 +1037,7 @@
                     />
                     <ReviewItem
                       label="Default Flow"
-                      value="prepare -> review -> elab -> lint -> sim"
+                      value="prepare → review → elab → lint → sim"
                       monospace
                       wide
                     />
@@ -1133,7 +1133,7 @@
 
               <button
                 v-if="currentStep < FINAL_STEP"
-                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-8 py-3 font-semibold text-white shadow-sm transition-all hover:bg-(--accent-color)/90 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:shadow-sm"
+                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-8 py-3 font-semibold text-white shadow-sm transition hover:bg-(--accent-color)/90 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:shadow-sm"
                 :disabled="!canProceed"
                 @click="nextStep"
               >
@@ -1143,7 +1143,7 @@
 
               <button
                 v-else
-                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-8 py-3 font-bold text-white shadow-md transition-all hover:opacity-90 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
+                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-8 py-3 font-bold text-white shadow-md transition hover:opacity-90 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
                 :disabled="isCreating || !canProceed"
                 @click="createProject"
               >
@@ -1475,8 +1475,10 @@ const cpuSourceReviewValue = computed(() => {
     return (
       stringField(selectedCore.value, 'cpu_filelist') || 'Bundled with the CPU adapter'
     )
-  if (cpuSourceMode.value === 'files')
-    return `${selectedCpuRtlFiles.value.length} RTL files selected`
+  if (cpuSourceMode.value === 'files') {
+    const count = selectedCpuRtlFiles.value.length
+    return `${count} RTL ${count === 1 ? 'file' : 'files'} selected`
+  }
   return effectiveCpuFilelist.value || '-'
 })
 const configuredCpuTopModule = computed(() =>
@@ -2740,23 +2742,6 @@ const ReviewItem = defineComponent({
 </script>
 
 <style scoped>
-.fade-slide-enter-active,
-.fade-slide-leave-active {
-  transition:
-    opacity 0.2s ease,
-    transform 0.2s ease;
-}
-
-.fade-slide-enter-from {
-  opacity: 0;
-  transform: translateY(10px);
-}
-
-.fade-slide-leave-to {
-  opacity: 0;
-  transform: translateY(-10px);
-}
-
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -2820,9 +2805,9 @@ const ReviewItem = defineComponent({
   padding: 0.8rem 0.95rem;
   text-align: left;
   transition:
-    border-color 0.18s ease,
-    background-color 0.18s ease,
-    box-shadow 0.18s ease;
+    border-color var(--motion-duration-base) var(--motion-ease-standard),
+    background-color var(--motion-duration-base) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-base) var(--motion-ease-standard);
 }
 
 .option-row:hover,
@@ -2880,9 +2865,9 @@ const ReviewItem = defineComponent({
   font-weight: 700;
   padding: 0.55rem 0.7rem;
   transition:
-    background-color 0.18s ease,
-    color 0.18s ease,
-    box-shadow 0.18s ease;
+    background-color var(--motion-duration-base) var(--motion-ease-standard),
+    color var(--motion-duration-base) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-base) var(--motion-ease-standard);
 }
 
 .cpu-source-mode button.active {
@@ -2957,9 +2942,9 @@ const ReviewItem = defineComponent({
   font-size: 0.74rem;
   font-weight: 700;
   transition:
-    border-color 0.18s ease,
-    background-color 0.18s ease,
-    opacity 0.18s ease;
+    border-color var(--motion-duration-base) var(--motion-ease-standard),
+    background-color var(--motion-duration-base) var(--motion-ease-standard),
+    opacity var(--motion-duration-base) var(--motion-ease-standard);
 }
 
 .cpu-source-primary-action {

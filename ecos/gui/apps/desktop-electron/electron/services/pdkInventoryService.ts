@@ -24,6 +24,13 @@ import {
 } from './pdkInventoryMigration'
 import { assertManualPdkConfiguration } from './pdkManualConfiguration'
 import { ResourceMetadataRestoreError } from './resourceInstallErrors'
+import { EccCliCommandError } from './eccCli/cliProcess'
+
+const PDK_VERIFICATION_TTL_MS = 5_000
+type PdkVerification = Pick<
+  PdkInstallationSnapshot,
+  'readiness' | 'reason' | 'supportsEccDefaults' | 'defaultResources'
+>
 
 export interface PdkInventoryServiceOptions {
   inventoryPath?: string
@@ -31,6 +38,7 @@ export interface PdkInventoryServiceOptions {
   managedRoot?: string
   jsonWriter?: typeof writeJsonAtomic
   legacyCleaner?: () => Promise<void>
+  verifyDefaults?: (installation: PdkInstallationRecord) => Promise<void>
   verifyIcs55Root?: (root: string) => Promise<ManualPdkConfiguration>
 }
 
@@ -41,12 +49,26 @@ export interface ManagedPdkInstallationRequest extends PdkImportRequest {
 }
 
 export class PdkInventoryService {
+  private readonly verification = new Map<
+    string,
+    {
+      key: string
+      expiresAt: number
+      result: Promise<PdkVerification & { dataVersion?: string | null }>
+    }
+  >()
   private operation: Promise<void> = Promise.resolve()
   private legacyCleanupComplete = false
   private readonly options: Required<
-    Omit<PdkInventoryServiceOptions, 'legacyCleaner' | 'verifyIcs55Root'>
+    Omit<
+      PdkInventoryServiceOptions,
+      'legacyCleaner' | 'verifyDefaults' | 'verifyIcs55Root'
+    >
   > &
-    Pick<PdkInventoryServiceOptions, 'legacyCleaner' | 'verifyIcs55Root'>
+    Pick<
+      PdkInventoryServiceOptions,
+      'legacyCleaner' | 'verifyDefaults' | 'verifyIcs55Root'
+    >
 
   constructor(options: PdkInventoryServiceOptions = {}) {
     const stateRoot = process.env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state')
@@ -61,6 +83,7 @@ export class PdkInventoryService {
       managedRoot: options.managedRoot ?? join(dataRoot, 'ecos-studio', 'pdks'),
       jsonWriter: options.jsonWriter ?? writeJsonAtomic,
       legacyCleaner: options.legacyCleaner,
+      verifyDefaults: options.verifyDefaults,
       verifyIcs55Root: options.verifyIcs55Root,
     }
   }
@@ -263,11 +286,16 @@ export class PdkInventoryService {
    * error creation would stop with.
    */
   async previewWorkspaceInstallation(
-    request: PdkWorkspaceValidationRequest & { installationId?: string },
+    request: PdkWorkspaceValidationRequest & {
+      installationId?: string
+      newProject?: boolean
+    },
   ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
-      const projectId = requiredText(request.projectId, 'Project ID')
+      const projectId = request.newProject
+        ? null
+        : requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
       const installationId = request.installationId?.trim()
       if (installationId) {
@@ -302,7 +330,7 @@ export class PdkInventoryService {
    */
   private async bindingResolution(
     inventory: PdkInventoryFile,
-    projectId: string,
+    projectId: string | null,
     projectRoot: string,
     requirement: PdkRequirement,
   ): Promise<
@@ -346,7 +374,10 @@ export class PdkInventoryService {
         continue
       }
       const { readiness } = snapshot
-      if (readiness === 'ready' || readiness === 'unverified') {
+      if (
+        readiness !== 'missing' &&
+        (readiness !== 'invalid' || requirement.manualConfig)
+      ) {
         matching.push(installation)
       }
     }
@@ -371,7 +402,10 @@ export class PdkInventoryService {
       )
     }
     const { readiness } = snapshot
-    if (readiness !== 'ready' && readiness !== 'unverified') {
+    if (
+      readiness === 'missing' ||
+      (readiness === 'invalid' && !requirement.manualConfig)
+    ) {
       throw new Error('PDK Installation is not eligible for Binding')
     }
     return installation
@@ -393,7 +427,10 @@ export class PdkInventoryService {
         `Bound PDK Installation does not satisfy the Project Requirement (${describeRequirementMismatch(snapshot, requirement)})`,
       )
     }
-    if (snapshot.readiness === 'missing' || snapshot.readiness === 'invalid') {
+    if (
+      snapshot.readiness === 'missing' ||
+      (snapshot.readiness === 'invalid' && !requirement.manualConfig)
+    ) {
       throw new Error(snapshot.reason ?? 'Bound PDK Installation is not usable')
     }
     if (snapshot.readiness === 'unverified' && !requirement.manualConfig) {
@@ -550,41 +587,72 @@ export class PdkInventoryService {
   private async snapshot(
     installation: PdkInstallationRecord,
   ): Promise<PdkInstallationSnapshot> {
-    try {
-      const rootStats = await stat(installation.root)
-      if (!rootStats.isDirectory()) {
-        return {
-          ...installation,
-          readiness: 'missing',
-          reason: 'PDK root is unavailable',
-          supportsEccDefaults: installation.familyId === 'ics55',
-        }
-      }
-      if (installation.familyId !== 'ics55') {
-        return {
-          ...installation,
-          readiness: 'unverified',
-          reason: null,
-          supportsEccDefaults: false,
-        }
-      }
-      const { dataVersion, ...health } = await this.inspectIcs55Root(
-        installation.root,
-        installation.ownership === 'managed'
-          ? (installation.version ?? undefined)
-          : undefined,
-      )
-      return {
-        ...installation,
-        version: installation.version ?? dataVersion,
-        ...health,
-      }
-    } catch {
+    const rootStats = await stat(installation.root).catch(() => null)
+    if (!rootStats?.isDirectory()) {
+      this.verification.delete(installation.id)
       return {
         ...installation,
         readiness: 'missing',
         reason: 'PDK root is unavailable',
-        supportsEccDefaults: installation.familyId === 'ics55',
+        supportsEccDefaults: false,
+      }
+    }
+    const key = JSON.stringify([
+      installation.familyId,
+      installation.root,
+      installation.version,
+      installation.registrySha256,
+      rootStats.ino,
+      rootStats.mtimeMs,
+    ])
+    let cached = this.verification.get(installation.id)
+    if (cached?.key !== key || cached.expiresAt <= Date.now()) {
+      const pending = {
+        key,
+        expiresAt: Infinity,
+        result: this.verify(installation),
+      }
+      cached = pending
+      this.verification.set(installation.id, pending)
+      void pending.result.then(({ readiness }) => {
+        if (this.verification.get(installation.id) !== pending) return
+        if (readiness === 'unverified') this.verification.delete(installation.id)
+        else pending.expiresAt = Date.now() + PDK_VERIFICATION_TTL_MS
+      })
+    }
+    const { dataVersion, ...health } = await cached.result
+    return {
+      ...installation,
+      version: installation.version ?? dataVersion ?? null,
+      ...health,
+    }
+  }
+
+  private async verify(
+    installation: PdkInstallationRecord,
+  ): Promise<PdkVerification & { dataVersion?: string | null }> {
+    try {
+      if (installation.familyId === 'ics55' && this.options.verifyIcs55Root) {
+        return await this.inspectIcs55Root(
+          installation.root,
+          installation.ownership === 'managed'
+            ? (installation.version ?? undefined)
+            : undefined,
+        )
+      }
+      if (!this.options.verifyDefaults)
+        throw new Error('ECC PDK verification is unavailable')
+      await this.options.verifyDefaults(installation)
+      return {
+        readiness: 'ready',
+        reason: null,
+        supportsEccDefaults: true,
+      }
+    } catch (error) {
+      return {
+        readiness: error instanceof EccCliCommandError ? 'invalid' : 'unverified',
+        reason: error instanceof Error ? error.message : String(error),
+        supportsEccDefaults: false,
       }
     }
   }
@@ -617,6 +685,10 @@ export class PdkInventoryService {
   }
 
   private async writeInventory(inventory: PdkInventoryFile): Promise<void> {
+    const ids = new Set(inventory.installations.map(({ id }) => id))
+    for (const id of this.verification.keys()) {
+      if (!ids.has(id)) this.verification.delete(id)
+    }
     await this.options.jsonWriter(this.options.inventoryPath, inventory)
   }
 

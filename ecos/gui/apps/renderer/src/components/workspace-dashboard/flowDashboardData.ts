@@ -1,4 +1,8 @@
-import type { ChecklistFinding, FlowStepSummary } from '@ecos-studio/shared'
+import {
+  isLayoutFlowStep,
+  type ChecklistFinding,
+  type FlowStepSummary,
+} from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { checklistStatusSummary } from '@/components/home/dashboardData'
@@ -12,7 +16,16 @@ import {
 export type StepCheckState = 'passed' | 'blocked' | 'warning' | 'unavailable'
 
 export interface DashboardFlowStep extends FlowStatusNode {
+  stage?: number
+  category?: FlowStepSummary['category']
+  inputProducers?: FlowStepSummary['inputProducers']
+  designSource?: string | null
+  failureMessage?: string
+  inputStep?: string
+  tool?: string
+  runtimeSeconds?: number | null
   path: string
+  isLayoutStep?: boolean
   checklist: ChecklistFinding[]
   checkState: StepCheckState
   thumbnail: HomeLayoutThumbnail | null
@@ -47,10 +60,19 @@ export function dashboardFlowSteps(
       const metadata = getStepMetadata(step.stepId)
       return {
         id: step.stepId,
+        ...(step.stage !== undefined ? { stage: step.stage } : {}),
+        ...(step.category ? { category: step.category } : {}),
+        ...(step.inputProducers ? { inputProducers: step.inputProducers } : {}),
+        ...(step.designSource !== undefined ? { designSource: step.designSource } : {}),
+        ...(step.failureMessage ? { failureMessage: step.failureMessage } : {}),
+        ...(step.inputStep ? { inputStep: step.inputStep } : {}),
+        ...(step.toolId ? { tool: step.toolId } : {}),
         path: metadata?.path ?? step.stepId,
+        isLayoutStep: isLayoutFlowStep(step.stepId),
         label: metadata?.label ?? step.name,
         status: flowNodeStatus(step.state),
         runtime: formatRuntime(step.runtimeSeconds),
+        runtimeSeconds: step.runtimeSeconds,
         peakMemoryMb: step.peakMemoryMb ?? null,
         checklist,
         checkState:
@@ -60,7 +82,9 @@ export function dashboardFlowSteps(
               ? 'warning'
               : step.checklistStatus === 'passed'
                 ? 'passed'
-                : stepCheckState(checklist),
+                : step.checklistStatus === 'unknown'
+                  ? 'unavailable'
+                  : stepCheckState(checklist),
         thumbnail:
           thumbnails.find((thumbnail) => sameFlowStepName(thumbnail.step, step.stepId)) ??
           null,

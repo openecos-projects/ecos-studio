@@ -339,13 +339,38 @@ describe('ChipViewerService', () => {
       files: {},
     })
     const request = { projectPath: PROJECT_ROOT, step: STEP_NAME }
+    const stateChanges: Array<{
+      projectPath: string
+      step?: string
+      open: boolean
+      saving: boolean
+    }> = []
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    service.onStateChanged(() => {
+      throw new Error('listener failed')
+    })
+    service.onStateChanged((event) => stateChanges.push(event))
 
     await expect(service.isOpen(request)).resolves.toEqual({ open: false })
     await service.open(request)
     await expect(service.isOpen(request)).resolves.toEqual({ open: true })
+    expect(stateChanges).toContainEqual({
+      projectPath: PROJECT_ROOT,
+      step: STEP_NAME,
+      open: true,
+      saving: false,
+    })
 
     spawnedProcess.emit('exit', 0, null)
     await expect(service.isOpen(request)).resolves.toEqual({ open: false })
+    expect(stateChanges.at(-1)).toEqual({
+      projectPath: PROJECT_ROOT,
+      step: STEP_NAME,
+      open: false,
+      saving: false,
+    })
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
   })
 
   it('coalesces concurrent opens for the same project and step', async () => {
@@ -2556,6 +2581,9 @@ describe('ChipViewerService', () => {
       },
       onWorkspaceRevisionChanged,
     })
+    const stateChanges: Array<{ projectPath: string; open: boolean; saving: boolean }> =
+      []
+    service.onStateChanged((event) => stateChanges.push(event))
 
     await service.open({
       mode: 'edit',
@@ -2630,6 +2658,12 @@ describe('ChipViewerService', () => {
       workspaceHandle: 'workspace-handle-1',
       workspaceRevision: 3,
     })
+    expect(stateChanges).toContainEqual(
+      expect.objectContaining({ projectPath: PROJECT_ROOT, saving: true }),
+    )
+    expect(stateChanges.at(-1)).toEqual(
+      expect.objectContaining({ projectPath: PROJECT_ROOT, saving: false }),
+    )
   })
 
   it('rejects a stale local macro save at the workspace revision boundary', async () => {

@@ -18,6 +18,7 @@ describe('agentToolSteps', () => {
 
   it('treats Thinking/search chatter as ephemeral and flow lines as durable', () => {
     expect(isEphemeralToolContent('Thinking…\nSearching workspace…\n')).toBe(true)
+    expect(isEphemeralToolContent('Preparing stage rerun…\n')).toBe(true)
     expect(isEphemeralToolContent('Running place.\nCompleted place.\n')).toBe(false)
     expect(isEphemeralToolContent('place › load data\n')).toBe(false)
     expect(isEphemeralToolContent('Thinking…\nInspecting the flow inputs.\n')).toBe(false)

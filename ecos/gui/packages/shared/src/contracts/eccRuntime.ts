@@ -395,7 +395,11 @@ export interface EccFlowRunStepResult {
   step: string
 }
 
-export type EccRuntimeOperationKind = 'flow' | 'step'
+export type EccRuntimeOperationKind =
+  | 'flow'
+  | 'step'
+  | 'candidate_rerun'
+  | 'candidate_resume'
 export type EccRuntimeOperationState =
   | 'queued'
   | 'running'
@@ -403,6 +407,7 @@ export type EccRuntimeOperationState =
   | 'failed'
   | 'cancelled'
   | 'interrupted'
+  | 'unknown'
 export type EccRuntimeInterruptibility = 'safe' | 'deferred' | 'forbidden'
 
 export interface EccRuntimeOperation {
@@ -412,6 +417,7 @@ export interface EccRuntimeOperation {
   currentTool: string
   error: { code: string; message: string } | null
   flow?: { steps: EccRuntimeStepSnapshot[] }
+  flowScope?: { fromStep?: string; throughStep?: string }
   /**
    * Set when the flow did not succeed because a step's checklist gate blocked
    * it (for example a required step failed its gate, or the flow stopped with
@@ -424,6 +430,7 @@ export interface EccRuntimeOperation {
   }
   interruptibility?: EccRuntimeInterruptibility
   kind: EccRuntimeOperationKind
+  logFile?: string
   operationId: string
   origin: 'gui' | 'cli'
   rerun: boolean
@@ -502,13 +509,33 @@ export interface EccBackgroundOperationInvalidatedEvent {
   generation: number
 }
 
+export interface EccRunHistoryEntry {
+  runId: string
+  startedAt: number
+  finishedAt: number
+  state: 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'unknown'
+  selection: { only?: string; fromStep?: string; throughStep?: string }
+  error?: { code: string; message: string }
+}
+
+export interface EccRunHistoryRequest extends EccWorkspaceHandleRequest {
+  before?: Pick<EccRunHistoryEntry, 'finishedAt' | 'runId'>
+}
+
+export interface EccRunHistoryPage {
+  runs: EccRunHistoryEntry[]
+  next?: NonNullable<EccRunHistoryRequest['before']>
+}
+
 export interface EccBackgroundOperationLogResult {
   content: string
   truncated: boolean
+  diagnostics?: string
 }
 
 export interface EccRuntimeStartFlowRequest extends EccWorkspaceMutationRequest {
   idempotencyKey: string
+  fromStep?: string
   rerun?: boolean
   /** Bypasses the pre-run stale-resource guard after explicit user confirmation. */
   allowStaleResources?: boolean
@@ -577,10 +604,25 @@ export interface EccCandidateResumeRequest extends EccWorkspaceMutationRequest {
 }
 
 export interface EccRuntimeOperationRequest extends EccWorkspaceHandleRequest {
+  includeDiagnostics?: boolean
   operationId: string
 }
 
+export type EccOperationLogRequest =
+  | EccRuntimeOperationRequest
+  | {
+      workspaceDirectory: string
+      workspaceHandle?: string
+      operationId: string
+      includeDiagnostics?: boolean
+    }
+
 export interface EccRuntimeStepSnapshot {
+  checklistStatus?: 'passed' | 'blocked' | 'attention' | 'unknown'
+  failureMessage?: string
+  category?: 'PNR' | 'CHECKER'
+  inputStep?: string
+  directory?: string
   name: string
   peakMemory: number
   runtime: string
@@ -821,7 +863,7 @@ export interface EccSnapshotArtifactDescriptor {
 }
 
 /**
- * Engineering Snapshot: a bounded, regenerable commit projection. Overview
+ * Engineering Snapshot v7: a bounded, regenerable commit projection. Overview
  * data lives in the projection sections; full content is always lazy-loaded
  * through the artifact index (ADR-0005, ADR-0007, ADR-0010).
  */
@@ -836,7 +878,7 @@ export interface EccEngineeringSnapshot {
   parameters: Record<string, unknown>
   qorAssessment?: Record<string, unknown>
   qorSnapshotExtension?: EccQorSnapshotExtension
-  schemaVersion: 4 | 6 | 7
+  schemaVersion: 6 | 7
   signoffAssessment: EccWorkspaceInspectSignoffResult
   timingPreview: EccTimingPreview
   workspaceId: string
@@ -972,6 +1014,15 @@ export type EccRuntimeEvent =
       workspaceRevision?: number
     }
   | {
+      message: string
+      method: string
+      operationId: string
+      type: 'operation.unknown'
+      workspaceDirectory?: string
+      workspaceHandle?: string
+      workspaceRevision?: number
+    }
+  | {
       logFile?: string
       method: string
       operationId: string
@@ -991,8 +1042,9 @@ export interface EccRuntimeApi {
     snapshot(request: EccWorkspaceHandleRequest): Promise<EccWorkspaceRuntimeSnapshot>
     waitForOperation(request: EccRuntimeOperationRequest): Promise<EccRuntimeOperation>
     operationProjection(): Promise<EccBackgroundOperationProjection>
+    runHistory(request: EccRunHistoryRequest): Promise<EccRunHistoryPage>
     operationLog(
-      request: EccRuntimeOperationRequest,
+      request: EccOperationLogRequest,
     ): Promise<EccBackgroundOperationLogResult>
     onOperationProjectionInvalidated(
       listener: (event: EccBackgroundOperationInvalidatedEvent) => void,

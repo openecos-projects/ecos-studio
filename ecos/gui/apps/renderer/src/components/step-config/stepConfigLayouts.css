@@ -74,8 +74,8 @@
   background: var(--bg-secondary);
   overflow: hidden;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease;
+    border-color var(--motion-duration-base) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-base) var(--motion-ease-standard);
 }
 
 .step-config-root .sc-pro-section:hover {
@@ -319,7 +319,7 @@
 }
 
 .step-config-root .sc-pro-table tbody tr {
-  transition: background 0.15s ease;
+  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .step-config-root .sc-pro-table tbody tr:hover {
@@ -401,8 +401,8 @@
   border: 1px solid var(--border-color);
   background: var(--bg-primary);
   transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .step-config-root .sc-pro-flag:hover {
@@ -510,9 +510,9 @@
   font-weight: 500;
   cursor: pointer;
   transition:
-    background 0.15s ease,
-    color 0.15s ease,
-    border-color 0.15s ease;
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .step-config-root .sc-pro-btn:hover:not(:disabled) {

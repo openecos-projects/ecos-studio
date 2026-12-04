@@ -76,6 +76,7 @@ export type ProjectManifestWorkspaceStatus =
   | 'archived'
 
 export interface ProjectManifestBaseDesign {
+  frequency_mhz?: number
   frontend_design_kind?: FrontendDesignKind
   filelist?: string
   pdk?: string
@@ -165,11 +166,6 @@ export interface ProjectManifest {
     reason: string
   } | null
   runtime_processes?: Record<string, ProjectRuntimeProcessEntry>
-  /** Transient compatibility state; never persisted by ECC. */
-  project_migration?: {
-    status: 'legacy-readonly'
-    reason: string
-  }
 }
 
 export interface ProjectRuntimeProcessEntry {
@@ -184,6 +180,7 @@ export interface ProjectRuntimeProcessEntry {
   started_at: number
   runtime_id: string
   log_path: string
+  selection?: unknown
 }
 
 const RUNTIME_TOKEN = /^[A-Za-z0-9._:@+-]{1,128}$/

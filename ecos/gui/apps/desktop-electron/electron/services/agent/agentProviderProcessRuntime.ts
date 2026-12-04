@@ -1,8 +1,10 @@
+import { readBestOptimizationCandidate } from './optimizationCandidateResult'
 import { spawn as spawnChild } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { platform } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import type {
   DesktopAgentEventType,
@@ -40,6 +42,7 @@ import type {
 import {
   desktopAgentParameterWriteFiles,
   hasSafeJsonPath,
+  agentParameterIdentity,
   isCtsMaxFanout,
   parameterWritesMatchPatch,
 } from '@ecos-studio/shared'
@@ -48,8 +51,10 @@ import type {
   EccCandidateResumeRequest,
   EccCandidateRerunRequest,
   EccRuntimeOperationRequest,
+  EccRuntimeOperation,
   EccRuntimeStartFlowRequest,
   EccWorkspaceOpenRequest,
+  EccWorkspaceDeriveResult,
 } from '@ecos-studio/shared'
 import type { AgentProviderRuntime } from './agentProviderContract'
 import type { ResolvedAgentProviderManifest } from './agentProviderPlugin'
@@ -93,14 +98,22 @@ export interface AgentProviderHost {
   candidateRerun(request: EccCandidateRerunRequest): Promise<unknown>
   candidateResume(request: EccCandidateResumeRequest): Promise<unknown>
   cancelOperation(request: EccRuntimeOperationRequest): Promise<unknown>
+  deriveCalibrationReplay?(
+    workspaceHandle: string,
+    replayKey: string,
+  ): Promise<EccWorkspaceDeriveResult>
+  releaseCalibrationReplay?(workspaceHandle: string, replayKey: string): Promise<unknown>
   hello?(): Promise<unknown>
   openWorkspace(request: EccWorkspaceOpenRequest): Promise<unknown>
-  operationStatus(request: EccRuntimeOperationRequest): Promise<unknown>
+  operationStatus(request: EccRuntimeOperationRequest): Promise<EccRuntimeOperation>
   startFlowOperation(request: EccRuntimeStartFlowRequest): Promise<unknown>
-  waitForOperation(request: EccRuntimeOperationRequest): Promise<unknown>
   workspaceSession?(
     workspaceHandle: string,
   ): Promise<{ workspaceHandle: string } | null> | { workspaceHandle: string } | null
+  withWorkspaceSession?<T>(
+    workspaceHandle: string,
+    use: (workspaceHandle: string) => Promise<T>,
+  ): Promise<T>
 }
 
 interface AgentProviderProcessRuntimeOptions {
@@ -555,52 +568,105 @@ export class AgentProviderProcessRuntime implements AgentProviderRuntime {
         directory: readRequiredString(params, 'directory'),
       })
     }
-    const workspaceHandle = readRequiredString(params, 'workspaceHandle')
+    let workspaceHandle = readRequiredString(params, 'workspaceHandle')
+    if (this.host.withWorkspaceSession) {
+      return await this.host.withWorkspaceSession(workspaceHandle, (handle) =>
+        this.dispatchWorkspaceHostRequest(this.host!, method, params, handle),
+      )
+    }
     if (this.host.workspaceSession) {
       const session = await this.host.workspaceSession(workspaceHandle)
       if (!session) {
         throw new Error('Product Command does not own this Workspace handle')
       }
+      workspaceHandle = session.workspaceHandle
     }
+    return await this.dispatchWorkspaceHostRequest(
+      this.host,
+      method,
+      params,
+      workspaceHandle,
+    )
+  }
+
+  private async dispatchWorkspaceHostRequest(
+    host: AgentProviderHost,
+    method: string,
+    params: Record<string, unknown>,
+    workspaceHandle: string,
+  ): Promise<unknown> {
+    const request = { ...params, workspaceHandle }
     switch (method) {
+      case 'workspace.deriveCalibrationReplay': {
+        if (!host.deriveCalibrationReplay) {
+          throw new Error('ECC calibration replay is unavailable.')
+        }
+        return await host.deriveCalibrationReplay(
+          workspaceHandle,
+          readRequiredString(params, 'replayKey'),
+        )
+      }
+      case 'workspace.releaseCalibrationReplay': {
+        if (!host.releaseCalibrationReplay) {
+          throw new Error('ECC calibration replay cleanup is unavailable.')
+        }
+        return await host.releaseCalibrationReplay(
+          workspaceHandle,
+          readRequiredString(params, 'replayKey'),
+        )
+      }
       case 'candidate.capabilities':
-        return await this.host.candidateCapabilities({ workspaceHandle })
+        return await host.candidateCapabilities({ workspaceHandle })
       case 'candidate.rerun': {
-        const result = await this.host.candidateRerun(
-          params as unknown as EccCandidateRerunRequest,
+        const result = await host.candidateRerun(
+          request as unknown as EccCandidateRerunRequest,
         )
         this.recordHostOperationAssociation('candidate.rerun', result)
         return result
       }
       case 'candidate.resume': {
-        const result = await this.host.candidateResume(
-          params as unknown as EccCandidateResumeRequest,
+        const result = await host.candidateResume(
+          request as unknown as EccCandidateResumeRequest,
         )
         this.recordHostOperationAssociation('candidate.resume', result)
         return result
       }
       case 'workspace.run': {
-        const result = await this.host.startFlowOperation(
-          params as unknown as EccRuntimeStartFlowRequest,
+        const result = await host.startFlowOperation(
+          request as unknown as EccRuntimeStartFlowRequest,
         )
         this.recordHostOperationAssociation('workspace.run', result)
         return result
       }
       case 'operation.cancel':
-        return await this.host.cancelOperation({
+        return await host.cancelOperation({
           workspaceHandle,
           operationId: readRequiredString(params, 'operationId'),
         })
       case 'operation.status':
-        return await this.host.operationStatus({
+        return await host.operationStatus({
           workspaceHandle,
           operationId: readRequiredString(params, 'operationId'),
         })
-      case 'operation.wait':
-        return await this.host.waitForOperation({
+      case 'operation.wait': {
+        const request = {
           workspaceHandle,
           operationId: readRequiredString(params, 'operationId'),
-        })
+        }
+        const timeout = params.timeoutMs
+        if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) {
+          throw new Error('Operation wait timeout is invalid.')
+        }
+        const deadline = Date.now() + Math.min(timeout, 60_000)
+        let status = await host.operationStatus(request)
+        while (status.state === 'running' || status.state === 'queued') {
+          const remaining = deadline - Date.now()
+          if (remaining <= 0) break
+          await delay(Math.min(remaining, 1000))
+          status = await host.operationStatus(request)
+        }
+        return status
+      }
       default:
         throw new Error(`Unsupported host method: ${method}`)
     }
@@ -760,6 +826,15 @@ function withStderrDiagnostic(message: string, stderr: string): string {
     return `${message}: provider diagnostic redacted`
   }
   return `${message}: ${diagnostic}`
+}
+
+function optimizationDiagnostic(value: string): string {
+  return SENSITIVE_STDERR_PATTERN.test(value)
+    ? 'Provider diagnostic redacted.'
+    : value
+        .replace(/\p{Cc}/gu, ' ')
+        .trim()
+        .slice(0, 2000)
 }
 
 function errorMessage(error: string | { message?: string }): string {
@@ -1134,6 +1209,7 @@ function readOptimizationPayload(
   ) {
     return null
   }
+  const candidate = readBestOptimizationCandidate(record.best_candidate)
   const action = readOptimizationAction(record.action)
   const requested = readOptimizationRequested(record.requested)
   const originalObjective =
@@ -1248,8 +1324,14 @@ function readOptimizationPayload(
       ? { proposal_reason: record.proposal_reason as string | null }
       : {}),
     ...(typeof record.rejection_reason === 'string' || record.rejection_reason === null
-      ? { rejection_reason: record.rejection_reason as string | null }
+      ? {
+          rejection_reason:
+            record.rejection_reason === null
+              ? null
+              : optimizationDiagnostic(record.rejection_reason),
+        }
       : {}),
+    ...(candidate ? { best_candidate: candidate } : {}),
     ...(action || record.action === null ? { action } : {}),
     ...(requested || record.requested === null ? { requested } : {}),
     ...(typeof record.incumbent_candidate_root_ref === 'string' ||
@@ -1262,7 +1344,7 @@ function readOptimizationPayload(
       : {}),
     ...(typeof record.kind === 'string' ? { kind: record.kind } : {}),
     ...(typeof record.rationale_summary === 'string'
-      ? { rationale_summary: record.rationale_summary }
+      ? { rationale_summary: optimizationDiagnostic(record.rationale_summary) }
       : {}),
     ...(typeof record.outcome === 'string' || record.outcome === null
       ? { outcome: record.outcome as string | null }
@@ -1573,7 +1655,7 @@ function readAgentRunStatus(value: unknown): DesktopAgentEvent['status'] | null 
 // Step IDs are dynamic (flow.json is authoritative, e.g. iPW power flows);
 // this parser only checks shape. Range/membership validation against the
 // workspace's own flow.json happens fail-closed in prepareWorkspaceRerun.
-const rerunStepPattern = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,127}$/
+const rerunStepPattern = /^[a-zA-Z0-9][a-zA-Z0-9_@ -]{0,127}$/
 
 function readWorkspaceRerunContract(
   value: unknown,
@@ -1883,18 +1965,25 @@ function readWorkspaceRerunPatch(
     const record = readRecord(item)
     const knobId = record.knob_id
     const patchValue = record.value
+    const step = record.step
     if (
       typeof knobId !== 'string' ||
       !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(knobId) ||
+      (step !== undefined &&
+        (typeof step !== 'string' || !rerunStepPattern.test(step))) ||
       !isWorkspaceRerunParameterValue(patchValue)
     ) {
       return null
     }
-    return { knob_id: knobId, value: patchValue }
+    return {
+      knob_id: knobId,
+      value: patchValue,
+      ...(typeof step === 'string' ? { step } : {}),
+    }
   })
   if (patch.some((item) => item === null)) return null
   const normalized = patch as DesktopAgentWorkspaceRerunContract['parameter_patch']
-  return new Set(normalized.map((item) => item.knob_id)).size === normalized.length
+  return new Set(normalized.map(agentParameterIdentity)).size === normalized.length
     ? normalized
     : null
 }
@@ -2059,10 +2148,13 @@ function readWorkspaceParameterWrites(
     const file = record.file
     const surface = record.surface
     const jsonPath = record.json_path
+    const step = record.step
     if (
       typeof knobId !== 'string' ||
       !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(knobId) ||
       typeof file !== 'string' ||
+      (step !== undefined &&
+        (typeof step !== 'string' || !rerunStepPattern.test(step))) ||
       !(desktopAgentParameterWriteFiles as readonly string[]).includes(file) ||
       (surface !== 'parameters' && surface !== 'step_config') ||
       !isWorkspaceRerunParameterValue(record.value) ||
@@ -2075,13 +2167,14 @@ function readWorkspaceParameterWrites(
       file: file as DesktopAgentWorkspaceParameterWrite['file'],
       json_path: jsonPath as (string | number)[],
       knob_id: knobId,
+      ...(typeof step === 'string' ? { step } : {}),
       surface,
       value: record.value,
     }
   })
   if (writes.some((item) => item === null)) return null
   const normalized = writes as DesktopAgentWorkspaceParameterWrite[]
-  return new Set(normalized.map((item) => item.knob_id)).size === normalized.length
+  return new Set(normalized.map(agentParameterIdentity)).size === normalized.length
     ? normalized
     : null
 }

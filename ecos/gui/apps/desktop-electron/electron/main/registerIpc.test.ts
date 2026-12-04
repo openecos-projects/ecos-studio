@@ -11,8 +11,9 @@ import {
   type EccBackgroundOperationProjection,
   type DesktopShutdownStatus,
   type EccWorkspaceCreateRequest,
+  type ChipViewerStateChangedEvent,
 } from '@ecos-studio/shared'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 interface MockBrowserWindow {
   isDestroyed(): boolean
@@ -105,6 +106,7 @@ vi.mock('../services/workspaceRerun', () => ({
 import { registerIpc, type DesktopBridgeServices } from './registerIpc'
 import { workspaceWindowRegistry } from '../services/workspaceWindowRegistry'
 import { getAgentOperationAssociation } from '../services/agent/agentOperationAssociations'
+import { clearWorkspaceParameterCatalogCache } from '../services/workspaceParameterCatalogCache'
 
 type RegisteredHandler = (event: { sender: unknown }, ...args: unknown[]) => unknown
 
@@ -256,6 +258,7 @@ function registerHandlers(
     eccRuntimeService: {
       cancelOperation: vi.fn(),
       candidateCapabilities: vi.fn(),
+      stopOptimizationCandidates: vi.fn(),
       candidateRerun: vi.fn(),
       candidateResume: vi.fn(),
       cancelOperationLegacy: vi.fn(),
@@ -283,6 +286,8 @@ function registerHandlers(
         }),
       ),
       operationLog: vi.fn(),
+      runHistory: vi.fn(),
+      retainOptimizationCandidate: vi.fn(),
       operationStatus: vi.fn(),
       waitForOperation: vi.fn(),
       openWorkspace: vi.fn(),
@@ -372,6 +377,9 @@ function registerHandlers(
     },
     chipViewerService: {
       isOpen: vi.fn<DesktopBridgeServices['chipViewerService']['isOpen']>(),
+      onStateChanged: vi.fn(
+        (_listener: (event: ChipViewerStateChangedEvent) => void) => () => undefined,
+      ),
       onWorkspaceRevisionChanged:
         undefined as DesktopBridgeServices['chipViewerService']['onWorkspaceRevisionChanged'],
       open: vi.fn(),
@@ -466,6 +474,7 @@ function createWindowDouble(isMaximized = false) {
     maximize: vi.fn(),
     minimize: vi.fn(),
     setTitle: vi.fn(),
+    setTitleBarOverlay: vi.fn(),
     webContents: {
       setZoomFactor: vi.fn(),
     },
@@ -1234,6 +1243,30 @@ describe('registerIpc', () => {
       startSession: vi.fn(async (request) => ({ sessionId: request.sessionId })),
     } as unknown as DesktopBridgeServices['agentRuntimeService']
     const { handlers, services } = registerHandlers(agentRuntimeService)
+    services.eccRuntimeService.describeWorkspaceSpec.mockResolvedValue({
+      parameterCatalog: [
+        { id: 'design.frequency_mhz', knob_id: 'design.frequency_max', type: 'float' },
+        {
+          id: 'place.stop_overflow',
+          knob_id: 'place.target_overflow',
+          appliesTo: 'placement',
+          type: 'float',
+        },
+        {
+          id: 'place.target_density',
+          knob_id: 'place.target_density',
+          appliesTo: 'placement',
+          type: 'float',
+        },
+        {
+          id: 'place.random_seed',
+          knob_id: 'place.random_seed',
+          appliesTo: 'placement',
+          type: 'int',
+        },
+      ],
+    })
+    onTestFinished(clearWorkspaceParameterCatalogCache)
     let currentHandle = 'workspace-1'
     let currentRevision = 4
     services.eccRuntimeService.openWorkspace.mockImplementation(
@@ -1243,26 +1276,25 @@ describe('registerIpc', () => {
       }),
     )
     services.eccRuntimeService.workspaceSnapshot.mockImplementation(async () => ({
-      configuration: {
-        workspaceSpec: {
-          design: { name: 'gcd' },
-          parameters: {
-            'place.target_density': 0.4,
-            'cts.skew_bound': '0.08',
-          },
-        },
-      },
+      configuration: { workspaceSpec: { design: { name: 'gcd' } } },
       directory: '/runs/gcd',
+      parameters: {
+        frequency_max: 120,
+        step_params: { placement: { 'place.stop_overflow': 0.2 } },
+      },
       engineeringSnapshot: { workspaceRevision: currentRevision },
     }))
     services.eccRuntimeService.readWorkspaceStepConfiguration.mockImplementation(
       async (request: { step: string }) =>
-        request.step === 'place'
+        request.step === 'placement'
           ? {
-              parameters: [{ param: 'place.target_density', value: 0.55 }],
+              parameters: [
+                { param: 'place.target_density', value: 0.55 },
+                { param: 'place.random_seed', value: 42 },
+              ],
               status: 'available',
-              step: 'place',
-              stepId: 'place',
+              step: 'placement',
+              stepId: 'placement',
               workspaceId: 'workspace-1',
               workspaceRevision: currentRevision,
             }
@@ -1295,15 +1327,16 @@ describe('registerIpc', () => {
         workspaceDesignId: 'gcd',
         workspaceRevision: 4,
         workspaceParameterValues: expect.objectContaining({
-          // The place Step Option overrides the workspace-wide value.
           'place.target_density': 0.55,
-          'cts.skew_bound': 0.08,
+          'place.random_seed': 42,
+          'design.frequency_max': 120,
+          'place.target_overflow': 0.2,
         }),
       }),
     )
     expect(
       services.eccRuntimeService.readWorkspaceStepConfiguration,
-    ).toHaveBeenCalledWith({ step: 'place', workspaceHandle: 'workspace-1' })
+    ).toHaveBeenCalledWith({ step: 'placement', workspaceHandle: 'workspace-1' })
 
     currentRevision = 5
     await handlers.get(desktopApiIpcChannels.agentSendMessage)?.(
@@ -1517,14 +1550,14 @@ describe('registerIpc', () => {
     await handlers.get(desktopApiIpcChannels.agentOptimizationControl)?.(
       { sender: senderA },
       {
-        action: 'retry',
+        action: 'stop',
         episodeId: 'episode-a',
         providerId: 'ecos_agent',
         sessionId: 'session-a',
       },
     )
     expect(controlOptimizationEpisode).toHaveBeenCalledWith({
-      action: 'retry',
+      action: 'stop',
       episodeId: 'episode-a',
       providerId: 'ecos_agent',
       sessionId: 'session-a',
@@ -1868,7 +1901,7 @@ describe('registerIpc', () => {
     await expect(
       prepare?.({ sender: owner }, { token: forwarded.workspaceRerunToken }),
     ).resolves.toMatchObject({ directory: contract.target_workspace })
-    expect(prepareWorkspaceRerunMock).toHaveBeenCalledWith(contract)
+    expect(prepareWorkspaceRerunMock).toHaveBeenCalledWith(contract, expect.any(Function))
   })
 
   it('executes a prepared rerun through the target workspace handle owned by its window', async () => {
@@ -2748,6 +2781,29 @@ describe('registerIpc', () => {
     expect(windowDouble.webContents.setZoomFactor).toHaveBeenCalledTimes(1)
   })
 
+  it('validates window control colors and applies them to the calling window', async () => {
+    const { handlers } = registerHandlers()
+    const event = { sender: { id: 'web-contents' } }
+    const windowDouble = createWindowDouble()
+    fromWebContents.mockReturnValue(windowDouble)
+    const setColors = handlers.get(desktopApiIpcChannels.windowSetTitleBarColors)
+
+    await expect(setColors?.(event, 'transparent', '#5d6972')).resolves.toMatchObject({
+      ok: false,
+    })
+    expect(fromWebContents).not.toHaveBeenCalled()
+    await expect(setColors?.(event, '#18181c', '#a1a1aa')).resolves.toBeUndefined()
+    if (process.platform === 'win32') {
+      expect(fromWebContents).toHaveBeenCalledExactlyOnceWith(event.sender)
+      expect(windowDouble.setTitleBarOverlay).toHaveBeenCalledExactlyOnceWith({
+        color: '#18181c',
+        symbolColor: '#a1a1aa',
+      })
+    } else {
+      expect(windowDouble.setTitleBarOverlay).not.toHaveBeenCalled()
+    }
+  })
+
   it('toggles maximize by maximizing a normal window and restoring a maximized one', async () => {
     const { handlers } = registerHandlers()
     const toggleHandler = handlers.get(desktopApiIpcChannels.windowToggleMaximize)
@@ -3422,6 +3478,31 @@ describe('registerIpc', () => {
     ).resolves.toEqual({ open: true })
 
     expect(services.chipViewerService.isOpen).toHaveBeenCalledWith(request)
+  })
+
+  it('broadcasts Chip Viewer state changes to live renderer windows', () => {
+    const { services } = registerHandlers()
+    const send = vi.fn()
+    const destroyedSend = vi.fn()
+    getAllWindows.mockReturnValue([
+      { isDestroyed: () => false, webContents: { send } },
+      { isDestroyed: () => true, webContents: { send: destroyedSend } },
+    ])
+    const stateListener = services.chipViewerService.onStateChanged.mock.calls[0]?.[0]
+    const event: ChipViewerStateChangedEvent = {
+      projectPath: '/work/demo',
+      step: 'Route',
+      open: true,
+      saving: false,
+    }
+
+    stateListener?.(event)
+
+    expect(send).toHaveBeenCalledWith(
+      desktopApiEventChannels.chipViewerStateChanged,
+      event,
+    )
+    expect(destroyedSend).not.toHaveBeenCalled()
   })
 
   it('returns native Replay loading progress through the viewer status channel', async () => {
@@ -4297,6 +4378,65 @@ describe('registerIpc', () => {
         message: 'Operation log request does not own this Workspace handle.',
       },
       ok: false,
+    })
+  })
+
+  it('resolves diagnostics through the sender’s current backend workspace session', async () => {
+    const { handlers, services } = registerHandlers()
+    const owner = Object.assign(new EventEmitter(), {
+      id: 11,
+      isDestroyed: vi.fn(() => false),
+      send: vi.fn(),
+    })
+    const directory = '/work/demo'
+    services.eccRuntimeService.openWorkspace
+      .mockResolvedValueOnce({ directory, workspaceHandle: 'old-handle' })
+      .mockResolvedValueOnce({ directory, workspaceHandle: 'new-handle' })
+    await openBackendWorkspace(handlers, { sender: owner }, { directory })
+    const released = services.eccRuntimeService.onWorkspaceReleased.mock.calls[0]?.[0]
+    services.eccRuntimeService.releaseWorkspace.mockImplementationOnce(async () => {
+      released?.('old-handle')
+      return { ok: true }
+    })
+    await closeBackendWorkspace(
+      handlers,
+      { sender: owner },
+      { workspaceHandle: 'old-handle' },
+    )
+    const log = handlers.get(desktopApiIpcChannels.eccRuntimeOperationLog)!
+    const request = {
+      operationId: 'run-1',
+      workspaceDirectory: directory,
+      workspaceHandle: 'old-handle',
+      includeDiagnostics: true,
+    }
+    services.eccRuntimeService.operationLog.mockResolvedValue({
+      diagnostics: 'run details',
+    })
+    await expect(log({ sender: owner }, request)).resolves.toEqual({
+      diagnostics: 'run details',
+    })
+    expect(services.eccRuntimeService.operationLog).toHaveBeenLastCalledWith({
+      operationId: 'run-1',
+      workspaceHandle: 'old-handle',
+      includeDiagnostics: true,
+    })
+
+    await openBackendWorkspace(handlers, { sender: owner }, { directory })
+    await expect(log({ sender: { id: 22 } }, request)).resolves.toMatchObject({
+      ok: false,
+    })
+    expect(services.eccRuntimeService.operationLog).toHaveBeenCalledTimes(1)
+    services.eccRuntimeService.operationLog.mockResolvedValue({
+      diagnostics: 'run details',
+    })
+    await expect(log({ sender: owner }, request)).resolves.toEqual({
+      diagnostics: 'run details',
+    })
+    expect(services.eccRuntimeService.operationLog).toHaveBeenCalledWith({
+      operationId: 'run-1',
+      workspaceHandle: 'new-handle',
+      includeDiagnostics: true,
     })
   })
 

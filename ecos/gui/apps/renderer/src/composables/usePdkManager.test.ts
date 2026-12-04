@@ -144,6 +144,7 @@ const desktopBridge = {
     create: async () => undefined,
     setTitle: async (_title: string) => undefined,
     setZoomFactor: async (_factor: number) => undefined,
+    setTitleBarColors: async () => undefined,
     isMaximized: async () => false,
     onResized: () => () => undefined,
     onMaximizedChanged: () => () => undefined,
@@ -168,6 +169,7 @@ const desktopBridge = {
   backendWorkspace: {} as DesktopApi['backendWorkspace'],
   backendProjectComparison: {} as DesktopApi['backendProjectComparison'],
   dialog: {
+    pathForDroppedFile: () => '',
     pickDirectory,
     pickFiles: async () => null,
     pickRtlSources: async () => null,
@@ -297,6 +299,7 @@ const desktopBridge = {
   chipViewer: {
     replaySettings: async () => ({ enabled: false }),
     isOpen: async () => ({ open: false }),
+    onStateChanged: () => () => undefined,
     open: async () => ({
       geometryManifestPath: '/tmp/geometry/geometry.manifest',
       spawned: true,

@@ -1,21 +1,30 @@
 <template>
-  <FrontendWorkspaceView v-if="currentProject?.designTool === 'frontend'" />
-  <HomeView v-else-if="isHomeRoute" />
-  <WorkspaceView v-else />
+  <div class="workspace-route-view">
+    <Transition name="motion-swap" mode="out-in">
+      <FrontendWorkspaceView
+        v-if="currentProject?.designTool === 'frontend'"
+        key="frontend"
+      />
+      <HomeView v-else key="home" />
+    </Transition>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useRoute } from 'vue-router'
 import { useWorkspace } from '@/composables/useWorkspace'
 import FrontendWorkspaceView from './FrontendWorkspaceView.vue'
 import HomeView from './HomeView.vue'
-import WorkspaceView from './WorkspaceView.vue'
 
-const route = useRoute()
 const { currentProject } = useWorkspace()
-
-const isHomeRoute = computed(() => {
-  return String(route.params.step || '') === '' || route.path.endsWith('/home')
-})
 </script>
+
+<style scoped>
+.workspace-route-view {
+  display: flex;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+</style>

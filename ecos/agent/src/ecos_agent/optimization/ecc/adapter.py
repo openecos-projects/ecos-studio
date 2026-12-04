@@ -14,7 +14,6 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Protocol
 
-from ecos_agent.hashing import file_sha256
 from ecos_agent.optimization.contracts import OptimizationKnob, RequestedKnobValue
 from ecos_agent.optimization.execution import (
     CANDIDATE_END_STEP,
@@ -26,6 +25,7 @@ from ecos_agent.optimization.execution import (
     candidate_target_step,
 )
 from ecos_agent.optimization.ecc.evidence import (
+    CANDIDATE_TERMINAL_STATES as _TERMINAL_STATES,
     OptimizationEccAdapterError,
     validate_candidate_artifacts,
 )
@@ -51,7 +51,8 @@ _ALLOWED_METHODS = frozenset(
         "operation.ack_step_rendered",
     }
 )
-_TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
+
+
 class EccRpcTransport(Protocol):
     def call(self, method: str, params: dict[str, object]) -> dict[str, object]: ...
 
@@ -72,7 +73,7 @@ class EccCandidateRerunAdapter:
         workspace_root: Path | None = None,
         expected_workspace_revision: int | None = None,
     ) -> None:
-        if not _ID.fullmatch(workspace_id):
+        if not _WORKSPACE_ID.fullmatch(workspace_id):
             raise OptimizationEccAdapterError("workspace id is invalid")
         if type(site_width_dbu) is not int or site_width_dbu <= 0:
             raise OptimizationEccAdapterError("site width is invalid")
@@ -176,7 +177,7 @@ class EccCandidateRerunAdapter:
                     "executionScope": CANDIDATE_EXECUTION_SCOPE,
                 }
             )
-            if params["targetStep"] == "Floorplan":
+            if params["targetStep"] == "floorplan":
                 params["floorplanMode"] = "die_util"
             if parent_candidate_root_ref is not None:
                 params["parentCandidateRootRef"] = parent_candidate_root_ref
@@ -209,12 +210,16 @@ class EccCandidateRerunAdapter:
             context_sha256,
             seed,
         )
-        if state == "failed":
+        if state in {"failed", "interrupted", "unknown"}:
             self._binding_by_execution_id.pop(operation_id, None)
             return CandidateExecutionReceipt(
                 execution_id=operation_id,
                 started=True,
-                outcome=OptimizationOutcomeKind.EXECUTION_FAILED,
+                outcome=(
+                    OptimizationOutcomeKind.INDETERMINATE
+                    if state == "unknown"
+                    else OptimizationOutcomeKind.EXECUTION_FAILED
+                ),
                 evidence=evidence,
                 parameter_application_receipt=application_receipt,
             )
@@ -253,11 +258,14 @@ class EccCandidateRerunAdapter:
         terminal_id, state = self._validate_operation(terminal, require_workspace=False)
         if terminal_id != intervention_id:
             raise OptimizationEccAdapterError("terminal operation id does not match")
-        outcome = (
-            OptimizationOutcomeKind.TIMED_OUT_CANCELLED
-            if state in {"cancelled", "failed"}
-            else None
-        )
+        if state not in _TERMINAL_STATES:
+            raise OptimizationEccAdapterError("terminal operation state is invalid")
+        outcome = {
+            "cancelled": OptimizationOutcomeKind.TIMED_OUT_CANCELLED,
+            "failed": OptimizationOutcomeKind.TIMED_OUT_CANCELLED,
+            "interrupted": OptimizationOutcomeKind.TIMED_OUT_CANCELLED,
+            "unknown": OptimizationOutcomeKind.INDETERMINATE,
+        }.get(state)
         evidence = self._evidence(terminal)
         binding = self._binding_by_execution_id.get(intervention_id)
         application_receipt = self._application_receipt(
@@ -270,7 +278,8 @@ class EccCandidateRerunAdapter:
             binding[3] if binding else None,
             binding[4] if binding else None,
         )
-        self._binding_by_execution_id.pop(intervention_id, None)
+        if outcome is not None:
+            self._binding_by_execution_id.pop(intervention_id, None)
         return CandidateExecutionReceipt(
             execution_id=intervention_id,
             started=True,
@@ -304,6 +313,8 @@ class EccCandidateRerunAdapter:
             "succeeded": OptimizationOutcomeKind.EXECUTION_SUCCEEDED,
             "failed": OptimizationOutcomeKind.EXECUTION_FAILED,
             "cancelled": OptimizationOutcomeKind.TIMED_OUT_CANCELLED,
+            "interrupted": OptimizationOutcomeKind.EXECUTION_FAILED,
+            "unknown": OptimizationOutcomeKind.INDETERMINATE,
         }.get(state)
         evidence = self._evidence(terminal)
         application_receipt = self._application_receipt(
@@ -363,6 +374,13 @@ class EccCandidateRerunAdapter:
         }
         if all(value is None for value in values.values()):
             return None
+        if response.get("state") in _TERMINAL_STATES - {"succeeded"} and (
+            values["candidate_manifest_ref"] is None
+            and values["candidate_manifest_sha256"] is None
+        ):
+            # An early failure can identify its candidate without producing
+            # the manifest required to treat the directory as evidence.
+            return None
         required = tuple(
             values[key]
             for key in (
@@ -410,13 +428,16 @@ class EccCandidateRerunAdapter:
         result = self._result(response)
         if result is None:
             return None
-        raw = result.get("parameterApplicationReceipt")
-        if raw is None:
+        embedded = result.get("parameterApplicationReceipt")
+        if embedded is None:
             return None
         if requested is None:
             raise OptimizationEccAdapterError("application receipt cannot be bound")
         if state not in _TERMINAL_STATES:
             raise OptimizationEccAdapterError("application receipt is non-terminal")
+        if not isinstance(embedded, Mapping):
+            raise OptimizationEccAdapterError("application receipt is invalid")
+        raw = self._read_bound_receipt(result, embedded, candidate_ref)
         try:
             if (
                 not isinstance(raw, Mapping)
@@ -447,7 +468,6 @@ class EccCandidateRerunAdapter:
             raise OptimizationEccAdapterError(
                 "application receipt ECC revision does not match"
             )
-        self._validate_receipt_result_binding(result, raw, candidate_ref)
         card = load_parameter_card(requested.knob_id)
         if receipt.context.get("parameter_card_sha256") != card_hash(card):
             raise OptimizationEccAdapterError(
@@ -486,12 +506,12 @@ class EccCandidateRerunAdapter:
         self._ecc_revision = revision.strip()
         return self._ecc_revision
 
-    def _validate_receipt_result_binding(
+    def _read_bound_receipt(
         self,
         result: Mapping[str, object],
-        embedded: object,
+        embedded: Mapping[str, object],
         candidate_ref: str | None,
-    ) -> None:
+    ) -> object:
         ref = result.get("parameterApplicationReceiptRef")
         digest = result.get("parameterApplicationReceiptSha256")
         if (
@@ -519,19 +539,24 @@ class EccCandidateRerunAdapter:
             resolved.relative_to(self._workspace_root)
             if path.is_symlink() or not resolved.is_file():
                 raise ValueError("receipt path is invalid")
-            payload = json.loads(resolved.read_text(encoding="utf-8"))
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            contents = resolved.read_bytes()
+        except (OSError, ValueError) as exc:
             raise OptimizationEccAdapterError(
                 "application receipt reference is unavailable"
             ) from exc
-        if file_sha256(resolved) != digest:
+        if f"sha256:{hashlib.sha256(contents).hexdigest()}" != digest:
             raise OptimizationEccAdapterError(
                 "application receipt reference hash does not match"
             )
-        if payload != embedded:
+        try:
+            payload = json.loads(contents)
+        except (ValueError, UnicodeError) as exc:
+            raise OptimizationEccAdapterError("application receipt is invalid") from exc
+        if not _same_receipt_json(payload, embedded):
             raise OptimizationEccAdapterError(
                 "application receipt payload does not match"
             )
+        return payload
 
     def _materialize_patch(
         self, request: CandidateExecutionRequest
@@ -594,10 +619,27 @@ class EccCandidateRerunAdapter:
         )
 
 
+def _same_receipt_json(left: object, right: object) -> bool:
+    # JavaScript represents both 1 and 1.0 as the same number. Preserve the
+    # integer/float spelling for the signed fields by reading the ECC file.
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        return left.keys() == right.keys() and all(
+            _same_receipt_json(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _same_receipt_json(a, b) for a, b in zip(left, right, strict=True)
+        )
+    if type(left) in (int, float) and type(right) in (int, float):
+        return left == right
+    return type(left) is type(right) and left == right
+
+
 from ecos_agent.optimization.ecc.rpc_client import (  # noqa: E402
     EccContentLengthRpcClient,
     _ContentLengthDecoder,
     _ID,
+    _WORKSPACE_ID,
     _candidate_id,
     _safe_rpc_error_detail,
     _step_render_ack,

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -22,6 +22,29 @@ afterEach(async () => {
 })
 
 describe('PdkInventoryService', () => {
+  it('uses ECC verification for a PDK family with runtime defaults', async () => {
+    const root = await createTempDir()
+    const pdkRoot = join(root, 'sg13g2')
+    await mkdir(pdkRoot)
+    const verifyDefaults = vi.fn(async () => {})
+    const service = new PdkInventoryService({
+      inventoryPath: join(root, 'inventory.json'),
+      managedRoot: join(root, 'managed'),
+      verifyDefaults,
+    })
+    const installation = await service.importInstallation({
+      displayName: 'SG13G2',
+      familyId: 'sg13g2',
+      root: pdkRoot,
+    })
+    expect(installation).toMatchObject({
+      readiness: 'ready',
+      supportsEccDefaults: true,
+    })
+    expect(verifyDefaults).toHaveBeenCalledWith(
+      expect.objectContaining({ familyId: 'sg13g2', root: pdkRoot }),
+    )
+  })
   it.each(['ics55-v1', 'ics55-v2'])(
     'exposes resources resolved by ECC for %s',
     async (version) => {
@@ -81,7 +104,7 @@ describe('PdkInventoryService', () => {
     await expect(service.listInstallations()).resolves.toEqual([
       expect.objectContaining({
         id: imported.id,
-        readiness: 'invalid',
+        readiness: 'unverified',
         root: pdkRoot,
       }),
     ])

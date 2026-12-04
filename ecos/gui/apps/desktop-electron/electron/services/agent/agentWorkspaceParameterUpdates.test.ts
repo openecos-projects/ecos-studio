@@ -80,8 +80,9 @@ const CATALOG_DISCOVERY = {
       range: [0.01, 1],
     },
     {
-      id: 'place.routability_opt',
+      id: 'place.routability_opt_flag',
       knob_id: 'place.routability_opt',
+      appliesTo: 'placement',
       type: 'boolean',
     },
     {
@@ -115,13 +116,11 @@ describe('Agent Workspace parameter mapping', () => {
   it('reads logical values only from ECC canonical domain projections', () => {
     const values = readAgentWorkspaceParameterValues(
       {
-        parameters: {
-          'design.frequency_mhz': 200,
-          'place.target_density': 0.4,
-          'place.routability_opt': 0,
-          'cts.skew_bound': 0.08,
-          'route.RT.-thread_number': 8,
-        },
+        'design.frequency_mhz': 200,
+        'placement:place.target_density': 0.4,
+        'placement:place.routability_opt_flag': 0,
+        'cts.skew_bound': 0.08,
+        'route.RT.-thread_number': 8,
       },
       {},
     )
@@ -138,14 +137,12 @@ describe('Agent Workspace parameter mapping', () => {
   it('lets Backend Step Options override the workspace-wide knob values', () => {
     const values = readAgentWorkspaceParameterValues(
       {
-        parameters: {
-          'place.target_density': 0.4,
-          'cts.skew_bound': '0.08',
-        },
+        'placement:place.target_density': 0.4,
+        'cts.skew_bound': '0.08',
       },
       {
-        place: { 'place.target_density': 0.55 },
-        CTS: { 'cts.skew_bound': '0.12' },
+        placement: { 'place.target_density': 0.55 },
+        cts: { 'cts.skew_bound': '0.12' },
       },
     )
 
@@ -164,7 +161,7 @@ describe('Agent Workspace parameter mapping', () => {
       ]),
     ).toEqual({
       workspace_parameters: {
-        'place.routability_opt': 0,
+        'placement:place.routability_opt_flag': 0,
         'cts.skew_bound': '0.08',
         'route.RT.-thread_number': '8',
       },
@@ -213,13 +210,15 @@ describe('catalog-driven Agent Workspace parameter mapping', () => {
     ({ range, accepted, rejected }) => {
       const knob_id = 'place.target_density'
       rememberWorkspaceParameterCatalog({
-        parameterCatalog: [{ id: knob_id, knob_id, type: 'number', range }],
+        parameterCatalog: [
+          { id: knob_id, knob_id, type: 'number', appliesTo: 'placement', range },
+        ],
       })
 
       expect(
         deriveAgentWorkspaceParameterUpdates([{ knob_id, value: accepted }]),
       ).toEqual({
-        workspace_parameters: { [knob_id]: accepted },
+        workspace_parameters: { [`placement:${knob_id}`]: accepted },
         step_configurations: [],
       })
       for (const value of rejected) {
@@ -257,12 +256,16 @@ describe('catalog-driven Agent Workspace parameter mapping', () => {
   ] as const)(
     'preserves the built-in minimum and catalog maximum for %s',
     (knob_id, id, range, effectiveRange, accepted, rejected) => {
-      rememberWorkspaceParameterCatalog({ parameterCatalog: [{ id, knob_id, range }] })
+      const step = id.startsWith('place.') ? 'placement' : 'synthesis'
+      rememberWorkspaceParameterCatalog({
+        parameterCatalog: [{ id, knob_id, range, appliesTo: step }],
+      })
+      const parameter = step === 'placement' ? `placement:${id}` : id
 
       expect(resolveAgentWorkspaceKnobs()[knob_id].range).toEqual(effectiveRange)
       for (const value of accepted) {
         expect(deriveAgentWorkspaceParameterUpdates([{ knob_id, value }])).toEqual({
-          workspace_parameters: { [id]: value },
+          workspace_parameters: { [parameter]: value },
           step_configurations: [],
         })
       }
@@ -306,7 +309,7 @@ describe('catalog-driven Agent Workspace parameter mapping', () => {
     expect(Object.keys(resolveAgentWorkspaceKnobs()).sort()).toEqual(
       CTS_PATCH.map(({ knob_id }) => knob_id).sort(),
     )
-    expect(readAgentWorkspaceParameterValues({ parameters: CTS_PARAMETERS }, {})).toEqual(
+    expect(readAgentWorkspaceParameterValues(CTS_PARAMETERS, {})).toEqual(
       Object.fromEntries(CTS_PATCH.map(({ knob_id, value }) => [knob_id, value])),
     )
     expect(deriveAgentWorkspaceParameterUpdates(CTS_PATCH)).toEqual({
@@ -346,12 +349,10 @@ describe('catalog-driven Agent Workspace parameter mapping', () => {
     expect(
       readAgentWorkspaceParameterValues(
         {
-          parameters: {
-            'cts.wirelength_iterations': '3',
-            'cts.slew_steps': '10',
-            'cts.cap_steps': '10',
-            'cts.enable_analytical_htree': 1,
-          },
+          'cts.wirelength_iterations': '3',
+          'cts.slew_steps': '10',
+          'cts.cap_steps': '10',
+          'cts.enable_analytical_htree': 1,
         },
         {},
       ),
@@ -449,6 +450,66 @@ describe('catalog-driven Agent Workspace parameter mapping', () => {
     })
   })
 
+  it('keeps independent step values when two knobs bind the same parameter', () => {
+    rememberWorkspaceParameterCatalog({
+      parameterCatalog: [
+        {
+          id: 'place.timing_sizing_action',
+          knob_id: 'place.sizing_action',
+          type: 'str',
+          appliesTo: 'placement',
+        },
+        {
+          id: 'place.timing_sizing_action',
+          knob_id: 'diff_opt.sizing_action',
+          type: 'str',
+          appliesTo: 'diff_opt',
+        },
+      ],
+    })
+    const patch = [
+      { knob_id: 'place.sizing_action', value: 'up' },
+      { knob_id: 'diff_opt.sizing_action', value: 'down' },
+    ]
+    expect(deriveAgentWorkspaceParameterUpdates(patch)?.workspace_parameters).toEqual({
+      'placement:place.timing_sizing_action': 'up',
+      'diff_opt:place.timing_sizing_action': 'down',
+    })
+    expect(
+      readAgentWorkspaceParameterValues(
+        {},
+        {
+          placement: { 'place.timing_sizing_action': 'up' },
+          diff_opt: { 'place.timing_sizing_action': 'down' },
+        },
+      ),
+    ).toEqual(Object.fromEntries(patch.map((item) => [item.knob_id, item.value])))
+  })
+
+  it('addresses the same knob independently on two ECC steps', () => {
+    rememberWorkspaceParameterCatalog({
+      parameterCatalog: [
+        {
+          id: 'place.timing_sizing_action',
+          knob_id: 'place.sizing_action',
+          type: 'str',
+          appliesTo: 'placement, diff_opt',
+        },
+      ],
+    })
+    const patch = [
+      { knob_id: 'place.sizing_action', step: 'placement', value: 'up' },
+      { knob_id: 'place.sizing_action', step: 'diff_opt', value: 'down' },
+    ]
+    expect(deriveAgentWorkspaceParameterUpdates(patch)?.workspace_parameters).toEqual({
+      'placement:place.timing_sizing_action': 'up',
+      'diff_opt:place.timing_sizing_action': 'down',
+    })
+    expect(
+      deriveAgentWorkspaceParameterUpdates([{ ...patch[0]!, step: 'routing' }]),
+    ).toBeNull()
+  })
+
   it('rejects conflicting canonical and legacy values for one parameter', () => {
     rememberWorkspaceParameterCatalog(CATALOG_DISCOVERY)
 
@@ -471,7 +532,7 @@ describe('catalog-driven Agent Workspace parameter mapping', () => {
     ).toEqual({
       workspace_parameters: {
         'floorplan.core_util': 0.7,
-        'place.routability_opt': 1,
+        'placement:place.routability_opt_flag': 1,
       },
       step_configurations: [],
     })
@@ -493,11 +554,9 @@ describe('catalog-driven Agent Workspace parameter mapping', () => {
 
     const values = readAgentWorkspaceParameterValues(
       {
-        parameters: {
-          'design.frequency_mhz': 120,
-          'floorplan.core_util': 0.55,
-          'place.routability_opt': 1,
-        },
+        'design.frequency_mhz': 120,
+        'floorplan.core_util': 0.55,
+        'placement:place.routability_opt_flag': 1,
       },
       {},
     )

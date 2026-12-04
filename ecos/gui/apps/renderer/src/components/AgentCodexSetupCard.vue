@@ -388,7 +388,7 @@ const showInstall = computed(
   height: 100%;
   border-radius: inherit;
   background: var(--accent-color);
-  transition: width 160ms ease;
+  transition: width var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .codex-setup__progress-text {

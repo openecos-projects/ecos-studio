@@ -115,7 +115,7 @@ export function parseEngineeringSnapshotJson(
 }
 
 /**
- * Snapshot v4/v6/v7 reader: a tolerant reader for field-level evolution (unknown
+ * Engineering Snapshot reader: a tolerant reader for field-level evolution (unknown
  * fields are ignored per ADR-0005) that fails closed on the envelope,
  * container, version, identity, and artifact-reference invariants the ECC
  * producer guarantees. Section payloads degrade independently so a malformed
@@ -124,6 +124,7 @@ export function parseEngineeringSnapshotJson(
 export function validateEngineeringSnapshot(
   value: unknown,
   expectedWorkspaceId?: string,
+  expectedVersion: 6 | 7 = ENGINEERING_SNAPSHOT_SCHEMA_VERSION,
 ): EngineeringSnapshotValidationResult {
   if (!record(value)) {
     return { ok: false, issue: invalidIssue() }
@@ -134,11 +135,7 @@ export function validateEngineeringSnapshot(
   ) {
     return { ok: false, issue: invalidIssue() }
   }
-  if (
-    value.schemaVersion !== 4 &&
-    value.schemaVersion !== 6 &&
-    value.schemaVersion !== ENGINEERING_SNAPSHOT_SCHEMA_VERSION
-  ) {
+  if (value.schemaVersion !== expectedVersion) {
     return {
       ok: false,
       issue: {
@@ -698,10 +695,18 @@ function normalizeArtifacts(
 }
 
 function safeRelativePath(value: unknown): boolean {
-  if (!nonEmptyString(value) || value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)) {
+  if (
+    !nonEmptyString(value) ||
+    value.includes('\0') ||
+    /^(?:[/\\]|[A-Za-z]:)/.test(value)
+  ) {
     return false
   }
-  return !value.replace(/\\/g, '/').split('/').includes('..')
+  const segments = value.split(/[/\\]/)
+  return (
+    !segments.includes('..') &&
+    segments.some((segment) => segment !== '' && segment !== '.')
+  )
 }
 
 function record(value: unknown): value is Record<string, unknown> {

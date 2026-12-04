@@ -11,6 +11,29 @@
         <slot name="tab-actions" />
       </template>
     </AgentChatTabStrip>
+    <p class="composer-sr-status" role="status" aria-live="polite">
+      {{ statusLabel }}
+    </p>
+    <Transition name="motion-pop">
+      <div
+        v-if="currentOptimizationEpisode && optimizationStatusLabel"
+        class="agent-optimization-status"
+        :data-state="currentOptimizationEpisode.state"
+      >
+        <i
+          :class="
+            optimizationBusy
+              ? 'ri-loader-4-line agent-optimization-status__spinner'
+              : 'ri-sparkling-2-line'
+          "
+          aria-hidden="true"
+        ></i>
+        <div class="agent-optimization-status__copy">
+          <strong>{{ optimizationStatusLabel }}</strong>
+          <span v-if="optimizationStatusDetail">{{ optimizationStatusDetail }}</span>
+        </div>
+      </div>
+    </Transition>
     <div
       ref="scrollContainerRef"
       class="custom-scrollbar agent-chat__scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3"
@@ -103,8 +126,14 @@
                 <MessageItem
                   v-else-if="isVisibleResponse(msg)"
                   :message="msg"
+                  :can-retry-quick-start="
+                    shell === 'home' &&
+                    !isRunning &&
+                    messages[messages.length - 1]?.id === msg.id
+                  "
                   @img-load="onImageLoad"
                   @optimization-control="handleOptimizationControl"
+                  @retry-quick-start="retryQuickStart"
                   class="message-item w-full max-w-full min-w-0"
                 />
                 <AgentSessionContractPanels
@@ -190,9 +219,6 @@
           <span>Undo selection</span>
         </button>
       </div>
-      <p class="composer-sr-status" role="status" aria-live="polite">
-        {{ statusLabel }}
-      </p>
       <div v-if="queuedMessage" class="queue-row">
         <i class="ri-time-line" aria-hidden="true"></i>
         <span class="truncate">{{ queuedMessage }}</span>
@@ -461,6 +487,7 @@ const agentSessionId = computed({
 })
 const {
   activeOptimizationEpisode,
+  currentOptimizationEpisode,
   cancelTabClose,
   closeChatTab,
   handleOptimizationControl,
@@ -695,6 +722,50 @@ const contractPanelBind = computed(() => ({
 }))
 
 const episodeLocked = computed(() => Boolean(activeOptimizationEpisode.value))
+const optimizationBusy = computed(() =>
+  ['starting', 'calibrating', 'running', 'stopping'].includes(
+    currentOptimizationEpisode.value?.state ?? '',
+  ),
+)
+const optimizationStatusLabel = computed(() => {
+  const episode = currentOptimizationEpisode.value
+  if (!episode) return ''
+  const labels = {
+    starting: 'Starting optimization',
+    calibrating: 'Calibrating optimization',
+    running: 'Optimizing',
+    paused: 'Optimization paused',
+    stopping: 'Stopping optimization',
+    interrupted: 'Optimization interrupted',
+    needs_attention: 'Optimization needs attention',
+    completed: '',
+    stopped:
+      episode.optimization.rejection_reason === 'budget_exhausted'
+        ? ''
+        : 'Optimization stopped',
+    failed: 'Optimization failed',
+  }
+  return labels[episode.state]
+})
+const optimizationStatusDetail = computed(() => {
+  const episode = currentOptimizationEpisode.value
+  if (!episode || (episode.state !== 'running' && episode.state !== 'calibrating'))
+    return ''
+  if (episode.state === 'calibrating') {
+    const { calibration_completed, calibration_required } = episode.optimization
+    return calibration_required
+      ? `${calibration_completed ?? 0} of ${calibration_required} baseline replays complete`
+      : 'Replaying the baseline'
+  }
+  const { inFlightCount, rounds } = episode
+  const activity =
+    inFlightCount > 0
+      ? `${inFlightCount} ${inFlightCount === 1 ? 'candidate' : 'candidates'} running`
+      : 'Evaluating the next candidate'
+  if (!rounds?.length) return activity
+  const completed = rounds.filter((round) => round.outcome).length
+  return `${activity} · ${completed} finished`
+})
 const isRunning = computed(
   () =>
     isAgentRequestPending.value ||
@@ -779,12 +850,13 @@ const canSubmit = computed(
 const composerPlaceholder = computed(() => {
   if (isAgentConnecting.value) return 'Connecting…'
   if (!agentSessionId.value) return 'Unavailable'
-  if (episodeLocked.value) return 'Optimization in progress'
+  if (episodeLocked.value) return optimizationStatusLabel.value
   if (pendingInteraction.value) return 'Ask anything or reply…'
   if (isRunning.value) return 'Add a follow-up…'
   return 'Ask anything…'
 })
 const statusLabel = computed(() => {
+  if (episodeLocked.value) return optimizationStatusLabel.value
   if (isAgentConnecting.value) return 'Connecting'
   if (queuedMessage.value) return 'Agent is working, 1 message queued'
   if (isRunning.value) return isInterruptPending.value ? 'Stopping' : 'Agent is working'
@@ -839,10 +911,29 @@ let postCreateFlowRunning = false
 onMounted(() => {
   void refreshProfiles()
   void connectAgent().then(() => {
+    consumePendingWorkspacePrompt()
     void maybeRunPostCreateFlow()
     void flushPendingGuiActionForActiveTab()
   })
 })
+
+function consumePendingWorkspacePrompt(): void {
+  if (props.shell !== 'workspace') return
+  const handoff = agentShell.takePendingWorkspacePrompt()
+  if (!handoff) return
+  if (handoff.autoSend === true) {
+    void sendAgentMessage(handoff.prompt)
+    return
+  }
+  activeUi.value.inputValue = handoff.prompt
+}
+
+watch(
+  () => agentShell.pendingWorkspacePrompt,
+  (handoff) => {
+    if (handoff) consumePendingWorkspacePrompt()
+  },
+)
 
 watch(
   () => agentShell.pendingPostCreateFlow,
@@ -1813,11 +1904,12 @@ async function sendAgentMessage(message: string, addToHistory = true): Promise<v
   const sessionId = agentSessionId.value
   if (!agent || !sessionId || isAgentRequestPending.value) return
 
+  const ownerUi = sessionUi(sessionId)
   if (addToHistory && message) messageStore.addMessage(message)
-  activeUi.value.undoInteraction = undefined
+  ownerUi.undoInteraction = undefined
   inputValue.value = ''
   resetInputHistory()
-  isAgentRequestPending.value = true
+  ownerUi.isRequestPending = true
   try {
     await agent.sendMessage({
       message,
@@ -1825,10 +1917,12 @@ async function sendAgentMessage(message: string, addToHistory = true): Promise<v
       sessionId,
     })
   } catch (error) {
-    messageStore.addAssistantMessage(agentErrorMessage(error), 'error')
+    if (agentShell.tabs.some((tab) => tab.id === sessionId)) {
+      messageStore.addAssistantMessage(agentErrorMessage(error), 'error', sessionId)
+    }
   } finally {
-    isAgentRequestPending.value = false
-    messageStore.finishStreamingMessages()
+    ownerUi.isRequestPending = false
+    messageStore.finishStreamingMessages(sessionId)
   }
 }
 
@@ -2004,6 +2098,13 @@ function sendSuggestion(suggestion: { label: string; value: string }): void {
   void sendAgentMessage(suggestion.value, false)
 }
 
+function retryQuickStart(): void {
+  const sessionId = agentSessionId.value
+  if (sessionId && props.shell === 'home' && !isRunning.value) {
+    void startQuickStart(sessionId)
+  }
+}
+
 async function startQuickStart(sessionId: string): Promise<void> {
   if (!quickStartRunner || !isActiveGuiOwner(sessionId)) return
   const ownerUi = sessionUi(sessionId)
@@ -2030,7 +2131,7 @@ async function startQuickStart(sessionId: string): Promise<void> {
       (event) => {
         if (!sessionId) return
         if (event.status === 'running' && event.stepId === 'preflight') {
-          appendNarration('我先检查 GCD 示例、ICS55 PDK 和 MPC 资源。')
+          appendNarration('我先检查 GCD 示例、ICS55 PDK、MPC Frame 和运行所需的工具。')
         }
         const now = Date.now()
         const output = event.output as { state?: string } | undefined
@@ -2899,9 +3000,9 @@ const handleKeyDown = (e: KeyboardEvent) => {
   text-align: left;
   cursor: pointer;
   transition:
-    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .empty-suggestion:hover,
@@ -2954,6 +3055,48 @@ const handleKeyDown = (e: KeyboardEvent) => {
   flex: 1 1 auto;
   padding-bottom: var(--interaction-overlay-height, 0px);
   scroll-padding-bottom: var(--interaction-overlay-height, 0px);
+}
+
+.agent-optimization-status {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.agent-optimization-status:is(
+  [data-state='starting'],
+  [data-state='calibrating'],
+  [data-state='running'],
+  [data-state='stopping']
+) {
+  background: var(--info-bg);
+}
+
+.agent-optimization-status > i {
+  color: var(--info-color);
+}
+
+.agent-optimization-status__copy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.75rem;
+}
+
+.agent-optimization-status__copy span {
+  color: var(--text-secondary);
+  font-size: 0.6875rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-optimization-status__spinner {
+    animation: motion-spin var(--motion-spin-duration) linear infinite;
+  }
 }
 
 .composer-footer {
@@ -3045,7 +3188,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 .interaction-dock__summary-chevron {
   color: var(--text-secondary);
   font-size: 1.125rem;
-  transition: transform 160ms ease-out;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .interaction-dock[open] .interaction-dock__summary {
@@ -3121,8 +3264,8 @@ const handleKeyDown = (e: KeyboardEvent) => {
   background: color-mix(in srgb, var(--bg-primary) 94%, var(--bg-secondary));
   box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 6%, transparent);
   transition:
-    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .composer-shell:focus-within {
@@ -3178,8 +3321,8 @@ const handleKeyDown = (e: KeyboardEvent) => {
   font-size: 0.875rem;
   cursor: pointer;
   transition:
-    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .stop-btn:hover:not(:disabled) {
@@ -3246,9 +3389,9 @@ const handleKeyDown = (e: KeyboardEvent) => {
   font-size: 0.9375rem;
   cursor: not-allowed;
   transition:
-    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .send-btn:hover:not(:disabled) {

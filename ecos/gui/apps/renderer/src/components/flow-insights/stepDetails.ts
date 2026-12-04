@@ -1,3 +1,6 @@
+export const LVS_STEP_PATH = 'feature/lvs.step.json'
+export const ANTENNA_STEP_PATH = 'feature/antenna_check.step.json'
+
 const HIDDEN_FIELDS = new Set(['run', 'constraints'])
 const ACRONYMS = new Set([
   'def',

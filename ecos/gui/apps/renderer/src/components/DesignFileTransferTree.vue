@@ -22,7 +22,7 @@
   <button
     v-else
     type="button"
-    class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors duration-200"
+    class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors"
     :class="
       selectedPaths.includes(node.path)
         ? 'border border-(--accent-color)/30 bg-(--accent-color)/10'

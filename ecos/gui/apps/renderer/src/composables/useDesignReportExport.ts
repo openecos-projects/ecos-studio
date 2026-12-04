@@ -4,9 +4,9 @@ import {
   extractDesignReportData,
   generateDesignReport,
   joinLocalPath,
+  normalizeLocalPath,
   parsePowerRpt,
   parseQorSummaryRpt,
-  projectManagementWorkspaceStepAnalysisSpecs,
   type DesignReportData,
   type DesignReportExportOptions,
   type DesignReportFormat,
@@ -26,6 +26,7 @@ import {
   writeProjectTextFile,
 } from '@/utils/projectFiles'
 import { parseDrcStatisCsv } from '@/components/flow-insights/flowInsightsData'
+import { parsePowerSummary } from '@/components/flow-insights/powerSummary'
 
 interface WorkspaceProject {
   path?: string
@@ -203,17 +204,7 @@ export function useDesignReportExport({
         /* ignore */
       }
 
-      // 2. Query workspace resource index
-      let resourceIndex: WorkspaceResourceIndex | null = null
-      if (!isBackend) {
-        try {
-          resourceIndex = await getWorkspaceResourceIndexApi()
-        } catch {
-          /* ignore if index API fails */
-        }
-      }
-
-      // 3. Backend configuration comes from ECC; frontend keeps its file resources.
+      // Backend configuration comes from ECC; frontend keeps its file resources.
       let flow: Record<string, unknown> | null = null
       let parameters: Record<string, unknown> | null = null
       let projectMetadata: Record<string, unknown> | null = null
@@ -231,6 +222,10 @@ export function useDesignReportExport({
         } catch {}
       }
 
+      const resourceIndex: WorkspaceResourceIndex | null = runtimeSnapshot
+        ? null
+        : await getWorkspaceResourceIndexApi().catch(() => null)
+
       if (runtimeSnapshot) {
         flow = runtimeSnapshot.flow
         parameters = runtimeSnapshot.parameters
@@ -238,7 +233,7 @@ export function useDesignReportExport({
 
       if (isBackend && !runtimeSnapshot) {
         flow = await readWorkspaceJson('home/flow.json')
-        parameters = await readWorkspaceJson('home/parameters.json')
+        parameters = await readWorkspaceParametersResourceApi().catch(() => null)
         projectMetadata =
           (await readWorkspaceJson('home/pdk.json')) ||
           (await readWorkspaceJson('config/pdk.json')) ||
@@ -280,11 +275,79 @@ export function useDesignReportExport({
         currentProject.value?.name ||
         'gcd'
 
-      // v6 snapshots carry no inlined analysis payloads; backend workspaces use
-      // the same bounded artifact-path scanning as frontend workspaces below.
       const stepMetrics: Record<string, unknown> = {}
       const stepSummaries: Record<string, unknown> = {}
       const stepHotspots: Record<string, unknown> = {}
+      let staTimingIssues: Record<string, unknown> | null = null
+
+      if (isBackend) {
+        const artifacts =
+          runtimeSnapshot?.engineeringSnapshot?.artifacts ??
+          (resourceIndex &&
+          normalizeLocalPath(resourceIndex.root) === normalizeLocalPath(workspacePath)
+            ? resourceIndex.engineeringArtifacts
+            : undefined) ??
+          []
+        for (const entry of artifacts) {
+          if (entry.availability !== 'available') continue
+          const step = canonicalizeStageName(entry.stepId)
+          const bucket =
+            entry.kind === 'qor_metrics'
+              ? stepMetrics
+              : entry.kind === 'qor_summary'
+                ? stepSummaries
+                : entry.kind === 'qor_hotspots'
+                  ? stepHotspots
+                  : null
+          if (bucket) {
+            const report = await readWorkspaceJson(entry.reference)
+            if (report) bucket[step] = { ...report, ...(bucket[step] as object) }
+          } else if (entry.kind === 'power_report') {
+            const report = await readWorkspaceText(entry.reference)
+            if (report) {
+              const parsed = Object.fromEntries(
+                Object.entries(parsePowerRpt(report)).filter(
+                  ([, value]) => value !== null,
+                ),
+              )
+              stepMetrics[step] = {
+                ...parsed,
+                ...(stepMetrics[step] as object),
+              }
+            }
+          } else if (entry.kind === 'power_summary') {
+            const summary = parsePowerSummary(await readWorkspaceJson(entry.reference))
+            if (summary) {
+              stepMetrics[step] = {
+                ...(stepMetrics[step] as object),
+                internal_power: summary.internalUw / 1000,
+                switching_power: summary.switchingUw / 1000,
+                dynamic_power: summary.dynamicUw / 1000,
+                leakage_power: summary.leakageUw / 1000,
+                total_power: (summary.dynamicUw + summary.leakageUw) / 1000,
+                power_unit: 'mW',
+              }
+            }
+          } else if (entry.kind === 'sta_timing_issues') {
+            staTimingIssues = await readWorkspaceJson(entry.reference)
+          } else if (entry.kind === 'timing_summary' || entry.kind === 'timing_paths') {
+            const report = await readWorkspaceJson(entry.reference)
+            if (report) {
+              const data = (stepMetrics[step] ?? {}) as Record<string, unknown>
+              const corner = entry.name.split('/').slice(0, -1).join('/')
+              if (corner) {
+                const corners = (data.corners ?? {}) as Record<string, object>
+                stepMetrics[step] = {
+                  ...data,
+                  corners: { ...corners, [corner]: { ...corners[corner], ...report } },
+                }
+              } else {
+                stepMetrics[step] = { ...data, ...report }
+              }
+            }
+          }
+        }
+      }
 
       const stepList =
         resourceIndex &&
@@ -296,7 +359,7 @@ export function useDesignReportExport({
             : []
 
       await Promise.all(
-        stepList.map(async (rawStep: unknown) => {
+        (isBackend ? [] : stepList).map(async (rawStep: unknown) => {
           if (!rawStep || typeof rawStep !== 'object') return
           const stepObj = rawStep as Record<string, unknown>
           const stepName = typeof stepObj.name === 'string' ? stepObj.name : ''
@@ -587,40 +650,22 @@ export function useDesignReportExport({
         }),
       )
 
-      // 5. Fallback standard predefined analysis specs
-      await Promise.all(
-        projectManagementWorkspaceStepAnalysisSpecs.map(async (spec) => {
-          if (!stepMetrics[spec.step]) {
-            const m = await readWorkspaceJson(spec.metricsPath)
-            if (m) stepMetrics[spec.step] = m
-          }
-          if (!stepSummaries[spec.step]) {
-            const s = await readWorkspaceJson(spec.summaryPath)
-            if (s) stepSummaries[spec.step] = s
-          }
-          if (!stepHotspots[spec.step]) {
-            const h = await readWorkspaceJson(spec.hotspotsPath)
-            if (h) stepHotspots[spec.step] = h
-          }
-        }),
-      )
-
-      // 6. STA timing issues
-      const staTimingReference = runtimeSnapshot?.engineeringSnapshot?.artifacts.find(
-        (artifact) => artifact.kind === 'sta_timing_issues',
-      )?.reference
-      const staTimingIssues = await readWorkspaceJson(
-        staTimingReference ?? 'sta_ecc/analysis/sta_timing_issues.json',
-      )
+      const sta = stepList.find((entry: { name?: string }) => entry?.name === 'sta')
+      if (!isBackend && typeof sta?.directory === 'string') {
+        staTimingIssues = await readWorkspaceJson(
+          `${sta.directory}/analysis/sta_timing_issues.json`,
+        )
+      }
 
       if (unmounted || generation !== loadGeneration) return
 
       const extracted = extractDesignReportData({
         workspacePath,
         workspaceName: currentProject.value?.name,
-        designName: resourceIndex?.design || currentProject.value?.topModule,
+        designName:
+          (!isBackend && resourceIndex?.design) || currentProject.value?.topModule,
         topModule,
-        pdk: resourceIndex?.pdk || currentProject.value?.pdk,
+        pdk: (!isBackend && resourceIndex?.pdk) || currentProject.value?.pdk,
         frequencyTarget: currentProject.value?.frequencyTarget,
         parameters,
         flow,

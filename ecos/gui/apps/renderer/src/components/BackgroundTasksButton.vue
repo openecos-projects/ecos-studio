@@ -11,15 +11,17 @@
       @click.stop="toggle"
     >
       <i class="ri-progress-3-line" aria-hidden="true"></i>
-      <span
-        v-if="taskCount || attentionCount"
-        class="background-tasks-badge"
-        aria-hidden="true"
-      >
-        {{ taskCount ? (taskCount > 99 ? '99+' : taskCount) : '!' }}
-      </span>
+      <Transition name="motion-icon">
+        <span
+          v-if="taskCount || attentionCount"
+          class="background-tasks-badge motion-tabular"
+          aria-hidden="true"
+        >
+          {{ taskCount ? (taskCount > 99 ? '99+' : taskCount) : '!' }}
+        </span>
+      </Transition>
     </button>
-    <Transition name="background-tasks-popover">
+    <Transition name="motion-pop">
       <section
         v-if="open"
         class="background-tasks-popover"
@@ -30,7 +32,10 @@
           <strong>Background Tasks</strong>
           <span role="status" aria-live="polite">{{ taskCount }} active</span>
         </header>
-        <div v-if="taskCount || attentionCount" class="background-tasks-list">
+        <div
+          v-if="taskCount || attentionCount || episodeTasks.length"
+          class="background-tasks-list"
+        >
           <article
             v-for="episode in episodeTasks"
             :key="`optimization:${episode.episodeId}`"
@@ -47,13 +52,40 @@
               </span>
               <span class="background-task-copy">
                 <strong>{{ taskLabel(episode.parentWorkspaceDirectory) }}</strong>
-                <span>Agent optimization · {{ episodeProgress(episode) }}</span>
+                <span
+                  >Agent optimization ·
+                  {{
+                    episode.cleanupState === 'available'
+                      ? 'Candidate files'
+                      : episodeProgress(episode)
+                  }}</span
+                >
               </span>
               <span class="background-task-meta">
                 <span>{{ episodeStateLabel(episode.state) }}</span>
-                <time>{{ elapsedLabel(episode.startedAt) }}</time>
+                <time>{{ episodeElapsedLabel(episode) }}</time>
               </span>
             </button>
+            <AgentCandidateResult
+              v-if="episode.bestCandidate || episode.state === 'completed'"
+              :episode="episode"
+              class="background-task-cleanup"
+              @open-workspace="openSavedCandidate"
+            />
+            <AgentEpisodeDiagnostics
+              v-if="
+                episode.state === 'failed' ||
+                episode.state === 'needs_attention' ||
+                (episode.state === 'stopped' && episode.optimization.rejection_reason)
+              "
+              :episode="episode"
+              class="background-task-cleanup"
+            />
+            <AgentCandidateCleanup
+              v-if="episode.cleanupState === 'available'"
+              :episode-id="episode.episodeId"
+              class="background-task-cleanup"
+            />
           </article>
 
           <article
@@ -72,9 +104,7 @@
               </span>
               <span class="background-task-copy">
                 <strong>{{ taskLabel(operation.workspaceDirectory) }}</strong>
-                <span>{{
-                  operation.currentStep || operation.step || 'Preparing Flow'
-                }}</span>
+                <span>{{ operationStepLabel(operation) || 'Preparing Flow' }}</span>
               </span>
               <span class="background-task-meta">
                 <span>{{
@@ -132,6 +162,16 @@
                 <span>{{ creation.stage || 'Invalid journal' }}</span>
               </span>
             </div>
+            <button
+              v-if="creation.status === 'unfinished'"
+              type="button"
+              class="background-task-retry"
+              title="Discard creation record"
+              :disabled="discardingCreation"
+              @click="openDiscardCreation(creation)"
+            >
+              Discard record
+            </button>
           </article>
 
           <article
@@ -180,20 +220,42 @@
         <div v-else class="background-tasks-empty">No background tasks</div>
       </section>
     </Transition>
+    <dialog
+      ref="discardDialog"
+      class="background-task-discard-dialog"
+      :aria-labelledby="discardTitleId"
+      :aria-describedby="discardDetailId"
+      @close="confirmDiscardCreation"
+    >
+      <h2 :id="discardTitleId">Discard this creation record?</h2>
+      <p :id="discardDetailId">
+        This clears the recovery record for <strong>{{ discardTargetLabel }}</strong>
+        and removes any registrations made by this attempt. Workspace files are kept.
+      </p>
+      <form method="dialog" class="background-task-discard-actions">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="discard">Discard record</button>
+      </form>
+    </dialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import { operationStepLabel } from '@/utils/operationStepLabel'
 import type {
   DesktopAgentOptimizationEpisodeState,
   DesktopAgentOptimizationEpisodeSummary,
+  DesktopAgentRetainedWorkspace,
   EccBackgroundOperation,
   EccBackgroundWorkspaceCreation,
   EccRuntimeOperationState,
 } from '@ecos-studio/shared'
 import { storeToRefs } from 'pinia'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import AgentCandidateCleanup from '@/components/AgentCandidateCleanup.vue'
+import AgentCandidateResult from '@/components/AgentCandidateResult.vue'
+import AgentEpisodeDiagnostics from '@/components/AgentEpisodeDiagnostics.vue'
 import { backgroundTaskIdentityLabel } from '@/components/backgroundTaskIdentity'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -206,6 +268,7 @@ import { discoverProjectForWorkspace } from '@/utils/projectManagementRead'
 import {
   resolveProjectRouteContextForWorkspace,
   workspaceRouteQueryFromProjectContext,
+  type ProjectRouteContext,
 } from '@/utils/projectManifestRegistration'
 import { useWorkspaceCreation } from '@/utils/workspaceNavigation'
 
@@ -225,6 +288,15 @@ const trigger = ref<HTMLButtonElement | null>(null)
 const now = ref(Date.now())
 let clock: ReturnType<typeof setInterval> | null = null
 const retryingHandle = ref('')
+const discardDialog = ref<HTMLDialogElement | null>(null)
+const discardTitleId = useId()
+const discardDetailId = useId()
+const discardTarget = ref<PresentedCreation | null>(null)
+const discardingCreation = ref(false)
+const discardTargetLabel = computed(() => {
+  const creation = discardTarget.value
+  return creation ? taskLabel(creation.targetDirectory, creation.projectRoot) : ''
+})
 const topbarOverlayEvent = 'ecos-topbar-overlay-open'
 const openAgentProgressEvent = 'ecos-open-agent-progress'
 const designOwners = ref<Record<string, string>>({})
@@ -261,15 +333,30 @@ const creationTasks = computed<PresentedCreation[]>(() => {
     },
   ]
 })
-const episodeTasks = computed(() =>
-  episodes.value.filter(
-    (episode) => !['completed', 'failed', 'stopped'].includes(episode.state),
-  ),
+const terminalEpisodeStates = new Set<DesktopAgentOptimizationEpisodeState>([
+  'completed',
+  'failed',
+  'stopped',
+])
+const activeEpisodeTasks = computed(() =>
+  episodes.value.filter((episode) => !terminalEpisodeStates.has(episode.state)),
 )
+const episodeTasks = computed(() => [
+  ...activeEpisodeTasks.value,
+  ...episodes.value.filter(
+    (episode) =>
+      terminalEpisodeStates.has(episode.state) &&
+      episode.cleanupState !== 'completed' &&
+      (episode.state !== 'stopped' ||
+        episode.cleanupState === 'available' ||
+        episode.bestCandidate ||
+        episode.optimization.rejection_reason),
+  ),
+])
 const taskCount = computed(
   () =>
     operations.value.length +
-    episodeTasks.value.filter(
+    activeEpisodeTasks.value.filter(
       (episode) => !['interrupted', 'needs_attention'].includes(episode.state),
     ).length +
     creationTasks.value.filter((creation) => creation.status === 'active').length,
@@ -277,7 +364,7 @@ const taskCount = computed(
 const attentionCount = computed(
   () =>
     finalizations.value.length +
-    episodeTasks.value.filter((episode) =>
+    activeEpisodeTasks.value.filter((episode) =>
       ['interrupted', 'needs_attention'].includes(episode.state),
     ).length +
     creationTasks.value.filter((creation) => creation.status !== 'active').length,
@@ -349,7 +436,11 @@ function openAgentProgress(episode: DesktopAgentOptimizationEpisodeSummary): voi
   } else {
     agentShell.activateTab(episode.agentSessionId)
   }
-  messageStore.upsertOptimizationProjection(episode.agentSessionId, episode.optimization)
+  messageStore.upsertOptimizationProjection(
+    episode.agentSessionId,
+    episode.optimization,
+    episode.rounds,
+  )
   agentShell.openHomeAgent()
   agentShell.openWorkspaceAgent()
   open.value = false
@@ -374,11 +465,19 @@ function episodeStateLabel(state: DesktopAgentOptimizationEpisodeState): string 
   return `${state.charAt(0).toUpperCase()}${state.slice(1).replace(/_/g, ' ')}`
 }
 
-async function openWorkspace(workspacePath: string): Promise<void> {
+function openSavedCandidate(workspace: DesktopAgentRetainedWorkspace) {
+  open.value = false
+  return openWorkspace(workspace.directory, { projectRoot: workspace.projectRoot })
+}
+
+async function openWorkspace(
+  workspacePath: string,
+  projectContext?: ProjectRouteContext,
+): Promise<void> {
   const normalizedPath = normalizePath(workspacePath)
   const originWorkspacePath = normalizePath(currentProject.value?.path ?? '')
   if (originWorkspacePath === normalizedPath) {
-    await navigateToWorkspace(normalizedPath)
+    await navigateToWorkspace(normalizedPath, projectContext)
     return
   }
   const workspaceName = taskLabel(normalizedPath)
@@ -390,12 +489,13 @@ async function openWorkspace(workspacePath: string): Promise<void> {
       lastOpened: new Date(),
     },
     {
+      projectContext,
       shouldActivate: () =>
         normalizePath(currentProject.value?.path ?? '') === originWorkspacePath,
     },
   )
   if (success && normalizePath(currentProject.value?.path ?? '') === normalizedPath) {
-    await navigateToWorkspace(normalizedPath)
+    await navigateToWorkspace(normalizedPath, projectContext)
     return
   }
   if (
@@ -410,8 +510,12 @@ async function openWorkspace(workspacePath: string): Promise<void> {
   }
 }
 
-async function navigateToWorkspace(workspacePath: string): Promise<void> {
-  const projectContext = await resolveProjectRouteContextForWorkspace(workspacePath)
+async function navigateToWorkspace(
+  workspacePath: string,
+  context?: ProjectRouteContext,
+): Promise<void> {
+  const projectContext =
+    context ?? (await resolveProjectRouteContextForWorkspace(workspacePath))
   await router.push({
     path: '/workspace/home',
     query: workspaceRouteQueryFromProjectContext(workspacePath, projectContext),
@@ -454,6 +558,34 @@ async function retrySnapshot(workspaceHandle: string): Promise<void> {
     })
   } finally {
     retryingHandle.value = ''
+  }
+}
+
+function openDiscardCreation(creation: PresentedCreation): void {
+  discardTarget.value = creation
+  discardDialog.value?.showModal()
+}
+
+async function confirmDiscardCreation(): Promise<void> {
+  const dialog = discardDialog.value
+  const creation = discardTarget.value
+  if (!dialog || !creation) return
+  const confirmed = dialog.returnValue === 'discard'
+  dialog.returnValue = ''
+  discardTarget.value = null
+  if (!confirmed) return
+
+  discardingCreation.value = true
+  try {
+    await store.abandonCreation(creation.creationId)
+  } catch (error) {
+    showToast({
+      severity: 'error',
+      summary: 'Could not discard creation record',
+      detail: error instanceof Error ? error.message : String(error),
+    })
+  } finally {
+    discardingCreation.value = false
   }
 }
 
@@ -504,9 +636,16 @@ function stateLabel(state: EccRuntimeOperationState): string {
   return state === 'queued' ? 'Queued' : 'Running'
 }
 
-function elapsedLabel(timestamp: number): string {
+function episodeElapsedLabel(episode: DesktopAgentOptimizationEpisodeSummary): string {
+  const end = terminalEpisodeStates.has(episode.state)
+    ? (episode.finishedAt ?? episode.updatedAt)
+    : now.value
+  return elapsedLabel(episode.startedAt, end)
+}
+
+function elapsedLabel(timestamp: number, end = now.value): string {
   const startedAt = timestamp < 1_000_000_000_000 ? timestamp * 1000 : timestamp
-  const seconds = Math.max(0, Math.floor((now.value - startedAt) / 1000))
+  const seconds = Math.max(0, Math.floor((end - startedAt) / 1000))
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`
@@ -519,6 +658,7 @@ function closeFromDocument(event: MouseEvent): void {
 
 function closeFromKeyboard(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || !open.value) return
+  if (event.target instanceof Element && event.target.closest('dialog:modal')) return
   open.value = false
   trigger.value?.focus()
 }

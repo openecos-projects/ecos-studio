@@ -7,11 +7,11 @@ two or more times in isolated copies of the workspace, then freezes the
 cross-replay noise profile into ``<workspace>/.agent/optimization/
 noise-epsilon.v1.json`` where the episode runtime loads it.
 
-Replays inherit the workspace's current parameters. Each replay caches its ECC
-flow artifacts behind a fingerprint manifest (ECC revision, PDK, workspace
-inputs, observation-code hash): cached replays are reused unchanged while the
-inputs match, re-parsed in place when only the observation code changed, and
-calibration refuses to run when the toolchain or workspace inputs drifted.
+Replays inherit the workspace's current parameters. Each replay saves a terminal
+observation and fingerprint before releasing its Workspace. Coverage analysis
+also retains the first planning context for designs in the state-rule scope. Matching observations
+are reused, and a parser change triggers a fresh replay once the raw artifacts
+have been removed. Calibration rejects caches produced by different flow inputs.
 """
 
 from __future__ import annotations
@@ -19,12 +19,15 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
-import shutil
+import logging
 import time
+from uuid import uuid4
 from collections.abc import Callable
 from pathlib import Path
 
 from ecos_agent.hashing import canonical_sha256, file_sha256
+from ecos_agent.optimization.controller_helpers import _write_json_atomic
+from ecos_agent.optimization.ecc.evidence import CANDIDATE_TERMINAL_STATES
 from ecos_agent.optimization.host_transport import _require_host_transport
 from ecos_agent.optimization.observation_contracts import (
     TerminalObservation,
@@ -34,19 +37,24 @@ from ecos_agent.optimization.observations import build_terminal_observation
 from ecos_agent.optimization.runtime import (
     OptimizationRuntimeError,
     WorkspaceParametersError,
+    _design_id,
     _runtime_parameters,
 )
+from ecos_agent.optimization.experiments.frozen_contexts import OPPORTUNITY_CONTEXT_FILE
 from ecos_agent.optimization.experiments.knowledge_treatment_execution import (
     _workspace_flow_succeeded,
 )
 
-_TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
+_TERMINAL_STATES = CANDIDATE_TERMINAL_STATES
 _MIN_REPLAYS = 2
 _PROGRESS_INTERVAL_SECONDS = 30.0
 _CACHE_MANIFEST_SCHEMA = "ecos.replay_cache_manifest.v1"
-#: Fingerprint keys that gate the expensive ECC flow rerun and must fail
-#: closed on drift. ``parser_sha256`` only gates cheap re-parsing.
 _REPLAY_INPUT_KEYS = ("ecc_revision", "origin_sha256", "parameters_sha256", "pdk_sha256")
+_LOGGER = logging.getLogger(__name__)
+
+
+class _ReplayCancellationUnsettledError(OptimizationRuntimeError):
+    """Raised when a cancelled calibration replay does not settle before timeout."""
 
 
 def write_noise_epsilon_artifact(
@@ -64,9 +72,8 @@ def write_noise_epsilon_artifact(
     }
     if metadata:
         payload.update(metadata)
-    artifact_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(artifact_path, payload)
     return payload
 
 
@@ -187,22 +194,20 @@ def _store_replay_cache(
     observation: TerminalObservation,
     fingerprint: dict[str, str],
     provenance: str,
+    workspace: Path | None = None,
 ) -> None:
-    (replay_root / "terminal-observation.v1.json").write_text(
-        observation.model_dump_json(), encoding="utf-8"
+    replay_root.mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(
+        replay_root / "terminal-observation.v1.json", observation.model_dump(mode="json")
     )
-    (replay_root / "replay-cache-manifest.v1.json").write_text(
-        json.dumps(
-            {
-                "schema_version": _CACHE_MANIFEST_SCHEMA,
-                "provenance": provenance,
-                "components": dict(fingerprint),
-            },
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_json_atomic(
+        replay_root / "replay-cache-manifest.v1.json",
+        {
+            "schema_version": _CACHE_MANIFEST_SCHEMA,
+            "provenance": provenance,
+            "components": dict(fingerprint),
+            **({"workspace": str(workspace)} if workspace is not None else {}),
+        },
     )
 
 
@@ -221,6 +226,43 @@ def _require_same_inputs(
         )
 
 
+def _opportunity_design(workspace: Path) -> str | None:
+    from ecos_agent.optimization.knowledge.compiler import load_state_rule_manifest
+
+    design_id = _design_id(workspace)
+    return design_id if design_id in load_state_rule_manifest().scope else None
+
+
+def _store_opportunity_context(
+    replay_root: Path, workspace: Path, index: int, ecc_revision: str
+) -> None:
+    from ecos_agent.optimization.experiments.knowledge_pilot import build_context_bank
+
+    design_id = _opportunity_design(workspace)
+    if design_id is None:
+        return
+    context = build_context_bank(
+        workspace=workspace,
+        design_id=design_id,
+        episode_id=f"opportunity-{design_id}-r{index}",
+        ecc_revision=ecc_revision,
+        # An initial planning turn has no history to compare for trends.
+        trend_noise_epsilon={},
+    )[0]
+    replay_root.mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(replay_root / OPPORTUNITY_CONTEXT_FILE, context)
+
+
+def _can_adopt_replay(workspace: Path) -> bool:
+    if not workspace.is_dir():
+        return False
+    try:
+        return _workspace_flow_succeeded(workspace)
+    except ValueError:
+        # Pre-manifest caches may contain an older flow ledger or an incomplete write.
+        return False
+
+
 def _run_replay(
     workspace: Path,
     replay_root: Path,
@@ -228,22 +270,48 @@ def _run_replay(
     timeout_seconds: float,
     fingerprint: dict[str, str],
     progress: Callable[[str], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> TerminalObservation:
     observation_path = replay_root / "terminal-observation.v1.json"
     manifest = _load_replay_manifest(replay_root)
     replay_workspace = replay_root / "workspace"
     if observation_path.is_file() and manifest is not None:
+        managed = isinstance(manifest.get("workspace"), str)
+        if managed:
+            replay_workspace = Path(manifest["workspace"])
         _require_same_inputs(manifest, fingerprint, index)
-        if manifest["components"].get("parser_sha256") == fingerprint["parser_sha256"]:
-            return TerminalObservation.model_validate_json(observation_path.read_bytes())
-        # Only the observation code moved: the cached ECC artifacts stay
-        # authoritative, so re-parse them instead of paying for a flow rerun.
-        observation = _terminal_observation(replay_workspace)
-        _store_replay_cache(replay_root, observation, fingerprint, "reparsed")
-        if progress is not None:
-            progress("observation code changed; re-parsed the cached flow artifacts")
-        return observation
-    if replay_workspace.is_dir() and _workspace_flow_succeeded(replay_workspace):
+        has_workspace = replay_workspace.is_dir()
+        has_context = (replay_root / OPPORTUNITY_CONTEXT_FILE).is_file()
+        parser_matches = (
+            manifest["components"].get("parser_sha256") == fingerprint["parser_sha256"]
+        )
+        if parser_matches and (
+            has_workspace or has_context or _opportunity_design(workspace) is None
+        ):
+            observation = TerminalObservation.model_validate_json(observation_path.read_bytes())
+            if managed and has_workspace:
+                if not has_context:
+                    _store_opportunity_context(
+                        replay_root, replay_workspace, index, fingerprint["ecc_revision"]
+                    )
+                _release_replay(workspace, _replay_key(workspace, fingerprint, index))
+            return observation
+        if has_workspace:
+            observation = _terminal_observation(replay_workspace)
+            if managed:
+                _store_opportunity_context(
+                    replay_root, replay_workspace, index, fingerprint["ecc_revision"]
+                )
+            _store_replay_cache(
+                replay_root, observation, fingerprint, "reparsed",
+                replay_workspace if managed else None,
+            )
+            if managed:
+                _release_replay(workspace, _replay_key(workspace, fingerprint, index))
+            if progress is not None:
+                progress("observation code changed; re-parsed the cached flow artifacts")
+            return observation
+    if _can_adopt_replay(replay_workspace):
         # Pre-manifest cache from an earlier calibration: adopt the finished
         # flow artifacts, recording that their toolchain provenance is unverified.
         observation = _terminal_observation(replay_workspace)
@@ -251,24 +319,103 @@ def _run_replay(
         if progress is not None:
             progress("re-parsed the finished flow artifacts and adopted the replay cache")
         return observation
-    if not replay_workspace.exists():
-        shutil.copytree(
-            workspace, replay_workspace, ignore=shutil.ignore_patterns(".agent")
+    source_handle = _open_source(workspace)
+    replay_key = _replay_key(workspace, fingerprint, index)
+    settled = True
+    try:
+        opened = _host_call(
+            "workspace.deriveCalibrationReplay",
+            {"workspaceHandle": source_handle, "replayKey": replay_key},
         )
-    opened = _host_call("workspace.open", {"directory": str(replay_workspace)})
+        directory = _execute_replay(opened, index, timeout_seconds, progress, should_stop)
+        observation = _terminal_observation(directory)
+        _store_opportunity_context(replay_root, directory, index, fingerprint["ecc_revision"])
+        _store_replay_cache(replay_root, observation, fingerprint, "produced", directory)
+        return observation
+    except _ReplayCancellationUnsettledError:
+        settled = False
+        raise
+    finally:
+        if settled:
+            _release_replay(workspace, replay_key, source_handle)
+        else:
+            _LOGGER.warning(
+                "Skipping calibration replay %s cleanup because cancellation did not settle",
+                replay_key,
+            )
+
+
+def _replay_key(workspace: Path, fingerprint: dict[str, str], index: int) -> str:
+    return canonical_sha256(
+        {
+            "workspace": str(workspace),
+            "inputs": {key: fingerprint[key] for key in _REPLAY_INPUT_KEYS if key in fingerprint},
+            "replay": index,
+        }
+    ).removeprefix("sha256:")
+
+
+def _open_source(workspace: Path) -> str:
+    source = _host_call("workspace.open", {"directory": str(workspace)})
+    source_handle = source.get("workspaceHandle")
+    if not isinstance(source_handle, str) or not source_handle:
+        raise OptimizationRuntimeError("calibration source handle is missing")
+    return source_handle
+
+
+def _release_replay(workspace: Path, replay_key: str, source_handle: str | None = None) -> None:
+    try:
+        _host_call(
+            "workspace.releaseCalibrationReplay",
+            {"workspaceHandle": source_handle or _open_source(workspace), "replayKey": replay_key},
+        )
+    except Exception as exc:
+        _LOGGER.warning("Could not clean up calibration replay %s: %s", replay_key, exc)
+
+
+def _cancel_replay_operation(workspace_handle: str, operation_id: str) -> None:
+    request = {"workspaceHandle": workspace_handle, "operationId": operation_id}
+    try:
+        status = _host_call("operation.cancel", request)
+    except Exception as exc:
+        _LOGGER.warning("Could not cancel calibration operation %s: %s", operation_id, exc)
+        status = {}
+    deadline = time.monotonic() + 60
+    while status.get("state") not in _TERMINAL_STATES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _ReplayCancellationUnsettledError(
+                "calibration replay did not settle after cancellation"
+            )
+        status = _host_call(
+            "operation.wait", {**request, "timeoutMs": min(1000, max(1, remaining * 1000))}
+        )
+
+
+def _execute_replay(
+    opened: dict[str, object],
+    index: int,
+    timeout_seconds: float,
+    progress: Callable[[str], None] | None,
+    should_stop: Callable[[], bool] | None,
+) -> Path:
     workspace_handle = opened.get("workspaceHandle")
     revision = opened.get("workspaceRevision")
     if not isinstance(workspace_handle, str) or not workspace_handle.strip():
         raise OptimizationRuntimeError("calibration workspace handle is missing")
-    if type(revision) is not int or revision < 1:
-        revision = 1
+    workspace_handle = workspace_handle.strip()
+    directory = opened.get("directory")
+    if type(revision) is not int or revision < 1 or not isinstance(directory, str):
+        raise OptimizationRuntimeError("calibration workspace identity is missing")
+    if should_stop is not None and should_stop():
+        raise OptimizationRuntimeError("noise calibration cancelled")
     operation = _host_call(
         "workspace.run",
         {
-            "workspaceHandle": workspace_handle.strip(),
+            "workspaceHandle": workspace_handle,
             "expectedWorkspaceRevision": revision,
             "rerun": True,
-            "idempotencyKey": f"noise-calibration.default-replay-{index}",
+            "idempotencyKey": f"noise-calibration.default-replay-{index}.{uuid4().hex}",
         },
     )
     if progress is not None:
@@ -280,14 +427,23 @@ def _run_replay(
                 "ECC start_flow response has no operation id"
             )
         heartbeat = _heartbeat_emitter(progress) if progress is not None else None
-        started = time.monotonic()
-        terminal = None
-        while time.monotonic() - started < timeout_seconds:
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            stopped = should_stop is not None and should_stop()
+            if stopped or remaining <= 0:
+                _cancel_replay_operation(workspace_handle, operation_id)
+                if stopped:
+                    raise OptimizationRuntimeError("noise calibration cancelled")
+                raise OptimizationRuntimeError(
+                    f"default replay {index} timed out after {timeout_seconds}s"
+                )
             status = _host_call(
                 "operation.wait",
                 {
-                    "workspaceHandle": workspace_handle.strip(),
+                    "workspaceHandle": workspace_handle,
                     "operationId": operation_id,
+                    "timeoutMs": min(1000, max(1, remaining * 1000)),
                 },
             )
             if status.get("state") in _TERMINAL_STATES:
@@ -295,19 +451,13 @@ def _run_replay(
                 break
             if heartbeat is not None:
                 heartbeat(status)
-        if terminal is None:
-            raise OptimizationRuntimeError(
-                f"default replay {index} timed out after {timeout_seconds}s"
-            )
     else:
         terminal = operation
     if terminal.get("state") != "succeeded":
         raise OptimizationRuntimeError(
             f"default replay {index} failed: {terminal.get('state')}"
         )
-    observation = _terminal_observation(replay_workspace)
-    _store_replay_cache(replay_root, observation, fingerprint, "produced")
-    return observation
+    return Path(directory)
 
 
 def calibrate(
@@ -342,7 +492,7 @@ def calibrate(
         )
         if progress is not None:
             progress(
-                f"preparing replay {index}/{replays}: copying the workspace and "
+                f"preparing replay {index}/{replays}: deriving a workspace and "
                 "rerunning the default-parameter flow"
             )
         if replay_progress is not None:
@@ -355,6 +505,7 @@ def calibrate(
                 timeout_seconds,
                 fingerprint,
                 progress=scoped,
+                should_stop=should_stop,
             )
         )
         manifest = _load_replay_manifest(calibration_dir / f"default-replay-{index}")

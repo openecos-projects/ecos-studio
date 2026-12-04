@@ -8,6 +8,7 @@ export const desktopApiIpcChannels = {
   windowToggleMaximize: 'window:toggle-maximize',
   windowClose: 'window:close',
   windowSetTitle: 'window:set-title',
+  windowSetTitleBarColors: 'window:set-title-bar-colors',
   windowIsMaximized: 'window:is-maximized',
   windowSetZoomFactor: 'window:set-zoom-factor',
   windowCreate: 'window:create',
@@ -139,6 +140,7 @@ export const desktopApiIpcChannels = {
   eccRuntimeWaitForOperation: 'ecc:runtime-wait-operation',
   eccRuntimeSnapshot: 'ecc:runtime-snapshot',
   eccRuntimeOperationProjection: 'ecc:runtime-operation-projection',
+  eccRuntimeRunHistory: 'ecc:runtime-run-history',
   eccRuntimeOperationLog: 'ecc:runtime-operation-log',
   productCommandExecute: 'product-command:execute',
   workspaceCreationModelGet: 'workspace-creation-model:get',
@@ -146,6 +148,7 @@ export const desktopApiIpcChannels = {
   agentStart: 'agent:start',
   agentStartSession: 'agent:start-session',
   agentSendMessage: 'agent:send-message',
+  agentRetainOptimizationCandidate: 'agent:retain-optimization-candidate',
   agentOptimizationProjection: 'agent:optimization-projection',
   agentOptimizationControl: 'agent:optimization-control',
   agentOptimizationNotificationAck: 'agent:optimization-notification-ack',
@@ -173,6 +176,7 @@ export const desktopApiIpcChannels = {
 
 export const desktopApiEventChannels = {
   projectWorkspaceFlowsChanged: 'project-management:workspace-flows-changed',
+  chipViewerStateChanged: 'chip-viewer:state-changed',
   backendWorkspaceInvalidated: 'backend-workspace:invalidated',
   backendProjectComparisonInvalidated: 'backend-project-comparison:invalidated',
   backendProjectExecutionInvalidated: 'backend-project-execution:invalidated',

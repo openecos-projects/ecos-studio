@@ -498,11 +498,6 @@ function setHighlightedLine(lineNumber: number | null): void {
 }
 
 .spin {
-  animation: disassembly-spin 0.8s linear infinite;
-}
-@keyframes disassembly-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 </style>

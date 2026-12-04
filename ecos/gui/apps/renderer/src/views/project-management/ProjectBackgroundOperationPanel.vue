@@ -10,7 +10,7 @@
         {{ stateText }}
       </span>
       <strong class="operation-step">{{
-        operation?.currentStep || operation?.step || 'Workspace finalization'
+        operationStepLabel(operation) || 'Workspace finalization'
       }}</strong>
       <span class="operation-kind">{{
         operation?.kind === 'step' ? 'Step run' : 'Full Flow'
@@ -68,6 +68,7 @@
 </template>
 
 <script setup lang="ts">
+import { operationStepLabel } from '@/utils/operationStepLabel'
 import { storeToRefs } from 'pinia'
 import { computed, ref } from 'vue'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -311,13 +312,7 @@ function formatTime(timestamp: number): string {
 }
 
 .operation-state .ri-loader-4-line {
-  animation: operation-spin 1s linear infinite;
-}
-
-@keyframes operation-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

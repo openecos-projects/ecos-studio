@@ -37,7 +37,7 @@
   border-radius: 14px;
   background: var(--bg-primary);
   box-shadow: 0 18px 28px rgba(17, 24, 39, 0.12);
-  transition: border-radius 0.18s ease;
+  transition: border-radius var(--motion-duration-base) var(--motion-ease-standard);
 }
 
 .manager-dialog.maximized {
@@ -67,8 +67,8 @@
   background: transparent;
   cursor: pointer;
   transition:
-    color 0.15s ease,
-    background 0.15s ease;
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .manager-window-button:hover {
@@ -90,8 +90,8 @@
   background: transparent;
   cursor: pointer;
   transition:
-    color 0.15s ease,
-    background 0.15s ease;
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .manager-close:hover {
@@ -213,11 +213,81 @@
   align-items: center;
   gap: 8px;
   height: 36px;
-  padding: 0 14px;
+  padding: 0 10px 0 14px;
   border: 1px solid var(--border-color);
   border-radius: 999px;
   color: var(--text-secondary);
   background: color-mix(in srgb, var(--bg-primary) 90%, transparent);
+  transition:
+    border-color var(--motion-duration-instant) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.resource-search:focus-within {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-color) 14%, transparent);
+}
+
+.sidebar-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sidebar-search-clear:hover {
+  color: var(--text-primary);
+}
+
+.project-type-filter {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg-primary) 55%, transparent);
+}
+
+.project-type-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.project-type-filter-btn:hover {
+  color: var(--text-primary);
+}
+
+.project-type-filter-btn.active {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.project-type-filter-count {
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.7;
 }
 
 .resource-search input {
@@ -345,6 +415,17 @@
   justify-content: flex-end;
   gap: 5px;
   min-width: 58px;
+  opacity: 0.72;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.project-tree-row-shell:hover .project-tree-actions,
+.project-tree-row-shell:focus-within .project-tree-actions,
+.project-workspace-tree.selected .project-tree-actions,
+.workspace-tree-row-shell:hover .workspace-tree-actions,
+.workspace-tree-row-shell:focus-within .workspace-tree-actions,
+.workspace-tree-row-shell:has(.workspace-tree-row.selected) .workspace-tree-actions {
+  opacity: 1;
 }
 
 .project-collapse-toggle[aria-expanded='true'] {
@@ -387,6 +468,7 @@
 }
 
 .row-action-menu {
+  --motion-origin: top right;
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
@@ -395,14 +477,21 @@
   min-width: 184px;
   padding: 4px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--bg-primary);
-  box-shadow: 0 10px 18px rgba(17, 24, 39, 0.12);
+  box-shadow: 0 12px 24px rgba(17, 24, 39, 0.16);
 }
 
 .row-action-menu--above {
+  --motion-origin: bottom right;
   top: auto;
   bottom: calc(100% + 6px);
+}
+
+.row-action-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: color-mix(in srgb, var(--border-color) 80%, transparent);
 }
 
 .row-action-menu-item {
@@ -493,8 +582,8 @@
   cursor: pointer;
   text-align: left;
   transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .resource-row:hover,
@@ -520,9 +609,9 @@
   cursor: pointer;
   opacity: 0.68;
   transition:
-    color 0.15s ease,
-    background 0.15s ease,
-    opacity 0.15s ease;
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .row-remove-btn:hover {
@@ -626,8 +715,8 @@
   font: inherit;
   text-align: left;
   transition:
-    background 0.15s ease,
-    box-shadow 0.15s ease;
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .workspace-tree-item.flow-hint-failed .workspace-tree-row {
@@ -738,10 +827,10 @@
   background: color-mix(in srgb, var(--bg-primary) 70%, var(--bg-secondary));
   cursor: pointer;
   transition:
-    color 0.15s ease,
-    border-color 0.15s ease,
-    background 0.15s ease,
-    transform 0.15s ease;
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .circle-action:hover,
@@ -874,9 +963,11 @@
 
 .popover-step-row em {
   border-radius: 999px;
-  padding: 3px 6px;
+  padding: 3px 8px;
   font-size: 11px;
   font-style: normal;
+  font-weight: 650;
+  white-space: nowrap;
 }
 
 .popover-step-add {
@@ -1138,8 +1229,8 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg-primary) 90%, transparent);
   transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .workspace-cell {
@@ -1203,8 +1294,8 @@
   font-size: 12px;
   font-weight: 800;
   transition:
-    transform 0.15s ease,
-    border-color 0.15s ease;
+    transform var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .flow-cell:hover {
@@ -1273,9 +1364,9 @@
   background: color-mix(in srgb, var(--bg-primary) 84%, transparent);
   cursor: pointer;
   transition:
-    color 0.15s ease,
-    border-color 0.15s ease,
-    background 0.15s ease;
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .row-action-btn {
@@ -1455,8 +1546,8 @@
 }
 
 .project-modal-scrim {
-  position: fixed;
-  inset: 40px 0 0;
+  position: absolute;
+  inset: 0;
   z-index: 20;
   display: grid;
   place-items: center;
@@ -1586,10 +1677,10 @@
   cursor: pointer;
   text-align: left;
   transition:
-    border-color 0.16s ease,
-    background 0.16s ease,
-    transform 0.16s ease,
-    box-shadow 0.16s ease;
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .mpc-selection-option:hover {

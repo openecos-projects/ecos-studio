@@ -25,6 +25,7 @@ import {
   type ChipViewerOpenRequest,
   type ChipViewerOpenResult,
   type ChipViewerOpenStatus,
+  type ChipViewerStateChangedEvent,
   type EccLayoutEditApplyRequest,
   type EccLayoutEditApplyResult,
   type EccLayoutEditBeginRequest,
@@ -770,6 +771,9 @@ function viewerLaunchFailureMessage(
 export class ChipViewerService {
   private readonly savingWorkspaceHandles = new Map<string, number>()
   private readonly savingProjectPaths = new Map<string, number>()
+  private readonly stateChangedListeners = new Set<
+    (event: ChipViewerStateChangedEvent) => void
+  >()
   private readonly appPath: string
   private readonly bridgeIdFactory: (sequence: number) => string
   private readonly cwd: string
@@ -860,11 +864,18 @@ export class ChipViewerService {
 
     const promise = this.openOnce(step, projectPath, mode)
     this.openingViewers.set(key, { mode, promise })
-    void promise.then(
-      () => this.openingViewers.delete(key),
-      () => this.openingViewers.delete(key),
-    )
+    this.emitStateChanged(projectPath, request.step)
+    const finishOpening = () => {
+      this.openingViewers.delete(key)
+      this.emitStateChanged(projectPath, request.step)
+    }
+    void promise.then(finishOpening, finishOpening)
     return promise
+  }
+
+  onStateChanged(listener: (event: ChipViewerStateChangedEvent) => void): () => void {
+    this.stateChangedListeners.add(listener)
+    return () => this.stateChangedListeners.delete(listener)
   }
 
   private async openOnce(
@@ -1129,6 +1140,7 @@ export class ChipViewerService {
   private trackOpenViewer(projectPath: string, step: string): () => void {
     const key = this.viewerKey(projectPath, step)
     this.openViewerCounts.set(key, (this.openViewerCounts.get(key) ?? 0) + 1)
+    this.emitStateChanged(projectPath, step)
     let released = false
     return () => {
       if (released) return
@@ -1138,6 +1150,31 @@ export class ChipViewerService {
         this.openViewerCounts.delete(key)
       } else {
         this.openViewerCounts.set(key, count - 1)
+      }
+      this.emitStateChanged(projectPath, step)
+    }
+  }
+
+  private emitStateChanged(projectPath: string, step?: string): void {
+    const normalizedProjectPath = resolve(projectPath)
+    const projectPrefix = `${normalizedProjectPath}\u0000`
+    const open = step
+      ? this.openingViewers.has(this.viewerKey(normalizedProjectPath, step)) ||
+        (this.openViewerCounts.get(this.viewerKey(normalizedProjectPath, step)) ?? 0) > 0
+      : [...this.openingViewers.keys(), ...this.openViewerCounts.keys()].some((key) =>
+          key.startsWith(projectPrefix),
+        )
+    const event: ChipViewerStateChangedEvent = {
+      projectPath: normalizedProjectPath,
+      ...(step ? { step } : {}),
+      open,
+      saving: (this.savingProjectPaths.get(normalizedProjectPath) ?? 0) > 0,
+    }
+    for (const listener of this.stateChangedListeners) {
+      try {
+        listener(event)
+      } catch (error) {
+        console.warn('Chip Viewer state listener failed', error)
       }
     }
   }
@@ -1906,6 +1943,7 @@ export class ChipViewerService {
     snapshotInputs: SnapshotInputs,
   ): Promise<void> {
     let command: NativeSessionControlCommand | undefined
+    let saving = false
     try {
       command = parseNativeSessionControlCommand(await this.readTextFile(commandPath))
       if (command.action !== expectedAction) {
@@ -1925,6 +1963,8 @@ export class ChipViewerService {
           projectPath,
           (this.savingProjectPaths.get(projectPath) ?? 0) + 1,
         )
+        saving = true
+        this.emitStateChanged(projectPath)
       }
 
       let geometryManifestPath = layoutEdit.geometryManifestPath
@@ -2097,7 +2137,7 @@ export class ChipViewerService {
         error,
       )
     } finally {
-      if (command?.action === 'save') {
+      if (command?.action === 'save' && saving) {
         const handleCount =
           this.savingWorkspaceHandles.get(layoutEdit.workspaceHandle) ?? 0
         if (handleCount <= 1)
@@ -2107,6 +2147,7 @@ export class ChipViewerService {
         const count = this.savingProjectPaths.get(projectPath) ?? 0
         if (count <= 1) this.savingProjectPaths.delete(projectPath)
         else this.savingProjectPaths.set(projectPath, count - 1)
+        this.emitStateChanged(projectPath)
       }
     }
   }

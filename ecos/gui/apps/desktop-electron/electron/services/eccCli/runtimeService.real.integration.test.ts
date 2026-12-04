@@ -1,20 +1,10 @@
 import type { EccRuntimeOperation, EccWorkspaceCreateRequest } from '@ecos-studio/shared'
 import { randomUUID } from 'node:crypto'
-import {
-  access,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
+import { access, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { EccCliRuntimeService } from './runtimeService'
-import { projectNeedsCliMigration } from './legacyMigration'
 
 const enabled = process.env.ECOS_REAL_ECC_INTEGRATION === '1'
 const describeReal = enabled ? describe : describe.skip
@@ -149,6 +139,64 @@ describeReal('ECC CLI runtime real integration', () => {
     })
     expect(created.reused).not.toBe(true)
 
+    const flowPath = join(workspaceRoot, 'home', 'flow.json')
+    const originalFlow = await readFile(flowPath, 'utf8')
+    const replayKey = 'a'.repeat(64)
+    const replay = await service.deriveCalibrationReplay(
+      created.workspaceHandle,
+      replayKey,
+    )
+    expect(replay.directory).toBe(join(projectRoot, `calibration-${replayKey}`))
+    const replayOperation = await service.startFlowOperation({
+      expectedWorkspaceRevision: replay.workspaceRevision,
+      idempotencyKey: randomUUID(),
+      rerun: true,
+      workspaceHandle: replay.workspaceHandle,
+    })
+    await expectSucceeded(service, replay.workspaceHandle, replayOperation)
+    expect(
+      await service.deriveCalibrationReplay(created.workspaceHandle, replayKey),
+    ).toMatchObject({ workspaceHandle: replay.workspaceHandle })
+    expect(await readFile(flowPath, 'utf8')).toBe(originalFlow)
+    await service.releaseCalibrationReplay(created.workspaceHandle, replayKey)
+    await service.releaseCalibrationReplay(created.workspaceHandle, replayKey)
+    await expect(access(replay.directory)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(service.workspaceSession(replay.workspaceHandle)).rejects.toThrow(
+      'Workspace Session is not open',
+    )
+    expect((await service.readProjectManifest(projectRoot)).workspaces).toHaveLength(1)
+
+    const orphanKey = 'b'.repeat(64)
+    const orphan = await service.deriveCalibrationReplay(
+      created.workspaceHandle,
+      orphanKey,
+    )
+    await service.closeWorkspace({ workspaceHandle: orphan.workspaceHandle })
+    const reopenedService = createService(wrapper)
+    services.push(reopenedService)
+    const reopened = await reopenedService.openWorkspace({ directory: workspaceRoot })
+    await reopenedService.releaseCalibrationReplay(reopened.workspaceHandle, orphanKey)
+    await expect(access(orphan.directory)).rejects.toMatchObject({ code: 'ENOENT' })
+
+    const sameNameKey = 'c'.repeat(64)
+    const sameName = await service.deriveWorkspace({
+      commandId: randomUUID(),
+      directory: workspaceRoot,
+      resetFromStep: '',
+      targetDirectory: join(projectRoot, `calibration-${sameNameKey}`),
+      workspaceHandle: created.workspaceHandle,
+    })
+    await expect(
+      service.releaseCalibrationReplay(created.workspaceHandle, sameNameKey),
+    ).rejects.toThrow('Workspace was not created by this calibration replay')
+    await expect(access(sameName.directory)).resolves.toBeUndefined()
+    await service.closeWorkspace({ workspaceHandle: sameName.workspaceHandle })
+    await service.mutateProjectManifest(projectRoot, {
+      deleteDirectory: true,
+      type: 'delete-workspace',
+      workspaceId: sameName.workspaceId!,
+    })
+
     const reused = await service.openWorkspace({ directory: workspaceRoot })
     expect(reused).toMatchObject({
       directory: workspaceRoot,
@@ -169,16 +217,17 @@ describeReal('ECC CLI runtime real integration', () => {
     const refreshedRevision = requiredRevision(refreshed)
     expect(refreshedRevision).toBeGreaterThan(currentRevision)
 
-    const updated = await service.updateWorkspaceConfiguration({
-      commandId: randomUUID(),
-      configuration: {
-        design: {},
-        parameters: { 'design.frequency_mhz': 125 },
-        pdk: {},
-      },
-      expectedWorkspaceRevision: refreshedRevision,
-      workspaceHandle: created.workspaceHandle,
-    })
+    const updateConfiguration = (parameters: Record<string, unknown>) =>
+      service.updateWorkspaceConfiguration({
+        commandId: randomUUID(),
+        configuration: { design: {}, parameters, pdk: {} },
+        expectedWorkspaceRevision: refreshedRevision,
+        workspaceHandle: created.workspaceHandle,
+      })
+    await expect(updateConfiguration({ 'design.frequency_mhz': 125 })).rejects.toThrow(
+      'fixed at 100 MHz by primary_clocks',
+    )
+    const updated = await updateConfiguration({ 'flow.run_analysis': false })
     const updatedRevision = requiredRevision(updated)
     expect(updatedRevision).toBeGreaterThan(refreshedRevision)
     const synthesisConfiguration = await service.readWorkspaceStepConfiguration({
@@ -191,16 +240,20 @@ describeReal('ECC CLI runtime real integration', () => {
     }
     expect(
       synthesisConfiguration.parameters.find(
-        (parameter) => parameter.param === 'design.frequency_mhz',
+        (parameter) => parameter.param === 'flow.run_analysis',
       )?.value,
-    ).toBe(125)
+    ).toBe(false)
 
+    const configuration = await service.readWorkspaceConfiguration(workspaceRoot)
     const managedRefresh = await service.updateWorkspace({
       commandId: randomUUID(),
       expectedWorkspaceRevision: updatedRevision,
-      workspaceBindings: request.workspaceBindings,
+      workspaceBindings: configuration.workspaceBindings,
       workspaceHandle: created.workspaceHandle,
-      workspaceSpec: request.workspaceSpec,
+      workspaceSpec: {
+        ...request.workspaceSpec,
+        inputs: configuration.workspaceSpec.inputs,
+      },
     })
     const managedRevision = requiredRevision(managedRefresh)
     expect(managedRevision).toBeGreaterThan(updatedRevision)
@@ -221,6 +274,27 @@ describeReal('ECC CLI runtime real integration', () => {
     })
     await expectSucceeded(service, created.workspaceHandle, stepOperation)
     current = await service.workspaceSession(created.workspaceHandle)
+
+    const forked = await service.deriveWorkspace({
+      directory: workspaceRoot,
+      targetDirectory: join(projectRoot, 'reviewed-rerun'),
+      resetFromStep: 'synthesis',
+      workspaceHandle: created.workspaceHandle,
+    })
+    const original = await service.workspaceSnapshot({
+      workspaceHandle: created.workspaceHandle,
+    })
+    const fork = await service.workspaceSnapshot({
+      workspaceHandle: forked.workspaceHandle,
+    })
+    expect(original.flow.steps[0]?.state).toBe('Success')
+    expect(fork.flow.steps[0]?.state).toBe('Unstart')
+    await service.closeWorkspace({ workspaceHandle: forked.workspaceHandle })
+    await service.mutateProjectManifest(projectRoot, {
+      deleteDirectory: true,
+      type: 'delete-workspace',
+      workspaceId: 'reviewed-rerun',
+    })
 
     const revisionBeforeReset = requiredRevision(current)
     const reset = await service.resetFlow({
@@ -247,37 +321,31 @@ describeReal('ECC CLI runtime real integration', () => {
     ])
     await expect(access(secondRoot)).rejects.toThrow(/ENOENT/)
 
+    await service.withAgentWorkspaceSession(created.workspaceHandle, async () => {})
     await service.closeWorkspace({ workspaceHandle: created.workspaceHandle })
+    const rebound = await service.withAgentWorkspaceSession(
+      created.workspaceHandle,
+      async (opened) => {
+        await expect(
+          service.workspaceSession(opened.workspaceHandle),
+        ).resolves.toMatchObject({
+          workspaceId: created.workspaceId,
+        })
+        return opened
+      },
+    )
+    expect(rebound.workspaceId).toBe(created.workspaceId)
+    expect(rebound.workspaceHandle).not.toBe(created.workspaceHandle)
+    await expect(service.workspaceSession(rebound.workspaceHandle)).rejects.toThrow(
+      'Workspace Session is not open',
+    )
     await service.shutdown()
-
-    const legacyRoot = join(projectRoot, 'runs', 'ws_0001')
-    await mkdir(join(projectRoot, 'runs'), { recursive: true })
-    await rename(workspaceRoot, legacyRoot)
-    const manifestPath = join(projectRoot, 'project.json')
-    const legacyManifest = JSON.parse(await readFile(manifestPath, 'utf8'))
-    legacyManifest.root_path = '/legacy/location/project'
-    legacyManifest.workspaces[0].workspace_path = 'runs/ws_0001'
-    await writeFile(manifestPath, `${JSON.stringify(legacyManifest, null, 2)}\n`)
-    expect(await projectNeedsCliMigration(projectRoot)).toBe(true)
 
     const restarted = createService(wrapper)
     services.push(restarted)
-    const migrated = await restarted.openWorkspace({ directory: legacyRoot })
-    expect(migrated).toMatchObject({
+    expect(await restarted.openWorkspace({ directory: workspaceRoot })).toMatchObject({
       directory: workspaceRoot,
       workspaceId: 'ws_0001',
-    })
-    await expect(access(legacyRoot)).rejects.toThrow(/ENOENT/)
-    await access(workspaceRoot)
-    const migratedManifest = await restarted.loadProjectManifest(projectRoot)
-    expect(migratedManifest).toMatchObject({
-      root_path: projectRoot,
-      workspaces: [
-        expect.objectContaining({
-          workspace_id: 'ws_0001',
-          workspace_path: workspaceRoot,
-        }),
-      ],
     })
   }, 240_000)
 })

@@ -9,6 +9,7 @@ import AIChatPanel from './AIChatPanel.vue'
 import { getAgentSessionUi, removeAgentSessionUi } from './agentSessionUi'
 import { useAgentShellStore } from '@/stores/agentShellStore'
 import { useMessageStore } from '@/stores/messageStore'
+import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
 import { quickStartRunnerKey, type QuickStartRunner } from '@/composables/quickStartUi'
 import type { QuickStartFlowResult } from '@/composables/quickStartFlow'
 import { agentWorkspaceSetupKey } from '@/composables/agentWorkspaceSetup'
@@ -78,10 +79,13 @@ afterEach(() => {
   delete window.ecosDesktop
 })
 
-async function setup(options: { activeOptimization?: boolean } = {}) {
+async function setup(
+  options: { activeOptimization?: boolean; renderMessages?: boolean } = {},
+) {
   const pinia = createPinia()
   const shell = useAgentShellStore(pinia)
   const messages = useMessageStore(pinia)
+  const optimization = useOptimizationEpisodeStore(pinia)
   shell.createTab({ mode: 'home' }, { id: 'owner' })
   shell.createTab({ mode: 'home' }, { id: 'other', activate: false })
   shell.markTabStarted('owner')
@@ -153,7 +157,10 @@ async function setup(options: { activeOptimization?: boolean } = {}) {
   })
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div />' } }],
+    routes: [
+      { path: '/', component: { template: '<div />' } },
+      { path: '/tools', name: 'PluginTools', component: { template: '<div />' } },
+    ],
   })
   await router.push('/')
   await router.isReady()
@@ -164,7 +171,7 @@ async function setup(options: { activeOptimization?: boolean } = {}) {
         plugins: [pinia, router],
         provide: { [quickStartRunnerKey]: runner, [agentWorkspaceSetupKey]: vi.fn() },
         stubs: {
-          MessageItem: true,
+          MessageItem: !options.renderMessages,
           AgentModelSettingsMenu: true,
           AgentActivityStream: true,
           AgentSessionContractPanels: true,
@@ -196,13 +203,39 @@ async function setup(options: { activeOptimization?: boolean } = {}) {
     mountPanel,
     shell,
     messages,
+    optimization,
     runner,
+    router,
     answer,
     flow,
     interrupt,
     sendMessage,
   }
 }
+
+it('lists unavailable Quick Start resources with a Resource Manager link and a retry action', async () => {
+  const state = await setup({ renderMessages: true })
+  state.runner.mockRejectedValueOnce(
+    new Error(
+      'Quick Start step preflight failed: ICS55 PDK\nkepler-formal\n\nProbe details',
+    ),
+  )
+  state.answer.resolve({ canUndo: false })
+  await flushPromises()
+
+  const preflight = state.wrapper.get('.quick-start-preflight-error')
+  expect(preflight.findAll('li').map((item) => item.text())).toEqual([
+    'ICS55 PDK',
+    'kepler-formal',
+  ])
+  expect(preflight.get('details').text()).toContain('Probe details')
+  await preflight.get('a').trigger('click')
+  await flushPromises()
+  expect(state.router.currentRoute.value.path).toBe('/tools')
+  await preflight.get('button').trigger('click')
+  await flushPromises()
+  expect(state.runner).toHaveBeenCalledTimes(2)
+})
 
 it('defers a delayed Quick Start answer until its owner is active and keeps that owner across remounts', async () => {
   const state = await setup()
@@ -279,3 +312,68 @@ it('keeps an active Optimization Episode running when its Agent tab is closed', 
   expect(state.messages.messagesBySessionId.owner).toBe(ownerMessages)
   expect(state.interrupt).not.toHaveBeenCalled()
 })
+
+it.each([
+  { state: 'completed', rejectionReason: null },
+  { state: 'stopped', rejectionReason: 'budget_exhausted' },
+] as const)(
+  'hides the progress banner after $state and keeps the optimization message',
+  async ({ state, rejectionReason }) => {
+    const { wrapper, optimization, messages } = await setup({ activeOptimization: true })
+    const banner = () => wrapper.get('.agent-optimization-status')
+    const running = optimization.episodes[0]!
+    const previous = {
+      ...running,
+      episodeId: 'older-episode',
+      state: 'completed' as const,
+      optimization: {
+        ...running.optimization,
+        episode_id: 'older-episode',
+        state: 'completed' as const,
+      },
+    }
+    optimization.episodes = [previous, running]
+    await flushPromises()
+
+    expect(wrapper.get('.agent-chat__scroll').element.contains(banner().element)).toBe(
+      false,
+    )
+    expect(banner().text()).toContain('Optimizing')
+    expect(banner().text()).toContain('1 candidate running')
+    expect(banner().find('button').exists()).toBe(false)
+    expect(wrapper.get('.agent-chat__scroll').find('message-item-stub').exists()).toBe(
+      true,
+    )
+    expect(wrapper.find('.composer-footer textarea').exists()).toBe(true)
+
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    expect(wrapper.find('.agent-optimization-status').exists()).toBe(false)
+    await wrapper.findAll('[role="tab"]')[0]!.trigger('click')
+
+    optimization.episodes[1]!.state = 'paused'
+    await flushPromises()
+    expect(banner().text()).toContain('Optimization paused')
+    expect(banner().text()).not.toContain('candidate running')
+
+    optimization.episodes = [
+      previous,
+      {
+        ...running,
+        state,
+        optimization: {
+          ...running.optimization,
+          state,
+          rejection_reason: rejectionReason,
+        },
+      },
+    ]
+    await flushPromises()
+    expect(wrapper.find('.agent-optimization-status').exists()).toBe(false)
+    expect(messages.messagesBySessionId.owner).toContainEqual(
+      expect.objectContaining({
+        type: 'optimization',
+        optimization: expect.objectContaining({ episode_id: running.episodeId, state }),
+      }),
+    )
+  },
+)

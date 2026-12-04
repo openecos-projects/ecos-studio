@@ -11,7 +11,6 @@ import {
   ENGINEERING_SNAPSHOT_MAX_BYTES,
   validateEngineeringSnapshot,
 } from '@ecos-studio/shared'
-import { isWorkspaceStepDirectory } from '../workspaceStepDirectory'
 
 function readyData<T>(section: ReadSection<T>): T {
   if (section.status !== 'ready') throw new Error(section.issues[0]?.code)
@@ -22,56 +21,57 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function outputArtifact(value: unknown): EccWorkspaceStepOutputArtifact | null {
+function isStepOutputArtifact(
+  value: unknown,
+): value is EccWorkspaceStepOutputArtifact | null {
+  if (value === null) return true
   if (
     !isRecord(value) ||
     typeof value.path !== 'string' ||
+    value.path.trim().length === 0 ||
+    /^(?:[/\\]|[A-Za-z]:)/.test(value.path) ||
+    value.path.includes('\0') ||
     typeof value.exists !== 'boolean'
+  ) {
+    return false
+  }
+  const segments = value.path.split(/[/\\]/)
+  return (
+    !segments.includes('..') &&
+    segments.some((segment) => segment !== '' && segment !== '.')
   )
-    return null
-  const path = value.path
-  if (!path.split('/').every(isWorkspaceStepDirectory)) return null
-  return { path, exists: value.exists }
 }
 
-function stepOutputs(value: unknown): EccWorkspaceStepOutputsResult | undefined {
-  if (
-    !isRecord(value) ||
-    typeof value.design !== 'string' ||
-    value.directory !== '.' ||
-    !Array.isArray(value.steps)
+function isStepOutputs(value: unknown): value is EccWorkspaceStepOutputsResult {
+  return (
+    isRecord(value) &&
+    value.directory === '.' &&
+    typeof value.design === 'string' &&
+    isStepOutputArtifact(value.sdc) &&
+    Array.isArray(value.steps) &&
+    value.steps.every(
+      (entry) =>
+        isRecord(entry) &&
+        typeof entry.step === 'string' &&
+        entry.step.length > 0 &&
+        typeof entry.tool === 'string' &&
+        typeof entry.state === 'string' &&
+        isStepOutputArtifact(entry.def) &&
+        isStepOutputArtifact(entry.verilog),
+    )
   )
-    return
-  return {
-    design: value.design,
-    directory: value.directory,
-    sdc: outputArtifact(value.sdc),
-    steps: value.steps.flatMap((step) =>
-      isRecord(step) &&
-      typeof step.step === 'string' &&
-      typeof step.tool === 'string' &&
-      typeof step.state === 'string'
-        ? [
-            {
-              step: step.step,
-              tool: step.tool,
-              state: step.state,
-              def: outputArtifact(step.def),
-              verilog: outputArtifact(step.verilog),
-            },
-          ]
-        : [],
-    ),
-  }
 }
 
 export async function readPersistedEngineeringSnapshot(
   directory: string,
   expectedWorkspaceId?: string,
+  expectedVersion: 6 | 7 = 7,
+  authorizePath?: (path: string) => Promise<string>,
 ): Promise<EccPersistedEngineeringSnapshot> {
-  const path = join(directory, 'home', 'engineering-snapshot.json')
   let content: string
   try {
+    const snapshotPath = join(directory, 'home', 'engineering-snapshot.json')
+    const path = authorizePath ? await authorizePath(snapshotPath) : snapshotPath
     if ((await stat(path)).size > ENGINEERING_SNAPSHOT_MAX_BYTES) {
       throw new Error('ENGINEERING_SNAPSHOT_TOO_LARGE')
     }
@@ -91,8 +91,23 @@ export async function readPersistedEngineeringSnapshot(
     throw new Error('ENGINEERING_SNAPSHOT_INVALID')
   }
   if (!isRecord(parsed)) throw new Error('ENGINEERING_SNAPSHOT_INVALID')
-  const validated = validateEngineeringSnapshot(parsed, expectedWorkspaceId)
-  if (!validated.ok) throw new Error(validated.issue.code)
+  const validated = validateEngineeringSnapshot(
+    parsed,
+    expectedWorkspaceId,
+    expectedVersion,
+  )
+  if (!validated.ok) {
+    if (
+      validated.issue.code === 'ENGINEERING_SNAPSHOT_SCHEMA_UNSUPPORTED' &&
+      typeof parsed.schemaVersion === 'number' &&
+      parsed.schemaVersion < expectedVersion
+    ) {
+      throw new Error(
+        `ENGINEERING_SNAPSHOT_SCHEMA_UNSUPPORTED: this workspace uses snapshot v${parsed.schemaVersion}. Create a new workspace with the current runtime.`,
+      )
+    }
+    throw new Error(validated.issue.code)
+  }
   const configuration: Pick<
     EccPersistedEngineeringSnapshot,
     'workspaceSpec' | 'workspaceBindings'
@@ -104,11 +119,10 @@ export async function readPersistedEngineeringSnapshot(
     configuration[field] = value
   }
   const { qorSnapshotExtension } = validated.sections
-  const outputs = stepOutputs(parsed.stepOutputs)
   return {
     ...validated.snapshot,
     ...configuration,
-    ...(outputs ? { stepOutputs: outputs } : {}),
+    ...(isStepOutputs(parsed.stepOutputs) ? { stepOutputs: parsed.stepOutputs } : {}),
     artifacts: readyData(validated.sections.artifacts),
     checklist: readyData(validated.sections.checklist),
     flow: readyData(validated.sections.flow),

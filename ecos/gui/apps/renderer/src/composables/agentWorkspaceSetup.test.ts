@@ -229,6 +229,7 @@ describe('Agent workspace PDK preparation', () => {
   it('binds a newly initialized project using its persisted identity', async () => {
     const dependencies = {
       pdkInventoryService: {
+        previewWorkspaceInstallation: vi.fn(),
         resolveBinding: vi.fn().mockResolvedValue(null),
         bindInstallation: vi.fn(),
         validateWorkspace: vi.fn().mockResolvedValue(installation),

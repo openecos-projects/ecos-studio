@@ -5,21 +5,25 @@ import {
 } from '@ecos-studio/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { contextBridgeExposeInMainWorld, ipcRenderer } = vi.hoisted(() => ({
-  contextBridgeExposeInMainWorld: vi.fn(),
-  ipcRenderer: {
-    invoke: vi.fn(),
-    on: vi.fn(),
-    removeListener: vi.fn(),
-    send: vi.fn(),
-  },
-}))
+const { contextBridgeExposeInMainWorld, ipcRenderer, getPathForFile } = vi.hoisted(
+  () => ({
+    contextBridgeExposeInMainWorld: vi.fn(),
+    getPathForFile: vi.fn(),
+    ipcRenderer: {
+      invoke: vi.fn(),
+      on: vi.fn(),
+      removeListener: vi.fn(),
+      send: vi.fn(),
+    },
+  }),
+)
 
 vi.mock('electron', () => ({
   contextBridge: {
     exposeInMainWorld: contextBridgeExposeInMainWorld,
   },
   ipcRenderer,
+  webUtils: { getPathForFile },
 }))
 
 async function loadDesktopBridge() {
@@ -30,10 +34,6 @@ async function loadDesktopBridge() {
     expect.any(Object),
   )
   return contextBridgeExposeInMainWorld.mock.calls.at(-1)?.[1] as {
-    chipViewer: {
-      replaySettings(): Promise<{ enabled: boolean }>
-      open(request: unknown): Promise<unknown>
-    }
     app: {
       getVersions(): Promise<unknown>
       getEnvironmentDoctor(): Promise<unknown>
@@ -100,6 +100,7 @@ async function loadDesktopBridge() {
       }
     }
     dialog: {
+      pathForDroppedFile(file: File): string
       saveFile(options: unknown): Promise<unknown>
     }
     menu: {
@@ -124,6 +125,12 @@ async function loadDesktopBridge() {
       restoreProjectDirectoryReplacement(replacementId: string): Promise<unknown>
       finalizeProjectDirectoryReplacement(replacementId: string): Promise<unknown>
       retainProjectDirectoryReplacement(replacementId: string): Promise<unknown>
+    }
+    chipViewer: {
+      replaySettings(): Promise<{ enabled: boolean }>
+      open(request: unknown): Promise<unknown>
+      isOpen(request: unknown): Promise<unknown>
+      onStateChanged(listener: (event: unknown) => void): () => void
     }
     workspaceCreationModel: {
       validate(request: unknown): Promise<unknown>
@@ -153,6 +160,14 @@ describe('preload desktop bridge contract', () => {
     ipcRenderer.removeListener.mockReset()
     ipcRenderer.send.mockReset()
     delete process.env.ECOS_ELECTRON_SMOKE
+  })
+
+  it('resolves a dropped file through Electron webUtils', async () => {
+    const api = await loadDesktopBridge()
+    const file = new File([], 'timing.tcl')
+    getPathForFile.mockReturnValue('/project/timing.tcl')
+    expect(api.dialog.pathForDroppedFile(file)).toBe('/project/timing.tcl')
+    expect(getPathForFile).toHaveBeenCalledWith(file)
   })
 
   it('exposes the Electron desktop bridge in the isolated renderer world', async () => {
@@ -232,6 +247,32 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
       desktopApiEventChannels.projectWorkspaceFlowsChanged,
       expect.any(Function),
+    )
+  })
+
+  it('subscribes to Chip Viewer state changes and removes the IPC listener', async () => {
+    const bridge = await loadDesktopBridge()
+    const listener = vi.fn()
+    const unsubscribe = bridge.chipViewer.onStateChanged(listener)
+    const eventListener = ipcRenderer.on.mock.calls.at(-1)?.[1]
+    const event = {
+      projectPath: '/work/demo',
+      step: 'Route',
+      open: true,
+      saving: false,
+    }
+
+    expect(ipcRenderer.on).toHaveBeenCalledWith(
+      desktopApiEventChannels.chipViewerStateChanged,
+      eventListener,
+    )
+    eventListener?.({}, event)
+    unsubscribe()
+
+    expect(listener).toHaveBeenCalledWith(event)
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
+      desktopApiEventChannels.chipViewerStateChanged,
+      eventListener,
     )
   })
 

@@ -6,6 +6,7 @@ import json
 import math
 import re
 import threading
+from collections.abc import Callable
 from time import monotonic as _monotonic
 from pathlib import Path
 from typing import Any, Literal, Mapping
@@ -19,8 +20,10 @@ from pydantic import (
     field_validator,
 )
 
+from ecos_agent.workspace.step_directories import step_directory
 from ecos_agent.ecc_contracts import ECCStepName
 from ecos_agent.hashing import canonical_sha256, file_sha256
+from ecos_agent.optimization.budget_contracts import CANDIDATE_EXECUTION_LIMIT
 from ecos_agent.optimization.contracts import (
     BudgetSnapshot,
     EpisodeBudget,
@@ -128,7 +131,12 @@ class OptimizationRuntimeContext(BaseModel):
 
 
 def create_optimization_runner(
-    context: Mapping[str, Any], planner: object
+    context: Mapping[str, Any],
+    planner: object,
+    *,
+    candidate_execution_limit: Literal[5, 20] = CANDIDATE_EXECUTION_LIMIT,
+    execution_adapter_factory: Callable[..., tuple[EccCandidateRerunAdapter, dict[str, object]]] | None = None,
+    ledger_root: Path | None = None,
 ) -> OptimizationEpisodeRunner:
     try:
         runtime = OptimizationRuntimeContext.model_validate(context)
@@ -151,7 +159,7 @@ def create_optimization_runner(
         )
     episode_id = runtime.episode_id
     objective = runtime.objective
-    checkpoint_id = "place"
+    checkpoint_id = "placement"
     knowledge_case_pool_root = _knowledge_case_pool_root(
         runtime.knowledge_case_pool_root
     )
@@ -186,9 +194,11 @@ def create_optimization_runner(
     ):
         raise OptimizationRuntimeError("reference runtime is invalid")
     budget = BudgetSnapshot(
-        budget=EpisodeBudget.from_reference_rerun(float(reference_runtime))
+        budget=EpisodeBudget.from_reference_rerun(
+            float(reference_runtime), candidate_execution_limit=candidate_execution_limit
+        )
     )
-    ledger_root = workspace / ".agent" / "optimization" / episode_id
+    ledger_root = ledger_root or workspace / ".agent" / "optimization" / episode_id
     memory_scope = build_task_memory_scope(
         workspace_manifest_sha256=parent_manifest,
         design_id=design_id,
@@ -198,7 +208,7 @@ def create_optimization_runner(
     )
     memory_store = OptimizationTaskMemoryStore(ledger_root.parent, memory_scope)
     ledger = _ledger(ledger_root)
-    executor, execution_context = open_execution_adapter(
+    executor, execution_context = (execution_adapter_factory or open_execution_adapter)(
         runtime=runtime,
         workspace=workspace,
         site_width_dbu=site_width_dbu,
@@ -241,6 +251,7 @@ def create_optimization_runner(
         executor=executor,
         routability_objective=routability_objective,
         site_width_dbu=site_width_dbu,
+        baseline=terminal_observation,
     )
 
 
@@ -287,7 +298,7 @@ def _recover_or_create_controller(
     memory_store.ensure_episode_scope(ledger_root)
     return OptimizationEpisodeController(
         episode_id=runtime.episode_id,
-        checkpoint_id="place",
+        checkpoint_id="placement",
         mode=runtime.agent_mode,
         budget=budget,
         planner=planner,
@@ -375,6 +386,7 @@ def _assemble_runner(
     executor: EccCandidateRerunAdapter,
     routability_objective: RoutabilityObjectiveContract,
     site_width_dbu: int,
+    baseline: TerminalObservation | None = None,
 ) -> OptimizationEpisodeRunner:
     retrieval = OptimizationKnowledgeRetriever()
     stop_event = threading.Event()
@@ -468,6 +480,7 @@ def _assemble_runner(
         terminal_waiter=terminal_waiter,
         terminal_observation_supplier=terminal_observation_supplier,
         objective=routability_objective,
+        baseline=baseline,
         stop_event=stop_event,
         site_width_dbu=site_width_dbu,
         terminal_waiter_any=terminal_waiter_any,
@@ -483,12 +496,18 @@ def _assemble_runner(
 
 def _parent_manifest_sha256(workspace: Path, terminal: TerminalObservation) -> str:
     parameters_ref, _parameters = _runtime_parameters(workspace)
+    try:
+        placement_dir = step_directory(workspace, "placement")
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise OptimizationRuntimeError(
+            "placement step directory is unavailable in workspace flow"
+        ) from exc
     checkpoint_manifest = build_optimization_artifact_manifest(
         workspace,
         (
             "home/flow.json",
             parameters_ref,
-            "place_dreamplace/analysis/qor_metrics.json",
+            f"{placement_dir}/analysis/qor_metrics.json",
         ),
     )
     return canonical_sha256(
@@ -522,10 +541,14 @@ def _optimization_execution_context(
             (".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl")
         )
     )
-    for key, files in (
-        ("rtl_sha256", rtl_files),
-        ("sdc_sha256", sorted(origin.glob("*.sdc"))),
-    ):
+    timing_files = sorted(
+        path for path in origin.rglob("*")
+        if path.is_file() and (
+            path.suffix == ".sdc"
+            or (path.suffix == ".tcl" and path.parent.name in {"pre_CTS", "post_CTS"})
+        )
+    )
+    for key, files in (("rtl_sha256", rtl_files), ("sdc_sha256", timing_files)):
         if not files:
             raise OptimizationRuntimeError(f"optimization {key} input is unavailable")
         hashes = [file_sha256(path) for path in files]
@@ -687,7 +710,7 @@ def _current_values(
     try:
         parameters = _runtime_parameters(workspace)[1]
         dreamplace = json.loads(
-            (workspace / "config" / "dreamplace_ecc.json").read_text(encoding="utf-8")
+            (workspace / step_directory(workspace, "placement") / "config" / "dreamplace_ecc.json").read_text(encoding="utf-8")
         )
         values = {
             "place.target_density": dreamplace["target_density"],

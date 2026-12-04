@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { readFileRange } from '../readFileRange'
 import {
   projectManifestForPresentation,
   type EccProjectManifest,
@@ -17,9 +18,15 @@ const ENOENT_RETRY_ATTEMPTS = 2
 const ENOENT_RETRY_DELAY_MS = 75
 
 export interface PersistedFlowStep {
-  directory?: string
+  attemptId?: string
+  attemptStartedAt?: number
+  category?: 'PNR' | 'CHECKER'
+  inputStep?: string
+  directory: string
   checklistBlocked?: boolean
   checklistFailedItems?: string[]
+  checklistStatus?: 'passed' | 'blocked' | 'attention' | 'unknown'
+  failureMessage?: string
   name: string
   peakMemory: number
   runtime: string
@@ -27,8 +34,21 @@ export interface PersistedFlowStep {
   tool: string
 }
 
+export interface PersistedFlowStepTopology {
+  stage: number
+  designSource: string | null
+  needs: Record<string, string | null>
+}
+
+export interface PersistedFlowTopology {
+  schemaVersion: 1
+  steps: Record<string, PersistedFlowStepTopology>
+}
+
 export interface PersistedFlow {
   steps: PersistedFlowStep[]
+  topology?: PersistedFlowTopology
+  topologyInvalid?: boolean
 }
 
 export async function readProjectManifest(projectRoot: string): Promise<ProjectManifest> {
@@ -74,7 +94,10 @@ export async function readWorkspaceFlow(directory: string): Promise<PersistedFlo
 }
 
 export async function readWorkspaceFlowFile(path: string): Promise<PersistedFlow> {
-  const raw = await readBoundedJson(path, FLOW_MAX_BYTES)
+  return parseWorkspaceFlow(await readBoundedJson(path, FLOW_MAX_BYTES))
+}
+
+export function parseWorkspaceFlow(raw: unknown): PersistedFlow {
   if (
     !isRecord(raw) ||
     typeof raw.schema_version !== 'number' ||
@@ -84,7 +107,7 @@ export async function readWorkspaceFlowFile(path: string): Promise<PersistedFlow
   ) {
     throw new Error('Workspace flow is invalid.')
   }
-  const steps = raw.steps.map((value) => {
+  const steps = raw.steps.map((value): PersistedFlowStep => {
     if (
       !isRecord(value) ||
       ((raw.schema_version === 3 || value.directory !== undefined) &&
@@ -107,8 +130,18 @@ export async function readWorkspaceFlowFile(path: string): Promise<PersistedFlow
       throw new Error('Workspace flow step is invalid.')
     }
     const checklist = isRecord(value.checklist_status) ? value.checklist_status : null
+    const observation = isRecord(value.resource_observation)
+      ? value.resource_observation
+      : null
+    const startedAt =
+      typeof observation?.started_at === 'string'
+        ? Date.parse(observation.started_at)
+        : NaN
+    const inputStep =
+      value.input_step || (isRecord(value.info) ? value.info.input_step : null)
     const checklistBlocked =
       checklist?.status === 'blocked' || checklist?.blocked === true
+    const checklistStatus = checklistBlocked ? 'blocked' : checklist?.status
     const checklistFailedItems = Array.isArray(checklist?.failed_items)
       ? checklist.failed_items
           .filter(
@@ -118,12 +151,25 @@ export async function readWorkspaceFlowFile(path: string): Promise<PersistedFlow
           .slice(0, 64)
       : []
     return {
-      ...(typeof value.directory === 'string' ? { directory: value.directory } : {}),
+      ...(typeof observation?.attempt_id === 'string' && Number.isFinite(startedAt)
+        ? { attemptId: observation.attempt_id, attemptStartedAt: startedAt }
+        : {}),
+      ...(value.category === 'PNR' || value.category === 'CHECKER'
+        ? { category: value.category }
+        : {}),
+      ...(typeof inputStep === 'string' && inputStep ? { inputStep } : {}),
       ...(checklistBlocked
         ? {
             checklistBlocked: true,
             ...(checklistFailedItems.length ? { checklistFailedItems } : {}),
           }
+        : {}),
+      directory: typeof value.directory === 'string' ? value.directory : '',
+      ...(checklistStatus === 'passed' ||
+      checklistStatus === 'blocked' ||
+      checklistStatus === 'attention' ||
+      checklistStatus === 'unknown'
+        ? { checklistStatus }
         : {}),
       name: value.name,
       peakMemory:
@@ -133,7 +179,127 @@ export async function readWorkspaceFlowFile(path: string): Promise<PersistedFlow
       tool: typeof value.tool === 'string' ? value.tool : '',
     }
   })
-  return { steps }
+  if (!('topology' in raw) || raw.topology === undefined) {
+    return { steps }
+  }
+  const topology = parseFlowTopology(raw.topology, steps)
+  return topology ? { steps, topology } : { steps, topologyInvalid: true }
+}
+
+function parseFlowTopology(
+  rawTopology: unknown,
+  steps: readonly PersistedFlowStep[],
+): PersistedFlowTopology | undefined {
+  if (
+    !isRecord(rawTopology) ||
+    rawTopology.schema_version !== 1 ||
+    !isRecord(rawTopology.steps)
+  ) {
+    return undefined
+  }
+  const rawSteps = rawTopology.steps
+  if (Object.keys(rawSteps).length !== steps.length) return undefined
+
+  const stageOf = new Map<string, number>()
+  const parsedSteps: Record<string, PersistedFlowStepTopology> = Object.create(null)
+  let previousStage = 0
+
+  for (const step of steps) {
+    if (
+      stageOf.has(step.name) ||
+      !Object.prototype.hasOwnProperty.call(rawSteps, step.name)
+    ) {
+      return undefined
+    }
+    const entry = rawSteps[step.name]
+    if (
+      !isRecord(entry) ||
+      !Number.isSafeInteger(entry.stage) ||
+      (entry.stage as number) < Math.max(1, previousStage) ||
+      (entry.stage as number) > previousStage + 1 ||
+      !isRecord(entry.needs)
+    ) {
+      return undefined
+    }
+    const stage = entry.stage as number
+    const designSource = entry.design_source
+    if (
+      designSource !== null &&
+      (typeof designSource !== 'string' ||
+        (stageOf.get(designSource) ?? Infinity) >= stage)
+    ) {
+      return undefined
+    }
+    if (step.inputStep && designSource !== step.inputStep) return undefined
+
+    const needs: Record<string, string | null> = {}
+    for (const [capability, producer] of Object.entries(entry.needs)) {
+      if (
+        !/^[a-z][a-z0-9_]*$/.test(capability) ||
+        capability === 'constructor' ||
+        capability === '__proto__'
+      ) {
+        return undefined
+      }
+      if (
+        producer !== null &&
+        (typeof producer !== 'string' || (stageOf.get(producer) ?? Infinity) >= stage)
+      ) {
+        return undefined
+      }
+      needs[capability] = producer
+    }
+
+    previousStage = stage
+    stageOf.set(step.name, stage)
+    parsedSteps[step.name] = { stage, designSource, needs }
+  }
+
+  return {
+    schemaVersion: 1,
+    steps: Object.assign({}, parsedSteps),
+  }
+}
+
+export async function readStepWorkerFailure(
+  workspace: string,
+  step: PersistedFlowStep,
+  runStartedAt?: number,
+): Promise<string | undefined> {
+  if (
+    (step.state !== 'Incomplete' && step.state !== 'Invalid') ||
+    !step.attemptId ||
+    step.attemptStartedAt === undefined ||
+    (runStartedAt !== undefined &&
+      step.attemptStartedAt < Math.floor(runStartedAt * 1000))
+  )
+    return
+  try {
+    const root = await realpath(workspace)
+    const log = join(root, step.directory, 'log')
+    if ((await realpath(log)) !== log) return
+    const result = await readBoundedJsonOnce(
+      join(log, 'step-worker.v1.json'),
+      FLOW_MAX_BYTES,
+    )
+    if (
+      !isRecord(result) ||
+      result.schema_version !== 1 ||
+      result.attempt_id !== step.attemptId ||
+      result.done !== true ||
+      result.ok !== false ||
+      typeof result.error !== 'string'
+    )
+      return
+    return (
+      result.error
+        .replace(/\p{Cc}/gu, ' ')
+        .trim()
+        .slice(0, 500) || undefined
+    )
+  } catch {
+    // A worker that never started or was killed may not have published a result.
+  }
 }
 
 export function workspaceEntryForDirectory(
@@ -159,7 +325,7 @@ export function workspaceDirectoryForId(
   return resolve(entry.workspace_path)
 }
 
-async function readBoundedJson(path: string, maxBytes: number): Promise<unknown> {
+export async function readBoundedJson(path: string, maxBytes: number): Promise<unknown> {
   let attempt = 0
   while (true) {
     try {
@@ -178,15 +344,14 @@ async function readBoundedJson(path: string, maxBytes: number): Promise<unknown>
 }
 
 async function readBoundedJsonOnce(path: string, maxBytes: number): Promise<unknown> {
-  const flags = constants.O_NOFOLLOW ? constants.O_RDONLY | constants.O_NOFOLLOW : 'r'
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
   const handle = await open(path, flags)
   try {
     const info = await handle.stat()
     if (!info.isFile() || info.size > maxBytes)
       throw new Error(`File is too large: ${path}`)
-    const buffer = Buffer.alloc(info.size)
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-    return JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'))
+    const buffer = await readFileRange(handle, info.size)
+    return JSON.parse(buffer.toString('utf8'))
   } finally {
     await handle.close()
   }

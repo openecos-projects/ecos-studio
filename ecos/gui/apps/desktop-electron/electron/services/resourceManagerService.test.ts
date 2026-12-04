@@ -100,13 +100,7 @@ async function runFixtureCommand(
   })
 }
 
-async function createPdkArchive(
-  root: string,
-  options: { makefileContent?: string; valid?: boolean } = {},
-): Promise<{ path: string; sha256: string; size: number }> {
-  const sourceRoot = join(root, 'pdk-source')
-  const sourceDir = join(sourceRoot, 'icsprout55-pdk-1.10.100')
-  const archive = join(root, 'ics55.tar')
+async function createIcs55Views(sourceDir: string, valid = true): Promise<void> {
   await mkdir(join(sourceDir, 'IP'), { recursive: true })
   await mkdir(join(sourceDir, 'prtech'), { recursive: true })
   const stdcell = join(sourceDir, 'IP', 'STD_cell', 'ics55_LLSC_H7C_V1p10C100')
@@ -140,7 +134,7 @@ async function createPdkArchive(
     'library(test) {}\n',
     'utf8',
   )
-  if (options.valid !== false) {
+  if (valid) {
     await writeFile(
       join(
         stdcell,
@@ -152,6 +146,16 @@ async function createPdkArchive(
       'utf8',
     )
   }
+}
+
+async function createPdkArchive(
+  root: string,
+  options: { makefileContent?: string; valid?: boolean } = {},
+): Promise<{ path: string; sha256: string; size: number }> {
+  const sourceRoot = join(root, 'pdk-source')
+  const sourceDir = join(sourceRoot, 'icsprout55-pdk-1.10.100')
+  const archive = join(root, 'ics55.tar')
+  await createIcs55Views(sourceDir, options.valid !== false)
   await writeFile(join(sourceDir, 'README.md'), 'fixture pdk\n', 'utf8')
   if (options.makefileContent) {
     await writeFile(join(sourceDir, 'Makefile'), options.makefileContent, 'utf8')
@@ -1275,12 +1279,12 @@ describe('ResourceManagerService', () => {
       ]),
     )
     expect(result.resources).toContainEqual(
-      expect.objectContaining({ id: imported.id, path: pdkPath, status: 'invalid' }),
+      expect.objectContaining({ id: imported.id, path: pdkPath, status: 'installed' }),
     )
     await expect(service.getResource(imported.id)).resolves.toMatchObject({
       id: imported.id,
       path: pdkPath,
-      status: 'invalid',
+      status: 'installed',
     })
   })
 
@@ -2704,8 +2708,7 @@ describe('ResourceManagerService', () => {
   it('imports a row-bound local PDK when the scanned PDK id matches', async () => {
     const root = await createTempDir('ecos-resources-')
     const pdkRoot = join(root, 'local', 'ics55')
-    await mkdir(join(pdkRoot, 'IP'), { recursive: true })
-    await mkdir(join(pdkRoot, 'prtech'), { recursive: true })
+    await createIcs55Views(pdkRoot)
     const dirs = testResourceDirs(root)
     const service = new ResourceManagerService({
       ...dirs,
@@ -2713,13 +2716,13 @@ describe('ResourceManagerService', () => {
 
     await expect(service.importLocalPath('pdk:ics55', pdkRoot)).resolves.toMatchObject({
       id: expect.stringMatching(/^pdk:ics55:local:/),
-      status: 'invalid',
+      status: 'installed',
       source: 'local',
       path: pdkRoot,
       actions: ['validate', 'remove_reference'],
       health: expect.objectContaining({
         managed: false,
-        status: 'invalid',
+        status: 'ok',
       }),
     })
 
@@ -3521,6 +3524,7 @@ describe('ResourceManagerService', () => {
     const service = new ResourceManagerService({
       ...dirs,
       registryUrl: `file://${registryPath}`,
+      verifyPdkDefaults: async () => {},
     })
     const imported = await service.getPdkInventoryService().importInstallation({
       displayName: 'Local ICS55',
@@ -6828,6 +6832,7 @@ describe('ResourceManagerService', () => {
     service = new ResourceManagerService({
       registryUrl: `file://${registryPath}`,
       ...testResourceDirs(root),
+      verifyPdkDefaults: async () => {},
       archiveExtractor: async (_archivePath, destination) => {
         await cp(join(root, 'pdk-source', 'icsprout55-pdk-1.10.100'), destination, {
           recursive: true,
@@ -6902,6 +6907,7 @@ describe('ResourceManagerService', () => {
     const service = new ResourceManagerService({
       registryUrl: `file://${registryPath}`,
       ...testResourceDirs(root),
+      verifyPdkDefaults: async () => {},
       archiveExtractor: async (_archivePath, destination, _stripPrefix, signal) => {
         operationSignal = signal
         await cp(join(root, 'pdk-source', 'icsprout55-pdk-1.10.100'), destination, {
@@ -9531,10 +9537,8 @@ describe('ResourceManagerService', () => {
     const root = await createTempDir('ecos-resources-')
     const first = join(root, 'local-a', 'ics55')
     const second = join(root, 'local-b', 'ics55')
-    await mkdir(join(first, 'IP'), { recursive: true })
-    await mkdir(join(first, 'prtech'), { recursive: true })
-    await mkdir(join(second, 'IP'), { recursive: true })
-    await mkdir(join(second, 'prtech'), { recursive: true })
+    await createIcs55Views(first)
+    await createIcs55Views(second)
     const service = new ResourceManagerService(testResourceDirs(root))
 
     const firstResource = await service.importPdkPath(first)
@@ -9549,23 +9553,20 @@ describe('ResourceManagerService', () => {
     await expect(service.getResource(secondResource.id)).resolves.toMatchObject({
       active: false,
     })
-    await expect(service.validatePdkRootForWorkspace(first)).rejects.toThrow(
-      'PDK validation failed for ics55',
-    )
+    await expect(service.validatePdkRootForWorkspace(first)).resolves.toBeUndefined()
   })
 
   it('revalidates an existing local PDK when it is imported again', async () => {
     const root = await createTempDir('ecos-resources-')
     const pdkRoot = join(root, 'local', 'ics55')
-    await mkdir(join(pdkRoot, 'IP'), { recursive: true })
-    await mkdir(join(pdkRoot, 'prtech'), { recursive: true })
+    await createIcs55Views(pdkRoot)
     const service = new ResourceManagerService(testResourceDirs(root))
 
     const first = await service.importPdkPath(pdkRoot)
-    expect(first.status).toBe('invalid')
+    expect(first.status).toBe('installed')
 
     const second = await service.importPdkPath(pdkRoot)
-    expect(second.status).toBe('invalid')
+    expect(second.status).toBe('installed')
     expect(second.health).toMatchObject({
       detected_file_groups: { directories: expect.arrayContaining(['IP', 'prtech']) },
     })
@@ -9576,8 +9577,7 @@ describe('ResourceManagerService', () => {
     const dirs = testResourceDirs(root)
     const pdkRoot = join(root, 'local', 'ics55')
     const pdkLink = join(root, 'local', 'ics55-link')
-    await mkdir(join(pdkRoot, 'IP'), { recursive: true })
-    await mkdir(join(pdkRoot, 'prtech'), { recursive: true })
+    await createIcs55Views(pdkRoot)
     await symlink(pdkRoot, pdkLink)
     await mkdir(dirs.resourcesDir, { recursive: true })
 
@@ -9644,7 +9644,7 @@ describe('ResourceManagerService', () => {
     await expect(service.getResource('pdk:ics55')).resolves.toMatchObject({
       id: 'pdk:ics55',
       path: pdkRoot,
-      status: 'invalid',
+      status: 'installed',
     })
     const inventory = JSON.parse(
       await readFile(join(dirs.resourcesDir, 'pdk-inventory.json'), 'utf8'),
@@ -9825,8 +9825,7 @@ describe('ResourceManagerService', () => {
     const root = await createTempDir('ecos-resources-')
     const dirs = testResourceDirs(root)
     const pdkRoot = join(root, 'local', 'ics55')
-    await mkdir(join(pdkRoot, 'IP'), { recursive: true })
-    await mkdir(join(pdkRoot, 'prtech'), { recursive: true })
+    await createIcs55Views(pdkRoot)
     await writeTestManifest(root, {
       'pdk:ics55': {
         type: 'pdk',
@@ -9850,7 +9849,7 @@ describe('ResourceManagerService', () => {
     })
 
     await expect(service.getResource('pdk:ics55')).resolves.toMatchObject({
-      status: 'invalid',
+      status: 'installed',
       active: false,
     })
   })

@@ -42,7 +42,7 @@ import { clearBackendOptimisticRun } from './backendFlowOptimisticRun'
 import { finishRuntimeStepRender } from './runtimeStepRenderSync'
 import { setDesktopWindowTitle } from './windowTitle'
 import { useAgentShellStore } from '@/stores/agentShellStore'
-import { useNotificationStore } from '@/stores/notificationStore'
+import { runNotificationKey, useNotificationStore } from '@/stores/notificationStore'
 import {
   useWorkspaceLifecycle,
   WORKSPACE_RESULT_INVALIDATION_SCOPES,
@@ -94,6 +94,11 @@ interface SerializedProject {
 }
 
 const currentProject = ref<Project | null>()
+
+export function hasOpenWorkspace(): boolean {
+  return Boolean(currentProject.value?.path)
+}
+
 const recentProjects = ref<Project[]>([])
 let openProjectRequestSequence = 0
 let activeCurrentProjectPathOwner: number | null = null
@@ -577,7 +582,7 @@ export function useWorkspace() {
           ? await desktopApi.workspace.getBoundPath()
           : null
       if (!boundPath) {
-        await router.replace('/')
+        await router.replace('/ecc')
         return
       }
 
@@ -597,7 +602,7 @@ export function useWorkspace() {
 
       const affinity = await resolveWorkspaceWindowAffinity(normalizedBoundPath)
       if (affinity.action === 'focused') {
-        await router.replace('/')
+        await router.replace('/ecc')
         return
       }
 
@@ -621,7 +626,7 @@ export function useWorkspace() {
           if (!workspaceLifecycle.isCurrentSession(session.sessionId)) return
           if (!canonicalProjectRoot) {
             workspaceLifecycle.failSession(session.sessionId)
-            await router.replace('/')
+            await router.replace('/ecc')
             return
           }
           const routeProjectRoot = asString(router.currentRoute.value.query.projectRoot)
@@ -650,7 +655,7 @@ export function useWorkspace() {
           connectRuntimeEvents(workspaceId, restoredDesignTool, session.sessionId)
         } else {
           workspaceLifecycle.failSession(session.sessionId)
-          await router.replace('/')
+          await router.replace('/ecc')
         }
       } catch (error) {
         workspaceLifecycle.failSession(session.sessionId)
@@ -665,7 +670,7 @@ export function useWorkspace() {
             retry: () => openProject(restored),
           })
         }
-        await router.replace('/')
+        await router.replace('/ecc')
       }
     } catch (error) {
       console.error('Load recent projects error:', error)
@@ -1731,8 +1736,16 @@ export function useWorkspace() {
         const stepTitle = failure.step
           ? `${failure.step.charAt(0).toUpperCase()}${failure.step.slice(1)}`
           : 'Flow'
+        const diagnostics =
+          failure.operationId && projectPath
+            ? {
+                operationId: failure.operationId,
+                workspaceDirectory: projectPath,
+                workspaceHandle: workspaceId,
+              }
+            : undefined
         notificationStore.addNotification({
-          key: failure.operationId,
+          key: diagnostics ? runNotificationKey(diagnostics) : undefined,
           severity: 'error',
           title: failure.sidecarStopped
             ? 'ECC sidecar stopped'
@@ -1748,6 +1761,7 @@ export function useWorkspace() {
               ? 'The step was marked Incomplete and was not rerun automatically.'
               : 'Review the step log before rerunning.'),
           logFile: failure.logFile,
+          ...(failure.logFile && diagnostics ? { diagnostics } : {}),
         })
       },
       onInvalidate: (step) => {

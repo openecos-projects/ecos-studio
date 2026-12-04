@@ -1,7 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { constants } from 'node:fs'
-import { mkdir, open } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { createInterface } from 'node:readline'
+import { openOperationLog } from './operationLog'
 
 const DEFAULT_OUTPUT_LIMIT = 4 * 1024 * 1024
 
@@ -17,10 +16,11 @@ export interface EccCliProcessOptions {
 
 export interface EccCliRunOptions {
   cwd?: string
-  logFile?: string
   maxStderrBytes?: number
   maxStdoutBytes?: number
   stdin?: string | Uint8Array
+  signal?: AbortSignal
+  onStdoutLine?: (line: string) => void
   timeoutMs?: number
 }
 
@@ -74,6 +74,13 @@ export class EccCliProcess {
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
+    const terminate = () => {
+      child.kill('SIGTERM')
+    }
+    options.signal?.addEventListener('abort', terminate, { once: true })
+    if (options.signal?.aborted) terminate()
+    const lines = options.onStdoutLine ? createInterface({ input: child.stdout }) : null
+    if (options.onStdoutLine) lines?.on('line', options.onStdoutLine)
     const stdout = collect(
       child,
       'stdout',
@@ -88,52 +95,53 @@ export class EccCliProcess {
       options.timeoutMs && options.timeoutMs > 0
         ? setTimeout(() => child.kill('SIGTERM'), options.timeoutMs)
         : null
+    child.stdin.on('error', () => undefined) // The child may exit before reading its input.
     if (options.stdin === undefined) child.stdin.end()
     else child.stdin.end(options.stdin)
     try {
-      const exitCode = await childExit(child)
-      const result = { exitCode, stdout: await stdout, stderr: await stderr }
+      const [exitCode, output, errors] = await Promise.all([
+        childExit(child),
+        stdout,
+        stderr,
+      ])
+      const result = { exitCode, stdout: output, stderr: errors }
       if (exitCode !== 0) {
         throw new EccCliCommandError(exitCode, result.stderr, result.stdout)
       }
       return result
     } finally {
       if (timeout) clearTimeout(timeout)
+      options.signal?.removeEventListener('abort', terminate)
+      lines?.close()
     }
   }
 
   async spawnDetached(
     args: readonly string[],
-    options: Pick<EccCliRunOptions, 'cwd' | 'logFile'> = {},
+    options: { cwd: string; workspaceDirectory: string; runId: string },
   ): Promise<ChildProcess> {
     const launch = await this.options.resolveLaunch()
     const env = await this.options.envProvider?.()
-    const logHandle = options.logFile ? await openDetachedLog(options.logFile) : undefined
+    const logHandle = await openOperationLog(
+      options.workspaceDirectory,
+      options.runId,
+      true,
+    )
     try {
       const child = spawn(launch.command, [...(launch.args ?? []), ...args], {
         cwd: options.cwd,
         detached: process.platform !== 'win32',
         env,
         shell: false,
-        stdio: logHandle ? ['ignore', logHandle.fd, logHandle.fd] : 'ignore',
+        stdio: ['ignore', logHandle.fd, logHandle.fd],
       })
       await childSpawned(child)
       child.unref()
       return child
     } finally {
-      await logHandle?.close()
+      await logHandle.close()
     }
   }
-}
-
-async function openDetachedLog(path: string) {
-  await mkdir(dirname(path), { mode: 0o700, recursive: true })
-  const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW
-  return await open(
-    path,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | noFollow,
-    0o600,
-  )
 }
 
 function collect(
@@ -150,8 +158,8 @@ function collect(
       const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       size += data.length
       if (size > limit) {
-        child.kill('SIGTERM')
         reject(new Error(`ECC CLI ${streamName} exceeds ${limit} bytes`))
+        if (!child.killed) child.kill('SIGTERM')
         return
       }
       chunks.push(data)
@@ -164,7 +172,7 @@ function collect(
 function childExit(child: ChildProcess): Promise<number> {
   return new Promise((resolve, reject) => {
     child.once('error', reject)
-    child.once('exit', (code, signal) => {
+    child.once('close', (code, signal) => {
       if (code !== null) resolve(code)
       else reject(new Error(`ECC CLI terminated by ${signal ?? 'an unknown signal'}`))
     })

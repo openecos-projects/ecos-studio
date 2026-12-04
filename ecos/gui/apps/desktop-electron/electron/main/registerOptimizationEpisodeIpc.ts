@@ -1,5 +1,3 @@
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
 import type { IpcMainInvokeEvent } from 'electron'
 import {
   desktopApiEventChannels,
@@ -8,23 +6,16 @@ import {
   type DesktopAgentOptimizationEpisodeNotificationAckRequest,
   type DesktopAgentOptimizationEpisodeProjection,
   type DesktopAgentStartSessionRequest,
-  type ProductCommandRequest,
+  type DesktopAgentOptimizationEpisodeSummary,
+  type DesktopAgentRetainedWorkspace,
 } from '@ecos-studio/shared'
 import type { AgentProviderRuntime } from '../services/agent/agentProviderContract'
+import { readOptimizationRounds } from '../services/agent/optimizationRounds'
 import { normalizeWorkspacePath } from '../services/workspacePath'
 
 type Sender = IpcMainInvokeEvent['sender']
 type EpisodeControlRequest = DesktopAgentOptimizationEpisodeControlRequest
 type EpisodeAckRequest = DesktopAgentOptimizationEpisodeNotificationAckRequest
-type EpisodePayload = Extract<
-  ProductCommandRequest,
-  { command: 'optimization.adoptCandidate' }
->['payload']
-type CleanupPayload = Extract<
-  ProductCommandRequest,
-  { command: 'optimization.cleanup' }
->['payload']
-
 interface EpisodeRuntime extends AgentProviderRuntime {
   controlOptimizationEpisode?(request: EpisodeControlRequest): Promise<void>
   acknowledgeOptimizationEpisodeNotification?(request: EpisodeAckRequest): void
@@ -36,7 +27,6 @@ interface EpisodeRuntime extends AgentProviderRuntime {
     workspaceRevision: number,
     directory: string,
   ): void
-  markOptimizationEpisodeCleaned?(episodeId: string): void
 }
 
 interface WorkspaceContext {
@@ -50,32 +40,23 @@ interface EpisodeIpcContext {
     handler: (event: IpcMainInvokeEvent, value?: unknown) => unknown,
   ): void
   runtime?: EpisodeRuntime
-  updateWorkspaceStepConfiguration(request: {
-    commandId: string
-    expectedWorkspaceRevision: number
-    parameters: Record<string, unknown>
-    stepId: string
-    workspaceHandle: string
-  }): Promise<{ workspaceRevision: number }>
   getWindowDirectory(sender: Sender): string | null
   getSessionOwner(providerId: string, sessionId: string): Sender | undefined
   getSessionSenders(): Iterable<Sender>
   trackAgentSession(sender: Sender, request: DesktopAgentStartSessionRequest): void
   requireAgentSessionOwner(
     sender: Sender,
-    request: EpisodeControlRequest | EpisodeAckRequest,
+    request: Pick<EpisodeControlRequest, 'sessionId' | 'providerId' | 'episodeId'>,
   ): void
+  retainOptimizationCandidate(
+    event: IpcMainInvokeEvent,
+    episode: DesktopAgentOptimizationEpisodeSummary,
+    name: string,
+  ): Promise<DesktopAgentRetainedWorkspace>
   resolveAgentWorkspaceContext(directory: string): Promise<WorkspaceContext>
 }
 
-export interface OptimizationEpisodeProductCommands {
-  adoptOptimizationCandidate(payload: EpisodePayload): Promise<unknown>
-  cleanupOptimizationEpisode(payload: CleanupPayload): Promise<unknown>
-}
-
-export function registerOptimizationEpisodeIpc(
-  context: EpisodeIpcContext,
-): OptimizationEpisodeProductCommands {
+export function registerOptimizationEpisodeIpc(context: EpisodeIpcContext): void {
   context.handle(desktopApiIpcChannels.agentOptimizationProjection, async (event) => {
     const runtime = requireRuntime(context.runtime)
     if (!runtime.optimizationProjection) return { episodes: [], generation: 0 }
@@ -132,8 +113,53 @@ export function registerOptimizationEpisodeIpc(
         // A closed or invalid Workspace is not safe to claim for control.
       }
     }
-    return { ...projection, episodes }
+    return {
+      ...projection,
+      episodes: await Promise.all(
+        episodes.map(async (episode) => {
+          const rounds = await readOptimizationRounds(episode)
+          return rounds ? { ...episode, rounds } : episode
+        }),
+      ),
+    }
   })
+
+  context.handle(
+    desktopApiIpcChannels.agentRetainOptimizationCandidate,
+    async (event, value) => {
+      const record = readAgentRecord(value)
+      const request = {
+        episodeId: readAgentSessionId(record.episodeId),
+        providerId: readAgentProviderId(record),
+        sessionId: readAgentSessionId(record.sessionId),
+      }
+      context.requireAgentSessionOwner(event.sender, request)
+      if (
+        typeof record.name !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(record.name)
+      ) {
+        throw new Error(
+          'Enter a Workspace name with letters, numbers, hyphens or underscores.',
+        )
+      }
+      const episode = requireRuntime(context.runtime)
+        .optimizationProjection?.()
+        .episodes.find(
+          (item) =>
+            item.episodeId === request.episodeId &&
+            item.providerId === request.providerId &&
+            item.agentSessionId === request.sessionId,
+        )
+      if (
+        !episode?.bestCandidate ||
+        episode.cleanupState !== 'available' ||
+        !['completed', 'failed', 'stopped'].includes(episode.state)
+      ) {
+        throw new Error('No completed candidate is available to save.')
+      }
+      return await context.retainOptimizationCandidate(event, episode, record.name)
+    },
+  )
 
   context.handle(desktopApiIpcChannels.agentOptimizationControl, async (event, value) => {
     const request = readAgentOptimizationEpisodeControlRequest(value)
@@ -169,145 +195,6 @@ export function registerOptimizationEpisodeIpc(
       })
     }
   })
-
-  return {
-    adoptOptimizationCandidate: (payload) => adoptOptimizationCandidate(context, payload),
-    cleanupOptimizationEpisode: (payload) => cleanupOptimizationEpisode(context, payload),
-  }
-}
-
-async function adoptOptimizationCandidate(
-  context: EpisodeIpcContext,
-  payload: EpisodePayload,
-): Promise<unknown> {
-  const projection = requireRuntime(context.runtime).optimizationProjection?.()
-  const episode = projection?.episodes.find(
-    (candidate) => candidate.episodeId === payload.episodeId,
-  )
-  if (!episode || !['completed', 'stopped', 'failed'].includes(episode.state)) {
-    throw new Error('Parent Adoption requires a terminal Optimization Episode.')
-  }
-  if (
-    episode.parentWorkspaceId !== payload.workspaceHandle ||
-    episode.parentWorkspaceRevision !== payload.expectedWorkspaceRevision
-  ) {
-    throw new Error('Parent Adoption authorization is stale.')
-  }
-  if (episode.optimization.incumbent_candidate_root_ref !== payload.candidateRootRef) {
-    throw new Error('Parent Adoption candidate is not the Episode incumbent.')
-  }
-  const byStep = new Map<string, Record<string, unknown>>()
-  for (const step of payload.affectedFlowSteps) {
-    const parameters = Object.fromEntries(
-      payload.parameterPatch
-        .filter(({ knob_id }) =>
-          knob_id.toLowerCase().startsWith(`${step.toLowerCase()}.`),
-        )
-        .map(({ knob_id, value }) => [knob_id, value]),
-    )
-    if (Object.keys(parameters).length > 0) byStep.set(step, parameters)
-  }
-  if (byStep.size === 0) {
-    throw new Error('Parent Adoption patch does not affect a Flow Step.')
-  }
-  let workspaceRevision = payload.expectedWorkspaceRevision
-  for (const [stepId, parameters] of byStep) {
-    const result = await context.updateWorkspaceStepConfiguration({
-      commandId: `${payload.idempotencyKey}:${stepId}`,
-      expectedWorkspaceRevision: workspaceRevision,
-      parameters,
-      stepId,
-      workspaceHandle: payload.workspaceHandle,
-    })
-    workspaceRevision = result.workspaceRevision
-  }
-  const marker = optimizationEpisodeMarkerPath(
-    episode.parentWorkspaceDirectory,
-    episode.episodeId,
-    'parent-adoption.v1.json',
-  )
-  await mkdir(dirname(marker), { recursive: true })
-  await writeFile(
-    marker,
-    `${JSON.stringify({ ...payload, workspaceRevision, adoptedAt: Date.now() })}\n`,
-    'utf8',
-  )
-  return { adopted: true, workspaceRevision }
-}
-
-async function cleanupOptimizationEpisode(
-  context: EpisodeIpcContext,
-  payload: CleanupPayload,
-): Promise<unknown> {
-  const runtime = requireRuntime(context.runtime)
-  const episode = runtime
-    .optimizationProjection?.()
-    ?.episodes.find((candidate) => candidate.episodeId === payload.episodeId)
-  if (!episode || !['completed', 'stopped', 'failed'].includes(episode.state)) {
-    throw new Error('Optimization cleanup requires a terminal Episode.')
-  }
-  if (
-    normalizeWorkspacePath(episode.parentWorkspaceDirectory) !==
-    normalizeWorkspacePath(payload.parentWorkspaceDirectory)
-  ) {
-    throw new Error('Optimization cleanup Parent Workspace does not match the Episode.')
-  }
-  if (episode.parentWorkspaceId !== payload.workspaceHandle) {
-    throw new Error(
-      'Optimization cleanup Workspace ownership does not match the Episode.',
-    )
-  }
-  const adoptionMarker = optimizationEpisodeMarkerPath(
-    payload.parentWorkspaceDirectory,
-    payload.episodeId,
-    'parent-adoption.v1.json',
-  )
-  await stat(adoptionMarker).catch(() => {
-    throw new Error('Optimization cleanup requires Parent Adoption first.')
-  })
-  const episodeRoot = resolve(
-    optimizationEpisodeMarkerPath(
-      payload.parentWorkspaceDirectory,
-      payload.episodeId,
-      '',
-    ),
-  )
-  for (const directory of payload.executionWorkspaceDirectories) {
-    const target = resolve(directory)
-    const rel = relative(episodeRoot, target)
-    if (!rel || rel.startsWith('..') || resolve(episodeRoot, rel) !== target) {
-      throw new Error('Optimization cleanup path is outside the Episode.')
-    }
-    await rm(target, { force: true, recursive: true })
-  }
-  const marker = optimizationEpisodeMarkerPath(
-    payload.parentWorkspaceDirectory,
-    payload.episodeId,
-    'cleanup.v1.json',
-  )
-  await writeFile(
-    marker,
-    `${JSON.stringify({ cleanedAt: Date.now(), directories: payload.executionWorkspaceDirectories })}\n`,
-    'utf8',
-  )
-  runtime.markOptimizationEpisodeCleaned?.(episode.episodeId)
-  return { cleaned: true }
-}
-
-function optimizationEpisodeMarkerPath(
-  parentWorkspaceDirectory: string,
-  episodeId: string,
-  filename: string,
-): string {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(episodeId)) {
-    throw new Error('Optimization Episode identity is invalid.')
-  }
-  const parent = resolve(parentWorkspaceDirectory)
-  const episodeRoot = resolve(join(parent, '.agent', 'optimization', episodeId))
-  if (relative(parent, episodeRoot).startsWith('..')) {
-    throw new Error('Optimization Episode path is outside the Parent Workspace.')
-  }
-  return resolve(join(episodeRoot, filename))
 }
 
 function readAgentOptimizationEpisodeControlRequest(
@@ -317,8 +204,8 @@ function readAgentOptimizationEpisodeControlRequest(
   if (
     record.action !== 'pause' &&
     record.action !== 'resume' &&
-    record.action !== 'retry' &&
-    record.action !== 'stop'
+    record.action !== 'stop' &&
+    record.action !== 'cleanup'
   ) {
     throw new Error('Agent Optimization Episode action is invalid.')
   }
@@ -336,6 +223,7 @@ function readAgentOptimizationEpisodeNotificationAckRequest(
   const record = readAgentRecord(value)
   if (
     record.state !== 'completed' &&
+    record.state !== 'failed' &&
     record.state !== 'needs_attention' &&
     record.state !== 'interrupted' &&
     record.state !== 'stopped'

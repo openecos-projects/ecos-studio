@@ -184,6 +184,36 @@ def test_ledger_entry_verifies_older_record_shapes(tmp_path: Path) -> None:
     assert len(ledger.verify().entries) == 1
 
 
+def test_outcome_ledger_preserves_old_step_and_power_ids(tmp_path: Path) -> None:
+    ledger = OptimizationLedger(tmp_path / "episode")
+    start = _start().model_dump(mode="json", exclude_unset=True)
+    terminal = _terminal().model_dump(mode="json", exclude_unset=True)
+    terminal.update(
+        target_step="place",
+        end_step="Harden",
+        incumbent_decision="incumbent_retained",
+        decisive_metric="sta_typical_dynamic_power",
+    )
+    lines = []
+    previous = None
+    for sequence, payload in enumerate((start, terminal), start=1):
+        record = {
+            "schema_version": "ecos.optimization_ledger_entry.v2",
+            "sequence": sequence,
+            "previous_entry_sha256": previous,
+            "payload": payload,
+        }
+        lines.append(_canonical_line(record, record))
+        previous = canonical_sha256(record)
+    original = b"\n".join(lines) + b"\n"
+    ledger.ledger_path.write_bytes(original)
+    replay = ledger.verify()
+    assert replay.chain_head_sha256 == previous
+    assert replay.terminal_outcomes[0].end_step == "Harden"
+    assert replay.terminal_outcomes[0].decisive_metric == "sta_typical_dynamic_power"
+    assert ledger.ledger_path.read_bytes() == original
+
+
 def test_decision_audit_verifies_record_missing_optional_keys(tmp_path: Path) -> None:
     audit = OptimizationDecisionAudit(tmp_path / "episode")
     record = {
@@ -299,8 +329,9 @@ def test_episode_state_verifies_strategy_fields_across_generations(
     assert snapshot.strategy_parent_config_sha256 is None
 
 
-def test_episode_state_replays_the_legacy_two_turn_stall_budget(
-    tmp_path: Path,
+@pytest.mark.parametrize("stall_budget", [2, 4])
+def test_episode_state_replays_stored_stall_budgets(
+    tmp_path: Path, stall_budget: int,
 ) -> None:
     from ecos_agent.optimization.controller import OptimizationEpisodeController
     from tests.optimization.controller.support import (
@@ -324,7 +355,7 @@ def test_episode_state_replays_the_legacy_two_turn_stall_budget(
     # Gen-older: episodes persisted under the frozen Literal[2] stall budget
     # store 2; the widened int field must keep replaying them unchanged.
     state = json.loads(controller.state_path.read_text(encoding="utf-8"))
-    state["budget"]["budget"]["max_planning_only_turns"] = 2
+    state["budget"]["budget"]["max_planning_only_turns"] = stall_budget
     value = {k: v for k, v in state.items() if k != "state_sha256"}
     state["state_sha256"] = canonical_sha256(value)
     controller.state_path.write_text(json.dumps(state), encoding="utf-8")
@@ -336,7 +367,7 @@ def test_episode_state_replays_the_legacy_two_turn_stall_budget(
         clock=_Clock(),
         execution_context=_execution_context(),
     )
-    assert recovered.budget.budget.max_planning_only_turns == 2
+    assert recovered.budget.budget.max_planning_only_turns == stall_budget
 
 
 def test_ledger_chains_still_append_and_replay(tmp_path: Path) -> None:
@@ -345,3 +376,136 @@ def test_ledger_chains_still_append_and_replay(tmp_path: Path) -> None:
     ledger.append_terminal(_terminal("intervention-1"))
     replay = ledger.verify()
     assert len(replay.entries) == 2
+
+
+def test_archived_sta_objective_state_retains_its_hash(tmp_path: Path) -> None:
+    from ecos_agent.optimization.controller import OptimizationEpisodeController
+    from ecos_agent.optimization.controller_models import (
+        OptimizationEpisodeControllerError,
+        _PersistedEpisodeState,
+    )
+    from ecos_agent.optimization.objective_alignment import (
+        build_active_objective,
+        build_objective_alignment,
+    )
+    from tests.optimization.controller.support import (
+        CURRENT_VALUES, _Clock, _FakeCodex, _FakeEcc, _controller,
+        _execution_context, _observation, _proposal, _retrieval,
+    )
+    from tests.optimization.test_objective_alignment import _objective, _terminal
+
+    controller = _controller(tmp_path, _FakeCodex(_proposal), _FakeEcc())
+    controller.plan(_observation(), _retrieval(), CURRENT_VALUES)
+    state = json.loads(controller.state_path.read_bytes())
+    objective = _objective()
+    baseline = _terminal()
+    alignment = build_objective_alignment(objective, baseline)
+    active = build_active_objective(alignment, objective, baseline).model_dump(mode="json")
+    archived = objective.model_dump(mode="json", exclude={"contract_sha256"})
+    archived["primary_metric"] = "sta_typical_dynamic_power"
+    archived["preserve_metrics"] = ["sta_typical_leakage_power"]
+    archived["contract_sha256"] = canonical_sha256(archived)
+    alignment_data = alignment.model_dump(mode="json", exclude={"alignment_contract_sha256"})
+    alignment_data["objective_contract_sha256"] = archived["contract_sha256"]
+    alignment_hash = canonical_sha256(alignment_data)
+    alignment_data["alignment_contract_sha256"] = alignment_hash
+    active.update(
+        alignment_contract_sha256=alignment_hash,
+        original_primary_metric=archived["primary_metric"],
+        active_primary_metric=archived["primary_metric"],
+        active_preserve_metrics=archived["preserve_metrics"],
+    )
+    state.update(
+        incumbent=baseline.model_dump(mode="json"), objective=archived,
+        objective_alignment=alignment_data, active_objective=active,
+    )
+    state.pop("state_sha256")
+    state["state_sha256"] = canonical_sha256(state)
+    assert _PersistedEpisodeState.model_validate(state).model_dump(mode="json") == state
+    controller.state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    with pytest.raises(OptimizationEpisodeControllerError, match="archived STA power metrics"):
+        OptimizationEpisodeController.recover(
+            planner=_FakeCodex(_proposal), executor=_FakeEcc(), ledger=controller.ledger,
+            clock=_Clock(), execution_context=_execution_context(),
+        )
+
+
+def test_replays_legacy_power_predictions_without_changing_their_hash(tmp_path: Path) -> None:
+    action = {
+        "knob_id": "place.target_density",
+        "direction": "decrease",
+        "expected_effects": [
+            {"metric_id": "sta_typical_dynamic_power", "direction": "decrease"},
+        ],
+    }
+    requested = {"knob_id": "place.target_density", "value": 0.6}
+    payload = _start().model_dump(mode="json", exclude_unset=True)
+    archived_objective = {
+        "schema_version": "ecos.active_optimization_objective.v1",
+        "alignment_contract_sha256": HASH,
+        "original_primary_metric": "sta_typical_dynamic_power",
+        "active_primary_metric": "sta_typical_dynamic_power",
+        "active_preserve_metrics": ["sta_typical_leakage_power"],
+        "drc_count": 0,
+        "sta_setup_violation_count": 0,
+        "sta_hold_violation_count": 0,
+        "recovery_stage": "original",
+    }
+    payload.update(
+        proposal_action=action,
+        requested=requested,
+        active_objective=archived_objective,
+        objective_alignment_sha256=HASH,
+    )
+    ledger_record = {
+        "schema_version": "ecos.optimization_ledger_entry.v2",
+        "sequence": 1,
+        "previous_entry_sha256": None,
+        "payload": payload,
+    }
+    audit_record = {
+        "schema_version": "ecos.optimization_decision_audit.v1",
+        "sequence": 1,
+        "previous_entry_sha256": None,
+        "planning_entry_sha256": HASH,
+        "proposal": {
+            "context_ref": {
+                "episode_id": "episode-1",
+                "checkpoint_id": "checkpoint-1",
+                "input_sha256": HASH,
+            },
+            "decision": "propose",
+            "reason_code": "observation",
+            "rationale_summary": "Reduce dynamic power.",
+            "observation_refs": [{"observation_id": "observation-1", "sha256": HASH}],
+            "action": action,
+        },
+        "attribution": {
+            "source": "outcome_attribution",
+            "reason_code": "prediction_outcome",
+            "summary": "Dynamic power decreased.",
+            "intervention_id": "intervention-1",
+            "expected_effect_verdicts": [
+                {
+                    "metric_id": "sta_typical_dynamic_power",
+                    "predicted": "decrease",
+                    "verdict": "confirmed",
+                },
+            ],
+        },
+        "validation_result": "accepted",
+        "requested": requested,
+        "state": "awaiting_execution",
+    }
+    ledger = OptimizationLedger(tmp_path)
+    audit = OptimizationDecisionAudit(tmp_path)
+    ledger.ledger_path.write_bytes(_canonical_line(ledger_record, ledger_record) + b"\n")
+    audit.audit_path.write_bytes(_canonical_line(audit_record, audit_record) + b"\n")
+
+    assert ledger.verify().chain_head_sha256 == canonical_sha256(ledger_record)
+    replay = audit.verify()
+    assert replay.chain_head_sha256 == canonical_sha256(audit_record)
+    assert replay.entries[0].proposal.action.expected_effects[0].metric_id == (
+        "sta_typical_dynamic_power"
+    )

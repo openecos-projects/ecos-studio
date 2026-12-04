@@ -1,18 +1,22 @@
 // @vitest-environment happy-dom
 
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const testState = vi.hoisted(() => ({
   route: { path: '/workspace/demo', query: {} },
+  designTool: 'backend',
   routerPush: vi.fn(),
   routerReplace: vi.fn(),
   desktopApi: {
     window: {
       isMaximized: vi.fn().mockResolvedValue(false),
       onMaximizedChanged: vi.fn(() => () => undefined),
+      setTitleBarColors: vi.fn().mockResolvedValue(undefined),
     },
+    ecc: { runtime: { runHistory: vi.fn(), operationLog: vi.fn() } },
+    dialog: { saveFile: vi.fn() },
   },
 }))
 
@@ -50,6 +54,16 @@ vi.mock('@/stores/userGuideStore', async () => {
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => testState.desktopApi,
 }))
+vi.mock('@/composables/useWorkspace', async () => {
+  const { computed, ref } = await import('vue')
+  return {
+    useWorkspace: () => ({
+      currentProject: computed(() => ({ designTool: testState.designTool })),
+      workspaceSession: ref({ workspaceId: 'workspace-handle' }),
+      showToast: vi.fn(),
+    }),
+  }
+})
 vi.mock('@/components/NotificationCenter.vue', () => ({
   default: { template: '<div />' },
 }))
@@ -71,9 +85,40 @@ beforeEach(async () => {
   vi.clearAllMocks()
   testState.route.path = '/workspace/demo'
   testState.route.query = {}
+  testState.designTool = 'backend'
 })
 
 describe('TopBar title', () => {
+  it('shows custom controls only while the native window controls are unavailable', async () => {
+    const overlay = Object.assign(new EventTarget(), { visible: true })
+    Object.defineProperty(navigator, 'windowControlsOverlay', {
+      configurable: true,
+      value: overlay,
+    })
+    const style = document.documentElement.style
+    style.setProperty('--topbar-bg', '#fdfdfc')
+    style.setProperty('--text-secondary', '#5d6972')
+    const wrapper = mount(TopBar)
+    try {
+      expect(wrapper.get('.topbar').classes()).toContain('topbar--overlay')
+      expect(wrapper.find('button[aria-label="Close window"]').exists()).toBe(false)
+      expect(testState.desktopApi.window.setTitleBarColors).toHaveBeenCalledWith(
+        '#fdfdfc',
+        '#5d6972',
+      )
+
+      overlay.visible = false
+      overlay.dispatchEvent(new Event('geometrychange'))
+      await nextTick()
+      expect(wrapper.find('button[aria-label="Close window"]').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+      Reflect.deleteProperty(navigator, 'windowControlsOverlay')
+      style.removeProperty('--topbar-bg')
+      style.removeProperty('--text-secondary')
+    }
+  })
+
   it('toggles the workspace Agent panel from the workspace route', async () => {
     testState.route.path = '/workspace/home'
     const agentStore = await import('@/stores/agentShellStore')
@@ -265,5 +310,92 @@ describe('TopBar signoff export menu', () => {
     expect(updateWorkspace!.attributes('title')).toContain('flow is running')
 
     wrapper.unmount()
+  })
+})
+
+describe('TopBar run history', () => {
+  it('hides ECC Run History in an ECC-FE workspace', () => {
+    testState.designTool = 'frontend'
+    const wrapper = mount(TopBar)
+    expect(wrapper.find('button[aria-label="Run History"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('distinguishes the default flow command from explicit reruns', async () => {
+    const { runHistory } = testState.desktopApi.ecc.runtime
+    const run = { finishedAt: 100, state: 'succeeded' }
+    runHistory.mockResolvedValue({
+      runs: [
+        { ...run, runId: 'default-flow', selection: {} },
+        { ...run, runId: 'restart-flow', selection: { fromStep: 'synthesis' } },
+        {
+          ...run,
+          runId: 'bounded-rerun',
+          selection: { fromStep: 'synthesis', throughStep: 'placement' },
+        },
+        { ...run, runId: 'single-step', selection: { only: 'synthesis' } },
+      ],
+    })
+    const wrapper = mount(TopBar, { attachTo: document.body })
+    try {
+      await wrapper.get('button[aria-label="Run History"]').trigger('click')
+      await flushPromises()
+      const scopes = wrapper
+        .findAll('tbody tr')
+        .map((row) => row.get('td:nth-child(3)').text())
+      expect(scopes).toEqual([
+        'Run flow',
+        'Rerun from Synthesis',
+        'Synthesis → Place',
+        'Synthesis only',
+      ])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('opens the current workspace history and runs both row actions', async () => {
+    const { ecc, dialog } = testState.desktopApi
+    ecc.runtime.runHistory.mockResolvedValue({
+      runs: [{ runId: 'run-1', finishedAt: 100, selection: {}, state: 'succeeded' }],
+    })
+    ecc.runtime.operationLog.mockResolvedValue({
+      content: 'Flow complete',
+      diagnostics: 'ECC diagnostics',
+    })
+    const wrapper = mount(TopBar, { attachTo: document.body })
+    try {
+      await wrapper.get('button[aria-label="Run History"]').trigger('click')
+      await flushPromises()
+      expect(ecc.runtime.runHistory).toHaveBeenCalledWith({
+        workspaceHandle: 'workspace-handle',
+        before: undefined,
+      })
+
+      const history = wrapper.get('dialog[open]')
+      expect(history.get('tbody').text()).toContain('run-1')
+      const [viewLog, saveDiagnostics] = history.get('tbody').findAll('button')
+      expect(viewLog!.text()).toBe('View log')
+      await viewLog!.trigger('click')
+      await flushPromises()
+      expect(history.get('pre').text()).toBe('Flow complete')
+
+      expect(saveDiagnostics!.text()).toBe('Save diagnostics')
+      await saveDiagnostics!.trigger('click')
+      await flushPromises()
+      expect(ecc.runtime.operationLog).toHaveBeenLastCalledWith({
+        workspaceHandle: 'workspace-handle',
+        operationId: 'run-1',
+        includeDiagnostics: true,
+      })
+      expect(dialog.saveFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          defaultPath: 'ecc-run-run-1.txt',
+          content: 'ECC diagnostics',
+        }),
+      )
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

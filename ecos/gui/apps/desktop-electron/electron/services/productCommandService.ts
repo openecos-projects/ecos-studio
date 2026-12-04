@@ -16,6 +16,7 @@ import type {
   EccWorkspaceStepConfigurationUpdateRequest,
   EccWorkspaceUpdateRequest,
   ProductCommandRequest,
+  PdkRequirement,
 } from '@ecos-studio/shared'
 
 interface ProductCommandRuntime {
@@ -45,21 +46,17 @@ interface ProductCommandRuntime {
 }
 
 interface ProductCommandContext {
-  adoptOptimizationCandidate?(
-    request: Extract<
-      ProductCommandRequest,
-      { command: 'optimization.adoptCandidate' }
-    >['payload'],
-  ): Promise<unknown>
   authorizeWorkspaceMutation?(
     command: ProductCommandRequest['command'],
     workspaceHandle: string,
     workspaceDirectory?: string,
   ): void
   workspaceDirectoryForHandle?(workspaceHandle: string): string | undefined
-  beginCreate?(
-    request: EccWorkspaceCreateRequest,
-  ): Promise<{ creationId: string; targetDirectory: string }>
+  beginCreate?(request: EccWorkspaceCreateRequest): Promise<{
+    creationId: string
+    intent?: { projectRoot: string }
+    targetDirectory: string
+  }>
   completeCreate?(creationId: string): Promise<void>
   continueCreate?(creationId: string): Promise<{ recovered: boolean; issue?: string }>
   abandonCreate?(creationId: string): Promise<{ abandoned: boolean }>
@@ -73,15 +70,13 @@ interface ProductCommandContext {
   isWorkspaceMutationBusy?(workspaceHandle: string): boolean
   /** Called after a successful in-place workspace update commits new facts. */
   invalidateWorkspace?(workspaceDirectory: string): void
+  bindNewProjectPdk?(
+    root: string,
+    pdk: { installationId: string; requirement: PdkRequirement },
+  ): Promise<void>
   prepareCreate(request: EccWorkspaceCreateRequest): Promise<EccWorkspaceCreateRequest>
   runtime: ProductCommandRuntime
   trackCreateResult(result: unknown): void
-  cleanupOptimizationEpisode?(
-    request: Extract<
-      ProductCommandRequest,
-      { command: 'optimization.cleanup' }
-    >['payload'],
-  ): Promise<unknown>
 }
 
 export async function executeProductCommand(
@@ -121,10 +116,12 @@ export async function executeProductCommand(
         : {}),
     })
     const creationId = creation?.creationId
+    const projectRoot = creation?.intent?.projectRoot ?? prepared.projectRoot
     let result: unknown
     try {
       result = await context.runtime.createWorkspace({
         ...prepared,
+        projectRoot,
         targetDirectory: creation?.targetDirectory ?? prepared.targetDirectory,
       })
       if (creationId) {
@@ -132,6 +129,18 @@ export async function executeProductCommand(
           creationId,
           isRecord(result) ? result : {},
         )
+      }
+      if (prepared.projectMode === 'create' && context.bindNewProjectPdk) {
+        const { pdkInstallationId, pdkRequirement } = prepared
+        if (!projectRoot || !pdkInstallationId || !pdkRequirement) {
+          throw new Error('A resolved PDK is required to bind the new Project.')
+        }
+        await context.bindNewProjectPdk(projectRoot, {
+          installationId: pdkInstallationId,
+          requirement: pdkRequirement,
+        })
+      }
+      if (creationId) {
         await context.registerCreateWorkspace?.(creationId)
       }
       context.trackCreateResult(result)
@@ -236,16 +245,6 @@ export async function executeProductCommand(
       return await context.runtime.candidateRerun(request.payload)
     case 'candidate.resume':
       return await context.runtime.candidateResume(request.payload)
-    case 'optimization.adoptCandidate':
-      if (!context.adoptOptimizationCandidate) {
-        throw new Error('Optimization Parent Adoption is unavailable.')
-      }
-      return await context.adoptOptimizationCandidate(request.payload)
-    case 'optimization.cleanup':
-      if (!context.cleanupOptimizationEpisode) {
-        throw new Error('Optimization Episode cleanup is unavailable.')
-      }
-      return await context.cleanupOptimizationEpisode(request.payload)
   }
 }
 
@@ -292,6 +291,7 @@ function readProductCommandRequest(value: unknown): ProductCommandRequest {
     case 'workspace.run':
       requireString(payload, 'workspaceHandle')
       requireString(payload, 'idempotencyKey')
+      requireOptionalString(payload, 'fromStep')
       validateRevision(payload.expectedWorkspaceRevision)
       break
     case 'workspace.runStep':
@@ -398,55 +398,6 @@ function readProductCommandRequest(value: unknown): ProductCommandRequest {
       requireString(payload, 'parameterCardSha256')
       requireSeed(payload.seed)
       validateRevision(payload.expectedWorkspaceRevision)
-      break
-    case 'optimization.adoptCandidate':
-      requireString(payload, 'candidateId')
-      requireString(payload, 'candidateRootRef')
-      requireString(payload, 'episodeId')
-      requireString(payload, 'idempotencyKey')
-      requireString(payload, 'workspaceHandle')
-      requireRecord(payload, 'evidence')
-      validateRevision(payload.expectedWorkspaceRevision)
-      if (
-        !Array.isArray(payload.affectedFlowSteps) ||
-        payload.affectedFlowSteps.length === 0
-      ) {
-        throw new Error('Product Command requires affectedFlowSteps')
-      }
-      if (!Array.isArray(payload.parameterPatch) || payload.parameterPatch.length === 0) {
-        throw new Error('Product Command requires parameterPatch')
-      }
-      if (
-        payload.affectedFlowSteps.some((step) => typeof step !== 'string' || !step.trim())
-      ) {
-        throw new Error('Product Command affectedFlowSteps are invalid')
-      }
-      if (
-        payload.parameterPatch.some(
-          (item) =>
-            !isRecord(item) || typeof item.knob_id !== 'string' || !item.knob_id.trim(),
-        )
-      ) {
-        throw new Error('Product Command parameterPatch is invalid')
-      }
-      break
-    case 'optimization.cleanup':
-      requireString(payload, 'episodeId')
-      requireString(payload, 'parentWorkspaceDirectory')
-      requireString(payload, 'workspaceHandle')
-      if (payload.confirmation !== true) {
-        throw new Error('Product Command cleanup requires confirmation')
-      }
-      if (!Array.isArray(payload.executionWorkspaceDirectories)) {
-        throw new Error('Product Command requires executionWorkspaceDirectories')
-      }
-      if (
-        payload.executionWorkspaceDirectories.some(
-          (directory) => typeof directory !== 'string' || !directory.trim(),
-        )
-      ) {
-        throw new Error('Product Command executionWorkspaceDirectories are invalid')
-      }
       break
     default:
       throw new Error('Unsupported Product Command')

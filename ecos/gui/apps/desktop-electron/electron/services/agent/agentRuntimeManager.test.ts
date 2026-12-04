@@ -242,15 +242,19 @@ describe('AgentRuntimeManager', () => {
       expect(restored.isOptimizationParentGuarded('workspace-handle-1')).toBe(false)
       expect(restored.isOptimizationParentGuarded('workspace-handle-2')).toBe(true)
 
-      await expect(
-        restored.controlOptimizationEpisode({
-          action: 'retry',
-          episodeId: 'episode-1',
-          providerId: 'codex',
-          sessionId: 'session-1',
-        }),
-      ).rejects.toThrow('verified recovery source')
-      expect(restoredProvider.sendMessage).not.toHaveBeenCalled()
+      const cleanupRequest = {
+        action: 'cleanup' as const,
+        episodeId: 'episode-1',
+        providerId: 'codex',
+        sessionId: 'session-1',
+      }
+      const cleanup = vi.fn(async () => {})
+      restored.setOptimizationCandidateCleanup(cleanup)
+      await expect(restored.controlOptimizationEpisode(cleanupRequest)).rejects.toThrow(
+        'Finish or stop the optimization',
+      )
+      expect(cleanup).not.toHaveBeenCalled()
+
       const unsafe = vi.fn(async () => {
         throw new Error('ECC Operation still running')
       })
@@ -272,9 +276,31 @@ describe('AgentRuntimeManager', () => {
         sessionId: 'session-1',
       })
       expect(restored.optimizationProjection().episodes[0]?.state).toBe('stopped')
+      const finishedAt = restored.optimizationProjection().episodes[0]?.finishedAt
+      expect(finishedAt).toEqual(expect.any(Number))
       expect(restored.isOptimizationParentGuarded('workspace-handle-2')).toBe(false)
       expect(restoredProvider.sendMessage).not.toHaveBeenCalled()
       expect(restoredProvider.stopOptimizationEpisode).not.toHaveBeenCalled()
+
+      cleanup.mockRejectedValueOnce(new Error('Candidate busy'))
+      await expect(restored.controlOptimizationEpisode(cleanupRequest)).rejects.toThrow(
+        'Candidate busy',
+      )
+      expect(restored.optimizationProjection().episodes[0]?.cleanupState).toBe(
+        'available',
+      )
+      await restored.controlOptimizationEpisode(cleanupRequest)
+      await restored.controlOptimizationEpisode(cleanupRequest)
+      expect(cleanup).toHaveBeenCalledTimes(2)
+      const reopened = new AgentRuntimeManager({
+        defaultProviderId: 'codex',
+        optimizationProjectionPath: projectionPath,
+        providers: [{ providerId: 'codex', runtime: restoredProvider }],
+      })
+      expect(reopened.optimizationProjection().episodes[0]).toMatchObject({
+        cleanupState: 'completed',
+        finishedAt,
+      })
     } finally {
       await rm(root, { force: true, recursive: true })
     }
@@ -339,11 +365,28 @@ describe('AgentRuntimeManager', () => {
       providerId: 'codex',
       sessionId: 'session-1',
     })
+
+    provider.emitForTest({
+      sessionId: 'session-1',
+      type: 'optimization',
+      optimization: {
+        episode_id: 'episode-1',
+        schema_version: 'ecos.optimization_status.v2',
+        state: 'failed',
+        workspace: '/work/demo',
+      },
+    })
+    expect(manager.optimizationProjection().episodes[0]).toMatchObject({
+      cleanupState: 'available',
+      state: 'failed',
+    })
+    expect(manager.isOptimizationParentGuarded('workspace-handle-1')).toBe(false)
   })
 
-  it('persists terminal notification acknowledgement across projection reloads', async () => {
+  it('persists notification acknowledgement and keeps the original finish time', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ecos-agent-notifications-'))
     const projectionPath = join(root, 'episodes.json')
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_795_400_000_000)
     try {
       const provider = createProvider() as AgentProviderRuntime & {
         emitForTest(event: DesktopAgentEvent): void
@@ -374,6 +417,8 @@ describe('AgentRuntimeManager', () => {
       expect(manager.optimizationProjection().episodes[0]?.notificationStates).toEqual([
         'completed',
       ])
+      const finishedAt = Date.now()
+      now.mockReturnValue(finishedAt + 60_000)
       manager.acknowledgeOptimizationEpisodeNotification({
         episodeId: 'episode-1',
         providerId: 'codex',
@@ -385,10 +430,13 @@ describe('AgentRuntimeManager', () => {
         optimizationProjectionPath: projectionPath,
         providers: [{ providerId: 'codex', runtime: createProvider() }],
       })
-      expect(restored.optimizationProjection().episodes[0]?.notificationStates).toEqual(
-        [],
-      )
+      expect(restored.optimizationProjection().episodes[0]).toMatchObject({
+        finishedAt,
+        notificationStates: [],
+        updatedAt: finishedAt + 60_000,
+      })
     } finally {
+      now.mockRestore()
       await rm(root, { force: true, recursive: true })
     }
   })

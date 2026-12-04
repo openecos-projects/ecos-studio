@@ -88,7 +88,15 @@ export function backendWorkspaceOptions(
   targetDirectory: string,
   parameterDisplayIndex?: Record<string, string> | null,
 ): BackendWorkspaceCreateOptions {
+  const submittedFields = config.parameter_override_fields
+    ? new Set(config.parameter_override_fields)
+    : null
   const parameters = config.parameters ?? {}
+  const hasOverride = (...keys: string[]) =>
+    keys.some(
+      (key) =>
+        parameters[key] !== undefined && (!submittedFields || submittedFields.has(key)),
+    )
   // Display keys come from the ECC parameter catalog when it carries
   // display_key fields; each maps to its ECC spec key. Old ECC (or an
   // unavailable catalog) yields a null/empty index, in which case the
@@ -125,6 +133,8 @@ export function backendWorkspaceOptions(
   }
   addInput('def', 'def', config.origin_def)
   addInput('sdc', 'sdc', config.sdc ?? '')
+  addInput('golden-netlist', 'golden_netlist', config.golden_netlist ?? '')
+  addInput('spef', 'spef', config.spef ?? '')
 
   const effectiveResources =
     config.pdk_config_mode === 'default' ? config.pdk_effective_resources : undefined
@@ -189,7 +199,7 @@ export function backendWorkspaceOptions(
   const flowId =
     selectedSteps.size === 1 && selectedSteps.has('defview')
       ? 'defview'
-      : selectedSteps.size === 1 && startStep?.toLowerCase() === 'synthesis'
+      : selectedSteps.size === 1 && selectedSteps.has('synthesis')
         ? 'syn_sta'
         : 'rtl2gds'
   // Mirrors ECC's applicability aliases (ecc/chipcompiler/engine/workspace_spec.py
@@ -198,21 +208,17 @@ export function backendWorkspaceOptions(
     [...selectedSteps].map((step) => step.toLowerCase().replace(/[_\s-]/g, '')),
   )
   const parameterApplies = (aliases: string[]) =>
-    normalizedSteps.size === 0 || aliases.some((alias) => normalizedSteps.has(alias))
+    normalizedSteps.size === 0 ||
+    aliases.some((alias) => normalizedSteps.has(alias.replace(/[_\s-]/g, '')))
   const synthesisApplies = parameterApplies(['synthesis'])
   const floorplanApplies = parameterApplies([
-    'prefloorplan',
-    'macroplacement',
-    'postfloorplan',
+    'pre_floorplan',
+    'macro_placement',
+    'post_floorplan',
   ])
   const ctsApplies = parameterApplies(['cts'])
-  const placementApplies = parameterApplies(['placement', 'place'])
-  const scopedPlacement = selectedSteps.size === 0 || selectedSteps.has('placement')
-  const placementSpecKey = (displayKey: string, fallback: string) => {
-    const key = specKey(displayKey, fallback)
-    return scopedPlacement && !key.includes(':') ? `placement:${key}` : key
-  }
-  const macroPlacementApplies = parameterApplies(['macroplacement'])
+  const placementApplies = parameterApplies(['placement'])
+  const macroPlacementApplies = parameterApplies(['macro_placement'])
   const mpc = config.mpc as ProjectManifestMpc | null | undefined
   const projectContext = config.project_context
 
@@ -279,6 +285,21 @@ export function backendWorkspaceOptions(
       },
       flow: {
         flowId,
+        ...(config.flow_config?.enable_steps?.length
+          ? { enableSteps: config.flow_config.enable_steps }
+          : {}),
+        ...(config.flow_config?.disable_steps?.length
+          ? { disableSteps: config.flow_config.disable_steps }
+          : {}),
+        ...(config.flow_config?.insert_steps?.length
+          ? { insertSteps: config.flow_config.insert_steps }
+          : {}),
+        ...(config.flow_config?.remove_steps?.length
+          ? { removeSteps: config.flow_config.remove_steps }
+          : {}),
+        ...(config.flow_config?.max_parallel_steps !== undefined
+          ? { maxParallelSteps: config.flow_config.max_parallel_steps }
+          : {}),
         ...(config.flow_config?.step_subprocess !== undefined
           ? { stepSubprocess: config.flow_config.step_subprocess }
           : {}),
@@ -299,13 +320,13 @@ export function backendWorkspaceOptions(
           }
         : {}),
       parameters: {
-        ...(parameterApplies(['sta'])
+        ...(parameterApplies(['sta']) && hasOverride('sta_max_parallel_corners')
           ? {
               [specKey('sta_max_parallel_corners', 'sta.max_parallel_corners')]:
                 parameters.sta_max_parallel_corners ?? 1,
             }
           : {}),
-        ...(synthesisApplies
+        ...(synthesisApplies && (hasOverride('frequency_max') || submittedFields !== null)
           ? {
               [specKey('frequency_max', 'design.frequency_mhz')]: numberValue(
                 parameters.frequency_max,
@@ -313,7 +334,8 @@ export function backendWorkspaceOptions(
               ),
             }
           : {}),
-        ...(floorplanApplies
+        ...(floorplanApplies &&
+        hasOverride('utilization', 'utilitization', 'core_utilization')
           ? {
               [specKey('utilization', 'floorplan.core_util')]: numberValue(
                 parameters.utilization ??
@@ -321,6 +343,11 @@ export function backendWorkspaceOptions(
                   parameters.core_utilization,
                 fixedDie ? 0.5 : 0.6,
               ),
+            }
+          : {}),
+        ...(floorplanApplies &&
+        hasOverride('die_area_mode', 'die_width', 'die_height', 'margin')
+          ? {
               [specKey('die_area_mode', 'floorplan.die_builder.mode')]: fixedDie
                 ? 'die_size'
                 : 'die_util',
@@ -333,39 +360,47 @@ export function backendWorkspaceOptions(
                       'floorplan.die_builder.die_size.height_micron',
                     )]: numberValue(parameters.die_height, 100),
                   }
-                : {
-                    [specKey('margin', 'floorplan.core_margin')]: [
-                      numberValue(parameters.margin, 0),
-                      numberValue(parameters.margin, 0),
-                    ],
-                  }),
+                : hasOverride('margin')
+                  ? {
+                      [specKey('margin', 'floorplan.core_margin')]: [
+                        numberValue(parameters.margin, 0),
+                        numberValue(parameters.margin, 0),
+                      ],
+                    }
+                  : {}),
             }
           : {}),
-        ...(ctsApplies
+        ...(ctsApplies && hasOverride('max_fanout')
           ? {
               [specKey('max_fanout', 'cts.max_fanout')]:
                 parameters.max_fanout === undefined ? 20 : parameters.max_fanout,
             }
           : {}),
-        ...(placementApplies
+        ...(placementApplies && hasOverride('target_density')
           ? {
-              [placementSpecKey('target_density', 'place.target_density')]: numberValue(
+              ['placement:place.target_density']: numberValue(
                 parameters.target_density,
                 0.2,
               ),
-              [placementSpecKey(
-                'target_overflow',
-                scopedPlacement ? 'place.stop_overflow' : 'place.target_overflow',
-              )]: numberValue(parameters.target_overflow, 0.1),
             }
           : {}),
-        ...(ctsApplies && clockTreeSpecKey
+        ...(placementApplies && hasOverride('target_overflow')
+          ? {
+              ['placement:place.stop_overflow']: numberValue(
+                parameters.target_overflow,
+                0.1,
+              ),
+            }
+          : {}),
+        ...(ctsApplies && clockTreeSpecKey && hasOverride('clock_tree')
           ? {
               [clockTreeSpecKey]: parameters.clock_tree === true,
             }
           : {}),
         ...(replaySpecKey ? { [replaySpecKey]: parameters.replay_enabled === true } : {}),
-        ...(macroPlacementApplies && manualMacroPlacementSpecKey
+        ...(macroPlacementApplies &&
+        manualMacroPlacementSpecKey &&
+        hasOverride('manual_macro_placement')
           ? {
               [manualMacroPlacementSpecKey]: parameters.manual_macro_placement === true,
             }

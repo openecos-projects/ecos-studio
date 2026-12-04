@@ -37,17 +37,15 @@ describe('flow step cards', () => {
     const wrapper = mount(FlowStepCard, { props: { step } })
     expect(wrapper.text()).toContain('00:00:42')
     expect(wrapper.text()).toContain('512 MB')
-    expect(wrapper.text()).toContain('unavailable')
+    expect(wrapper.get('.check-unavailable').text()).toBe('No checks')
     for (const [label, event] of [
-      ['Place checklist details', 'checklist'],
-      ['Place reports', 'reports'],
-      ['Place log', 'log'],
+      ['Place checklist details: No checks', 'checklist'],
       ['Succeeded — run Place', 'run'],
     ]) {
       await wrapper.get(`button[aria-label="${label}"]`).trigger('click')
       expect(wrapper.emitted(event)).toEqual([[step]])
     }
-    expect(wrapper.get('button.step-layout').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('button.step-layout').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -60,6 +58,73 @@ describe('flow step cards', () => {
     expect(wrapper.text()).not.toContain('0 MB')
     wrapper.unmount()
   })
+
+  it.each(['queued', 'running', 'succeeded', 'warning', 'failed', 'skipped'] as const)(
+    'renders the %s status rail',
+    (status) => {
+      const wrapper = mount(FlowStepCard, { props: { step: { ...step, status } } })
+      expect(wrapper.get('.step-status-rail').classes()).toContain(`is-${status}`)
+      wrapper.unmount()
+    },
+  )
+
+  it('shows the tool across all zoom tiers when its name is present', async () => {
+    const wrapper = mount(FlowStepCard, {
+      props: { step: { ...step, tool: 'openroad' } },
+    })
+    expect(wrapper.get('.step-tool-pill').text()).toBe('openroad')
+    await wrapper.setProps({ zoomTier: 'compact' })
+    expect(wrapper.get('.step-tool-pill').text()).toBe('openroad')
+    await wrapper.setProps({ zoomTier: 'standard' })
+    expect(wrapper.get('.step-tool-pill').text()).toBe('openroad')
+    await wrapper.setProps({ step: { ...step, tool: '  ' } })
+    expect(wrapper.find('.step-tool-pill').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    [42, 84, '50%'],
+    [1, 100, '4%'],
+    [120, 100, '100%'],
+    [0, 84, undefined],
+    [null, 84, undefined],
+    [42, undefined, undefined],
+  ] as const)(
+    'shows a runtime of %s out of %s seconds as %s',
+    (runtimeSeconds, maxRuntimeSeconds, width) => {
+      const wrapper = mount(FlowStepCard, {
+        props: { step: { ...step, runtimeSeconds }, maxRuntimeSeconds },
+      })
+      if (width) {
+        expect(wrapper.get<HTMLElement>('.step-runtime-fill').element.style.width).toBe(
+          width,
+        )
+      } else {
+        expect(wrapper.find('.step-runtime-bar').exists()).toBe(false)
+      }
+      wrapper.unmount()
+    },
+  )
+
+  it.each([
+    ['PNR', true, ['is-category-pnr']],
+    ['CHECKER', false, ['is-category-checker']],
+    ['CHECKER', true, ['is-category-checker', 'is-advisory']],
+    [undefined, false, []],
+  ] as const)(
+    'styles category %s with advisory set to %s',
+    (category, advisory, expected) => {
+      const wrapper = mount(FlowStepCard, {
+        props: { step: { ...step, category }, advisory },
+      })
+      expect(
+        wrapper
+          .classes()
+          .filter((name) => name.startsWith('is-category-') || name === 'is-advisory'),
+      ).toEqual(expected)
+      wrapper.unmount()
+    },
+  )
 
   it('opens a checker snapshot without requiring a preview image', async () => {
     const checker: DashboardFlowStep = {
@@ -87,7 +152,6 @@ describe('flow step cards', () => {
     expect(wrapper.emitted('layout')).toEqual([[checker]])
     wrapper.unmount()
   })
-
   it('offers macro placement from preFloorplan geometry before the step has output', async () => {
     const source = {
       id: 'preFloorplan-image',
@@ -126,7 +190,7 @@ describe('flow step card blocked styling', () => {
   it.each([
     ['queued', false],
     ['skipped', false],
-    ['running', true],
+    ['running', false],
     ['succeeded', true],
     ['warning', true],
     ['failed', true],
@@ -135,7 +199,7 @@ describe('flow step card blocked styling', () => {
 
     expect(wrapper.element.matches(blockedSelector)).toBe(expected)
     expect(wrapper.attributes('data-check-state')).toBe('blocked')
-    expect(wrapper.get('.check-blocked').text()).toBe('blocked')
+    expect(wrapper.get('.check-blocked').text()).toBe('Blocked')
     wrapper.unmount()
   })
 
@@ -144,7 +208,9 @@ describe('flow step card blocked styling', () => {
     const wrapper = mount(FlowStepCard, { props: { step } })
 
     expect(wrapper.element.matches(blockedSelector)).toBe(false)
-    await wrapper.get('button[aria-label="Place checklist details"]').trigger('click')
+    await wrapper
+      .get('button[aria-label="Place checklist details: Blocked"]')
+      .trigger('click')
     expect(wrapper.emitted('checklist')).toEqual([[step]])
 
     await wrapper.setProps({ step: { ...step, status: 'succeeded' } })

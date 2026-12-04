@@ -77,6 +77,7 @@ export type {
   WorkspaceDatabaseFacts,
   WorkspaceDrcHotspot,
   WorkspaceDrcInsights,
+  WorkspaceFlowActiveRun,
   WorkspaceFlowInsightsSummary,
   WorkspaceFlowSummary,
   WorkspaceFlowTrendMetric,
@@ -95,6 +96,7 @@ export type {
   WorkspaceStaTimingStage,
   WorkspaceTimingPathsDetail,
   WorkspaceTimingSummaryDetail,
+  WorkspaceTopologyStatus,
   WorkspaceStepAnalysis,
   WorkspaceStepDetail,
 } from './contracts/backendWorkspace.ts'
@@ -194,6 +196,7 @@ export type {
   ChipViewerOpenRequest,
   ChipViewerOpenResult,
   ChipViewerOpenStatus,
+  ChipViewerStateChangedEvent,
   ReplayLoadingProgress,
   PdkDetectedFiles,
   ScannedPdkDirectory,
@@ -248,6 +251,9 @@ export type {
   EccBackgroundWorkspaceCreation,
   EccBackgroundOperationInvalidatedEvent,
   EccBackgroundOperationLogResult,
+  EccRunHistoryEntry,
+  EccRunHistoryPage,
+  EccRunHistoryRequest,
   EccBackgroundOperationOutcome,
   EccBackgroundOperationProjection,
   EccBackgroundOperationRecovery,
@@ -274,6 +280,7 @@ export type {
   EccRuntimeInterruptibility,
   EccRuntimeOperation,
   EccRuntimeOperationKind,
+  EccOperationLogRequest,
   EccRuntimeOperationRequest,
   EccRuntimeOperationState,
   EccRuntimeProtocolEvent,
@@ -471,6 +478,9 @@ export type {
   DesktopAgentOptimizationEpisodeState,
   DesktopAgentOptimizationEpisodeSummary,
   DesktopAgentOptimizationPayload,
+  DesktopAgentOptimizationCandidate,
+  DesktopAgentRetainOptimizationCandidateRequest,
+  DesktopAgentRetainedWorkspace,
   DesktopAgentReasoningActivity,
   DesktopAgentInterruptRequest,
   DesktopAgentModelOption,
@@ -502,9 +512,11 @@ export type {
   DesktopAgentToolCallActivity,
   DesktopAgentWebSearchAction,
   DesktopAgentWebSearchActivity,
+  DesktopAgentOptimizationRound,
 } from './contracts/desktopAgent.ts'
 export { desktopAgentParameterWriteFiles } from './contracts/desktopAgent.ts'
 export {
+  agentParameterIdentity,
   canonicalParameterWriteKey,
   parameterWritesMatchPatch,
 } from './utils/agentParameterWrites.ts'
@@ -587,10 +599,7 @@ export {
   projectAnalysisArtifactPolicy,
   projectManagementFrontendWorkspaceStepAnalysisSpecs,
   projectManagementFrontendWorkspaceSummaryPaths,
-  projectManagementStaTimingIssuesPath,
   projectManagementWorkspaceStepAnalysisSpecs,
-  projectManagementWorkspaceSummaryPaths,
-  projectManagementWorkspaceSummaryPathsFor,
 } from './utils/projectManagementSummary.ts'
 export type {
   ProjectAnalysisArtifactKind,

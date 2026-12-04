@@ -121,7 +121,6 @@ function parametersJson(overrides: Record<string, unknown> = {}): string {
     'Max fanout': 20,
     'Target density': 0.3,
     'Target overflow': 0.1,
-    'Global right padding': 0,
     'Cell padding x': 600,
     'Routability opt flag': 1,
     Clock: 'clk',
@@ -217,19 +216,6 @@ describe('useParameters desktop bridge integration', () => {
     clearFlowExecutionActiveForWorkspace('/workspace/demo')
   })
 
-  it('exposes the ics55 routing layers supported by the route config', () => {
-    readProjectTextFile.mockResolvedValue(parametersJson())
-
-    const parameters = useParameters()
-
-    expect(parameters.layerOptions.value.map((layer) => layer.value)).toEqual([
-      'MET2',
-      'MET3',
-      'MET4',
-      'MET5',
-    ])
-  })
-
   it('loads and saves parameters through the bridge-backed file helpers', async () => {
     readProjectTextFile.mockResolvedValue(
       parametersJson({
@@ -248,8 +234,8 @@ describe('useParameters desktop bridge integration', () => {
 
     expect(parameters.config.design).toBe('demo')
     expect(parameters.config.topModule).toBe('chip_top')
-    expect(parameters.config.bottomLayer).toBe('MET2')
-    expect(parameters.config.topLayer).toBe('MET5')
+    expect(parameters.config.bottomLayer).toBe('MET3')
+    expect(parameters.config.topLayer).toBe('MET6')
 
     parameters.config.design = 'updated_demo'
 
@@ -261,8 +247,8 @@ describe('useParameters desktop bridge integration', () => {
     const savedContent = writeProjectTextFile.mock.calls[0][1] as string
     expect(JSON.parse(savedContent)).toMatchObject({
       Design: 'updated_demo',
-      'Bottom layer': 'MET2',
-      'Top layer': 'MET5',
+      'Bottom layer': 'MET3',
+      'Top layer': 'MET6',
     })
     expect(refreshConfigApi).toHaveBeenCalledWith({
       cmd: 'refresh_config',
@@ -354,7 +340,12 @@ describe('useParameters desktop bridge integration', () => {
     currentProject.value = { path: '/workspace/demo', designTool: 'backend' }
     workspaceSession.value = { workspaceId: 'workspace-demo' }
     getWorkspaceRuntimeSnapshotApi.mockResolvedValue({
-      parameters: workspaceSnapshotParameters(),
+      parameters: workspaceSnapshotParameters({
+        step_params: {
+          placement: { 'place.stop_overflow': 0.15 },
+          diff_opt: { 'place.stop_overflow': 0.33 },
+        },
+      }),
     })
     const lifecycle = useWorkspaceLifecycle()
     lifecycle.activateSession(lifecycle.currentSessionId.value, {
@@ -365,7 +356,9 @@ describe('useParameters desktop bridge integration', () => {
     const parameters = useParameters()
     await vi.waitFor(() => expect(parameters.config.design).toBe('demo'))
 
+    expect(parameters.config.targetOverflow).toBe(0.15)
     parameters.config.frequencyMax = 250
+    parameters.config.targetOverflow = 0.12
     await expect(parameters.saveParameters()).resolves.toBe(true)
 
     expect(executeProductCommand).toHaveBeenCalledWith({
@@ -374,7 +367,10 @@ describe('useParameters desktop bridge integration', () => {
         commandId: expect.any(String),
         configuration: {
           design: {},
-          parameters: { 'design.frequency_mhz': 250 },
+          parameters: {
+            'design.frequency_mhz': 250,
+            'placement:place.stop_overflow': 0.12,
+          },
           pdk: {},
         },
         expectedWorkspaceRevision: 1,
@@ -405,7 +401,6 @@ describe('useParameters desktop bridge integration', () => {
           'Max fanout': 20,
           'Target density': 0.3,
           'Target overflow': 0.1,
-          'Global right padding': 0,
           'Cell padding x': 600,
           'Routability opt flag': 1,
           Clock: 'clk',
@@ -432,7 +427,6 @@ describe('useParameters desktop bridge integration', () => {
           'Max fanout': 20,
           'Target density': 0.3,
           'Target overflow': 0.1,
-          'Global right padding': 0,
           'Cell padding x': 600,
           'Routability opt flag': 1,
           Clock: 'clk',
@@ -497,7 +491,6 @@ describe('useParameters desktop bridge integration', () => {
           'Max fanout': 20,
           'Target density': 0.3,
           'Target overflow': 0.1,
-          'Global right padding': 0,
           'Cell padding x': 600,
           'Routability opt flag': 1,
           Clock: 'clk',
@@ -524,7 +517,6 @@ describe('useParameters desktop bridge integration', () => {
           'Max fanout': 20,
           'Target density': 0.3,
           'Target overflow': 0.1,
-          'Global right padding': 0,
           'Cell padding x': 600,
           'Routability opt flag': 1,
           Clock: 'clk',
@@ -809,7 +801,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -861,7 +852,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -910,7 +900,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -964,7 +953,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1055,7 +1043,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1109,7 +1096,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1184,7 +1170,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1251,7 +1236,6 @@ describe('useParameters desktop bridge integration', () => {
           'Max fanout': 20,
           'Target density': 0.3,
           'Target overflow': 0.1,
-          'Global right padding': 0,
           'Cell padding x': 600,
           'Routability opt flag': 1,
           Clock: 'clk',
@@ -1278,7 +1262,6 @@ describe('useParameters desktop bridge integration', () => {
           'Max fanout': 24,
           'Target density': 0.4,
           'Target overflow': 0.1,
-          'Global right padding': 0,
           'Cell padding x': 600,
           'Routability opt flag': 1,
           Clock: 'clk',
@@ -1363,7 +1346,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1451,7 +1433,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1532,7 +1513,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1605,7 +1585,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1673,7 +1652,6 @@ describe('useParameters desktop bridge integration', () => {
           'Max fanout': 20,
           'Target density': 0.3,
           'Target overflow': 0.1,
-          'Global right padding': 0,
           'Cell padding x': 600,
           'Routability opt flag': 1,
           Clock: 'clk',
@@ -1725,7 +1703,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1761,7 +1738,6 @@ describe('useParameters desktop bridge integration', () => {
           'Max fanout': 20,
           'Target density': 0.3,
           'Target overflow': 0.1,
-          'Global right padding': 0,
           'Cell padding x': 600,
           'Routability opt flag': 1,
           Clock: 'clk',
@@ -1788,7 +1764,6 @@ describe('useParameters desktop bridge integration', () => {
           'Max fanout': 24,
           'Target density': 0.4,
           'Target overflow': 0.1,
-          'Global right padding': 0,
           'Cell padding x': 600,
           'Routability opt flag': 1,
           Clock: 'clk2',
@@ -1861,7 +1836,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',
@@ -1943,7 +1917,6 @@ describe('useParameters desktop bridge integration', () => {
         'Max fanout': 20,
         'Target density': 0.3,
         'Target overflow': 0.1,
-        'Global right padding': 0,
         'Cell padding x': 600,
         'Routability opt flag': 1,
         Clock: 'clk',

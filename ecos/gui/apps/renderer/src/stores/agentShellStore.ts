@@ -19,6 +19,13 @@ export interface AgentPostCreateFlowHandoff {
   workspacePath: string
 }
 
+export interface AgentWorkspacePromptHandoff {
+  prompt: string
+  workspacePath?: string
+  stepId?: string
+  autoSend?: boolean
+}
+
 export interface AgentChatTab {
   id: string
   title: string
@@ -44,6 +51,7 @@ export const useAgentShellStore = defineStore('agentShell', () => {
   const preserveMessagesOnWorkspaceSwitch = ref(false)
   const preserveSessionOnWorkspaceSwitch = ref(false)
   const pendingPostCreateFlow = ref<AgentPostCreateFlowHandoff | null>(null)
+  const pendingWorkspacePrompt = ref<AgentWorkspacePromptHandoff | null>(null)
   const panelWidthPx = ref(readStoredAgentPanelWidth())
   const workspaceAgentOpen = ref(false)
   const hiddenOptimizationSessionIds = new Set<string>()
@@ -187,6 +195,17 @@ export const useAgentShellStore = defineStore('agentShell', () => {
     pendingPostCreateFlow.value = handoff
   }
 
+  function requestWorkspaceAgentPrompt(handoff: AgentWorkspacePromptHandoff): void {
+    pendingWorkspacePrompt.value = handoff
+    openWorkspaceAgent()
+  }
+
+  function takePendingWorkspacePrompt(): AgentWorkspacePromptHandoff | null {
+    const handoff = pendingWorkspacePrompt.value
+    pendingWorkspacePrompt.value = null
+    return handoff
+  }
+
   function takePendingPostCreateFlow(): AgentPostCreateFlowHandoff | null {
     const handoff = pendingPostCreateFlow.value
     pendingPostCreateFlow.value = null
@@ -198,6 +217,7 @@ export const useAgentShellStore = defineStore('agentShell', () => {
     preserveMessagesOnWorkspaceSwitch.value = false
     preserveSessionOnWorkspaceSwitch.value = false
     pendingPostCreateFlow.value = null
+    pendingWorkspacePrompt.value = null
     if (!options.keepHomeOpen) {
       homeAgentOpen.value = false
     }
@@ -239,6 +259,7 @@ export const useAgentShellStore = defineStore('agentShell', () => {
     preserveMessagesOnWorkspaceSwitch,
     preserveSessionOnWorkspaceSwitch,
     pendingPostCreateFlow,
+    pendingWorkspacePrompt,
     hasSession,
     openHomeAgent,
     closeHomeAgent,
@@ -265,6 +286,8 @@ export const useAgentShellStore = defineStore('agentShell', () => {
     shouldPreserveSession,
     setPendingPostCreateFlow,
     takePendingPostCreateFlow,
+    requestWorkspaceAgentPrompt,
+    takePendingWorkspacePrompt,
     resetShell,
   }
 })

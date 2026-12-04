@@ -62,6 +62,13 @@ export type FlowStepState =
 
 export interface FlowStepSummary {
   stepId: string
+  stage?: number
+  inputProducers?: Record<string, string | null>
+  designSource?: string | null
+  failureMessage?: string
+  category?: 'PNR' | 'CHECKER'
+  inputStep?: string
+  directory?: string
   order: number
   name: string
   state: FlowStepState
@@ -71,8 +78,26 @@ export interface FlowStepSummary {
   checklistStatus?: 'passed' | 'blocked' | 'attention' | 'unknown'
 }
 
+export type WorkspaceTopologyStatus = 'planned' | 'fallback-linear' | 'unavailable'
+
+export interface WorkspaceFlowActiveRun {
+  runId?: string
+  operationId: string
+  state: 'queued' | 'running' | 'cancelling'
+  currentStep?: string
+  currentTool?: string
+  flowScope?: {
+    fromStep?: string
+    throughStep?: string
+  }
+  cancellable: boolean
+}
+
 export interface WorkspaceFlowSummary {
   steps: FlowStepSummary[]
+  topologyStatus?: WorkspaceTopologyStatus
+  topologyMessage?: string
+  activeRun?: WorkspaceFlowActiveRun | null
 }
 
 export type WorkspaceFlowTrendVerdict =

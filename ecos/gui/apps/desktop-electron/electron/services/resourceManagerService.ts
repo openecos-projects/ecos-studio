@@ -403,6 +403,7 @@ export interface ResourceManagerServiceOptions {
   manifestWriter?: ManifestWriter
   mirrorFallback?: MirrorFallbackPreference
   pdkInventoryWriter?: PdkInventoryServiceOptions['jsonWriter']
+  verifyPdkDefaults?: PdkInventoryServiceOptions['verifyDefaults']
   verifyIcs55Root?: PdkInventoryServiceOptions['verifyIcs55Root']
   pdksDir?: string
   mpcsDir?: string
@@ -478,6 +479,7 @@ export class ResourceManagerService {
       legacyManifestPath: this.manifestPath,
       managedRoot: this.pdksDir,
       jsonWriter: options.pdkInventoryWriter,
+      verifyDefaults: options.verifyPdkDefaults,
       verifyIcs55Root: options.verifyIcs55Root,
       legacyCleaner: () => this.removeLegacyPdkManifestData(),
     })

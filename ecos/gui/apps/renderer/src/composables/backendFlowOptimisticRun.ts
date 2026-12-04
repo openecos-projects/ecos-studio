@@ -8,6 +8,7 @@ import { ref } from 'vue'
  */
 export interface BackendOptimisticRun {
   projectPath: string
+  workspaceRevision?: number
   resetAll: boolean
   runtimeEventCursor: unknown
   stepPath: string

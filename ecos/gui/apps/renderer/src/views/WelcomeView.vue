@@ -14,7 +14,14 @@
       "
     ></div>
 
-    <router-view class="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto" />
+    <router-view v-slot="{ Component }">
+      <Transition name="motion-swap" mode="out-in">
+        <component
+          :is="Component"
+          class="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto"
+        />
+      </Transition>
+    </router-view>
   </div>
 </template>
 

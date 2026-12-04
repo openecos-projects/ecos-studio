@@ -142,7 +142,7 @@ function statusIcon(status: AgentToolStepStatus): string {
 
 .step__spinner {
   color: var(--accent-color);
-  animation: tool-spin 900ms linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 .step__label {
@@ -165,7 +165,7 @@ function statusIcon(status: AgentToolStepStatus): string {
   flex: 0 0 auto;
   color: color-mix(in srgb, var(--text-secondary) 60%, transparent);
   font-size: 0.95rem;
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .step__expand.is-open {
@@ -205,12 +205,6 @@ function statusIcon(status: AgentToolStepStatus): string {
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-
-@keyframes tool-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

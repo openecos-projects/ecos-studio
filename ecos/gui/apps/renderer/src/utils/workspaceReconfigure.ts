@@ -1,4 +1,7 @@
-import type { EccWorkspaceRuntimeSnapshot } from '@ecos-studio/shared'
+import {
+  isObsoleteFlowStepName,
+  type EccWorkspaceRuntimeSnapshot,
+} from '@ecos-studio/shared'
 import type { WorkspaceConfig } from '@/types'
 import type { ProjectRouteContext } from '@/utils/projectManifestRegistration'
 import type { WorkspaceWizardInitialConfig } from '@/utils/workspaceNavigation'
@@ -67,7 +70,7 @@ export function workspaceReconfigureInitialConfig(
   const design = record(spec.design)
   const pdk = record(spec.pdk)
   const flow = record(spec.flow)
-  const parameters = record(spec.parameters)
+  const parameters = record(snapshot.parameters)
   const inputBindings = record(bindings.inputs)
   const pdkBindings = record(bindings.pdk)
   const inputs = records(spec.inputs)
@@ -88,12 +91,13 @@ export function workspaceReconfigureInitialConfig(
       .filter(Boolean)
   const steps = snapshot.flow.steps
     .map((step) => step.name)
-    .filter((step) => step && step.toLowerCase() !== 'fixfanout')
+    .filter((step) => step && !isObsoleteFlowStepName(step))
   const coreMargin = Array.isArray(parameters['floorplan.core_margin'])
     ? parameters['floorplan.core_margin'].filter(
         (value): value is number => typeof value === 'number',
       )
     : []
+  const placement = record(record(parameters.step_params).placement)
   const dieWidth = number(parameters['floorplan.die_builder.die_size.width_micron']) ?? 0
   const dieHeight =
     number(parameters['floorplan.die_builder.die_size.height_micron']) ?? 0
@@ -121,6 +125,7 @@ export function workspaceReconfigureInitialConfig(
     directory: workspacePath,
     lockProjectContext: Boolean(projectContext),
     lockWorkspaceDirectory: true,
+    replaceExistingWorkspace: true,
     reconfigureWorkspace: true,
     savedPrimaryClocks: text(record(snapshot.parameters.sdc).primary_clocks),
     standaloneWorkspace: !projectContext,
@@ -141,17 +146,17 @@ export function workspaceReconfigureInitialConfig(
       margin: coreMargin[0],
       max_fanout: number(parameters['cts.max_fanout']),
       target_density: number(
-        parameters['placement:place.target_density'] ??
+        placement['place.target_density'] ??
+          parameters['placement:place.target_density'] ??
           parameters['place.target_density'],
       ),
       target_overflow: number(
-        parameters['placement:place.target_overflow'] ??
+        placement['place.stop_overflow'] ??
           parameters['placement:place.stop_overflow'] ??
-          parameters['place.target_overflow'] ??
-          parameters['place.stop_overflow'],
+          parameters['place.stop_overflow'] ??
+          parameters['placement:place.target_overflow'] ??
+          parameters['place.target_overflow'],
       ),
-      clock_tree: parameters['geometry.clock_tree'] === true,
-      sta_max_parallel_corners: number(parameters['sta.max_parallel_corners']),
       manual_macro_placement: parameters['macro.manual_placement'] === true,
       replay_enabled: parameters['replay.enabled'] === true,
     } as WorkspaceConfig['parameters'],
@@ -171,8 +176,8 @@ export function workspaceReconfigureInitialConfig(
     },
     pdk_json: '',
     flow_config: {
-      start_step: text(flow.fromStepId) || steps[0] || 'Synthesis',
-      end_step: text(flow.throughStepId) || steps[steps.length - 1] || 'Harden',
+      start_step: text(flow.fromStepId) || steps[0] || 'synthesis',
+      end_step: text(flow.throughStepId) || steps[steps.length - 1] || 'harden',
       steps,
       ...(typeof flow.stepSubprocess === 'boolean'
         ? { step_subprocess: flow.stepSubprocess }

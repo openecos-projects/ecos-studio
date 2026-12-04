@@ -343,18 +343,11 @@ export interface DesktopAgentWorkspaceSignoffContract {
   workspace: string
 }
 
-/**
- * Workspace files the Agent may write a parameter into. The workspace
- * configuration (`home/params.toml`, or `home/parameters.json` when that is
- * the on-disk format) is authoritative; ECC regenerates the `config/*.json`
- * step configs from it.
- */
+/** Files referenced by the Agent's parameter write proposals. */
 export const desktopAgentParameterWriteFiles = [
   'home/params.toml',
-  'home/parameters.json',
-  'config/dreamplace_ecc.json',
   'config/cts_ecc.json',
-  'config/route_ecc.json',
+  'config/routing_ecc.json',
 ] as const
 
 export type DesktopAgentParameterWriteFile =
@@ -370,6 +363,7 @@ export interface DesktopAgentWorkspaceParameterWrite {
   file: DesktopAgentParameterWriteFile
   json_path: (string | number)[]
   knob_id: string
+  step?: string
   surface: DesktopAgentParameterWriteSurface
   value: DesktopAgentWorkspaceRerunParameterValue
 }
@@ -452,6 +446,7 @@ export type DesktopAgentWorkspaceRerunParameterValue =
 
 export interface DesktopAgentWorkspaceRerunParameterPatch {
   knob_id: string
+  step?: string
   value: DesktopAgentWorkspaceRerunParameterValue
 }
 
@@ -513,11 +508,40 @@ export type DesktopAgentRunStatus =
   | 'interrupted'
   | 'error'
 
+export interface DesktopAgentOptimizationCandidate {
+  candidate_id: string
+  manifest_sha256: string
+  metrics: { id: string; baseline: number | null; candidate: number }[]
+}
+
+export interface DesktopAgentOptimizationRound {
+  interventionId: string
+  requested?: { knob_id: string; value: boolean | number }
+  outcome?: string
+  decision?: string
+  metric?: { id: string; value: number }
+  manifestSha256?: string
+  failedGates?: string[]
+}
+
+export interface DesktopAgentRetainOptimizationCandidateRequest extends DesktopAgentProviderRequest {
+  episodeId: string
+  sessionId: string
+  name: string
+}
+
+export interface DesktopAgentRetainedWorkspace {
+  directory: string
+  projectRoot: string
+  workspaceId: string
+}
+
 export interface DesktopAgentOptimizationPayload {
   active_preserve_metrics?: string[]
   active_primary_metric?: string
   action?: { direction: string; knob_id: string } | null
   alignment_sha256?: string
+  best_candidate?: DesktopAgentOptimizationCandidate | null
   calibration_completed?: number
   calibration_required?: number
   decisive_metric?: string | null
@@ -576,15 +600,19 @@ export interface DesktopAgentOptimizationEpisodeSummary {
   parentWorkspaceRevision?: number
   providerId: string
   startedAt: number
+  finishedAt?: number
   state: DesktopAgentOptimizationEpisodeState
   turnCount: number
   updatedAt: number
   notificationStates?: DesktopAgentOptimizationEpisodeNotificationState[]
   cleanupState?: 'available' | 'completed'
+  bestCandidate?: DesktopAgentOptimizationCandidate
+  rounds?: DesktopAgentOptimizationRound[]
 }
 
 export type DesktopAgentOptimizationEpisodeNotificationState =
   | 'completed'
+  | 'failed'
   | 'needs_attention'
   | 'interrupted'
   | 'stopped'
@@ -599,7 +627,7 @@ export interface DesktopAgentOptimizationEpisodeInvalidatedEvent {
 }
 
 export interface DesktopAgentOptimizationEpisodeControlRequest extends DesktopAgentProviderRequest {
-  action: 'pause' | 'resume' | 'retry' | 'stop'
+  action: 'pause' | 'resume' | 'stop' | 'cleanup'
   episodeId: string
   sessionId: string
 }

@@ -28,8 +28,9 @@
         <div class="grid grid-cols-2 gap-4">
           <!-- Frontend Design -->
           <button
+            type="button"
             @click="navigateToFE"
-            class="group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-all duration-200 hover:scale-[1.02] hover:border-(--accent-color) hover:shadow-(--accent-color)/5 hover:shadow-lg"
+            class="group duration-fast ease-standard flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-[color,background-color,border-color,transform] hover:-translate-y-0.5 hover:border-(--accent-color) active:translate-y-0"
           >
             <div
               class="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-(--bg-primary)"
@@ -47,8 +48,9 @@
           </button>
           <!-- Backend Design -->
           <button
+            type="button"
             @click="navigateToECC"
-            class="group flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-all duration-200 hover:scale-[1.02] hover:border-(--accent-color) hover:shadow-(--accent-color)/5 hover:shadow-lg"
+            class="group duration-fast ease-standard flex cursor-pointer flex-col items-center justify-center rounded-xl border border-(--border-color) bg-(--bg-secondary) py-8 transition-[color,background-color,border-color,transform] hover:-translate-y-0.5 hover:border-(--accent-color) active:translate-y-0"
           >
             <div
               class="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-(--bg-primary) transition-colors group-hover:bg-(--accent-color)/10"
@@ -72,7 +74,7 @@
             <div class="space-y-2">
               <button
                 @click="navigateToTools"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left transition-all duration-200 hover:border-(--accent-color)"
+                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left transition hover:border-(--accent-color)"
               >
                 <i class="ri-tools-line text-lg text-(--accent-color)"></i>
                 <span class="min-w-0 flex-1">
@@ -85,7 +87,7 @@
                 </span>
                 <span
                   v-if="resourceUpdateCount > 0"
-                  class="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-400"
+                  class="motion-tabular rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-400"
                   title="Updates available"
                 >
                   {{ resourceUpdateCount }}
@@ -95,21 +97,27 @@
                 ></i>
               </button>
 
-              <button
-                @click="handleNotReady"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left opacity-50 transition-all duration-200 hover:border-(--accent-color)"
+              <div
+                aria-disabled="true"
+                class="flex min-h-12 cursor-not-allowed items-center gap-3 rounded-lg border border-(--border-color) px-4 py-3 text-(--text-secondary) opacity-55"
               >
-                <i class="ri-puzzle-line text-lg text-(--text-secondary)"></i>
-                <span class="text-sm text-(--text-primary)">IP Catalog</span>
-              </button>
+                <i class="ri-puzzle-line text-lg" aria-hidden="true"></i>
+                <span class="flex-1 text-sm">IP Catalog</span>
+                <span
+                  class="rounded-full border border-(--border-color) px-2 py-0.5 text-[10px] font-medium"
+                >
+                  Coming soon
+                </span>
+              </div>
             </div>
           </div>
 
           <div>
             <div class="space-y-2">
               <button
+                type="button"
                 @click="navigateToMpcResources"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left transition-all duration-200 hover:border-(--accent-color)"
+                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left transition-colors hover:border-(--accent-color)"
               >
                 <i class="ri-layout-grid-line text-lg text-(--accent-color)"></i>
                 <span class="min-w-0 flex-1">
@@ -125,13 +133,18 @@
                 ></i>
               </button>
 
-              <button
-                @click="handleNotReady"
-                class="group flex w-full cursor-pointer items-center gap-3 rounded-lg border border-(--border-color) bg-(--bg-secondary) px-4 py-3 text-left opacity-50 transition-all duration-200 hover:border-(--accent-color)"
+              <div
+                aria-disabled="true"
+                class="flex min-h-12 cursor-not-allowed items-center gap-3 rounded-lg border border-(--border-color) px-4 py-3 text-(--text-secondary) opacity-55"
               >
-                <i class="ri-bar-chart-box-line text-lg text-(--text-secondary)"></i>
-                <span class="text-sm text-(--text-primary)">Benchmarks</span>
-              </button>
+                <i class="ri-bar-chart-box-line text-lg" aria-hidden="true"></i>
+                <span class="flex-1 text-sm">Benchmarks</span>
+                <span
+                  class="rounded-full border border-(--border-color) px-2 py-0.5 text-[10px] font-medium"
+                >
+                  Coming soon
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -142,7 +155,7 @@
       <!-- Project Management entry -->
       <button
         @click="navigateToProjects"
-        class="project-management-entry group flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-(--border-color) px-6 py-3 text-(--text-secondary) transition-all duration-200 hover:border-(--accent-color) hover:text-(--accent-color)"
+        class="project-management-entry group flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-(--border-color) px-6 py-3 text-(--text-secondary) transition hover:border-(--accent-color) hover:text-(--accent-color)"
       >
         <i
           class="ri-folder-settings-line text-lg transition-colors group-hover:text-(--accent-color)"
@@ -182,7 +195,4 @@ const navigateToFE = () => router.push('/fe')
 const navigateToProjects = () => router.push('/projects')
 const navigateToTools = () => router.push('/tools')
 const navigateToMpcResources = () => router.push('/mpc')
-const handleNotReady = () => {
-  /* placeholder */
-}
 </script>

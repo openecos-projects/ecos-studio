@@ -357,7 +357,7 @@ const selectedCount = computed(() =>
       @dragover.prevent="isDraggingFiles = true"
       @dragleave.prevent="isDraggingFiles = false"
       @drop.prevent="handleFileDrop"
-      class="rounded-xl border-2 border-dashed p-8 text-center transition-colors duration-200"
+      class="rounded-xl border-2 border-dashed p-8 text-center transition-colors"
       :class="
         isDraggingFiles
           ? 'border-(--accent-color) bg-(--accent-color)/5'
@@ -376,33 +376,40 @@ const selectedCount = computed(() =>
       <div class="relative mt-5 inline-block">
         <button
           type="button"
-          class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+          :aria-expanded="showBrowseMenu"
           @click="toggleBrowseMenu"
         >
           Browse
-          <i class="ri-arrow-down-s-line" :class="{ 'rotate-180': showBrowseMenu }"></i>
+          <i
+            class="ri-arrow-down-s-line motion-chevron-down"
+            :class="{ 'is-open': showBrowseMenu }"
+            aria-hidden="true"
+          ></i>
         </button>
-        <div
-          v-if="showBrowseMenu"
-          class="absolute top-[calc(100%+0.5rem)] left-1/2 z-20 w-60 -translate-x-1/2 overflow-hidden rounded-lg border border-(--border-color) bg-(--bg-primary) shadow-lg"
-        >
-          <button
-            type="button"
-            class="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)/60"
-            @click="browseRtlFiles"
+        <Transition name="motion-pop">
+          <div
+            v-if="showBrowseMenu"
+            class="absolute top-[calc(100%+0.5rem)] left-1/2 z-20 w-60 -translate-x-1/2 overflow-hidden rounded-lg border border-(--border-color) bg-(--bg-primary) shadow-lg"
           >
-            <i class="ri-file-code-line text-blue-500"></i>
-            Select RTL files...
-          </button>
-          <button
-            type="button"
-            class="flex w-full cursor-pointer items-center gap-2 border-t border-(--border-color)/60 px-4 py-3 text-left text-sm text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)/60"
-            @click="browseRtlFolder"
-          >
-            <i class="ri-folder-open-line text-yellow-500"></i>
-            Select design folder...
-          </button>
-        </div>
+            <button
+              type="button"
+              class="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-(--text-primary) transition-colors hover:bg-(--bg-secondary)/60"
+              @click="browseRtlFiles"
+            >
+              <i class="ri-file-code-line text-blue-500"></i>
+              Select RTL files...
+            </button>
+            <button
+              type="button"
+              class="flex w-full cursor-pointer items-center gap-2 border-t border-(--border-color)/60 px-4 py-3 text-left text-sm text-(--text-primary) transition-colors hover:bg-(--bg-secondary)/60"
+              @click="browseRtlFolder"
+            >
+              <i class="ri-folder-open-line text-yellow-500"></i>
+              Select design folder...
+            </button>
+          </div>
+        </Transition>
       </div>
       <p v-if="manualFilePickError" class="mt-5 text-xs text-red-500">
         {{ manualFilePickError }}
@@ -428,7 +435,7 @@ const selectedCount = computed(() =>
       />
       <button
         type="button"
-        class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
+        class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
         @click="applyManualSourcePath"
       >
         <i class="ri-add-line"></i>
@@ -469,10 +476,12 @@ const selectedCount = computed(() =>
           </div>
           <button
             type="button"
-            class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) transition-colors duration-200 hover:bg-red-500/10 hover:text-red-500"
+            class="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) transition-colors hover:bg-red-500/10 hover:text-red-500"
+            title="Remove file"
+            aria-label="Remove file"
             @click="removeManualFile(file)"
           >
-            <i class="ri-delete-bin-line"></i>
+            <i class="ri-delete-bin-line" aria-hidden="true"></i>
           </button>
         </div>
       </div>
@@ -503,7 +512,7 @@ const selectedCount = computed(() =>
         />
         <button
           type="button"
-          class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity duration-200 hover:opacity-90"
+          class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90"
           @click="pickFilelist"
         >
           <i class="ri-upload-2-line"></i>

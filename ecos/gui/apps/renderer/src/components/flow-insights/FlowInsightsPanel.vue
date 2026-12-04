@@ -326,13 +326,12 @@ watch(
   min-width: 0;
 }
 
-@keyframes flow-insights-spin {
-  to {
-    transform: rotate(360deg);
-  }
+.data-snapshot-dialog-body > * {
+  flex: 1;
+  min-height: 0;
 }
 
 .flow-insights-loading .spin {
-  animation: flow-insights-spin 1s linear infinite;
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 </style>

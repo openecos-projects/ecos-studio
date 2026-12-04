@@ -6,6 +6,7 @@ import {
   type EccBackgroundOperationProjection,
   type EccBackgroundWorkspaceCreation,
   type EccRuntimeOperationRequest,
+  type EccRunHistoryRequest,
 } from '@ecos-studio/shared'
 import { idleShutdownStatus } from './shutdownBlockers'
 
@@ -14,6 +15,7 @@ type Sender = IpcMainInvokeEvent['sender']
 
 interface BackgroundRuntime {
   onOperationProjectionInvalidated(listener: () => void): () => void
+  runHistory(request: EccRunHistoryRequest): Promise<unknown>
   operationLog(request: EccRuntimeOperationRequest): Promise<unknown>
   operationProjection(): EccBackgroundOperationProjection
   reconcileOperationProjection?(): Promise<EccBackgroundOperationProjection>
@@ -41,6 +43,7 @@ interface ShutdownBridge {
 export function registerBackgroundLifecycleIpc(options: {
   creationJournal?: CreationJournal
   handle(channel: string, handler: Handler): void
+  workspaceHandleForDirectory(sender: Sender, directory: string): string | null
   ownsWorkspaceHandle(sender: Sender, workspaceHandle: string): boolean
   runtime: BackgroundRuntime
   shutdown?: ShutdownBridge
@@ -94,18 +97,53 @@ export function registerBackgroundLifecycleIpc(options: {
     }
   })
 
-  options.handle(desktopApiIpcChannels.eccRuntimeOperationLog, async (event, value) => {
+  options.handle(desktopApiIpcChannels.eccRuntimeRunHistory, async (event, value) => {
     if (
       !isRecord(value) ||
       typeof value.workspaceHandle !== 'string' ||
-      typeof value.operationId !== 'string' ||
       !options.ownsWorkspaceHandle(event.sender, value.workspaceHandle)
+    ) {
+      throw new Error('Run history request does not own this Workspace handle.')
+    }
+    const before = value.before
+    if (
+      before !== undefined &&
+      (!isRecord(before) ||
+        typeof before.finishedAt !== 'number' ||
+        !Number.isFinite(before.finishedAt) ||
+        typeof before.runId !== 'string' ||
+        !/^[a-f0-9-]{36}$/.test(before.runId))
+    ) {
+      throw new Error('Run history cursor is invalid.')
+    }
+    return await options.runtime.runHistory(value as unknown as EccRunHistoryRequest)
+  })
+
+  options.handle(desktopApiIpcChannels.eccRuntimeOperationLog, async (event, value) => {
+    if (
+      !isRecord(value) ||
+      typeof value.operationId !== 'string' ||
+      (value.includeDiagnostics !== undefined &&
+        typeof value.includeDiagnostics !== 'boolean')
     ) {
       throw new Error('Operation log request does not own this Workspace handle.')
     }
-    return await options.runtime.operationLog(
-      value as unknown as EccRuntimeOperationRequest,
-    )
+    const workspaceHandle =
+      typeof value.workspaceDirectory === 'string'
+        ? (options.workspaceHandleForDirectory(event.sender, value.workspaceDirectory) ??
+          value.workspaceHandle)
+        : value.workspaceHandle
+    if (
+      typeof workspaceHandle !== 'string' ||
+      !options.ownsWorkspaceHandle(event.sender, workspaceHandle)
+    ) {
+      throw new Error('Operation log request does not own this Workspace handle.')
+    }
+    return await options.runtime.operationLog({
+      workspaceHandle,
+      operationId: value.operationId,
+      includeDiagnostics: value.includeDiagnostics,
+    })
   })
 
   options.handle(

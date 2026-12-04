@@ -27,7 +27,8 @@ const addNotification = vi.hoisted(() => vi.fn())
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({ ecc: { runtime }, shutdown }),
 }))
-vi.mock('@/stores/notificationStore', () => ({
+vi.mock('@/stores/notificationStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/notificationStore')>()),
   useNotificationStore: () => ({ addNotification }),
 }))
 
@@ -396,6 +397,37 @@ describe('backgroundOperationStore', () => {
     expect(
       addNotification.mock.calls.filter(([entry]) => entry.title === 'Flow interrupted'),
     ).toHaveLength(1)
+  })
+
+  it('reports an unknown terminal result as a warning with a diagnostic link', async () => {
+    runtime.operationProjection.mockResolvedValue({
+      creations: [],
+      finalizations: [],
+      generation: 1,
+      operations: [],
+      outcomes: [
+        {
+          ...operation('operation-1', '/work/a'),
+          state: 'unknown',
+          logFile: '/work/a/log/operation-1.log',
+        },
+      ],
+    })
+    const store = useBackgroundOperationStore()
+    await store.start()
+
+    expect(store.activeCount).toBe(0)
+    expect(addNotification).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        title: 'Run outcome unknown',
+        severity: 'warn',
+        diagnostics: {
+          operationId: 'operation-1',
+          workspaceDirectory: '/work/a',
+          workspaceHandle: 'handle-operation-1',
+        },
+      }),
+    )
   })
 
   it('marks the workspace startable again once recovery clears', async () => {

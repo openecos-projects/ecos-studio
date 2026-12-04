@@ -25,12 +25,6 @@ export function parseVersionFromSelfCheckDetail(detail: string | null): string |
   return match ? match[0] : null
 }
 
-/**
- * Run `<executable> --version` with the given env and capture whether the
- * bundle binary is usable on this host. Never rejects: environmental
- * failures (missing nix-ld, broken loaders) come back as a failed check
- * with the captured output.
- */
 export function runSelfCheck(
   spawnImpl: CliSpawnLike,
   executable: string,

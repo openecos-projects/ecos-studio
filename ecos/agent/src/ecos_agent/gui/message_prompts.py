@@ -77,8 +77,8 @@ def home_ready_prompt(language: str) -> str:
 def optimization_workspace_prompt(language: str) -> str:
     return _prompt(
         language,
-        "请输入已完成至 Harden 的 baseline workspace 绝对路径。优化将在隔离候选 workspace 中执行。",
-        "Enter the absolute path of a baseline workspace completed through Harden. Optimization runs in isolated candidate workspaces.",
+        "请输入已完成至 harden 的 baseline workspace 绝对路径。优化将在隔离候选 workspace 中执行。",
+        "Enter the absolute path of a baseline workspace completed through harden. Optimization runs in isolated candidate workspaces.",
     )
 
 
@@ -187,8 +187,8 @@ def design_name_prompt(language: str, recommendation: str = "") -> str:
 def flow_end_prompt(language: str) -> str:
     return _prompt(
         language,
-        "Flow 始终从 Synthesis 开始，并在所选阶段完成后停止。例如，选择 place 仅从 Synthesis 执行至 place；选择“执行全部步骤”则运行至 Harden。",
-        "The flow always starts at Synthesis and stops after the selected stage. For example, choosing place runs Synthesis through place only; Run all steps continues through Harden.",
+        "Flow 始终从 synthesis 开始，并在所选阶段完成后停止。例如，选择 placement 会运行至 placement。选择“执行全部步骤”会运行至 harden。",
+        "The flow starts at synthesis and stops after the selected step. For example, selecting placement stops after placement. Run all steps continues through harden.",
     )
 
 
@@ -367,12 +367,12 @@ def rerun_stage_prompt(language: str, stages: tuple[str, ...]) -> str:
         language,
         (
             "请选择重跑的起始阶段：这一阶及之后会在隔离 workspace 中重算；"
-            "之前的阶段会沿用源 workspace 的结果，不会从 Synthesis 重新跑起。"
+            "之前的阶段会沿用源 workspace 的结果，不会从 synthesis 重新跑起。"
         ),
         (
             "Choose the start stage for rerun: that stage and later ones will be "
             "recomputed in an isolated workspace. Earlier stages keep the source "
-            "workspace results — this does not restart from Synthesis."
+            "workspace results — this does not restart from synthesis."
         ),
     )
 
@@ -470,8 +470,8 @@ def workspace_continue_title(language: str) -> str:
 def workspace_signoff_inspection_prompt(language: str) -> str:
     return _prompt(
         language,
-        "Flow 已完成 Harden，正在检查 signoff checklist。",
-        "Harden completed. Checking the signoff checklist.",
+        "Flow 已完成 harden，正在检查 signoff checklist。",
+        "harden completed. Checking the signoff checklist.",
     )
 
 

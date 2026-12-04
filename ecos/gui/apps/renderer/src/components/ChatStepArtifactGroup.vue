@@ -117,7 +117,7 @@ function toggleExpanded(): void {
 }
 
 .step-group__chevron {
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .step-group__chevron.is-open {

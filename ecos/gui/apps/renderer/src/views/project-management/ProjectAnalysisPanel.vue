@@ -12,9 +12,11 @@
       <div
         v-if="hasProjectData"
         class="analysis-tabs"
+        :class="{ 'is-step': selectedAnalysisTab === 'step' }"
         role="tablist"
         aria-label="Analysis views"
       >
+        <span class="analysis-tabs-indicator" aria-hidden="true"></span>
         <button
           id="analysis-tab-dashboard"
           type="button"
@@ -68,7 +70,7 @@
       <section class="dash-health" aria-label="Project health">
         <div class="dash-progress">
           <span class="dash-eyebrow">Flow progress</span>
-          <p class="dash-progress-headline">
+          <p class="dash-progress-headline motion-tabular">
             <strong>{{ health.flowLabel }}</strong>
             <small>
               workspaces completed every step
@@ -83,7 +85,7 @@
               :style="{ width: `${segment.percent}%` }"
             ></i>
           </div>
-          <ul class="dash-runlegend">
+          <ul class="dash-runlegend motion-tabular">
             <li v-for="segment in health.runSegments" :key="segment.state">
               <i :class="runStateSliceClass(segment.state)" aria-hidden="true"></i>
               {{ segment.label }}
@@ -92,7 +94,7 @@
           </ul>
         </div>
 
-        <ul class="dash-checks" aria-label="Signoff readiness">
+        <ul class="dash-checks motion-tabular" aria-label="Signoff readiness">
           <li
             v-for="check in health.checks"
             :key="check.id"
@@ -110,22 +112,29 @@
             <span class="dash-eyebrow">Baseline</span>
             <strong>{{ baselineDisplayLabel }}</strong>
           </span>
-          <div v-if="baselineConfirmId" class="dash-baseline-confirm" role="group">
-            <small>Make {{ baselineConfirmId }} the baseline?</small>
-            <button
-              type="button"
-              class="dash-btn primary"
-              :disabled="mutationsDisabled"
-              @click="confirmBaseline"
+          <Transition name="motion-pop" mode="out-in">
+            <div
+              v-if="baselineConfirmId"
+              key="confirm"
+              class="dash-baseline-confirm"
+              role="group"
             >
-              Confirm
-            </button>
-            <button type="button" class="dash-btn" @click="baselineConfirmId = null">
-              Cancel
-            </button>
-          </div>
-          <template v-else>
+              <small>Make {{ baselineConfirmId }} the baseline?</small>
+              <button
+                type="button"
+                class="dash-btn primary"
+                :disabled="mutationsDisabled"
+                @click="confirmBaseline"
+              >
+                Confirm
+              </button>
+              <button type="button" class="dash-btn" @click="baselineConfirmId = null">
+                Cancel
+              </button>
+            </div>
             <button
+              v-else
+              key="trigger"
               type="button"
               class="dash-btn"
               :disabled="mutationsDisabled || !canSetBaseline"
@@ -134,7 +143,7 @@
             >
               Set baseline
             </button>
-          </template>
+          </Transition>
         </div>
       </section>
 

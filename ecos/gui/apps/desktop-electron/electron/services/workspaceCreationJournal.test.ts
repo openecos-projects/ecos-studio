@@ -352,6 +352,70 @@ describe('WorkspaceCreationJournal', () => {
     expect(projectManifestService.removeWorkspaceRegistration).not.toHaveBeenCalled()
   })
 
+  it('retries a failed PDK binding when resuming a new Project after restart', async () => {
+    const inspectWorkspaceIdentity = vi.fn(async () => ({
+      workspaceId: 'engineering-created',
+      workspaceRevision: 2,
+    }))
+    const { root, service, projectManifestService, settingsStore } = await journal(
+      vi.fn(async () => true),
+      inspectWorkspaceIdentity,
+    )
+    const projectRoot = join(root, 'project')
+    const targetDirectory = join(projectRoot, 'ws_1')
+    const requirement = { familyId: 'ics55', version: null, manualConfig: null }
+    const record = await service.begin(1, {
+      commandId: 'command-new-project',
+      pdkInstallationId: 'pdk:ics55:1',
+      pdkRequirement: requirement,
+      projectMode: 'create',
+      projectRoot,
+      targetDirectory,
+      workspaceBindings: {},
+      workspaceSpec: {},
+    })
+    expect(projectManifestService.inspectWorkspaceRegistration).not.toHaveBeenCalled()
+    await service.markWorkspaceCreated(
+      record.creationId,
+      await inspectWorkspaceIdentity(),
+      1,
+    )
+    await service.markUnfinished(record.creationId, 'PDK binding failed', 1)
+    const bindNewProjectPdk = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('PDK installation is missing'))
+      .mockResolvedValueOnce(undefined)
+    const restarted = new WorkspaceCreationJournal({
+      bindNewProjectPdk,
+      canonicalizePaths: async (projectRoot, targetDirectory) => ({
+        projectRoot,
+        targetDirectory,
+      }),
+      directory: root,
+      inspectWorkspaceIdentity,
+      isWorkspace: vi.fn(async () => true),
+      projectManifestService,
+      settingsStore,
+    })
+
+    await expect(restarted.continueInitialization(record.creationId, 2)).resolves.toEqual(
+      {
+        recovered: false,
+        issue: 'PDK installation is missing',
+      },
+    )
+    expect(projectManifestService.ensureWorkspaceRegistration).not.toHaveBeenCalled()
+    await expect(restarted.continueInitialization(record.creationId, 2)).resolves.toEqual(
+      {
+        recovered: true,
+      },
+    )
+    expect(bindNewProjectPdk).toHaveBeenCalledWith(projectRoot, {
+      installationId: 'pdk:ics55:1',
+      requirement,
+    })
+  })
+
   it('stops recovery when the created Workspace identity changed', async () => {
     const inspectWorkspaceIdentity = vi.fn(async () => ({
       workspaceId: 'engineering-other',

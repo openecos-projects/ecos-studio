@@ -32,17 +32,8 @@
           <button
             type="button"
             class="quick-action-btn"
-            title="Copy current format to clipboard"
-            :disabled="loading || Boolean(error) || !content"
-            @click="emit('copy')"
-          >
-            <i class="ri-file-copy-line" aria-hidden="true" />
-            <span>Copy</span>
-          </button>
-          <button
-            type="button"
-            class="quick-action-btn"
             title="Refresh workspace metrics"
+            aria-label="Refresh workspace metrics"
             :disabled="loading"
             @click="emit('refresh')"
           >
@@ -339,7 +330,11 @@ function handleVisibilityChange(nextVisible: boolean): void {
   font-size: 13px;
   gap: 6px;
   padding: 6px 12px;
-  transition: all 0.15s ease;
+  transition:
+    color var(--motion-duration-instant) var(--motion-ease-standard),
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    border-color var(--motion-duration-instant) var(--motion-ease-standard),
+    opacity var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .format-tab-btn:hover {
@@ -554,7 +549,11 @@ function handleVisibilityChange(nextVisible: boolean): void {
   gap: 6px;
   min-height: 32px;
   padding: 0 12px;
-  transition: all 0.15s ease;
+  transition:
+    color var(--motion-duration-instant) var(--motion-ease-standard),
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    border-color var(--motion-duration-instant) var(--motion-ease-standard),
+    opacity var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .dialog-btn-secondary {

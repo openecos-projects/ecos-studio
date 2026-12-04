@@ -1,5 +1,5 @@
 <template>
-  <div class="topbar">
+  <div class="topbar" :class="{ 'topbar--overlay': overlayVisible }">
     <!-- 左侧：应用图标和菜单栏 -->
     <div class="topbar-left" @mousedown.stop>
       <!-- 应用图标 -->
@@ -11,6 +11,9 @@
       <div class="menu-items" ref="menuBarRef">
         <div v-for="menu in menus" :key="menu.label" class="menu-wrapper">
           <button
+            type="button"
+            aria-haspopup="menu"
+            :aria-expanded="activeMenu === menu.action"
             @click="toggleMenu(menu.action)"
             @mouseenter="handleMenuHover(menu.action)"
             class="menu-btn"
@@ -19,7 +22,7 @@
             {{ menu.label }}
           </button>
           <!-- 下拉菜单 -->
-          <Transition name="dropdown">
+          <Transition name="motion-pop">
             <div v-if="activeMenu === menu.action && menu.children" class="dropdown-menu">
               <template v-for="(item, idx) in menu.children" :key="idx">
                 <div v-if="item.separator" class="dropdown-separator" />
@@ -91,27 +94,59 @@
       >
         <i class="ri-book-open-line text-base" aria-hidden="true"></i>
       </button>
+      <WorkspaceRunHistory v-if="showRunHistory">
+        <template #trigger="{ open, disabled }">
+          <button
+            type="button"
+            class="window-btn run-history-trigger"
+            title="Run History"
+            aria-label="Run History"
+            aria-haspopup="dialog"
+            :disabled="disabled"
+            @click="open"
+          >
+            <i class="ri-history-line text-base" aria-hidden="true"></i>
+          </button>
+        </template>
+      </WorkspaceRunHistory>
       <BackgroundTasksButton />
       <ShutdownStatusButton />
       <NotificationCenter />
       <button
+        type="button"
         @click="toggleTheme"
         class="window-btn theme-btn"
         :title="isDark ? 'Switch to light theme' : 'Switch to dark theme'"
+        :aria-label="isDark ? 'Switch to light theme' : 'Switch to dark theme'"
       >
-        <i :class="isDark ? 'ri-sun-line' : 'ri-moon-line'" class="text-base"></i>
+        <Transition name="motion-icon-rotate" mode="out-in">
+          <i
+            :key="isDark ? 'sun' : 'moon'"
+            :class="isDark ? 'ri-sun-line' : 'ri-moon-line'"
+            class="text-base"
+            aria-hidden="true"
+          ></i>
+        </Transition>
       </button>
-      <template v-if="desktopApi">
+      <template v-if="!overlayVisible">
         <!-- 最小化 -->
-        <button @click="handleMinimize" class="window-btn" aria-label="Minimize window">
+        <button
+          type="button"
+          @click="handleMinimize"
+          class="window-btn"
+          title="Minimize"
+          aria-label="Minimize window"
+        >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <rect x="2" y="5.5" width="8" height="1" fill="currentColor" />
           </svg>
         </button>
         <!-- 最大化 / 还原 -->
         <button
+          type="button"
           @click="handleMaximize"
           class="window-btn"
+          :title="isMaximized ? 'Restore' : 'Maximize'"
           :aria-label="isMaximized ? 'Restore window' : 'Maximize window'"
         >
           <!-- 最大化：单框 -->
@@ -156,8 +191,10 @@
         </button>
         <!-- 关闭 -->
         <button
+          type="button"
           @click="handleClose"
           class="window-btn window-btn-close"
+          title="Close"
           aria-label="Close window"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -173,7 +210,7 @@
     </div>
   </div>
   <Teleport to="body">
-    <Transition name="dropdown">
+    <Transition name="motion-pop">
       <div
         v-if="quickMenuOpen && isWorkspaceRoute"
         class="quick-dropdown-menu"
@@ -207,7 +244,7 @@
 <script setup lang="ts">
 import type { AppMenuAction } from '@ecos-studio/shared'
 import { appMenuActionIds } from '@ecos-studio/shared'
-import { ref, onMounted, onUnmounted, computed, nextTick, toRef } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick, toRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useThemeStore } from '@/stores/themeStore'
 import { useAgentShellStore } from '@/stores/agentShellStore'
@@ -217,8 +254,10 @@ import { getDesktopApi } from '@/platform/desktop'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import BackgroundTasksButton from '@/components/BackgroundTasksButton.vue'
 import ShutdownStatusButton from '@/components/ShutdownStatusButton.vue'
+import WorkspaceRunHistory from '@/components/workspace-dashboard/WorkspaceRunHistory.vue'
 import { rememberWorkspaceManagementReturnRoute } from '@/utils/workspaceNavigation'
 import { useWorkspaceTitle } from '@/composables/useWorkspaceTitle'
+import { useWorkspace } from '@/composables/useWorkspace'
 // ---- 类型定义 ----
 type TopBarMenuAction = AppMenuAction | 'step-config'
 
@@ -241,6 +280,13 @@ interface Menu {
 const route = useRoute()
 const router = useRouter()
 const isWorkspaceRoute = computed(() => route.path.startsWith('/workspace'))
+const { currentProject } = useWorkspace()
+const showRunHistory = computed(
+  () =>
+    isWorkspaceRoute.value &&
+    currentProject.value &&
+    (currentProject.value.designTool ?? 'backend') === 'backend',
+)
 const workspaceProjectRoot = computed(() => queryString(route.query.projectRoot))
 const workspaceProjectName = computed(() => queryString(route.query.projectName))
 // ---- Props & Emits ----
@@ -278,6 +324,30 @@ const chatButtonActive = computed(() =>
   isWorkspaceRoute.value ? workspaceAgentOpen.value : homeAgentOpen.value,
 )
 const desktopApi = getDesktopApi()
+const windowControlsOverlay = (
+  navigator as Navigator & {
+    windowControlsOverlay?: EventTarget & { readonly visible: boolean }
+  }
+).windowControlsOverlay
+const overlayVisible = ref(windowControlsOverlay?.visible ?? false)
+const syncOverlayVisibility = () => {
+  overlayVisible.value = windowControlsOverlay?.visible ?? false
+}
+
+watch(
+  [overlayVisible, isDark],
+  ([visible]) => {
+    if (!visible) return
+    const style = getComputedStyle(document.documentElement)
+    const background = style.getPropertyValue('--topbar-bg').trim()
+    const symbol = style.getPropertyValue('--text-secondary').trim()
+    if (!background || !symbol) return
+    void desktopApi.window
+      .setTitleBarColors(background, symbol)
+      .catch((error) => console.error('Failed to update window controls colors:', error))
+  },
+  { immediate: true, flush: 'post' },
+)
 const canOpenStepConfig = computed(
   () => isWorkspaceRoute.value && Boolean(props.hasWorkspace),
 )
@@ -312,7 +382,7 @@ const editMenu = computed<Menu>(() => ({
   action: 'edit',
   children: [
     {
-      label: 'Config',
+      label: 'Step Configuration…',
       icon: 'ri-settings-3-line',
       event: 'step-config',
       disabled: !canOpenStepConfig.value,
@@ -571,6 +641,8 @@ async function syncMaximizedState() {
 }
 
 onMounted(async () => {
+  windowControlsOverlay?.addEventListener('geometrychange', syncOverlayVisibility)
+  syncOverlayVisibility()
   document.addEventListener('click', handleClickOutside)
   document.addEventListener('keydown', handleKeydown)
   document.addEventListener(topbarOverlayEvent, closeForOverlay)
@@ -584,6 +656,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  windowControlsOverlay?.removeEventListener('geometrychange', syncOverlayVisibility)
   document.removeEventListener('click', handleClickOutside)
   document.removeEventListener('keydown', handleKeydown)
   document.removeEventListener(topbarOverlayEvent, closeForOverlay)
@@ -610,7 +683,6 @@ const handleClose = async () => {
 .topbar {
   height: 40px;
   width: 100%;
-  -webkit-app-region: no-drag;
   display: flex;
   align-items: center;
   user-select: none;
@@ -620,6 +692,16 @@ const handleClose = async () => {
   position: relative;
   z-index: 100;
   cursor: default;
+}
+
+.topbar--overlay {
+  height: env(titlebar-area-height, 40px);
+  /* The compositor can place window controls on either side of the row. */
+  padding-left: env(titlebar-area-x, 0px);
+  padding-right: max(
+    0px,
+    calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))
+  );
 }
 
 /* 左侧区域 */
@@ -681,8 +763,8 @@ const handleClose = async () => {
   align-items: center;
   justify-content: center;
   transition:
-    color 0.15s,
-    background-color 0.15s;
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard);
   border-radius: 4px;
 }
 
@@ -726,7 +808,7 @@ const handleClose = async () => {
   border-radius: 5px;
   cursor: pointer;
   gap: 10px;
-  transition: background-color 0.12s;
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-standard);
   text-align: left;
 }
 
@@ -759,7 +841,7 @@ const handleClose = async () => {
   width: 18px;
   text-align: center;
   flex-shrink: 0;
-  transition: color 0.12s;
+  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .item-label {
@@ -771,20 +853,20 @@ const handleClose = async () => {
   color: var(--text-secondary);
   opacity: 0.6;
   flex-shrink: 0;
-  transition: color 0.12s;
+  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 /* 下拉菜单过渡动画 */
 .dropdown-enter-active {
   transition:
-    opacity 0.15s ease,
-    transform 0.15s ease;
+    opacity var(--motion-duration-fast) var(--motion-ease-enter),
+    transform var(--motion-duration-fast) var(--motion-ease-enter);
 }
 
 .dropdown-leave-active {
   transition:
-    opacity 0.1s ease,
-    transform 0.1s ease;
+    opacity var(--motion-duration-instant) var(--motion-ease-exit),
+    transform var(--motion-duration-instant) var(--motion-ease-exit);
 }
 
 .dropdown-enter-from {
@@ -801,6 +883,8 @@ const handleClose = async () => {
  * 只让中间空白区域承担窗口拖拽。
  * 如果把 drag region 挂在覆盖全宽的标题层上，桌面端会优先命中拖拽层，
  * 左侧菜单即使视觉上在上面，也可能被判定为“不可点击”。
+ * A no-drag region on the parent would also be inherited by the overlapping
+ * title, which would cancel the spacer's drag region in Electron 45.
  */
 .topbar-drag-spacer {
   flex: 1;
@@ -889,8 +973,8 @@ const handleClose = async () => {
   font-size: 13px;
   text-align: left;
   transition:
-    background-color 0.12s,
-    color 0.12s;
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .quick-dropdown-item:hover {
@@ -923,8 +1007,8 @@ const handleClose = async () => {
   cursor: pointer;
   color: var(--text-secondary);
   transition:
-    background-color 0.15s,
-    color 0.15s;
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .window-btn:hover {
@@ -935,6 +1019,18 @@ const handleClose = async () => {
 .window-btn.active {
   background: var(--bg-secondary);
   color: var(--accent-color);
+}
+
+.run-history-trigger:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -3px;
+}
+
+.run-history-trigger:disabled {
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 .theme-btn {

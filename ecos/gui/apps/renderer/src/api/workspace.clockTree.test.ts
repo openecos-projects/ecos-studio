@@ -54,6 +54,8 @@ describe('clock-tree workspace parameter projection', () => {
   it('submits clock-tree and Replay options alongside scoped placement settings', () => {
     const workspaceConfig = config(true)
     workspaceConfig.parameters.replay_enabled = true
+    workspaceConfig.parameters.target_density = 0.2
+    workspaceConfig.parameters.target_overflow = 0.1
     workspaceConfig.flow_config = {
       start_step: 'synthesis',
       end_step: 'filler',

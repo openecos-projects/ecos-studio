@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ECC_FLOW_STEPS } from '@ecos-studio/shared'
 import source from './App.vue?raw'
+import drawerSource from './components/HomeAgentDrawer.vue?raw'
 import wizardSource from './components/NewProjectWizard.vue?raw'
 
 describe('agent workspace creation', () => {
@@ -108,16 +109,23 @@ describe('workspace update', () => {
     expect(updateSource).toContain('getWorkspaceRuntimeSnapshotApi(session.workspaceId)')
     expect(updateSource).toContain('workspaceReconfigureInitialConfig(')
     expect(updateSource).not.toContain('refreshConfigApi')
-    expect(updateSource).toContain('buildReconfigureWizardInitialConfig')
     expect(updateSource).toContain(
-      'reconfigureWorkspacePath.value = normalizedWorkspacePath',
+      'initialConfig = await buildReconfigureWizardInitialConfig(',
     )
-    expect(updateSource).toContain('showNewProjectWizard.value = true')
+    expect(updateSource).toMatch(
+      /openWorkspaceWizard\(\{\s*initialConfig,\s*reconfigurePath: normalizedWorkspacePath,?\s*\}\)/,
+    )
+    const openStart = source.indexOf('function openWorkspaceWizard(')
+    const openWizard = source.slice(openStart, source.indexOf('\nwatch(', openStart))
+    expect(openWizard).toContain(
+      "reconfigureWorkspacePath.value = options?.reconfigurePath ?? ''",
+    )
+    expect(openWizard).toContain('showNewProjectWizard.value = true')
   })
 })
 
 describe('quick start resources', () => {
-  it('positions both creation dialogs beside the Agent for the entire Quick Start', () => {
+  it('uses the same Quick Start width for the Agent drawer and both creation overlays', () => {
     expect(source).toContain(
       ':class="{ \'app-wrapper--quick-start\': quickStartRunning }"',
     )
@@ -125,14 +133,17 @@ describe('quick start resources', () => {
     expect(source).toContain('quickStartRunning.value = true')
     expect(source).toContain('quickStartRunning.value = false')
     expect(source).toContain(
-      "'--home-agent-drawer-width': `${quickStartAgentPanelWidth}px`",
+      "'--home-agent-drawer-width': quickStartDrawerWidth ?? '0px'",
     )
+    expect(source).toContain(':width-override="quickStartDrawerWidth"')
+    expect(drawerSource).toContain('width: widthOverride ?? panelWidthStyle')
     expect(source).toContain('agentShell.homeAgentOpen')
     expect(source).toContain('.app-wrapper--quick-start :deep(.project-modal-scrim)')
     expect(source).toContain(
       '.app-wrapper--quick-start :deep(.new-workspace-wizard-overlay)',
     )
     expect(source).toContain('right: var(--home-agent-drawer-width)')
+    expect(source).toContain('background-color: rgb(0 0 0 / 18%)')
     expect(wizardSource).not.toContain('new-workspace-wizard-overlay--quick-start')
   })
 
@@ -203,7 +214,7 @@ describe('quick start resources', () => {
     const driver = source.slice(start, end)
 
     expect(driver).toMatch(
-      /showNewProjectWizard\.value = false\s+await nextTick\(\)\s+workspaceWizardInitialConfig\.value = \{ \.\.\.config \}\s+showNewProjectWizard\.value = true/,
+      /showNewProjectWizard\.value = false\s+await nextTick\(\)\s+openWorkspaceWizard\(\{ initialConfig: \{ \.\.\.config \} \}\)/,
     )
   })
 
@@ -223,9 +234,8 @@ describe('quick start resources', () => {
       'clickQuickStartProjectWorkspaceButton(input.projectName, signal)',
     )
     expect(source).toContain('Loading MPC design specification')
-    expect(source).toContain(
-      "createButton.scrollIntoView({ behavior: 'smooth', block: 'center' })",
-    )
+    expect(source).toContain('createButton.scrollIntoView({')
+    expect(source).toContain("behavior: prefersReducedMotion ? 'auto' : 'smooth'")
     expect(source).toContain('typeQuickStartInput(field, value, signal)')
     expect(source).toContain("await showQuickStartInput('top', 'gcd', signal)")
     expect(source).toContain("await showQuickStartInput('clk', 'clk', signal)")
@@ -242,28 +252,28 @@ describe('quick start resources', () => {
     expect(workspaceSource).toContain("design: 'gcd'")
     expect(workspaceSource).toContain('steps: [...ECC_FLOW_STEPS],')
     expect([...ECC_FLOW_STEPS]).toEqual([
-      'Synthesis',
-      'lec',
-      'preFloorplan',
-      'macroPlacement',
-      'postFloorplan',
+      'synthesis',
+      'pre_floorplan',
+      'macro_placement',
+      'post_floorplan',
       'preplace',
-      'place',
+      'placement',
+      'diff_opt',
       'diff_sizing',
-      'CTS',
+      'cts',
       'legalization',
-      'Timing optimization',
-      'route',
+      'timing_optimization',
+      'routing',
       'filler',
       'lvs',
       'drc',
-      'antennaCheck',
-      'postRouteLec',
-      'RCX',
+      'antenna_check',
+      'post_route_lec',
+      'rcx',
       'sta',
-      'powerAnalysis',
+      'power_analysis',
       'emir',
-      'Harden',
+      'harden',
     ])
     expect(workspaceSource).toContain("top_module: ''")
     expect(workspaceSource).toContain("clock: ''")

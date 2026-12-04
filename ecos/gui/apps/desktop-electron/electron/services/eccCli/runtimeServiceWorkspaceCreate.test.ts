@@ -94,7 +94,10 @@ function commandProject(args: string[]): string {
 
 /** Create's argv as the check runs it: with ECC's parseable output format. */
 function plain(args: string[]): string[] {
-  return args.includes('--plain') ? args : [...args, '--plain']
+  if (args.includes('--plain')) return args
+  const separator = args.indexOf('--')
+  if (separator === -1) return [...args, '--plain']
+  return [...args.slice(0, separator), '--plain', ...args.slice(separator)]
 }
 
 /** `args` with the Project root replaced and the per-call command ID dropped. */
@@ -119,10 +122,10 @@ async function tree(root: string): Promise<Record<string, string>> {
 }
 
 const FLOW = JSON.stringify({
-  schema_version: 1,
+  schema_version: 3,
   steps: [
-    { name: 'synthesis', state: 'Unstart' },
-    { name: 'floorplan', state: 'Unstart' },
+    { name: 'synthesis', directory: 'synthesis', state: 'Unstart' },
+    { name: 'floorplan', directory: 'floorplan', state: 'Unstart' },
   ],
 })
 
@@ -503,7 +506,7 @@ describe('ECC CLI Workspace creation failure', () => {
     expect(await readdir(base)).toEqual([])
   })
 
-  it('removes the new Project when the request fails after init', async () => {
+  it('removes the new Project when the request is invalid before init', async () => {
     const base = await mkdtemp(join(tmpdir(), 'ecos-create-failure-'))
     roots.push(base)
     const root = join(base, 'demo')
@@ -515,11 +518,11 @@ describe('ECC CLI Workspace creation failure', () => {
     await expect(runtime.createWorkspace({ ...input, workspaceSpec })).rejects.toThrow(
       'Required object is missing.',
     )
-    expect(commands.map((args) => args[0])).toEqual(['init'])
+    expect(commands).toEqual([])
     expect(await readdir(base)).toEqual([])
   })
 
-  it('keeps an existing Project and replaces its own RTL copy on every retry', async () => {
+  it('keeps an existing Project and reimports its RTL after rolling back a failed creation', async () => {
     const root = await existingProject()
     let failCreate = true
     const commands = mockCli((args) => {
@@ -539,7 +542,7 @@ describe('ECC CLI Workspace creation failure', () => {
       'ecc workspace create failed: kind=error error=env_not_ready',
     )
     expect(await readdir(root)).toEqual(['project.json'])
-    // The forced retry fails at a later command too.
+    // The next retry fails at a later command too.
     await expect(
       service.createWorkspace(request(root, { commandId: 'command-2' })),
     ).rejects.toThrow('ecc workspace create failed')
@@ -553,9 +556,9 @@ describe('ECC CLI Workspace creation failure', () => {
       rtlImports.map((args) => [commandProject(args) === root, ...args.slice(6)]),
     ).toEqual([
       [true, '--plain'],
-      [true, '--plain', '--force'],
-      [false, '--plain', '--force'],
-      [true, '--plain', '--force'],
+      [true, '--plain'],
+      [false, '--plain'],
+      [true, '--plain'],
       [true, '--plain'],
     ])
   })

@@ -1,4 +1,3 @@
-import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import type { PersistedFlow } from './persistedState'
 
 const ADVISORY_STEPS = new Set(['antenna_check', 'antennaCheck', 'emir'])
@@ -8,34 +7,20 @@ export interface BlockedFlowStep {
   step: string
 }
 
-export function terminalState(
-  flow: PersistedFlow,
-  cancelled: boolean,
-): EccRuntimeOperation['state'] {
+export function terminalState(cancelled: boolean, exit?: { code: number | null }) {
+  if (!exit) return 'unknown'
   if (cancelled) return 'cancelled'
-  // Advisory execution failures remain in the ledger; they do not fail the flow.
-  const states = flow.steps.map((step) =>
-    ADVISORY_STEPS.has(step.name) && ['Incomplete', 'Imcomplete'].includes(step.state)
-      ? 'Success'
-      : step.state,
-  )
-  if (states.some((state) => ['Failed', 'Error'].includes(state))) return 'failed'
-  if (
-    states.some((state) => ['Interrupted', 'Incomplete', 'Imcomplete'].includes(state))
-  ) {
-    return 'interrupted'
-  }
-  if (
-    states.length > 0 &&
-    states.every((state) => ['Success', 'Skipped', 'Unstart'].includes(state))
-  ) {
-    return 'succeeded'
-  }
-  return 'interrupted'
+  if (exit.code === null) return 'interrupted'
+  return exit.code === 0 ? 'succeeded' : 'failed'
 }
 
-export function blockedFlowStep(flow: PersistedFlow): BlockedFlowStep | null {
-  for (const step of flow.steps) {
+export function blockedFlowStep(
+  flow: PersistedFlow,
+  selectedStep?: string,
+  fromStep?: string,
+  throughStep?: string,
+): BlockedFlowStep | null {
+  for (const step of runSteps(flow, selectedStep, fromStep, throughStep)) {
     if (!step.checklistBlocked) continue
     if (['Success', 'Skipped'].includes(step.state)) continue
     return {
@@ -46,11 +31,29 @@ export function blockedFlowStep(flow: PersistedFlow): BlockedFlowStep | null {
   return null
 }
 
-export function flowBlockOutcome(
+export function failedRunSteps(
   flow: PersistedFlow,
-  kind: string | undefined,
-  terminal: EccRuntimeOperation['state'],
-): BlockedFlowStep | null {
-  if (kind !== 'flow' || terminal === 'cancelled') return null
-  return blockedFlowStep(flow)
+  selectedStep?: string,
+  fromStep?: string,
+  throughStep?: string,
+) {
+  return runSteps(flow, selectedStep, fromStep, throughStep).filter(
+    ({ name, state }) =>
+      state === 'Invalid' ||
+      (state === 'Incomplete' && (selectedStep || !ADVISORY_STEPS.has(name))),
+  )
+}
+
+function runSteps(
+  flow: PersistedFlow,
+  selectedStep?: string,
+  fromStep?: string,
+  throughStep?: string,
+) {
+  if (selectedStep) return flow.steps.filter(({ name }) => name === selectedStep)
+  const start = fromStep ? flow.steps.findIndex(({ name }) => name === fromStep) : 0
+  const end = throughStep
+    ? flow.steps.findIndex(({ name }) => name === throughStep)
+    : flow.steps.length - 1
+  return start < 0 || end < start ? [] : flow.steps.slice(start, end + 1)
 }

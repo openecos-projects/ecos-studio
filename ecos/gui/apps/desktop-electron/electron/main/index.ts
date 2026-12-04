@@ -5,6 +5,7 @@ import { runAfterAppReady } from './appReady'
 import { applyHeadlessDisplayHint, parseCliInvocation, runCliCommand } from './cliEntry'
 import { createMainWindow } from './createMainWindow'
 import { configureGpuMode } from './gpuMode'
+import { installProcessDiagnostics } from './processDiagnostics'
 import { registerIpc } from './registerIpc'
 import type { ShutdownCoordinator } from './shutdownCoordinator'
 import { createShutdownCoordinator } from './createShutdownCoordinator'
@@ -20,6 +21,7 @@ import {
   environmentDoctorLimits,
 } from '../services/environmentDoctorService'
 import { BackendWorkspaceService } from '../services/backendWorkspaceService'
+import { pathsEqual } from '../services/backendWorkspaceOverviewProjection'
 import { ProjectComparisonFileWatcher } from '../services/projectComparisonFileWatcher'
 import { BackendProjectComparisonService } from '../services/backendProjectComparisonService'
 import { ProjectWorkspaceFlowService } from '../services/projectWorkspaceFlowService'
@@ -72,6 +74,7 @@ import {
 import { bindWindowEvents } from '../services/windowService'
 import { WorkspaceResourceService } from '../services/workspaceResourceService'
 import { WorkspaceService } from '../services/workspaceService'
+import { bindNewProjectPdk } from '../services/workspacePdkBindings'
 import { WorkspaceCreationJournal } from '../services/workspaceCreationJournal'
 import { QuickStartResourceService } from '../services/quickStartResourceService'
 import {
@@ -147,6 +150,7 @@ configureGpuMode({
 
 const { mainLogFile, sessionDirectory: logSessionDirectory } = prepareDesktopLogs()
 configureElectronLoggerFile(mainLogFile)
+installProcessDiagnostics(app)
 electronLogger.status('[desktop] Logs: %s', mainLogFile)
 electronLogger.status('[runtime] Runtime: ECC CLI + frontend RPC (ECC-FE only)')
 registerSurferProtocolSchemes(protocol)
@@ -203,6 +207,10 @@ function getDesktopServices() {
     eccRuntimeService?.isRuntimeResourceInUse('tool:ecc') ?? false
   const resourceManagerService: ResourceManagerService = new ResourceManagerService({
     verifyIcs55Root: (root) => verifyIcs55PdkRoot(eccCliProcess, root),
+    verifyPdkDefaults: ({ familyId, root }) => {
+      if (!eccRuntimeService) throw new Error('ECC runtime is unavailable')
+      return eccRuntimeService.verifyPdkDefaults(familyId, root)
+    },
     resourceInUse: (resourceId) =>
       eccRuntimeService?.isRuntimeResourceInUse(resourceId) ?? false,
   })
@@ -275,6 +283,7 @@ function getDesktopServices() {
     },
   })
   eccRuntimeService = new EccCliRuntimeService({
+    mainLogFile,
     envProvider: runtimeEnvProvider,
     resolveLaunch: async () => {
       const executable = resolveDurableEccExecutable(eccRuntimeOptions)
@@ -351,6 +360,8 @@ function getDesktopServices() {
   )
   const creationProjectScope = projectScopeService
   const workspaceCreationJournal = new WorkspaceCreationJournal({
+    bindNewProjectPdk: (root, pdk) =>
+      bindNewProjectPdk({ pdkInventoryService }, root, pdk),
     canonicalizePaths: (projectRoot, targetDirectory) =>
       creationProjectScope.canonicalizeProjectTarget(projectRoot, targetDirectory),
     directory: join(app.getPath('userData'), 'workspace-creations'),
@@ -385,6 +396,18 @@ function getDesktopServices() {
   )
   const backendWorkspaceService = new BackendWorkspaceService({
     projectManagementReadService,
+    readActiveOperation: (workspaceRoot, workspaceId) =>
+      eccRuntimeService
+        .operationProjection()
+        .operations.find(
+          (operation) =>
+            (operation.kind === 'flow' || operation.kind === 'step') &&
+            (operation.state === 'queued' || operation.state === 'running') &&
+            (workspaceId === undefined || operation.workspaceId === workspaceId) &&
+            pathsEqual(operation.workspaceDirectory, workspaceRoot),
+        ),
+    onOperationProjectionInvalidated: (listener) =>
+      eccRuntimeService.onOperationProjectionInvalidated(listener),
     snapshotWatcherFactory: (callbacks) =>
       new ProjectComparisonFileWatcher(callbacks, undefined, undefined, [
         'engineering-snapshot.json',
@@ -506,25 +529,28 @@ async function ensureDesktopBridgeReady(): Promise<void> {
           desktopServices.eccRuntimeService.candidateResume(request),
         cancelOperation: (request) =>
           desktopServices.eccRuntimeService.cancelOperation(request),
-        hello: () =>
-          desktopServices.eccRuntimeService.callRuntime('rpc.hello', { version: 1 }),
+        deriveCalibrationReplay: (workspaceHandle, replayKey) =>
+          desktopServices.eccRuntimeService.deriveCalibrationReplay(
+            workspaceHandle,
+            replayKey,
+          ),
+        hello: () => desktopServices.eccRuntimeService.candidateRuntimeVersion(),
         openWorkspace: (request) =>
           desktopServices.eccRuntimeService.openWorkspace(request),
         operationStatus: (request) =>
           desktopServices.eccRuntimeService.operationStatus(request),
+        releaseCalibrationReplay: (workspaceHandle, replayKey) =>
+          desktopServices.eccRuntimeService.releaseCalibrationReplay(
+            workspaceHandle,
+            replayKey,
+          ),
         startFlowOperation: (request) =>
           desktopServices.eccRuntimeService.startFlowOperation(request),
-        waitForOperation: (request) =>
-          desktopServices.eccRuntimeService.waitForOperation(request),
-        workspaceSession: async (workspaceHandle) => {
-          try {
-            return await desktopServices.eccRuntimeService.workspaceSession(
-              workspaceHandle,
-            )
-          } catch {
-            return null
-          }
-        },
+        withWorkspaceSession: (workspaceHandle, use) =>
+          desktopServices.eccRuntimeService.withAgentWorkspaceSession(
+            workspaceHandle,
+            (opened) => use(opened.workspaceHandle),
+          ),
       },
       join(app.getPath('userData'), 'agent', 'optimization-episodes.v1.json'),
     )
@@ -789,4 +815,6 @@ if (!cliInvocation && gotSingleInstanceLock) {
       app.quit()
     }
   })
+
+  app.once('will-quit', () => services?.backendWorkspaceService.dispose())
 }

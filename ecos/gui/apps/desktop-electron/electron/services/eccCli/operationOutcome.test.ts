@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blockedFlowStep, flowBlockOutcome, terminalState } from './operationOutcome'
+import { blockedFlowStep, terminalState } from './operationOutcome'
 import type { PersistedFlow, PersistedFlowStep } from './persistedState'
 
 function step(
@@ -7,41 +7,28 @@ function step(
   state: string,
   checklist?: Pick<PersistedFlowStep, 'checklistBlocked' | 'checklistFailedItems'>,
 ): PersistedFlowStep {
-  return { name, state, peakMemory: 0, runtime: '', tool: 'ecc', ...checklist }
+  return {
+    name,
+    directory: `01_${name}_ecc`,
+    state,
+    peakMemory: 0,
+    runtime: '',
+    tool: 'ecc',
+    ...checklist,
+  }
 }
 
 describe('ECC operation outcome', () => {
-  it.each(['antenna_check', 'antennaCheck', 'emir'])(
-    'completes the flow after an incomplete %s without changing its execution state',
-    (name) => {
-      const flow: PersistedFlow = {
-        steps: [step(name, 'Incomplete'), step('Harden', 'Success')],
-      }
-      expect(terminalState(flow, false)).toBe('succeeded')
-      expect(flow.steps[0]?.state).toBe('Incomplete')
-      expect(terminalState(flow, true)).toBe('cancelled')
-    },
-  )
-
-  it.each([
-    ['Incomplete', 'interrupted'],
-    ['Interrupted', 'interrupted'],
-    ['Failed', 'failed'],
-    ['Ongoing', 'interrupted'],
-  ])('keeps a required step in state %s blocking', (state, expected) => {
-    expect(
-      terminalState(
-        { steps: [step('emir', 'Incomplete'), step('Harden', state)] },
-        false,
-      ),
-    ).toBe(expected)
+  it('uses the observed child exit to determine the result', () => {
+    expect(terminalState(false, { code: 1 })).toBe('failed')
+    expect(terminalState(false, { code: null })).toBe('interrupted')
+    expect(terminalState(false, { code: 0 })).toBe('succeeded')
+    expect(terminalState(true, { code: 1 })).toBe('cancelled')
   })
 
-  it('keeps an interrupted advisory step interrupted', () => {
-    expect(terminalState({ steps: [step('emir', 'Interrupted')] }, false)).toBe(
-      'interrupted',
-    )
-    expect(terminalState({ steps: [] }, false)).toBe('interrupted')
+  it('reports an unknown result when the child exit was not observed', () => {
+    expect(terminalState(false)).toBe('unknown')
+    expect(terminalState(true)).toBe('unknown')
   })
 
   it('reports the required step blocked by the gcd3 STA prerequisite gate', () => {
@@ -59,7 +46,6 @@ describe('ECC operation outcome', () => {
       ],
     }
 
-    expect(terminalState(flow, false)).toBe('succeeded')
     expect(blockedFlowStep(flow)).toEqual({
       failedItems: ['prerequisite:sta'],
       step: 'Harden',
@@ -76,12 +62,11 @@ describe('ECC operation outcome', () => {
       ],
     }
 
-    expect(terminalState(flow, false)).toBe('interrupted')
-    expect(flowBlockOutcome(flow, 'flow', 'interrupted')).toEqual({
+    expect(blockedFlowStep(flow)).toEqual({
       failedItems: ['manual.macro.placement.required'],
       step: 'macroPlacement',
     })
-    expect(flowBlockOutcome(flow, 'flow', 'cancelled')).toBeNull()
-    expect(flowBlockOutcome(flow, 'step', 'interrupted')).toBeNull()
+    expect(blockedFlowStep(flow, 'Harden')).toBeNull()
+    expect(blockedFlowStep(flow, undefined, 'Harden')).toBeNull()
   })
 })

@@ -12,7 +12,11 @@
     >
       <span class="model-settings__model">{{ compactModelName }}</span>
       <span v-if="settings" class="model-settings__effort">{{ effortLabel }}</span>
-      <i class="ri-arrow-up-s-line" aria-hidden="true"></i>
+      <i
+        class="ri-arrow-up-s-line motion-chevron-down"
+        :class="{ 'is-open': open }"
+        aria-hidden="true"
+      ></i>
     </button>
 
     <Teleport to="body">
@@ -51,9 +55,9 @@
           v-if="profiles?.length"
           class="model-settings__source"
           role="radiogroup"
-          aria-label="模型来源"
+          aria-label="Model source"
         >
-          <p class="model-settings__source-label">模型来源</p>
+          <p class="model-settings__source-label">Model source</p>
           <div class="model-settings__source-options">
             <button
               v-for="profile in profiles"
@@ -76,7 +80,7 @@
             class="model-settings__configure"
             @click="openApiConfig()"
           >
-            管理模型配置…
+            Manage model profiles…
           </button>
         </div>
       </div>

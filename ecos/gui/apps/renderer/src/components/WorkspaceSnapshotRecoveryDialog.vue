@@ -210,12 +210,6 @@ async function rebuild(): Promise<void> {
 }
 
 .snapshot-recovery-spinner {
-  animation: snapshot-recovery-spin 0.8s linear infinite;
-}
-
-@keyframes snapshot-recovery-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 </style>

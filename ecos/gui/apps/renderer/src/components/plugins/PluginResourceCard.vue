@@ -165,7 +165,7 @@ function onAction(id: PluginCardActionId): void {
   border-radius: 10px;
   color: var(--text-primary);
   background: color-mix(in srgb, var(--bg-primary) 85%, transparent);
-  transition: border-color 0.15s ease;
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .plugin-card:hover {
@@ -416,7 +416,7 @@ function onAction(id: PluginCardActionId): void {
   box-shadow: 0 0 10px color-mix(in srgb, var(--info-color) 34%, transparent);
   transform: scaleX(var(--progress, 0));
   transform-origin: left center;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform var(--motion-duration-base) var(--motion-ease-standard);
   will-change: transform;
 }
 
@@ -443,8 +443,8 @@ function onAction(id: PluginCardActionId): void {
   cursor: pointer;
   white-space: nowrap;
   transition:
-    opacity 0.15s ease,
-    background 0.15s ease;
+    opacity var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .row-action-btn.icon-only {
@@ -463,7 +463,7 @@ function onAction(id: PluginCardActionId): void {
   position: absolute;
   bottom: calc(100% + 6px);
   left: 50%;
-  transform: translateX(-50%) scale(0.96);
+  transform: translateX(-50%) scale(var(--motion-scale-sm));
   padding: 4px 8px;
   border-radius: 6px;
   background: var(--bg-secondary);
@@ -475,8 +475,8 @@ function onAction(id: PluginCardActionId): void {
   opacity: 0;
   pointer-events: none;
   transition:
-    opacity 0.12s ease,
-    transform 0.12s ease;
+    opacity var(--motion-duration-instant) var(--motion-ease-exit) 0ms,
+    transform var(--motion-duration-instant) var(--motion-ease-exit) 0ms;
   z-index: 10;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
@@ -486,7 +486,7 @@ function onAction(id: PluginCardActionId): void {
   position: absolute;
   bottom: calc(100% + 2px);
   left: 50%;
-  transform: translateX(-50%) scale(0.96);
+  transform: translateX(-50%) scale(var(--motion-scale-sm));
   width: 0;
   height: 0;
   border-left: 4px solid transparent;
@@ -495,15 +495,20 @@ function onAction(id: PluginCardActionId): void {
   opacity: 0;
   pointer-events: none;
   transition:
-    opacity 0.12s ease,
-    transform 0.12s ease;
+    opacity var(--motion-duration-instant) var(--motion-ease-exit) 0ms,
+    transform var(--motion-duration-instant) var(--motion-ease-exit) 0ms;
   z-index: 10;
 }
 
 .row-action-btn[data-title]:not(:disabled):hover::after,
-.row-action-btn[data-title]:not(:disabled):hover::before {
+.row-action-btn[data-title]:not(:disabled):hover::before,
+.row-action-btn[data-title]:not(:disabled):focus-visible::after,
+.row-action-btn[data-title]:not(:disabled):focus-visible::before {
   opacity: 1;
   transform: translateX(-50%) scale(1);
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-enter) 260ms,
+    transform var(--motion-duration-fast) var(--motion-ease-enter) 260ms;
 }
 
 .row-action-btn.primary {
@@ -545,12 +550,6 @@ function onAction(id: PluginCardActionId): void {
 }
 
 .spin {
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 </style>

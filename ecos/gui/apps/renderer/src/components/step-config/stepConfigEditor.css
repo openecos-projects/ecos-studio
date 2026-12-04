@@ -111,7 +111,11 @@
   font-size: 12px;
   cursor: pointer;
   border-radius: 6px;
-  transition: all 0.15s;
+  transition:
+    color var(--motion-duration-instant) var(--motion-ease-standard),
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    border-color var(--motion-duration-instant) var(--motion-ease-standard),
+    opacity var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .step-config-root .btn-text:hover:not(:disabled) {
@@ -136,7 +140,11 @@
   font-weight: 500;
   cursor: pointer;
   border-radius: 6px;
-  transition: all 0.15s;
+  transition:
+    color var(--motion-duration-instant) var(--motion-ease-standard),
+    background-color var(--motion-duration-instant) var(--motion-ease-standard),
+    border-color var(--motion-duration-instant) var(--motion-ease-standard),
+    opacity var(--motion-duration-instant) var(--motion-ease-standard);
 }
 
 .step-config-root .btn-primary:hover:not(:disabled) {
@@ -247,16 +255,7 @@
 }
 
 .step-config-root .spin {
-  animation: sc-spin 1s linear infinite;
-}
-
-@keyframes sc-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+  animation: motion-spin var(--motion-spin-duration) linear infinite;
 }
 
 .step-config-root :deep(.p-inputtext),

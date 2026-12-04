@@ -35,13 +35,31 @@
       </p>
 
       <div class="about-actions">
-        <button class="copy-btn" @click="copyVersions">
-          <i class="ri-file-copy-line" />
-          {{ copied ? 'Copied' : 'Copy version info' }}
+        <button type="button" class="copy-btn motion-press" @click="copyVersions">
+          <Transition name="motion-icon" mode="out-in">
+            <i
+              :key="copyState"
+              :class="
+                copyState === 'copied'
+                  ? 'ri-check-line'
+                  : copyState === 'failed'
+                    ? 'ri-error-warning-line'
+                    : 'ri-file-copy-line'
+              "
+              aria-hidden="true"
+            />
+          </Transition>
+          {{
+            copyState === 'copied'
+              ? 'Copied'
+              : copyState === 'failed'
+                ? 'Copy failed'
+                : 'Copy version info'
+          }}
         </button>
-        <button class="details-link" @click="showDoctor = true">
+        <button type="button" class="details-link" @click="showDoctor = true">
           Environment details
-          <i class="ri-arrow-right-line" />
+          <i class="ri-arrow-right-line" aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -77,16 +95,23 @@ const runtimeNotice = computed(
     installerError.value,
 )
 
-const copied = ref(false)
+const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 async function copyVersions(): Promise<void> {
   const text = buildAboutVersionText({
     versions: versions.value,
     installer: installerStatus.value,
   })
-  await navigator.clipboard.writeText(text)
-  copied.value = true
-  setTimeout(() => {
-    copied.value = false
+  try {
+    await navigator.clipboard.writeText(text)
+    copyState.value = 'copied'
+  } catch {
+    copyState.value = 'failed'
+  }
+  if (copyResetTimer) clearTimeout(copyResetTimer)
+  copyResetTimer = setTimeout(() => {
+    copyState.value = 'idle'
+    copyResetTimer = null
   }, 2000)
 }
 
@@ -234,8 +259,8 @@ watch(
   border-radius: 6px;
   cursor: pointer;
   transition:
-    background 0.15s,
-    color 0.15s;
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
   align-self: flex-start;
 }
 

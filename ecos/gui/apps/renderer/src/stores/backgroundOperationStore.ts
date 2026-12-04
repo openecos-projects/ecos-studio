@@ -9,7 +9,7 @@ import type {
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { getDesktopApi } from '@/platform/desktop'
-import { useNotificationStore } from '@/stores/notificationStore'
+import { runNotificationKey, useNotificationStore } from '@/stores/notificationStore'
 import {
   setBackendFlowProjectionReady,
   setBackendFlowProjectionUnknown,
@@ -143,12 +143,12 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     shutdownStatus.value = idleShutdownStatus()
   }
 
-  function operationForWorkspace(workspaceId: string, workspaceRevision?: number) {
+  function operationForWorkspace(workspaceDirectory: string, workspaceId: string) {
+    const directory = normalizeProjectRoot(workspaceDirectory)
     return operations.value.find(
       (operation) =>
         operation.workspaceId === workspaceId &&
-        (workspaceRevision === undefined ||
-          operation.workspaceRevision === workspaceRevision),
+        normalizeProjectRoot(operation.workspaceDirectory) === directory,
     )
   }
 
@@ -267,23 +267,40 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
 
   function publishOutcomes(outcomes: EccBackgroundOperationOutcome[]): void {
     for (const outcome of outcomes) {
-      const key = `${outcome.runtimeInstanceId ?? ''}\0${outcome.workspaceId}\0${outcome.operationId}\0${outcome.state}`
+      const identity = {
+        operationId: outcome.operationId,
+        workspaceDirectory: outcome.workspaceDirectory,
+        workspaceHandle: outcome.workspaceHandle,
+      }
+      const runKey = runNotificationKey(identity)
+      const key = `${outcome.runtimeInstanceId ?? ''}\0${runKey}\0${outcome.state}`
       if (seenOutcomes.has(key)) continue
       seenOutcomes.add(key)
       while (seenOutcomes.size > 256) {
         seenOutcomes.delete(seenOutcomes.values().next().value!)
       }
       notifications.addNotification({
+        ...(outcome.logFile &&
+        outcome.state !== 'succeeded' &&
+        outcome.state !== 'cancelled'
+          ? {
+              logFile: outcome.logFile,
+              diagnostics: identity,
+            }
+          : {}),
         ...(outcome.flowBlock
           ? { detail: outcome.flowBlock.failedItems.join('\n') }
           : {}),
-        key: `runtime-outcome:${key}`,
+        key:
+          outcome.logFile && ['failed', 'interrupted', 'unknown'].includes(outcome.state)
+            ? runKey
+            : `runtime-outcome:${key}`,
         message: outcomeMessage(outcome),
         severity: outcome.flowBlock
           ? 'warn'
           : outcome.state === 'succeeded'
             ? 'info'
-            : outcome.state === 'cancelled'
+            : outcome.state === 'cancelled' || outcome.state === 'unknown'
               ? 'warn'
               : 'error',
         title: outcome.flowBlock
@@ -294,7 +311,9 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
               ? 'Flow cancelled'
               : outcome.state === 'interrupted'
                 ? 'Flow interrupted'
-                : 'Flow failed',
+                : outcome.state === 'unknown'
+                  ? 'Run outcome unknown'
+                  : 'Flow failed',
       })
     }
   }

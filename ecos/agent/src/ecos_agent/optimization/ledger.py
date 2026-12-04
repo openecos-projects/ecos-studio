@@ -23,8 +23,10 @@ from pydantic import (
 from ecos_agent.optimization.parameters.effective_domain import EffectiveDomainSnapshot
 from ecos_agent.hashing import canonical_sha256, file_sha256
 from ecos_agent.optimization.contracts import (
+    ArchivedPowerMetric,
     BudgetSnapshot,
     HistoryReference,
+    ObjectiveMetric,
     OptimizationTaskMemoryReference,
     OptimizationOutcomeKind,
     PlanningProviderEvidence,
@@ -73,6 +75,14 @@ class OptimizationArtifactManifestError(OptimizationLedgerError):
 
 class _LedgerModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class _ArchivedActiveObjective(ActiveOptimizationObjective):
+    original_primary_metric: ObjectiveMetric | ArchivedPowerMetric
+    active_primary_metric: ObjectiveMetric | ArchivedPowerMetric
+    active_preserve_metrics: tuple[ObjectiveMetric | ArchivedPowerMetric, ...] = Field(
+        max_length=2
+    )
 
 
 class OptimizationArtifactEntry(_LedgerModel):
@@ -131,11 +141,13 @@ class OptimizationInterventionStart(_LedgerModel):
     objective_alignment_sha256: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    active_objective: ActiveOptimizationObjective | None = Field(
+    active_objective: ActiveOptimizationObjective | _ArchivedActiveObjective | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     proposal_action: ProposalAction | None = None
     requested: RequestedKnobValue | None = None
+    # Keep the defaults of v2 rows that omitted these fields. Current
+    # executions record their step IDs explicitly.
     target_step: str = "place"
     end_step: str = "Harden"
     execution_scope: str = "full_flow"
@@ -194,7 +206,7 @@ class OptimizationInterventionStart(_LedgerModel):
             raise ValueError("ledger active objective alignment does not match")
         if (
             not self.target_step
-            or self.end_step != "Harden"
+            or self.end_step not in {"Harden", "harden"}
             or self.execution_scope != "full_flow"
         ):
             raise ValueError("ledger execution contract is invalid")
@@ -217,14 +229,14 @@ class OptimizationTerminalOutcome(_LedgerModel):
     materialization_receipt_sha256: str | None = None
     parameter_application_receipt_id: str | None = None
     incumbent_decision: IncumbentDecision | None = None
-    decisive_metric: SelectionMetric | None = None
+    decisive_metric: SelectionMetric | ArchivedPowerMetric | None = None
     objective_alignment_sha256: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    active_objective: ActiveOptimizationObjective | None = Field(
+    active_objective: ActiveOptimizationObjective | _ArchivedActiveObjective | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    next_active_objective: ActiveOptimizationObjective | None = Field(
+    next_active_objective: ActiveOptimizationObjective | _ArchivedActiveObjective | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     recovery_transition: str | None = Field(
@@ -335,7 +347,7 @@ class OptimizationTerminalOutcome(_LedgerModel):
                 raise ValueError("terminal materialization receipt hash does not match")
         if (
             not self.target_step
-            or self.end_step != "Harden"
+            or self.end_step not in {"Harden", "harden"}
             or self.execution_scope != "full_flow"
         ):
             raise ValueError("terminal execution contract is invalid")
