@@ -1,98 +1,156 @@
-<!-- ecos/gui/src/components/StatusBar.vue -->
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useVersion } from '@/composables/useVersion'
+import { useI18n } from '@/i18n'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import { useThemeStore } from '@/stores/themeStore'
+
+defineProps<{ terminalExpanded?: boolean }>()
+const emit = defineEmits<{
+  'toggle-terminal': []
+  'open-doctor': []
+  'open-background-tasks': []
+}>()
+
+const { locale, t, toggleLocale } = useI18n()
+const { versions } = useVersion()
+const background = useBackgroundOperationStore()
+const theme = useThemeStore()
+const guiVersion = computed(() => versions.value?.gui ?? '')
+const preset = computed(() => t(`themePreset-${theme.themePreset}-${theme.themeName}`))
+</script>
+
 <template>
   <div class="status-bar">
-    <span class="status-text">
-      ECOS Studio{{ guiVersion ? ` v${guiVersion}` : '' }}
-    </span>
-    <button
-      class="status-terminal-toggle"
-      type="button"
-      :title="terminalExpanded ? t('hideTerminal') : t('showTerminal')"
-      @click="$emit('toggle-terminal')"
-    >
-      <i class="ri-terminal-box-line" aria-hidden="true"></i>
-      <span>{{ t('terminal') }}</span>
-    </button>
-    <button
-      class="status-terminal-toggle status-locale-toggle"
-      type="button"
-      :title="t('switchLanguage')"
-      :aria-label="t('switchLanguage')"
-      @click="toggleLocale"
-    >
-      <span :class="{ 'locale-active': locale === 'en' }">EN</span>
-      <span aria-hidden="true">/</span>
-      <span lang="zh-CN" :class="{ 'locale-active': locale === 'zh-CN' }">中文</span>
-    </button>
+    <div class="status-group">
+      <span class="status-text"
+        >ECOS Studio{{ guiVersion ? ` v${guiVersion}` : '' }}</span
+      >
+      <button
+        class="status-chip"
+        type="button"
+        :title="t('shellDoctor')"
+        :aria-label="t('shellDoctor')"
+        @click="emit('open-doctor')"
+      >
+        <i class="ri-stethoscope-line" aria-hidden="true" />
+        <span class="status-optional">{{ t('shellDoctor') }}</span>
+      </button>
+      <button
+        v-if="background.activeCount"
+        class="status-chip"
+        type="button"
+        :title="t('shellOpenTasks')"
+        @click.stop="emit('open-background-tasks')"
+      >
+        <span class="shell-live-dot" aria-hidden="true" />
+        <span>{{ t('shellActiveJobs', { count: background.activeCount }) }}</span>
+      </button>
+      <button
+        class="status-chip status-preset font-mono-tech"
+        type="button"
+        :title="t('shellCyclePreset')"
+        @click="theme.cycleThemePreset"
+      >
+        <i class="ri-palette-line" aria-hidden="true" />
+        <span>{{ preset }}</span>
+      </button>
+    </div>
+    <div class="status-group status-right">
+      <button
+        class="status-terminal-toggle status-chip"
+        type="button"
+        :title="terminalExpanded ? t('hideTerminal') : t('showTerminal')"
+        :aria-pressed="terminalExpanded"
+        @click="emit('toggle-terminal')"
+      >
+        <i class="ri-terminal-box-line" aria-hidden="true" />
+        <span>{{ t('terminal') }}</span>
+        <kbd class="shell-shortcut status-optional">Ctrl+`</kbd>
+      </button>
+      <button
+        class="status-chip status-locale-toggle"
+        type="button"
+        :title="t('switchLanguage')"
+        :aria-label="t('switchLanguage')"
+        @click="toggleLocale"
+      >
+        <span :class="{ 'locale-active': locale === 'en' }">EN</span>
+        <span aria-hidden="true">/</span>
+        <span lang="zh-CN" :class="{ 'locale-active': locale === 'zh-CN' }">中文</span>
+      </button>
+    </div>
   </div>
 </template>
 
-<script setup lang="ts">
-import { useI18n } from '@/i18n'
-const { locale, t, toggleLocale } = useI18n()
-import { computed } from 'vue'
-import { useVersion } from '@/composables/useVersion'
-
-defineProps<{
-  terminalExpanded?: boolean
-}>()
-
-defineEmits<{
-  'toggle-terminal': []
-}>()
-
-const { versions } = useVersion()
-const guiVersion = computed(() => versions.value?.gui ?? '')
-</script>
-
 <style scoped>
 .status-bar {
-  height: var(--status-bar-height, 24px);
-  min-height: var(--status-bar-height, 24px);
+  min-height: var(--status-bar-height);
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  padding: 0 12px;
-  background: var(--bg-elevated);
+  gap: 4px 10px;
+  padding: 1px 8px;
   border-top: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
   user-select: none;
 }
 
-.status-text {
-  font-size: 12px;
-  color: var(--text-secondary);
+.status-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
-.status-terminal-toggle {
-  height: 20px;
-  margin-left: auto;
+.status-right {
+  flex-shrink: 0;
+}
+
+.status-text {
+  padding-right: 5px;
+  white-space: nowrap;
+}
+
+.status-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 0 7px;
-  border: none;
+  min-height: 19px;
+  padding: 0 6px;
   border-radius: 4px;
-  color: var(--text-secondary);
-  background: transparent;
-  font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.status-locale-toggle {
-  margin-left: 0;
+.status-chip:hover {
+  color: var(--text-primary);
+  background: var(--hover-bg);
 }
-
+.status-chip i {
+  font-size: 13px;
+}
+.status-preset {
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+.status-preset span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .locale-active {
   color: var(--text-primary);
   font-weight: 650;
 }
 
-.status-terminal-toggle:hover {
-  color: var(--text-primary);
-  background: var(--hover-bg);
-}
-
-.status-terminal-toggle i {
-  font-size: 13px;
+@media (max-width: 640px) {
+  .status-bar {
+    flex-wrap: wrap;
+  }
+  .status-bar .status-optional {
+    display: none;
+  }
 }
 </style>

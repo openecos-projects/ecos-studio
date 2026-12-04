@@ -1,0 +1,46 @@
+.shell-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg-void) 60%, transparent);
+}
+
+.shell-modal-backdrop kbd,
+.shell-shortcut {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: 10px var(--font-mono);
+  white-space: nowrap;
+}
+
+.shell-live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--success-color);
+  box-shadow: 0 0 8px var(--success-color);
+  animation: shell-live-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes shell-live-pulse {
+  50% {
+    opacity: 0.52;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-live-dot {
+    animation: none;
+  }
+}

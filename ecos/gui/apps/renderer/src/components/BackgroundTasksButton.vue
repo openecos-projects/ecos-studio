@@ -320,6 +320,8 @@ function toggle(): void {
   openTasks()
 }
 
+defineExpose({ openTasks })
+
 function openTasks(): void {
   document.dispatchEvent(
     new CustomEvent(topbarOverlayEvent, { detail: 'background-tasks' }),

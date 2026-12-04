@@ -236,15 +236,42 @@ function openFind(): void {
   }
 }
 
-function findFallbackMatch(): void {
+function findFallbackMatch(previous = false): void {
   const query = fallbackQuery.value.toLowerCase()
   if (!query) return
   const matches = fallbackLines.value.filter((line) =>
     line.text.toLowerCase().includes(query),
   )
-  const next =
-    matches.find((line) => line.number > (fallbackLine.value ?? 0)) ?? matches[0]
+  const current = fallbackLine.value ?? 0
+  const next = previous
+    ? (matches.reverse().find((line) => line.number < current) ?? matches[0])
+    : (matches.find((line) => line.number > current) ?? matches[0])
   if (next) revealLine(next.number)
+}
+
+function onLogMatchShortcut(event: KeyboardEvent): void {
+  if (
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.isComposing ||
+    event.key.toLowerCase() !== 'n'
+  )
+    return
+  if (runtimeError.value) {
+    if (event.target !== fallback.value || !fallbackQuery.value) return
+    findFallbackMatch(event.shiftKey)
+  } else {
+    if (!editor?.hasTextFocus()) return
+    const action = editor.getAction(
+      event.shiftKey
+        ? 'editor.action.previousMatchFindAction'
+        : 'editor.action.nextMatchFindAction',
+    )
+    if (!action?.isSupported()) return
+    void action.run()
+  }
+  event.preventDefault()
 }
 
 defineExpose({ revealLine, openFind })
@@ -470,6 +497,7 @@ function onFlowLogContextMenuKeydown(event: KeyboardEvent): void {
       class="flow-log-viewer-editor-wrap monaco-widget-overflow-host"
       :class="{ 'is-live': live }"
       @contextmenu="onViewerContextMenu"
+      @keydown.capture="onLogMatchShortcut"
     >
       <div
         ref="editorHost"
@@ -507,9 +535,14 @@ function onFlowLogContextMenuKeydown(event: KeyboardEvent): void {
         type="search"
         :aria-label="t('flowReportFind')"
         @input="fallbackLine = undefined"
-        @keydown.enter="findFallbackMatch"
+        @keydown.enter="findFallbackMatch()"
       />
-      <ol ref="fallback" tabindex="0" :aria-label="ariaLabel">
+      <ol
+        ref="fallback"
+        tabindex="0"
+        :aria-label="ariaLabel"
+        @keydown="onLogMatchShortcut"
+      >
         <li
           v-for="line in fallbackLines"
           :key="line.number"

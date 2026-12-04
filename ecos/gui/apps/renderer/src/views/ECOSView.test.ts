@@ -2,7 +2,10 @@
 
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
+import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import type { ResourceItem } from '@/api/plugin'
 import type { Project } from '@/types'
 import ECOSView from './ECOSView.vue'
@@ -41,7 +44,20 @@ vi.mock('@/utils/projectManifestRegistration', async (importOriginal) => ({
 enableAutoUnmount(afterEach)
 
 function mountHome() {
-  return mount(ECOSView, { global: { stubs: { CliInstallerCard: true } } })
+  const shell = {
+    openDoctor: vi.fn(),
+    openNewBackendWizard: vi.fn(),
+    openCommandPalette: vi.fn(),
+  }
+  const pinia = createPinia()
+  const wrapper = mount(ECOSView, {
+    global: {
+      plugins: [pinia],
+      stubs: { CliInstallerCard: true },
+      provide: { [SHELL_ACTIONS_KEY]: shell },
+    },
+  })
+  return Object.assign(wrapper, { shell, background: useBackgroundOperationStore(pinia) })
 }
 
 function project(name: string, overrides: Partial<Project> = {}): Project {
@@ -135,6 +151,65 @@ describe('ECOSView', () => {
         projectName: 'Demo',
         workspaceId: 'gcd_run',
       },
+    })
+  })
+
+  it('connects the global shell actions from the dashboard', async () => {
+    const wrapper = mountHome()
+    await wrapper.get('header button').trigger('click')
+    await wrapper.get('header button:last-child').trigger('click')
+    const strip = wrapper.get('section[aria-labelledby="environment-readiness-heading"]')
+    await strip.get('button:last-child').trigger('click')
+    expect(wrapper.shell.openNewBackendWizard).toHaveBeenCalledOnce()
+    expect(wrapper.shell.openCommandPalette).toHaveBeenCalledOnce()
+    expect(wrapper.shell.openDoctor).toHaveBeenCalledOnce()
+  })
+
+  it('filters history and takes Debug to the failed step with project context', async () => {
+    const backend = project('gcd_run', { status: 'failed', currentStep: 'sta' })
+    recentProjects.value = [backend, project('frontend', { designTool: 'frontend' })]
+    openProject.mockResolvedValue(true)
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo',
+      projectName: 'Demo',
+    })
+    const wrapper = mountHome()
+    const recent = wrapper.get('section[aria-labelledby="recent-workspaces-heading"]')
+    const issues = recent.findAll('button').find((button) => button.text() === 'Issues')
+    await issues?.trigger('click')
+    expect(recent.findAll('tbody tr')).toHaveLength(1)
+    await recent.get('input').setValue('unknown')
+    expect(recent.find('tbody').exists()).toBe(false)
+    await recent.get('input').setValue('gcd')
+    const debug = recent.get('tbody button')
+    expect(debug.text()).toBe('Debug')
+    await debug.trigger('click')
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith({
+      name: ':step',
+      params: { step: 'sta' },
+      query: {
+        projectRoot: '/projects/demo',
+        projectName: 'Demo',
+        workspaceId: 'gcd_run',
+      },
+    })
+  })
+
+  it('preserves the project context when opening a managed frontend workspace', async () => {
+    const frontend = project('rtl', { designTool: 'frontend' })
+    recentProjects.value = [frontend]
+    openProject.mockResolvedValue(true)
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo',
+      projectName: 'Demo',
+    })
+    const wrapper = mountHome()
+    await wrapper.get('button[title="/projects/demo/rtl"]').trigger('click')
+    await flushPromises()
+    expect(push).toHaveBeenCalledWith({
+      path: '/workspace/home',
+      query: { projectRoot: '/projects/demo', projectName: 'Demo', workspaceId: 'rtl' },
     })
   })
 

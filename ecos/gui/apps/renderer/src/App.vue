@@ -7,15 +7,24 @@
         :project-name="isWelcome ? null : currentProject?.name"
         :workspace-path="currentProject?.path ?? null"
         :has-workspace="hasWorkspace"
-        :workspace-agent-available="workspaceAgentAvailable"
+        ref="topBar"
         :mutations-disabled="mutationsDisabled"
         :signoff-export-disabled="workspaceFlowRunning"
         :workspace-update-disabled="workspaceFlowRunning"
+        @open-command-palette="shellActions.openCommandPalette"
         @menu-action="handleMenuAction"
         @step-config="showStepConfigDialog = true"
       />
       <!-- 页面内容 -->
       <div ref="appMain" class="app-main">
+        <ActivityRail
+          :workspace-open="Boolean(currentProject?.path)"
+          :active-count="backgroundOperations.activeCount"
+          :resources-need-attention="resourcesNeedAttention"
+          @open-workspace="openActiveWorkspace"
+          @open-doctor="shellActions.openDoctor"
+          @open-shortcuts="shellActions.openShortcuts"
+        />
         <UserGuidePanel />
         <div
           class="app-stage"
@@ -39,7 +48,9 @@
       </div>
       <StatusBar
         :terminal-expanded="terminalExpanded"
-        @toggle-terminal="terminalExpanded = !terminalExpanded"
+        @toggle-terminal="shellActions.toggleTerminal"
+        @open-doctor="shellActions.openDoctor"
+        @open-background-tasks="topBar?.openBackgroundTasks()"
       />
     </div>
 
@@ -100,6 +111,14 @@
       </div>
     </Teleport>
 
+    <CommandPalette
+      v-if="shellOverlay === 'palette'"
+      :commands="commands"
+      @close="closeShellOverlay"
+      @select="selectCommand"
+    />
+    <ShortcutsDialog v-if="shellOverlay === 'shortcuts'" @close="closeShellOverlay" />
+    <EnvironmentDoctorDialog v-model="showDoctorDialog" />
     <AboutDialog v-model="showAboutDialog" />
 
     <SignoffPackageReviewDialog
@@ -280,6 +299,15 @@ import {
 } from '@/platform/desktop'
 
 import TopBar from '@/components/TopBar.vue'
+import EnvironmentDoctorDialog from '@/components/EnvironmentDoctorDialog.vue'
+import ActivityRail from '@/shell/ActivityRail.vue'
+import CommandPalette from '@/shell/CommandPalette.vue'
+import ShortcutsDialog from '@/shell/ShortcutsDialog.vue'
+import { registerAgentSlotAdapter } from '@/shell/agentSlotBridge'
+import { createLegacyAgentAdapter } from '@/shell/legacyAgentAdapter'
+import { useShellController } from '@/shell/useShellController'
+import { summarizeResourceReadiness } from '@/components/dashboard/dashboardModel'
+import '@/shell/shell.css'
 import HomeAgentDrawer from '@/components/HomeAgentDrawer.vue'
 import UserGuidePanel from '@/components/UserGuidePanel.vue'
 import StatusBar from '@/components/StatusBar.vue'
@@ -378,6 +406,16 @@ const workspaceAgentAvailable = computed(
     currentProject.value?.designTool !== 'frontend',
 )
 provide(workspaceAskAgentAvailable, workspaceAgentAvailable)
+const unregisterAgentSlot = registerAgentSlotAdapter(
+  createLegacyAgentAdapter(() => workspaceAgentAvailable.value),
+)
+const resourcesNeedAttention = computed(() => {
+  const { missing, attention } = summarizeResourceReadiness(
+    pluginStore.resources,
+    pluginStore.error,
+  )
+  return missing > 0 || attention > 0
+})
 const mutationsDisabled = computed(() =>
   isShutdownInProgress(backgroundOperations.shutdownStatus.state),
 )
@@ -678,6 +716,30 @@ provide(quickStartRunnerKey, runQuickStart)
 const showAboutDialog = ref(false)
 const appMain = ref<HTMLElement | null>(null)
 const terminalExpanded = ref(false)
+const topBar = ref<InstanceType<typeof TopBar> | null>(null)
+const {
+  actions: shellActions,
+  overlay: shellOverlay,
+  showDoctorDialog,
+  commands,
+  closeOverlay: closeShellOverlay,
+  selectCommand,
+  openActiveWorkspace,
+} = useShellController({
+  toggleTerminal: () => {
+    terminalExpanded.value = !terminalExpanded.value
+  },
+  openTerminal: () => {
+    terminalExpanded.value = true
+  },
+  openTasks: () => topBar.value?.openBackgroundTasks(),
+  openStepConfig: () => {
+    showStepConfigDialog.value = true
+  },
+  exportReport: openDesignReportExport,
+  manageFiles: openManageDialog,
+  mutationsDisabled: () => mutationsDisabled.value,
+})
 const terminalPanelHeight = ref('min(300px, 42vh)')
 const terminalPanelRestoredHeight = ref('min(300px, 42vh)')
 const terminalPanelMaximized = ref(false)
@@ -1165,6 +1227,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  unregisterAgentSlot()
   document.removeEventListener('selectstart', handleSelectStart)
   if (resizeIdleTimer) {
     clearTimeout(resizeIdleTimer)
@@ -1393,7 +1456,7 @@ body.window-maximized .app-container {
   display: flex;
   flex: 1;
   flex-direction: column;
-  min-width: min(100%, var(--app-stage-min-width));
+  min-width: 0;
   min-height: 0;
 }
 

@@ -1,0 +1,186 @@
+import type { MessageKey } from '@/i18n'
+import type { ThemePresetId } from '@/styles/themePresets'
+import type { Project } from '@/types'
+
+export const commandGroups = [
+  'recent',
+  'workspace',
+  'navigation',
+  'appearance',
+  'tools',
+] as const
+type CommandGroup = (typeof commandGroups)[number]
+
+const workspaceCommands = [
+  ['flow', 'shellFlowDashboard', 'ri-flow-chart', 'workspace gcd flow'],
+  ['stepConfig', 'shellStepConfig', 'ri-settings-3-line', 'configure parameters'],
+  ['workspaceProjects', 'shellOpenProjectHub', 'ri-folder-chart-line', 'projects'],
+  ['report', 'shellExportReport', 'ri-file-chart-line', 'summary metrics'],
+  ['files', 'shellDesignFiles', 'ri-file-code-line', 'sources rtl'],
+  ['liveTerminal', 'shellLiveTerminal', 'ri-terminal-box-line', 'workspace console'],
+] as const
+
+const navigationCommands = [
+  ['dashboard', 'shellDashboard', 'ri-home-5-line', 'home'],
+  ['projects', 'shellProjectHub', 'ri-folder-chart-line', 'projects'],
+  ['backend', 'shellBackend', 'ri-cpu-line', 'ecc synthesis place route gds'],
+  ['frontend', 'shellFrontend', 'ri-code-s-slash-line', 'ecc-fe rtl verilog'],
+  ['resources', 'shellResourceManager', 'ri-tools-line', 'pdk tools'],
+  ['mpc', 'shellMpcResources', 'ri-layout-grid-line', 'templates'],
+  ['newBackend', 'shellNewBackend', 'ri-add-line', 'new create wizard'],
+] as const
+
+const toolCommands = [
+  ['doctor', 'shellRunDoctor', 'ri-stethoscope-line', 'diagnostics check environment'],
+  ['terminal', 'shellToggleTerminal', 'ri-terminal-box-line', 'console shell', 'Ctrl+`'],
+  ['shortcuts', 'shellShowShortcuts', 'ri-keyboard-line', 'key bindings help', '?'],
+  ['tasks', 'shellOpenTasks', 'ri-progress-3-line', 'jobs running'],
+] as const
+
+export const shellThemePresets = {
+  'silicon-obsidian': 'themePreset-silicon-obsidian-dark',
+  'quantum-indigo': 'themePreset-quantum-indigo-dark',
+  'foundry-emerald': 'themePreset-foundry-emerald-dark',
+  'amber-litho': 'themePreset-amber-litho-dark',
+} as const satisfies Record<ThemePresetId, MessageKey>
+
+export type StaticCommandId =
+  | (typeof workspaceCommands)[number][0]
+  | (typeof navigationCommands)[number][0]
+  | (typeof toolCommands)[number][0]
+  | 'themeMode'
+  | ThemePresetId
+
+export interface PaletteCommand {
+  id: string
+  group: CommandGroup
+  label: string
+  detail?: string
+  keywords?: string
+  shortcut?: string
+  icon: string
+  action: { id: StaticCommandId } | { id: 'recent'; project: Project }
+}
+
+export function buildCommandIndex(options: {
+  recentProjects: readonly Project[]
+  currentProject?: Project | null
+  dark: boolean
+  translate: (key: MessageKey) => string
+  searchLabel?: (key: MessageKey) => string
+}): PaletteCommand[] {
+  const { currentProject, translate, searchLabel = translate } = options
+  const recent = options.recentProjects
+    .filter((project) => project.workspaceRecognized !== false)
+    .map(
+      (project): PaletteCommand => ({
+        id: `recent:${project.path}`,
+        group: 'recent',
+        label: project.name,
+        detail: project.path,
+        keywords: `workspace ${project.designTool ?? 'backend'} ${project.topModule ?? ''} ${project.pdk ?? ''}`,
+        icon: 'ri-history-line',
+        action: { id: 'recent', project },
+      }),
+    )
+
+  const make = (
+    group: CommandGroup,
+    [id, label, icon, keywords, shortcut]: readonly [
+      StaticCommandId,
+      MessageKey,
+      string,
+      string?,
+      string?,
+    ],
+    detail?: string,
+  ): PaletteCommand => {
+    return {
+      id,
+      group,
+      label: translate(label),
+      detail,
+      keywords: [searchLabel(label), keywords].filter(Boolean).join(' '),
+      shortcut,
+      icon,
+      action: { id },
+    }
+  }
+
+  return [
+    ...recent,
+    ...(currentProject
+      ? workspaceCommands.map((entry) => make('workspace', entry, currentProject.name))
+      : []),
+    ...navigationCommands.map((entry) => make('navigation', entry)),
+    make('appearance', [
+      'themeMode',
+      options.dark ? 'themeSwitchToLight' : 'themeSwitchToDark',
+      'ri-contrast-2-line',
+      'theme toggle light dark',
+    ]),
+    ...Object.entries(shellThemePresets).map(([id, label]) =>
+      make('appearance', [
+        id as ThemePresetId,
+        label,
+        'ri-palette-line',
+        'theme preset light dark',
+      ]),
+    ),
+    ...toolCommands.map((entry) => make('tools', entry)),
+  ]
+}
+
+function normalize(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .trim()
+}
+
+function matchToken(token: string, field: string): number {
+  if (token === field) return 400
+  if (field.startsWith(token)) return 300
+  if (field.includes(token)) return 200
+  let matched = 0
+  for (let index = 0; index < field.length; index += 1) {
+    if (field[index] === token[matched]) matched += 1
+    if (matched === token.length) return 100
+  }
+  return 0
+}
+
+export function rankCommands(
+  commands: readonly PaletteCommand[],
+  query: string,
+): PaletteCommand[] {
+  const normalizedQuery = normalize(query).replace(/\s+/g, ' ')
+  if (!normalizedQuery) return [...commands]
+  const tokens = normalizedQuery.split(' ')
+  return commands
+    .map((command) => {
+      const label = normalize(command.label)
+      const fields = [
+        label,
+        normalize(command.detail ?? ''),
+        normalize(command.keywords ?? ''),
+      ]
+      let score = 0
+      for (const token of tokens) {
+        const best = Math.max(
+          ...fields.map((field, index) => {
+            const match = matchToken(token, field)
+            return match ? match - index * 10 : 0
+          }),
+        )
+        if (!best) return { command, score: 0 }
+        score += best
+      }
+      if (tokens.length > 1) score += matchToken(normalizedQuery, label)
+      return { command, score }
+    })
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map(({ command }) => command)
+}

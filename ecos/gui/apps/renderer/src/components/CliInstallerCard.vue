@@ -1,5 +1,9 @@
 <template>
-  <section class="cli-installer" aria-label="Command line tools">
+  <section
+    class="cli-installer"
+    :class="{ 'cli-installer--compact': compact }"
+    aria-label="Command line tools"
+  >
     <div class="cli-installer__header">
       <div class="cli-installer__heading min-w-0 flex-1">
         <h3 class="cli-installer__title">Command line tools</h3>
@@ -88,6 +92,8 @@ import {
   type CliInstallState,
   type CliInstallerProgressEvent,
 } from '@/api/cliInstaller'
+
+defineProps<{ compact?: boolean }>()
 
 const state = ref<CliInstallState | null>(null)
 /** Latest non-terminal progress event; cleared on done/error/cancelled. */
@@ -274,6 +280,11 @@ function emptyState(): CliInstallState {
   border: 1px solid var(--border-color);
   border-radius: 0.625rem;
   background: var(--bg-secondary);
+}
+
+.cli-installer--compact {
+  padding: 0.625rem 0.8125rem;
+  background: var(--bg-elevated);
 }
 
 .cli-installer__header {
