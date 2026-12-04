@@ -13,6 +13,7 @@ export default {
   shellMpcResources: 'MPC 资源',
   shellResourceManager: '资源管理器',
   shellDoctor: '环境诊断',
+  shellLocalStorage: '本地存储与清理',
   shellRunDoctor: '运行环境诊断',
   shellShortcuts: '键盘快捷键',
   shellShowShortcuts: '显示键盘快捷键',

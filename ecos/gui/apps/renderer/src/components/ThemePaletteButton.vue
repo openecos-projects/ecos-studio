@@ -91,6 +91,7 @@ const mode = computed(() => (themeStore.themeName === 'dark' ? 'dark' : 'light')
 const activeId = computed(() => themeStore.themePreset ?? DEFAULT_THEME_PRESET)
 const popoverId = useId()
 const open = ref(false)
+let restoreKeyboardFocus = false
 const trigger = ref<HTMLButtonElement | null>(null)
 const popover = ref<HTMLElement | null>(null)
 const position = ref({ top: '0px', right: '8px' })
@@ -121,9 +122,10 @@ function updatePosition(): void {
   }
 }
 
-async function togglePopover(): Promise<void> {
+async function togglePopover(event: MouseEvent): Promise<void> {
   open.value = !open.value
   if (!open.value) return
+  restoreKeyboardFocus = event.detail === 0
   updatePosition()
   document.dispatchEvent(new CustomEvent(overlayEvent, { detail: overlayName }))
   await nextTick()
@@ -138,9 +140,11 @@ function closeOnOutside(event: MouseEvent): void {
 }
 
 function closeOnEscape(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || !open.value) return
+  if (!open.value) return
+  if (event.key === 'Tab') restoreKeyboardFocus = true
+  if (event.key !== 'Escape') return
   open.value = false
-  trigger.value?.focus()
+  if (restoreKeyboardFocus) trigger.value?.focus()
 }
 
 function closeForOverlay(event: Event): void {
@@ -262,6 +266,10 @@ onUnmounted(() => {
 .theme-preset-card:focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: -2px;
+}
+
+.theme-palette-btn:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .preset-swatch {

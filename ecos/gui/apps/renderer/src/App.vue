@@ -23,6 +23,7 @@
           :resources-need-attention="resourcesNeedAttention"
           @open-workspace="openActiveWorkspace"
           @open-doctor="shellActions.openDoctor"
+          @open-storage="shellActions.openStorage"
           @open-shortcuts="shellActions.openShortcuts"
         />
         <UserGuidePanel />
@@ -50,6 +51,7 @@
         :terminal-expanded="terminalExpanded"
         @toggle-terminal="shellActions.toggleTerminal"
         @open-doctor="shellActions.openDoctor"
+        @open-storage="shellActions.openStorage"
         @open-background-tasks="topBar?.openBackgroundTasks()"
       />
     </div>
@@ -118,6 +120,12 @@
       @select="selectCommand"
     />
     <ShortcutsDialog v-if="shellOverlay === 'shortcuts'" @close="closeShellOverlay" />
+    <StorageDrawer
+      :open="storageOpen"
+      :project-roots="knownProjectRoots"
+      @close="storageOpen = false"
+      @open-project="openProjectInHub"
+    />
     <EnvironmentDoctorDialog v-model="showDoctorDialog" />
     <AboutDialog v-model="showAboutDialog" />
 
@@ -187,7 +195,7 @@
         </button>
         <button
           type="button"
-          class="rounded bg-(--accent-color) px-3 py-1.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+          class="rounded bg-(--accent-color) px-3 py-1.5 text-sm font-semibold text-(--accent-text) disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="!pdkNameDraft.trim()"
           @click="confirmPdkName"
         >
@@ -301,6 +309,7 @@ import {
 import TopBar from '@/components/TopBar.vue'
 import EnvironmentDoctorDialog from '@/components/EnvironmentDoctorDialog.vue'
 import ActivityRail from '@/shell/ActivityRail.vue'
+import StorageDrawer from '@/components/storage/StorageDrawer.vue'
 import CommandPalette from '@/shell/CommandPalette.vue'
 import ShortcutsDialog from '@/shell/ShortcutsDialog.vue'
 import { registerAgentSlotAdapter } from '@/shell/agentSlotBridge'
@@ -721,6 +730,9 @@ const {
   actions: shellActions,
   overlay: shellOverlay,
   showDoctorDialog,
+  storageOpen,
+  knownProjectRoots,
+  openProjectInHub,
   commands,
   closeOverlay: closeShellOverlay,
   selectCommand,
@@ -1547,7 +1559,7 @@ body.window-maximized .app-container {
 .workspace-update-backup-primary {
   border: 1px solid var(--accent-color);
   background: var(--accent-color);
-  color: #fff;
+  color: var(--accent-text);
 }
 
 .workspace-update-backup-primary:hover {

@@ -11,6 +11,7 @@ export default {
   shellMpcResources: 'MPC Resources',
   shellResourceManager: 'Resource Manager',
   shellDoctor: 'Environment Doctor',
+  shellLocalStorage: 'Local Storage & Cleanup',
   shellRunDoctor: 'Run Environment Doctor',
   shellShortcuts: 'Keyboard Shortcuts',
   shellShowShortcuts: 'Show Keyboard Shortcuts',

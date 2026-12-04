@@ -993,6 +993,15 @@ const handleClose = async () => {
     color 0.15s;
 }
 
+.topbar :is(.window-btn, .menu-btn, .command-trigger-btn):focus:not(:focus-visible) {
+  outline: none;
+}
+
+.topbar :is(.window-btn, .menu-btn, .command-trigger-btn):focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+
 .window-btn:hover {
   background: var(--hover-bg);
   color: var(--text-primary);

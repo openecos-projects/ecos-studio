@@ -23,8 +23,19 @@ const emit = defineEmits<{
 }>()
 const t = useProjectHubI18n()
 const editing = ref(false)
+const expanded = ref(false)
 const draft = ref<DesignSpecTargets>({})
 const score = computed(() => evaluateDesignSpec(props.targets, props.metrics))
+const summarized = computed(() => props.compact && !editing.value && !expanded.value)
+const shortLabels = {
+  frequency: 'fmax',
+  setup: 'setupShort',
+  hold: 'holdShort',
+  area: 'areaShort',
+  drc: 'drcShort',
+  power: 'power',
+  'ir-drop': 'ir-drop',
+} as const
 watch(
   () => props.targets,
   (targets) => {
@@ -59,15 +70,49 @@ function save() {
 </script>
 
 <template>
-  <section class="hub-card tech-card">
-    <header class="hub-row hub-between">
+  <section class="hub-card tech-card" :class="{ 'spec-compact': summarized }">
+    <header class="hub-row hub-between" :class="{ 'spec-summary': summarized }">
       <h2>{{ t('spec') }}</h2>
-      <div class="hub-row">
-        <span class="hub-pill tabular-nums" :data-tone="score.overall"
-          >{{ t(score.overall) }} · {{ score.passed }}/{{ score.total }}</span
+      <span class="hub-pill tabular-nums" :data-tone="score.overall">
+        {{ t(score.overall) }}
+        <template v-if="score.overall === 'pass' || score.overall === 'gap' || !compact">
+          {{ score.passed }}/{{ score.total }}
+        </template>
+      </span>
+      <div v-if="summarized && score.items.length" class="spec-metrics">
+        <span
+          v-for="item in score.items"
+          :key="item.id"
+          class="hub-pill spec-metric tabular-nums"
+          :data-tone="item.status"
         >
+          <span class="spec-dot" role="img" :aria-label="t(item.status)" />
+          <span class="spec-target"
+            >{{ t(shortLabels[item.id]) }} {{ item.targetText }}</span
+          >
+          <span v-if="item.deltaText">({{ item.deltaText }})</span>
+          <button
+            v-if="item.advice && showActions"
+            class="spec-action"
+            type="button"
+            :title="t(`${item.id}Advice`)"
+            @click="emit('navigate-action', item.actionKind, item.id)"
+          >
+            {{ t(item.actionKind) }}
+          </button>
+        </span>
+      </div>
+      <div class="hub-row spec-controls">
         <button
-          v-if="!editing && !compact"
+          v-if="compact && !editing"
+          type="button"
+          :aria-expanded="expanded"
+          @click="expanded = !expanded"
+        >
+          {{ t(expanded ? 'collapse' : 'expand') }}
+        </button>
+        <button
+          v-if="!editing"
           type="button"
           :disabled="disabled"
           @click="editing = true"
@@ -75,7 +120,7 @@ function save() {
           {{ t('edit') }}
         </button>
         <button
-          v-if="!editing"
+          v-if="!editing && !summarized"
           type="button"
           :disabled="disabled"
           @click="enableRecommended"
@@ -112,7 +157,7 @@ function save() {
         </button>
       </div>
     </form>
-    <div v-else-if="score.items.length" class="hub-table-scroll">
+    <div v-else-if="!summarized && score.items.length" class="hub-table-scroll">
       <table class="hub-table">
         <thead>
           <tr>
@@ -148,6 +193,62 @@ function save() {
         </tbody>
       </table>
     </div>
-    <p v-if="!editing && targets?.notes" class="hub-note">{{ targets.notes }}</p>
+    <p v-if="!editing && !summarized && targets?.notes" class="hub-note">
+      {{ targets.notes }}
+    </p>
   </section>
 </template>
+
+<style scoped>
+.spec-compact {
+  min-height: 42px;
+  padding: 5px 8px;
+}
+
+.spec-summary,
+.spec-summary .spec-controls {
+  gap: 6px;
+}
+
+.spec-controls {
+  margin-inline-start: auto;
+}
+
+.spec-summary button {
+  min-height: 24px;
+  padding-block: 0;
+  font-size: 11px;
+}
+
+.spec-metrics {
+  display: flex;
+  flex: 1 1 0;
+  min-width: min(100%, 20rem);
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.spec-metric {
+  padding-inline: 6px;
+}
+
+.spec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.spec-target {
+  color: var(--text-primary);
+}
+
+.spec-metric .spec-action {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-decoration: underline;
+}
+</style>

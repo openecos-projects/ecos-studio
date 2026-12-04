@@ -36,6 +36,7 @@
           <template v-if="studioMetadata && studioWorkspaceId" #annotations>
             <WorkspaceAnnotationEditor
               :key="workspacePath"
+              compact
               :annotation="annotation"
               :disabled="savingAnnotation"
               @save="studio.saveAnnotation"
@@ -63,6 +64,7 @@
         />
         <DesignSpecCard
           v-if="studioMetadata"
+          :key="workspacePath"
           compact
           show-actions
           :targets="studioMetadata.specTargets"
@@ -1036,7 +1038,8 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
 .flow-body {
   position: relative;
   display: flex;
-  min-height: 340px;
+  flex: 1 1 0;
+  min-height: clamp(360px, 48vh, 480px);
   overflow: hidden;
 }
 .flow-body > :first-child {

@@ -613,7 +613,7 @@ function onAction(id: PluginCardActionId): void {
 }
 
 .row-action-btn.primary:not(:disabled):hover {
-  opacity: 0.9;
+  box-shadow: var(--glow-accent);
 }
 
 .row-action-btn.danger-outlined {

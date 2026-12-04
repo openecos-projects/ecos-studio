@@ -1835,7 +1835,6 @@ const hub = reactive(
   useProjectHub({
     project: selectedProject,
     manifest: hubManifest,
-    selectedId: selectedWorkspaceId,
     comparison: hubComparison,
     routeQuery: () => route.query,
     refresh: refreshProjectManifests,

@@ -1,6 +1,7 @@
 <template>
   <article
     class="flow-step-card"
+    :class="{ 'flow-step-card--compact': inlineDetails }"
     :data-step="step.id"
     :data-status="step.status"
     :data-check-state="step.checkState"
@@ -304,6 +305,19 @@ footer {
 }
 footer button {
   flex: 1;
+}
+.flow-step-card--compact header {
+  flex-basis: 20px;
+  padding-block: 2px;
+}
+.flow-step-card--compact :is(.step-resources, .step-checks, footer) {
+  padding-block: 1px;
+}
+.flow-step-card--compact .step-state {
+  font-size: 20px;
+}
+.flow-step-card--compact dl {
+  line-height: 1.2;
 }
 .is-succeeded,
 .check-passed {

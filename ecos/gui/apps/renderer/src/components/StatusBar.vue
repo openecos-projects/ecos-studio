@@ -9,6 +9,7 @@ defineProps<{ terminalExpanded?: boolean }>()
 const emit = defineEmits<{
   'toggle-terminal': []
   'open-doctor': []
+  'open-storage': []
   'open-background-tasks': []
 }>()
 
@@ -35,6 +36,15 @@ const preset = computed(() => t(`themePreset-${theme.themePreset}-${theme.themeN
       >
         <i class="ri-stethoscope-line" aria-hidden="true" />
         <span class="status-optional">{{ t('shellDoctor') }}</span>
+      </button>
+      <button
+        class="status-chip"
+        type="button"
+        :title="t('shellLocalStorage')"
+        :aria-label="t('shellLocalStorage')"
+        @click="emit('open-storage')"
+      >
+        <i class="ri-hard-drive-2-line" aria-hidden="true" />
       </button>
       <button
         v-if="background.activeCount"

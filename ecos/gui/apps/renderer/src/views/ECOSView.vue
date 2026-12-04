@@ -13,7 +13,7 @@ import {
 } from '@/components/dashboard/dashboardModel'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useI18n } from '@/i18n'
-import { commandPaletteShortcut, SHELL_ACTIONS_KEY } from '@/shell/shellActions'
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import { useShellWorkspaceNavigation } from '@/shell/useShellWorkspaceNavigation'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { usePluginStore } from '@/stores/pluginStore'
@@ -27,7 +27,6 @@ const pluginStore = usePluginStore()
 const background = useBackgroundOperationStore()
 const { currentProject, recentProjects } = useWorkspace()
 const { openWorkspace, openingWorkspace } = useShellWorkspaceNavigation()
-const shortcut = commandPaletteShortcut(navigator.platform)
 const resourcesReady = ref(false)
 const resume = computed(() =>
   resolveResumeHero({
@@ -74,7 +73,10 @@ function navigate(path: string): void {
         <h1 class="flex items-center gap-2 text-lg font-semibold tracking-tight">
           <i class="ri-cpu-line text-(--accent-color)" aria-hidden="true" />ECOS Studio
         </h1>
-        <div class="dashboard-actions">
+        <span v-if="!resume" class="text-sm text-(--text-secondary)">
+          {{ t('shellDashboard') }}
+        </span>
+        <div v-else class="dashboard-actions">
           <button
             class="dashboard-button"
             type="button"
@@ -84,14 +86,6 @@ function navigate(path: string): void {
           </button>
           <button class="dashboard-button" type="button" @click="navigate('/projects')">
             {{ t('shellOpenProjectHub') }}
-          </button>
-          <button
-            class="dashboard-button"
-            type="button"
-            @click="shell?.openCommandPalette()"
-          >
-            <i class="ri-search-line" aria-hidden="true" />{{ t('shellCommandPalette') }}
-            <kbd class="shell-shortcut">{{ shortcut }}</kbd>
           </button>
         </div>
       </header>

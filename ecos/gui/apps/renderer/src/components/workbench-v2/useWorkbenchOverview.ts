@@ -6,6 +6,7 @@ import { usePowerSummary } from '@/composables/usePowerSummary'
 import { useLvsSummary, useAntennaSummary } from '@/composables/useStepDetails'
 import { buildFlowKpis } from '@/components/workspace-dashboard/flowKpiData'
 import { checklistStatusSummary } from '@/components/home/dashboardData'
+import { positiveDieArea } from '@/components/project-hub/specContract'
 import { buildPowerBreakdown } from './engineeringAnalysisModels'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import type { TelemetryItem } from './WorkspaceWorkbenchHeader.vue'
@@ -34,7 +35,7 @@ export function useWorkbenchOverview(
       frequencyMhz: period !== null && period > 0 ? 1000 / period : undefined,
       setupWnsNs: setup,
       holdWnsNs: sta.value?.worstHold?.wns,
-      dieAreaUm2: configuration.value?.dieArea,
+      dieAreaUm2: positiveDieArea(configuration.value?.dieArea),
       drcCount: drc.value?.totalCount,
       powerMw: powerUw === undefined ? undefined : powerUw / 1000,
     }
@@ -90,7 +91,7 @@ export function useWorkbenchOverview(
         ? {
             label: null,
             caption: label('Die Area / Util', '芯片面积 / 利用率'),
-            value: `${recipeMetrics.value.dieArea != null ? recipeMetrics.value.dieArea.toFixed(1) + ' µm²' : item.value} / ${utilization != null ? (100 * utilization).toFixed(1) + '%' : '—'}`,
+            value: `${specMetrics.value.dieAreaUm2 != null ? specMetrics.value.dieAreaUm2.toFixed(1) + ' µm²' : item.value} / ${utilization != null ? (100 * utilization).toFixed(1) + '%' : '—'}`,
           }
         : {}),
       ...(item.id === 'verification'

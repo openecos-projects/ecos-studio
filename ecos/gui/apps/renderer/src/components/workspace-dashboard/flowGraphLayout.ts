@@ -1,26 +1,30 @@
 import type { FlowTopology } from './flowTopology'
 
 export const FLOW_CARD = { width: 156, height: 164 } as const
-const GAP = { x: 32, y: 28 }
-const PADDING = 16
+const COMPACT_FLOW_CARD = { width: 156, height: 112 } as const
+const COLUMN_GAP = 32
 const LANE_HEADER = 28
 
-export function flowGraphLayout(topology: FlowTopology) {
+export function flowGraphLayout(topology: FlowTopology, compact = false) {
+  const card = compact ? COMPACT_FLOW_CARD : FLOW_CARD
+  const rowGap = compact ? 16 : 28
+  const padding = compact ? 12 : 16
   const rowTop = (row: number) =>
-    PADDING +
-    row * (FLOW_CARD.height + GAP.y) +
+    padding +
+    row * (card.height + rowGap) +
     topology.lanes.filter((lane) => lane.rowStart <= row).length * LANE_HEADER
   const width =
-    PADDING * 2 +
-    Math.max(0, topology.columns - 1) * (FLOW_CARD.width + GAP.x) +
-    FLOW_CARD.width
-  const cardsBottom = rowTop(topology.rows - 1) + FLOW_CARD.height
-  const collectorY = cardsBottom + GAP.y / 2
+    padding * 2 +
+    Math.max(0, topology.columns - 1) * (card.width + COLUMN_GAP) +
+    card.width
+  const cardsBottom = rowTop(topology.rows - 1) + card.height
+  const collectorY = cardsBottom + rowGap / 2
   return {
+    card,
     positions: new Map(
       topology.nodes.map((node) => [
         node.id,
-        { x: PADDING + node.column * (FLOW_CARD.width + GAP.x), y: rowTop(node.row) },
+        { x: padding + node.column * (card.width + COLUMN_GAP), y: rowTop(node.row) },
       ]),
     ),
     lanes: topology.lanes.map((lane) => {
@@ -31,12 +35,12 @@ export function flowGraphLayout(topology: FlowTopology) {
         rowTop: top + LANE_HEADER,
         // The CSS pill starts at the lane border plus its margins.
         heading: { x: 17, y: top + 4, width: 192, height: 22 },
-        height: rowTop(lane.rowStart + lane.rowSpan - 1) + FLOW_CARD.height + 8 - top,
+        height: rowTop(lane.rowStart + lane.rowSpan - 1) + card.height + 8 - top,
       }
     }),
     width,
     height:
-      (topology.edges.some((edge) => edge.route) ? collectorY : cardsBottom) + PADDING,
+      (topology.edges.some((edge) => edge.route) ? collectorY : cardsBottom) + padding,
     collectorY,
   }
 }

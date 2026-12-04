@@ -11,7 +11,7 @@
   --accent-color: #0284c7;
   --accent-rgb: 2, 132, 199;
   --accent-solid: #0284c7;
-  --accent-text: #ffffff;
+  --accent-text: #04111e;
   --ai-accent: #6366f1;
   --border-color: rgba(15, 23, 42, 0.12);
   --border-subtle: rgba(15, 23, 42, 0.07);
@@ -31,7 +31,7 @@
   --accent-color: #38bdf8;
   --accent-rgb: 56, 189, 248;
   --accent-solid: #0ea5e9;
-  --accent-text: #f8fafc;
+  --accent-text: #04111e;
   --ai-accent: #818cf8;
   --border-color: rgba(148, 163, 184, 0.2);
   --border-subtle: rgba(148, 163, 184, 0.12);
@@ -69,7 +69,7 @@
   --accent-color: #818cf8;
   --accent-rgb: 129, 140, 248;
   --accent-solid: #6366f1;
-  --accent-text: #ffffff;
+  --accent-text: #090916;
   --ai-accent: #38bdf8;
   --border-color: rgba(165, 180, 252, 0.19);
   --border-subtle: rgba(165, 180, 252, 0.11);
@@ -88,7 +88,7 @@
   --accent-color: #059669;
   --accent-rgb: 5, 150, 105;
   --accent-solid: #059669;
-  --accent-text: #ffffff;
+  --accent-text: #041b15;
   --ai-accent: #4f46e5;
   --border-color: rgba(6, 78, 59, 0.12);
   --border-subtle: rgba(6, 78, 59, 0.07);
@@ -107,7 +107,7 @@
   --accent-color: #10b981;
   --accent-rgb: 16, 185, 129;
   --accent-solid: #059669;
-  --accent-text: #ffffff;
+  --accent-text: #041b15;
   --ai-accent: #38bdf8;
   --border-color: rgba(110, 231, 183, 0.18);
   --border-subtle: rgba(110, 231, 183, 0.1);
@@ -126,7 +126,7 @@
   --accent-color: #d97706;
   --accent-rgb: 217, 119, 6;
   --accent-solid: #d97706;
-  --accent-text: #ffffff;
+  --accent-text: #120d05;
   --ai-accent: #4f46e5;
   --border-color: rgba(41, 37, 36, 0.13);
   --border-subtle: rgba(41, 37, 36, 0.08);

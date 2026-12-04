@@ -4,6 +4,7 @@ import { normalizeLocalPath } from '@ecos-studio/shared'
 import { workbenchQuery } from '@/components/workbench-v2/workbenchNavigation'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useWorkspace } from '@/composables/useWorkspace'
+import { loadProjectHistory } from '@/utils/projectHistory'
 import en from '@/i18n/en'
 import { useI18n } from '@/i18n'
 import { useThemeStore } from '@/stores/themeStore'
@@ -43,6 +44,9 @@ export function useShellController(options: {
   const { openWorkspace } = useShellWorkspaceNavigation()
   const overlay = ref<'palette' | 'shortcuts' | null>(null)
   const showDoctorDialog = ref(false)
+  const storageOpen = ref(false)
+  const knownProjectRoots = ref<string[]>([])
+  let storageRevision = 0
   const closeOverlay = () => {
     overlay.value = null
   }
@@ -54,6 +58,7 @@ export function useShellController(options: {
     openDoctor: () => {
       showDoctorDialog.value = true
     },
+    openStorage,
     openShortcuts: () => {
       overlay.value = 'shortcuts'
     },
@@ -64,6 +69,36 @@ export function useShellController(options: {
     toggleTerminal: options.toggleTerminal,
   }
   provide(SHELL_ACTIONS_KEY, actions)
+
+  async function openStorage(): Promise<void> {
+    if (storageOpen.value) return
+    storageOpen.value = true
+    const revision = ++storageRevision
+    const projects = [...recentProjects.value, currentProject.value]
+    const workspacePaths = new Set(
+      projects.flatMap((project) =>
+        project?.path ? [normalizeLocalPath(project.path)] : [],
+      ),
+    )
+    const [history, contexts] = await Promise.all([
+      loadProjectHistory().catch(() => []),
+      Promise.all([...workspacePaths].map(resolveProjectRouteContextForWorkspace)),
+    ])
+    if (revision !== storageRevision) return
+    knownProjectRoots.value = [
+      ...new Set(
+        [
+          ...history.map(({ path }) => normalizeLocalPath(path)),
+          ...contexts.flatMap((context) => (context ? [context.projectRoot] : [])),
+        ].filter(Boolean),
+      ),
+    ]
+  }
+
+  function openProjectInHub(projectRoot: string): void {
+    storageOpen.value = false
+    void router.push({ path: '/projects', query: { projectRoot } })
+  }
 
   const flowSteps = computed(() => {
     const projection = workspaceSession.projection.data
@@ -137,6 +172,7 @@ export function useShellController(options: {
     terminal: actions.toggleTerminal,
     shortcuts: actions.openShortcuts,
     tasks: () => nextTick(options.openTasks),
+    storage: actions.openStorage,
   } satisfies Record<Exclude<StaticCommandId, ThemePresetId>, () => unknown>
 
   function selectCommand({ action }: PaletteCommand): void {
@@ -167,6 +203,9 @@ export function useShellController(options: {
     actions,
     overlay,
     showDoctorDialog,
+    storageOpen,
+    knownProjectRoots,
+    openProjectInHub,
     commands,
     closeOverlay,
     selectCommand,

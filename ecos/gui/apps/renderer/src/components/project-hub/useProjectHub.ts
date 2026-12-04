@@ -28,13 +28,12 @@ import { earliestAffectedStep, uniqueWorkspaceId, type SweepPlan } from './sweep
 export function useProjectHub(options: {
   project: Ref<ProjectManagementProject>
   manifest: Ref<ProjectManifest | undefined>
-  selectedId: Ref<string>
   comparison: Ref<BackendProjectComparison | null>
   refresh: () => Promise<void>
   routeQuery?: () => LocationQuery
   reportError: (error: unknown) => void
 }) {
-  const { project, manifest, selectedId, comparison, refresh, reportError } = options
+  const { project, manifest, comparison, refresh, reportError } = options
   const tab = ref<'overview' | 'details' | 'config'>('overview')
   const overview = ref<'lineage' | 'compare'>('lineage')
   const config = ref<'config' | 'sources'>('config')
@@ -67,11 +66,16 @@ export function useProjectHub(options: {
   const sweepSources = computed(() =>
     workspaces.value.filter(({ status }) => status !== 'archived'),
   )
-  const effectiveA = computed(
-    () => pair.value?.a ?? baselineId.value ?? workspaces.value[0]?.id ?? '',
+  const defaultA = computed(
+    () =>
+      workspaces.value.find(({ id }) => id === baselineId.value)?.id ??
+      workspaces.value[0]?.id ??
+      '',
   )
+  const effectiveA = computed(() => pair.value?.a ?? defaultA.value)
   const effectiveB = computed(
-    () => pair.value?.b ?? (selectedId.value || workspaces.value[0]?.id || ''),
+    () =>
+      pair.value?.b ?? workspaces.value.find(({ id }) => id !== defaultA.value)?.id ?? '',
   )
   const projectFrequency = computed(() => frequencySetting(manifest.value?.base_design))
   const compareWorkspaces = computed(() =>

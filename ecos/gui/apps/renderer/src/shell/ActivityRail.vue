@@ -12,6 +12,7 @@ const emit = defineEmits<{
   'open-workspace': []
   'open-doctor': []
   'open-shortcuts': []
+  'open-storage': []
 }>()
 
 const { t } = useI18n()
@@ -103,6 +104,14 @@ function navigate(path: string): void {
         @click="emit('open-shortcuts')"
       >
         <i class="ri-keyboard-line" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        :title="t('shellLocalStorage')"
+        :aria-label="t('shellLocalStorage')"
+        @click="emit('open-storage')"
+      >
+        <i class="ri-hard-drive-2-line" aria-hidden="true" />
       </button>
     </div>
   </nav>

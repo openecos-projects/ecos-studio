@@ -926,6 +926,40 @@ describe('ProjectsView background lifecycle integration', () => {
     )
   })
 
+  it('selects distinct workspaces when switching to compare without a linked pair', async () => {
+    const manifest = await readProjectManagementManifest('/projects/demo')
+    if (!manifest) throw new Error('Missing test manifest')
+    testState.projectManifestOverride = {
+      ...manifest,
+      workspaces: [
+        ...manifest.workspaces,
+        {
+          ...manifest.workspaces[0]!,
+          workspace_id: 'ws_0002',
+          name: 'ws_0002',
+          workspace_path: '/projects/demo/ws_0002',
+        },
+      ],
+    }
+    const wrapper = shallowMount(ProjectsView)
+    try {
+      await flushPromises()
+      const compare = wrapper
+        .findAll('.hub-tabs button')
+        .find((button) => button.text() === 'Side-by-Side Compare')
+      expect(compare).toBeDefined()
+      await compare!.trigger('click')
+      expect(
+        wrapper.getComponent({ name: 'WorkspaceComparePanel' }).props(),
+      ).toMatchObject({
+        a: 'ws_0001',
+        b: 'ws_0002',
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('opens a linked comparison, reacts to config links, and returns to the originating workspace', async () => {
     const route = reactive(testState.route)
     route.query = {

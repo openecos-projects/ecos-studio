@@ -191,7 +191,7 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 
 .frontend-run-mode__item.is-active {
   background: var(--accent-color);
-  color: #fff;
+  color: var(--accent-text);
 }
 
 .frontend-run-button {
@@ -199,7 +199,7 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
   background: var(--accent-color);
   border: 0;
   border-radius: 6px;
-  color: #fff;
+  color: var(--accent-text);
   display: flex;
   height: 30px;
   justify-content: center;
@@ -207,7 +207,7 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 }
 
 .frontend-run-button:hover:not(:disabled) {
-  opacity: 0.85;
+  box-shadow: var(--glow-accent);
 }
 
 .mode-menu-enter-active,
