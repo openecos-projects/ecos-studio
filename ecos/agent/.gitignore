@@ -4,6 +4,8 @@ __pycache__/
 .venv/
 dist/
 experiments/pilot/results/
-docs/
+# Scratch/authoring area; the joint contract is tracked.
+docs/*
+!docs/ecc-agent-rpc.md
 /experiments/
 workspaces/
