@@ -8,11 +8,16 @@
     <i class="ri-shield-check-line" aria-hidden="true" />
     <strong>{{ eligible ? 'Ready for review' : 'Waiting for verification' }}</strong>
     <p>Delivery review, not a runtime step</p>
-    <button type="button" :disabled="!eligible" @click="void exportSignoffPackage()">
+    <button
+      type="button"
+      :disabled="!inlineReview && !eligible"
+      @click="inlineReview ? emit('review') : void exportSignoffPackage()"
+    >
       Review &amp; export
     </button>
   </article>
   <SignoffPackageReviewDialog
+    v-if="!inlineReview"
     :visible="signoffPackageReview.visible"
     :loading="signoffPackageReview.loading"
     :error="signoffPackageReview.error"
@@ -28,7 +33,8 @@ import SignoffPackageReviewDialog from '@/components/SignoffPackageReviewDialog.
 import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
 import { useWorkspace } from '@/composables/useWorkspace'
 
-defineProps<{ eligible: boolean }>()
+defineProps<{ eligible: boolean; inlineReview?: boolean }>()
+const emit = defineEmits<{ review: [] }>()
 defineOptions({ inheritAttrs: false })
 const { currentProject, workspaceSession, showToast } = useWorkspace()
 const {

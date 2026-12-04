@@ -5,7 +5,17 @@
     :data-status="step.status"
     :data-check-state="step.checkState"
   >
-    <header :title="step.label">{{ step.label }}</header>
+    <header :title="step.label">
+      <button
+        v-if="inlineDetails"
+        class="step-title"
+        type="button"
+        @click="$emit('details', step)"
+      >
+        {{ step.label }}
+      </button>
+      <template v-else>{{ step.label }}</template>
+    </header>
     <div class="step-resources">
       <button
         type="button"
@@ -146,10 +156,12 @@ import { isUsableLayoutThumbnail } from './layoutThumbnail'
 const props = defineProps<{
   step: DashboardFlowStep
   hasNextStep?: boolean
+  inlineDetails?: boolean
   configurable?: boolean
 }>()
 const { t } = useI18n()
 defineEmits<{
+  details: [step: DashboardFlowStep]
   run: [step: DashboardFlowStep]
   layout: [step: DashboardFlowStep]
   checklist: [step: DashboardFlowStep]
@@ -190,6 +202,12 @@ const layoutTitle = computed(() => {
 </script>
 
 <style scoped>
+.step-title {
+  color: inherit;
+  text-align: start;
+  width: 100%;
+  cursor: pointer;
+}
 .flow-step-card {
   display: flex;
   flex-direction: column;

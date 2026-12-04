@@ -1,0 +1,144 @@
+import type { WorkbenchTab } from './workbenchNavigation'
+
+export interface PreRunIssue {
+  id: string
+  severity: 'error' | 'warning'
+  title: string
+  message: string
+  actionLabel: string
+  targetTab: WorkbenchTab
+}
+
+export interface PreRunConfiguration {
+  pdk?: string | null
+  pdkResolved?: boolean
+  pdkRoot?: string
+  topModule?: string | null
+  rtlSources?: readonly string[]
+  rtlFilelist?: string | null
+  inputMode?: 'rtl' | 'def' | 'postSynthesis'
+  clock?: string
+  frequencyMhz?: number | null
+  sdcText?: string | null
+  freshness?: string
+  manualMacroGate?: boolean
+}
+
+// An SDC can contain generated/secondary clocks. Compare matching primary
+// create_clock commands only and leave Tcl expressions to the runtime.
+export function sdcClockPeriods(text: string, port?: string): number[] {
+  return text
+    .replace(/\\\r?\n/g, ' ')
+    .split(/[\n;]/)
+    .flatMap((line) => {
+      const command = line.replace(/#.*$/, '').trim()
+      if (!/^create_clock\s/.test(command)) return []
+      const target = command.match(/\[get_ports\s+([^\]]+)\]/)?.[1]
+      if (
+        port &&
+        (!target || !target.replace(/[{}"]/g, '').trim().split(/\s+/).includes(port))
+      )
+        return []
+      const period = Number(command.match(/(?:^|\s)-period\s+([\d.eE+-]+)(?=\s|$)/)?.[1])
+      return Number.isFinite(period) && period > 0 ? [period] : []
+    })
+}
+
+export function buildPreRunIssues(
+  config: PreRunConfiguration,
+  label: (en: string, zh: string) => string = (en) => en,
+): PreRunIssue[] {
+  const issues: PreRunIssue[] = []
+  const add = (
+    id: string,
+    severity: PreRunIssue['severity'],
+    targetTab: WorkbenchTab,
+    title: string,
+    titleZh: string,
+    message: string,
+    messageZh: string,
+  ) => {
+    issues.push({
+      id,
+      severity,
+      title: label(title, titleZh),
+      message: label(message, messageZh),
+      actionLabel: label('Fix', '修复'),
+      targetTab,
+    })
+  }
+  if (!config.pdk?.trim() || config.pdkResolved === false)
+    add(
+      'pdk',
+      'error',
+      'params',
+      'PDK unavailable',
+      'PDK 不可用',
+      'Select and resolve the workspace PDK.',
+      '请选择并解析工作区 PDK。',
+    )
+  if (!config.topModule?.trim())
+    add(
+      'top',
+      'error',
+      'params',
+      'Missing top module',
+      '缺少顶层模块',
+      'Set the RTL top module in the design configuration.',
+      '请在设计配置中设置 RTL 顶层模块。',
+    )
+  if (
+    (!config.inputMode || config.inputMode === 'rtl') &&
+    !config.rtlFilelist?.trim() &&
+    !config.rtlSources?.some((source) => source.trim())
+  )
+    add(
+      'rtl',
+      'error',
+      'params',
+      'Missing RTL inputs',
+      '缺少 RTL 输入',
+      'Import RTL sources or provide a filelist.',
+      '请导入 RTL 源文件或提供文件列表。',
+    )
+  const expected = 1000 / (config.frequencyMhz ?? 0)
+  const periods = sdcClockPeriods(config.sdcText ?? '', config.clock)
+  if (
+    Number.isFinite(expected) &&
+    expected > 0 &&
+    periods.some(
+      (period) => Math.abs(period - expected) > Math.max(0.001, expected * 0.01),
+    )
+  ) {
+    add(
+      'clock',
+      'warning',
+      'params',
+      'Clock period mismatch',
+      '时钟周期不匹配',
+      `Target frequency implies ${expected.toPrecision(5)} ns. SDC -period specifies ${periods.join(', ')} ns.`,
+      `目标频率对应 ${expected.toPrecision(5)} ns，SDC -period 设置为 ${periods.join(', ')} ns。`,
+    )
+  }
+  if (['mixed', 'stale'].includes(config.freshness ?? ''))
+    add(
+      'stale',
+      'warning',
+      'iterations',
+      'Stale workspace results',
+      '工作区结果已过期',
+      'Changes to workspace inputs may require rerunning affected steps.',
+      '工作区输入已变更，可能需要重跑受影响的步骤。',
+    )
+  if (config.manualMacroGate)
+    add(
+      'macros',
+      'warning',
+      'layout',
+      'Manual macro placement',
+      '手动宏单元布局',
+      'The flow pauses until macro positions are saved in Chip Viewer.',
+      '流程将暂停，直到在 Chip Viewer 中保存宏单元位置。',
+    )
+  return issues
+}

@@ -2,6 +2,7 @@
 
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
+import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { DesignRuntimeEvent } from '@ecos-studio/shared'
@@ -29,8 +30,10 @@ vi.mock('@/stores/backgroundOperationStore', () => ({
 }))
 vi.mock('@/composables/useFlowRunner', () => ({
   isFlowExecutionActiveForWorkspace: () => true,
+  useFlowRunner: () => ({ isRunning: ref(false), runFlow: vi.fn(), runAllFlow: vi.fn() }),
 }))
 vi.mock('@/api/workspaceResources', () => ({
+  readWorkspaceParametersResourceApi: async () => null,
   getWorkspaceResourceIndexApi: async () => ({ flow: { steps: [] } }),
 }))
 vi.mock('@/composables/useBackendFlowStages', () => ({
@@ -75,15 +78,15 @@ beforeEach(() => {
   events.value = []
 })
 
-async function render() {
+async function render(query = '?keep=1') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/workspace', component: HomeView }],
   })
-  await router.push('/workspace?keep=1')
+  await router.push('/workspace' + query)
   const wrapper = mount(HomeView, {
     global: {
-      plugins: [router],
+      plugins: [router, createPinia()],
       stubs: {
         WorkspaceWorkbench: { template: '<div><slot name="left" /></div>' },
         WorkspaceFlowDashboard: {
@@ -96,8 +99,6 @@ async function render() {
           template:
             '<section v-if="visible" role="dialog" :aria-label="header"><h2>{{ header }}</h2><slot /></section>',
         },
-        MacroPlacementOpenDialog: true,
-        HomeQorComparisonDialog: true,
         FlowLogCodeViewer: { props: ['content'], template: '<pre>{{ content }}</pre>' },
       },
     },
@@ -106,7 +107,7 @@ async function render() {
   return { wrapper, router }
 }
 
-it.each(['Setup WNS', 'Hold WNS'])('opens the Timing insight from %s', async (label) => {
+it.each(['Setup WNS', 'Hold WNS'])('opens inline Timing from %s', async (label) => {
   const { wrapper, router } = await render()
   try {
     expect(wrapper.find('[role="dialog"][aria-label="Timing"]').exists()).toBe(false)
@@ -115,10 +116,30 @@ it.each(['Setup WNS', 'Hold WNS'])('opens the Timing insight from %s', async (la
       .find((item) => item.text().startsWith(label))!
       .trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.query).toEqual({ keep: '1', insight: 'timing' })
-    const timing = wrapper.get('[role="dialog"][aria-label="Timing"]')
-    expect(timing.isVisible()).toBe(true)
-    expect(timing.get('h3').text()).toBe('STA Timing Analysis')
+    expect(router.currentRoute.value.query).toEqual({
+      keep: '1',
+      tab: 'analysis',
+      analysisTab: 'timing',
+    })
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(
+      wrapper.findAll('h3').some((item) => item.text() === 'STA Timing Analysis'),
+    ).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('canonicalizes a legacy insight without losing workspace or step context', async () => {
+  const { wrapper, router } = await render('?keep=1&insight=lvs&step=drc')
+  try {
+    expect(router.currentRoute.value.query).toEqual({
+      keep: '1',
+      tab: 'analysis',
+      analysisTab: 'drc',
+      step: 'drc',
+    })
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }
@@ -160,6 +181,7 @@ it('opens the live dock mid-run, appends one cursorless chunk and preserves load
       .findAll('button')
       .find((button) => button.text() === 'Live Log')!
       .trigger('click')
+    await flushPromises()
     expect(wrapper.get('.backend-live-log-dock pre').text()).toBe('placement started')
     emitStepEvent('step.log', 'place', { chunk: 'placement progress\n' })
     await nextTick()

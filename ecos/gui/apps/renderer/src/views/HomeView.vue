@@ -7,492 +7,854 @@
   >
     <template #left>
       <main
-        class="home-dashboard"
-        :class="{ 'has-stale': staleRevision !== null }"
-        aria-label="Workspace dashboard"
+        class="workbench-v2 wafer-grid-surface"
+        :class="{ 'workspace-flow-dashboard': tab === 'flow' }"
+        :aria-label="w('workspace')"
       >
-        <div
-          v-if="staleResultNotice"
-          class="home-dashboard-stale"
-          role="status"
-          :title="staleResultNotice.detail"
-          :aria-description="staleResultNotice.detail"
+        <WorkspaceWorkbenchHeader
+          :name="name"
+          :revision="revision"
+          :pdk="configuration?.pdk"
+          :top="configuration?.topModule"
+          :frequency="configuration?.frequencyMaxMhz"
+          :freshness="freshness?.status"
+          :items="telemetry"
+          :journey="journey"
+          :busy="busy"
+          :running="running"
+          :viewer-available="Boolean(latestLayout)"
+          @action="action"
+          @navigate="navigate"
+          @tune="tuneClock"
+        />
+        <WorkspaceStatusBanners
+          :journey="journey"
+          :operation="latest"
+          :items="telemetry"
+          :tail="logTail"
+          :diagnosis="diagnosis"
+          :freshness="freshnessNotice"
+          :stoppable="stoppable"
+          :viewer-available="Boolean(latestLayout)"
+          @logs="navigate('logs')"
+          @stop="stop()"
+          @viewer="openLayout()"
+          @analysis="navigate('analysis')"
+          @signoff="navigate('signoff')"
+          @resume="action('resume')"
+          @restart="check('restart')"
+          @fix="fix"
+          @source="openSource"
+        />
+        <nav class="wb-row workspace-tabs" :aria-label="w('workspace')">
+          <button
+            v-for="id in workbenchTabs"
+            :key="id"
+            class="wb-button"
+            :aria-current="tab === id ? 'page' : undefined"
+            @click="navigate(id)"
+          >
+            {{ w(id) }}
+          </button>
+        </nav>
+        <section
+          v-if="tab === 'flow'"
+          class="workbench-body flow-body"
+          :aria-label="w('flow')"
         >
-          <i class="ri-history-line" aria-hidden="true" />
-          <span>{{ staleResultNotice.message }}</span>
-        </div>
-        <WorkspaceFlowDashboard
-          :live-log-open="liveLogOpen"
-          :log="flowLogView"
-          @layout="requestLayoutThumbnail"
-          @fork="forkFromStep"
-          @toggle-log="liveLogOpen = !liveLogOpen"
+          <WorkspaceFlowDashboard
+            inline-details
+            :live-log-open="false"
+            :log="flowLogView"
+            :snapshots="layouts"
+            @details="selectStep($event.id)"
+            @configure="navigate('params', undefined, $event.id)"
+            @layout="requestLayout"
+            @fork="forkFromStep"
+            @signoff="navigate('signoff')"
+            @toggle-log="navigate('logs')"
+          />
+          <Transition name="slide">
+            <StepDetailDrawer
+              v-if="selectedNode"
+              :step="selectedNode"
+              :previous="nodes[selectedIndex - 1]?.id"
+              :next="nodes[selectedIndex + 1]?.id"
+              :busy="busy || !canRunStep"
+              :forkable="
+                selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
+              "
+              :log="flowLogView"
+              @close="navigate('flow')"
+              @select="selectStep"
+              @run="runStep"
+              @fork="forkSelected"
+              @params="navigate('params', undefined, selectedNode.id)"
+              @viewer="
+                openLayout(
+                  selectedNode.thumbnail ??
+                    selectedNode.macroPlacementSource ??
+                    undefined,
+                )
+              "
+              @logs="navigate('logs', undefined, selectedNode.id)"
+              @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
+            />
+          </Transition>
+        </section>
+        <section
+          v-else-if="tab === 'logs'"
+          class="workbench-body wb-stack full-logs"
+          :aria-label="w('logs')"
         >
-          <template #overview>
-            <FlowKpiRibbon :items="flowKpis" @open="openFlowKpi" />
-          </template>
-        </WorkspaceFlowDashboard>
-        <BackendLiveLogDock v-if="liveLogOpen" v-bind="flowLogView" />
+          <div class="wb-row">
+            <label class="wb-row"
+              >{{ w('flow') }}
+              <select
+                class="wb-input"
+                :value="stepId ?? ''"
+                @change="selectLogStep(($event.target as HTMLSelectElement).value)"
+              >
+                <option value="">{{ w('live') }}</option>
+                <option v-for="step in logSteps" :key="step" :value="step">
+                  {{ step }}
+                </option>
+              </select>
+            </label>
+            <button v-if="selectedRun" class="wb-button" @click="clearLog()">
+              {{ w('live') }}
+            </button>
+          </div>
+          <div v-if="selectedRun" class="tech-card wb-card">
+            <p v-if="logLoading" role="status">
+              {{ label('Loading run log…', '正在加载运行日志…') }}
+            </p>
+            <pre v-else class="wb-log font-mono-tech">{{ historyLog || w('empty') }}</pre>
+          </div>
+          <BackendLiveLogDock
+            v-else
+            inline
+            v-bind="selectedLogView"
+            :key="stepId ?? 'live'"
+          />
+          <WorkbenchRunHistory
+            :runs="runs"
+            :current="selectedRun?.operationId"
+            @log="log"
+          />
+        </section>
+        <section v-else-if="tab === 'analysis'" class="workbench-body">
+          <EngineeringAnalysisHub
+            :tab="analysisTab"
+            :workspace-path="workspacePath"
+            :project-root="manifest?.root_path"
+            :project-id="manifest?.project_id"
+            :comparison="comparison"
+            :findings="findings"
+            :steps="steps"
+            @tab="navigate('analysis', $event)"
+            @recipe="applyTiming"
+            @drc="focusDrc"
+            @viewer-error="viewerError"
+          />
+        </section>
+        <section
+          v-if="paramsMounted"
+          v-show="tab === 'params'"
+          class="workbench-body wb-stack"
+          :aria-label="w('params')"
+        >
+          <div v-if="source" class="tech-card wb-card wb-stack">
+            <div class="wb-row">
+              <strong class="font-mono-tech">{{ source.file }}:{{ source.line }}</strong
+              ><button class="wb-button" @click="source = undefined">
+                {{ w('close') }}
+              </button>
+            </div>
+            <pre class="wb-log font-mono-tech">{{ source.content }}</pre>
+          </div>
+          <WorkspaceDesignConfiguration
+            v-if="showConfiguration"
+            :configuration="configuration"
+            :inputs="preflightInputs"
+            :revision="revision"
+            :disabled="busy"
+            @saved="action('refresh')"
+            @close="showConfiguration = false"
+          />
+          <WorkbenchParameters
+            :workspace-handle="workspaceSession.workspaceId"
+            :revision="revision"
+            :steps="steps"
+            :step="tab === 'params' ? stepId : undefined"
+            :metrics="recipeMetrics"
+            :recipe="recipe"
+            :apply-request="applyRequest"
+            :busy="busy"
+            @select="recipe = $event"
+            @fork="forkRecipe"
+            @select-step="navigate('params', undefined, $event)"
+            @configuration="showConfiguration = !showConfiguration"
+          />
+          <DesignFilesManageDialog
+            v-if="showConfiguration"
+            v-model="showConfiguration"
+            inline
+          />
+        </section>
+        <section v-if="tab === 'layout'" class="workbench-body">
+          <LayoutFloorplanHub
+            :thumbnails="layouts"
+            :macro="macroLayout"
+            :waiting="journey.awaitingMacros"
+            :busy="busy || opening"
+            :project-baseline="Boolean(comparison?.baselineWorkspaceId)"
+            :insights="flowInsights"
+            :metrics="recipeMetrics"
+            @view="openLayout($event)"
+            @edit="openLayout($event, 'edit')"
+            @compare="compare"
+            @project-hub="openProjectHub"
+            @drc="focusDrc"
+            @congestion="focusCongestion"
+            @resume="action('resume')"
+          />
+        </section>
+        <section v-if="tab === 'iterations'" class="workbench-body wb-stack">
+          <div class="wb-row tech-card wb-card">
+            <span v-if="revision !== undefined" class="wb-pill font-mono-tech"
+              >{{ w('revision') }} r{{ revision }}</span
+            >
+            <button class="wb-button" :disabled="busy" @click="forkWorkspace()">
+              {{ w('fork') }}
+            </button>
+            <button class="wb-button" @click="openProjectHub()">
+              {{ w('projectHub') }}
+            </button>
+          </div>
+          <WorkbenchRunHistory :runs="runs" @log="openRunLog" />
+          <section v-if="iterations.length" class="tech-card wb-card wb-stack">
+            <h3>{{ w('params') }}</h3>
+            <details v-for="item in iterations" :key="item.workspace_id">
+              <summary>
+                {{ item.name }} · {{ item.status }} · {{ item.updated_at }}
+              </summary>
+              <pre class="wb-log font-mono-tech">{{
+                JSON.stringify(item.parameter_patch, null, 2)
+              }}</pre>
+            </details>
+          </section>
+        </section>
+        <section v-if="tab === 'signoff'" class="workbench-body">
+          <InlineSignoffPanel
+            :gates="gates"
+            :running="busy"
+            @analysis="navigate('analysis', $event)"
+          />
+        </section>
       </main>
-      <FlowInsightsPanel
-        dialog-only
-        :selected-module="selectedInsight"
-        @close="closeInsight"
-        :steps="flowInsightSteps"
-        :workspace-path="currentProject?.path"
-        @chip-viewer-error="showChipViewerProbeError"
-        :step-resources="flowInsightResources"
-        :db-trends="flowInsightDbTrends"
-        :instance-composition="flowInsightComposition"
-        :drc="flowInsightDrc"
-        :drc-related="flowInsightDrcRelated"
-        :sta="flowInsightSta"
-        :power-summary="powerSummary"
-        :power-summary-loading="powerSummaryLoading"
-        :power-summary-error="powerSummaryError"
-        :emir-summary="emirSummary"
-        :lvs-summary="lvsSummary"
-        :lvs-summary-loading="lvsSummaryLoading"
-        :lvs-summary-error="lvsSummaryError"
-        :antenna-summary="antennaSummary"
-        :antenna-summary-loading="antennaSummaryLoading"
-        :antenna-summary-error="antennaSummaryError"
-        :sta-critical-paths="flowInsightStaPaths"
-        :timing-artifacts="flowInsightTimingArtifacts"
-        :timing-issues-artifact="flowInsightTimingIssuesArtifact"
-        :loading="flowInsightsLoading"
-      />
     </template>
   </WorkspaceWorkbench>
-
-  <MacroPlacementOpenDialog
-    v-model:visible="showMacroPlacementOpen"
-    @edit="void openPendingLayout('edit')"
-    @view="void openPendingLayout('view')"
+  <PreRunPreflightDialog
+    :visible="dialog !== null"
+    :issues="dialog === 'reset' ? [] : checks"
+    :can-run="dialog !== 'inspect'"
+    :title="dialog === 'reset' ? w('reset') : undefined"
+    :description="confirmationDescription"
+    :confirm-label="dialog === 'reset' ? w('reset') : undefined"
+    @close="dialog = null"
+    @fix="fixIssue"
+    @run="confirmPreflight"
   />
-
-  <Dialog
-    v-model:visible="showChecklist"
-    modal
-    header="Checklist Details"
-    :style="{ width: 'min(920px, calc(100vw - 32px))' }"
-    :draggable="false"
-  >
-    <div v-if="resolvedChecklistItems.length" class="checklist-detail-list">
-      <section
-        v-for="item in resolvedChecklistItems"
-        :key="item.id"
-        :class="`is-${item.state}`"
-      >
-        <div>
-          <strong>{{ item.title }}</strong
-          ><span>{{ item.step }}</span>
-        </div>
-        <p>{{ item.summary }}</p>
-        <p v-if="item.reconciled" class="checklist-reconciled">
-          Reconciled with the committed flow: {{ item.reconciled.previousState }} → pass
-          ({{ item.reconciled.committedFlowState }})
-        </p>
-        <button
-          type="button"
-          class="checklist-evidence-toggle"
-          @click="toggleChecklistEvidence(item.id)"
-        >
-          {{ expandedEvidenceId === item.id ? 'Hide evidence' : 'View evidence' }}
-        </button>
-        <template v-if="expandedEvidenceId === item.id">
-          <template v-if="expandedEvidence?.status === 'ready'">
-            <ChecklistEvidenceValue
-              v-if="structuredEvidence"
-              :value="structuredEvidence"
-            />
-            <details v-if="structuredEvidence">
-              <summary>{{ t('flowRawJson') }}</summary>
-              <pre class="checklist-evidence-record">{{ expandedEvidence.text }}</pre>
-            </details>
-            <pre v-else class="checklist-evidence-record">{{
-              expandedEvidence.text
-            }}</pre>
-          </template>
-          <p v-else-if="evidenceErrorLabel(item.id)" class="dialog-empty">
-            {{ evidenceErrorLabel(item.id) }}
-          </p>
-          <p v-else class="dialog-empty">Loading evidence…</p>
-        </template>
-      </section>
-    </div>
-    <p v-else class="dialog-empty">No checklist detail is available.</p>
-  </Dialog>
-
-  <HomeQorComparisonDialog
-    v-model:visible="showQor"
-    :detail="qorDetail"
-    :empty-label="qorDetailsEmptyLabel"
+  <RunRangeDialog
+    :visible="rangeOpen"
+    :steps="steps"
+    :initial="stepId"
+    @close="rangeOpen = false"
+    @run="runRange"
   />
 </template>
 
 <script setup lang="ts">
-import { useI18n } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import Dialog from 'primevue/dialog'
-import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
-import MacroPlacementOpenDialog from '@/components/workspace-dashboard/MacroPlacementOpenDialog.vue'
-import {
-  isMacroPlacementLayoutStep,
-  isUsableLayoutThumbnail,
-} from '@/components/workspace-dashboard/layoutThumbnail'
-import WorkspaceWorkbench from '@/components/workbench/WorkspaceWorkbench.vue'
-import { isFlowInsightsModuleId } from '@/components/flow-insights/flowInsightsModule'
-import FlowInsightsPanel from '@/components/flow-insights/FlowInsightsPanel.vue'
-import FlowKpiRibbon from '@/components/workspace-dashboard/FlowKpiRibbon.vue'
-import {
-  buildFlowKpis,
-  type FlowKpiTarget,
-} from '@/components/workspace-dashboard/flowKpiData'
-import ChecklistEvidenceValue from '@/components/workspace-dashboard/ChecklistEvidenceValue.vue'
-import { parseChecklistEvidence } from '@/components/workspace-dashboard/checklistEvidenceFormat'
-import BackendLiveLogDock from '@/components/workbench/BackendLiveLogDock.vue'
-import { useStepForkAction } from '@/composables/useStepForkAction'
-import { parseEmirChecklist } from '@/components/flow-insights/emirSummary'
-import {
-  checklistStatusSummary,
-  workspaceResultFreshnessNotice,
-} from '@/components/home/dashboardData'
-import {
-  checklistEvidenceLabel,
-  useChecklistEvidence,
-} from '@/composables/useChecklistEvidence'
-import { buildHomeQorDetailModel } from '@/components/home/qorComparisonData'
-import HomeQorComparisonDialog from '@/components/home/HomeQorComparisonDialog.vue'
-import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
-import { useBackendFlowLogs } from '@/composables/useBackendFlowLogs'
-import { type HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
-import { useFlowInsights } from '@/composables/useFlowInsights'
-import { usePowerSummary } from '@/composables/usePowerSummary'
-import { useAntennaSummary, useLvsSummary } from '@/composables/useStepDetails'
-import { useBackendWorkspaceQor } from '@/composables/useBackendWorkspaceQor'
+import type { EccRuntimeOperation } from '@ecos-studio/shared'
+import { resetFlowApi } from '@/api/flow'
+import { CMDEnum } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
-import { beginChipViewerOpening } from '@/composables/chipViewerOpeningStatus'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
-import { getDesktopApi } from '@/platform/desktop'
+import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
+import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
+import { useFlowRunner } from '@/composables/useFlowRunner'
+import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
+import { nextForkTargets, useStepForkAction } from '@/composables/useStepForkAction'
+import { requestHomeRunArtifactReset } from '@/composables/homeRunArtifacts'
+import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
+import { useI18n } from '@/i18n'
+import { readProjectTextFile } from '@/utils/projectFiles'
+import WorkspaceWorkbench from '@/components/workbench/WorkspaceWorkbench.vue'
+import BackendLiveLogDock from '@/components/workbench/BackendLiveLogDock.vue'
+import DesignFilesManageDialog from '@/components/DesignFilesManageDialog.vue'
+import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
+import { dashboardFlowSteps } from '@/components/workspace-dashboard/flowDashboardData'
+import { workspaceResultFreshnessNotice } from '@/components/home/dashboardData'
+import { hasChipViewerEdits } from '@/components/step-config/useStagedStepConfigSave'
+import WorkspaceWorkbenchHeader from '@/components/workbench-v2/WorkspaceWorkbenchHeader.vue'
+import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
+import StepDetailDrawer, {
+  type StepRunAction,
+} from '@/components/workbench-v2/StepDetailDrawer.vue'
+import PreRunPreflightDialog from '@/components/workbench-v2/PreRunPreflightDialog.vue'
+import RunRangeDialog from '@/components/workbench-v2/RunRangeDialog.vue'
+import EngineeringAnalysisHub from '@/components/workbench-v2/EngineeringAnalysisHub.vue'
+import LayoutFloorplanHub from '@/components/workbench-v2/LayoutFloorplanHub.vue'
+import WorkspaceDesignConfiguration from '@/components/workbench-v2/WorkspaceDesignConfiguration.vue'
+import WorkbenchParameters from '@/components/workbench-v2/WorkbenchParameters.vue'
+import InlineSignoffPanel from '@/components/workbench-v2/InlineSignoffPanel.vue'
+import WorkbenchRunHistory from '@/components/workbench-v2/WorkbenchRunHistory.vue'
 import {
-  buildChipViewerOpenRequest,
-  canOpenChipViewer,
-  chipViewerLoadingMessage,
-} from '@/components/drawingAreaChipViewer'
+  buildWorkspaceJourney,
+  stepToken,
+} from '@/components/workbench-v2/workspaceJourney'
+import {
+  analysisTabFor,
+  workbenchQuery,
+  workbenchTabFor,
+  workbenchTabs,
+  type AnalysisTab,
+  type WorkbenchTab,
+} from '@/components/workbench-v2/workbenchNavigation'
+import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
+import {
+  diagnoseFailure,
+  type FailureAction,
+  type FailureDiagnosis,
+} from '@/components/workbench-v2/failureDiagnosis'
+import { useWorkbenchRuns } from '@/components/workbench-v2/useWorkbenchRuns'
+import { useWorkbenchPreflight } from '@/components/workbench-v2/useWorkbenchPreflight'
+import { useWorkbenchLayout } from '@/components/workbench-v2/useWorkbenchLayout'
+import type { PreRunIssue } from '@/components/workbench-v2/preRunChecks'
+import type { RecipeId } from '@/components/workbench-v2/ppaRecipes'
+import {
+  useWorkbenchOverview,
+  sectionData,
+} from '@/components/workbench-v2/useWorkbenchOverview'
+import { useWorkbenchLogView } from '@/components/workbench-v2/useWorkbenchLogView'
+import { useWorkbenchFork } from '@/components/workbench-v2/useWorkbenchFork'
+import '@/components/workbench-v2/workbench.css'
 
+const { t } = useI18n()
+const { w, label } = useWorkbenchI18n()
 const route = useRoute()
 const router = useRouter()
-const selectedInsight = computed(() =>
-  isFlowInsightsModuleId(route.query.insight) ? route.query.insight : null,
+const { currentProject, workspaceSession, invalidateWorkspaceResources } = useWorkspace()
+const session = useBackendWorkspaceSession()
+const workspacePath = computed(() => currentProject.value?.path)
+const overview = computed(() => session.projection.data)
+const configuration = computed(() => sectionData(overview.value?.configuration))
+const revision = computed(
+  () =>
+    sectionData(overview.value?.revision)?.workspaceRevision ??
+    workspaceSession.value.workspaceRevision,
 )
-
-function closeInsight(): void {
-  const { insight: _insight, ...query } = route.query
-  void router.replace({ path: route.path, query })
-}
-
-const { currentProject, showToast } = useWorkspace()
-const backendWorkspaceSession = useBackendWorkspaceSession()
+const freshness = computed(() => overview.value?.resultFreshness)
+const name = computed(
+  () =>
+    overview.value?.identity.workspaceName ??
+    currentProject.value?.name ??
+    workspacePath.value?.split(/[/\\]/).filter(Boolean).pop() ??
+    w('workspace'),
+)
+const { projectedSteps, isLoading: flowLoading } = useBackendFlowStages()
+const findings = computed(() => sectionData(overview.value?.checklist)?.findings ?? [])
 const { forkFromStep } = useStepForkAction()
-const liveLogOpen = ref(false)
+const { comparison, flowInsights, telemetry, recipeMetrics, gates } =
+  useWorkbenchOverview(overview)
+const { isRunning, runFlow, runAllFlow } = useFlowRunner()
+const viewer = useChipViewerBridge(workspacePath)
+const optimization = useOptimizationEpisodeStore()
+const {
+  active,
+  latest,
+  runs,
+  cliBusy,
+  stoppable,
+  selectedRun,
+  historyLog,
+  logLoading,
+  refresh,
+  stop,
+  executeCli,
+  log,
+  clearLog,
+  report,
+} = useWorkbenchRuns(workspacePath)
+const {
+  layouts,
+  latestLayout,
+  macroLayout,
+  opening,
+  openLayout,
+  compare,
+  focusDrc,
+  focusCongestion,
+} = useWorkbenchLayout(workspacePath, report)
+const nodes = computed(() =>
+  dashboardFlowSteps(projectedSteps?.value ?? [], findings.value, layouts.value),
+)
+const steps = computed(() =>
+  (projectedSteps?.value ?? []).map((step) => ({
+    id: step.stepId,
+    state: step.state,
+    label: step.name,
+  })),
+)
+const forkTargets = computed(() => nextForkTargets(nodes.value))
+const tab = computed(() => workbenchTabFor(route.query))
+const analysisTab = computed(() =>
+  analysisTabFor(route.query.insight ?? route.query.analysisTab),
+)
+const stepId = computed(() =>
+  typeof route.query.step === 'string' ? route.query.step : undefined,
+)
+const selectedIndex = computed(() =>
+  nodes.value.findIndex((node) => node.id === stepId.value),
+)
+const selectedNode = computed(() => nodes.value[selectedIndex.value])
+const recipe = ref<RecipeId>()
+const applyRequest = ref(0)
+const paramsMounted = ref(false)
+const showConfiguration = ref(false)
+const source = ref<{ file: string; line: number; content: string }>()
+const dialog = ref<'run' | 'restart' | 'inspect' | 'reset' | null>(null)
+const confirmationDescription = computed(() =>
+  dialog.value === 'reset'
+    ? label(
+        'Clear saved results and reset every step in this workspace?',
+        '清除已保存的结果并重置工作区的所有步骤？',
+      )
+    : dialog.value === 'restart' ||
+        (dialog.value === 'run' && journey.value.state === 'finished')
+      ? label('Rerunning will replace existing flow results.', '重跑将替换现有流程结果。')
+      : undefined,
+)
+const rangeOpen = ref(false)
+const actionPending = ref(false)
 watch(
-  () => backendWorkspaceSession.workspaceContextId,
-  () => {
-    liveLogOpen.value = false
+  tab,
+  (value) => {
+    if (value === 'params') paramsMounted.value = true
   },
+  { immediate: true },
 )
-const workspaceOverview = computed(() => backendWorkspaceSession.projection.data)
-const resultFreshness = computed(() => workspaceOverview.value?.resultFreshness)
-const staleRevision = computed(() => {
-  const freshness = resultFreshness.value
-  return freshness?.status === 'stale' || freshness?.status === 'mixed'
-    ? (freshness.staleRevision ?? null)
-    : null
+watch([workspacePath, () => workspaceSession.value.sessionId], () => {
+  dialog.value = null
+  rangeOpen.value = false
+  recipe.value = undefined
+  applyRequest.value = 0
+  showConfiguration.value = false
+  source.value = undefined
 })
-const { isLoading: flowLoading } = useBackendFlowStages()
+watch(
+  () => route.query.insight,
+  (insight) => {
+    if (insight)
+      void router.replace({
+        path: route.path,
+        query: workbenchQuery(route.query, 'analysis', {
+          analysis: analysisTabFor(insight),
+          step: stepId.value,
+        }),
+        hash: route.hash,
+      })
+  },
+  { immediate: true },
+)
+
 const {
+  flowLogView,
+  selectedLogView,
+  logSteps,
+  logText,
+  logTail,
   currentWorkspaceFlowExecutionActive,
-  flowLogStepName,
-  flowLogContentByKey,
-  ensureFlowLogSegmentContentLoaded,
-  flowLogError,
-  flowLogLoading,
-  flowLogSegments,
-} = useBackendFlowLogs()
-const flowLogView = computed(() => ({
-  workspacePath: currentProject.value?.path,
-  activeStepName: flowLogStepName.value,
-  contentByKey: flowLogContentByKey.value,
-  ensureContent: ensureFlowLogSegmentContentLoaded,
-  error: flowLogError.value,
-  executionActive: currentWorkspaceFlowExecutionActive.value,
-  loading: flowLogLoading.value,
-  segments: flowLogSegments.value,
-}))
-const staleResultNotice = computed(() => {
-  return workspaceResultFreshnessNotice(
-    resultFreshness.value,
-    currentWorkspaceFlowExecutionActive.value,
-  )
-})
-const checklistItems = computed(() => {
-  const section = workspaceOverview.value?.checklist
-  return section?.status === 'ready' || section?.status === 'partial'
-    ? section.data.findings
-    : []
-})
-const emirSummary = computed(() => parseEmirChecklist(checklistItems.value))
-const {
-  stepResources: flowInsightResources,
-  dbTrends: flowInsightDbTrends,
-  instanceComposition: flowInsightComposition,
-  drc: flowInsightDrc,
-  drcRelated: flowInsightDrcRelated,
-  sta: flowInsightSta,
-  timingArtifacts: flowInsightTimingArtifacts,
-  staCriticalPaths: flowInsightStaPaths,
-  timingIssuesArtifact: flowInsightTimingIssuesArtifact,
-  loading: flowInsightsLoading,
-} = useFlowInsights()
-const {
-  summary: powerSummary,
-  loading: powerSummaryLoading,
-  error: powerSummaryError,
-} = usePowerSummary()
-const {
-  summary: lvsSummary,
-  loading: lvsSummaryLoading,
-  error: lvsSummaryError,
-} = useLvsSummary()
-const {
-  summary: antennaSummary,
-  loading: antennaSummaryLoading,
-  error: antennaSummaryError,
-} = useAntennaSummary()
-const { t } = useI18n()
-function showChipViewerProbeError(): void {
-  showToast({
-    severity: 'warn',
-    summary: t('chipViewerHighlightFailed'),
-    detail: t('chipViewerLayoutUnavailable'),
-    life: 6000,
-  })
-}
-
-const flowInsightSteps = computed(() => flowInsightResources.value?.steps ?? [])
-const { state: qorComparisonState } = useBackendWorkspaceQor()
-const showQor = ref(false)
-
-const showChecklist = ref(false)
-const openingLayoutStep = ref<string | null>(null)
-const pendingLayoutThumbnail = ref<HomeLayoutThumbnail | null>(null)
-const showMacroPlacementOpen = ref(false)
-const resolvedChecklistItems = checklistItems
-const {
-  expandedFindingId: expandedEvidenceId,
-  evidenceState,
-  toggleFinding: toggleChecklistEvidence,
-} = useChecklistEvidence()
-
-const expandedEvidence = computed(() =>
-  expandedEvidenceId.value ? evidenceState(expandedEvidenceId.value) : null,
+  loadFailedLog,
+} = useWorkbenchLogView(workspacePath, stepId)
+const running = computed(() =>
+  Boolean(
+    active.value ||
+    isRunning.value ||
+    currentWorkspaceFlowExecutionActive.value ||
+    cliBusy.value,
+  ),
 )
-const structuredEvidence = computed(() =>
-  expandedEvidence.value?.status === 'ready'
-    ? parseChecklistEvidence(expandedEvidence.value.text, t)
-    : null,
+const busy = computed(
+  () =>
+    running.value ||
+    actionPending.value ||
+    hasChipViewerEdits(viewer) ||
+    Boolean(
+      optimization.episodeForParent(
+        workspaceSession.value.workspaceId,
+        workspacePath.value,
+      ),
+    ),
 )
-
-function evidenceErrorLabel(findingId: string): string | null {
-  const state = evidenceState(findingId)
-  return state?.status === 'unavailable' ? checklistEvidenceLabel(state.code) : null
-}
-const flowKpis = computed(() =>
-  buildFlowKpis({
-    qor: qorComparisonState.value.comparison,
-    checklist: checklistStatusSummary(resolvedChecklistItems.value),
-    sta: flowInsightSta.value,
-    drc: flowInsightDrc.value,
-    lvs: lvsSummary.value,
-    trends: flowInsightDbTrends.value,
+const journey = computed(() =>
+  buildWorkspaceJourney(steps.value, {
+    configured: Boolean(configuration.value?.pdk && configuration.value.topModule),
+    running: running.value,
+    failed: latest.value?.state === 'failed',
   }),
 )
-const qorDetail = computed(() =>
-  buildHomeQorDetailModel(qorComparisonState.value.comparison),
+const {
+  checks,
+  manifest,
+  inputs: preflightInputs,
+  read: readPreflight,
+} = useWorkbenchPreflight(
+  workspacePath,
+  configuration,
+  computed(() => freshness.value?.status),
+  computed(() => journey.value.awaitingMacros),
 )
-const qorDetailsEmptyLabel = 'No current QoR metrics are available.'
-
-function openFlowKpi(target: FlowKpiTarget): void {
-  if (target === 'qor') showQor.value = true
-  else if (target === 'checklist') showChecklist.value = true
-  else
-    void router.replace({ path: route.path, query: { ...route.query, insight: target } })
-}
-
-function canOpenLayoutThumbnail(thumbnail: HomeLayoutThumbnail): boolean {
-  if (!isUsableLayoutThumbnail(thumbnail)) return false
-  return canOpenChipViewer({
-    chipViewerBusy: openingLayoutStep.value !== null,
-    chipViewerEditBusy: false,
-    isDesktopRuntime: true,
-    projectPath: currentProject.value?.path,
-    step: thumbnail.step,
+const iterations = computed(
+  () =>
+    manifest.value?.workspaces.filter(
+      (item) => Object.keys(item.parameter_patch).length,
+    ) ?? [],
+)
+const { forkWorkspace, forkRecipe } = useWorkbenchFork({
+  nodes,
+  forkTargets,
+  manifest,
+  readPreflight,
+  busy,
+  openProjectHub,
+  report,
+  forkFromStep,
+})
+const canRunStep = computed(() => {
+  const selected = stepToken(selectedNode.value?.id ?? '')
+  if (selected === 'harden' || selected === 'signoff') {
+    return ['lvs', 'drc', 'postroutelec', 'rcx', 'sta', 'poweranalysis'].every((id) =>
+      nodes.value.some(
+        (step) =>
+          stepToken(step.id) === id &&
+          step.status === 'succeeded' &&
+          step.checkState === 'passed',
+      ),
+    )
+  }
+  return (
+    !journey.value.awaitingMacros ||
+    selected === 'macroplacement' ||
+    selectedIndex.value <
+      nodes.value.findIndex(({ id }) => stepToken(id) === 'macroplacement')
+  )
+})
+const diagnosis = computed(() => {
+  if (journey.value.state !== 'failed' && !journey.value.awaitingMacros) return undefined
+  const failure = latest.value?.state === 'failed' ? latest.value : undefined
+  const step =
+    failure?.flowBlock?.step ||
+    failure?.currentStep ||
+    failure?.step ||
+    journey.value.failed?.id ||
+    (journey.value.awaitingMacros ? 'macroPlacement' : '')
+  return diagnoseFailure(
+    {
+      step,
+      code: failure?.error?.code,
+      message:
+        failure?.error?.message ??
+        (journey.value.awaitingMacros ? w('awaiting_manual_macros') : undefined),
+      flowGate: Boolean(failure?.flowBlock) || journey.value.awaitingMacros,
+      logs: logText(step),
+    },
+    label,
+  )
+})
+watch(
+  () => diagnosis.value?.step,
+  (step) => {
+    if (step) loadFailedLog(step)
+  },
+)
+const freshnessNotice = computed(() =>
+  workspaceResultFreshnessNotice(freshness.value, running.value),
+)
+function navigate(next: WorkbenchTab, analysis?: AnalysisTab, step?: string) {
+  if (next !== 'logs') clearLog()
+  void router.push({
+    path: route.path,
+    query: workbenchQuery(route.query, next, { analysis, step }),
+    hash: route.hash,
   })
 }
-
-function requestLayoutThumbnail(thumbnail: HomeLayoutThumbnail): void {
-  if (isMacroPlacementLayoutStep(thumbnail.step)) {
-    pendingLayoutThumbnail.value = thumbnail
-    showMacroPlacementOpen.value = true
-    return
-  }
-  void openLayoutThumbnail(thumbnail, 'view')
+function selectStep(step: string) {
+  navigate('flow', undefined, step)
 }
-
-async function openPendingLayout(mode: 'view' | 'edit'): Promise<void> {
-  const thumbnail = pendingLayoutThumbnail.value
-  pendingLayoutThumbnail.value = null
-  showMacroPlacementOpen.value = false
-  if (thumbnail) await openLayoutThumbnail(thumbnail, mode)
+function selectLogStep(step: string) {
+  clearLog()
+  navigate('logs', undefined, step || undefined)
 }
-
-async function openLayoutThumbnail(
-  thumbnail: HomeLayoutThumbnail,
-  mode: 'view' | 'edit',
-): Promise<void> {
-  const projectPath = currentProject.value?.path
-  if (!projectPath || !canOpenLayoutThumbnail(thumbnail)) return
-
-  const openingStatus = beginChipViewerOpening(
-    chipViewerLoadingMessage(mode),
-    thumbnail.step,
-  )
-  let started = false
-  openingLayoutStep.value = thumbnail.step
+function openRunLog(run: EccRuntimeOperation) {
+  navigate('logs')
+  void log(run)
+}
+function analysisForStep(id: string): AnalysisTab {
+  const step = stepToken(id)
+  if (['lvs', 'drc', 'antennacheck', 'postroutelec'].includes(step)) return 'drc'
+  if (['poweranalysis', 'rcx', 'emir'].includes(step)) return 'power'
+  if (['sta', 'cts', 'diffsizing', 'timingoptimization'].includes(step)) return 'timing'
+  return 'trends'
+}
+function tuneClock() {
+  showConfiguration.value = true
+  navigate('params', undefined, 'Synthesis')
+}
+function applyTiming() {
+  recipe.value = 'timing'
+  applyRequest.value++
+  navigate('params')
+}
+function viewerError() {
+  report(t('chipViewerLayoutUnavailable'))
+}
+function requestLayout(thumbnail: HomeLayoutThumbnail) {
+  if (journey.value.awaitingMacros && thumbnail.step === macroLayout.value?.step)
+    navigate('layout')
+  else void openLayout(thumbnail)
+}
+async function check(mode: 'run' | 'restart' | 'inspect') {
+  if ((busy.value && mode !== 'inspect') || actionPending.value) return
+  const target = workspacePath.value
+  const sessionId = workspaceSession.value.sessionId
+  actionPending.value = true
   try {
-    const desktopApi = getDesktopApi()
-    await desktopApi.chipViewer.open(
-      buildChipViewerOpenRequest(projectPath, thumbnail.step, mode),
-    )
-    openingStatus.complete()
-    started = true
+    await readPreflight()
+    if (target !== workspacePath.value || sessionId !== workspaceSession.value.sessionId)
+      return
+    if (mode === 'run' && !checks.value.length && journey.value.state !== 'finished') {
+      await runAllFlow()
+    } else dialog.value = mode
   } catch (error) {
-    console.error(`Failed to open ChipView for ${thumbnail.step} from Home:`, error)
-    showToast({
-      severity: 'error',
-      summary: 'Unable to open Chip Viewer',
-      detail: error instanceof Error ? error.message : String(error),
-      life: 8000,
-    })
+    report(error)
   } finally {
-    if (!started) openingStatus.finish()
-    if (openingLayoutStep.value === thumbnail.step) {
-      openingLayoutStep.value = null
+    actionPending.value = false
+  }
+}
+async function confirmPreflight() {
+  const mode = dialog.value
+  if (
+    busy.value ||
+    mode === 'inspect' ||
+    !mode ||
+    (mode !== 'reset' && checks.value.some((issue) => issue.severity === 'error'))
+  )
+    return
+  dialog.value = null
+  actionPending.value = true
+  try {
+    if (mode === 'reset') {
+      const directory = workspacePath.value
+      if (!directory) return
+      const sessionId = workspaceSession.value.sessionId
+      const result = await resetFlowApi({
+        cmd: CMDEnum.reset_flow,
+        data: {
+          directory,
+          workspaceHandle: workspaceSession.value.workspaceId,
+          workspaceRevision: revision.value,
+        },
+      })
+      if (result.response !== 'success')
+        throw new Error(result.message?.[0] ?? w('reset'))
+      if (
+        sessionId !== workspaceSession.value.sessionId ||
+        directory !== workspacePath.value
+      )
+        return
+      if (typeof result.data?.workspaceRevision === 'number')
+        workspaceSession.value.workspaceRevision = result.data.workspaceRevision
+      requestHomeRunArtifactReset(directory)
+      invalidateWorkspaceResources('all')
+      void refresh()
+      return
+    }
+    await runAllFlow({
+      rerun: mode === 'restart' || journey.value.state === 'finished',
+      allowStaleResources: checks.value.some(({ id }) => id === 'stale'),
+    })
+  } catch (error) {
+    report(error)
+  } finally {
+    actionPending.value = false
+  }
+}
+function fixIssue(issue: PreRunIssue) {
+  dialog.value = null
+  if (issue.id === 'rtl' || issue.id === 'pdk' || issue.id === 'top')
+    showConfiguration.value = true
+  navigate(issue.targetTab)
+}
+function fix(hint: FailureAction) {
+  if (hint === 'resume') action('resume')
+  else if (hint === 'open_macros') navigate('layout')
+  else if (hint === 'open_logs')
+    navigate('logs', undefined, diagnosis.value?.step ?? undefined)
+  else {
+    if (hint === 'open_config') showConfiguration.value = true
+    navigate('params', undefined, diagnosis.value?.step ?? undefined)
+  }
+}
+async function openSource(location: NonNullable<FailureDiagnosis['location']>) {
+  const path = workspacePath.value
+  if (!path) return
+  navigate('params', undefined, diagnosis.value?.step ?? undefined)
+  const roots = [
+    ...new Set(
+      [path, manifest.value?.root_path].filter((root): root is string => Boolean(root)),
+    ),
+  ]
+  for (const root of roots) {
+    try {
+      const content = await readProjectTextFile(location.file, { projectPath: root })
+      if (workspacePath.value !== path) return
+      const start = Math.max(0, location.line - 7)
+      source.value = {
+        ...location,
+        content: content
+          .split('\n')
+          .slice(start, location.line + 5)
+          .map(
+            (line, index) =>
+              `${start + index + 1 === location.line ? '▶' : ' '} ${start + index + 1}  ${line}`,
+          )
+          .join('\n'),
+      }
+      return
+    } catch {
+      /* Try the owning project directory if the file is relative. */
     }
   }
+  if (workspacePath.value === path)
+    source.value = {
+      ...location,
+      content: label('Source file could not be opened.', '无法打开源文件。'),
+    }
+}
+function action(
+  id: 'run' | 'resume' | 'range' | 'fork' | 'viewer' | 'preflight' | 'refresh' | 'reset',
+) {
+  if (id === 'run') void check('run')
+  if (id === 'preflight') void check('inspect')
+  if (id === 'resume' && !busy.value) void executeCli(['--resume'])
+  if (id === 'range' && !busy.value) rangeOpen.value = true
+  if (id === 'reset' && !busy.value) dialog.value = 'reset'
+  if (id === 'fork' && !busy.value) void forkWorkspace()
+  if (id === 'viewer') void openLayout()
+  if (id === 'refresh') {
+    void session.refresh()
+    void readPreflight()
+    void refresh()
+  }
+}
+function runStep(action: StepRunAction) {
+  const step = selectedNode.value
+  if (!step || busy.value || !canRunStep.value) return
+  if (action === 'runOnly') void runFlow({ step: step.path })
+  else if (action === 'force') void executeCli(['--only', step.id, '--force'])
+  else void executeCli([action === 'runFrom' ? '--from' : '--to', step.id])
+}
+function runRange(from: string, to: string) {
+  rangeOpen.value = false
+  if (busy.value) return
+  const start = steps.value.findIndex(({ id }) => id === from)
+  if (start < 0 || steps.value.findIndex(({ id }) => id === to) < start) return
+  void executeCli(['--from', from, '--to', to])
+}
+function forkSelected() {
+  const step = selectedNode.value
+  const next = step && forkTargets.value.get(step.id)
+  if (step && next) void forkFromStep(step, next)
+}
+function openProjectHub() {
+  const project = manifest.value
+  void router.push({
+    path: '/workspace/projects',
+    query: {
+      projectRoot: project?.root_path,
+      workspacePath: workspacePath.value,
+      workspaceId: comparison.value?.workspaceId,
+    },
+  })
 }
 </script>
 
 <style scoped>
-.home-dashboard {
-  box-sizing: border-box;
-  display: grid;
-  gap: 8px;
-  grid-template-rows: minmax(min-content, 1fr) auto;
-  height: 100%;
+.workbench-v2 {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
-  min-width: 0;
+  height: 100%;
   overflow: auto;
-  padding: 8px;
-}
-
-.home-dashboard.has-stale {
-  grid-template-rows: auto minmax(min-content, 1fr) auto;
-}
-
-.home-dashboard-stale {
-  align-items: center;
-  background: var(--bg-secondary);
-  border: 1px solid var(--warning-color, #b7791f);
-  border-radius: 6px;
-  color: var(--text-primary);
-  display: flex;
-  font-size: 12px;
   gap: 8px;
+  padding: 8px;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.workspace-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-primary);
+  padding-block: 4px;
+}
+.workbench-body {
+  flex: 1 0 auto;
   min-width: 0;
-  padding: 7px 10px;
 }
-
-.dialog-empty {
-  color: var(--text-secondary);
-  font-size: 12px;
-  margin: 20px 0;
-  text-align: center;
-}
-
-.checklist-detail-list {
-  display: grid;
-  gap: 8px;
-}
-.checklist-detail-list section {
-  border-left: 3px solid var(--text-secondary);
-  padding: 8px 10px;
-}
-.checklist-detail-list section.is-pass {
-  border-left-color: var(--success-color);
-}
-.checklist-detail-list section.is-warning {
-  border-left-color: var(--warn-color);
-}
-.checklist-detail-list section.is-failed {
-  border-left-color: var(--danger-color);
-}
-.checklist-detail-list section > div {
-  align-items: baseline;
+.flow-body {
+  position: relative;
   display: flex;
-  gap: 8px;
-  justify-content: space-between;
+  min-height: 340px;
+  overflow: hidden;
 }
-.checklist-detail-list strong {
-  color: var(--text-primary);
-  font-size: 12px;
+.flow-body > :first-child {
+  flex: 1;
+  min-width: 0;
 }
-.checklist-detail-list span,
-.checklist-detail-list p,
-.checklist-detail-list code {
-  color: var(--text-secondary);
-  font-size: 12px;
+.flow-body > :deep(.drawer) {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: min(440px, 72%);
+  z-index: 1;
 }
-.checklist-detail-list p {
-  margin: 4px 0;
+.slide-enter-active,
+.slide-leave-active {
+  transition:
+    transform 170ms ease,
+    opacity 170ms ease;
 }
-.checklist-detail-list code {
-  overflow-wrap: anywhere;
+.slide-enter-from,
+.slide-leave-to {
+  transform: translateX(100%);
+  opacity: 0;
 }
-.checklist-reconciled {
-  font-style: italic;
+.full-logs :deep(.flow-log-panel:not(.is-collapsed)) {
+  height: max(45vh, 330px);
 }
-.checklist-evidence-toggle {
-  background: none;
-  border: none;
-  color: var(--primary-color, var(--text-secondary));
-  cursor: pointer;
-  font-size: 12px;
-  padding: 0;
-  text-decoration: underline;
+.full-logs :deep(.wb-log) {
+  max-height: 65vh;
 }
-.checklist-evidence-record {
-  background: var(--surface-ground, transparent);
-  border: 1px solid var(--surface-border, var(--text-secondary));
-  border-radius: 4px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  margin: 4px 0;
-  max-height: 240px;
-  overflow: auto;
-  padding: 8px;
-  white-space: pre-wrap;
+@media (prefers-reduced-motion: reduce) {
+  .slide-enter-active,
+  .slide-leave-active {
+    transition: none;
+  }
 }
 </style>

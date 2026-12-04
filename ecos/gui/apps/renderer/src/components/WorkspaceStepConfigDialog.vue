@@ -1,5 +1,5 @@
 <template>
-  <div class="workspace-step-config-dialog">
+  <div class="workspace-step-config-dialog" :class="{ 'is-inline': inline }">
     <aside class="workspace-step-config-nav" :aria-label="t('stepConfigFlowSteps')">
       <header class="workspace-step-config-heading">
         <span>{{ t('stepConfigFlowSteps') }}</span>
@@ -29,7 +29,7 @@
           type="button"
           :class="{ active: selectedStep === item.step }"
           :aria-pressed="selectedStep === item.step"
-          @click="selectStep(item.step)"
+          @click="selectFromList(item.step, item.persistedStepId)"
         >
           <i :class="item.icon" aria-hidden="true" />
           <span class="workspace-step-config-step">
@@ -72,6 +72,7 @@
     </aside>
 
     <section class="workspace-step-config-editor">
+      <slot name="toolbar" :session="session" :locked="locked || saving" />
       <StepConfigPanel
         v-if="selectedStep"
         :key="selectedStep"
@@ -138,6 +139,7 @@
     </section>
     <DownstreamInvalidationDialog
       v-if="preview"
+      :inline="inline"
       :preview="preview"
       :saving="saving"
       :disabled="locked"
@@ -166,8 +168,12 @@ import {
 } from './step-config/stepConfigSession'
 import { useStagedStepConfigSave } from './step-config/useStagedStepConfigSave'
 
-const props = defineProps<{ initialStep?: StepEnum; initialStepRequest?: number }>()
-const emit = defineEmits<{ close: [] }>()
+const props = defineProps<{
+  initialStep?: StepEnum
+  initialStepRequest?: number
+  inline?: boolean
+}>()
+const emit = defineEmits<{ close: []; select: [step: string] }>()
 const { t } = useI18n()
 const knowledgeCopy = useParameterKnowledgeCopy()
 const {
@@ -195,9 +201,9 @@ const {
   save,
   saveError,
   saving,
-} = useStagedStepConfigSave(session, dynamicFlowStages, flowProjectionAvailable, () =>
-  emit('close'),
-)
+} = useStagedStepConfigSave(session, dynamicFlowStages, flowProjectionAvailable, () => {
+  if (!props.inline) emit('close')
+})
 const pendingCount = computed(() =>
   [...pending.value.values()].reduce((total, changes) => total + changes.length, 0),
 )
@@ -277,6 +283,11 @@ watch([globalQuery, listedSteps], ([query, steps]) => {
   if (first) selectStep(first.step)
 })
 
+function selectFromList(step: StepEnum, persistedStepId?: string) {
+  selectStep(step)
+  emit('select', persistedStepId ?? step)
+}
+
 function selectStep(step: StepEnum) {
   selectedStep.value = step
   unavailableStep.value = undefined
@@ -314,7 +325,7 @@ async function confirmDiscardChanges(): Promise<boolean> {
 }
 
 async function discardAll() {
-  if (await confirmDiscardChanges()) {
+  if ((props.inline && !saving.value) || (await confirmDiscardChanges())) {
     session.discardAll()
     clearSaveError()
   }
@@ -324,6 +335,21 @@ defineExpose({ confirmDiscardChanges })
 </script>
 
 <style scoped>
+.workspace-step-config-dialog.is-inline {
+  height: auto;
+  min-height: 400px;
+}
+.is-inline .workspace-step-config-editor {
+  overflow: visible;
+}
+.is-inline .workspace-step-config-editor > :deep(.tech-card) {
+  flex-shrink: 0;
+}
+.is-inline > :deep(section.tech-card) {
+  flex: 0 1 32%;
+  overflow: auto;
+}
+
 .workspace-step-config-dialog {
   display: flex;
   height: 100%;

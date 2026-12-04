@@ -1,6 +1,10 @@
 <template>
-  <div v-if="modelValue" class="design-files-dialog-overlay" @click.self="handleCancel">
-    <div class="design-files-dialog">
+  <div
+    v-if="modelValue"
+    :class="inline ? 'design-files-inline' : 'design-files-dialog-overlay'"
+    @click.self="handleCancel"
+  >
+    <div :class="inline ? 'tech-card wb-card' : 'design-files-dialog'">
       <div class="design-files-dialog-header">
         <div>
           <h3 class="text-lg font-semibold text-(--text-primary)">
@@ -186,8 +190,11 @@
       </div>
     </div>
 
-    <div v-if="showRunResultsConfirm" class="design-files-confirm-overlay">
-      <div class="design-files-confirm-dialog">
+    <div
+      v-if="showRunResultsConfirm"
+      :class="inline ? 'tech-card wb-card' : 'design-files-confirm-overlay'"
+    >
+      <div :class="inline ? undefined : 'design-files-confirm-dialog'">
         <h4 class="text-base font-semibold text-(--text-primary)">
           Keep Current Run Results?
         </h4>
@@ -241,6 +248,7 @@ import DesignFileTransfer from './DesignFileTransfer.vue'
 
 const props = defineProps<{
   modelValue: boolean
+  inline?: boolean
 }>()
 
 const emit = defineEmits<{

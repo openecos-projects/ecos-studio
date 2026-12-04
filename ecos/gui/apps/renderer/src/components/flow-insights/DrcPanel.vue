@@ -98,7 +98,7 @@
               <i class="ri-focus-3-line" aria-hidden="true" />
             </button>
             <button
-              v-if="type.total > 0"
+              v-if="!inline && type.total > 0"
               type="button"
               class="drc-type-focus"
               :title="t('askAgent')"
@@ -171,6 +171,7 @@ import type { DrcLayerTypeMatrix, DrcRelatedMetrics } from './flowInsightsData'
 import { buildDrcRelatedMetrics } from './flowInsightsData'
 
 const props = defineProps<{
+  inline?: boolean
   model: DrcLayerTypeMatrix | null
   workspacePath?: string
   related?: DrcRelatedMetrics | null

@@ -23,6 +23,7 @@
           type="button"
           :title="t('flowLogOpen')"
           :aria-label="t('flowLogOpen')"
+          v-if="!inline"
           :disabled="!selectedSegment"
           @click="dialogVisible = true"
         >
@@ -88,6 +89,7 @@
   </section>
 
   <Dialog
+    v-if="!inline"
     v-model:visible="dialogVisible"
     class="flow-log-dialog"
     modal
@@ -171,6 +173,7 @@ const props = defineProps<
   FlowLogViewProps & {
     selectedNode: FlowStatusNode | null
     selectedNodePinned?: boolean
+    inline?: boolean
   }
 >()
 
