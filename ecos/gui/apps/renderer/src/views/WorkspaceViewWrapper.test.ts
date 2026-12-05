@@ -6,6 +6,8 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import WorkspaceViewWrapper from './WorkspaceViewWrapper.vue'
 import QuickStartProgressCard from '@/components/QuickStartProgressCard.vue'
 import { useAgentShellStore } from '@/stores/agentShellStore'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,7 +20,7 @@ import {
 } from '@/components/frontendSourceDraftStore'
 import { useWorkspaceLifecycle } from '@/composables/useWorkspaceLifecycle'
 
-const project = ref<{ path: string; designTool: 'frontend' } | null>(null)
+const project = ref<{ path: string; designTool: 'frontend' | 'backend' } | null>(null)
 vi.mock('@/composables/useWorkspace', () => {
   return {
     useWorkspace: () => ({
@@ -43,14 +45,48 @@ describe('WorkspaceViewWrapper Agent capture', () => {
   })
 })
 
-describe('WorkspaceViewWrapper project management layout', () => {
-  it('hides the flow left sidebar on the workspace project management route', () => {
-    expect(source).toContain("route.path !== '/workspace/projects'")
-    expect(source).toContain(
-      'v-if="showLeftSidebar && currentProject?.designTool === \'frontend\'"',
-    )
-    expect(source).toContain('v-else-if="showLeftSidebar"')
+it('shows the sidebar only in frontend workspaces outside project management', async () => {
+  const emptyView = { template: '<div />' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {
+        path: '/workspace',
+        component: WorkspaceViewWrapper,
+        children: [
+          { path: 'home', component: emptyView },
+          { path: 'projects', component: emptyView },
+        ],
+      },
+    ],
   })
+  await router.push('/workspace/home')
+  project.value = { path: '/work/frontend', designTool: 'frontend' }
+  const pinia = createPinia()
+  vi.spyOn(useBackendWorkspaceSession(pinia), 'start').mockResolvedValue(undefined)
+  vi.spyOn(useBackgroundOperationStore(pinia), 'refresh').mockResolvedValue(undefined)
+  const wrapper = mount(
+    { template: '<router-view />' },
+    {
+      global: {
+        plugins: [pinia, router],
+        stubs: { FrontendLeftSidebar: true, LeftSidebar: true },
+      },
+    },
+  )
+  try {
+    expect(wrapper.find('frontend-left-sidebar-stub').exists()).toBe(true)
+    await router.push('/workspace/projects')
+    expect(wrapper.find('frontend-left-sidebar-stub').exists()).toBe(false)
+    await router.push('/workspace/home')
+    project.value = { path: '/work/backend', designTool: 'backend' }
+    await nextTick()
+    expect(wrapper.find('frontend-left-sidebar-stub').exists()).toBe(false)
+    expect(wrapper.find('left-sidebar-stub').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+    project.value = null
+  }
 })
 
 describe('WorkspaceViewWrapper runtime projection lifecycle', () => {
@@ -79,7 +115,7 @@ it('opens the workspace Agent for the Quick Start owner on the first mount only'
   await router.push('/workspace/home')
   const mountView = () =>
     mount(WorkspaceViewWrapper, {
-      global: { plugins: [pinia, router], stubs: { LeftSidebar: true } },
+      global: { plugins: [pinia, router] },
     })
   const handoff = mountView()
   await handoff.vm.$nextTick()
@@ -128,7 +164,7 @@ it('retains source drafts across frontend routes and releases them on workspace 
     {
       global: {
         plugins: [createPinia(), router],
-        stubs: { FrontendLeftSidebar: true, LeftSidebar: true },
+        stubs: { FrontendLeftSidebar: true },
       },
     },
   )

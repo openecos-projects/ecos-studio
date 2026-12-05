@@ -213,6 +213,10 @@ describe('workspace flow diagram', () => {
     expect(
       wrapper.findAll('.flow-lane').map((lane) => lane.attributes('data-lane')),
     ).toEqual(['floorplan', 'implementation', 'verification'])
+    const toolbar = wrapper.get('.flow-header')
+    expect(toolbar.find('.run-control').exists()).toBe(true)
+    expect(toolbar.find('.replay-control').exists()).toBe(true)
+    expect(toolbar.findAll('button').map((button) => button.text())).toContain('Config')
     await wrapper.get('[aria-label="Zoom to 100%"]').trigger('click')
     expect(wrapper.get('output').text()).toBe('100%')
     await wrapper.get('[aria-label="Zoom out"]').trigger('click')
@@ -233,6 +237,19 @@ describe('workspace flow diagram', () => {
       .find((button) => button.text() === 'Live Log')!
       .trigger('click')
     expect(wrapper.emitted('toggle-log')).toEqual([[]])
+    wrapper.unmount()
+  })
+
+  it('keeps only zoom and fit controls in the minimal toolbar', async () => {
+    const wrapper = render()
+    await wrapper.setProps({ minimalToolbar: true })
+    const toolbar = wrapper.get('.flow-header')
+    expect(toolbar.find('h2').exists()).toBe(false)
+    expect(
+      toolbar.findAll('button').map((button) => button.attributes('aria-label')),
+    ).toEqual(['Zoom out', 'Zoom to 100%', 'Zoom in', 'Fit flow diagram'])
+    await toolbar.get('input[type="range"]').setValue('0.8')
+    expect(toolbar.get('output').text()).toBe('80%')
     wrapper.unmount()
   })
 

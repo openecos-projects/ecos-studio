@@ -1,8 +1,10 @@
 <template>
-  <header class="flow-header">
-    <h2><i class="ri-node-tree" aria-hidden="true" /> {{ t('flowWorkbenchTitle') }}</h2>
+  <header class="flow-header" :class="{ 'is-minimal': minimalToolbar }">
+    <h2 v-if="!minimalToolbar">
+      <i class="ri-node-tree" aria-hidden="true" /> {{ t('flowWorkbenchTitle') }}
+    </h2>
     <label
-      >{{ t('flowZoom') }}
+      ><span v-if="!minimalToolbar">{{ t('flowZoom') }}</span>
       <input
         type="range"
         :value="zoom"
@@ -39,8 +41,8 @@
     >
       +
     </button>
-    <FlowRunControl />
-    <ReplayControl />
+    <FlowRunControl v-if="!minimalToolbar" />
+    <ReplayControl v-if="!minimalToolbar" />
     <button
       type="button"
       class="flow-fit"
@@ -50,10 +52,16 @@
     >
       <i class="ri-aspect-ratio-line" aria-hidden="true" />
     </button>
-    <button class="flow-tool" type="button" @click="openStepConfigDialog()">
+    <button
+      v-if="!minimalToolbar"
+      class="flow-tool"
+      type="button"
+      @click="openStepConfigDialog()"
+    >
       {{ t('flowConfig') }}
     </button>
     <button
+      v-if="!minimalToolbar"
       class="flow-tool"
       type="button"
       :aria-pressed="Boolean(liveLogOpen)"
@@ -72,7 +80,15 @@ import ReplayControl from '@/components/workbench/ReplayControl.vue'
 
 import { FLOW_ZOOM } from './useCenteredFlowViewport'
 
-defineProps<{ zoom: number; minimumZoom: number; liveLogOpen?: boolean }>()
+withDefaults(
+  defineProps<{
+    zoom: number
+    minimumZoom: number
+    liveLogOpen?: boolean
+    minimalToolbar?: boolean
+  }>(),
+  { minimalToolbar: false },
+)
 defineEmits<{ zoom: [value: number]; fit: []; 'toggle-log': [] }>()
 const { t } = useI18n()
 </script>
@@ -100,6 +116,10 @@ const { t } = useI18n()
   border-bottom: 1px solid var(--border-color);
   padding: 5px 9px;
   min-height: 33px;
+}
+.flow-header.is-minimal {
+  justify-content: flex-end;
+  padding-block: 3px;
 }
 h2 {
   font-size: 12px;
