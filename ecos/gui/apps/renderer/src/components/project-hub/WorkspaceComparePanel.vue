@@ -144,7 +144,9 @@ watch(chart, (target, _old, onCleanup) => {
         textStyle: { color: css.getPropertyValue('--text-secondary').trim() },
       },
       radar: {
-        radius: '64%',
+        center: ['50%', '43%'],
+        radius: '56%',
+        axisNameGap: 8,
         axisName: { color: css.getPropertyValue('--text-secondary').trim() },
         axisLine: { lineStyle: { color: css.getPropertyValue('--border-color').trim() } },
         splitLine: {

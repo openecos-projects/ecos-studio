@@ -96,3 +96,17 @@ it('builds a matched-axis radar and drops unavailable scores', () => {
     },
   ])
 })
+
+it('anchors the legend at the bottom and raises the radar to leave room for axis labels', () => {
+  const option = buildQorRadarOption(
+    { timing: 90, power: 80, area: 85 },
+    { timing: 70, power: 82, area: 90 },
+    true,
+  )
+  expect(option.legend).toMatchObject({ bottom: 0 })
+  expect(option.radar).toMatchObject({
+    center: ['50%', '42%'],
+    radius: '54%',
+    axisNameGap: 8,
+  })
+})

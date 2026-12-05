@@ -38,7 +38,13 @@ export function useWorkbenchProject(options: {
     activeEntry.value
       ? entries.value.map((entry) => ({
           id: entry.workspace_id,
-          name: entry.name || entry.workspace_id,
+          name: [
+            entry.workspace_id,
+            options.manifest.value?.name,
+            options.manifest.value?.design_name,
+          ].includes(entry.name)
+            ? undefined
+            : entry.name,
           baseline: entry.workspace_id === options.baselineId.value,
           locked: Boolean(
             options.metadata.value?.workspaceAnnotations[entry.workspace_id]?.pinned,

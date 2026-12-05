@@ -2,6 +2,8 @@
 import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+import { useI18n } from '@/i18n'
 import PreRunPreflightDialog from './PreRunPreflightDialog.vue'
 import RuleLayerMatrix from './RuleLayerMatrix.vue'
 import RunRangeDialog from './RunRangeDialog.vue'
@@ -22,6 +24,9 @@ const stubs = {
 }
 
 it('puts the sibling selector in the title row and shows baseline and lock markers', async () => {
+  const { locale, setLocale } = useI18n()
+  const originalLocale = locale.value
+  setLocale('en')
   const wrapper = mount(WorkspaceWorkbenchHeader, {
     props: {
       name: 'Experiment',
@@ -40,19 +45,21 @@ it('puts the sibling selector in the title row and shows baseline and lock marke
   })
   try {
     const selector = wrapper.get('.identity select')
-    expect(selector.get('[value="base"]').text()).toBe(
-      'Baseline run ★ Baseline 🔒 Locked',
-    )
+    expect(selector.get('[value="base"]').text()).toBe('base · Baseline run ★ [Locked]')
     await selector.setValue('base')
     expect(wrapper.emitted('switchWorkspace')).toEqual([['base']])
     await wrapper.get('[title="Inspect clock & SDC timing constraint"]').trigger('click')
     expect(wrapper.emitted('tune')).toEqual([[]])
+    setLocale('zh-CN')
+    await nextTick()
+    expect(selector.get('[value="base"]').text()).toBe('base · Baseline run ★ [锁定]')
     await wrapper.setProps({
       workspaces: [{ id: 'exp', name: 'Experiment', baseline: false, locked: false }],
     })
     expect(wrapper.find('select').exists()).toBe(false)
   } finally {
     wrapper.unmount()
+    setLocale(originalLocale)
   }
 })
 

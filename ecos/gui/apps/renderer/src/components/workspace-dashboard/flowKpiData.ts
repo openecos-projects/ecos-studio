@@ -47,6 +47,45 @@ const areaMetrics = [
 ]
 const areaUnit = /^(?:[µμu]m(?:²|\^?2))$/i
 
+function findFlowArea(
+  trends: FlowKpiInput['trends'],
+  qor: FlowKpiInput['qor'],
+  metrics: string[],
+  accepts: (value: number | null | undefined) => boolean,
+) {
+  const trendArea = metrics
+    .map((id) =>
+      trends?.rows
+        .find((row) => row.id === id && areaUnit.test(row.unit))
+        ?.values.slice()
+        .reverse()
+        .find(accepts),
+    )
+    .find(accepts)
+  const qorArea = qor?.metrics
+    .slice()
+    .reverse()
+    .find(
+      (metric) =>
+        metrics.includes(metric.metricName) &&
+        areaUnit.test(metric.unit ?? '') &&
+        accepts(metric.currentValue),
+    )?.currentValue
+  return trendArea ?? qorArea
+}
+
+export function resolveFlowDieArea(
+  trends: FlowKpiInput['trends'],
+  qor: FlowKpiInput['qor'],
+) {
+  return findFlowArea(
+    trends,
+    qor,
+    ['die_area', 'die_area_um2'],
+    (value) => finite(value) && value > 0,
+  )
+}
+
 export function buildFlowKpis({
   qor,
   checklist,
@@ -59,25 +98,7 @@ export function buildFlowKpis({
   const hold = sta?.worstHold?.wns
   const violations = drc?.totalCount
   const mismatches = lvs?.violationCount
-  const trendArea = areaMetrics
-    .map((id) =>
-      trends?.rows
-        .find((row) => row.id === id && areaUnit.test(row.unit))
-        ?.values.slice()
-        .reverse()
-        .find(finite),
-    )
-    .find(finite)
-  const qorArea = qor?.metrics
-    .slice()
-    .reverse()
-    .find(
-      (metric) =>
-        areaMetrics.includes(metric.metricName) &&
-        areaUnit.test(metric.unit ?? '') &&
-        finite(metric.currentValue),
-    )?.currentValue
-  const area = trendArea ?? qorArea
+  const area = findFlowArea(trends, qor, areaMetrics, finite)
   const hasDrcViolations = finite(violations) && violations > 0
   const hasLvsMismatches = finite(mismatches) && mismatches > 0
 

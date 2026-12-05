@@ -132,7 +132,7 @@ async function scanSources(
           if (!options.snapshot || prefix || snapshotDirectories.includes(entry.name)) {
             await scanSources(root, scan, path, options)
           }
-        } else if (entry.isFile()) {
+        } else if (entry.isFile() && !entry.name.toLowerCase().endsWith('.lock')) {
           await verify()
           const info = await lstat(join(directory, entry.name))
           if (!info.isFile()) continue

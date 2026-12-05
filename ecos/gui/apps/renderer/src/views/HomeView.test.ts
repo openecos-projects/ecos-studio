@@ -13,6 +13,7 @@ import type {
 } from '@ecos-studio/shared'
 import { resetSharedFlowLogWorkspaceState } from '@/composables/useBackendFlowLogs'
 import BackendLiveLogDock from '@/components/workbench/BackendLiveLogDock.vue'
+import type { DbTrendModel } from '@/components/flow-insights/flowInsightsData'
 import HomeView from './HomeView.vue'
 import { studioMetaApi } from '@/api/studioMeta'
 import { createEmptyStudioMeta } from '@ecos-studio/shared'
@@ -27,6 +28,8 @@ const running = ref(false)
 const manifest = ref<ProjectManifest | null>(null)
 const mutate = vi.fn()
 const readConstraint = vi.fn()
+const listSources = vi.fn()
+const readSource = vi.fn()
 const desktop = {
   projectManagement: {
     discoverProject: async () => manifest.value,
@@ -34,6 +37,7 @@ const desktop = {
   },
   projectManifest: { mutate },
   workspace: { readOptionalProjectTextFile: readConstraint },
+  studioSources: { listFiles: listSources, readFile: readSource },
   runtime: { workspace: { stepOutputs: async () => ({ sdc: null }) } },
 }
 const events = ref<DesignRuntimeEvent[]>([])
@@ -41,6 +45,7 @@ const resolution = ref<{ projectRoot: string } | null>(null)
 const overview = ref<Partial<WorkspaceOverviewCore>>()
 const projectedSteps = ref<FlowStepSummary[]>([])
 const sta = ref<{ worstSetup: { wns: number }; corners: [] } | null>(null)
+const dbTrends = ref<DbTrendModel | null>(null)
 vi.mock('@/utils/projectManifestRegistration', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/projectManifestRegistration')>()),
   resolveProjectRouteContextForWorkspace: async () => resolution.value,
@@ -88,7 +93,7 @@ vi.mock('@/composables/useBackendFlowStages', () => ({
 vi.mock('@/composables/useFlowInsights', () => ({
   useFlowInsights: () => ({
     stepResources: ref(null),
-    dbTrends: ref(null),
+    dbTrends,
     instanceComposition: ref(null),
     drc: ref(null),
     drcRelated: ref(null),
@@ -129,11 +134,14 @@ beforeEach(() => {
   refresh.mockReset()
   mutate.mockReset()
   readConstraint.mockReset().mockResolvedValue(null)
+  listSources.mockReset().mockResolvedValue({ files: [], truncated: false })
+  readSource.mockReset()
   events.value = []
   resolution.value = null
   overview.value = undefined
   projectedSteps.value = []
   sta.value = null
+  dbTrends.value = null
   vi.mocked(studioMetaApi.read).mockReset()
   vi.mocked(studioMetaApi.update).mockReset()
 })
@@ -318,7 +326,12 @@ function managedProject() {
 }
 
 it('switches to a registered sibling directly and keeps the project route context', async () => {
-  managedProject()
+  const project = managedProject()
+  project.workspaces[1]!.name = project.design_name
+  vi.mocked(studioMetaApi.read).mockResolvedValue({
+    ...createEmptyStudioMeta(),
+    workspaceAnnotations: { ws_0002: { tags: [], note: '', pinned: true } },
+  })
   openProject.mockImplementation(async (target, options) => {
     expect(options.shouldActivate()).toBe(true)
     currentProject.value = target
@@ -328,10 +341,19 @@ it('switches to a registered sibling directly and keeps the project route contex
     '?keep=1&tab=flow&step=CTS&workspaceId=ws_0001',
   )
   try {
+    expect(wrapper.get('.workspace-switcher option[value="ws_0001"]').text()).toBe(
+      'ws_0001 · Experiment',
+    )
+    expect(wrapper.get('.workspace-switcher option[value="ws_0002"]').text()).toBe(
+      'ws_0002 ★ [Locked]',
+    )
     await wrapper.get('.workspace-switcher').setValue('ws_0002')
     await flushPromises()
     expect(openProject).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'Control', path: '/projects/demo/ws_0002' }),
+      expect.objectContaining({
+        name: project.design_name,
+        path: '/projects/demo/ws_0002',
+      }),
       expect.objectContaining({
         designTool: 'backend',
         projectContext: { projectRoot, projectName: 'Demo' },
@@ -348,6 +370,48 @@ it('switches to a registered sibling directly and keeps the project route contex
     wrapper.unmount()
   }
 })
+
+it.each([
+  [3237, null, 'Pass', '3237.0 µm²'],
+  [0, 3237, 'Pass', '3237.0 µm²'],
+  [0, 0, 'Pending', '—'],
+] as const)(
+  'scores the same die area shown in the ribbon (%s overview, %s flow)',
+  async (configuredArea, trendArea, status, shownArea) => {
+    managedProject()
+    const configuration = overview.value?.configuration
+    if (configuration?.status !== 'ready') throw new Error('Expected ready configuration')
+    configuration.data.dieArea = configuredArea
+    configuration.data.coreUtilization = 0.4
+    dbTrends.value = {
+      steps: [],
+      rows: [
+        {
+          id: 'die_area',
+          label: 'Die Area',
+          group: 'Area',
+          unit: 'um^2',
+          polarity: 'lower_is_better',
+          values: [trendArea],
+          deltas: [],
+          deltaStates: [],
+        },
+      ],
+    }
+    vi.mocked(studioMetaApi.read).mockResolvedValue({
+      ...createEmptyStudioMeta(),
+      specTargets: { maxDieAreaUm2: 20000 },
+    })
+    const { wrapper } = await render()
+    try {
+      expect(wrapper.get('.spec-target').text()).toBe('Area ≤ 20000 µm²')
+      expect(wrapper.get('.spec-dot').attributes('aria-label')).toBe(status)
+      expect(wrapper.text()).toContain(`Die Area / Util${shownArea} / 40.0%`)
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
 
 it.each(['sources', 'params', 'sweep'] as const)(
   'opens the clock inspector and takes the %s action',
@@ -403,6 +467,38 @@ it.each(['sources', 'params', 'sweep'] as const)(
     }
   },
 )
+
+it.each([
+  ['design.sdc', ['timing_constraints_template.tcl', 'alternate.sdc', 'design.sdc']],
+  ['alternate.sdc', ['timing_constraints_template.tcl', 'alternate.sdc']],
+  [
+    'timing_constraints_template.tcl',
+    ['physical.xdc', 'timing_constraints_template.tcl'],
+  ],
+  ['physical.xdc', ['physical.xdc']],
+] as const)('opens the preferred project timing source %s', async (file, files) => {
+  managedProject().base_design.sdc = ''
+  listSources.mockResolvedValue({
+    files: files.map((name) => ({ name, relativePath: name, category: 'constraints' })),
+    truncated: false,
+  })
+  readSource.mockResolvedValue({ content: 'create_clock -period 10 [get_ports clk]' })
+  const { wrapper, router } = await render()
+  try {
+    await wrapper.get('[title="Inspect clock & SDC timing constraint"]').trigger('click')
+    await flushPromises()
+    expect(listSources).toHaveBeenCalledExactlyOnceWith(projectRoot)
+    expect(readSource).toHaveBeenCalledExactlyOnceWith(projectRoot, file)
+    const dialog = wrapper.get('[aria-label="Clock & SDC Quick Inspector"]')
+    expect(dialog.get('code').text()).toBe(file)
+    expect(dialog.text()).toContain('10 ns · 100 MHz')
+    await dialog.get('.wb-primary').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toMatchObject({ hubTab: 'sources', file })
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it('sets the passing workspace as the project baseline in one click', async () => {
   const project = managedProject()

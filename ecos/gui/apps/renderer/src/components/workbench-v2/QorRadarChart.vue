@@ -52,6 +52,6 @@ watch(
 <style scoped>
 .qor-radar {
   min-width: 0;
-  height: 250px;
+  height: 276px;
 }
 </style>
