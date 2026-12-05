@@ -441,17 +441,17 @@ it.each(['sources', 'params', 'sweep'] as const)(
   'opens the clock inspector and takes the %s action',
   async (action) => {
     managedProject()
-    readConstraint.mockImplementation(async (path) =>
-      path.endsWith('/constraints/design.sdc')
-        ? 'create_clock -period 12.5 [get_ports clk]'
-        : null,
-    )
+    readSource.mockResolvedValue({ content: 'create_clock -period 12.5 [get_ports clk]' })
     const { wrapper, router } = await render()
     try {
       await wrapper
         .get('[title="Inspect clock & SDC timing constraint"]')
         .trigger('click')
       await flushPromises()
+      expect(readSource).toHaveBeenCalledExactlyOnceWith(
+        projectRoot,
+        'constraints/design.sdc',
+      )
       const dialog = wrapper.get('[aria-label="Clock & SDC Quick Inspector"]')
       expect(dialog.text()).toContain('12.5 ns · 80 MHz')
       const name = {
