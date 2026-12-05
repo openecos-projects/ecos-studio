@@ -24,6 +24,10 @@ export function getOptionalDesktopApi(): DesktopApi | null {
   return getGlobalWindow()?.ecosDesktop ?? null
 }
 
+export function getOptionalStudioSourcesApi(): DesktopApi['studioSources'] {
+  return getOptionalDesktopApi()?.studioSources
+}
+
 export function getDesktopApi(): DesktopApi {
   const desktopApi = getOptionalDesktopApi()
 

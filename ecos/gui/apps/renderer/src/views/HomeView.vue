@@ -159,7 +159,11 @@
           v-else-if="tab === 'logs'"
           :step="stepId"
           :steps="logSteps"
-          :log-view="selectedLogView"
+          :flow-steps="steps.map(({ label }) => label)"
+          :log-view="flowLogView"
+          :project-root="projectRoot"
+          :baseline-workspace-id="baselineId"
+          :baseline-workspace-path="baselineWorkspacePath"
           :selected-run="selectedRun"
           :history-log="historyLog"
           :log-loading="logLoading"
@@ -565,7 +569,6 @@ watch(
 
 const {
   flowLogView,
-  selectedLogView,
   logSteps,
   logText,
   logTail,
@@ -630,6 +633,12 @@ const baselineId = computed(
     manifest.value?.qor_baseline?.workspace_id ??
     comparison.value?.baselineWorkspaceId ??
     overview.value?.identity.baselineWorkspaceId,
+)
+const baselineWorkspacePath = computed(
+  () =>
+    manifest.value?.workspaces.find(
+      ({ workspace_id }) => workspace_id === baselineId.value,
+    )?.workspace_path,
 )
 const projectRoot = computed(
   () => projectContext.value?.projectRoot ?? manifest.value?.root_path,

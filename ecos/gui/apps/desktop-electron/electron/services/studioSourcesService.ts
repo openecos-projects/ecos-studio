@@ -1,6 +1,8 @@
+import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { lstat, open, opendir, rename, unlink } from 'node:fs/promises'
 import { basename, extname, join, posix, resolve } from 'node:path'
+import { sameProjectManifestFlowStep } from '@ecos-studio/shared'
 import type {
   ProjectSourceFileEntry,
   ProjectSourceSearchHit,
@@ -19,6 +21,14 @@ import {
   workspaceRelativePath,
 } from './studioSourcesJail'
 
+import { isWorkspaceStepDirectory } from './workspaceStepDirectory'
+import { workspaceStepDirectoryName } from './workspaceResourceService'
+
+type StepLogRequest = Parameters<StudioSourcesApi['readWorkspaceStepLog']>[0]
+type StepLogResult = Awaited<ReturnType<StudioSourcesApi['readWorkspaceStepLog']>>
+
+const MAX_STEP_LOG_BYTES = 256 * 1024
+const MAX_FLOW_JSON_BYTES = 4 * 1024 * 1024
 const MAX_FILES = 500
 const MAX_ENTRIES = 8000
 const MAX_TEXT_BYTES = 2 * 1024 * 1024
@@ -188,6 +198,124 @@ async function readProjectSource(
   )
 }
 
+function stepLogName(input: unknown): input is string {
+  return isWorkspaceStepDirectory(input) && sourcePath(input) === input
+}
+
+function sameStepName(left: string, right: string) {
+  return (
+    left.toLowerCase() === right.toLowerCase() || sameProjectManifestFlowStep(left, right)
+  )
+}
+
+async function stepLogCandidates(workspace: string, stepName: string, tool?: string) {
+  const paths = new Set<string>()
+  function addDirectory(directory: string, name: string, stepTool?: string) {
+    const stem =
+      stepTool?.toLowerCase() === 'sizer' ? name.toLowerCase().replace(/\s+/g, '_') : name
+    for (const file of [`${stem}.log`, `${stem}.txt`, 'log.txt', 'step.log']) {
+      paths.add(`${directory}/log/${file}`)
+      paths.add(`${directory}/${file}`)
+    }
+  }
+
+  try {
+    const flow = await withSourceDirectory(join(workspace, 'home'), (directory, verify) =>
+      readSourceText(join(directory, 'flow.json'), MAX_FLOW_JSON_BYTES, verify),
+    )
+    const data = JSON.parse(flow.content) as { steps?: unknown[] } | null
+    if (Array.isArray(data?.steps)) {
+      const steps = data.steps.flatMap((value) => {
+        if (!value || typeof value !== 'object') return []
+        const {
+          name,
+          directory,
+          tool: persistedTool,
+        } = value as {
+          name?: unknown
+          directory?: unknown
+          tool?: unknown
+        }
+        if (!stepLogName(name) || !sameStepName(name, stepName)) return []
+        const stepTool = stepLogName(persistedTool) ? persistedTool : 'unknown'
+        const folder = directory ?? workspaceStepDirectoryName(name, stepTool)
+        if (!stepLogName(folder)) throw new Error('Invalid workspace step directory')
+        const priority =
+          Number(name.toLowerCase() === stepName.toLowerCase()) * 2 +
+          Number(stepTool.toLowerCase() === tool?.toLowerCase())
+        return [{ folder, name, stepTool, priority }]
+      })
+      for (const { folder, name, stepTool } of steps.sort(
+        (a, b) => b.priority - a.priority,
+      ))
+        addDirectory(folder, name, stepTool)
+    }
+  } catch (error) {
+    if (!missing(error)) throw error
+  }
+
+  if (tool) addDirectory(workspaceStepDirectoryName(stepName, tool), stepName, tool)
+  addDirectory(stepName, stepName)
+  for (const extension of ['log', 'txt']) {
+    paths.add(`log/${stepName}.${extension}`)
+    paths.add(`${stepName}.${extension}`)
+  }
+  return paths
+}
+
+async function readStepLogTail(
+  path: string,
+  fileName: string,
+  verify: () => Promise<void>,
+): Promise<StepLogResult> {
+  const initial = await lstat(path)
+  if (!initial.isFile()) throw new Error('Expected a regular workspace step log')
+  const handle = await open(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  )
+  try {
+    const stat = await handle.stat()
+    await verify()
+    const current = await lstat(path)
+    if (
+      !stat.isFile() ||
+      !current.isFile() ||
+      initial.dev !== stat.dev ||
+      initial.ino !== stat.ino ||
+      current.dev !== stat.dev ||
+      current.ino !== stat.ino
+    ) {
+      throw new Error('Workspace step log changed while opening')
+    }
+    const offset = Math.max(0, stat.size - MAX_STEP_LOG_BYTES)
+    const buffer = Buffer.alloc(stat.size - offset)
+    let length = 0
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        length,
+        buffer.length - length,
+        offset + length,
+      )
+      if (!bytesRead) break
+      length += bytesRead
+    }
+    await verify()
+    // A byte-bounded tail can begin in the middle of a UTF-8 character.
+    let start = 0
+    if (offset > 0) {
+      while (start < Math.min(3, length) && (buffer[start] & 0xc0) === 0x80) start++
+    }
+    const bytes = buffer.subarray(start, length)
+    if (bytes.includes(0)) throw new Error('Workspace step log must be UTF-8 text')
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return { found: true, fileName, content, truncated: offset > 0 }
+  } finally {
+    await handle.close()
+  }
+}
+
 export class StudioSourcesService implements StudioSourcesApi {
   constructor(private readonly requireManifest = false) {}
 
@@ -345,6 +473,35 @@ export class StudioSourcesService implements StudioSourcesApi {
       }
     }
     return { hits, truncated }
+  }
+
+  async readWorkspaceStepLog(request: unknown): Promise<StepLogResult> {
+    if (!request || typeof request !== 'object')
+      throw new Error('Invalid step log request')
+    const { projectRoot, workspacePath, stepName, tool } =
+      request as Partial<StepLogRequest>
+    const { root } = await this.scope(projectRoot)
+    const workspace = resolve(
+      root,
+      workspaceRelativePath(root, workspacePath, projectRoot),
+    )
+    if (!stepLogName(stepName) || (tool !== undefined && !stepLogName(tool)))
+      throw new Error('Invalid workspace step name or tool')
+
+    for (const candidate of await stepLogCandidates(workspace, stepName, tool)) {
+      const relativePath = sourcePath(candidate)
+      const fileName = posix.basename(relativePath)
+      try {
+        return await withSourceDirectory(
+          join(workspace, posix.dirname(relativePath)),
+          (directory, verify) =>
+            readStepLogTail(join(directory, fileName), fileName, verify),
+        )
+      } catch (error) {
+        if (!missing(error)) throw error
+      }
+    }
+    return { found: false, content: '', truncated: false }
   }
 
   async diffWorkspace(projectRoot: unknown, workspacePath: unknown) {

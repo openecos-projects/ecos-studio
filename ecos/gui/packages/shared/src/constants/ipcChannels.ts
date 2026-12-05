@@ -34,6 +34,7 @@ export const desktopApiIpcChannels = {
   studioSourcesWriteFile: 'studio-sources:write-file',
   studioSourcesSearchFiles: 'studio-sources:search-files',
   studioSourcesDiffWorkspace: 'studio-sources:diff-workspace',
+  studioSourcesReadWorkspaceStepLog: 'studio-sources:read-workspace-step-log',
   studioMetaRead: 'studio-meta:read',
   studioMetaUpdate: 'studio-meta:update',
   projectManifestMutate: 'project-manifest:mutate',

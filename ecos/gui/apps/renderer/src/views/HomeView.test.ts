@@ -17,6 +17,7 @@ import BackendLiveLogDock from '@/components/workbench/BackendLiveLogDock.vue'
 import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
 import type { DbTrendModel } from '@/components/flow-insights/flowInsightsData'
 import HomeView from './HomeView.vue'
+import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
 import { studioMetaApi } from '@/api/studioMeta'
 import { createEmptyStudioMeta } from '@ecos-studio/shared'
 
@@ -518,6 +519,22 @@ it.each([
     await dialog.get('.wb-primary').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({ hubTab: 'sources', file })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('passes the project root and registered baseline workspace to Live Logs', async () => {
+  managedProject()
+  const { wrapper } = await render('?tab=logs')
+  try {
+    await vi.waitFor(() => {
+      expect(wrapper.getComponent(WorkbenchLogsTab).props()).toMatchObject({
+        projectRoot,
+        baselineWorkspaceId: 'ws_0002',
+        baselineWorkspacePath: projectRoot + '/ws_0002',
+      })
+    })
   } finally {
     wrapper.unmount()
   }

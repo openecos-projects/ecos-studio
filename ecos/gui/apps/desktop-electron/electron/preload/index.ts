@@ -187,6 +187,8 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.studioStorageOpenInFolder, path),
   },
   studioSources: {
+    readWorkspaceStepLog: (request) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesReadWorkspaceStepLog, request),
     listFiles: (root) =>
       invokeDesktop(desktopApiIpcChannels.studioSourcesListFiles, root),
     readFile: (root, path) =>

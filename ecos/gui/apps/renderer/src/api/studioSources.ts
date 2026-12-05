@@ -1,7 +1,8 @@
 import type { StudioSourcesApi } from '@ecos-studio/shared'
+import { getOptionalStudioSourcesApi } from '@/platform/desktop'
 
 function bridge(): StudioSourcesApi {
-  const api = globalThis.window?.ecosDesktop?.studioSources
+  const api = getOptionalStudioSourcesApi()
   if (!api) throw new Error('Project source editing requires ECOS Studio desktop.')
   return api
 }
@@ -18,6 +19,9 @@ export const studioSourcesApi: StudioSourcesApi = {
   },
   async searchFiles(root, query) {
     return bridge().searchFiles(root, query)
+  },
+  async readWorkspaceStepLog(request) {
+    return bridge().readWorkspaceStepLog(request)
   },
   async diffWorkspace(root, workspace) {
     return bridge().diffWorkspace(root, workspace)

@@ -99,6 +99,110 @@ describe('StudioSourcesService', () => {
     })
   })
 
+  function logRequest(stepName = 'STA', workspacePath = join(root, 'baseline')) {
+    return { projectRoot: root, workspacePath, stepName }
+  }
+
+  it('reads the baseline flow step directory and canonical log filename', async () => {
+    await fixture(
+      'baseline/home/flow.json',
+      JSON.stringify({ steps: [{ name: 'STA', tool: 'ecc', directory: 'timing_ecc' }] }),
+    )
+    await fixture('baseline/timing_ecc/log/STA.log', 'WNS -0.12\n')
+    await fixture('current/timing_ecc/log/STA.log', 'WNS 0.10\n')
+    await expect(service.readWorkspaceStepLog(logRequest('sta'))).resolves.toEqual({
+      found: true,
+      fileName: 'STA.log',
+      content: 'WNS -0.12\n',
+      truncated: false,
+    })
+  })
+
+  it('reads a frontend text log from the canonical directory without flow metadata', async () => {
+    await fixture('baseline/Prepare_fe/log/log.txt', 'prepared\n')
+    await expect(
+      service.readWorkspaceStepLog({ ...logRequest('Prepare', 'baseline'), tool: 'fe' }),
+    ).resolves.toEqual({
+      found: true,
+      fileName: 'log.txt',
+      content: 'prepared\n',
+      truncated: false,
+    })
+  })
+
+  it('returns only a bounded valid UTF-8 tail', async () => {
+    const content = '芯'.repeat(100_000) + '\nlast'
+    await fixture('baseline/STA/log/STA.log', content)
+    const result = await service.readWorkspaceStepLog(logRequest())
+    expect(result).toMatchObject({ found: true, truncated: true })
+    expect(result.content).not.toContain('�')
+    expect(Buffer.byteLength(result.content)).toBeLessThanOrEqual(256 * 1024)
+    expect(Buffer.byteLength(result.content)).toBeGreaterThan(256 * 1024 - 4)
+    expect(content.endsWith(result.content)).toBe(true)
+  })
+
+  it('returns a missing result when no matching log exists', async () => {
+    await fixture('baseline/CTS/log/CTS.log', 'unrelated log')
+    await expect(service.readWorkspaceStepLog(logRequest())).resolves.toEqual({
+      found: false,
+      content: '',
+      truncated: false,
+    })
+  })
+
+  it.each(['../STA', 'STA/../../outside', 'STA\\outside', '/STA', 'C:STA', '..'])(
+    'rejects unsafe step and tool names (%s)',
+    async (name) => {
+      await expect(service.readWorkspaceStepLog(logRequest(name))).rejects.toThrow(
+        /Invalid (?:workspace step name or tool|project source path)/,
+      )
+      await expect(
+        service.readWorkspaceStepLog({ ...logRequest(), tool: name }),
+      ).rejects.toThrow(/Invalid (?:workspace step name or tool|project source path)/)
+    },
+  )
+
+  it('rejects traversal in a workspace request or persisted step directory', async () => {
+    await expect(
+      service.readWorkspaceStepLog(logRequest('STA', '../outside')),
+    ).rejects.toThrow('Invalid project source path')
+    await expect(
+      service.readWorkspaceStepLog(logRequest('STA', join(base, 'outside'))),
+    ).rejects.toThrow('Workspace must be inside the project root')
+    await fixture(
+      'baseline/home/flow.json',
+      JSON.stringify({
+        steps: [{ name: 'STA', tool: 'ecc', directory: '../STA' }],
+      }),
+    )
+    await expect(service.readWorkspaceStepLog(logRequest())).rejects.toThrow(
+      'step directory',
+    )
+  })
+
+  it.each(['workspace', 'step directory', 'log directory', 'log file'])(
+    'rejects a symlink at the %s',
+    async (location) => {
+      const outside = join(base, 'outside')
+      await mkdir(join(outside, 'STA', 'log'), { recursive: true })
+      const log = join(outside, 'STA', 'log', 'STA.log')
+      await writeFile(log, 'outside')
+      const paths = {
+        workspace: ['baseline', outside],
+        'step directory': ['baseline/STA', join(outside, 'STA')],
+        'log directory': ['baseline/STA/log', dirname(log)],
+        'log file': ['baseline/STA/log/STA.log', log],
+      }
+      const [relative, target] = paths[location as keyof typeof paths]!
+      const link = join(root, relative!)
+      await mkdir(dirname(link), { recursive: true })
+      await symlink(target!, link, location === 'log file' ? 'file' : 'dir')
+      await expect(service.readWorkspaceStepLog(logRequest())).rejects.toThrow(
+        /ENOTDIR|ELOOP|Symlink|regular workspace step log/,
+      )
+    },
+  )
+
   it('bounds the list and directory depth', async () => {
     await Promise.all(
       Array.from({ length: 501 }, (_, index) => writeFile(join(root, `${index}.v`), '')),
