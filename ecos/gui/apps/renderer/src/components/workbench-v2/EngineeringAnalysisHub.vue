@@ -153,7 +153,7 @@ function trendsCsv() {
 </script>
 <template>
   <section class="wb-stack" :aria-label="w('analysis')">
-    <nav class="wb-row glass-segments" :aria-label="w('analysis')">
+    <nav class="wb-row tab-strip" :aria-label="w('analysis')">
       <button
         v-for="id in analysisTabs"
         :key="id"

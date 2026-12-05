@@ -427,8 +427,8 @@ watch(selectedStep, (step) => {
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--border-color);
-  border-radius: 14px;
-  background: var(--glass-well);
+  border-radius: 8px;
+  background: var(--bg-tertiary);
 }
 
 .flow-viewport {
@@ -450,7 +450,7 @@ watch(selectedStep, (step) => {
   inset-inline: 8px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--accent-color) 4%, var(--glass-card));
+  background: color-mix(in srgb, var(--accent-color) 4%, var(--bg-secondary));
 }
 .flow-lane span {
   display: block;
@@ -463,9 +463,8 @@ watch(selectedStep, (step) => {
   margin: 3px 8px;
   padding: 2px 8px;
   border: 1px solid var(--border-color);
-  border-radius: 12px;
-  background: var(--glass-popover);
-  backdrop-filter: var(--glass-blur-card);
+  border-radius: 8px;
+  background: var(--bg-secondary);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
@@ -502,13 +501,6 @@ watch(selectedStep, (step) => {
 .flow-edges > path.is-active {
   color: var(--accent-color);
   stroke-dasharray: 6 5;
-  animation: var(--edge-animation) 1.65s linear infinite;
-}
-
-@keyframes edge-shimmer {
-  to {
-    stroke-dashoffset: -22;
-  }
 }
 
 .flow-edges marker path {

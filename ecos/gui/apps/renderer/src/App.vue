@@ -1,6 +1,5 @@
 <template>
   <div class="app-wrapper">
-    <AmbientBackdrop />
     <!-- 主应用容器 -->
     <div class="app-container">
       <!-- 全局顶部菜单栏 -->
@@ -196,7 +195,7 @@
         </button>
         <button
           type="button"
-          class="rounded bg-(--accent-solid) px-3 py-1.5 text-sm font-semibold text-(--accent-text) disabled:cursor-not-allowed disabled:opacity-50"
+          class="rounded bg-(--accent-action) px-3 py-1.5 text-sm font-semibold text-(--accent-text) disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="!pdkNameDraft.trim()"
           @click="confirmPdkName"
         >
@@ -285,8 +284,6 @@ import {
   type DesktopApi,
 } from '@ecos-studio/shared'
 import { useRouter, useRoute } from 'vue-router'
-import AmbientBackdrop from '@/components/shell/AmbientBackdrop.vue'
-import { useAmbientSpotlight } from '@/composables/useAmbientSpotlight'
 import { useThemeStore } from '@/stores/themeStore'
 import { useAgentShellStore } from '@/stores/agentShellStore'
 import { usePluginStore } from '@/stores/pluginStore'
@@ -385,7 +382,6 @@ const { t } = useI18n()
 
 const router = useRouter()
 const themeStore = useThemeStore()
-useAmbientSpotlight(() => themeStore.motionLevel)
 const agentShell = useAgentShellStore()
 const pluginStore = usePluginStore()
 const route = useRoute()
@@ -1347,8 +1343,6 @@ onUnmounted(() => {
   animation: none !important;
   filter: none !important;
   -webkit-filter: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
   box-shadow: none !important;
   text-shadow: none !important;
   scroll-behavior: auto !important;
@@ -1423,6 +1417,7 @@ onUnmounted(() => {
 
 <style scoped>
 .app-wrapper {
+  background: var(--bg-primary);
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -1439,8 +1434,7 @@ onUnmounted(() => {
   flex-direction: column;
   overflow: hidden;
   border-radius: 0;
-  /* 边框 - 微弱的亮色边框 */
-  border: 1px solid rgba(128, 128, 128, 0.3);
+  border: 1px solid var(--border-color);
 }
 
 /*
@@ -1559,7 +1553,7 @@ body.window-maximized .app-container {
 
 .workspace-update-backup-primary {
   border: 1px solid var(--accent-color);
-  background: var(--accent-solid);
+  background: var(--accent-action);
   color: var(--accent-text);
 }
 

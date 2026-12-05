@@ -179,8 +179,6 @@ export function useShellController(options: {
     closeOverlay()
     if (action.id === 'recent') void openWorkspace(action.project)
     else if (action.id === 'workbench') void openWorkbench(action)
-    else if (action.id === 'glassMaterial') theme.setGlassLevel(action.level)
-    else if (action.id === 'appearanceMotion') theme.setMotionLevel(action.level)
     else if (isThemePresetId(action.id)) theme.setThemePreset(action.id)
     else void handlers[action.id]()
   }

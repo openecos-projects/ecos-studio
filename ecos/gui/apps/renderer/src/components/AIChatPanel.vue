@@ -2963,8 +2963,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
   justify-content: flex-end;
   margin: 0;
   padding: 0.625rem 0 0.375rem;
-  background: color-mix(in srgb, var(--bg-primary) 94%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--bg-primary);
 }
 
 .chat-turn__user-inner {
@@ -3417,13 +3416,13 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 .send-btn-active {
   color: var(--accent-text);
-  background: var(--accent-solid);
+  background: var(--accent-action);
   cursor: pointer;
 }
 
 .send-btn-active:hover {
   color: var(--accent-text);
-  background: color-mix(in srgb, var(--accent-solid) 88%, var(--text-primary));
+  background: color-mix(in srgb, var(--accent-action) 88%, var(--text-primary));
 }
 
 .send-btn-active:active {
@@ -3472,7 +3471,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 .agent-close-dialog__actions button.is-primary {
   border-color: var(--accent-color);
-  background: var(--accent-solid);
+  background: var(--accent-action);
   color: var(--accent-text);
 }
 

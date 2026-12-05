@@ -36,7 +36,7 @@ function update(field: 'frequency' | 'period', event: Event) {
     modal
     :draggable="false"
     :header="w('clockInspector')"
-    class="wb-dialog glass-popover"
+    class="wb-dialog surface-popover"
     @update:visible="!$event && emit('close')"
   >
     <div class="wb-stack">

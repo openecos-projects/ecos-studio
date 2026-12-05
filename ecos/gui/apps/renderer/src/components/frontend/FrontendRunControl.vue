@@ -124,14 +124,12 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 }
 
 .status-dot.is-success {
-  background: #10b981;
-  box-shadow: 0 0 6px rgba(16, 185, 129, 0.6);
+  background: var(--success-color);
   opacity: 1;
 }
 
 .status-dot.is-failed {
-  background: #ef4444;
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.6);
+  background: var(--error-color);
   opacity: 1;
 }
 
@@ -190,13 +188,13 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 }
 
 .frontend-run-mode__item.is-active {
-  background: var(--accent-solid);
+  background: var(--accent-action);
   color: var(--accent-text);
 }
 
 .frontend-run-button {
   align-items: center;
-  background: var(--accent-solid);
+  background: var(--accent-action);
   border: 0;
   border-radius: 6px;
   color: var(--accent-text);
@@ -207,7 +205,7 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 }
 
 .frontend-run-button:hover:not(:disabled) {
-  box-shadow: var(--glow-accent);
+  background: var(--accent-action-hover);
 }
 
 .mode-menu-enter-active,

@@ -15,16 +15,12 @@
   --report-info: #1d64b8;
   --report-shadow:
     0 20px 50px rgba(15, 31, 46, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.7);
-  --report-header-bg: linear-gradient(
-    180deg,
-    rgba(232, 242, 248, 0.92) 0%,
-    rgba(247, 250, 252, 0.45) 100%
-  );
+  --report-header-bg: var(--bg-sidebar);
 }
 
 .dark {
   --report-scrim: rgba(5, 12, 22, 0.56);
-  --report-surface: rgba(12, 29, 45, 0.96);
+  --report-surface: #0c1d2d;
   --report-surface-solid: #0c1d2d;
   --report-card-bg: #11293a;
   --report-tile-bg: #142b3d;
@@ -39,16 +35,11 @@
   --report-info: #8cbcff;
   --report-shadow:
     0 24px 64px rgba(3, 9, 18, 0.62), inset 0 0 0 1px rgba(127, 245, 223, 0.08);
-  --report-header-bg: linear-gradient(
-    180deg,
-    rgba(20, 43, 61, 0.78) 0%,
-    rgba(12, 29, 45, 0.28) 100%
-  );
+  --report-header-bg: var(--bg-sidebar);
 }
 
 .p-dialog-mask:has(.workspace-report-dialog) {
   background: var(--report-scrim);
-  backdrop-filter: blur(4px);
   --p-mask-background: var(--report-scrim);
 }
 
@@ -67,7 +58,6 @@
   --border-color: var(--report-border);
   --text-primary: var(--report-text);
   --text-secondary: var(--report-label);
-  --accent-color: var(--report-teal);
   --success-color: var(--report-teal);
   --warn-color: var(--report-amber);
   --danger-color: var(--report-red);
@@ -78,26 +68,6 @@
   box-shadow: var(--report-shadow);
   color: var(--report-text);
   overflow: hidden;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .workspace-report-dialog.p-dialog-enter-active {
-    animation: workspace-report-enter 160ms ease-out;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .workspace-report-dialog:is(.p-dialog-enter-active, .p-dialog-leave-active),
-  .p-dialog-mask:has(.workspace-report-dialog) {
-    animation: none;
-  }
-}
-
-@keyframes workspace-report-enter {
-  from {
-    opacity: 0;
-    translate: 0 4px;
-  }
 }
 
 .workspace-report-dialog .p-dialog-header {

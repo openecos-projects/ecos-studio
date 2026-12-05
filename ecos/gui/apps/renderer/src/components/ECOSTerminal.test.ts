@@ -378,15 +378,15 @@ it('updates an existing terminal when the preset or mode changes', async () => {
   try {
     await flushPromises()
     const terminal = testState.FakeTerminal.instances[0]!
-    expect(terminal.options.theme?.background).toBe('#F4F6FB')
+    expect(terminal.options.theme?.background).toBe('#F4F5F7')
 
     await wrapper.setProps({ themePreset: 'foundry-emerald' })
-    expect(terminal.options.theme?.background).toBe('#F2F8F6')
-    expect(terminal.options.theme?.cursor).toBe('#059669')
+    expect(terminal.options.theme?.background).toBe('#F6F8F8')
+    expect(terminal.options.theme?.cursor).toBe('#008975')
 
     await wrapper.setProps({ themeName: 'dark' })
-    expect(terminal.options.theme?.background).toBe('#050A09')
-    expect(terminal.options.theme?.cursor).toBe('#10B981')
+    expect(terminal.options.theme?.background).toBe('#18181C')
+    expect(terminal.options.theme?.cursor).toBe('#14B8A6')
     expect(testState.FakeTerminal.instances).toEqual([terminal])
   } finally {
     wrapper.unmount()

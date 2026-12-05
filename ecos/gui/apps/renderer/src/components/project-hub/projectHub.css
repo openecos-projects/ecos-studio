@@ -35,12 +35,12 @@
   min-height: 1.875rem;
   padding: 0.25rem 0.6rem;
   color: var(--text-primary);
-  background: var(--glass-well);
-  border: 1px solid var(--glass-border);
-  border-radius: 9px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
   transition:
-    background-color var(--glass-duration) var(--glass-spring),
-    border-color var(--glass-duration) var(--glass-spring);
+    background-color 100ms ease,
+    border-color 100ms ease;
   cursor: pointer;
 }
 

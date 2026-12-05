@@ -317,7 +317,7 @@ async function updateAndRun(): Promise<void> {
 
 .staleness-primary {
   border: 1px solid var(--accent-color);
-  background: var(--accent-solid);
+  background: var(--accent-action);
   color: var(--accent-text);
 }
 

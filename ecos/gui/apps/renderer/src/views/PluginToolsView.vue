@@ -3,7 +3,7 @@
     <div class="manager-scrim" aria-hidden="true"></div>
 
     <section
-      class="manager-dialog glass-popover"
+      class="manager-dialog surface-popover"
       aria-labelledby="resource-manager-title"
     >
       <button

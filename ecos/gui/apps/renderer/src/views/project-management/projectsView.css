@@ -1,6 +1,6 @@
 .resource-manager-view {
-  --project-list-bg: var(--glass-card);
-  --project-tree-bg: var(--glass-chrome);
+  --project-list-bg: var(--bg-secondary);
+  --project-tree-bg: var(--bg-sidebar);
   --success-bg: color-mix(in srgb, var(--success-color) 14%, transparent);
   --info-color: var(--accent-color);
   --info-bg: color-mix(in srgb, var(--info-color) 14%, transparent);
@@ -412,7 +412,7 @@
   border: 1px solid var(--border-color);
   border-radius: 9px;
   color: var(--text-primary);
-  background: var(--glass-well);
+  background: var(--bg-tertiary);
   cursor: pointer;
   font-size: 11px;
   font-weight: 750;
@@ -1310,7 +1310,7 @@
 .secondary-button {
   border: 1px solid var(--border-color);
   color: var(--text-secondary);
-  background: color-mix(in srgb, var(--bg-primary) 86%, transparent);
+  background: var(--bg-secondary);
 }
 
 .secondary-button:hover {
@@ -1410,7 +1410,7 @@
   border-radius: 8px;
   padding: 0 12px;
   color: var(--text-secondary);
-  background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
+  background: var(--bg-secondary);
   cursor: pointer;
   font-size: 11px;
   font-weight: 750;

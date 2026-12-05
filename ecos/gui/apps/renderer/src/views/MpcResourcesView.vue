@@ -358,7 +358,7 @@ function errorMessage(error: unknown, fallback: string): string {
   overflow-x: hidden;
   overflow-y: auto;
   color: var(--text-primary);
-  background: transparent;
+  background: var(--bg-primary);
 }
 
 .mpc-catalog-header {
@@ -470,7 +470,7 @@ function errorMessage(error: unknown, fallback: string): string {
   min-width: 0;
   padding: 14px 10px;
   border-right: 1px solid var(--border-subtle);
-  background: var(--glass-well);
+  background: var(--bg-tertiary);
 }
 
 .mpc-resource-list__heading {
@@ -618,7 +618,7 @@ function errorMessage(error: unknown, fallback: string): string {
   width: 100%;
   height: 34px;
   padding: 0 9px;
-  background: var(--glass-well);
+  background: var(--bg-tertiary);
   font-size: 11px;
 }
 

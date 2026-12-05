@@ -106,62 +106,21 @@ const frequency = computed(
         </div>
       </template>
     </div>
-    <div class="hero-optics" aria-hidden="true">
-      <div class="hero-orbit"></div>
-      <div class="hero-wafer">
-        <div class="hero-die"><i class="ri-cpu-line"></i></div>
-      </div>
-    </div>
   </section>
 </template>
 
 <style scoped>
-.dashboard-hero {
-  position: relative;
-  overflow: hidden;
-  min-height: clamp(218px, 27vh, 300px);
-  display: grid;
-  align-items: center;
-  --card-pattern:
-    radial-gradient(
-      ellipse at 82% 38%,
-      color-mix(in srgb, var(--aurora-2) 20%, transparent),
-      transparent 66%
-    ),
-    radial-gradient(
-      ellipse at 4% 100%,
-      color-mix(in srgb, var(--aurora-1) 14%, transparent),
-      transparent 65%
-    );
-  --card-rim: color-mix(in srgb, var(--accent-secondary) 30%, var(--glass-border));
-  background-image: var(--card-pattern);
-  box-shadow:
-    inset 0 1px var(--specular-top),
-    0 12px 36px color-mix(in srgb, var(--bg-void) 14%, transparent),
-    0 0 32px rgba(var(--accent-rgb), 0.12);
-}
-
 .hero-content {
-  position: relative;
-  z-index: 1;
   display: grid;
-  gap: 14px;
-  padding: clamp(20px, 3.5vw, 44px);
-}
-
-@media (min-width: 820px) {
-  .hero-content {
-    max-width: 72%;
-  }
+  gap: 12px;
+  padding: clamp(16px, 3vw, 28px);
 }
 
 .hero-content h2 {
-  max-width: 100%;
   overflow-wrap: anywhere;
-  font-size: clamp(27px, 3.6vw, 52px);
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.14;
+  font-size: clamp(22px, 3vw, 32px);
+  font-weight: 650;
+  line-height: 1.2;
 }
 
 .hero-eyebrow {
@@ -169,84 +128,13 @@ const frequency = computed(
   align-items: center;
   gap: 8px;
   color: var(--accent-ink);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
 }
 
 .hero-description {
+  max-width: 64ch;
   color: var(--text-secondary);
   font-size: 13px;
-}
-
-.hero-optics {
-  position: absolute;
-  top: 50%;
-  right: clamp(-120px, 3vw, 64px);
-  width: clamp(200px, 26vw, 330px);
-  aspect-ratio: 1;
-  transform: translateY(-50%);
-  pointer-events: none;
-  opacity: 0.8;
-}
-
-.hero-orbit,
-.hero-wafer {
-  position: absolute;
-  border: 1px solid var(--glass-border);
-  border-radius: 50%;
-}
-
-.hero-orbit {
-  inset: 3%;
-  transform: rotate(-23deg) scaleX(1.33) scaleY(0.48);
-  border-color: color-mix(in srgb, var(--accent-color) 38%, transparent);
-  box-shadow: 0 0 25px rgba(var(--accent-rgb), 0.13);
-}
-
-.hero-wafer {
-  inset: 11%;
-  display: grid;
-  place-items: center;
-  transform: rotate(-22deg) scaleY(0.84);
-  border-color: color-mix(in srgb, var(--accent-secondary) 48%, var(--glass-border));
-  background:
-    repeating-linear-gradient(0deg, var(--glass-border) 0 1px, transparent 1px 15px),
-    repeating-linear-gradient(90deg, var(--glass-border) 0 1px, transparent 1px 15px),
-    radial-gradient(circle at 18% 15%, var(--accent-soft), transparent 75%),
-    conic-gradient(
-      from 195deg,
-      transparent,
-      var(--accent-soft),
-      color-mix(in srgb, var(--accent-secondary) 24%, transparent),
-      transparent 80%
-    );
-  box-shadow:
-    inset 0 1px var(--specular-top),
-    inset 0 0 30px rgba(var(--accent-rgb), 0.18),
-    0 0 36px rgba(var(--accent-rgb), 0.14);
-}
-
-.hero-die {
-  display: grid;
-  place-items: center;
-  width: 31%;
-  aspect-ratio: 1;
-  border: 1px solid var(--glass-border);
-  border-radius: 14px;
-  color: var(--accent-ink);
-  background: var(--glass-popover);
-  box-shadow:
-    inset 0 1px var(--specular-top),
-    var(--shadow-card);
-  font-size: clamp(25px, 4vw, 52px);
-}
-
-@media (max-width: 819px) {
-  .hero-optics {
-    right: -65px;
-    opacity: 0.3;
-  }
 }
 </style>

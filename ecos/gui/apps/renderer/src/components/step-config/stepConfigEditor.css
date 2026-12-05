@@ -111,7 +111,9 @@
   font-size: 12px;
   cursor: pointer;
   border-radius: 6px;
-  transition: all 0.15s;
+  transition:
+    background-color 100ms ease,
+    border-color 100ms ease;
 }
 
 .step-config-root .btn-text:hover:not(:disabled) {
@@ -130,17 +132,18 @@
   gap: 4px;
   padding: 5px 12px;
   border: none;
-  background: var(--accent-solid);
+  background: var(--accent-action);
   color: var(--accent-text);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   border-radius: 6px;
-  transition: all 0.15s;
+  transition:
+    background-color 100ms ease,
+    border-color 100ms ease;
 }
 
 .step-config-root .btn-primary:hover:not(:disabled) {
-  box-shadow: var(--glow-accent);
 }
 
 .step-config-root .btn-primary:disabled {

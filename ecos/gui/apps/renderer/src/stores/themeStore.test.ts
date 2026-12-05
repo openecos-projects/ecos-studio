@@ -24,10 +24,6 @@ vi.mock('@/platform/desktop', () => ({
 afterEach(() => {
   localStorage.removeItem('theme')
   localStorage.removeItem('ecos-theme-preset')
-  localStorage.removeItem('ecos-glass-level')
-  localStorage.removeItem('ecos-motion-level')
-  delete document.documentElement.dataset.glassLevel
-  delete document.documentElement.dataset.motionLevel
   document.documentElement.classList.remove('dark')
   document.documentElement.style.removeProperty('color-scheme')
   delete document.documentElement.dataset.themePreset
@@ -87,7 +83,7 @@ it('restores a saved preset and applies the selected mode to every surface', () 
   expect(syncMonacoThemeIfLoaded).toHaveBeenLastCalledWith('light', 'foundry-emerald')
 })
 
-it.each([null, 'retired-theme', 'constructor'])(
+it.each([null, 'rose-titanium', 'retired-theme', 'constructor'])(
   'falls back from preset %s',
   (savedPreset) => {
     setActivePinia(createPinia())
@@ -102,14 +98,13 @@ it.each([null, 'retired-theme', 'constructor'])(
   },
 )
 
-it('cycles all five presets in display order and wraps to the default', () => {
+it('cycles all four presets in display order and wraps to the default', () => {
   setActivePinia(createPinia())
   const theme = useThemeStore()
   for (const preset of [
     'quantum-indigo',
     'foundry-emerald',
     'amber-litho',
-    'rose-titanium',
     DEFAULT_THEME_PRESET,
   ]) {
     theme.cycleThemePreset()
@@ -133,40 +128,3 @@ it('does not require an active Pinia to read the current preset', () => {
   setActivePinia(undefined)
   expect(currentStudioThemePreset()).toBeUndefined()
 })
-
-it('restores appearance preferences across sessions and theme changes', () => {
-  const theme = useThemeStore(createPinia())
-  theme.setGlassLevel('balanced')
-  theme.setMotionLevel('calm')
-  expect(localStorage.getItem('ecos-glass-level')).toBe('balanced')
-  expect(localStorage.getItem('ecos-motion-level')).toBe('calm')
-  const root = document.documentElement
-  expect(root.dataset.glassLevel).toBe('balanced')
-  expect(root.dataset.motionLevel).toBe('calm')
-
-  const restored = useThemeStore(createPinia())
-  restored.initTheme()
-  restored.setTheme('light')
-  restored.setThemePreset('rose-titanium')
-  expect(restored.glassLevel).toBe('balanced')
-  expect(restored.motionLevel).toBe('calm')
-  expect(root.dataset.glassLevel).toBe('balanced')
-  expect(root.dataset.motionLevel).toBe('calm')
-})
-
-it.each([null, 'retired-option'])(
-  'defaults missing or invalid appearance settings (%s)',
-  (saved) => {
-    localStorage.setItem('theme', 'dark')
-    if (saved !== null) {
-      localStorage.setItem('ecos-glass-level', saved)
-      localStorage.setItem('ecos-motion-level', saved)
-    }
-    const theme = useThemeStore(createPinia())
-    theme.initTheme()
-    expect(theme.glassLevel).toBe('crystal')
-    expect(theme.motionLevel).toBe('fluid')
-    expect(document.documentElement.dataset.glassLevel).toBe('crystal')
-    expect(document.documentElement.dataset.motionLevel).toBe('fluid')
-  },
-)

@@ -333,14 +333,14 @@ function canRunWithViewer(): boolean {
 }
 
 .flow-run-start-button {
-  background: var(--accent-solid);
+  background: var(--accent-action);
   border-color: var(--accent-color);
   color: var(--accent-text);
 }
 
 .flow-run-start-button:hover:not(:disabled) {
+  background: var(--accent-action-hover);
   color: var(--accent-text);
-  box-shadow: var(--glow-accent);
 }
 
 .flow-run-icon-button:disabled,
@@ -380,12 +380,12 @@ function canRunWithViewer(): boolean {
 }
 
 .flow-run-dialog-button.is-primary {
-  background: var(--accent-solid);
+  background: var(--accent-action);
   border-color: var(--accent-color);
   color: var(--accent-text);
 }
 
 .flow-run-dialog-button.is-primary:hover {
-  box-shadow: var(--glow-accent);
+  background: var(--accent-action-hover);
 }
 </style>

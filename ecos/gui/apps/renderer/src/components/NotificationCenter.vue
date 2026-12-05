@@ -232,7 +232,7 @@ function formatTime(timestamp: number): string {
   padding: 0 4px;
   border-radius: 999px;
   background: var(--danger-color);
-  color: var(--accent-text);
+  color: light-dark(#ffffff, var(--bg-primary));
   font-size: 0.62rem;
   font-weight: 700;
   line-height: 15px;

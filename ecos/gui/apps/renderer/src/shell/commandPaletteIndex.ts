@@ -4,13 +4,7 @@ import type {
   WorkbenchTab,
 } from '@/components/workbench-v2/workbenchNavigation'
 import type { MessageKey } from '@/i18n'
-import {
-  glassLevels,
-  motionLevels,
-  type GlassLevel,
-  type MotionLevel,
-  type ThemePresetId,
-} from '@/styles/themePresets'
+import { type ThemePresetId } from '@/styles/themePresets'
 import type { Project } from '@/types'
 
 export const commandGroups = [
@@ -81,7 +75,6 @@ export const shellThemePresets = {
   'quantum-indigo': 'themePreset-quantum-indigo-dark',
   'foundry-emerald': 'themePreset-foundry-emerald-dark',
   'amber-litho': 'themePreset-amber-litho-dark',
-  'rose-titanium': 'themePreset-rose-titanium-dark',
 } as const satisfies Record<ThemePresetId, MessageKey>
 
 export type StaticCommandId =
@@ -101,8 +94,6 @@ export interface PaletteCommand {
   icon: string
   action:
     | { id: StaticCommandId }
-    | { id: 'glassMaterial'; level: GlassLevel }
-    | { id: 'appearanceMotion'; level: MotionLevel }
     | { id: 'recent'; project: Project }
     | { id: 'workbench'; tab: WorkbenchTab; analysis?: AnalysisTab; step?: string }
 }
@@ -202,26 +193,6 @@ export function buildCommandIndex(options: {
         `theme preset light dark ${id} ${searchLabel(darkLabel)} ${searchLabel(lightLabel)}`,
       ])
     }),
-    ...glassLevels.map(
-      (level): PaletteCommand => ({
-        id: `glass-${level}`,
-        group: 'appearance',
-        label: translate(`themeCommand-${level}`),
-        keywords: `glass material transparency ${level}`,
-        icon: 'ri-stack-line',
-        action: { id: 'glassMaterial', level },
-      }),
-    ),
-    ...motionLevels.map(
-      (level): PaletteCommand => ({
-        id: `motion-${level}`,
-        group: 'appearance',
-        label: translate(`themeCommand-${level}`),
-        keywords: `motion animation ${level}`,
-        icon: 'ri-pulse-line',
-        action: { id: 'appearanceMotion', level },
-      }),
-    ),
     ...toolCommands.map((entry) => make('tools', entry)),
   ]
 }

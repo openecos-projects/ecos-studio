@@ -34,8 +34,8 @@
 .wb-button,
 .wb-input {
   border: 1px solid var(--border-color);
-  border-radius: 9px;
-  background: var(--glass-well);
+  border-radius: 6px;
+  background: var(--bg-tertiary);
   color: var(--text-primary);
   padding: 5px 9px;
   font-size: 12px;
@@ -44,11 +44,10 @@
 .wb-button {
   cursor: pointer;
   transition:
-    color var(--glass-duration) var(--glass-spring),
-    background-color var(--glass-duration) var(--glass-spring),
-    border-color var(--glass-duration) var(--glass-spring);
+    background-color 100ms ease,
+    border-color 100ms ease;
 }
-.wb-button:not(.glass-segments > *, .wb-primary):is(
+.wb-button:not(.tab-strip > *, .wb-primary):is(
   :hover:not(:disabled),
   [aria-pressed='true'],
   [aria-current='page']
@@ -64,16 +63,6 @@
 .wb-button:disabled {
   opacity: 0.5;
   cursor: default;
-}
-.glass-segments > .wb-button {
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-}
-.glass-segments
-  > .wb-button:is(:hover:not(:disabled), [aria-pressed='true'], [aria-current='page']) {
-  background: var(--glass-card);
-  color: var(--text-primary);
 }
 .wb-pill {
   border: 1px solid var(--border-color);

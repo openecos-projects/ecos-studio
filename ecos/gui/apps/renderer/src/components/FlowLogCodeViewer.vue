@@ -737,7 +737,6 @@ function onFlowLogContextMenuKeydown(event: KeyboardEvent): void {
   height: 15px;
   border-radius: 1px;
   background: var(--accent-color);
-  box-shadow: 0 0 10px rgba(var(--accent-rgb, 59, 130, 246), 0.55);
   pointer-events: none;
   animation: flow-log-cursor-blink 1s steps(1, end) infinite;
 }

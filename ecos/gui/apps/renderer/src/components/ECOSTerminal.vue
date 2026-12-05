@@ -314,6 +314,7 @@ function createTerminalRecord(): TerminalRecord {
     fontFamily: '"JetBrains Mono", "SFMono-Regular", Consolas, monospace',
     fontSize: 13,
     lineHeight: 1.4,
+    minimumContrastRatio: 4.8,
     theme: getTerminalTheme(),
   })
   const fitAddon = new FitAddon()

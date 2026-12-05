@@ -36,11 +36,10 @@ it('repaints trends with the active accent after preset and mode changes', async
     await flushPromises()
     expect(chart.setOption).toHaveBeenCalled()
     const samples = [
-      ['quantum-indigo', '#8b5cf6', '#6d28d9'],
-      ['foundry-emerald', '#10b981', '#059669'],
-      ['amber-litho', '#f59e0b', '#d97706'],
-      ['rose-titanium', '#f43f5e', '#e11d48'],
-      ['silicon-obsidian', '#38bdf8', '#0284c7'],
+      ['quantum-indigo', '#58a6ff', '#1651ad'],
+      ['foundry-emerald', '#14b8a6', '#008975'],
+      ['amber-litho', '#e59a38', '#b45309'],
+      ['silicon-obsidian', '#4c8dff', '#1d5fd6'],
     ] as const
     for (const [preset, dark, light] of samples) {
       wrapper.element.style.setProperty('--accent-color', dark)

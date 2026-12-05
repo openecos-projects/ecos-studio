@@ -34,7 +34,7 @@ watch(index, (value) => {
     modal
     :draggable="false"
     :header="w('range')"
-    class="wb-dialog glass-popover"
+    class="wb-dialog surface-popover"
     @update:visible="emit('close')"
   >
     <div class="wb-stack">

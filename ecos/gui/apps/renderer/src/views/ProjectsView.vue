@@ -611,7 +611,7 @@
                 {{ hubT('sweep') }}
               </button>
             </header>
-            <nav class="hub-tabs glass-segments" :aria-label="hubT('hub')">
+            <nav class="hub-tabs tab-strip" :aria-label="hubT('hub')">
               <button
                 v-for="tab in hubTabs"
                 :key="tab"
@@ -722,7 +722,7 @@
                 @compare="hub.compare"
                 @open="openHubWorkspace"
               />
-              <nav class="hub-tabs glass-segments" :aria-label="hubT('overview')">
+              <nav class="hub-tabs tab-strip" :aria-label="hubT('overview')">
                 <button
                   type="button"
                   :aria-pressed="hub.overview === 'lineage'"
@@ -832,7 +832,7 @@
                 :frequency-mhz="hub.projectFrequency"
                 @navigate="hub.navigate"
               />
-              <nav class="hub-tabs glass-segments" :aria-label="hubT('config')">
+              <nav class="hub-tabs tab-strip" :aria-label="hubT('config')">
                 <button
                   type="button"
                   :aria-pressed="hub.config === 'config'"
