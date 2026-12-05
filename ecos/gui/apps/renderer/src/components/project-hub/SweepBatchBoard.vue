@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, watchPostEffect } from 'vue'
+import { computed, ref, watchPostEffect } from 'vue'
 import type { SweepBatchRecord } from '@ecos-studio/shared'
-import { rollupSweepBatch, type SweepWorkspace } from './sweepPlanner'
+import { rollupSweepBatch, type SweepStatus, type SweepWorkspace } from './sweepPlanner'
 import { useProjectHubI18n } from './projectHubI18n'
 import { metricText } from './specContract'
+import { useSweepQueueStore, type SweepConcurrency } from '@/stores/sweepQueueStore'
 
 const props = defineProps<{
   batches: SweepBatchRecord[]
-  workspaces: SweepWorkspace[]
+  workspaces: (SweepWorkspace & { workspacePath: string })[]
+  projectRoot: string
+  currentWorkspacePath: () => string | undefined
   protectedIds: Set<string>
   paretoIds: Set<string>
   disabled?: boolean
@@ -19,20 +22,66 @@ const emit = defineEmits<{
   open: [id: string]
 }>()
 const t = useProjectHubI18n()
+const queue = useSweepQueueStore()
+const concurrency = ref<Record<string, SweepConcurrency>>({})
 const summaries = computed(() =>
   props.batches
     .slice()
     .reverse()
-    .map((batch) => ({
-      batch,
-      ...rollupSweepBatch(batch, props.workspaces, props.protectedIds),
-    })),
+    .map((batch) => {
+      const rollup = rollupSweepBatch(batch, props.workspaces, props.protectedIds)
+      const tasks = queue.tasksForBatch(batch.id, props.projectRoot)
+      const byId = new Map(tasks.map((task) => [task.workspaceId, task]))
+      const variants = rollup.variants.map((variant) => {
+        const task = byId.get(variant.id)
+        const status =
+          task?.status === 'pending' ? 'queued' : (task?.status ?? variant.status)
+        const label: SweepStatus | 'cancelled' | 'done' =
+          status === 'succeeded' ? 'done' : status
+        return {
+          ...variant,
+          status,
+          label,
+          error: task?.error,
+        }
+      })
+      const running = tasks.some(({ status }) => status === 'running')
+      const queued = tasks.some(({ status }) => status === 'pending')
+      const succeeded = variants.filter(({ status }) => status === 'succeeded').length
+      const counts = {
+        done: tasks.filter(({ status }) => status === 'succeeded').length,
+        failed: tasks.filter(({ status }) => status === 'failed').length,
+        cancelled: tasks.filter(({ status }) => status === 'cancelled').length,
+      }
+      const status: SweepStatus | 'cancelled' = running
+        ? 'running'
+        : queued
+          ? 'queued'
+          : variants.some((variant) => variant.status === 'failed')
+            ? 'failed'
+            : variants.length > 0 && succeeded === variants.length
+              ? 'succeeded'
+              : counts.cancelled
+                ? 'cancelled'
+                : rollup.status
+      return {
+        batch,
+        best: rollup.best,
+        status,
+        active: running || queued,
+        counts,
+        total: tasks.length,
+        pending: queue.pendingVariants(batch, props.workspaces).length,
+        succeeded,
+        variants,
+      }
+    }),
 )
 watchPostEffect(() => {
-  const target = summaries.value.find(({ batch }) => batch.id === props.focusedBatch)
-  if (target)
+  const batch = props.batches.find(({ id }) => id === props.focusedBatch)
+  if (batch)
     document
-      .getElementById(`sweep-batch-${target.batch.id}`)
+      .getElementById(`sweep-batch-${batch.id}`)
       ?.scrollIntoView?.({ block: 'start' })
 })
 const present = computed(() => new Set(props.workspaces.map(({ id }) => id)))
@@ -50,12 +99,56 @@ const present = computed(() => new Set(props.workspaces.map(({ id }) => id)))
       open
     >
       <summary>
-        <strong class="font-mono-tech">{{ summary.batch.prefix }}</strong>
-        <span class="hub-pill" :data-tone="summary.status">{{ t(summary.status) }}</span>
-        <span class="tabular-nums"
-          >{{ summary.counts.succeeded }}/{{ summary.variants.length }}</span
-        >
+        <span class="hub-batch-header">
+          <strong class="font-mono-tech">{{ summary.batch.prefix }}</strong>
+          <span class="hub-pill" :data-tone="summary.status">{{
+            t(summary.status)
+          }}</span>
+          <span class="tabular-nums"
+            >{{ summary.succeeded }}/{{ summary.variants.length }}</span
+          >
+        </span>
+        <span class="hub-row hub-batch-toolbar">
+          <button
+            type="button"
+            :disabled="disabled || summary.active || !summary.pending"
+            @click.stop.prevent="
+              queue.runBatch(
+                summary.batch,
+                projectRoot,
+                workspaces,
+                concurrency[summary.batch.id],
+                currentWorkspacePath,
+              )
+            "
+          >
+            {{ t('runPending', { count: summary.pending }) }}
+          </button>
+          <select
+            :value="concurrency[summary.batch.id] ?? 1"
+            :aria-label="t('sweepConcurrency')"
+            :disabled="disabled || summary.active"
+            @click.stop
+            @change="
+              concurrency[summary.batch.id] =
+                ($event.target as HTMLSelectElement).value === '2' ? 2 : 1
+            "
+          >
+            <option value="1">1x</option>
+            <option value="2">2x</option>
+          </select>
+          <button
+            v-if="summary.active"
+            type="button"
+            @click.stop.prevent="queue.cancelBatch(summary.batch.id, projectRoot)"
+          >
+            {{ t('stopQueue') }}
+          </button>
+        </span>
       </summary>
+      <p v-if="summary.total && !summary.active" class="hub-note" role="status">
+        {{ t('sweepComplete', summary.counts) }}
+      </p>
       <p class="hub-note">
         {{ summary.batch.summary }} · {{ t('from') }}
         {{ summary.batch.sourceWorkspaceId }} @ {{ summary.batch.fromStep }}
@@ -67,8 +160,8 @@ const present = computed(() => new Set(props.workspaces.map(({ id }) => id)))
       >
         <div class="hub-row">
           <strong class="font-mono-tech">{{ variant.id }}</strong>
-          <span class="hub-pill" :data-tone="variant.status">{{
-            t(variant.status)
+          <span class="hub-pill" :data-tone="variant.status" :title="variant.error">{{
+            t(variant.label)
           }}</span>
           <span v-if="variant.qorScore != null" class="tabular-nums"
             >QoR {{ metricText(variant.qorScore) }}</span

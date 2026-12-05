@@ -136,6 +136,45 @@ const messages = {
     'Placement density must be greater than zero and at most one.',
     '布局密度必须大于 0 且不超过 1。',
   ],
+  runPending: ['Run Pending ({count})', '运行待处理项（{count}）'],
+  stopQueue: ['Stop Queue', '停止队列'],
+  sweepConcurrency: ['Sweep concurrency', '扫描并发数'],
+  sweepProgress: ['Sweep {done}/{total}', '扫描 {done}/{total}'],
+  sweepComplete: [
+    'Queue finished · {done} done · {failed} failed · {cancelled} cancelled',
+    '队列已结束 · {done} 项完成 · {failed} 项失败 · {cancelled} 项已取消',
+  ],
+  done: ['Done', '已完成'],
+  cancelled: ['Cancelled', '已取消'],
+  paretoSensitivity: ['Pareto & Sensitivity', '帕累托与灵敏度'],
+  paretoChart: ['PPA Pareto frontier', 'PPA 帕累托前沿'],
+  paretoAxes: ['Axes', '坐标轴'],
+  paretoEmpty: [
+    'At least two workspaces need metrics for both axes.',
+    '至少两个工作区需要具备两个坐标轴的指标。',
+  ],
+  dominated: ['Dominated', '被支配'],
+  qorScore: ['QoR Score', 'QoR 评分'],
+  sensitivity: ['Parameter sensitivity', '参数灵敏度'],
+  sensitivityEmpty: [
+    'At least two measured workspaces need different numeric parameter values.',
+    '至少两个有测量结果的工作区需要具备不同的数值参数。',
+  ],
+  testedRange: ['Tested range', '测试范围'],
+  impactScore: ['Impact score', '影响分数'],
+  impactScoreHint: [
+    'Absolute Pearson correlation across measured workspaces',
+    '已测量工作区的皮尔逊相关系数绝对值',
+  ],
+  direction: ['Direction', '方向'],
+  samples: ['Samples', '样本数'],
+  'higher-better': ['Higher → better {metric}', '较高值 → 更优{metric}'],
+  'lower-better': ['Lower → better {metric}', '较低值 → 更优{metric}'],
+  noTrend: ['No linear trend', '无线性趋势'],
+  exportMarkdown: ['Export Markdown', '导出 Markdown'],
+  markdownDownloaded: ['Markdown downloaded', '已下载 Markdown'],
+  markdownCopied: ['Markdown downloaded and copied', '已下载并复制 Markdown'],
+  markdownFailed: ['Markdown download failed', 'Markdown 下载失败'],
   sweepBatches: ['Sweep batches', '扫描批次'],
   archived: ['Archived', '已归档'],
   queued: ['Queued', '待运行'],
@@ -164,6 +203,9 @@ const messages = {
 
 export function useProjectHubI18n() {
   const { locale } = useI18n()
-  return (key: keyof typeof messages): string =>
-    messages[key][locale.value === 'zh-CN' ? 1 : 0]
+  return (key: keyof typeof messages, params?: Record<string, number | string>): string =>
+    messages[key][locale.value === 'zh-CN' ? 1 : 0].replace(
+      /\{(\w+)\}/g,
+      (match, name: string) => String(params?.[name] ?? match),
+    )
 }
