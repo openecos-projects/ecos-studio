@@ -26,7 +26,7 @@ defineProps<{
   viewerAvailable: boolean
   baselineAvailable?: boolean
   projectAvailable?: boolean
-  workspaces?: { id: string; name: string; baseline: boolean; locked: boolean }[]
+  workspaces?: { id: string; name?: string; baseline: boolean; locked: boolean }[]
   workspaceId?: string
   switching?: boolean
 }>()
@@ -81,8 +81,9 @@ function switchWorkspace(event: Event, selectedId?: string) {
         @change="switchWorkspace($event, workspaceId)"
       >
         <option v-for="workspace in workspaces" :key="workspace.id" :value="workspace.id">
-          {{ workspace.name }}{{ workspace.baseline ? ` ★ ${w('baseline')}` : ''
-          }}{{ workspace.locked ? ` 🔒 ${w('locked')}` : '' }}
+          {{ workspace.id }}{{ workspace.name ? ` · ${workspace.name}` : ''
+          }}{{ workspace.baseline ? ' ★' : ''
+          }}{{ workspace.locked ? label(' [Locked]', ' [锁定]') : '' }}
         </option>
       </select>
       <span v-if="revision !== undefined" class="wb-pill font-mono-tech"

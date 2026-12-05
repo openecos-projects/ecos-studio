@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ProjectSourceFileEntry } from '@ecos-studio/shared'
 import ProjectSourcesPanel from './ProjectSourcesPanel.vue'
 import ProjectSourceEditor from './ProjectSourceEditor.vue'
 
@@ -88,6 +89,65 @@ afterEach(() => {
 })
 
 describe('ProjectSourcesPanel', () => {
+  it.each([
+    ['README.md', 'doc', 'markdown'],
+    ['ecc.toml', 'config', 'ini'],
+    [sdc, 'constraints', 'tcl'],
+    [path, 'rtl', 'systemverilog'],
+  ] as const)(
+    'automatically opens %s at its category priority',
+    async (file, category, language) => {
+      const entries: Pick<ProjectSourceFileEntry, 'relativePath' | 'category'>[] = [
+        { relativePath: 'README.md', category: 'doc' },
+        { relativePath: 'ecc.toml', category: 'config' },
+        { relativePath: sdc, category: 'constraints' },
+        { relativePath: path, category: 'rtl' },
+      ]
+      mocks.listFiles.mockResolvedValue({
+        files: entries
+          .slice(0, entries.findIndex((entry) => entry.category === category) + 1)
+          .map(
+            ({ relativePath, category }): ProjectSourceFileEntry => ({
+              relativePath,
+              category,
+              name: relativePath.split('/').pop()!,
+              sizeBytes: 3,
+              mtimeMs: 1,
+            }),
+          ),
+        truncated: false,
+      })
+      const wrapper = mount(ProjectSourcesPanel, {
+        props: { projectRoot: root },
+        global: { stubs: { ProjectSourceEditor: true } },
+      })
+      try {
+        await flushPromises()
+        expect(mocks.readFile).toHaveBeenCalledExactlyOnceWith(root, file)
+        expect(wrapper.getComponent(ProjectSourceEditor).props('language')).toBe(language)
+        expect(wrapper.getComponent(ProjectSourceEditor).props('content')).toBe('old')
+      } finally {
+        wrapper.unmount()
+      }
+    },
+  )
+
+  it('opens a specified constraint before the default RTL file', async () => {
+    const wrapper = mount(ProjectSourcesPanel, {
+      props: { projectRoot: root, initialFile: sdc, initialLine: 8 },
+      global: { stubs: { ProjectSourceEditor: true } },
+    })
+    try {
+      await flushPromises()
+      expect(mocks.readFile).toHaveBeenCalledExactlyOnceWith(root, sdc)
+      expect(wrapper.getComponent(ProjectSourceEditor).props('location')).toEqual({
+        line: 8,
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('opens and reveals a deep-linked file and saves via the Monaco shortcut', async () => {
     const wrapper = mount(ProjectSourcesPanel, {
       props: {
@@ -97,8 +157,10 @@ describe('ProjectSourcesPanel', () => {
         selectedWorkspacePath: root + '/ws_01',
       },
     })
-    await vi.waitFor(() => expect(mocks.reveal).toHaveBeenCalledWith(8))
-    expect(mocks.readFile).toHaveBeenCalledWith(root, path)
+    await flushPromises()
+    await vi.dynamicImportSettled()
+    expect(mocks.reveal).toHaveBeenCalledWith(8)
+    expect(mocks.readFile).toHaveBeenCalledExactlyOnceWith(root, path)
     expect(wrapper.getComponent(ProjectSourceEditor).props('language')).toBe(
       'systemverilog',
     )

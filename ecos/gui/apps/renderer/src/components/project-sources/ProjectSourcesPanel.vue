@@ -97,6 +97,11 @@ watch(
       if (current) {
         files.value = result.files
         fileLimit.value = result.truncated
+        if (!props.initialFile && !active.value && !opening.value) {
+          const { rtl, constraints, config } = groupProjectSourceFiles(result.files, '')
+          const first = rtl[0] ?? constraints[0] ?? config[0] ?? result.files[0]
+          if (first) void openFile(first.relativePath)
+        }
       }
     } catch (error) {
       if (current) listError.value = detail(error)
