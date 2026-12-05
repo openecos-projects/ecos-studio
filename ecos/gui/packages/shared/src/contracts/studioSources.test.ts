@@ -6,6 +6,10 @@ import {
   type StudioSourcesApi,
   type WorkspaceSourceDiffResult,
 } from '../index.ts'
+import type {
+  WorkspaceStepLogTailRequest,
+  WorkspaceStepLogTailResult,
+} from './studioSources.ts'
 
 describe('Studio sources contract', () => {
   it('exposes typed request and result shapes to the desktop bridge', () => {
@@ -17,6 +21,9 @@ describe('Studio sources contract', () => {
     >()
     expectTypeOf<StudioSourcesApi['diffWorkspace']>().toEqualTypeOf<
       (root: string, workspace: string) => Promise<WorkspaceSourceDiffResult>
+    >()
+    expectTypeOf<StudioSourcesApi['readWorkspaceStepLog']>().toEqualTypeOf<
+      (request: WorkspaceStepLogTailRequest) => Promise<WorkspaceStepLogTailResult>
     >()
     expectTypeOf<
       Awaited<ReturnType<StudioSourcesApi['searchFiles']>>['hits'][number]
@@ -36,6 +43,7 @@ describe('Studio sources contract', () => {
       'studio-sources:write-file',
       'studio-sources:search-files',
       'studio-sources:diff-workspace',
+      'studio-sources:read-workspace-step-log',
     ])
   })
 })
