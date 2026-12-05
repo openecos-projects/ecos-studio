@@ -102,6 +102,10 @@ const format = (value: number | null, unit = '') =>
   value === null
     ? '—'
     : `${value.toLocaleString(undefined, { maximumFractionDigits: 9 })}${unit}`
+const formatNs = (value: number | null, unit = '') =>
+  value === null
+    ? '—'
+    : `${value.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 4 })}${unit}`
 const chips = computed(() => {
   const s = model.value.summary
   return [
@@ -117,8 +121,8 @@ const chips = computed(() => {
         label('Buffers per path', '每条路径的缓冲器数') +
         ` ${format(s.minPathBuffers)}–${format(s.maxPathBuffers)}`,
     },
-    { label: label('Worst Skew', '最差偏斜'), value: format(s.worstSkewNs, ' ns') },
-    { label: label('Max Latency', '最大延迟'), value: format(s.worstLatencyNs, ' ns') },
+    { label: label('Worst Skew', '最差偏斜'), value: formatNs(s.worstSkewNs, ' ns') },
+    { label: label('Max Latency', '最大延迟'), value: formatNs(s.worstLatencyNs, ' ns') },
     {
       label: label('Clock Wirelength', '时钟线长'),
       value: format(s.totalWirelength, ' µm'),
@@ -158,8 +162,8 @@ watch(
       animation: false,
       color: flowInsightsSeriesPalette(tokens),
       textStyle: { color: tokens.textSecondary },
-      grid: { top: 36, right: scrollable ? 38 : 12, bottom: 42, left: '24%' },
-      legend: { type: 'scroll', textStyle: { color: tokens.textSecondary } },
+      grid: { top: 12, right: scrollable ? 38 : 12, bottom: 68, left: '24%' },
+      legend: { type: 'scroll', bottom: 0, textStyle: { color: tokens.textSecondary } },
       tooltip: {
         trigger: 'axis',
         renderMode: 'richText',
@@ -250,13 +254,13 @@ watch(
           <tr v-for="(clock, index) in model.clocks" :key="index">
             <th scope="row" class="font-mono-tech">{{ clock.name }}</th>
             <td>{{ format(clock.sinkCount) }}</td>
-            <td>{{ format(clock.targetSkewNs) }}</td>
+            <td>{{ formatNs(clock.targetSkewNs) }}</td>
             <td>
-              {{ format(clock.initialSkewNs) }} → {{ format(clock.optimizedSkewNs) }}
+              {{ formatNs(clock.initialSkewNs) }} → {{ formatNs(clock.optimizedSkewNs) }}
             </td>
             <td>
-              {{ format(clock.minLatencyNs) }} / {{ format(clock.meanLatencyNs) }} /
-              {{ format(clock.maxLatencyNs) }}
+              {{ formatNs(clock.minLatencyNs) }} / {{ formatNs(clock.meanLatencyNs) }} /
+              {{ formatNs(clock.maxLatencyNs) }}
             </td>
             <td :data-target-met="clock.targetMet ?? undefined">
               {{
@@ -342,6 +346,7 @@ watch(
 }
 .cts-chart {
   min-width: 0;
+  min-height: 190px;
 }
 .cts-empty {
   margin: 0;
