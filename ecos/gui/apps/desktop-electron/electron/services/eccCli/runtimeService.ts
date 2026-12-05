@@ -94,6 +94,11 @@ import {
   removeCreatedProjectRoot,
   type CreatedProjectRoot,
 } from './createdProjectRoot'
+import {
+  initializeScaffoldedProject,
+  readScaffoldedTiming,
+  scaffoldedProjectInputs,
+} from './scaffoldedProjectInit'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
 import { flowBlockOutcome, terminalState } from './operationOutcome'
 import { stepSubprocessArgs } from './workspaceExecution'
@@ -109,6 +114,7 @@ import { rehearseWorkspaceCreate } from './workspaceCreateRehearsal'
 import { forkWorkspace } from './workspaceFork'
 import {
   inspectExistingProjectTiming,
+  PROJECT_TIMING_TEMPLATE,
   type ExistingProjectTiming,
 } from './workspaceCreateTiming'
 import {
@@ -500,6 +506,8 @@ export class EccCliRuntimeService {
     const createRequest = { ...request, commandId: randomUUID() }
     let projectRoot: string
     let retriesRtlImport: boolean
+    let hasScaffold = false
+    let scaffoldTiming: string | undefined
     try {
       projectRoot = newProject
         ? resolve(request.projectRoot)
@@ -507,6 +515,15 @@ export class EccCliRuntimeService {
       retriesRtlImport =
         !newProject &&
         Boolean(this.retryableRtlImport(createRequest, projectRoot)?.includes('--force'))
+      const scaffold = newProject ? await scaffoldedProjectInputs(projectRoot) : null
+      hasScaffold = Boolean(scaffold)
+      if (scaffold) {
+        scaffoldTiming = await readScaffoldedTiming(
+          projectRoot,
+          scaffold.sdcPath,
+          inputRolePaths(request).get('sdc')?.[0],
+        )
+      }
     } catch (error) {
       // The Project is missing, uninitialized, or read-only, or the request
       // cannot become Create's commands; Create would stop here too.
@@ -515,6 +532,7 @@ export class EccCliRuntimeService {
     const check = this.createChecks.then(() =>
       rehearseWorkspaceCreate(this.cli, {
         newProject,
+        hasScaffold,
         projectRoot,
         targetDirectory: resolve(request.targetDirectory),
         targetPath,
@@ -527,6 +545,10 @@ export class EccCliRuntimeService {
           const init = projectInitArgs(scratchRequest, scratchRoot)
           const rtlImport = workspaceCreateRtlImport(scratchRequest, scratchRoot)
           const options = await workspaceCreateOptions(scratchRequest, scratchRoot)
+          if (scaffoldTiming !== undefined) {
+            options.timingInput = join(dirname(scratchRoot), 'scaffold-timing.toml')
+            await writeFile(options.timingInput, scaffoldTiming, { flag: 'wx' })
+          }
           return [
             ...(init ? [init] : []),
             ...(rtlImport
@@ -553,7 +575,24 @@ export class EccCliRuntimeService {
     const requestedProjectRoot = resolve(request.projectRoot)
     const initArgs = projectInitArgs(request, requestedProjectRoot)
     const beforeInit = initArgs ? await projectRootBeforeInit(requestedProjectRoot) : null
-    if (initArgs) await this.cli.run(initArgs)
+    const scaffold =
+      initArgs && !beforeInit ? await scaffoldedProjectInputs(requestedProjectRoot) : null
+    const scaffoldTiming = scaffold
+      ? await readScaffoldedTiming(
+          requestedProjectRoot,
+          scaffold.sdcPath,
+          inputRolePaths(request).get('sdc')?.[0],
+        )
+      : undefined
+    const rollbackScaffoldInit =
+      scaffold && initArgs
+        ? await initializeScaffoldedProject(
+            requestedProjectRoot,
+            (directory) => this.cli.run(projectInitArgs(request, directory)!),
+            scaffoldTiming,
+          )
+        : null
+    if (initArgs && !rollbackScaffoldInit) await this.cli.run(initArgs)
     // Everything after `ecc init` runs under the cleanup below.
     let created: CreatedProjectRoot | null = null
     let projectRoot = requestedProjectRoot
@@ -567,8 +606,25 @@ export class EccCliRuntimeService {
         )
       }
       projectRoot = await this.initializedProjectRoot(requestedProjectRoot)
-      const rtlImport = this.retryableRtlImport(request, projectRoot)
+      const inputs = inputRolePaths(request)
+      const rtl = inputs.get('rtl')
+      const inPlaceRtl =
+        scaffold &&
+        rtl?.length &&
+        !inputs.has('filelist') &&
+        rtl.every((path) =>
+          scaffold.rtlPaths.includes(
+            relative(projectRoot, resolve(path)).split('\\').join('/'),
+          ),
+        )
+          ? rtl
+          : undefined
+      const rtlImport = inPlaceRtl ? null : this.retryableRtlImport(request, projectRoot)
       const options = await workspaceCreateOptions(request, projectRoot)
+      options.inPlaceRtl = inPlaceRtl
+      if (scaffoldTiming !== undefined) {
+        options.timingInput = join(projectRoot, PROJECT_TIMING_TEMPLATE)
+      }
       const commands = [
         ...(rtlImport ? [rtlImport] : []),
         ...workspaceCreateCommands(request, projectRoot, options),
@@ -579,6 +635,12 @@ export class EccCliRuntimeService {
         if (args === rtlImport) imported = true
       }
     } catch (error) {
+      await rollbackScaffoldInit?.().catch((cleanupError) => {
+        electronLogger.warn(
+          'Failed to remove metadata for a failed template Project: %s',
+          cleanupError,
+        )
+      })
       if (running && error instanceof Error) {
         error.message = `ecc ${running.slice(0, 2).join(' ')} failed: ${error.message}`
       }
@@ -2558,6 +2620,8 @@ function workspaceCreateRtlImport(
 
 interface WorkspaceCreateOptions {
   existingProjectTiming?: ExistingProjectTiming
+  inPlaceRtl?: string[]
+  timingInput?: string
 }
 
 async function workspaceCreateOptions(
@@ -2588,7 +2652,7 @@ export function projectSettingsArgs(
   const flow = requireRecord(spec.flow)
   const pdkBindings = requireRecord(bindings.pdk)
   const byRole = inputRolePaths(request)
-  const sdc = byRole.get('sdc')?.[0]
+  const sdc = options?.timingInput ?? byRole.get('sdc')?.[0]
   const unsetSdc =
     !sdc &&
     (request.projectMode === 'create' || options?.existingProjectTiming === 'placeholder')
@@ -2604,12 +2668,12 @@ export function projectSettingsArgs(
     return []
   }
   const pdkConfig = request.eccPdkConfig
-  // design.rtl is intentionally absent: RTL sources are imported into the
-  // project rtl/ directory by `ecc rtl import` (see workspaceCreateRtlImport)
-  // and ECC materializes workspaces from the project's ecc.toml.
+  // Pending RTL is normally imported. Template files already in rtl/ can
+  // be registered directly in the project without copying them onto themselves.
   return [
     ...set('design.name', design.name),
     ...set('design.top', design.topModule),
+    ...set('design.rtl', options?.inPlaceRtl),
     ...set('design.clock_port', design.clockPort),
     ...set('design.frequency_mhz', parameters['design.frequency_mhz']),
     ...set('design.netlist', byRole.get('netlist')?.[0]),

@@ -9,6 +9,16 @@ describe('studioSourcesApi', () => {
     const path = 'rtl/top.sv'
     const workspace = '/work/design/ws_1'
     const request = { projectRoot: root, workspacePath: workspace, stepName: 'STA' }
+    const scaffold = {
+      targetDir: root,
+      templateId: 'gcd',
+      projectName: 'gcd',
+      topModule: 'gcd',
+      frequencyMhz: 100,
+      rtlFiles: [`${root}/rtl/gcd.v`],
+      sdcFile: `${root}/constraints/design.sdc`,
+      writtenFiles: [`${root}/rtl/gcd.v`, `${root}/constraints/design.sdc`],
+    }
     const tail = {
       found: true,
       fileName: 'STA.log',
@@ -16,6 +26,7 @@ describe('studioSourcesApi', () => {
       truncated: false,
     }
     const sources = {
+      scaffoldTemplate: vi.fn().mockResolvedValue(scaffold),
       readWorkspaceStepLog: vi.fn().mockResolvedValue(tail),
       listFiles: vi.fn().mockResolvedValue({ files: [], truncated: false }),
       readFile: vi.fn().mockResolvedValue({ relativePath: path, content: 'old' }),
@@ -32,6 +43,10 @@ describe('studioSourcesApi', () => {
       content: 'old',
     })
     await studioSourcesApi.writeFile(root, path, 'new')
+    await studioSourcesApi.writeFile(root, path, 'new', 123)
+    await expect(studioSourcesApi.scaffoldTemplate(root, 'gcd')).resolves.toEqual(
+      scaffold,
+    )
     await studioSourcesApi.searchFiles(root, 'new')
     await studioSourcesApi.diffWorkspace(root, workspace)
     await expect(studioSourcesApi.readWorkspaceStepLog(request)).resolves.toEqual(tail)
@@ -39,6 +54,8 @@ describe('studioSourcesApi', () => {
     expect(sources.listFiles).toHaveBeenCalledWith(root)
     expect(sources.readFile).toHaveBeenCalledWith(root, path)
     expect(sources.writeFile).toHaveBeenCalledWith(root, path, 'new')
+    expect(sources.writeFile).toHaveBeenCalledWith(root, path, 'new', 123)
+    expect(sources.scaffoldTemplate).toHaveBeenCalledWith(root, 'gcd')
     expect(sources.searchFiles).toHaveBeenCalledWith(root, 'new')
     expect(sources.diffWorkspace).toHaveBeenCalledWith(root, workspace)
   })

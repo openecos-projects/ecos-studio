@@ -34,6 +34,7 @@ export interface WorkspaceCreateRehearsal {
   /** Canonical root of an existing Project, or the root a new Project gets. */
   projectRoot: string
   newProject: boolean
+  hasScaffold?: boolean
   targetDirectory: string
   /** `targetDirectory` relative to the Project root; the same place in the copy. */
   targetPath: string
@@ -128,7 +129,7 @@ async function targetIssues(
         throw error
       },
     )
-    if (!entries.length) return []
+    if (!entries.length || rehearsal.hasScaffold) return []
     return [
       issue('already_exists', 'init', 'error', {
         path: rehearsal.projectRoot,

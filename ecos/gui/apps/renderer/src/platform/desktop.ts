@@ -1,4 +1,4 @@
-import type { DesktopApi } from '@ecos-studio/shared'
+import type { DesktopApi, StudioSourcesApi } from '@ecos-studio/shared'
 
 export const DESKTOP_BRIDGE_UNAVAILABLE_MESSAGE = 'ECOS desktop bridge is not available.'
 
@@ -26,6 +26,12 @@ export function getOptionalDesktopApi(): DesktopApi | null {
 
 export function getOptionalStudioSourcesApi(): DesktopApi['studioSources'] {
   return getOptionalDesktopApi()?.studioSources
+}
+
+export function getStudioSourcesApi(): StudioSourcesApi {
+  const api = getOptionalStudioSourcesApi()
+  if (!api) throw new Error('Project source operations require ECOS Studio desktop.')
+  return api
 }
 
 export function getDesktopApi(): DesktopApi {

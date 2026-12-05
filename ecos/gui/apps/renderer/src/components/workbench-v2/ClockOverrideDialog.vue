@@ -91,6 +91,14 @@ function update(field: 'frequency' | 'period', event: Event) {
   saved.value = undefined
 }
 
+function refreshAfterConflict() {
+  saveError.value = label(
+    'The timing file changed on disk. Review the refreshed preview before saving.',
+    '磁盘上的时序文件已更改。请检查更新后的预览再保存。',
+  )
+  emit('refresh')
+}
+
 async function save() {
   const { projectRoot, constraint, rawContent, mtimeMs } = props
   const edit = preview.value
@@ -99,19 +107,13 @@ async function save() {
   saving.value = true
   saveError.value = ''
   try {
-    // The existing bridge takes three arguments and checks changes during
-    // the write. Check for a stale preview at the renderer boundary as well.
     const latest = await studioSourcesApi.readFile(projectRoot, file)
     if (!mounted || projectRoot !== props.projectRoot) return
     if (latest.mtimeMs !== mtimeMs || latest.content !== rawContent || latest.readonly) {
-      saveError.value = label(
-        'The timing file changed on disk. Review the refreshed preview before saving.',
-        '磁盘上的时序文件已更改。请检查更新后的预览再保存。',
-      )
-      emit('refresh')
+      refreshAfterConflict()
       return
     }
-    await studioSourcesApi.writeFile(projectRoot, file, edit.updatedContent)
+    await studioSourcesApi.writeFile(projectRoot, file, edit.updatedContent, mtimeMs)
     if (!mounted || projectRoot !== props.projectRoot) return
     saved.value = { file, line: edit.lineNumber, period: edit.nextPeriodNs }
     requestedPeriod.value = null
@@ -119,6 +121,15 @@ async function save() {
     frequency.value = format(reciprocalClockValue(edit.nextPeriodNs))
     emit('refresh')
   } catch (error) {
+    if (!mounted || projectRoot !== props.projectRoot) return
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'STUDIO_SOURCE_WRITE_CONFLICT'
+    ) {
+      refreshAfterConflict()
+      return
+    }
     saveError.value =
       label('Could not save the timing file.', '无法保存时序文件。') +
       ' ' +

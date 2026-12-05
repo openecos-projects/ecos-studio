@@ -1,10 +1,20 @@
 import type { EccWorkspaceCreateRequest } from '@ecos-studio/shared'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EccCliCommandError, EccCliProcess } from './cliProcess'
 import { EccCliRuntimeService } from './runtimeService'
+import { scaffoldDesignTemplate } from '../studioSourcesService'
 
 const roots: string[] = []
 
@@ -562,6 +572,64 @@ describe('ECC CLI Workspace creation validation', () => {
 })
 
 describe('ECC CLI Workspace creation failure', () => {
+  it('rehearses and creates a scaffolded project without reimporting or deleting its RTL', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'ecos-create-template-')))
+    roots.push(root)
+    const scaffold = await scaffoldDesignTemplate(root, 'gcd')
+    const inputs = { rtl: scaffold.rtlFiles[0]!, sdc: scaffold.sdcFile }
+    const input = request(root, {
+      projectMode: 'create',
+      workspaceBindings: { inputs, pdk: { root: '/pdks/ics55' } },
+    })
+    const { commandId: _commandId, ...check } = input
+    const original = await tree(root)
+    let failCreate = false
+    const commands = mockCli(async (args) => {
+      if (args[0] === 'init') {
+        const stage = commandProject(args)
+        expect(stage).not.toBe(root)
+        await eccEffect(args)
+        await writeFile(join(stage, 'ecc.toml'), '[design]\n')
+        await writeFile(join(stage, TIMING_TEMPLATE), DEFAULT_TIMING)
+        return ''
+      }
+      if (args[0] === 'workspace' && failCreate) {
+        return new EccCliCommandError(1, '', 'kind=error error=env_not_ready\n')
+      }
+      return eccEffect(args)
+    })
+    const runtime = service()
+
+    await expect(runtime.validateWorkspaceCreate(check)).resolves.toMatchObject({
+      availability: 'checked',
+      issues: [],
+    })
+    expect(await tree(root)).toEqual(original)
+
+    commands.length = 0
+    failCreate = true
+    await expect(runtime.createWorkspace(input)).rejects.toThrow(
+      'ecc workspace create failed',
+    )
+    expect(await tree(root)).toEqual(original)
+
+    commands.length = 0
+    failCreate = false
+    await runtime.createWorkspace(input)
+    expect(commands.map((args) => args[0])).toEqual(['init', 'project', 'workspace'])
+    expect(commands[1]).toContain(`design.rtl=${JSON.stringify([inputs.rtl])}`)
+    expect(commands[1]).toContain(`design.sdc=${join(root, TIMING_TEMPLATE)}`)
+    expect(await readFile(join(root, TIMING_TEMPLATE), 'utf8')).toContain(
+      'primary_clocks = """\ncreate_clock -name clk -period 10 [get_ports {clk}]\n"""',
+    )
+    expect(JSON.parse(await readFile(join(root, 'project.json'), 'utf8'))).toMatchObject({
+      root_path: root,
+    })
+    for (const [file, content] of Object.entries(original)) {
+      expect(await readFile(file, 'utf8')).toBe(content)
+    }
+  })
+
   it('removes the new Project when a later command fails', async () => {
     const base = await mkdtemp(join(tmpdir(), 'ecos-create-failure-'))
     roots.push(base)

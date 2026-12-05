@@ -181,12 +181,19 @@ describe('preload desktop bridge contract', () => {
     await studioSources.listFiles(root)
     await studioSources.readFile(root, path)
     await studioSources.writeFile(root, path, content)
+    await studioSources.writeFile(root, path, content, 123)
+    await studioSources.scaffoldTemplate(root, 'gcd')
     await studioSources.searchFiles(root, 'test')
     await studioSources.diffWorkspace(root, workspace)
     expect(ipcRenderer.invoke.mock.calls).toEqual([
       [desktopApiIpcChannels.studioSourcesListFiles, root],
       [desktopApiIpcChannels.studioSourcesReadFile, root, path],
       [desktopApiIpcChannels.studioSourcesWriteFile, root, path, content],
+      [desktopApiIpcChannels.studioSourcesWriteFile, root, path, content, 123],
+      [
+        desktopApiIpcChannels.studioSourcesScaffoldTemplate,
+        { targetDir: root, templateId: 'gcd' },
+      ],
       [desktopApiIpcChannels.studioSourcesSearchFiles, root, 'test'],
       [desktopApiIpcChannels.studioSourcesDiffWorkspace, root, workspace],
     ])

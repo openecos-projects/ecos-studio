@@ -722,6 +722,8 @@ export default {
   loadingProjectPdk: '正在加载项目的 PDK 配置。',
   pickProjectRoot: '选择项目根目录',
   pickProjectParent: '选择项目的父目录',
+  designTemplateApplied: '已应用模板 {id}，RTL 和时序约束已就绪。',
+  designTemplateFailed: '无法应用模板。{message}',
   pickTimingConstraints: '选择 ECC 时序约束',
   timingConstraintsFileType: '时序约束',
   pickDefFile: '选择 DEF 文件',
