@@ -216,6 +216,7 @@ const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.productCommandExecute,
   desktopApiIpcChannels.studioMetaUpdate,
   desktopApiIpcChannels.studioSourcesWriteFile,
+  desktopApiIpcChannels.studioSourcesScaffoldTemplate,
   desktopApiIpcChannels.projectManifestMutate,
   desktopApiIpcChannels.workspaceExecuteFlowAgentRerun,
   desktopApiIpcChannels.workspaceWriteProjectTextFile,
@@ -2091,10 +2092,18 @@ export function registerIpc(
   handle(desktopApiIpcChannels.studioSourcesReadFile, (_event, root, path) =>
     studioSources.readFile(root, path),
   )
-  handle(desktopApiIpcChannels.studioSourcesWriteFile, (event, root, path, content) => {
+  handle(desktopApiIpcChannels.studioSourcesScaffoldTemplate, (event, request) => {
     requireBackendMutationAllowed(event)
-    return studioSources.writeFile(root, path, content)
+    if (!isRecord(request)) throw new Error('Invalid design template scaffold request')
+    return studioSources.scaffoldTemplate(request.targetDir, request.templateId)
   })
+  handle(
+    desktopApiIpcChannels.studioSourcesWriteFile,
+    (event, root, path, content, expectedMtimeMs) => {
+      requireBackendMutationAllowed(event)
+      return studioSources.writeFile(root, path, content, expectedMtimeMs)
+    },
+  )
   handle(desktopApiIpcChannels.studioSourcesSearchFiles, (_event, root, query) =>
     studioSources.searchFiles(root, query),
   )

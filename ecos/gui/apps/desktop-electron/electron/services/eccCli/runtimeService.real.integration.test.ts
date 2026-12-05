@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
   writeFile,
@@ -15,6 +16,7 @@ import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { EccCliRuntimeService } from './runtimeService'
 import { projectNeedsCliMigration } from './legacyMigration'
+import { scaffoldDesignTemplate } from '../studioSourcesService'
 
 const enabled = process.env.ECOS_REAL_ECC_INTEGRATION === '1'
 const describeReal = enabled ? describe : describe.skip
@@ -29,6 +31,53 @@ describeReal('ECC CLI runtime real integration', () => {
       await rm(testRoot, { force: true, recursive: true })
     }
   })
+
+  it('creates a Workspace from a scaffolded design and its clock constraint', async () => {
+    const root = await realpath(
+      await mkdtemp(join(requiredPath('ECOS_REAL_TEST_PARENT'), 'ecos-gui-scaffold.')),
+    )
+    const service = createService(requiredPath('ECOS_REAL_ECC_WRAPPER'))
+    services.push(service)
+    try {
+      const scaffold = await scaffoldDesignTemplate(root, 'gcd')
+      const rtl = scaffold.rtlFiles[0]!
+      const workspace = join(root, 'ws_0001')
+      const request = workspaceRequest(
+        root,
+        workspace,
+        requiredPath('ECOS_REAL_PDK_ROOT'),
+        rtl,
+      )
+      request.projectMode = 'create'
+      request.workspaceSpec.inputs = [
+        { inputId: 'rtl', role: 'rtl' },
+        { inputId: 'sdc', role: 'sdc' },
+      ]
+      request.workspaceBindings.inputs = { rtl, sdc: scaffold.sdcFile }
+      const { commandId: _commandId, ...check } = request
+
+      const before = await treeContents(root)
+      const checked = await service.validateWorkspaceCreate(check)
+      expect(checked.availability).toBe('checked')
+      expect(checked.issues.filter((issue) => issue.severity === 'error')).toEqual([])
+      expect(await treeContents(root)).toEqual(before)
+
+      const created = await service.createWorkspace(request)
+      expect(created.directory).toBe(workspace)
+      expect(
+        JSON.parse(await readFile(join(root, 'project.json'), 'utf8')),
+      ).toMatchObject({
+        root_path: root,
+        base_design: { top_module: 'gcd', frequency_mhz: 100 },
+      })
+      expect(await readFile(scaffold.sdcFile, 'utf8')).toBe(
+        'create_clock -name clk -period 10 [get_ports {clk}]\n',
+      )
+    } finally {
+      await service.shutdown()
+      await rm(root, { force: true, recursive: true })
+    }
+  }, 120_000)
 
   it('checks Workspace creation on a copy without changing the Project', async () => {
     const wrapper = requiredPath('ECOS_REAL_ECC_WRAPPER')

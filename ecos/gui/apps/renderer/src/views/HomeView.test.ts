@@ -889,7 +889,7 @@ it.each(['Open in Sources', 'Fork Verification Branch'])(
         .find((item) => item.text() === 'Save to SDC')!
         .trigger('click')
       await flushPromises()
-      expect(writeSource).toHaveBeenCalledExactlyOnceWith(projectRoot, file, updated)
+      expect(writeSource).toHaveBeenCalledExactlyOnceWith(projectRoot, file, updated, 40)
       expect(readSource).toHaveBeenCalledTimes(3)
       expect(dialog.text()).toContain('8 ns · 125 MHz')
       expect(dialog.text()).toContain('Saved ' + file)
@@ -921,33 +921,48 @@ it.each(['Open in Sources', 'Fork Verification Branch'])(
   },
 )
 
-it('keeps a concurrently changed SDC and refreshes the preview before retrying', async () => {
-  managedProject()
-  readSource.mockResolvedValue({
-    content: 'create_clock -period 10',
-    mtimeMs: 40,
-    readonly: false,
-  })
-  const { wrapper } = await render()
-  try {
-    await wrapper.get('[title="Inspect clock & SDC timing constraint"]').trigger('click')
-    await flushPromises()
-    const dialog = wrapper.get('[aria-label="Clock & SDC Quick Inspector"]')
-    await dialog.findAll('input[type="number"]')[1]!.setValue('8')
+it.each(['before save', 'during save'])(
+  'refreshes the clock preview when the SDC changes %s',
+  async (when) => {
+    managedProject()
     readSource.mockResolvedValue({
-      content: 'create_clock -period 12',
-      mtimeMs: 41,
+      content: 'create_clock -period 10',
+      mtimeMs: 40,
       readonly: false,
     })
-    await dialog
-      .findAll('button')
-      .find((item) => item.text() === 'Save to SDC')!
-      .trigger('click')
-    await flushPromises()
-    expect(writeSource).not.toHaveBeenCalled()
-    expect(dialog.get('[role="alert"]').text()).toContain('changed on disk')
-    expect(dialog.get('.clock-diff').text()).toContain('- create_clock -period 12')
-  } finally {
-    wrapper.unmount()
-  }
-})
+    const { wrapper } = await render()
+    try {
+      await wrapper
+        .get('[title="Inspect clock & SDC timing constraint"]')
+        .trigger('click')
+      await flushPromises()
+      const dialog = wrapper.get('[aria-label="Clock & SDC Quick Inspector"]')
+      await dialog.findAll('input[type="number"]')[1]!.setValue('8')
+      const changed = {
+        content: 'create_clock -period 12',
+        mtimeMs: 41,
+        readonly: false,
+      }
+      if (when === 'before save') {
+        readSource.mockResolvedValue(changed)
+      } else {
+        writeSource.mockImplementationOnce(async () => {
+          readSource.mockResolvedValue(changed)
+          throw Object.assign(new Error('File changed on disk since it was loaded'), {
+            code: 'STUDIO_SOURCE_WRITE_CONFLICT',
+          })
+        })
+      }
+      await dialog
+        .findAll('button')
+        .find((item) => item.text() === 'Save to SDC')!
+        .trigger('click')
+      await flushPromises()
+      expect(writeSource).toHaveBeenCalledTimes(when === 'before save' ? 0 : 1)
+      expect(dialog.get('[role="alert"]').text()).toContain('changed on disk')
+      expect(dialog.get('.clock-diff').text()).toContain('- create_clock -period 12')
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)

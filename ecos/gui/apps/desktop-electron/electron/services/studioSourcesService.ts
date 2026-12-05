@@ -1,12 +1,13 @@
 import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { lstat, open, opendir, rename, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, opendir, rename, unlink } from 'node:fs/promises'
 import { basename, extname, join, posix, resolve } from 'node:path'
-import { sameProjectManifestFlowStep } from '@ecos-studio/shared'
+import { getDesignTemplate, sameProjectManifestFlowStep } from '@ecos-studio/shared'
 import type {
   ProjectSourceFileEntry,
   ProjectSourceSearchHit,
   StudioSourcesApi,
+  StudioTemplateScaffoldResult,
   WorkspaceSourceDiffFile,
 } from '@ecos-studio/shared'
 import { workspaceSourceDiff } from './studioSourcesDiff'
@@ -78,6 +79,142 @@ async function optionalStat(path: string) {
     return await lstat(path)
   } catch (error) {
     if (!missing(error)) throw error
+  }
+}
+
+function alreadyExists(error: unknown) {
+  return (error as NodeJS.ErrnoException)?.code === 'EEXIST'
+}
+
+async function templateDirectoryReady(root: string, path: string, create: boolean) {
+  let parent = root
+  for (const part of path.split('/').slice(0, -1)) {
+    const ready = await withSourceDirectory(parent, async (directory, verify) => {
+      const child = join(directory, part)
+      let stat = await optionalStat(child)
+      if (!stat && create) {
+        await verify()
+        try {
+          await mkdir(child)
+        } catch (error) {
+          if (!alreadyExists(error)) throw error
+        }
+        stat = await lstat(child)
+      }
+      if (stat?.isSymbolicLink())
+        throw new Error(`Symlink in template target path: ${path}`)
+      if (stat && !stat.isDirectory())
+        throw new Error(`Expected a directory in template target path: ${path}`)
+      return Boolean(stat)
+    })
+    if (!ready) return false
+    parent = join(parent, part)
+  }
+  return true
+}
+
+export async function scaffoldDesignTemplate(
+  targetDir: unknown,
+  templateId: unknown,
+): Promise<StudioTemplateScaffoldResult> {
+  const template = typeof templateId === 'string' ? getDesignTemplate(templateId) : null
+  if (!template) throw new Error('Unknown built-in design template')
+  if (typeof targetDir !== 'string') throw new Error('Invalid template target directory')
+  const root = await sourceRoot(targetDir)
+  // sourceRoot canonicalizes existing paths. Check the requested path as well
+  // so an alias through a symlink cannot bypass the scaffold preflight.
+  try {
+    await withSourceDirectory(resolve(targetDir), async () => {})
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ENOTDIR' || code === 'ELOOP') {
+      throw new Error('Symlink or non-directory in template target path', {
+        cause: error,
+      })
+    }
+    throw error
+  }
+
+  const files = template.files.map(({ relativePath, content }) => ({
+    path: sourcePath(relativePath),
+    content,
+  }))
+  const writtenFiles = files.map(({ path }) => join(root, path))
+  const rtlFiles = writtenFiles.filter((path) => /\.(?:v|sv)$/i.test(path))
+  const sdcFile = writtenFiles.find((path) => extname(path).toLowerCase() === '.sdc')
+  if (!rtlFiles.length || !sdcFile) throw new Error('Incomplete built-in design template')
+
+  for (const { path } of files) {
+    if (!(await templateDirectoryReady(root, path, false))) continue
+    await withSourceDirectory(join(root, posix.dirname(path)), async (directory) => {
+      const existing = await optionalStat(join(directory, posix.basename(path)))
+      if (existing?.isSymbolicLink())
+        throw new Error(`Symlink in template target path: ${path}`)
+      if (existing) throw new Error(`Template file already exists: ${path}`)
+    })
+  }
+
+  const created: { path: string; dev: number; ino: number }[] = []
+  try {
+    for (const { path, content } of files) {
+      await templateDirectoryReady(root, path, true)
+      await withSourceDirectory(
+        join(root, posix.dirname(path)),
+        async (directory, verify) => {
+          const file = join(directory, posix.basename(path))
+          await verify()
+          const handle = await open(file, 'wx').catch((error: unknown) => {
+            if (alreadyExists(error))
+              throw new Error(`Template file already exists: ${path}`, { cause: error })
+            throw error
+          })
+          try {
+            const { dev, ino } = await handle.stat()
+            created.push({ path, dev, ino })
+            await handle.writeFile(content, 'utf8')
+            await verify()
+          } finally {
+            await handle.close()
+          }
+        },
+      )
+    }
+  } catch (error) {
+    const outcomes = await Promise.allSettled(
+      created.map(({ path, dev, ino }) =>
+        withSourceDirectory(
+          join(root, posix.dirname(path)),
+          async (directory, verify) => {
+            const file = join(directory, posix.basename(path))
+            await verify()
+            const current = await optionalStat(file)
+            if (current?.isFile() && current.dev === dev && current.ino === ino) {
+              await unlink(file)
+            }
+          },
+        ),
+      ),
+    )
+    if (outcomes.some((outcome) => outcome.status === 'rejected')) {
+      throw new Error(
+        `${String(error)}. Could not remove all partially created template files.`,
+        {
+          cause: error,
+        },
+      )
+    }
+    throw error
+  }
+
+  return {
+    targetDir: root,
+    templateId: template.id,
+    projectName: template.id,
+    topModule: template.topModule,
+    frequencyMhz: template.frequencyMhz,
+    rtlFiles,
+    sdcFile,
+    writtenFiles,
   }
 }
 
@@ -319,6 +456,8 @@ async function readStepLogTail(
 export class StudioSourcesService implements StudioSourcesApi {
   constructor(private readonly requireManifest = false) {}
 
+  scaffoldTemplate = scaffoldDesignTemplate
+
   private async scope(input: unknown): Promise<ProjectSourceScope> {
     const root = await sourceRoot(input)
     const scope = { root, workspacePaths: new Set<string>() }
@@ -371,7 +510,12 @@ export class StudioSourcesService implements StudioSourcesApi {
     }
   }
 
-  async writeFile(projectRoot: unknown, relativePath: unknown, content: unknown) {
+  async writeFile(
+    projectRoot: unknown,
+    relativePath: unknown,
+    content: unknown,
+    expectedMtimeMs?: unknown,
+  ) {
     const path = sourcePath(relativePath)
     if (
       typeof content !== 'string' ||
@@ -383,6 +527,12 @@ export class StudioSourcesService implements StudioSourcesApi {
     }
     if (protectedNames.has(basename(path).toLowerCase()))
       throw new Error('Project manifest is read-only')
+    if (
+      expectedMtimeMs !== undefined &&
+      (typeof expectedMtimeMs !== 'number' || !Number.isFinite(expectedMtimeMs))
+    ) {
+      throw new Error('Invalid expected project source modification time')
+    }
     return withProjectSource(
       await this.scope(projectRoot),
       path,
@@ -403,6 +553,14 @@ export class StudioSourcesService implements StudioSourcesApi {
           }
           await verify()
           const latest = await lstat(file)
+          if (
+            expectedMtimeMs !== undefined &&
+            Math.trunc(latest.mtimeMs) !== Math.trunc(expectedMtimeMs)
+          ) {
+            throw Object.assign(new Error('File changed on disk since it was loaded'), {
+              code: 'STUDIO_SOURCE_WRITE_CONFLICT',
+            })
+          }
           if (
             latest.ino !== stat.ino ||
             latest.dev !== stat.dev ||

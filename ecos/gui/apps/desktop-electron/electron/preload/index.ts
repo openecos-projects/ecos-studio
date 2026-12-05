@@ -187,14 +187,19 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.studioStorageOpenInFolder, path),
   },
   studioSources: {
+    scaffoldTemplate: (targetDir, templateId) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesScaffoldTemplate, {
+        targetDir,
+        templateId,
+      }),
     readWorkspaceStepLog: (request) =>
       invokeDesktop(desktopApiIpcChannels.studioSourcesReadWorkspaceStepLog, request),
     listFiles: (root) =>
       invokeDesktop(desktopApiIpcChannels.studioSourcesListFiles, root),
     readFile: (root, path) =>
       invokeDesktop(desktopApiIpcChannels.studioSourcesReadFile, root, path),
-    writeFile: (root, path, content) =>
-      invokeDesktop(desktopApiIpcChannels.studioSourcesWriteFile, root, path, content),
+    writeFile: (...args) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesWriteFile, ...args),
     searchFiles: (root, query) =>
       invokeDesktop(desktopApiIpcChannels.studioSourcesSearchFiles, root, query),
     diffWorkspace: (root, path) =>

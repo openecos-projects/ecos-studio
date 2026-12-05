@@ -2,7 +2,7 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { joinLocalPath, type ProjectManifest } from '@ecos-studio/shared'
 import { studioSourcesApi } from '@/api/studioSources'
 import { workspaceParameters } from '@/components/project-hub/projectHubWorkspaces'
-import { getOptionalDesktopApi } from '@/platform/desktop'
+import { getOptionalStudioSourcesApi } from '@/platform/desktop'
 import { nextWorkspaceId } from '@/utils/backendProjectManagement'
 import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 import { listProjectManagementEntries } from '@/utils/projectManagementRead'
@@ -32,7 +32,7 @@ export function useClockInspector(
       if (!open || !projectRoot) return
 
       loading.value = true
-      const sourcesAvailable = Boolean(getOptionalDesktopApi()?.studioSources)
+      const sourcesAvailable = Boolean(getOptionalStudioSourcesApi())
       const readCandidate = async (file: string) => {
         const result = sourcesAvailable
           ? await studioSourcesApi.readFile(projectRoot, file).catch(() => null)

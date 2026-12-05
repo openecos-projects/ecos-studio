@@ -616,6 +616,33 @@ describe('registerIpc', () => {
     })
   })
 
+  it('scaffolds a built-in template before the project manifest exists', async () => {
+    const { handlers, services } = registerHandlers()
+    const fs =
+      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    const root = await fs.realpath(await mkdtemp(join(tmpdir(), 'ecos-template-ipc-')))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    mkdirMock.mockImplementation(fs.mkdir)
+    const scaffold = handlers.get(desktopApiIpcChannels.studioSourcesScaffoldTemplate)!
+    const sender = { id: 7 }
+    await expect(scaffold({ sender }, null)).resolves.toMatchObject({ ok: false })
+    services.shutdownCoordinator.isMutationBlocked.mockReturnValueOnce(true)
+    await expect(
+      scaffold({ sender }, { targetDir: root, templateId: 'gcd' }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'SHUTDOWN_IN_PROGRESS' },
+    })
+    await expect(
+      scaffold({ sender }, { targetDir: root, templateId: 'gcd' }),
+    ).resolves.toMatchObject({
+      targetDir: root,
+      templateId: 'gcd',
+      rtlFiles: [join(root, 'rtl', 'gcd.v')],
+      sdcFile: join(root, 'constraints', 'design.sdc'),
+    })
+  })
+
   it('reads and writes Studio metadata only for existing projects', async () => {
     const { handlers, services } = registerHandlers()
     const fs =

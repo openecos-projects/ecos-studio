@@ -6,6 +6,7 @@ import {
   type MpcSpecReadResult,
   type ProjectEccPdkConfigReadResult,
   type ProjectManifest,
+  type StudioTemplateScaffoldResult,
 } from '@ecos-studio/shared'
 import { useI18n } from '@/i18n'
 import type { Project } from '@/types'
@@ -16,6 +17,7 @@ import WorkspaceWizard from './WorkspaceWizard.vue'
 import FrontendProjectWizard from './FrontendProjectWizard.vue'
 import PdkResourcePickerDialog from './PdkResourcePickerDialog.vue'
 import RtlImportStep from './RtlImportStep.vue'
+import DesignTemplatePicker from './wizard/DesignTemplatePicker.vue'
 
 const wizardMocks = vi.hoisted(() => {
   // Mirrors the live ECC rtl2gds discovery payload
@@ -98,6 +100,7 @@ const wizardMocks = vi.hoisted(() => {
     readMpcSpec: vi.fn(),
     pickFiles: vi.fn(),
     pickDirectory: vi.fn(),
+    scaffoldTemplate: vi.fn<() => Promise<StudioTemplateScaffoldResult>>(),
     discoverHdlModules: vi.fn(async (request: { rtlPaths?: string[] }) => {
       if (request.rtlPaths?.includes('/rtl/empty.v')) {
         return { candidates: [], status: 'complete', suggested: '' }
@@ -125,6 +128,10 @@ vi.mock('../composables/usePdkManager', () => ({
 
 vi.mock('../composables/useWorkspace', () => ({
   useWorkspace: () => ({ showToast: wizardMocks.showToast }),
+}))
+
+vi.mock('@/api/studioSources', () => ({
+  studioSourcesApi: { scaffoldTemplate: wizardMocks.scaffoldTemplate },
 }))
 
 vi.mock('@/platform/desktop', () => ({
@@ -244,6 +251,117 @@ describe('NewProjectWizard behavior', () => {
     await next.trigger('click')
     await flushPromises()
   }
+
+  const templateRoot = '/projects/my-starter'
+  const templateRtl = `${templateRoot}/rtl/gcd.v`
+  const templateSdc = `${templateRoot}/constraints/design.sdc`
+  const scaffoldResult: StudioTemplateScaffoldResult = {
+    targetDir: templateRoot,
+    templateId: 'gcd',
+    projectName: 'gcd',
+    topModule: 'gcd',
+    frequencyMhz: 100,
+    rtlFiles: [templateRtl],
+    sdcFile: templateSdc,
+    writtenFiles: [templateRtl, templateSdc],
+  }
+
+  it('scaffolds into a picked project root and carries the RTL and timing inputs forward', async () => {
+    wizardMocks.pickDirectory.mockResolvedValueOnce(templateRoot)
+    wizardMocks.scaffoldTemplate.mockResolvedValueOnce(scaffoldResult)
+    wizardMocks.discoverHdlModules.mockResolvedValueOnce({
+      candidates: ['gcd'],
+      status: 'complete',
+      suggested: 'gcd',
+    })
+    const wrapper = mountNewWorkspace({ directory: undefined })
+    await flushPromises()
+    expect(wrapper.findComponent(DesignTemplatePicker).exists()).toBe(false)
+    await wizardControl(wrapper, 'Create Project').trigger('click')
+    await wizardControl(wrapper, 'Use Template').trigger('click')
+    await flushPromises()
+    expect(wizardMocks.pickDirectory).toHaveBeenLastCalledWith({
+      title: 'Select Project Root',
+    })
+    expect(wizardMocks.scaffoldTemplate).toHaveBeenLastCalledWith(templateRoot, 'gcd')
+    expect(
+      wrapper.get<HTMLInputElement>('input[placeholder="gcd_backend"]').element.value,
+    ).toBe('gcd')
+    expect(wrapper.get(`p[title="${templateRoot}"]`).text()).toBe(templateRoot)
+    expect(
+      wrapper.getComponent(DesignTemplatePicker).get('[role="status"]').text(),
+    ).toContain('Template gcd applied.')
+    expect(wrapper.getComponent(RtlImportStep).props('verilog')).toEqual([templateRtl])
+    const config = (wrapper.vm as unknown as { $: { setupState: { config: unknown } } }).$
+      .setupState.config
+    expect(config).toMatchObject({
+      rtl_list: [templateRtl],
+      sdc: templateSdc,
+      parameters: { top_module: 'gcd', frequency_max: 100 },
+      project_context: { project_root: templateRoot, project_name: 'gcd' },
+    })
+    await continueWizard(wrapper)
+    expect(wrapper.findComponent(DesignTemplatePicker).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('leaves the form alone when the template directory chooser is canceled', async () => {
+    wizardMocks.pickDirectory.mockResolvedValueOnce(null)
+    wizardMocks.scaffoldTemplate.mockClear()
+    const wrapper = mountNewWorkspace({ directory: undefined })
+    await wizardControl(wrapper, 'Create Project').trigger('click')
+    await wizardControl(wrapper, 'Use Template').trigger('click')
+    await flushPromises()
+    expect(wizardMocks.scaffoldTemplate).not.toHaveBeenCalled()
+    expect(
+      wrapper.get<HTMLInputElement>('input[placeholder="gcd_backend"]').element.value,
+    ).toBe('')
+    expect(
+      wrapper.getComponent(DesignTemplatePicker).find('[role="status"]').exists(),
+    ).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('uses the current project root and retains the project name', async () => {
+    wizardMocks.pickDirectory.mockClear()
+    wizardMocks.scaffoldTemplate.mockResolvedValueOnce(scaffoldResult)
+    const wrapper = mountNewWorkspace({ directory: `${templateRoot}/ws_0001` })
+    await flushPromises()
+    await wizardControl(wrapper, 'Create Project').trigger('click')
+    await wizardControl(wrapper, 'Use Template').trigger('click')
+    await flushPromises()
+    expect(wizardMocks.pickDirectory).not.toHaveBeenCalled()
+    expect(wizardMocks.scaffoldTemplate).toHaveBeenLastCalledWith(templateRoot, 'gcd')
+    expect(
+      wrapper.get<HTMLInputElement>('input[placeholder="gcd_backend"]').element.value,
+    ).toBe('my-starter')
+    const { setLocale } = useI18n()
+    try {
+      setLocale('zh-CN')
+      await flushPromises()
+      expect(
+        wrapper.getComponent(DesignTemplatePicker).get('[role="status"]').text(),
+      ).toContain('已应用模板 gcd')
+    } finally {
+      setLocale('en')
+      wrapper.unmount()
+    }
+  })
+
+  it.each<WorkspaceWizardInitialConfig>([
+    { standaloneWorkspace: true },
+    { source_context: { workspaceId: 'ws_0001' } },
+  ])(
+    'omits the template picker for other workspace workflows (%j)',
+    async (initialConfig) => {
+      const wrapper = mountNewWorkspace(initialConfig)
+      await flushPromises()
+      if (!initialConfig.standaloneWorkspace)
+        await wizardControl(wrapper, 'Create Project').trigger('click')
+      expect(wrapper.findComponent(DesignTemplatePicker).exists()).toBe(false)
+      wrapper.unmount()
+    },
+  )
 
   it('requires visible confirmation to override an unavailable declaration with the sole eligible PDK', async () => {
     wizardMocks.readProjectEccPdkConfig.mockResolvedValueOnce({

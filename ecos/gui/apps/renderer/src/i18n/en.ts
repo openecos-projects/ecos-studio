@@ -751,6 +751,8 @@ export default {
   loadingProjectPdk: 'Loading the project PDK configuration.',
   pickProjectRoot: 'Select Project Root',
   pickProjectParent: 'Select Project Parent Path',
+  designTemplateApplied: 'Template {id} applied. RTL and timing constraints are ready.',
+  designTemplateFailed: 'Could not apply the template. {message}',
   pickTimingConstraints: 'Select ECC Timing Constraints',
   timingConstraintsFileType: 'Timing Constraints',
   pickDefFile: 'Select DEF File',

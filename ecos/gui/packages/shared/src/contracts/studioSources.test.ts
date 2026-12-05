@@ -2,8 +2,12 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
   desktopApiIpcChannels,
   type DesktopApi,
+  type DesignTemplateId,
   type ProjectSourceFileContent,
   type StudioSourcesApi,
+  type StudioSourceWriteRequest,
+  type StudioTemplateScaffoldRequest,
+  type StudioTemplateScaffoldResult,
   type WorkspaceSourceDiffResult,
 } from '../index.ts'
 import type {
@@ -18,6 +22,22 @@ describe('Studio sources contract', () => {
     >()
     expectTypeOf<StudioSourcesApi['readFile']>().toEqualTypeOf<
       (root: string, path: string) => Promise<ProjectSourceFileContent>
+    >()
+    expectTypeOf<StudioTemplateScaffoldRequest>().toEqualTypeOf<{
+      targetDir: string
+      templateId: DesignTemplateId
+    }>()
+    expectTypeOf<StudioSourcesApi['scaffoldTemplate']>().toEqualTypeOf<
+      (
+        targetDir: string,
+        templateId: DesignTemplateId,
+      ) => Promise<StudioTemplateScaffoldResult>
+    >()
+    expectTypeOf<StudioSourceWriteRequest['expectedMtimeMs']>().toEqualTypeOf<
+      number | undefined
+    >()
+    expectTypeOf<Parameters<StudioSourcesApi['writeFile']>>().toEqualTypeOf<
+      [string, string, string, number?]
     >()
     expectTypeOf<StudioSourcesApi['diffWorkspace']>().toEqualTypeOf<
       (root: string, workspace: string) => Promise<WorkspaceSourceDiffResult>
@@ -44,6 +64,7 @@ describe('Studio sources contract', () => {
       'studio-sources:search-files',
       'studio-sources:diff-workspace',
       'studio-sources:read-workspace-step-log',
+      'studio-sources:scaffold-template',
     ])
   })
 })

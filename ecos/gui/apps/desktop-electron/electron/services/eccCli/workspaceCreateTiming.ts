@@ -5,7 +5,7 @@ import { parse, TomlDate } from 'smol-toml'
 
 export type ExistingProjectTiming = 'absent' | 'placeholder' | 'preserve'
 
-const TEMPLATE = 'timing_constraints_template.tcl'
+export const PROJECT_TIMING_TEMPLATE = 'timing_constraints_template.tcl'
 const DEFAULT_CLOCK = 'create_clock -name CLK_clk -period 10 [get_ports clk]'
 const OPTIONAL_FIELDS = [
   'generated_clocks',
@@ -32,9 +32,12 @@ export async function inspectExistingProjectTiming(
     }
     const { sdc } = design
     if (sdc === undefined || sdc === '') return 'absent'
-    if (sdc !== TEMPLATE) return 'preserve'
+    if (sdc !== PROJECT_TIMING_TEMPLATE) return 'preserve'
 
-    const template = await readProjectFile(join(projectRoot, TEMPLATE), 64 * 1024)
+    const template = await readProjectFile(
+      join(projectRoot, PROJECT_TIMING_TEMPLATE),
+      64 * 1024,
+    )
     return template !== null && isUntouchedTemplate(template) ? 'placeholder' : 'preserve'
   } catch {
     return 'preserve'

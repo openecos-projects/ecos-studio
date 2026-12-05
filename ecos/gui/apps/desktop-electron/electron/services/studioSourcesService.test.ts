@@ -8,11 +8,13 @@ import {
   realpath,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, parse } from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { BUILTIN_DESIGN_TEMPLATES } from '@ecos-studio/shared'
 import { StudioSourcesService } from './studioSourcesService'
 import { workspaceSourceDiff } from './studioSourcesDiff'
 
@@ -34,6 +36,91 @@ describe('StudioSourcesService', () => {
     await writeFile(file, content)
     return file
   }
+
+  it.each(BUILTIN_DESIGN_TEMPLATES)(
+    'scaffolds $id before a project manifest exists',
+    async (template) => {
+      const result = await new StudioSourcesService(true).scaffoldTemplate(
+        root,
+        template.id,
+      )
+      const [rtl, sdc] = template.files.map(({ relativePath }) =>
+        join(root, relativePath),
+      )
+      expect(result).toEqual({
+        targetDir: root,
+        templateId: template.id,
+        projectName: template.id,
+        topModule: template.topModule,
+        frequencyMhz: template.frequencyMhz,
+        rtlFiles: [rtl],
+        sdcFile: sdc,
+        writtenFiles: [rtl, sdc],
+      })
+      for (const { relativePath, content } of template.files) {
+        expect(await readFile(join(root, relativePath), 'utf8')).toBe(content)
+      }
+    },
+  )
+
+  it('rejects unknown templates and invalid target directories', async () => {
+    await expect(service.scaffoldTemplate(root, 'custom')).rejects.toThrow(
+      'Unknown built-in design template',
+    )
+    await expect(service.scaffoldTemplate('relative', 'gcd')).rejects.toThrow('absolute')
+    await expect(service.scaffoldTemplate(parse(root).root, 'gcd')).rejects.toThrow(
+      'Expected a project directory',
+    )
+    await expect(service.scaffoldTemplate(join(base, 'missing'), 'gcd')).rejects.toThrow(
+      'ENOENT',
+    )
+    expect(await readdir(root)).toEqual([])
+  })
+
+  it('preflights the last file before creating any template files', async () => {
+    const existing = await fixture('constraints/design.sdc', 'user timing constraints')
+    await expect(service.scaffoldTemplate(root, 'gcd')).rejects.toThrow(
+      'Template file already exists: constraints/design.sdc',
+    )
+    expect(await readFile(existing, 'utf8')).toBe('user timing constraints')
+    expect(await readdir(root)).toEqual(['constraints'])
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects directory and dangling file symlinks before writing',
+    async () => {
+      const outside = join(base, 'outside')
+      await mkdir(outside)
+      await symlink(root, join(base, 'alias'))
+      await expect(service.scaffoldTemplate(join(base, 'alias'), 'gcd')).rejects.toThrow(
+        'Symlink',
+      )
+
+      await symlink(outside, join(root, 'constraints'))
+      await expect(service.scaffoldTemplate(root, 'gcd')).rejects.toThrow('Symlink')
+      expect(await readdir(root)).toEqual(['constraints'])
+      expect(await readdir(outside)).toEqual([])
+      const input = join(base, 'dangling')
+      await mkdir(join(outside, 'constraints'))
+      await symlink(input, join(outside, 'constraints', 'design.sdc'))
+      await expect(service.scaffoldTemplate(outside, 'gcd')).rejects.toThrow('Symlink')
+      expect(await readdir(outside)).toEqual(['constraints'])
+      await expect(lstat(input)).rejects.toThrow('ENOENT')
+    },
+  )
+
+  it('leaves only the winning set of files when templates race for the same directory', async () => {
+    const results = await Promise.allSettled([
+      service.scaffoldTemplate(root, 'gcd'),
+      service.scaffoldTemplate(root, 'uart_tx'),
+    ])
+    const winners = results.filter((result) => result.status === 'fulfilled')
+    expect(winners).toHaveLength(1)
+    expect(await readdir(join(root, 'rtl'))).toEqual([
+      `${winners[0]!.value.templateId}.v`,
+    ])
+    expect(await readdir(join(root, 'constraints'))).toEqual(['design.sdc'])
+  })
 
   it('lists and classifies sources while excluding dependencies and workspace outputs', async () => {
     for (const path of [
@@ -290,6 +377,27 @@ describe('StudioSourcesService', () => {
     expect(updated.ino).not.toBe(initial.ino)
     expect(updated.mode & 0o777).toBe(initial.mode & 0o777)
     expect(await readdir(dirname(path))).toEqual(['top.v'])
+  })
+
+  it('rejects a stale modification time without replacing the file', async () => {
+    const relativePath = 'constraints/design.sdc'
+    const path = await fixture(relativePath, 'create_clock -period 10\n')
+    const loaded = await service.readFile(root, relativePath)
+    const externalEdit = 'create_clock -period 12\n'
+    await writeFile(path, externalEdit)
+    const later = new Date(loaded.mtimeMs + 5_000)
+    await utimes(path, later, later)
+    await expect(
+      service.writeFile(root, relativePath, 'create_clock -period 8\n', loaded.mtimeMs),
+    ).rejects.toThrow('File changed on disk since it was loaded')
+    expect(await readFile(path, 'utf8')).toBe(externalEdit)
+    expect(await readdir(dirname(path))).toEqual(['design.sdc'])
+
+    const refreshed = await service.readFile(root, relativePath)
+    await expect(
+      service.writeFile(root, relativePath, loaded.content, refreshed.mtimeMs),
+    ).resolves.toMatchObject({ relativePath })
+    expect(await readFile(path, 'utf8')).toBe(loaded.content)
   })
 
   it('protects manifests, rejects binary and oversized text, and writes only existing files', async () => {

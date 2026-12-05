@@ -141,6 +141,7 @@
                           ? 'bg-(--accent-action) text-(--accent-text)'
                           : 'text-(--text-secondary) hover:text-(--text-primary)'
                       "
+                      :disabled="templateBusy"
                       @click="setProjectMode('select')"
                     >
                       {{ t('selectProject') }}
@@ -278,6 +279,7 @@
                         v-model="projectContext.project_name"
                         type="text"
                         placeholder="gcd_backend"
+                        :disabled="templateBusy"
                         class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
                       />
                       <p v-if="projectNameError" class="mt-2 text-xs text-red-500">
@@ -295,6 +297,7 @@
                         <input
                           v-model="projectParentPath"
                           readonly
+                          :disabled="templateBusy"
                           type="text"
                           placeholder="/projects"
                           class="min-w-0 flex-1 rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none"
@@ -302,6 +305,7 @@
                         />
                         <button
                           type="button"
+                          :disabled="templateBusy"
                           class="inline-flex shrink-0 items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-4 py-2.5 text-sm font-semibold text-(--text-primary) transition-colors duration-200 hover:bg-(--bg-secondary)"
                           @click="selectProjectParentPath"
                         >
@@ -310,6 +314,17 @@
                         </button>
                       </div>
                     </div>
+                    <DesignTemplatePicker
+                      v-if="canScaffoldTemplate"
+                      :busy="templateBusy"
+                      :status="
+                        appliedTemplateId
+                          ? t('designTemplateApplied', { id: appliedTemplateId })
+                          : ''
+                      "
+                      :error="templateError"
+                      @use-template="useDesignTemplate"
+                    />
                   </div>
 
                   <div
@@ -1781,6 +1796,7 @@ import { useWorkspace } from '../composables/useWorkspace'
 import { useWorkspaceCreationModel } from '../composables/useWorkspaceCreationModel'
 import { useWorkspaceCreateValidation } from '../composables/useWorkspaceCreateValidation'
 import { getDesktopApi } from '@/platform/desktop'
+import { studioSourcesApi } from '@/api/studioSources'
 import type { WorkspaceWizardInitialConfig } from '@/utils/workspaceNavigation'
 import { loadProjectHistory } from '@/utils/projectHistory'
 import { readProjectManagementManifest } from '@/utils/projectManagementRead'
@@ -1799,6 +1815,7 @@ import {
 } from '@ecos-studio/shared'
 import PdkResourcePickerDialog from './PdkResourcePickerDialog.vue'
 import WizardCreateCheck from './wizard/WizardCreateCheck.vue'
+import DesignTemplatePicker from './wizard/DesignTemplatePicker.vue'
 import WizardFlowScopeStep from './wizard/WizardFlowScopeStep.vue'
 import WizardStepIndicator from './wizard/WizardStepIndicator.vue'
 import RtlImportStep from './RtlImportStep.vue'
@@ -1810,7 +1827,11 @@ import {
   nextTopModuleSelection,
   topModuleBlockedReason,
 } from './topModuleConfirmation'
-import type { HdlModuleDiscoveryResult, PdkRequirement } from '@ecos-studio/shared'
+import type {
+  DesignTemplateId,
+  HdlModuleDiscoveryResult,
+  PdkRequirement,
+} from '@ecos-studio/shared'
 import { toDesktopBridgeData } from '@/api/desktopPayload'
 
 interface Emits {
@@ -2017,6 +2038,19 @@ const projectHistory = ref<Project[]>([])
 const isLoadingProjectHistory = ref(false)
 const projectHistoryError = ref('')
 const projectParentPath = ref(parentPath(initialProjectRoot(props.initialConfig)))
+const scaffoldedProjectRoot = ref('')
+const appliedTemplateId = ref<DesignTemplateId>()
+const templateBusy = ref(false)
+const templateError = ref('')
+const canScaffoldTemplate = computed(
+  () =>
+    projectContext.value.mode === 'create' &&
+    !standaloneWorkspace.value &&
+    !isReconfiguringWorkspace.value &&
+    !props.initialConfig?.source_context &&
+    props.initialConfig?.designTool !== 'frontend' &&
+    !mpcDesignProject.value,
+)
 const designNameTouched = ref(
   String(props.initialConfig?.parameters?.design ?? '').trim() !== '',
 )
@@ -2980,6 +3014,7 @@ const projectAndInputsReady = computed(
         !projectNameError.value &&
         !selectedProjectIsFrontend.value)) &&
     !isLoadingProjectManifest.value &&
+    !templateBusy.value &&
     !mpcTemplatePending.value &&
     !mpcTemplateRestoreError.value &&
     !projectManifestError.value &&
@@ -3093,12 +3128,7 @@ const pdkBlockedReason = computed(() => {
 watch(
   projectContext,
   () => {
-    if (projectContext.value.mode === 'create') {
-      projectContext.value.project_root = joinPath(
-        projectParentPath.value,
-        projectContext.value.project_name,
-      )
-    }
+    syncNewProjectRoot()
     projectContext.value.project_json_path = projectContext.value.project_root
       ? joinPath(projectContext.value.project_root, 'project.json')
       : ''
@@ -3109,14 +3139,7 @@ watch(
 
 watch(managedWorkspaceRoot, syncManagedWorkspaceDirectory, { immediate: true })
 
-watch(projectParentPath, () => {
-  if (projectContext.value.mode === 'create') {
-    projectContext.value.project_root = joinPath(
-      projectParentPath.value,
-      projectContext.value.project_name,
-    )
-  }
-})
+watch(projectParentPath, syncNewProjectRoot)
 
 watch(workspaceName, (nextName) => {
   if (!designNameTouched.value) {
@@ -3631,8 +3654,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function syncNewProjectRoot() {
+  const context = projectContext.value
+  if (context.mode !== 'create') return
+  context.project_root =
+    scaffoldedProjectRoot.value ||
+    (projectParentPath.value && context.project_name.trim()
+      ? joinPath(projectParentPath.value, context.project_name)
+      : '')
+}
+
 function setProjectMode(mode: ProjectMode) {
-  if (lockProjectContext.value) return
+  if (
+    lockProjectContext.value ||
+    templateBusy.value ||
+    projectContext.value.mode === mode
+  )
+    return
   projectContext.value.mode = mode
   if (mode === 'create') {
     projectManifestLoadGeneration += 1
@@ -3645,10 +3683,7 @@ function setProjectMode(mode: ProjectMode) {
     projectManifestError.value = ''
     isLoadingProjectManifest.value = false
     delete projectContext.value.project_id
-    projectContext.value.project_root = joinPath(
-      projectParentPath.value,
-      projectContext.value.project_name,
-    )
+    syncNewProjectRoot()
     syncWorkspaceConfig()
     void refreshWorkspaceCreationModel()
   }
@@ -3671,9 +3706,7 @@ async function selectProjectFromHistory(project: Project) {
 
 async function selectProjectRoot() {
   if (lockProjectContext.value) return
-  const result = await getDesktopApi().dialog.pickDirectory({
-    title: t('pickProjectRoot'),
-  })
+  const result = await browseProjectDirectory('pickProjectRoot')
   if (!result) return
   const projectRoot = normalizePath(result)
   projectContext.value.mode = 'select'
@@ -3684,12 +3717,47 @@ async function selectProjectRoot() {
 }
 
 async function selectProjectParentPath() {
-  if (lockProjectContext.value) return
-  const result = await getDesktopApi().dialog.pickDirectory({
-    title: t('pickProjectParent'),
-  })
+  if (lockProjectContext.value || templateBusy.value) return
+  const result = await browseProjectDirectory('pickProjectParent')
   if (!result) return
+  scaffoldedProjectRoot.value = ''
+  appliedTemplateId.value = undefined
+  templateError.value = ''
   projectParentPath.value = result
+  syncNewProjectRoot()
+}
+
+function browseProjectDirectory(title: 'pickProjectRoot' | 'pickProjectParent') {
+  return getDesktopApi().dialog.pickDirectory({ title: t(title) })
+}
+
+async function useDesignTemplate(id: DesignTemplateId) {
+  if (!canScaffoldTemplate.value || templateBusy.value) return
+  templateBusy.value = true
+  templateError.value = ''
+  try {
+    const context = projectContext.value
+    const targetDir =
+      context.project_root || (await browseProjectDirectory('pickProjectRoot'))
+    if (!targetDir || !canScaffoldTemplate.value) return
+    const result = await studioSourcesApi.scaffoldTemplate(targetDir, id)
+    if (!canScaffoldTemplate.value) return
+
+    scaffoldedProjectRoot.value = normalizePath(result.targetDir)
+    projectParentPath.value = parentPath(scaffoldedProjectRoot.value)
+    if (!context.project_name.trim()) context.project_name = result.projectName
+    syncNewProjectRoot()
+    config.value.parameters.top_module = result.topModule
+    config.value.parameters.frequency_max = result.frequencyMhz
+    sdcPath.value = result.sdcFile
+    onPendingRtlChange({ verilog: result.rtlFiles, filelist: '' })
+    appliedTemplateId.value = result.templateId
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    templateError.value = t('designTemplateFailed', { message })
+  } finally {
+    templateBusy.value = false
+  }
 }
 
 function isFlowStepSelected(stepName: FlowStepName) {
@@ -4462,7 +4530,7 @@ function syncWorkspaceConfig() {
 applySourceWorkspaceDefaults(props.initialConfig)
 
 function closeWizard() {
-  emit('close')
+  if (!templateBusy.value) emit('close')
 }
 
 function handleWizardKeydown(event: KeyboardEvent) {

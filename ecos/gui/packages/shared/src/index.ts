@@ -727,7 +727,10 @@ export type {
   ProjectSourceSearchHit,
   WorkspaceSourceDiffFile,
   WorkspaceSourceDiffResult,
+  StudioSourceWriteRequest,
   StudioSourcesApi,
+  StudioTemplateScaffoldRequest,
+  StudioTemplateScaffoldResult,
 } from './contracts/studioSources.ts'
 export {
   BUILTIN_DESIGN_TEMPLATES,

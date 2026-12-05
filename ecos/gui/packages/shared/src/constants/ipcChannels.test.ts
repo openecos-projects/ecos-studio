@@ -35,6 +35,12 @@ describe('desktop IPC channel constants', () => {
     )
   })
 
+  it('defines the built-in design scaffold channel', () => {
+    expect(desktopApiIpcChannels.studioSourcesScaffoldTemplate).toBe(
+      'studio-sources:scaffold-template',
+    )
+  })
+
   it('defines a chip viewer launch channel', () => {
     expect(desktopApiIpcChannels.chipViewerOpen).toBe('chip-viewer:open')
   })
