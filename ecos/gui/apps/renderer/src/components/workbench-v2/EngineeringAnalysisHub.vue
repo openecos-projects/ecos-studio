@@ -14,6 +14,7 @@ import StepResourcesPanel from '@/components/flow-insights/StepResourcesPanel.vu
 import PowerSummaryPanel from '@/components/flow-insights/PowerSummaryPanel.vue'
 import RuleLayerMatrix from './RuleLayerMatrix.vue'
 import StageDelayTimeline from './StageDelayTimeline.vue'
+import ClockTreeTopologyPanel from './ClockTreeTopologyPanel.vue'
 import PowerBreakdownCard from './PowerBreakdownCard.vue'
 import QorRadarChart from './QorRadarChart.vue'
 import InlineChecklist from './InlineChecklist.vue'
@@ -225,6 +226,10 @@ function trendsCsv() {
         :path="worstPath"
         :can-locate="Boolean(workspacePath)"
         @locate="staPanel?.focusTimingPath($event)"
+      />
+      <ClockTreeTopologyPanel
+        :workspace-path="workspacePath"
+        :step-state="steps.find(({ id }) => stepToken(id) === 'cts')?.state"
       />
       <StaPanel
         ref="staPanel"

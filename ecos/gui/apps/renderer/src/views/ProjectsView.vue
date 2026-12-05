@@ -782,6 +782,19 @@
                     @repaired="handleProjectConsistencyRepaired"
                   />
                 </section>
+                <PhysicalConstraintsCard
+                  v-if="
+                    selectedProject.projectType === 'backend' &&
+                    hubManifest &&
+                    selectedWorkspace
+                  "
+                  :key="`${selectedProject.path}/${selectedWorkspace.id}`"
+                  :manifest="hubManifest"
+                  :workspace-id="selectedWorkspace.id"
+                  :disabled="hubDisabled || selectedWorkspace.status === 'archived'"
+                  @open-sources="hub.tab = 'sources'"
+                  @fork="forkWithPhysicalConstraints"
+                />
                 <template v-if="selectedWorkspace">
                   <section class="hub-card tech-card">
                     <div class="hub-row hub-between">
@@ -1442,6 +1455,8 @@ import { useProjectSourcesI18n } from '@/components/project-sources/projectSourc
 import { useProjectSourceGuard } from '@/components/project-sources/useProjectSourceGuard'
 import { workspaceParameters } from '@/components/project-hub/projectHubWorkspaces'
 import ProjectReadinessStrip from '@/components/project-hub/ProjectReadinessStrip.vue'
+import PhysicalConstraintsCard from '@/components/project-hub/PhysicalConstraintsCard.vue'
+import type { PhysicalConstraintPatch } from '@/components/project-hub/physicalConstraints'
 import { readProjectHubRoute } from '@/components/project-hub/projectHubRoute'
 import { useProjectHub } from '@/components/project-hub/useProjectHub'
 import { useProjectHubI18n } from '@/components/project-hub/projectHubI18n'
@@ -1931,6 +1946,14 @@ async function createSourceVerificationBranch() {
 const hubDisabled = computed(
   () => selectedProjectMutationsDisabled.value || !hub.ready || hub.saving || hub.busy,
 )
+
+async function forkWithPhysicalConstraints(patch: PhysicalConstraintPatch) {
+  const source = selectedWorkspace.value
+  if (hubDisabled.value || !source || source.status === 'archived') return
+  const sets = Object.entries(patch).map(([key, value]) => `${key}=${value}`)
+  if (sets.length) await hub.fork(source.id, sets)
+}
+
 const selectedWorkspacePinned = computed(() =>
   hub.isPinned(selectedProject.value.path, selectedWorkspace.value?.id ?? ''),
 )
