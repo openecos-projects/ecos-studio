@@ -28,36 +28,46 @@
         flex-direction: column;
         gap: 20px;
         border-radius: 10px;
-        background: #ffffff;
+        background: #f4f6fb;
         border: 1px solid rgba(128, 128, 128, 0.3);
         font-family: system-ui, 'Noto Sans SC', sans-serif;
       }
 
       html.dark #splash-screen {
-        background: #1e1e1e;
+        background: #05070b;
       }
       html.dark .splash-text {
-        color: #666666;
+        color: #c9c7d2;
       }
       html.dark .splash-spinner {
         border-color: rgba(255, 255, 255, 0.08);
-        border-top-color: #00897b;
+        border-top-color: #38bdf8;
       }
 
       .splash-spinner {
         width: 28px;
         height: 28px;
         border: 3px solid rgba(0, 0, 0, 0.06);
-        border-top-color: #00bfa5;
+        border-top-color: #0284c7;
         border-radius: 50%;
         animation: splash-spin 0.8s linear infinite;
       }
 
       .splash-text {
         font-size: 13px;
-        color: #9ca3af;
+        color: #484451;
         font-weight: 500;
         letter-spacing: 0.5px;
+      }
+
+      html[data-motion-level='calm'] .splash-spinner {
+        animation: none;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .splash-spinner {
+          animation: none;
+        }
       }
 
       @keyframes splash-spin {
@@ -69,6 +79,9 @@
     <script>
       // 在首次绘制前同步应用主题，避免闪烁
       ;(function () {
+        if (localStorage.getItem('ecos-motion-level') === 'calm') {
+          document.documentElement.dataset.motionLevel = 'calm'
+        }
         var t = localStorage.getItem('theme')
         if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme:dark)').matches)) {
           document.documentElement.classList.add('dark')

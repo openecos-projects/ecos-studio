@@ -11,7 +11,7 @@
       </div>
       <div
         v-if="hasProjectData"
-        class="analysis-tabs"
+        class="analysis-tabs glass-segments"
         role="tablist"
         aria-label="Analysis views"
       >

@@ -1,5 +1,5 @@
 <template>
-  <div class="topbar">
+  <div class="topbar glass-chrome">
     <!-- 左侧：应用图标和菜单栏 -->
     <div class="topbar-left" @mousedown.stop>
       <!-- 应用图标 -->
@@ -668,8 +668,7 @@ const handleClose = async () => {
   align-items: center;
   user-select: none;
   -webkit-user-select: none;
-  background: var(--topbar-bg);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--glass-border);
   position: relative;
   z-index: 100;
   cursor: default;
@@ -825,19 +824,19 @@ const handleClose = async () => {
 /* 下拉菜单过渡动画 */
 .dropdown-enter-active {
   transition:
-    opacity 0.15s ease,
-    transform 0.15s ease;
+    opacity var(--glass-duration) var(--glass-spring),
+    transform var(--glass-duration) var(--glass-spring);
 }
 
 .dropdown-leave-active {
   transition:
-    opacity 0.1s ease,
-    transform 0.1s ease;
+    opacity var(--glass-duration) var(--glass-spring),
+    transform var(--glass-duration) var(--glass-spring);
 }
 
 .dropdown-enter-from {
   opacity: 0;
-  transform: translateY(-4px);
+  transform: translateY(-4px) scale(0.985);
 }
 
 .dropdown-leave-to {

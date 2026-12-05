@@ -358,7 +358,7 @@ function errorMessage(error: unknown, fallback: string): string {
   overflow-x: hidden;
   overflow-y: auto;
   color: var(--text-primary);
-  background: var(--bg-secondary);
+  background: transparent;
 }
 
 .mpc-catalog-header {
@@ -384,7 +384,7 @@ function errorMessage(error: unknown, fallback: string): string {
 
 .mpc-catalog-title p {
   margin-bottom: 3px;
-  color: var(--accent-color);
+  color: var(--accent-ink);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0;
@@ -438,7 +438,7 @@ function errorMessage(error: unknown, fallback: string): string {
 
 .mpc-icon-button:hover:not(:disabled),
 .mpc-command-button:hover {
-  color: var(--accent-color);
+  color: var(--accent-ink);
   border-color: color-mix(in srgb, var(--accent-color) 48%, var(--border-color));
 }
 
@@ -470,7 +470,7 @@ function errorMessage(error: unknown, fallback: string): string {
   min-width: 0;
   padding: 14px 10px;
   border-right: 1px solid var(--border-subtle);
-  background: var(--bg-secondary);
+  background: var(--glass-well);
 }
 
 .mpc-resource-list__heading {
@@ -618,6 +618,7 @@ function errorMessage(error: unknown, fallback: string): string {
   width: 100%;
   height: 34px;
   padding: 0 9px;
+  background: var(--glass-well);
   font-size: 11px;
 }
 

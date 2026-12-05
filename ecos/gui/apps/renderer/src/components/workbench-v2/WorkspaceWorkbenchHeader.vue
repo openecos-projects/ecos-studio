@@ -240,6 +240,8 @@ function switchWorkspace(event: Event, selectedId?: string) {
   gap: 6px;
 }
 .flow-kpi {
+  border-radius: 12px;
+  background-color: var(--glass-card);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

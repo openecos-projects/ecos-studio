@@ -170,7 +170,7 @@ function onKeydown(event: KeyboardEvent): void {
 .command-palette {
   width: min(100%, 600px);
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: 16px;
 }
 
 .palette-search {
@@ -179,7 +179,7 @@ function onKeydown(event: KeyboardEvent): void {
   gap: 12px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-subtle);
-  color: var(--accent-color);
+  color: var(--accent-ink);
 }
 
 .palette-search input {
@@ -230,7 +230,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 .palette-option i {
-  color: var(--accent-color);
+  color: var(--accent-ink);
 }
 .palette-option-text {
   flex: 1;

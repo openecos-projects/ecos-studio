@@ -34,8 +34,8 @@
 .wb-button,
 .wb-input {
   border: 1px solid var(--border-color);
-  border-radius: 5px;
-  background: var(--bg-secondary);
+  border-radius: 9px;
+  background: var(--glass-well);
   color: var(--text-primary);
   padding: 5px 9px;
   font-size: 12px;
@@ -43,12 +43,18 @@
 }
 .wb-button {
   cursor: pointer;
+  transition:
+    color var(--glass-duration) var(--glass-spring),
+    background-color var(--glass-duration) var(--glass-spring),
+    border-color var(--glass-duration) var(--glass-spring);
 }
-.wb-button:hover:not(:disabled),
-.wb-button[aria-pressed='true'],
-.wb-button[aria-current='page'] {
+.wb-button:not(.glass-segments > *, .wb-primary):is(
+  :hover:not(:disabled),
+  [aria-pressed='true'],
+  [aria-current='page']
+) {
   border-color: var(--accent-color);
-  color: var(--accent-color);
+  color: var(--accent-ink);
 }
 .wb-button:focus-visible,
 .wb-input:focus-visible {
@@ -59,14 +65,15 @@
   opacity: 0.5;
   cursor: default;
 }
-.wb-primary {
-  background: var(--accent-color);
-  border-color: var(--accent-color);
-  color: var(--accent-text);
+.glass-segments > .wb-button {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
 }
-.wb-button.wb-primary:hover:not(:disabled) {
-  color: var(--accent-text);
-  filter: brightness(1.1);
+.glass-segments
+  > .wb-button:is(:hover:not(:disabled), [aria-pressed='true'], [aria-current='page']) {
+  background: var(--glass-card);
+  color: var(--text-primary);
 }
 .wb-pill {
   border: 1px solid var(--border-color);

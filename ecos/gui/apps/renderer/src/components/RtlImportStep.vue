@@ -399,7 +399,7 @@ const selectedCount = computed(() =>
       >
         <button
           type="button"
-          class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-solid) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
           @click="toggleBrowseMenu"
           :aria-expanded="showBrowseMenu"
         >
@@ -452,7 +452,7 @@ const selectedCount = computed(() =>
       />
       <button
         type="button"
-        class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
+        class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-solid) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
         @click="applyManualSourcePath"
       >
         <i class="ri-add-line"></i>
@@ -528,7 +528,7 @@ const selectedCount = computed(() =>
         />
         <button
           type="button"
-          class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
+          class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-solid) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
           @click="pickFilelist"
         >
           <i class="ri-upload-2-line"></i>

@@ -24,7 +24,15 @@
       :aria-label="t('themePalette')"
       :style="position"
     >
-      <div class="theme-mode-picker" role="group" :aria-label="t('themeMode')">
+      <header class="appearance-header">
+        <i class="ri-palette-line" aria-hidden="true"></i>
+        <h2>{{ t('themePalette') }}</h2>
+      </header>
+      <div
+        class="theme-mode-picker appearance-segments glass-segments"
+        role="group"
+        :aria-label="t('themeMode')"
+      >
         <button
           v-for="option in modes"
           :key="option"
@@ -68,6 +76,44 @@
           ></i>
         </button>
       </div>
+      <div class="appearance-settings">
+        <section>
+          <h3 :id="`${popoverId}-glass`">{{ t('themeGlass') }}</h3>
+          <div
+            class="appearance-segments glass-segments"
+            role="group"
+            :aria-labelledby="`${popoverId}-glass`"
+          >
+            <button
+              v-for="level in glassLevels"
+              :key="level"
+              type="button"
+              :aria-pressed="themeStore.glassLevel === level"
+              @click="themeStore.setGlassLevel(level)"
+            >
+              {{ t(`themeOption-${level}`) }}
+            </button>
+          </div>
+        </section>
+        <section>
+          <h3 :id="`${popoverId}-motion`">{{ t('themeMotion') }}</h3>
+          <div
+            class="appearance-segments glass-segments"
+            role="group"
+            :aria-labelledby="`${popoverId}-motion`"
+          >
+            <button
+              v-for="level in motionLevels"
+              :key="level"
+              type="button"
+              :aria-pressed="themeStore.motionLevel === level"
+              @click="themeStore.setMotionLevel(level)"
+            >
+              {{ t(`themeOption-${level}`) }}
+            </button>
+          </div>
+        </section>
+      </div>
     </section>
   </Teleport>
 </template>
@@ -79,6 +125,8 @@ import { useThemeStore } from '@/stores/themeStore'
 import {
   DEFAULT_THEME_PRESET,
   THEME_PRESETS,
+  glassLevels,
+  motionLevels,
   type ThemePresetDefinition,
 } from '@/styles/themePresets'
 
@@ -104,10 +152,17 @@ function selectMode(option: (typeof modes)[number]): void {
 
 function swatchStyle(preview: ThemePresetDefinition['preview']) {
   const dark = mode.value === 'dark'
+  const aurora = dark ? preview.darkAurora : preview.lightAurora
   return {
     '--swatch-bg': dark ? preview.darkBg : preview.lightBg,
     '--swatch-surface': dark ? preview.darkSurface : preview.lightSurface,
     '--swatch-accent': dark ? preview.darkAccent : preview.lightAccent,
+    '--swatch-accent-secondary': dark
+      ? preview.darkAccentSecondary
+      : preview.lightAccentSecondary,
+    '--swatch-orb-1': aurora[0],
+    '--swatch-orb-2': aurora[1],
+    '--swatch-orb-3': aurora[2],
   }
 }
 
@@ -115,7 +170,7 @@ function updatePosition(): void {
   if (!open.value || !trigger.value) return
   const { bottom, right } = trigger.value.getBoundingClientRect()
   const margin = 8
-  const width = Math.min(300, window.innerWidth - margin * 2)
+  const width = Math.min(340, window.innerWidth - margin * 2)
   position.value = {
     top: `${bottom + 6}px`,
     right: `${Math.max(margin, Math.min(window.innerWidth - right, window.innerWidth - width - margin))}px`,
@@ -198,38 +253,56 @@ onUnmounted(() => {
 .theme-palette-popover {
   position: fixed;
   z-index: 1000;
-  width: min(300px, calc(100vw - 16px));
+  width: min(340px, calc(100vw - 16px));
   max-height: calc(100dvh - 52px);
   overflow: auto;
-  border-radius: 10px;
-  padding: 8px;
+  padding: 12px;
+}
+
+.appearance-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 10px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 680;
+}
+
+.appearance-header i {
+  color: var(--accent-ink);
+}
+
+.appearance-segments {
+  display: flex;
+}
+
+.appearance-segments button {
+  flex: 1 1 0;
+  min-height: 27px;
+  padding: 3px 4px;
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .theme-mode-picker {
+  margin-bottom: 9px;
+}
+
+.appearance-settings {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-  margin-bottom: 8px;
-  padding: 3px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  background: var(--bg-tertiary);
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--glass-border);
 }
 
-.theme-mode-picker button {
-  padding: 4px 8px;
-  border: 1px solid transparent;
-  border-radius: 5px;
+.appearance-settings h3 {
+  padding: 0 4px 4px;
   color: var(--text-secondary);
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.theme-mode-picker button[aria-pressed='true'] {
-  border-color: var(--border-color);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-card);
+  font-size: 11px;
+  font-weight: 650;
 }
 
 .theme-preset-list {
@@ -241,28 +314,25 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   width: 100%;
-  gap: 9px;
-  padding: 6px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: var(--bg-secondary);
+  min-width: 0;
+  gap: 11px;
+  padding: 5px 7px;
+  border-radius: 10px;
   cursor: pointer;
   text-align: left;
 }
 
-.theme-preset-card:hover,
-.theme-mode-picker button:hover {
-  background: var(--hover-bg);
-  color: var(--text-primary);
+.theme-preset-card:hover {
+  border-color: var(--border-strong);
 }
 
 .theme-preset-card[aria-pressed='true'] {
-  border-color: var(--accent-color);
-  background: var(--accent-soft);
+  --card-rim: color-mix(in srgb, var(--accent-color) 56%, var(--glass-border));
+  --card-material: color-mix(in srgb, var(--accent-color) 9%, var(--glass-card));
 }
 
 .theme-palette-btn:focus-visible,
-.theme-mode-picker button:focus-visible,
+.appearance-segments button:focus-visible,
 .theme-preset-card:focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: -2px;
@@ -273,22 +343,32 @@ onUnmounted(() => {
 }
 
 .preset-swatch {
-  flex: 0 0 36px;
+  flex: 0 0 64px;
   display: grid;
   place-items: center;
-  height: 28px;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--swatch-bg);
+  height: 35px;
+  border: 1px solid var(--glass-border);
+  border-radius: 7px;
+  background:
+    radial-gradient(ellipse at 7% -12%, var(--swatch-orb-1), transparent 70%),
+    radial-gradient(ellipse at 99% 6%, var(--swatch-orb-2), transparent 67%),
+    radial-gradient(ellipse at 61% 130%, var(--swatch-orb-3), transparent 72%),
+    var(--swatch-bg);
 }
 
 .preset-swatch span {
-  width: 22px;
-  height: 16px;
-  border: 1px solid color-mix(in srgb, var(--swatch-accent) 35%, transparent);
-  border-left: 5px solid var(--swatch-accent);
-  border-radius: 3px;
-  background: var(--swatch-surface);
+  width: 44px;
+  height: 23px;
+  border: 1px solid rgb(255 255 255 / 36%);
+  border-radius: 5px;
+  background:
+    linear-gradient(135deg, var(--swatch-accent), var(--swatch-accent-secondary)) 7px
+      13px / 15px 3px no-repeat,
+    linear-gradient(rgb(255 255 255 / 35%), rgb(255 255 255 / 35%)) 7px 6px / 27px 1px
+      no-repeat,
+    color-mix(in srgb, var(--swatch-surface) 62%, transparent);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 3px 8px rgb(0 0 0 / 18%);
 }
 
 .preset-label {
@@ -307,7 +387,7 @@ onUnmounted(() => {
 }
 
 .preset-check {
-  color: var(--accent-color);
+  color: var(--accent-ink);
   font-size: 16px;
 }
 </style>

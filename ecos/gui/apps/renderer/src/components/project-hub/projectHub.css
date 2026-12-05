@@ -7,8 +7,7 @@
 }
 
 .hub-tabs {
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--border-subtle);
+  align-self: flex-start;
 }
 
 .hub-between {
@@ -21,9 +20,6 @@
   min-width: 0;
   padding: 1rem;
   color: var(--text-primary);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-subtle);
-  border-radius: 0.6rem;
 }
 
 .hub-card h2 {
@@ -33,26 +29,31 @@
 }
 
 .hub-card button,
-.hub-tabs button,
 .hub-sweep-form button,
 .hub-readiness button,
 .hub-page-back {
   min-height: 1.875rem;
   padding: 0.25rem 0.6rem;
   color: var(--text-primary);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  border-radius: 0.35rem;
+  background: var(--glass-well);
+  border: 1px solid var(--glass-border);
+  border-radius: 9px;
+  transition:
+    background-color var(--glass-duration) var(--glass-spring),
+    border-color var(--glass-duration) var(--glass-spring);
   cursor: pointer;
 }
 
 .hub-card button:hover:not(:disabled),
-.hub-tabs button:hover,
-.hub-tabs button[aria-pressed='true'],
 .hub-card button[aria-pressed='true'],
 .hub-readiness button:hover {
   border-color: var(--accent-color);
   background: var(--accent-soft);
+}
+
+.hub-tabs button {
+  padding: 4px 10px;
+  cursor: pointer;
 }
 
 .hub-card button:disabled,

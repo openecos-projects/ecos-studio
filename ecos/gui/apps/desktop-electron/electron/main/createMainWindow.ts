@@ -78,7 +78,7 @@ export async function createMainWindow(
     // under remote/software compositors (e.g. WSL + VNC). The shell no longer
     // relies on native transparent corners for rounded chrome.
     transparent: false,
-    backgroundColor: '#070B14',
+    backgroundColor: '#05070B',
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,

@@ -1,5 +1,6 @@
 <template>
   <div class="app-wrapper">
+    <AmbientBackdrop />
     <!-- 主应用容器 -->
     <div class="app-container">
       <!-- 全局顶部菜单栏 -->
@@ -195,7 +196,7 @@
         </button>
         <button
           type="button"
-          class="rounded bg-(--accent-color) px-3 py-1.5 text-sm font-semibold text-(--accent-text) disabled:cursor-not-allowed disabled:opacity-50"
+          class="rounded bg-(--accent-solid) px-3 py-1.5 text-sm font-semibold text-(--accent-text) disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="!pdkNameDraft.trim()"
           @click="confirmPdkName"
         >
@@ -284,6 +285,8 @@ import {
   type DesktopApi,
 } from '@ecos-studio/shared'
 import { useRouter, useRoute } from 'vue-router'
+import AmbientBackdrop from '@/components/shell/AmbientBackdrop.vue'
+import { useAmbientSpotlight } from '@/composables/useAmbientSpotlight'
 import { useThemeStore } from '@/stores/themeStore'
 import { useAgentShellStore } from '@/stores/agentShellStore'
 import { usePluginStore } from '@/stores/pluginStore'
@@ -382,6 +385,7 @@ const { t } = useI18n()
 
 const router = useRouter()
 const themeStore = useThemeStore()
+useAmbientSpotlight(() => themeStore.motionLevel)
 const agentShell = useAgentShellStore()
 const pluginStore = usePluginStore()
 const route = useRoute()
@@ -1435,7 +1439,6 @@ onUnmounted(() => {
   flex-direction: column;
   overflow: hidden;
   border-radius: 0;
-  background: var(--bg-primary);
   /* 边框 - 微弱的亮色边框 */
   border: 1px solid rgba(128, 128, 128, 0.3);
 }
@@ -1460,7 +1463,6 @@ body.window-maximized .app-container {
   overflow: hidden;
   display: flex;
   flex-direction: row;
-  background: var(--bg-primary);
 }
 
 .app-stage {
@@ -1477,7 +1479,6 @@ body.window-maximized .app-container {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  background: var(--bg-primary);
 }
 
 .step-config-dialog {
@@ -1558,7 +1559,7 @@ body.window-maximized .app-container {
 
 .workspace-update-backup-primary {
   border: 1px solid var(--accent-color);
-  background: var(--accent-color);
+  background: var(--accent-solid);
   color: var(--accent-text);
 }
 

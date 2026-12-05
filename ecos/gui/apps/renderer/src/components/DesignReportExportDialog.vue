@@ -348,7 +348,7 @@ function handleVisibilityChange(nextVisible: boolean): void {
 }
 
 .format-tab-btn.active {
-  background: var(--accent-color);
+  background: var(--accent-solid);
   border-color: var(--accent-color);
   color: var(--accent-text);
   font-weight: 500;
@@ -568,7 +568,7 @@ function handleVisibilityChange(nextVisible: boolean): void {
 }
 
 .dialog-btn-primary {
-  background: var(--accent-color);
+  background: var(--accent-solid);
   border: 1px solid var(--accent-color);
   color: var(--accent-text);
   font-weight: 500;

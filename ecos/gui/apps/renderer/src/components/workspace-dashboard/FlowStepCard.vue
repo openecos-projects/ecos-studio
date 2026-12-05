@@ -216,16 +216,14 @@ const layoutTitle = computed(() => {
   width: var(--flow-step-width, 156px);
   height: var(--flow-step-height, 164px);
   overflow: hidden;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bg-secondary) 88%, var(--text-secondary));
-  color: var(--text-primary);
   font-size: 12px;
-  transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    box-shadow 160ms ease;
 }
+
+.flow-step-card:hover {
+  transform: translateY(var(--glass-lift));
+  z-index: 1;
+}
+
 header {
   flex: 0 0 24px;
   padding: 4px 7px;
@@ -324,50 +322,54 @@ footer button {
   color: var(--success-color, #22c55e);
 }
 .flow-step-card[data-status='succeeded'] {
-  border-color: color-mix(
-    in srgb,
-    var(--success-color, #22c55e) 65%,
-    var(--border-color)
-  );
-  background: color-mix(in srgb, var(--success-color, #22c55e) 13%, var(--bg-secondary));
-  box-shadow: inset 0 3px 0 var(--success-color, #22c55e);
+  --step-tone: var(--success-color);
 }
 .is-failed,
 .check-blocked {
-  color: var(--error-color, #ef4444);
+  color: var(--error-color);
 }
-.flow-step-card[data-status='failed'] {
-  border-color: color-mix(in srgb, var(--error-color, #ef4444) 65%, var(--border-color));
-  background: color-mix(in srgb, var(--error-color, #ef4444) 13%, var(--bg-secondary));
-  box-shadow: inset 0 3px 0 var(--error-color, #ef4444);
-}
+.flow-step-card[data-status='failed'],
 .flow-step-card[data-check-state='blocked']:where(
     :not([data-status='queued'], [data-status='skipped'])
   ) {
-  border-color: color-mix(in srgb, var(--error-color, #ef4444) 65%, var(--border-color));
-  background: color-mix(in srgb, var(--error-color, #ef4444) 13%, var(--bg-secondary));
-  box-shadow: inset 0 3px 0 var(--error-color, #ef4444);
+  --step-tone: var(--error-color);
 }
 .is-running {
-  color: var(--accent-color);
+  color: var(--accent-ink);
 }
 .flow-step-card[data-status='running'] {
-  border-color: color-mix(in srgb, var(--accent-color) 70%, var(--border-color));
-  background: color-mix(in srgb, var(--accent-color) 11%, var(--bg-secondary));
-  box-shadow: inset 0 3px 0 var(--accent-color);
+  --step-tone: var(--accent-color);
+  animation: var(--flow-animation) 3.1s ease-in-out infinite;
 }
 .is-warning,
 .check-warning {
-  color: var(--warning-color, #f59e0b);
+  color: var(--warning-color);
 }
 .flow-step-card[data-status='warning'] {
-  border-color: color-mix(
-    in srgb,
-    var(--warning-color, #f59e0b) 65%,
-    var(--border-color)
-  );
-  background: color-mix(in srgb, var(--warning-color, #f59e0b) 13%, var(--bg-secondary));
-  box-shadow: inset 0 3px 0 var(--warning-color, #f59e0b);
+  --step-tone: var(--warning-color);
+}
+.flow-step-card:is(
+  [data-status='succeeded'],
+  [data-status='failed'],
+  [data-status='warning'],
+  [data-status='running'],
+  [data-check-state='blocked']:not([data-status='queued'], [data-status='skipped'])
+) {
+  --card-rim: color-mix(in srgb, var(--step-tone) 38%, var(--glass-border));
+  --card-material: color-mix(in srgb, var(--step-tone) 8%, var(--glass-card));
+}
+@keyframes flow-halo {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 1px var(--specular-top),
+      0 0 7px rgba(var(--accent-rgb), 0.15);
+  }
+  50% {
+    box-shadow:
+      inset 0 1px var(--specular-top),
+      0 0 19px rgba(var(--accent-rgb), 0.34);
+  }
 }
 .is-queued,
 .is-skipped,

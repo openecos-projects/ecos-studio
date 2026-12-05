@@ -23,6 +23,7 @@
 }
 
 .shell-live-dot {
+  position: relative;
   display: inline-block;
   width: 6px;
   height: 6px;
@@ -30,17 +31,32 @@
   border-radius: 50%;
   background: var(--success-color);
   box-shadow: 0 0 8px var(--success-color);
-  animation: shell-live-pulse 1.8s ease-in-out infinite;
 }
 
-@keyframes shell-live-pulse {
-  50% {
-    opacity: 0.52;
+.shell-live-dot::before,
+.shell-live-dot::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 1px solid var(--success-color);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: var(--live-animation) 2.6s ease-out infinite;
+}
+
+.shell-live-dot::after {
+  animation-delay: 0.8s;
+}
+
+@keyframes beacon-ring {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.6);
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .shell-live-dot {
-    animation: none;
+  75%,
+  100% {
+    opacity: 0;
+    transform: scale(1.7);
   }
 }

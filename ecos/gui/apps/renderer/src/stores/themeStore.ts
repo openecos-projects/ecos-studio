@@ -8,17 +8,25 @@ import {
   THEME_PRESETS,
   getThemePreset,
   isThemePresetId,
+  glassLevels,
+  motionLevels,
+  type GlassLevel,
+  type MotionLevel,
   type ThemePresetId,
 } from '@/styles/themePresets'
 import type { ThemeName } from '@/applications/editor'
 
 const modeStorageKey = 'theme'
 const presetStorageKey = 'ecos-theme-preset'
+const glassStorageKey = 'ecos-glass-level'
+const motionStorageKey = 'ecos-motion-level'
 const presetIds = Object.keys(THEME_PRESETS).filter(isThemePresetId)
 
 export const useThemeStore = defineStore('theme', () => {
   const themeName = ref<ThemeName>('dark')
   const themePreset = ref<ThemePresetId>(DEFAULT_THEME_PRESET)
+  const glassLevel = ref<GlassLevel>('crystal')
+  const motionLevel = ref<MotionLevel>('fluid')
   const activePreset = computed(() => getThemePreset(themePreset.value))
 
   const initTheme = () => {
@@ -31,6 +39,12 @@ export const useThemeStore = defineStore('theme', () => {
           ? 'dark'
           : 'light'
     themePreset.value = isThemePresetId(savedPreset) ? savedPreset : DEFAULT_THEME_PRESET
+    const savedGlass = localStorage.getItem(glassStorageKey)
+    const savedMotion = localStorage.getItem(motionStorageKey)
+    glassLevel.value = glassLevels.find((level) => level === savedGlass) ?? 'crystal'
+    motionLevel.value = motionLevels.find((level) => level === savedMotion) ?? 'fluid'
+    document.documentElement.dataset.glassLevel = glassLevel.value
+    document.documentElement.dataset.motionLevel = motionLevel.value
     applyTheme(themeName.value, themePreset.value)
   }
 
@@ -57,11 +71,29 @@ export const useThemeStore = defineStore('theme', () => {
     if (nextPreset) setThemePreset(nextPreset)
   }
 
+  const setGlassLevel = (level: GlassLevel) => {
+    if (!glassLevels.includes(level)) return
+    glassLevel.value = level
+    document.documentElement.dataset.glassLevel = level
+    localStorage.setItem(glassStorageKey, level)
+  }
+
+  const setMotionLevel = (level: MotionLevel) => {
+    if (!motionLevels.includes(level)) return
+    motionLevel.value = level
+    document.documentElement.dataset.motionLevel = level
+    localStorage.setItem(motionStorageKey, level)
+  }
+
   const isDark = () => themeName.value === 'dark'
 
   return {
     themeName,
     themePreset,
+    glassLevel,
+    motionLevel,
+    setGlassLevel,
+    setMotionLevel,
     activePreset,
     presets: THEME_PRESETS,
     initTheme,

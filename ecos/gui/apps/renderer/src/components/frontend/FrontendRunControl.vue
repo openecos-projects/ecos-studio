@@ -190,13 +190,13 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 }
 
 .frontend-run-mode__item.is-active {
-  background: var(--accent-color);
+  background: var(--accent-solid);
   color: var(--accent-text);
 }
 
 .frontend-run-button {
   align-items: center;
-  background: var(--accent-color);
+  background: var(--accent-solid);
   border: 0;
   border-radius: 6px;
   color: var(--accent-text);

@@ -93,6 +93,9 @@
                 v-for="edge in topology.edges"
                 :key="`${edge.from}:${edge.to}`"
                 :d="edgePath(edge)"
+                :class="{
+                  'is-active': runningSteps.has(edge.from) || runningSteps.has(edge.to),
+                }"
                 :marker-end="`url(#${arrowId})`"
               >
                 <title>{{ edge.from }} → {{ edge.to }}</title>
@@ -264,6 +267,12 @@ const findings = computed(() => {
 const steps = computed(() =>
   dashboardFlowSteps(projectedSteps.value, findings.value, layoutThumbnails.value),
 )
+const runningSteps = computed(
+  () =>
+    new Set(
+      steps.value.filter((step) => step.status === 'running').map((step) => step.id),
+    ),
+)
 const topology = computed(() =>
   withSignoffMilestone(buildFlowTopology(steps.value), steps.value),
 )
@@ -418,8 +427,8 @@ watch(selectedStep, (step) => {
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--border-color);
-  border-radius: 7px;
-  background: var(--bg-primary);
+  border-radius: 14px;
+  background: var(--glass-well);
 }
 
 .flow-viewport {
@@ -441,7 +450,7 @@ watch(selectedStep, (step) => {
   inset-inline: 8px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--accent-color) 4%, var(--bg-secondary));
+  background: color-mix(in srgb, var(--accent-color) 4%, var(--glass-card));
 }
 .flow-lane span {
   display: block;
@@ -455,7 +464,8 @@ watch(selectedStep, (step) => {
   padding: 2px 8px;
   border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--bg-primary);
+  background: var(--glass-popover);
+  backdrop-filter: var(--glass-blur-card);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
@@ -489,6 +499,18 @@ watch(selectedStep, (step) => {
   stroke: currentColor;
   stroke-width: 1.5px;
 }
+.flow-edges > path.is-active {
+  color: var(--accent-color);
+  stroke-dasharray: 6 5;
+  animation: var(--edge-animation) 1.65s linear infinite;
+}
+
+@keyframes edge-shimmer {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
 .flow-edges marker path {
   fill: currentColor;
 }

@@ -60,7 +60,7 @@ const { t } = useI18n()
 <style scoped>
 .readiness-strip {
   padding: 10px 13px;
-  border-radius: 8px;
+  border-radius: 14px;
 }
 .readiness-info {
   display: flex;
@@ -76,6 +76,6 @@ const { t } = useI18n()
   font-weight: 650;
 }
 .readiness-info i {
-  color: var(--accent-color);
+  color: var(--accent-ink);
 }
 </style>

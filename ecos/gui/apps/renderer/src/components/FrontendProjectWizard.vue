@@ -58,9 +58,9 @@
                     :class="[
                       'flex h-10 w-10 items-center justify-center rounded-full text-sm font-semibold shadow-sm transition-colors',
                       currentStep > step.id
-                        ? 'border border-transparent bg-(--accent-color) text-(--accent-text) ring-4 ring-(--accent-color)/20'
+                        ? 'border border-transparent bg-(--accent-solid) text-(--accent-text) ring-4 ring-(--accent-color)/20'
                         : currentStep === step.id
-                          ? 'border border-transparent bg-(--accent-color) text-(--accent-text) ring-4 ring-(--accent-color)/30'
+                          ? 'border border-transparent bg-(--accent-solid) text-(--accent-text) ring-4 ring-(--accent-color)/30'
                           : 'border border-(--border-color) bg-(--bg-primary)/80 text-(--text-secondary)',
                     ]"
                   >
@@ -137,7 +137,7 @@
                         class="rounded-md px-4 py-2 text-sm font-semibold transition-colors"
                         :class="
                           projectContext.mode === 'select'
-                            ? 'bg-(--accent-color) text-(--accent-text)'
+                            ? 'bg-(--accent-solid) text-(--accent-text)'
                             : 'text-(--text-secondary) hover:text-(--text-primary)'
                         "
                         @click="setProjectMode('select')"
@@ -149,7 +149,7 @@
                         class="rounded-md px-4 py-2 text-sm font-semibold transition-colors"
                         :class="
                           projectContext.mode === 'create'
-                            ? 'bg-(--accent-color) text-(--accent-text)'
+                            ? 'bg-(--accent-solid) text-(--accent-text)'
                             : 'text-(--text-secondary) hover:text-(--text-primary)'
                         "
                         @click="setProjectMode('create')"
@@ -1133,7 +1133,7 @@
 
               <button
                 v-if="currentStep < FINAL_STEP"
-                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-8 py-3 font-semibold text-(--accent-text) shadow-sm transition-all hover:bg-(--accent-color)/90 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:shadow-sm"
+                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-solid) px-8 py-3 font-semibold text-(--accent-text) shadow-sm transition-all hover:bg-(--accent-solid)/90 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:shadow-sm"
                 :disabled="!canProceed"
                 @click="nextStep"
               >
@@ -1143,7 +1143,7 @@
 
               <button
                 v-else
-                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-color) px-8 py-3 font-bold text-(--accent-text) shadow-md transition-all hover:opacity-90 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
+                class="flex cursor-pointer items-center gap-2 rounded-xl bg-(--accent-solid) px-8 py-3 font-bold text-(--accent-text) shadow-md transition-all hover:opacity-90 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
                 :disabled="isCreating || !canProceed"
                 @click="createProject"
               >
@@ -2966,7 +2966,7 @@ const ReviewItem = defineComponent({
   width: 100%;
   margin-top: 1rem;
   border: 1px solid var(--accent-color);
-  background: var(--accent-color);
+  background: var(--accent-solid);
   color: var(--accent-text);
   padding: 0.65rem 0.8rem;
 }

@@ -609,7 +609,7 @@ function onAction(id: PluginCardActionId): void {
 
 .row-action-btn.primary {
   color: var(--accent-text);
-  background: var(--accent-color);
+  background: var(--accent-solid);
 }
 
 .row-action-btn.primary:not(:disabled):hover {

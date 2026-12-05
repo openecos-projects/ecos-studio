@@ -149,7 +149,7 @@
                   class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs font-bold"
                   :class="
                     step.runnable
-                      ? 'border-(--accent-color) bg-(--accent-color) text-(--accent-text)'
+                      ? 'border-(--accent-color) bg-(--accent-solid) text-(--accent-text)'
                       : 'border-(--border-color) text-(--text-secondary)'
                   "
                 >

@@ -40,7 +40,7 @@ function navigate(path: string): void {
 </script>
 
 <template>
-  <nav class="activity-rail" :aria-label="t('shellGlobalNavigation')">
+  <nav class="activity-rail glass-chrome" :aria-label="t('shellGlobalNavigation')">
     <div class="rail-group">
       <span
         v-for="item in items"
@@ -124,8 +124,7 @@ function navigate(path: string): void {
   flex-direction: column;
   justify-content: space-between;
   overflow-y: auto;
-  border-right: 1px solid var(--border-subtle);
-  background: var(--bg-sidebar);
+  border-right: 1px solid var(--glass-border);
   color: var(--text-secondary);
 }
 
@@ -156,7 +155,7 @@ function navigate(path: string): void {
 
 .activity-rail button[aria-current='page'] {
   background: var(--accent-soft);
-  color: var(--accent-color);
+  color: var(--accent-ink);
 }
 
 .activity-rail button[aria-current='page']::before {

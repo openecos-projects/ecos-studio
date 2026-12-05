@@ -22,7 +22,7 @@ const preset = computed(() => t(`themePreset-${theme.themePreset}-${theme.themeN
 </script>
 
 <template>
-  <div class="status-bar">
+  <div class="status-bar glass-chrome">
     <div class="status-group">
       <span class="status-text"
         >ECOS Studio{{ guiVersion ? ` v${guiVersion}` : '' }}</span
@@ -101,8 +101,7 @@ const preset = computed(() => t(`themePreset-${theme.themePreset}-${theme.themeN
   align-items: center;
   gap: 4px 10px;
   padding: 1px 8px;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  border-top: 1px solid var(--glass-border);
   color: var(--text-secondary);
   font-size: 11px;
   user-select: none;

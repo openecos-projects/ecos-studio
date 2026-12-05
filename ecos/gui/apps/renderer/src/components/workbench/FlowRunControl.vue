@@ -333,7 +333,7 @@ function canRunWithViewer(): boolean {
 }
 
 .flow-run-start-button {
-  background: var(--accent-color);
+  background: var(--accent-solid);
   border-color: var(--accent-color);
   color: var(--accent-text);
 }
@@ -380,7 +380,7 @@ function canRunWithViewer(): boolean {
 }
 
 .flow-run-dialog-button.is-primary {
-  background: var(--accent-color);
+  background: var(--accent-solid);
   border-color: var(--accent-color);
   color: var(--accent-text);
 }

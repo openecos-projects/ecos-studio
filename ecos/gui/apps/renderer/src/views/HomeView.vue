@@ -99,7 +99,7 @@
             {{ label('View Sweep Batch', '查看扫描批次') }}
           </RouterLink>
         </div>
-        <nav class="wb-row workspace-tabs" :aria-label="w('workspace')">
+        <nav class="wb-row workspace-tabs glass-segments" :aria-label="w('workspace')">
           <button
             v-for="id in workbenchTabs"
             :key="id"
@@ -1098,7 +1098,6 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   overflow: auto;
   gap: 8px;
   padding: 8px;
-  background-color: var(--bg-primary);
   color: var(--text-primary);
   font-size: 13px;
 }
@@ -1110,8 +1109,7 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--bg-primary);
-  padding-block: 4px;
+  margin-block: 1px;
 }
 .workbench-body {
   flex: 1 0 auto;
@@ -1135,21 +1133,13 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   width: min(440px, 72%);
   z-index: 1;
 }
-.slide-enter-active,
 .slide-leave-active {
   transition:
-    transform 170ms ease,
-    opacity 170ms ease;
+    transform var(--glass-duration) var(--glass-spring),
+    opacity var(--glass-duration) var(--glass-spring);
 }
-.slide-enter-from,
 .slide-leave-to {
-  transform: translateX(100%);
+  transform: translateX(10px) scale(0.99);
   opacity: 0;
-}
-@media (prefers-reduced-motion: reduce) {
-  .slide-enter-active,
-  .slide-leave-active {
-    transition: none;
-  }
 }
 </style>
