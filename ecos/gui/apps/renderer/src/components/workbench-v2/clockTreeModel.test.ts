@@ -143,15 +143,17 @@ describe('ClockTreeTopologyPanel', () => {
       buffer_num: 3,
       timing_quality: {
         clock_count: 1,
+        worst_optimized_skew_ns: 0.341724879,
+        worst_max_insertion_latency_ns: 0.342349876,
         clocks: [
           {
             clock: 'CLK_clk',
             target_skew_ns: 0.08,
-            initial_skew_ns: 0.3418,
-            optimized_skew_ns: 0.3417,
+            initial_skew_ns: 0.341849123,
+            optimized_skew_ns: 0.341724879,
             min_insertion_latency_ns: 0.00059,
             mean_insertion_latency_ns: 0.3,
-            max_insertion_latency_ns: 0.3423,
+            max_insertion_latency_ns: 0.342349876,
             target_met: false,
           },
         ],
@@ -185,6 +187,19 @@ describe('ClockTreeTopologyPanel', () => {
         '/project/source/09_cts_ecc/feature/cts.step.json',
       ])
       expect(wrapper.get('table').text()).toContain('CLK_clk')
+      expect(wrapper.findAll('.cts-kpis dd').map((chip) => chip.text())).toEqual([
+        '1',
+        '3 / —',
+        '0.3417 ns',
+        '0.3423 ns',
+        '—',
+      ])
+      expect(
+        wrapper
+          .findAll('tbody td')
+          .slice(1, 4)
+          .map((cell) => cell.text()),
+      ).toEqual(['0.0800', '0.3418 → 0.3417', '0.0006 / 0.3000 / 0.3423'])
       expect(wrapper.get('[data-target-met=false]').text()).toBe('Unmet')
       expect(init).toHaveBeenCalledWith(wrapper.get('.cts-chart').element, undefined, {
         renderer: 'svg',
@@ -192,9 +207,12 @@ describe('ClockTreeTopologyPanel', () => {
       expect(chart.setOption).toHaveBeenLastCalledWith(
         expect.objectContaining({
           animation: false,
+          grid: expect.objectContaining({ bottom: 68 }),
+          legend: expect.objectContaining({ bottom: 0 }),
+          xAxis: expect.objectContaining({ name: 'ns', nameGap: 24 }),
           yAxis: expect.objectContaining({ type: 'category', data: ['CLK_clk'] }),
-          series: [0.08, 0.3418, 0.3417, 0.00059, 0.3, 0.3423].map((value) =>
-            expect.objectContaining({ type: 'bar', data: [value] }),
+          series: [0.08, 0.341849123, 0.341724879, 0.00059, 0.3, 0.342349876].map(
+            (value) => expect.objectContaining({ type: 'bar', data: [value] }),
           ),
         }),
       )
