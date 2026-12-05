@@ -729,3 +729,11 @@ export type {
   WorkspaceSourceDiffResult,
   StudioSourcesApi,
 } from './contracts/studioSources.ts'
+export {
+  BUILTIN_DESIGN_TEMPLATES,
+  getDesignTemplate,
+  validateDesignTemplate,
+  type DesignTemplate,
+  type DesignTemplateFile,
+  type DesignTemplateId,
+} from './utils/designTemplates.ts'

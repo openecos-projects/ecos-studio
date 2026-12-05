@@ -54,3 +54,13 @@ it('marks the current stage in the flow navigation', () => {
   expect(activeStage.find('span[aria-hidden="true"]').exists()).toBe(true)
   wrapper.unmount()
 })
+
+it('uses the desktop sidebar surface and keeps the run action in its compact footer', () => {
+  const wrapper = mount(FrontendLeftSidebar, { global: { stubs: { RouterLink: true } } })
+  expect(wrapper.get('nav').classes()).toContain('bg-(--bg-sidebar)')
+  expect(wrapper.get('footer').classes()).toContain('frontend-run-footer--compact')
+  expect(wrapper.get('footer .frontend-run-button').attributes('aria-label')).toBe(
+    'Run Frontend Flow',
+  )
+  wrapper.unmount()
+})

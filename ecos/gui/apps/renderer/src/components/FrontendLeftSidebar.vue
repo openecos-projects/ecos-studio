@@ -1,15 +1,15 @@
 <template>
-  <div class="flex h-full">
+  <div class="frontend-sidebar flex h-full bg-(--bg-sidebar)">
     <div class="flex min-h-0 flex-col">
       <nav
-        class="flex min-h-0 w-[64px] flex-1 shrink-0 flex-col overflow-y-auto border-r border-(--border-subtle) bg-(--bg-secondary) py-3"
+        class="flex min-h-0 w-[64px] flex-1 shrink-0 flex-col overflow-y-auto border-r border-(--border-subtle) bg-(--bg-sidebar) py-3"
         aria-label="Frontend flow navigation"
       >
         <router-link
           v-for="stage in sidebarStages"
           :key="stage.path"
           :to="workspaceStageLink(stage.path)"
-          class="group relative mx-1 mb-1 flex flex-col items-center justify-center rounded-md py-3 transition-colors hover:bg-(--bg-elevated) hover:shadow-(--shadow-card)"
+          class="group relative mx-1 mb-1 flex flex-col items-center justify-center rounded-md py-3 transition-colors hover:bg-(--bg-secondary)"
           :aria-current="currentStage === stage.path ? 'page' : undefined"
           :class="[
             currentStage === stage.path
@@ -19,11 +19,11 @@
         >
           <span
             v-if="currentStage === stage.path"
-            class="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-(--accent-color) shadow-[0_0_8px_var(--accent-color)]"
+            class="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-(--accent-color)"
             aria-hidden="true"
           />
 
-          <span class="relative transition-transform group-hover:-translate-y-0.5">
+          <span class="relative">
             <i
               :class="stage.icon"
               class="mb-1.5 inline-block text-xl"
@@ -96,7 +96,7 @@
       >
         <div class="grid grid-cols-4 gap-2">
           <div
-            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--success-bg) p-2 shadow-(--shadow-card)"
+            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--success-bg) p-2"
           >
             <strong
               class="font-mono-tech text-[14px] text-(--success-color) tabular-nums"
@@ -105,7 +105,7 @@
             <span class="text-[8px] text-(--success-color) uppercase">Done</span>
           </div>
           <div
-            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--accent-soft) p-2 shadow-(--shadow-card)"
+            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--accent-soft) p-2"
           >
             <strong
               class="font-mono-tech text-[14px] text-(--accent-color) tabular-nums"
@@ -114,7 +114,7 @@
             <span class="text-[8px] text-(--accent-color) uppercase">Run</span>
           </div>
           <div
-            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--danger-bg) p-2 shadow-(--shadow-card)"
+            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--danger-bg) p-2"
           >
             <strong
               class="font-mono-tech text-[14px] text-(--danger-color) tabular-nums"
@@ -123,7 +123,7 @@
             <span class="text-[8px] text-(--danger-color) uppercase">Fail</span>
           </div>
           <div
-            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--bg-secondary) p-2 shadow-(--shadow-card)"
+            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--bg-secondary) p-2"
           >
             <strong
               class="font-mono-tech text-[14px] text-(--text-secondary) tabular-nums"
@@ -142,9 +142,9 @@
               {{ flowStats.success }}/{{ flowStats.total }}
             </strong>
           </div>
-          <div class="h-1.5 overflow-hidden rounded-full bg-(--bg-tertiary)">
+          <div class="h-1.5 overflow-hidden rounded-full bg-(--bg-primary)">
             <div
-              class="h-full rounded-full bg-(--accent-color) transition-all duration-500"
+              class="h-full rounded-full bg-(--accent-color)"
               :style="{ width: `${flowProgressPercent}%` }"
             />
           </div>
@@ -170,9 +170,9 @@
             v-for="(stage, index) in runStages"
             :key="stage.path"
             :to="workspaceStageLink(stage.path)"
-            class="group relative flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-(--bg-elevated) hover:shadow-(--shadow-card)"
+            class="group relative flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-(--bg-secondary)"
             :class="{
-              'bg-(--bg-elevated)': normalizedState(stage.state) === 'running',
+              'bg-(--bg-secondary)': normalizedState(stage.state) === 'running',
               'bg-(--accent-soft)': currentStage === stage.path,
             }"
           >
@@ -183,7 +183,7 @@
                 normalizedState(stage.state) === 'success'
                   ? 'bg-(--success-color)/50'
                   : normalizedState(stage.state) === 'running'
-                    ? 'bg-linear-to-b from-(--accent-color)/50 to-(--border-color)'
+                    ? 'bg-(--accent-color)'
                     : 'bg-(--border-color)'
               "
               aria-hidden="true"
@@ -416,3 +416,31 @@ async function handleRunFlow(rerun: boolean): Promise<void> {
   await refreshFlowStages()
 }
 </script>
+
+<style scoped>
+.frontend-sidebar :deep(.frontend-run-footer) {
+  background: var(--bg-sidebar);
+}
+
+.frontend-sidebar :deep(.frontend-run-button),
+.frontend-sidebar :deep(.frontend-run-mode__item.is-active) {
+  background: var(--accent-solid);
+  color: var(--accent-text);
+}
+
+.frontend-sidebar :deep(.frontend-run-button:hover:not(:disabled)) {
+  background: color-mix(in srgb, var(--accent-solid) 88%, var(--bg-primary));
+}
+
+.frontend-sidebar :deep(.frontend-run-mode__menu) {
+  box-shadow: var(--shadow-popover);
+}
+
+.frontend-sidebar :deep(.status-dot:first-child) {
+  border-color: var(--success-color);
+}
+
+.frontend-sidebar :deep(.status-dot:last-child) {
+  border-color: var(--danger-color);
+}
+</style>
