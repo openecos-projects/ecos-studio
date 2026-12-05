@@ -1,4 +1,3 @@
-.hub-tabs,
 .hub-row {
   display: flex;
   align-items: center;
@@ -7,7 +6,10 @@
 }
 
 .hub-tabs {
-  align-self: flex-start;
+  display: flex;
+  flex: none;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-color);
 }
 
 .hub-between {
@@ -30,7 +32,6 @@
 
 .hub-card button,
 .hub-sweep-form button,
-.hub-readiness button,
 .hub-page-back {
   min-height: 1.875rem;
   padding: 0.25rem 0.6rem;
@@ -45,15 +46,31 @@
 }
 
 .hub-card button:hover:not(:disabled),
-.hub-card button[aria-pressed='true'],
-.hub-readiness button:hover {
+.hub-card button[aria-pressed='true'] {
   border-color: var(--accent-color);
   background: var(--accent-soft);
 }
 
 .hub-tabs button {
-  padding: 4px 10px;
+  margin-bottom: -1px;
+  padding: 6px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
   cursor: pointer;
+  font-size: 13px;
+}
+
+.hub-tabs button:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.hub-tabs button[aria-pressed='true'] {
+  border-bottom-color: var(--accent-color);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .hub-card button:disabled,
@@ -213,16 +230,33 @@
 }
 
 .hub-readiness {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
-  gap: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 8px 0;
+  border-block: 1px solid var(--border-subtle);
+  list-style: none;
+  font-size: 12px;
 }
 
-.hub-readiness button {
-  display: grid;
-  gap: 0.35rem;
-  justify-items: start;
-  text-align: left;
+.hub-readiness li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hub-card .hub-readiness button {
+  min-height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+}
+
+.hub-card .hub-readiness button:hover {
+  background: transparent;
+  text-decoration: underline;
 }
 
 .hub-batch,

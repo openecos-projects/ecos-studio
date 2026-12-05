@@ -1,6 +1,6 @@
 import type { LocationQuery } from 'vue-router'
 
-export type ProjectHubTab = 'config' | 'details' | 'overview' | 'sources'
+export type ProjectHubTab = 'overview' | 'compare' | 'sources' | 'config'
 
 export function readProjectHubRoute(query: LocationQuery) {
   function read(key: string) {
@@ -10,13 +10,18 @@ export function readProjectHubRoute(query: LocationQuery) {
   }
 
   const hubTab = read('hubTab')
-  const analysisView = read('analysisView')
   const compareA = read('compareA')
   const compareB = read('compareB')
-  const tab: ProjectHubTab =
-    hubTab === 'config' || hubTab === 'details' || hubTab === 'sources'
-      ? hubTab
-      : 'overview'
+  const pair = compareA && compareB ? { a: compareA, b: compareB } : undefined
+  const sweepBatch = read('sweepBatch')
+  let tab: ProjectHubTab = 'overview'
+  if (hubTab === 'sources' || (hubTab === 'config' && read('configView') === 'sources')) {
+    tab = 'sources'
+  } else if (hubTab === 'config' || hubTab === 'details') {
+    tab = 'config'
+  } else if (hubTab === 'compare' || (hubTab === 'analysis' && pair && !sweepBatch)) {
+    tab = 'compare'
+  }
   const file = query.file
   const initialFile = (Array.isArray(file) ? file[0] : file) || undefined
   const line = read('line')
@@ -29,10 +34,8 @@ export function readProjectHubRoute(query: LocationQuery) {
     tab,
     initialFile,
     initialLine,
-    overview: analysisView === 'compare' ? ('compare' as const) : ('lineage' as const),
-    config: read('configView') === 'sources' ? ('sources' as const) : ('config' as const),
-    pair: compareA && compareB ? { a: compareA, b: compareB } : undefined,
-    sweepBatch: read('sweepBatch'),
+    pair,
+    sweepBatch,
     returnId: read('returnWs'),
     returnPath: read('returnWsPath'),
   }

@@ -8,7 +8,7 @@ const props = defineProps<{
   count: number
   frequencyMhz?: number | null
 }>()
-const emit = defineEmits<{ navigate: [target: 'config' | 'sources' | 'details'] }>()
+const emit = defineEmits<{ 'open-sources': [] }>()
 const t = useProjectHubI18n()
 const readiness = computed(
   () =>
@@ -18,37 +18,35 @@ const readiness = computed(
         ready: Boolean(
           props.design?.pdk || props.design?.pdk_root || props.design?.pdk_requirement,
         ),
-        target: 'config',
       },
-      { id: 'top', ready: Boolean(props.design?.top_module), target: 'config' },
+      { id: 'top', ready: Boolean(props.design?.top_module) },
       {
         id: 'clock',
         ready: Boolean(props.design?.sdc || (props.design?.clock && props.frequencyMhz)),
-        target: 'config',
       },
       {
         id: 'rtl',
-        ready: Boolean(props.design?.rtl_list?.length || props.design?.filelist),
-        target: 'sources',
+        ready: Boolean(
+          props.design?.rtl_list?.length ||
+          props.design?.filelist ||
+          props.design?.origin_verilog,
+        ),
       },
-      { id: 'workspaces', ready: props.count > 0, target: 'details' },
+      { id: 'workspaces', ready: props.count > 0 },
     ] as const,
 )
 </script>
 
 <template>
-  <div class="hub-readiness">
-    <button
-      v-for="item in readiness"
-      :key="item.id"
-      type="button"
-      class="tech-card"
-      @click="emit('navigate', item.target)"
-    >
-      <strong>{{ t(item.id) }}</strong>
+  <ul class="hub-readiness" :aria-label="t('readiness')" role="list">
+    <li v-for="item in readiness" :key="item.id">
+      <button v-if="item.id === 'rtl'" type="button" @click="emit('open-sources')">
+        {{ t(item.id) }} <i class="ri-arrow-right-line" aria-hidden="true" />
+      </button>
+      <span v-else>{{ t(item.id) }}</span>
       <span class="hub-pill" :data-tone="item.ready ? 'pass' : 'pending'">{{
         t(item.ready ? 'ready' : 'attention')
       }}</span>
-    </button>
-  </div>
+    </li>
+  </ul>
 </template>

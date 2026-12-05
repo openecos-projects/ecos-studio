@@ -35,8 +35,6 @@ export function useProjectHub(options: {
 }) {
   const { project, manifest, comparison, refresh, reportError } = options
   const tab = ref<ProjectHubTab>('overview')
-  const overview = ref<'lineage' | 'compare'>('lineage')
-  const config = ref<'config' | 'sources'>('config')
   const pair = ref<{ a: string; b: string }>()
   const byRoot = shallowRef<Record<string, ProjectStudioMeta>>({})
   const metadataFailed = ref(false)
@@ -196,8 +194,6 @@ export function useProjectHub(options: {
         !incoming.projectRoot ||
         normalizeLocalPath(incoming.projectRoot) === normalizeLocalPath(root)
       tab.value = matches ? incoming.tab : 'overview'
-      overview.value = matches ? incoming.overview : 'lineage'
-      config.value = matches ? incoming.config : 'config'
       pair.value = matches ? incoming.pair : undefined
     },
     { immediate: true },
@@ -222,17 +218,7 @@ export function useProjectHub(options: {
 
   function compare(a: string, b: string) {
     pair.value = { a, b }
-    tab.value = 'overview'
-    overview.value = 'compare'
-  }
-
-  function navigate(target: 'config' | 'sources' | 'details') {
-    if (target === 'details') {
-      tab.value = 'details'
-      return
-    }
-    tab.value = target
-    if (target === 'config') config.value = 'config'
+    tab.value = 'compare'
   }
 
   async function openSweep() {
@@ -271,7 +257,6 @@ export function useProjectHub(options: {
       if (root === project.value.path) {
         sweepOpen.value = false
         tab.value = 'overview'
-        overview.value = 'lineage'
       }
       if (failures.length) reportError(new Error(failures.join('\n')))
     } catch (error) {
@@ -340,8 +325,6 @@ export function useProjectHub(options: {
 
   return {
     tab,
-    overview,
-    config,
     metadataFailed,
     ready,
     currentMeta,
@@ -352,7 +335,6 @@ export function useProjectHub(options: {
     save,
     isPinned,
     compare,
-    navigate,
     effectiveA,
     effectiveB,
     compareWorkspaces,
