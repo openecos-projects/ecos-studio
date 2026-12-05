@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { useSweepQueueStore } from '@/stores/sweepQueueStore'
+import { useProjectHubI18n } from '@/components/project-hub/projectHubI18n'
 import { useVersion } from '@/composables/useVersion'
 import { useI18n } from '@/i18n'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -16,9 +19,23 @@ const emit = defineEmits<{
 const { locale, t, toggleLocale } = useI18n()
 const { versions } = useVersion()
 const background = useBackgroundOperationStore()
+const router = useRouter()
+const sweepQueue = useSweepQueueStore()
+const hubT = useProjectHubI18n()
 const theme = useThemeStore()
 const guiVersion = computed(() => versions.value?.gui ?? '')
 const preset = computed(() => t(`themePreset-${theme.themePreset}-${theme.themeName}`))
+
+function openSweepQueue() {
+  const task = sweepQueue.tasks.find(
+    ({ status }) => status === 'pending' || status === 'running',
+  )
+  if (task)
+    void router.push({
+      path: '/projects',
+      query: { projectRoot: task.projectRoot, sweepBatch: task.batchId },
+    })
+}
 </script>
 
 <template>
@@ -55,6 +72,20 @@ const preset = computed(() => t(`themePreset-${theme.themePreset}-${theme.themeN
       >
         <span class="shell-live-dot" aria-hidden="true" />
         <span>{{ t('shellActiveJobs', { count: background.activeCount }) }}</span>
+      </button>
+      <button
+        v-if="sweepQueue.activeCount > 0"
+        class="status-chip status-sweep tabular-nums"
+        type="button"
+        :title="hubT('sweepBatches')"
+        @click="openSweepQueue"
+      >
+        {{
+          hubT('sweepProgress', {
+            done: sweepQueue.progressDone,
+            total: sweepQueue.progressTotal,
+          })
+        }}
       </button>
       <button
         class="status-chip status-preset font-mono-tech"

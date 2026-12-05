@@ -8,6 +8,7 @@ import {
   flowStepRegistry,
   type BackendProjectComparison,
   type ChipViewerCompareLayoutRequest,
+  type DesignSpecTargets,
 } from '@ecos-studio/shared'
 import {
   metricText,
@@ -21,6 +22,11 @@ import {
   comparisonWorkspaces,
   selectedParameterSets,
 } from './workspaceCompare'
+import PpaParetoChart from './PpaParetoChart.vue'
+import ParameterSensitivityCard from './ParameterSensitivityCard.vue'
+import { buildProjectComparisonMarkdown } from './projectComparisonExport'
+import type { ParetoAxes } from './ppaPareto'
+import type { SensitivityWorkspace } from './parameterSensitivity'
 import { useThemeStore } from '@/stores/themeStore'
 import { useProjectHubI18n } from './projectHubI18n'
 
@@ -36,6 +42,9 @@ export interface HubComparisonWorkspace {
 
 const props = defineProps<{
   projectRoot: string
+  projectName: string
+  targets?: DesignSpecTargets | null
+  analysisWorkspaces: SensitivityWorkspace[]
   workspaces: HubComparisonWorkspace[]
   comparison?: BackendProjectComparison | null
   a: string
@@ -62,12 +71,67 @@ const pair = computed(() =>
 const qor = computed(() => comparisonWorkspaces(props.comparison))
 const qorA = computed(() => qor.value.find(({ workspaceId }) => workspaceId === props.a))
 const qorB = computed(() => qor.value.find(({ workspaceId }) => workspaceId === props.b))
-const ppa = computed(() =>
-  buildPpaDeltas(
-    extractSpecMetricsFromComparison(qorA.value, workspaceA.value?.frequencyMhz),
-    extractSpecMetricsFromComparison(qorB.value, workspaceB.value?.frequencyMhz),
-  ),
+const metricsA = computed(() =>
+  extractSpecMetricsFromComparison(qorA.value, workspaceA.value?.frequencyMhz),
 )
+const metricsB = computed(() =>
+  extractSpecMetricsFromComparison(qorB.value, workspaceB.value?.frequencyMhz),
+)
+const ppa = computed(() => buildPpaDeltas(metricsA.value, metricsB.value))
+const paretoAxes = ref<ParetoAxes>('fmax-area')
+const analysisOpen = ref(false)
+const exportStatus = ref<'markdownDownloaded' | 'markdownCopied' | 'markdownFailed'>()
+let exportSequence = 0
+
+function selectPoint(id: string) {
+  if (id === props.a) {
+    if (!pair.value) {
+      const peer = props.workspaces.find((workspace) => workspace.id !== id)
+      if (peer) emit('update:b', peer.id)
+    }
+    return
+  }
+  emit('update:b', id)
+}
+
+async function exportMarkdown() {
+  if (!pair.value || !workspaceA.value || !workspaceB.value) return
+  const sequence = ++exportSequence
+  const report = buildProjectComparisonMarkdown({
+    projectRoot: props.projectRoot,
+    projectName: props.projectName,
+    targets: props.targets,
+    workspaces: props.analysisWorkspaces,
+    axes: paretoAxes.value,
+    a: { ...workspaceA.value, metrics: metricsA.value },
+    b: { ...workspaceB.value, metrics: metricsB.value },
+  })
+  try {
+    const url = URL.createObjectURL(
+      new Blob([report], { type: 'text/markdown;charset=utf-8' }),
+    )
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${props.projectName.replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[.-]+|[.-]+$/g, '') || 'project'}-comparison.md`
+    try {
+      link.click()
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 0)
+    }
+    exportStatus.value = 'markdownDownloaded'
+  } catch {
+    exportStatus.value = 'markdownFailed'
+  }
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(report)
+      if (sequence === exportSequence && exportStatus.value === 'markdownDownloaded')
+        exportStatus.value = 'markdownCopied'
+    }
+  } catch {
+    // The download still works when clipboard permission is denied.
+  }
+}
 const params = computed(() =>
   buildParameterDiff(
     workspaceA.value?.parameters ?? {},
@@ -79,6 +143,8 @@ watch(
   () => [props.projectRoot, props.a, props.b],
   () => {
     selected.value = []
+    exportSequence++
+    exportStatus.value = undefined
   },
 )
 const sets = computed(() => selectedParameterSets(params.value, selected.value))
@@ -226,15 +292,20 @@ function text(value: unknown): string {
           </select></label
         >
       </div>
-      <button
-        v-if="pair"
-        type="button"
-        :disabled="!layoutRequest || comparing"
-        :title="!layoutRequest ? t('layoutUnavailable') : undefined"
-        @click="compareLayout"
-      >
-        {{ t('layoutCompare') }}
-      </button>
+      <div v-if="pair" class="hub-row">
+        <span v-if="exportStatus" class="hub-note" role="status">{{
+          t(exportStatus)
+        }}</span>
+        <button type="button" @click="exportMarkdown">{{ t('exportMarkdown') }}</button>
+        <button
+          type="button"
+          :disabled="!layoutRequest || comparing"
+          :title="!layoutRequest ? t('layoutUnavailable') : undefined"
+          @click="compareLayout"
+        >
+          {{ t('layoutCompare') }}
+        </button>
+      </div>
     </div>
     <p v-if="!pair" class="hub-note">{{ t('selectPair') }}</p>
     <template v-else>
@@ -332,5 +403,19 @@ function text(value: unknown): string {
         </table>
       </div>
     </template>
+    <details
+      class="hub-comparison-analysis"
+      @toggle="analysisOpen = ($event.currentTarget as HTMLDetailsElement).open"
+    >
+      <summary>{{ t('paretoSensitivity') }}</summary>
+      <div v-if="analysisOpen" class="hub-stack">
+        <PpaParetoChart
+          v-model:axes="paretoAxes"
+          :workspaces="analysisWorkspaces"
+          @select="selectPoint"
+        />
+        <ParameterSensitivityCard :workspaces="analysisWorkspaces" />
+      </div>
+    </details>
   </section>
 </template>

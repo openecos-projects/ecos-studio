@@ -9,6 +9,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const testState = vi.hoisted(() => ({
   currentProject: null,
+  studioMeta: null as ProjectStudioMeta | null,
+  waitForSweepOperation: vi.fn(),
+  execute: vi.fn(),
   openProject: vi.fn(),
   openSourcesWorkspace: vi.fn(),
   refreshSourcesWorkspace: vi.fn(),
@@ -147,6 +150,15 @@ vi.mock('./project-management/frontendProjectWorkspaceData', () => ({
     analysisInputs: { ws_0001: {} },
   })),
 }))
+vi.mock('@/api/studioMeta', async (importOriginal) => {
+  const { studioMetaApi } = await importOriginal<typeof import('@/api/studioMeta')>()
+  return {
+    studioMetaApi: {
+      ...studioMetaApi,
+      read: async (root: string) => testState.studioMeta ?? studioMetaApi.read(root),
+    },
+  }
+})
 vi.mock('@/api/projectManifest', () => ({
   mutateProjectManifest: (...args: unknown[]) => testState.mutateProjectManifest(...args),
 }))
@@ -164,8 +176,21 @@ vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
     dialog: { pickDirectory: (options: unknown) => testState.pickDirectory(options) },
     resources: { list: vi.fn(async () => ({ resources: [] })) },
-    ecc: { runtime: undefined },
-    productCommands: { execute: vi.fn() },
+    ecc: {
+      runtime: testState.studioMeta
+        ? {
+            waitForOperation: testState.waitForSweepOperation,
+            operationProjection: async () => ({
+              generation: 1,
+              operations: [],
+              outcomes: [],
+              finalizations: [],
+              creations: [],
+            }),
+          }
+        : undefined,
+    },
+    productCommands: { execute: testState.execute },
     runtime: {
       workspace: {
         stepOutputs: (request: unknown) => testState.stepOutputs(request),
@@ -198,7 +223,16 @@ import {
   consumeWorkspaceWizardRequest,
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
-import type { EccWorkspaceStepOutputsResult } from '@ecos-studio/shared'
+import {
+  createEmptyStudioMeta,
+  type EccWorkspaceStepOutputsResult,
+  type ProjectStudioMeta,
+} from '@ecos-studio/shared'
+import { useSweepQueueStore } from '@/stores/sweepQueueStore'
+import SweepBatchBoard from '@/components/project-hub/SweepBatchBoard.vue'
+import WorkspaceComparePanel from '@/components/project-hub/WorkspaceComparePanel.vue'
+import PpaParetoChart from '@/components/project-hub/PpaParetoChart.vue'
+import ParameterSensitivityCard from '@/components/project-hub/ParameterSensitivityCard.vue'
 
 const projectsViewStyles = readFileSync(
   resolve(process.cwd(), 'src/views/project-management/projectsView.css'),
@@ -218,6 +252,11 @@ describe('ProjectsView background lifecycle integration', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     testState.openProject.mockReset()
+    testState.studioMeta = null
+    testState.waitForSweepOperation.mockReset()
+    testState.execute.mockReset()
+    testState.openSourcesWorkspace.mockReset()
+    testState.closeSourcesWorkspace.mockReset()
     testState.route.fullPath = '/workspace/projects'
     testState.route.path = '/workspace/projects'
     testState.route.query = {}
@@ -978,6 +1017,167 @@ describe('ProjectsView background lifecycle integration', () => {
       )
     } finally {
       wrapper.unmount()
+    }
+  })
+
+  it('runs pending sweep variants from the batch toolbar and refreshes the project on completion', async () => {
+    testState.studioMeta = {
+      ...createEmptyStudioMeta(),
+      sweepBatches: [
+        {
+          id: 'density-run',
+          prefix: 'density',
+          fromStep: 'placement',
+          sourceWorkspaceId: 'base',
+          workspaceIds: ['ws_0001', 'absent'],
+          kind: 'parameter',
+          createdAt: '2026-12-05',
+        },
+      ],
+    }
+    testState.openSourcesWorkspace.mockResolvedValue({
+      directory: '/projects/demo/ws_0001',
+      workspaceHandle: 'sweep-handle',
+      workspaceRevision: 2,
+    })
+    testState.closeSourcesWorkspace.mockResolvedValue({ ok: true })
+    testState.execute.mockResolvedValue({ operationId: 'sweep-op', state: 'running' })
+    let finish!: (outcome: { state: string }) => void
+    testState.waitForSweepOperation.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const wrapper = shallowMount(ProjectsView, {
+      global: { stubs: { SweepBatchBoard: false } },
+    })
+    try {
+      await flushPromises()
+      const board = wrapper.getComponent(SweepBatchBoard)
+      const run = board.get('.hub-batch-toolbar button')
+      expect(run.text()).toBe('Run Pending (1)')
+      await board.get('[aria-label="Sweep concurrency"]').setValue('2')
+      expect(board.get<HTMLSelectElement>('select').element.value).toBe('2')
+      const previousLoads = testState.selectProject.mock.calls.length
+      await run.trigger('click')
+      await vi.waitFor(() =>
+        expect(testState.waitForSweepOperation).toHaveBeenCalledExactlyOnceWith({
+          workspaceHandle: 'sweep-handle',
+          operationId: 'sweep-op',
+        }),
+      )
+      expect(board.text()).toContain('Stop Queue')
+      expect(board.get('.hub-batch-variant [data-tone="running"]').text()).toBe('Running')
+      finish({ state: 'succeeded' })
+      await vi.waitFor(() =>
+        expect(testState.selectProject.mock.calls.length).toBeGreaterThan(previousLoads),
+      )
+      expect(board.get('.hub-batch-variant [data-tone="succeeded"]').text()).toBe('Done')
+      expect(board.get('[role="status"]').text()).toContain('Queue finished · 1 done')
+      expect(board.text()).not.toContain('Stop Queue')
+      expect(useSweepQueueStore().activeCount).toBe(0)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps analytics collapsed, compares a chart selection and exports the selected pair', async () => {
+    const manifest = await readProjectManagementManifest('/projects/demo')
+    if (!manifest) throw new Error('Missing test manifest')
+    testState.projectManifestOverride = {
+      ...manifest,
+      base_design: { ...manifest.base_design, parameters: { 'place.density': 0.5 } },
+      workspaces: [
+        ...manifest.workspaces,
+        ...[2, 3].map((n) => ({
+          ...manifest.workspaces[0],
+          workspace_id: `ws_000${n}`,
+          name: `ws_000${n}`,
+          workspace_path: `/projects/demo/ws_000${n}`,
+          parameter_patch: { 'place.density': n * 0.3 },
+        })),
+      ],
+    }
+    testState.comparisonProjection = {
+      status: 'ready',
+      data: {
+        refresh: { automatic: 'available' },
+        workspaceSnapshots: { status: 'unavailable' },
+        trend: {
+          data: {
+            baselineWorkspaceId: 'ws_0001',
+            risks: [],
+            trendPoints: [],
+            regressions: [],
+            improvements: [],
+            timingClosure: { issues: [], coverage: [], triage: [] },
+            workspaces: [1, 2, 3].map((n) => ({
+              workspaceId: `ws_000${n}`,
+              overallScore: n * 25,
+              signoffReadiness: { status: 'unknown' },
+              records: [{ metricName: 'sta_setup_wns', value: n * 0.1 - 0.4 }],
+            })),
+          },
+        },
+      },
+    }
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:report')
+    const download = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined)
+    const wrapper = shallowMount(ProjectsView, {
+      global: {
+        stubs: {
+          WorkspaceComparePanel: false,
+          PpaParetoChart: false,
+          ParameterSensitivityCard: false,
+        },
+      },
+    })
+    try {
+      await flushPromises()
+      await wrapper.get('.hub-tabs button:nth-child(2)').trigger('click')
+      const panel = wrapper.getComponent(WorkspaceComparePanel)
+      expect(panel.props('projectName')).toBe('demo')
+      expect(panel.findComponent(PpaParetoChart).exists()).toBe(false)
+      const analysis = panel.get<HTMLDetailsElement>('details')
+      analysis.element.open = true
+      await analysis.trigger('toggle')
+      const chart = panel.getComponent(PpaParetoChart)
+      const sensitivity = panel.getComponent(ParameterSensitivityCard)
+      expect(chart.text()).toContain(
+        'At least two workspaces need metrics for both axes.',
+      )
+      expect(chart.props('workspaces')[0]).toMatchObject({ isBaseline: true })
+      expect(sensitivity.props('workspaces')[2]).toMatchObject({
+        id: 'ws_0003',
+        setupWnsNs: expect.closeTo(-0.1),
+        workspaceParameters: { 'place.density': expect.closeTo(0.9) },
+      })
+      expect(sensitivity.text()).toContain('Higher → better Setup WNS')
+      await sensitivity.get('select').setValue('fmaxMhz')
+      expect(sensitivity.find('meter').exists()).toBe(false)
+      await chart.get('select').setValue('qor-area')
+      chart.vm.$emit('select', 'ws_0003')
+      await flushPromises()
+      expect(panel.props()).toMatchObject({ a: 'ws_0001', b: 'ws_0003' })
+      const button = panel
+        .findAll('button')
+        .find((item) => item.text() === 'Export Markdown')
+      expect(button).toBeDefined()
+      await button!.trigger('click')
+      expect(download).toHaveBeenCalledOnce()
+      expect(download.mock.contexts[0]).toMatchObject({ download: 'demo-comparison.md' })
+      const blob = createUrl.mock.calls[0][0] as Blob
+      const report = await blob.text()
+      expect(report).toContain('**Workspace B** ws\\_0003')
+      expect(report).toContain('Pareto-optimal Workspaces (QoR Score vs Die Area)')
+      expect(report).toContain('| place.density | 0.5 |')
+      expect(panel.get('[role="status"]').text()).toContain('Markdown downloaded')
+    } finally {
+      wrapper.unmount()
+      createUrl.mockRestore()
+      download.mockRestore()
     }
   })
 

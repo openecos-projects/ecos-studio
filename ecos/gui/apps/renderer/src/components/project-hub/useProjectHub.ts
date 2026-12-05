@@ -22,6 +22,7 @@ import {
   sweepWorkspaceStatus,
   workspaceParameters,
 } from './projectHubWorkspaces'
+import type { SensitivityWorkspace } from './parameterSensitivity'
 import { createProjectSweep } from './projectSweep'
 import { earliestAffectedStep, uniqueWorkspaceId, type SweepPlan } from './sweepPlanner'
 
@@ -102,9 +103,26 @@ export function useProjectHub(options: {
         ]),
       ),
   )
+  const analysisWorkspaces = computed<SensitivityWorkspace[]>(() =>
+    compareWorkspaces.value.map(({ id, parameters }) => {
+      const metrics = metricsById.value.get(id)
+      return {
+        id,
+        workspaceParameters: parameters,
+        fmaxMhz: metrics?.frequencyMhz,
+        dieAreaUm2: metrics?.dieAreaUm2,
+        totalPowerMw: metrics?.powerMw,
+        drcCount: metrics?.drcCount,
+        setupWnsNs: metrics?.setupWnsNs,
+        qorScore: qor.value.get(id)?.overallScore,
+        isBaseline: id === baselineId.value,
+      }
+    }),
+  )
   const sweepWorkspaces = computed(() =>
     workspaces.value.map((workspace) => ({
       id: workspace.id,
+      workspacePath: workspace.workspacePath,
       status: sweepWorkspaceStatus(workspace),
       qorScore: qor.value.get(workspace.id)?.overallScore,
     })),
@@ -339,6 +357,7 @@ export function useProjectHub(options: {
     effectiveB,
     compareWorkspaces,
     metricsById,
+    analysisWorkspaces,
     lineage,
     paretoIds,
     protectedIds,

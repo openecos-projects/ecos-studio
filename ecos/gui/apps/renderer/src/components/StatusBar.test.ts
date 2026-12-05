@@ -3,9 +3,11 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { nextTick } from 'vue'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useI18n } from '@/i18n'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import { useSweepQueueStore } from '@/stores/sweepQueueStore'
 import { useThemeStore } from '@/stores/themeStore'
 import StatusBar from './StatusBar.vue'
 
@@ -14,14 +16,61 @@ afterEach(() => {
   useI18n().setLocale('en')
 })
 
+function testRouter() {
+  const component = { template: '<div />' }
+  return createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component },
+      { path: '/projects', component },
+    ],
+  })
+}
+
 describe('StatusBar', () => {
+  it('shows sweep progress only while work is outstanding and opens Projects', async () => {
+    const pinia = createPinia()
+    const router = testRouter()
+    await router.push('/')
+    const queue = useSweepQueueStore(pinia)
+    const wrapper = mount(StatusBar, { global: { plugins: [pinia, router] } })
+    expect(wrapper.find('.status-sweep').exists()).toBe(false)
+
+    queue.progressTotal = 4
+    queue.tasks = ['succeeded', 'running', 'pending', 'pending'].map((status, i) => ({
+      status: status as 'succeeded' | 'running' | 'pending',
+      projectRoot: '/demo',
+      batchId: 'run',
+      workspaceId: String(i),
+      workspacePath: `/demo/${i}`,
+      fromStep: 'placement',
+    }))
+    await nextTick()
+    expect(wrapper.get('.status-sweep').text()).toBe('Sweep 1/4')
+    await wrapper.get('.status-locale-toggle').trigger('click')
+    expect(wrapper.get('.status-sweep').text()).toBe('扫描 1/4')
+    await wrapper.get('.status-sweep').trigger('click')
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value).toMatchObject({
+        path: '/projects',
+        query: { projectRoot: '/demo', sweepBatch: 'run' },
+      }),
+    )
+    expect(wrapper.emitted('open-background-tasks')).toBeUndefined()
+    queue.tasks.forEach((task) => {
+      task.status = 'succeeded'
+    })
+    await nextTick()
+    expect(wrapper.find('.status-sweep').exists()).toBe(false)
+  })
+
   it('exposes environment, task and terminal controls and keeps the theme and locale in sync', async () => {
     const pinia = createPinia()
     const background = useBackgroundOperationStore(pinia)
     const theme = useThemeStore(pinia)
     const wrapper = mount(StatusBar, {
       props: { terminalExpanded: false },
-      global: { plugins: [pinia] },
+      global: { plugins: [pinia, testRouter()] },
     })
     expect(wrapper.find('.shell-live-dot').exists()).toBe(false)
     background.operations = [

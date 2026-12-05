@@ -698,6 +698,8 @@
                 <SweepBatchBoard
                   v-if="hub.currentMeta.sweepBatches.length"
                   :batches="hub.currentMeta.sweepBatches"
+                  :project-root="selectedProject.path"
+                  :current-workspace-path="currentWorkspacePath"
                   :focused-batch="
                     !hubRoute.projectRoot ||
                     normalizePath(hubRoute.projectRoot) ===
@@ -716,7 +718,11 @@
               </div>
               <WorkspaceComparePanel
                 v-else-if="hub.tab === 'compare'"
+                :key="selectedProject.path"
                 :project-root="selectedProject.path"
+                :project-name="selectedProject.name"
+                :analysis-workspaces="hub.analysisWorkspaces"
+                :targets="hub.currentMeta.specTargets"
                 :workspaces="hub.compareWorkspaces"
                 :comparison="hubComparison"
                 :a="hub.effectiveA"
@@ -1428,6 +1434,7 @@ import WorkspaceAnnotationEditor from '@/components/project-hub/WorkspaceAnnotat
 import WorkspaceLineageTree from '@/components/project-hub/WorkspaceLineageTree.vue'
 import WorkspaceComparePanel from '@/components/project-hub/WorkspaceComparePanel.vue'
 import ParameterSweepModal from '@/components/project-hub/ParameterSweepModal.vue'
+import { useSweepQueueStore } from '@/stores/sweepQueueStore'
 import SweepBatchBoard from '@/components/project-hub/SweepBatchBoard.vue'
 import ProjectSourcesPanel from '@/components/project-sources/ProjectSourcesPanel.vue'
 import WorkspaceSourceDiffModal from '@/components/project-sources/WorkspaceSourceDiffModal.vue'
@@ -1624,6 +1631,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  unregisterSweepRefresh()
   projectComparisonSession.dispose()
   document.removeEventListener('pointerdown', handleWorkspacePopoverPointerDown)
   document.removeEventListener('keydown', handleWorkspacePopoverKeydown)
@@ -1881,6 +1889,10 @@ const hub = reactive(
     reportError: reportHubError,
   }),
 )
+const currentWorkspacePath = () => currentProject?.value?.path
+const unregisterSweepRefresh = useSweepQueueStore().onBatchComplete(async (root) => {
+  if (root === selectedProject.value.path) await refreshProjectManifests()
+})
 const sourceGuard = reactive(
   useProjectSourceGuard({
     project: selectedProject,
