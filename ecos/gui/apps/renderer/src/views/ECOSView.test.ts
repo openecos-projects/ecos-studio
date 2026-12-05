@@ -111,17 +111,21 @@ describe('ECOSView', () => {
     expect(wrapper.text()).not.toContain('0 installed')
   })
 
-  it('keeps the MPC link and omits placeholder actions and empty history', async () => {
+  it('shows the first-run design actions when workspace history is empty', async () => {
     const wrapper = mountHome()
-    expect(wrapper.text()).not.toContain('IP Catalog')
-    expect(wrapper.text()).not.toContain('Benchmarks')
-    expect(wrapper.text()).not.toContain('Recent projects and workspaces')
-    const mpcLink = wrapper
-      .findAll('button')
-      .find((button) => button.text().includes('MPC Resources'))
-    expect(mpcLink?.text()).toContain('Templates and core constraints')
-    await mpcLink?.trigger('click')
-    expect(push).toHaveBeenCalledWith('/mpc')
+    const starters = wrapper.get('section[aria-label="Design tools"]').findAll('button')
+    expect(starters.map((button) => button.text())).toEqual([
+      'New Backend RTL-to-GDS Workspace',
+      'Frontend RTL Design',
+    ])
+    expect(
+      wrapper.find('section[aria-labelledby="recent-workspaces-heading"]').exists(),
+    ).toBe(false)
+    const [newBackend, openFrontend] = starters
+    await newBackend.trigger('click')
+    expect(wrapper.shell.openNewBackendWizard).toHaveBeenCalledOnce()
+    await openFrontend.trigger('click')
+    expect(push).toHaveBeenCalledWith('/fe')
   })
 
   it('opens a recent backend workspace with its project context', async () => {
@@ -153,16 +157,23 @@ describe('ECOSView', () => {
     })
   })
 
-  it('connects the global shell actions from the dashboard', async () => {
+  it('wires the dashboard header actions and Environment Doctor', async () => {
     const wrapper = mountHome()
-    expect(wrapper.get('header.dashboard-heading-row').find('button').exists()).toBe(
-      false,
-    )
+    const headerActions = wrapper.get('header.dashboard-heading-row').findAll('button')
+    expect(headerActions.map((button) => button.text())).toEqual([
+      'New Backend Workspace',
+      'Open / Import Project',
+    ])
     expect(wrapper.text()).not.toContain('Command Palette')
-    await wrapper.get('.dashboard-hero .dashboard-button--primary').trigger('click')
-    const strip = wrapper.get('section[aria-labelledby="environment-readiness-heading"]')
-    await strip.get('button:last-child').trigger('click')
+    const [newBackend, openProject] = headerActions
+    await newBackend.trigger('click')
     expect(wrapper.shell.openNewBackendWizard).toHaveBeenCalledOnce()
+    await openProject.trigger('click')
+    expect(push).toHaveBeenCalledWith('/projects')
+    const strip = wrapper.get('section[aria-labelledby="environment-readiness-heading"]')
+    const doctor = strip.get('button:last-child')
+    expect(doctor.text()).toBe('Environment Doctor')
+    await doctor.trigger('click')
     expect(wrapper.shell.openDoctor).toHaveBeenCalledOnce()
   })
 

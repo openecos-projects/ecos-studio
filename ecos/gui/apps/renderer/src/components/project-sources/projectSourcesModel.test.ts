@@ -62,7 +62,7 @@ it('distinguishes body content from file headers and hunk ranges', () => {
   ])
 })
 
-it('reads source deep links and preserves the legacy config sources view', () => {
+it('reads source deep links and maps the legacy config sources view to the Sources tab', () => {
   expect(
     readProjectHubRoute({
       hubTab: 'sources',
@@ -82,7 +82,6 @@ it('reads source deep links and preserves the legacy config sources view', () =>
     expect(readProjectHubRoute({ line }).initialLine).toBeUndefined()
   }
   expect(readProjectHubRoute({ hubTab: 'config', configView: 'sources' })).toMatchObject({
-    tab: 'config',
-    config: 'sources',
+    tab: 'sources',
   })
 })
