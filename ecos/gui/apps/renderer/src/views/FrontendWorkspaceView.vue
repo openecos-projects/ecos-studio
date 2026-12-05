@@ -5909,16 +5909,20 @@ h2 {
 
 .run-btn {
   padding: 0 12px;
-  background: var(--accent-soft);
-  color: var(--accent-color);
+  background: var(--accent-solid);
+  color: var(--accent-text);
+  border-color: var(--border-color);
   font-weight: 700;
+}
+
+.run-btn:hover:not(:disabled, .running, .danger, .subtle) {
+  background: color-mix(in srgb, var(--accent-solid) 88%, var(--bg-primary));
 }
 
 .run-btn.running {
   color: var(--accent-color);
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent-color) 35%, transparent);
-  box-shadow: var(--shadow-card);
 }
 
 .run-btn.running:hover {
@@ -5929,7 +5933,6 @@ h2 {
   color: var(--danger-color);
   border-color: color-mix(in srgb, var(--danger-color) 28%, transparent);
   background: var(--danger-bg);
-  box-shadow: var(--shadow-card);
 }
 
 .run-btn.danger:hover {
@@ -5962,8 +5965,7 @@ button:disabled {
 .state-panel {
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-card);
+  background: var(--bg-primary);
 }
 
 .panel {
@@ -5981,7 +5983,7 @@ button:disabled {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
-  background: var(--bg-tertiary);
+  background: var(--bg-secondary);
 }
 
 .success {
@@ -6113,8 +6115,7 @@ button:disabled {
   padding: 10px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-card);
+  background: var(--bg-primary);
 }
 
 .summary-tile span,
@@ -6215,8 +6216,7 @@ button:disabled {
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-card);
+  background: var(--bg-primary);
 }
 
 .frontend-config-card__head {
@@ -6336,9 +6336,8 @@ button:disabled {
   flex-direction: column;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--bg-elevated);
+  background: var(--bg-primary);
   padding: 14px;
-  box-shadow: var(--shadow-card);
 }
 
 .workspace-home-card__head {
@@ -6457,8 +6456,7 @@ button:disabled {
   padding: 10px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-card);
+  background: var(--bg-primary);
 }
 
 .sim-run-head {
@@ -6730,7 +6728,7 @@ button:disabled {
   align-items: center;
   gap: 5px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-tertiary);
+  background: var(--bg-secondary);
 }
 
 .frontend-step-tab {
@@ -6785,8 +6783,7 @@ button:disabled {
   padding: 12px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-card);
+  background: var(--bg-primary);
 }
 
 .summary-card.grow {
@@ -8272,8 +8269,7 @@ button:disabled {
   padding: 9px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-card);
+  background: var(--bg-primary);
 }
 
 .sim-insight-card > header {
@@ -8581,7 +8577,7 @@ button:disabled {
   min-width: 0;
   padding: 9px 10px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-tertiary);
+  background: var(--bg-secondary);
   flex-shrink: 0;
 }
 
@@ -8620,14 +8616,14 @@ button:disabled {
   flex: 1;
   width: 100%;
   min-height: 0;
-  background: var(--bg-tertiary);
+  background: var(--bg-secondary);
 }
 
 .surfer-frame {
   width: 100%;
   height: 100%;
   border: 0;
-  background: var(--bg-tertiary);
+  background: var(--bg-secondary);
 }
 
 .wave-status {
@@ -8643,7 +8639,6 @@ button:disabled {
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font-size: 11px;
-  box-shadow: var(--shadow-card);
 }
 
 .wave-status.error {
@@ -8709,7 +8704,7 @@ button:disabled {
   gap: 10px;
   padding: 7px 9px;
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-tertiary);
+  background: var(--bg-secondary);
 }
 
 .console-tabs {
