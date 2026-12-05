@@ -721,3 +721,11 @@ export type * from './contracts/chipViewerIpc.ts'
 
 export * from './contracts/studioMeta.ts'
 export type * from './contracts/studioStorage.ts'
+export type {
+  ProjectSourceFileEntry,
+  ProjectSourceFileContent,
+  ProjectSourceSearchHit,
+  WorkspaceSourceDiffFile,
+  WorkspaceSourceDiffResult,
+  StudioSourcesApi,
+} from './contracts/studioSources.ts'

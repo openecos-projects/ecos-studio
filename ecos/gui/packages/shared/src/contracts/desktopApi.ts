@@ -328,6 +328,7 @@ export type WorkspaceOpenOrFocusResult =
       previousPath?: string
     }
 
+import type { StudioSourcesApi } from './studioSources.ts'
 import type { StudioStorageApi } from './studioStorage.ts'
 import type { StudioMetaApi } from './studioMeta.ts'
 export type { StudioMetaApi } from './studioMeta.ts'
@@ -335,6 +336,7 @@ export type { StudioMetaApi } from './studioMeta.ts'
 export interface DesktopApi {
   studioMeta?: StudioMetaApi
   studioStorage?: StudioStorageApi
+  studioSources?: StudioSourcesApi
   app: {
     getVersions(): Promise<VersionInfo>
     getEnvironmentDoctor(): Promise<EnvironmentDoctorResult>

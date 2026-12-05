@@ -186,6 +186,18 @@ const desktopApi: DesktopApi = {
     openInFolder: (path) =>
       invokeDesktop(desktopApiIpcChannels.studioStorageOpenInFolder, path),
   },
+  studioSources: {
+    listFiles: (root) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesListFiles, root),
+    readFile: (root, path) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesReadFile, root, path),
+    writeFile: (root, path, content) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesWriteFile, root, path, content),
+    searchFiles: (root, query) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesSearchFiles, root, query),
+    diffWorkspace: (root, path) =>
+      invokeDesktop(desktopApiIpcChannels.studioSourcesDiffWorkspace, root, path),
+  },
   studioMeta: {
     read: (projectRoot) =>
       invokeDesktop(desktopApiIpcChannels.studioMetaRead, projectRoot),

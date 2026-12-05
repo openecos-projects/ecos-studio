@@ -11,7 +11,10 @@
       </header>
 
       <aside
-        v-if="hubRoute.returnId || hubRoute.returnPath"
+        v-if="
+          (hubRoute.returnId || hubRoute.returnPath) &&
+          !(sourceGuard.dirty && sourceGuard.deepLink)
+        "
         class="hub-row hub-between hub-return-banner"
       >
         <span
@@ -616,12 +619,77 @@
                 :aria-pressed="hub.tab === tab"
                 @click="hub.tab = tab"
               >
-                {{ hubT(tab) }}
+                {{ tab === 'sources' ? sourcesT('title') : hubT(tab) }}
               </button>
             </nav>
             <p v-if="hub.metadataFailed" class="hub-error" role="status">
               {{ hubT('metadataError') }}
             </p>
+            <aside
+              v-if="sourceGuard.dirty"
+              class="hub-card source-dirty-banner"
+              role="status"
+            >
+              <p>{{ sourcesT('dirtyNotice') }}</p>
+              <div class="hub-row">
+                <button
+                  type="button"
+                  :disabled="sourceGuard.busy"
+                  @click="sourceGuard.diffOpen = true"
+                >
+                  {{ sourcesT('compareSource') }}
+                </button>
+                <button
+                  type="button"
+                  :disabled="sourceGuard.busy"
+                  @click="createSourceVerificationBranch"
+                >
+                  {{ sourcesT('newBranch') }}
+                </button>
+                <button
+                  type="button"
+                  :disabled="sourceGuard.refreshDisabled"
+                  @click="sourceGuard.refresh"
+                >
+                  {{ sourcesT('refresh') }}
+                </button>
+                <button
+                  v-if="sourceGuard.returnWorkspace"
+                  type="button"
+                  :disabled="returningToWorkspace || sourceGuard.busy"
+                  @click="returnToWorkspace"
+                >
+                  {{ sourcesT('return') }}
+                </button>
+              </div>
+            </aside>
+            <ProjectSourcesPanel
+              v-if="sourcesMounted"
+              v-show="hub.tab === 'sources'"
+              :key="selectedProject.path"
+              ref="projectSourcesPanel"
+              :project-root="selectedProject.path"
+              :initial-file="sourceGuard.deepLink ? hubRoute.initialFile : undefined"
+              :initial-line="sourceGuard.deepLink ? hubRoute.initialLine : undefined"
+              :selected-workspace-path="sourceGuard.workspace?.workspacePath"
+              :selected-workspace-label="sourceGuard.workspace?.id"
+              :busy="sourceGuard.busy"
+              @saved="sourceGuard.markUpdated"
+              @open-diff="sourceGuard.diffOpen = true"
+              @create-verification-branch="createSourceVerificationBranch"
+              @refresh-workspace="sourceGuard.refresh"
+            />
+            <WorkspaceSourceDiffModal
+              v-if="sourceGuard.diffOpen && sourceGuard.workspace"
+              :project-root="selectedProject.path"
+              :workspace-path="sourceGuard.workspace.workspacePath"
+              :workspace-label="sourceGuard.workspace.id"
+              :busy="sourceGuard.busy"
+              :refresh-disabled="sourceGuard.refreshDisabled"
+              @close="sourceGuard.diffOpen = false"
+              @create-verification-branch="createSourceVerificationBranch"
+              @refresh-workspace="sourceGuard.refresh"
+            />
             <div v-if="hub.tab === 'overview'" class="hub-stack">
               <ProjectReadinessStrip
                 :design="hubManifest?.base_design"
@@ -757,7 +825,7 @@
               </template>
               <p v-else class="hub-note">{{ hubT('noWorkspaces') }}</p>
             </div>
-            <div v-else class="hub-stack">
+            <div v-else-if="hub.tab === 'config'" class="hub-stack">
               <ProjectReadinessStrip
                 :design="hubManifest?.base_design"
                 :count="selectedProject.workspaces.length"
@@ -1397,6 +1465,11 @@ import WorkspaceLineageTree from '@/components/project-hub/WorkspaceLineageTree.
 import WorkspaceComparePanel from '@/components/project-hub/WorkspaceComparePanel.vue'
 import ParameterSweepModal from '@/components/project-hub/ParameterSweepModal.vue'
 import SweepBatchBoard from '@/components/project-hub/SweepBatchBoard.vue'
+import ProjectSourcesPanel from '@/components/project-sources/ProjectSourcesPanel.vue'
+import WorkspaceSourceDiffModal from '@/components/project-sources/WorkspaceSourceDiffModal.vue'
+import { useProjectSourcesI18n } from '@/components/project-sources/projectSourcesI18n'
+import { useProjectSourceGuard } from '@/components/project-sources/useProjectSourceGuard'
+import { workspaceParameters } from '@/components/project-hub/projectHubWorkspaces'
 import ProjectReadinessStrip from '@/components/project-hub/ProjectReadinessStrip.vue'
 import { readProjectHubRoute } from '@/components/project-hub/projectHubRoute'
 import { useProjectHub } from '@/components/project-hub/useProjectHub'
@@ -1600,6 +1673,8 @@ watch(
       route.query.projectRoot,
       route.query.workspaceId,
       route.query.workspacePath,
+      route.query.returnWs,
+      route.query.returnWsPath,
     ] as const,
   () => {
     void applyRouteProjectFocus()
@@ -1816,7 +1891,10 @@ const selectedWorkspace = computed<ProjectWorkspace | null>(() => {
 const hubT = useProjectHubI18n()
 const hubRoute = computed(() => readProjectHubRoute(route.query))
 const returningToWorkspace = ref(false)
-const hubTabs = ['overview', 'details', 'config'] as const
+const hubTabs = ['overview', 'details', 'config', 'sources'] as const
+const sourcesT = useProjectSourcesI18n()
+const projectSourcesPanel = ref<InstanceType<typeof ProjectSourcesPanel>>()
+const sourcesMounted = ref(false)
 const hubManifest = computed(() => projectManifests.value[selectedProject.value.path])
 const hubComparison = computed(() =>
   projectComparisonForProject(selectedProject.value.path),
@@ -1841,6 +1919,37 @@ const hub = reactive(
     reportError: reportHubError,
   }),
 )
+const sourceGuard = reactive(
+  useProjectSourceGuard({
+    project: selectedProject,
+    selectedWorkspace,
+    route: hubRoute,
+    disabled: selectedProjectMutationsDisabled,
+    normalizePath,
+    activeWorkspacePath: () => currentProject?.value?.path ?? '',
+    onError: reportHubError,
+    confirmRefresh: () => window.confirm(sourcesT('confirmRefresh')),
+    onRefresh: async () => {
+      await refreshProjectManifests()
+      showToast({ severity: 'success', summary: sourcesT('refreshed') })
+    },
+  }),
+)
+watch(
+  [() => selectedProject.value.path, () => hub.tab],
+  ([path, tab], [previous]) => {
+    if (path !== previous) sourcesMounted.value = false
+    if (path && tab === 'sources') sourcesMounted.value = true
+  },
+  { immediate: true },
+)
+
+async function createSourceVerificationBranch() {
+  if (sourceGuard.busy || !sourceGuard.workspace) return
+  sourceGuard.diffOpen = false
+  await createWorkspaceForProject(selectedProject.value, sourceGuard.workspace)
+}
+
 const hubDisabled = computed(
   () => selectedProjectMutationsDisabled.value || !hub.ready || hub.saving || hub.busy,
 )
@@ -2144,6 +2253,11 @@ watch(projectSources, () => {
 })
 
 function selectProject(projectId: string, requestedWorkspaceId?: string) {
+  if (
+    selectedProjectId.value !== projectId &&
+    projectSourcesPanel.value?.canDiscard?.() === false
+  )
+    return
   pendingProjectWorkspaceTarget = requestedWorkspaceId
     ? { projectId, workspaceId: requestedWorkspaceId }
     : null
@@ -2221,6 +2335,7 @@ function writeFailureDetail(fileName: string, error: unknown): string {
 
 function selectWorkspace(projectId: string, workspaceId: string) {
   if (selectedProjectId.value !== projectId) selectProject(projectId, workspaceId)
+  if (selectedProjectId.value !== projectId) return
   selectedWorkspaceId.value = workspaceId
   selectedIssueMetric.value = null
   branchDraft.value = null
@@ -2253,8 +2368,8 @@ async function applyRouteProjectFocus(): Promise<boolean> {
   }
   const focus = resolveProjectManagementRouteFocus({
     projectRoot: queryString(route.query.projectRoot),
-    workspaceId: queryString(route.query.workspaceId),
-    workspacePath: queryString(route.query.workspacePath),
+    workspaceId: queryString(route.query.workspaceId) || hubRoute.value.returnId,
+    workspacePath: queryString(route.query.workspacePath) || hubRoute.value.returnPath,
     projects: projectCards.value.map((project) => ({
       id: project.model.id,
       path: project.model.path,
@@ -2687,7 +2802,8 @@ async function continueWorkspaceDraft() {
 }
 
 async function returnToWorkspace() {
-  if (returningToWorkspace.value) return
+  if (returningToWorkspace.value || projectSourcesPanel.value?.canDiscard?.() === false)
+    return
   const { projectRoot, returnPath, returnId } = hubRoute.value
   const project = projectCards.value.find(({ model }) =>
     projectRoot
@@ -2998,11 +3114,15 @@ async function importWorkspaceIntoProject(project: ProjectManagementProject) {
   }
 }
 
-async function createWorkspaceForProject(project: ProjectManagementProject) {
+async function createWorkspaceForProject(
+  project: ProjectManagementProject,
+  verificationSource?: ProjectWorkspace,
+) {
   closeRowActionMenus()
   if (!project.path) return
   const workspaceId = await nextAvailableWorkspaceId(project)
   if (!workspaceId) return
+  if (verificationSource && selectedProject.value.path !== project.path) return
   requestWorkspaceWizard({
     initialConfig: {
       directory: joinProjectPath(project.path, workspaceId),
@@ -3010,8 +3130,13 @@ async function createWorkspaceForProject(project: ProjectManagementProject) {
       lockWorkspaceDirectory: true,
       managedWorkspaceRoot: project.path,
       parameters: {
+        ...(verificationSource
+          ? workspaceParameters(hubManifest.value, verificationSource.id)
+          : {}),
         design: project.designName,
-        description: 'Created from Project Management',
+        description: verificationSource
+          ? `Verify updated project sources against ${verificationSource.id}`
+          : 'Created from Project Management',
       },
       project_context: {
         mode: 'select',
@@ -3385,6 +3510,7 @@ async function createProjectFolderDraft() {
 }
 
 const goBack = () => {
+  if (projectSourcesPanel.value?.canDiscard?.() === false) return
   const returnRoute = consumeWorkspaceManagementReturnRoute()
   if (returnRoute) {
     void router.replace(returnRoute)
@@ -3551,3 +3677,14 @@ function basenamePath(path: string): string {
 </script>
 
 <style scoped src="./project-management/projectsView.css"></style>
+
+<style scoped>
+.source-dirty-banner {
+  border-color: var(--warn-color);
+  background: color-mix(in srgb, var(--bg-secondary), var(--warn-color) 7%);
+}
+
+.source-dirty-banner p {
+  margin: 0;
+}
+</style>

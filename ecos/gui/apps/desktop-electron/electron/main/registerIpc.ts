@@ -15,6 +15,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { QuickStartProjectStorage } from '../services/quickStartProjectStorage'
+import { StudioSourcesService } from '../services/studioSourcesService'
 import { StudioStorageService } from '../services/studioStorageService'
 import { studioMetaService } from '../services/studioMetaService'
 import type { ProjectInitializer } from '../services/projectManifestService'
@@ -214,6 +215,7 @@ function isShutdownBlockedProductCommand(value: unknown): boolean {
 const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.productCommandExecute,
   desktopApiIpcChannels.studioMetaUpdate,
+  desktopApiIpcChannels.studioSourcesWriteFile,
   desktopApiIpcChannels.projectManifestMutate,
   desktopApiIpcChannels.workspaceExecuteFlowAgentRerun,
   desktopApiIpcChannels.workspaceWriteProjectTextFile,
@@ -2080,6 +2082,24 @@ export function registerIpc(
   )
   handle(desktopApiIpcChannels.studioStorageOpenInFolder, (event, path) =>
     studioStorage.openInFolder(path, event.sender),
+  )
+
+  const studioSources = new StudioSourcesService(true)
+  handle(desktopApiIpcChannels.studioSourcesListFiles, (_event, root) =>
+    studioSources.listFiles(root),
+  )
+  handle(desktopApiIpcChannels.studioSourcesReadFile, (_event, root, path) =>
+    studioSources.readFile(root, path),
+  )
+  handle(desktopApiIpcChannels.studioSourcesWriteFile, (event, root, path, content) => {
+    requireBackendMutationAllowed(event)
+    return studioSources.writeFile(root, path, content)
+  })
+  handle(desktopApiIpcChannels.studioSourcesSearchFiles, (_event, root, query) =>
+    studioSources.searchFiles(root, query),
+  )
+  handle(desktopApiIpcChannels.studioSourcesDiffWorkspace, (_event, root, path) =>
+    studioSources.diffWorkspace(root, path),
   )
 
   async function requireStudioProject(projectRoot: unknown): Promise<string> {
