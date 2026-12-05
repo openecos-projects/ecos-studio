@@ -189,7 +189,7 @@ function trendsCsv() {
         <table class="wb-table tabular-nums">
           <thead>
             <tr>
-              <th>{{ w('flow') }}</th>
+              <th>{{ w('stepCol') }}</th>
               <th>{{ w('metric') }}</th>
               <th>{{ w('current') }}</th>
               <th>{{ w('baseline') }}</th>

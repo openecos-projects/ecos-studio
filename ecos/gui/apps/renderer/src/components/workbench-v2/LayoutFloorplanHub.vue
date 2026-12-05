@@ -25,6 +25,7 @@ const emit = defineEmits<{
 }>()
 const { w, label } = useWorkbenchI18n()
 const layouts = computed(() => props.thumbnails.filter(isUsableLayoutThumbnail))
+const congestionRows = computed(() => props.insights?.congestion ?? [])
 const latest = computed(() => layouts.value[layouts.value.length - 1])
 const baselineStep = ref('')
 const options = computed(() =>
@@ -103,7 +104,9 @@ const baseline = computed(
           class="ri-cpu-line"
           aria-hidden="true"
         />
-        <span class="font-mono-tech">{{ thumbnail.step }}</span>
+        <span class="font-mono-tech thumb-label" :title="thumbnail.step">{{
+          thumbnail.step
+        }}</span>
       </button>
     </div>
     <p v-else class="wb-muted">{{ w('empty') }}</p>
@@ -135,10 +138,10 @@ const baseline = computed(
       </table>
     </div>
     <div
-      v-if="insights?.congestion.length || metrics.overflow != null"
+      v-if="congestionRows.length || metrics.overflow != null"
       class="tech-card wb-card wb-table-wrap"
     >
-      <table class="wb-table tabular-nums">
+      <table v-if="congestionRows.length" class="wb-table tabular-nums">
         <caption>
           {{
             w('congestion')
@@ -146,7 +149,7 @@ const baseline = computed(
         </caption>
         <thead>
           <tr>
-            <th>{{ w('flow') }}</th>
+            <th>{{ w('stepCol') }}</th>
             <th>{{ w('metric') }}</th>
             <th>{{ w('total') }}</th>
             <th>{{ w('locate') }}</th>
@@ -154,7 +157,7 @@ const baseline = computed(
         </thead>
         <tbody>
           <tr
-            v-for="row in insights?.congestion ?? []"
+            v-for="row in congestionRows"
             :key="`${row.stepId}:${row.mapKind}:${row.direction}`"
           >
             <td>{{ row.stepId }}</td>
@@ -171,6 +174,7 @@ const baseline = computed(
           </tr>
         </tbody>
       </table>
+      <p v-else class="wb-muted">{{ w('noCongestion') }}</p>
     </div>
   </section>
 </template>
@@ -183,14 +187,24 @@ const baseline = computed(
 }
 .thumb {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   gap: 5px;
-  min-width: 115px;
+  min-width: 118px;
+  max-width: 152px;
 }
 .thumb img {
   width: 105px;
+  max-width: 100%;
   height: 72px;
   object-fit: contain;
+}
+.thumb-label {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
 }
 .thumb i {
   font-size: 24px;

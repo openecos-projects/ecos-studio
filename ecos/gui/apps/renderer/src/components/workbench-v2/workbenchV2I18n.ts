@@ -2,10 +2,12 @@ import { useI18n } from '@/i18n'
 
 const messages = {
   flow: ['Flow DAG', '流程图'],
+  stepCol: ['Step', '步骤'],
   logs: ['Live Logs', '实时日志'],
   logsShort: ['Logs', '日志'],
   analysis: ['Engineering Analysis', '工程分析'],
   params: ['Parameters & Recipes', '参数与优化方案'],
+  paramCol: ['Parameter', '参数'],
   layout: ['Floorplan & Layout', '布局规划与版图'],
   iterations: ['Iterations', '迭代记录'],
   signoff: ['Signoff', '签核'],
@@ -115,6 +117,7 @@ const messages = {
   balanced: ['Balanced', '均衡'],
   aggressive: ['Aggressive', '激进'],
   congestion: ['Congestion', '拥塞'],
+  noCongestion: ['No congestion hotspots reported.', '当前未发现拥塞热点。'],
   area: ['Area', '面积'],
   recommended: ['Recommended', '推荐'],
   fill: ['Fill Draft', '填入草稿'],

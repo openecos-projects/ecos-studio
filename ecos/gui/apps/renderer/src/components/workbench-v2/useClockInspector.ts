@@ -1,5 +1,6 @@
 import { ref, watch, type Ref } from 'vue'
 import { studioSourcesApi } from '@/api/studioSources'
+import { getOptionalDesktopApi } from '@/platform/desktop'
 import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 import { clockConstraintCandidates, inspectClockConstraint } from './clockInspector'
 import { projectSourcePath } from './logSourceLinks'
@@ -23,11 +24,17 @@ export function useClockInspector(
       if (!open || !projectRoot) return
 
       loading.value = true
+      const sourcesAvailable = Boolean(getOptionalDesktopApi()?.studioSources)
       const readCandidate = async (file: string) => ({
         file,
-        content: await readOptionalProjectTextFile(file, {
-          projectPath: projectRoot,
-        }).catch(() => null),
+        content: sourcesAvailable
+          ? await studioSourcesApi
+              .readFile(projectRoot, file)
+              .then((source) => source.content)
+              .catch(() => null)
+          : await readOptionalProjectTextFile(file, { projectPath: projectRoot }).catch(
+              () => null,
+            ),
       })
       const configuredPath = configured && projectSourcePath(configured, projectRoot)
       let resolved = configuredPath
@@ -35,7 +42,9 @@ export function useClockInspector(
         : null
       if (!current) return
       if (!resolved) {
-        const listing = await studioSourcesApi.listFiles(projectRoot).catch(() => null)
+        const listing = sourcesAvailable
+          ? await studioSourcesApi.listFiles(projectRoot).catch(() => null)
+          : null
         if (!current) return
         const files = listing?.files ?? []
         const candidate =
@@ -46,12 +55,10 @@ export function useClockInspector(
           files.find(({ category }) => category === 'constraints')
         if (candidate) {
           const file = candidate.relativePath
-          const source = await studioSourcesApi
-            .readFile(projectRoot, file)
-            .catch(() => null)
-          resolved = source
-            ? inspectClockConstraint([{ file, content: source.content }])
-            : { file, periodNs: null }
+          resolved = inspectClockConstraint([await readCandidate(file)]) ?? {
+            file,
+            periodNs: null,
+          }
         } else {
           resolved = inspectClockConstraint(
             await Promise.all(clockConstraintCandidates().map(readCandidate)),
