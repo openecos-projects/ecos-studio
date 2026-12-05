@@ -138,7 +138,7 @@
         <div class="flex flex-col items-center justify-center gap-3">
           <button
             type="button"
-            class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-(--accent-color) bg-(--accent-solid) text-(--accent-text) shadow-sm transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+            class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border border-(--accent-color) bg-(--accent-action) text-(--accent-text) hover:bg-(--accent-action-hover) disabled:cursor-not-allowed disabled:opacity-35"
             title="Add to selection"
             :disabled="availableSelection.length === 0"
             @click="addSelected"
@@ -147,7 +147,7 @@
           </button>
           <button
             type="button"
-            class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-(--accent-color) bg-(--accent-solid) text-(--accent-text) shadow-sm transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+            class="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md border border-(--accent-color) bg-(--accent-action) text-(--accent-text) hover:bg-(--accent-action-hover) disabled:cursor-not-allowed disabled:opacity-35"
             title="Remove from selection"
             :disabled="selectedSelection.length === 0"
             @click="removeSelected"
@@ -216,7 +216,7 @@
         </button>
         <button
           type="button"
-          class="rounded-md bg-(--accent-solid) px-4 py-2 text-xs font-bold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
+          class="rounded-md bg-(--accent-action) px-4 py-2 text-xs font-bold text-(--accent-text) hover:bg-(--accent-action-hover)"
           @click="saveSelection"
         >
           Save

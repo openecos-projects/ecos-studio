@@ -52,7 +52,7 @@ function onKeydown(event: KeyboardEvent): void {
   <Teleport to="body">
     <div class="shell-modal-backdrop" @click.self="emit('close')">
       <section
-        class="glass-popover shortcuts-dialog"
+        class="surface-popover shortcuts-dialog"
         role="dialog"
         aria-modal="true"
         :aria-labelledby="headingId"

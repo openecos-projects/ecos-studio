@@ -509,7 +509,7 @@ function detailKey(detail: EccSignoffReviewDetail): string {
 }
 
 .signoff-package-review-primary {
-  background: var(--accent-solid);
+  background: var(--accent-action);
   border: 1px solid var(--accent-color);
   color: var(--accent-text);
 }

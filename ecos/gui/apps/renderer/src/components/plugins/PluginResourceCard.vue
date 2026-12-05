@@ -286,15 +286,9 @@ function onAction(id: PluginCardActionId): void {
   height: 32px;
   place-items: center;
   border-radius: 8px;
-  color: #fff;
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--row-accent) 92%, white),
-    color-mix(in srgb, var(--row-accent) 76%, black)
-  );
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.35),
-    0 6px 14px rgba(15, 23, 42, 0.12);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0;
@@ -509,16 +503,9 @@ function onAction(id: PluginCardActionId): void {
   width: 100%;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(
-    90deg,
-    var(--info-color),
-    color-mix(in srgb, var(--info-color) 70%, var(--accent-text))
-  );
-  box-shadow: 0 0 10px color-mix(in srgb, var(--info-color) 34%, transparent);
+  background: var(--info-color);
   transform: scaleX(var(--progress, 0));
   transform-origin: left center;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
 }
 
 /* ---- Card actions ---- */
@@ -609,11 +596,11 @@ function onAction(id: PluginCardActionId): void {
 
 .row-action-btn.primary {
   color: var(--accent-text);
-  background: var(--accent-solid);
+  background: var(--accent-action);
 }
 
 .row-action-btn.primary:not(:disabled):hover {
-  box-shadow: var(--glow-accent);
+  background: var(--accent-action-hover);
 }
 
 .row-action-btn.danger-outlined {

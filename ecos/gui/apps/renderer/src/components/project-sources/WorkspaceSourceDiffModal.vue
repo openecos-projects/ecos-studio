@@ -122,8 +122,7 @@ watch(
 
 <style scoped>
 :global(.source-diff-dialog) {
-  background: var(--glass-bg);
-  backdrop-filter: blur(18px);
+  background: var(--bg-secondary);
 }
 
 .diff-workspace {

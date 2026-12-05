@@ -99,7 +99,7 @@
             {{ label('View Sweep Batch', '查看扫描批次') }}
           </RouterLink>
         </div>
-        <nav class="wb-row workspace-tabs glass-segments" :aria-label="w('workspace')">
+        <nav class="wb-row workspace-tabs tab-strip" :aria-label="w('workspace')">
           <button
             v-for="id in workbenchTabs"
             :key="id"
@@ -127,33 +127,29 @@
             @signoff="navigate('signoff')"
             @toggle-log="navigate('logs')"
           />
-          <Transition name="slide">
-            <StepDetailDrawer
-              v-if="selectedNode"
-              :step="selectedNode"
-              :previous="nodes[selectedIndex - 1]?.id"
-              :next="nodes[selectedIndex + 1]?.id"
-              :busy="busy || !canRunStep"
-              :forkable="
-                selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
-              "
-              :log="flowLogView"
-              @close="navigate('flow')"
-              @select="selectStep"
-              @run="runStep"
-              @fork="forkSelected"
-              @params="navigate('params', undefined, selectedNode.id)"
-              @viewer="
-                openLayout(
-                  selectedNode.thumbnail ??
-                    selectedNode.macroPlacementSource ??
-                    undefined,
-                )
-              "
-              @logs="navigate('logs', undefined, selectedNode.id)"
-              @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
-            />
-          </Transition>
+          <StepDetailDrawer
+            v-if="selectedNode"
+            :step="selectedNode"
+            :previous="nodes[selectedIndex - 1]?.id"
+            :next="nodes[selectedIndex + 1]?.id"
+            :busy="busy || !canRunStep"
+            :forkable="
+              selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
+            "
+            :log="flowLogView"
+            @close="navigate('flow')"
+            @select="selectStep"
+            @run="runStep"
+            @fork="forkSelected"
+            @params="navigate('params', undefined, selectedNode.id)"
+            @viewer="
+              openLayout(
+                selectedNode.thumbnail ?? selectedNode.macroPlacementSource ?? undefined,
+              )
+            "
+            @logs="navigate('logs', undefined, selectedNode.id)"
+            @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
+          />
         </section>
         <WorkbenchLogsTab
           v-else-if="tab === 'logs'"
@@ -1109,7 +1105,8 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   position: sticky;
   top: 0;
   z-index: 2;
-  margin-block: 1px;
+  background: var(--bg-primary);
+  padding-block: 4px;
 }
 .workbench-body {
   flex: 1 0 auto;
@@ -1132,14 +1129,5 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   inset-inline-end: 0;
   width: min(440px, 72%);
   z-index: 1;
-}
-.slide-leave-active {
-  transition:
-    transform var(--glass-duration) var(--glass-spring),
-    opacity var(--glass-duration) var(--glass-spring);
-}
-.slide-leave-to {
-  transform: translateX(10px) scale(0.99);
-  opacity: 0;
 }
 </style>

@@ -1,7 +1,6 @@
 /* Tailwind CSS v4 with PrimeVue CSS Layer Integration */
 @import 'tailwindcss';
 @import './themes.css';
-@import './atmosphere.css';
 @import './workspaceReportDialog.css';
 
 :root {

@@ -216,12 +216,8 @@ const layoutTitle = computed(() => {
   width: var(--flow-step-width, 156px);
   height: var(--flow-step-height, 164px);
   overflow: hidden;
+  border-top: 2px solid var(--step-tone, var(--border-color));
   font-size: 12px;
-}
-
-.flow-step-card:hover {
-  transform: translateY(var(--glass-lift));
-  z-index: 1;
 }
 
 header {
@@ -339,7 +335,6 @@ footer button {
 }
 .flow-step-card[data-status='running'] {
   --step-tone: var(--accent-color);
-  animation: var(--flow-animation) 3.1s ease-in-out infinite;
 }
 .is-warning,
 .check-warning {
@@ -347,29 +342,6 @@ footer button {
 }
 .flow-step-card[data-status='warning'] {
   --step-tone: var(--warning-color);
-}
-.flow-step-card:is(
-  [data-status='succeeded'],
-  [data-status='failed'],
-  [data-status='warning'],
-  [data-status='running'],
-  [data-check-state='blocked']:not([data-status='queued'], [data-status='skipped'])
-) {
-  --card-rim: color-mix(in srgb, var(--step-tone) 38%, var(--glass-border));
-  --card-material: color-mix(in srgb, var(--step-tone) 8%, var(--glass-card));
-}
-@keyframes flow-halo {
-  0%,
-  100% {
-    box-shadow:
-      inset 0 1px var(--specular-top),
-      0 0 7px rgba(var(--accent-rgb), 0.15);
-  }
-  50% {
-    box-shadow:
-      inset 0 1px var(--specular-top),
-      0 0 19px rgba(var(--accent-rgb), 0.34);
-  }
 }
 .is-queued,
 .is-skipped,

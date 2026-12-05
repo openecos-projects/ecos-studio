@@ -114,7 +114,7 @@ onBeforeRouteLeave(() => {
   height: 100%;
   overflow-x: hidden;
   overflow-y: hidden;
-  background: transparent;
+  background: var(--bg-primary);
   color: var(--text-primary);
 }
 

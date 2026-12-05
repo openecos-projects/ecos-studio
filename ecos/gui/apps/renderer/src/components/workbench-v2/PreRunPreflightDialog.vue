@@ -22,7 +22,7 @@ const blocked = computed(() => props.issues.some(({ severity }) => severity === 
     modal
     :draggable="false"
     :header="title ?? w('preflight')"
-    class="wb-dialog glass-popover"
+    class="wb-dialog surface-popover"
     @update:visible="emit('close')"
   >
     <div class="wb-stack">

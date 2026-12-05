@@ -7,7 +7,7 @@
       @cancel.prevent="emit('close')"
       @click.self="emit('close')"
     >
-      <aside v-if="open" class="storage-drawer glass-popover glass-drawer">
+      <aside v-if="open" class="storage-drawer surface-popover">
         <header class="drawer-header">
           <h2>{{ copy.title }}</h2>
           <button
@@ -272,7 +272,7 @@ watch(
   height: 100%;
   width: min(540px, 100%);
   margin-left: auto;
-  border-radius: 16px 0 0 16px;
+  border-radius: 8px 0 0 8px;
 }
 
 .drawer-header,

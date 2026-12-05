@@ -16,27 +16,27 @@ export interface FlowInsightsChartTokens {
 }
 
 export const FLOW_INSIGHTS_LIGHT_TOKENS: FlowInsightsChartTokens = {
-  textPrimary: '#1b1924',
-  textSecondary: '#484451',
-  border: 'rgba(27, 25, 36, 0.14)',
-  bg: '#f4f6fb',
-  accent: '#0284c7',
-  success: '#07866f',
-  warn: '#b76b08',
-  danger: '#be3b36',
-  info: '#2679b9',
+  textPrimary: '#181c24',
+  textSecondary: '#525c6c',
+  border: '#d5dae2',
+  bg: '#f4f5f7',
+  accent: '#1d5fd6',
+  success: '#176348',
+  warn: '#89490d',
+  danger: '#a82742',
+  info: '#1d57a8',
 }
 
 export const FLOW_INSIGHTS_DARK_TOKENS: FlowInsightsChartTokens = {
-  textPrimary: '#f5f4fa',
-  textSecondary: '#c9c7d2',
-  border: 'rgba(248, 246, 255, 0.15)',
-  bg: '#05070b',
-  accent: '#38bdf8',
-  success: '#34d399',
-  warn: '#fbbf24',
-  danger: '#f87171',
-  info: '#60a5fa',
+  textPrimary: '#e8ecf2',
+  textSecondary: '#98a2b3',
+  border: '#2e3440',
+  bg: '#14161a',
+  accent: '#4c8dff',
+  success: '#80c7a5',
+  warn: '#e1b56a',
+  danger: '#f29ba5',
+  info: '#86b4ed',
 }
 
 export function withAlpha(color: string, alpha: number): string {
@@ -84,7 +84,7 @@ export function flowInsightsSeriesPalette(tokens: FlowInsightsChartTokens): stri
     tokens.success,
     tokens.info,
     tokens.danger,
-    '#8b5cf6',
+    '#776ba9',
   ]
 }
 

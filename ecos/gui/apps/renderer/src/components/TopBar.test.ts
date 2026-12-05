@@ -377,8 +377,8 @@ describe('TopBar theme palette', () => {
       await wrapper.get('.theme-palette-btn').trigger('click')
       const cards =
         document.body.querySelectorAll<HTMLButtonElement>('.theme-preset-card')
-      expect(cards).toHaveLength(5)
-      expect(cards[0]?.textContent).toContain('Porcelain Mist')
+      expect(cards).toHaveLength(4)
+      expect(cards[0]?.textContent).toContain('Studio Light')
       expect(cards[0]?.getAttribute('aria-pressed')).toBe('true')
       cards[3]?.click()
       expect(document.body.querySelector('.theme-palette-popover')).not.toBeNull()
@@ -405,11 +405,11 @@ describe('TopBar theme palette', () => {
     try {
       await wrapper.get('.theme-palette-btn').trigger('click')
       const popover = document.body.querySelector('.theme-palette-popover')!
-      expect(popover.getAttribute('aria-label')).toBe('外观工作室')
+      expect(popover.getAttribute('aria-label')).toBe('外观')
       const card = popover.querySelector<HTMLButtonElement>(
         '[data-theme-option="amber-litho"]',
       )!
-      expect(card.textContent).toContain('香槟石英')
+      expect(card.textContent).toContain('护眼米白')
       card.click()
       await nextTick()
       expect(theme.setThemePreset).toHaveBeenCalledExactlyOnceWith('amber-litho')
@@ -419,7 +419,7 @@ describe('TopBar theme palette', () => {
       popover.querySelector<HTMLButtonElement>('.theme-mode-picker button')!.click()
       await nextTick()
       expect(theme.setTheme).toHaveBeenCalledExactlyOnceWith('dark')
-      expect(card.textContent).toContain('极紫外熔金')
+      expect(card.textContent).toContain('暖炭护眼')
       expect(card.getAttribute('aria-pressed')).toBe('true')
     } finally {
       wrapper.unmount()

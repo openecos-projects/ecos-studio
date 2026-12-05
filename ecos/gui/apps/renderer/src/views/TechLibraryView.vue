@@ -525,7 +525,7 @@ onMounted(() => {
   height: 100%;
   min-width: 0;
   overflow: hidden;
-  background: transparent;
+  background: var(--bg-primary);
   color: var(--text-primary);
 }
 
@@ -720,7 +720,7 @@ h2 {
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  background: var(--glass-card);
+  background: var(--bg-secondary);
 }
 
 .summary-bar {
@@ -982,7 +982,7 @@ dd {
   padding: 0 10px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--glass-well);
+  background: var(--bg-tertiary);
   color: var(--text-secondary);
 }
 

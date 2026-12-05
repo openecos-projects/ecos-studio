@@ -185,7 +185,7 @@ function switchWorkspace(event: Event, selectedId?: string) {
       </button>
       <details ref="menu" class="more">
         <summary class="wb-button">{{ w('more') }}</summary>
-        <div class="wb-stack wb-card glass-popover">
+        <div class="wb-stack wb-card surface-popover">
           <button
             v-for="action in ['preflight', 'refresh', 'reset'] as const"
             :key="action"
@@ -241,7 +241,7 @@ function switchWorkspace(event: Event, selectedId?: string) {
 }
 .flow-kpi {
   border-radius: 12px;
-  background-color: var(--glass-card);
+  background-color: var(--bg-secondary);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

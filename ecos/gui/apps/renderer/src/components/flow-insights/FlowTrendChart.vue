@@ -1,14 +1,9 @@
 <template>
-  <div
-    ref="chartElement"
-    class="flow-trend-chart"
-    :class="{ 'is-running': hasAnimatedSeries }"
-    :aria-label="label"
-  />
+  <div ref="chartElement" class="flow-trend-chart" :aria-label="label" />
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart } from 'echarts/charts'
@@ -107,8 +102,6 @@ const { themeName, themePreset } = storeToRefs(themeStore)
 const chartElement = ref<HTMLElement | null>(null)
 let chart: echarts.ECharts | null = null
 let resizeObserver: ResizeObserver | null = null
-
-const hasAnimatedSeries = computed(() => props.series.some((item) => item.animated))
 
 function compactNumber(value: number): string {
   if (!Number.isFinite(value)) return '--'
@@ -236,7 +229,7 @@ async function renderChart(): Promise<void> {
     const pieSeries = props.series[0]
     chart.setOption(
       {
-        animationDuration: 180,
+        animation: false,
         tooltip: {
           appendToBody: true,
           trigger: 'item',
@@ -282,8 +275,7 @@ async function renderChart(): Promise<void> {
   chart.setOption(
     {
       color: palette,
-      animationDuration: hasAnimatedSeries.value ? 900 : 180,
-      animationEasing: hasAnimatedSeries.value ? 'cubicOut' : 'cubicInOut',
+      animation: false,
       grid: {
         left: 56,
         right: hasSecondAxis ? 56 : 24,
@@ -445,15 +437,5 @@ onBeforeUnmount(() => {
   min-height: 0;
   min-width: 0;
   width: 100%;
-}
-
-.flow-trend-chart.is-running {
-  animation: flow-trend-running 1.6s ease-in-out infinite;
-}
-
-@keyframes flow-trend-running {
-  50% {
-    filter: saturate(1.15);
-  }
 }
 </style>

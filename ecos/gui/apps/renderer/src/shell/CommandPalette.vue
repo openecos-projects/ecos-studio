@@ -89,7 +89,7 @@ function onKeydown(event: KeyboardEvent): void {
   <Teleport to="body">
     <div class="shell-modal-backdrop palette-backdrop" @click.self="emit('close')">
       <section
-        class="glass-popover command-palette"
+        class="surface-popover command-palette"
         role="dialog"
         aria-modal="true"
         :aria-labelledby="headingId"

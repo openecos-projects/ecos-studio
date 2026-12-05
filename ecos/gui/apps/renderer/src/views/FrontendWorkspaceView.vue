@@ -5800,7 +5800,7 @@ watch(visibleTabs, () => {
   padding: 18px;
   overflow: hidden;
   color: var(--text-primary);
-  background: transparent;
+  background: var(--bg-primary);
 }
 
 .frontend-header,

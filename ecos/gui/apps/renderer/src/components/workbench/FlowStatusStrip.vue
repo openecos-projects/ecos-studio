@@ -309,12 +309,14 @@ function selectNode(id: string): void {
 }
 
 @keyframes flow-status-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-color) 0%, transparent);
-  }
   50% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-color) 28%, transparent);
+    opacity: 0.65;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-status-node.is-running .flow-status-node-mark {
+    animation: none;
   }
 }
 </style>

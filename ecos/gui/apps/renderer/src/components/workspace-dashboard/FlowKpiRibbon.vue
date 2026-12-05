@@ -53,10 +53,10 @@ function displayValue(item: FlowKpi): string {
   min-height: 44px;
   padding: 3px 8px;
   text-align: left;
-  background: var(--bg-primary);
+  background: var(--bg-secondary);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: 8px;
   cursor: pointer;
 }
 .flow-kpi:hover,
@@ -82,7 +82,7 @@ function displayValue(item: FlowKpi): string {
 }
 .flow-kpi small {
   border: 1px solid currentColor;
-  border-radius: 4px;
+  border-radius: 8px;
   padding-inline: 3px;
 }
 [data-tone='green'] strong {

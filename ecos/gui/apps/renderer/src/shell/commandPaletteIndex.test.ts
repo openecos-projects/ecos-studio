@@ -112,12 +112,6 @@ describe('command indexing', () => {
       'quantum-indigo',
       'foundry-emerald',
       'amber-litho',
-      'rose-titanium',
-      'glass-crystal',
-      'glass-balanced',
-      'glass-solid',
-      'motion-fluid',
-      'motion-calm',
     ])
     expect(commands.filter(({ group }) => group === 'tools').map(({ id }) => id)).toEqual(
       ['storage', 'doctor', 'terminal', 'shortcuts', 'tasks'],
@@ -128,15 +122,7 @@ describe('command indexing', () => {
     expect(rankCommands(commands, 'gcd flow')[0]?.id).toBe('recent:/design/gcd')
     expect(rankCommands(commands, 'storage cleanup')[0]?.id).toBe('storage')
     expect(rankCommands(commands, 'dark obsidian')[0]?.id).toBe('silicon-obsidian')
-    expect(rankCommands(commands, 'crimson nova')[0]?.id).toBe('rose-titanium')
-    expect(rankCommands(commands, 'glass solid')[0]?.action).toEqual({
-      id: 'glassMaterial',
-      level: 'solid',
-    })
-    expect(rankCommands(commands, 'calm motion')[0]?.action).toEqual({
-      id: 'appearanceMotion',
-      level: 'calm',
-    })
+    expect(rankCommands(commands, 'midnight slate')[0]?.id).toBe('quantum-indigo')
     expect(rankCommands(commands, 'ics55 gcd_core')[0]?.id).toBe('recent:/design/gcd')
   })
 

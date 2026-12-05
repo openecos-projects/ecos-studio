@@ -1,5 +1,5 @@
 <template>
-  <div class="topbar glass-chrome">
+  <div class="topbar shell-chrome">
     <!-- 左侧：应用图标和菜单栏 -->
     <div class="topbar-left" @mousedown.stop>
       <!-- 应用图标 -->
@@ -19,29 +19,27 @@
             {{ menu.label }}
           </button>
           <!-- 下拉菜单 -->
-          <Transition name="dropdown">
-            <div
-              v-if="activeMenu === menu.action && menu.children"
-              class="dropdown-menu glass-popover"
-            >
-              <template v-for="(item, idx) in menu.children" :key="idx">
-                <div v-if="item.separator" class="dropdown-separator" />
-                <button
-                  v-else
-                  @click="handleItemClick(item.event)"
-                  class="dropdown-item"
-                  :disabled="item.disabled"
-                  :title="item.title"
-                >
-                  <i v-if="item.icon" :class="item.icon" class="item-icon" />
-                  <span class="item-label">{{ item.label }}</span>
-                  <span v-if="item.shortcut" class="item-shortcut">{{
-                    item.shortcut
-                  }}</span>
-                </button>
-              </template>
-            </div>
-          </Transition>
+          <div
+            v-if="activeMenu === menu.action && menu.children"
+            class="dropdown-menu surface-popover"
+          >
+            <template v-for="(item, idx) in menu.children" :key="idx">
+              <div v-if="item.separator" class="dropdown-separator" />
+              <button
+                v-else
+                @click="handleItemClick(item.event)"
+                class="dropdown-item"
+                :disabled="item.disabled"
+                :title="item.title"
+              >
+                <i v-if="item.icon" :class="item.icon" class="item-icon" />
+                <span class="item-label">{{ item.label }}</span>
+                <span v-if="item.shortcut" class="item-shortcut">{{
+                  item.shortcut
+                }}</span>
+              </button>
+            </template>
+          </div>
         </div>
       </div>
     </div>
@@ -193,34 +191,32 @@
     </div>
   </div>
   <Teleport to="body">
-    <Transition name="dropdown">
-      <div
-        v-if="quickMenuOpen && isWorkspaceRoute"
-        class="quick-dropdown-menu glass-popover"
-        :style="quickMenuStyle"
-        @click.stop
+    <div
+      v-if="quickMenuOpen && isWorkspaceRoute"
+      class="quick-dropdown-menu surface-popover"
+      :style="quickMenuStyle"
+      @click.stop
+    >
+      <button
+        type="button"
+        class="quick-dropdown-item"
+        title="Back to Home"
+        aria-label="Back to Home"
+        @click="handleGoHome"
       >
-        <button
-          type="button"
-          class="quick-dropdown-item"
-          title="Back to Home"
-          aria-label="Back to Home"
-          @click="handleGoHome"
-        >
-          <i class="ri-home-4-line item-icon"></i>
-          <span class="item-label">Back to Home</span>
-        </button>
-        <button
-          type="button"
-          class="quick-dropdown-item"
-          title="Return to Project Management"
-          @click="goToProjectManagement"
-        >
-          <i class="ri-folder-chart-line item-icon"></i>
-          <span class="item-label">Back to Project Management</span>
-        </button>
-      </div>
-    </Transition>
+        <i class="ri-home-4-line item-icon"></i>
+        <span class="item-label">Back to Home</span>
+      </button>
+      <button
+        type="button"
+        class="quick-dropdown-item"
+        title="Return to Project Management"
+        @click="goToProjectManagement"
+      >
+        <i class="ri-folder-chart-line item-icon"></i>
+        <span class="item-label">Back to Project Management</span>
+      </button>
+    </div>
   </Teleport>
 </template>
 
@@ -668,7 +664,7 @@ const handleClose = async () => {
   align-items: center;
   user-select: none;
   -webkit-user-select: none;
-  border-bottom: 1px solid var(--glass-border);
+  border-bottom: 1px solid var(--border-color);
   position: relative;
   z-index: 100;
   cursor: default;
@@ -732,9 +728,7 @@ const handleClose = async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition:
-    color 0.15s,
-    background-color 0.15s;
+  transition: background-color 100ms ease;
   border-radius: 4px;
 }
 
@@ -806,7 +800,6 @@ const handleClose = async () => {
   width: 18px;
   text-align: center;
   flex-shrink: 0;
-  transition: color 0.12s;
 }
 
 .item-label {
@@ -818,30 +811,6 @@ const handleClose = async () => {
   color: var(--text-secondary);
   opacity: 0.6;
   flex-shrink: 0;
-  transition: color 0.12s;
-}
-
-/* 下拉菜单过渡动画 */
-.dropdown-enter-active {
-  transition:
-    opacity var(--glass-duration) var(--glass-spring),
-    transform var(--glass-duration) var(--glass-spring);
-}
-
-.dropdown-leave-active {
-  transition:
-    opacity var(--glass-duration) var(--glass-spring),
-    transform var(--glass-duration) var(--glass-spring);
-}
-
-.dropdown-enter-from {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.985);
-}
-
-.dropdown-leave-to {
-  opacity: 0;
-  transform: translateY(-2px);
 }
 
 /*
@@ -953,9 +922,7 @@ const handleClose = async () => {
   cursor: pointer;
   font-size: 13px;
   text-align: left;
-  transition:
-    background-color 0.12s,
-    color 0.12s;
+  transition: background-color 100ms ease;
 }
 
 .quick-dropdown-item:hover {
@@ -987,9 +954,7 @@ const handleClose = async () => {
   border: none;
   cursor: pointer;
   color: var(--text-secondary);
-  transition:
-    background-color 0.15s,
-    color 0.15s;
+  transition: background-color 100ms ease;
 }
 
 .topbar :is(.window-btn, .menu-btn, .command-trigger-btn):focus:not(:focus-visible) {

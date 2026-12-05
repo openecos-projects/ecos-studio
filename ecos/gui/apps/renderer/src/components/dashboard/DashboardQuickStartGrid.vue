@@ -61,11 +61,9 @@ const cards = [
 
 .quick-start-card {
   min-width: 0;
-  border-radius: 14px;
 }
 .quick-start-card:hover {
   border-color: var(--border-strong);
-  box-shadow: var(--glow-accent);
 }
 
 .quick-start-link {
