@@ -8,7 +8,7 @@ import {
   type BackendProjectComparison,
 } from '@ecos-studio/shared'
 import type { LocationQuery } from 'vue-router'
-import { readProjectHubRoute } from './projectHubRoute'
+import { readProjectHubRoute, type ProjectHubTab } from './projectHubRoute'
 import { studioMetaApi } from '@/api/studioMeta'
 import { listProjectManagementEntries } from '@/utils/projectManagementRead'
 import type { ProjectManagementProject } from '@/utils/projectManagement'
@@ -34,7 +34,7 @@ export function useProjectHub(options: {
   reportError: (error: unknown) => void
 }) {
   const { project, manifest, comparison, refresh, reportError } = options
-  const tab = ref<'overview' | 'details' | 'config'>('overview')
+  const tab = ref<ProjectHubTab>('overview')
   const overview = ref<'lineage' | 'compare'>('lineage')
   const config = ref<'config' | 'sources'>('config')
   const pair = ref<{ a: string; b: string }>()
@@ -231,8 +231,8 @@ export function useProjectHub(options: {
       tab.value = 'details'
       return
     }
-    tab.value = 'config'
-    config.value = target
+    tab.value = target
+    if (target === 'config') config.value = 'config'
   }
 
   async function openSweep() {

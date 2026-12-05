@@ -35,6 +35,7 @@ async function loadDesktopBridge() {
     .at(-1)?.[1] as {
     chipViewer: DesktopApi['chipViewer']
     studioMeta: NonNullable<DesktopApi['studioMeta']>
+    studioSources: NonNullable<DesktopApi['studioSources']>
     studioStorage: NonNullable<DesktopApi['studioStorage']>
     app: {
       getVersions(): Promise<unknown>
@@ -168,6 +169,26 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.invoke.mock.calls).toEqual([
       [desktopApiIpcChannels.studioStorageInspect, roots],
       [desktopApiIpcChannels.studioStorageOpenInFolder, roots[0]],
+    ])
+  })
+
+  it('forwards source listing, editing, search, and comparison through dedicated channels', async () => {
+    const { studioSources } = await loadDesktopBridge()
+    const root = '/work/demo'
+    const path = 'rtl/top.v'
+    const workspace = '/work/demo/ws_01'
+    const content = 'module test; endmodule'
+    await studioSources.listFiles(root)
+    await studioSources.readFile(root, path)
+    await studioSources.writeFile(root, path, content)
+    await studioSources.searchFiles(root, 'test')
+    await studioSources.diffWorkspace(root, workspace)
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [desktopApiIpcChannels.studioSourcesListFiles, root],
+      [desktopApiIpcChannels.studioSourcesReadFile, root, path],
+      [desktopApiIpcChannels.studioSourcesWriteFile, root, path, content],
+      [desktopApiIpcChannels.studioSourcesSearchFiles, root, 'test'],
+      [desktopApiIpcChannels.studioSourcesDiffWorkspace, root, workspace],
     ])
   })
 

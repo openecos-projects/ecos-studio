@@ -1,10 +1,14 @@
+import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
 import 'monaco-editor/esm/vs/basic-languages/cpp/cpp.contribution'
+import 'monaco-editor/esm/vs/basic-languages/ini/ini.contribution'
+import 'monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution'
 import 'monaco-editor/esm/vs/basic-languages/python/python.contribution'
 import 'monaco-editor/esm/vs/basic-languages/shell/shell.contribution'
 import 'monaco-editor/esm/vs/basic-languages/systemverilog/systemverilog.contribution'
 import 'monaco-editor/esm/vs/basic-languages/tcl/tcl.contribution'
+import 'monaco-editor/esm/vs/language/json/monaco.contribution'
 import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching'
 import 'monaco-editor/esm/vs/editor/contrib/clipboard/browser/clipboard'
 import 'monaco-editor/esm/vs/editor/contrib/comment/browser/comment'
@@ -86,7 +90,8 @@ function configureEditorWorker(): void {
   if (!scope.MonacoEnvironment?.getWorker) {
     scope.MonacoEnvironment = {
       ...scope.MonacoEnvironment,
-      getWorker: () => new EditorWorker(),
+      getWorker: (_workerId, label) =>
+        label === 'json' ? new JsonWorker() : new EditorWorker(),
     }
   }
   workerConfigured = true

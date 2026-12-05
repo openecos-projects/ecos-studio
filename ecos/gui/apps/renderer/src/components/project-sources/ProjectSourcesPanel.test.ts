@@ -1,0 +1,161 @@
+// @vitest-environment happy-dom
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import ProjectSourcesPanel from './ProjectSourcesPanel.vue'
+import ProjectSourceEditor from './ProjectSourceEditor.vue'
+
+const mocks = vi.hoisted(() => ({
+  listFiles: vi.fn(),
+  readFile: vi.fn(),
+  writeFile: vi.fn(),
+  searchFiles: vi.fn(),
+  edit: vi.fn<(value: string) => void>(),
+  reveal: vi.fn(),
+  save: vi.fn<() => void>(),
+}))
+vi.mock('@/api/studioSources', () => ({ studioSourcesApi: mocks }))
+vi.mock('../monacoRuntime', () => ({
+  getMonacoRuntime: () => ({
+    KeyMod: { CtrlCmd: 1 },
+    KeyCode: { KeyS: 2 },
+    editor: {
+      createModel: (initial: string) => {
+        let value = initial
+        return {
+          getValue: () => value,
+          setValue: (next: string) => {
+            value = next
+          },
+          getLineCount: () => 20,
+          getLineMaxColumn: () => 20,
+          dispose: vi.fn(),
+        }
+      },
+      create: (
+        _host: HTMLElement,
+        { model }: { model: { setValue: (value: string) => void } },
+      ) => ({
+        addCommand: (_keys: number, save: () => void) =>
+          mocks.save.mockImplementation(save),
+        onDidChangeModelContent: (change: () => void) =>
+          mocks.edit.mockImplementation((content) => {
+            model.setValue(content)
+            change()
+          }),
+        createDecorationsCollection: () => ({ set: vi.fn() }),
+        revealLineInCenter: mocks.reveal,
+        setPosition: vi.fn(),
+        updateOptions: vi.fn(),
+        dispose: vi.fn(),
+      }),
+    },
+  }),
+}))
+
+const root = '/projects/demo'
+const path = 'rtl/top.sv'
+const sdc = 'constraints/design.sdc'
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.listFiles.mockResolvedValue({
+    files: [
+      { relativePath: path, name: 'top.sv', sizeBytes: 3, mtimeMs: 1, category: 'rtl' },
+      {
+        relativePath: sdc,
+        name: 'design.sdc',
+        sizeBytes: 3,
+        mtimeMs: 1,
+        category: 'constraints',
+      },
+    ],
+    truncated: false,
+  })
+  mocks.readFile.mockImplementation(async (_root, relativePath) => ({
+    relativePath,
+    content: 'old',
+    sizeBytes: 3,
+    mtimeMs: 1,
+    readonly: false,
+  }))
+  mocks.writeFile.mockResolvedValue({ relativePath: path, sizeBytes: 3, mtimeMs: 2 })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('ProjectSourcesPanel', () => {
+  it('opens and reveals a deep-linked file and saves via the Monaco shortcut', async () => {
+    const wrapper = mount(ProjectSourcesPanel, {
+      props: {
+        projectRoot: root,
+        initialFile: path,
+        initialLine: 8,
+        selectedWorkspacePath: root + '/ws_01',
+      },
+    })
+    await vi.waitFor(() => expect(mocks.reveal).toHaveBeenCalledWith(8))
+    expect(mocks.readFile).toHaveBeenCalledWith(root, path)
+    expect(wrapper.getComponent(ProjectSourceEditor).props('language')).toBe(
+      'systemverilog',
+    )
+    mocks.edit('new')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('Modified')
+    mocks.save()
+    await flushPromises()
+    expect(mocks.writeFile).toHaveBeenCalledExactlyOnceWith(root, path, 'new')
+    expect(wrapper.emitted('saved')).toEqual([[path]])
+    expect(wrapper.text()).not.toContain('Modified')
+    await wrapper.get('.source-actions button:last-child').trigger('click')
+    expect(wrapper.emitted('open-diff')).toEqual([[]])
+    wrapper.unmount()
+  })
+
+  it('filters files and jumps to the line and column of a cross-file match', async () => {
+    vi.useFakeTimers()
+    mocks.searchFiles.mockResolvedValue({
+      hits: [{ relativePath: sdc, line: 7, column: 4, preview: 'create_clock' }],
+      truncated: false,
+    })
+    const wrapper = mount(ProjectSourcesPanel, { props: { projectRoot: root } })
+    await flushPromises()
+    await wrapper.get('input').setValue('top')
+    expect(wrapper.findAll('.source-item').map((item) => item.text())).toEqual([
+      expect.stringContaining(path),
+    ])
+    await wrapper.get('.source-modes button:last-child').trigger('click')
+    await wrapper.get('input').setValue('create_clock')
+    await vi.advanceTimersByTimeAsync(220)
+    await wrapper.get('.source-hit').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(mocks.searchFiles).toHaveBeenCalledWith(root, 'create_clock')
+    expect(wrapper.getComponent(ProjectSourceEditor).props('location')).toEqual({
+      line: 7,
+      column: 4,
+    })
+    expect(mocks.readFile).toHaveBeenCalledWith(root, sdc)
+    wrapper.unmount()
+  })
+
+  it('keeps a modified buffer when the user declines reload', async () => {
+    const wrapper = mount(ProjectSourcesPanel, {
+      props: { projectRoot: root, initialFile: path },
+    })
+    await vi.waitFor(() =>
+      expect(wrapper.findComponent(ProjectSourceEditor).exists()).toBe(true),
+    )
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    wrapper.getComponent(ProjectSourceEditor).vm.$emit('edit', 'draft')
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.source-actions button:last-child').trigger('click')
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(wrapper.getComponent(ProjectSourceEditor).props('content')).toBe('draft')
+    expect(mocks.readFile).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+})

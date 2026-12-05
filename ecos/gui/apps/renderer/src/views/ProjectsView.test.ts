@@ -10,6 +10,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const testState = vi.hoisted(() => ({
   currentProject: null,
   openProject: vi.fn(),
+  openSourcesWorkspace: vi.fn(),
+  refreshSourcesWorkspace: vi.fn(),
+  closeSourcesWorkspace: vi.fn(),
   project: {
     id: '/projects/demo',
     name: 'demo',
@@ -166,6 +169,9 @@ vi.mock('@/platform/desktop', () => ({
     runtime: {
       workspace: {
         stepOutputs: (request: unknown) => testState.stepOutputs(request),
+        open: testState.openSourcesWorkspace,
+        refreshConfig: testState.refreshSourcesWorkspace,
+        close: testState.closeSourcesWorkspace,
       },
     },
     workspace: {
@@ -1009,6 +1015,97 @@ describe('ProjectsView background lifecycle integration', () => {
       })
     } finally {
       wrapper.unmount()
+    }
+  })
+
+  it('opens source deep links and creates a fresh verification workspace after a save', async () => {
+    const route = reactive(testState.route)
+    route.query = {
+      projectRoot: '/projects/demo',
+      hubTab: 'sources',
+      file: 'rtl/top.v',
+      line: '24',
+    }
+    const wrapper = shallowMount(ProjectsView)
+    try {
+      await flushPromises()
+      const sources = wrapper.getComponent({ name: 'ProjectSourcesPanel' })
+      expect(sources.props()).toMatchObject({
+        projectRoot: '/projects/demo',
+        initialFile: 'rtl/top.v',
+        initialLine: 24,
+        selectedWorkspacePath: '/projects/demo/ws_0001',
+      })
+      expect(wrapper.find('.source-dirty-banner').exists()).toBe(false)
+      sources.vm.$emit('saved', 'rtl/top.v')
+      await wrapper.vm.$nextTick()
+      const actions = wrapper.get('.source-dirty-banner').findAll('button')
+      await actions[0]!.trigger('click')
+      expect(
+        wrapper.getComponent({ name: 'WorkspaceSourceDiffModal' }).props(),
+      ).toMatchObject({
+        workspacePath: '/projects/demo/ws_0001',
+        workspaceLabel: 'ws_0001',
+      })
+      await actions[1]!.trigger('click')
+      await flushPromises()
+      expect(consumeWorkspaceWizardRequest()?.initialConfig).toMatchObject({
+        directory: '/projects/demo/ws_0002',
+        project_context: { mode: 'select', project_root: '/projects/demo' },
+      })
+      route.query = {
+        ...route.query,
+        returnWs: 'ws_0001',
+        returnWsPath: '/projects/demo/ws_0001',
+      }
+      await flushPromises()
+      expect(wrapper.get('.source-dirty-banner').text()).toContain('Return to Workspace')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('refreshes the originating workspace after confirmation and clears its source notice', async () => {
+    reactive(testState.route).query = {
+      projectRoot: '/projects/demo',
+      hubTab: 'sources',
+      returnWs: 'ws_0001',
+      returnWsPath: '/projects/demo/ws_0001',
+    }
+    testState.openSourcesWorkspace.mockResolvedValue({
+      workspaceHandle: 'refresh-handle',
+      workspaceRevision: 7,
+    })
+    testState.refreshSourcesWorkspace.mockResolvedValue({ refreshed: true })
+    testState.closeSourcesWorkspace.mockResolvedValue({ ok: true })
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', confirm)
+    const wrapper = shallowMount(ProjectsView)
+    try {
+      await flushPromises()
+      const refresh = wrapper.get('.source-dirty-banner').findAll('button')[2]!
+      await refresh.trigger('click')
+      expect(testState.openSourcesWorkspace).not.toHaveBeenCalled()
+      await refresh.trigger('click')
+      await flushPromises()
+      expect(testState.openSourcesWorkspace).toHaveBeenCalledWith({
+        designTool: 'backend',
+        directory: '/projects/demo/ws_0001',
+      })
+      expect(testState.refreshSourcesWorkspace).toHaveBeenCalledWith({
+        designTool: 'backend',
+        workspaceHandle: 'refresh-handle',
+        expectedWorkspaceRevision: 7,
+        force: true,
+      })
+      expect(testState.closeSourcesWorkspace).toHaveBeenCalledWith({
+        designTool: 'backend',
+        workspaceHandle: 'refresh-handle',
+      })
+      expect(wrapper.find('.source-dirty-banner').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
     }
   })
 

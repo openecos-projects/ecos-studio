@@ -582,6 +582,40 @@ describe('registerIpc', () => {
     expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(manifest)
   })
 
+  it('jails Studio source handlers to an existing project', async () => {
+    const { handlers } = registerHandlers()
+    const root = await mkdtemp(join(tmpdir(), 'ecos-studio-sources-ipc-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const sender = { id: 7 }
+    const list = handlers.get(desktopApiIpcChannels.studioSourcesListFiles)!
+    const read = handlers.get(desktopApiIpcChannels.studioSourcesReadFile)!
+    const write = handlers.get(desktopApiIpcChannels.studioSourcesWriteFile)!
+    const search = handlers.get(desktopApiIpcChannels.studioSourcesSearchFiles)!
+    await expect(list({ sender }, root)).resolves.toMatchObject({ ok: false })
+    await writeFile(join(root, 'project.json'), '{"project_id":"demo","workspaces":[]}')
+    await writeFile(join(root, 'top.v'), 'module demo; endmodule')
+    await expect(list({ sender }, root)).resolves.toMatchObject({
+      files: expect.arrayContaining([expect.objectContaining({ relativePath: 'top.v' })]),
+    })
+    await expect(read({ sender }, root, '../top.v')).resolves.toMatchObject({ ok: false })
+    await expect(write({ sender }, root, 'project.json', '{}')).resolves.toMatchObject({
+      ok: false,
+    })
+    await expect(
+      write({ sender }, root, 'top.v', 'module changed; endmodule'),
+    ).resolves.toMatchObject({ relativePath: 'top.v' })
+    await expect(search({ sender }, root, 'changed')).resolves.toMatchObject({
+      hits: [
+        {
+          relativePath: 'top.v',
+          line: 1,
+          column: 8,
+          preview: 'module changed; endmodule',
+        },
+      ],
+    })
+  })
+
   it('reads and writes Studio metadata only for existing projects', async () => {
     const { handlers, services } = registerHandlers()
     const fs =
