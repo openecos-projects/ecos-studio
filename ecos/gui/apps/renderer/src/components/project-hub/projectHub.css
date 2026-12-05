@@ -109,6 +109,38 @@
   grid-column: 1 / -1;
 }
 
+.hub-constraint-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+}
+
+.hub-constraint-fields .hub-field {
+  font-size: 0.8125rem;
+}
+
+.hub-physical-constraints input[aria-invalid='true'] {
+  border-color: var(--danger-color);
+}
+
+.hub-physical-constraints button {
+  transition: none;
+}
+
+.hub-constraint-actions {
+  justify-content: flex-end;
+}
+
+.hub-constraint-actions button[type='submit']:enabled {
+  border-color: var(--accent-color);
+  background: var(--accent-soft);
+}
+
+@media (max-width: 800px) {
+  .hub-constraint-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  }
+}
+
 .hub-pill,
 .hub-chip {
   display: inline-flex;

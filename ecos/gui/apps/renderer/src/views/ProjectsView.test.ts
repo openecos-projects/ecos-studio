@@ -233,6 +233,8 @@ import SweepBatchBoard from '@/components/project-hub/SweepBatchBoard.vue'
 import WorkspaceComparePanel from '@/components/project-hub/WorkspaceComparePanel.vue'
 import PpaParetoChart from '@/components/project-hub/PpaParetoChart.vue'
 import ParameterSensitivityCard from '@/components/project-hub/ParameterSensitivityCard.vue'
+import PhysicalConstraintsCard from '@/components/project-hub/PhysicalConstraintsCard.vue'
+import { useI18n } from '@/i18n'
 
 const projectsViewStyles = readFileSync(
   resolve(process.cwd(), 'src/views/project-management/projectsView.css'),
@@ -1015,6 +1017,146 @@ describe('ProjectsView background lifecycle integration', () => {
       expect(wrapper.findComponent({ name: 'WorkspaceAnnotationEditor' }).exists()).toBe(
         true,
       )
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('validates, resets and forks only changed constraints from the Config tab', async () => {
+    const manifest = await readProjectManagementManifest('/projects/demo')
+    const baseline = manifest?.workspaces[0]
+    if (!baseline) throw new Error('Missing baseline workspace')
+    const source = {
+      ...baseline,
+      start_step: 'Floor',
+      end_step: 'CTS',
+      parameter_patch: { 'placement:place.target_density': 0.65 },
+    }
+    testState.projectManifestOverride = {
+      ...manifest,
+      project_type: 'backend',
+      base_design: {
+        parameters: {
+          'floorplan.core_util': 0.55,
+          'floorplan.aspect_ratio': 1.2,
+          'design.frequency_mhz': 100,
+        },
+      },
+      workspaces: [source],
+    }
+    let finish!: (result: object) => void
+    testState.execute.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    testState.execute.mockResolvedValueOnce({})
+    testState.closeSourcesWorkspace.mockResolvedValue({ ok: true })
+    const wrapper = shallowMount(ProjectsView, {
+      global: { stubs: { PhysicalConstraintsCard: false } },
+    })
+    try {
+      await flushPromises()
+      expect(wrapper.findComponent(PhysicalConstraintsCard).exists()).toBe(false)
+      await wrapper.get('.hub-tabs button:nth-child(4)').trigger('click')
+      const titles = wrapper.findAll('.hub-card h2').map((title) => title.text())
+      expect(titles.slice(0, 3)).toEqual([
+        'Project Configuration',
+        'Physical Constraints',
+        'Workspace Details',
+      ])
+      const card = wrapper.getComponent(PhysicalConstraintsCard)
+      const core = card.get<HTMLInputElement>('input[name="floorplan.core_util"]')
+      const density = card.get<HTMLInputElement>('input[name="place.target_density"]')
+      const submit = card.get<HTMLButtonElement>('[type="submit"]')
+      expect(submit.text()).toBe('Fork with Constraints')
+      expect(submit.element.disabled).toBe(true)
+      expect(core.element.value).toBe('0.55')
+      expect(density.element.value).toBe('0.65')
+      await core.setValue('0.99')
+      expect(core.attributes('aria-invalid')).toBe('true')
+      expect(card.text()).toContain('Enter a value from 0.05 to 0.95.')
+      useI18n().setLocale('zh-CN')
+      await flushPromises()
+      expect(card.text()).toContain('请输入 0.05 到 0.95 之间的数值。')
+      useI18n().setLocale('en')
+      await card.get('form').trigger('submit')
+      expect(testState.execute).not.toHaveBeenCalled()
+      await card.get('.hub-constraint-actions [type="button"]').trigger('click')
+      expect(core.element.value).toBe('0.55')
+      expect(core.attributes('aria-invalid')).toBe('false')
+      await core.setValue('0.55')
+      await density.setValue('0.72')
+      await card.get('input[name="cts.skew_bound"]').setValue('0.09')
+      await card.get('input[name="design.frequency_mhz"]').setValue('125')
+      expect(submit.element.disabled).toBe(false)
+      await card.get('form').trigger('submit')
+      await vi.waitFor(() => expect(testState.execute).toHaveBeenCalledOnce())
+      expect(submit.element.disabled).toBe(true)
+      await card.get('form').trigger('submit')
+      expect(testState.execute).toHaveBeenCalledExactlyOnceWith({
+        command: 'workspace.create',
+        payload: expect.objectContaining({
+          deriveFrom: { workspaceId: 'ws_0001' },
+          projectRoot: '/projects/demo',
+          targetDirectory: '/projects/demo/merged',
+          workspaceSpec: expect.objectContaining({
+            flow: { flowId: 'rtl2gds', fromStepId: 'Synthesis', throughStepId: 'CTS' },
+            parameters: {
+              'placement:place.target_density': 0.72,
+              'cts.skew_bound': 0.09,
+              'design.frequency_mhz': 125,
+            },
+          }),
+        }),
+      })
+      finish({ creationId: 'fork-creation', workspaceHandle: 'fork-handle' })
+      await vi.waitFor(() =>
+        expect(testState.closeSourcesWorkspace).toHaveBeenCalledWith({
+          designTool: 'backend',
+          workspaceHandle: 'fork-handle',
+        }),
+      )
+      expect(testState.execute).toHaveBeenNthCalledWith(2, {
+        command: 'workspace.completeCreation',
+        payload: { creationId: 'fork-creation' },
+      })
+      expect(testState.mutateProjectManifest).not.toHaveBeenCalled()
+      expect(source.parameter_patch).toEqual({ 'placement:place.target_density': 0.65 })
+      expect(testState.showToast).not.toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'warn' }),
+      )
+    } finally {
+      useI18n().setLocale('en')
+      wrapper.unmount()
+    }
+  })
+
+  it('shows an SDC indicator in Config and opens Sources from it', async () => {
+    const manifest = await readProjectManagementManifest('/projects/demo')
+    if (!manifest) throw new Error('Missing test manifest')
+    testState.projectManifestOverride = {
+      ...manifest,
+      project_type: 'backend',
+      base_design: {
+        sdc: 'constraints/top.sdc',
+        parameters: { 'design.frequency_mhz': 100 },
+      },
+    }
+    const wrapper = shallowMount(ProjectsView, {
+      global: { stubs: { PhysicalConstraintsCard: false } },
+    })
+    try {
+      await flushPromises()
+      await wrapper.get('.hub-tabs button:nth-child(4)').trigger('click')
+      const card = wrapper.getComponent(PhysicalConstraintsCard)
+      expect(card.find('input[name="design.frequency_mhz"]').exists()).toBe(false)
+      const sdc = card.get('.hub-constraint-sdc')
+      expect(sdc.text()).toBe('Open SDC in Sources')
+      await sdc.trigger('click')
+      expect(wrapper.get('.hub-tabs button[aria-pressed="true"]').text()).toBe('Sources')
+      expect(wrapper.findComponent(PhysicalConstraintsCard).exists()).toBe(false)
+      expect(testState.execute).not.toHaveBeenCalled()
     } finally {
       wrapper.unmount()
     }
