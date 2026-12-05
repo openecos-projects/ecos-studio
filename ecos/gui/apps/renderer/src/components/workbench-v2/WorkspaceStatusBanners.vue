@@ -2,9 +2,8 @@
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import type { SpecActionKind } from '@/components/project-hub/specContract'
 import type { WorkbenchSpecScorecard } from './workbenchSpecScorecard'
-import type { buildWorkspaceJourney } from './workspaceJourney'
+import { isStoppedOperation, type buildWorkspaceJourney } from './workspaceJourney'
 import type { FailureAction, FailureDiagnosis } from './failureDiagnosis'
-import type { TelemetryItem } from './WorkspaceWorkbenchHeader.vue'
 import WorkspaceStoppedCard from './WorkspaceStoppedCard.vue'
 import JobFailureCard from './JobFailureCard.vue'
 import { useWorkbenchI18n } from './workbenchV2I18n'
@@ -16,7 +15,6 @@ defineProps<{
   freshness?: { message: string; detail: string } | null
   stoppable: boolean
   viewerAvailable: boolean
-  items: TelemetryItem[]
   score?: WorkbenchSpecScorecard
   isBaseline?: boolean
   canSetBaseline?: boolean
@@ -26,7 +24,6 @@ const emit = defineEmits<{
   logs: []
   stop: []
   viewer: []
-  analysis: []
   signoff: []
   resume: []
   restart: []
@@ -38,33 +35,37 @@ const emit = defineEmits<{
 const { w, passedTargetsLabel } = useWorkbenchI18n()
 </script>
 <template>
-  <article
-    v-if="journey.state === 'running'"
-    class="tech-card wb-card wb-stack"
-    role="status"
-  >
-    <div class="wb-row">
-      <strong>{{ w('running') }}</strong>
-      <span>{{ journey.current?.label ?? operation?.currentStep }}</span>
-      <span class="wb-pill tabular-nums"
-        >{{ journey.completed }}/{{ journey.total }}</span
-      >
-      <button class="wb-button" @click="emit('logs')">{{ w('openLogs') }}</button>
+  <article v-if="journey.state === 'running'" class="workbench-banner" role="status">
+    <strong class="workbench-banner-text">
+      {{ w('running') }}
+      {{ journey.current?.label || operation?.currentStep || operation?.step }} ·
+      {{ journey.completed }}/{{ journey.total }}
+    </strong>
+    <progress
+      v-if="journey.total"
+      :value="journey.completed"
+      :max="journey.total"
+      :aria-label="w('running')"
+    />
+    <span v-if="tail" class="workbench-banner-tail font-mono-tech wb-muted" :title="tail">
+      {{ tail.trimEnd().split('\n').pop() }}
+    </span>
+    <div class="workbench-banner-actions">
+      <button class="wb-button" @click="emit('logs')">{{ w('logsShort') }}</button>
       <button class="wb-button" :disabled="!stoppable" @click="emit('stop')">
         {{ w('stop') }}
       </button>
     </div>
-    <pre v-if="tail" class="wb-log font-mono-tech live-tail">{{ tail }}</pre>
   </article>
   <WorkspaceStoppedCard
-    v-else-if="
-      operation &&
-      (operation.state === 'cancelled' ||
-        operation.state === 'interrupted' ||
-        /interrupt|recover/.test(operation.error?.code ?? ''))
+    v-else-if="isStoppedOperation(operation) || journey.stopped"
+    :step="
+      operation?.currentStep ||
+      operation?.step ||
+      journey.stopped?.label ||
+      journey.stopped?.id
     "
-    :step="operation.currentStep || operation.step"
-    :detail="operation.error?.message"
+    :detail="operation?.error?.message"
     @resume="emit('resume')"
     @restart="emit('restart')"
     @logs="emit('logs')"
@@ -77,38 +78,28 @@ const { w, passedTargetsLabel } = useWorkbenchI18n()
   />
   <div
     v-else-if="freshness"
-    class="tech-card wb-card wb-warn"
+    class="workbench-banner wb-warn"
     role="status"
     :title="freshness.detail"
   >
-    {{ freshness.message }}
+    <span class="workbench-banner-text">{{ freshness.message }}</span>
   </div>
   <article
-    v-else-if="journey.state === 'finished' || operation?.state === 'succeeded'"
-    class="tech-card wb-card wb-stack"
+    v-else-if="operation?.state === 'succeeded'"
+    class="workbench-banner"
     role="status"
   >
-    <div class="wb-row">
-      <strong class="wb-good">{{ w('finished') }}</strong>
-      <span v-if="score?.overall === 'pass'" class="wb-pill wb-good">
-        {{ passedTargetsLabel(score.passed, score.total) }}
-      </span>
-      <span v-else-if="score?.overall === 'gap' && score.topGap" class="wb-pill wb-warn">
-        {{ w('specGap') }}: {{ w(score.topGap.label) }} {{ score.topGap.delta }}
-      </span>
-      <span v-if="operation?.state === 'succeeded'" class="wb-pill tabular-nums"
-        >{{ w('duration') }}
-        {{ Math.max(0, (operation.updatedAt - operation.createdAt) / 1000).toFixed(1) }}
-        s</span
-      >
-      <span
-        v-for="item in items.filter(({ id }) =>
-          ['qor', 'setup', 'verification'].includes(id),
-        )"
-        :key="item.id"
-        class="wb-pill font-mono-tech"
-        >{{ item.value }}</span
-      >
+    <strong class="wb-good">{{ w('finished') }}</strong>
+    <span v-if="score?.overall === 'pass'" class="wb-pill wb-good">
+      {{ passedTargetsLabel(score.passed, score.total) }}
+    </span>
+    <span
+      v-else-if="score?.overall === 'gap' && score.topGap"
+      class="wb-pill wb-warn workbench-banner-text"
+    >
+      {{ w('specGap') }}: {{ w(score.topGap.label) }} {{ score.topGap.delta }}
+    </span>
+    <div class="workbench-banner-actions">
       <button
         v-if="score?.overall === 'pass' && canSetBaseline && !isBaseline"
         class="wb-button wb-primary"
@@ -120,21 +111,15 @@ const { w, passedTargetsLabel } = useWorkbenchI18n()
       <button
         v-else-if="score?.overall === 'gap' && score.topGap"
         class="wb-button wb-primary"
+        :title="w(score.topGap.actionLabel)"
         @click="emit('fix-gap', score.topGap.action)"
       >
-        {{ w('fix') }} {{ w(score.topGap.actionLabel) }}
+        {{ w('fixGap') }}
       </button>
-      <button class="wb-button" @click="emit('analysis')">{{ w('analysis') }}</button>
-      <button class="wb-button" :disabled="!viewerAvailable" @click="emit('viewer')">
+      <button v-if="viewerAvailable" class="wb-button" @click="emit('viewer')">
         {{ w('viewer') }}
       </button>
       <button class="wb-button" @click="emit('signoff')">{{ w('goToSignoff') }}</button>
     </div>
   </article>
 </template>
-<style scoped>
-.live-tail {
-  max-height: 64px;
-  margin: 0;
-}
-</style>

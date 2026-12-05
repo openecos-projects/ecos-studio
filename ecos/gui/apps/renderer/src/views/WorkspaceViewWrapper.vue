@@ -4,7 +4,6 @@
       <FrontendLeftSidebar
         v-if="showLeftSidebar && currentProject?.designTool === 'frontend'"
       />
-      <LeftSidebar v-else-if="showLeftSidebar" />
       <div class="workspace-body">
         <div class="workspace-editor">
           <router-view />
@@ -22,7 +21,6 @@ import {
   frontendSourceDraftScope,
 } from '@/components/frontendSourceDraftStore'
 import FrontendLeftSidebar from '../components/FrontendLeftSidebar.vue'
-import LeftSidebar from '../components/LeftSidebar.vue'
 import { clearHomeSnapshotCache } from '../composables/useHomeSnapshots'
 import { clearStepDashboardDataCache } from '../composables/useStepDashboardData'
 import { useWorkspace } from '../composables/useWorkspace'

@@ -1,3 +1,5 @@
+import type { EccRuntimeOperation } from '@ecos-studio/shared'
+
 export const journeyStages = [
   'configReady',
   'synthesis',
@@ -60,6 +62,7 @@ export function buildWorkspaceJourney(
     Boolean(macro && ['not-started', 'blocked'].includes(macro.state))
   const current = steps.find(({ state }) => state === 'running')
   const failed = steps.find(({ state }) => state === 'failed')
+  const stopped = steps.find(({ state }) => state === 'cancelled')
   const state: JourneyState =
     options.running || current
       ? 'running'
@@ -83,6 +86,7 @@ export function buildWorkspaceJourney(
     state,
     current,
     failed,
+    stopped,
     awaitingMacros,
     completed: steps.filter(({ state }) => done(state)).length,
     total: steps.length,
@@ -103,4 +107,13 @@ export function buildWorkspaceJourney(
       }
     }),
   }
+}
+
+export function isStoppedOperation(operation?: EccRuntimeOperation) {
+  return (
+    operation?.state === 'cancelled' ||
+    operation?.state === 'interrupted' ||
+    (operation?.state === 'failed' &&
+      /interrupt|recover/.test(operation.error?.code ?? ''))
+  )
 }

@@ -7,25 +7,26 @@
   >
     <template #left>
       <main
-        class="workbench-v2 wafer-grid-surface"
+        class="home-dashboard workbench-v2 wafer-grid-surface"
         :class="{ 'workspace-flow-dashboard': tab === 'flow' }"
         :aria-label="w('workspace')"
       >
         <WorkspaceWorkbenchHeader
           :name="name"
-          :revision="revision"
           :pdk="configuration?.pdk"
-          :top="configuration?.topModule"
           :frequency="clockFrequency"
           :workspaces="siblings"
           :workspace-id="studioWorkspaceId"
           :switching="switching"
           @switch-workspace="switchWorkspace"
-          :freshness="freshness?.status"
           :items="telemetry"
-          :journey="journey"
+          :status="headerStatus"
           :busy="busy"
-          :running="running"
+          :resumable="resumable"
+          :range-available="journey.total > 0"
+          :score="score"
+          :spec-panel-open="specPanelOpen"
+          @toggle-spec="specPanelOpen = !specPanelOpen"
           :viewer-available="Boolean(latestLayout)"
           @action="action"
           @navigate="navigate"
@@ -36,21 +37,10 @@
           @tune="clockOpen = true"
           @compare="compareInProjectHub"
           @project-config="openProjectConfig()"
-        >
-          <template v-if="studioMetadata && studioWorkspaceId" #annotations>
-            <WorkspaceAnnotationEditor
-              :key="workspacePath"
-              compact
-              :annotation="annotation"
-              :disabled="savingAnnotation"
-              @save="studio.saveAnnotation"
-            />
-          </template>
-        </WorkspaceWorkbenchHeader>
+        />
         <WorkspaceStatusBanners
           :journey="journey"
           :operation="latest"
-          :items="telemetry"
           :tail="logTail"
           :diagnosis="diagnosis"
           :freshness="freshnessNotice"
@@ -59,7 +49,6 @@
           @logs="navigate('logs')"
           @stop="stop()"
           @viewer="openLayout()"
-          @analysis="navigate('analysis')"
           @signoff="navigate('signoff')"
           @resume="action('resume')"
           @restart="check('restart')"
@@ -72,18 +61,35 @@
           @fix-gap="fixSpecGap"
           @open-source="openSource"
         />
-        <DesignSpecCard
-          v-if="studioMetadata"
-          :key="workspacePath"
-          compact
-          show-actions
-          :targets="studioMetadata.specTargets"
-          :metrics="specMetrics"
-          :frequency-mhz="configuration?.frequencyMaxMhz"
-          :disabled="savingAnnotation"
-          @navigate-action="navigateSpecAction"
-          @save="saveSpec"
-        />
+        <section
+          v-if="specPanelOpen"
+          id="workspace-spec-panel"
+          class="workspace-spec-panel wb-stack"
+          :aria-label="w('specNotes')"
+        >
+          <template v-if="studioMetadata">
+            <DesignSpecCard
+              :key="workspacePath"
+              compact
+              show-actions
+              :targets="studioMetadata.specTargets"
+              :metrics="specMetrics"
+              :frequency-mhz="configuration?.frequencyMaxMhz"
+              :disabled="savingAnnotation"
+              @navigate-action="navigateSpecAction"
+              @save="saveSpec"
+            />
+            <WorkspaceAnnotationEditor
+              v-if="studioWorkspaceId"
+              :key="studioWorkspaceId"
+              compact
+              :annotation="annotation"
+              :disabled="savingAnnotation"
+              @save="studio.saveAnnotation"
+            />
+          </template>
+          <p v-else class="wb-muted">{{ w('specNotesUnavailable') }}</p>
+        </section>
         <div v-if="sweepCompletion" class="wb-row wb-card workspace-notice" role="status">
           <span>{{
             sweepCreatedLabel(sweepCompletion.created, sweepCompletion.total)
@@ -99,11 +105,10 @@
             {{ label('View Sweep Batch', '查看扫描批次') }}
           </RouterLink>
         </div>
-        <nav class="wb-row workspace-tabs tab-strip" :aria-label="w('workspace')">
+        <nav class="workspace-tabs" :aria-label="w('workspace')">
           <button
             v-for="id in workbenchTabs"
             :key="id"
-            class="wb-button"
             :aria-current="tab === id ? 'page' : undefined"
             @click="navigate(id)"
           >
@@ -117,7 +122,7 @@
         >
           <WorkspaceFlowDashboard
             inline-details
-            :live-log-open="false"
+            minimal-toolbar
             :log="flowLogView"
             :snapshots="layouts"
             @details="selectStep($event.id)"
@@ -125,7 +130,6 @@
             @layout="requestLayout"
             @fork="forkFromStep"
             @signoff="navigate('signoff')"
-            @toggle-log="navigate('logs')"
           />
           <StepDetailDrawer
             v-if="selectedNode"
@@ -388,6 +392,7 @@ import InlineSignoffPanel from '@/components/workbench-v2/InlineSignoffPanel.vue
 import WorkbenchRunHistory from '@/components/workbench-v2/WorkbenchRunHistory.vue'
 import {
   buildWorkspaceJourney,
+  isStoppedOperation,
   stepToken,
 } from '@/components/workbench-v2/workspaceJourney'
 import {
@@ -506,6 +511,7 @@ const selectedNode = computed(() => nodes.value[selectedIndex.value])
 const recipe = ref<RecipeId>()
 const applyRequest = ref(0)
 const snapshotToApply = ref<WorkspaceIterationSnapshot>()
+const specPanelOpen = ref(false)
 const paramsMounted = ref(false)
 const showConfiguration = ref(false)
 const configurationEditor = ref<InstanceType<typeof WorkspaceDesignConfiguration>>()
@@ -532,6 +538,7 @@ watch(
   { immediate: true },
 )
 watch([workspacePath, () => workspaceSession.value.sessionId], () => {
+  specPanelOpen.value = false
   dialog.value = null
   rangeOpen.value = false
   recipe.value = undefined
@@ -756,6 +763,27 @@ watch(
 const freshnessNotice = computed(() =>
   workspaceResultFreshnessNotice(freshness.value, running.value),
 )
+const stopped = computed(
+  () => isStoppedOperation(latest.value) || Boolean(journey.value.stopped),
+)
+const resumable = computed(() => {
+  const { state, completed, total, failed, awaitingMacros } = journey.value
+  return (
+    state !== 'running' &&
+    (stopped.value ||
+      Boolean(failed) ||
+      awaitingMacros ||
+      (completed > 0 && completed < total))
+  )
+})
+const headerStatus = computed(() => {
+  if (journey.value.state === 'running') return 'running'
+  if (stopped.value) return 'stopped'
+  if (journey.value.state === 'failed') return 'failed'
+  if (freshness.value?.status === 'stale' || freshness.value?.status === 'mixed')
+    return 'stale'
+  return undefined
+})
 function navigate(next: WorkbenchTab, analysis?: AnalysisTab, step?: string) {
   if (next !== 'logs') clearLog()
   return router.push({
@@ -1092,8 +1120,7 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   min-height: 0;
   height: 100%;
   overflow: auto;
-  gap: 8px;
-  padding: 8px;
+  padding: 0 8px 8px;
   color: var(--text-primary);
   font-size: 13px;
 }
@@ -1101,12 +1128,9 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   background: var(--accent-soft);
   border-inline-start: 3px solid var(--accent-color);
 }
-.workspace-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--bg-primary);
-  padding-block: 4px;
+.workspace-spec-panel {
+  flex: 0 0 auto;
+  padding: 8px 0;
 }
 .workbench-body {
   flex: 1 0 auto;
@@ -1116,7 +1140,7 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   position: relative;
   display: flex;
   flex: 1 1 0;
-  min-height: clamp(360px, 48vh, 480px);
+  min-height: 300px;
   overflow: hidden;
 }
 .flow-body > :first-child {

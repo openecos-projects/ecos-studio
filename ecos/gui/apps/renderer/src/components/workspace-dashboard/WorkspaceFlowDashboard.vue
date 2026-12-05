@@ -8,6 +8,7 @@
       :zoom="zoom"
       :minimum-zoom="minimumZoom"
       :live-log-open="liveLogOpen"
+      :minimal-toolbar="minimalToolbar"
       @zoom="void setZoom($event)"
       @fit="fitDiagram"
       @toggle-log="emit('toggle-log')"
@@ -218,12 +219,16 @@ import { useFlowDiagramPan } from './useFlowDiagramPan'
 import { FLOW_ZOOM, useCenteredFlowViewport } from './useCenteredFlowViewport'
 import { flowGraphLayout } from './flowGraphLayout'
 
-const props = defineProps<{
-  liveLogOpen?: boolean
-  log: FlowLogViewProps
-  inlineDetails?: boolean
-  snapshots?: HomeLayoutThumbnail[]
-}>()
+const props = withDefaults(
+  defineProps<{
+    liveLogOpen?: boolean
+    log: FlowLogViewProps
+    inlineDetails?: boolean
+    minimalToolbar?: boolean
+    snapshots?: HomeLayoutThumbnail[]
+  }>(),
+  { minimalToolbar: false },
+)
 const emit = defineEmits<{
   layout: [thumbnail: HomeLayoutThumbnail]
   fork: [step: DashboardFlowStep, nextStep: string]

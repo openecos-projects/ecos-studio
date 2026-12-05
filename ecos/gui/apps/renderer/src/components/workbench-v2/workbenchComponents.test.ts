@@ -32,10 +32,12 @@ it('puts the sibling selector in the title row and shows baseline and lock marke
       name: 'Experiment',
       frequency: 100,
       items: [],
-      journey: buildWorkspaceJourney([]),
       workspaceId: 'exp',
       busy: false,
-      running: false,
+      rangeAvailable: false,
+      resumable: false,
+      specPanelOpen: false,
+      score: workbenchSpecScorecard(null, {}),
       viewerAvailable: false,
       workspaces: [
         { id: 'exp', name: 'Experiment', baseline: false, locked: false },
@@ -60,6 +62,86 @@ it('puts the sibling selector in the title row and shows baseline and lock marke
   } finally {
     wrapper.unmount()
     setLocale(originalLocale)
+  }
+})
+
+it('keeps primary commands and metric links in two compact rows', async () => {
+  const wrapper = mount(WorkspaceWorkbenchHeader, {
+    props: {
+      name: 'Experiment',
+      pdk: 'ICS55',
+      frequency: 100,
+      items: [
+        {
+          id: 'setup',
+          label: null,
+          caption: 'Setup WNS',
+          target: 'timing',
+          tone: 'green',
+          value: '0.1 ns',
+          delta: { state: 'neutral', value: 0 },
+        },
+        {
+          id: 'power',
+          label: null,
+          caption: 'Power',
+          target: 'power',
+          tone: 'unrated',
+          value: '1 mW',
+          delta: { state: 'regression', value: 0.5 },
+        },
+      ],
+      busy: false,
+      rangeAvailable: true,
+      resumable: false,
+      viewerAvailable: true,
+      baselineAvailable: true,
+      projectAvailable: true,
+      score: workbenchSpecScorecard({ minSetupWnsNs: 0 }, { setupWnsNs: 0.1 }),
+      specPanelOpen: false,
+    },
+  })
+  try {
+    const actions = wrapper.get('.workbench-command-actions')
+    expect(actions.findAll(':scope > button').map((button) => button.text())).toEqual([
+      'Run Full Flow',
+      'Open Chip Viewer',
+    ])
+    expect(wrapper.get('.identity').text()).not.toContain('Flow complete')
+    await actions.get('.flow-run-start-button').trigger('click')
+    expect(wrapper.emitted('action')).toEqual([['run']])
+    await wrapper.setProps({ resumable: true, status: 'stopped' })
+    await actions.findAll(':scope > button')[1]!.trigger('click')
+    expect(wrapper.emitted('action')).toEqual([['run'], ['resume']])
+    expect(wrapper.get('.identity').text()).toContain('Run stopped')
+
+    const menu = actions.get('details')
+    expect(menu.findAll('button').map((button) => button.text())).toEqual([
+      'Resume (--resume)',
+      'Run Range',
+      'Fork',
+      'Compare vs Baseline',
+      'Edit Project Config',
+      'Preflight Check',
+      'Refresh',
+      'Reset Flow',
+      'Export Report',
+      'Spec & Notes',
+    ])
+    const [setup, power] = wrapper.findAll('.flow-kpi')
+    expect(setup!.text()).not.toContain('Δ')
+    expect(power!.text()).toContain('Δ +0.5')
+    await setup!.trigger('click')
+    expect(wrapper.emitted('navigate')).toEqual([['analysis', 'timing']])
+
+    const spec = wrapper.get('.workbench-spec-toggle')
+    expect(spec.text()).toBe('Spec 1/1')
+    expect(spec.classes()).toContain('wb-good')
+    expect(spec.attributes('aria-expanded')).toBe('false')
+    await spec.trigger('click')
+    expect(wrapper.emitted('toggleSpec')).toEqual([[]])
+  } finally {
+    wrapper.unmount()
   }
 })
 
@@ -96,13 +178,30 @@ it('shows live spec status, exposes completion actions, and hides the baseline a
       journey: buildWorkspaceJourney([{ id: 'sta', state: 'succeeded' }]),
       score: workbenchSpecScorecard({ minSetupWnsNs: 0 }, { setupWnsNs: 0.12 }),
       tail: '',
-      items: [],
       stoppable: false,
       viewerAvailable: true,
       canSetBaseline: true,
     },
   })
   try {
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    await wrapper.setProps({
+      operation: {
+        operationId: 'recent',
+        kind: 'flow',
+        origin: 'gui',
+        state: 'succeeded',
+        createdAt: 100,
+        updatedAt: 200,
+        currentStep: 'sta',
+        currentTool: '',
+        error: null,
+        result: null,
+        rerun: false,
+        step: '',
+        workspaceId: 'demo',
+      },
+    })
     expect(wrapper.text()).toContain('All 1/1 Spec Targets Passed')
     expect(wrapper.text()).toContain('Open Chip Viewer')
     expect(wrapper.text()).toContain('Go to Signoff')
@@ -114,9 +213,41 @@ it('shows live spec status, exposes completion actions, and hides the baseline a
       score: workbenchSpecScorecard({ maxDrcCount: 0 }, { drcCount: 2 }),
     })
     expect(wrapper.text()).toContain('Spec Gap: DRC violations -2')
-    expect(wrapper.get('.wb-primary').text()).toContain('Fix DRC')
+    expect(wrapper.get('.wb-primary').text()).toBe('Fix Gap')
     await wrapper.get('.wb-primary').trigger('click')
     expect(wrapper.emitted('fix-gap')).toEqual([['drc_inspect']])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('shows run progress, tail, and controls in one line before a stale warning', async () => {
+  const wrapper = mount(WorkspaceStatusBanners, {
+    props: {
+      journey: buildWorkspaceJourney([
+        { id: 'synthesis', state: 'succeeded' },
+        { id: 'sta', label: 'STA', state: 'running' },
+      ]),
+      tail: 'first line\nlast line\n',
+      stoppable: true,
+      viewerAvailable: false,
+      freshness: { message: 'Rerun the remaining steps.', detail: 'Outdated results' },
+    },
+  })
+  try {
+    const status = wrapper.get('[role="status"]')
+    expect(status.get('strong').text()).toMatch(/Running STA\s+· 1\/2/)
+    expect(status.get('progress').attributes()).toMatchObject({ value: '1', max: '2' })
+    expect(status.get('.workbench-banner-tail').text()).toBe('last line')
+    const [logs, stop] = status.findAll('button')
+    expect([logs!.text(), stop!.text()]).toEqual(['Logs', 'Stop'])
+    await logs!.trigger('click')
+    await stop!.trigger('click')
+    expect(wrapper.emitted('logs')).toEqual([[]])
+    expect(wrapper.emitted('stop')).toEqual([[]])
+    await wrapper.setProps({ journey: buildWorkspaceJourney([]) })
+    expect(wrapper.get('[role="status"]').text()).toBe('Rerun the remaining steps.')
+    expect(wrapper.get('[role="status"]').attributes('title')).toBe('Outdated results')
   } finally {
     wrapper.unmount()
   }

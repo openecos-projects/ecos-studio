@@ -7,12 +7,14 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type {
   DesignRuntimeEvent,
+  EccBackgroundOperationOutcome,
   FlowStepSummary,
   ProjectManifest,
   WorkspaceOverviewCore,
 } from '@ecos-studio/shared'
 import { resetSharedFlowLogWorkspaceState } from '@/composables/useBackendFlowLogs'
 import BackendLiveLogDock from '@/components/workbench/BackendLiveLogDock.vue'
+import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
 import type { DbTrendModel } from '@/components/flow-insights/flowInsightsData'
 import HomeView from './HomeView.vue'
 import { studioMetaApi } from '@/api/studioMeta'
@@ -30,7 +32,26 @@ const mutate = vi.fn()
 const readConstraint = vi.fn()
 const listSources = vi.fn()
 const readSource = vi.fn()
+const outcomes: EccBackgroundOperationOutcome[] = []
+const completedRun: EccBackgroundOperationOutcome = {
+  operationId: 'operation-demo',
+  workspaceHandle,
+  workspaceDirectory: workspacePath,
+  workspaceId: 'ws_0001',
+  kind: 'flow',
+  origin: 'gui',
+  state: 'succeeded',
+  createdAt: 100,
+  updatedAt: 200,
+  currentStep: 'sta',
+  currentTool: '',
+  error: null,
+  result: null,
+  rerun: false,
+  step: '',
+}
 const desktop = {
+  ecc: { runtime: { operationProjection: async () => ({ outcomes }) } },
   projectManagement: {
     discoverProject: async () => manifest.value,
     listProjectEntries: async () => [],
@@ -128,6 +149,7 @@ beforeEach(() => {
   resetSharedFlowLogWorkspaceState()
   vi.unstubAllGlobals()
   manifest.value = null
+  outcomes.length = 0
   currentProject.value = { path: workspacePath }
   running.value = false
   openProject.mockReset()
@@ -161,9 +183,8 @@ async function render(query = '?keep=1') {
       stubs: {
         WorkspaceWorkbench: { template: '<div><slot name="left" /></div>' },
         WorkspaceFlowDashboard: {
-          emits: ['toggle-log'],
-          template:
-            '<div><slot name="overview" /><button @click="$emit(\'toggle-log\')">Live Log</button></div>',
+          props: { minimalToolbar: Boolean },
+          template: '<div />',
         },
         Dialog: {
           props: ['visible', 'header'],
@@ -252,7 +273,7 @@ it('opens the live dock mid-run, appends one cursorless chunk and preserves load
     expect(wrapper.find('.backend-live-log-dock').exists()).toBe(false)
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Live Log')!
+      .find((button) => button.text() === 'Logs')!
       .trigger('click')
     await flushPromises()
     expect(wrapper.get('.backend-live-log-dock pre').text()).toBe('placement started')
@@ -404,6 +425,8 @@ it.each([
     })
     const { wrapper } = await render()
     try {
+      expect(wrapper.find('#workspace-spec-panel').exists()).toBe(false)
+      await wrapper.get('.workbench-spec-toggle').trigger('click')
       expect(wrapper.get('.spec-target').text()).toBe('Area ≤ 20000 µm²')
       expect(wrapper.get('.spec-dot').attributes('aria-label')).toBe(status)
       expect(wrapper.text()).toContain(`Die Area / Util${shownArea} / 40.0%`)
@@ -513,6 +536,16 @@ it('sets the passing workspace as the project baseline in one click', async () =
   })
   const { wrapper } = await render()
   try {
+    expect(wrapper.text()).not.toContain('Flow complete')
+    expect(wrapper.getComponent(WorkspaceFlowDashboard).props('minimalToolbar')).toBe(
+      true,
+    )
+    expect(wrapper.find('.workbench-command-actions button').text()).toBe('Run Full Flow')
+    expect(wrapper.findAll('.workbench-command-actions > button')).toHaveLength(1)
+
+    outcomes.push(completedRun)
+    emitStepEvent('flow.completed', 'sta')
+    await flushPromises()
     expect(wrapper.text()).toContain('All 1/1 Spec Targets Passed')
     const baseline = () =>
       wrapper.findAll('button').find((item) => item.text() === 'Set as QoR Baseline')
@@ -532,6 +565,7 @@ it('sets the passing workspace as the project baseline in one click', async () =
 
 it('jumps directly to Timing from a completed run with a setup spec gap', async () => {
   managedProject()
+  outcomes.push(completedRun)
   projectedSteps.value = [{ stepId: 'sta', name: 'STA', state: 'succeeded', order: 1 }]
   sta.value = { worstSetup: { wns: -0.2 }, corners: [] }
   vi.mocked(studioMetaApi.read).mockResolvedValue({
@@ -543,7 +577,7 @@ it('jumps directly to Timing from a completed run with a setup spec gap', async 
     expect(wrapper.text()).toContain('Spec Gap: Setup WNS -0.2 ns')
     await wrapper
       .findAll('button')
-      .find((item) => item.text() === 'Fix Timing')!
+      .find((item) => item.text() === 'Fix Gap')!
       .trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({
@@ -626,6 +660,16 @@ it('opens a failing spec criterion inline and compares the managed workspace wit
   })
   const { wrapper, router } = await render()
   try {
+    expect(wrapper.get('.workbench-spec-toggle').text()).toBe('Spec 0/1')
+    expect(wrapper.get('.workbench-spec-toggle').classes()).toContain('wb-warn')
+    const more = wrapper.get('details.workbench-more')
+    more.element.setAttribute('open', '')
+    await more
+      .findAll('button')
+      .find((button) => button.text() === 'Spec & Notes')!
+      .trigger('click')
+    expect(more.attributes('open')).toBeUndefined()
+    expect(wrapper.get('.workbench-spec-toggle').attributes('aria-expanded')).toBe('true')
     const spec = wrapper.get('.spec-summary')
     expect(spec.get('.spec-target').text()).toBe('Setup ≥ 0 ns')
     expect(spec.get('.spec-metric').text()).toContain('(-0.2 ns)')
@@ -649,7 +693,10 @@ it('opens a failing spec criterion inline and compares the managed workspace wit
       tab: 'analysis',
       analysisTab: 'timing',
     })
-    await wrapper
+    await wrapper.get('.workbench-spec-toggle').trigger('click')
+    expect(wrapper.find('#workspace-spec-panel').exists()).toBe(false)
+    more.element.setAttribute('open', '')
+    await more
       .findAll('button')
       .find((item) => item.text() === 'Compare vs Baseline')!
       .trigger('click')
@@ -681,6 +728,7 @@ it('persists a workspace pin through studio metadata', async () => {
   }))
   const { wrapper } = await render()
   try {
+    await wrapper.get('.workbench-spec-toggle').trigger('click')
     const pin = wrapper
       .findAll('button')
       .find((item) => item.text() === 'Pin & lock workspace')!
@@ -704,6 +752,7 @@ it('keeps workspace annotation edits in a draft until Save', async () => {
   }))
   const { wrapper } = await render()
   try {
+    await wrapper.get('.workbench-spec-toggle').trigger('click')
     const annotation = wrapper.get('.annotation-compact')
     const action = (label: string) =>
       annotation.findAll('button').find((button) => button.text() === label)!
@@ -729,6 +778,48 @@ it('keeps workspace annotation edits in a draft until Save', async () => {
     })
     expect(annotation.get('.annotation-preview').text()).toBe('Initial run')
     expect(annotation.find('textarea').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('saves spec targets from the on-demand panel', async () => {
+  managedProject()
+  vi.mocked(studioMetaApi.update).mockImplementation(async (_, patch) => ({
+    ...createEmptyStudioMeta(),
+    ...patch,
+  }))
+  const { wrapper } = await render()
+  try {
+    await wrapper.get('.workbench-spec-toggle').trigger('click')
+    await wrapper
+      .get('.spec-summary')
+      .findAll('button')
+      .find((button) => button.text() === 'Edit')!
+      .trigger('click')
+    const form = wrapper.get('#workspace-spec-panel .hub-form')
+    await form.get('input[type="number"]').setValue('125')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(studioMetaApi.update).toHaveBeenCalledWith(projectRoot, {
+      specTargets: { targetFrequencyMhz: 125 },
+    })
+    expect(wrapper.get('.workbench-spec-toggle').text()).toBe('Spec 0/1')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('offers Resume for a stopped workspace loaded from disk', async () => {
+  projectedSteps.value = [{ stepId: 'sta', name: 'STA', state: 'cancelled', order: 1 }]
+  const { wrapper } = await render()
+  try {
+    expect(
+      wrapper
+        .findAll('.workbench-command-actions > button')
+        .map((button) => button.text()),
+    ).toEqual(['Run Full Flow', 'Resume'])
+    expect(wrapper.get('[role="status"]').text()).toContain('Run stopped')
   } finally {
     wrapper.unmount()
   }
