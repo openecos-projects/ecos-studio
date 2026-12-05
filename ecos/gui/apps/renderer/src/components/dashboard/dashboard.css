@@ -27,33 +27,25 @@
   min-height: 30px;
   padding: 4px 10px;
   border: 1px solid var(--border-color);
-  border-radius: 5px;
-  background: var(--bg-secondary);
+  border-radius: 9px;
+  background: var(--glass-well);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 600;
+  transition:
+    background-color var(--glass-duration) var(--glass-spring),
+    border-color var(--glass-duration) var(--glass-spring);
 }
 
 .dashboard-button:enabled {
   cursor: pointer;
 }
-.dashboard-button:enabled:hover {
+.dashboard-button:not(.dashboard-button--primary):enabled:hover {
   border-color: var(--accent-color);
   background: var(--accent-soft);
 }
 .dashboard-button:disabled {
   opacity: 0.6;
-}
-
-.dashboard-button--primary,
-.dashboard-button--primary:enabled:hover {
-  border-color: var(--accent-color);
-  background: var(--accent-color);
-  color: var(--accent-text);
-}
-
-.dashboard-button--primary:enabled:hover {
-  box-shadow: var(--glow-accent);
 }
 
 .dashboard-chip {
@@ -63,8 +55,8 @@
   min-height: 21px;
   padding: 0 6px;
   border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  background: var(--bg-primary);
+  border-radius: 999px;
+  background: var(--glass-well);
   color: var(--text-secondary);
   font-size: 11px;
   white-space: nowrap;

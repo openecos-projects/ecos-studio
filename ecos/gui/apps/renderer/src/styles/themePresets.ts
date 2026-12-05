@@ -7,6 +7,12 @@ export type ThemePresetId =
   | 'quantum-indigo'
   | 'foundry-emerald'
   | 'amber-litho'
+  | 'rose-titanium'
+
+export const glassLevels = ['crystal', 'balanced', 'solid'] as const
+export const motionLevels = ['fluid', 'calm'] as const
+export type GlassLevel = (typeof glassLevels)[number]
+export type MotionLevel = (typeof motionLevels)[number]
 
 type ThemeMode = 'dark' | 'light'
 type PrimaryScale = Record<
@@ -21,6 +27,8 @@ interface Appearance {
   foreground: string
   muted: string
   accent: string
+  accentSecondary: string
+  aurora: readonly [string, string, string]
 }
 
 export interface ThemePresetDefinition {
@@ -31,9 +39,13 @@ export interface ThemePresetDefinition {
     darkBg: string
     darkSurface: string
     darkAccent: string
+    darkAccentSecondary: string
+    darkAurora: Appearance['aurora']
     lightBg: string
     lightSurface: string
     lightAccent: string
+    lightAccentSecondary: string
+    lightAurora: Appearance['aurora']
   }
 }
 
@@ -73,9 +85,9 @@ function monacoColors({
 
 const terminalAnsi = {
   dark: {
-    black: '#111827',
+    black: '#17171B',
     blue: '#60A5FA',
-    brightBlack: '#94A3B8',
+    brightBlack: '#9C9CA7',
     brightBlue: '#93C5FD',
     brightCyan: '#67E8F9',
     brightGreen: '#6EE7B7',
@@ -87,13 +99,13 @@ const terminalAnsi = {
     green: '#34D399',
     magenta: '#D8A0F0',
     red: '#FB7185',
-    white: '#E2E8F0',
+    white: '#E9E9EF',
     yellow: '#FBBF24',
   },
   light: {
-    black: '#111827',
+    black: '#17171B',
     blue: '#2563EB',
-    brightBlack: '#64748B',
+    brightBlack: '#666670',
     brightBlue: '#1D4ED8',
     brightCyan: '#0E7490',
     brightGreen: '#047857',
@@ -140,9 +152,13 @@ function defineThemePreset(
       darkBg: dark.background,
       darkSurface: dark.surface,
       darkAccent: dark.accent,
+      darkAccentSecondary: dark.accentSecondary,
+      darkAurora: dark.aurora,
       lightBg: light.background,
       lightSurface: light.surface,
       lightAccent: light.accent,
+      lightAccentSecondary: light.accentSecondary,
+      lightAurora: light.aurora,
     },
   }
 }
@@ -158,57 +174,65 @@ export const THEME_PRESETS = {
       400: '#38bdf8',
       500: '#0ea5e9',
       600: '#0284c7',
-      700: '#0369a1',
-      800: '#075985',
+      700: '#036499',
+      800: '#07547d',
       900: '#0c4a6e',
       950: '#082f49',
     },
     {
-      background: '#070B14',
-      surface: '#0F172A',
-      hover: '#1D2A42',
-      foreground: '#F1F5F9',
-      muted: '#94A3B8',
+      background: '#05070B',
+      surface: '#111218',
+      hover: '#232530',
+      foreground: '#F5F4FA',
+      muted: '#C9C7D2',
       accent: '#38BDF8',
+      accentSecondary: '#818CF8',
+      aurora: ['#007EFF', '#583BEB', '#00BFAF'],
     },
     {
-      background: '#F4F7FB',
+      background: '#F4F6FB',
       surface: '#FFFFFF',
-      hover: '#E6EEF8',
-      foreground: '#0F172A',
-      muted: '#475569',
+      hover: '#E4E8F4',
+      foreground: '#1B1924',
+      muted: '#484451',
       accent: '#0284C7',
+      accentSecondary: '#4F46E5',
+      aurora: ['#A5D1FF', '#BCB5FA', '#9FE8D9'],
     },
   ),
   'quantum-indigo': defineThemePreset(
     {
-      50: '#eef2ff',
-      100: '#e0e7ff',
-      200: '#c7d2fe',
-      300: '#a5b4fc',
-      400: '#818cf8',
-      500: '#6366f1',
-      600: '#4f46e5',
-      700: '#4338ca',
-      800: '#3730a3',
-      900: '#312e81',
-      950: '#1e1b4b',
+      50: '#f5f3ff',
+      100: '#ede9fe',
+      200: '#ddd6fe',
+      300: '#c4b5fd',
+      400: '#a78bfa',
+      500: '#8b5cf6',
+      600: '#7c3aed',
+      700: '#6d28d9',
+      800: '#5b21b6',
+      900: '#4c1d95',
+      950: '#2e1065',
     },
     {
-      background: '#090916',
-      surface: '#13152B',
-      hover: '#23274B',
-      foreground: '#F3F4FA',
-      muted: '#A1A6C7',
-      accent: '#818CF8',
+      background: '#07060D',
+      surface: '#14111B',
+      hover: '#282132',
+      foreground: '#F5F4FA',
+      muted: '#C9C7D2',
+      accent: '#8B5CF6',
+      accentSecondary: '#EC4899',
+      aurora: ['#7035FD', '#DC277E', '#23CBE5'],
     },
     {
-      background: '#F5F6FC',
+      background: '#F6F4FC',
       surface: '#FFFFFF',
-      hover: '#E8EBF9',
-      foreground: '#11132A',
-      muted: '#4B4F72',
-      accent: '#4F46E5',
+      hover: '#EBE4F4',
+      foreground: '#1B1924',
+      muted: '#484451',
+      accent: '#6D28D9',
+      accentSecondary: '#C026D3',
+      aurora: ['#C5AAFA', '#F2AFDF', '#AEDEF9'],
     },
   ),
   'foundry-emerald': defineThemePreset(
@@ -220,26 +244,30 @@ export const THEME_PRESETS = {
       400: '#34d399',
       500: '#10b981',
       600: '#059669',
-      700: '#047857',
+      700: '#047454',
       800: '#065f46',
       900: '#064e3b',
       950: '#022c22',
     },
     {
-      background: '#061110',
-      surface: '#0E2220',
-      hover: '#1B3B37',
-      foreground: '#ECFDF5',
-      muted: '#8EB8AF',
+      background: '#050A09',
+      surface: '#101917',
+      hover: '#202D2A',
+      foreground: '#F5F4FA',
+      muted: '#C9C7D2',
       accent: '#10B981',
+      accentSecondary: '#06B6D4',
+      aurora: ['#00BD82', '#02B1D7', '#63CE8F'],
     },
     {
-      background: '#F3F8F7',
+      background: '#F2F8F6',
       surface: '#FFFFFF',
-      hover: '#E3F0ED',
-      foreground: '#0B1F1C',
-      muted: '#3E5C56',
+      hover: '#DFEFEA',
+      foreground: '#1B1924',
+      muted: '#484451',
       accent: '#059669',
+      accentSecondary: '#0891B2',
+      aurora: ['#A0DEC5', '#9DDDEB', '#C3E5B7'],
     },
   ),
   'amber-litho': defineThemePreset(
@@ -251,26 +279,65 @@ export const THEME_PRESETS = {
       400: '#fbbf24',
       500: '#f59e0b',
       600: '#d97706',
-      700: '#b45309',
-      800: '#92400e',
-      900: '#78350f',
+      700: '#9c4d06',
+      800: '#873907',
+      900: '#733008',
       950: '#451a03',
     },
     {
-      background: '#0D0B0A',
-      surface: '#1B1714',
-      hover: '#302822',
-      foreground: '#FAF5EE',
-      muted: '#B8ABA0',
+      background: '#0A0807',
+      surface: '#1B1512',
+      hover: '#2D241E',
+      foreground: '#F5F4FA',
+      muted: '#C9C7D2',
       accent: '#F59E0B',
+      accentSecondary: '#F97316',
+      aurora: ['#F0A31A', '#CF521B', '#F7CD82'],
     },
     {
-      background: '#F8F6F2',
+      background: '#FAF7F2',
       surface: '#FFFFFF',
-      hover: '#ECE7DE',
-      foreground: '#1C1917',
-      muted: '#57534E',
+      hover: '#F2E7D9',
+      foreground: '#1B1924',
+      muted: '#484451',
       accent: '#D97706',
+      accentSecondary: '#EA580C',
+      aurora: ['#F4D497', '#F8BBA1', '#F9E8BC'],
+    },
+  ),
+  'rose-titanium': defineThemePreset(
+    {
+      50: '#fff1f2',
+      100: '#ffe4e6',
+      200: '#fecdd3',
+      300: '#fda4af',
+      400: '#fb7185',
+      500: '#f43f5e',
+      600: '#e11d48',
+      700: '#be123c',
+      800: '#9f1239',
+      900: '#881337',
+      950: '#4c0519',
+    },
+    {
+      background: '#080608',
+      surface: '#1B1117',
+      hover: '#312129',
+      foreground: '#F5F4FA',
+      muted: '#C9C7D2',
+      accent: '#F43F5E',
+      accentSecondary: '#FB7185',
+      aurora: ['#D72351', '#F15E78', '#8D38E7'],
+    },
+    {
+      background: '#FBF5F7',
+      surface: '#FFFFFF',
+      hover: '#F2E4ED',
+      foreground: '#1B1924',
+      muted: '#484451',
+      accent: '#E11D48',
+      accentSecondary: '#9333EA',
+      aurora: ['#F8B6C8', '#F9CEDA', '#D1B4F5'],
     },
   ),
 } satisfies Record<ThemePresetId, ThemePresetDefinition>

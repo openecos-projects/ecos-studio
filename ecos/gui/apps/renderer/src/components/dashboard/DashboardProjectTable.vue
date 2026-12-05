@@ -165,7 +165,7 @@ const rows = computed(() =>
 .project-table {
   min-width: 0;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: 14px;
 }
 .project-table h2 {
   font-size: 14px;

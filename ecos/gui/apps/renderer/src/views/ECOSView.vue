@@ -68,10 +68,10 @@ function navigate(path: string): void {
 
 <template>
   <main class="studio-dashboard h-full overflow-y-auto">
-    <div class="mx-auto grid w-full max-w-6xl gap-4 px-4 py-5 sm:px-7">
+    <div class="mx-auto grid w-full max-w-6xl gap-5 px-4 py-5 sm:px-7 sm:py-7">
       <header class="dashboard-heading-row">
         <h1 class="flex items-center gap-2 text-lg font-semibold tracking-tight">
-          <i class="ri-cpu-line text-(--accent-color)" aria-hidden="true" />ECOS Studio
+          <i class="ri-cpu-line text-(--accent-ink)" aria-hidden="true" />ECOS Studio
         </h1>
         <span v-if="!resume" class="text-sm text-(--text-secondary)">
           {{ t('shellDashboard') }}

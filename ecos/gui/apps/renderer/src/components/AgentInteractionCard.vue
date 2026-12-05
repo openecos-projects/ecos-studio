@@ -469,7 +469,7 @@ function submitText(): void {
   justify-content: center;
   border: 0;
   border-radius: 0.375rem;
-  background: var(--accent-color);
+  background: var(--accent-solid);
   color: var(--accent-text);
   cursor: pointer;
 }

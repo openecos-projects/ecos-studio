@@ -1,5 +1,5 @@
 <template>
-  <div class="relative isolate flex h-full flex-col overflow-hidden bg-(--bg-primary)">
+  <div class="relative isolate flex h-full flex-col overflow-hidden">
     <div
       class="welcome-grid wafer-grid-surface pointer-events-none absolute inset-0 -z-10"
       aria-hidden="true"

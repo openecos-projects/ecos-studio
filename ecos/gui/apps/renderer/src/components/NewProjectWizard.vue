@@ -138,7 +138,7 @@
                       class="rounded-md px-4 py-2 text-sm font-semibold transition-colors duration-200"
                       :class="
                         projectContext.mode === 'select'
-                          ? 'bg-(--accent-color) text-(--accent-text)'
+                          ? 'bg-(--accent-solid) text-(--accent-text)'
                           : 'text-(--text-secondary) hover:text-(--text-primary)'
                       "
                       @click="setProjectMode('select')"
@@ -150,7 +150,7 @@
                       class="rounded-md px-4 py-2 text-sm font-semibold transition-colors duration-200"
                       :class="
                         projectContext.mode === 'create'
-                          ? 'bg-(--accent-color) text-(--accent-text)'
+                          ? 'bg-(--accent-solid) text-(--accent-text)'
                           : 'text-(--text-secondary) hover:text-(--text-primary)'
                       "
                       @click="setProjectMode('create')"
@@ -653,7 +653,7 @@
                           class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors duration-200"
                           :class="
                             dieAreaMode === 'width_height'
-                              ? 'bg-(--accent-color) text-(--accent-text)'
+                              ? 'bg-(--accent-solid) text-(--accent-text)'
                               : 'text-(--text-secondary) hover:text-(--text-primary)'
                           "
                           @click="dieAreaMode = 'width_height'"
@@ -665,7 +665,7 @@
                           class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors duration-200"
                           :class="
                             dieAreaMode === 'utilization_margin'
-                              ? 'bg-(--accent-color) text-(--accent-text)'
+                              ? 'bg-(--accent-solid) text-(--accent-text)'
                               : 'text-(--text-secondary) hover:text-(--text-primary)'
                           "
                           @click="dieAreaMode = 'utilization_margin'"
@@ -1000,7 +1000,7 @@
                       </h4>
                       <button
                         type="button"
-                        class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
+                        class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-solid) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
                         @click="handleImportPdk"
                       >
                         <i class="ri-folder-add-line"></i>
@@ -1200,7 +1200,7 @@
                           class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
                           :class="
                             pdkConfigMode === 'default'
-                              ? 'border-(--accent-color) bg-(--accent-color) text-(--accent-text)'
+                              ? 'border-(--accent-color) bg-(--accent-solid) text-(--accent-text)'
                               : 'border-(--border-color) text-(--text-secondary)'
                           "
                         >
@@ -1233,7 +1233,7 @@
                           class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
                           :class="
                             pdkConfigMode === 'manual'
-                              ? 'border-(--accent-color) bg-(--accent-color) text-(--accent-text)'
+                              ? 'border-(--accent-color) bg-(--accent-solid) text-(--accent-text)'
                               : 'border-(--border-color) text-(--text-secondary)'
                           "
                         >
@@ -1325,7 +1325,7 @@
                               class="shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold"
                               :class="
                                 activePdkWizardStep === item.key
-                                  ? 'bg-(--accent-color) text-(--accent-text)'
+                                  ? 'bg-(--accent-solid) text-(--accent-text)'
                                   : 'bg-(--bg-secondary)/60 text-(--text-secondary)'
                               "
                             >
@@ -1555,7 +1555,7 @@
                           />
                           <button
                             type="button"
-                            class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
+                            class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--accent-solid) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
                             @click="importDesignInput(activeDesignInputType)"
                           >
                             <i class="ri-upload-2-line"></i>
@@ -1692,7 +1692,7 @@
                   currentStep === 2 && topModuleReturnToDesignFiles && startsFromSynthesis
                 "
                 type="button"
-                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
+                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-solid) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90"
                 @click="jumpToStep(1)"
               >
                 {{ t('returnToRtl') }}
@@ -1701,7 +1701,7 @@
               <button
                 v-else-if="currentStep < steps.length"
                 type="button"
-                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-solid) px-5 py-2.5 text-sm font-semibold text-(--accent-text) transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 :disabled="!canProceed"
                 :title="currentStep === 2 && !canProceed ? pdkBlockedReason : undefined"
                 data-testid="workspace-wizard-continue"
@@ -1713,7 +1713,7 @@
               <button
                 v-else-if="currentStep === steps.length"
                 type="button"
-                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-color) px-5 py-2.5 text-sm font-bold text-(--accent-text) transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-(--accent-solid) px-5 py-2.5 text-sm font-bold text-(--accent-text) transition-opacity duration-200 hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 :disabled="!canProceed || isCreating || createBlocked"
                 :title="createBlocked ? t('eccReportedProblems') : undefined"
                 data-testid="workspace-wizard-create"

@@ -20,9 +20,9 @@
         class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border text-sm font-bold"
         :class="[
           currentStep > step.id
-            ? 'border-(--accent-color) bg-(--accent-color) text-(--accent-text)'
+            ? 'border-(--accent-color) bg-(--accent-solid) text-(--accent-text)'
             : currentStep === step.id
-              ? 'border-(--accent-color) bg-(--accent-color) text-(--accent-text)'
+              ? 'border-(--accent-color) bg-(--accent-solid) text-(--accent-text)'
               : 'border-(--border-color) bg-(--bg-secondary)/55',
         ]"
       >

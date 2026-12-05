@@ -69,7 +69,7 @@ const emit = defineEmits<{
 }
 
 .macro-placement-open-action.is-primary {
-  background: var(--accent-color);
+  background: var(--accent-solid);
   border-color: var(--accent-color);
   color: var(--accent-text);
 }

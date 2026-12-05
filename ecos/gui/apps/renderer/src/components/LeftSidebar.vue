@@ -1,6 +1,6 @@
 <template>
   <nav
-    class="flex h-full w-[64px] shrink-0 flex-col overflow-y-auto border-r border-(--border-color) bg-(--bg-sidebar) py-3"
+    class="glass-chrome flex h-full w-[64px] shrink-0 flex-col overflow-y-auto border-r border-(--glass-border) py-3"
     :aria-label="w('workspace')"
   >
     <router-link

@@ -7,7 +7,7 @@
       @cancel.prevent="emit('close')"
       @click.self="emit('close')"
     >
-      <aside v-if="open" class="storage-drawer glass-popover">
+      <aside v-if="open" class="storage-drawer glass-popover glass-drawer">
         <header class="drawer-header">
           <h2>{{ copy.title }}</h2>
           <button
@@ -263,7 +263,7 @@ watch(
 }
 
 .storage-dialog::backdrop {
-  background: rgb(7 11 20 / 45%);
+  background: color-mix(in srgb, var(--bg-void) 45%, transparent);
 }
 
 .storage-drawer {
@@ -272,23 +272,7 @@ watch(
   height: 100%;
   width: min(540px, 100%);
   margin-left: auto;
-  border-left: 1px solid var(--border-subtle);
-  animation: storage-enter 180ms ease-out both;
-}
-
-@keyframes storage-enter {
-  from {
-    transform: translateX(100%);
-  }
-  to {
-    transform: translateX(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .storage-drawer {
-    animation: none;
-  }
+  border-radius: 16px 0 0 16px;
 }
 
 .drawer-header,

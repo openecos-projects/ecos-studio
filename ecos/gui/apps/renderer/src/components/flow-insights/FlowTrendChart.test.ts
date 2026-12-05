@@ -36,22 +36,26 @@ it('repaints trends with the active accent after preset and mode changes', async
     await flushPromises()
     expect(chart.setOption).toHaveBeenCalled()
     const samples = [
-      ['quantum-indigo', '#818cf8'],
-      ['foundry-emerald', '#34d399'],
-      ['amber-litho', '#fbbf24'],
-      ['silicon-obsidian', '#38bdf8'],
+      ['quantum-indigo', '#8b5cf6', '#6d28d9'],
+      ['foundry-emerald', '#10b981', '#059669'],
+      ['amber-litho', '#f59e0b', '#d97706'],
+      ['rose-titanium', '#f43f5e', '#e11d48'],
+      ['silicon-obsidian', '#38bdf8', '#0284c7'],
     ] as const
-    for (const [preset, color] of samples) {
-      wrapper.element.style.setProperty('--accent-color', color)
+    for (const [preset, dark, light] of samples) {
+      wrapper.element.style.setProperty('--accent-color', dark)
       chart.setOption.mockClear()
       theme.themePreset = preset
+      theme.themeName = 'dark'
       await flushPromises()
-      expect(JSON.stringify(chart.setOption.mock.lastCall)).toContain(color)
+      expect(JSON.stringify(chart.setOption.mock.lastCall)).toContain(dark)
+
+      wrapper.element.style.setProperty('--accent-color', light)
+      chart.setOption.mockClear()
+      theme.themeName = 'light'
+      await flushPromises()
+      expect(JSON.stringify(chart.setOption.mock.lastCall)).toContain(light)
     }
-    wrapper.element.style.removeProperty('--accent-color')
-    theme.themeName = 'light'
-    await flushPromises()
-    expect(JSON.stringify(chart.setOption.mock.lastCall)).toContain('#0284c7')
   } finally {
     wrapper.unmount()
   }

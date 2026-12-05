@@ -49,7 +49,7 @@ describe('createMainWindow', () => {
         frame: false,
         hasShadow: process.platform !== 'linux',
         transparent: false,
-        backgroundColor: '#070B14',
+        backgroundColor: '#05070B',
       }),
     )
     expect(windowDouble.maximize).toHaveBeenCalledTimes(1)

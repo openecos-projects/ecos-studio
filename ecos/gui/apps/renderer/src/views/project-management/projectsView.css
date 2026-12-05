@@ -1,7 +1,6 @@
 .resource-manager-view {
-  --project-manager-bg: color-mix(in srgb, var(--bg-secondary) 92%, var(--bg-primary));
-  --project-list-bg: color-mix(in srgb, var(--bg-secondary) 82%, var(--bg-primary));
-  --project-tree-bg: color-mix(in srgb, var(--bg-secondary) 70%, var(--bg-primary));
+  --project-list-bg: var(--glass-card);
+  --project-tree-bg: var(--glass-chrome);
   --success-bg: color-mix(in srgb, var(--success-color) 14%, transparent);
   --info-color: var(--accent-color);
   --info-bg: color-mix(in srgb, var(--info-color) 14%, transparent);
@@ -14,7 +13,7 @@
   height: 100%;
   overflow: hidden;
   color: var(--text-primary);
-  background: var(--project-manager-bg);
+  background: transparent;
   isolation: isolate;
 }
 
@@ -25,7 +24,7 @@
   width: 100%;
   height: 100%;
   min-width: 0;
-  background: var(--bg-primary);
+  background: transparent;
 }
 
 .manager-close {
@@ -411,9 +410,9 @@
   gap: 5px;
   padding: 0 8px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: 9px;
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+  background: var(--glass-well);
   cursor: pointer;
   font-size: 11px;
   font-weight: 750;
@@ -421,12 +420,6 @@
 
 .project-toolbar-action i {
   font-size: 14px;
-}
-
-.project-toolbar-action.primary {
-  border-color: var(--accent-color);
-  color: var(--accent-text);
-  background: var(--accent-color);
 }
 
 .project-toolbar-action:hover,
@@ -1309,12 +1302,6 @@
   font-weight: 750;
 }
 
-.primary-button {
-  border: 1px solid color-mix(in srgb, var(--accent-color) 70%, transparent);
-  color: white;
-  background: var(--accent-color);
-}
-
 .primary-button.full {
   width: 100%;
   margin-top: 12px;
@@ -1429,21 +1416,10 @@
   font-weight: 750;
 }
 
-.empty-state-action:hover {
+.empty-state-action:not(.primary):hover {
   color: var(--text-primary);
   border-color: color-mix(in srgb, var(--accent-color) 42%, transparent);
   background: color-mix(in srgb, var(--accent-color) 8%, var(--bg-primary));
-}
-
-.empty-state-action.primary {
-  color: #fff;
-  border-color: color-mix(in srgb, var(--accent-color) 70%, transparent);
-  background: var(--accent-color);
-}
-
-.empty-state-action.primary:hover {
-  color: #fff;
-  background: color-mix(in srgb, var(--accent-color) 88%, var(--text-primary));
 }
 
 .project-modal-scrim {

@@ -1,0 +1,322 @@
+:root {
+  --aurora-opacity: 0.78;
+  --glass-chrome: color-mix(in srgb, var(--bg-secondary) 67%, transparent);
+  --glass-card: color-mix(in srgb, var(--bg-secondary) 56%, transparent);
+  --glass-popover: color-mix(in srgb, var(--bg-secondary) 84%, transparent);
+  --glass-well: color-mix(in srgb, var(--bg-tertiary) 57%, transparent);
+  --glass-border: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --specular-top: rgb(255 255 255 / 88%);
+  --glass-blur-chrome: blur(26px) saturate(175%);
+  --glass-blur-card: blur(20px) saturate(165%);
+  --glass-blur-popover: blur(32px) saturate(150%);
+  --glass-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --glass-duration: 180ms;
+  --glass-lift: -2px;
+  --ambient-animation: aurora-orbit;
+  --live-animation: beacon-ring;
+  --flow-animation: flow-halo;
+  --edge-animation: edge-shimmer;
+  --popover-animation: glass-entrance;
+  --drawer-animation: glass-drawer-entrance;
+  --spot-color: color-mix(in srgb, var(--aurora-2) 31%, transparent);
+  --cta-1: color-mix(in srgb, var(--accent-color) 66%, black);
+  --cta-2: color-mix(in srgb, var(--accent-secondary) 66%, black);
+  --accent-solid: var(--cta-1);
+  --cta-gradient: linear-gradient(135deg in srgb, var(--cta-1), var(--cta-2));
+  --cta-sheen: linear-gradient(
+    110deg,
+    transparent 35%,
+    rgb(255 255 255 / 10%) 50%,
+    transparent 65%
+  );
+  --cta-bloom: 0 5px 18px rgba(var(--accent-rgb), 0.28);
+  --capsule-shadow:
+    inset 0 1px var(--specular-top), 0 2px 4px rgb(0 0 0 / 12%),
+    0 3px 10px rgba(var(--accent-rgb), 0.2);
+}
+
+:root.dark {
+  --aurora-opacity: 0.46;
+  --glass-chrome: color-mix(in srgb, var(--bg-secondary) 64%, transparent);
+  --glass-card: color-mix(in srgb, var(--bg-secondary) 48%, transparent);
+  --glass-popover: color-mix(in srgb, var(--bg-secondary) 87%, transparent);
+  --glass-well: color-mix(in srgb, var(--bg-primary) 54%, transparent);
+  --specular-top: rgb(255 255 255 / 16%);
+  --spot-color: color-mix(in srgb, var(--accent-color) 19%, transparent);
+  --cta-1: color-mix(in srgb, var(--accent-color) 90%, white);
+  --cta-2: color-mix(in srgb, var(--accent-secondary) 90%, white);
+}
+
+/* Keep small labels legible where bright aurora centers reach exposed surfaces. */
+:root:not([data-glass-level='balanced'], [data-glass-level='solid']) {
+  --text-secondary: #403c49;
+}
+
+:root.dark:not([data-glass-level='balanced'], [data-glass-level='solid']) {
+  --aurora-core-opacity: 90%;
+  --wafer-grid-color: rgb(248 246 255 / 2%);
+  --text-secondary: #e8e5ef;
+  --accent-ink: color-mix(in srgb, var(--accent-color) 20%, white);
+}
+
+:root[data-glass-level='balanced'] {
+  --aurora-opacity: 0.17;
+  --glass-chrome: color-mix(in srgb, var(--bg-secondary) 85%, transparent);
+  --glass-card: color-mix(in srgb, var(--bg-secondary) 81%, transparent);
+  --glass-popover: color-mix(in srgb, var(--bg-secondary) 94%, transparent);
+  --glass-well: color-mix(in srgb, var(--bg-primary) 83%, var(--bg-tertiary));
+  --glass-blur-chrome: blur(14px) saturate(118%);
+  --glass-blur-card: blur(9px);
+  --glass-blur-popover: blur(20px) saturate(125%);
+}
+
+:root[data-glass-level='solid'] {
+  --aurora-opacity: 0;
+  --glass-chrome: var(--bg-sidebar);
+  --glass-card: var(--bg-secondary);
+  --glass-popover: var(--bg-elevated);
+  --glass-well: var(--bg-primary);
+  --glass-blur-chrome: none;
+  --glass-blur-card: none;
+  --glass-blur-popover: none;
+}
+
+:root[data-glass-level='solid'] .ambient-backdrop {
+  display: none;
+}
+
+:root[data-motion-level='calm'] {
+  --glass-duration: 0ms;
+  --glass-lift: 0px;
+  --ambient-animation: none;
+  --live-animation: none;
+  --flow-animation: none;
+  --edge-animation: none;
+  --popover-animation: none;
+  --drawer-animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --glass-duration: 0ms;
+    --glass-lift: 0px;
+    --ambient-animation: none;
+    --live-animation: none;
+    --flow-animation: none;
+    --edge-animation: none;
+    --popover-animation: none;
+    --drawer-animation: none;
+  }
+}
+
+:root {
+  --glass-bg: var(--glass-popover);
+}
+
+:root:not([data-motion-level='calm']) .ambient-orb {
+  animation: var(--ambient-animation) var(--orbit-duration) var(--glass-spring)
+    var(--orbit-delay) infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion-level='calm']) .ambient-orb {
+    will-change: transform;
+  }
+}
+
+@keyframes aurora-orbit {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  30% {
+    transform: translate3d(var(--orbit-x), var(--orbit-y), 0) scale(1.14);
+  }
+  65% {
+    transform: translate3d(calc(var(--orbit-x) * -0.28), var(--orbit-y), 0) scale(0.92);
+  }
+}
+
+.glass-chrome {
+  background: var(--glass-chrome);
+  backdrop-filter: var(--glass-blur-chrome);
+  box-shadow: inset 0 1px var(--specular-top);
+}
+
+:where(
+  .tech-card,
+  .hub-card,
+  .wb-card,
+  .flow-kpi,
+  .flow-step-card,
+  .dashboard-card,
+  .theme-preset-card
+) {
+  --card-material: var(--glass-card);
+  --card-rim: var(--glass-border);
+  border: 1px solid var(--card-rim);
+  border-radius: 14px;
+  color: var(--text-primary);
+  background-color: var(--card-material);
+  backdrop-filter: var(--glass-blur-card);
+  box-shadow:
+    inset 0 1px var(--specular-top),
+    var(--shadow-card);
+  transition:
+    border-color var(--glass-duration) var(--glass-spring),
+    box-shadow var(--glass-duration) var(--glass-spring),
+    transform var(--glass-duration) var(--glass-spring);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion-level='calm']) [data-spot-active]:hover {
+    background-image:
+      radial-gradient(
+        300px circle at var(--spot-x) var(--spot-y),
+        var(--spot-color),
+        transparent 78%
+      ),
+      var(--card-pattern, linear-gradient(transparent, transparent));
+    border-color: color-mix(in srgb, var(--accent-color) 34%, var(--card-rim));
+  }
+}
+
+.glass-popover,
+.p-dialog {
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  color: var(--text-primary);
+  background-color: var(--glass-popover);
+  backdrop-filter: var(--glass-blur-popover);
+  box-shadow:
+    inset 0 1px var(--specular-top),
+    var(--shadow-popover);
+}
+
+.p-dialog {
+  --p-dialog-background: var(--glass-popover);
+  --p-dialog-border-color: var(--glass-border);
+  --p-dialog-color: var(--text-primary);
+  --p-dialog-shadow: var(--shadow-popover);
+}
+
+.p-dialog-enter-active,
+.p-dialog-leave-active {
+  transition-duration: var(--glass-duration);
+  transition-timing-function: var(--glass-spring);
+}
+
+.glass-popover:not(.dropdown-menu, .quick-dropdown-menu) {
+  animation: var(--popover-animation) 240ms var(--glass-spring);
+}
+
+.glass-popover.glass-drawer {
+  animation-name: var(--drawer-animation);
+}
+
+@keyframes glass-entrance {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes glass-drawer-entrance {
+  from {
+    opacity: 0;
+    transform: translateX(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.glass-segments {
+  gap: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--glass-well);
+  backdrop-filter: var(--glass-blur-card);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 11%);
+}
+
+.glass-segments > button {
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-secondary);
+  transition:
+    color var(--glass-duration) var(--glass-spring),
+    background-color var(--glass-duration) var(--glass-spring),
+    box-shadow var(--glass-duration) var(--glass-spring);
+}
+
+.glass-segments > button:not(:disabled):hover,
+.glass-segments > button:is([aria-pressed='true'], [aria-current='page'], .selected) {
+  color: var(--text-primary);
+  background: var(--glass-card);
+}
+
+.glass-segments > button:is([aria-pressed='true'], [aria-current='page'], .selected) {
+  box-shadow: var(--capsule-shadow);
+}
+
+:is(
+  .wb-button.wb-primary,
+  .dashboard-button.dashboard-button--primary,
+  .resource-manager-view
+    :is(.project-toolbar-action.primary, .empty-state-action.primary, .primary-button)
+) {
+  border-color: transparent;
+  border-radius: 9px;
+  background:
+    var(--cta-sheen) 100% 0 / 300% 100% no-repeat,
+    var(--cta-gradient);
+  color: var(--accent-text);
+  box-shadow:
+    inset 0 1px rgb(255 255 255 / 27%),
+    var(--cta-bloom);
+  transition:
+    transform var(--glass-duration) var(--glass-spring),
+    box-shadow var(--glass-duration) var(--glass-spring),
+    background-position calc(var(--glass-duration) * 2.5) var(--glass-spring);
+}
+
+:is(
+  .wb-button.wb-primary,
+  .dashboard-button.dashboard-button--primary,
+  .resource-manager-view
+    :is(.project-toolbar-action.primary, .empty-state-action.primary, .primary-button)
+):enabled:hover {
+  background-position: 0% 0;
+  transform: translateY(var(--glass-lift));
+  box-shadow:
+    inset 0 1px rgb(255 255 255 / 32%),
+    0 7px 22px rgba(var(--accent-rgb), 0.4);
+}
+
+:is(
+  .wb-button.wb-primary,
+  .dashboard-button.dashboard-button--primary,
+  .resource-manager-view
+    :is(.project-toolbar-action.primary, .empty-state-action.primary, .primary-button)
+):enabled:active {
+  transform: translateY(0);
+  box-shadow: inset 0 1px 4px rgb(0 0 0 / 17%);
+}
+
+:is(
+  .wb-button.wb-primary,
+  .dashboard-button.dashboard-button--primary,
+  .resource-manager-view
+    :is(.project-toolbar-action.primary, .empty-state-action.primary, .primary-button)
+):focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}

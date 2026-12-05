@@ -61,7 +61,7 @@ const cards = [
 
 .quick-start-card {
   min-width: 0;
-  border-radius: 8px;
+  border-radius: 14px;
 }
 .quick-start-card:hover {
   border-color: var(--border-strong);
@@ -85,7 +85,7 @@ const cards = [
   height: 33px;
   border-radius: 6px;
   background: var(--accent-soft);
-  color: var(--accent-color);
+  color: var(--accent-ink);
   font-size: 17px;
 }
 
@@ -113,7 +113,7 @@ const cards = [
   align-items: center;
   gap: 5px;
   margin: -4px 12px 9px 55px;
-  color: var(--accent-color);
+  color: var(--accent-ink);
   cursor: pointer;
   font-size: 11px;
 }

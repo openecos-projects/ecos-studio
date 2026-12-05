@@ -3404,13 +3404,13 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 .send-btn-active {
   color: var(--accent-text);
-  background: var(--accent-color);
+  background: var(--accent-solid);
   cursor: pointer;
 }
 
 .send-btn-active:hover {
   color: var(--accent-text);
-  background: color-mix(in srgb, var(--accent-color) 88%, var(--text-primary));
+  background: color-mix(in srgb, var(--accent-solid) 88%, var(--text-primary));
 }
 
 .send-btn-active:active {
@@ -3459,7 +3459,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 .agent-close-dialog__actions button.is-primary {
   border-color: var(--accent-color);
-  background: var(--accent-color);
+  background: var(--accent-solid);
   color: var(--accent-text);
 }
 

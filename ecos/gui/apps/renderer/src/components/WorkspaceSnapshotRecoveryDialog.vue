@@ -189,7 +189,7 @@ async function rebuild(): Promise<void> {
 
 .snapshot-recovery-primary {
   border: 1px solid var(--accent-color);
-  background: var(--accent-color);
+  background: var(--accent-solid);
   color: var(--accent-text);
 }
 

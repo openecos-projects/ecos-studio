@@ -95,7 +95,7 @@ async function copy() {
 <template>
   <aside
     ref="root"
-    class="drawer glass-popover wb-stack wb-card"
+    class="drawer glass-popover glass-drawer wb-stack wb-card"
     tabindex="-1"
     :aria-label="step.label"
     @keydown="keys"
@@ -177,7 +177,7 @@ async function copy() {
 .drawer {
   height: 100%;
   overflow: auto;
-  border-inline-start: 1px solid var(--border-strong);
+  border-inline-start-color: var(--glass-border);
 }
 .drawer header {
   padding-block-end: 8px;
