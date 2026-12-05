@@ -11,6 +11,9 @@ import ClockOverrideDialog from './ClockOverrideDialog.vue'
 import WorkspaceWorkbenchHeader from './WorkspaceWorkbenchHeader.vue'
 import WorkspaceStatusBanners from './WorkspaceStatusBanners.vue'
 import JobFailureCard from './JobFailureCard.vue'
+import LayoutFloorplanHub from './LayoutFloorplanHub.vue'
+import PpaRecipeBar from './PpaRecipeBar.vue'
+import WorkbenchRunHistory from './WorkbenchRunHistory.vue'
 import { diagnoseFailure } from './failureDiagnosis'
 import { buildWorkspaceJourney } from './workspaceJourney'
 import { workbenchSpecScorecard } from './workbenchSpecScorecard'
@@ -22,6 +25,129 @@ const stubs = {
     template: '<section v-if="visible" role="dialog"><slot /></section>',
   },
 }
+
+it('keeps recipes collapsed until requested and reopens them for another timing request', async () => {
+  const wrapper = mount(PpaRecipeBar, {
+    props: {
+      parameters: [{ key: 'place.target_density', current: 0.7, step: 'place' }],
+      metrics: { setupWns: -0.1 },
+    },
+  })
+  try {
+    const details = wrapper.get('details').element
+    expect(details.open).toBe(false)
+    await wrapper.setProps({ selected: 'timing', openRequest: 1 })
+    expect(details.open).toBe(true)
+    expect(wrapper.get('thead th').text()).toBe('Parameter')
+
+    details.open = false
+    await wrapper.setProps({ metrics: { setupWns: -0.2 } })
+    expect(details.open).toBe(false)
+    await wrapper.setProps({ openRequest: 2 })
+    expect(details.open).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('shows long thumbnail labels in tooltips and renders congestion rows only when available', async () => {
+  const step = 'timing_optimization'
+  const wrapper = mount(LayoutFloorplanHub, {
+    props: {
+      thumbnails: [
+        {
+          id: step,
+          step,
+          label: 'Timing Optimization',
+          kind: 'layout',
+          availability: 'available',
+          hasGeometry: true,
+          reason: null,
+          url: null,
+        },
+      ],
+      waiting: false,
+      busy: false,
+      projectBaseline: false,
+      metrics: { overflow: 0 },
+    },
+  })
+  try {
+    expect(wrapper.get(`.thumb [title="${step}"]`).text()).toBe(step)
+    expect(wrapper.get('.wb-muted').text()).toBe('No congestion hotspots reported.')
+    expect(wrapper.find('table').exists()).toBe(false)
+
+    await wrapper.setProps({
+      insights: {
+        trends: [],
+        composition: [],
+        drc: { totalCount: null, hotspots: [], reportedCount: 0, truncated: false },
+        sta: null,
+        congestion: [
+          {
+            stepId: step,
+            mapKind: 'egr',
+            direction: 'union',
+            max: 1,
+            total: 2,
+            hotspotCount: 1,
+          },
+        ],
+      },
+    })
+    expect(wrapper.get('thead th').text()).toBe('Step')
+    expect(wrapper.find('.wb-muted').exists()).toBe(false)
+    await wrapper.get('tbody button').trigger('click')
+    expect(wrapper.emitted('congestion')).toEqual([[step, 'egr', 'union']])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('can hide empty run history while retaining snapshots and run rows', async () => {
+  const wrapper = mount(WorkbenchRunHistory, { props: { runs: [] } })
+  try {
+    expect(wrapper.get('.wb-muted').text()).toBe('No results available.')
+    await wrapper.setProps({ hideWhenEmpty: true, snapshots: [] })
+    expect(wrapper.find('section').exists()).toBe(false)
+    await wrapper.setProps({
+      snapshots: [
+        {
+          id: 'snapshot',
+          workspaceId: 'gcd',
+          createdAt: '2026-12-05T00:00:00Z',
+          label: 'Placement tuning',
+          sets: ['place.target_density=0.7'],
+        },
+      ],
+    })
+    expect(wrapper.get('summary').text()).toContain('Placement tuning')
+
+    await wrapper.setProps({
+      snapshots: [],
+      runs: [
+        {
+          operationId: 'run',
+          kind: 'flow',
+          origin: 'gui',
+          state: 'succeeded',
+          createdAt: 100,
+          updatedAt: 200,
+          currentStep: 'sta',
+          currentTool: '',
+          error: null,
+          result: null,
+          rerun: false,
+          step: '',
+          workspaceId: 'gcd',
+        },
+      ],
+    })
+    expect(wrapper.get('tbody tr').text()).toContain('sta')
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it('puts the sibling selector in the title row and shows baseline and lock markers', async () => {
   const { locale, setLocale } = useI18n()

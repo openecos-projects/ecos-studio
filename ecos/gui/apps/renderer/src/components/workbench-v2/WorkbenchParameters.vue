@@ -280,6 +280,7 @@ function rememberSession(session: ReturnType<typeof createStepConfigSession>) {
           :parameters="parameters"
           :metrics="metrics"
           :selected="recipe"
+          :open-request="applyRequest"
           :busy="busy || locked || loading || restoring"
           :sweep-available="sweepAvailable"
           @select="emit('select', $event)"

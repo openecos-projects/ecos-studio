@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   buildPpaRecipes,
   intensities,
@@ -14,6 +14,7 @@ const props = defineProps<{
   parameters: RecipeParameter[]
   metrics: RecipeMetrics
   selected?: RecipeId
+  openRequest?: number
   busy?: boolean
   sweepAvailable?: boolean
 }>()
@@ -24,6 +25,14 @@ const emit = defineEmits<{
   sweep: [recipe: PpaRecipe]
 }>()
 const { w, label } = useWorkbenchI18n()
+const details = ref<HTMLDetailsElement | null>(null)
+watch(
+  [details, () => props.selected, () => props.openRequest],
+  ([element, selected, request]) => {
+    if (element && (selected || request)) element.open = true
+  },
+  { flush: 'post' },
+)
 const intensity = ref<RecipeIntensity>('balanced')
 const recipes = computed(() =>
   buildPpaRecipes(props.parameters, props.metrics, intensity.value, label),
@@ -37,7 +46,7 @@ const selected = computed(
 </script>
 
 <template>
-  <details class="tech-card wb-card" open>
+  <details ref="details" class="tech-card wb-card">
     <summary>{{ w('recipe') }}</summary>
     <div class="wb-stack recipe">
       <div class="wb-row">
@@ -69,7 +78,7 @@ const selected = computed(
         <table class="wb-table font-mono-tech tabular-nums">
           <thead>
             <tr>
-              <th>{{ w('params') }}</th>
+              <th>{{ w('paramCol') }}</th>
               <th>{{ w('current') }} → {{ label('Proposed', '建议值') }}</th>
               <th>{{ w('from') }}</th>
             </tr>

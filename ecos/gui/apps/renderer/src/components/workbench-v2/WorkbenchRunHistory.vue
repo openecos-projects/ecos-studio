@@ -6,6 +6,7 @@ defineProps<{
   current?: string
   snapshots?: WorkspaceIterationSnapshot[]
   disabled?: boolean
+  hideWhenEmpty?: boolean
 }>()
 const emit = defineEmits<{
   log: [operation: EccRuntimeOperation]
@@ -42,7 +43,11 @@ const { w, label } = useWorkbenchI18n()
       </div>
     </details>
   </section>
-  <section class="tech-card wb-card wb-table-wrap" :aria-label="w('runs')">
+  <section
+    v-if="!hideWhenEmpty || runs.length || snapshots?.length"
+    class="tech-card wb-card wb-table-wrap"
+    :aria-label="w('runs')"
+  >
     <h3>{{ w('runs') }}</h3>
     <p v-if="!runs.length" class="wb-muted">{{ w('empty') }}</p>
     <table v-else class="wb-table tabular-nums">
