@@ -135,20 +135,31 @@ const MAX_HUNK_CHARS = 96 * 1024
 const stamp =
   /^(?:\s*(?:\[\s*)?(?:(?:\d{8}|\d{4}-\d{2}-\d{2})[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\d+:\d{2}(?::\d{2})?(?:[.,]\d+)?|\[?elapsed(?: time)?\s*[:=]?\s*\d+(?:\.\d+)?\s*(?:ms|s)?(?=\s|\]|$)|\d+(?:\.\d+)?\s*(?:ms|s)(?=\s|\]|$)|\d+\.\d+(?=\s*\]))\s*\]?\s*(?:[|:-]\s+)?)+/i
 
+const eccStamp =
+  /^(\s*\[[A-Z][A-Z0-9_-]*)\s+\d{8} \d{2}:\d{2}:\d{2}\s+[A-Za-z0-9]{8}(?=\s+[^\]\n]+\])/
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 function comparableLines(lines: string[], path?: string) {
   const root = path?.replace(/[\\/]+$/, '')
+  const parts = root?.split(/[\\/]/)
+  const name = parts?.[parts.length - 1]
   const workspace =
-    root && /^(?:[\\/]|[a-z]:[\\/])/i.test(root)
+    root && parts && name
       ? new RegExp(
-          root
-            .split(/[\\/]/)
-            .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-            .join('[/\\\\]') + String.raw`(?=[/\\\s"'\x60:),\]]|$)`,
+          [
+            /^(?:[\\/]|[a-z]:[\\/])/i.test(root)
+              ? parts.map(escapeRegex).join('[/\\\\]') +
+                String.raw`(?=[/\\\s"'\x60:),\]]|$)`
+              : '',
+            String.raw`(?<=[/\\])${escapeRegex(name)}(?=[/\\])`,
+          ]
+            .filter(Boolean)
+            .join('|'),
           /^[a-z]:|^\\\\/i.test(root) ? 'gi' : 'g',
         )
       : undefined
   return lines.map((line) => {
-    const message = line.replace(stamp, '')
+    const message = line.replace(eccStamp, '$1 <ts> <run>').replace(stamp, '')
     return workspace ? message.replace(workspace, '<workspace>') : message
   })
 }

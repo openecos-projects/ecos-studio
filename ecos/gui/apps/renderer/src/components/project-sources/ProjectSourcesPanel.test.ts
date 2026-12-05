@@ -10,11 +10,15 @@ const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
   writeFile: vi.fn(),
   searchFiles: vi.fn(),
+  readManifest: vi.fn(),
   edit: vi.fn<(value: string) => void>(),
   reveal: vi.fn(),
   save: vi.fn<() => void>(),
 }))
 vi.mock('@/api/studioSources', () => ({ studioSourcesApi: mocks }))
+vi.mock('@/utils/projectManagementRead', () => ({
+  readProjectManagementManifest: mocks.readManifest,
+}))
 vi.mock('../monacoRuntime', () => ({
   getMonacoRuntime: () => ({
     KeyMod: { CtrlCmd: 1 },
@@ -59,6 +63,7 @@ const sdc = 'constraints/design.sdc'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.readManifest.mockResolvedValue(null)
   mocks.listFiles.mockResolvedValue({
     files: [
       { relativePath: path, name: 'top.sv', sizeBytes: 3, mtimeMs: 1, category: 'rtl' },
@@ -201,6 +206,69 @@ describe('ProjectSourcesPanel', () => {
     })
     expect(mocks.readFile).toHaveBeenCalledWith(root, sdc)
     wrapper.unmount()
+  })
+
+  it('scans on demand, skips oversized files, jumps to the diagnostic and refreshes after save', async () => {
+    const duplicate = 'rtl/duplicate.sv'
+    const oversized = 'constraints/timing_large.tcl'
+    const contents: Record<string, string> = {
+      [path]: 'module top; endmodule',
+      [duplicate]: '// duplicate below\nmodule top; endmodule',
+    }
+    mocks.listFiles.mockResolvedValue({
+      files: [
+        { relativePath: path, name: 'top.sv', sizeBytes: 20, category: 'rtl' },
+        { relativePath: duplicate, name: 'duplicate.sv', sizeBytes: 40, category: 'rtl' },
+        {
+          relativePath: oversized,
+          name: 'timing_large.tcl',
+          sizeBytes: 1024 * 1024,
+          category: 'constraints',
+        },
+      ],
+      truncated: false,
+    })
+    mocks.readManifest.mockResolvedValue({ base_design: { top_module: 'top' } })
+    mocks.readFile.mockImplementation(async (_root, relativePath: string) => ({
+      relativePath,
+      content: contents[relativePath],
+      sizeBytes: contents[relativePath]?.length,
+      mtimeMs: 1,
+      readonly: false,
+    }))
+    mocks.writeFile.mockImplementation(
+      async (_root, relativePath: string, content: string) => {
+        contents[relativePath] = content
+        return { relativePath, sizeBytes: content.length, mtimeMs: 2 }
+      },
+    )
+    const wrapper = mount(ProjectSourcesPanel, { props: { projectRoot: root } })
+    try {
+      await flushPromises()
+      expect(mocks.readFile).toHaveBeenCalledExactlyOnceWith(root, path)
+      expect(mocks.readManifest).not.toHaveBeenCalled()
+      await wrapper.get('.hdl-check-toggle').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('.hdl-check-toggle').text()).toBe(
+        'HDL Check: 1 errors, 0 warnings',
+      )
+      expect(mocks.readFile).not.toHaveBeenCalledWith(root, oversized)
+      await wrapper.get('.hdl-diagnostic').trigger('click')
+      await flushPromises()
+      await vi.dynamicImportSettled()
+      expect(wrapper.getComponent(ProjectSourceEditor).props('path')).toBe(duplicate)
+      expect(mocks.reveal).toHaveBeenCalledWith(2)
+      mocks.edit('module helper; endmodule')
+      await wrapper.vm.$nextTick()
+      mocks.save()
+      await flushPromises()
+      expect(wrapper.get('.hdl-check-toggle').text()).toBe(
+        'HDL Check: 2 modules · Partial',
+      )
+      expect(wrapper.find('.hdl-diagnostic').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('keeps a modified buffer when the user declines reload', async () => {

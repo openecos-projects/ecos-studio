@@ -6,6 +6,7 @@ import type {
   ProjectSourceSearchHit,
 } from '@ecos-studio/shared'
 import { studioSourcesApi } from '@/api/studioSources'
+import HdlDiagnosticsPanel from './HdlDiagnosticsPanel.vue'
 import ProjectSourceEditor from './ProjectSourceEditor.vue'
 import { useProjectSourcesI18n } from './projectSourcesI18n'
 import { groupProjectSourceFiles, projectSourceLanguage } from './projectSourcesModel'
@@ -42,6 +43,7 @@ const editorError = ref('')
 const active = ref<ProjectSourceFileContent>()
 const draft = ref('')
 const location = ref<{ line: number; column?: number }>()
+const sourceSaveRevision = ref(0)
 let editorRequest = 0
 let saveRequest = 0
 
@@ -184,6 +186,7 @@ async function save() {
     const result = await studioSourcesApi.writeFile(root, file.relativePath, content)
     if (request !== saveRequest) return
     active.value = { ...file, ...result, content }
+    sourceSaveRevision.value++
     emit('saved', result.relativePath)
   } catch (error) {
     if (request === saveRequest) editorError.value = detail(error)
@@ -308,6 +311,14 @@ async function save() {
           </button>
         </div>
       </header>
+      <HdlDiagnosticsPanel
+        :project-root="projectRoot"
+        :files="files"
+        :listing="listing"
+        :partial-listing="fileLimit || Boolean(listError)"
+        :save-revision="sourceSaveRevision"
+        @jump="(file, line) => openFile(file, { line })"
+      />
       <p v-if="opening || editorError || !active" class="source-status" role="status">
         {{ editorError || t(opening ? 'loadingFile' : 'selectFile') }}
       </p>
