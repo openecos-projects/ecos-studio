@@ -29,6 +29,12 @@ describe('desktop IPC channel constants', () => {
     }
   })
 
+  it('defines the read-only workspace step log channel', () => {
+    expect(desktopApiIpcChannels.studioSourcesReadWorkspaceStepLog).toBe(
+      'studio-sources:read-workspace-step-log',
+    )
+  })
+
   it('defines a chip viewer launch channel', () => {
     expect(desktopApiIpcChannels.chipViewerOpen).toBe('chip-viewer:open')
   })

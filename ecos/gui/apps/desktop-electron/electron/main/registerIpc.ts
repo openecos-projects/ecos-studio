@@ -2098,6 +2098,9 @@ export function registerIpc(
   handle(desktopApiIpcChannels.studioSourcesSearchFiles, (_event, root, query) =>
     studioSources.searchFiles(root, query),
   )
+  handle(desktopApiIpcChannels.studioSourcesReadWorkspaceStepLog, (_event, request) =>
+    studioSources.readWorkspaceStepLog(request),
+  )
   handle(desktopApiIpcChannels.studioSourcesDiffWorkspace, (_event, root, path) =>
     studioSources.diffWorkspace(root, path),
   )

@@ -37,7 +37,24 @@ export interface WorkspaceSourceDiffResult {
   files: WorkspaceSourceDiffFile[]
 }
 
+export interface WorkspaceStepLogTailRequest {
+  readonly projectRoot: string
+  readonly workspacePath: string
+  readonly stepName: string
+  readonly tool?: string
+}
+
+export interface WorkspaceStepLogTailResult {
+  found: boolean
+  fileName?: string
+  content: string
+  truncated: boolean
+}
+
 export interface StudioSourcesApi {
+  readWorkspaceStepLog(
+    request: WorkspaceStepLogTailRequest,
+  ): Promise<WorkspaceStepLogTailResult>
   listFiles(
     projectRoot: string,
   ): Promise<{ files: ProjectSourceFileEntry[]; truncated: boolean }>
