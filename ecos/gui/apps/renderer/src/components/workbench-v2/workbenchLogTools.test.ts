@@ -84,6 +84,35 @@ describe('searchAllStepLogs', () => {
 })
 
 describe('computeStepLogDiff', () => {
+  it('ignores ECC run IDs and workspace directory segments in real tool logs', () => {
+    const before = [
+      '[ECC 20261205 07:38:04 UYudtzFD dm_config.cpp:51 Info initConfig] Read /work/base/design.sdc',
+      '[STA 20261205 07:44:14 cgBwMaJD STAInterface.cpp:334 Info destroySTA] Wrote ./base/sta.log',
+    ].join('\n')
+    const after = [
+      '[ECC 20261205 07:44:14 cgBwMaJD dm_config.cpp:51 Info initConfig] Read /work/current/design.sdc',
+      '[STA 20261205 07:50:04 UYudtzFD STAInterface.cpp:334 Info destroySTA] Wrote ./current/sta.log',
+    ].join('\n')
+    const paths = {
+      baselineWorkspacePath: '/work/base',
+      currentWorkspacePath: '/work/current',
+    }
+    expect(computeStepLogDiff(before, after, paths)).toMatchObject({
+      added: 0,
+      removed: 0,
+      unchanged: 2,
+      hunks: [],
+    })
+    expect(computeStepLogDiff(before, after.replace('334', '335'), paths)).toMatchObject({
+      added: 1,
+      removed: 1,
+      unchanged: 1,
+    })
+    expect(
+      computeStepLogDiff(before, after, { ...paths, ignoreTimestamps: false }),
+    ).toMatchObject({ added: 2, removed: 2, unchanged: 0 })
+  })
+
   it('ignores timestamps and workspace prefixes while retaining real tool changes', () => {
     const before =
       '20261205 07:38:58 Loading /work/base/rtl/top.sv\n[00:00:03.101] WNS -0.10\n[1.00s] Done\n'

@@ -20,6 +20,7 @@ import HomeView from './HomeView.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
 import { studioMetaApi } from '@/api/studioMeta'
 import { createEmptyStudioMeta } from '@ecos-studio/shared'
+import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
 
 const workspacePath = '/projects/demo/ws_0001'
 const workspaceHandle = 'handle-demo'
@@ -33,6 +34,7 @@ const mutate = vi.fn()
 const readConstraint = vi.fn()
 const listSources = vi.fn()
 const readSource = vi.fn()
+const writeSource = vi.fn()
 const outcomes: EccBackgroundOperationOutcome[] = []
 const completedRun: EccBackgroundOperationOutcome = {
   operationId: 'operation-demo',
@@ -59,7 +61,7 @@ const desktop = {
   },
   projectManifest: { mutate },
   workspace: { readOptionalProjectTextFile: readConstraint },
-  studioSources: { listFiles: listSources, readFile: readSource },
+  studioSources: { listFiles: listSources, readFile: readSource, writeFile: writeSource },
   runtime: { workspace: { stepOutputs: async () => ({ sdc: null }) } },
 }
 const events = ref<DesignRuntimeEvent[]>([])
@@ -159,6 +161,8 @@ beforeEach(() => {
   readConstraint.mockReset().mockResolvedValue(null)
   listSources.mockReset().mockResolvedValue({ files: [], truncated: false })
   readSource.mockReset()
+  writeSource.mockReset()
+  consumeWorkspaceWizardRequest()
   events.value = []
   resolution.value = null
   overview.value = undefined
@@ -851,6 +855,98 @@ it('opens the step drawer from a flow-step deep link as soon as projection data 
     ]
     await flushPromises()
     expect(wrapper.get('.drawer').attributes('aria-label')).toBe('CTS')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it.each(['Open in Sources', 'Fork Verification Branch'])(
+  'previews and saves the SDC, then opens %s',
+  async (action) => {
+    managedProject()
+    const file = 'constraints/design.sdc'
+    const original = '# keep comment\ncreate_clock -period 12.5 [get_ports clk]\n'
+    const updated = original.replace('12.5', '8')
+    readSource.mockResolvedValue({ content: original, mtimeMs: 40, readonly: false })
+    writeSource.mockImplementation(async () => {
+      readSource.mockResolvedValue({ content: updated, mtimeMs: 41, readonly: false })
+      return { relativePath: file, sizeBytes: updated.length, mtimeMs: 41 }
+    })
+    const { wrapper, router } = await render()
+    try {
+      await wrapper
+        .get('[title="Inspect clock & SDC timing constraint"]')
+        .trigger('click')
+      await flushPromises()
+      const dialog = wrapper.get('[aria-label="Clock & SDC Quick Inspector"]')
+      expect(dialog.text()).not.toContain('Save to SDC')
+      await dialog.get('input[type="number"]').setValue('125')
+      expect(dialog.get('.clock-diff').text()).toBe(
+        '- create_clock -period 12.5 [get_ports clk]\n+ create_clock -period 8 [get_ports clk]',
+      )
+      await dialog
+        .findAll('button')
+        .find((item) => item.text() === 'Save to SDC')!
+        .trigger('click')
+      await flushPromises()
+      expect(writeSource).toHaveBeenCalledExactlyOnceWith(projectRoot, file, updated)
+      expect(readSource).toHaveBeenCalledTimes(3)
+      expect(dialog.text()).toContain('8 ns · 125 MHz')
+      expect(dialog.text()).toContain('Saved ' + file)
+      await dialog
+        .findAll('button')
+        .find((item) => item.text() === action)!
+        .trigger('click')
+      await flushPromises()
+      if (action === 'Open in Sources') {
+        expect(router.currentRoute.value.query).toMatchObject({
+          file,
+          line: '2',
+          hubTab: 'sources',
+        })
+      } else {
+        expect(consumeWorkspaceWizardRequest()).toMatchObject({
+          initialConfig: {
+            managedWorkspaceRoot: projectRoot,
+            parameters: {
+              design: 'gcd',
+              description: 'Verify updated project sources against ws_0001',
+            },
+          },
+        })
+      }
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
+
+it('keeps a concurrently changed SDC and refreshes the preview before retrying', async () => {
+  managedProject()
+  readSource.mockResolvedValue({
+    content: 'create_clock -period 10',
+    mtimeMs: 40,
+    readonly: false,
+  })
+  const { wrapper } = await render()
+  try {
+    await wrapper.get('[title="Inspect clock & SDC timing constraint"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('[aria-label="Clock & SDC Quick Inspector"]')
+    await dialog.findAll('input[type="number"]')[1]!.setValue('8')
+    readSource.mockResolvedValue({
+      content: 'create_clock -period 12',
+      mtimeMs: 41,
+      readonly: false,
+    })
+    await dialog
+      .findAll('button')
+      .find((item) => item.text() === 'Save to SDC')!
+      .trigger('click')
+    await flushPromises()
+    expect(writeSource).not.toHaveBeenCalled()
+    expect(dialog.get('[role="alert"]').text()).toContain('changed on disk')
+    expect(dialog.get('.clock-diff').text()).toContain('- create_clock -period 12')
   } finally {
     wrapper.unmount()
   }

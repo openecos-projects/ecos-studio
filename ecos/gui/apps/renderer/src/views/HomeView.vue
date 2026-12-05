@@ -305,10 +305,17 @@
     :loading="clockLoading"
     :sources-available="Boolean(projectRoot)"
     :sweep-available="Boolean(projectContext && !busy && !experimentPending)"
+    :verification-available="Boolean(manifest && studioWorkspaceId && !busy)"
+    :project-root="projectRoot"
+    :raw-content="clockContent"
+    :mtime-ms="clockMtime"
+    :readonly="clockReadonly"
     @close="clockOpen = false"
     @source="openClockSource"
     @params="tuneClock"
     @sweep="openFrequencySweep"
+    @refresh="refreshClock"
+    @verify="forkClockVerification"
   />
   <ParameterSweepModal
     v-if="sweep && studioWorkspaceId"
@@ -373,7 +380,10 @@ import WorkspaceWorkbenchHeader from '@/components/workbench-v2/WorkspaceWorkben
 import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
 import ClockOverrideDialog from '@/components/workbench-v2/ClockOverrideDialog.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
-import { useClockInspector } from '@/components/workbench-v2/useClockInspector'
+import {
+  openClockVerificationBranch,
+  useClockInspector,
+} from '@/components/workbench-v2/useClockInspector'
 import { useWorkbenchProject } from '@/components/workbench-v2/useWorkbenchProject'
 import {
   projectSourcePath,
@@ -672,6 +682,10 @@ const {
   visible: clockOpen,
   loading: clockLoading,
   constraint: clockConstraint,
+  rawContent: clockContent,
+  mtimeMs: clockMtime,
+  readonly: clockReadonly,
+  refresh: refreshClock,
 } = useClockInspector(
   projectRoot,
   computed(() => manifest.value?.base_design.sdc),
@@ -937,9 +951,28 @@ function fix(hint: FailureAction) {
     navigate('params', undefined, diagnosis.value?.step ?? undefined)
   }
 }
-function openClockSource(file: string) {
+function openClockSource(file: string, line?: number) {
   clockOpen.value = false
-  openProjectSource(file)
+  openProjectSource(file, line)
+}
+async function forkClockVerification() {
+  const project = manifest.value
+  const id = studioWorkspaceId.value
+  const workspace = workspacePath.value
+  if (!project || !id || busy.value) return
+  clockOpen.value = false
+  try {
+    await openClockVerificationBranch(
+      project,
+      id,
+      () =>
+        workspacePath.value === workspace &&
+        projectRoot.value === project.root_path &&
+        !busy.value,
+    )
+  } catch (error) {
+    report(error)
+  }
 }
 function openFrequencySweep() {
   clockOpen.value = false
