@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Project } from '@/types'
 import {
+  dashboardHistory,
   filterDashboardProjects,
   resolveResumeHero,
   summarizeResourceReadiness,
@@ -87,8 +88,24 @@ describe('dashboard resume', () => {
     expect(
       resolveResumeHero({ activeOperations, recentProjects: [missing, gcd, orca] }),
     ).toEqual({ kind: 'recent', project: gcd })
-    expect(resolveResumeHero({ activeOperations, recentProjects: [missing] })).toBeNull()
+    expect(
+      resolveResumeHero({
+        activeOperations,
+        currentProject: missing,
+        recentProjects: [missing],
+      }),
+    ).toBeNull()
   })
+})
+
+it('promotes active work into history and deduplicates the same workspace path', () => {
+  const resume = { kind: 'current', project: gcd } as const
+  expect(dashboardHistory([], resume)).toEqual([gcd])
+  expect(dashboardHistory([orca, { ...missing, path: `${gcd.path}/` }], resume)).toEqual([
+    gcd,
+    orca,
+  ])
+  expect(dashboardHistory([missing], null)).toEqual([missing])
 })
 
 describe('dashboard filtering', () => {

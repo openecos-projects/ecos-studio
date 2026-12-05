@@ -7,6 +7,7 @@ import DashboardQuickStartGrid from '@/components/dashboard/DashboardQuickStartG
 import DashboardReadinessStrip from '@/components/dashboard/DashboardReadinessStrip.vue'
 import DashboardResumeHero from '@/components/dashboard/DashboardResumeHero.vue'
 import {
+  dashboardHistory,
   resolveResumeHero,
   summarizeResourceReadiness,
   type DashboardProjectAction,
@@ -21,7 +22,7 @@ import type { Project } from '@/types'
 import '@/components/dashboard/dashboard.css'
 
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const shell = inject(SHELL_ACTIONS_KEY, null)
 const pluginStore = usePluginStore()
 const background = useBackgroundOperationStore()
@@ -35,6 +36,7 @@ const resume = computed(() =>
     recentProjects: recentProjects.value,
   }),
 )
+const history = computed(() => dashboardHistory(recentProjects.value, resume.value))
 const runningPaths = computed(
   () =>
     new Set(
@@ -67,16 +69,11 @@ function navigate(path: string): void {
 </script>
 
 <template>
-  <main class="studio-dashboard h-full overflow-y-auto">
-    <div class="mx-auto grid w-full max-w-6xl gap-5 px-4 py-5 sm:px-7 sm:py-7">
+  <main class="studio-dashboard">
+    <div class="dashboard-layout">
       <header class="dashboard-heading-row">
-        <h1 class="flex items-center gap-2 text-lg font-semibold tracking-tight">
-          <i class="ri-cpu-line text-(--accent-ink)" aria-hidden="true" />ECOS Studio
-        </h1>
-        <span v-if="!resume" class="text-sm text-(--text-secondary)">
-          {{ t('shellDashboard') }}
-        </span>
-        <div v-else class="dashboard-actions">
+        <h1>ECOS Studio</h1>
+        <div class="dashboard-actions">
           <button
             class="dashboard-button"
             type="button"
@@ -85,7 +82,8 @@ function navigate(path: string): void {
             <i class="ri-add-line" aria-hidden="true" />{{ t('shellNewBackend') }}
           </button>
           <button class="dashboard-button" type="button" @click="navigate('/projects')">
-            {{ t('shellOpenProjectHub') }}
+            <i class="ri-folder-open-line" aria-hidden="true" />
+            {{ locale === 'zh-CN' ? '打开 / 导入项目' : 'Open / Import Project' }}
           </button>
         </div>
       </header>
@@ -93,28 +91,27 @@ function navigate(path: string): void {
         :resume="resume"
         :busy="openingWorkspace"
         @open-workspace="openWorkspace"
-        @open-projects="navigate('/projects')"
-        @new-backend="shell?.openNewBackendWizard()"
-        @open-frontend="navigate('/fe')"
-      />
-      <DashboardQuickStartGrid
-        @navigate="navigate"
-        @new-backend="shell?.openNewBackendWizard()"
       />
       <DashboardProjectTable
-        v-if="recentProjects.length"
-        :projects="recentProjects"
+        v-if="history.length"
+        :projects="history"
         :running-paths="runningPaths"
         :busy="openingWorkspace"
         @open-workspace="openProjectRow"
-        @open-projects="navigate('/projects')"
       />
-      <DashboardReadinessStrip
-        :readiness="readiness"
-        @open-resources="navigate('/tools')"
-        @open-doctor="shell?.openDoctor()"
+      <DashboardQuickStartGrid
+        v-else
+        @open-frontend="navigate('/fe')"
+        @new-backend="shell?.openNewBackendWizard()"
       />
-      <CliInstallerCard compact />
+      <footer class="dashboard-footer">
+        <DashboardReadinessStrip
+          :readiness="readiness"
+          @open-resources="navigate('/tools')"
+          @open-doctor="shell?.openDoctor()"
+        />
+        <CliInstallerCard compact />
+      </footer>
     </div>
   </main>
 </template>

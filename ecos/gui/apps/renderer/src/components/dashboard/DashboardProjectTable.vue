@@ -15,7 +15,6 @@ const props = defineProps<{
   busy?: boolean
 }>()
 const emit = defineEmits<{
-  'open-projects': []
   'open-workspace': [project: Project, action: DashboardProjectAction]
 }>()
 const { t } = useI18n()
@@ -53,13 +52,9 @@ const rows = computed(() =>
 </script>
 
 <template>
-  <section class="tech-card project-table" aria-labelledby="recent-workspaces-heading">
+  <section class="project-table" aria-labelledby="recent-workspaces-heading">
     <header class="dashboard-heading-row">
       <h2 id="recent-workspaces-heading">{{ t('dashboardRecent') }}</h2>
-      <button class="dashboard-button" type="button" @click="emit('open-projects')">
-        {{ t('dashboardManageProjects')
-        }}<i class="ri-arrow-right-up-line" aria-hidden="true" />
-      </button>
     </header>
     <div class="dashboard-heading-row project-table-toolbar">
       <label class="project-search">
@@ -107,13 +102,13 @@ const rows = computed(() =>
             <th scope="row">
               <span class="project-identity" :title="project.path">
                 <span class="project-name">{{ project.name }}</span>
-                <span class="dashboard-chip">{{
+                <small>{{
                   t(
                     project.designTool === 'frontend'
                       ? 'dashboardFrontend'
                       : 'dashboardBackend',
                   )
-                }}</span>
+                }}</small>
               </span>
             </th>
             <td class="font-mono-tech">{{ project.pdk || '—' }}</td>
@@ -122,7 +117,7 @@ const rows = computed(() =>
               {{ project.frequencyTarget ?? project.frequency ?? '—' }}
             </td>
             <td>
-              <span class="dashboard-chip row-status" :data-tone="statusTone">
+              <span class="row-status" :data-tone="statusTone">
                 <span
                   v-if="statusTone === 'running'"
                   class="shell-live-dot"
@@ -164,8 +159,6 @@ const rows = computed(() =>
 <style scoped>
 .project-table {
   min-width: 0;
-  overflow: hidden;
-  border-radius: 14px;
 }
 .project-table h2 {
   font-size: 14px;
@@ -173,7 +166,7 @@ const rows = computed(() =>
 }
 .project-table header,
 .project-table-toolbar {
-  padding: 8px 12px;
+  padding-block: 6px;
 }
 .project-table-toolbar {
   padding-top: 0;
@@ -205,8 +198,8 @@ const rows = computed(() =>
 
 .filter-pill {
   padding: 3px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 20px;
+  border: 0;
+  border-radius: 4px;
   color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
@@ -214,7 +207,6 @@ const rows = computed(() =>
 
 .filter-pill:hover,
 .filter-pill[aria-pressed='true'] {
-  border-color: var(--border-strong);
   background: var(--accent-soft);
   color: var(--text-primary);
 }
@@ -230,7 +222,7 @@ const rows = computed(() =>
 .project-table th,
 .project-table td {
   border-top: 1px solid var(--border-subtle);
-  padding: 7px 12px;
+  padding: 5px 8px;
 }
 .project-table thead {
   background: var(--bg-sidebar);
@@ -256,6 +248,18 @@ const rows = computed(() =>
 }
 .project-action {
   text-align: right;
+  white-space: nowrap;
+}
+.project-identity small {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+}
+.row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 .row-status[data-tone='running'],

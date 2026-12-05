@@ -15,6 +15,7 @@ const props = defineProps<{
   frequencyMhz?: number | null
   disabled?: boolean
   compact?: boolean
+  hideSummaryMetrics?: boolean
   showActions?: boolean
 }>()
 const emit = defineEmits<{
@@ -79,7 +80,10 @@ function save() {
           {{ score.passed }}/{{ score.total }}
         </template>
       </span>
-      <div v-if="summarized && score.items.length" class="spec-metrics">
+      <div
+        v-if="summarized && !hideSummaryMetrics && score.items.length"
+        class="spec-metrics"
+      >
         <span
           v-for="item in score.items"
           :key="item.id"

@@ -24,22 +24,12 @@ const project: Project = {
 }
 
 describe('DashboardResumeHero', () => {
-  it('shows direct first-run actions', async () => {
+  it('leaves the start screen to the starter actions when there is no workspace', () => {
     const wrapper = mount(DashboardResumeHero, { props: { resume: null } })
-    expect(wrapper.get('h2').text()).toBe('Silicon Precision')
-    const buttons = wrapper.findAll('button')
-    expect(buttons.map((button) => button.text())).toEqual([
-      'New Backend Workspace',
-      'Frontend RTL Design',
-      'Open Project Hub',
-    ])
-    for (const button of buttons) await button.trigger('click')
-    expect(wrapper.emitted('new-backend')).toHaveLength(1)
-    expect(wrapper.emitted('open-frontend')).toHaveLength(1)
-    expect(wrapper.emitted('open-projects')).toHaveLength(1)
+    expect(wrapper.find('section').exists()).toBe(false)
   })
 
-  it('presents running step and telemetry and emits the correct project', async () => {
+  it('presents the running step in one row and emits the correct project', async () => {
     const wrapper = mount(DashboardResumeHero, {
       props: {
         resume: {
@@ -53,14 +43,10 @@ describe('DashboardResumeHero', () => {
     })
     expect(wrapper.find('.shell-live-dot').exists()).toBe(true)
     expect(wrapper.text()).toContain('Flow running')
-    expect(wrapper.findAll('.dashboard-chip').map((item) => item.text())).toEqual([
-      'Backend',
-      'PDK ics55',
-      'Top gcd_core',
-      '120 MHz',
-      'Steps 5/8',
-      'route',
-    ])
+    expect(wrapper.get('h2').text()).toBe('Continue Recent Work')
+    expect(wrapper.text()).toContain('GCD')
+    expect(wrapper.text()).toContain('route')
+    expect(wrapper.findAll('button')).toHaveLength(1)
     expect(wrapper.get('.dashboard-button--primary').text()).toBe('View Running Flow')
     await wrapper.get('.dashboard-button--primary').trigger('click')
     expect(wrapper.emitted('open-workspace')).toEqual([[project]])
@@ -76,7 +62,7 @@ describe('DashboardResumeHero', () => {
       },
     })
     expect(wrapper.text()).toContain('继续上次设计')
-    expect(wrapper.text()).toContain('前端')
+    expect(wrapper.text()).toContain('GCD')
     expect(wrapper.get('.dashboard-button--primary').text()).toBe('继续工作区')
     expect(wrapper.find('.shell-live-dot').exists()).toBe(false)
   })

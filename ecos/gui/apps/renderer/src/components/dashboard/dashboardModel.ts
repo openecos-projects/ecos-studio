@@ -51,9 +51,20 @@ export function resolveResumeHero({
       project,
     }
   }
-  if (currentProject) return { kind: 'current', project: currentProject }
+  if (currentProject && currentProject.workspaceRecognized !== false)
+    return { kind: 'current', project: currentProject }
   const project = recentProjects.find((item) => item.workspaceRecognized !== false)
   return project ? { kind: 'recent', project } : null
+}
+
+export function dashboardHistory(
+  projects: readonly Project[],
+  resume: DashboardResume | null,
+) {
+  if (!resume) return projects
+  const path = normalizeLocalPath(resume.project.path)
+  const history = projects.filter((project) => normalizeLocalPath(project.path) !== path)
+  return [resume.project, ...history]
 }
 
 export type DashboardStatusTone =

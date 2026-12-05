@@ -335,10 +335,10 @@ describe('ProjectsView background lifecycle integration', () => {
       })
 
       await wrapper.get('button[aria-label="More actions for ws_0001"]').trigger('click')
-      const detailTab = wrapper
+      const configTab = wrapper
         .findAll('.hub-tabs button')
-        .find((button) => button.text() === 'Workspace Details & Annotations')
-      await detailTab?.trigger('click')
+        .find((button) => button.text() === 'Config')
+      await configTab?.trigger('click')
       expect(wrapper.find('workspace-annotation-editor-stub').exists()).toBe(true)
       wrapper.getComponent({ name: 'WorkspaceAnnotationEditor' }).vm.$emit('save', {
         tags: ['signoff'],
@@ -357,7 +357,9 @@ describe('ProjectsView background lifecycle integration', () => {
       expect(deletes.every((button) => button.attributes('disabled') !== undefined)).toBe(
         true,
       )
-      expect(wrapper.text()).toContain('signoff')
+      expect(
+        wrapper.getComponent({ name: 'WorkspaceAnnotationEditor' }).props('annotation'),
+      ).toEqual({ tags: ['signoff'], note: 'Candidate', pinned: true })
     } finally {
       await studioMetaApi.update(testState.project.path, {
         specTargets: null,
@@ -950,17 +952,30 @@ describe('ProjectsView background lifecycle integration', () => {
     const wrapper = shallowMount(ProjectsView)
     try {
       await flushPromises()
-      const compare = wrapper
-        .findAll('.hub-tabs button')
-        .find((button) => button.text() === 'Side-by-Side Compare')
-      expect(compare).toBeDefined()
-      await compare!.trigger('click')
+      const tabs = wrapper.findAll('.hub-tabs button')
+      expect(tabs.map((button) => button.text())).toEqual([
+        'Overview',
+        'Compare',
+        'Sources',
+        'Config',
+      ])
+      expect(wrapper.getComponent({ name: 'DesignSpecCard' }).props('compact')).toBe(true)
+      expect(wrapper.findComponent({ name: 'ProjectReadinessStrip' }).exists()).toBe(
+        false,
+      )
+      await tabs[1]!.trigger('click')
       expect(
         wrapper.getComponent({ name: 'WorkspaceComparePanel' }).props(),
       ).toMatchObject({
         a: 'ws_0001',
         b: 'ws_0002',
       })
+      expect(wrapper.findComponent({ name: 'DesignSpecCard' }).exists()).toBe(false)
+      await tabs[3]!.trigger('click')
+      expect(wrapper.findComponent({ name: 'ProjectReadinessStrip' }).exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'WorkspaceAnnotationEditor' }).exists()).toBe(
+        true,
+      )
     } finally {
       wrapper.unmount()
     }
@@ -997,7 +1012,7 @@ describe('ProjectsView background lifecycle integration', () => {
           .findAll('.hub-tabs [aria-pressed="true"]')
           .some((button) => button.text() === 'Sources'),
       ).toBe(true)
-      await wrapper.get('.hub-return-banner button').trigger('click')
+      await wrapper.get('.source-dirty-banner button:last-child').trigger('click')
       await flushPromises()
       expect(testState.openProject).toHaveBeenCalledWith(
         expect.objectContaining({ path: '/projects/demo/ws_0001' }),
@@ -1022,7 +1037,8 @@ describe('ProjectsView background lifecycle integration', () => {
     const route = reactive(testState.route)
     route.query = {
       projectRoot: '/projects/demo',
-      hubTab: 'sources',
+      hubTab: 'config',
+      configView: 'sources',
       file: 'rtl/top.v',
       line: '24',
     }
@@ -1039,6 +1055,11 @@ describe('ProjectsView background lifecycle integration', () => {
       expect(wrapper.find('.source-dirty-banner').exists()).toBe(false)
       sources.vm.$emit('saved', 'rtl/top.v')
       await wrapper.vm.$nextTick()
+      const tabs = wrapper.findAll('.hub-tabs button')
+      await tabs[3]!.trigger('click')
+      expect(tabs[3]!.attributes('aria-pressed')).toBe('true')
+      await tabs[2]!.trigger('click')
+      expect(wrapper.getComponent({ name: 'ProjectSourcesPanel' }).vm).toBe(sources.vm)
       const actions = wrapper.get('.source-dirty-banner').findAll('button')
       await actions[0]!.trigger('click')
       expect(

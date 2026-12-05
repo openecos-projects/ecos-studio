@@ -163,12 +163,12 @@
                     <button
                       type="button"
                       class="row-primary-action"
+                      :title="`New workspace in ${project.model.name}`"
                       :disabled="projectMutationsDisabled(project.model)"
                       :aria-label="`New workspace in ${project.model.name}`"
                       @click="createWorkspaceForProject(project.model)"
                     >
                       <i class="ri-add-line" aria-hidden="true"></i>
-                      <span>New Workspace</span>
                     </button>
                     <button
                       type="button"
@@ -232,9 +232,6 @@
                   "
                   :id="projectWorkspaceListId(project.model.id)"
                   class="workspace-tree-list"
-                  :class="{
-                    'has-preview-control': workspaceListCanToggle(project.model),
-                  }"
                   aria-label="Project workspaces"
                 >
                   <div
@@ -267,7 +264,7 @@
                         "
                         @click="selectWorkspace(project.model.id, workspace.id)"
                       >
-                        <span class="workspace-tree-copy">
+                        <span class="workspace-tree-copy" :title="workspace.id">
                           <strong
                             >{{ workspace.id }}
                             <i
@@ -275,28 +272,8 @@
                               class="ri-lock-line"
                               :title="hubT('pinned')"
                           /></strong>
-                          <span
-                            v-if="
-                              hub.byRoot[project.model.path]?.workspaceAnnotations[
-                                workspace.id
-                              ]?.tags.length
-                            "
-                            class="hub-row"
-                          >
-                            <span
-                              v-for="tag in hub.byRoot[project.model.path]
-                                ?.workspaceAnnotations[workspace.id]?.tags"
-                              :key="tag"
-                              class="hub-chip"
-                              >{{ tag }}</span
-                            >
-                          </span>
                           <small
-                            >{{ workspace.startStep }} -> {{ workspace.endStep }}</small
-                          >
-                          <em v-if="workspace.sourceWorkspaceId"
-                            >from {{ workspace.sourceWorkspaceId }} /
-                            {{ workspace.branchStep }}</em
+                            >{{ workspace.startStep }} → {{ workspace.endStep }}</small
                           >
                         </span>
                         <ProjectExecutionStatus
@@ -324,11 +301,11 @@
                         <button
                           type="button"
                           class="row-primary-action"
+                          :title="`Open workspace ${workspace.id}`"
                           :aria-label="`Open workspace ${workspace.id}`"
                           @click="openWorkspace(project.model, workspace)"
                         >
                           <i class="ri-arrow-right-up-line" aria-hidden="true"></i>
-                          <span>Open</span>
                         </button>
                         <button
                           type="button"
@@ -611,7 +588,7 @@
                 {{ hubT('sweep') }}
               </button>
             </header>
-            <nav class="hub-tabs tab-strip" :aria-label="hubT('hub')">
+            <nav class="hub-tabs" :aria-label="hubT('hub')">
               <button
                 v-for="tab in hubTabs"
                 :key="tab"
@@ -619,7 +596,7 @@
                 :aria-pressed="hub.tab === tab"
                 @click="hub.tab = tab"
               >
-                {{ tab === 'sources' ? sourcesT('title') : hubT(tab) }}
+                {{ hubT(tab) }}
               </button>
             </nav>
             <p v-if="hub.metadataFailed" class="hub-error" role="status">
@@ -663,22 +640,6 @@
                 </button>
               </div>
             </aside>
-            <ProjectSourcesPanel
-              v-if="sourcesMounted"
-              v-show="hub.tab === 'sources'"
-              :key="selectedProject.path"
-              ref="projectSourcesPanel"
-              :project-root="selectedProject.path"
-              :initial-file="sourceGuard.deepLink ? hubRoute.initialFile : undefined"
-              :initial-line="sourceGuard.deepLink ? hubRoute.initialLine : undefined"
-              :selected-workspace-path="sourceGuard.workspace?.workspacePath"
-              :selected-workspace-label="sourceGuard.workspace?.id"
-              :busy="sourceGuard.busy"
-              @saved="sourceGuard.markUpdated"
-              @open-diff="sourceGuard.diffOpen = true"
-              @create-verification-branch="createSourceVerificationBranch"
-              @refresh-workspace="sourceGuard.refresh"
-            />
             <WorkspaceSourceDiffModal
               v-if="sourceGuard.diffOpen && sourceGuard.workspace"
               :project-root="selectedProject.path"
@@ -690,65 +651,71 @@
               @create-verification-branch="createSourceVerificationBranch"
               @refresh-workspace="sourceGuard.refresh"
             />
-            <div v-if="hub.tab === 'overview'" class="hub-stack">
-              <ProjectReadinessStrip
-                :design="hubManifest?.base_design"
-                :count="selectedProject.workspaces.length"
-                :frequency-mhz="hub.projectFrequency"
-                @navigate="hub.navigate"
+          </template>
+
+          <div ref="hubContent" class="hub-content">
+            <template v-if="selectedProject.path">
+              <ProjectSourcesPanel
+                v-if="sourcesMounted"
+                v-show="hub.tab === 'sources'"
+                :key="selectedProject.path"
+                ref="projectSourcesPanel"
+                :project-root="selectedProject.path"
+                :initial-file="sourceGuard.deepLink ? hubRoute.initialFile : undefined"
+                :initial-line="sourceGuard.deepLink ? hubRoute.initialLine : undefined"
+                :selected-workspace-path="sourceGuard.workspace?.workspacePath"
+                :selected-workspace-label="sourceGuard.workspace?.id"
+                :busy="sourceGuard.busy"
+                @saved="sourceGuard.markUpdated"
+                @open-diff="sourceGuard.diffOpen = true"
+                @create-verification-branch="createSourceVerificationBranch"
+                @refresh-workspace="sourceGuard.refresh"
               />
-              <DesignSpecCard
-                v-if="selectedProject.projectType === 'backend'"
-                :targets="hub.currentMeta.specTargets"
-                :metrics="hub.metricsById.get(selectedWorkspace?.id ?? '') ?? {}"
-                :frequency-mhz="hub.projectFrequency"
-                :disabled="hubDisabled"
-                @save="hub.save({ specTargets: $event })"
-                @navigate-action="navigateSpecAction"
-              />
-              <SweepBatchBoard
-                :batches="hub.currentMeta.sweepBatches"
-                :focused-batch="
-                  normalizePath(hubRoute.projectRoot) ===
-                  normalizePath(selectedProject.path)
-                    ? hubRoute.sweepBatch
-                    : undefined
-                "
-                :workspaces="hub.sweepWorkspaces"
-                :protected-ids="hub.protectedIds"
-                :pareto-ids="hub.paretoIds"
-                :disabled="hubDisabled"
-                @baseline="setQorBaseline({ workspaceId: $event })"
-                @compare="hub.compare"
-                @open="openHubWorkspace"
-              />
-              <nav class="hub-tabs tab-strip" :aria-label="hubT('overview')">
-                <button
-                  type="button"
-                  :aria-pressed="hub.overview === 'lineage'"
-                  @click="hub.overview = 'lineage'"
-                >
-                  {{ hubT('lineage') }}
-                </button>
-                <button
-                  type="button"
-                  :aria-pressed="hub.overview === 'compare'"
-                  @click="hub.overview = 'compare'"
-                >
-                  {{ hubT('compare') }}
-                </button>
-              </nav>
-              <WorkspaceLineageTree
-                v-if="hub.overview === 'lineage'"
-                :roots="hub.lineage"
-                :selected="selectedWorkspace?.id"
-                :fork-disabled="hubDisabled || selectedProject.projectType !== 'backend'"
-                @open="openHubWorkspace"
-                @fork="hub.fork"
-                @compare="hub.compare($event, selectedWorkspace?.id ?? '')"
-              />
+              <div v-if="hub.tab === 'overview'" class="hub-stack">
+                <DesignSpecCard
+                  v-if="selectedProject.projectType === 'backend'"
+                  :key="selectedProject.path"
+                  compact
+                  hide-summary-metrics
+                  show-actions
+                  :targets="hub.currentMeta.specTargets"
+                  :metrics="hub.metricsById.get(selectedWorkspace?.id ?? '') ?? {}"
+                  :frequency-mhz="hub.projectFrequency"
+                  :disabled="hubDisabled"
+                  @save="hub.save({ specTargets: $event })"
+                  @navigate-action="navigateSpecAction"
+                />
+                <WorkspaceLineageTree
+                  :roots="hub.lineage"
+                  :selected="selectedWorkspace?.id"
+                  :fork-disabled="
+                    hubDisabled || selectedProject.projectType !== 'backend'
+                  "
+                  @open="openHubWorkspace"
+                  @fork="hub.fork"
+                  @compare="hub.compare($event, selectedWorkspace?.id ?? '')"
+                />
+                <SweepBatchBoard
+                  v-if="hub.currentMeta.sweepBatches.length"
+                  :batches="hub.currentMeta.sweepBatches"
+                  :focused-batch="
+                    !hubRoute.projectRoot ||
+                    normalizePath(hubRoute.projectRoot) ===
+                      normalizePath(selectedProject.path)
+                      ? hubRoute.sweepBatch
+                      : undefined
+                  "
+                  :workspaces="hub.sweepWorkspaces"
+                  :protected-ids="hub.protectedIds"
+                  :pareto-ids="hub.paretoIds"
+                  :disabled="hubDisabled"
+                  @baseline="setQorBaseline({ workspaceId: $event })"
+                  @compare="hub.compare"
+                  @open="openHubWorkspace"
+                />
+              </div>
               <WorkspaceComparePanel
-                v-else
+                v-else-if="hub.tab === 'compare'"
                 :project-root="selectedProject.path"
                 :workspaces="hub.compareWorkspaces"
                 :comparison="hubComparison"
@@ -761,177 +728,174 @@
                 @fork="hub.fork"
                 @layout-error="reportHubError"
               />
-            </div>
-            <div v-else-if="hub.tab === 'details'" class="hub-stack">
-              <template v-if="selectedWorkspace">
+              <div v-else-if="hub.tab === 'config'" class="hub-stack">
                 <section class="hub-card tech-card">
-                  <div class="hub-row hub-between">
-                    <h2 class="font-mono-tech">{{ selectedWorkspace.id }}</h2>
-                    <div class="hub-row">
-                      <button
-                        type="button"
-                        @click="openHubWorkspace(selectedWorkspace.id)"
-                      >
-                        {{ hubT('open') }}
-                      </button>
-                      <button
-                        v-if="selectedProject.projectType === 'backend'"
-                        type="button"
-                        :disabled="hubDisabled || selectedWorkspace.status === 'archived'"
-                        @click="hub.fork(selectedWorkspace.id)"
-                      >
-                        {{ hubT('fork') }}
-                      </button>
-                      <button
-                        v-if="selectedWorkspace.status !== 'archived'"
-                        type="button"
-                        :disabled="hubDisabled || selectedWorkspacePinned"
-                        @click="archiveHubWorkspace"
-                      >
-                        {{ hubT('archiveWorkspace') }}
-                      </button>
-                      <button
-                        type="button"
-                        :disabled="
-                          selectedProjectMutationsDisabled || selectedWorkspacePinned
-                        "
-                        @click="
-                          requestDeleteWorkspace(selectedProject.id, selectedWorkspace.id)
-                        "
-                      >
-                        {{ hubT('deleteWorkspace') }}
-                      </button>
-                    </div>
+                  <h2>{{ hubT('projectConfig') }}</h2>
+                  <dl class="hub-definition-list">
+                    <dt>{{ hubT('pdk') }}</dt>
+                    <dd>
+                      {{
+                        hubManifest?.base_design.pdk ||
+                        hubManifest?.base_design.pdk_root ||
+                        hubManifest?.base_design.pdk_requirement ||
+                        '—'
+                      }}
+                    </dd>
+                    <dt>{{ hubT('top') }}</dt>
+                    <dd>{{ hubManifest?.base_design.top_module || '—' }}</dd>
+                    <dt>{{ hubT('clock') }}</dt>
+                    <dd>
+                      {{
+                        hubManifest?.base_design.sdc ||
+                        hubManifest?.base_design.clock ||
+                        '—'
+                      }}
+                    </dd>
+                    <dt>{{ hubT('frequency') }}</dt>
+                    <dd>
+                      {{ hub.projectFrequency ? `${hub.projectFrequency} MHz` : '—' }}
+                    </dd>
+                  </dl>
+                  <ProjectReadinessStrip
+                    :design="hubManifest?.base_design"
+                    :count="selectedProject.workspaces.length"
+                    :frequency-mhz="hub.projectFrequency"
+                    @open-sources="hub.tab = 'sources'"
+                  />
+                  <div v-if="selectedProject.projectType === 'backend'" class="hub-row">
+                    <button
+                      type="button"
+                      @click="checkProjectRegistration(selectedProject.path)"
+                    >
+                      {{ hubT('checkProject') }}
+                    </button>
                   </div>
-                  <p class="hub-note font-mono-tech">
-                    {{ selectedWorkspace.workspacePath }}
-                  </p>
-                  <p class="hub-note">
-                    {{ selectedWorkspace.startStep }} → {{ selectedWorkspace.endStep }} ·
-                    {{ selectedWorkspace.flowStatusHint.label }}
-                  </p>
-                  <p v-if="selectedWorkspacePinned" class="hub-note">
-                    {{ hubT('unlock') }}
-                  </p>
+                  <ProjectConsistencyRepairStrip
+                    v-if="inconsistentProjectRoots.has(selectedProject.path)"
+                    :project-root="selectedProject.path"
+                    @repaired="handleProjectConsistencyRepaired"
+                  />
                 </section>
-                <WorkspaceAnnotationEditor
-                  :key="`${selectedProject.path}/${selectedWorkspace.id}`"
-                  :annotation="hub.currentMeta.workspaceAnnotations[selectedWorkspace.id]"
-                  :disabled="hubDisabled"
-                  @save="
-                    hub.save({ workspaceAnnotations: { [selectedWorkspace.id]: $event } })
+                <template v-if="selectedWorkspace">
+                  <section class="hub-card tech-card">
+                    <div class="hub-row hub-between">
+                      <div>
+                        <h2>{{ hubT('details') }}</h2>
+                        <strong class="font-mono-tech">{{ selectedWorkspace.id }}</strong>
+                      </div>
+                      <div class="hub-row">
+                        <button
+                          type="button"
+                          @click="openHubWorkspace(selectedWorkspace.id)"
+                        >
+                          {{ hubT('open') }}
+                        </button>
+                        <button
+                          v-if="selectedProject.projectType === 'backend'"
+                          type="button"
+                          :disabled="
+                            hubDisabled || selectedWorkspace.status === 'archived'
+                          "
+                          @click="hub.fork(selectedWorkspace.id)"
+                        >
+                          {{ hubT('fork') }}
+                        </button>
+                        <button
+                          v-if="selectedWorkspace.status !== 'archived'"
+                          type="button"
+                          :disabled="hubDisabled || selectedWorkspacePinned"
+                          @click="archiveHubWorkspace"
+                        >
+                          {{ hubT('archiveWorkspace') }}
+                        </button>
+                        <button
+                          type="button"
+                          :disabled="
+                            selectedProjectMutationsDisabled || selectedWorkspacePinned
+                          "
+                          @click="
+                            requestDeleteWorkspace(
+                              selectedProject.id,
+                              selectedWorkspace.id,
+                            )
+                          "
+                        >
+                          {{ hubT('deleteWorkspace') }}
+                        </button>
+                      </div>
+                    </div>
+                    <p class="hub-note font-mono-tech">
+                      {{ selectedWorkspace.workspacePath }}
+                    </p>
+                    <p class="hub-note">
+                      {{ selectedWorkspace.startStep }} →
+                      {{ selectedWorkspace.endStep }} ·
+                      {{ selectedWorkspace.flowStatusHint.label }}
+                    </p>
+                    <p v-if="selectedWorkspacePinned" class="hub-note">
+                      {{ hubT('unlock') }}
+                    </p>
+                  </section>
+                  <WorkspaceAnnotationEditor
+                    :key="`${selectedProject.path}/${selectedWorkspace.id}`"
+                    :annotation="
+                      hub.currentMeta.workspaceAnnotations[selectedWorkspace.id]
+                    "
+                    :disabled="hubDisabled"
+                    @save="
+                      hub.save({
+                        workspaceAnnotations: { [selectedWorkspace.id]: $event },
+                      })
+                    "
+                  />
+                </template>
+                <p v-else class="hub-note">{{ hubT('noWorkspaces') }}</p>
+              </div>
+            </template>
+            <details
+              v-show="hub.tab === 'overview'"
+              class="hub-flow-analysis"
+              :open="!selectedProject.path || flowAnalysisOpen"
+              @toggle="updateFlowAnalysis"
+            >
+              <summary v-show="selectedProject.path">{{ hubT('flowAnalysis') }}</summary>
+              <div class="project-analysis-shell">
+                <ProjectComparisonRefreshStatus
+                  :automatic="
+                    projectComparisonSession.projection.data?.refresh.automatic ??
+                    'available'
+                  "
+                  :refreshing="
+                    projectComparisonSession.projection.status === 'refreshing'
+                  "
+                  @refresh="projectComparisonSession.refresh()"
+                />
+                <ProjectBackgroundOperationPanel
+                  v-if="selectedWorkspace"
+                  :operation-ids="selectedWorkspaceOperationIds"
+                  :workspace-path="selectedWorkspace.workspacePath"
+                  @open-workspace="
+                    selectedWorkspace && openWorkspace(selectedProject, selectedWorkspace)
                   "
                 />
-              </template>
-              <p v-else class="hub-note">{{ hubT('noWorkspaces') }}</p>
-            </div>
-            <div v-else-if="hub.tab === 'config'" class="hub-stack">
-              <ProjectReadinessStrip
-                :design="hubManifest?.base_design"
-                :count="selectedProject.workspaces.length"
-                :frequency-mhz="hub.projectFrequency"
-                @navigate="hub.navigate"
-              />
-              <nav class="hub-tabs tab-strip" :aria-label="hubT('config')">
-                <button
-                  type="button"
-                  :aria-pressed="hub.config === 'config'"
-                  @click="hub.config = 'config'"
-                >
-                  {{ hubT('config') }}
-                </button>
-                <button
-                  type="button"
-                  :aria-pressed="hub.config === 'sources'"
-                  @click="hub.config = 'sources'"
-                >
-                  {{ hubT('sources') }}
-                </button>
-              </nav>
-              <section v-if="hub.config === 'config'" class="hub-card tech-card">
-                <dl class="hub-definition-list">
-                  <dt>{{ hubT('pdk') }}</dt>
-                  <dd>
-                    {{
-                      hubManifest?.base_design.pdk ||
-                      hubManifest?.base_design.pdk_root ||
-                      '—'
-                    }}
-                  </dd>
-                  <dt>{{ hubT('top') }}</dt>
-                  <dd>{{ hubManifest?.base_design.top_module || '—' }}</dd>
-                  <dt>{{ hubT('clock') }}</dt>
-                  <dd>
-                    {{
-                      hubManifest?.base_design.sdc ||
-                      hubManifest?.base_design.clock ||
-                      '—'
-                    }}
-                  </dd>
-                  <dt>{{ hubT('frequency') }}</dt>
-                  <dd>
-                    {{ hub.projectFrequency ? `${hub.projectFrequency} MHz` : '—' }}
-                  </dd>
-                </dl>
-                <div v-if="selectedProject.projectType === 'backend'" class="hub-row">
-                  <button
-                    type="button"
-                    @click="checkProjectRegistration(selectedProject.path)"
-                  >
-                    {{ hubT('checkProject') }}
-                  </button>
-                </div>
-                <ProjectConsistencyRepairStrip
-                  v-if="inconsistentProjectRoots.has(selectedProject.path)"
-                  :project-root="selectedProject.path"
-                  @repaired="handleProjectConsistencyRepaired"
+                <ProjectAnalysisPanel
+                  :findings="projectComparisonSession.findings"
+                  :project="selectedProject"
+                  :mutations-disabled="selectedProjectMutationsDisabled"
+                  :selected-analysis-tab="selectedAnalysisTab"
+                  :selected-step="selectedStep"
+                  :selected-workspace-id="selectedWorkspaceId"
+                  :selected-issue-metric="selectedIssueMetric"
+                  @select-analysis-tab="handleAnalysisTabSelection"
+                  @select-step="selectStep"
+                  @select-workspace="selectSelectedProjectWorkspace"
+                  @select-issue-metric="selectIssueMetric"
+                  @set-baseline="setQorBaseline"
+                  @import-project="importProject"
+                  @new-project="openNewProjectDialog"
                 />
-              </section>
-              <section v-else class="hub-card tech-card">
-                <h2>{{ hubT('rtl') }}</h2>
-                <ul v-if="hubSources.length" class="hub-sources font-mono-tech">
-                  <li v-for="source in hubSources" :key="source">{{ source }}</li>
-                </ul>
-                <p v-else class="hub-note">{{ hubT('attention') }}</p>
-              </section>
-            </div>
-          </template>
-
-          <div
-            v-show="hub.tab === 'overview' && hub.overview === 'lineage'"
-            class="project-analysis-shell"
-          >
-            <ProjectComparisonRefreshStatus
-              :automatic="
-                projectComparisonSession.projection.data?.refresh.automatic ?? 'available'
-              "
-              :refreshing="projectComparisonSession.projection.status === 'refreshing'"
-              @refresh="projectComparisonSession.refresh()"
-            />
-            <ProjectBackgroundOperationPanel
-              v-if="selectedWorkspace"
-              :operation-ids="selectedWorkspaceOperationIds"
-              :workspace-path="selectedWorkspace.workspacePath"
-              @open-workspace="
-                selectedWorkspace && openWorkspace(selectedProject, selectedWorkspace)
-              "
-            />
-            <ProjectAnalysisPanel
-              :findings="projectComparisonSession.findings"
-              :project="selectedProject"
-              :mutations-disabled="selectedProjectMutationsDisabled"
-              :selected-analysis-tab="selectedAnalysisTab"
-              :selected-step="selectedStep"
-              :selected-workspace-id="selectedWorkspaceId"
-              :selected-issue-metric="selectedIssueMetric"
-              @select-analysis-tab="handleAnalysisTabSelection"
-              @select-step="selectStep"
-              @select-workspace="selectSelectedProjectWorkspace"
-              @select-issue-metric="selectIssueMetric"
-              @set-baseline="setQorBaseline"
-              @import-project="importProject"
-              @new-project="openNewProjectDialog"
-            />
+              </div>
+            </details>
           </div>
         </main>
       </div>
@@ -1891,7 +1855,15 @@ const selectedWorkspace = computed<ProjectWorkspace | null>(() => {
 const hubT = useProjectHubI18n()
 const hubRoute = computed(() => readProjectHubRoute(route.query))
 const returningToWorkspace = ref(false)
-const hubTabs = ['overview', 'details', 'config', 'sources'] as const
+const hubTabs = ['overview', 'compare', 'sources', 'config'] as const
+const hubContent = ref<HTMLElement>()
+const flowAnalysisOpen = ref(false)
+
+function updateFlowAnalysis(event: Event) {
+  if (selectedProject.value.path) {
+    flowAnalysisOpen.value = (event.currentTarget as HTMLDetailsElement).open
+  }
+}
 const sourcesT = useProjectSourcesI18n()
 const projectSourcesPanel = ref<InstanceType<typeof ProjectSourcesPanel>>()
 const sourcesMounted = ref(false)
@@ -1899,16 +1871,6 @@ const hubManifest = computed(() => projectManifests.value[selectedProject.value.
 const hubComparison = computed(() =>
   projectComparisonForProject(selectedProject.value.path),
 )
-const hubSources = computed(() => {
-  const design = hubManifest.value?.base_design
-  return [
-    ...new Set(
-      [design?.filelist, ...(design?.rtl_list ?? []), design?.origin_verilog].filter(
-        Boolean,
-      ),
-    ),
-  ]
-})
 const hub = reactive(
   useProjectHub({
     project: selectedProject,
@@ -1938,7 +1900,11 @@ const sourceGuard = reactive(
 watch(
   [() => selectedProject.value.path, () => hub.tab],
   ([path, tab], [previous]) => {
-    if (path !== previous) sourcesMounted.value = false
+    if (hubContent.value) hubContent.value.scrollTop = 0
+    if (path !== previous) {
+      sourcesMounted.value = false
+      flowAnalysisOpen.value = false
+    }
     if (path && tab === 'sources') sourcesMounted.value = true
   },
   { immediate: true },
@@ -1997,11 +1963,11 @@ function openHubWorkspace(id: string) {
 
 function navigateSpecAction(action: SpecActionKind, metric: string) {
   if (action === 'clock_tune' || action === 'area_tune') {
-    hub.navigate('config')
+    hub.tab = 'config'
     return
   }
   hub.tab = 'overview'
-  hub.overview = 'lineage'
+  flowAnalysisOpen.value = true
   openStepAnalysis()
   selectStep(
     action === 'drc_inspect'
@@ -2392,7 +2358,7 @@ async function applyRouteProjectFocus(): Promise<boolean> {
       .querySelector(
         `[data-project-id="${cssEscape(focus.projectId)}"][data-workspace-id="${cssEscape(focus.workspaceId)}"]`,
       )
-      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      ?.scrollIntoView({ block: 'nearest' })
   }
   return true
 }
