@@ -9,6 +9,8 @@ import {
   normalizeProjectManifestFlowStep,
 } from './flowStepRegistry.ts'
 
+import type { MpcContractVersion } from './mpcSpec.ts'
+
 export const projectManifestFlowSteps = flowStepCanonicalIds
 
 export type ProjectManifestFlowStep = (typeof projectManifestFlowSteps)[number]
@@ -127,6 +129,10 @@ export interface ProjectManifestMpc {
   installed_version: string
   path: string
   spec_path: string
+  contract_version?: MpcContractVersion
+  interface_name?: string
+  uid?: string
+  cell_name?: string
   design: ProjectManifestMpcDesign
   core_template: Record<string, unknown>
 }

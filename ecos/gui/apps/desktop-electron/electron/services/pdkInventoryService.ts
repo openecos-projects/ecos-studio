@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { homedir } from 'node:os'
-import { mkdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { DEFAULT_ICS55_DATA_VERSION, DEFAULT_ICS55_FAMILY_ID } from '@ecos-studio/shared'
 import type {
   ManualPdkConfiguration,
   PdkBindRequest,
@@ -520,9 +521,13 @@ export class PdkInventoryService {
         throw error
       })
     ).trim()
+    const major = release?.match(/^([12])\./)?.[1]
+    let dataVersion = marker || (major === '1' ? 'ics55-v1' : null)
     try {
-      const major = release?.match(/^([12])\./)?.[1]
-      if (major && (marker || 'ics55-v1') !== `ics55-v${major}`) {
+      if (!release && !dataVersion && (await hasIcs55NineTrackCells(root))) {
+        dataVersion = DEFAULT_ICS55_DATA_VERSION
+      }
+      if (major && dataVersion !== `ics55-v${major}`) {
         throw new Error(
           `PDK VERSION ${marker || '(missing)'} does not match registry version ${release}`,
         )
@@ -531,7 +536,7 @@ export class PdkInventoryService {
         throw new Error('ECC PDK verification is unavailable')
       const defaultResources = await this.options.verifyIcs55Root(root)
       return {
-        dataVersion: marker || null,
+        dataVersion,
         readiness: 'ready',
         reason: null,
         supportsEccDefaults: true,
@@ -539,7 +544,7 @@ export class PdkInventoryService {
       }
     } catch (error) {
       return {
-        dataVersion: marker || null,
+        dataVersion,
         readiness: 'invalid',
         reason: error instanceof Error ? error.message : String(error),
         supportsEccDefaults: false,
@@ -557,10 +562,10 @@ export class PdkInventoryService {
           ...installation,
           readiness: 'missing',
           reason: 'PDK root is unavailable',
-          supportsEccDefaults: installation.familyId === 'ics55',
+          supportsEccDefaults: installation.familyId === DEFAULT_ICS55_FAMILY_ID,
         }
       }
-      if (installation.familyId !== 'ics55') {
+      if (installation.familyId !== DEFAULT_ICS55_FAMILY_ID) {
         return {
           ...installation,
           readiness: 'unverified',
@@ -584,7 +589,7 @@ export class PdkInventoryService {
         ...installation,
         readiness: 'missing',
         reason: 'PDK root is unavailable',
-        supportsEccDefaults: installation.familyId === 'ics55',
+        supportsEccDefaults: installation.familyId === DEFAULT_ICS55_FAMILY_ID,
       }
     }
   }
@@ -633,6 +638,19 @@ export class PdkInventoryService {
       release()
     }
   }
+}
+
+async function hasIcs55NineTrackCells(root: string): Promise<boolean> {
+  const cells = await readdir(join(root, 'IP', 'STD_cell'), {
+    withFileTypes: true,
+  }).catch((error) => {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+      return []
+    throw error
+  })
+  return cells.some(
+    (cell) => cell.isDirectory() && cell.name.startsWith('ICsprout55_SC9T_'),
+  )
 }
 
 async function canonicalDirectory(path: string): Promise<string> {

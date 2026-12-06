@@ -346,6 +346,54 @@ describe('prepareWorkspaceCreateBinding', () => {
     })
   })
 
+  it.each([true, false])(
+    'binds a root-level macro manifest when mpc_root is present: %s',
+    async (explicitRoot) => {
+      const { dependencies } = createDependencies()
+      dependencies.pdkInventoryService.resolveBinding.mockResolvedValue({})
+      const root = '/mpcs/mpc-user-kit/2.0.0'
+      dependencies.resourceManagerService.readMpcSpec.mockResolvedValue({
+        resource_id: 'mpc:mpc-user-kit',
+        installed_version: '2.0.0',
+        contract_version: 'mpc66_v1',
+        ...(explicitRoot ? { mpc_root: root } : {}),
+        spec_path: `${root}/macro.json.in`,
+        spec: { rtl: { sources: ['rtl/MacroTop.sv'] } },
+      })
+
+      const result = await prepareWorkspaceCreateBinding(dependencies, {
+        commandId: 'create-1',
+        projectId: 'proj_demo',
+        projectRoot: '/projects/demo',
+        targetDirectory: '/projects/demo/runs/workspace',
+        pdkRequirement: { familyId: 'ics55', manualConfig: null, version: '1.0.0' },
+        workspaceBindings: {},
+        workspaceSpec: {
+          mpc: {
+            resourceId: 'mpc:mpc-user-kit',
+            version: '2.0.0',
+            contractVersion: 'mpc66_v1',
+            interfaceName: 'mpc66-v1',
+            uid: 'my-uid',
+            cellName: 'MacroTop',
+          },
+          pdk: { familyId: 'ics55', mode: 'default' },
+        },
+      })
+
+      expect(result.projectMpc).toEqual({
+        resourceId: 'mpc:mpc-user-kit',
+        version: '2.0.0',
+        displayName: 'mpc-user-kit',
+        root,
+        contractVersion: 'mpc66_v1',
+        interfaceName: 'mpc66-v1',
+        uid: 'my-uid',
+        cellName: 'MacroTop',
+      })
+    },
+  )
+
   it('rejects creation when the portable MPC requirement is not installed', async () => {
     const { dependencies } = createDependencies()
     dependencies.pdkInventoryService.resolveBinding.mockResolvedValue({})

@@ -11,6 +11,7 @@ import {
   readdir,
   readFile,
   readlink,
+  rename,
   rm,
   stat,
   symlink,
@@ -715,6 +716,77 @@ describe('ResourceManagerService', () => {
     )
   })
 
+  it.each(['macro.json', 'macro.json.in'])(
+    'installs the built-in MPC User Kit and reports the %s contract',
+    async (filename) => {
+      const root = await createTempDir('ecos-resources-')
+      const mpcsDir = join(root, 'data', 'mpcs')
+      const macro = { rtl: { sources: ['rtl/MacroTop.sv'] }, describe: '' }
+      const service = new ResourceManagerService({
+        ...testResourceDirs(root),
+        mpcsDir,
+        fetchImpl: vi.fn(async (input) => {
+          if (String(input).endsWith('/registry.json'))
+            return new Response(null, { status: 503 })
+          return new Response(new Uint8Array(64276))
+        }),
+        sha256Verifier: async () => true,
+        archiveExtractor: async (_archive, destination, prefix) => {
+          expect(prefix).toMatch(/^mpc-user-kit-[a-f0-9]{40}$/)
+          await mkdir(destination, { recursive: true })
+          await writeFile(join(destination, filename), JSON.stringify(macro))
+        },
+      })
+      const id = 'mpc:mpc-user-kit'
+      await expect(service.getResource(id)).resolves.toMatchObject({
+        status: 'available',
+        display_name: 'MPC User Kit (mpc66-v1)',
+        homepage: 'https://github.com/openecos-projects/mpc-user-kit',
+      })
+      const installed = await service.installResource(id)
+      const mpcRoot = join(mpcsDir, 'mpc-user-kit', installed.version!)
+      const specPath = join(mpcRoot, filename)
+      await expect(service.getResource(id)).resolves.toMatchObject({
+        health: { contract_version: 'mpc66_v1', spec_path: specPath },
+      })
+      await expect(service.readMpcSpec(id)).resolves.toMatchObject({
+        contract_version: 'mpc66_v1',
+        mpc_root: mpcRoot,
+        spec_path: specPath,
+        spec: macro,
+      })
+      const outside = join(root, 'outside.json')
+      await rename(specPath, outside)
+      await symlink(outside, specPath)
+      await expect(service.readMpcSpec(id)).rejects.toThrow('Unable to read MPC spec')
+
+      const spec = join(mpcRoot, 'spec', 'spec.json.in')
+      await mkdir(dirname(spec), { recursive: true })
+      await writeFile(spec, JSON.stringify({ designs: [{ core_template: {} }] }))
+      await expect(service.readMpcSpec(id)).resolves.toMatchObject({
+        contract_version: 'legacy_spec_v0',
+        spec_path: spec,
+      })
+    },
+  )
+
+  it('identifies a local ICS55 9T layout without a VERSION file', async () => {
+    const root = await createTempDir('ecos-resources-')
+    const pdk = join(root, 'custom-pdk')
+    await mkdir(join(pdk, 'prtech'), { recursive: true })
+    await mkdir(join(pdk, 'IP', 'STD_cell', 'ICsprout55_SC9T_example'), {
+      recursive: true,
+    })
+    const service = new ResourceManagerService({
+      ...testResourceDirs(root),
+      verifyIcs55Root: async () => ({ techLef: 'tech.lef', cellLefs: [], liberty: [] }),
+    })
+    await expect(service.importPdkPath(pdk)).resolves.toMatchObject({
+      description: 'ICSPROUT 55nm 9T process library (ICS55 9T)',
+      installed_version: 'ics55-v2',
+    })
+  })
+
   it('includes the built-in mpc-frame archive resource with the default registry', async () => {
     const root = await createTempDir('ecos-resources-')
     const service = new ResourceManagerService({
@@ -1120,6 +1192,8 @@ describe('ResourceManagerService', () => {
       resource_id: 'mpc:mpc-frame',
       installed_version: '0.1.0',
       spec_path: specPath,
+      contract_version: 'legacy_spec_v0',
+      mpc_root: mpcPath,
       spec: {
         designs: [{ design_name: 'frame', core_template: { minimum_area: 100 } }],
       },
@@ -7889,7 +7963,6 @@ describe('ResourceManagerService', () => {
           {
             id: 'ics55',
             versions: [
-              { version: '2.0.0', platforms: v2Platform },
               {
                 version: '1.10.103',
                 platforms: platform(
@@ -7898,6 +7971,7 @@ describe('ResourceManagerService', () => {
                   (await archiveLock(v1.path)).sha256,
                 ),
               },
+              { version: '2.0.0', platforms: v2Platform },
               { version: '1.10.102', platforms: v2Platform },
             ],
           },
@@ -7919,8 +7993,13 @@ describe('ResourceManagerService', () => {
         }
       },
     })
-    for (const version of ['1.10.103', '2.0.0'])
-      await service.installResource('pdk:ics55', version)
+    await expect(service.getResource('pdk:ics55')).resolves.toMatchObject({
+      available_versions: ['2.0.0', '1.10.103', '1.10.102'],
+    })
+    await expect(service.installResource('pdk:ics55')).resolves.toMatchObject({
+      version: '2.0.0',
+    })
+    await service.installResource('pdk:ics55', '1.10.103')
     await expect(service.installResource('pdk:ics55', '1.10.102')).rejects.toThrow(
       'does not match registry version',
     )

@@ -1,3 +1,5 @@
+import type { MpcContractVersion } from '../utils/mpcSpec.ts'
+
 export type ResourceType = 'tool' | 'pdk' | 'mpc'
 
 export type ResourceStatus =
@@ -133,6 +135,8 @@ export interface MpcSpecReadResult {
   resource_id: string
   installed_version: string
   spec_path: string
+  contract_version?: MpcContractVersion
+  mpc_root?: string
   spec: unknown
 }
 

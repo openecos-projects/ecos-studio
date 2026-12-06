@@ -451,7 +451,10 @@ def test_workspace_mode_option_three_prefills_project_root(tmp_path: Path) -> No
     assert session.pending_interaction["request"]["title"] == "Choose an operation"
 
 
-def test_workspace_setup_contract_carries_project_mpc_snapshot(tmp_path: Path) -> None:
+@pytest.mark.parametrize("manifest_name", ["spec/spec.json.in", "macro.json", "macro.json.in"])
+def test_workspace_setup_contract_carries_project_mpc_snapshot(
+    tmp_path: Path, manifest_name: str
+) -> None:
     rtl, filelist, sdc, pdk = _write_workspace_inputs(tmp_path)
     mpc_root = tmp_path / "mpc-frame"
     mpc_root.mkdir()
@@ -460,11 +463,26 @@ def test_workspace_setup_contract_carries_project_mpc_snapshot(tmp_path: Path) -
         "display_name": "MPC Frame",
         "installed_version": "0.1.0",
         "path": str(mpc_root),
-        "spec_path": str(mpc_root / "spec" / "spec.json.in"),
+        "spec_path": str(mpc_root / manifest_name),
         "design": {"index": 0, "design_name": "frame"},
         "core_template": {"minimum_area": 100},
     }
-    (tmp_path / "project.json").write_text(json.dumps({"mpc": mpc}), encoding="utf-8")
+    if manifest_name.startswith("macro"):
+        mpc.update(
+            resource_id="mpc:mpc-user-kit",
+            contract_version="mpc66_v1",
+            interface_name="mpc66-v1",
+            uid="kit-uid",
+            cell_name="frame",
+            core_template={"interface": "mpc66-v1"},
+        )
+        # ECC persists macro_path and the cell name rather than the preview fields.
+        mpc["macro_path"] = mpc["spec_path"]
+        preview_fields = {"spec_path", "design", "core_template"}
+        persisted = {key: value for key, value in mpc.items() if key not in preview_fields}
+    else:
+        persisted = mpc
+    (tmp_path / "project.json").write_text(json.dumps({"mpc": persisted}), encoding="utf-8")
 
     contract = workspace_setup_contract(
         _proposal(

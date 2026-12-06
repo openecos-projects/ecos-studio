@@ -274,6 +274,9 @@ import {
   type DesktopAgentWorkspaceSetupContract,
   type DesktopApi,
   ECC_FLOW_STEPS,
+  DEFAULT_ICS55_FAMILY_ID,
+  DEFAULT_ICS55_DATA_VERSION,
+  DEFAULT_ICS55_VERSION,
   type QuickStartBuiltinResources,
   type ResourceInfo,
 } from '@ecos-studio/shared'
@@ -336,7 +339,10 @@ import {
   runQuickStartFlow,
   type QuickStartFlowResult,
 } from '@/composables/quickStartFlow'
-import { createProjectManifestMpcSnapshot, parseMpcSpecDesigns } from '@/utils/mpcSpec'
+import {
+  createProjectManifestMpcSnapshot,
+  hydrateMpcSpecCandidate,
+} from '@/utils/mpcSpec'
 import {
   requestOpenStepConfigAfterCreate,
   usePendingOpenStepConfigAfterCreate,
@@ -901,7 +907,8 @@ async function resolveQuickStartResources(
     }
   }
   const listed = (await api.resources.list()).resources
-  let pdkCandidate = await api.resources.get('pdk:ics55').catch(() => undefined)
+  const pdkResourceId = `pdk:${DEFAULT_ICS55_FAMILY_ID}`
+  const pdkCandidate = await api.resources.get(pdkResourceId).catch(() => undefined)
   const ready = (resource: ResourceInfo | undefined) =>
     Boolean(
       resource &&
@@ -927,20 +934,31 @@ async function resolveQuickStartResources(
             (legacyDesign as ResourceInfo & { version?: string }).version ?? '1.0.0',
         }
       : null)
-  let pdk = ready(pdkCandidate) ? pdkCandidate : undefined
-  if (!pdk) {
-    pdkCandidate = listed.find(
-      (resource) =>
-        resource.type === 'pdk' && resource.id.startsWith('pdk:ics55') && ready(resource),
+  const isIcs55 = (resource: ResourceInfo) =>
+    resource.type === 'pdk' &&
+    (resource.id === pdkResourceId || resource.id.startsWith(`${pdkResourceId}:`))
+  const ics55Installations = [
+    ...(pdkCandidate ? [pdkCandidate] : []),
+    ...listed.filter(isIcs55),
+  ]
+  const defaultMajor = DEFAULT_ICS55_VERSION.split('.')[0]
+  const preferReadyIcs55 = (resources: ResourceInfo[]) => {
+    const readyResources = resources.filter(ready)
+    return (
+      readyResources.find(
+        ({ installed_version }) =>
+          installed_version === DEFAULT_ICS55_DATA_VERSION ||
+          installed_version?.startsWith(`${defaultMajor}.`),
+      ) ?? readyResources[0]
     )
-    pdk = ready(pdkCandidate) ? pdkCandidate : undefined
   }
+  let pdk = preferReadyIcs55(ics55Installations)
   let pdkImportError: string | undefined
   if (!pdk && builtin?.pdk?.path) {
     try {
       const imported = await api.resources.importPdkPath({ path: builtin.pdk.path })
-      pdkCandidate = await api.resources.get('pdk:ics55').catch(() => undefined)
-      pdk = ready(pdkCandidate) ? pdkCandidate : ready(imported) ? imported : undefined
+      const registered = await api.resources.get(pdkResourceId).catch(() => undefined)
+      pdk = preferReadyIcs55(registered ? [registered, imported] : [imported])
     } catch (error) {
       pdkImportError = error instanceof Error ? error.message : String(error)
     }
@@ -965,11 +983,7 @@ async function resolveQuickStartResources(
     )
   }
   if (!pdk) {
-    const candidate =
-      pdkCandidate ??
-      listed.find(
-        (resource) => resource.type === 'pdk' && resource.id.startsWith('pdk:ics55'),
-      )
+    const candidate = pdkCandidate ?? listed.find(isIcs55)
     diagnostics.push(
       candidate
         ? `PDK pdk:ics55 is not Ready (status=${candidate.status}, version=${candidate.installed_version ?? 'none'}, path=${candidate.path ?? 'none'}, health=${resourceHealth(candidate)}).`
@@ -1052,15 +1066,16 @@ async function quickStartMpcSnapshot(
   resource: NonNullable<QuickStartResourceSnapshot['mpc']>,
 ) {
   if (!resource.path) throw new Error('Managed MPC path is unavailable.')
+  const spec = await api.resources.readMpcSpec(resource.id)
   const candidate = {
     resource_id: resource.id,
     display_name: resource.displayName ?? 'MPC Frame',
     installed_version: resource.version,
     path: resource.path,
-    spec_path: joinLocalPath(resource.path, 'spec/spec.json.in'),
+    spec_path: spec.spec_path,
+    ...(spec.contract_version ? { contract_version: spec.contract_version } : {}),
   }
-  const spec = await api.resources.readMpcSpec(resource.id)
-  const design = parseMpcSpecDesigns(spec.spec)[0]
+  const [design] = hydrateMpcSpecCandidate(candidate, spec)
   if (!design) throw new Error('MPC Frame has no usable design specification.')
   return createProjectManifestMpcSnapshot(candidate, design)
 }

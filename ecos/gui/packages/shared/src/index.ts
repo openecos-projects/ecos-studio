@@ -597,7 +597,21 @@ export type {
   ProjectAnalysisArtifactPolicy,
 } from './utils/projectManagementSummary.ts'
 export { stepAnalysisAvailability } from './utils/projectAnalysisAvailability.ts'
-export { validateMpcSpec } from './utils/mpcSpec.ts'
+export {
+  isValidMpcSpecPath,
+  MPC_SPEC_PATHS,
+  MPC66_V1_INTERFACE,
+  MPC66_V1_PORTS,
+  validateMpcManifest,
+  validateMpcSpec,
+  type MpcContractVersion,
+} from './utils/mpcSpec.ts'
+export {
+  DEFAULT_ICS55_FAMILY_ID,
+  DEFAULT_ICS55_VERSION,
+  DEFAULT_ICS55_DATA_VERSION,
+  isLegacyIcs55Version,
+} from './constants/pdk.ts'
 export type { ValidatedMpcSpec, ValidatedMpcSpecDesign } from './utils/mpcSpec.ts'
 export {
   flowStepCanonicalIds,
@@ -648,6 +662,7 @@ export type {
 export {
   applyProjectManifestMutation as applyFrontendProjectManifestMutation,
   createProjectManifestDraft,
+  normalizeProjectManifestMpc,
   parseProjectManifest,
   recordReplacementBackupInManifest,
   registerWorkspaceInManifest,
