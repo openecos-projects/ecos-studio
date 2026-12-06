@@ -26,7 +26,7 @@ from ecos_agent.knowledge.contracts import (
     SourceSearchProposal,
     StageRoutingProposal,
 )
-from ecos_agent.workspace.contracts import GUI_WORKSPACE_FLOW_STEPS, GuiWorkspaceSetupProposal
+from ecos_agent.workspace.contracts import CTS_MAX_FANOUT_RULE, GUI_WORKSPACE_FLOW_STEPS, GuiWorkspaceSetupProposal
 from ecos_agent.ecc_contracts import ECCParameterPatchItem
 from ecos_agent.optimization.parameters.effective_domain import EffectiveDomainSnapshot
 from ecos_agent.hashing import canonical_sha256
@@ -411,6 +411,7 @@ class CodexAppServerProposalProvider(CodexThreadManagementMixin):
                 "Interpret only a correction to the supplied GUI workspace specification. "
                 "When numeric_field is supplied, interpret only that field and return null for every other "
                 "optional field. "
+                f"{CTS_MAX_FANOUT_RULE}. Return null for invalid max_fanout without rounding or clamping. "
                 "Use read-only search and file reading only inside filesystem_roots, except path fields may "
                 "use absolute paths that the user explicitly provided in natural_language_choice or "
                 "explicit_paths (PDK roots are commonly outside the Project). "

@@ -1350,7 +1350,15 @@ describe('AgentProviderProcessRuntime', () => {
     )
   })
 
-  it('forwards validated workspace setup contracts from provider stdout', () => {
+  it.each([
+    [1, true],
+    [200, true],
+    [0, false],
+    [-1, false],
+    [201, false],
+    [1.5, false],
+    [NaN, false],
+  ])('reads setup fanout %s', (maxFanout, valid) => {
     const harness = createSpawnHarness()
     const runtime = new AgentProviderProcessRuntime({
       manifest: {
@@ -1397,7 +1405,7 @@ describe('AgentProviderProcessRuntime', () => {
               die_area_mode: 'utilitization_margin',
               utilitization: 0.4,
               margin: 0,
-              max_fanout: 32,
+              max_fanout: maxFanout,
               target_density: 0.2,
               target_overflow: 0,
             },
@@ -1432,10 +1440,17 @@ describe('AgentProviderProcessRuntime', () => {
       })}\n`,
     )
 
+    if (!valid) {
+      expect(listener).not.toHaveBeenCalled()
+      return
+    }
     expect(listener).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'workspace_setup',
-        workspaceSetup: expect.objectContaining({ pdk: 'ics55' }),
+        workspaceSetup: expect.objectContaining({
+          pdk: 'ics55',
+          parameters: expect.objectContaining({ max_fanout: maxFanout }),
+        }),
       }),
     )
   })

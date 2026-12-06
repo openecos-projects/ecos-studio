@@ -36,6 +36,12 @@ export type {
 } from './contracts/workspaceCreationModel.ts'
 export type { WorkspaceParameterCatalogEntry } from './contracts/parameterCatalog.ts'
 export {
+  assertWorkspaceCreateMaxFanout,
+  CTS_MAX_FANOUT_ERROR,
+  CTS_MAX_FANOUT_RANGE,
+  isCtsMaxFanout,
+} from './contracts/ctsMaxFanout.ts'
+export {
   buildWorkspaceDisplayKeyIndex,
   buildWorkspaceKnobIndex,
   workspaceParameterCatalogEntries,

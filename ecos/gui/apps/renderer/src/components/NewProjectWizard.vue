@@ -1599,15 +1599,32 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
+                        for="workspace-max-fanout"
                         >Max Fanout <span class="text-red-500">*</span></label
                       >
                       <input
+                        id="workspace-max-fanout"
                         v-model.number="config.parameters.max_fanout"
                         type="number"
-                        min="1"
+                        :min="CTS_MAX_FANOUT_RANGE[0]"
+                        :max="CTS_MAX_FANOUT_RANGE[1]"
                         step="1"
+                        :aria-invalid="!isCtsMaxFanout(config.parameters.max_fanout)"
+                        aria-describedby="workspace-max-fanout-hint"
                         class="w-full rounded-lg border border-(--border-color) bg-(--bg-primary)/75 px-3 py-2.5 text-sm text-(--text-primary) outline-none focus:border-(--accent-color)"
                       />
+                      <p
+                        id="workspace-max-fanout-hint"
+                        class="mt-1 text-xs"
+                        :class="
+                          isCtsMaxFanout(config.parameters.max_fanout)
+                            ? 'text-(--text-secondary)'
+                            : 'text-red-500'
+                        "
+                      >
+                        Integer from {{ CTS_MAX_FANOUT_RANGE[0] }} to
+                        {{ CTS_MAX_FANOUT_RANGE[1] }}.
+                      </p>
                     </div>
                   </div>
 
@@ -1947,6 +1964,8 @@ import { readProjectManagementManifest } from '@/utils/projectManagementRead'
 import { validateMpcDieArea } from '@/utils/mpcWorkspace'
 import { FLOW_START_DISABLED_STEPS, getStepMetadata, sameFlowStepName } from '@/api/type'
 import {
+  CTS_MAX_FANOUT_RANGE,
+  isCtsMaxFanout,
   projectIdFromName,
   type DesktopFileDialogOptions,
   type EccPdkOverrides,
@@ -4420,7 +4439,7 @@ function specReady() {
     }) &&
     String(params.clock || '').trim() !== '' &&
     Number(params.frequency_max) > 0 &&
-    Number(params.max_fanout) > 0 &&
+    isCtsMaxFanout(params.max_fanout) &&
     Number.isInteger(params.sta_max_parallel_corners ?? 1) &&
     Number(params.sta_max_parallel_corners ?? 1) >= 1 &&
     (staParallelCornerLimit.value === null ||

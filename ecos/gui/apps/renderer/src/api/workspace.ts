@@ -1,4 +1,7 @@
-import { frontendDesignKindFromConfig } from '@ecos-studio/shared'
+import {
+  assertWorkspaceCreateMaxFanout,
+  frontendDesignKindFromConfig,
+} from '@ecos-studio/shared'
 import { toDesktopBridgeData } from './desktopPayload'
 import { CMDEnum, ResponseEnum } from './type'
 import { getDesktopApi } from '@/platform/desktop'
@@ -340,10 +343,8 @@ export function backendWorkspaceOptions(
           : {}),
         ...(ctsApplies
           ? {
-              [specKey('max_fanout', 'cts.max_fanout')]: numberValue(
-                parameters.max_fanout,
-                20,
-              ),
+              [specKey('max_fanout', 'cts.max_fanout')]:
+                parameters.max_fanout === undefined ? 20 : parameters.max_fanout,
             }
           : {}),
         ...(placementApplies
@@ -504,6 +505,7 @@ export function createWorkspaceApi(
   }
 
   const { designTool: _designTool, ...draft } = options
+  assertWorkspaceCreateMaxFanout(draft.workspaceSpec.parameters)
   const payload = toDesktopBridgeData({
     ...draft,
     commandId: crypto.randomUUID(),
