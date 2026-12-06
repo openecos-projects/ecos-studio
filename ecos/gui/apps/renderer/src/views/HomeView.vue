@@ -240,11 +240,15 @@
             inline
           />
         </section>
-        <section v-if="tab === 'layout'" class="workbench-body">
+        <section v-if="layoutMounted" v-show="tab === 'layout'" class="workbench-body">
           <LayoutFloorplanHub
+            :key="workspaceSession.sessionId"
             :thumbnails="layouts"
             :macro="macroLayout"
             :workspace-path="workspacePath"
+            :workspace-handle="workspaceSession.workspaceId"
+            :baseline-workspace-path="resolvedBaselineWorkspacePath"
+            :baseline-label="baselineId"
             :revision="revision"
             :floorplan-state="floorplanState"
             :waiting="journey.awaitingMacros"
@@ -259,6 +263,7 @@
             @drc="focusDrc"
             @congestion="focusCongestion"
             @locate-macro="focusMacroInstance"
+            @saved-macros="onSavedMacros"
             @resume="action('resume')"
           />
         </section>
@@ -358,6 +363,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { isAbsoluteLocalPath, resolveContainedLocalPath } from '@ecos-studio/shared'
 import type {
   DesignSpecTargets,
   EccRuntimeOperation,
@@ -543,6 +549,7 @@ const applyRequest = ref(0)
 const snapshotToApply = ref<WorkspaceIterationSnapshot>()
 const specPanelOpen = ref(false)
 const paramsMounted = ref(false)
+const layoutMounted = ref(false)
 const showConfiguration = ref(false)
 const configurationEditor = ref<InstanceType<typeof WorkspaceDesignConfiguration>>()
 const source = ref<{ file: string; line: number; content: string }>()
@@ -564,11 +571,13 @@ watch(
   tab,
   (value) => {
     if (value === 'params') paramsMounted.value = true
+    if (value === 'layout') layoutMounted.value = true
   },
   { immediate: true },
 )
 watch([workspacePath, () => workspaceSession.value.sessionId], () => {
   specPanelOpen.value = false
+  layoutMounted.value = tab.value === 'layout'
   dialog.value = null
   rangeOpen.value = false
   recipe.value = undefined
@@ -669,6 +678,16 @@ const baselineWorkspacePath = computed(
 const projectRoot = computed(
   () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
 )
+const resolvedBaselineWorkspacePath = computed(() => {
+  const path = baselineWorkspacePath.value?.trim()
+  if (!path || isAbsoluteLocalPath(path)) return path
+  if (!projectRoot.value) return undefined
+  try {
+    return resolveContainedLocalPath(projectRoot.value, path)
+  } catch {
+    return undefined
+  }
+})
 const {
   siblings,
   switching,
@@ -1159,6 +1178,10 @@ function recordParameterSave(
     restore: label('Applied snapshot', '已应用快照'),
   }
   void studio.recordIteration(sets, source, title[source])
+}
+function onSavedMacros() {
+  recordParameterSave(['macro.placements'], 'manual')
+  action('refresh')
 }
 function applySnapshot(snapshot: WorkspaceIterationSnapshot) {
   if (busy.value || experimentPending.value) return

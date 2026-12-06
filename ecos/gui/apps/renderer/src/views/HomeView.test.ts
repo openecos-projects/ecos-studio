@@ -18,6 +18,7 @@ import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFl
 import type { DbTrendModel } from '@/components/flow-insights/flowInsightsData'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import HomeView from './HomeView.vue'
+import LayoutFloorplanHub from '@/components/workbench-v2/LayoutFloorplanHub.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
 import { studioMetaApi } from '@/api/studioMeta'
 import { createEmptyStudioMeta } from '@ecos-studio/shared'
@@ -668,6 +669,41 @@ it('passes the project root and registered baseline workspace to Live Logs', asy
         baselineWorkspaceId: 'ws_0002',
         baselineWorkspacePath: projectRoot + '/ws_0002',
       })
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('passes the resolved baseline and handle to Layout and records successful macro saves', async () => {
+  const project = managedProject()
+  project.workspaces[1]!.workspace_path = './ws_0002'
+  resolution.value = { projectRoot }
+  vi.mocked(studioMetaApi.update).mockResolvedValue(createEmptyStudioMeta())
+  const { wrapper, router } = await render('?tab=layout')
+  try {
+    const hub = wrapper.getComponent(LayoutFloorplanHub)
+    expect(hub.props()).toMatchObject({
+      workspacePath,
+      workspaceHandle,
+      baselineWorkspacePath: projectRoot + '/ws_0002',
+      baselineLabel: 'ws_0002',
+    })
+    await router.replace({ query: { tab: 'flow' } })
+    await nextTick()
+    expect(hub.element.parentElement?.style.display).toBe('none')
+    refresh.mockClear()
+    hub.vm.$emit('saved-macros', 2)
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(studioMetaApi.update).toHaveBeenCalledWith(projectRoot, {
+      iterations: [
+        expect.objectContaining({
+          workspaceId: 'ws_0001',
+          sets: ['macro.placements'],
+          source: 'manual',
+        }),
+      ],
     })
   } finally {
     wrapper.unmount()

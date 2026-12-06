@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { extractFloorplanGeometry, macroFocusTarget } from './floorplanGeometry'
+import {
+  computeFloorplanDelta,
+  extractFloorplanGeometry,
+  formatMacroLocationTcl,
+  macroFocusTarget,
+  mergeMacroLocations,
+  parseMacroPlacements,
+  validateMacroPlacementDrafts,
+} from './floorplanGeometry'
 
 const db = {
   'Design Information': { design_name: 'gcd' },
@@ -145,4 +153,126 @@ describe('extractFloorplanGeometry', () => {
     expect(macroFocusTarget(macro, null)).toEqual({ name: 'sram' })
     expect(macroFocusTarget(macro, 1e10)).toEqual({ name: 'sram' })
   })
+})
+
+describe('computeFloorplanDelta', () => {
+  const current = extractFloorplanGeometry(db)!
+
+  it('compares geometry and report counts using current minus baseline', () => {
+    const baseline = extractFloorplanGeometry({
+      'Design Layout': {
+        ...db['Design Layout'],
+        die_area: current.die.area! / 2,
+        core_area: current.core.area! * 2,
+        core_usage: 0.3673,
+        core_bounding_height: 61,
+      },
+      'Design Statis': { num_instances: 420 },
+      Instances: { macros: { num: 1 } },
+    })
+    const delta = computeFloorplanDelta(current, baseline)
+    expect(delta).toMatchObject({
+      dieAreaDelta: current.die.area! / 2,
+      dieAreaPercentDelta: 100,
+      coreAreaDelta: -current.core.area!,
+      coreAreaPercentDelta: -50,
+      instanceCountDelta: 9,
+      macroCountDelta: -1,
+      dimensionsChanged: true,
+    })
+    expect(delta.coreUtilizationDeltaPp).toBeCloseTo(2.1)
+  })
+
+  it('handles missing data, zero denominators, and sub-millimicron changes', () => {
+    const baseline = extractFloorplanGeometry({
+      'Design Layout': {
+        die_bounding_width: 60.2005,
+        die_bounding_height: 61.6,
+        die_area: 0,
+      },
+    })
+    expect(computeFloorplanDelta(current, baseline)).toEqual({
+      dieAreaDelta: current.die.area,
+      dieAreaPercentDelta: null,
+      coreAreaDelta: null,
+      coreAreaPercentDelta: null,
+      coreUtilizationDeltaPp: null,
+      instanceCountDelta: null,
+      macroCountDelta: null,
+      dimensionsChanged: false,
+    })
+    expect(computeFloorplanDelta(null, current)).toMatchObject({
+      dieAreaDelta: null,
+      dimensionsChanged: false,
+    })
+  })
+})
+
+describe('macro placement drafts', () => {
+  const draft = { instance: ' sram ', x: ' 3.5 ', y: 0, orientation: 'MX90' }
+  const bounds = { width: 10, height: 15 }
+
+  it('normalizes valid drafts and treats out-of-bounds coordinates as warnings', () => {
+    expect(validateMacroPlacementDrafts([draft], bounds)).toEqual({
+      valid: true,
+      entries: [{ instance: 'sram', x: 3.5, y: 0, orientation: 'MX90' }],
+      errors: [],
+      warnings: [],
+    })
+    expect(
+      validateMacroPlacementDrafts([{ ...draft, x: -1, y: 16 }], bounds),
+    ).toMatchObject({
+      valid: true,
+      warnings: ['Row 1 (sram) is outside the die bounds.'],
+    })
+    expect(
+      validateMacroPlacementDrafts([{ ...draft, x: 10, y: 15 }], bounds).warnings,
+    ).toEqual([])
+  })
+
+  it('reports duplicate, blank, nonnumeric, and invalid orientation rows', () => {
+    const result = validateMacroPlacementDrafts([
+      draft,
+      { ...draft, instance: 'sram' },
+      { ...draft, instance: ' ', x: NaN, y: '', orientation: 'N' },
+    ])
+    expect(result.valid).toBe(false)
+    expect(result.errors).toEqual([
+      'Row 2 repeats instance "sram".',
+      'Row 3 requires an instance name.',
+      'Row 3 requires finite X and Y coordinates.',
+      'Row 3 requires a valid orientation.',
+    ])
+    expect(result.entries).toHaveLength(1)
+    expect(validateMacroPlacementDrafts([]).valid).toBe(true)
+  })
+
+  it('formats the live Tcl preview and escapes Tcl substitutions in instance names', () => {
+    expect(
+      formatMacroLocationTcl([
+        { instance: 'soc/ram', x: 3.5, y: -2, orientation: 'MY' },
+        { instance: 'ram[0]', x: 0, y: 16, orientation: 'R90' },
+      ]),
+    ).toBe('placeInstance soc/ram 3.5 -2 MY\nplaceInstance ram\\[0\\] 0 16 R90')
+    expect(formatMacroLocationTcl([])).toBe('')
+  })
+})
+
+it('augments file placements and preserves known footprint dimensions through overrides', () => {
+  const file = [
+    'set_macro_location -name ram -x 1 -y 2 -width 4 -height 8 -orient R0',
+    'placeInstance cache 3 4 R90',
+  ].join('\n')
+  const params = [
+    { instance: 'ram', x: 5, y: 6, orientation: 'MX' },
+    { instance: 'rom', x: 7, y: 8, orientation: 'R180' },
+    { instance: 'invalid', x: null, y: 1 },
+  ]
+  const merged = mergeMacroLocations(parseMacroPlacements(file), params)
+  expect(merged).toEqual([
+    { name: 'ram', x: 5, y: 6, width: 4, height: 8, orient: 'MX' },
+    { name: 'cache', x: 3, y: 4, width: null, height: null, orient: 'R90' },
+    { name: 'rom', x: 7, y: 8, width: null, height: null, orient: 'R180' },
+  ])
+  expect(extractFloorplanGeometry(db, file, params)?.macros).toEqual(merged)
 })
