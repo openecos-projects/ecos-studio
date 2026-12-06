@@ -20,7 +20,9 @@ import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import HomeView from './HomeView.vue'
 import LayoutFloorplanHub from '@/components/workbench-v2/LayoutFloorplanHub.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
+import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
 import { studioMetaApi } from '@/api/studioMeta'
+import { readWorkspaceParametersResourceApi } from '@/api/workspaceResources'
 import { createEmptyStudioMeta } from '@ecos-studio/shared'
 import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
 
@@ -30,6 +32,7 @@ const projectRoot = '/projects/demo'
 const currentProject = ref({ path: workspacePath })
 const openProject = vi.fn()
 const refresh = vi.fn()
+const runAllFlow = vi.fn()
 const running = ref(false)
 const manifest = ref<ProjectManifest | null>(null)
 const mutate = vi.fn()
@@ -111,10 +114,10 @@ vi.mock('@/stores/backgroundOperationStore', () => ({
 }))
 vi.mock('@/composables/useFlowRunner', () => ({
   isFlowExecutionActiveForWorkspace: () => running.value,
-  useFlowRunner: () => ({ isRunning: ref(false), runFlow: vi.fn(), runAllFlow: vi.fn() }),
+  useFlowRunner: () => ({ isRunning: ref(false), runFlow: vi.fn(), runAllFlow }),
 }))
 vi.mock('@/api/workspaceResources', () => ({
-  readWorkspaceParametersResourceApi: async () => null,
+  readWorkspaceParametersResourceApi: vi.fn(),
   getWorkspaceRuntimeSnapshotApi: async () => null,
   getWorkspaceResourceIndexApi: async () => ({ flow: { steps: [] } }),
 }))
@@ -167,6 +170,8 @@ beforeEach(() => {
   running.value = false
   openProject.mockReset()
   refresh.mockReset()
+  runAllFlow.mockReset()
+  vi.mocked(readWorkspaceParametersResourceApi).mockReset().mockResolvedValue(null)
   mutate.mockReset()
   readConstraint.mockReset().mockResolvedValue(null)
   chipViewerFocus.mockReset().mockResolvedValue(undefined)
@@ -709,6 +714,73 @@ it('passes the resolved baseline and handle to Layout and records successful mac
     wrapper.unmount()
   }
 })
+
+const completedPreFloorplanSteps: FlowStepSummary[] = [
+  { stepId: 'synthesis', name: 'Synthesis', state: 'succeeded', order: 1 },
+  { stepId: 'pre_floorplan', name: 'Pre-floorplan', state: 'succeeded', order: 2 },
+]
+const gcdParameters = {
+  pdk: 'ics55',
+  pdk_resolved: true,
+  top_module: 'gcd',
+  rtl_list: ['rtl/gcd.v'],
+}
+
+it.each([undefined, false])(
+  'runs the full flow directly after pre-floorplan with manual macro placement set to %s',
+  async (manualMacroPlacement) => {
+    vi.stubGlobal('ecosDesktop', desktop)
+    vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
+      ...gcdParameters,
+      ...(manualMacroPlacement === false ? { manual_macro_placement: false } : {}),
+    })
+    projectedSteps.value = [
+      ...completedPreFloorplanSteps,
+      {
+        stepId: 'macro_placement',
+        name: 'Macro placement',
+        state: 'not-started',
+        order: 3,
+      },
+    ]
+    const { wrapper } = await render('?tab=flow')
+    try {
+      await wrapper.get('.flow-run-start-button').trigger('click')
+      await flushPromises()
+      expect.soft(wrapper.text()).not.toContain('Awaiting manual macro placement')
+      expect.soft(wrapper.find('[aria-label="Preflight Check"]').exists()).toBe(false)
+      expect(runAllFlow).toHaveBeenCalledExactlyOnceWith()
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
+
+it.each(['not-started', 'blocked'] as const)(
+  'shows the configured manual macro gate after pre-floorplan when macro placement is %s',
+  async (state) => {
+    vi.stubGlobal('ecosDesktop', desktop)
+    vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
+      ...gcdParameters,
+      manual_macro_placement: true,
+    })
+    projectedSteps.value = [
+      ...completedPreFloorplanSteps,
+      { stepId: 'macro_placement', name: 'Macro placement', state, order: 3 },
+    ]
+    const { wrapper } = await render('?tab=flow')
+    try {
+      const banners = wrapper.getComponent(WorkspaceStatusBanners)
+      expect(banners.props('journey')).toMatchObject({
+        state: 'awaiting_manual_macros',
+        awaitingMacros: true,
+      })
+      expect(banners.text()).toContain('Awaiting manual macro placement')
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
 
 it('sets the passing workspace as the project baseline in one click', async () => {
   const project = managedProject()
