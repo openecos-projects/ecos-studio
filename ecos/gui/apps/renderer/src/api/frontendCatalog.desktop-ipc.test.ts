@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
+import { listFrontendCatalogApi, validateFrontendConfigApi } from './frontendCatalog'
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
 
@@ -67,7 +68,6 @@ function catalogEntry(id: string) {
 describe('frontend catalog desktop bridge', () => {
   afterEach(() => {
     restoreWindow()
-    vi.resetModules()
   })
 
   it('sends structured-cloneable RTL files when wizard config is reactive', async () => {
@@ -92,7 +92,6 @@ describe('frontend catalog desktop bridge', () => {
       },
     })
 
-    const { validateFrontendConfigApi } = await import('./frontendCatalog')
     const config = reactive({
       core_id: 'custom-filelist',
       cpu_rtl_files: ['/rtl/cpu_top.sv'],
@@ -124,7 +123,6 @@ describe('frontend catalog desktop bridge', () => {
     }))
     setWindow({ ecosDesktop: { runtime: { frontend: { catalog } } } })
 
-    const { listFrontendCatalogApi } = await import('./frontendCatalog')
     await expect(listFrontendCatalogApi()).resolves.toMatchObject({
       data: {
         version: 1,
@@ -141,7 +139,6 @@ describe('frontend catalog desktop bridge', () => {
     const catalog = vi.fn(async () => validCatalog())
     setWindow({ ecosDesktop: { runtime: { frontend: { catalog } } } })
 
-    const { listFrontendCatalogApi } = await import('./frontendCatalog')
     await expect(listFrontendCatalogApi()).resolves.toMatchObject({
       response: 'success',
     })
@@ -154,7 +151,6 @@ describe('frontend catalog desktop bridge', () => {
     }))
     setWindow({ ecosDesktop: { runtime: { frontend: { catalog } } } })
 
-    const { listFrontendCatalogApi } = await import('./frontendCatalog')
     await expect(listFrontendCatalogApi()).resolves.toMatchObject({
       response: 'failed',
     })
@@ -171,7 +167,6 @@ describe('frontend catalog desktop bridge', () => {
       },
     })
 
-    const { listFrontendCatalogApi } = await import('./frontendCatalog')
     await expect(listFrontendCatalogApi()).rejects.toThrow(
       'Invalid frontend catalog: unsupported version 2; expected 1.',
     )
@@ -249,7 +244,6 @@ describe('frontend catalog desktop bridge', () => {
       ecosDesktop: { runtime: { frontend: { catalog: async () => payload } } },
     })
 
-    const { listFrontendCatalogApi } = await import('./frontendCatalog')
     await expect(listFrontendCatalogApi()).rejects.toThrow(message)
   })
 })

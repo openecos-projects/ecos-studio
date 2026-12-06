@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
+import {
+  backendWorkspaceOptions,
+  closeWorkspaceApi,
+  createWorkspaceApi,
+} from './workspace'
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
 
@@ -27,7 +32,6 @@ describe('workspace desktop bridge', () => {
       return { directory: '/project/ws_0001', workspaceHandle: 'generic-handle' }
     })
     setWindow({ ecosDesktop: { runtime: { workspace: { create } } } })
-    const { createWorkspaceApi } = await import('./workspace')
     await createWorkspaceApi({
       designTool: 'frontend',
       directory: '/project/ws_0001',
@@ -56,7 +60,6 @@ describe('workspace desktop bridge', () => {
 
   afterEach(() => {
     restoreWindow()
-    vi.resetModules()
   })
 
   it.each([0, 201, 1.5, NaN])(
@@ -64,7 +67,6 @@ describe('workspace desktop bridge', () => {
     async (fanout) => {
       const execute = vi.fn()
       setWindow({ ecosDesktop: { productCommands: { execute } } })
-      const { backendWorkspaceOptions, createWorkspaceApi } = await import('./workspace')
       const draft = backendWorkspaceOptions(
         {
           directory: '/project/ws_0001',
@@ -110,7 +112,6 @@ describe('workspace desktop bridge', () => {
       },
     })
 
-    const { backendWorkspaceOptions, createWorkspaceApi } = await import('./workspace')
     const config = reactive({
       directory: '/workspace/demo',
       filelist: '',
@@ -202,7 +203,6 @@ describe('workspace desktop bridge', () => {
   })
 
   it('maps wizard display keys onto spec keys through the parameter catalog index', async () => {
-    const { backendWorkspaceOptions } = await import('./workspace')
     const options = backendWorkspaceOptions(
       {
         directory: '/workspace/catalog',
@@ -246,7 +246,6 @@ describe('workspace desktop bridge', () => {
   })
 
   it('falls back to built-in spec keys and reads the legacy utilization alias', async () => {
-    const { backendWorkspaceOptions } = await import('./workspace')
     const options = backendWorkspaceOptions(
       {
         directory: '/workspace/legacy',
@@ -273,7 +272,6 @@ describe('workspace desktop bridge', () => {
   })
 
   it('omits RTL inputs when a filelist is present', async () => {
-    const { backendWorkspaceOptions } = await import('./workspace')
     const options = backendWorkspaceOptions(
       {
         directory: '/workspace/filelist',
@@ -300,7 +298,6 @@ describe('workspace desktop bridge', () => {
   })
 
   it('omits parameters inapplicable to a branched flow range', async () => {
-    const { backendWorkspaceOptions } = await import('./workspace')
     const options = backendWorkspaceOptions(
       {
         directory: '/workspace/branch',
@@ -357,7 +354,6 @@ describe('workspace desktop bridge', () => {
   })
 
   it('keeps a synthesis-only Flow range when endpoints are inferred', async () => {
-    const { backendWorkspaceOptions } = await import('./workspace')
     const options = backendWorkspaceOptions(
       {
         directory: '/workspace/synth',
@@ -397,7 +393,6 @@ describe('workspace desktop bridge', () => {
       },
     })
 
-    const { createWorkspaceApi } = await import('./workspace')
     await createWorkspaceApi({
       cpu_top_module: 'ysyx_00000000',
       designTool: 'frontend',
@@ -431,8 +426,6 @@ describe('workspace desktop bridge', () => {
         },
       },
     })
-
-    const { closeWorkspaceApi } = await import('./workspace')
 
     await expect(closeWorkspaceApi('workspace-handle-1')).resolves.toEqual({ ok: true })
     expect(close).toHaveBeenCalledWith({
