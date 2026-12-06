@@ -5,6 +5,18 @@
         class="flex min-h-0 w-[64px] flex-1 shrink-0 flex-col overflow-y-auto border-r border-(--border-subtle) bg-(--bg-sidebar) py-3"
         aria-label="Frontend flow navigation"
       >
+        <button
+          v-if="!isExpandedFrontendView && drawerCollapsed"
+          ref="expandDrawerButton"
+          type="button"
+          class="mx-auto mb-2 grid size-8 shrink-0 place-items-center rounded-md text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)"
+          aria-label="Expand flow overview"
+          title="Expand flow overview"
+          aria-expanded="false"
+          @click="toggleDrawer"
+        >
+          <i class="ri-side-bar-line text-base" aria-hidden="true" />
+        </button>
         <router-link
           v-for="stage in sidebarStages"
           :key="stage.path"
@@ -73,81 +85,59 @@
 
     <aside
       v-if="showWorkspaceProgressPanel"
-      class="flex w-[240px] max-w-[300px] min-w-[200px] shrink-0 flex-col overflow-hidden border-r border-(--border-subtle) bg-(--bg-primary)"
+      class="flex w-[216px] max-w-[260px] min-w-[196px] shrink-0 flex-col overflow-hidden border-r border-(--border-subtle) bg-(--bg-primary)"
       aria-label="Frontend flow overview"
     >
-      <header class="border-b border-(--border-subtle) px-4 py-4">
-        <div class="flex items-center gap-3">
-          <i class="ri-flow-chart text-xl text-(--text-secondary)" aria-hidden="true" />
-          <div>
-            <h3 class="text-[14px] font-semibold text-(--text-primary)">
-              Frontend Workspace
-            </h3>
-            <p class="mt-0.5 text-[11px] text-(--text-secondary)">
-              Frontend Verification Flow
-            </p>
-          </div>
-        </div>
+      <header
+        class="flex items-center gap-2 border-b border-(--border-subtle) px-3 py-2.5"
+      >
+        <i class="ri-flow-chart text-base text-(--text-secondary)" aria-hidden="true" />
+        <h3 class="flex-1 text-xs font-semibold text-(--text-primary)">Flow Overview</h3>
+        <button
+          ref="collapseDrawerButton"
+          type="button"
+          class="grid size-6 shrink-0 place-items-center rounded-md text-(--text-secondary) hover:bg-(--bg-secondary) hover:text-(--text-primary)"
+          aria-label="Collapse flow overview"
+          title="Collapse flow overview"
+          aria-expanded="true"
+          @click="toggleDrawer"
+        >
+          <i class="ri-arrow-left-double-line text-base" aria-hidden="true" />
+        </button>
       </header>
 
       <section
-        class="border-b border-(--border-subtle) bg-(--bg-secondary) px-4 py-3"
+        class="border-b border-(--border-subtle) bg-(--bg-secondary) px-3 py-2"
         aria-label="Frontend flow status summary"
       >
-        <div class="grid grid-cols-4 gap-2">
-          <div
-            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--success-bg) p-2"
+        <div class="flex items-center gap-1.5 text-[11px] whitespace-nowrap tabular-nums">
+          <strong class="mr-auto font-semibold text-(--text-primary)">
+            {{ flowStats.success }}/{{ flowStats.total }} done
+          </strong>
+          <span
+            v-if="flowStats.failed > 0"
+            class="rounded-sm bg-(--danger-bg) px-1.5 text-(--danger-color)"
           >
-            <strong
-              class="font-mono-tech text-[14px] text-(--success-color) tabular-nums"
-              >{{ flowStats.success }}</strong
-            >
-            <span class="text-[8px] text-(--success-color) uppercase">Done</span>
-          </div>
-          <div
-            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--accent-soft) p-2"
+            {{ flowStats.failed }} fail
+          </span>
+          <span
+            v-if="flowStats.ongoing > 0"
+            class="rounded-sm bg-(--accent-soft) px-1.5 text-(--accent-color)"
           >
-            <strong
-              class="font-mono-tech text-[14px] text-(--accent-color) tabular-nums"
-              >{{ flowStats.ongoing }}</strong
-            >
-            <span class="text-[8px] text-(--accent-color) uppercase">Run</span>
-          </div>
-          <div
-            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--danger-bg) p-2"
-          >
-            <strong
-              class="font-mono-tech text-[14px] text-(--danger-color) tabular-nums"
-              >{{ flowStats.failed }}</strong
-            >
-            <span class="text-[8px] text-(--danger-color) uppercase">Fail</span>
-          </div>
-          <div
-            class="flex flex-col items-center rounded-lg border border-(--border-subtle) bg-(--bg-secondary) p-2"
-          >
-            <strong
-              class="font-mono-tech text-[14px] text-(--text-secondary) tabular-nums"
-              >{{ flowStats.pending }}</strong
-            >
-            <span class="text-[8px] text-(--text-secondary)/80 uppercase">Wait</span>
-          </div>
+            {{ flowStats.ongoing }} run
+          </span>
         </div>
 
-        <div class="mt-3">
-          <div class="mb-1.5 flex items-center justify-between">
-            <span class="text-[10px] text-(--text-secondary) uppercase"
-              >Total Progress</span
-            >
-            <strong class="font-mono-tech text-[11px] text-(--accent-color) tabular-nums">
-              {{ flowStats.success }}/{{ flowStats.total }}
-            </strong>
-          </div>
-          <div class="h-1.5 overflow-hidden rounded-full bg-(--bg-primary)">
-            <div
-              class="h-full rounded-full bg-(--accent-color)"
-              :style="{ width: `${flowProgressPercent}%` }"
-            />
-          </div>
+        <div
+          class="mt-1.5 h-1 overflow-hidden rounded-full bg-(--border-subtle)"
+          role="progressbar"
+          aria-label="Frontend flow completion"
+          :aria-valuenow="Math.round(flowProgressPercent)"
+        >
+          <div
+            class="h-full rounded-full bg-(--accent-color)"
+            :style="{ width: `${flowProgressPercent}%` }"
+          />
         </div>
       </section>
 
@@ -242,11 +232,6 @@
                 >
                   {{ stage.label }}
                 </strong>
-                <span
-                  v-if="normalizedState(stage.state) === 'running'"
-                  class="h-1.5 w-1.5 animate-pulse rounded-full bg-(--accent-color)"
-                  aria-hidden="true"
-                />
               </span>
               <span
                 v-if="
@@ -285,7 +270,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import FrontendRunControl from './frontend/FrontendRunControl.vue'
 import { useRoute } from 'vue-router'
 import { useCurrentStage } from '@/composables/useCurrentStage'
@@ -304,6 +289,10 @@ const { flowStages, hasOngoingRunStage, refreshFlowStages, setFirstRunStepOngoin
 const { isRunning, runAllFlow } = useFlowRunner()
 const { ensureApiReady } = useWorkspace()
 const activeRunMode = ref<FlowRunModeKey>('run')
+const drawerStorageKey = 'ecos.frontend.progressDrawerCollapsed'
+const drawerCollapsed = ref(readDrawerPreference())
+const expandDrawerButton = ref<HTMLButtonElement | null>(null)
+const collapseDrawerButton = ref<HTMLButtonElement | null>(null)
 
 const runStages = computed(() =>
   flowStages.value.filter((stage) => stage.group === 'run'),
@@ -327,7 +316,9 @@ const sidebarStages = computed<FrontendSidebarStage[]>(() => {
 const isExpandedFrontendView = computed(() =>
   ['src', 'wave'].includes(currentStage.value.toLowerCase()),
 )
-const showWorkspaceProgressPanel = computed(() => !isExpandedFrontendView.value)
+const showWorkspaceProgressPanel = computed(
+  () => !isExpandedFrontendView.value && !drawerCollapsed.value,
+)
 const flowRunControlBusy = computed(() => isRunning.value || hasOngoingRunStage.value)
 
 const flowStats = computed(() => {
@@ -337,7 +328,6 @@ const flowStats = computed(() => {
     success: states.filter((state) => state === 'success').length,
     ongoing: states.filter((state) => state === 'running').length,
     failed: states.filter((state) => state === 'failed' || state === 'incomplete').length,
-    pending: states.filter((state) => state === 'pending').length,
   }
 })
 const flowProgressPercent = computed(() =>
@@ -352,6 +342,26 @@ const flowResult = computed(() => {
   if (flowStats.value.ongoing > 0) return 'running'
   return 'none'
 })
+
+function readDrawerPreference(): boolean {
+  try {
+    return localStorage.getItem(drawerStorageKey) === 'true'
+  } catch {
+    return false
+  }
+}
+
+async function toggleDrawer(): Promise<void> {
+  drawerCollapsed.value = !drawerCollapsed.value
+  try {
+    localStorage.setItem(drawerStorageKey, String(drawerCollapsed.value))
+  } catch {
+    // Keep the drawer usable when storage is unavailable.
+  }
+  await nextTick()
+  const toggle = drawerCollapsed.value ? expandDrawerButton : collapseDrawerButton
+  toggle.value?.focus()
+}
 
 function virtualStage(label: string, path: string, icon: string): FrontendSidebarStage {
   return {
@@ -430,17 +440,5 @@ async function handleRunFlow(rerun: boolean): Promise<void> {
 
 .frontend-sidebar :deep(.frontend-run-button:hover:not(:disabled)) {
   background: color-mix(in srgb, var(--accent-solid) 88%, var(--bg-primary));
-}
-
-.frontend-sidebar :deep(.frontend-run-mode__menu) {
-  box-shadow: var(--shadow-popover);
-}
-
-.frontend-sidebar :deep(.status-dot:first-child) {
-  border-color: var(--success-color);
-}
-
-.frontend-sidebar :deep(.status-dot:last-child) {
-  border-color: var(--danger-color);
 }
 </style>

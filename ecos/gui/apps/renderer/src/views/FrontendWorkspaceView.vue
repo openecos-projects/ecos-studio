@@ -42,16 +42,41 @@
   </div>
 
   <div v-show="!isGlobalSrcView && !isGlobalWaveView" class="frontend-workspace">
-    <FrontendExperimentalBanner />
-
-    <div class="frontend-header">
-      <div>
-        <p class="frontend-kicker">
-          {{ isHomeView ? 'Frontend Workspace' : 'Frontend Flow' }}
-        </p>
-        <h1>{{ stepTitle }}</h1>
+    <header class="frontend-header">
+      <div class="frontend-header-title">
+        <h1 :title="stepTitle">{{ stepTitle }}</h1>
+        <span class="frontend-context-pill" :title="frontendHeaderContext">
+          {{ frontendHeaderContext }}
+        </span>
+        <span
+          class="frontend-experimental-pill"
+          title="Chip frontend design is under rapid iteration and may be unstable."
+          >Experimental</span
+        >
       </div>
-      <div v-if="!isHomeView" class="header-actions">
+      <div v-if="isHomeView" class="header-actions">
+        <button type="button" class="run-btn" @click="continueFrontendFlow">
+          {{
+            nextPendingStep
+              ? `Continue: ${labelForStep(nextPendingStep.name)}`
+              : 'Review Flow'
+          }}
+        </button>
+        <button type="button" class="workbench-action" @click="openWorkspaceStep('src')">
+          <i class="ri-code-s-slash-line" aria-hidden="true" />
+          Sources
+        </button>
+        <button
+          v-if="!isGenericRtl"
+          type="button"
+          class="workbench-action"
+          @click="openWorkspaceStep('wave')"
+        >
+          <i class="ri-pulse-line" aria-hidden="true" />
+          Waveforms
+        </button>
+      </div>
+      <div v-else class="header-actions">
         <button
           v-if="!isSimStep && !isGlobalSrcView"
           type="button"
@@ -67,160 +92,163 @@
           <i :class="loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'"></i>
         </button>
       </div>
-    </div>
+    </header>
 
     <div v-if="error" class="state-panel error">
       <i class="ri-error-warning-line"></i>
       <span>{{ error }}</span>
     </div>
 
+    <div v-else-if="isHomeView" class="home-overview-scroll">
+      <section class="home-summary-grid" aria-label="Frontend workspace summary">
+        <div class="summary-tile">
+          <span>Workspace</span>
+          <strong :title="stepTitle">{{ stepTitle }}</strong>
+        </div>
+        <div class="summary-tile">
+          <span>Progress</span>
+          <strong class="tabular-nums">{{ completedCount }}/{{ steps.length }}</strong>
+        </div>
+        <div class="summary-tile">
+          <span>Status</span>
+          <strong>{{ currentOverallState }}</strong>
+        </div>
+        <div class="summary-tile">
+          <span>Next Step</span>
+          <button
+            v-if="nextPendingStep"
+            type="button"
+            class="home-next-step"
+            @click="openWorkspaceStep(nextPendingStep.name)"
+          >
+            {{ labelForStep(nextPendingStep.name) }}
+            <i class="ri-arrow-right-s-line" aria-hidden="true" />
+          </button>
+          <strong v-else>{{ steps.length ? 'Complete' : '—' }}</strong>
+        </div>
+      </section>
+
+      <section
+        ref="flowPipeline"
+        class="home-card"
+        aria-label="Frontend flow pipeline"
+        tabindex="-1"
+      >
+        <h2 class="home-card-heading">Flow Pipeline</h2>
+        <div v-if="steps.length" class="home-flow-steps">
+          <button
+            v-for="step in steps"
+            :key="step.name"
+            type="button"
+            class="home-flow-step"
+            @click="openWorkspaceStep(step.name)"
+          >
+            <span class="home-flow-step-title">
+              <i
+                :class="[statusIcon(flowNodeStatus(step.state)), stateClass(step.state)]"
+                role="img"
+                :aria-label="step.state"
+                :title="step.state"
+              />
+              <strong>{{ labelForStep(step.name) }}</strong>
+            </span>
+            <span class="home-flow-step-meta">
+              <span :title="step.tool">{{ step.tool || '—' }}</span>
+              <span class="tabular-nums">{{ step.runtime || '—' }}</span>
+            </span>
+          </button>
+        </div>
+        <p v-else class="home-flow-state" role="status">
+          {{ loading ? 'Loading flow…' : 'No flow steps available.' }}
+        </p>
+      </section>
+
+      <div class="home-details-grid">
+        <section class="home-card">
+          <h2 class="home-card-heading">Frontend Configuration</h2>
+          <div v-if="parametersLoaded" class="frontend-config-grid">
+            <div
+              v-for="item in frontendConfigItems"
+              :key="item.label"
+              class="frontend-config-item"
+              :class="{ wide: item.wide }"
+            >
+              <span>{{ item.label }}</span>
+              <strong
+                class="frontend-config-value"
+                :title="item.value"
+                :class="{ highlight: item.highlight }"
+              >
+                {{ item.value }}
+              </strong>
+            </div>
+          </div>
+          <div v-else class="frontend-config-state" role="status">
+            <i
+              :class="
+                parametersLoading ? 'ri-loader-4-line spin' : 'ri-error-warning-line'
+              "
+              aria-hidden="true"
+            />
+            <span>{{
+              parametersLoading
+                ? 'Loading configuration...'
+                : 'Configuration unavailable.'
+            }}</span>
+          </div>
+        </section>
+
+        <section class="home-card">
+          <h2 class="home-card-heading">Quick Inspection &amp; Runtime</h2>
+          <div class="home-inspection-metrics">
+            <div class="frontend-config-item">
+              <span>Latest Tool</span>
+              <strong class="frontend-config-value" :title="latestActiveTool">{{
+                latestActiveTool
+              }}</strong>
+            </div>
+            <div class="frontend-config-item">
+              <span>{{ isGenericRtl ? 'Design Type' : 'Simulation' }}</span>
+              <strong class="frontend-config-value">{{
+                isGenericRtl ? 'General RTL' : simStepState
+              }}</strong>
+            </div>
+          </div>
+          <div class="home-inspection-actions">
+            <button
+              type="button"
+              class="workbench-action"
+              @click="openWorkspaceStep('src')"
+            >
+              <i class="ri-code-s-slash-line" aria-hidden="true" />
+              Open RTL Sources
+            </button>
+            <button
+              v-if="!isGenericRtl"
+              type="button"
+              class="workbench-action"
+              @click="openWorkspaceStep('wave')"
+            >
+              <i class="ri-pulse-line" aria-hidden="true" />
+              Open Waveforms
+            </button>
+            <button
+              type="button"
+              class="workbench-action"
+              @click="router.push('/projects')"
+            >
+              <i class="ri-folder-line" aria-hidden="true" />
+              Project Hub
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+
     <div v-else class="frontend-grid">
       <section class="panel detail-panel detail-panel-full">
-        <div class="panel-header">
-          <h2>
-            {{
-              isHomeView
-                ? 'Workspace Summary'
-                : isGlobalSrcView
-                  ? 'Source Workspace'
-                  : 'Step Detail'
-            }}
-          </h2>
-          <span>{{
-            isHomeView
-              ? 'frontend'
-              : isGlobalSrcView
-                ? primaryRtlLabel
-                : currentStep?.tool || '--'
-          }}</span>
-        </div>
-
-        <div v-if="isHomeView" class="detail-content home-detail-content">
-          <Splitter layout="vertical" class="home-splitter frontend-resizable-splitter">
-            <SplitterPanel :size="20" :minSize="12" class="home-pane">
-              <section class="summary-grid home-summary-grid">
-                <div class="summary-tile">
-                  <span>Workspace</span>
-                  <strong :title="currentProject?.name || ''">{{
-                    currentProject?.name || 'Frontend Workspace'
-                  }}</strong>
-                </div>
-                <div class="summary-tile">
-                  <span>Flow Steps</span>
-                  <strong>{{ steps.length }}</strong>
-                </div>
-                <div class="summary-tile">
-                  <span>Completed</span>
-                  <strong>{{ completedCount }}/{{ steps.length }}</strong>
-                </div>
-                <div
-                  class="summary-tile"
-                  :class="nextPendingStep ? stateClass(nextPendingStep.state) : ''"
-                >
-                  <span>Next Step</span>
-                  <strong>{{
-                    nextPendingStep ? labelForStep(nextPendingStep.name) : 'Complete'
-                  }}</strong>
-                </div>
-              </section>
-            </SplitterPanel>
-
-            <SplitterPanel :size="42" :minSize="18" class="home-pane">
-              <section class="frontend-config-card home-fill-card">
-                <div class="frontend-config-card__head">
-                  <div>
-                    <strong>Frontend Configuration</strong>
-                    <span>Read-only selections from this workspace.</span>
-                  </div>
-                  <span class="frontend-config-card__badge">Read only</span>
-                </div>
-                <div v-if="parametersLoaded" class="frontend-config-grid">
-                  <div
-                    v-for="item in frontendConfigItems"
-                    :key="item.label"
-                    class="frontend-config-item"
-                    :class="{ wide: item.wide }"
-                  >
-                    <span>{{ item.label }}</span>
-                    <strong
-                      class="frontend-config-value"
-                      :title="item.value"
-                      :class="{ highlight: item.highlight }"
-                    >
-                      {{ item.value }}
-                    </strong>
-                  </div>
-                </div>
-                <div
-                  v-else
-                  class="frontend-config-state"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <i
-                    :class="
-                      parametersLoading
-                        ? 'ri-loader-4-line spin'
-                        : 'ri-error-warning-line'
-                    "
-                    aria-hidden="true"
-                  ></i>
-                  <span>{{
-                    parametersLoading
-                      ? 'Loading configuration...'
-                      : 'Configuration unavailable.'
-                  }}</span>
-                </div>
-              </section>
-            </SplitterPanel>
-
-            <SplitterPanel :size="38" :minSize="20" class="home-pane">
-              <section class="home-lower-grid">
-                <section class="workspace-home-card home-fill-card">
-                  <div class="workspace-home-card__head">
-                    <strong>Workspace Home</strong>
-                    <span>{{
-                      isGenericRtl
-                        ? 'Choose a step to inspect logs, reports, and RTL sources.'
-                        : 'Choose a step from the left sidebar to inspect logs, reports, source, and waveforms.'
-                    }}</span>
-                  </div>
-                  <div class="workspace-home-card__body">
-                    <div class="workspace-home-metric">
-                      <span>Current Status</span>
-                      <strong>{{ currentOverallState }}</strong>
-                    </div>
-                    <div class="workspace-home-metric">
-                      <span>Latest Tool</span>
-                      <strong>{{ latestActiveTool }}</strong>
-                    </div>
-                    <div class="workspace-home-metric">
-                      <span>{{ isGenericRtl ? 'Design Type' : 'Simulation' }}</span>
-                      <strong>{{ isGenericRtl ? 'General RTL' : simStepState }}</strong>
-                    </div>
-                  </div>
-                </section>
-
-                <section class="workspace-guide-card home-fill-card">
-                  <div
-                    v-for="item in workspaceGuideItems"
-                    :key="item.title"
-                    class="workspace-guide-item"
-                  >
-                    <i :class="item.icon"></i>
-                    <div>
-                      <strong>{{ item.title }}</strong>
-                      <span>{{ item.text }}</span>
-                    </div>
-                  </div>
-                </section>
-              </section>
-            </SplitterPanel>
-          </Splitter>
-        </div>
-
         <div
-          v-else-if="!currentStep && !isGlobalSrcView && !isGlobalWaveView"
+          v-if="!currentStep && !isGlobalSrcView && !isGlobalWaveView"
           class="state-panel"
         >
           <i class="ri-file-list-3-line"></i>
@@ -1933,7 +1961,6 @@
 <script setup lang="ts">
 import {
   genericRtlConfigItems,
-  genericRtlGuideItems,
   preparedFrontendSourceItems,
 } from '@/utils/frontendDesignPresentation'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -1984,7 +2011,6 @@ import {
 } from '@/utils/simRunContext'
 import { getDesktopApi } from '@/platform/desktop'
 import FrontendDisassemblyViewer from '@/components/frontend/FrontendDisassemblyViewer.vue'
-import FrontendExperimentalBanner from '@/components/frontend/FrontendExperimentalBanner.vue'
 import {
   frontendSourceDraftScope,
   frontendSourceDraftSession,
@@ -1994,9 +2020,11 @@ import FrontendWaveWorkspace from '@/components/frontend/FrontendWaveWorkspace.v
 import FrontendWorkspaceQorPanel from '@/components/frontend/FrontendWorkspaceQorPanel.vue'
 import MonacoLogViewer from '@/components/MonacoLogViewer.vue'
 import FlowStatusStrip from '@/components/workbench/FlowStatusStrip.vue'
-import { flowNodeStatus, type FlowStatusNode } from '@/components/workbench/flowStatus'
-import Splitter from 'primevue/splitter'
-import SplitterPanel from 'primevue/splitterpanel'
+import {
+  flowNodeStatus,
+  statusIcon,
+  type FlowStatusNode,
+} from '@/components/workbench/flowStatus'
 import {
   diagnosticMatchesPath,
   fileName as diagnosticFileName,
@@ -2540,7 +2568,6 @@ let loadedWaveformKey = ''
 let unsubscribeRuntimeEvents: (() => void) | null = null
 let consoleResizeStartY = 0
 let consoleResizeStartHeight = 0
-let splitterResizing = false
 let runClockTimer: number | null = null
 let refreshGeneration = 0
 let detailLoadGeneration = 0
@@ -2601,6 +2628,12 @@ const stepTitle = computed(() => {
   if (isGlobalWaveView.value) return 'Waveform Workspace'
   return labelForStep(currentStepName.value || 'Step')
 })
+const frontendHeaderContext = computed(() =>
+  isHomeView.value
+    ? 'Frontend'
+    : detail.value?.tool || currentStep.value?.tool || 'Frontend',
+)
+const flowPipeline = ref<HTMLElement | null>(null)
 const currentOverallState = computed(() => {
   if (steps.value.some((step) => step.state === 'Ongoing')) return 'Running'
   if (steps.value.some((step) => step.state === 'Invalid' || step.state === 'Incomplete'))
@@ -2815,27 +2848,6 @@ const frontendConfigItems = computed<FrontendConfigItem[]>(() =>
               ? config.frontend.simProgramNames.join(', ')
               : '--',
           wide: true,
-        },
-      ],
-)
-const workspaceGuideItems = computed(() =>
-  isGenericRtl.value
-    ? genericRtlGuideItems
-    : [
-        {
-          icon: 'ri-cpu-line',
-          title: 'CPU and SoC contract',
-          text: `${displayCatalogId(config.frontend.coreId || 'Custom CPU')} runs through ${displayCatalogId(config.frontend.socHarnessId || config.frontend.socVariant || 'Selected harness')}.`,
-        },
-        {
-          icon: 'ri-play-list-2-line',
-          title: 'Simulation workflow',
-          text: 'Run prepare first, then choose CPU Tests or CoreMark in Sim. Changed selections are marked stale until rerun.',
-        },
-        {
-          icon: 'ri-bug-line',
-          title: 'Debug loop',
-          text: 'Use Problems for diagnostics, Src for editable RTL, and Wave for waveform inspection.',
         },
       ],
 )
@@ -4852,6 +4864,18 @@ function requestSurferReady(frame: HTMLIFrameElement | null): void {
   frame?.contentWindow?.postMessage({ command: 'Ping' }, '*')
 }
 
+function openWorkspaceStep(step: string): void {
+  void router.push({ path: `/workspace/${encodeURIComponent(step)}`, query: route.query })
+}
+
+function continueFrontendFlow(): void {
+  if (nextPendingStep.value) {
+    openWorkspaceStep(nextPendingStep.value.name)
+  } else {
+    flowPipeline.value?.focus()
+  }
+}
+
 function labelForStep(step: string): string {
   return getStepMetadata(step)?.label || step
 }
@@ -5570,36 +5594,6 @@ function clampConsoleHeight(value: number): number {
   return Math.min(CONSOLE_MAX_HEIGHT, Math.max(CONSOLE_MIN_HEIGHT, Math.round(value)))
 }
 
-function startSplitterResize(event: MouseEvent): void {
-  const target = event.target as HTMLElement | null
-  const gutter = target?.closest('.frontend-workspace .p-splitter-gutter')
-  if (!gutter) return
-
-  splitterResizing = true
-  document.body.classList.add('splitter-resizing')
-
-  const splitter = gutter.closest('.p-splitter')
-  if (splitter?.classList.contains('p-splitter-vertical')) {
-    document.body.classList.add('splitter-resizing-vertical')
-  }
-
-  window.getSelection()?.removeAllRanges()
-}
-
-function stopSplitterResize(): void {
-  if (splitterResizing) {
-    splitterResizing = false
-  }
-  document.body.classList.remove('splitter-resizing')
-  document.body.classList.remove('splitter-resizing-vertical')
-}
-
-function handleSplitterVisibilityChange(): void {
-  if (document.visibilityState !== 'visible') {
-    stopSplitterResize()
-  }
-}
-
 function uniquePathItems(items: PathItem[]): PathItem[] {
   const seen = new Set<string>()
   const result: PathItem[] = []
@@ -5626,23 +5620,10 @@ onMounted(refresh)
 onMounted(() => {
   unsubscribeRuntimeEvents = getDesktopApi().runtime.events.onEvent(handleRuntimeEvent)
   window.addEventListener('message', handleSurferMessage)
-  document.addEventListener('mousedown', startSplitterResize)
-  document.addEventListener('mouseup', stopSplitterResize)
-  document.addEventListener('pointerup', stopSplitterResize)
-  document.addEventListener('dragend', stopSplitterResize)
-  window.addEventListener('blur', stopSplitterResize)
-  document.addEventListener('visibilitychange', handleSplitterVisibilityChange)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', handleSurferMessage)
-  document.removeEventListener('mousedown', startSplitterResize)
-  document.removeEventListener('mouseup', stopSplitterResize)
-  document.removeEventListener('pointerup', stopSplitterResize)
-  document.removeEventListener('dragend', stopSplitterResize)
-  window.removeEventListener('blur', stopSplitterResize)
-  document.removeEventListener('visibilitychange', handleSplitterVisibilityChange)
-  stopSplitterResize()
   stopConsoleResize()
   stopRunClock()
   unsubscribeRuntimeEvents?.()
@@ -5792,12 +5773,12 @@ watch(visibleTabs, () => {
 .frontend-workspace {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   width: 100%;
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 18px;
+  padding: 12px 16px;
   overflow: hidden;
   color: var(--text-primary);
   background: var(--bg-primary);
@@ -5805,7 +5786,6 @@ watch(visibleTabs, () => {
 
 .frontend-header,
 .header-actions,
-.panel-header,
 .step-title,
 .step-meta,
 .summary-grid,
@@ -5830,35 +5810,61 @@ watch(visibleTabs, () => {
 .frontend-header {
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   flex-shrink: 0;
 }
 
-.frontend-kicker,
-.panel-header span,
+.frontend-header-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.frontend-header h1 {
+  overflow: hidden;
+  font-size: 16px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frontend-context-pill,
+.frontend-experimental-pill {
+  padding: 2px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.frontend-context-pill {
+  max-width: 100px;
+  overflow: hidden;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frontend-experimental-pill {
+  flex-shrink: 0;
+  background: var(--warn-bg);
+  color: var(--warn-color);
+  text-transform: uppercase;
+}
+
 .step-meta,
 .tool,
-.summary-tile span,
 .empty-panel,
 .source-list-head span {
   color: var(--text-secondary);
 }
 
-.frontend-kicker {
-  margin: 0 0 4px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-
 h1,
 h2 {
   margin: 0;
-}
-
-h1 {
-  font-size: 22px;
-  line-height: 1.2;
 }
 
 h2 {
@@ -5867,7 +5873,9 @@ h2 {
 
 .header-actions {
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .refresh-btn,
@@ -5944,6 +5952,35 @@ h2 {
   color: var(--text-primary);
 }
 
+.header-actions :is(.run-btn, .refresh-btn),
+.workbench-action {
+  height: 28px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.header-actions .refresh-btn {
+  width: 28px;
+}
+
+.workbench-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.workbench-action:hover {
+  border-color: var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--accent-color);
+}
+
 button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -5974,16 +6011,6 @@ button:disabled {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-}
-
-.panel-header {
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-  background: var(--bg-secondary);
 }
 
 .success {
@@ -6026,107 +6053,139 @@ button:disabled {
   padding: 14px;
 }
 
-.home-detail-content {
-  padding: 10px;
-}
-
-.summary-grid {
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.home-splitter,
-.frontend-resizable-splitter {
+.home-overview-scroll {
   display: flex;
   flex: 1;
-  min-width: 0;
-  min-height: 0;
-  border: 0;
-  background: transparent;
-}
-
-.home-splitter {
   flex-direction: column;
-}
-
-.frontend-resizable-splitter :deep(.p-splitterpanel) {
-  display: flex;
-  min-width: 0;
+  gap: 10px;
   min-height: 0;
-  overflow: hidden;
-  contain: style;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
-.frontend-resizable-splitter :deep(.p-splitter-gutter) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 6px !important;
-  cursor: row-resize;
-  background: transparent;
-  transition: background-color 0.14s ease;
-}
-
-.frontend-resizable-splitter :deep(.p-splitter-gutter)::after {
-  width: 54px;
-  height: 2px;
-  border-radius: 999px;
-  background: var(--border-color);
-  content: '';
-  transition:
-    background 0.14s ease,
-    opacity 0.14s ease;
-}
-
-.frontend-resizable-splitter :deep(.p-splitter-gutter:hover)::after,
-.frontend-resizable-splitter
-  :deep(.p-splitter-gutter[data-p-gutter-resizing='true'])::after {
-  background: var(--accent-color);
-  opacity: 0.9;
-}
-
-.frontend-resizable-splitter :deep(.p-splitter-gutter-handle) {
-  display: none;
-}
-
-.home-pane {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.home-pane > * {
-  flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
+.home-summary-grid,
+.home-details-grid {
+  display: grid;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .home-summary-grid {
-  flex: 1;
-  align-content: start;
-  overflow: auto;
-  padding: 4px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.summary-tile {
-  min-width: 130px;
+.summary-tile,
+.home-card {
+  min-width: 0;
   padding: 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--bg-primary);
 }
 
-.summary-tile span,
-.summary-tile strong {
+.summary-tile > span,
+.summary-tile > strong {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.summary-tile span {
+.summary-tile > span {
   margin-bottom: 4px;
+  color: var(--text-secondary);
   font-size: 10px;
   text-transform: uppercase;
+}
+
+.summary-tile > strong,
+.home-next-step {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.home-next-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-color);
+  cursor: pointer;
+}
+
+.home-next-step:hover {
+  text-decoration: underline;
+}
+
+.home-card {
+  flex-shrink: 0;
+}
+
+.home-card-heading {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.home-flow-steps {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(126px, 1fr);
+  gap: 6px;
+  padding: 2px;
+  overflow-x: auto;
+}
+
+.home-flow-step {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.home-flow-step:hover {
+  border-color: var(--accent-color);
+  background: var(--accent-soft);
+}
+
+.home-flow-step-title,
+.home-flow-step-meta {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.home-flow-step-title {
+  font-size: 12px;
+}
+
+.home-flow-step-meta {
+  justify-content: space-between;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.home-flow-step-title strong,
+.home-flow-step-meta span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-flow-step-meta span:last-child {
+  flex-shrink: 0;
+}
+
+.home-details-grid {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 }
 
 .step-compact-meta {
@@ -6209,247 +6268,65 @@ button:disabled {
   color: var(--warn-color);
 }
 
-.frontend-config-card {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: var(--bg-primary);
-}
-
-.frontend-config-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-shrink: 0;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.frontend-config-card__head div {
-  min-width: 0;
-}
-
-.frontend-config-card__head div > strong,
-.frontend-config-card__head div > span {
-  display: block;
-}
-
-.frontend-config-card__head div > span {
-  margin-top: 4px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.frontend-config-card__badge {
-  flex-shrink: 0;
-  padding: 4px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  color: var(--text-secondary);
-  background: var(--bg-secondary);
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.frontend-config-grid {
+.frontend-config-grid,
+.home-inspection-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-content: start;
-  gap: 10px;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 12px;
+  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.home-flow-state,
 .frontend-config-state {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex: 1;
-  min-height: 120px;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 0;
   color: var(--text-secondary);
   font-size: 12px;
 }
 
-.frontend-config-state i {
-  font-size: 16px;
-}
-
 .frontend-config-item {
   min-width: 0;
-  padding: 10px;
+  padding: 6px 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: 5px;
   background: var(--bg-secondary);
-  cursor: default;
 }
 
 .frontend-config-item.wide {
-  grid-column: span 2;
+  grid-column: 1 / -1;
 }
 
 .frontend-config-item span,
 .frontend-config-value {
   display: block;
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .frontend-config-item span {
-  margin-bottom: 6px;
+  margin-bottom: 2px;
   color: var(--text-secondary);
   font-size: 10px;
   text-transform: uppercase;
 }
 
 .frontend-config-value {
-  font-family: inherit;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0;
 }
 
 .frontend-config-value.highlight {
   color: var(--accent-color);
 }
 
-.home-fill-card {
-  flex: 1;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-}
-
-.workspace-home-card {
+.home-inspection-actions {
   display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: var(--bg-primary);
-  padding: 14px;
-}
-
-.workspace-home-card__head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.workspace-home-card__head span {
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.workspace-home-card__body {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-content: start;
-  gap: 12px;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding-top: 14px;
-}
-
-.workspace-home-metric {
-  padding: 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: var(--bg-secondary);
-}
-
-.workspace-home-metric span,
-.workspace-home-metric strong {
-  display: block;
-}
-
-.workspace-home-metric span {
-  color: var(--text-secondary);
-  font-size: 10px;
-  text-transform: uppercase;
-}
-
-.workspace-home-metric strong {
-  margin-top: 6px;
-  font-size: 15px;
-}
-
-.workspace-guide-card {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  align-content: start;
-  gap: 12px;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  padding: 2px;
-}
-
-.home-lower-grid {
-  display: grid;
-  grid-template-columns: minmax(260px, 0.9fr) minmax(320px, 1.4fr);
-  gap: 10px;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-
-.workspace-guide-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  background: var(--bg-primary);
-}
-
-.workspace-guide-item > i {
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border-radius: 7px;
-  background: var(--accent-soft);
-  color: var(--accent-color);
-}
-
-.workspace-guide-item div {
-  min-width: 0;
-}
-
-.workspace-guide-item strong,
-.workspace-guide-item span {
-  display: block;
-}
-
-.workspace-guide-item strong {
-  margin-bottom: 4px;
-  font-size: 12px;
-}
-
-.workspace-guide-item span {
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.45;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 .sim-run-card {
@@ -8934,7 +8811,6 @@ button:disabled {
     max-height: 280px;
   }
 
-  .frontend-config-grid,
   .review-overview {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -8962,20 +8838,9 @@ button:disabled {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .workspace-home-card__head,
-  .workspace-home-card__body,
   .sim-run-context,
   .coremark-compile-grid {
     grid-template-columns: 1fr;
-  }
-
-  .home-lower-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .workspace-home-card__head {
-    align-items: flex-start;
-    flex-direction: column;
   }
 
   .sim-run-head {
@@ -8988,14 +8853,19 @@ button:disabled {
   }
 }
 
+@media (max-width: 960px) {
+  .home-details-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 720px) {
-  .frontend-config-card__head {
-    align-items: flex-start;
-    flex-direction: column;
+  .frontend-header {
+    flex-wrap: wrap;
   }
 
-  .frontend-config-grid {
-    grid-template-columns: 1fr;
+  .home-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .review-overview {
@@ -9031,18 +8901,6 @@ button:disabled {
     align-items: flex-start;
     flex-direction: column;
     gap: 4px;
-  }
-
-  .frontend-config-item.wide {
-    grid-column: auto;
-  }
-
-  .home-detail-content {
-    padding: 8px;
-  }
-
-  .home-summary-grid {
-    gap: 8px;
   }
 }
 </style>

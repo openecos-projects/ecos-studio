@@ -1,6 +1,5 @@
 <template>
   <div class="frontend-workspace wave-workspace-clean">
-    <FrontendExperimentalBanner class="m-3" />
     <section class="wave-workspace-layout">
       <aside class="wave-list">
         <button
@@ -100,7 +99,6 @@
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import FrontendExperimentalBanner from '@/components/frontend/FrontendExperimentalBanner.vue'
 
 interface WaveSelection {
   path: string
@@ -142,7 +140,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.frontend-workspace {
+.wave-workspace-clean {
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -150,13 +148,10 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  color: var(--text-primary);
-  background: var(--bg-primary);
-}
-
-.wave-workspace-clean {
   gap: 0;
   padding: 0;
+  color: var(--text-primary);
+  background: var(--bg-primary);
 }
 
 .wave-workspace-layout {
@@ -349,7 +344,7 @@ onBeforeUnmount(() => {
 }
 
 .wave-status.error {
-  color: #ef4444;
+  color: var(--danger-color);
   border-color: rgba(239, 68, 68, 0.35);
 }
 

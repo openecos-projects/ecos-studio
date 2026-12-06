@@ -108,7 +108,7 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 }
 
 .status-dot {
-  border: 1.5px solid #64748b;
+  border: 1.5px solid var(--border-color);
   border-radius: 50%;
   height: 8px;
   opacity: 0.35;
@@ -116,11 +116,11 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 }
 
 .status-dot:first-child {
-  border-color: #10b981;
+  border-color: var(--success-color);
 }
 
 .status-dot:last-child {
-  border-color: #ef4444;
+  border-color: var(--danger-color);
 }
 
 .status-dot.is-success {
@@ -129,7 +129,7 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 }
 
 .status-dot.is-failed {
-  background: var(--error-color);
+  background: var(--danger-color);
   opacity: 1;
 }
 
@@ -164,11 +164,11 @@ onUnmounted(() => document.removeEventListener('click', closeModeMenu))
 }
 
 .frontend-run-mode__menu {
-  background: var(--bg-secondary);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-color);
   border-radius: 8px;
   bottom: calc(100% + 4px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-popover);
   left: 0;
   padding: 4px;
   position: absolute;
