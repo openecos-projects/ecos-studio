@@ -630,13 +630,6 @@ const busy = computed(
       ),
     ),
 )
-const journey = computed(() =>
-  buildWorkspaceJourney(steps.value, {
-    configured: Boolean(configuration.value?.pdk && configuration.value.topModule),
-    running: running.value,
-    failed: latest.value?.state === 'failed',
-  }),
-)
 const {
   checks,
   manifest,
@@ -646,7 +639,15 @@ const {
   workspacePath,
   configuration,
   computed(() => freshness.value?.status),
-  computed(() => journey.value.awaitingMacros),
+  computed(() => false),
+)
+const journey = computed(() =>
+  buildWorkspaceJourney(steps.value, {
+    configured: Boolean(configuration.value?.pdk && configuration.value.topModule),
+    running: running.value,
+    manualMacros: Boolean(preflightInputs.value.manualMacroGate),
+    failed: latest.value?.state === 'failed',
+  }),
 )
 const studio = useWorkbenchStudioMeta({
   path: workspacePath,
