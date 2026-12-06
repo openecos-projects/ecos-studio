@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -74,7 +74,7 @@ it('shows long thumbnail labels in tooltips and renders congestion rows only whe
   })
   try {
     expect(wrapper.get(`.thumb [title="${step}"]`).text()).toBe(step)
-    expect(wrapper.get('.wb-muted').text()).toBe('No congestion hotspots reported.')
+    expect(wrapper.text()).toContain('No congestion hotspots reported.')
     expect(wrapper.find('table').exists()).toBe(false)
 
     await wrapper.setProps({
@@ -96,11 +96,164 @@ it('shows long thumbnail labels in tooltips and renders congestion rows only whe
       },
     })
     expect(wrapper.get('thead th').text()).toBe('Step')
-    expect(wrapper.find('.wb-muted').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('No congestion hotspots reported.')
     await wrapper.get('tbody button').trigger('click')
     expect(wrapper.emitted('congestion')).toEqual([[step, 'egr', 'union']])
   } finally {
     wrapper.unmount()
+  }
+})
+
+const floorplanDb = (width: number, macros = 0) =>
+  JSON.stringify({
+    'Design Layout': {
+      die_bounding_width: width,
+      die_bounding_height: 50,
+      die_area: width * 50,
+      core_bounding_width: width - 20,
+      core_bounding_height: 40,
+      core_usage: 0.35,
+      design_dbu: 1000,
+    },
+    'Design Statis': {
+      num_instances: 20,
+      num_iopins: 4,
+      num_nets: 12,
+      num_layers_routing: 7,
+      num_pdn: 2,
+    },
+    Instances: { macros: { num: macros } },
+  })
+
+function mountFloorplan() {
+  return mount(LayoutFloorplanHub, {
+    props: {
+      workspacePath: '/workspace',
+      thumbnails: [],
+      waiting: false,
+      busy: false,
+      projectBaseline: false,
+      metrics: {},
+    },
+  })
+}
+
+it('uses the post-floorplan report and draws proportional, actionable macro footprints', async () => {
+  const readOptionalProjectTextFile = vi.fn(async (path: string) => {
+    if (path.endsWith('post_floorplan.db.json')) return floorplanDb(100, 2)
+    if (path.endsWith('macro_location.json'))
+      return JSON.stringify([
+        { name: 'ram0', x: 20, y: 10, width: 30, height: 15, orient: 'MY' },
+        { name: 'ram1', x: 90, y: 30, orient: 'N' },
+      ])
+    return null
+  })
+  vi.stubGlobal('ecosDesktop', { workspace: { readOptionalProjectTextFile } })
+  const wrapper = mountFloorplan()
+  try {
+    await flushPromises()
+    expect(readOptionalProjectTextFile.mock.calls.map(([path]) => path)).toEqual([
+      '/workspace/04_post_floorplan_ecc/feature/post_floorplan.db.json',
+      '/workspace/config/macro_location.tcl',
+      '/workspace/config/macro_location.json',
+    ])
+    expect(wrapper.get('.geometry-kpis').text()).toContain('100 × 50 µm')
+    expect(wrapper.get('.geometry-kpis').text()).toContain('35%')
+    expect(wrapper.get('.geometry-kpis').text()).toContain('20 / 4 / 12')
+    const die = wrapper.get('.die-outline')
+    const core = wrapper.get('.core-outline')
+    expect(Number(die.attributes('width')) / Number(die.attributes('height'))).toBe(2)
+    expect(Number(core.attributes('width')) / Number(die.attributes('width'))).toBe(0.8)
+    const rect = wrapper.get('.macro-mark rect')
+    expect(Number(rect.attributes('width')) / Number(die.attributes('width'))).toBe(0.3)
+    expect(Number(rect.attributes('y'))).toBeCloseTo(
+      Number(die.attributes('y')) + Number(die.attributes('height')) / 2,
+    )
+    expect(wrapper.get('tbody').text()).toContain('ram020 / 10MYLocate in Chip Viewer')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    await wrapper.findAll('.macro-mark')[0].trigger('keydown', { key: 'Enter' })
+    await wrapper.findAll('tbody button')[1].trigger('click')
+    expect(wrapper.emitted('locate-macro')).toEqual([
+      [{ name: 'ram0', bbox: [20000, 10000, 50000, 25000] }],
+      [{ name: 'ram1' }],
+    ])
+
+    await wrapper.setProps({ busy: true })
+    expect(wrapper.get('tbody button').attributes('disabled')).toBeDefined()
+    await wrapper.get('.macro-mark').trigger('click')
+    expect(wrapper.emitted('locate-macro')).toHaveLength(2)
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('falls back to pre-floorplan, then refreshes to an indexed post-floorplan report', async () => {
+  const indexed = '/workspace/custom-post/feature/postFloorplan.db.json'
+  const getIndex = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('index unavailable'))
+    .mockResolvedValue({
+      root: '/workspace',
+      flow: {
+        steps: [
+          {
+            name: 'postFloorplan',
+            resources: { feature: { db: { exists: true, path: indexed } } },
+          },
+        ],
+      },
+    })
+  const readOptionalProjectTextFile = vi.fn(async (path: string) => {
+    if (path.includes('04_post')) return '{incomplete'
+    if (path.endsWith('pre_floorplan.db.json')) return floorplanDb(80)
+    return path === indexed ? floorplanDb(100) : null
+  })
+  vi.stubGlobal('ecosDesktop', {
+    workspace: { readOptionalProjectTextFile },
+    workspaceResources: { getIndex },
+  })
+  const wrapper = mountFloorplan()
+  try {
+    await flushPromises()
+    expect(wrapper.get('.geometry-kpis').text()).toContain('80 × 50 µm')
+    expect(wrapper.get('.geometry-note').text()).toBe('0 macros · standard-cell design')
+    expect(wrapper.find('table').exists()).toBe(false)
+    await wrapper.setProps({ floorplanState: 'postFloorplan:succeeded' })
+    await flushPromises()
+    expect(wrapper.get('.geometry-kpis').text()).toContain('100 × 50 µm')
+    expect(readOptionalProjectTextFile).toHaveBeenCalledWith(indexed)
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps the geometry note quiet and drops late reads after switching workspaces', async () => {
+  let finish!: (text: string) => void
+  const readOptionalProjectTextFile = vi.fn((path: string) =>
+    path.startsWith('/workspace/')
+      ? new Promise<string>((resolve) => {
+          finish = resolve
+        })
+      : Promise.resolve(null),
+  )
+  vi.stubGlobal('ecosDesktop', { workspace: { readOptionalProjectTextFile } })
+  const wrapper = mountFloorplan()
+  try {
+    expect(wrapper.get('.geometry-note').text()).toBe(
+      'Geometry will appear after floorplanning.',
+    )
+    await wrapper.setProps({ workspacePath: '/other' })
+    finish(floorplanDb(100))
+    await flushPromises()
+    expect(wrapper.find('.geometry-kpis').exists()).toBe(false)
+    expect(wrapper.get('.geometry-note').text()).toBe(
+      'Geometry will appear after floorplanning.',
+    )
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   }
 })
 

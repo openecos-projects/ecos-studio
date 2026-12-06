@@ -16,6 +16,7 @@ import { resetSharedFlowLogWorkspaceState } from '@/composables/useBackendFlowLo
 import BackendLiveLogDock from '@/components/workbench/BackendLiveLogDock.vue'
 import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
 import type { DbTrendModel } from '@/components/flow-insights/flowInsightsData'
+import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import HomeView from './HomeView.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
 import { studioMetaApi } from '@/api/studioMeta'
@@ -32,6 +33,9 @@ const running = ref(false)
 const manifest = ref<ProjectManifest | null>(null)
 const mutate = vi.fn()
 const readConstraint = vi.fn()
+const chipViewerFocus = vi.fn()
+const showToast = vi.fn()
+const layoutThumbnails = ref<HomeLayoutThumbnail[]>([])
 const listSources = vi.fn()
 const readSource = vi.fn()
 const writeSource = vi.fn()
@@ -61,6 +65,7 @@ const desktop = {
   },
   projectManifest: { mutate },
   workspace: { readOptionalProjectTextFile: readConstraint },
+  chipViewer: { focusTarget: chipViewerFocus },
   studioSources: { listFiles: listSources, readFile: readSource, writeFile: writeSource },
   runtime: { workspace: { stepOutputs: async () => ({ sdc: null }) } },
 }
@@ -81,9 +86,13 @@ vi.mock('@/composables/useWorkspace', () => ({
     backendRuntimeEvents: events,
     currentProject,
     openProject,
-    showToast: vi.fn(),
+    showToast,
     workspaceSession: ref({ sessionId: 'session-demo', workspaceId: workspaceHandle }),
   }),
+}))
+vi.mock('@/composables/useHomeSnapshots', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/composables/useHomeSnapshots')>()),
+  useHomeSnapshots: () => ({ layoutThumbnails }),
 }))
 vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => ({
@@ -159,6 +168,9 @@ beforeEach(() => {
   refresh.mockReset()
   mutate.mockReset()
   readConstraint.mockReset().mockResolvedValue(null)
+  chipViewerFocus.mockReset().mockResolvedValue(undefined)
+  showToast.mockClear()
+  layoutThumbnails.value = []
   listSources.mockReset().mockResolvedValue({ files: [], truncated: false })
   readSource.mockReset()
   writeSource.mockReset()
@@ -204,6 +216,124 @@ async function render(query = '?keep=1') {
   await flushPromises()
   return { wrapper, router }
 }
+
+function layoutThumbnail(step: string): HomeLayoutThumbnail {
+  return {
+    id: step,
+    step,
+    label: step,
+    kind: 'layout',
+    availability: 'available',
+    hasGeometry: true,
+    reason: null,
+    url: null,
+  }
+}
+
+it.each([
+  { snapshots: ['CTS', 'route'], clock: 'CLK_clk', step: 'CTS', net: 'clk' },
+  { snapshots: ['CTS', 'route'], clock: 'aux', step: 'CTS', net: 'aux' },
+  { snapshots: ['route'], clock: 'CLK_clk', step: 'route', net: 'clk' },
+  { snapshots: [], clock: 'CLK_clk', step: 'CTS', net: 'clk' },
+])(
+  'cross-probes the $clock net in $step from the CTS table',
+  async ({ snapshots, clock, step, net }) => {
+    vi.stubGlobal('ecosDesktop', desktop)
+    layoutThumbnails.value = snapshots.map(layoutThumbnail)
+    readConstraint.mockImplementation(async (path: string) =>
+      path.endsWith('/cts.step.json')
+        ? JSON.stringify({ cts: { timing_quality: { clocks: [{ clock }] } } })
+        : null,
+    )
+    const { wrapper } = await render('?tab=analysis&analysisTab=timing')
+    try {
+      const row = wrapper.get('.cts-table tbody tr')
+      expect(row.get('th').text()).toBe(clock)
+      await row.get('button').trigger('click')
+      expect(chipViewerFocus).toHaveBeenCalledExactlyOnceWith({
+        workspacePath,
+        step,
+        kind: 'net',
+        name: net,
+        highlightNet: net,
+        raiseWindow: true,
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
+
+it.each([
+  {
+    snapshots: ['preFloorplan', 'macroPlacement', 'route'],
+    step: 'macroPlacement',
+    sized: true,
+  },
+  { snapshots: ['preFloorplan', 'route'], step: 'preFloorplan', sized: true },
+  { snapshots: ['route'], step: 'route', sized: false },
+  { snapshots: [], step: 'macroPlacement', sized: false },
+])(
+  'cross-probes a macro in $step from the floorplan inventory',
+  async ({ snapshots, step, sized }) => {
+    vi.stubGlobal('ecosDesktop', desktop)
+    layoutThumbnails.value = snapshots.map(layoutThumbnail)
+    readConstraint.mockImplementation(async (path: string) => {
+      if (path.endsWith('/post_floorplan.db.json')) {
+        return JSON.stringify({
+          'Design Layout': {
+            die_bounding_width: 100,
+            die_bounding_height: 100,
+            design_dbu: 1000,
+          },
+          Instances: { macros: { num: 1 } },
+        })
+      }
+      if (sized && path.endsWith('/macro_location.json'))
+        return JSON.stringify([{ name: 'soc/u_ram', x: 1, y: 2, width: 3, height: 4 }])
+      if (!sized && path.endsWith('/macro_location.tcl'))
+        return 'placeInstance soc/u_ram 1 2 R0'
+      return null
+    })
+    const { wrapper } = await render('?tab=layout')
+    try {
+      await wrapper.get('.geometry-card tbody button').trigger('click')
+      expect(chipViewerFocus).toHaveBeenCalledExactlyOnceWith({
+        workspacePath,
+        step,
+        kind: 'instance',
+        name: 'soc/u_ram',
+        bbox: sized ? [1000, 2000, 4000, 6000] : null,
+        raiseWindow: true,
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
+
+it('reports a rejected Chip Viewer focus request through the workbench toast', async () => {
+  vi.stubGlobal('ecosDesktop', desktop)
+  readConstraint.mockImplementation(async (path: string) =>
+    path.endsWith('/cts.step.json')
+      ? JSON.stringify({ cts: { timing_quality: { clocks: [{ clock: 'CLK_clk' }] } } })
+      : null,
+  )
+  chipViewerFocus.mockRejectedValue(new Error('No matching target or fallback bounds'))
+  const { wrapper } = await render('?tab=analysis&analysisTab=timing')
+  try {
+    await wrapper.get('.cts-table tbody button').trigger('click')
+    await flushPromises()
+    expect(showToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        severity: 'error',
+        detail: 'No matching target or fallback bounds',
+      }),
+    )
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it.each(['Setup WNS', 'Hold WNS'])('opens inline Timing from %s', async (label) => {
   const { wrapper, router } = await render()

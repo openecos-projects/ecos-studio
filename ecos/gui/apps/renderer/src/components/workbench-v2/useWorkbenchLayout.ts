@@ -19,6 +19,7 @@ import {
 } from '@/components/drawingAreaChipViewer'
 import { getDesktopApi } from '@/platform/desktop'
 import { findCongestionBox, findDrcBox, findDrcDisplayRecord } from './layoutCrossProbe'
+import type { MacroFocusTarget } from './floorplanGeometry'
 import { stepToken } from './workspaceJourney'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 
@@ -113,6 +114,47 @@ export function useWorkbenchLayout(
       report(error)
     }
   }
+  async function focusClockNet(clockName: string) {
+    const workspacePath = path.value
+    if (!workspacePath) return
+    const clockStep = getStepMetadata(StepEnum.CTS)?.path ?? StepEnum.CTS
+    const name = clockName.trim().replace(/^CLK_(?=.)/, '')
+    const step = layouts.value.some(
+      (layout) => stepToken(layout.step) === stepToken(clockStep),
+    )
+      ? clockStep
+      : (latestLayout.value?.step ?? clockStep)
+    try {
+      await chipViewerActions.focusTarget({
+        workspacePath,
+        step,
+        kind: 'net',
+        name,
+        highlightNet: name,
+        raiseWindow: true,
+      })
+    } catch (error) {
+      if (path.value === workspacePath) report(error)
+    }
+  }
+  async function focusMacroInstance(target: MacroFocusTarget) {
+    const workspacePath = path.value
+    if (!workspacePath) return
+    const step =
+      macroLayout.value?.step ?? latestLayout.value?.step ?? StepEnum.MACRO_PLACEMENT
+    try {
+      await chipViewerActions.focusTarget({
+        workspacePath,
+        step,
+        kind: 'instance',
+        name: target.name,
+        bbox: target.bbox ?? null,
+        raiseWindow: true,
+      })
+    } catch (error) {
+      if (path.value === workspacePath) report(error)
+    }
+  }
   return {
     layouts,
     latestLayout,
@@ -122,6 +164,8 @@ export function useWorkbenchLayout(
     compare,
     focusDrc,
     focusCongestion,
+    focusClockNet,
+    focusMacroInstance,
   }
 }
 
