@@ -16,6 +16,7 @@ import type { CliInstallSelfCheck, CliManagedInstallSource } from '@ecos-studio/
  */
 
 export interface CliBundleInstallRecord {
+  cliContract?: 1
   version: string
   sha256: string
   source: CliManagedInstallSource
@@ -166,6 +167,7 @@ export function parseInstallRecord(raw: unknown): CliBundleInstallRecord | null 
     return null
   }
   return {
+    ...(record.cliContract === 1 ? { cliContract: 1 as const } : {}),
     version: record.version,
     sha256: record.sha256,
     source: record.source,

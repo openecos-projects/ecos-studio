@@ -1,3 +1,4 @@
+import { supportsEccCliContract } from './contract'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -1981,12 +1982,7 @@ export class EccCliRuntimeService {
       .then(() => this.cli.run(['version', '--json']))
       .then(({ stdout }) => {
         const value = JSON.parse(stdout)
-        if (
-          !isRecord(value) ||
-          value.schema_version !== 2 ||
-          value.runtime !== 'ECC CLI' ||
-          value.cli_contract !== 1
-        ) {
+        if (!supportsEccCliContract(value)) {
           throw codedError(
             'Installed ECC does not support CLI contract 1.',
             'ECC_CLI_INCOMPATIBLE',

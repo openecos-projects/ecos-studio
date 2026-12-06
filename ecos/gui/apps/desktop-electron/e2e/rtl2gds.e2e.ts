@@ -98,7 +98,10 @@ describe('product e2e: backend rtl2gds journey', () => {
 
   it('resolves the pinned ECC toolchain', async () => {
     const page = launched!.page
-    const status = await waitToolchainReady(page)
+    const status = await waitToolchainReady(
+      page,
+      process.env.ECOS_E2E_PACKAGED_APP ? 600_000 : undefined,
+    )
     const versions = await getVersions(page)
     const expected = await expectedEccVersion()
     console.log(`toolchain status: ${status}; versions: ${JSON.stringify(versions)}`)

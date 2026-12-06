@@ -88,7 +88,11 @@ git push origin "${TAG}"
 
 The tag push starts `.github/workflows/release.yml`. That workflow checks out
 the tagged commit, verifies the tag/version match, builds the Electron release
-bundle, uploads the AppImage artifact, and creates the GitHub Release.
+bundle, and uploads the AppImage artifact. A fresh Linux runner installs the
+public CLI toolchain, starts the candidate AppImage with an empty Studio profile,
+and runs the GCD RTL-to-GDS journey with the ECC bundle resolved by Studio.
+The GitHub Release requires this job to pass. Its evidence includes the AppImage
+and installer digests, CLI versions, and the registry and receipt when available.
 
 ## Hotfix Releases
 

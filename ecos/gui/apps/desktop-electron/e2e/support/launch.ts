@@ -79,9 +79,10 @@ export async function launchE2EApp(
   options.adjustEnv?.(env)
 
   const require = createRequire(join(appDir, 'package.json'))
+  const packagedApp = process.env.ECOS_E2E_PACKAGED_APP
   const app = await electron.launch({
-    executablePath: require('electron') as string,
-    args: ['.'],
+    executablePath: packagedApp ?? (require('electron') as string),
+    args: packagedApp ? [] : ['.'],
     cwd: appDir,
     env,
   })

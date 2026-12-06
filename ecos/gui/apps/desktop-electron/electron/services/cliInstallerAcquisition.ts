@@ -234,8 +234,14 @@ async function acquireBundleInto(
     await ctx.buildRuntimeEnv(stagingBinaries),
     ctx.selfCheckTimeoutMs,
   )
+  if (!selfCheck.ok) {
+    throw new Error(
+      `ECC bundle self-check failed: ${selfCheck.detail ?? 'unknown error'}`,
+    )
+  }
   const versionDirName = `${ctx.expectedVersion}-${sha256.slice(0, 8)}`
   const record: CliBundleInstallRecord = {
+    cliContract: 1,
     version: ctx.expectedVersion,
     sha256,
     source: packagedDir ? 'bundled' : 'downloaded',
@@ -284,7 +290,11 @@ async function finalizeStagedBundle(
   }
   if (containedVersionDir) {
     const existing = await readInstallRecord(containedVersionDir, ctx.platform)
-    if ('record' in existing && existing.record.selfCheck.ok) {
+    if (
+      'record' in existing &&
+      existing.record.cliContract === 1 &&
+      existing.record.selfCheck.ok
+    ) {
       await rm(stagingDir, { force: true, recursive: true })
       await ctx.writeEnvFile(versionDir, join(versionDir, 'binaries'))
       electronLogger.info(
@@ -301,7 +311,7 @@ async function finalizeStagedBundle(
     electronLogger.info(
       '[cli-installer] Replacing %s: %s',
       versionDirName,
-      'record' in existing ? 'recorded self-check failed' : existing.error,
+      'record' in existing ? 'receipt requires a contract check' : existing.error,
     )
     const repairedName = `${versionDirName}-${randomUUID().slice(0, 8)}`
     // The _internal probe reads the staged copy, which has identical

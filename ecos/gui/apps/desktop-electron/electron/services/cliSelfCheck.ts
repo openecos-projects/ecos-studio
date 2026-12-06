@@ -1,3 +1,4 @@
+import { supportsEccCliContract } from './eccCli/contract'
 import type { CliInstallSelfCheck } from '@ecos-studio/shared'
 
 /** Minimal child-process surface the self-check consumes. */
@@ -15,7 +16,7 @@ export type CliSpawnLike = (
 ) => CliSelfCheckChild
 
 /**
- * Best-effort semver extraction from `<ecc> --version` output. Returns null
+ * Best-effort semver extraction from a recorded ECC self-check detail. Returns null
  * when the output carries no full version (callers then skip version drift
  * reporting rather than guess).
  */
@@ -26,7 +27,7 @@ export function parseVersionFromSelfCheckDetail(detail: string | null): string |
 }
 
 /**
- * Run `<executable> --version` with the given env and capture whether the
+ * Run `<executable> version --json` with the given env and capture whether the
  * bundle binary is usable on this host. Never rejects: environmental
  * failures (missing nix-ld, broken loaders) come back as a failed check
  * with the captured output.
@@ -45,23 +46,43 @@ export function runSelfCheck(
       resolve(result)
     }
     try {
-      const child = spawnImpl(executable, ['--version'], {
+      const child = spawnImpl(executable, ['version', '--json'], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: timeoutMs,
       })
       let output = ''
+      let diagnostics = ''
       child.stdout.on('data', (chunk: Buffer) => {
         output += chunk.toString()
       })
       child.stderr.on('data', (chunk: Buffer) => {
-        output += chunk.toString()
+        diagnostics += chunk.toString()
       })
       child.on('error', (error: Error) => {
-        finish({ ok: false, detail: `${output}spawn failed: ${error.message}`.trim() })
+        finish({
+          ok: false,
+          detail: `${diagnostics} spawn failed: ${error.message}`.trim(),
+        })
       })
       child.on('close', (code: number | null) => {
-        finish({ ok: code === 0, detail: output.trim() === '' ? null : output.trim() })
+        if (code !== 0) {
+          finish({
+            ok: false,
+            detail: (diagnostics || output).trim() || 'ECC version probe failed',
+          })
+          return
+        }
+        try {
+          const value: unknown = JSON.parse(output)
+          if (supportsEccCliContract(value)) {
+            finish({ ok: true, detail: typeof value.ecc === 'string' ? value.ecc : null })
+            return
+          }
+        } catch {
+          // Older bundles may print plain text or malformed JSON.
+        }
+        finish({ ok: false, detail: 'Installed ECC does not support CLI contract 1.' })
       })
     } catch (error) {
       finish({

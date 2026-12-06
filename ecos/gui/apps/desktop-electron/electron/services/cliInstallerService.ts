@@ -126,6 +126,7 @@ export class CliInstallerService {
   private shimInstallPromise: Promise<void> | null = null
   private uninstalling = false
   private lastFailure: string | null = null
+  private legacyCheck?: { versionDir: string; result: ReturnType<typeof runSelfCheck> }
   private lastShimFailure: string | null = null
   private readonly progressListeners = new Set<
     (event: CliInstallerProgressEvent) => void
@@ -266,7 +267,7 @@ export class CliInstallerService {
       shimPath,
       selfCheck: install.selfCheck,
       status: install.selfCheck.ok ? 'ready' : 'self-check-failed',
-      warning: null,
+      warning: this.lastFailure,
       error: install.selfCheck.ok
         ? null
         : (install.selfCheck.detail ??
@@ -708,7 +709,32 @@ export class CliInstallerService {
     // re-acquired by the drift check. A passing recorded self-check is not
     // required here so status() can surface self-check failures.
     const loaded = await readInstallRecord(versionDir, this.platform)
-    return 'record' in loaded ? loaded.record : null
+    if (!('record' in loaded)) return null
+    const { record } = loaded
+    if (record.cliContract || !record.selfCheck.ok) return record
+    // Old receipts recorded only a successful --version. Probe the contract
+    // once per active directory per session without changing a user's files.
+    if (this.legacyCheck?.versionDir !== versionDir) {
+      const binaries = join(versionDir, 'binaries')
+      this.legacyCheck = {
+        versionDir,
+        result: this.envWriter
+          .buildRuntimeEnv(binaries)
+          .then((env) =>
+            runSelfCheck(
+              this.spawnImpl,
+              join(binaries, executableNameFor(this.platform)),
+              env,
+              this.selfCheckTimeoutMs,
+            ),
+          )
+          .catch((error: unknown) => ({
+            ok: false,
+            detail: error instanceof Error ? error.message : String(error),
+          })),
+      }
+    }
+    return { ...record, selfCheck: await this.legacyCheck.result }
   }
 
   private async resolveCurrentVersionDir(): Promise<string | null> {

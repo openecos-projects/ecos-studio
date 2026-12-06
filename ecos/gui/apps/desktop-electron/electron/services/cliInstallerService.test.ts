@@ -52,6 +52,18 @@ function createFakeEccBundle(root: string): {
   }
 }
 
+function compatibleRuntime(version = STUB_VERSION) {
+  return {
+    code: 0,
+    output: JSON.stringify({
+      schema_version: 2,
+      runtime: 'ECC CLI',
+      cli_contract: 1,
+      ecc: version,
+    }),
+  }
+}
+
 type FakeSpawnResult = { code: number | null; output?: string }
 
 function createSpawnDouble(
@@ -127,7 +139,7 @@ function createService(
   const dataDir = join(root, 'ecc-runtime')
   const binDir = join(root, 'bin')
   const resourceManager = options.resourceManager ?? createResourceManagerDouble()
-  const spawn = createSpawnDouble(options.spawnResult ?? { code: 0, output: 'ecc 1.0' })
+  const spawn = createSpawnDouble(options.spawnResult ?? compatibleRuntime('1.0'))
   const service = new CliInstallerService({
     resourceManager,
     env: { PATH: '/usr/bin' },
@@ -222,7 +234,7 @@ describe('CliInstallerService', () => {
 
     expect(spawn).toHaveBeenCalledWith(
       expect.stringMatching(/\.tmp-\d+[/\\]binaries[/\\]ecc$/),
-      ['--version'],
+      ['version', '--json'],
       expect.objectContaining({ timeout: expect.any(Number) }),
     )
     expect(events.at(-1)).toMatchObject({ phase: 'done', progress: 1 })
@@ -277,23 +289,75 @@ describe('CliInstallerService', () => {
     expect(events.at(-1)).toMatchObject({ phase: 'error' })
   })
 
-  it('reports self-check failures but still switches current', async () => {
-    const root = createTempDir('ecos-cli-installer-sc-')
-    const bundle = createFakeEccBundle(root)
-    const { dataDir, service } = createService({
-      resourcesPath: bundle.resourcesPath,
-      spawnResult: { code: 1, output: 'error while loading shared libraries' },
+  it('keeps a failed first install inactive and can retry', async () => {
+    let healthy = false
+    const { dataDir, binDir, service } = createService({
+      spawnResult: () =>
+        healthy
+          ? compatibleRuntime()
+          : { code: 1, output: 'error while loading shared libraries' },
     })
-
+    await expect(service.ensureBundle({ installShim: true })).rejects.toThrow(
+      /shared libraries/,
+    )
+    expect(existsSync(join(dataDir, 'current'))).toBe(false)
+    expect(existsSync(join(binDir, 'ecos-ecc'))).toBe(false)
+    healthy = true
     await service.ensureBundle({ installShim: true })
+    expect((await service.status()).status).toBe('ready')
+  })
 
-    const versionDir = join(dataDir, currentVersionDirName(dataDir))
-    const record = JSON.parse(readFileSync(join(versionDir, 'install.json'), 'utf8'))
-    expect(record.selfCheck.ok).toBe(false)
-    expect(record.selfCheck.detail).toContain('shared libraries')
+  it('rejects the older CLI API even when the version command succeeds', async () => {
+    const { service, dataDir } = createService({
+      spawnResult: {
+        code: 0,
+        output: JSON.stringify({
+          schema_version: 1,
+          runtime: 'ECC CLI',
+          ecc: '0.1.0a12',
+        }),
+      },
+    })
+    await expect(service.ensureBundle()).rejects.toThrow(/CLI contract 1/)
+    expect(existsSync(join(dataDir, 'current'))).toBe(false)
+  })
 
-    const status = await service.status()
-    expect(status.status).toBe('self-check-failed')
+  it('rechecks a successful legacy receipt that only verified --version', async () => {
+    let output = compatibleRuntime()
+    const { service, spawn } = createService({ spawnResult: () => output })
+    const dir = await service.ensureBundle({ installShim: true })
+    const path = join(dir, 'install.json')
+    const receipt = JSON.parse(readFileSync(path, 'utf8'))
+    delete receipt.cliContract
+    writeFileSync(path, JSON.stringify(receipt))
+    output = { code: 0, output: '{"schema_version":1}' }
+    expect((await service.status()).status).toBe('self-check-failed')
+    expect((await service.status()).status).toBe('self-check-failed')
+    expect(spawn).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the active runtime and shim when an upgrade fails its self-check', async () => {
+    const root = createTempDir('ecos-upgrade-')
+    const bundle = createFakeEccBundle(root)
+    let healthy = true
+    const { service, dataDir, binDir } = createService({
+      resourcesPath: bundle.resourcesPath,
+      spawnResult: () =>
+        healthy ? compatibleRuntime() : { code: 1, output: 'broken candidate' },
+    })
+    const original = await service.ensureBundle({ installShim: true })
+    const shim = readFileSync(join(binDir, 'ecos-ecc'), 'utf8')
+    writeFileSync(bundle.eccPath, '#!/bin/sh\nexit 1\n')
+    healthy = false
+    await expect(service.ensureBundle({ installShim: true })).rejects.toThrow(
+      /broken candidate/,
+    )
+    expect(realpathSync(join(dataDir, 'current'))).toBe(realpathSync(original))
+    expect(readFileSync(join(binDir, 'ecos-ecc'), 'utf8')).toBe(shim)
+    expect(await service.status()).toMatchObject({
+      status: 'ready',
+      warning: expect.stringContaining('broken candidate'),
+    })
   })
 
   it('reinstalls on version drift and keeps the previous version directory', async () => {
@@ -315,7 +379,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir: first.dataDir,
       binDir: first.binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 2.0' })),
+      spawn: spawnLike(createSpawnDouble(compatibleRuntime('2.0'))),
       expectedVersion: '2.0.0',
     })
     await next.checkSyncOnStartup()
@@ -360,7 +424,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir,
       binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0 })),
+      spawn: spawnLike(createSpawnDouble(compatibleRuntime())),
     })
 
     await expect(service.installShim()).rejects.toThrow(
@@ -403,7 +467,7 @@ describe('CliInstallerService', () => {
       userDataPath,
       dataDir,
       binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0 })),
+      spawn: spawnLike(createSpawnDouble(compatibleRuntime())),
     })
 
     await service.installShim()
@@ -442,7 +506,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir: slim.dataDir,
       binDir: slim.binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc bundled' })),
+      spawn: spawnLike(createSpawnDouble(compatibleRuntime())),
       expectedVersion: STUB_VERSION,
     })
     await fat.checkSyncOnStartup()
@@ -462,9 +526,13 @@ describe('CliInstallerService', () => {
     const bundle = createFakeEccBundle(root)
     const first = createService({
       resourcesPath: bundle.resourcesPath,
-      spawnResult: { code: 1, output: 'cannot open shared object file' },
     })
     const brokenDir = await first.service.ensureBundle()
+    // Older Studio releases activated bundles even when their self-check failed.
+    const receipt = join(brokenDir, 'install.json')
+    const legacy = JSON.parse(readFileSync(receipt, 'utf8'))
+    legacy.selfCheck = { ok: false, detail: 'cannot open shared object file' }
+    writeFileSync(receipt, JSON.stringify(legacy))
     expect(currentVersionDirName(first.dataDir)).toBe(basename(brokenDir))
 
     // A fresh reinstall with a passing self-check must repair the directory
@@ -479,7 +547,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir: first.dataDir,
       binDir: first.binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc ok' })),
+      spawn: spawnLike(createSpawnDouble(compatibleRuntime())),
       expectedVersion: STUB_VERSION,
     })
     await second.ensureBundle({ installShim: true })
@@ -533,7 +601,7 @@ describe('CliInstallerService', () => {
     const fixture = createService({
       resourcesPath: '',
       resourceManager: resourceManagerWithGate,
-      spawnResult: { code: 0, output: 'ecc 1.0' },
+      spawnResult: compatibleRuntime('1.0'),
     })
     const dataDir = fixture.dataDir
 
@@ -568,7 +636,7 @@ describe('CliInstallerService', () => {
     const fixture = createService({
       resourcesPath: '',
       resourceManager: resourceManagerWithGate,
-      spawnResult: { code: 0, output: 'ecc 1.0' },
+      spawnResult: compatibleRuntime('1.0'),
     })
     const firstInstall = fixture.service.ensureBundle()
     const secondInstall = fixture.service.ensureBundle({ installShim: true })
@@ -608,7 +676,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir,
       binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0 })),
+      spawn: spawnLike(createSpawnDouble(compatibleRuntime())),
       expectedVersion: STUB_VERSION,
     })
 
@@ -670,7 +738,7 @@ describe('CliInstallerService', () => {
     const externalBin = createExternalEccBinDir(root)
     const { service, resourceManager } = createService({
       externalBinDir: externalBin,
-      spawnResult: { code: 0, output: 'ecc 1.0.0' },
+      spawnResult: compatibleRuntime('1.0.0'),
     })
 
     const status = await service.status()
@@ -689,7 +757,7 @@ describe('CliInstallerService', () => {
     const { service } = createService({
       externalBinDir: externalBin,
       expectedVersion: '1.0.0',
-      spawnResult: { code: 0, output: 'ecc 2.0.0' },
+      spawnResult: compatibleRuntime('2.0.0'),
     })
 
     const status = await service.status()
@@ -706,7 +774,7 @@ describe('CliInstallerService', () => {
     const { service } = createService({
       externalBinDir: externalBin,
       expectedVersion: '0.1.0-alpha.12',
-      spawnResult: { code: 0, output: 'ecc 0.1.0a12' },
+      spawnResult: compatibleRuntime('0.1.0a12'),
     })
 
     const status = await service.status()
@@ -733,7 +801,7 @@ describe('CliInstallerService', () => {
     const externalBin = createExternalEccBinDir(root)
     const { service, dataDir, binDir, resourceManager } = createService({
       externalBinDir: externalBin,
-      spawnResult: { code: 0, output: 'ecc 1.0.0' },
+      spawnResult: compatibleRuntime('1.0.0'),
     })
 
     const versionDir = await service.ensureBundle({ installShim: true })
@@ -769,7 +837,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(managed.root, 'user-data'),
       dataDir: managed.dataDir,
       binDir: managed.binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0' })),
+      spawn: spawnLike(createSpawnDouble(compatibleRuntime('1.0.0'))),
       expectedVersion: STUB_VERSION,
       externalBinDir: externalBin,
     })
@@ -816,7 +884,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(managed.root, 'user-data'),
       dataDir: managed.dataDir,
       binDir: managed.binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0' })),
+      spawn: spawnLike(createSpawnDouble(compatibleRuntime('1.0.0'))),
       expectedVersion: STUB_VERSION,
       externalBinDir: externalBin,
     })
@@ -841,7 +909,7 @@ describe('CliInstallerService', () => {
     const externalBin = createExternalEccBinDir(root)
     const { service, binDir } = createService({
       externalBinDir: externalBin,
-      spawnResult: { code: 0, output: 'ecc 1.0.0' },
+      spawnResult: compatibleRuntime('1.0.0'),
     })
     mkdirSync(binDir, { recursive: true })
     writeFileSync(join(binDir, 'ecos-ecc'), '#!/bin/sh\n# foreign command\n')
@@ -868,7 +936,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir: join(root, 'ecc-runtime'),
       binDir: join(root, 'bin'),
-      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0' })),
+      spawn: spawnLike(createSpawnDouble(compatibleRuntime('1.0.0'))),
       expectedVersion: STUB_VERSION,
       externalBinDir: externalBin,
     })

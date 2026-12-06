@@ -248,9 +248,43 @@ jobs:
           if-no-files-found: error
           path: ecos/gui/apps/desktop-electron/release/ECOS-Studio_*.exe
 
+  verify-linux-runtime:
+    name: GCD with release AppImage and published toolchain
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
+          persist-credentials: false
+      - run: git submodule update --init ecc
+      - uses: ./.github/actions/install-gui-linux-deps
+        with:
+          extra-packages: xvfb jq
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm install --frozen-lockfile
+        working-directory: ecos/gui
+      - uses: actions/download-artifact@v4
+        with:
+          name: ecos-studio-release-linux
+          path: ${{ runner.temp }}/candidate
+      - name: Exercise public installation paths
+        run: bash .github/scripts/verify-release-runtime.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-runtime-evidence
+          path: |
+            ${{ runner.temp }}/release-evidence/
+            ${{ runner.temp }}/e2e-out/rtl2gds/shots/*.png
+          if-no-files-found: warn
+
   release:
     name: Create Release
-    needs: [check-version, build, build-macos, build-windows]
+    needs: [check-version, build, build-macos, build-windows, verify-linux-runtime]
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
