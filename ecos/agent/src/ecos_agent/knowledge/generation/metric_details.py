@@ -11,8 +11,8 @@ SOURCE_PATHS = {
     "ecc.feature.summary": "ecc/chipcompiler/thirdparty/ecc-tools/src/feature/parser/feature_parser_summary.cpp",
     "ecc.feature.tools": "ecc/chipcompiler/thirdparty/ecc-tools/src/feature/parser/feature_parser_tools.cpp",
     "ecc.feature.builder": "ecc/chipcompiler/thirdparty/ecc-tools/src/feature/builder/feature_builder.cpp",
-    "icts.qor": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iCTS/source/module/evaluation/qor/QOREvaluation.cc",
-    "icts.qor_metrics": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iCTS/source/module/evaluation/qor/QOREvaluationMetrics.cc",
+    "icts.qor": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iCTS/source/module/evaluation/metrics/QOREvaluation.cc",
+    "icts.qor_metrics": "ecc/chipcompiler/thirdparty/ecc-tools/src/operation/iCTS/source/module/evaluation/metrics/QOREvaluationMetrics.cc",
     "gui.qor_trend": "ecos/gui/apps/desktop-electron/electron/services/qorAnalysis.ts",
     "gui.qor_data": "ecos/gui/apps/desktop-electron/electron/services/qorAnalysis.ts",
 }
@@ -146,7 +146,7 @@ METRIC_DETAILS: dict[str, MetricDetail] = {
         ("ecc.metrics", "icts.api"),
     ),
     "cts_worst_max_insertion_latency_ns": (
-        "The largest maximum insertion latency over available CTS clock timing facts, in nanoseconds.",
+        "The largest maximum clock-tree insertion latency reported over available CTS clock timing facts, in nanoseconds.",
         "The native CTS timing bridge takes `max(clock.max_insertion_latency_ns)` and the metric builder requires `timing_quality.availability == 'available'` before publishing it.",
         "It is omitted when CTS timing facts are unavailable and must not be substituted by a default latency or an STA result.",
         ("ecc.metrics", "icts.api"),
