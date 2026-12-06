@@ -61,7 +61,11 @@ import { isUpdateCheckStale } from './resourceUpdatePolicy'
 import { includeCrossingTools, reconcileFrontendLocks } from './frontendResourceLocks'
 import { requiredToolHealthMarkers, type ToolHealthMarkerKind } from './toolHealthPolicy'
 import {
-  validateMpcSpec,
+  DEFAULT_ICS55_FAMILY_ID,
+  DEFAULT_ICS55_VERSION,
+  MPC_SPEC_PATHS,
+  validateMpcManifest,
+  type MpcContractVersion,
   type ResourceAction,
   type ResourceInfo,
   type ResourceJob,
@@ -314,6 +318,30 @@ const BUILTIN_MPCS: RegistryMpc[] = [
             sha256: '34c0013bb5b74876351be6b7cc3885fd5fccb66e6edf9afd15519408a52b5113',
             size: 471915,
             strip_prefix: 'mpc-frame-7555b4053816895919fb1d324d623d46d70dec3d',
+            update_source: { type: 'github_branch', branch: 'main' },
+            packages: [],
+            supplemental_assets: [],
+            post_install: [],
+          },
+        },
+      },
+    ],
+  },
+  {
+    id: 'mpc-user-kit',
+    display_name: 'MPC User Kit (mpc66-v1)',
+    description: 'RTL template and simulation kit for the mpc66-v1 macro interface.',
+    category: 'mpc',
+    homepage: 'https://github.com/openecos-projects/mpc-user-kit',
+    versions: [
+      {
+        version: '0.1.0',
+        platforms: {
+          [ALL_PLATFORM]: {
+            url: 'https://github.com/openecos-projects/mpc-user-kit/archive/a82ac5caf8379090b7017780efe69b51349a601a.tar.gz',
+            sha256: '6efced9e5bbb57de9ee2d500ef888845c8b86f8a6c59f82116282c94f2afd74f',
+            size: 64276,
+            strip_prefix: 'mpc-user-kit-a82ac5caf8379090b7017780efe69b51349a601a',
             update_source: { type: 'github_branch', branch: 'main' },
             packages: [],
             supplemental_assets: [],
@@ -590,7 +618,8 @@ export class ResourceManagerService {
     }
     for (const [id, entry] of Object.entries(installedMpcs)) {
       resources.push(
-        this.mpcEntryToResource(
+        await this.mpcEntryToResource(
+          id,
           entry,
           this.findRegistryMpc(state.registry, id),
           updateChecks,
@@ -645,20 +674,29 @@ export class ResourceManagerService {
       throw new Error(`MPC '${mpcId}' is not a healthy managed resource`)
     }
 
-    const expectedPath = resolve(this.mpcsDir, mpcId, entry.version)
-    const mpcPath = resolve(entry.path)
-    if (entry.id !== mpcId || mpcPath !== expectedPath) {
-      throw new Error(`MPC '${mpcId}' has an invalid managed path`)
-    }
-
-    const { specPath, spec } = await readMpcSpecFromDirectory(mpcPath)
+    const mpcPath = this.managedMpcPath(mpcId, entry)
+    const { specPath, spec, contractVersion } = await readMpcSpecFromDirectory(
+      mpcPath,
+      this.mpcsDir,
+    )
 
     return {
       resource_id: resourceId,
       installed_version: entry.version,
       spec_path: specPath,
+      contract_version: contractVersion,
+      mpc_root: mpcPath,
       spec,
     }
+  }
+
+  private managedMpcPath(mpcId: string, entry: MpcInventoryEntry): string {
+    const expectedPath = resolveInside(this.mpcsDir, join(mpcId, entry.version))
+    const mpcPath = resolve(entry.path)
+    if (entry.id !== mpcId || mpcPath !== expectedPath) {
+      throw new Error(`MPC '${mpcId}' has an invalid managed path`)
+    }
+    return mpcPath
   }
 
   async createRuntimeEnv(
@@ -1522,7 +1560,8 @@ export class ResourceManagerService {
       displayName: scanned.name,
       root: scanned.canonicalPath,
     })
-    return pdkSnapshotToResource(installation, scanned.detectedFiles)
+    const resource = pdkSnapshotToResource(installation, scanned.detectedFiles)
+    return { ...resource, description: resource.description || scanned.description }
   }
 
   async importLocalPath(resourceId: string, path: string): Promise<ResourceInfo> {
@@ -1753,7 +1792,8 @@ export class ResourceManagerService {
       displayName: scanned.name,
       root: scanned.canonicalPath,
     })
-    return pdkSnapshotToResource(installation, scanned.detectedFiles)
+    const resource = pdkSnapshotToResource(installation, scanned.detectedFiles)
+    return { ...resource, description: resource.description || scanned.description }
   }
 
   private async installTool(
@@ -3553,12 +3593,16 @@ export class ResourceManagerService {
     }
   }
 
-  private mpcEntryToResource(
+  private async mpcEntryToResource(
+    id: string,
     entry: MpcInventoryEntry,
     registryMpc?: RegistryMpc,
     updateChecks?: ResourceUpdateCheckCache | null,
-  ): ResourceInfo {
-    const resourceId = `mpc:${entry.id}`
+  ): Promise<ResourceInfo> {
+    const resourceId = `mpc:${id}`
+    const health = await mpcHealth(entry, () =>
+      readMpcSpecFromDirectory(this.managedMpcPath(id, entry), this.mpcsDir),
+    )
     const latestVersion = registryMpc?.versions[0]
     const latestAsset = latestVersion ? selectPlatformAsset(latestVersion).asset : null
     const update =
@@ -3609,7 +3653,7 @@ export class ResourceManagerService {
       ...(update ? { update_kind: update.kind } : {}),
       ...(entry.managed && !readSha256(entry.sha256) ? { checksum_missing: true } : {}),
       health: withUpdateCheckHealth(
-        mpcHealth(entry),
+        health,
         getUpdateCheck(updateChecks ?? null, resourceId),
       ),
       error: null,
@@ -3942,15 +3986,22 @@ function parseRegistryToolVersion(value: unknown): RegistryToolVersion {
 
 function parseRegistryPdk(value: unknown): RegistryPdk {
   const record = readRecord(value)
+  const id = readString(record.id)
+  const versions = Array.isArray(record.versions)
+    ? record.versions.map(parseRegistryPdkVersion)
+    : []
+  if (id === DEFAULT_ICS55_FAMILY_ID) {
+    const defaultMajor = DEFAULT_ICS55_VERSION.split('.')[0]
+    const priority = (version: string) => Number(!version.startsWith(`${defaultMajor}.`))
+    versions.sort((a, b) => priority(a.version) - priority(b.version))
+  }
   return {
-    id: readString(record.id),
-    display_name: readString(record.display_name) || readString(record.id),
+    id,
+    display_name: readString(record.display_name) || id,
     description: readString(record.description),
     category: readString(record.category) || 'pdk',
     homepage: readString(record.homepage),
-    versions: Array.isArray(record.versions)
-      ? record.versions.map(parseRegistryPdkVersion)
-      : [],
+    versions,
   }
 }
 
@@ -5074,9 +5125,20 @@ function withUpdateCheckHealth(
   }
 }
 
-function mpcHealth(entry: MpcInventoryEntry): Record<string, unknown> {
+async function mpcHealth(
+  entry: MpcInventoryEntry,
+  readSpec: () => ReturnType<typeof readMpcSpecFromDirectory>,
+): Promise<Record<string, unknown>> {
+  const manifest =
+    entry.managed && entry.health === 'ok' ? await readSpec().catch(() => null) : null
   return {
     status: entry.health,
+    ...(manifest
+      ? {
+          contract_version: manifest.contractVersion,
+          spec_path: manifest.specPath,
+        }
+      : {}),
     installed_at: entry.installed_at,
     managed: entry.managed,
     version: entry.version,
@@ -5111,7 +5173,11 @@ async function scanPdkDirectory(path: string): Promise<{
 
   if (directories.includes('prtech') && directories.includes('IP')) {
     name = 'ics55'
-    description = 'ICSPROUT 55nm process library (auto-detected)'
+    description = directories.some((directory) =>
+      /^IP\/STD_cell\/ICsprout55_SC9T_[^/]+$/.test(directory),
+    )
+      ? 'ICSPROUT 55nm 9T process library (ICS55 9T)'
+      : 'ICSPROUT 55nm 7T process library (ICS55 7T)'
     techNode = '55nm'
     pdkId = 'ics55'
   } else if (directories.some((directory) => directory.startsWith('sky130'))) {
@@ -5747,25 +5813,36 @@ function resolveRegistryRelativePath(root: string, value: string, label: string)
 
 async function readMpcSpecFromDirectory(
   mpcPath: string,
-): Promise<{ specPath: string; spec: unknown }> {
-  const specPath = resolveInside(mpcPath, 'spec/spec.json.in')
-  try {
-    const specStats = await lstat(specPath)
-    if (!specStats.isFile()) {
-      throw new Error('MPC spec must be a regular file')
-    }
-    const canonicalRoot = await realpath(mpcPath)
-    const canonicalSpecPath = await realpath(specPath)
-    assertPathInside(canonicalRoot, canonicalSpecPath, 'spec/spec.json.in')
-    const spec = JSON.parse(await readFile(specPath, 'utf8')) as unknown
-    validateMpcSpec(spec)
-    return {
-      specPath,
-      spec,
-    }
-  } catch (error) {
-    throw new Error(`Unable to read MPC spec at ${specPath}`, { cause: error })
+  managedRoot?: string,
+): Promise<{ specPath: string; spec: unknown; contractVersion: MpcContractVersion }> {
+  const canonicalRoot = await realpath(mpcPath).catch((error) => {
+    throw new Error(`Unable to read MPC spec below ${mpcPath}`, { cause: error })
+  })
+  if (managedRoot) {
+    assertPathInside(await realpath(managedRoot), canonicalRoot, mpcPath)
   }
+  for (const contractVersion of ['legacy_spec_v0', 'mpc66_v1'] as const) {
+    for (const filename of MPC_SPEC_PATHS[contractVersion]) {
+      const specPath = resolveInside(mpcPath, filename)
+      try {
+        const canonicalCandidate = resolveInside(canonicalRoot, filename)
+        const specStats = await lstat(canonicalCandidate).catch((error) => {
+          if (isFileNotFoundError(error)) return null
+          throw error
+        })
+        if (!specStats) continue
+        if (!specStats.isFile()) throw new Error('MPC spec must be a regular file')
+        const canonicalSpecPath = await realpath(canonicalCandidate)
+        assertPathInside(canonicalRoot, canonicalSpecPath, filename)
+        const spec = JSON.parse(await readFile(canonicalSpecPath, 'utf8')) as unknown
+        validateMpcManifest(spec, contractVersion)
+        return { specPath, spec, contractVersion }
+      } catch (error) {
+        throw new Error(`Unable to read MPC spec at ${specPath}`, { cause: error })
+      }
+    }
+  }
+  throw new Error(`Unable to read MPC spec below ${mpcPath}: no supported manifest found`)
 }
 
 function assertPathInside(root: string, path: string, label: string): void {

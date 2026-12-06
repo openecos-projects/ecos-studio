@@ -25,6 +25,7 @@ import {
   relative,
   resolve,
 } from 'node:path'
+import { MPC66_V1_INTERFACE } from '@ecos-studio/shared'
 import type {
   EccLayoutEditApplyRequest,
   EccLayoutEditApplyResult,
@@ -2967,9 +2968,8 @@ export function projectInitArgs(
       request.projectMpc.version,
       '--mpc-root',
       request.projectMpc.root,
-      '--mpc-design-index',
-      String(request.projectMpc.designIndex),
     )
+    args.push(...mpcSelectionArgs(request.projectMpc))
   }
   return args
 }
@@ -2988,7 +2988,6 @@ export function projectManifestCreateArgs(
   ]
   if (mutation.mpc === undefined || mutation.mpc === null) return args
   const mpc = requireRecord(mutation.mpc)
-  const design = requireRecord(mpc.design)
   args.push(
     '--mpc-resource-id',
     requireString(mpc.resource_id),
@@ -2998,10 +2997,38 @@ export function projectManifestCreateArgs(
     requireString(mpc.installed_version),
     '--mpc-root',
     requireString(mpc.path),
-    '--mpc-design-index',
-    String(requireNonNegativeInteger(design.index)),
+  )
+  args.push(
+    ...mpcSelectionArgs({
+      contractVersion: mpc.contract_version,
+      designIndex:
+        mpc.contract_version === 'mpc66_v1' ? undefined : requireRecord(mpc.design).index,
+      interfaceName: mpc.interface_name,
+      uid: mpc.uid,
+      cellName: mpc.cell_name,
+    }),
   )
   return args
+}
+
+function mpcSelectionArgs(mpc: {
+  contractVersion?: unknown
+  designIndex?: unknown
+  interfaceName?: unknown
+  uid?: unknown
+  cellName?: unknown
+}): string[] {
+  if (mpc.contractVersion !== 'mpc66_v1') {
+    return ['--mpc-design-index', String(requireNonNegativeInteger(mpc.designIndex))]
+  }
+  const uid = optionalString(mpc.uid)
+  const cellName = optionalString(mpc.cellName)
+  return [
+    '--mpc-interface',
+    optionalString(mpc.interfaceName) ?? MPC66_V1_INTERFACE,
+    ...(uid ? ['--mpc-uid', uid] : []),
+    ...(cellName ? ['--mpc-cell', cellName] : []),
+  ]
 }
 
 export function workspaceCreateCommands(

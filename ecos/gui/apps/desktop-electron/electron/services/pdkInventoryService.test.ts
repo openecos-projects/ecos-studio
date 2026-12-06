@@ -55,6 +55,29 @@ describe('PdkInventoryService', () => {
     },
   )
 
+  it('requires a VERSION marker for managed 2.x releases even with a 9T layout', async () => {
+    const root = await createTempDir()
+    await mkdir(join(root, 'IP', 'STD_cell', 'ICsprout55_SC9T_example'), {
+      recursive: true,
+    })
+    const service = new PdkInventoryService({
+      inventoryPath: join(root, 'inventory.json'),
+      verifyIcs55Root: async () => ({ techLef: 'tech.lef', cellLefs: [], liberty: [] }),
+    })
+
+    await expect(service.inspectIcs55Root(root, '2.0.0')).resolves.toMatchObject({
+      readiness: 'invalid',
+      reason: 'PDK VERSION (missing) does not match registry version 2.0.0',
+    })
+    await expect(service.inspectIcs55Root(root, '1.10.103')).resolves.toMatchObject({
+      readiness: 'ready',
+      dataVersion: 'ics55-v1',
+    })
+    await expect(
+      service.importInstallation({ familyId: 'ics55', displayName: 'ICS55', root }),
+    ).resolves.toMatchObject({ readiness: 'ready', version: 'ics55-v2' })
+  })
+
   it('represents a real directory and its symlink as one stable Installation', async () => {
     const root = await createTempDir()
     const pdkRoot = join(root, 'local', 'ics55')

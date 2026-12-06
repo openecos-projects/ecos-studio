@@ -6,6 +6,7 @@ import {
   parsePersistedStepNotices,
   type EccRuntimeStepSnapshot,
   projectManifestForPresentation,
+  normalizeProjectManifestMpc,
   type EccProjectManifest,
   type ProjectManifest,
 } from '@ecos-studio/shared'
@@ -45,7 +46,11 @@ export async function readProjectManifest(projectRoot: string): Promise<ProjectM
     throw new Error('Project root is not a directory.')
   const raw = await readBoundedJson(join(root, 'project.json'), PROJECT_MAX_BYTES)
   if (!isProjectManifest(raw)) throw new Error('Project Manifest is invalid.')
-  return projectManifestForPresentation(raw, root)
+  const manifest = projectManifestForPresentation(raw, root)
+  if (manifest.mpc?.contract_version === 'mpc66_v1') {
+    manifest.mpc = normalizeProjectManifestMpc(manifest.mpc)
+  }
+  return manifest
 }
 
 export async function discoverProject(

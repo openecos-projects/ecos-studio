@@ -1,4 +1,11 @@
-import { validateMpcSpec, type ProjectManifestMpc } from '@ecos-studio/shared'
+import {
+  isValidMpcSpecPath,
+  MPC66_V1_INTERFACE,
+  validateMpcManifest,
+  type MpcContractVersion,
+  type MpcSpecReadResult,
+  type ProjectManifestMpc,
+} from '@ecos-studio/shared'
 import type { ProjectManifestMpcCandidate } from './projectManagement'
 
 export interface MpcSpecDesign {
@@ -55,8 +62,35 @@ const DESIGN_FIELDS = new Set([
 ])
 const IO_PIN_FIELDS = new Set(['number', 'list'])
 
-export function parseMpcSpecDesigns(spec: unknown): MpcSpecDesign[] {
-  return validateMpcSpec(spec).designs.map(
+export function hydrateMpcSpecCandidate(
+  candidate: ProjectManifestMpcCandidate,
+  result: MpcSpecReadResult,
+): MpcSpecDesign[] {
+  const contractVersion = result.contract_version ?? candidate.contract_version
+  if (
+    result.resource_id !== candidate.resource_id ||
+    result.installed_version !== candidate.installed_version ||
+    !isValidMpcSpecPath(candidate.path, result.spec_path, contractVersion)
+  ) {
+    throw new Error('The MPC resource changed while its specification was loading.')
+  }
+
+  const designs = parseMpcSpecDesigns(result.spec, contractVersion)
+  candidate.spec_path = result.spec_path
+  if (contractVersion) candidate.contract_version = contractVersion
+  if (contractVersion === 'mpc66_v1') {
+    const manifest = recordValue(result.spec)
+    candidate.uid = optionalString(manifest?.uid) || undefined
+    candidate.cell_name = optionalString(manifest?.cell) || designs[0].designName
+  }
+  return designs
+}
+
+export function parseMpcSpecDesigns(
+  spec: unknown,
+  contractVersion?: MpcContractVersion,
+): MpcSpecDesign[] {
+  return validateMpcManifest(spec, contractVersion).designs.map(
     ({ index, design, coreTemplate, ioPins, pins, declaredPinCount }) => {
       const designName = optionalString(design.design_name) || `Design ${index + 1}`
       const directory = optionalString(design.directory)
@@ -85,6 +119,9 @@ export function createProjectManifestMpcSnapshot(
 ): ProjectManifestMpc {
   return {
     ...candidate,
+    ...(candidate.contract_version === 'mpc66_v1'
+      ? { interface_name: candidate.interface_name ?? MPC66_V1_INTERFACE }
+      : {}),
     design: {
       index: design.index,
       design_name: design.designName,
