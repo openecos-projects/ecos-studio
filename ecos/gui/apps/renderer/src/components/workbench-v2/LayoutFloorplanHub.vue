@@ -16,6 +16,9 @@ const props = defineProps<{
   insights?: WorkspaceFlowInsightsSummary
   metrics: RecipeMetrics
   workspacePath?: string
+  workspaceHandle?: string
+  baselineWorkspacePath?: string
+  baselineLabel?: string
   revision?: number
   floorplanState?: string
 }>()
@@ -27,6 +30,7 @@ const emit = defineEmits<{
   drc: [rule: string, layer: string]
   congestion: [step: string, map: string, direction: string]
   'locate-macro': [target: MacroFocusTarget]
+  'saved-macros': [count: number]
   resume: []
 }>()
 const { w, label } = useWorkbenchI18n()
@@ -49,8 +53,8 @@ const baseline = computed(
       <p>
         {{
           label(
-            'Open the pre-floorplan snapshot in edit mode, place and save the macros, then resume the flow.',
-            '打开预布局快照的编辑模式，摆放并保存宏单元后继续运行。',
+            'Save macro placements in the geometry card or in Chip Viewer, then resume the flow.',
+            '在布局几何卡片或版图查看器中保存宏单元摆放，然后继续运行。',
           )
         }}
       </p>
@@ -100,10 +104,14 @@ const baseline = computed(
     </div>
     <FloorplanGeometryCard
       :workspace-path="workspacePath"
+      :workspace-handle="workspaceHandle"
+      :baseline-workspace-path="baselineWorkspacePath"
+      :baseline-label="baselineLabel"
       :revision="revision"
       :floorplan-state="floorplanState"
       :busy="busy"
       @locate-macro="emit('locate-macro', $event)"
+      @saved-macros="emit('saved-macros', $event)"
     />
     <div v-if="layouts.length" class="thumbnails">
       <button

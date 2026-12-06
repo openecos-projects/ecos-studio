@@ -257,6 +257,167 @@ it('keeps the geometry note quiet and drops late reads after switching workspace
   }
 })
 
+it('compares against the baseline pre-floorplan report and overlays its die to scale', async () => {
+  const readOptionalProjectTextFile = vi.fn(async (path: string) => {
+    if (path.includes('/baseline/') && path.includes('04_post'))
+      throw new Error('missing')
+    if (path.startsWith('/baseline/') && path.endsWith('pre_floorplan.db.json'))
+      return floorplanDb(80, 1)
+        .replace('0.35', '0.33')
+        .replace('"num_instances":20', '"num_instances":18')
+    return path.endsWith('post_floorplan.db.json') && path.startsWith('/workspace/')
+      ? floorplanDb(100, 2)
+      : null
+  })
+  vi.stubGlobal('ecosDesktop', { workspace: { readOptionalProjectTextFile } })
+  const wrapper = mountFloorplan()
+  try {
+    await wrapper.setProps({
+      baselineWorkspacePath: '/baseline/./',
+      baselineLabel: 'control',
+    })
+    await flushPromises()
+    expect(wrapper.get('.baseline-pill').text()).toBe('vs control')
+    expect(wrapper.get('[data-metric="die-area"]').text()).toMatch(
+      /Die Area \+1.?000 µm² \(\+25%\)/,
+    )
+    expect(wrapper.get('[data-metric="core-util"]').text()).toBe('Core Util +2 pp')
+    expect(wrapper.get('[data-metric="instances"]').text()).toBe('Instances +2')
+    expect(wrapper.get('[data-metric="macros"]').text()).toBe('+1')
+    const die = wrapper.get('.die-outline')
+    const baseline = wrapper.get('.baseline-die-outline')
+    expect(baseline.get('title').text()).toBe('Baseline Die outline')
+    expect(Number(baseline.attributes('width')) / Number(die.attributes('width'))).toBe(
+      0.8,
+    )
+
+    readOptionalProjectTextFile.mockClear()
+    await wrapper.setProps({ baselineWorkspacePath: '/workspace/reports/..' })
+    await flushPromises()
+    expect(wrapper.find('.baseline-pill').exists()).toBe(false)
+    expect(wrapper.find('.baseline-die-outline').exists()).toBe(false)
+    expect(readOptionalProjectTextFile).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('hydrates the macro editor, previews live edits, and saves through the workspace command', async () => {
+  const stepConfiguration = vi.fn().mockResolvedValue({
+    status: 'available',
+    parameters: [
+      {
+        param: 'macro.placements',
+        value: [{ instance: 'ram', x: 2, y: 3, orientation: 'MY' }],
+      },
+    ],
+  })
+  const execute = vi.fn().mockResolvedValue({ workspaceRevision: 10 })
+  const readOptionalProjectTextFile = vi.fn(async (path: string) => {
+    if (path.endsWith('post_floorplan.db.json')) return floorplanDb(100, 1)
+    if (path.endsWith('macro_location.json')) {
+      return JSON.stringify([
+        { name: 'ram', x: 1, y: 1, width: 10, height: 5, orient: 'R0' },
+      ])
+    }
+    return null
+  })
+  vi.stubGlobal('ecosDesktop', {
+    workspace: { readOptionalProjectTextFile },
+    runtime: { workspace: { stepConfiguration } },
+    productCommands: { execute },
+  })
+  const wrapper = mountFloorplan()
+  try {
+    await wrapper.setProps({ workspaceHandle: 'handle', revision: 9, busy: true })
+    await flushPromises()
+    expect(stepConfiguration).toHaveBeenCalledWith({
+      workspaceHandle: 'handle',
+      step: 'macro_placement',
+      designTool: 'backend',
+    })
+    expect(wrapper.get('.macro-toggle').attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ busy: false })
+    expect(wrapper.get('.macro-toggle').text()).toBe('Edit Macros')
+    await wrapper.get('.macro-toggle').trigger('click')
+    expect(wrapper.get('.macro-preview').text()).toBe('placeInstance ram 2 3 MY')
+    const rect = () => wrapper.get('.macro-mark rect')
+    const initialX = Number(rect().attributes('x'))
+    const initialY = Number(rect().attributes('y'))
+    await wrapper.get('input[aria-label="X (µm) · 1"]').setValue('12.5')
+    await wrapper.get('input[aria-label="Y (µm) · 1"]').setValue('6')
+    await wrapper.get('select[aria-label="Orientation 1"]').setValue('R90')
+    expect(Number(rect().attributes('x'))).toBeGreaterThan(initialX)
+    expect(Number(rect().attributes('y'))).toBeLessThan(initialY)
+    expect(wrapper.get('.macro-preview').text()).toBe('placeInstance ram 12.5 6 R90')
+
+    await wrapper
+      .findAll('.macro-editor button')
+      .find((button) => button.text() === 'Add Macro')!
+      .trigger('click')
+    expect(
+      wrapper.get('.macro-editor button[type="submit"]').attributes('disabled'),
+    ).toBeDefined()
+    expect(wrapper.get('.macro-messages').text()).toContain(
+      'Row 2 requires an instance name.',
+    )
+    await wrapper.get('[aria-label="Remove 2"]').trigger('click')
+    await wrapper.get('.macro-editor').trigger('submit')
+    await flushPromises()
+    expect(execute).toHaveBeenCalledExactlyOnceWith({
+      command: 'workspace.updateStepConfiguration',
+      payload: {
+        commandId: expect.any(String),
+        workspaceHandle: 'handle',
+        expectedWorkspaceRevision: 9,
+        stepId: 'macro_placement',
+        parameters: {
+          'macro.placements': [{ instance: 'ram', x: 12.5, y: 6, orientation: 'R90' }],
+        },
+      },
+    })
+    expect(wrapper.emitted('saved-macros')).toEqual([[1]])
+    expect(wrapper.find('.macro-editor').exists()).toBe(false)
+    expect(wrapper.get('tbody').text()).toContain('12.5 / 6')
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps a macro draft and displays a revision conflict after a failed save', async () => {
+  const execute = vi.fn().mockRejectedValue(new Error('Workspace revision conflict'))
+  vi.stubGlobal('ecosDesktop', {
+    workspace: { readOptionalProjectTextFile: async () => floorplanDb(100) },
+    productCommands: { execute },
+  })
+  const wrapper = mountFloorplan()
+  try {
+    await wrapper.setProps({ workspaceHandle: 'handle', revision: 1 })
+    await flushPromises()
+    await wrapper.get('.macro-toggle').trigger('click')
+    await wrapper.get('.macro-editor button[type="button"]').trigger('click')
+    await wrapper.get('input[aria-label="Instance 1"]').setValue('ram')
+    await wrapper.get('input[aria-label="X (µm) · 1"]').setValue('110')
+    await wrapper.get('input[aria-label="Y (µm) · 1"]').setValue('0')
+    expect(wrapper.get('.macro-messages').text()).toContain('outside the die bounds')
+    expect(
+      wrapper.get('.macro-editor button[type="submit"]').attributes('disabled'),
+    ).toBeUndefined()
+    await wrapper.get('.macro-editor').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('.macro-editor [role="alert"]').text()).toBe(
+      'Workspace revision conflict',
+    )
+    expect(wrapper.get('.macro-preview').text()).toBe('placeInstance ram 110 0 R0')
+    expect(wrapper.emitted('saved-macros')).toBeUndefined()
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('can hide empty run history while retaining snapshots and run rows', async () => {
   const wrapper = mount(WorkbenchRunHistory, { props: { runs: [] } })
   try {

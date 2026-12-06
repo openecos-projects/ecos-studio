@@ -1,5 +1,26 @@
 import type { ChipViewerBoundingBox } from '@ecos-studio/shared'
 
+export const MACRO_ORIENTATIONS = [
+  'R0',
+  'R90',
+  'R180',
+  'R270',
+  'MX',
+  'MY',
+  'MX90',
+  'MY90',
+] as const
+export type MacroOrientation = (typeof MACRO_ORIENTATIONS)[number]
+export type MacroPlacementRecord = {
+  instance: string
+  x: number
+  y: number
+  orientation: MacroOrientation
+}
+
+type MacroPlacementDraft = Record<keyof MacroPlacementRecord, unknown>
+type DieBounds = { width: number | null; height: number | null }
+
 export interface MacroLocation {
   name: string
   x: number
@@ -33,6 +54,61 @@ function parseJson(text: string): unknown {
 function numeric(value: unknown): number | null {
   const number = typeof value === 'string' && value.trim() ? Number(value) : value
   return typeof number === 'number' && Number.isFinite(number) ? number : null
+}
+
+function isMacroOrientation(value: unknown): value is MacroOrientation {
+  return MACRO_ORIENTATIONS.some((orientation) => orientation === value)
+}
+
+export function validateMacroPlacementDrafts(
+  drafts: readonly MacroPlacementDraft[],
+  dieBounds?: DieBounds,
+) {
+  const errors: string[] = []
+  const warnings: string[] = []
+  const entries: MacroPlacementRecord[] = []
+  const seen = new Set<string>()
+  for (const [index, draft] of drafts.entries()) {
+    const row = `Row ${index + 1}`
+    const instance = typeof draft.instance === 'string' ? draft.instance.trim() : ''
+    const duplicate = seen.has(instance)
+    const x = numeric(draft.x)
+    const y = numeric(draft.y)
+    const { orientation } = draft
+    if (!instance) errors.push(`${row} requires an instance name.`)
+    else if (duplicate) errors.push(`${row} repeats instance "${instance}".`)
+    else seen.add(instance)
+    if (x === null || y === null)
+      errors.push(`${row} requires finite X and Y coordinates.`)
+    const validOrientation = isMacroOrientation(orientation)
+    if (!validOrientation) errors.push(`${row} requires a valid orientation.`)
+    if (x === null || y === null) continue
+    if (
+      dieBounds?.width != null &&
+      dieBounds.height != null &&
+      (x < 0 || y < 0 || x > dieBounds.width || y > dieBounds.height)
+    ) {
+      warnings.push(`${row} (${instance || 'unnamed'}) is outside the die bounds.`)
+    }
+    if (instance && !duplicate && validOrientation) {
+      entries.push({ instance, x, y, orientation })
+    }
+  }
+  return { valid: errors.length === 0, errors, warnings, entries }
+}
+
+export function formatMacroLocationTcl(entries: MacroPlacementRecord[]): string {
+  return entries
+    .map(({ instance, x, y, orientation }) => {
+      // Escape Tcl word separators and substitutions in the preview.
+      const word = instance.replace(/[\s[\]{}$;"\\]/g, (char) => {
+        if (char === '\n') return '\\n'
+        if (char === '\r') return '\\r'
+        return `\\${char}`
+      })
+      return `placeInstance ${word} ${x} ${y} ${orientation}`
+    })
+    .join('\n')
 }
 
 function nonnegative(value: unknown): number | null {
@@ -119,9 +195,31 @@ export function parseMacroPlacements(text?: string | null): MacroLocation[] {
   return [...byName.values()]
 }
 
+export function mergeMacroLocations(
+  fileMacros: readonly MacroLocation[],
+  paramPlacements?: unknown,
+): MacroLocation[] {
+  const byName = new Map(fileMacros.map((macro) => [macro.name, macro]))
+  if (Array.isArray(paramPlacements)) {
+    for (const entry of paramPlacements) {
+      const macro = parseMacro(entry)
+      if (!macro) continue
+      const file = byName.get(macro.name)
+      byName.set(macro.name, {
+        ...macro,
+        width: macro.width ?? file?.width ?? null,
+        height: macro.height ?? file?.height ?? null,
+        orient: macro.orient ?? file?.orient ?? null,
+      })
+    }
+  }
+  return [...byName.values()]
+}
+
 export function extractFloorplanGeometry(
   rawDbJson: unknown,
   macroTclText?: string | null,
+  paramPlacements?: unknown,
 ) {
   const db = record(typeof rawDbJson === 'string' ? parseJson(rawDbJson) : rawDbJson)
   const layout = record(db['Design Layout'])
@@ -162,7 +260,44 @@ export function extractFloorplanGeometry(
       clock: breakdown(instances.clock),
       iopads: breakdown(instances.iopads),
     },
-    macros: parseMacroPlacements(macroTclText),
+    macros: mergeMacroLocations(parseMacroPlacements(macroTclText), paramPlacements),
+  }
+}
+
+type FloorplanGeometry = ReturnType<typeof extractFloorplanGeometry>
+
+export function floorplanMacroCount(geometry: FloorplanGeometry): number | null {
+  return geometry?.instanceBreakdown.macros.count ?? (geometry?.macros.length || null)
+}
+
+export function computeFloorplanDelta(
+  current: FloorplanGeometry,
+  baseline: FloorplanGeometry,
+) {
+  const delta = (value?: number | null, previous?: number | null) =>
+    value == null || previous == null ? null : value - previous
+  const percentDelta = (difference: number | null, previous?: number | null) => {
+    if (difference === null || !previous) return null
+    const percent = (difference / previous) * 100
+    return Number.isFinite(percent) ? percent : null
+  }
+  const dieAreaDelta = delta(current?.die.area, baseline?.die.area)
+  const coreAreaDelta = delta(current?.core.area, baseline?.core.area)
+  const dimensionsChanged = (['die', 'core'] as const).some((region) =>
+    (['width', 'height'] as const).some((axis) => {
+      const difference = delta(current?.[region][axis], baseline?.[region][axis])
+      return difference !== null && Math.abs(difference) > 1e-3
+    }),
+  )
+  return {
+    dieAreaDelta,
+    dieAreaPercentDelta: percentDelta(dieAreaDelta, baseline?.die.area),
+    coreAreaDelta,
+    coreAreaPercentDelta: percentDelta(coreAreaDelta, baseline?.core.area),
+    coreUtilizationDeltaPp: delta(current?.core.utilization, baseline?.core.utilization),
+    instanceCountDelta: delta(current?.instanceCount, baseline?.instanceCount),
+    macroCountDelta: delta(floorplanMacroCount(current), floorplanMacroCount(baseline)),
+    dimensionsChanged,
   }
 }
 
