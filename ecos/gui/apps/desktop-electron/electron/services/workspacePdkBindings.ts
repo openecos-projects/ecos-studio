@@ -10,7 +10,9 @@ import {
   type PdkResolveBindingRequest,
   type PdkWorkspaceValidationRequest,
   type ProjectManifest,
-  validateMpcSpec,
+  MPC66_V1_INTERFACE,
+  isValidMpcSpecPath,
+  validateMpcManifest,
 } from '@ecos-studio/shared'
 
 export interface WorkspacePdkBindingDependencies {
@@ -284,11 +286,7 @@ async function resolveMpcBinding(
   const resourceId = value.resourceId
   const version = value.version
   const designId = value.designId
-  if (
-    typeof resourceId !== 'string' ||
-    typeof version !== 'string' ||
-    typeof designId !== 'string'
-  ) {
+  if (typeof resourceId !== 'string' || typeof version !== 'string') {
     return null
   }
   try {
@@ -301,18 +299,56 @@ async function resolveMpcBinding(
       return null
     }
     const result = await dependencies.resourceManagerService.readMpcSpec(resourceId)
-    const spec = validateMpcSpec(result.spec)
-    const designIndex = spec.designs.findIndex(
-      (candidate) => candidate.design.design_name === designId,
-    )
-    const design = spec.designs[designIndex]
+    if (result.resource_id !== resourceId || result.installed_version !== version)
+      return null
+    const contractVersion = result.contract_version
+    if (
+      value.contractVersion !== undefined &&
+      value.contractVersion !== contractVersion
+    ) {
+      return null
+    }
+    const root =
+      result.mpc_root ??
+      (contractVersion === 'mpc66_v1'
+        ? dirname(result.spec_path)
+        : dirname(dirname(result.spec_path)))
+    if (!isValidMpcSpecPath(root, result.spec_path, contractVersion)) return null
+    const spec = validateMpcManifest(result.spec, contractVersion)
+    const design =
+      contractVersion === 'mpc66_v1'
+        ? spec.designs[0]
+        : spec.designs.find(
+            (candidate) =>
+              typeof designId === 'string' && candidate.design.design_name === designId,
+          )
     if (!design) return null
     return {
       projectMpc: {
-        designIndex,
+        ...(contractVersion ? { contractVersion } : {}),
+        ...(contractVersion === 'mpc66_v1'
+          ? {
+              interfaceName:
+                typeof value.interfaceName === 'string'
+                  ? value.interfaceName
+                  : MPC66_V1_INTERFACE,
+              uid:
+                typeof value.uid === 'string'
+                  ? value.uid
+                  : typeof spec.source.uid === 'string'
+                    ? spec.source.uid
+                    : undefined,
+              cellName:
+                typeof value.cellName === 'string'
+                  ? value.cellName
+                  : typeof spec.source.cell === 'string'
+                    ? spec.source.cell
+                    : String(design.design.design_name),
+            }
+          : { designIndex: design.index }),
         displayName: resourceId.replace(/^mpc:/, ''),
         resourceId,
-        root: dirname(dirname(result.spec_path)),
+        root,
         version,
       },
       template: design.coreTemplate,

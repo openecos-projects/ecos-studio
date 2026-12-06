@@ -17,7 +17,10 @@ import type { WorkspaceConfig } from '@/types'
 import { installResourceApi, listResourcesApi, readMpcSpecApi } from '@/api/plugin'
 import { projectMpcOptionFromResource } from '@/utils/projectManagement'
 import type { ProjectManifestMpc } from '@/utils/projectManagement'
-import { createProjectManifestMpcSnapshot, parseMpcSpecDesigns } from '@/utils/mpcSpec'
+import {
+  createProjectManifestMpcSnapshot,
+  hydrateMpcSpecCandidate,
+} from '@/utils/mpcSpec'
 import { displayAgentContractTitle } from './agentContractDisplay'
 import AgentExecutionContractPanel from './AgentExecutionContractPanel.vue'
 
@@ -187,7 +190,7 @@ async function resolveMpc(contract: DesktopAgentWorkspaceSetupContract): Promise
       )
     }
     const result = await readMpcSpecApi(candidate.resource_id)
-    const designs = parseMpcSpecDesigns(result.spec)
+    const designs = hydrateMpcSpecCandidate(candidate, result)
     const desired = contract.mpc
     const design = desired
       ? (designs.find((item) => item.designName === desired.design.design_name) ??
@@ -200,7 +203,15 @@ async function resolveMpc(contract: DesktopAgentWorkspaceSetupContract): Promise
           : 'The MPC resource does not declare a design.',
       )
     }
-    const mpc: ProjectManifestMpc = createProjectManifestMpcSnapshot(candidate, design)
+    const mpc: ProjectManifestMpc = createProjectManifestMpcSnapshot(
+      {
+        ...candidate,
+        ...(desired?.interface_name ? { interface_name: desired.interface_name } : {}),
+        ...(desired?.uid ? { uid: desired.uid } : {}),
+        ...(desired?.cell_name ? { cell_name: desired.cell_name } : {}),
+      },
+      design,
+    )
     const parameters = { ...contract.parameters, MPC: mpc }
     if (resolvedContract.value?.setup_id === contract.setup_id)
       resolvedContract.value = { ...contract, mpc, parameters }

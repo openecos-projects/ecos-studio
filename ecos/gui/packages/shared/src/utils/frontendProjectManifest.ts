@@ -20,6 +20,8 @@ import {
   type ProjectManifestWorkspaceStatus,
 } from './projectManifest.ts'
 
+import { isValidMpcSpecPath, MPC66_V1_INTERFACE, MPC66_V1_PORTS } from './mpcSpec.ts'
+
 export interface ProjectManifestDraftInput {
   rootPath: string
   name: string
@@ -653,7 +655,7 @@ function normalizeWorkspace(
   }
 }
 
-function normalizeProjectManifestMpc(value: unknown): ProjectManifestMpc | null {
+export function normalizeProjectManifestMpc(value: unknown): ProjectManifestMpc | null {
   if (value === undefined || value === null) return null
   const source = recordValue(value)
   if (!source) {
@@ -664,9 +666,29 @@ function normalizeProjectManifestMpc(value: unknown): ProjectManifestMpc | null 
   const displayName = optionalString(source.display_name)
   const installedVersion = optionalString(source.installed_version)
   const mpcPath = optionalString(source.path)
-  const specPath = optionalString(source.spec_path)
-  const design = recordValue(source.design)
-  const coreTemplate = recordValue(source.core_template)
+  const contractVersion = source.contract_version
+  const macro = contractVersion === 'mpc66_v1'
+  const specPath = optionalString(
+    source.spec_path ?? (macro ? source.macro_path : undefined),
+  )
+  const design = recordValue(
+    source.design ??
+      (macro
+        ? {
+            index: 0,
+            design_name: optionalString(source.cell_name) || 'MacroTop',
+          }
+        : undefined),
+  )
+  const coreTemplate = recordValue(
+    source.core_template ??
+      (macro
+        ? {
+            interface: MPC66_V1_INTERFACE,
+            ports: MPC66_V1_PORTS,
+          }
+        : undefined),
+  )
   if (!resourceId || !resourceId.startsWith('mpc:') || resourceId.length === 4) {
     throw new Error(
       'Invalid project manifest: mpc.resource_id must be an MPC resource id.',
@@ -680,10 +702,9 @@ function normalizeProjectManifestMpc(value: unknown): ProjectManifestMpc | null 
 
   const normalizedPath = normalizeProjectManifestPath(mpcPath)
   const normalizedSpecPath = normalizeProjectManifestPath(specPath)
-  const expectedSpecPath = `${normalizedPath}/spec/spec.json.in`
-  if (normalizedSpecPath !== expectedSpecPath) {
+  if (!isValidMpcSpecPath(normalizedPath, normalizedSpecPath, contractVersion)) {
     throw new Error(
-      'Invalid project manifest: mpc.spec_path must reference spec/spec.json.in below mpc.path.',
+      'Invalid project manifest: mpc.spec_path must reference the manifest for its contract_version below mpc.path.',
     )
   }
   if (
@@ -699,13 +720,27 @@ function normalizeProjectManifestMpc(value: unknown): ProjectManifestMpc | null 
   if (!coreTemplate) {
     throw new Error('Invalid project manifest: mpc.core_template must be an object.')
   }
+  for (const field of ['interface_name', 'uid', 'cell_name']) {
+    if (source[field] !== undefined && typeof source[field] !== 'string') {
+      throw new Error(`Invalid project manifest: mpc.${field} must be a string.`)
+    }
+  }
 
   return {
+    ...source,
     resource_id: resourceId,
     display_name: displayName,
     installed_version: installedVersion,
     path: normalizedPath,
     spec_path: normalizedSpecPath,
+    ...(contractVersion === 'legacy_spec_v0' || contractVersion === 'mpc66_v1'
+      ? { contract_version: contractVersion }
+      : {}),
+    ...(typeof source.interface_name === 'string'
+      ? { interface_name: source.interface_name }
+      : {}),
+    ...(typeof source.uid === 'string' ? { uid: source.uid } : {}),
+    ...(typeof source.cell_name === 'string' ? { cell_name: source.cell_name } : {}),
     design: {
       index: design.index as number,
       design_name: optionalString(design.design_name),

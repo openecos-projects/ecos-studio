@@ -371,6 +371,12 @@ def _project_mpc_snapshot(project_root: str) -> dict[str, Any] | None:
     mpc = payload.get("mpc") if isinstance(payload, dict) else None
     if not isinstance(mpc, dict):
         return None
+    contract_version = mpc.get("contract_version", "legacy_spec_v0")
+    if contract_version == "mpc66_v1":
+        mpc = dict(mpc)
+        mpc.setdefault("spec_path", mpc.get("macro_path"))
+        mpc.setdefault("design", {"index": 0, "design_name": mpc.get("cell_name", "MacroTop")})
+        mpc.setdefault("core_template", {"interface": "mpc66-v1"})
     required = (
         "resource_id",
         "display_name",
@@ -399,7 +405,19 @@ def _project_mpc_snapshot(project_root: str) -> dict[str, Any] | None:
         or not Path(mpc["spec_path"]).is_absolute()
     ):
         return None
-    if mpc["spec_path"] != f'{mpc["path"].rstrip("/")}/spec/spec.json.in':
+    if contract_version == "legacy_spec_v0":
+        manifest_names = ("spec/spec.json.in",)
+    elif contract_version == "mpc66_v1":
+        manifest_names = ("macro.json", "macro.json.in")
+    else:
+        return None
+    root = mpc["path"].rstrip("/")
+    if not any(mpc["spec_path"] == f"{root}/{name}" for name in manifest_names):
+        return None
+    if any(
+        key in mpc and not isinstance(mpc[key], str)
+        for key in ("interface_name", "uid", "cell_name")
+    ):
         return None
     design = mpc["design"]
     if (

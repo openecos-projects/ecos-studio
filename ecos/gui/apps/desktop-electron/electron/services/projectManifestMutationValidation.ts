@@ -1,3 +1,4 @@
+import { isValidMpcSpecPath } from '@ecos-studio/shared'
 import type { ProjectManifestMutation } from '@ecos-studio/shared'
 
 export function validateProjectManifestMutation(
@@ -143,14 +144,15 @@ function validateProjectManifestMpc(value: unknown): void {
   }
   requireString(mpc.display_name, 'Project manifest MPC display_name')
   requireString(mpc.installed_version, 'Project manifest MPC installed_version')
-  const mpcPath = normalizeMpcPath(requireString(mpc.path, 'Project manifest MPC path'))
-  const specPath = normalizeMpcPath(
-    requireString(mpc.spec_path, 'Project manifest MPC spec_path'),
-  )
-  if (specPath !== `${mpcPath}/spec/spec.json.in`) {
+  const mpcPath = requireString(mpc.path, 'Project manifest MPC path')
+  const specPath = requireString(mpc.spec_path, 'Project manifest MPC spec_path')
+  if (!isValidMpcSpecPath(mpcPath, specPath, mpc.contract_version)) {
     throw new Error(
-      'Project manifest MPC spec_path must reference spec/spec.json.in below MPC path',
+      'Project manifest MPC spec_path must reference the manifest for its contract_version below MPC path',
     )
+  }
+  for (const field of ['interface_name', 'uid', 'cell_name']) {
+    requireOptionalString(mpc[field], `Project manifest MPC ${field}`)
   }
   const design = requireRecord(mpc.design, 'Project manifest MPC design')
   if (!Number.isInteger(design.index) || (design.index as number) < 0) {
@@ -159,11 +161,6 @@ function validateProjectManifestMpc(value: unknown): void {
   requireString(design.design_name, 'Project manifest MPC design design_name')
   requireOptionalString(design.directory, 'Project manifest MPC design directory')
   requireRecord(mpc.core_template, 'Project manifest MPC core_template')
-}
-
-function normalizeMpcPath(path: string): string {
-  const normalized = path.replace(/\\/g, '/')
-  return normalized.length <= 1 ? normalized : normalized.replace(/\/+$/g, '')
 }
 
 function requireRecord(value: unknown, name: string): Record<string, unknown> {

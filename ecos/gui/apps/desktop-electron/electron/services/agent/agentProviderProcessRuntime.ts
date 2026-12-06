@@ -39,6 +39,7 @@ import type {
 } from '@ecos-studio/shared'
 import {
   desktopAgentParameterWriteFiles,
+  isValidMpcSpecPath,
   hasSafeJsonPath,
   isCtsMaxFanout,
   parameterWritesMatchPatch,
@@ -1724,7 +1725,7 @@ function readWorkspaceSetupMpc(
     !displayName ||
     !installedVersion ||
     !path.startsWith('/') ||
-    specPath !== `${path}/spec/spec.json.in` ||
+    !isValidMpcSpecPath(path, specPath, record.contract_version) ||
     !Number.isInteger(design.index) ||
     (design.index as number) < 0 ||
     typeof design.design_name !== 'string' ||
@@ -1737,6 +1738,15 @@ function readWorkspaceSetupMpc(
     installed_version: installedVersion,
     path,
     spec_path: specPath,
+    ...(record.contract_version === 'legacy_spec_v0' ||
+    record.contract_version === 'mpc66_v1'
+      ? { contract_version: record.contract_version }
+      : {}),
+    ...(typeof record.interface_name === 'string'
+      ? { interface_name: record.interface_name }
+      : {}),
+    ...(typeof record.uid === 'string' ? { uid: record.uid } : {}),
+    ...(typeof record.cell_name === 'string' ? { cell_name: record.cell_name } : {}),
     design: {
       index: design.index as number,
       design_name: design.design_name,

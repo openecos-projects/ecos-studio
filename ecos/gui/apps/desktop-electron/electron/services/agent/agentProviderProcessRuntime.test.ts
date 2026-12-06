@@ -1722,7 +1722,25 @@ describe('AgentProviderProcessRuntime', () => {
     expect(listener).not.toHaveBeenCalled()
   })
 
-  it('drops workspace setup contracts with an invalid MPC snapshot', () => {
+  it.each([
+    ['macro.json', true],
+    ['macro.json.in', true],
+    ['spec/spec.json.in', false],
+    ['nested/macro.json', false],
+  ])('validates the workspace setup MPC66 snapshot path %s', (filename, valid) => {
+    const mpc = {
+      resource_id: 'mpc:mpc-user-kit',
+      display_name: 'MPC User Kit',
+      installed_version: '0.1.0',
+      path: '/mpcs/mpc-user-kit',
+      spec_path: `/mpcs/mpc-user-kit/${filename}`,
+      contract_version: 'mpc66_v1',
+      interface_name: 'mpc66-v1',
+      uid: 'kit-uid',
+      cell_name: 'MacroTop',
+      design: { index: 0, design_name: 'MacroTop' },
+      core_template: { interface: 'mpc66-v1' },
+    }
     const harness = createSpawnHarness()
     const runtime = new AgentProviderProcessRuntime({
       manifest: {
@@ -1744,7 +1762,7 @@ describe('AgentProviderProcessRuntime', () => {
           type: 'workspace_setup',
           workspaceSetup: {
             schema_version: 'flow-agent.workspace_setup_contract.v2',
-            setup_id: 'setup-invalid-mpc',
+            setup_id: 'setup-mpc66',
             title: 'Workspace run plan',
             directory: '/runs/gcd_trial',
             pdk: 'ics55',
@@ -1778,14 +1796,23 @@ describe('AgentProviderProcessRuntime', () => {
               steps: ['Synthesis', 'Harden'],
             },
             requires_gui_review: true,
-            mpc: { resource_id: 'mpc:bad', path: 'relative/path' },
+            mpc,
           },
         },
         type: 'event',
       })}\n`,
     )
 
-    expect(listener).not.toHaveBeenCalled()
+    if (valid) {
+      expect(listener).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'workspace_setup',
+          workspaceSetup: expect.objectContaining({ mpc }),
+        }),
+      )
+    } else {
+      expect(listener).not.toHaveBeenCalled()
+    }
   })
 
   it('forwards a validated workspace rerun only after the user confirms it', () => {

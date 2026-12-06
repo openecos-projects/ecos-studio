@@ -295,6 +295,14 @@ export function backendWorkspaceOptions(
               resourceId: mpc.resource_id,
               version: mpc.installed_version,
               designId: mpc.design.design_name || String(mpc.design.index),
+              ...(mpc.contract_version === 'mpc66_v1'
+                ? {
+                    contractVersion: mpc.contract_version,
+                    ...(mpc.interface_name ? { interfaceName: mpc.interface_name } : {}),
+                    ...(mpc.uid ? { uid: mpc.uid } : {}),
+                    ...(mpc.cell_name ? { cellName: mpc.cell_name } : {}),
+                  }
+                : {}),
             },
           }
         : {}),
