@@ -176,6 +176,7 @@
           <EngineeringAnalysisHub
             :tab="analysisTab"
             :workspace-path="workspacePath"
+            :busy="busy || opening"
             :project-root="projectContext?.projectRoot ?? manifest?.root_path"
             :project-id="manifest?.project_id"
             :comparison="comparison"
@@ -184,6 +185,7 @@
             @tab="navigate('analysis', $event)"
             @recipe="applyTiming"
             @drc="focusDrc"
+            @locate-clock="focusClockNet"
             @viewer-error="viewerError"
           />
         </section>
@@ -242,6 +244,9 @@
           <LayoutFloorplanHub
             :thumbnails="layouts"
             :macro="macroLayout"
+            :workspace-path="workspacePath"
+            :revision="revision"
+            :floorplan-state="floorplanState"
             :waiting="journey.awaitingMacros"
             :busy="busy || opening"
             :project-baseline="Boolean(comparison?.baselineWorkspaceId)"
@@ -253,6 +258,7 @@
             @project-hub="openProjectHub"
             @drc="focusDrc"
             @congestion="focusCongestion"
+            @locate-macro="focusMacroInstance"
             @resume="action('resume')"
           />
         </section>
@@ -499,6 +505,8 @@ const {
   compare,
   focusDrc,
   focusCongestion,
+  focusClockNet,
+  focusMacroInstance,
 } = useWorkbenchLayout(workspacePath, report)
 const nodes = computed(() =>
   dashboardFlowSteps(projectedSteps?.value ?? [], findings.value, layouts.value),
@@ -509,6 +517,14 @@ const steps = computed(() =>
     state: step.state,
     label: step.name,
   })),
+)
+const floorplanState = computed(() =>
+  steps.value
+    .filter(({ id }) =>
+      ['prefloorplan', 'macroplacement', 'postfloorplan'].includes(stepToken(id)),
+    )
+    .map(({ id, state }) => `${id}:${state}`)
+    .join(','),
 )
 const forkTargets = computed(() => nextForkTargets(nodes.value))
 const tab = computed(() => workbenchTabFor(route.query))

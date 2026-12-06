@@ -6,6 +6,7 @@ import { init } from 'echarts/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 import { useThemeStore } from '@/stores/themeStore'
+import { useI18n } from '@/i18n'
 import ClockTreeTopologyPanel from './ClockTreeTopologyPanel.vue'
 import { extractClockTreeSummary } from './clockTreeModel'
 
@@ -166,6 +167,44 @@ describe('ClockTreeTopologyPanel', () => {
     read.mockReset()
     read.mockResolvedValue(null)
     vi.mocked(init).mockReturnValue(chart as unknown as ReturnType<typeof init>)
+  })
+
+  it('emits the original clock label from each enabled row and localizes the action', async () => {
+    const { setLocale } = useI18n()
+    read.mockResolvedValueOnce(null).mockResolvedValueOnce(
+      JSON.stringify({
+        cts: { timing_quality: { clocks: [{ clock: 'CLK_clk' }, { clock: 'aux' }] } },
+      }),
+    )
+    const wrapper = mount(ClockTreeTopologyPanel, {
+      props: { workspacePath: '/project/source', busy: true },
+      global: { plugins: [createPinia()] },
+    })
+    try {
+      await flushPromises()
+      const buttons = wrapper.findAll<HTMLButtonElement>('tbody button')
+      expect(buttons.map((button) => button.element.disabled)).toEqual([true, true])
+      await buttons[0].trigger('click')
+      expect(wrapper.emitted('locate-clock')).toBeUndefined()
+
+      await wrapper.setProps({ busy: false })
+      expect(buttons.map((button) => button.text())).toEqual([
+        'Locate in Chip Viewer',
+        'Locate in Chip Viewer',
+      ])
+      await buttons[0].trigger('click')
+      await buttons[1].trigger('click')
+      expect(wrapper.emitted('locate-clock')).toEqual([['CLK_clk'], ['aux']])
+
+      setLocale('zh-CN')
+      await flushPromises()
+      expect(buttons[0].text()).toBe('在版图查看器中定位')
+      await wrapper.setProps({ workspacePath: undefined })
+      expect(wrapper.find('tbody button').exists()).toBe(false)
+    } finally {
+      setLocale('en')
+      wrapper.unmount()
+    }
   })
 
   it('reads the saved CTS step directory and builds six SVG bar series with theme tokens', async () => {

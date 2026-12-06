@@ -4,6 +4,8 @@ import type { WorkspaceFlowInsightsSummary } from '@ecos-studio/shared'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layoutThumbnail'
 import type { RecipeMetrics } from './ppaRecipes'
+import FloorplanGeometryCard from './FloorplanGeometryCard.vue'
+import type { MacroFocusTarget } from './floorplanGeometry'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 const props = defineProps<{
   thumbnails: HomeLayoutThumbnail[]
@@ -13,6 +15,9 @@ const props = defineProps<{
   projectBaseline: boolean
   insights?: WorkspaceFlowInsightsSummary
   metrics: RecipeMetrics
+  workspacePath?: string
+  revision?: number
+  floorplanState?: string
 }>()
 const emit = defineEmits<{
   view: [thumbnail: HomeLayoutThumbnail]
@@ -21,6 +26,7 @@ const emit = defineEmits<{
   projectHub: []
   drc: [rule: string, layer: string]
   congestion: [step: string, map: string, direction: string]
+  'locate-macro': [target: MacroFocusTarget]
   resume: []
 }>()
 const { w, label } = useWorkbenchI18n()
@@ -92,6 +98,13 @@ const baseline = computed(
         {{ w('projectHub') }}
       </button>
     </div>
+    <FloorplanGeometryCard
+      :workspace-path="workspacePath"
+      :revision="revision"
+      :floorplan-state="floorplanState"
+      :busy="busy"
+      @locate-macro="emit('locate-macro', $event)"
+    />
     <div v-if="layouts.length" class="thumbnails">
       <button
         v-for="thumbnail in layouts"

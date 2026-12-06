@@ -39,7 +39,12 @@ type ChartOption = ComposeOption<
   | TooltipComponentOption
 >
 
-const props = defineProps<{ workspacePath?: string; stepState?: string }>()
+const props = defineProps<{
+  workspacePath?: string
+  stepState?: string
+  busy?: boolean
+}>()
+const emit = defineEmits<{ 'locate-clock': [name: string] }>()
 const { label } = useWorkbenchI18n()
 const theme = useThemeStore()
 const model = shallowRef(extractClockTreeSummary(null))
@@ -248,6 +253,7 @@ watch(
               {{ label('Min / mean / max latency (ns)', '最小 / 平均 / 最大延迟 (ns)') }}
             </th>
             <th scope="col">{{ label('Status', '状态') }}</th>
+            <th scope="col">{{ label('Chip Viewer', '版图查看器') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -270,6 +276,16 @@ watch(
                     ? label('Met', '达标')
                     : label('Unmet', '未达标')
               }}
+            </td>
+            <td>
+              <button
+                type="button"
+                class="wb-button"
+                :disabled="busy || !workspacePath"
+                @click="emit('locate-clock', clock.name)"
+              >
+                {{ label('Locate in Chip Viewer', '在版图查看器中定位') }}
+              </button>
             </td>
           </tr>
         </tbody>

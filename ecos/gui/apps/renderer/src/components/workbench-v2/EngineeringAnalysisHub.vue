@@ -29,6 +29,7 @@ import { exportCsv } from './workbenchExport'
 const props = defineProps<{
   tab: AnalysisTab
   workspacePath?: string
+  busy?: boolean
   projectRoot?: string
   projectId?: string
   comparison: BackendWorkspaceQorComparison | null
@@ -39,6 +40,7 @@ const emit = defineEmits<{
   tab: [tab: AnalysisTab]
   recipe: []
   drc: [rule: string, layer: string]
+  'locate-clock': [name: string]
   viewerError: []
 }>()
 const { w, label } = useWorkbenchI18n()
@@ -230,6 +232,8 @@ function trendsCsv() {
       <ClockTreeTopologyPanel
         :workspace-path="workspacePath"
         :step-state="steps.find(({ id }) => stepToken(id) === 'cts')?.state"
+        :busy="busy"
+        @locate-clock="emit('locate-clock', $event)"
       />
       <StaPanel
         ref="staPanel"
