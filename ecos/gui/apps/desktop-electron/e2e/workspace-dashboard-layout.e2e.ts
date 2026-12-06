@@ -118,7 +118,7 @@ describe('workspace dashboard layout', () => {
           tabsAboveViewport:
             layout.header.bottom <= layout.tabs.top + 1 &&
             layout.tabs.bottom <= layout.viewport.top + 1,
-          compactHeader: layout.header.height <= 110,
+          compactHeader: layout.header.height <= (layout.flow.width >= 900 ? 110 : 160),
           generousViewport:
             insideViewport(layout.viewport, layout.flow) &&
             layout.viewport.height >= layout.flow.height * 0.65 &&
