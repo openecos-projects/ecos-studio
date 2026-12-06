@@ -1179,7 +1179,7 @@ import {
 } from '@/stores/backgroundOperationStore'
 import {
   createProjectManifestMpcSnapshot,
-  parseMpcSpecDesigns,
+  hydrateMpcSpecCandidate,
   type MpcSpecDesign,
 } from '@/utils/mpcSpec'
 import {
@@ -2946,14 +2946,7 @@ async function loadProjectMpcSpec(resourceId: string): Promise<void> {
   try {
     const result = await readMpcSpecApi(resourceId)
     if (generation !== projectMpcSpecLoadGeneration) return
-    if (
-      result.resource_id !== candidate.resource_id ||
-      result.installed_version !== candidate.installed_version ||
-      normalizePath(result.spec_path) !== normalizePath(candidate.spec_path)
-    ) {
-      throw new Error(t('projectsViewTheSelectedMPCChangedWhileItsSpecification'))
-    }
-    const designs = parseMpcSpecDesigns(result.spec)
+    const designs = hydrateMpcSpecCandidate(candidate, result)
     projectMpcDesigns.value = designs
     selectedProjectMpcDesignIndex.value = designs[0].index
   } catch (error) {

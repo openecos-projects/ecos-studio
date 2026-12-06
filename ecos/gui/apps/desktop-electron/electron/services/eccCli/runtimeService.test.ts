@@ -143,6 +143,45 @@ describe('legacy project migration', () => {
   })
 })
 
+it('projects the persisted ECC MPC66 record for Studio workspace creation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ecc-mpc66-project-'))
+  temporaryDirectories.push(root)
+  const mpc = {
+    resource_id: 'mpc:mpc-user-kit',
+    display_name: 'MPC User Kit',
+    installed_version: '0.1.0',
+    contract_version: 'mpc66_v1',
+    interface_name: 'mpc66-v1',
+    uid: 'kit-uid',
+    cell_name: 'CustomTop',
+    path: '/mpcs/mpc-user-kit',
+    macro_path: '/mpcs/mpc-user-kit/macro.json.in',
+  }
+  await writeFile(
+    join(root, 'project.json'),
+    JSON.stringify({
+      schema_version: 1,
+      project_id: 'project',
+      name: 'demo',
+      design_name: 'gcd',
+      root_path: root,
+      base_design: {},
+      objectives: {},
+      workspaces: [],
+      mpc,
+    }),
+  )
+
+  await expect(readProjectManifest(root)).resolves.toMatchObject({
+    mpc: {
+      ...mpc,
+      spec_path: mpc.macro_path,
+      design: { index: 0, design_name: 'CustomTop' },
+      core_template: { interface: 'mpc66-v1' },
+    },
+  })
+})
+
 function request(
   overrides: Partial<EccWorkspaceCreateRequest> = {},
 ): EccWorkspaceCreateRequest {
@@ -492,6 +531,56 @@ describe('ECC CLI workspace command planning', () => {
       '/inputs/gcd.def.gz',
       '--plain',
     ])
+  })
+
+  it('uses the same MPC66 options for workspace and Project Management creation', () => {
+    const root = '/resources/mpc-user-kit/0.1.0'
+    const args = projectInitArgs(
+      request({
+        projectMpc: {
+          contractVersion: 'mpc66_v1',
+          displayName: 'MPC User Kit',
+          resourceId: 'mpc:mpc-user-kit',
+          root,
+          version: '0.1.0',
+          uid: 'kit-uid',
+          cellName: 'MacroTop',
+        },
+      }),
+      '/projects/demo',
+    )
+    expect(args?.slice(6)).toEqual([
+      '--mpc-resource-id',
+      'mpc:mpc-user-kit',
+      '--mpc-display-name',
+      'MPC User Kit',
+      '--mpc-version',
+      '0.1.0',
+      '--mpc-root',
+      root,
+      '--mpc-interface',
+      'mpc66-v1',
+      '--mpc-uid',
+      'kit-uid',
+      '--mpc-cell',
+      'MacroTop',
+    ])
+    expect(
+      projectManifestCreateArgs('/projects/demo', {
+        designName: 'gcd',
+        name: 'Demo Project',
+        mpc: {
+          contract_version: 'mpc66_v1',
+          display_name: 'MPC User Kit',
+          installed_version: '0.1.0',
+          path: root,
+          resource_id: 'mpc:mpc-user-kit',
+          interface_name: 'mpc66-v1',
+          uid: 'kit-uid',
+          cell_name: 'MacroTop',
+        },
+      }),
+    ).toEqual(args)
   })
 
   it('maps Project Management MPC creation to the public init options', () => {

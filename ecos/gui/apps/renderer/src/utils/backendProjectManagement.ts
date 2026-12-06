@@ -1,5 +1,8 @@
 import {
+  isValidMpcSpecPath,
+  MPC_SPEC_PATHS,
   normalizeProjectManifestFlowStep,
+  type ProjectManifestMpc,
   projectManifestFlowSteps,
   type BackendProjectComparison,
   type ProjectAnalysisSnapshot,
@@ -46,13 +49,10 @@ export type ProjectWorkspaceFlowStateMap = Partial<
 export type ProjectWorkspaceFlowStatesById = Record<string, ProjectWorkspaceFlowStateMap>
 export type { ProjectManifestMpc } from '@ecos-studio/shared'
 
-export interface ProjectManifestMpcCandidate {
-  resource_id: string
-  display_name: string
-  installed_version: string
-  path: string
-  spec_path: string
-}
+export type ProjectManifestMpcCandidate = Omit<
+  ProjectManifestMpc,
+  'design' | 'core_template'
+>
 
 type ProjectWorkspaceManifest = ProjectManifestWorkspace
 
@@ -804,13 +804,22 @@ export function projectMpcOptionFromResource(
   const displayName = resource.display_name.trim() || resource.name
   const installedVersion = resource.installed_version.trim()
   if (!path || !displayName || !installedVersion) return null
+  const contractVersion = resource.health.contract_version
+  const specPath =
+    typeof resource.health.spec_path === 'string'
+      ? resource.health.spec_path
+      : joinPath(path, MPC_SPEC_PATHS.legacy_spec_v0[0])
+  if (!isValidMpcSpecPath(path, specPath, contractVersion)) return null
 
   return {
     resource_id: resource.id,
     display_name: displayName,
     installed_version: installedVersion,
     path,
-    spec_path: joinPath(path, 'spec', 'spec.json.in'),
+    spec_path: specPath,
+    ...(contractVersion === 'legacy_spec_v0' || contractVersion === 'mpc66_v1'
+      ? { contract_version: contractVersion }
+      : {}),
   }
 }
 
