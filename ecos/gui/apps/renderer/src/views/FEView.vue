@@ -1,190 +1,212 @@
 <template>
-  <div
-    class="relative flex min-h-full w-full flex-col items-center overflow-x-hidden overflow-y-auto bg-(--bg-primary) px-4 pt-20 pb-8 text-(--text-primary)"
-  >
-    <button
-      @click="goBack"
-      class="absolute top-6 left-6 z-20 flex cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-elevated) px-3 py-2 text-sm text-(--text-secondary) transition-all hover:border-(--accent-color) hover:text-(--accent-color)"
-    >
-      <i class="ri-arrow-left-line"></i>
-      <span>Back to ECOS</span>
-    </button>
-
-    <div class="relative z-10 my-auto flex w-full flex-col items-center">
-      <div class="mb-8 flex items-center justify-center">
-        <div class="relative">
-          <div class="absolute -inset-4 rounded-full bg-(--accent-soft) blur-xl"></div>
-          <i class="ri-code-s-slash-line relative text-6xl text-(--accent-color)"></i>
-        </div>
-        <div class="ml-5 flex flex-col">
-          <h1 class="text-4xl font-bold tracking-tight text-(--text-primary)">
-            Frontend Design
-          </h1>
-        </div>
-      </div>
-
-      <div class="mb-12 w-full max-w-3xl px-4">
-        <FrontendExperimentalBanner />
-      </div>
-
-      <div class="mb-10 flex flex-wrap justify-center gap-4">
-        <button
-          @click="handleOpenWorkspace"
-          class="tech-card group flex w-52 cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-subtle) px-6 py-5 transition-colors hover:border-(--accent-color) hover:bg-(--bg-tertiary) focus-visible:outline-2 focus-visible:outline-(--accent-color)"
-        >
-          <div
-            class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--accent-soft) transition-colors group-hover:bg-(--bg-tertiary)"
-          >
-            <i
-              class="ri-book-open-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
-            ></i>
-          </div>
-          <span class="text-sm font-medium text-(--text-primary)">Open Workspace</span>
-        </button>
-
-        <button
-          @click="openWizard"
-          class="tech-card group flex w-52 cursor-pointer flex-col items-center gap-3 rounded-xl border border-(--border-subtle) px-6 py-5 transition-colors hover:border-(--accent-color) hover:bg-(--bg-tertiary) focus-visible:outline-2 focus-visible:outline-(--accent-color)"
-        >
-          <div
-            class="flex h-14 w-14 items-center justify-center rounded-xl bg-(--accent-soft) transition-colors group-hover:bg-(--bg-tertiary)"
-          >
-            <i
-              class="ri-folder-open-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
-            ></i>
-          </div>
-          <span class="text-sm font-medium text-(--text-primary)">New Workspace</span>
-        </button>
-      </div>
-
-      <div class="w-full max-w-3xl px-4">
-        <div class="mb-4 flex items-center justify-between">
-          <h2 class="flex items-center gap-2 text-lg font-semibold text-(--text-primary)">
-            <i class="ri-time-line text-(--text-secondary)"></i>
-            Recent Workspaces
-          </h2>
+  <div class="h-full w-full overflow-y-auto bg-(--bg-primary) text-(--text-primary)">
+    <main class="mx-auto w-full max-w-[1040px] px-6 py-5">
+      <header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
           <button
-            v-if="frontendProjects.length > 3"
-            @click="showAllProjects = !showAllProjects"
-            class="flex cursor-pointer items-center gap-1 text-sm text-(--accent-color) transition-opacity hover:opacity-80"
+            type="button"
+            class="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-(--text-secondary) hover:bg-(--bg-tertiary) hover:text-(--text-primary)"
+            @click="goBack"
           >
-            <template v-if="showAllProjects">
-              Collapse
-              <i class="ri-arrow-up-s-line"></i>
-            </template>
-            <template v-else>
-              View All ({{ frontendProjects.length }})
-              <i class="ri-arrow-right-s-line"></i>
-            </template>
+            <i class="ri-arrow-left-line" aria-hidden="true"></i>
+            Back to ECOS
+          </button>
+          <h1 class="text-xl font-semibold">Frontend Design</h1>
+          <FrontendExperimentalBanner compact />
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" :class="primaryActionClass" @click="openWizard">
+            <i class="ri-add-line" aria-hidden="true"></i>
+            New Workspace
+          </button>
+          <button
+            type="button"
+            :class="secondaryActionClass"
+            @click="handleOpenWorkspace"
+          >
+            <i class="ri-folder-open-line" aria-hidden="true"></i>
+            Open Workspace
+          </button>
+          <button type="button" :class="secondaryActionClass" @click="goToProjects">
+            <i class="ri-folders-line" aria-hidden="true"></i>
+            Projects
+          </button>
+        </div>
+      </header>
+
+      <section
+        aria-labelledby="recent-frontend-workspaces"
+        class="mt-5 border-t border-(--border-subtle) pt-4"
+      >
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h2 id="recent-frontend-workspaces" class="text-sm font-semibold">
+              Recent Workspaces
+            </h2>
+            <span
+              class="rounded bg-(--bg-tertiary) px-1.5 text-xs text-(--text-secondary) tabular-nums"
+            >
+              {{ frontendProjects.length }}
+            </span>
+          </div>
+          <div v-if="frontendProjects.length" class="flex flex-wrap items-center gap-2">
+            <label class="relative">
+              <i
+                class="ri-search-line pointer-events-none absolute inset-y-0 left-2 flex items-center text-(--text-secondary)"
+                aria-hidden="true"
+              ></i>
+              <input
+                v-model="searchQuery"
+                type="search"
+                aria-label="Search workspaces"
+                placeholder="Search workspaces"
+                class="h-7 w-48 rounded-md border border-(--border-color) bg-(--bg-secondary) pr-2 pl-7 text-xs text-(--text-primary) placeholder:text-(--text-secondary) focus:border-(--accent-color) focus:outline-(--accent-color)"
+              />
+            </label>
+            <div
+              role="group"
+              aria-label="Workspace status"
+              class="flex items-center gap-1"
+            >
+              <button
+                v-for="filter in statusFilters"
+                :key="filter.value"
+                type="button"
+                :aria-pressed="statusFilter === filter.value"
+                class="cursor-pointer rounded-full border px-2.5 py-1 text-xs leading-none font-medium"
+                :class="
+                  statusFilter === filter.value
+                    ? 'border-(--accent-color) bg-(--accent-soft) text-(--text-primary)'
+                    : 'border-(--border-subtle) bg-(--bg-secondary) text-(--text-secondary) hover:bg-(--bg-tertiary)'
+                "
+                @click="statusFilter = filter.value"
+              >
+                {{ filter.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-if="!frontendProjects.length"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border-subtle) bg-(--bg-secondary) px-3 py-3"
+        >
+          <p class="text-sm text-(--text-secondary)">No recent workspaces</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" :class="primaryActionClass" @click="openWizard">
+              New Workspace
+            </button>
+            <button
+              type="button"
+              :class="secondaryActionClass"
+              @click="handleOpenWorkspace"
+            >
+              Open Workspace
+            </button>
+          </div>
+        </div>
+        <div
+          v-else-if="!filteredProjects.length"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--border-subtle) bg-(--bg-secondary) px-3 py-3"
+        >
+          <p class="text-sm text-(--text-secondary)">No workspaces match your filters</p>
+          <button type="button" :class="secondaryActionClass" @click="clearFilters">
+            Clear filters
           </button>
         </div>
 
-        <div
-          v-if="frontendProjects.length === 0"
-          class="tech-card rounded-xl border border-(--border-subtle) py-12 text-center text-(--text-secondary)"
-        >
-          <i class="ri-folder-2-line mb-4 block text-4xl text-(--accent-color)"></i>
-          <p class="text-sm">No recent workspaces</p>
-          <p class="mt-2 text-xs">
-            Click "New Workspace" to start your frontend design flow
-          </p>
-        </div>
-
-        <div
-          v-else
-          class="scrollbar-thin max-h-[min(42vh,420px)] space-y-2 overflow-y-auto overscroll-contain pr-1"
-        >
-          <div
-            v-for="project in displayedProjects"
-            :key="project.id"
-            class="tech-card group flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition-all"
-            :class="
-              project.workspaceRecognized === false
-                ? 'cursor-default border-(--border-color) opacity-55'
-                : 'cursor-pointer border-(--border-subtle) hover:border-(--accent-color) hover:bg-(--bg-sidebar) hover:shadow-md'
-            "
-            @click="project.workspaceRecognized !== false && handleOpenRecent(project)"
-          >
-            <div class="flex min-w-0 flex-1 items-center gap-4">
-              <div
-                class="flex h-10 w-10 items-center justify-center rounded-lg transition-colors"
-                :class="
+        <template v-else>
+          <ul class="space-y-1.5" aria-label="Recent frontend workspaces">
+            <li
+              v-for="project in displayedProjects"
+              :key="project.id"
+              class="flex items-center gap-1 rounded-md border border-(--border-subtle) bg-(--bg-secondary) pr-2 focus-within:border-(--accent-color)"
+              :class="{
+                'hover:border-(--accent-color)': project.workspaceRecognized !== false,
+              }"
+            >
+              <component
+                :is="project.workspaceRecognized === false ? 'div' : 'button'"
+                :type="project.workspaceRecognized === false ? undefined : 'button'"
+                :class="{ 'cursor-pointer': project.workspaceRecognized !== false }"
+                class="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1.5 pl-3 text-left"
+                :onClick="
                   project.workspaceRecognized === false
-                    ? 'bg-(--danger-bg)'
-                    : 'bg-(--accent-soft) group-hover:bg-(--accent-color)/20'
+                    ? undefined
+                    : () => handleOpenRecent(project)
                 "
               >
                 <i
+                  class="shrink-0 rounded-md p-1.5 text-sm leading-none"
                   :class="
                     project.workspaceRecognized === false
-                      ? 'ri-folder-warning-line text-lg text-(--error-color)'
-                      : 'ri-folder-line text-lg text-(--accent-color)'
+                      ? 'ri-folder-warning-line bg-(--danger-bg) text-(--danger-color)'
+                      : 'ri-folder-line bg-(--accent-soft) text-(--text-primary)'
                   "
+                  aria-hidden="true"
                 ></i>
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <p
-                    class="min-w-0 truncate font-medium"
-                    :class="
-                      project.workspaceRecognized === false
-                        ? 'text-(--text-secondary)'
-                        : 'text-(--text-primary)'
-                    "
-                  >
-                    {{ project.name }}
-                  </p>
-                  <span
-                    v-if="project.status"
-                    :class="statusBadgeClass(project.status)"
-                    class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
-                  >
-                    {{ statusLabel(project.status) }}
+                <span class="min-w-0 flex-1">
+                  <span class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span class="min-w-0 truncate text-sm font-medium">{{
+                      project.name
+                    }}</span>
+                    <span
+                      v-if="project.status"
+                      :class="statusBadgeClass(project.status)"
+                      class="rounded px-1.5 text-[11px] font-medium"
+                    >
+                      {{ statusLabel(project.status) }}
+                    </span>
+                    <span
+                      v-if="project.workspaceRecognized === false"
+                      class="rounded bg-(--danger-bg) px-1.5 text-[11px] font-medium text-(--danger-color)"
+                    >
+                      Workspace not recognized
+                    </span>
                   </span>
-                </div>
-                <p
-                  v-if="project.completedSteps != null && project.totalSteps"
-                  class="font-mono-tech mt-0.5 text-[11px] text-(--text-secondary) tabular-nums"
+                  <span
+                    :title="project.path"
+                    class="block truncate font-mono text-xs text-(--text-secondary)"
+                  >
+                    {{ project.path }}
+                  </span>
+                </span>
+                <span
+                  v-if="project.completedSteps != null && project.totalSteps != null"
+                  class="shrink-0 font-mono text-xs text-(--text-secondary) tabular-nums"
                 >
                   {{ project.completedSteps }}/{{ project.totalSteps }} steps
-                </p>
-                <div class="mt-0.5 flex items-center gap-2">
-                  <p class="font-mono-tech truncate text-xs text-(--text-secondary)">
-                    {{ project.path }}
-                  </p>
-                  <span
-                    v-if="project.workspaceRecognized === false"
-                    class="shrink-0 rounded bg-(--danger-bg) px-1.5 py-0.5 text-[10px] font-medium text-(--error-color)"
-                  >
-                    Workspace not recognized
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <span
-                class="font-mono-tech text-xs whitespace-nowrap text-(--text-secondary) tabular-nums transition-colors group-hover:text-(--text-primary)"
-              >
-                {{ formatDate(project.lastOpened) }}
-              </span>
+                </span>
+                <span
+                  class="min-w-20 shrink-0 text-right text-xs text-(--text-secondary) tabular-nums"
+                >
+                  {{ formatDate(project.lastOpened) }}
+                </span>
+              </component>
               <button
-                @click.stop="handleRemoveRecent(project.id)"
-                class="cursor-pointer rounded-lg p-1.5 opacity-0 transition-all group-hover:opacity-100 hover:bg-(--danger-bg) focus-visible:opacity-100"
+                type="button"
                 title="Remove from list"
+                aria-label="Remove from list"
+                class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--text-secondary) hover:bg-(--danger-bg) hover:text-(--danger-color)"
+                @click="handleRemoveRecent(project.id)"
               >
-                <i
-                  class="ri-close-line text-sm text-(--text-secondary) hover:text-(--error-color)"
-                ></i>
+                <i class="ri-close-line" aria-hidden="true"></i>
               </button>
-              <i
-                v-if="project.workspaceRecognized !== false"
-                class="ri-arrow-right-s-line text-(--text-secondary) opacity-0 transition-opacity group-hover:opacity-100"
-              ></i>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+            </li>
+          </ul>
+          <button
+            v-if="filteredProjects.length > recentWorkspaceLimit"
+            type="button"
+            class="mt-2"
+            :class="secondaryActionClass"
+            :aria-expanded="showAllProjects"
+            @click="showAllProjects = !showAllProjects"
+          >
+            {{ showAllProjects ? 'Show less' : `Show all (${filteredProjects.length})` }}
+          </button>
+        </template>
+      </section>
+    </main>
 
     <FrontendProjectWizard
       v-if="showWizard"
@@ -227,7 +249,20 @@ const {
 
 const showWizard = ref(false)
 const wizardCreating = ref(false)
+const primaryActionClass =
+  'frontend-primary-action inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-transparent bg-(--accent-solid) px-2.5 py-1 text-xs font-semibold text-(--accent-text) hover:border-(--accent-color)'
+const secondaryActionClass =
+  'inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-(--border-color) bg-(--bg-secondary) px-2.5 py-1 text-xs font-medium text-(--text-primary) hover:bg-(--bg-tertiary)'
+const recentWorkspaceLimit = 8
+const statusFilters = [
+  { value: 'all', label: 'All' },
+  { value: 'running', label: 'Running' },
+  { value: 'failed', label: 'Failed' },
+] as const
+
 const showAllProjects = ref(false)
+const searchQuery = ref('')
+const statusFilter = ref<(typeof statusFilters)[number]['value']>('all')
 const initialWizardConfig = ref<Partial<WorkspaceConfig> | undefined>(undefined)
 const projectManagementWorkspaceCreation = computed(() =>
   Boolean(
@@ -240,11 +275,26 @@ const frontendProjects = computed(() => {
   return recentProjects.value.filter((project) => project.designTool === 'frontend')
 })
 
-const displayedProjects = computed(() => {
-  return showAllProjects.value
-    ? frontendProjects.value
-    : frontendProjects.value.slice(0, 3)
+const filteredProjects = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase()
+  return frontendProjects.value.filter(
+    (project) =>
+      (statusFilter.value === 'all' || project.status === statusFilter.value) &&
+      (project.name.toLowerCase().includes(query) ||
+        project.path.toLowerCase().includes(query)),
+  )
 })
+
+const displayedProjects = computed(() =>
+  showAllProjects.value
+    ? filteredProjects.value
+    : filteredProjects.value.slice(0, recentWorkspaceLimit),
+)
+
+function clearFilters() {
+  searchQuery.value = ''
+  statusFilter.value = 'all'
+}
 
 onMounted(async () => {
   await loadRecentProjects()
@@ -253,6 +303,10 @@ onMounted(async () => {
 
 const goBack = () => {
   router.push('/')
+}
+
+const goToProjects = () => {
+  router.push('/projects')
 }
 
 const handleOpenWorkspace = async () => {
@@ -407,12 +461,11 @@ const formatDate = (date: Date) => {
 
 function statusBadgeClass(status: ProjectStatus): string {
   const map: Record<ProjectStatus, string> = {
-    success:
-      'bg-(--success-bg) text-[color:color-mix(in_srgb,var(--success-color),var(--text-primary)_38%)]',
-    warning: 'bg-(--warn-bg) text-(--warning-color)',
-    failed: 'bg-(--danger-bg) text-(--error-color)',
+    success: 'bg-(--success-bg) text-(--success-color)',
+    warning: 'bg-(--warn-bg) text-(--warn-color)',
+    failed: 'bg-(--danger-bg) text-(--danger-color)',
     running: 'bg-(--accent-soft) text-(--text-primary)',
-    in_progress: 'bg-(--warn-bg) text-(--warning-color)',
+    in_progress: 'bg-(--warn-bg) text-(--warn-color)',
     not_started: 'bg-(--bg-tertiary) text-(--text-secondary)',
   }
   return map[status] || 'bg-(--bg-tertiary) text-(--text-secondary)'
@@ -430,3 +483,14 @@ function statusLabel(status: ProjectStatus): string {
   return map[status] || 'Unknown'
 }
 </script>
+
+<style scoped>
+.frontend-primary-action {
+  /* Preserve action-label contrast with every preset's solid accent. */
+  background-color: color-mix(
+    in srgb,
+    var(--accent-solid) 82%,
+    light-dark(var(--text-primary), var(--bg-primary))
+  );
+}
+</style>
