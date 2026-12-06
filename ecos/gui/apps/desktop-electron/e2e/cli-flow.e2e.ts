@@ -141,7 +141,7 @@ describe('product e2e: CLI-started rtl2gds journey', () => {
       await page.locator('.workspace-flow-dashboard .flow-step-card').first().waitFor()
 
       const flowDashboard = page.locator('.workspace-flow-dashboard')
-      const runControl = flowDashboard.locator('.flow-header .flow-run-start-button')
+      const runControl = flowDashboard.locator('.workbench-header .flow-run-start-button')
       const readFlowCardStatus = async (stepName: string) =>
         flowDashboard.locator('.flow-step-card').evaluateAll((cards, name) => {
           const card = cards.find(

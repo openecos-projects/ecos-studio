@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import type { Page } from 'playwright-core'
 import type {
   EccRuntimeOperation,
@@ -209,28 +209,72 @@ export async function registerWorkspaceInApp(
   )
 }
 
-/** Open through Project Management so the dashboard shows live Workspace data. */
+export async function openProjectHub(
+  page: Page,
+  projectRoot: string,
+  workspaceId?: string,
+) {
+  await page.evaluate(
+    ({ projectRoot, workspaceId }) => {
+      const query = new URLSearchParams({ projectRoot })
+      if (workspaceId) query.set('workspaceId', workspaceId)
+      window.location.hash = `#/projects?${query}`
+    },
+    { projectRoot, workspaceId },
+  )
+  await page
+    .locator('.hub-project-title')
+    .getByText(projectRoot, { exact: true })
+    .waitFor({
+      state: 'visible',
+      timeout: 60_000,
+    })
+}
+
+export async function showFlowDag(page: Page): Promise<void> {
+  const tab = page
+    .locator('.workspace-tabs')
+    .getByRole('button', { name: 'Flow DAG', exact: true })
+  await tab.waitFor({ state: 'visible', timeout: 60_000 })
+  if ((await tab.getAttribute('aria-current')) !== 'page') await tab.click()
+  await page.locator('.flow-body').waitFor({ state: 'visible' })
+}
+
+/** Open the requested workspace through Project Hub and verify its live Flow DAG. */
 export async function openWorkspaceInUi(page: Page, ws: WorkspaceJourney): Promise<void> {
   await registerWorkspaceInApp(page, ws)
+  const manifest = await page.evaluate(
+    (root) => window.ecosDesktop.projectManagement.readManifest(root),
+    ws.projectRoot,
+  )
+  const workspace = manifest?.workspaces.find(
+    (entry) => resolve(ws.projectRoot, entry.workspace_path) === resolve(ws.workspaceDir),
+  )
+  if (!manifest || !workspace)
+    throw new Error(`Workspace missing from project manifest: ${ws.workspaceDir}`)
 
-  // Project Management loads its list on mount (migrating recent_projects on
-  // first run), so a fresh navigation makes the created workspace visible.
-  await page.evaluate(() => {
-    window.location.hash = '#/projects'
-  })
-  const openButton = page.locator('button[aria-label^="Open workspace"]').first()
-  await openButton.waitFor({ state: 'visible', timeout: 60_000 })
-  await openButton.click()
+  await openProjectHub(page, ws.projectRoot, workspace.workspace_id)
+  const openButton = page
+    .locator('.project-workspace-tree.selected')
+    .getByRole('button', {
+      name: `Open workspace ${workspace.workspace_id}`,
+      exact: true,
+    })
+  await openButton.click({ timeout: 60_000 })
   await page.waitForFunction(
-    () => window.location.hash.startsWith('#/workspace/home'),
-    undefined,
+    ({ projectRoot, workspaceId }) => {
+      const [path, query] = window.location.hash.split('?')
+      const params = new URLSearchParams(query)
+      return (
+        path === '#/workspace/home' &&
+        params.get('projectRoot') === projectRoot &&
+        params.get('workspaceId') === workspaceId
+      )
+    },
+    { projectRoot: ws.projectRoot, workspaceId: workspace.workspace_id },
     { timeout: 60_000 },
   )
-
-  // Wait until the dashboard has mounted and shows live workspace data: flow
-  // steps through the same overview seam the Flow status panel reads, and the
-  // project/workspace identity in the application title.
-  await page.locator('.home-dashboard').waitFor({ state: 'visible', timeout: 60_000 })
+  await showFlowDag(page)
   const deadline = Date.now() + 120_000
   for (;;) {
     const steps = await readOverviewStepStates(page).catch(() => [])

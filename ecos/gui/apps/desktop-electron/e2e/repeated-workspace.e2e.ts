@@ -8,16 +8,19 @@ import {
   createBackendProject,
   createDefaultWorkspace,
   importExternalPdk,
+  openProjectHub,
   openWorkspaceInUi,
   registerWorkspaceRoot,
   waitToolchainReady,
 } from './support/journey'
 import { createMilestoneShots } from './support/screenshots'
 
-async function openNextWorkspaceWizard(page: Page, projectName: string) {
-  await page.evaluate(() => {
-    window.location.hash = '#/projects'
-  })
+async function openNextWorkspaceWizard(
+  page: Page,
+  projectRoot: string,
+  projectName: string,
+) {
+  await openProjectHub(page, projectRoot)
   const newWorkspace = page.getByRole('button', {
     name: `New workspace in ${projectName}`,
     exact: true,
@@ -80,7 +83,7 @@ describe('product e2e: repeated workspace creation', () => {
         await registerWorkspaceRoot(page, first.workspaceDir)
         await openWorkspaceInUi(page, first)
 
-        const panel = await openNextWorkspaceWizard(page, projectName)
+        const panel = await openNextWorkspaceWizard(page, design.projectRoot, projectName)
         await shot('second-workspace-top-module')
         await panel.getByTestId('workspace-wizard-continue').click()
         await expect.poll(() => panel.getAttribute('data-current-step')).toBe('3')
@@ -120,7 +123,7 @@ describe('product e2e: repeated workspace creation', () => {
           await stepConfig.waitFor({ state: 'hidden' })
         } else {
           await page
-            .locator('.flow-header')
+            .locator('.workbench-header.flow-header')
             .waitFor({ state: 'visible', timeout: 60_000 })
           expect(await stepConfig.count()).toBe(0)
         }
@@ -139,7 +142,7 @@ describe('product e2e: repeated workspace creation', () => {
           ).toBe(originalSource)
         }
 
-        await openNextWorkspaceWizard(page, projectName)
+        await openNextWorkspaceWizard(page, design.projectRoot, projectName)
         await shot('third-workspace-top-module')
         console.log(
           `${mode}: second workspace created and third wizard retains gcd; evidence: ${outDir}`,
