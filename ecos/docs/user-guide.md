@@ -138,9 +138,8 @@ It contains:
   packages.
 - **IP Catalog** / **Benchmarks** — placeholder entries; not yet available.
 
-**Command line tools** — shows the install status of the `ecos-ecc` host CLI
-with **Install / Reinstall** and **Uninstall** buttons (see
-[Command Line Tools](#command-line-tools)).
+**Command line tools** shows the ECC version Studio detected and manages the optional
+`ecos-ecc` shell command. See [Command Line Tools](#command-line-tools).
 
 **Project Management** — a dashed-outline button at the bottom that opens the
 project manager (see [Project Management](#project-management)).
@@ -209,20 +208,9 @@ Global shortcuts on Linux:
 
 ### Command Line Tools
 
-The **Command line tools** card (on the home screen and in Resource Manager)
-manages the `ecos-ecc` host command that exposes the packaged RTL-to-GDS
-runtime on your shell.
+Install the standalone ECC CLI with its toolchain as described in the [installation instructions](../../README.md#download). Packaged Studio discovers the installer's `ecc` wrapper and uses its PDK and tool environment. The **Command line tools** card shows the installation directory and version. A successful check requires `ecc version --json` to report CLI contract 1.
 
-The built-in terminal provides the command as `ecc`. Studio downloads its
-pinned ECC bundle on first use; wait for runtime readiness before creating a
-workspace or starting a flow. Installing the host shim lets you run the same
-CLI as `ecos-ecc` from a separate system terminal.
-
-- The status pill shows one of: _Unsupported_, _Development_, _Not installed_,
-  _Installing_, _Ready_, _Self-check failed_, _Failed_.
-- When installed, the card shows the version plus bundle and shim paths.
-- **Install / Reinstall** downloads and verifies the bundle (a progress bar
-  with percentage is shown); **Uninstall** removes it. Linux only.
+**Install shim** optionally adds `ecos-ecc` for shell scripts that also need Studio's resource environment. **Remove shim** removes this convenience command. Manage ECC itself with the standalone installer. Existing Studio-managed bundles remain available during migration.
 
 ### Resource Manager
 
@@ -810,8 +798,8 @@ numerical results are not foundry signoff evidence.
 ### Using ECC in the Terminal
 
 Open **Terminal** from the status bar. The built-in shell provides `ecc` with
-Studio's tool environment. In a separate host shell, the installed shim is
-named `ecos-ecc`; substitute it for `ecc` in these examples.
+Studio's tool environment. A host shell can use the same standalone `ecc`
+command. Use the optional `ecos-ecc` shim to include Studio-managed resources.
 
 This example creates a backend GCD project and workspace. Replace the RTL,
 PDK, and process technology paths with your own inputs. If you do not have an
@@ -1505,6 +1493,5 @@ branch instead of deleting identity data to force it open.
   project, PDK, and workspace settings.
 - **Explore the frontend environment** — run Prepare → Review → Elab → Lint →
   Sim on a CPU design and inspect waves.
-- **Automate** — install the `ecos-ecc` CLI from Resource Manager and script
-  flows on the command line.
+- **Automate** — script flows with the standalone `ecc` command.
 - **Join the community** — participate in [GitHub Discussions](https://github.com/openecos-projects/ecos-studio/discussions).

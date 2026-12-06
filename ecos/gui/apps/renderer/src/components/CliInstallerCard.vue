@@ -10,6 +10,16 @@
       <span class="cli-installer__state" role="status">{{ stateLabel }}</span>
     </div>
 
+    <code
+      v-if="
+        needsStandalone ||
+        (state?.source === 'external' && state.status === 'self-check-failed')
+      "
+      class="selectable break-all"
+      >curl -fsSL https://release.openecos.com/installers/ecc/latest/ecc-installer.sh | sh
+      -s -- --nightly --with-toolchain</code
+    >
+
     <dl
       v-if="state?.versionDir || state?.shimPath"
       class="cli-installer__meta selectable"
@@ -72,7 +82,7 @@
         :disabled="actionsDisabled"
         @click="runUninstall"
       >
-        Uninstall
+        {{ state?.source === 'external' ? 'Remove shim' : 'Uninstall' }}
       </button>
     </div>
   </section>
@@ -125,6 +135,8 @@ const message = computed(() => {
     case 'dev-wrapper':
       return 'Development mode runs ecos-ecc from the repository wrapper (latest local source).'
     case 'not-installed':
+      if (state.value.source === 'external')
+        return 'Install the standalone ECC CLI, then reopen this panel. This Studio preview requires CLI contract 1, available in the nightly toolchain.'
       return 'Install the ecos-ecc host command to run ECC from any external terminal.'
     case 'installing':
       return activeJob.value?.message ?? 'Installing the ECC bundle...'
@@ -150,7 +162,16 @@ const actionsVisible = computed(
   () => state.value?.status !== 'unsupported' && state.value !== null,
 )
 
+const needsStandalone = computed(
+  () => state.value?.status === 'not-installed' && state.value.source === 'external',
+)
+
 const showInstall = computed(() => {
+  if (
+    needsStandalone.value ||
+    (state.value?.source === 'external' && state.value.status === 'self-check-failed')
+  )
+    return false
   const status = state.value?.status
   return (
     status === 'not-installed' ||
@@ -163,12 +184,19 @@ const showInstall = computed(() => {
 })
 
 const installLabel = computed(() =>
-  state.value?.status === 'ready' ? 'Reinstall' : 'Install',
+  state.value?.source === 'external'
+    ? state.value.shimPath
+      ? 'Refresh shim'
+      : 'Install shim'
+    : state.value?.status === 'ready'
+      ? 'Reinstall'
+      : 'Install',
 )
 
 const showUninstall = computed(() => {
   const status = state.value?.status
-  if (status === 'dev-wrapper') return Boolean(state.value?.shimPath)
+  if (state.value?.source === 'external' || status === 'dev-wrapper')
+    return Boolean(state.value?.shimPath)
   return status === 'ready' || status === 'self-check-failed'
 })
 

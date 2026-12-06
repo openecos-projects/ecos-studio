@@ -90,9 +90,9 @@ The tag push starts `.github/workflows/release.yml`. That workflow checks out
 the tagged commit, verifies the tag/version match, builds the Electron release
 bundle, and uploads the AppImage artifact. A fresh Linux runner installs the
 public CLI toolchain, starts the candidate AppImage with an empty Studio profile,
-and runs the GCD RTL-to-GDS journey with the ECC bundle resolved by Studio.
+and runs the GCD RTL-to-GDS journey through the same standalone ECC wrapper. The test imports the installer’s ICS55 main (9T) directory from its receipt and binds that installation to the workspace.
 The GitHub Release requires this job to pass. Its evidence includes the AppImage
-and installer digests, CLI versions, and the registry and receipt when available.
+and installer digests, CLI versions, installation receipt and dated nightly manifest.
 
 ## Hotfix Releases
 

@@ -49,6 +49,19 @@ chmod +x <latest-release-file>.AppImage
 ./<latest-release-file>.AppImage
 ```
 
+For RTL-to-GDS on this branch, install the standalone ECC CLI. Studio and the shell use the same installer-managed `ecc` command. This preview requires CLI contract 1, available in the nightly toolchain:
+
+```sh
+curl -fsSL https://release.openecos.com/installers/ecc/latest/ecc-installer.sh | sh -s -- --nightly --with-toolchain
+ecc version --json
+```
+
+The version report should contain `"cli_contract": 1`. Installing a nightly switches the user's `ecc` wrapper to that nightly. For GCD, import the 9T PDK from the installer's receipt in Resource Manager and select it when creating the workspace. The receipt records the installed path and ICS55 main commit.
+
+```sh
+jq '{pdk_root, pdk_revision}' "${XDG_CONFIG_HOME:-$HOME/.config}/ecc/ecc-receipt.json"
+```
+
 **Note:** The AppImage runtime requires FUSE 2 (`libfuse.so.2`). Most distributions ship it by default, but FUSE-3-only systems (e.g. Ubuntu 24.04) do not. Either install it — `sudo apt install libfuse2` on Debian/Ubuntu — or bypass FUSE by running `./<latest-release-file>.AppImage --appimage-extract-and-run`. See [#173](https://github.com/openecos-projects/ecos-studio/issues/173) for details.
 
 ## Quick Start (For Developers)

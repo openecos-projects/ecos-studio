@@ -10,6 +10,7 @@ import {
 import { constants as fsConstants } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
+import { findStandaloneEccBinDir } from './standaloneInstall'
 import { resolveContainedSymlinkDir } from '../cliInstallerArtifacts'
 
 type RuntimePlatform = NodeJS.Platform | 'linux' | 'darwin' | 'win32'
@@ -153,7 +154,16 @@ function resolveExternalRuntimeBin(options: EccRuntimeEnvOptions): string | null
   if (explicit) {
     return resolveExternalEccBinDir(explicit, options.platform)
   }
-  return resolveExternalEccBinDir(options.env.ECOS_ECC_BIN_DIR, options.platform)
+  const override = resolveExternalEccBinDir(
+    options.env.ECOS_ECC_BIN_DIR,
+    options.platform,
+  )
+  return (
+    override ??
+    (options.isPackaged && options.platform === 'linux'
+      ? findStandaloneEccBinDir(options.env)
+      : null)
+  )
 }
 
 function packagedEccLibraryEnv(

@@ -34,8 +34,11 @@ import { CliInstallerEnvWriter } from './cliInstallerEnv'
 import {
   resolveDataHome,
   resolveEccRuntimeBinDir,
+  resolveExternalEccBinDir,
   type EccRuntimeEnvOptions,
 } from './eccCli/runtimeEnv'
+
+import { findStandaloneEccBinDir } from './eccCli/standaloneInstall'
 
 export type { CliSpawnLike, CliSelfCheckChild } from './cliSelfCheck'
 export type { CliBundleInstallRecord } from './cliInstallerArtifacts'
@@ -114,7 +117,25 @@ export class CliInstallerService {
   private readonly explicitDataHome: string | undefined
   private readonly dataDir: string
   private readonly binDir: string
-  private readonly externalBinDir: string | null
+  private readonly explicitBinDir: string | null
+  private get externalBinDir(): string | null {
+    return (
+      this.explicitBinDir ??
+      (this.isPackaged && this.platform === 'linux'
+        ? findStandaloneEccBinDir(this.env)
+        : null)
+    )
+  }
+
+  private needsStandaloneInstall(externalBinDir: string | null): boolean {
+    return (
+      this.isPackaged &&
+      !this.resolvePackagedBinariesDir() &&
+      !this.currentLinkExists() &&
+      !externalBinDir
+    )
+  }
+
   private readonly resolveHomeDir: () => string
   private readonly spawnImpl: CliSpawnLike
   private readonly expectedVersion: string
@@ -147,7 +168,9 @@ export class CliInstallerService {
       (this.isPackaged ? (this.env.ECOS_ELECTRON_RESOURCES_PATH ?? null) : null)
     this.userDataPath = options.userDataPath ?? join(this.env.HOME ?? '', '.config')
     this.explicitDataHome = options.dataHome
-    this.externalBinDir = options.externalBinDir ?? null
+    this.explicitBinDir =
+      options.externalBinDir ??
+      resolveExternalEccBinDir(this.env.ECOS_ECC_BIN_DIR, this.platform)
     this.dataHome = options.dataHome ?? resolveDataHome(this.eccRuntimeOptions())
     this.resolveHomeDir = options.homeDir ?? homedir
     this.dataDir = options.dataDir ?? join(this.dataHome, 'ecos-studio', 'ecc-runtime')
@@ -205,8 +228,9 @@ export class CliInstallerService {
     if (this.ensurePromise) {
       return { ...base, status: 'installing' }
     }
-    if (this.externalBinDir) {
-      return await this.externalStatus(this.externalBinDir)
+    const externalBinDir = this.externalBinDir
+    if (externalBinDir) {
+      return await this.externalStatus(externalBinDir)
     }
     if (!this.isPackaged) {
       return {
@@ -236,6 +260,7 @@ export class CliInstallerService {
       }
       return {
         ...base,
+        source: this.needsStandaloneInstall(externalBinDir) ? 'external' : null,
         status: this.lastFailure ? 'failed' : 'not-installed',
         error: this.lastFailure,
       }
@@ -328,7 +353,11 @@ export class CliInstallerService {
     if (this.uninstalling) {
       throw new Error('An uninstall is in progress; retry the install afterwards')
     }
-    if (!this.isPackaged && !this.externalBinDir) {
+    const externalBinDir = this.externalBinDir
+    if (this.needsStandaloneInstall(externalBinDir)) {
+      throw new Error('Install the standalone ECC CLI and its toolchain first.')
+    }
+    if (!this.isPackaged && !externalBinDir) {
       throw new Error(
         'Development mode runs the repository wrapper directly; there is no bundle to install',
       )
@@ -369,8 +398,8 @@ export class CliInstallerService {
         throw error
       })
     } else {
-      const pipeline = this.externalBinDir
-        ? this.runExternalEnsure(options, this.externalBinDir)
+      const pipeline = externalBinDir
+        ? this.runExternalEnsure(options, externalBinDir)
         : this.runEnsureBundle(options)
       task = pipeline.catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)
@@ -477,7 +506,8 @@ export class CliInstallerService {
         'An install is in progress; wait for it to finish before uninstalling',
       )
     }
-    if (!this.externalBinDir && (await this.runtimeInUse())) {
+    const externalBinDir = this.externalBinDir
+    if (!externalBinDir && (await this.runtimeInUse())) {
       throw new Error(
         'The ECC runtime is in use; wait for active runs before uninstalling it',
       )
@@ -490,7 +520,7 @@ export class CliInstallerService {
       if (this.ownsShim(shimPath)) {
         await rm(shimPath, { force: true })
       }
-      if (this.externalBinDir) {
+      if (externalBinDir) {
         // Read-only semantics: the external tree and any managed bundle stay
         // untouched; only the generated env file is refreshed away.
         await rm(join(this.dataDir, 'env'), { force: true })
@@ -508,14 +538,15 @@ export class CliInstallerService {
   /**
    * Startup maintenance: discard leftover staging directories, then compare
    * the active install against the identity of the source the running
-   * package provides and reinstall in the background on drift. Registry
-   * lookup failures keep the current install untouched.
+   * package embeds. A slim package leaves existing installations in place.
    */
   async checkSyncOnStartup(): Promise<void> {
     if (this.platform !== 'linux' || !this.isPackaged) return
     await cleanupTempInstalls(this.dataDir)
     // An external runtime is the user's own; drift repair would fight it.
     if (this.externalBinDir) return
+    const packagedDir = this.resolvePackagedBinariesDir()
+    if (!packagedDir) return
     const install = await this.readActiveInstall()
     if (!install) {
       if (this.currentLinkExists()) {
@@ -527,26 +558,10 @@ export class CliInstallerService {
       await this.reinstallOnDrift(`version ${install.version} != ${this.expectedVersion}`)
       return
     }
-    // Compare against the identity of the source the running package
-    // actually provides, so slim<->fat upgrades re-acquire from the source
-    // the GUI resolution prefers.
     try {
-      const packagedDir = this.resolvePackagedBinariesDir()
-      if (packagedDir) {
-        const hash = await sha256File(join(packagedDir, executableNameFor(this.platform)))
-        if (install.source !== 'bundled' || install.sha256 !== hash) {
-          await this.reinstallOnDrift(
-            'the embedded bundle differs from the active install',
-          )
-        }
-        return
-      }
-      const asset = await this.resourceManager.resolveRegistryToolAsset(
-        ECC_BUNDLE_RESOURCE_ID,
-        this.expectedVersion,
-      )
-      if (install.source !== 'downloaded' || install.sha256 !== asset.sha256) {
-        await this.reinstallOnDrift('the registry bundle differs from the active install')
+      const hash = await sha256File(join(packagedDir, executableNameFor(this.platform)))
+      if (install.source !== 'bundled' || install.sha256 !== hash) {
+        await this.reinstallOnDrift('the embedded bundle differs from the active install')
       }
     } catch (error) {
       electronLogger.info(
@@ -559,11 +574,12 @@ export class CliInstallerService {
   /** Regenerate the shared env file from the current runtime env. */
   async regenerateEnvFile(): Promise<void> {
     if (this.platform !== 'linux') return
-    if (this.externalBinDir) {
+    const externalBinDir = this.externalBinDir
+    if (externalBinDir) {
       // Never write into the external tree; the env file lives in our data
       // dir just like the development-mode layout.
       await mkdir(this.dataDir, { recursive: true })
-      await this.writeEnvFile(this.dataDir, this.externalBinDir)
+      await this.writeEnvFile(this.dataDir, externalBinDir)
       return
     }
     if (this.isPackaged) {
@@ -630,6 +646,9 @@ export class CliInstallerService {
     externalBinDir: string,
   ): Promise<string> {
     this.lastFailure = null
+    const state = await this.externalStatus(externalBinDir)
+    if (!state.selfCheck?.ok)
+      throw new Error(state.error ?? 'External ECC runtime failed its self-check')
     await this.regenerateEnvFile()
     if (options.installShim) {
       try {
@@ -786,7 +805,7 @@ export class CliInstallerService {
       isPackaged: this.isPackaged,
       platform: this.platform,
       userDataPath: this.userDataPath,
-      ...(this.externalBinDir ? { externalEccBinDir: this.externalBinDir } : {}),
+      externalEccBinDir: this.explicitBinDir,
       ...(this.explicitDataHome !== undefined ? { dataHome: this.explicitDataHome } : {}),
     }
   }

@@ -109,9 +109,10 @@ const statusFilter = ref<StatusFilter>('all')
 const importingResourceIds = ref<Set<string>>(new Set())
 
 const resourceRows = computed<ResourceRow[]>(() => {
-  return pluginStore.resources.map((resource) => {
-    return resourceToRow(resource, pluginStore.resourceProgress[resource.id])
-  })
+  // ECC installation is handled by the command line tools panel above.
+  return pluginStore.resources
+    .filter((resource) => resource.id !== 'tool:ecc' || resource.path)
+    .map((resource) => resourceToRow(resource, pluginStore.resourceProgress[resource.id]))
 })
 
 const managerErrorText = computed(() => {

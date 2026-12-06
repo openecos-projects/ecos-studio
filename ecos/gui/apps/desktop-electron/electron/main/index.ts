@@ -251,7 +251,7 @@ function getDesktopServices() {
       const executable = resolveDurableEccExecutable(eccRuntimeOptions)
       if (!executable) {
         throw new Error(
-          'The ECC runtime is not installed yet. Wait for the runtime installation to finish and try again.',
+          'The ECC runtime is not installed yet. Install the standalone ECC CLI with its toolchain, then try again.',
         )
       }
       return { command: executable }
@@ -668,9 +668,7 @@ function cliEccRuntimeOptions(): EccRuntimeEnvOptions {
 }
 
 /**
- * Startup maintenance for the host CLI: refresh the bundle on drift in the
- * background, and acquire the bundle on first use when the package does not
- * embed it (slim packages).
+ * Startup maintenance for existing Studio-managed installations.
  */
 function startCliInstallerStartupTasks(): void {
   const cliInstaller = getDesktopServices().cliInstallerService
@@ -685,25 +683,6 @@ function startCliInstallerStartupTasks(): void {
     }
   })
   void cliInstaller.checkSyncOnStartup()
-  if (!resolveEccExecutable(cliEccRuntimeOptions())) {
-    electronLogger.info('[cli-installer] No ECC bundle resolved; acquiring on first use')
-    // installShim so the host command is usable immediately after the
-    // first-use download instead of waiting for an explicit reinstall.
-    void cliInstaller
-      .ensureBundle({ installShim: true })
-      .then((versionDir) => {
-        electronLogger.info(
-          '[cli-installer] First-use acquisition installed %s',
-          versionDir,
-        )
-      })
-      .catch((error: unknown) => {
-        electronLogger.warn(
-          '[cli-installer] First-use acquisition failed: %s',
-          error instanceof Error ? error.message : String(error),
-        )
-      })
-  }
 }
 
 if (cliInvocation) {

@@ -100,6 +100,20 @@ describe('CliInstallerCard', () => {
     expect(mocks.installCli).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['not-installed', 'self-check-failed'] as const)(
+    'points to the standalone installer for an external CLI that is %s',
+    async (status) => {
+      mocks.fetchStatus.mockResolvedValue(
+        baseState({ source: 'external', status, shimPath: null }),
+      )
+      const wrapper = mount(CliInstallerCard)
+      await flushPromises()
+
+      expect(wrapper.get('code').text()).toContain('--nightly --with-toolchain')
+      expect(wrapper.findAll('button')).toHaveLength(0)
+    },
+  )
+
   it('renders install progress from progress events', async () => {
     mocks.fetchStatus.mockResolvedValue(
       baseState({
@@ -324,8 +338,8 @@ describe('CliInstallerCard', () => {
     expect(wrapper.text()).toContain('Using an external ECC runtime')
     expect(wrapper.text()).toContain('will not modify it')
     expect(wrapper.text()).toContain('/opt/ecc/v1.0.0')
-    expect(wrapper.text()).toContain('Reinstall')
-    expect(wrapper.text()).toContain('Uninstall')
+    expect(wrapper.text()).toContain('Refresh shim')
+    expect(wrapper.text()).toContain('Remove shim')
   })
 
   it('hints at the shim install when an external runtime has no shim', async () => {

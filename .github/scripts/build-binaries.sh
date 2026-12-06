@@ -148,8 +148,7 @@ build_chip_viewer
 build_agent_provider
 prepare_sizer_runtime
 
-# ECC is deliberately NOT staged: packages stay slim and acquire the pinned
-# ECC bundle from the registry on first run (the CLI installer's slim path).
+# Packaged Studio uses the standalone ECC installer’s wrapper.
 cd "$REPO_ROOT"
 if [[ -d ecos/gui/apps/desktop-electron/resources/binaries/sizer ]]; then
   find ecos/gui/apps/desktop-electron/resources/binaries/sizer -type d -exec chmod u+w {} +

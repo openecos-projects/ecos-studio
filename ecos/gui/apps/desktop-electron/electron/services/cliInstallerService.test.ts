@@ -14,6 +14,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { resolveDurableEccExecutable, resolveEccExecutable } from './eccCli/runtimeEnv'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CliInstallerProgressEvent } from '@ecos-studio/shared'
 import {
@@ -128,6 +129,7 @@ interface ServiceFixture {
 function createService(
   options: {
     resourcesPath?: string
+    env?: NodeJS.ProcessEnv
     spawnResult?: FakeSpawnResult | (() => FakeSpawnResult)
     resourceManager?: CliInstallerResourceManager
     expectedVersion?: string
@@ -142,11 +144,11 @@ function createService(
   const spawn = createSpawnDouble(options.spawnResult ?? compatibleRuntime('1.0'))
   const service = new CliInstallerService({
     resourceManager,
-    env: { PATH: '/usr/bin' },
+    env: options.env ?? { PATH: '/usr/bin' },
     platform: 'linux',
     isPackaged: true,
     appPath: join(root, 'app'),
-    resourcesPath: options.resourcesPath ?? '',
+    resourcesPath: options.resourcesPath ?? createFakeEccBundle(root).resourcesPath,
     userDataPath: join(root, 'user-data'),
     dataDir,
     binDir,
@@ -166,6 +168,12 @@ function createExternalEccBinDir(root: string): string {
   writeFileSync(eccPath, '#!/bin/sh\necho ecc-external\n')
   chmodSync(eccPath, 0o755)
   return binDir
+}
+
+// A missing legacy target is repaired through the existing bundle installer.
+function markLegacyInstall(dataDir: string) {
+  mkdirSync(dataDir, { recursive: true })
+  symlinkSync('previous-version', join(dataDir, 'current'))
 }
 
 function currentVersionDirName(dataDir: string): string {
@@ -240,32 +248,61 @@ describe('CliInstallerService', () => {
     expect(events.at(-1)).toMatchObject({ phase: 'done', progress: 1 })
   })
 
-  it('downloads from the registry when the packaged bundle is absent', async () => {
-    const { dataDir, service, resourceManager } = createService({
-      resourcesPath: '',
+  it('directs new slim installations to the standalone CLI without downloading', async () => {
+    const { service, resourceManager } = createService({ resourcesPath: '' })
+    await service.checkSyncOnStartup()
+    expect(await service.status()).toMatchObject({
+      status: 'not-installed',
+      source: 'external',
     })
-
-    const versionDir = await service.ensureBundle()
-
-    const downloadCall = (
-      resourceManager.downloadRegistryAssetToDirectory as ReturnType<typeof vi.fn>
-    ).mock.calls[0]?.[0] as {
-      destinationDir: string
-      resourceId: string
-      version: string
-    }
-    expect(downloadCall.resourceId).toBe('tool:ecc')
-    expect(downloadCall.version).toBe(STUB_VERSION)
-    expect(downloadCall.destinationDir).toBe(
-      join(dataDir, `.tmp-${process.pid}`, 'binaries'),
-    )
-
-    const record = JSON.parse(readFileSync(join(versionDir, 'install.json'), 'utf8'))
-    expect(record.source).toBe('downloaded')
-    expect(record.sha256).toBe('d'.repeat(64))
+    await expect(service.ensureBundle()).rejects.toThrow(/standalone ECC/)
+    expect(resourceManager.downloadRegistryAssetToDirectory).not.toHaveBeenCalled()
   })
 
-  it('leaves current untouched when the download fails', async () => {
+  it('discovers a newly installed standalone wrapper from the receipt and preserves it on uninstall', async () => {
+    const home = createTempDir('ecos-standalone-')
+    const prefix = join(home, 'custom bin')
+    mkdirSync(prefix)
+    const command = join(prefix, 'ecc')
+    writeFileSync(command, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    const env = { HOME: home, PATH: prefix, XDG_CONFIG_HOME: join(home, 'config') }
+    const { service, spawn, resourceManager } = createService({ resourcesPath: '', env })
+    const options = {
+      env,
+      appPath: home,
+      cwd: home,
+      isPackaged: true,
+      platform: 'linux' as const,
+      userDataPath: home,
+    }
+    const config = join(env.XDG_CONFIG_HOME, 'ecc')
+    mkdirSync(config, { recursive: true })
+    writeFileSync(
+      join(config, 'ecc-receipt.json'),
+      JSON.stringify({
+        provider: { format: 1, name: 'ecos-release' },
+        install_prefix: prefix,
+        binaries: ['ecc'],
+      }),
+    )
+    expect(resolveEccExecutable(options)).toBeNull()
+    expect((await service.status()).status).toBe('not-installed')
+    writeFileSync(command, '#!/bin/sh\n# ecos-release-wrapper-v1\nexit 0\n')
+    expect(resolveEccExecutable(options)).toBe(command)
+    expect(resolveDurableEccExecutable(options)).toBe(command)
+    expect(await service.status()).toMatchObject({
+      status: 'ready',
+      source: 'external',
+      versionDir: prefix,
+    })
+    expect(spawn).toHaveBeenCalledWith(command, ['version', '--json'], expect.anything())
+    await service.ensureBundle({ installShim: true })
+    await service.uninstall()
+    expect(existsSync(command)).toBe(true)
+    expect(resourceManager.downloadRegistryAssetToDirectory).not.toHaveBeenCalled()
+  })
+
+  it('leaves a legacy current link untouched when repair download fails', async () => {
     const { dataDir, service } = createService({
       resourcesPath: '',
       resourceManager: createResourceManagerDouble({
@@ -274,6 +311,7 @@ describe('CliInstallerService', () => {
         }),
       }),
     })
+    markLegacyInstall(dataDir)
     const events: CliInstallerProgressEvent[] = []
 
     await expect(
@@ -282,10 +320,10 @@ describe('CliInstallerService', () => {
       }),
     ).rejects.toThrow(/SHA256 verification failed/)
 
-    expect(existsSync(join(dataDir, 'current'))).toBe(false)
+    expect(lstatSync(join(dataDir, 'current')).isSymbolicLink()).toBe(true)
     const status = await service.status()
     expect(status.status).toBe('failed')
-    expect(status.error).toContain('SHA256 verification failed')
+    expect(events.at(-1)?.error).toContain('SHA256 verification failed')
     expect(events.at(-1)).toMatchObject({ phase: 'error' })
   })
 
@@ -492,6 +530,7 @@ describe('CliInstallerService', () => {
     const bundle = createFakeEccBundle(root)
     // First: a slim package installs from the registry.
     const slim = createService({ resourcesPath: '' })
+    markLegacyInstall(slim.dataDir)
     await slim.service.ensureBundle()
     expect(currentVersionDirName(slim.dataDir)).toBe(`1.0.0-${'d'.repeat(8)}`)
 
@@ -607,6 +646,7 @@ describe('CliInstallerService', () => {
 
     // A plain (drift-style) install is in flight while a second caller asks
     // for the shim to be installed as part of its deduplicated request.
+    markLegacyInstall(fixture.dataDir)
     const firstInstall = fixture.service.ensureBundle()
     const secondInstall = fixture.service.ensureBundle({ installShim: true })
     releaseDownload!()
@@ -638,6 +678,7 @@ describe('CliInstallerService', () => {
       resourceManager: resourceManagerWithGate,
       spawnResult: compatibleRuntime('1.0'),
     })
+    markLegacyInstall(fixture.dataDir)
     const firstInstall = fixture.service.ensureBundle()
     const secondInstall = fixture.service.ensureBundle({ installShim: true })
     const uninstallAttempt = fixture.service.uninstall().catch((error: Error) => error)

@@ -44,6 +44,16 @@ async function findFirstDef(root: string): Promise<string> {
 }
 
 async function expectedEccVersion(): Promise<string> {
+  if (process.env.ECOS_E2E_STANDALONE_BIN) {
+    const result = spawnSync(
+      join(process.env.ECOS_E2E_STANDALONE_BIN, 'ecc'),
+      ['version', '--json'],
+      { encoding: 'utf8' },
+    )
+    if (result.status !== 0)
+      throw new Error(result.stderr || 'standalone ecc version failed')
+    return JSON.parse(result.stdout).ecc
+  }
   const pyproject = await readFile(join(repoRoot, 'ecc/pyproject.toml'), 'utf8')
   const version = pyproject.match(/^version\s*=\s*"([^"]+)"/m)?.[1]
   if (!version) throw new Error('could not read ecc version from ecc/pyproject.toml')
@@ -106,6 +116,18 @@ describe('product e2e: backend rtl2gds journey', () => {
     const expected = await expectedEccVersion()
     console.log(`toolchain status: ${status}; versions: ${JSON.stringify(versions)}`)
     expect(versions.ecc).toBe(expected)
+    if (process.env.ECOS_E2E_STANDALONE_BIN) {
+      const runtime = await page.evaluate(() =>
+        window.ecosDesktop.cliInstaller.getStatus(),
+      )
+      expect(runtime).toMatchObject({
+        source: 'external',
+        versionDir: process.env.ECOS_E2E_STANDALONE_BIN,
+      })
+      expect(existsSync(join(outDir, 'xdg/data/ecos-studio/ecc-runtime/current'))).toBe(
+        false,
+      )
+    }
     await shot('toolchain-ready')
   })
 

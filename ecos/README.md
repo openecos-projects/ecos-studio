@@ -36,8 +36,7 @@ the [FAQ](docs/FAQ.md) for FUSE and virtual-machine startup issues.
 
 ## Using ECOS Studio
 
-1. Open **Resource Manager** to install or import the required tools and an
-   eligible PDK. The **Command line tools** card shows ECC runtime readiness.
+1. Install the standalone ECC CLI using the [Linux installation instructions](../README.md#download). For the GCD flow, import the ICS55 main (9T) PDK identified by the installer receipt in **Resource Manager**. The **Command line tools** card shows ECC runtime readiness.
 2. Open **Project Management** and create a backend project. Import RTL files
    or a filelist into the project's `rtl/` directory, or select a managed MPC
    template.
@@ -125,7 +124,7 @@ through the Electron desktop bridge. Studio observes workspace files and
 operation events to keep GUI and CLI runs synchronized. ECC-FE provides the
 separate frontend runtime, installed through Resource Manager.
 
-To use a separately installed ECC, set `ECOS_ECC_BIN_DIR` to the absolute
+Packaged Studio discovers the standalone ECC installer’s wrapper. To override discovery or select it in a development checkout, set `ECOS_ECC_BIN_DIR` to the absolute
 directory containing its `ecc` executable. For frontend source development,
 set `ECOS_FE_DEV_ROOT` explicitly. See the [GUI development guide](gui/README.md)
 for runtime overrides, checks, and E2E setup.
@@ -145,8 +144,7 @@ make build
 
 The build output is available through the repository root `build/` link. By
 default, the Linux release artifacts include an AppImage and deb package. The
-application downloads its pinned ECC runtime on first use; the desktop package
-does not embed that bundle. Install an eligible PDK and the tools required by your selected flow through
+application reuses the independently installed ECC CLI. See the [installation instructions](../README.md#download). Import an eligible PDK or select additional tools through
 Resource Manager; the default full flow needs Yosys/OSS CAD Suite and its
 configured LEC engine, normally Kepler Formal.
 
