@@ -1,6 +1,5 @@
 <template>
   <div class="frontend-workspace src-workspace-clean">
-    <FrontendExperimentalBanner class="m-3" />
     <section class="source-layout source-layout-clean">
       <aside class="source-list">
         <header class="source-search">
@@ -98,7 +97,6 @@
 import { useI18n } from '@/i18n'
 import { useFrontendSourceSearch } from '../frontendSourceSearch'
 import FrontendSourceEditor from '@/components/FrontendSourceEditor.vue'
-import FrontendExperimentalBanner from '@/components/frontend/FrontendExperimentalBanner.vue'
 
 interface PathItem {
   label: string
@@ -155,7 +153,7 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
 </script>
 
 <style scoped>
-.frontend-workspace {
+.src-workspace-clean {
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -163,13 +161,10 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  color: var(--text-primary);
-  background: var(--bg-primary);
-}
-
-.src-workspace-clean {
   gap: 0;
   padding: 0;
+  color: var(--text-primary);
+  background: var(--bg-primary);
 }
 
 .source-layout {
@@ -303,7 +298,7 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
 
 .source-diagnostic-badge.error {
   background: rgba(239, 68, 68, 0.12);
-  color: #ef4444;
+  color: var(--danger-color);
 }
 
 .empty-panel {
