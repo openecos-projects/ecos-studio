@@ -93,47 +93,12 @@
                 v-for="project in visibleProjectCards"
                 :key="project.source.id"
                 class="project-workspace-tree"
-                :class="{
-                  selected: project.model.id === selectedProjectId,
-                  collapsed: !projectWorkspaceListExpanded(project.model.id),
-                }"
+                :class="{ selected: project.model.id === selectedProjectId }"
               >
                 <div class="project-tree-row-shell">
                   <button
-                    v-if="project.model.workspaces.length > 0"
                     type="button"
-                    class="circle-action project-collapse-toggle"
-                    :aria-expanded="projectWorkspaceListExpanded(project.model.id)"
-                    :aria-controls="projectWorkspaceListId(project.model.id)"
-                    :aria-label="
-                      projectWorkspaceListExpanded(project.model.id)
-                        ? `Collapse workspaces for ${project.model.name}`
-                        : `Expand workspaces for ${project.model.name}`
-                    "
-                    :title="
-                      projectWorkspaceListExpanded(project.model.id)
-                        ? 'Collapse workspaces'
-                        : 'Expand workspaces'
-                    "
-                    @click="toggleProjectWorkspaceList(project.model.id)"
-                  >
-                    <i
-                      :class="
-                        projectWorkspaceListExpanded(project.model.id)
-                          ? 'ri-arrow-down-s-line'
-                          : 'ri-arrow-right-s-line'
-                      "
-                      aria-hidden="true"
-                    ></i>
-                  </button>
-                  <span
-                    v-else
-                    class="project-tree-disclosure-spacer"
-                    aria-hidden="true"
-                  ></span>
-                  <button
-                    type="button"
-                    class="resource-row project-tree-row mockup-project-row"
+                    class="project-tree-row"
                     :class="{ selected: project.model.id === selectedProjectId }"
                     :aria-pressed="project.model.id === selectedProjectId"
                     @click="selectProject(project.model.id)"
@@ -162,16 +127,6 @@
                   >
                     <button
                       type="button"
-                      class="row-primary-action"
-                      :title="`New workspace in ${project.model.name}`"
-                      :disabled="projectMutationsDisabled(project.model)"
-                      :aria-label="`New workspace in ${project.model.name}`"
-                      @click="createWorkspaceForProject(project.model)"
-                    >
-                      <i class="ri-add-line" aria-hidden="true"></i>
-                    </button>
-                    <button
-                      type="button"
                       class="circle-action row-action-menu-trigger"
                       :aria-expanded="projectActionMenuId === project.model.id"
                       :aria-label="`More actions for ${project.model.name}`"
@@ -189,15 +144,6 @@
                       role="group"
                       :aria-label="`More actions for ${project.model.name}`"
                     >
-                      <button
-                        type="button"
-                        class="row-action-menu-item"
-                        :disabled="projectMutationsDisabled(project.model)"
-                        @click="importWorkspaceIntoProject(project.model)"
-                      >
-                        <i class="ri-file-add-line" aria-hidden="true"></i>
-                        <span>Import workspace</span>
-                      </button>
                       <button
                         v-if="project.model.projectType === 'backend'"
                         type="button"
@@ -224,281 +170,6 @@
                   :project-root="project.source.path"
                   @repaired="handleProjectConsistencyRepaired"
                 />
-
-                <div
-                  v-if="
-                    projectWorkspaceListExpanded(project.model.id) &&
-                    project.model.workspaces.length > 0
-                  "
-                  :id="projectWorkspaceListId(project.model.id)"
-                  class="workspace-tree-list"
-                  aria-label="Project workspaces"
-                >
-                  <div
-                    v-for="workspace in visibleProjectWorkspaces(project.model)"
-                    :key="workspace.id"
-                    class="workspace-tree-item"
-                    :class="
-                      flowStatusHintClass(
-                        workspaceListFlowHint(project.source.path, workspace).state,
-                      )
-                    "
-                    :style="workspaceDepthStyle(workspace)"
-                  >
-                    <div
-                      class="workspace-tree-row-shell"
-                      :data-project-id="project.model.id"
-                      :data-workspace-id="workspace.id"
-                    >
-                      <button
-                        type="button"
-                        class="workspace-tree-row"
-                        :class="{
-                          selected:
-                            project.model.id === selectedProjectId &&
-                            workspace.id === selectedWorkspaceId,
-                        }"
-                        :aria-pressed="
-                          project.model.id === selectedProjectId &&
-                          workspace.id === selectedWorkspaceId
-                        "
-                        @click="selectWorkspace(project.model.id, workspace.id)"
-                      >
-                        <span class="workspace-tree-copy" :title="workspace.id">
-                          <strong
-                            >{{ workspace.id }}
-                            <i
-                              v-if="hub.isPinned(project.model.path, workspace.id)"
-                              class="ri-lock-line"
-                              :title="hubT('pinned')"
-                          /></strong>
-                          <small
-                            >{{ workspace.startStep }} → {{ workspace.endStep }}</small
-                          >
-                        </span>
-                        <ProjectExecutionStatus
-                          v-if="
-                            projectExecutionOperations(project.source.path, workspace.id)
-                              .length > 0
-                          "
-                          :operations="
-                            projectExecutionOperations(project.source.path, workspace.id)
-                          "
-                          :flow-hint="
-                            workspaceListFlowHint(project.source.path, workspace)
-                          "
-                        />
-                        <ProjectResultStatus
-                          v-else
-                          :hint="workspaceListFlowHint(project.source.path, workspace)"
-                          :result-state="workspace.resultState"
-                        />
-                      </button>
-                      <div
-                        class="workspace-tree-actions"
-                        :aria-label="`Actions for ${workspace.id}`"
-                      >
-                        <button
-                          type="button"
-                          class="row-primary-action"
-                          :title="`Open workspace ${workspace.id}`"
-                          :aria-label="`Open workspace ${workspace.id}`"
-                          @click="openWorkspace(project.model, workspace)"
-                        >
-                          <i class="ri-arrow-right-up-line" aria-hidden="true"></i>
-                        </button>
-                        <button
-                          type="button"
-                          class="circle-action row-action-menu-trigger"
-                          :aria-expanded="
-                            workspaceTargetMatches(
-                              workspaceActionMenuTarget,
-                              project.model.id,
-                              workspace.id,
-                            )
-                          "
-                          :aria-label="`More actions for ${workspace.id}`"
-                          aria-haspopup="menu"
-                          @click="
-                            toggleWorkspaceActionMenu(
-                              project.model.id,
-                              workspace.id,
-                              $event,
-                            )
-                          "
-                        >
-                          <i class="ri-more-2-fill" aria-hidden="true"></i>
-                        </button>
-                        <div
-                          v-if="
-                            workspaceTargetMatches(
-                              workspaceActionMenuTarget,
-                              project.model.id,
-                              workspace.id,
-                            )
-                          "
-                          class="row-action-menu"
-                          :class="{
-                            'row-action-menu--above': rowActionMenuPlacement === 'above',
-                          }"
-                          role="group"
-                          :aria-label="`More actions for ${workspace.id}`"
-                        >
-                          <button
-                            v-if="project.model.projectType === 'backend'"
-                            type="button"
-                            class="row-action-menu-item workspace-flow-trigger"
-                            @click="
-                              toggleWorkspaceFlowPopover(project.model.id, workspace.id)
-                            "
-                          >
-                            <i class="ri-git-branch-line" aria-hidden="true"></i>
-                            <span>Create from output</span>
-                          </button>
-                          <button
-                            type="button"
-                            class="row-action-menu-item danger"
-                            :disabled="
-                              projectMutationsDisabled(project.model) ||
-                              hub.isPinned(project.model.path, workspace.id)
-                            "
-                            :title="
-                              hub.isPinned(project.model.path, workspace.id)
-                                ? hubT('unlock')
-                                : undefined
-                            "
-                            @click="
-                              requestDeleteWorkspace(project.model.id, workspace.id)
-                            "
-                          >
-                            <i class="ri-delete-bin-line" aria-hidden="true"></i>
-                            <span>Delete workspace</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div
-                      v-if="
-                        workspaceTargetMatches(
-                          popoverWorkspaceTarget,
-                          project.model.id,
-                          workspace.id,
-                        ) && selectedPopoverWorkspace
-                      "
-                      class="workspace-flow-popover workspace-flow-popover--floating"
-                      :class="
-                        workspacePopoverPlacementClass(project.model.id, workspace.id)
-                      "
-                      :style="workspacePopoverStyle"
-                      role="dialog"
-                      aria-label="Workspace Flow Steps"
-                    >
-                      <header>
-                        <strong>Workspace Flow Steps</strong>
-                        <small
-                          >{{ selectedPopoverWorkspace.id }} ·
-                          {{ selectedPopoverWorkspace.startStep }} ->
-                          {{ selectedPopoverWorkspace.endStep }}</small
-                        >
-                      </header>
-                      <p
-                        v-if="popoverBranchRows.status === 'loading'"
-                        class="popover-step-empty"
-                      >
-                        Loading step outputs…
-                      </p>
-                      <p
-                        v-else-if="popoverBranchRows.status === 'error'"
-                        class="popover-step-empty"
-                      >
-                        Step outputs unavailable.
-                        <button
-                          type="button"
-                          class="popover-step-retry"
-                          @click="retryWorkspaceStepOutputs"
-                        >
-                          Retry
-                        </button>
-                      </p>
-                      <p
-                        v-else-if="!popoverBranchRows.rows.length"
-                        class="popover-step-empty"
-                      >
-                        No committed flow steps.
-                      </p>
-                      <button
-                        v-for="row in popoverBranchRows.rows"
-                        :key="`${selectedPopoverWorkspace.id}-${row.step}`"
-                        type="button"
-                        class="popover-step-row"
-                        :disabled="!row.canCreateWorkspace"
-                        @click.stop="
-                          row.canCreateWorkspace &&
-                          startWorkspaceFromPopoverStep(selectedPopoverWorkspace.id, row)
-                        "
-                      >
-                        <span>{{ row.step }}</span>
-                        <em :class="stepStatusClass(row.status)">{{ row.label }}</em>
-                        <span v-if="row.canCreateWorkspace" class="popover-step-add">
-                          <i class="ri-add-line"></i>
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                  <button
-                    v-if="workspaceListCanToggle(project.model)"
-                    type="button"
-                    class="list-preview-toggle workspace-list-preview-toggle"
-                    :aria-expanded="workspacePreviewShowsAll(project.model.id)"
-                    :aria-label="
-                      workspacePreviewShowsAll(project.model.id)
-                        ? `Show fewer workspaces in ${project.model.name}`
-                        : `Show all ${project.model.workspaces.length} workspaces in ${project.model.name}`
-                    "
-                    @click="toggleWorkspacePreview(project.model.id)"
-                  >
-                    <i
-                      :class="
-                        workspacePreviewShowsAll(project.model.id)
-                          ? 'ri-arrow-up-s-line'
-                          : 'ri-arrow-down-s-line'
-                      "
-                      aria-hidden="true"
-                    ></i>
-                    <span>{{
-                      workspacePreviewShowsAll(project.model.id)
-                        ? 'Show fewer workspaces'
-                        : `Show all ${project.model.workspaces.length} workspaces`
-                    }}</span>
-                  </button>
-                </div>
-
-                <div
-                  v-else-if="projectWorkspaceListExpanded(project.model.id)"
-                  class="workspace-tree-empty"
-                >
-                  <strong>No workspaces yet</strong>
-                  <span>Create a workspace or import one into this project.</span>
-                  <div class="empty-state-actions">
-                    <button
-                      type="button"
-                      class="empty-state-action primary"
-                      :disabled="projectMutationsDisabled(project.model)"
-                      @click="createWorkspaceForProject(project.model)"
-                    >
-                      New workspace
-                    </button>
-                    <button
-                      type="button"
-                      class="empty-state-action"
-                      :disabled="projectMutationsDisabled(project.model)"
-                      @click="importWorkspaceIntoProject(project.model)"
-                    >
-                      Import workspace
-                    </button>
-                  </div>
-                </div>
               </article>
 
               <div v-if="projectCards.length === 0" class="empty-state">
@@ -519,26 +190,6 @@
                 <template v-else>
                   <i class="ri-folder-chart-line" aria-hidden="true"></i>
                   <strong>No projects yet</strong>
-                  <span
-                    >Import an existing project or create a new one to get started.</span
-                  >
-                  <div class="empty-state-actions">
-                    <button
-                      type="button"
-                      class="empty-state-action primary"
-                      @click="importProject"
-                    >
-                      Import Project
-                    </button>
-                    <button
-                      type="button"
-                      class="empty-state-action"
-                      :disabled="mutationsDisabled"
-                      @click="openNewProjectDialog"
-                    >
-                      New Project
-                    </button>
-                  </div>
                 </template>
               </div>
             </div>
@@ -571,22 +222,55 @@
 
         <main class="manager-table-panel">
           <template v-if="selectedProject.path">
-            <header class="hub-row hub-between hub-project-title">
-              <div>
-                <h2>{{ selectedProject.name }}</h2>
-                <p class="font-mono-tech">{{ selectedProject.path }}</p>
+            <header class="hub-project-title">
+              <div class="hub-project-identity">
+                <div class="hub-row">
+                  <h2 :title="selectedProject.name">{{ selectedProject.name }}</h2>
+                  <span class="hub-pill">{{
+                    projectTypeLabel(selectedProject.projectType)
+                  }}</span>
+                  <span class="hub-pill">{{
+                    workspaceCountLabel(selectedProject.workspaces.length)
+                  }}</span>
+                </div>
+                <p class="font-mono-tech" :title="selectedProject.path">
+                  {{ selectedProject.path }}
+                </p>
               </div>
-              <button
-                v-if="
-                  hub.sweepSources.length && selectedProject.projectType === 'backend'
-                "
-                type="button"
-                class="hub-page-back"
-                :disabled="hubDisabled"
-                @click="hub.openSweep"
-              >
-                {{ hubT('sweep') }}
-              </button>
+              <div class="hub-project-actions">
+                <button
+                  type="button"
+                  class="project-toolbar-action primary"
+                  :aria-label="`New workspace in ${selectedProject.name}`"
+                  :title="`New workspace in ${selectedProject.name}`"
+                  :disabled="selectedProjectMutationsDisabled"
+                  @click="createWorkspaceForProject(selectedProject)"
+                >
+                  <i class="ri-add-line" aria-hidden="true"></i>
+                  <span>New workspace</span>
+                </button>
+                <button
+                  type="button"
+                  class="project-toolbar-action"
+                  :aria-label="`Import workspace into ${selectedProject.name}`"
+                  :disabled="selectedProjectMutationsDisabled"
+                  @click="importWorkspaceIntoProject(selectedProject)"
+                >
+                  <i class="ri-file-add-line" aria-hidden="true"></i>
+                  <span>Import workspace</span>
+                </button>
+                <button
+                  v-if="
+                    hub.sweepSources.length && selectedProject.projectType === 'backend'
+                  "
+                  type="button"
+                  class="project-toolbar-action"
+                  :disabled="hubDisabled"
+                  @click="hub.openSweep"
+                >
+                  {{ hubT('sweep') }}
+                </button>
+              </div>
             </header>
             <nav class="hub-tabs" :aria-label="hubT('hub')">
               <button
@@ -672,6 +356,331 @@
                 @refresh-workspace="sourceGuard.refresh"
               />
               <div v-if="hub.tab === 'overview'" class="hub-stack">
+                <section
+                  class="project-workspaces-panel"
+                  aria-labelledby="project-workspaces-title"
+                >
+                  <header class="project-workspaces-header">
+                    <h3 id="project-workspaces-title">{{ hubT('workspaces') }}</h3>
+                    <span class="hub-pill tabular-nums">{{
+                      selectedProject.workspaces.length
+                    }}</span>
+                  </header>
+                  <div
+                    v-if="selectedProject.workspaces.length"
+                    class="workspace-tree-list"
+                    aria-label="Project workspaces"
+                  >
+                    <div
+                      v-for="workspace in visibleProjectWorkspaces(selectedProject)"
+                      :key="workspace.id"
+                      class="workspace-tree-item"
+                    >
+                      <div
+                        class="workspace-tree-row-shell"
+                        :class="{ selected: workspace.id === selectedWorkspaceId }"
+                        :data-project-id="selectedProject.id"
+                        :data-workspace-id="workspace.id"
+                      >
+                        <button
+                          type="button"
+                          class="workspace-tree-row"
+                          :class="{ selected: workspace.id === selectedWorkspaceId }"
+                          :aria-pressed="workspace.id === selectedWorkspaceId"
+                          @click="selectWorkspace(selectedProject.id, workspace.id)"
+                        >
+                          <span class="workspace-tree-copy" :title="workspace.id">
+                            <span class="workspace-identity">
+                              <strong>{{ workspace.id }}</strong>
+                              <i
+                                v-if="workspaceQorById.get(workspace.id)?.isBaseline"
+                                class="ri-star-fill workspace-baseline-icon"
+                                :title="hubT('baseline')"
+                                :aria-label="hubT('baseline')"
+                                role="img"
+                              ></i>
+                              <i
+                                v-if="hub.isPinned(selectedProject.path, workspace.id)"
+                                class="ri-lock-line"
+                                :title="hubT('pinned')"
+                                :aria-label="hubT('pinned')"
+                                role="img"
+                              ></i>
+                            </span>
+                            <small
+                              >{{ workspace.startStep }} → {{ workspace.endStep }}</small
+                            >
+                            <small
+                              v-if="workspace.sourceWorkspaceId"
+                              class="workspace-fork-origin"
+                            >
+                              from {{ workspace.sourceWorkspaceId
+                              }}<template v-if="workspace.branchStep">
+                                @ {{ workspace.branchStep }}</template
+                              >
+                            </small>
+                          </span>
+                          <span
+                            v-if="workspaceQorById.get(workspace.id)?.qorScore != null"
+                            class="hub-pill workspace-qor tabular-nums"
+                          >
+                            QoR
+                            {{ workspaceQorById.get(workspace.id)?.qorScore?.toFixed(1) }}
+                          </span>
+                          <span class="workspace-status">
+                            <ProjectExecutionStatus
+                              v-if="
+                                projectExecutionOperations(
+                                  selectedProject.path,
+                                  workspace.id,
+                                ).length > 0
+                              "
+                              :operations="
+                                projectExecutionOperations(
+                                  selectedProject.path,
+                                  workspace.id,
+                                )
+                              "
+                              :flow-hint="
+                                workspaceListFlowHint(selectedProject.path, workspace)
+                              "
+                            />
+                            <ProjectResultStatus
+                              v-else
+                              :hint="
+                                workspaceListFlowHint(selectedProject.path, workspace)
+                              "
+                              :result-state="workspace.resultState"
+                            />
+                          </span>
+                        </button>
+                        <div
+                          class="workspace-tree-actions"
+                          :aria-label="`Actions for ${workspace.id}`"
+                        >
+                          <button
+                            type="button"
+                            class="workspace-open-action row-primary-action"
+                            :title="`Open workspace ${workspace.id}`"
+                            :aria-label="`Open workspace ${workspace.id}`"
+                            @click="openWorkspace(selectedProject, workspace)"
+                          >
+                            <span>{{ hubT('openShort') }}</span>
+                            <i class="ri-arrow-right-up-line" aria-hidden="true"></i>
+                          </button>
+                          <button
+                            type="button"
+                            class="circle-action row-action-menu-trigger"
+                            :aria-expanded="
+                              workspaceTargetMatches(
+                                workspaceActionMenuTarget,
+                                selectedProject.id,
+                                workspace.id,
+                              )
+                            "
+                            :aria-label="`More actions for ${workspace.id}`"
+                            aria-haspopup="menu"
+                            @click="
+                              toggleWorkspaceActionMenu(
+                                selectedProject.id,
+                                workspace.id,
+                                $event,
+                              )
+                            "
+                          >
+                            <i class="ri-more-2-fill" aria-hidden="true"></i>
+                          </button>
+                          <div
+                            v-if="
+                              workspaceTargetMatches(
+                                workspaceActionMenuTarget,
+                                selectedProject.id,
+                                workspace.id,
+                              )
+                            "
+                            class="row-action-menu"
+                            :class="{
+                              'row-action-menu--above':
+                                rowActionMenuPlacement === 'above',
+                            }"
+                            role="group"
+                            :aria-label="`More actions for ${workspace.id}`"
+                          >
+                            <button
+                              v-if="selectedProject.projectType === 'backend'"
+                              type="button"
+                              class="row-action-menu-item workspace-flow-trigger"
+                              :disabled="selectedProjectMutationsDisabled"
+                              @click="
+                                toggleWorkspaceFlowPopover(
+                                  selectedProject.id,
+                                  workspace.id,
+                                )
+                              "
+                            >
+                              <i class="ri-git-branch-line" aria-hidden="true"></i>
+                              <span>Create from output</span>
+                            </button>
+                            <button
+                              v-if="
+                                selectedProject.projectType === 'backend' &&
+                                selectedWorkspaceId &&
+                                selectedWorkspaceId !== workspace.id
+                              "
+                              type="button"
+                              class="row-action-menu-item"
+                              @click="hub.compare(workspace.id, selectedWorkspaceId)"
+                            >
+                              <i class="ri-git-commit-line" aria-hidden="true"></i>
+                              <span>Compare with selected</span>
+                            </button>
+                            <button
+                              type="button"
+                              class="row-action-menu-item danger"
+                              :disabled="
+                                selectedProjectMutationsDisabled ||
+                                hub.isPinned(selectedProject.path, workspace.id)
+                              "
+                              :title="
+                                hub.isPinned(selectedProject.path, workspace.id)
+                                  ? hubT('unlock')
+                                  : undefined
+                              "
+                              @click="
+                                requestDeleteWorkspace(selectedProject.id, workspace.id)
+                              "
+                            >
+                              <i class="ri-delete-bin-line" aria-hidden="true"></i>
+                              <span>Delete workspace</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        v-if="
+                          workspaceTargetMatches(
+                            popoverWorkspaceTarget,
+                            selectedProject.id,
+                            workspace.id,
+                          ) && selectedPopoverWorkspace
+                        "
+                        class="workspace-flow-popover workspace-flow-popover--floating"
+                        :class="{
+                          'workspace-flow-popover--above': workspacePopoverAbove,
+                        }"
+                        :style="workspacePopoverStyle"
+                        role="dialog"
+                        aria-label="Workspace Flow Steps"
+                      >
+                        <header>
+                          <strong>Workspace Flow Steps</strong>
+                          <small
+                            >{{ selectedPopoverWorkspace.id }} ·
+                            {{ selectedPopoverWorkspace.startStep }} ->
+                            {{ selectedPopoverWorkspace.endStep }}</small
+                          >
+                        </header>
+                        <p
+                          v-if="popoverBranchRows.status === 'loading'"
+                          class="popover-step-empty"
+                        >
+                          Loading step outputs…
+                        </p>
+                        <p
+                          v-else-if="popoverBranchRows.status === 'error'"
+                          class="popover-step-empty"
+                        >
+                          Step outputs unavailable.
+                          <button
+                            type="button"
+                            class="popover-step-retry"
+                            @click="retryWorkspaceStepOutputs"
+                          >
+                            Retry
+                          </button>
+                        </p>
+                        <p
+                          v-else-if="!popoverBranchRows.rows.length"
+                          class="popover-step-empty"
+                        >
+                          No committed flow steps.
+                        </p>
+                        <button
+                          v-for="row in popoverBranchRows.rows"
+                          :key="`${selectedPopoverWorkspace.id}-${row.step}`"
+                          type="button"
+                          class="popover-step-row"
+                          :disabled="!row.canCreateWorkspace"
+                          @click.stop="
+                            row.canCreateWorkspace &&
+                            startWorkspaceFromPopoverStep(
+                              selectedPopoverWorkspace.id,
+                              row,
+                            )
+                          "
+                        >
+                          <span>{{ row.step }}</span>
+                          <em :class="stepStatusClass(row.status)">{{ row.label }}</em>
+                          <span v-if="row.canCreateWorkspace" class="popover-step-add">
+                            <i class="ri-add-line"></i>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    v-if="workspaceListCanToggle(selectedProject)"
+                    type="button"
+                    class="list-preview-toggle workspace-list-preview-toggle"
+                    :aria-expanded="workspacePreviewShowsAll(selectedProject.id)"
+                    :aria-label="
+                      workspacePreviewShowsAll(selectedProject.id)
+                        ? `Show fewer workspaces in ${selectedProject.name}`
+                        : `Show all ${selectedProject.workspaces.length} workspaces in ${selectedProject.name}`
+                    "
+                    @click="toggleWorkspacePreview(selectedProject.id)"
+                  >
+                    <i
+                      :class="
+                        workspacePreviewShowsAll(selectedProject.id)
+                          ? 'ri-arrow-up-s-line'
+                          : 'ri-arrow-down-s-line'
+                      "
+                      aria-hidden="true"
+                    ></i>
+                    <span>{{
+                      workspacePreviewShowsAll(selectedProject.id)
+                        ? 'Show fewer workspaces'
+                        : `Show all ${selectedProject.workspaces.length} workspaces`
+                    }}</span>
+                  </button>
+
+                  <div
+                    v-if="!selectedProject.workspaces.length"
+                    class="workspace-tree-empty"
+                  >
+                    <strong>{{ hubT('noWorkspaces') }}</strong>
+                    <div class="project-toolbar-actions">
+                      <button
+                        type="button"
+                        class="project-toolbar-action primary"
+                        :disabled="selectedProjectMutationsDisabled"
+                        @click="createWorkspaceForProject(selectedProject)"
+                      >
+                        New workspace
+                      </button>
+                      <button
+                        type="button"
+                        class="project-toolbar-action"
+                        :disabled="selectedProjectMutationsDisabled"
+                        @click="importWorkspaceIntoProject(selectedProject)"
+                      >
+                        Import workspace
+                      </button>
+                    </div>
+                  </div>
+                </section>
                 <DesignSpecCard
                   v-if="selectedProject.projectType === 'backend'"
                   :key="selectedProject.path"
@@ -686,6 +695,7 @@
                   @navigate-action="navigateSpecAction"
                 />
                 <WorkspaceLineageTree
+                  v-if="hasBranchingLineage"
                   :roots="hub.lineage"
                   :selected="selectedWorkspace?.id"
                   :fork-disabled="
@@ -872,12 +882,13 @@
               </div>
             </template>
             <details
+              v-if="selectedProject.path"
               v-show="hub.tab === 'overview'"
               class="hub-flow-analysis"
-              :open="!selectedProject.path || flowAnalysisOpen"
+              :open="flowAnalysisOpen"
               @toggle="updateFlowAnalysis"
             >
-              <summary v-show="selectedProject.path">{{ hubT('flowAnalysis') }}</summary>
+              <summary>{{ hubT('flowAnalysis') }}</summary>
               <div class="project-analysis-shell">
                 <ProjectComparisonRefreshStatus
                   :automatic="
@@ -915,6 +926,17 @@
                 />
               </div>
             </details>
+            <div
+              v-else-if="projectCards.length === 0 && !searchShowsAll"
+              class="empty-state hub-empty-state"
+            >
+              <i class="ri-folder-chart-line" aria-hidden="true"></i>
+              <strong>Get started with a project</strong>
+              <span
+                >Import an existing project or create a new one from the Projects
+                sidebar.</span
+              >
+            </div>
           </div>
         </main>
       </div>
@@ -1570,7 +1592,6 @@ const mutationsDisabled = computed(() =>
 const searchQuery = ref('')
 const selectedProjectId = ref<string | null>(null)
 const selectedWorkspaceId = ref('')
-const expandedProjectIds = ref<Set<string>>(new Set())
 const workspacePreviewProjectIds = ref<Set<string>>(new Set())
 const projectPreviewShowsAll = ref(false)
 const selectedStep = ref<string>('DRC')
@@ -1582,6 +1603,7 @@ const popoverWorkspaceTarget = ref<WorkspaceTarget | null>(null)
 const workspaceStepOutputs = ref<Record<string, EccWorkspaceStepOutputsResult>>({})
 const workspaceStepOutputsFailed = ref<Record<string, boolean>>({})
 const workspacePopoverStyle = ref<Record<string, string>>({})
+const workspacePopoverAbove = ref(false)
 let workspaceStepOutputRequestQueue = Promise.resolve()
 const projectActionMenuId = ref<string | null>(null)
 const workspaceActionMenuTarget = ref<WorkspaceTarget | null>(null)
@@ -1775,20 +1797,6 @@ const projectListCanToggle = computed(
   () => !searchShowsAll.value && projectCards.value.length > PROJECT_PREVIEW_LIMIT,
 )
 
-const visibleWorkspaceFlows = useVisibleWorkspaceFlows(() => ({
-  projects: visibleProjectCards.value.flatMap((project) => {
-    if (
-      project.model.projectType !== 'backend' ||
-      !projectWorkspaceListExpanded(project.model.id)
-    )
-      return []
-    const workspaceIds = visibleProjectWorkspaces(project.model).map(
-      (workspace) => workspace.id,
-    )
-    return workspaceIds.length ? [{ projectRoot: project.source.path, workspaceIds }] : []
-  }),
-}))
-
 function workspaceListFlowHint(
   projectRoot: string,
   workspace: ProjectWorkspace,
@@ -1856,13 +1864,6 @@ const selectedProjectMutationsDisabled = computed(
   () => mutationsDisabled.value || Boolean(selectedProjectMigration.value),
 )
 
-function projectMutationsDisabled(project: ProjectManagementProject): boolean {
-  return (
-    mutationsDisabled.value ||
-    Boolean(projectManifests.value[project.path]?.project_migration)
-  )
-}
-
 const selectedWorkspace = computed<ProjectWorkspace | null>(() => {
   return (
     selectedProject.value.workspaces.find(
@@ -1904,6 +1905,22 @@ const hub = reactive(
     reportError: reportHubError,
   }),
 )
+const hasBranchingLineage = computed(() =>
+  hub.lineage.some((root) => root.children.length > 0),
+)
+const workspaceQorById = computed(
+  () => new Map(hub.analysisWorkspaces.map((workspace) => [workspace.id, workspace])),
+)
+const visibleWorkspaceFlows = useVisibleWorkspaceFlows(() => {
+  const project = selectedProject.value
+  const workspaceIds =
+    hub.tab === 'overview' && project.path && project.projectType === 'backend'
+      ? visibleProjectWorkspaces(project).map(({ id }) => id)
+      : []
+  return {
+    projects: workspaceIds.length ? [{ projectRoot: project.path, workspaceIds }] : [],
+  }
+})
 const currentWorkspacePath = () => currentProject?.value?.path
 const unregisterSweepRefresh = useSweepQueueStore().onBatchComplete(async (root) => {
   if (root === selectedProject.value.path) await refreshProjectManifests()
@@ -1928,6 +1945,8 @@ watch(
   [() => selectedProject.value.path, () => hub.tab],
   ([path, tab], [previous]) => {
     if (hubContent.value) hubContent.value.scrollTop = 0
+    closeRowActionMenus()
+    closeWorkspaceFlowPopover()
     if (path !== previous) {
       sourcesMounted.value = false
       flowAnalysisOpen.value = false
@@ -2263,7 +2282,6 @@ function selectProject(projectId: string, requestedWorkspaceId?: string) {
     ? { projectId, workspaceId: requestedWorkspaceId }
     : null
   selectedProjectId.value = projectId
-  expandProjectWorkspaceList(projectId)
   branchDraft.value = null
   popoverWorkspaceTarget.value = null
   closeRowActionMenus()
@@ -2301,32 +2319,6 @@ function toggleWorkspacePreview(projectId: string): void {
     expanded.add(projectId)
   }
   workspacePreviewProjectIds.value = expanded
-}
-
-function projectWorkspaceListExpanded(projectId: string): boolean {
-  return expandedProjectIds.value.has(projectId)
-}
-
-function projectWorkspaceListId(projectId: string): string {
-  return `project-workspaces-${projectId.replace(/[^a-zA-Z0-9_-]/g, '-')}`
-}
-
-function expandProjectWorkspaceList(projectId: string): void {
-  if (expandedProjectIds.value.has(projectId)) return
-  expandedProjectIds.value = new Set(expandedProjectIds.value).add(projectId)
-}
-
-function toggleProjectWorkspaceList(projectId: string): void {
-  const expanded = new Set(expandedProjectIds.value)
-  if (expanded.has(projectId)) {
-    expanded.delete(projectId)
-    popoverWorkspaceTarget.value = null
-    branchDraft.value = null
-    closeRowActionMenus()
-  } else {
-    expanded.add(projectId)
-  }
-  expandedProjectIds.value = expanded
 }
 
 function writeFailureDetail(fileName: string, error: unknown): string {
@@ -2589,16 +2581,38 @@ function closeWorkspaceFlowPopover() {
 function updateWorkspaceFlowPopoverPosition() {
   if (showNewProjectDialog.value || showProjectMpcSelection.value) return
   const target = popoverWorkspaceTarget.value
-  if (!target) return
-  const trigger = document.querySelector<HTMLElement>(
+  const container = hubContent.value
+  if (!target || !container) return
+  const trigger = container.querySelector<HTMLElement>(
     `[data-project-id="${cssEscape(target.projectId)}"][data-workspace-id="${cssEscape(target.workspaceId)}"]`,
   )
-  if (!trigger) return
+  if (!trigger) {
+    closeWorkspaceFlowPopover()
+    return
+  }
+
   const rect = trigger.getBoundingClientRect()
-  const placement = workspacePopoverPlacementClass(target.projectId, target.workspaceId)
+  const bounds = container.getBoundingClientRect()
+  const gap = 8
+  const top = Math.max(0, bounds.top) + gap
+  const bottom = Math.min(window.innerHeight, bounds.bottom) - gap
+  const left = Math.max(0, bounds.left) + gap
+  const right = Math.min(window.innerWidth, bounds.right) - gap
+  if (bounds.height <= 0 || right <= left) return
+  if (rect.bottom <= top || rect.top >= bottom) {
+    closeWorkspaceFlowPopover()
+    return
+  }
+
+  const width = Math.min(336, right - left)
+  const below = bottom - rect.bottom - gap
+  const above = rect.top - top - gap
+  workspacePopoverAbove.value = below < 456 && above > below
   workspacePopoverStyle.value = {
-    left: `${rect.right + 14}px`,
-    top: `${Math.max(12, placement ? rect.bottom : rect.top - 44)}px`,
+    width: `${width}px`,
+    left: `${Math.max(left, Math.min(rect.right - width, right - width))}px`,
+    top: `${workspacePopoverAbove.value ? rect.top - gap : rect.bottom + gap}px`,
+    maxHeight: `${Math.max(0, Math.min(456, workspacePopoverAbove.value ? above : below))}px`,
   }
 }
 
@@ -2607,7 +2621,9 @@ function toggleProjectActionMenu(projectId: string, event: MouseEvent) {
   projectActionMenuId.value = wasOpen ? null : projectId
   workspaceActionMenuTarget.value = null
   closeWorkspaceFlowPopover()
-  rowActionMenuPlacement.value = wasOpen ? 'below' : rowActionMenuPlacementFor(event)
+  rowActionMenuPlacement.value = wasOpen
+    ? 'below'
+    : rowActionMenuPlacementFor(event, ['.project-list'])
 }
 
 function toggleWorkspaceActionMenu(
@@ -2620,11 +2636,16 @@ function toggleWorkspaceActionMenu(
     projectId,
     workspaceId,
   )
-  selectWorkspace(projectId, workspaceId)
   workspaceActionMenuTarget.value = wasOpen ? null : { projectId, workspaceId }
   projectActionMenuId.value = null
   closeWorkspaceFlowPopover()
-  rowActionMenuPlacement.value = wasOpen ? 'below' : rowActionMenuPlacementFor(event)
+  rowActionMenuPlacement.value = wasOpen
+    ? 'below'
+    : rowActionMenuPlacementFor(event, [
+        '.hub-content',
+        '.project-workspaces-panel',
+        '.project-list',
+      ])
 }
 
 function closeRowActionMenus() {
@@ -2633,23 +2654,26 @@ function closeRowActionMenus() {
   rowActionMenuPlacement.value = 'below'
 }
 
-function rowActionMenuPlacementFor(event: MouseEvent): 'above' | 'below' {
+function rowActionMenuPlacementFor(
+  event: MouseEvent,
+  containers: string[],
+): 'above' | 'below' {
   const trigger = event.currentTarget
   if (!(trigger instanceof HTMLElement)) return 'below'
-  const scrollContainer = trigger.closest<HTMLElement>('.project-list')
   const triggerRect = trigger.getBoundingClientRect()
-  const containerRect = scrollContainer?.getBoundingClientRect()
+  const hubRoot = trigger.closest('.project-hub')
+  const containerRect = containers
+    .map((selector) => trigger.closest(selector) ?? hubRoot?.querySelector(selector))
+    .map((container) => container?.getBoundingClientRect())
+    .find((rect) => rect && rect.bottom > rect.top)
   const topBoundary = Math.max(containerRect?.top ?? 0, 0)
   const bottomBoundary = Math.min(
     containerRect?.bottom ?? window.innerHeight,
     window.innerHeight,
   )
-  // shortcut: 112px covers the current menus; measure dynamically if more actions are added.
-  const estimatedHeight = 112
-
-  if (triggerRect.bottom + 6 + estimatedHeight <= bottomBoundary) return 'below'
-  if (triggerRect.top - 6 - estimatedHeight >= topBoundary) return 'above'
-  return 'below'
+  const below = bottomBoundary - triggerRect.bottom
+  const above = triggerRect.top - topBoundary
+  return below < 112 && above > below ? 'above' : 'below'
 }
 
 function modalElement(modal: ModalId): HTMLElement | null {
@@ -3526,24 +3550,6 @@ function workspaceCountLabel(count: number): string {
 
 function projectTypeLabel(projectType: ProjectManifestType): string {
   return projectType === 'frontend' ? 'Frontend' : 'Backend'
-}
-
-function workspaceDepthStyle(workspace: ProjectWorkspace) {
-  return {
-    '--workspace-depth': String(workspace.depth),
-  }
-}
-
-function flowStatusHintClass(state: ProjectFlowStatusHint['state']): string {
-  return `flow-hint-${state}`
-}
-
-function workspacePopoverPlacementClass(projectId: string, workspaceId: string): string {
-  const project = projectCards.value.find((card) => card.model.id === projectId)?.model
-  if (!project) return ''
-  const workspaces = visibleProjectWorkspaces(project)
-  const index = workspaces.findIndex((workspace) => workspace.id === workspaceId)
-  return index >= Math.ceil(workspaces.length / 2) ? 'workspace-flow-popover--above' : ''
 }
 
 function stepStatusClass(status: ProjectStepStatus): string {
