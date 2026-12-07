@@ -181,7 +181,11 @@ export class WorkspaceResourceService {
         }
       }
 
-      const stepInfoResult = await this.buildStepInfoResponse(request.id, step)
+      const stepInfoResult = await this.buildStepInfoResponse(
+        request.id,
+        step,
+        index.root,
+      )
       const info = stepInfoResult.info
       if (request.id === 'layout' && stepKey === 'antennacheck') {
         const antenna = step.resources.feature.step
@@ -614,6 +618,7 @@ export class WorkspaceResourceService {
   private async buildStepInfoResponse(
     id: WorkspaceStepInfoRequest['id'],
     step: WorkspaceStepResource,
+    root: string,
   ): Promise<StepInfoBuildResult> {
     switch (id) {
       case 'layout':
@@ -648,20 +653,33 @@ export class WorkspaceResourceService {
       case 'sta':
         return stepInfo({ sta: nestedResourcePaths(step.resources.report.sta) })
       case 'frontend_detail':
-        return await this.buildFrontendDetailInfo(step)
+        return await this.buildFrontendDetailInfo(step, root)
     }
   }
 
   private async buildFrontendDetailInfo(
     step: WorkspaceStepResource,
+    root: string,
   ): Promise<StepInfoBuildResult> {
+    const [handoff, coverage] = await Promise.all([
+      this.readOptionalFrontendReport(join(root, 'handoff', 'handoff.json')),
+      eccFlowStepKey(step.name) === 'sim'
+        ? this.readOptionalFrontendReport(join(step.directory, 'report', 'coverage.json'))
+        : null,
+    ])
+    const reports = {
+      ...(isRecord(handoff?.design) ? { handoff: { design: handoff.design } } : {}),
+      ...(coverage
+        ? { coverage: { status: coverage.status, by_ownership: coverage.by_ownership } }
+        : {}),
+    }
     const detailPath = nestedResource(step.resources.report, 'frontend_detail')?.path
     if (detailPath) {
       const detail = await this.readJsonOrNull(detailPath)
       if (detail) {
-        if (Object.hasOwn(detail, 'qor')) return stepInfo(detail)
+        if (Object.hasOwn(detail, 'qor')) return stepInfo({ ...detail, ...reports })
         const qor = await this.readFrontendQor(step.directory)
-        return stepInfo(qor ? { ...detail, qor } : detail)
+        return stepInfo({ ...detail, ...reports, ...(qor ? { qor } : {}) })
       }
     }
 
@@ -669,6 +687,7 @@ export class WorkspaceResourceService {
       nestedResource(step.resources.report, 'cases')?.path,
     )
     return stepInfo({
+      ...reports,
       step: step.name,
       tool: step.tool,
       state: step.state,
@@ -679,6 +698,17 @@ export class WorkspaceResourceService {
       subflow: step.resources.subflow.path?.path,
       cases,
     })
+  }
+
+  private async readOptionalFrontendReport(
+    path: string,
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      return await this.readJsonOrNull(path)
+    } catch {
+      // Optional reports may be incomplete while the runtime is writing them.
+      return null
+    }
   }
 
   private async readFrontendQor(

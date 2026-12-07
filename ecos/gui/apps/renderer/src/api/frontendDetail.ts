@@ -46,5 +46,12 @@ export async function loadFrontendStepDetailApi(
   if (response.response !== ResponseEnum.success) {
     throw new Error(response.message?.join(', ') || 'Failed to load frontend detail')
   }
-  return response.data.info as Record<string, unknown>
+  const info = response.data.info as Record<string, unknown>
+  if (local.response !== 'available') return info
+  const { coverage, handoff } = local.info
+  return {
+    ...info,
+    ...(coverage && !info.coverage ? { coverage } : {}),
+    ...(handoff && !info.handoff ? { handoff } : {}),
+  }
 }
