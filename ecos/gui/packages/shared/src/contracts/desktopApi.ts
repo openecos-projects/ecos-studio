@@ -78,6 +78,7 @@ import type {
   DesktopShellSessionOptions,
 } from './desktopShell.ts'
 import type { CliInstallState, CliInstallerProgressEvent } from './cliInstaller.ts'
+import type { DesktopEccMcpStatus } from './eccMcp.ts'
 import type { EnvironmentDoctorResult } from './environmentDoctor.ts'
 
 export type DesktopSettingsValue =
@@ -519,6 +520,9 @@ export interface DesktopApi {
   runtime: DesignRuntimeApi
   ecc: EccRuntimeApi
   shutdown?: DesktopShutdownApi
+  eccMcp?: {
+    getStatus(): Promise<DesktopEccMcpStatus>
+  }
   cliInstaller: {
     getStatus(): Promise<CliInstallState>
     install(): Promise<CliInstallState>
