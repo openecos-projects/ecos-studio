@@ -215,6 +215,7 @@ async function render(query = '?keep=1') {
             '<section v-if="visible" role="dialog" :aria-label="header"><h2>{{ header }}</h2><slot /></section>',
         },
         FlowLogCodeViewer: { props: ['content'], template: '<pre>{{ content }}</pre>' },
+        ReplayControl: { render: () => null },
         WorkbenchParameters: true,
       },
     },

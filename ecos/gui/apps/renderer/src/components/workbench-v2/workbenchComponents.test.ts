@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { useI18n } from '@/i18n'
+import ReplayControl from '@/components/workbench/ReplayControl.vue'
 import PreRunPreflightDialog from './PreRunPreflightDialog.vue'
 import RuleLayerMatrix from './RuleLayerMatrix.vue'
 import RunRangeDialog from './RunRangeDialog.vue'
@@ -25,6 +26,7 @@ const stubs = {
     template: '<section v-if="visible" role="dialog"><slot /></section>',
   },
 }
+const headerGlobal = { stubs: { ReplayControl: true } }
 
 it('keeps recipes collapsed until requested and reopens them for another timing request', async () => {
   const wrapper = mount(PpaRecipeBar, {
@@ -468,6 +470,7 @@ it('puts the sibling selector in the title row and shows baseline and lock marke
   const originalLocale = locale.value
   setLocale('en')
   const wrapper = mount(WorkspaceWorkbenchHeader, {
+    global: headerGlobal,
     props: {
       name: 'Experiment',
       frequency: 100,
@@ -507,6 +510,7 @@ it('puts the sibling selector in the title row and shows baseline and lock marke
 
 it('keeps primary commands and metric links in two compact rows', async () => {
   const wrapper = mount(WorkspaceWorkbenchHeader, {
+    global: headerGlobal,
     props: {
       name: 'Experiment',
       pdk: 'ICS55',
@@ -580,6 +584,34 @@ it('keeps primary commands and metric links in two compact rows', async () => {
     expect(spec.attributes('aria-expanded')).toBe('false')
     await spec.trigger('click')
     expect(wrapper.emitted('toggleSpec')).toEqual([[]])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('places Replay directly between Open Chip Viewer and the More menu', () => {
+  const wrapper = mount(WorkspaceWorkbenchHeader, {
+    global: headerGlobal,
+    props: {
+      name: 'Experiment',
+      items: [],
+      busy: false,
+      resumable: false,
+      rangeAvailable: false,
+      viewerAvailable: true,
+      score: workbenchSpecScorecard(null, {}),
+      specPanelOpen: false,
+    },
+  })
+  try {
+    const actions = wrapper.get('.workbench-command-actions')
+    const replay = actions.getComponent(ReplayControl).element
+    const viewer = actions.get(':scope > button:last-of-type')
+    expect(viewer.text()).toBe('Open Chip Viewer')
+    expect(viewer.element.nextElementSibling).toBe(replay)
+    expect(replay.nextElementSibling).toBe(
+      actions.get(':scope > .workbench-more').element,
+    )
   } finally {
     wrapper.unmount()
   }
