@@ -181,3 +181,131 @@ describe('flow step card blocked styling', () => {
     wrapper.unmount()
   })
 })
+
+describe('compact workspace flow cards', () => {
+  it('keeps the step selector and exposes the whole card as the Inspector control', async () => {
+    const step = flowStep('succeeded')
+    const wrapper = mount(FlowStepCard, {
+      props: {
+        step,
+        inlineDetails: true,
+        selected: true,
+        configurable: true,
+        hasNextStep: true,
+      },
+    })
+    const card = wrapper.get('.flow-step-card--compact')
+    expect(card.classes()).toContain('is-selected')
+    expect(card.attributes()).toMatchObject({
+      'data-step': 'place',
+      'data-status': 'succeeded',
+      'data-check-state': 'blocked',
+      'aria-pressed': 'true',
+      role: 'button',
+      tabindex: '0',
+    })
+    expect(card.find('button, footer').exists()).toBe(false)
+    expect(card.text()).not.toMatch(/Reports|Log|Configure|Fork/)
+    await card.get('header').trigger('click')
+    await card.trigger('keydown', { key: 'Enter' })
+    await card.trigger('keydown', { key: ' ' })
+    expect(wrapper.emitted('details')).toEqual([[step], [step], [step]])
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['succeeded', 'Succeeded', 'ri-checkbox-circle-fill'],
+    ['failed', 'Failed', 'ri-close-circle-fill'],
+    ['running', 'Running', 'ri-loader-4-line'],
+    ['warning', 'Completed with warnings', 'ri-error-warning-fill'],
+    ['skipped', 'Skipped', 'ri-skip-forward-fill'],
+    ['queued', 'Queued', 'ri-time-line'],
+  ] as const)(
+    'shows %s status as a header icon and accessible label',
+    (status, label, icon) => {
+      const step = flowStep(status)
+      const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
+      const header = wrapper.get('header')
+      const statusIcon = header.get(`.${icon}.is-${status}`)
+      expect(header.attributes('title')).toBe(step.label)
+      expect(header.element.textContent?.trim()).toBe(step.label)
+      expect(statusIcon.attributes()).toMatchObject({
+        title: label,
+        'aria-hidden': 'true',
+      })
+      expect(statusIcon.classes().includes('animate-spin')).toBe(status === 'running')
+      expect(wrapper.attributes('aria-label')).toBe(`${step.label} · ${label}`)
+      expect(wrapper.text()).not.toContain(label)
+      const visual = wrapper.get('.step-visual')
+      expect(visual.text()).toBe('')
+      expect(
+        visual.get('.step-visual-placeholder.ri-cpu-line').attributes('aria-hidden'),
+      ).toBe('true')
+      expect(wrapper.findAll(`.${icon}`)).toHaveLength(1)
+      wrapper.unmount()
+    },
+  )
+
+  it.each(['warning', 'blocked'] as const)(
+    'keeps the header text intact with a %s checklist dot',
+    (checkState) => {
+      const step = { ...flowStep('succeeded'), checkState }
+      const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
+      const header = wrapper.get('header')
+      const indicators = header.get('.step-header-indicators')
+      expect(
+        indicators.get(`.step-check-dot.check-${checkState}`).attributes('title'),
+      ).toBe(`Checklist: ${checkState}`)
+      expect(indicators.find('.ri-checkbox-circle-fill.is-succeeded').exists()).toBe(true)
+      expect(header.element.textContent?.trim()).toBe(step.label)
+      wrapper.unmount()
+    },
+  )
+
+  it.each([
+    ['00:00:42', 512, '00:00:42', '512 MB'],
+    ['00:00:42', 5837, '00:00:42', '5.7 GB'],
+    ['', null, '--', '--'],
+  ] as const)(
+    'shows runtime %s and peak memory %s together below the visual',
+    (runtime, peakMemoryMb, timeText, memoryText) => {
+      const step = { ...flowStep('succeeded'), runtime, peakMemoryMb }
+      const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
+      const telemetry = wrapper.get('.step-visual + .step-status-bar')
+      expect(telemetry.findAll('span').map((value) => value.text())).toEqual([
+        timeText,
+        memoryText,
+      ])
+      expect(telemetry.get('.step-duration').attributes('title')).toBe('Time')
+      expect(telemetry.get('.step-memory').attributes('title')).toBe('Peak')
+      wrapper.unmount()
+    },
+  )
+
+  it('shows a layout image, geometry indicator, or macro placement source as available', async () => {
+    const thumbnail = {
+      id: 'place-layout',
+      step: 'place',
+      label: 'Place Layout',
+      kind: 'layout' as const,
+      url: 'blob:place',
+      hasGeometry: true,
+      availability: 'available' as const,
+      reason: null,
+    }
+    const step = flowStep('queued')
+    const wrapper = mount(FlowStepCard, {
+      props: { step: { ...step, thumbnail }, inlineDetails: true },
+    })
+    expect(wrapper.get('.step-visual img').attributes()).toMatchObject({
+      src: 'blob:place',
+      alt: 'Place layout',
+    })
+    expect(wrapper.find('.step-check-dot').exists()).toBe(false)
+    await wrapper.setProps({ step: { ...step, thumbnail: { ...thumbnail, url: null } } })
+    expect(wrapper.get('.step-visual').text()).toBe('Layout')
+    await wrapper.setProps({ step: { ...step, macroPlacementSource: thumbnail } })
+    expect(wrapper.get('.step-visual').text()).toBe('Place macros')
+    wrapper.unmount()
+  })
+})

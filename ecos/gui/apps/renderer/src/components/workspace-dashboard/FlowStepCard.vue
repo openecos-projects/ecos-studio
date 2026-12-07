@@ -1,22 +1,71 @@
 <template>
   <article
+    v-if="inlineDetails"
+    class="flow-step-card flow-step-card--compact"
+    :class="{ 'is-selected': selected }"
+    :data-step="step.id"
+    :data-status="step.status"
+    :data-check-state="step.checkState"
+    role="button"
+    tabindex="0"
+    :aria-label="`${step.label} · ${statusLabel(step.status)}`"
+    :aria-pressed="Boolean(selected)"
+    @click="$emit('details', step)"
+    @keydown.enter.prevent="$emit('details', step)"
+    @keydown.space.prevent="$emit('details', step)"
+  >
+    <header :title="step.label">
+      <span>{{ step.label }}</span>
+      <span class="step-header-indicators">
+        <span
+          v-if="showCheckIndicator"
+          class="step-check-dot"
+          :class="`check-${step.checkState}`"
+          :title="t('flowStepChecklistState', { state: checkStateLabel })"
+        />
+        <i
+          :class="[
+            statusIcon(step.status),
+            `is-${step.status}`,
+            { 'animate-spin': step.status === 'running' },
+          ]"
+          :title="statusLabel(step.status)"
+          aria-hidden="true"
+        />
+      </span>
+    </header>
+    <div class="step-visual">
+      <img
+        v-if="ownLayout?.url"
+        :src="ownLayout.url"
+        :alt="t('flowStepLayoutImage', { step: step.label })"
+      />
+      <span v-else-if="ownLayout">
+        <i class="ri-cpu-line" aria-hidden="true" /> {{ label('Layout', '版图') }}
+      </span>
+      <span v-else-if="macroPlacementSourceAvailable">
+        <i class="ri-drag-move-2-line" aria-hidden="true" />
+        {{ t('flowStepPlaceMacros') }}
+      </span>
+      <i v-else class="step-visual-placeholder ri-cpu-line" aria-hidden="true" />
+    </div>
+    <div class="step-status-bar">
+      <span class="step-duration" :title="t('flowStepTime')">{{
+        step.runtime || '--'
+      }}</span>
+      <span class="step-memory" :title="t('flowStepPeak')">{{
+        formatPeakMemory(step.peakMemoryMb)
+      }}</span>
+    </div>
+  </article>
+  <article
+    v-else
     class="flow-step-card"
-    :class="{ 'flow-step-card--compact': inlineDetails }"
     :data-step="step.id"
     :data-status="step.status"
     :data-check-state="step.checkState"
   >
-    <header :title="step.label">
-      <button
-        v-if="inlineDetails"
-        class="step-title"
-        type="button"
-        @click="$emit('details', step)"
-      >
-        {{ step.label }}
-      </button>
-      <template v-else>{{ step.label }}</template>
-    </header>
+    <header :title="step.label">{{ step.label }}</header>
     <div class="step-resources">
       <button
         type="button"
@@ -146,6 +195,7 @@
 import { computed } from 'vue'
 import { isForkableFlowStep } from '@/composables/useStepForkAction'
 import { useI18n } from '@/i18n'
+import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
 import {
   formatPeakMemory,
   statusIcon,
@@ -158,9 +208,11 @@ const props = defineProps<{
   step: DashboardFlowStep
   hasNextStep?: boolean
   inlineDetails?: boolean
+  selected?: boolean
   configurable?: boolean
 }>()
 const { t } = useI18n()
+const { label } = useWorkbenchI18n()
 defineEmits<{
   details: [step: DashboardFlowStep]
   run: [step: DashboardFlowStep]
@@ -179,6 +231,12 @@ const checkLabels = {
   unavailable: 'flowStepCheckUnavailable',
 } as const
 const checkStateLabel = computed(() => t(checkLabels[props.step.checkState]))
+const showCheckIndicator = computed(
+  () =>
+    props.step.status !== 'queued' &&
+    props.step.status !== 'skipped' &&
+    (props.step.checkState === 'warning' || props.step.checkState === 'blocked'),
+)
 
 const ownLayout = computed(() =>
   isUsableLayoutThumbnail(props.step.thumbnail) ? props.step.thumbnail : null,
@@ -203,12 +261,6 @@ const layoutTitle = computed(() => {
 </script>
 
 <style scoped>
-.step-title {
-  color: inherit;
-  text-align: start;
-  width: 100%;
-  cursor: pointer;
-}
 .flow-step-card {
   display: flex;
   flex-direction: column;
@@ -300,18 +352,78 @@ footer {
 footer button {
   flex: 1;
 }
+.flow-step-card--compact {
+  height: var(--flow-step-height, 112px);
+  cursor: pointer;
+  user-select: none;
+  box-shadow: none;
+}
+.flow-step-card--compact.is-selected {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 1px var(--accent-color);
+}
+.flow-step-card--compact:focus-visible {
+  outline: 1px solid var(--accent-color);
+  outline-offset: -3px;
+}
 .flow-step-card--compact header {
-  flex-basis: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
   padding-block: 2px;
 }
-.flow-step-card--compact :is(.step-resources, .step-checks, footer) {
-  padding-block: 1px;
+.flow-step-card--compact header > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.flow-step-card--compact .step-state {
-  font-size: 20px;
+.step-header-indicators {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
 }
-.flow-step-card--compact dl {
-  line-height: 1.2;
+.step-check-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.step-visual {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  flex: 1;
+  min-height: 0;
+  padding-inline: 4px;
+  color: var(--text-secondary);
+}
+.step-visual img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.step-visual-placeholder {
+  opacity: 0.55;
+}
+.step-status-bar {
+  display: flex;
+  flex: 0 0 18px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-inline: 7px;
+  border-block-start: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-step-card--compact .animate-spin {
+    animation: none;
+  }
 }
 .is-succeeded,
 .check-passed {

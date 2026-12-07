@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -15,6 +15,7 @@ import type {
 import { resetSharedFlowLogWorkspaceState } from '@/composables/useBackendFlowLogs'
 import BackendLiveLogDock from '@/components/workbench/BackendLiveLogDock.vue'
 import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
+import StepDetailDrawer from '@/components/workbench-v2/StepDetailDrawer.vue'
 import type { DbTrendModel } from '@/components/flow-insights/flowInsightsData'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import HomeView from './HomeView.vue'
@@ -125,6 +126,7 @@ vi.mock('@/composables/useBackendFlowStages', () => ({
   useBackendFlowStages: () => ({
     isLoading: ref(false),
     projectedSteps,
+    dynamicFlowStages: computed(() => []),
   }),
 }))
 vi.mock('@/composables/useFlowInsights', () => ({
@@ -191,7 +193,7 @@ beforeEach(() => {
   vi.mocked(studioMetaApi.update).mockReset()
 })
 
-async function render(query = '?keep=1') {
+async function render(query = '?keep=1', withFlowCards = false) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -201,14 +203,17 @@ async function render(query = '?keep=1') {
   })
   await router.push('/workspace' + query)
   const wrapper = mount(HomeView, {
+    attachTo: withFlowCards ? document.body : undefined,
     global: {
       plugins: [router, createPinia()],
       stubs: {
         WorkspaceWorkbench: { template: '<div><slot name="left" /></div>' },
-        WorkspaceFlowDashboard: {
-          props: { minimalToolbar: Boolean },
-          template: '<div />',
-        },
+        WorkspaceFlowDashboard: withFlowCards
+          ? false
+          : {
+              props: { minimalToolbar: Boolean },
+              template: '<div />',
+            },
         Dialog: {
           props: ['visible', 'header'],
           template:
@@ -236,6 +241,77 @@ function layoutThumbnail(step: string): HomeLayoutThumbnail {
     url: null,
   }
 }
+
+it('opens the inspector from a card, switches steps in place, and dismisses on outside click', async () => {
+  projectedSteps.value = [
+    { stepId: 'place', name: 'Place', state: 'succeeded', order: 1, peakMemoryMb: 128 },
+    { stepId: 'sta', name: 'STA', state: 'failed', order: 2 },
+  ]
+  const { wrapper, router } = await render('?tab=flow', true)
+  try {
+    const place = wrapper.get('.flow-step-card[data-step="place"]')
+    const sta = wrapper.get('.flow-step-card[data-step="sta"]')
+    await place.get('header').trigger('click')
+    await flushPromises()
+    const drawer = wrapper.getComponent(StepDetailDrawer)
+    expect(drawer.props('step')).toMatchObject({
+      id: 'place',
+      status: 'succeeded',
+      peakMemoryMb: 128,
+    })
+    expect(drawer.text()).toContain('128 MB')
+    expect(place.classes()).toContain('is-selected')
+
+    await drawer.get('h2').trigger('click')
+    expect(router.currentRoute.value.query.step).toBe('place')
+    await sta.trigger('click')
+    await flushPromises()
+    expect(drawer.props('step')).toMatchObject({ id: 'sta', status: 'failed' })
+    expect(sta.classes()).toContain('is-selected')
+    expect(place.classes()).not.toContain('is-selected')
+
+    const outside = wrapper.get('.workbench-header h1')
+    const pointer = { isPrimary: true, pointerId: 1, clientX: 10, clientY: 10 }
+    await outside.trigger('pointerdown', pointer)
+    await outside.trigger('pointermove', { ...pointer, clientX: 30 })
+    await outside.trigger('pointerup', pointer)
+    await outside.trigger('click', { detail: 1, clientX: 10, clientY: 10 })
+    await flushPromises()
+    expect(router.currentRoute.value.query.step).toBe('sta')
+
+    await outside.trigger('pointerdown', pointer)
+    await outside.trigger('pointerup', pointer)
+    await outside.trigger('click', { detail: 1 })
+    await flushPromises()
+    expect(router.currentRoute.value.query.step).toBeUndefined()
+    expect(wrapper.findComponent(StepDetailDrawer).exists()).toBe(false)
+    expect(sta.classes()).not.toContain('is-selected')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('keeps the inspector open for overlay interactions and closes on Escape elsewhere', async () => {
+  projectedSteps.value = [{ stepId: 'sta', name: 'STA', state: 'failed', order: 1 }]
+  const { wrapper, router } = await render('?tab=flow&step=sta', true)
+  const overlay = document.createElement('div')
+  overlay.setAttribute('role', 'dialog')
+  document.body.append(overlay)
+  try {
+    const outside = wrapper.get('.workbench-header h1')
+    overlay.click()
+    await outside.trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(router.currentRoute.value.query.step).toBe('sta')
+    overlay.remove()
+    await outside.trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.findComponent(StepDetailDrawer).exists()).toBe(false)
+  } finally {
+    overlay.remove()
+    wrapper.unmount()
+  }
+})
 
 it.each([
   { snapshots: ['CTS', 'route'], clock: 'CLK_clk', step: 'CTS', net: 'clk' },
