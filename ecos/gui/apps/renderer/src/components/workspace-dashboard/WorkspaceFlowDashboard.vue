@@ -107,6 +107,7 @@
               :key="node.step.id"
               :step="node.step"
               :inline-details="inlineDetails"
+              :selected="node.step.id === selectedStepId"
               @details="emit('details', $event)"
               :configurable="canConfigure(node.step.path)"
               class="positioned-step"
@@ -224,6 +225,7 @@ const props = withDefaults(
     liveLogOpen?: boolean
     log: FlowLogViewProps
     inlineDetails?: boolean
+    selectedStepId?: string
     minimalToolbar?: boolean
     snapshots?: HomeLayoutThumbnail[]
   }>(),
@@ -491,6 +493,9 @@ watch(selectedStep, (step) => {
 .positioned-step {
   position: absolute;
   cursor: default;
+}
+.positioned-step.flow-step-card--compact {
+  cursor: pointer;
 }
 .flow-edges {
   position: absolute;

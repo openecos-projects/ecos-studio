@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import ToastService from 'primevue/toastservice'
 import { expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { useI18n } from '@/i18n'
+import * as reportsBrowser from '@/composables/useStepReportsBrowser'
+import * as checklistEvidence from '@/composables/useChecklistEvidence'
+import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDashboardData'
 import ReplayControl from '@/components/workbench/ReplayControl.vue'
 import PreRunPreflightDialog from './PreRunPreflightDialog.vue'
 import RuleLayerMatrix from './RuleLayerMatrix.vue'
@@ -15,6 +20,7 @@ import JobFailureCard from './JobFailureCard.vue'
 import LayoutFloorplanHub from './LayoutFloorplanHub.vue'
 import PpaRecipeBar from './PpaRecipeBar.vue'
 import WorkbenchRunHistory from './WorkbenchRunHistory.vue'
+import StepDetailDrawer from './StepDetailDrawer.vue'
 import { diagnoseFailure } from './failureDiagnosis'
 import { buildWorkspaceJourney } from './workspaceJourney'
 import { workbenchSpecScorecard } from './workbenchSpecScorecard'
@@ -821,11 +827,14 @@ it('quotes every CLI argument and rejects terminal control characters', () => {
   )
 })
 
-it('keeps step details non-modal and supports keyboard navigation and log filtering', async () => {
-  const { default: StepDetailDrawer } = await import('./StepDetailDrawer.vue')
+function renderStepDrawer(overrides: Partial<DashboardFlowStep> = {}) {
   const ensureContent = vi.fn(async () => true)
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { render: () => null } }],
+  })
   const wrapper = mount(StepDetailDrawer, {
-    global: { plugins: [createPinia()] },
+    global: { plugins: [createPinia(), router, ToastService] },
     props: {
       step: {
         id: 'place',
@@ -838,6 +847,7 @@ it('keeps step details non-modal and supports keyboard navigation and log filter
         checkState: 'blocked',
         thumbnail: null,
         macroPlacementSource: null,
+        ...overrides,
       },
       previous: 'preplace',
       next: 'CTS',
@@ -864,6 +874,11 @@ it('keeps step details non-modal and supports keyboard navigation and log filter
       },
     },
   })
+  return { wrapper, ensureContent }
+}
+
+it('keeps step details non-modal and supports keyboard navigation and log filtering', async () => {
+  const { wrapper, ensureContent } = renderStepDrawer()
   try {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     expect(ensureContent).toHaveBeenCalledOnce()
@@ -877,5 +892,149 @@ it('keeps step details non-modal and supports keyboard navigation and log filter
     expect(wrapper.emitted('close')).toEqual([[]])
   } finally {
     wrapper.unmount()
+  }
+})
+
+it('normalizes step log text before rendering and keyword filtering', async () => {
+  const { wrapper } = renderStepDrawer()
+  try {
+    await wrapper.setProps({
+      log: {
+        ...wrapper.props('log'),
+        contentByKey: {
+          'place\u001fecc': '\u001b[1;34mInfo\u001b[0m started\r\nERROR overflow',
+        },
+      },
+    })
+    expect(wrapper.get('pre.wb-log').element.textContent).toBe(
+      'Info started\nERROR overflow',
+    )
+    await wrapper.get('input').setValue('info started')
+    expect(wrapper.get('pre.wb-log').element.textContent).toBe('Info started')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('switches inspector tabs and browses, filters and refreshes reports for the selected step', async () => {
+  const selectedPath = ref('')
+  const content = ref('')
+  const refresh = vi.fn(async () => undefined)
+  const selectReport = vi.fn(async (file: reportsBrowser.StepReportFile) => {
+    selectedPath.value = file.path
+    content.value = 'Placement report preview'
+  })
+  const reports = vi
+    .spyOn(reportsBrowser, 'useStepReportsBrowser')
+    .mockImplementation((id) => ({
+      files: computed(() => [
+        { label: `report/summary/${id.value}.rpt`, path: `/${id.value}.rpt` },
+      ]),
+      selectedPath,
+      content,
+      error: ref(''),
+      contentError: ref(''),
+      loading: ref(false),
+      contentLoading: ref(false),
+      truncated: ref(false),
+      refresh,
+      selectReport,
+    }))
+  const { wrapper } = renderStepDrawer()
+  try {
+    const [log, reportsTab, checklist] = wrapper.findAll('[role="tab"]')
+    expect(log!.attributes('aria-selected')).toBe('true')
+    expect(reportsTab!.text()).toContain('1')
+    await reportsTab!.trigger('click')
+    expect(reportsTab!.attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('.wb-log').exists()).toBe(false)
+    await wrapper.get('button[aria-label="Refresh reports"]').trigger('click')
+    expect(refresh).toHaveBeenCalledOnce()
+    const search = wrapper.get('input[aria-label="Search reports"]')
+    await search.setValue('absent')
+    expect(wrapper.text()).toContain('No reports match the search.')
+    await search.setValue('place')
+    await wrapper.get('button[title="summary/place.rpt"]').trigger('click')
+    expect(selectReport).toHaveBeenCalledWith({
+      label: 'report/summary/place.rpt',
+      path: '/place.rpt',
+    })
+    expect(wrapper.get('pre[aria-label="Report preview"]').text()).toBe(
+      'Placement report preview',
+    )
+    expect(wrapper.text()).toContain('Copy path')
+    await wrapper.setProps({
+      step: { ...wrapper.props('step'), id: 'sta', label: 'STA' },
+    })
+    expect(reportsTab!.attributes('aria-selected')).toBe('true')
+    await wrapper.get('input[aria-label="Search reports"]').setValue('sta')
+    expect(wrapper.get('button[title="summary/sta.rpt"]').text()).toBe('sta.rpt')
+    await checklist!.trigger('click')
+    expect(wrapper.text()).toContain('No checklist detail is available for this step.')
+    await log!.trigger('click')
+    expect(wrapper.find('select').exists()).toBe(true)
+  } finally {
+    wrapper.unmount()
+    reports.mockRestore()
+  }
+})
+
+it('keeps the layout thumbnail visible with checklist findings and expandable evidence', async () => {
+  const expandedFindingId = ref<string | null>(null)
+  const evidence = vi.spyOn(checklistEvidence, 'useChecklistEvidence').mockReturnValue({
+    expandedFindingId,
+    evidenceState: () => ({ status: 'ready', text: '{"actual_density": 0.89}' }),
+    toggleFinding: async (id) => {
+      expandedFindingId.value = expandedFindingId.value === id ? null : id
+    },
+  })
+  const { wrapper } = renderStepDrawer({
+    thumbnail: {
+      id: 'place-layout',
+      step: 'place',
+      label: 'Place',
+      kind: 'layout',
+      url: 'blob:place',
+      hasGeometry: true,
+      availability: 'available',
+      reason: null,
+    },
+    checklist: [
+      {
+        id: 'density',
+        step: 'place',
+        category: 'Placement',
+        state: 'fail',
+        blocked: true,
+        title: 'Density limit',
+        summary: 'Placement exceeded the target density.',
+      },
+    ],
+  })
+  try {
+    const thumbnail = wrapper.get('button[aria-label="Open Place layout"]')
+    expect(thumbnail.get('img').attributes('src')).toBe('blob:place')
+    await thumbnail.trigger('click')
+    expect(wrapper.emitted('viewer')).toEqual([[]])
+    const checklist = wrapper
+      .findAll('[role="tab"]')
+      .find((tab) => tab.text().startsWith('Checklist'))!
+    expect(checklist.text()).toContain('blocked · 1')
+    await checklist.trigger('click')
+    expect(wrapper.find('button[aria-label="Open Place layout"]').exists()).toBe(true)
+    const finding = wrapper.get('.checklist-finding')
+    expect(finding.text()).toContain('Density limit')
+    expect(finding.text()).toContain('Placement exceeded the target density.')
+    expect(finding.get('[data-tone="danger"]').text()).toBe('fail')
+    const disclosure = finding.get('button')
+    expect(disclosure.text()).toBe('View evidence')
+    await disclosure.trigger('click')
+    expect(disclosure.text()).toBe('Hide evidence')
+    expect(finding.get('dl').text()).toMatch(/Actual density\s*0\.89/)
+    await disclosure.trigger('click')
+    expect(finding.find('dl').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+    evidence.mockRestore()
   }
 })

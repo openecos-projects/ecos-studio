@@ -125,35 +125,34 @@
             minimal-toolbar
             :log="flowLogView"
             :snapshots="layouts"
+            :selected-step-id="selectedNode?.id"
             @details="selectStep($event.id)"
             @configure="navigate('params', undefined, $event.id)"
             @layout="requestLayout"
             @fork="forkFromStep"
             @signoff="navigate('signoff')"
           />
-          <StepDetailDrawer
-            v-if="selectedNode"
-            :step="selectedNode"
-            :previous="nodes[selectedIndex - 1]?.id"
-            :next="nodes[selectedIndex + 1]?.id"
-            :busy="busy || !canRunStep"
-            :forkable="
-              selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
-            "
-            :log="flowLogView"
-            @close="navigate('flow')"
-            @select="selectStep"
-            @run="runStep"
-            @fork="forkSelected"
-            @params="navigate('params', undefined, selectedNode.id)"
-            @viewer="
-              openLayout(
-                selectedNode.thumbnail ?? selectedNode.macroPlacementSource ?? undefined,
-              )
-            "
-            @logs="navigate('logs', undefined, selectedNode.id)"
-            @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
-          />
+          <Transition name="step-drawer-slide">
+            <StepDetailDrawer
+              v-if="selectedNode"
+              :step="selectedNode"
+              :previous="nodes[selectedIndex - 1]?.id"
+              :next="nodes[selectedIndex + 1]?.id"
+              :busy="busy || !canRunStep"
+              :forkable="
+                selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
+              "
+              :log="flowLogView"
+              @close="navigate('flow')"
+              @select="selectStep"
+              @run="runStep"
+              @fork="forkSelected"
+              @params="navigate('params', undefined, selectedNode.id)"
+              @viewer="openSelectedLayout"
+              @logs="navigate('logs', undefined, selectedNode.id)"
+              @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
+            />
+          </Transition>
         </section>
         <WorkbenchLogsTab
           v-else-if="tab === 'logs'"
@@ -361,7 +360,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isAbsoluteLocalPath, resolveContainedLocalPath } from '@ecos-studio/shared'
 import type {
@@ -386,6 +385,7 @@ import WorkspaceWorkbench from '@/components/workbench/WorkspaceWorkbench.vue'
 import DesignFilesManageDialog from '@/components/DesignFilesManageDialog.vue'
 import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
 import { dashboardFlowSteps } from '@/components/workspace-dashboard/flowDashboardData'
+import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layoutThumbnail'
 import { workspaceResultFreshnessNotice } from '@/components/home/dashboardData'
 import { hasChipViewerEdits } from '@/components/step-config/useStagedStepConfigSave'
 import WorkspaceWorkbenchHeader from '@/components/workbench-v2/WorkspaceWorkbenchHeader.vue'
@@ -851,6 +851,79 @@ function navigate(next: WorkbenchTab, analysis?: AnalysisTab, step?: string) {
     hash: route.hash,
   })
 }
+const drawerDismissExclusions =
+  '.step-inspector-drawer, .flow-step-card, dialog[open], [role="dialog"], .p-dialog, .p-popover, .p-component-overlay'
+let drawerPointer:
+  | { id: number; startX: number; startY: number; dragged: boolean }
+  | undefined
+
+function trackDrawerPointer(event: PointerEvent) {
+  if (event.button !== 0 || !event.isPrimary) return
+  drawerPointer =
+    tab.value === 'flow' && selectedNode.value
+      ? {
+          id: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          dragged: false,
+        }
+      : undefined
+}
+function updateDrawerPointer(event: PointerEvent) {
+  if (
+    drawerPointer?.id === event.pointerId &&
+    Math.hypot(
+      event.clientX - drawerPointer.startX,
+      event.clientY - drawerPointer.startY,
+    ) > 6
+  ) {
+    drawerPointer.dragged = true
+  }
+}
+function cancelDrawerPointer(event: PointerEvent) {
+  if (drawerPointer?.id === event.pointerId) drawerPointer = undefined
+}
+function dismissDrawerOnClick(event: MouseEvent) {
+  const dragged = drawerPointer?.dragged
+  drawerPointer = undefined
+  if (
+    (event.detail > 0 && dragged) ||
+    tab.value !== 'flow' ||
+    !selectedNode.value ||
+    !(event.target instanceof Element) ||
+    event.target.closest(drawerDismissExclusions)
+  )
+    return
+  void navigate('flow')
+}
+function dismissDrawerOnEscape(event: KeyboardEvent) {
+  if (
+    event.key === 'Escape' &&
+    !event.defaultPrevented &&
+    tab.value === 'flow' &&
+    selectedNode.value &&
+    !document.querySelector('dialog[open], [role="dialog"]:not(.p-popover), .p-dialog')
+  ) {
+    event.preventDefault()
+    void navigate('flow')
+  }
+}
+onMounted(() => {
+  document.addEventListener('pointerdown', trackDrawerPointer, true)
+  document.addEventListener('pointermove', updateDrawerPointer, true)
+  document.addEventListener('pointerup', updateDrawerPointer, true)
+  document.addEventListener('pointercancel', cancelDrawerPointer, true)
+  document.addEventListener('click', dismissDrawerOnClick, true)
+  document.addEventListener('keydown', dismissDrawerOnEscape)
+})
+onUnmounted(() => {
+  document.removeEventListener('pointerdown', trackDrawerPointer, true)
+  document.removeEventListener('pointermove', updateDrawerPointer, true)
+  document.removeEventListener('pointerup', updateDrawerPointer, true)
+  document.removeEventListener('pointercancel', cancelDrawerPointer, true)
+  document.removeEventListener('click', dismissDrawerOnClick, true)
+  document.removeEventListener('keydown', dismissDrawerOnEscape)
+})
 function selectStep(step: string) {
   navigate('flow', undefined, step)
 }
@@ -883,6 +956,12 @@ function applyTiming() {
 }
 function viewerError() {
   report(t('chipViewerLayoutUnavailable'))
+}
+function openSelectedLayout() {
+  const step = selectedNode.value
+  if (isUsableLayoutThumbnail(step?.thumbnail)) void openLayout(step.thumbnail)
+  else if (isUsableLayoutThumbnail(step?.macroPlacementSource))
+    requestLayout(step.macroPlacementSource)
 }
 function requestLayout(thumbnail: HomeLayoutThumbnail) {
   if (journey.value.awaitingMacros && thumbnail.step === macroLayout.value?.step)
@@ -1229,11 +1308,31 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   flex: 1;
   min-width: 0;
 }
-.flow-body > :deep(.drawer) {
+.flow-body > :deep(.step-inspector-drawer) {
   position: absolute;
   inset-block: 0;
   inset-inline-end: 0;
-  width: min(440px, 72%);
+  width: min(540px, 84%);
+  background: var(--bg-primary);
+  border-inline-start: 1px solid var(--border-color);
+  box-shadow: var(--shadow-popover);
   z-index: 1;
+}
+.step-drawer-slide-enter-active,
+.step-drawer-slide-leave-active {
+  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+.step-drawer-slide-leave-active {
+  pointer-events: none;
+}
+.step-drawer-slide-enter-from,
+.step-drawer-slide-leave-to {
+  transform: translateX(100%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .step-drawer-slide-enter-active,
+  .step-drawer-slide-leave-active {
+    transition: none;
+  }
 }
 </style>

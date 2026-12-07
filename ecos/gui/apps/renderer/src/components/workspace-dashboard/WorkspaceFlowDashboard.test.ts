@@ -121,6 +121,26 @@ describe('workspace flow diagram', () => {
     })
   }
 
+  it('highlights the selected compact card and emits the next step for the inspector', async () => {
+    const wrapper = render()
+    try {
+      await wrapper.setProps({ inlineDetails: true, selectedStepId: 'RCX' })
+      const rcx = wrapper.get('.flow-step-card--compact[data-step="RCX"]')
+      const sta = wrapper.get('.flow-step-card--compact[data-step="sta"]')
+      expect(rcx.attributes('aria-pressed')).toBe('true')
+      expect(sta.attributes('aria-pressed')).toBe('false')
+      await sta.trigger('click')
+      expect(wrapper.emitted('details')).toEqual([
+        [expect.objectContaining({ id: 'sta' })],
+      ])
+      await wrapper.setProps({ selectedStepId: 'sta' })
+      expect(sta.classes()).toContain('is-selected')
+      expect(rcx.classes()).not.toContain('is-selected')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('renders every node and dependency and opens step-specific dialogs without routing', async () => {
     const wrapper = render()
     expect(wrapper.text()).not.toContain('Checks converge before Harden and Signoff')
