@@ -8,6 +8,7 @@ import {
   type CopilotPublicConfig,
   type CopilotSendMessageRequest,
   type CopilotStatus,
+  type CopilotStoredTurn,
   type CopilotStreamPayload,
   type CopilotWindowContext,
   type DesktopEccMcpStatus,
@@ -18,6 +19,8 @@ import {
   type WorkspaceWindowLike,
 } from '../workspaceWindowRegistry'
 import { CopilotTextRedactor, redactSecrets, redactValue } from './copilotRedaction'
+import type { CopilotHistoryStore } from './copilotHistoryStore'
+import { CopilotHistoryRecorder } from './copilotHistoryRecorder'
 import type { CopilotSecretStore } from './copilotSecretStore'
 import type { ByokMcpCopilotAdapter } from './byokMcpCopilotAdapter'
 import type { LocalCliCopilotAdapter } from './localCliCopilotAdapter'
@@ -50,6 +53,7 @@ interface Options {
     CopilotSecretStore,
     'encryptionAvailable' | 'hasApiKey' | 'getApiKey' | 'setApiKey' | 'clearApiKey'
   >
+  history?: Pick<CopilotHistoryStore, 'get' | 'append' | 'clear'>
   local: Pick<LocalCliCopilotAdapter, 'probe' | 'run'>
   byok: Pick<ByokMcpCopilotAdapter, 'run'>
   getEccStatus(): Promise<DesktopEccMcpStatus>
@@ -139,6 +143,39 @@ export class CopilotService {
     })
   }
 
+  async getHistory(caller: CopilotCaller, path?: string): Promise<CopilotStoredTurn[]> {
+    const workspace = await this.historyWorkspace(caller, path)
+    const turns = workspace ? ((await this.options.history?.get(workspace)) ?? []) : []
+    return workspace === (await this.historyWorkspace(caller, path)) ? turns : []
+  }
+
+  async clearHistory(caller: CopilotCaller, path?: string): Promise<void> {
+    const workspace = await this.historyWorkspace(caller, path)
+    if (workspace) {
+      await this.options.history?.clear(workspace)
+      for (const pending of this.pending.values()) {
+        for (const [id, selection] of pending) {
+          if (selection.workspacePath === workspace) pending.delete(id)
+        }
+      }
+    }
+  }
+
+  private async historyWorkspace(
+    caller: CopilotCaller,
+    path?: string,
+  ): Promise<string | null> {
+    const [bound, authorized, requested] = await Promise.all([
+      this.boundWorkspace(caller),
+      this.options.getAuthorizedWorkspacePath().catch(() => null),
+      path === undefined ? null : realpath(path).catch(() => null),
+    ])
+    const workspace = bound === authorized && !caller.sender.isDestroyed() ? bound : null
+    if (path !== undefined && (!workspace || requested !== workspace))
+      throw new Error('Copilot history requires the active workspace.')
+    return workspace
+  }
+
   sendMessage(
     caller: CopilotCaller,
     request: CopilotSendMessageRequest,
@@ -185,8 +222,11 @@ export class CopilotService {
   ): Promise<void> {
     const windowId = caller.sender.id
     let key: string | null = null
+    let recorder: CopilotHistoryRecorder | undefined
+    let workspace: string | null = null
     let redactor = new CopilotTextRedactor(null)
     const send = (payload: CopilotStreamPayload) => {
+      recorder?.record(payload)
       if (caller.sender.isDestroyed()) return
       caller.sender.send(desktopApiEventChannels.copilotEvent, { ...payload, runId: id })
     }
@@ -200,20 +240,23 @@ export class CopilotService {
         send({ ...sanitized, type: payload.type } as CopilotStreamPayload)
       }
     }
+    let terminal: CopilotStreamPayload
     try {
       const configuration = this.write(async () => {
         const config = await this.readConfig()
-        const key =
-          config.mode === 'byok' && !request.confirmedCandidateAdopt
-            ? await this.options.secrets.getApiKey()
-            : null
+        const key = await this.options.secrets.getApiKey()
         return { config, key }
       })
       const { config, key: activeKey } = await abortable(configuration, signal)
       key = activeKey
       redactor = new CopilotTextRedactor(key)
       const context = await abortable(this.context(caller), signal)
-      safeEmit({ type: 'turn.started', context })
+      workspace = context.workspacePath
+      const sanitizedContext = redactValue(context, key) as CopilotWindowContext
+      const prompt = redactSecrets(request.prompt, key)
+      if (workspace && this.options.history)
+        recorder = new CopilotHistoryRecorder(id, prompt, sanitizedContext)
+      send({ type: 'turn.started', context: sanitizedContext, prompt })
       if (!context.workspacePath || !context.projectRoot)
         throw new Error('Open a Workspace before using Copilot.')
       const scope = {
@@ -329,25 +372,39 @@ export class CopilotService {
         ) {
           throw new Error('An encrypted API key is required for this Copilot endpoint.')
         }
-        await this.options.byok.run(turn, config, key)
+        await this.options.byok.run(turn, config, confirmation ? null : key)
       } else {
         await this.options.local.run(config.localCliTool, turn)
       }
       const text = redactor.flush()
       if (text) send({ type: 'text.delta', text })
-      send({ type: signal.aborted ? 'turn.aborted' : 'turn.completed' })
+      terminal = { type: signal.aborted ? 'turn.aborted' : 'turn.completed' }
     } catch (error) {
       // An interrupted credential at the end of a stream may still be partial.
-      if (signal.aborted) send({ type: 'turn.aborted' })
+      if (signal.aborted) terminal = { type: 'turn.aborted' }
       else
-        send({
+        terminal = {
           type: 'turn.error',
           message: redactSecrets(
             error instanceof Error ? error.message : 'Copilot turn failed.',
             key,
           ),
-        })
+        }
     }
+    if (recorder && workspace && terminal.type !== 'turn.aborted') {
+      recorder.record(terminal)
+      try {
+        await this.options.history?.append(workspace, recorder.turn)
+      } catch {
+        if (terminal.type === 'turn.completed') {
+          terminal = {
+            type: 'turn.error',
+            message: 'Copilot could not save workspace history.',
+          }
+        }
+      }
+    }
+    send(terminal)
   }
 
   private async context(caller: CopilotCaller): Promise<CopilotWindowContext> {

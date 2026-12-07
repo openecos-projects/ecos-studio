@@ -617,6 +617,9 @@ const desktopApi: DesktopApi = {
     clearApiKey: () => invokeDesktop(desktopApiIpcChannels.copilotClearApiKey),
     sendMessage: (request) =>
       invokeDesktop(desktopApiIpcChannels.copilotSendMessage, request),
+    getHistory: (path) => invokeDesktop(desktopApiIpcChannels.copilotGetHistory, path),
+    clearHistory: (path) =>
+      invokeDesktop(desktopApiIpcChannels.copilotClearHistory, path),
     abort: (runId) => invokeDesktop(desktopApiIpcChannels.copilotAbort, runId),
     onEvent: (listener) =>
       subscribeToDesktopEvent(desktopApiEventChannels.copilotEvent, (_event, payload) =>

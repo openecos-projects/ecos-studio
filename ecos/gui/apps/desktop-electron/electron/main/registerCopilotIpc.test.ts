@@ -17,6 +17,8 @@ function setup() {
     clearApiKey: vi.fn(),
     sendMessage: vi.fn(),
     abort: vi.fn(),
+    getHistory: vi.fn(),
+    clearHistory: vi.fn(),
   }
   registerCopilotIpc((channel, handler) => handlers.set(channel, handler), service)
   const senderFrame = {}
@@ -48,6 +50,13 @@ describe('Copilot IPC', () => {
       },
     })
     handlers.get(channels.copilotAbort)!(event, 'run')
+    handlers.get(channels.copilotGetHistory)!(event, '/work/ws')
+    handlers.get(channels.copilotClearHistory)!(event)
+    expect(service.getHistory).toHaveBeenCalledWith({ sender, window }, '/work/ws')
+    expect(service.clearHistory).toHaveBeenCalledWith({ sender, window }, undefined)
+    expect(() => handlers.get(channels.copilotClearHistory)!(event, {})).toThrow(
+      'Invalid Copilot request.',
+    )
     expect(fromWebContents).toHaveBeenCalledWith(sender)
     expect(service.getStatus).toHaveBeenCalledWith({ sender, window })
     expect(service.saveConfig).toHaveBeenCalledWith({

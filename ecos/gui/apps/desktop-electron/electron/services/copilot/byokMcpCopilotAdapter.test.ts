@@ -1,3 +1,7 @@
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { samplePng } from './chipViewerMcpBridge.test-helper'
 import { createInterface } from 'node:readline'
 import type { CopilotStreamPayload } from '@ecos-studio/shared'
 import { describe, expect, it, vi } from 'vitest'
@@ -43,6 +47,7 @@ function setup(overrides: Partial<CopilotTurn> = {}) {
     request: { prompt: 'Diagnose', activeStep: 'route' },
     emit: (event) => events.push(event),
     canAdopt: async () => true,
+    workspaceStillActive: async () => true,
     ...overrides,
   }
   const viewer = { setOverlay: vi.fn(), visualFocusTarget: vi.fn(), captureViewport: vi.fn() }
@@ -380,4 +385,119 @@ describe('BYOK MCP adapter', () => {
       await mcp.close()
     }
   })
+})
+
+describe('BYOK viewport vision', () => {
+  it.each(['anthropic', 'openai-compatible', 'text-only'] as const)(
+    'returns a validated PNG via %s and retains the text result',
+    async (provider) => {
+      const path = await realpath(await mkdtemp(join(tmpdir(), 'byok-capture-')))
+      try {
+        const byokProvider = provider === 'anthropic' ? provider : 'openai-compatible'
+        const { adapter, viewer, request, turn, events } = setup({
+          context: { ...context, workspacePath: path },
+        })
+        const name = 'chip_viewer_capture_viewport'
+        viewer.captureViewport.mockImplementation(async ({ outputPath }) => {
+          const png = join(path, outputPath)
+          await writeFile(png, samplePng, 'base64')
+          return { path: png, width: 1, height: 1 }
+        })
+        if (provider === 'anthropic') {
+          request
+            .mockResolvedValueOnce(
+              sse(
+                {
+                  type: 'content_block_start',
+                  index: 0,
+                  content_block: { type: 'tool_use', name, id: 'call', input: {} },
+                },
+                { type: 'message_stop' },
+              ),
+            )
+            .mockResolvedValueOnce(
+              sse(
+                {
+                  type: 'content_block_start',
+                  index: 0,
+                  content_block: { type: 'text', text: 'Reviewed' },
+                },
+                { type: 'message_stop' },
+              ),
+            )
+        } else {
+          request.mockResolvedValueOnce(sse(tool(name, {}), '[DONE]'))
+          if (provider === 'text-only')
+            request.mockResolvedValueOnce(
+              new Response('This model does not support image_url content', {
+                status: 400,
+              }),
+            )
+          request.mockResolvedValueOnce(
+            sse(openAi({ content: 'Reviewed' }, 'stop'), '[DONE]'),
+          )
+        }
+        await adapter.run(turn, { ...config, byokProvider }, 'provider-key')
+        expect(viewer.captureViewport).toHaveBeenCalledOnce()
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'visual.capture',
+            capture: expect.objectContaining({
+              step: 'route',
+              byteLength: Buffer.from(samplePng, 'base64').length,
+              dataUrl: `data:image/png;base64,${samplePng}`,
+            }),
+          }),
+        )
+        const messages = (index: number) =>
+          JSON.parse(request.mock.calls[index]![1]!.body as string).messages
+        if (provider === 'anthropic') {
+          expect(messages(1).at(-1)).toMatchObject({
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'call',
+                is_error: false,
+                content: [
+                  { type: 'text', text: expect.stringContaining('.png') },
+                  {
+                    type: 'image',
+                    source: { type: 'base64', media_type: 'image/png', data: samplePng },
+                  },
+                ],
+              },
+            ],
+          })
+        } else {
+          expect(messages(1).slice(-2)).toMatchObject([
+            {
+              role: 'tool',
+              tool_call_id: 'call',
+              content: expect.stringContaining('.png'),
+            },
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: 'Captured Chip Viewer layout viewport for visual inspection.',
+                },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:image/png;base64,${samplePng}` },
+                },
+              ],
+            },
+          ])
+          if (provider === 'text-only') {
+            expect(request).toHaveBeenCalledTimes(3)
+            expect(messages(2)).toEqual(messages(1).slice(0, -1))
+          }
+        }
+      } finally {
+        await rm(path, { recursive: true, force: true })
+      }
+    },
+  )
 })

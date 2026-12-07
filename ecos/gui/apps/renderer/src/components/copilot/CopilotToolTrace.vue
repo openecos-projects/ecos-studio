@@ -1,5 +1,8 @@
 <template>
-  <div v-if="traces.length || actions.length || candidates.length" class="tool-trace">
+  <div
+    v-if="traces.length || actions.length || candidates.length || captures.length"
+    class="tool-trace"
+  >
     <details v-if="traces.length">
       <summary>MCP 调用 · {{ traces.length }}</summary>
       <details v-for="trace in traces" :key="trace.call.id" class="call">
@@ -14,6 +17,29 @@
         <pre>{{ json(trace.call.args) }}</pre>
         <pre v-if="trace.result">{{ json(trace.result.result) }}</pre>
       </details>
+    </details>
+    <details v-for="capture in captures" :key="capture.id" class="capture">
+      <summary>
+        <i class="ri-image-line" aria-hidden="true"></i>
+        版图截图 <span class="badge">{{ capture.step }}</span>
+        <span v-if="capture.width && capture.height" class="badge">
+          {{ capture.width }} × {{ capture.height }}
+        </span>
+      </summary>
+      <p class="capture-path">{{ capture.outputPath }}</p>
+      <img
+        v-if="capture.dataUrl?.startsWith('data:image/png;base64,')"
+        :src="capture.dataUrl"
+        :alt="`${capture.step} 版图截图`"
+        loading="lazy"
+      />
+      <button
+        type="button"
+        :disabled="Boolean(store.visualBusy)"
+        @click="store.openCapture(capture, context)"
+      >
+        在 Chip Viewer 中查看
+      </button>
     </details>
     <div v-if="actions.length" class="actions">
       <button
@@ -72,13 +98,15 @@
 import { computed, ref } from 'vue'
 import type {
   CopilotCandidateCard,
+  CopilotToolTrace,
   CopilotVisualAction,
   CopilotWindowContext,
 } from '@ecos-studio/shared'
-import { useCopilotStore, type CopilotTrace } from '@/stores/copilotStore'
+import { useCopilotStore, type CopilotTurnView } from '@/stores/copilotStore'
 
 const props = defineProps<{
-  traces: CopilotTrace[]
+  traces: CopilotToolTrace[]
+  captures: CopilotTurnView['captures']
   actions: CopilotVisualAction[]
   candidates: CopilotCandidateCard[]
   context: CopilotWindowContext | null
@@ -137,6 +165,19 @@ pre {
 }
 .call [data-ok='false'] {
   color: var(--error-color, #da6565);
+}
+.capture > :not(summary) {
+  margin-top: 6px;
+}
+.capture-path {
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+.capture img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  border-radius: 4px;
 }
 .actions {
   display: flex;

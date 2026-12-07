@@ -9,7 +9,13 @@ import type { CopilotCaller, CopilotService } from '../services/copilot/copilotS
 
 export type CopilotIpcService = Pick<
   CopilotService,
-  'getStatus' | 'saveConfig' | 'clearApiKey' | 'sendMessage' | 'abort'
+  | 'getStatus'
+  | 'saveConfig'
+  | 'clearApiKey'
+  | 'sendMessage'
+  | 'abort'
+  | 'getHistory'
+  | 'clearHistory'
 >
 type Handler = (event: IpcMainInvokeEvent, value?: unknown) => unknown
 
@@ -141,6 +147,18 @@ export function registerCopilotIpc(
   handle: (channel: string, handler: Handler) => void,
   service: CopilotIpcService,
 ): void {
+  handle(channels.copilotGetHistory, (event, value) =>
+    service.getHistory(
+      caller(event),
+      value === undefined ? undefined : text(value, 4096),
+    ),
+  )
+  handle(channels.copilotClearHistory, (event, value) =>
+    service.clearHistory(
+      caller(event),
+      value === undefined ? undefined : text(value, 4096),
+    ),
+  )
   handle(channels.copilotGetStatus, (event) => service.getStatus(caller(event)))
   handle(channels.copilotSaveConfig, (event, value) => {
     caller(event)
