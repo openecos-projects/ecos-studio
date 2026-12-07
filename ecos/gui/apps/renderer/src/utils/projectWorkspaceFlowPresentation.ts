@@ -32,5 +32,5 @@ export function workspaceFlowHint(
     }
   if (states.includes('warning'))
     return { state: 'warning', label: t('projectsCompletedWarnings') }
-  return { state: 'success', label: t('quickStartStatusCompleted') }
+  return { state: 'success', label: t('dashboardCompleted') }
 }

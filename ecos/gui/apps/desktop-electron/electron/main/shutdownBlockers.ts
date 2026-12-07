@@ -102,7 +102,7 @@ export function buildShutdownBlockers(options: {
 export function hasShutdownBlockers(blockers: ShutdownBlockerSummary): boolean {
   return (
     blockers.activeFlows +
-      blockers.finalizations +
+      +blockers.finalizations +
       blockers.pendingCommands +
       blockers.pendingCreations +
       blockers.snapshotFailures >

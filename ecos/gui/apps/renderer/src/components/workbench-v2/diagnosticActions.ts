@@ -3,6 +3,7 @@ import type {
   WorkspaceCheckItem,
   DiagnosticRecord,
 } from '@ecos-studio/shared'
+import type { FailureDiagnosis } from './failureDiagnosis'
 import { extractActionParameters, stepShortLabel } from './diagnosticCopy'
 
 export interface DiagnosticJump {
@@ -111,6 +112,29 @@ export function jumpLabel({ action, step }: DiagnosticJump, label: Label) {
     case 'source_editor':
     case 'location':
       return label('Open source', '打开源文件')
+    case 'agent':
+      return label('Ask Copilot', '交给 Copilot 排查')
   }
   return action.label_fallback || label('Design configuration', '设计配置')
+}
+export function diagnosticPrompt(d: FailureDiagnosis, label: Label) {
+  return [
+    label(
+      'Investigate this flow failure and suggest the next step.',
+      '请排查此流程故障并建议下一步操作。',
+    ),
+    JSON.stringify(
+      {
+        code: d.code ?? null,
+        causeStep: d.causeStep ?? d.step,
+        substage: d.substage ?? null,
+        summary: d.summary,
+        facts: d.facts ?? {},
+        excerpt: d.excerpt.slice(-12),
+        recoveryStartStep: d.recoveryStartStep ?? null,
+      },
+      null,
+      2,
+    ),
+  ].join('\n')
 }

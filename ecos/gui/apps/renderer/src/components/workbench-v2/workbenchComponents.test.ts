@@ -1048,7 +1048,7 @@ it('shows actionable structured context and routes the primary ECC action', asyn
   wrapper.unmount()
 })
 
-it('exposes the fork preview and bundle export independently without Agent actions', async () => {
+it('exposes the fork preview, bundle export and agent handoff independently', async () => {
   const diagnosis = diagnoseFailure({ message: 'Placement failed', step: 'placement' })
   const action = {
     id: 'fork_candidate',
@@ -1065,16 +1065,20 @@ it('exposes the fork preview and bundle export independently without Agent actio
   try {
     await wrapper.get('button.wb-primary').trigger('click')
     expect(wrapper.emitted('jump')?.[0]?.[0]).toMatchObject({ step: 'placement', action })
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Export Bundle')!
-      .trigger('click')
-    expect(wrapper.emitted('bundle')).toHaveLength(1)
-    expect(wrapper.text()).not.toContain('Ask Agent')
+    for (const [label, event] of [
+      ['Export Bundle', 'bundle'],
+      ['Ask Copilot', 'agent'],
+    ] as const) {
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === label)!
+        .trigger('click')
+      expect(wrapper.emitted(event)).toHaveLength(1)
+    }
     await wrapper.setProps({
       diagnosis: { ...diagnosis, confidence: 'confirmed', actions: [] },
     })
-    expect(wrapper.text()).not.toContain('Ask Agent')
+    expect(wrapper.text()).not.toContain('Ask Copilot')
   } finally {
     wrapper.unmount()
   }

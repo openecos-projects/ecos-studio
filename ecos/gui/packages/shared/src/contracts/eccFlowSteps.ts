@@ -1,6 +1,6 @@
 /**
  * Canonical ECC flow step catalog shared by the Electron main process and the
- * renderer.
+ * renderer. Keep this list in ECC flow order.
  */
 export const ECC_FLOW_STEPS = [
   'Synthesis',
@@ -61,13 +61,12 @@ export const ECC_DEFAULT_STEP_TOOLS: Record<EccFlowStep, string> = {
 
 /**
  * The names ECC persists for these stage ids (`ecc/chipcompiler/data/types.py`).
- * ECC renamed its persisted step names in `feat(runtime)!: add step workers` (#380);
- * the stage ids above are the spellings ECOS speaks internally, so every call
- * that names a step to ECC goes through {@link persistedStepName} instead of
- * comparing one spelling.
+ * ECC renamed its persisted step
+ * names in `feat(runtime)!: add step workers` (#380); the stage ids above are
+ * the spellings ECOS speaks internally, so every call that names a step to ECC
+ * goes through {@link persistedStepName} instead of comparing one spelling.
  *
- * The golden contract fixture pinned by unit tests is
- * `packages/shared/src/contracts/fixtures/persisted_step_names.json`.
+ * The contract test checks the mapping against `fixtures/persisted_step_names.json`.
  */
 export const ECC_PERSISTED_STEP_NAMES: Readonly<
   Record<EccFlowStep | 'Floorplan', string>
@@ -94,7 +93,8 @@ export const ECC_PERSISTED_STEP_NAMES: Readonly<
   powerAnalysis: 'power_analysis',
   emir: 'emir',
   Harden: 'harden',
-  // The shared floorplan configuration key (not a flow step).
+  // The shared floorplan configuration key: an RPC candidate target that is
+  // not a flow step.
   Floorplan: 'floorplan',
 }
 
@@ -102,8 +102,7 @@ export const ECC_PERSISTED_STEP_NAMES: Readonly<
  * The step name ECC persists for an RPC-level stage id.
  *
  * Unpinned names (`lec@synthesis`) pass through unchanged: they are already
- * ECC names. Idempotent, so payloads that already carry persisted names are
- * sent byte-identically.
+ * ECC names, so converting an already persisted name leaves it unchanged.
  */
 export function persistedStepName(stage: string): string {
   return ECC_PERSISTED_STEP_NAMES[stage as EccFlowStep | 'Floorplan'] ?? stage
@@ -111,8 +110,7 @@ export function persistedStepName(stage: string): string {
 
 /**
  * Whether a `home/flow.json` step name is *stage* under either spelling
- * (`place` / `placement`): callers may pass legacy stage ids while ledgers
- * record whichever spelling their era used.
+ * (`place` or `placement`).
  */
 export function flowStepNameMatches(name: unknown, stage: string): boolean {
   return typeof name === 'string' && (name === stage || name === persistedStepName(stage))

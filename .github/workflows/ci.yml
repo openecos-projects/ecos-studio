@@ -549,6 +549,11 @@ jobs:
         with:
           workspaces: ecos/chip-viewer
 
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Build chip-viewer-native
         working-directory: ecos/chip-viewer
         run: cargo build --release -p chip-viewer-native
@@ -610,6 +615,11 @@ jobs:
         uses: ./.github/actions/setup-rust-cache
         with:
           workspaces: ecos/chip-viewer
+
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Build chip-viewer-native
         working-directory: ecos/chip-viewer

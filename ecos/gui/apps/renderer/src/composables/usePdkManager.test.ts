@@ -314,6 +314,15 @@ const desktopBridge = {
     reloadSnapshot: async () => undefined,
     onStateChanged: () => () => undefined,
     onSelectionChanged: () => () => undefined,
+    setOverlay: async () => {
+      throw new Error('Unexpected visual IPC request')
+    },
+    visualFocusTarget: async () => {
+      throw new Error('Unexpected visual IPC request')
+    },
+    captureViewport: async () => {
+      throw new Error('Unexpected visual IPC request')
+    },
     replaySettings: async () => ({ enabled: false }),
     isOpen: async () => ({ open: false }),
     open: async () => ({

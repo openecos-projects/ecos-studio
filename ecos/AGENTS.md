@@ -39,10 +39,9 @@ the repository-root `AGENTS.md`.
 
 ## Packaging
 
-- `.github/scripts/build-binaries.sh` builds and stages Chip Viewer and the
-  Sizer runtime before Electron packaging. ECC is deliberately not staged:
-  packages stay slim and acquire the pinned ECC bundle from the registry on
-  first run through the CLI installer.
+- `.github/scripts/build-binaries.sh` builds and stages Chip Viewer before Electron
+  packaging. On first run, the CLI installer acquires the pinned ECC bundle
+  from the registry.
 - Do not edit `gui/apps/desktop-electron/resources/`, `release/`, `dist/`,
   `build/`, or `target/` outputs by hand.
 - For changes to integration scripts, packaged binaries, manifests, or Electron

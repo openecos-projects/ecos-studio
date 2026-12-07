@@ -2,7 +2,9 @@
   "schema_version": "ecos.parameter_semantics_card.v2",
   "knob_id": "place.target_density",
   "tool": {
-    "name": "DREAMPlace"
+    "name": "DREAMPlace",
+    "revision": "ecc.agent.dreamplace_parameter_observer.v3",
+    "source_sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
   },
   "stage": "place",
   "surface": {
@@ -22,9 +24,7 @@
       0.825, 0.85, 0.875, 0.9, 0.925, 0.95
     ]
   },
-  "write_mapping": {
-    "kind": "identity"
-  },
+  "write_mapping": { "kind": "identity" },
   "consumers": [
     {
       "consumer_id": "dreamplace.density_objective",
@@ -39,6 +39,14 @@
   ],
   "runtime_probe_ids": ["dreamplace.density_objective"],
   "source_spans": [
+    {
+      "span_id": "dreamplace.target_density.report",
+      "role": "runtime_report_producer",
+      "file": "ecc/agent/data/parameter_runtime_observer.py",
+      "start": 1,
+      "end": 349,
+      "sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
+    },
     {
       "span_id": "dreamplace.target_density.utilization_floor",
       "role": "native_normalization",
@@ -80,9 +88,7 @@
       "sha256": "sha256:5e9ec94ced38835bb68f2235df1fce3acb1863697c63286670f415ec2f4127a8"
     }
   ],
-  "review": {
-    "status": "source-audited"
-  },
+  "review": { "status": "source-audited" },
   "runtime_semantics": {
     "mechanism": "The actual target density consumed by the density objective may be raised to the native utilization floor, computed as movable node area over core space area plus 0.05. Cell padding inflates movable node area, so the floor moves with the incumbent padding configuration: a request preserved under low padding is rewritten to the floor under higher padding. The runtime density tensor ramps adaptively toward the configured target, so its live value tracks placement progress rather than parameter state. A changed actual value is not a separate parameter state.",
     "source_span_ids": [

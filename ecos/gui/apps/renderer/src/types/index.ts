@@ -9,17 +9,6 @@ import type {
   WorkspaceSummary,
 } from '@ecos-studio/shared'
 
-export interface Thumbnail {
-  id: number
-  label: string
-  description?: string
-  thumbnailUrl?: string
-  imageUrl?: string
-  size?: string
-  dimensions?: string
-  format?: string
-}
-
 export type ProjectStatus = SharedWorkspaceStatus
 export type { DesignTool }
 

@@ -14,6 +14,9 @@ import type {
   ChipViewerResumeFlowEvent,
   ChipViewerSelectionEvent,
   ChipViewerStateEvent,
+  ChipViewerSetOverlayRequest,
+  ChipViewerVisualFocusTargetRequest,
+  ChipViewerCaptureViewportRequest,
   DesktopMenuEventId,
   ProjectManifestMutationRequest,
   ResourceJob,
@@ -428,6 +431,12 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.chipViewerOpen, request),
     isOpen: (request: ChipViewerOpenRequest) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerIsOpen, request),
+    setOverlay: (request: ChipViewerSetOverlayRequest) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerSetOverlay, request),
+    visualFocusTarget: (request: ChipViewerVisualFocusTargetRequest) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerVisualFocusTarget, request),
+    captureViewport: (request: ChipViewerCaptureViewportRequest) =>
+      invokeDesktop(desktopApiIpcChannels.chipViewerCaptureViewport, request),
     focusTarget: (request) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerFocusTarget, request),
     setTheme: (request) =>

@@ -1,7 +1,6 @@
 /**
- * Step-dashboard QoR parsing for persisted step report files
- * (qor_metrics.json / qor_summary.json / qor_hotspots) until a
- * structured-QoR RPC replaces file parsing.
+ * Step-dashboard QoR parsing. The report-file contract (qor_metrics.json /
+ * qor_summary.json / qor_hotspots) is produced by ECC.
  */
 import {
   wirelengthDivisor,

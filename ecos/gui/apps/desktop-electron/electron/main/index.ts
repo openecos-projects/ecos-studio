@@ -1,4 +1,4 @@
-import { app, dialog, BrowserWindow, ipcMain, protocol, safeStorage } from 'electron'
+import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runAfterAppReady } from './appReady'
@@ -458,7 +458,6 @@ function getDesktopServices() {
     () => chipViewerService.dispose(),
   )
 
-
   services = {
     appInfoService,
     environmentDoctorService,
@@ -517,8 +516,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
 
   if (!ipcRegistered) {
     registerIpc(undefined, {
-      getAuthorizedWorkspaceRoot: (windowId) =>
-        projectScopeService?.getRegisteredProjectRoot(windowId),
+      getAuthorizedWorkspaceRoot: (windowId) => projectScopeService?.getRegisteredProjectRoot(windowId),
       appInfoService: desktopServices.appInfoService,
       environmentDoctorService: desktopServices.environmentDoctorService,
       backendWorkspaceService: desktopServices.backendWorkspaceService,

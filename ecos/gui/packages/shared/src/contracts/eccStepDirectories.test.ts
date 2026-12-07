@@ -16,7 +16,6 @@ import {
   resolveEccStepName,
 } from './eccStepDirectories'
 
-// Golden contract fixture pinning the canonical ECC step directory mappings.
 const GOLDEN_PATH = fileURLToPath(
   new URL('./fixtures/step_directories.json', import.meta.url),
 )
@@ -160,8 +159,9 @@ describe('isEccFlowStepName', () => {
 })
 
 describe('resolveEccStepName', () => {
-  // Returns the spelling the ledger persists for per-step file names
-  // (feature/cts.step.json, output/<design>_harden.gds), era-aware.
+  // Mirrors StepDirectoryLayout.step_name in the Python owner: the spelling
+  // the ledger persists for per-step file names (feature/cts.step.json,
+  // output/<design>_harden.gds), era-aware.
   it('returns the name the flow record records, in either spelling', () => {
     expect(
       resolveEccStepName('Harden', [{ name: 'harden', directory: '22_harden_ecc' }]),

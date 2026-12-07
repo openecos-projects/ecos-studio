@@ -16,6 +16,10 @@ import type {
   EccLayoutEditSaveRequest,
   EccLayoutEditSaveResult,
   EccRuntimeEvent,
+  EccCandidateCapabilitiesRequest,
+  EccCandidateCapabilitiesResult,
+  EccCandidateResumeRequest,
+  EccCandidateRerunRequest,
   EccRuntimeOperation,
   EccRuntimeOperationRequest,
   EccRuntimeStartFlowRequest,
@@ -532,6 +536,30 @@ export class EccRpcRuntimeService {
     return operation
   }
 
+  async candidateCapabilities(
+    request: EccCandidateCapabilitiesRequest,
+  ): Promise<EccCandidateCapabilitiesResult> {
+    return this.runtimeForHandle(request.workspaceHandle).candidateCapabilities(request)
+  }
+
+  async candidateRerun(request: EccCandidateRerunRequest): Promise<EccRuntimeOperation> {
+    const runtime = this.runtimeForHandle(request.workspaceHandle)
+    const operation = await runtime.candidateRerun(request)
+    runtime.trackOperationSnapshot(operation)
+    this.projection.refresh()
+    return operation
+  }
+
+  async candidateResume(
+    request: EccCandidateResumeRequest,
+  ): Promise<EccRuntimeOperation> {
+    const runtime = this.runtimeForHandle(request.workspaceHandle)
+    const operation = await runtime.candidateResume(request)
+    runtime.trackOperationSnapshot(operation)
+    this.projection.refresh()
+    return operation
+  }
+
   operationStatus(request: EccRuntimeOperationRequest): Promise<EccRuntimeOperation> {
     return this.runtimeForHandle(request.workspaceHandle).operationStatus(request)
   }
@@ -540,7 +568,8 @@ export class EccRpcRuntimeService {
     request: EccRuntimeOperationRequest,
   ): Promise<EccRuntimeOperation> {
     const runtime = this.runtimeForHandle(request.workspaceHandle)
-    return await runtime.waitForOperation(request)
+    const operation = await runtime.waitForOperation(request)
+    return operation
   }
 
   async operationLog(

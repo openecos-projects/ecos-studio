@@ -3,8 +3,8 @@
 This guide explains how to use ECOS Studio to implement a chip from RTL to GDS.
 It covers managing resources and PDKs, creating projects and workspaces,
 running and inspecting the RTL-to-GDS flow from the GUI or terminal, using the
-Chip Viewer, and working with the experimental frontend (RTL verification)
-environment.
+Chip Viewer, and working with the experimental frontend
+(RTL verification) environment.
 
 ## Table of Contents
 
@@ -55,6 +55,7 @@ environment.
   - [Analysis Tabs](#analysis-tabs)
   - [Macro Placement Editing](#macro-placement-editing)
   - [Keyboard Shortcuts](#keyboard-shortcuts)
+- [ECC MCP (External Coding Agents)](#ecc-mcp-external-coding-agents)
 - [Frontend Design (Experimental)](#frontend-design-experimental)
   - [Frontend Landing Page](#frontend-landing-page)
   - [Frontend Workspace Wizard](#frontend-workspace-wizard)
@@ -125,7 +126,8 @@ The footer shows environment readiness and the host CLI installation status.
   lower buttons for **Environment Doctor**, **Keyboard Shortcuts**, and
   **Local Storage & Cleanup**.
 - **Top bar** — use the menus, the search icon for the **Command Palette**,
-  background tasks, notifications, and **Appearance**.
+  the **EDA Copilot** button where available, background tasks, notifications,
+  and **Appearance**.
 - **Help → User Guide** opens this guide alongside your work. Drag the guide's
   right edge to resize it. Studio remembers the width.
 - **Status bar** — view the version, open active jobs or a parameter sweep
@@ -980,6 +982,10 @@ the viewport as a PNG.
 
 ---
 
+## ECC MCP (External Coding Agents)
+
+Open **Resource Manager → ECC MCP** to check whether Studio found an ECC CLI with headless MCP support. Choose your coding client and copy the configuration shown in the card into that client’s MCP settings. The client starts the installed ECC CLI with `ecc mcp` and communicates with it over standard input and output.
+
 ## Frontend Design (Experimental)
 
 The frontend environment has two design profiles: **General RTL** for source
@@ -1278,12 +1284,11 @@ Closing Studio leaves detached backend ECC flows running. Reopen their
 workspace to observe the current state, or use `ecc status` in a terminal.
 Use **Cancel Flow** to stop a backend run explicitly.
 
-Workspace creation and pending saves have their own close handling. When
-**Work is still in progress** appears, choose **Wait and Close Safely** or
-**Cancel**. The close-status indicator lets you view background tasks, **Keep
-App Open**, or review **Force Quit…**. Force quitting can leave unfinished
-creation or local state requiring recovery. Frontend runs do not inherit the
-detached backend flow lifecycle.
+Workspace creation and pending saves have their own close
+handling. When **Work is still in progress** appears, choose **Wait and Close
+Safely** or **Cancel**. The close-status indicator lets you view background
+tasks, **Keep App Open**, or review **Force Quit…**. Force quitting can leave
+unfinished creation or local state requiring recovery. Frontend runs do not inherit the detached backend flow lifecycle.
 
 ### Terminal Panel
 

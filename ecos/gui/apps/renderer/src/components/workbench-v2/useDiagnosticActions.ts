@@ -4,10 +4,11 @@ import {
   type RemediationAction,
   type WorkspaceDiagnosticInput,
 } from '@ecos-studio/shared'
+import { useAskCopilot } from '@/composables/useAskCopilot'
 import { getDesktopApi } from '@/platform/desktop'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useWorkbenchI18n } from './workbenchV2I18n'
-import type { DiagnosticJump } from './diagnosticActions'
+import { diagnosticPrompt, type DiagnosticJump } from './diagnosticActions'
 import type { FailureDiagnosis } from './failureDiagnosis'
 
 export function useDiagnosticActions(options: {
@@ -28,6 +29,7 @@ export function useDiagnosticActions(options: {
 }) {
   const { label } = useWorkbenchI18n()
   const { showToast } = useWorkspace()
+  const { askCopilot } = useAskCopilot()
   const repair = shallowRef<RemediationAction>()
   const configKey = ref<string>()
   const context = computed((): WorkspaceDiagnosticInput | undefined =>
@@ -47,6 +49,15 @@ export function useDiagnosticActions(options: {
     },
     { flush: 'sync' },
   )
+  function ask() {
+    const d = options.diagnosis.value
+    if (d)
+      askCopilot({
+        prompt: diagnosticPrompt(d, label),
+        workspacePath: options.workspace.value,
+        step: d.causeStep ?? d.step ?? undefined,
+      })
+  }
   function requireContext() {
     if (!context.value)
       options.report(label('Project workspace unavailable.', '项目工作区不可用。'))
@@ -81,7 +92,7 @@ export function useDiagnosticActions(options: {
                 params: { step: action.rerun_from_step ?? step, ...action.params },
               }
             : action
-    } else if (target === 'agent') return
+    } else if (target === 'agent') ask()
     else if (action.id === 'create_new_workspace') options.createWorkspace()
     else if (target === 'resource_manager') options.resources()
     else if (action.id === 'run_doctor') options.doctor()
@@ -126,5 +137,5 @@ export function useDiagnosticActions(options: {
       else options.design()
     } else options.design()
   }
-  return { context, repair, configKey, bundle, jump }
+  return { context, repair, configKey, ask, bundle, jump }
 }

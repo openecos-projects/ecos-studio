@@ -113,12 +113,15 @@ describe('development wrappers', () => {
       launchOrder.push('spawn')
       return chipViewerChild
     })
-    const chipDefPath = '/project/Floorplan_ecc/output/gcd_Floorplan.def.gz'
-    const chipDbPath = '/project/Floorplan_ecc/output/gcd_Floorplan_db'
-    const chipGdsPath = '/project/Floorplan_ecc/output/gcd_Floorplan.gds'
-    const chipImagePath = '/project/Floorplan_ecc/output/gcd_Floorplan.png'
-    const chipManifestPath = '/project/Floorplan_ecc/output/geometry/geometry.manifest'
-    const chipGeometryEpochDir = '/project/Floorplan_ecc/output/geometry/epochs/1'
+    const projectPath = join(repoRoot, 'project')
+    const stepDirectory = join(projectPath, 'Floorplan_ecc')
+    const outputDirectory = join(stepDirectory, 'output')
+    const chipDefPath = join(outputDirectory, 'gcd_Floorplan.def.gz')
+    const chipDbPath = join(outputDirectory, 'gcd_Floorplan_db')
+    const chipGdsPath = join(outputDirectory, 'gcd_Floorplan.gds')
+    const chipImagePath = join(outputDirectory, 'gcd_Floorplan.png')
+    const chipManifestPath = join(outputDirectory, 'geometry', 'geometry.manifest')
+    const chipGeometryEpochDir = join(outputDirectory, 'geometry', 'epochs', '1')
     const chipGeometryFiles = [
       `${chipGeometryEpochDir}/geometry.meta.bin`,
       `${chipGeometryEpochDir}/geometry.shapes.bin`,
@@ -189,7 +192,7 @@ describe('development wrappers', () => {
     })
 
     const opening = chipService.open({
-      projectPath: '/project',
+      projectPath,
       step: 'Floorplan',
     })
 
@@ -200,7 +203,13 @@ describe('development wrappers', () => {
     expect(chipSpawnProcess).not.toHaveBeenCalled()
 
     finishBuild?.()
-    await opening
+    const result = await opening
+    const ipcDirectory = join(
+      stepDirectory,
+      '.chip-viewer',
+      'visual-ipc',
+      result.ipcSessionId!,
+    )
 
     expect(launchOrder).toEqual(['build', 'spawn'])
     expect(chipSpawnProcess).toHaveBeenCalledWith(
@@ -210,6 +219,12 @@ describe('development wrappers', () => {
         chipManifestPath,
         '--mode',
         'view',
+        '--ipc-command-dir',
+        join(ipcDirectory, 'commands'),
+        '--ipc-result-dir',
+        join(ipcDirectory, 'results'),
+        '--capture-dir',
+        result.captureDirectory,
         '--ipc-port',
         '12345',
         '--theme',

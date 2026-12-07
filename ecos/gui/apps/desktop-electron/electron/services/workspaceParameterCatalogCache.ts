@@ -6,9 +6,10 @@ import {
 /**
  * In-memory cache of the latest `workspace_spec.describe` discovery document
  * seen by the main process. Feeding points are the IPC handlers that already
- * call `describeWorkspaceSpec` (workspace creation model). Consumers read the
- * cache synchronously; when the cache is cold or the catalog carries no
- * `knob_id` fields (old ECC), callers fall back to their built-in tables.
+ * call `describeWorkspaceSpec` (workspace creation model). Consumers read
+ * the cache synchronously. When the cache is cold or the
+ * catalog carries no `knob_id` fields (old ECC), consumers fall back to
+ * their built-in tables.
  */
 let cachedDiscovery: Record<string, unknown> | null = null
 

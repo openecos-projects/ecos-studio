@@ -653,7 +653,7 @@ export {
   type FrontendDesignKind,
 } from './utils/frontendDesign'
 
-export type * from './contracts/chipViewerIpc.ts'
+export type * from './contracts/chipViewerVisualIpc.ts'
 
 export * from './contracts/studioMeta.ts'
 export type * from './contracts/studioStorage.ts'
@@ -702,3 +702,4 @@ export {
   type FrontendReviewSettings,
   type FrontendReviewUpdate,
 } from './types/frontendReview.ts'
+export type * from './contracts/chipViewerIpc.ts'

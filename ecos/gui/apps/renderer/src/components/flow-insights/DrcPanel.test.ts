@@ -4,9 +4,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import DrcPanel from './DrcPanel.vue'
 
-const { focusTarget } = vi.hoisted(() => ({
+const { focusTarget, askCopilot } = vi.hoisted(() => ({
   focusTarget: vi.fn(),
+  askCopilot: vi.fn(),
 }))
+vi.mock('@/composables/useAskCopilot', () => ({ useAskCopilot: () => ({ askCopilot }) }))
 vi.mock('@/platform/desktop', () => ({
   getOptionalDesktopApi: () => ({ chipViewer: { focusTarget } }),
 }))
@@ -41,7 +43,17 @@ it('cross-probes a DRC rule from its committed layout and reports unavailable da
     expect.objectContaining({ name: 'MetalSpacing', layer: 'met1' }),
   )
   expect(wrapper.find('.drc-type-list .is-active').exists()).toBe(false)
-  expect(wrapper.find('[aria-label="Ask Agent"]').exists()).toBe(false)
+  await wrapper.get('[aria-label="Ask Copilot"]').trigger('click')
+  expect(askCopilot).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      step: 'drc',
+      title: 'MetalSpacing',
+      workspacePath: '/work/demo',
+      prompt: expect.stringContaining(
+        'Rule: MetalSpacing\nViolations for rule: 2\nTotal violations: 2\nTop layer: met1',
+      ),
+    }),
+  )
   focusTarget.mockRejectedValueOnce(new Error('No saved layout data'))
   await button.trigger('click')
   await flushPromises()

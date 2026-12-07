@@ -310,7 +310,7 @@ function clearFilelist() {
 }
 
 /**
- * Classify a manually entered source path (Quick Start project dialog):
+ * Classify a manually entered source path.
  * filelist-like paths become the filelist selection, HDL paths join the
  * Verilog list. Complete-looking paths classify on input so programmatic
  * drivers do not need to click Add Source; the explicit apply also reports

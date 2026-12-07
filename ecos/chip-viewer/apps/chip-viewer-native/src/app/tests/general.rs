@@ -1007,6 +1007,7 @@ fn viewer_installs_analysis_after_geometry_loads() {
         None,
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::EguiOnly,
+        None,
     );
     let deadline = Instant::now() + Duration::from_secs(5);
     while matches!(app.state, ViewerState::Loading(_)) {

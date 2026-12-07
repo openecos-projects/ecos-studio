@@ -1,10 +1,9 @@
 <template>
   <div class="workspace-workbench">
-    <Splitter
-      v-if="hasRightLogSlot"
-      class="workspace-workbench-splitter"
-      :gutter-size="7"
-    >
+    <div v-if="fullWidth" class="workspace-workbench-left workspace-workbench-full">
+      <slot name="left" />
+    </div>
+    <Splitter v-else class="workspace-workbench-splitter" :gutter-size="7">
       <SplitterPanel :size="75" :min-size="33" class="workspace-workbench-left">
         <slot name="left" />
       </SplitterPanel>
@@ -28,14 +27,11 @@
         />
       </SplitterPanel>
     </Splitter>
-    <div v-else class="workspace-workbench-left workspace-workbench-full">
-      <slot name="left" />
-    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import Splitter from 'primevue/splitter'
 import SplitterPanel from 'primevue/splitterpanel'
 import FlowRunControl from './FlowRunControl.vue'
@@ -55,18 +51,10 @@ const props = withDefaults(
     loading?: boolean
     logRerunAffectedSteps?: readonly string[]
     nodes: FlowStatusNode[]
+    fullWidth?: boolean
   }>(),
   { loading: false },
 )
-
-const slots = defineSlots<{
-  left(): unknown
-  'right-log'?: (props: {
-    selectedNode: FlowStatusNode | null
-    selectedNodePinned: boolean
-  }) => unknown
-}>()
-const hasRightLogSlot = computed(() => Boolean(slots['right-log']))
 
 const selectedFlowNode = ref<FlowStatusNode | null>(findInitialNode(props.nodes))
 const selectedLogNode = ref<FlowStatusNode | null>(selectedFlowNode.value)
@@ -120,6 +108,14 @@ function findInitialNode(nodes: readonly FlowStatusNode[]): FlowStatusNode | nul
   const id = initialSelectedNodeId(nodes)
   return nodes.find((node) => node.id === id) ?? null
 }
+
+defineSlots<{
+  left(): unknown
+  'right-log'(props: {
+    selectedNode: FlowStatusNode | null
+    selectedNodePinned: boolean
+  }): unknown
+}>()
 </script>
 
 <style scoped>
@@ -128,11 +124,6 @@ function findInitialNode(nodes: readonly FlowStatusNode[]): FlowStatusNode | nul
   height: 100%;
   min-height: 0;
   min-width: 0;
-  width: 100%;
-}
-
-.workspace-workbench-full {
-  flex: 1 1 auto;
   width: 100%;
 }
 
@@ -213,5 +204,9 @@ function findInitialNode(nodes: readonly FlowStatusNode[]): FlowStatusNode | nul
   flex: 0 0 auto;
   position: relative;
   z-index: 1;
+}
+
+.workspace-workbench-full {
+  flex: 1;
 }
 </style>
