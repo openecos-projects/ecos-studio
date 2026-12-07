@@ -2350,7 +2350,8 @@ export function rtlImportArgs(
   const verilog = (selection.verilog ?? []).filter(
     (path) => typeof path === 'string' && path.trim(),
   )
-  const sources = Number(feHandoff !== null) + Number(filelist !== null) + Number(verilog.length > 0)
+  const sources =
+    Number(feHandoff !== null) + Number(filelist !== null) + Number(verilog.length > 0)
   if (sources > 1) {
     throw new Error(
       'RTL import accepts a filelist, Verilog files or an ECC-FE handoff, not several.',

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 
 PLACE_SOURCE_PATHS = {
-    "dreamplace.config": "ecc/chipcompiler/tools/ecc_dreamplace/configs/dreamplace_ecc.json",
+    "dreamplace.config": "ecc/chipcompiler/tools/ecc_dreamplace/configs/defaults/dreamplace_ecc.json",
     "dreamplace.overrides": "ecc/chipcompiler/tools/ecc_dreamplace/parameter_overrides.py",
     "ecos.params": "ecc/chipcompiler/cli/project/params.py",
     "dreamplace.runner": "ecc/chipcompiler/tools/ecc_dreamplace/runner.py",
@@ -244,6 +244,32 @@ PLACE_PARAMETER_SEMANTICS = {
     "timing_surrogate_mode": ("The cell timing-evaluation mode.", "It selects automatic, mixed, LUT-only, or surrogate-only timing evaluation."),
     "timing_topology_enable_overflow_threshold": ("The overflow threshold for timing-topology updates.", "It activates topology updates when density overflow falls below the configured value."),
     "timing_topology_refresh_interval": ("The timing-topology refresh interval.", "It sets the number of global-placement steps between full topology refreshes."),
+    "buffering_candidate_strategy": ("The candidate-buffering update strategy.", "It selects the continuous candidate lane or the discrete net-gradient candidate lane; the discrete lane requires `buffering_mode=candidate`."),
+    "buffering_candidate_drive_type_mode": ("The candidate-buffering buffer-type selection.", "It selects a single fixed buffer master or a typed four-strength drive table for discrete candidate buffering."),
+    "buffering_candidate_drive_strength_table": ("The external four-buffer drive-strength table.", "It names the buffer masters consumed by typed discrete candidate buffering and is required when `buffering_candidate_drive_type_mode` is `four_strength_table`."),
+    "diff_buffering_rounds": ("The standalone diff-buffering step count.", "It bounds the continuous buffering phase of the diff buffering flow to an integer number of steps in [1, 1000]."),
+    "diff_buffering_selection_fraction": ("The diff-buffering candidate selection fraction.", "It sets the fraction of eligible nets buffered in each discrete buffering batch; the value must lie in (0, 1]."),
+    "diff_buffering_coefficients": ("The diff-buffering timing coefficients.", "It weights WNS, TNS, slew, and capacitance in the timing objective of the standalone buffering phase."),
+    "diff_optimization_mode": ("The diff-optimization flow mode.", "It selects the sizing, buffering, or joint lane and restricts which actions the ordered flow list may contain."),
+    "diff_optimization_flows": ("The ordered diff-optimization flow list.", "Each entry names an action, its step count, and its WNS, TNS, slew, and capacitance coefficients; an unset value selects the mode defaults."),
+    "diff_sizing_optimization_flows": ("The ordered standalone sizing-phase list.", "Each entry names an action, its round count, its timing coefficients, and its selection percentage in (0, 100]; null selects a single quad phase."),
+    "diff_sizing_terminal_gr_sta_enabled": ("The terminal global-route STA switch for standalone sizing.", "It must normalize to 0 or 1; when enabled the sizing phase judges its terminal state with global-route parasitics instead of placement-only timing."),
+    "diff_sizing_timing_rc_mode": ("The standalone-sizing timing RC source.", "It selects placement parasitics or the frozen global-route snapshot as the RC basis for terminal timing checks."),
+    "inflation_density_weight_scale": ("The post-inflation density-weight restart scale.", "It scales the Xplace-style gradient-ratio density-weight restart; 1.0 uses the normalized gradient ratio directly and 0.1 reproduces the historical DreamPlace post-restart factor."),
+    "inflation_filler_consumption_mode": ("The routability-inflation filler consumption mode.", "It selects whether inflation subtracts its area from filler first, shrinks filler and non-filler whitespace proportionally, or only raises the target-density limit."),
+    "joint_alternating_outer_rounds": ("The outer round count of the discrete alternating profile.", "It bounds how many times the alternating controller repeats its sizing and buffering blocks."),
+    "joint_alternating_sizing_rounds": ("The discrete sizing rounds per alternating block.", "It sets how many sizing rounds run before each candidate buffering round."),
+    "joint_alternating_sizing_shared_budget_percent": ("The shared sizing budget percentage of the alternating profile.", "It scales the budget each sizing round may consume from the shared sizing allowance."),
+    "joint_alternating_buffering_rounds": ("The candidate buffering rounds per alternating block.", "It sets how many candidate buffering rounds run after each sizing block."),
+    "joint_alternating_buffering_selection_fraction": ("The alternating-buffering candidate selection fraction.", "It sets the fraction of eligible nets selected by each candidate buffering round."),
+    "joint_alternating_buffer_commit_policy": ("The alternating-profile physical buffer commit policy.", "It controls when buffered netlist changes are written back to the physical design during alternating rounds."),
+    "l_shape_weight_max_multiplier": ("The adaptive L-shape weight cap multiplier.", "It bounds the adaptive L-shape routability weight to a multiple of the first calibrated weight in each calibration epoch; 0 disables the relative cap."),
+    "timing_action_gradient_mode": ("The discrete sizing gradient mode.", "It selects the LUT-action gradient path for discrete sizing; the off value keeps the legacy path."),
+    "timing_action_score_objective": ("The LUT action-score objective.", "It selects the differentiated local action score: the full weighted loss, or a single TNS or WNS timing metric."),
+    "timing_grad_balance_reset_on_restart": ("The timing-gradient balance restart switch.", "It controls whether the timing-gradient balance weight is reset and reinitialized after each inflation or global-placement restart; 0 preserves the current weight."),
+    "timing_metric_scope": ("The max timing-check scope behind placement WNS and TNS.", "It selects setup checks only or setup plus recovery checks in the reported timing metrics."),
+    "timing_propagation_device": ("The timing-propagation device.", "It selects the device running timing propagation: inherit the placement device or use an explicit CPU or CUDA device."),
+    "timing_sizing_action": ("The sizing-window action family.", "It selects up, down, or quad size and VT actions for placement sizing windows and diff-opt sizing; explicit diff-sizing phase masks take precedence."),
 }
 
 

@@ -171,6 +171,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Checkout ECC Submodule
+        # The knowledge generator reads and hashes ecc sources, including files
+        # under the nested ecc-tools and ecc-dreamplace checkouts in thirdparty.
+        # Two levels are enough: no hashed path lives deeper than those repos.
+        run: |
+          git -C "${{ github.workspace }}" submodule update --init ecc
+          git -C "${{ github.workspace }}/ecc" submodule update --init
+
       - name: Set Up Python
         uses: actions/setup-python@v5
         with:

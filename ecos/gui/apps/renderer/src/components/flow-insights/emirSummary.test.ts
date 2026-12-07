@@ -5,7 +5,8 @@ import { parseEmirChecklist } from './emirSummary'
 const TECHNOLOGY = {
   id: 'quality.emir.technology',
   state: 'warning',
-  summary: 'EMIR uses the packaged placeholder technology file; its IR/EM numbers are not foundry signoff data.',
+  summary:
+    'EMIR uses the packaged placeholder technology file; its IR/EM numbers are not foundry signoff data.',
 }
 
 const SUPPLY = {

@@ -41,7 +41,10 @@ export function parseEmirChecklist(findings: unknown): EmirSummaryModel | null {
   const supplyCoverage = findItem(findings, EMIR_ITEM_IDS.supplyCoverage)
   if (!technology && !supplyCoverage) return null
   return {
-    technology: technology ?? { state: 'unknown', summary: 'EMIR technology data is unknown.' },
+    technology: technology ?? {
+      state: 'unknown',
+      summary: 'EMIR technology data is unknown.',
+    },
     supplyCoverage: supplyCoverage ?? {
       state: 'unknown',
       summary: 'EMIR supply coverage is unknown.',

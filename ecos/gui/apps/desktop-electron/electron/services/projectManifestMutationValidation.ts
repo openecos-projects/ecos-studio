@@ -102,7 +102,10 @@ function validateProjectManifestRtlImport(value: unknown): void {
   if (value === undefined || value === null) return
   const rtlImport = requireRecord(value, 'Project manifest create rtlImport')
   requireOptionalString(rtlImport.filelist, 'Project manifest create rtlImport filelist')
-  requireOptionalString(rtlImport.feHandoff, 'Project manifest create rtlImport feHandoff')
+  requireOptionalString(
+    rtlImport.feHandoff,
+    'Project manifest create rtlImport feHandoff',
+  )
   if (
     rtlImport.verilog !== undefined &&
     rtlImport.verilog !== null &&
@@ -125,7 +128,9 @@ function validateProjectManifestRtlImport(value: unknown): void {
     )
   }
   if (!sources) {
-    throw new Error('Project manifest create rtlImport must set filelist, verilog or feHandoff')
+    throw new Error(
+      'Project manifest create rtlImport must set filelist, verilog or feHandoff',
+    )
   }
 }
 

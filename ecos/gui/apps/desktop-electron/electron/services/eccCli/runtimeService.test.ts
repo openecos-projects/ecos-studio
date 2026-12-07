@@ -564,7 +564,9 @@ describe('ECC CLI RTL import planning', () => {
   })
 
   it('imports an ECC-FE handoff through --from-fe', () => {
-    expect(rtlImportArgs('/projects/demo', { feHandoff: '/inputs/handoff.json' })).toEqual([
+    expect(
+      rtlImportArgs('/projects/demo', { feHandoff: '/inputs/handoff.json' }),
+    ).toEqual([
       'rtl',
       'import',
       '--project',

@@ -60,18 +60,26 @@ describe('RTL workspace navigation', () => {
     const links = wrapper.findAllComponents({ name: 'RouterLink' })
     expect(wrapper.text()).not.toContain('Project')
     expect(wrapper.text()).toContain('Dashboard')
-    expect(wrapper.findAll('a')).toHaveLength(8)
+    expect(wrapper.findAll('a')).toHaveLength(9)
     expect(links.map((link) => link.props('to'))).toEqual([
       { path: '/workspace/home', query: state.route.query },
-      ...['resources', 'db-trends', 'drc', 'timing', 'power', 'lvs', 'antenna'].map(
-        (insight) => ({
-          path: '/workspace/home',
-          query: { ...state.route.query, insight },
-        }),
-      ),
+      ...[
+        'emir',
+        'resources',
+        'db-trends',
+        'drc',
+        'timing',
+        'power',
+        'lvs',
+        'antenna',
+      ].map((insight) => ({
+        path: '/workspace/home',
+        query: { ...state.route.query, insight },
+      })),
     ])
     expect(links.map((link) => link.text())).toEqual([
       'Dashboard',
+      'Power Integrity',
       'Step Trends',
       'DB Trends',
       'DRC',

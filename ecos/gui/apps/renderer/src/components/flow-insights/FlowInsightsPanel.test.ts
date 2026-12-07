@@ -48,9 +48,9 @@ describe('FlowInsightsPanel', () => {
       },
     })
 
-    expect(wrapper.findAll('.data-snapshot-tile')).toHaveLength(7)
+    expect(wrapper.findAll('.data-snapshot-tile')).toHaveLength(8)
     expect(wrapper.findAll('.data-snapshot-cell')).toHaveLength(9)
-    expect(wrapper.findAll('.data-snapshot-cell.is-empty')).toHaveLength(2)
+    expect(wrapper.findAll('.data-snapshot-cell.is-empty')).toHaveLength(1)
     expect(wrapper.text()).toContain('Step Trends')
     expect(wrapper.text()).toContain('LVS')
     expect(wrapper.text()).toContain('Antenna')

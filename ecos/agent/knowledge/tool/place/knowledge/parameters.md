@@ -61,6 +61,48 @@
 
 **Role:** It selects a predefined joint schedule and validates its required parameter combination.
 
+<a id="parameter.dreamplace.joint_alternating_outer_rounds"></a>
+## parameter.dreamplace.joint_alternating_outer_rounds
+
+**Meaning:** The outer round count of the discrete alternating profile.
+
+**Role:** It bounds how many times the alternating controller repeats its sizing and buffering blocks.
+
+<a id="parameter.dreamplace.joint_alternating_sizing_rounds"></a>
+## parameter.dreamplace.joint_alternating_sizing_rounds
+
+**Meaning:** The discrete sizing rounds per alternating block.
+
+**Role:** It sets how many sizing rounds run before each candidate buffering round.
+
+<a id="parameter.dreamplace.joint_alternating_sizing_shared_budget_percent"></a>
+## parameter.dreamplace.joint_alternating_sizing_shared_budget_percent
+
+**Meaning:** The shared sizing budget percentage of the alternating profile.
+
+**Role:** It scales the budget each sizing round may consume from the shared sizing allowance.
+
+<a id="parameter.dreamplace.joint_alternating_buffering_rounds"></a>
+## parameter.dreamplace.joint_alternating_buffering_rounds
+
+**Meaning:** The candidate buffering rounds per alternating block.
+
+**Role:** It sets how many candidate buffering rounds run after each sizing block.
+
+<a id="parameter.dreamplace.joint_alternating_buffering_selection_fraction"></a>
+## parameter.dreamplace.joint_alternating_buffering_selection_fraction
+
+**Meaning:** The alternating-buffering candidate selection fraction.
+
+**Role:** It sets the fraction of eligible nets selected by each candidate buffering round.
+
+<a id="parameter.dreamplace.joint_alternating_buffer_commit_policy"></a>
+## parameter.dreamplace.joint_alternating_buffer_commit_policy
+
+**Meaning:** The alternating-profile physical buffer commit policy.
+
+**Role:** It controls when buffered netlist changes are written back to the physical design during alternating rounds.
+
 <a id="parameter.dreamplace.buffering_fixed_buffer_master"></a>
 ## parameter.dreamplace.buffering_fixed_buffer_master
 
@@ -817,12 +859,54 @@
 
 **Role:** It bounds continuous sizing before discrete refinement; zero disables the continuous phase.
 
+<a id="parameter.dreamplace.diff_sizing_terminal_gr_sta_enabled"></a>
+## parameter.dreamplace.diff_sizing_terminal_gr_sta_enabled
+
+**Meaning:** The terminal global-route STA switch for standalone sizing.
+
+**Role:** It must normalize to 0 or 1; when enabled the sizing phase judges its terminal state with global-route parasitics instead of placement-only timing.
+
 <a id="parameter.dreamplace.diff_sizing_coefficients"></a>
 ## parameter.dreamplace.diff_sizing_coefficients
 
 **Meaning:** The differential-sizing WNS, TNS, capacitance, and slew coefficients.
 
 **Role:** It weights the continuous sizing objective in the standalone diff-sizing profile.
+
+<a id="parameter.dreamplace.diff_sizing_timing_rc_mode"></a>
+## parameter.dreamplace.diff_sizing_timing_rc_mode
+
+**Meaning:** The standalone-sizing timing RC source.
+
+**Role:** It selects placement parasitics or the frozen global-route snapshot as the RC basis for terminal timing checks.
+
+<a id="parameter.dreamplace.diff_sizing_optimization_flows"></a>
+## parameter.dreamplace.diff_sizing_optimization_flows
+
+**Meaning:** The ordered standalone sizing-phase list.
+
+**Role:** Each entry names an action, its round count, its timing coefficients, and its selection percentage in (0, 100]; null selects a single quad phase.
+
+<a id="parameter.dreamplace.diff_buffering_rounds"></a>
+## parameter.dreamplace.diff_buffering_rounds
+
+**Meaning:** The standalone diff-buffering step count.
+
+**Role:** It bounds the continuous buffering phase of the diff buffering flow to an integer number of steps in [1, 1000].
+
+<a id="parameter.dreamplace.diff_buffering_selection_fraction"></a>
+## parameter.dreamplace.diff_buffering_selection_fraction
+
+**Meaning:** The diff-buffering candidate selection fraction.
+
+**Role:** It sets the fraction of eligible nets buffered in each discrete buffering batch; the value must lie in (0, 1].
+
+<a id="parameter.dreamplace.diff_buffering_coefficients"></a>
+## parameter.dreamplace.diff_buffering_coefficients
+
+**Meaning:** The diff-buffering timing coefficients.
+
+**Role:** It weights WNS, TNS, slew, and capacitance in the timing objective of the standalone buffering phase.
 
 <a id="parameter.dreamplace.timing_placement_carrier"></a>
 ## parameter.dreamplace.timing_placement_carrier
@@ -929,6 +1013,27 @@
 
 **Role:** It selects automatic, mixed, LUT-only, or surrogate-only timing evaluation.
 
+<a id="parameter.dreamplace.timing_action_gradient_mode"></a>
+## parameter.dreamplace.timing_action_gradient_mode
+
+**Meaning:** The discrete sizing gradient mode.
+
+**Role:** It selects the LUT-action gradient path for discrete sizing; the off value keeps the legacy path.
+
+<a id="parameter.dreamplace.timing_sizing_action"></a>
+## parameter.dreamplace.timing_sizing_action
+
+**Meaning:** The sizing-window action family.
+
+**Role:** It selects up, down, or quad size and VT actions for placement sizing windows and diff-opt sizing; explicit diff-sizing phase masks take precedence.
+
+<a id="parameter.dreamplace.timing_action_score_objective"></a>
+## parameter.dreamplace.timing_action_score_objective
+
+**Meaning:** The LUT action-score objective.
+
+**Role:** It selects the differentiated local action score: the full weighted loss, or a single TNS or WNS timing metric.
+
 <a id="parameter.dreamplace.timing_topology_refresh_interval"></a>
 ## parameter.dreamplace.timing_topology_refresh_interval
 
@@ -964,12 +1069,47 @@
 
 **Role:** It controls how closely smooth aggregation approaches hard maxima and minima.
 
+<a id="parameter.dreamplace.timing_metric_scope"></a>
+## parameter.dreamplace.timing_metric_scope
+
+**Meaning:** The max timing-check scope behind placement WNS and TNS.
+
+**Role:** It selects setup checks only or setup plus recovery checks in the reported timing metrics.
+
+<a id="parameter.dreamplace.timing_propagation_device"></a>
+## parameter.dreamplace.timing_propagation_device
+
+**Meaning:** The timing-propagation device.
+
+**Role:** It selects the device running timing propagation: inherit the placement device or use an explicit CPU or CUDA device.
+
 <a id="parameter.dreamplace.timing_grad_balance_target_ratio"></a>
 ## parameter.dreamplace.timing_grad_balance_target_ratio
 
 **Meaning:** The target timing-to-wirelength gradient balance.
 
 **Role:** It balances weighted timing and wirelength gradient norms; zero disables automatic balancing.
+
+<a id="parameter.dreamplace.timing_grad_balance_reset_on_restart"></a>
+## parameter.dreamplace.timing_grad_balance_reset_on_restart
+
+**Meaning:** The timing-gradient balance restart switch.
+
+**Role:** It controls whether the timing-gradient balance weight is reset and reinitialized after each inflation or global-placement restart; 0 preserves the current weight.
+
+<a id="parameter.dreamplace.diff_optimization_mode"></a>
+## parameter.dreamplace.diff_optimization_mode
+
+**Meaning:** The diff-optimization flow mode.
+
+**Role:** It selects the sizing, buffering, or joint lane and restricts which actions the ordered flow list may contain.
+
+<a id="parameter.dreamplace.diff_optimization_flows"></a>
+## parameter.dreamplace.diff_optimization_flows
+
+**Meaning:** The ordered diff-optimization flow list.
+
+**Role:** Each entry names an action, its step count, and its WNS, TNS, slew, and capacitance coefficients; an unset value selects the mode defaults.
 
 <a id="parameter.dreamplace.placement_sizing_mode"></a>
 ## parameter.dreamplace.placement_sizing_mode
@@ -1019,6 +1159,20 @@
 **Meaning:** The enhanced inflation-controller switch.
 
 **Role:** It enables the enhanced outer-loop inflation schedule.
+
+<a id="parameter.dreamplace.inflation_density_weight_scale"></a>
+## parameter.dreamplace.inflation_density_weight_scale
+
+**Meaning:** The post-inflation density-weight restart scale.
+
+**Role:** It scales the Xplace-style gradient-ratio density-weight restart; 1.0 uses the normalized gradient ratio directly and 0.1 reproduces the historical DreamPlace post-restart factor.
+
+<a id="parameter.dreamplace.inflation_filler_consumption_mode"></a>
+## parameter.dreamplace.inflation_filler_consumption_mode
+
+**Meaning:** The routability-inflation filler consumption mode.
+
+**Role:** It selects whether inflation subtracts its area from filler first, shrinks filler and non-filler whitespace proportionally, or only raises the target-density limit.
 
 <a id="parameter.dreamplace.enhanced_inflation_replay_best_round_flag"></a>
 ## parameter.dreamplace.enhanced_inflation_replay_best_round_flag
@@ -1075,6 +1229,27 @@
 **Meaning:** The buffering representation.
 
 **Role:** It selects the `segment` or `candidate` buffering lane and its matching defaults.
+
+<a id="parameter.dreamplace.buffering_candidate_strategy"></a>
+## parameter.dreamplace.buffering_candidate_strategy
+
+**Meaning:** The candidate-buffering update strategy.
+
+**Role:** It selects the continuous candidate lane or the discrete net-gradient candidate lane; the discrete lane requires `buffering_mode=candidate`.
+
+<a id="parameter.dreamplace.buffering_candidate_drive_type_mode"></a>
+## parameter.dreamplace.buffering_candidate_drive_type_mode
+
+**Meaning:** The candidate-buffering buffer-type selection.
+
+**Role:** It selects a single fixed buffer master or a typed four-strength drive table for discrete candidate buffering.
+
+<a id="parameter.dreamplace.buffering_candidate_drive_strength_table"></a>
+## parameter.dreamplace.buffering_candidate_drive_strength_table
+
+**Meaning:** The external four-buffer drive-strength table.
+
+**Role:** It names the buffer masters consumed by typed discrete candidate buffering and is required when `buffering_candidate_drive_type_mode` is `four_strength_table`.
 
 <a id="parameter.dreamplace.buffering_segment_strategy"></a>
 ## parameter.dreamplace.buffering_segment_strategy
@@ -1215,3 +1390,10 @@
 **Meaning:** The maximum adaptive L-shape gradient ratio.
 
 **Role:** It caps the routability gradient target during optimization.
+
+<a id="parameter.dreamplace.l_shape_weight_max_multiplier"></a>
+## parameter.dreamplace.l_shape_weight_max_multiplier
+
+**Meaning:** The adaptive L-shape weight cap multiplier.
+
+**Role:** It bounds the adaptive L-shape routability weight to a multiple of the first calibrated weight in each calibration epoch; 0 disables the relative cap.

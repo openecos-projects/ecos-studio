@@ -15,14 +15,16 @@
         <div v-for="row in rows" :key="row.id">
           <dt>
             {{ row.label }}
-            <span class="emir-state" :data-state="row.item.state">{{ row.item.state }}</span>
+            <span class="emir-state" :data-state="row.item.state">{{
+              row.item.state
+            }}</span>
           </dt>
           <dd>{{ row.item.summary }}</dd>
         </div>
       </dl>
       <p class="emir-note">
-        IR/EM numbers are advisory: review the EMIR reports and the IR-drop map
-        before treating them as signoff data.
+        IR/EM numbers are advisory: review the EMIR reports and the IR-drop map before
+        treating them as signoff data.
       </p>
     </section>
   </div>
