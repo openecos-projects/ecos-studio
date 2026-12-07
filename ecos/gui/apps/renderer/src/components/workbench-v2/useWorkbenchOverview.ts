@@ -1,5 +1,9 @@
 import { computed, type Ref } from 'vue'
-import type { ReadSection, WorkspaceOverviewCore } from '@ecos-studio/shared'
+import {
+  checklistDisplayState,
+  type ReadSection,
+  type WorkspaceOverviewCore,
+} from '@ecos-studio/shared'
 import { useBackendWorkspaceQor } from '@/composables/useBackendWorkspaceQor'
 import { useFlowInsights } from '@/composables/useFlowInsights'
 import { usePowerSummary } from '@/composables/usePowerSummary'
@@ -131,6 +135,9 @@ export function useWorkbenchOverview(
   })
   const verificationState = (count?: number | null) =>
     count == null ? '—' : count > 0 ? 'failed' : 'pass'
+  const checklistStates = computed(() =>
+    findings.value.map(({ state, blocked }) => checklistDisplayState(state, blocked)),
+  )
   const gates = computed<{ tab: AnalysisTab; caption?: string; state: string }[]>(() => [
     {
       tab: 'timing',
@@ -150,11 +157,12 @@ export function useWorkbenchOverview(
     },
     {
       tab: 'checklist',
-      state: findings.value.some((item) => item.blocked)
+      state: checklistStates.value.includes('failed')
         ? 'failed'
-        : findings.value.some((item) => item.state === 'warning')
+        : checklistStates.value.includes('warning')
           ? 'warning'
-          : findings.value.length && findings.value.every((item) => item.state === 'pass')
+          : checklistStates.value.length &&
+              checklistStates.value.every((state) => state === 'pass')
             ? 'pass'
             : '—',
     },

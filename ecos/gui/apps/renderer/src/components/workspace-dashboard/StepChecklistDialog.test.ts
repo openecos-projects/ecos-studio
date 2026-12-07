@@ -84,13 +84,24 @@ describe('StepChecklistDialog', () => {
     evidenceState.mockReturnValue({ status: 'ready', text })
     const wrapper = await mountDialog([
       finding('Timing', 'pass'),
-      finding('Power', 'warn'),
+      finding('Power', 'failed'),
+      { ...finding('LVS', 'failed'), blocked: true },
       finding('DRC', 'blocked'),
     ])
 
     expect(
       wrapper.findAll('.finding-badge').map((item) => item.attributes('data-tone')),
-    ).toEqual(['success', 'warn', 'danger'])
+    ).toEqual(['success', 'warn', 'danger', 'danger'])
+    expect(wrapper.findAll('.finding-badge').map((item) => item.text())).toEqual([
+      'pass',
+      'warning',
+      'failed',
+      'failed',
+    ])
+    expect(wrapper.findAll('section.blocked strong').map((item) => item.text())).toEqual([
+      'LVS',
+      'DRC',
+    ])
     await wrapper.get('section button').trigger('click')
     expect(wrapper.get('.checklist-evidence pre').element.textContent).toBe(text)
     expect(wrapper.find('details').exists()).toBe(false)

@@ -305,6 +305,13 @@ describe('step dashboard data', () => {
           { state: 'pass', id: 'timing', title: 'Timing closed' },
           {
             state: 'failed',
+            blocked: false,
+            id: 'drv',
+            title: 'STA design rule violations',
+          },
+          { state: ' BLOCKED ', blocked: false, id: 'lvs', title: 'LVS clean' },
+          {
+            state: 'failed',
             id: 'drc',
             title: 'DRC clean',
             summary: '14 violations remain',
@@ -314,11 +321,19 @@ describe('step dashboard data', () => {
         ],
       }),
     ).toMatchObject({
-      total: 2,
+      total: 4,
       passed: 1,
-      blocked: 1,
+      blocked: 2,
+      warning: 1,
+      slices: [
+        { id: 'pass', value: 1 },
+        { id: 'warning', value: 1 },
+        { id: 'failed', value: 2 },
+      ],
       items: [
         { id: 'timing', title: 'Timing closed', state: 'pass' },
+        { id: 'drv', state: 'warning', blocked: false },
+        { id: 'lvs', state: 'failed', blocked: true },
         {
           id: 'drc',
           title: 'DRC clean',

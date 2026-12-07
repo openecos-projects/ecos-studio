@@ -622,6 +622,11 @@ export type {
   ProjectAnalysisArtifactPolicy,
   ProjectManagementStepAnalysisSpec,
 } from './utils/projectManagementSummary.ts'
+export {
+  checklistDisplayState,
+  isChecklistItemBlocked,
+  type ChecklistDisplayState,
+} from './utils/checklistDisplay.ts'
 export { stepAnalysisAvailability } from './utils/projectAnalysisAvailability.ts'
 export { validateMpcSpec } from './utils/mpcSpec.ts'
 export type { ValidatedMpcSpec, ValidatedMpcSpecDesign } from './utils/mpcSpec.ts'

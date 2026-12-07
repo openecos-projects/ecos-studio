@@ -1025,7 +1025,7 @@ it('keeps the layout thumbnail visible with checklist findings and expandable ev
     const finding = wrapper.get('.checklist-finding')
     expect(finding.text()).toContain('Density limit')
     expect(finding.text()).toContain('Placement exceeded the target density.')
-    expect(finding.get('[data-tone="danger"]').text()).toBe('fail')
+    expect(finding.get('[data-tone="danger"]').text()).toBe('failed')
     const disclosure = finding.get('button')
     expect(disclosure.text()).toBe('View evidence')
     await disclosure.trigger('click')

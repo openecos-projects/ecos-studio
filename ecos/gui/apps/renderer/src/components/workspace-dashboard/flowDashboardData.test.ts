@@ -38,7 +38,13 @@ describe('dashboard flow data', () => {
           checklistStatus: 'attention',
         },
       ],
-      [completion('antenna_check'), completion('emir'), completion('drc')],
+      [
+        completion('antenna_check'),
+        completion('emir'),
+        completion('drc'),
+        { ...finding(' success '), id: 'emir.report', step: 'emir' },
+        { ...finding('ignored'), id: 'emir.optional', step: 'emir' },
+      ],
       [],
     )
     expect(steps.map(({ checkState }) => checkState)).toEqual([
@@ -163,7 +169,11 @@ describe('dashboard flow data', () => {
     [[], 'unavailable'],
     [[finding('pass')], 'passed'],
     [[finding('warning')], 'warning'],
-    [[finding('failed')], 'blocked'],
+    [[finding('failed', false)], 'warning'],
+    [[finding('failed', true)], 'blocked'],
+    [[finding(' BLOCKED ')], 'blocked'],
+    [[finding('success'), finding('ignored')], 'passed'],
+    [[finding('error'), finding('unknown')], 'unavailable'],
     [[finding('pass', true)], 'blocked'],
     [[finding('pass'), finding('unknown')], 'unavailable'],
   ])(

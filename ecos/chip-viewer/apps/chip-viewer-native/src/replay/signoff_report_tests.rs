@@ -16,3 +16,38 @@ fn details_keep_unknown_scores_and_advisory_checks_distinct_from_failure() {
         .note
         .contains("Recheck routing"));
 }
+
+#[test]
+fn recorded_checks_use_canonical_display_states() {
+    for (state, blocked, display, is_blocked, needs_review) in [
+        ("failed", false, "warning", false, true),
+        (" failed ", true, "failed", true, true),
+        ("blocked", true, "failed", true, true),
+        (" BLOCKED ", false, "failed", true, true),
+        ("error", false, "warning", false, true),
+        ("attention", false, "warning", false, true),
+        ("success", false, "pass", false, false),
+        ("pass", true, "failed", true, true),
+        (" Ignored ", false, "skipped", false, false),
+        ("unavailable", false, "unavailable", false, true),
+        ("unknown", false, "unavailable", false, true),
+        ("", false, "unavailable", false, true),
+    ] {
+        let details = ReportDetails::load(
+            None,
+            Some(&json!({
+                "checklist": [{"state": state, "blocked": blocked}]
+            })),
+        );
+        let check = &details.checks[0];
+        assert_eq!(
+            (
+                check.display_state(),
+                check.is_blocked(),
+                check.needs_review()
+            ),
+            (display, is_blocked, needs_review),
+            "{state:?}, blocked={blocked}"
+        );
+    }
+}

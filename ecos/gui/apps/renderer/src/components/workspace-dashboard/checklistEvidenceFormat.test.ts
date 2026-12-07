@@ -1,6 +1,10 @@
 import zhCN from '@/i18n/zh-CN'
 import { describe, expect, it } from 'vitest'
-import { checklistBadgeTone, parseChecklistEvidence } from './checklistEvidenceFormat'
+import {
+  checklistBadgeLabel,
+  checklistBadgeTone,
+  parseChecklistEvidence,
+} from './checklistEvidenceFormat'
 
 describe('parseChecklistEvidence', () => {
   it('humanizes object fields and formats the values of nested arrays', () => {
@@ -62,13 +66,28 @@ describe('checklistBadgeTone', () => {
     ['attention', false, 'warn'],
     ['warn', false, 'warn'],
     ['warning', false, 'warn'],
-    ['fail', false, 'danger'],
-    ['failed', false, 'danger'],
+    ['fail', false, 'warn'],
+    ['failed', false, 'warn'],
+    ['failed', true, 'danger'],
     ['blocked', false, 'danger'],
     ['attention', true, 'danger'],
     ['unavailable', false, 'neutral'],
+    ['ignored', false, 'neutral'],
   ])('uses %s and its blocked flag (%s) to select %s', (state, blocked, tone) => {
     expect(checklistBadgeTone(state, blocked)).toBe(tone)
+  })
+})
+
+describe('checklistBadgeLabel', () => {
+  it.each([
+    [' success ', false, 'pass'],
+    ['failed', false, 'warning'],
+    ['failed', true, 'failed'],
+    [' BLOCKED ', false, 'failed'],
+    ['ignore', false, 'skipped'],
+    ['unknown', false, 'unavailable'],
+  ])('displays %s (blocked=%s) as %s', (state, blocked, label) => {
+    expect(checklistBadgeLabel(state, blocked)).toBe(label)
   })
 })
 

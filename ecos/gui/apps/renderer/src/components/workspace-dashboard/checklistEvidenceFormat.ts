@@ -1,3 +1,4 @@
+import { checklistDisplayState, type ChecklistDisplayState } from '@ecos-studio/shared'
 import en from '@/i18n/en'
 import type { MessageKey } from '@/i18n'
 
@@ -79,9 +80,16 @@ function formatFieldName(key: string): string {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : key || '""'
 }
 
+export function checklistBadgeLabel(
+  state: string,
+  blocked: boolean,
+): ChecklistDisplayState {
+  return checklistDisplayState(state, blocked)
+}
+
 export function checklistBadgeTone(state: string, blocked: boolean): string {
-  const status = state.trim().toLowerCase()
-  if (blocked || ['fail', 'failed', 'blocked'].includes(status)) return 'danger'
-  if (['attention', 'warn', 'warning'].includes(status)) return 'warn'
-  return status === 'pass' ? 'success' : 'neutral'
+  const displayState = checklistBadgeLabel(state, blocked)
+  if (displayState === 'failed') return 'danger'
+  if (displayState === 'warning') return 'warn'
+  return displayState === 'pass' ? 'success' : 'neutral'
 }

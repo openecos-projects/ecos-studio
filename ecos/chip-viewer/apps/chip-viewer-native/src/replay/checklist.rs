@@ -28,7 +28,24 @@ pub struct Item {
 
 impl Item {
     pub fn is_blocked(&self) -> bool {
-        self.blocked || self.state.eq_ignore_ascii_case("blocked")
+        self.blocked || self.state.trim().eq_ignore_ascii_case("blocked")
+    }
+
+    pub fn display_state(&self) -> &'static str {
+        if self.is_blocked() {
+            "failed"
+        } else {
+            unblocked_display_state(&self.state)
+        }
+    }
+}
+
+pub(super) fn unblocked_display_state(state: &str) -> &'static str {
+    match state.trim().to_ascii_lowercase().as_str() {
+        "pass" | "passed" | "success" => "pass",
+        "fail" | "failed" | "failure" | "error" | "warn" | "warning" | "attention" => "warning",
+        "ignore" | "ignored" | "skip" | "skipped" => "skipped",
+        _ => "unavailable",
     }
 }
 
@@ -113,7 +130,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn advisory_and_unavailable_are_green_unless_explicitly_blocked() {
+    fn advisory_and_unavailable_are_nonblocking_unless_explicitly_blocked() {
         let items: Vec<Item> = serde_json::from_value(json!([
             {"state":"warning","blocked":false},
             {"state":"unavailable","blocked":false},

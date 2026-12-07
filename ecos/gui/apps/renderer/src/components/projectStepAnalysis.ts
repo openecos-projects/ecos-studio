@@ -1,5 +1,6 @@
 import { stepAnalysisAvailability } from '@/utils/projectAnalysisAvailability'
 import { projectStepResultLabel } from '@/utils/projectResultPresentation'
+import { checklistDisplayState, isChecklistItemBlocked } from '@ecos-studio/shared'
 import type {
   ProjectAnalysisArtifactStatus,
   ProjectAnalysisAvailability,
@@ -451,22 +452,19 @@ export function buildStepIssues(
 
   if (snapshot.reportOnly) {
     for (const item of snapshot.reportItems ?? []) {
-      if (item.state === 'pass' || item.state === 'skipped') continue
-      const blocking = item.blocked || item.state === 'failed' || item.state === 'blocked'
+      const blocking = isChecklistItemBlocked(item)
+      const displayState = checklistDisplayState(item.state, item.blocked)
+      if (displayState === 'pass' || displayState === 'skipped') continue
       issues.push({
         ...base,
         id: `report-${summary.workspaceId}-${item.id}`,
         channel: 'report',
-        severity: blocking
-          ? 'critical'
-          : item.state === 'warning' || item.state === 'unavailable'
-            ? 'warning'
-            : null,
+        severity: blocking ? 'critical' : displayState === 'warning' ? 'warning' : null,
         blocking,
         kind: 'Step report',
         title: item.title,
         metric: item.id,
-        actual: item.state,
+        actual: displayState,
         expected: null,
         condition: null,
         location: item.source,
@@ -815,14 +813,13 @@ function reportStatus(
   requirement: ProjectAnalysisStepSnapshot['analysisRequirement'],
 ): StepVerdictStatus {
   if (items.length === 0) return 'unavailable'
+  if (items.some(isChecklistItemBlocked)) return 'blocked'
   if (
-    items.some(
-      (item) => item.blocked || item.state === 'failed' || item.state === 'blocked',
-    )
+    items.some((item) => {
+      const state = checklistDisplayState(item.state, item.blocked)
+      return state === 'warning' || state === 'unavailable'
+    })
   ) {
-    return 'blocked'
-  }
-  if (items.some((item) => item.state === 'warning' || item.state === 'unavailable')) {
     return requirement === 'advisory' ? 'advisory' : 'incomplete'
   }
   return 'pass'
@@ -878,7 +875,9 @@ export function buildStepVerdict(
 
   if (snapshot.reportOnly) {
     const reportItems = snapshot.reportItems ?? []
-    const passed = reportItems.filter((item) => item.state === 'pass').length
+    const passed = reportItems.filter(
+      (item) => checklistDisplayState(item.state, item.blocked) === 'pass',
+    ).length
     facts.push({
       label: 'Report checks',
       value: `${passed}/${reportItems.length}`,

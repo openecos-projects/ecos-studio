@@ -5,6 +5,11 @@
  * `ecos_agent/optimization/observations.py` — keep both aligned with the
  * contract until a structured-QoR RPC replaces file parsing.
  */
+import {
+  checklistDisplayState,
+  isChecklistItemBlocked,
+  type ChecklistDisplayState,
+} from '@ecos-studio/shared'
 import type { DashboardPieSlice } from '@/components/home/dashboardData'
 import type { FlowStep } from '@/utils/projectManagement'
 import {
@@ -250,7 +255,7 @@ export interface StepDashboardChecklistItem {
   id: string
   title: string
   summary: string
-  state: 'pass' | 'failed' | 'warning' | 'unavailable'
+  state: ChecklistDisplayState
   blocked: boolean
   category: string
   reconciled: { previousState: string; committedFlowState: string } | null
@@ -282,7 +287,7 @@ function qorMetricRating(value: unknown): StepDashboardQorMetricRating {
   }
 }
 
-function checklistState(value: unknown): StepDashboardChecklistItem['state'] {
+function qorGateState(value: unknown): StepDashboardQorGate['state'] {
   const state = typeof value === 'string' ? value.trim().toLowerCase() : ''
   if (state === 'pass' || state === 'failed' || state === 'warning') return state
   return 'unavailable'
@@ -298,9 +303,7 @@ function qorStatus(value: unknown): StepDashboardQor['status'] {
   return 'unavailable'
 }
 
-function toneForChecklistState(
-  state: StepDashboardChecklistItem['state'],
-): StepDashboardTone {
+function toneForQorGateState(state: StepDashboardQorGate['state']): StepDashboardTone {
   if (state === 'pass') return 'good'
   if (state === 'failed') return 'bad'
   if (state === 'warning') return 'warn'
@@ -1616,7 +1619,7 @@ export function qorSummary(
           typeof gate.title === 'string' && gate.title
             ? gate.title
             : `Quality gate ${index + 1}`,
-        state: checklistState(gate.state),
+        state: qorGateState(gate.state),
         blocking: gate.blocking === true,
         metricCount: metrics.length,
       },
@@ -1628,7 +1631,7 @@ export function qorSummary(
   >()
   for (const rawGate of rawGates) {
     const gate = record(rawGate)
-    const gateTone = toneForChecklistState(checklistState(gate?.state))
+    const gateTone = toneForQorGateState(qorGateState(gate?.state))
     const rules = Array.isArray(gate?.metrics) ? gate.metrics : []
     for (const rawRule of rules) {
       const rule = record(rawRule)
@@ -1672,7 +1675,7 @@ export function qorSummary(
   const gateStates = gates.length
     ? gates.map((gate) => gate.state)
     : [status === 'blocked' ? 'failed' : status === 'incomplete' ? 'warning' : status]
-  const count = (state: StepDashboardChecklistItem['state']): number =>
+  const count = (state: StepDashboardQorGate['state']): number =>
     gateStates.filter((candidate) => candidate === state).length
   const slices: DashboardPieSlice[] = [
     { id: 'pass', label: 'Pass', value: count('pass'), tone: 'good' as const },
@@ -1779,6 +1782,8 @@ export function checklistSummary(value: unknown): StepDashboardChecklist {
         const item = record(value)
         if (!item) return []
         const reconciled = record(item.reconciled)
+        const state = typeof item.state === 'string' ? item.state : ''
+        const blocked = isChecklistItemBlocked({ state, blocked: item.blocked === true })
         return [
           {
             id: typeof item.id === 'string' ? item.id : `check-${index}`,
@@ -1787,8 +1792,8 @@ export function checklistSummary(value: unknown): StepDashboardChecklist {
                 ? item.title
                 : `Checklist item ${index + 1}`,
             summary: typeof item.summary === 'string' ? item.summary : '',
-            state: checklistState(item.state),
-            blocked: item.blocked === true,
+            state: checklistDisplayState(state, blocked),
+            blocked,
             category: typeof item.category === 'string' ? item.category : '',
             reconciled:
               reconciled &&
