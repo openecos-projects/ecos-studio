@@ -107,6 +107,7 @@ import type {
   DesktopModelProfileUpsertRequest,
 } from './desktopCodex.ts'
 import type { CliInstallState, CliInstallerProgressEvent } from './cliInstaller.ts'
+import type { DesktopEccMcpStatus } from './eccMcp.ts'
 import type { EnvironmentDoctorResult } from './environmentDoctor.ts'
 
 export type DesktopSettingsValue =
@@ -627,6 +628,9 @@ export interface DesktopApi {
         listener: (event: DesktopCodexInstallProgressEvent) => void,
       ): DesktopEventUnsubscribe
     }
+  }
+  eccMcp?: {
+    getStatus(): Promise<DesktopEccMcpStatus>
   }
   cliInstaller: {
     getStatus(): Promise<CliInstallState>

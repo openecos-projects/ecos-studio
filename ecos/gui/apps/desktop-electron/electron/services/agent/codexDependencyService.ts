@@ -109,11 +109,17 @@ export class CodexDependencyService {
 
   private async probeStatus(): Promise<DesktopCodexDependencyStatus> {
     const profile = await this.profileService.activeProfile()
+    const hasApiKey = Boolean(await this.profileService.getApiKey(profile.id))
+    const profileStatus = {
+      activeProfileId: profile.id,
+      hasApiKey,
+      apiKeyConfigured: hasApiKey,
+    }
     const resolved = await this.resolveBinPath()
     if (!resolved) {
       return {
         authState: 'unknown',
-        activeProfileId: profile.id,
+        ...profileStatus,
         message: this.platformSupportsInstall()
           ? 'Codex CLI was not found. Install it in the managed directory or select a local executable.'
           : 'Codex CLI was not found. Install it, then select the local executable.',
@@ -126,7 +132,7 @@ export class CodexDependencyService {
     if (!version) {
       return {
         authState: 'unknown',
-        activeProfileId: profile.id,
+        ...profileStatus,
         binPath: resolved,
         message:
           'The Codex executable could not run. Reinstall Codex CLI or select a different executable.',
@@ -135,16 +141,16 @@ export class CodexDependencyService {
       }
     }
 
-    const apiKey = await this.profileService.getApiKey(profile.id)
-    const authState: DesktopCodexAuthState = apiKey ? 'authenticated' : 'unauthenticated'
+    const authState: DesktopCodexAuthState = hasApiKey
+      ? 'authenticated'
+      : 'unauthenticated'
     return {
-      activeProfileId: profile.id,
-      apiKeyConfigured: Boolean(apiKey),
+      ...profileStatus,
       authState,
       binPath: resolved,
-      message: apiKey
-        ? `The API key is configured and Codex CLI is ready.`
-        : `Enter the active profile’s API key to use Agent.`,
+      message: hasApiKey
+        ? `${profile.name} API Key 已配置，Codex CLI 已就绪。`
+        : `已选择 ${profile.name}。请填入 API Key 后使用 Agent。`,
       platformSupportsInstall: this.platformSupportsInstall(),
       state: authState === 'authenticated' ? 'ready' : 'needs_api_key',
       version,

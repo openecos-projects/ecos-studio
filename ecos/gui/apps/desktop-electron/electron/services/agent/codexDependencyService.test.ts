@@ -459,6 +459,7 @@ describe('CodexDependencyService', () => {
         state: 'needs_api_key',
         activeProfileId: profileId,
         apiKeyConfigured: false,
+        hasApiKey: false,
       })
       await profileService.setApiKey(profileId, ' test-key ')
       await expect(service.getStatus()).resolves.toMatchObject({
@@ -468,7 +469,7 @@ describe('CodexDependencyService', () => {
       })
       await expect(
         settingsStore.get<string>(modelProfileApiKeySettingKey(profileId)),
-      ).resolves.toBe('test-key')
+      ).resolves.toEqual({ __ecosSecretV1: 'plaintext-fallback', value: 'test-key' })
       const configToml = await readFile(join(profileConfigRoot, 'config.toml'), 'utf8')
       expect(configToml).toContain(`model = "${defaultModel}"`)
       expect(configToml).toContain(`env_key = "${envKey}"`)
@@ -606,11 +607,12 @@ describe('CodexDependencyService', () => {
       state: 'ready',
       authState: 'authenticated',
       apiKeyConfigured: true,
+      hasApiKey: true,
       activeProfileId: 'codex',
     })
     await expect(
       settingsStore.get<string>(modelProfileApiKeySettingKey('codex')),
-    ).resolves.toBe('sk-test')
+    ).resolves.toEqual({ __ecosSecretV1: 'plaintext-fallback', value: 'sk-test' })
     expect(spawn.mock.calls.some((call) => call[1]?.[0] === 'login')).toBe(false)
     await expect(service.resolveEnvironmentForAgent()).resolves.toMatchObject({
       ECOS_AGENT_CODEX_BIN: codexBin,

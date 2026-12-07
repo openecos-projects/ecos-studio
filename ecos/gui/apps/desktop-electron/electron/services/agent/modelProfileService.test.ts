@@ -1,11 +1,16 @@
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
-import type { DesktopModelProfile } from '@ecos-studio/shared'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  DESKTOP_MODEL_PROFILES_SETTING_KEY,
+  type DesktopModelProfile,
+} from '@ecos-studio/shared'
 import { ModelProfileService, modelProfileApiKeySettingKey } from './modelProfileService'
 import { BUILTIN_MODEL_PROFILES } from './profileConfigHome'
 import * as profileConfigHome from './profileConfigHome'
+import { SettingsStore } from '../settingsStore'
+import type { SecretStorageLike } from './secretCodec'
 import type { CodexDependencySettingsStore } from './codexDependencyService'
 
 class MemorySettingsStore implements CodexDependencySettingsStore {
@@ -49,13 +54,36 @@ function customProfile(
   }
 }
 
-async function createService(settingsStore = new MemorySettingsStore()) {
+const tempDirectories: string[] = []
+const testStorage: SecretStorageLike = {
+  isEncryptionAvailable: () => true,
+  encryptString: (text) => Buffer.from(text).reverse(),
+  decryptString: (encrypted) => Buffer.from(encrypted).reverse().toString(),
+}
+
+async function createTempDir() {
   const configRoot = await mkdtemp(join(tmpdir(), 'ecos-profiles-'))
-  const service = new ModelProfileService({ configRoot, settingsStore })
+  tempDirectories.push(configRoot)
+  return configRoot
+}
+
+async function createService(
+  settingsStore = new MemorySettingsStore(),
+  secretStorage?: SecretStorageLike,
+) {
+  const configRoot = await createTempDir()
+  const service = new ModelProfileService({ configRoot, settingsStore, secretStorage })
   return { configRoot, service, settingsStore }
 }
 
 describe('ModelProfileService', () => {
+  afterEach(async () => {
+    await Promise.all(
+      tempDirectories
+        .splice(0)
+        .map((directory) => rm(directory, { force: true, recursive: true })),
+    )
+  })
   it('lists built-in profiles with codex active by default', async () => {
     const { service } = await createService()
     const state = await service.list()
@@ -69,7 +97,7 @@ describe('ModelProfileService', () => {
     await settingsStore.set('agent.modelSource', 'glm')
     await settingsStore.set('agent.glmApiKey', ' glm-key ')
     await settingsStore.set('agent.openaiApiKey', 'sk-old')
-    const { service } = await createService(settingsStore)
+    const { service } = await createService(settingsStore, testStorage)
 
     const state = await service.list()
     expect(state.activeProfileId).toBe('glm')
@@ -77,12 +105,16 @@ describe('ModelProfileService', () => {
     await expect(settingsStore.get('agent.modelSource')).resolves.toBeNull()
     await expect(settingsStore.get('agent.glmApiKey')).resolves.toBeNull()
     await expect(settingsStore.get('agent.openaiApiKey')).resolves.toBeNull()
-    await expect(settingsStore.get(modelProfileApiKeySettingKey('glm'))).resolves.toBe(
-      'glm-key',
-    )
-    await expect(settingsStore.get(modelProfileApiKeySettingKey('codex'))).resolves.toBe(
-      'sk-old',
-    )
+    for (const [id, secret] of [
+      ['glm', 'glm-key'],
+      ['codex', 'sk-old'],
+    ] as const) {
+      await expect(settingsStore.get(modelProfileApiKeySettingKey(id))).resolves.toEqual({
+        __ecosSecretV1: 'safeStorage',
+        ciphertext: testStorage.encryptString(secret).toString('base64'),
+      })
+      await expect(service.getApiKey(id)).resolves.toBe(secret)
+    }
   })
 
   it('upserts, selects, and deletes custom profiles', async () => {
@@ -141,7 +173,7 @@ describe('ModelProfileService', () => {
     }
     const saved = await service.upsert(edited)
     expect(saved.profiles.filter((profile) => profile.id === 'deepseek')).toEqual([
-      edited,
+      { ...edited, hasApiKey: true },
     ])
     expect(saved.apiKeyConfigured.deepseek).toBe(true)
     const reopened = new ModelProfileService({ configRoot, settingsStore })
@@ -154,7 +186,10 @@ describe('ModelProfileService', () => {
 
     const reset = await reopened.delete('deepseek')
     expect(reset.activeProfileId).toBe('deepseek')
-    expect(reset.profiles.find((profile) => profile.id === 'deepseek')).toEqual(original)
+    expect(reset.profiles.find((profile) => profile.id === 'deepseek')).toEqual({
+      ...original,
+      hasApiKey: true,
+    })
     expect(reset.apiKeyConfigured.deepseek).toBe(true)
     expect(await reopened.getApiKey('deepseek')).toBe('saved-key')
     await expect(reopened.delete('deepseek')).resolves.toMatchObject({
@@ -174,6 +209,7 @@ describe('ModelProfileService', () => {
     expect(state.profiles.find((profile) => profile.id === 'codex')).toEqual({
       ...inherited,
       builtIn: true,
+      hasApiKey: false,
     })
     await expect(service.upsert(customProfile({ baseUrl: null }))).rejects.toThrow(
       'Base URL',
@@ -221,6 +257,85 @@ describe('ModelProfileService', () => {
       release()
       spy.mockRestore()
     }
+  })
+
+  it('stores only ciphertext and projects credential presence without returning credentials', async () => {
+    const configRoot = await createTempDir()
+    const filePath = join(configRoot, 'settings.json')
+    const settingsStore = new SettingsStore({ filePath })
+    const service = new ModelProfileService({
+      configRoot,
+      settingsStore,
+      secretStorage: testStorage,
+    })
+    const key = 'sensitive-api-key'
+    await service.upsert({ ...customProfile(), apiKey: key, hasApiKey: true })
+    await expect(settingsStore.get(DESKTOP_MODEL_PROFILES_SETTING_KEY)).resolves.toEqual([
+      customProfile(),
+    ])
+    await service.setApiKey('myendpoint', key)
+
+    const raw = await readFile(filePath, 'utf8')
+    expect(raw).toContain(testStorage.encryptString(key).toString('base64'))
+    expect(raw).not.toContain(key)
+    const state = await service.list()
+    expect(state.encryptionAvailable).toBe(true)
+    expect(state.profiles.find((profile) => profile.id === 'myendpoint')?.hasApiKey).toBe(
+      true,
+    )
+    expect(state.apiKeyConfigured.myendpoint).toBe(true)
+    expect(JSON.stringify(state)).not.toContain(key)
+    expect(JSON.stringify(state)).not.toContain('ciphertext')
+  })
+
+  it('upgrades old profile strings on migration and falls back until a keyring becomes available', async () => {
+    const settingsStore = new MemorySettingsStore()
+    const codexKey = modelProfileApiKeySettingKey('codex')
+    const kimiKey = modelProfileApiKeySettingKey('kimi')
+    await settingsStore.set(codexKey, 'old-codex-key')
+    let encryptionAvailable = true
+    const { service } = await createService(settingsStore, {
+      ...testStorage,
+      isEncryptionAvailable: () => encryptionAvailable,
+    })
+    await expect(service.getApiKey('codex')).resolves.toBe('old-codex-key')
+    await expect(settingsStore.get(codexKey)).resolves.toMatchObject({
+      __ecosSecretV1: 'safeStorage',
+    })
+
+    encryptionAvailable = false
+    const state = await service.setApiKey('kimi', 'fallback-key')
+    expect(state.encryptionAvailable).toBe(false)
+    await expect(settingsStore.get(kimiKey)).resolves.toEqual({
+      __ecosSecretV1: 'plaintext-fallback',
+      value: 'fallback-key',
+    })
+    expect(JSON.stringify(state)).not.toContain('fallback-key')
+
+    encryptionAvailable = true
+    await expect(service.getApiKey('kimi')).resolves.toBe('fallback-key')
+    await expect(settingsStore.get(kimiKey)).resolves.toEqual({
+      __ecosSecretV1: 'safeStorage',
+      ciphertext: testStorage.encryptString('fallback-key').toString('base64'),
+    })
+  })
+
+  it('treats failed decryption as an unconfigured key', async () => {
+    const { service, settingsStore } = await createService(new MemorySettingsStore(), {
+      ...testStorage,
+      decryptString: () => {
+        throw new Error('bad ciphertext')
+      },
+    })
+    await settingsStore.set(modelProfileApiKeySettingKey('codex'), {
+      __ecosSecretV1: 'safeStorage',
+      ciphertext: 'AAAA',
+    })
+    await expect(service.getApiKey('codex')).resolves.toBeNull()
+    expect(
+      (await service.list()).profiles.find((profile) => profile.id === 'codex')
+        ?.hasApiKey,
+    ).toBe(false)
   })
 
   it('setApiKey stores the key and selects the profile', async () => {

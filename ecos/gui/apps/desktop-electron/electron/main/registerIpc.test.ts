@@ -137,6 +137,7 @@ function registerHandlers(
     agentRuntimeService,
     agentQuickRunRoot,
     getAuthorizedWorkspaceRoot: vi.fn<(windowId: number) => string | undefined>(),
+    eccMcpDiscoveryService: { getStatus: vi.fn() },
     settingsStore: {
       delete: vi.fn(),
       get: vi.fn(),
@@ -6091,7 +6092,7 @@ describe('registerIpc', () => {
       exitCode: 0,
       sessionId: 'shell-1',
     })
-    expect(sender.listenerCount('destroyed')).toBe(1)
+    expect(sender.listenerCount('destroyed')).toBe(0)
   })
 
   it('does not forward shell events after the requesting renderer is destroyed', async () => {
@@ -6189,11 +6190,122 @@ describe('registerIpc', () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: { id: 'web-contents' } }
 
+    services.shellService.createSession.mockResolvedValue({
+      pid: 4242,
+      sessionId: 'shell-1',
+      shell: '/bin/zsh',
+    })
+    await handlers.get(desktopApiIpcChannels.shellCreateSession)?.(event, {
+      cols: 80,
+      rows: 24,
+    })
     await handlers.get(desktopApiIpcChannels.shellWrite)?.(event, 'shell-1', 'pwd\r')
     await handlers.get(desktopApiIpcChannels.shellResize)?.(event, 'shell-1', 100, 28)
 
     expect(services.shellService.write).toHaveBeenCalledWith('shell-1', 'pwd\r')
     expect(services.shellService.resize).toHaveBeenCalledWith('shell-1', 100, 28)
+  })
+
+  it('denies generic reads, writes, and deletes of protected settings', async () => {
+    const { handlers, services } = registerHandlers()
+    const event = { sender: { id: 'web-contents' } }
+    await expect(
+      handlers.get(desktopApiIpcChannels.settingsGet)?.(
+        event,
+        'agent.profile.codex.apiKey',
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('denied') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.settingsSet)?.(event, 'AUTH.state', ''),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('denied') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.settingsDelete)?.(event, 'ui.refreshToken'),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('denied') },
+    })
+    expect(services.settingsStore.get).not.toHaveBeenCalled()
+    expect(services.settingsStore.set).not.toHaveBeenCalled()
+    expect(services.settingsStore.delete).not.toHaveBeenCalled()
+  })
+
+  it('rejects cross-window terminal controls and invalid owner payloads', async () => {
+    const { handlers, services } = registerHandlers()
+    const owner = { sender: { id: 'owner' } }
+    const other = { sender: { id: 'other' } }
+    services.shellService.createSession.mockResolvedValue({
+      pid: 4242,
+      sessionId: 'shell-1',
+      shell: '/bin/zsh',
+    })
+    await handlers.get(desktopApiIpcChannels.shellCreateSession)?.(owner, {
+      cols: 80,
+      rows: 24,
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellWrite)?.(other, 'shell-1', 'pwd'),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('Unknown shell session') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellResize)?.(other, 'shell-1', 80, 24),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('Unknown shell session') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellKill)?.(other, 'shell-1'),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('Unknown shell session') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellWrite)?.(owner, 'shell-1', 42),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('must be a string') },
+    })
+    await expect(
+      handlers.get(desktopApiIpcChannels.shellResize)?.(owner, 'shell-1', 80, Infinity),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('finite numbers') },
+    })
+    expect(services.shellService.write).not.toHaveBeenCalled()
+    expect(services.shellService.resize).not.toHaveBeenCalled()
+    expect(services.shellService.kill).not.toHaveBeenCalled()
+
+    await handlers.get(desktopApiIpcChannels.shellKill)?.(owner, 'shell-1')
+    await handlers.get(desktopApiIpcChannels.shellKill)?.(other, 'shell-1')
+    expect(services.shellService.kill).toHaveBeenCalledExactlyOnceWith('shell-1')
+  })
+
+  it('returns ECC MCP discovery status through IPC', async () => {
+    const { handlers, services } = registerHandlers()
+    const status = {
+      availability: 'ready',
+      command: '/home/user/.local/bin/ecos-ecc',
+      commandSource: 'shim',
+      eccVersion: '1.2.3',
+      mcpSupported: true,
+      detail: null,
+      defaultCloudUrl: 'https://factory.openecos.com/eda',
+      defaultTokenEnv: 'ECC_API_TOKEN',
+    }
+    services.eccMcpDiscoveryService.getStatus.mockResolvedValue(status)
+    await expect(
+      handlers.get(desktopApiIpcChannels.eccMcpGetStatus)?.({
+        sender: { id: 'web-contents' },
+      }),
+    ).resolves.toEqual(status)
+    expect(services.eccMcpDiscoveryService.getStatus).toHaveBeenCalledWith()
   })
 
   it('returns a missing project manifest directory as an IPC error without warning', async () => {

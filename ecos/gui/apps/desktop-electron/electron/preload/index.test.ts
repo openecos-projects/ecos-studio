@@ -35,6 +35,7 @@ async function loadDesktopBridge() {
     .filter(([key]) => key === 'ecosDesktop')
     .at(-1)?.[1] as {
     getPathForFile: NonNullable<DesktopApi['getPathForFile']>
+    eccMcp: { getStatus(): Promise<unknown> }
     chipViewer: DesktopApi['chipViewer']
     gdsViewer: NonNullable<DesktopApi['gdsViewer']>
     studioMeta: NonNullable<DesktopApi['studioMeta']>
@@ -305,6 +306,15 @@ describe('preload desktop bridge contract', () => {
     ipcRenderer.removeListener.mockReset()
     ipcRenderer.send.mockReset()
     delete process.env.ECOS_ELECTRON_SMOKE
+  })
+
+  it('exposes only the ECC MCP status check over its IPC channel', async () => {
+    const bridge = await loadDesktopBridge()
+    const status = { availability: 'ready', mcpSupported: true }
+    ipcRenderer.invoke.mockResolvedValue(status)
+    expect(Object.keys(bridge.eccMcp)).toEqual(['getStatus'])
+    await expect(bridge.eccMcp.getStatus()).resolves.toEqual(status)
+    expect(ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith('ecc-mcp:get-status')
   })
 
   it('exposes the Electron desktop bridge in the isolated renderer world', async () => {
