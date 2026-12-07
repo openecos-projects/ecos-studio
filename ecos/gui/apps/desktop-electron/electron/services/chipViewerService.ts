@@ -30,6 +30,13 @@ import {
   type ChipViewerSelectionEvent,
   type ChipViewerStateEvent,
   type ChipViewerTheme,
+  type ChipViewerTargetRef,
+  type ChipViewerSetOverlayRequest,
+  type ChipViewerVisualFocusTargetRequest,
+  type ChipViewerCaptureViewportRequest,
+  type ChipViewerSetOverlayResult,
+  type ChipViewerVisualFocusTargetResult,
+  type ChipViewerCaptureViewportResult,
   type ChipViewerOpenResult,
   type ChipViewerOpenStatus,
   type EccMacroLayoutEditApplyRequest,
@@ -69,6 +76,16 @@ import {
 } from './chipViewer/chipViewerSnapshotInputs'
 import { ChipViewerSessions } from './chipViewer/chipViewerSessions'
 import type { ViewerServerFactory } from './chipViewer/chipViewerProcessRegistry'
+import {
+  ChipViewerVisualIpcError,
+  isCaptureDimension,
+  readCaptureResult,
+  readFocusResult,
+  readOverlayResult,
+  resolveCapturePath,
+  sendVisualCommand,
+  type VisualIpcSession,
+} from './chipViewerVisualIpc'
 
 const BUILD_HINT =
   'Build them with: cd ecos/chip-viewer && cargo build --release -p chip-viewer-native; then build the ECC CLI package.'
@@ -605,6 +622,7 @@ export class ChipViewerService {
   onResumeFlow?: (event: ChipViewerResumeFlowEvent) => void
   private readonly openViewerCounts = new Map<string, number>()
   private readonly replayLoadingSessions = new Map<string, ReplayViewerSession>()
+  private readonly visualIpcSessions = new Map<string, VisualIpcSession>()
   private disposed = false
   private readonly processedEditCommands = new Set<string>()
   private nextEditBridgeId = 1
@@ -800,6 +818,34 @@ export class ChipViewerService {
     const { viewerPath, env, repoRoot } = await this.prepareViewer()
 
     let handleEdit: ViewerEditHandler | undefined
+    const sessionId = randomUUID()
+    const visualRoot = join(snapshotInputs.workspaceStepDirectory, '.chip-viewer')
+    const sessionRoot = join(visualRoot, 'visual-ipc', sessionId)
+    const visualSession: VisualIpcSession = {
+      sessionId,
+      commandDir: join(sessionRoot, 'commands'),
+      resultDir: join(sessionRoot, 'results'),
+      captureDir: join(visualRoot, 'captures', sessionId),
+      nextSeq: 1,
+      closed: new AbortController(),
+    }
+    const visualDirectories = [
+      visualSession.commandDir,
+      visualSession.resultDir,
+      visualSession.captureDir,
+    ]
+    for (const directory of visualDirectories) {
+      await assertContainedPath(
+        projectPath,
+        directory,
+        this.realPath,
+        'Chip Viewer visual IPC',
+      )
+    }
+    await Promise.all(
+      visualDirectories.map((directory) => this.ensureDirectory(directory)),
+    )
+
     let viewerManifestPath = snapshotInputs.manifestPath
     let editCommandDirectory: string | undefined
     let editResultDirectory: string | undefined
@@ -899,7 +945,21 @@ export class ChipViewerService {
       }
     }
 
+    viewerArgs.push(
+      '--ipc-command-dir',
+      visualSession.commandDir,
+      '--ipc-result-dir',
+      visualSession.resultDir,
+      '--capture-dir',
+      visualSession.captureDir,
+    )
+    const releaseVisualSession = () => {
+      this.closeVisualSession(visualSession)
+      this.visualIpcSessions.delete(sessionId)
+    }
     const result: ChipViewerOpenResult = {
+      ipcSessionId: sessionId,
+      captureDirectory: visualSession.captureDir,
       editCommandDirectory,
       editResultDirectory,
       geometryManifestPath: viewerManifestPath,
@@ -938,6 +998,7 @@ export class ChipViewerService {
           viewStep: mode === 'view' && !defView ? step : undefined,
         },
         () => {
+          releaseVisualSession()
           ipc?.release()
           if (editCommandDirectory)
             this.releaseLayoutEditBridgeAfterViewerExit(editCommandDirectory)
@@ -945,7 +1006,11 @@ export class ChipViewerService {
         undefined,
         ipc,
       )
+      if (this.disposed) throw new Error('Chip Viewer is shutting down.')
+      visualSession.closed.signal.throwIfAborted()
+      this.visualIpcSessions.set(sessionId, visualSession)
     } catch (error) {
+      releaseVisualSession()
       ipc?.release()
       if (editCommandDirectory) {
         await this.releaseLayoutEditBridge(editCommandDirectory).catch(() => undefined)
@@ -980,6 +1045,9 @@ export class ChipViewerService {
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    for (const session of this.visualIpcSessions.values())
+      this.closeVisualSession(session)
+    this.visualIpcSessions.clear()
     await Promise.allSettled([
       this.nativeViewers.dispose(),
       ...[...this.layoutEditContexts.keys()].map((directory) =>
@@ -989,6 +1057,108 @@ export class ChipViewerService {
         this.stopLoadingReplay(session),
       ),
     ])
+  }
+
+  async setOverlay(
+    request: ChipViewerSetOverlayRequest,
+  ): Promise<ChipViewerSetOverlayResult> {
+    const session = this.requireVisualSession(request)
+    const data = await sendVisualCommand(this.visualIpcIo(), session, {
+      cmd: 'set_overlay',
+      kind: request.kind,
+      layer: request.layer,
+      focus_peak: request.focusPeak ?? false,
+    })
+    return readOverlayResult(data, request.kind)
+  }
+
+  async visualFocusTarget(
+    request: ChipViewerVisualFocusTargetRequest,
+  ): Promise<ChipViewerVisualFocusTargetResult> {
+    const session = this.requireVisualSession(request)
+    const data = await sendVisualCommand(this.visualIpcIo(), session, {
+      cmd: 'focus_target',
+      kind: request.kind,
+      target: request.target,
+      zoom_padding: request.zoomPadding,
+    })
+    return readFocusResult(data, request.kind)
+  }
+
+  async captureViewport(
+    request: ChipViewerCaptureViewportRequest,
+  ): Promise<ChipViewerCaptureViewportResult> {
+    const session = this.requireVisualSession(request)
+    for (const dimension of [request.width, request.height]) {
+      if (dimension !== undefined && !isCaptureDimension(dimension)) {
+        throw new Error(
+          'Chip Viewer capture dimensions must be integers between 64 and 8192.',
+        )
+      }
+    }
+    await assertContainedPath(
+      resolve(request.projectPath),
+      session.captureDir,
+      this.realPath,
+      'Chip Viewer capture',
+    )
+    const outputPath = await resolveCapturePath(
+      session.captureDir,
+      request.outputPath,
+      (path) =>
+        assertContainedPath(
+          session.captureDir,
+          path,
+          this.realPath,
+          'Chip Viewer capture',
+        ),
+    )
+    const data = await sendVisualCommand(this.visualIpcIo(), session, {
+      cmd: 'capture_viewport',
+      output_path: outputPath,
+      width: request.width,
+      height: request.height,
+      canvas_only: request.canvasOnly,
+    })
+    return readCaptureResult(data)
+  }
+
+  private visualIpcIo() {
+    return {
+      readTextFile: this.readTextFile,
+      renameFile: this.renameFile,
+      watchDirectory: this.watchDirectory,
+      writeTextFile: this.writeTextFile,
+    }
+  }
+
+  private requireVisualSession(request: ChipViewerTargetRef): VisualIpcSession {
+    // Studio reuses a process across steps and opens editable steps in edit mode.
+    const { projectPath, step, mode } = request
+    const actualMode =
+      resolveChipViewerEditDomain(step, mode) === 'none' ? (mode ?? 'view') : 'edit'
+    const viewer = this.nativeViewers.processes.find(
+      resolve(projectPath),
+      actualMode,
+      step,
+    )
+    const id = viewer?.launchResult.ipcSessionId
+    const session =
+      id && !viewer.switchingStep && viewer.status !== 'disconnected'
+        ? this.visualIpcSessions.get(id)
+        : undefined
+    if (!session)
+      throw new ChipViewerVisualIpcError('VIEWER_NOT_OPEN', 'Chip Viewer is not open.')
+    return session
+  }
+
+  private closeVisualSession(session: VisualIpcSession): void {
+    session.closed.abort(
+      new ChipViewerVisualIpcError(
+        'VIEWER_EXITED',
+        'Chip Viewer closed before replying.',
+      ),
+    )
   }
 
   private async stopLoadingReplay(session: ReplayViewerSession): Promise<void> {
@@ -1306,12 +1476,6 @@ export class ChipViewerService {
     })
   }
 
-  /**
-   * Builds the macro staging manifest for a macro-placement edit session and
-   * publishes it into the bridge command directory. A staging failure keeps
-   * the viewer usable in move-only edit mode while returning the reason to the
-   * renderer for an explicit warning.
-   */
   private async prepareMacroStaging(
     snapshotInputs: SnapshotInputs,
     layoutEdit: LayoutEditContext,

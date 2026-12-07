@@ -1,5 +1,10 @@
 <template>
-  <WorkspaceWorkbench flow-title="Flow status" :loading="flowLoading" :nodes="[]">
+  <WorkspaceWorkbench
+    flow-title="Flow status"
+    :loading="flowLoading"
+    :nodes="[]"
+    full-width
+  >
     <template #left>
       <div class="workbench-v2-shell">
         <main
@@ -117,6 +122,7 @@
                 @jump="jump"
                 @fix="fix"
                 @open-source="openSource"
+                @agent="ask"
                 @bundle="bundle"
               />
             </Transition>
@@ -235,6 +241,7 @@
           :checking="checking"
           @check="checkReadiness"
           @jump="jump"
+          @agent="ask"
           @bundle="bundle"
           @analysis="
             diagnosticAnalysis(diagnosis?.causeStep ?? diagnosis?.step ?? undefined)
@@ -1431,6 +1438,7 @@ const {
   context: diagnosticContext,
   repair,
   configKey,
+  ask,
   bundle,
   jump,
 } = useDiagnosticActions({

@@ -52,6 +52,9 @@ import {
   type EccRuntimeEvent,
   type EccRuntimeOperation,
   type EccRuntimeOperationRequest,
+  type EccCandidateCapabilitiesRequest,
+  type EccCandidateResumeRequest,
+  type EccCandidateRerunRequest,
   type EccRuntimeStartFlowRequest,
   type EccRuntimeStartStepRequest,
   type EccWorkspaceConfigurationUpdateRequest,
@@ -192,6 +195,8 @@ function isShutdownBlockedProductCommand(value: unknown): boolean {
     'workspace.exportSignoff',
     'workspace.continueCreation',
     'workspace.abandonCreation',
+    'candidate.rerun',
+    'candidate.resume',
   ].includes(value.command)
 }
 
@@ -506,6 +511,9 @@ export interface DesktopBridgeServices {
   }
   eccRuntimeService: {
     cancelOperation(request: EccRuntimeOperationRequest): Promise<unknown>
+    candidateCapabilities(request: EccCandidateCapabilitiesRequest): Promise<unknown>
+    candidateRerun(request: EccCandidateRerunRequest): Promise<unknown>
+    candidateResume(request: EccCandidateResumeRequest): Promise<unknown>
     cancelOperationLegacy(
       operationId?: string,
     ): Promise<{ cancelled: boolean; operationId?: string }>
@@ -2279,8 +2287,12 @@ export function registerIpc(
     desktopApiIpcChannels.workspacePrepareProjectDirectoryReplacement,
     async (event, path) => {
       requireBackendMutationAllowed(event)
-      if (typeof path !== 'string') throw new Error('Workspace path must be a string')
-      return await services.workspaceService.prepareProjectDirectoryReplacement(path)
+      return await services.workspaceService.prepareProjectDirectoryReplacement(
+        (() => {
+          if (typeof path !== 'string') throw new Error('Workspace path must be a string')
+          return path
+        })(),
+      )
     },
   )
 
@@ -2464,6 +2476,7 @@ export function registerIpc(
       authorizeGdsWorkspaceRoot,
     )
   })
+
 
   handle(desktopApiIpcChannels.workspaceResourcesGetIndex, async () => {
     return await services.workspaceResourceService.getIndex()

@@ -123,6 +123,7 @@ impl eframe::App for ChipViewerApp {
             reload_result = reload.refresh;
             loaded.poll_analysis(ctx);
             loaded.poll_map(ctx);
+            loaded.poll_visual_ipc(ctx);
             loaded.poll_timing(ctx);
             loaded.poll_search(ctx);
             if !snapshot_updating {

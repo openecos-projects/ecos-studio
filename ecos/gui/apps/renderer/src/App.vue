@@ -16,7 +16,7 @@
         @menu-action="handleMenuAction"
       />
       <!-- 页面内容 -->
-      <div class="app-main">
+      <div ref="appMain" class="app-main">
         <ActivityRail
           :workspace-open="Boolean(currentProject?.path)"
           :active-count="backgroundOperations.activeCount"
@@ -369,6 +369,7 @@ import {
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
 
+
 const router = useRouter()
 const themeStore = useThemeStore()
 const pluginStore = usePluginStore()
@@ -572,6 +573,7 @@ const workspaceWizardTitle = computed(() => {
 })
 
 const showAboutDialog = ref(false)
+const appMain = ref<HTMLElement | null>(null)
 const terminalExpanded = ref(false)
 const topBar = ref<InstanceType<typeof TopBar> | null>(null)
 const {

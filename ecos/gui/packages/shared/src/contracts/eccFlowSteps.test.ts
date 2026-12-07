@@ -10,7 +10,6 @@ import {
   persistedStepName,
 } from './eccFlowSteps'
 
-// Golden contract fixture pinning the ECC persisted step name mappings.
 const GOLDEN_PATH = fileURLToPath(
   new URL('./fixtures/persisted_step_names.json', import.meta.url),
 )
@@ -30,7 +29,7 @@ describe('ECC_PERSISTED_STEP_NAMES', () => {
 })
 
 describe('persistedStepName', () => {
-  it('translates stage ids to ECC persisted names', () => {
+  it('translates stage ids to ECC persisted names (Python parity)', () => {
     expect(persistedStepName('Harden')).toBe('harden')
     expect(persistedStepName('Floorplan')).toBe('floorplan')
     expect(persistedStepName('place')).toBe('placement')
@@ -62,8 +61,6 @@ describe('persistedStepName', () => {
 })
 
 describe('flowStepNameMatches', () => {
-  // A flow record names its stage in the spelling of the ledger's era,
-  // while callers may speak the RPC-era stage id.
   it('matches a flow record name to its stage under either spelling', () => {
     expect(flowStepNameMatches('place', 'place')).toBe(true)
     expect(flowStepNameMatches('placement', 'place')).toBe(true)

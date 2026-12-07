@@ -205,6 +205,7 @@ const shortcutModifier = isMac ? '⌘' : 'Ctrl+'
 const shiftedShortcutModifier = isMac ? '⇧⌘' : 'Ctrl+Shift+'
 const desktopApi = getDesktopApi()
 
+
 function openCommandPalette(): void {
   activeMenu.value = null
   emit('open-command-palette')

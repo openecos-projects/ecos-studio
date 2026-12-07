@@ -340,6 +340,41 @@ describe('preload desktop bridge contract', () => {
     delete process.env.ECOS_ELECTRON_SMOKE
   })
 
+  it('routes visual Chip Viewer requests through their typed channels', async () => {
+    const bridge = await loadDesktopBridge()
+    const target = { projectPath: '/work/demo', step: 'Floorplan' }
+    const overlay = { ...target, kind: 'rudy', focusPeak: true } as const
+    const focus = { ...target, kind: 'lvs', target: 'group-1' } as const
+    const capture = { ...target, outputPath: 'viewport.png', width: 640 }
+    const result = { path: '/work/demo/viewport.png', width: 640, height: 480 }
+    ipcRenderer.invoke
+      .mockResolvedValueOnce({ active: true, kind: 'rudy' })
+      .mockResolvedValueOnce({ focused: false, kind: 'lvs' })
+      .mockResolvedValueOnce(result)
+
+    await expect(bridge.chipViewer.setOverlay(overlay)).resolves.toEqual({
+      active: true,
+      kind: 'rudy',
+    })
+    await expect(bridge.chipViewer.visualFocusTarget(focus)).resolves.toEqual({
+      focused: false,
+      kind: 'lvs',
+    })
+    await expect(bridge.chipViewer.captureViewport(capture)).resolves.toEqual(result)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.chipViewerSetOverlay,
+      overlay,
+    )
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.chipViewerVisualFocusTarget,
+      focus,
+    )
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.chipViewerCaptureViewport,
+      capture,
+    )
+  })
+
   it('exposes only the ECC MCP status check over its IPC channel', async () => {
     const bridge = await loadDesktopBridge()
     const status = { availability: 'ready', mcpSupported: true }

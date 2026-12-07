@@ -1,3 +1,11 @@
+import type {
+  ChipViewerCaptureViewportRequest,
+  ChipViewerCaptureViewportResult,
+  ChipViewerVisualFocusTargetRequest,
+  ChipViewerVisualFocusTargetResult,
+  ChipViewerSetOverlayRequest,
+  ChipViewerSetOverlayResult,
+} from './chipViewerVisualIpc.ts'
 import type { WorkspaceDiagnosticsApi } from './diagnostics.ts'
 import type {
   ChipViewerEditDomain,
@@ -266,6 +274,8 @@ export interface ChipViewerOpenRequest {
 }
 
 export interface ChipViewerOpenResult {
+  ipcSessionId?: string
+  captureDirectory?: string
   editCommandDirectory?: string
   editResultDirectory?: string
   geometryManifestPath: string
@@ -448,6 +458,14 @@ export interface DesktopApi {
     removeDesignFile(filelistEntry: string): Promise<WorkspaceDesignFileEntry | null>
   }
   chipViewer: {
+    setOverlay(request: ChipViewerSetOverlayRequest): Promise<ChipViewerSetOverlayResult>
+    visualFocusTarget(
+      request: ChipViewerVisualFocusTargetRequest,
+    ): Promise<ChipViewerVisualFocusTargetResult>
+    captureViewport(
+      request: ChipViewerCaptureViewportRequest,
+    ): Promise<ChipViewerCaptureViewportResult>
+
     replaySettings(): Promise<{ enabled: boolean }>
     open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult>
     isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus>

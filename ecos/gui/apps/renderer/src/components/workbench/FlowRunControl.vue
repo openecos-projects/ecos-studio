@@ -4,7 +4,7 @@
       type="button"
       class="flow-run-icon-button flow-run-start-button"
       :aria-busy="flowRunControlBusy"
-      :disabled="flowRunControlDisabled"
+      :disabled="flowRunControlBusy"
       :title="runButtonLabel"
       @click="handleRunRequest"
     >
@@ -146,7 +146,6 @@ const flowRunControlBusy = computed(
     dynamicFlowStages.value.some((stage) => flowNodeStatus(stage.state) === 'running') ||
     chipViewerSaving.value,
 )
-const flowRunControlDisabled = computed(() => flowRunControlBusy.value)
 const targetStep = computed(() => props.step ?? currentStage.value)
 const isHomeStage = computed(() => !props.step && currentStage.value === 'home')
 const runTargetLabel = computed(
@@ -212,7 +211,7 @@ watch(
 )
 
 async function handleRunRequest(): Promise<void> {
-  if (flowRunControlDisabled.value) return
+  if (flowRunControlBusy.value) return
   if (needsRerunConfirmation.value) {
     rerunTarget.value = runTarget.value
     rerunConfirmationVisible.value = true
@@ -230,7 +229,7 @@ async function confirmRerun(): Promise<void> {
 }
 
 async function executeRun(rerun: boolean, target = runTarget.value): Promise<void> {
-  if (flowRunControlDisabled.value) return
+  if (flowRunControlBusy.value) return
 
   preparingRerun.value = true
   const { step, fullFlow } = target

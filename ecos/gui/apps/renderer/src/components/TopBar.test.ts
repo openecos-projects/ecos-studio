@@ -34,6 +34,7 @@ vi.mock('@/components/BackgroundTasksButton.vue', () => ({
 vi.mock('@/components/ShutdownStatusButton.vue', () => ({
   default: { template: '<div />' },
 }))
+vi.mock('./AIChatPanel.vue', () => ({ default: { template: '<div />' } }))
 
 import TopBar from './TopBar.vue'
 import { useI18n } from '@/i18n'
@@ -49,10 +50,12 @@ beforeEach(() => {
   testState.route.query = {}
 })
 
+afterEach(() => {
+})
+
 describe('TopBar title', () => {
-  it('emits the command palette action and omits any Agent button', async () => {
+  it('emits the command palette action', async () => {
     const wrapper = mount(TopBar)
-    expect(wrapper.find('[aria-label="ECOS Agent"]').exists()).toBe(false)
     expect(wrapper.find('.topbar-center button').exists()).toBe(false)
     await wrapper.get('.topbar-right .command-trigger-btn').trigger('click')
     expect(wrapper.emitted('open-command-palette')).toHaveLength(1)

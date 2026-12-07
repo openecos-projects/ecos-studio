@@ -1018,7 +1018,7 @@ describe('NewProjectWizard behavior', () => {
     wrapper.unmount()
   })
 
-  it('accepts the preselected Quick Start GCD RTL on Import RTL', async () => {
+  it('accepts the preselected GCD source on Import RTL', async () => {
     const projectContext = {
       mode: 'select' as const,
       project_name: 'gcd',
@@ -1042,7 +1042,7 @@ describe('NewProjectWizard behavior', () => {
     })
     await flushPromises()
     wrapper.unmount()
-    const quickStartWizard = mount(NewProjectWizard, {
+    const wizardWrapper = mount(NewProjectWizard, {
       props: {
         initialConfig: {
           directory: '/projects/gcd/ws_0001',
@@ -1059,16 +1059,16 @@ describe('NewProjectWizard behavior', () => {
         },
       },
     })
-    const wizard = quickStartWizard.vm as unknown as { currentStep: number }
+    const wizard = wizardWrapper.vm as unknown as { currentStep: number }
     wizard.currentStep = 1
     await flushPromises()
 
-    expect(quickStartWizard.text()).toContain('/resources/gcd/gcd.v')
-    const continueButton = quickStartWizard
+    expect(wizardWrapper.text()).toContain('/resources/gcd/gcd.v')
+    const continueButton = wizardWrapper
       .findAll('button')
       .find((button) => button.text() === 'Continue')
     expect(continueButton?.attributes('disabled')).toBeUndefined()
-    quickStartWizard.unmount()
+    wizardWrapper.unmount()
   })
 
   it('discovers RTL on step one and reviews a single-PDK Quick Prototype with opt-in configuration', async () => {

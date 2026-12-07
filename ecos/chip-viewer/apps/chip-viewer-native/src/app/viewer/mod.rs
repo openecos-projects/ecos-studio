@@ -193,6 +193,7 @@ impl LoadedViewer {
             wires: Default::default(),
             wire_tools: Default::default(),
             wire_diagnostics: Vec::new(),
+            visual_ipc: None,
             edit_command_dir,
             edit_result_dir,
             manifest_macro_mode,
@@ -1079,6 +1080,9 @@ impl LoadedViewer {
             frame_painter.rect_filled(frame, 0.0, bg_color);
         }
         let canvas = layout_canvas_rect(frame);
+        if let Some(bridge) = &mut self.visual_ipc {
+            bridge.record_canvas(canvas, ui.ctx().pixels_per_point());
+        }
         let ruler_painter = frame_painter.clone();
         let painter = frame_painter.with_clip_rect(canvas);
         let Some(world) = self.stats.bbox else {

@@ -192,7 +192,47 @@ impl ClockTreePanel {
         }
     }
 
-    fn poll(&mut self, ctx: &egui::Context) {
+    pub(crate) fn is_loading(&self) -> bool {
+        self.receiver.is_some()
+    }
+
+    pub(crate) fn resolve_ipc_target(
+        &mut self,
+        query: &str,
+    ) -> Result<Option<LayoutTarget>, String> {
+        let data = self.data.as_ref().ok_or_else(|| {
+            self.error
+                .clone()
+                .unwrap_or_else(|| "Clock-tree data is unavailable".into())
+        })?;
+        let clocks = &data.view.clocks;
+        if clocks.is_empty() {
+            return Err("Clock-tree data contains no clocks".into());
+        }
+        let root = |clock: usize| -> Option<LayoutMatch> {
+            let node = *clocks.get(clock)?.roots.first()?;
+            Some(LayoutMatch { clock, node })
+        };
+        let matched = if query.is_empty() || query.eq_ignore_ascii_case("root") {
+            (0..clocks.len()).find_map(root)
+        } else if let Some(clock) = clocks.iter().position(|index| index.info.name == query) {
+            root(clock)
+        } else {
+            let matches = layout_matches(clocks, &[query.to_owned()]);
+            let Some(&matched) = matches.first() else {
+                return Ok(Some(LayoutTarget::Net(query.to_owned())));
+            };
+            Some(matched)
+        };
+        let target =
+            matched.map(|matched| layout_target_for_node(&clocks[matched.clock], matched.node));
+        if let Some(matched) = matched {
+            self.apply_layout_match(matched);
+        }
+        Ok(target)
+    }
+
+    pub(crate) fn poll(&mut self, ctx: &egui::Context) {
         if !self.started {
             let Some(db) = self.db.as_ref().map(Arc::clone) else {
                 return;

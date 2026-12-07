@@ -27,7 +27,6 @@ vi.mock('@/composables/useWorkspace', () => {
     }),
   }
 })
-
 const source = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), 'WorkspaceViewWrapper.vue'),
   'utf8',

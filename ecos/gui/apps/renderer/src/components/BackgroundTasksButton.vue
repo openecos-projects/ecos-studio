@@ -180,8 +180,8 @@ import {
 import { useWorkspaceCreation } from '@/utils/workspaceNavigation'
 
 const router = useRouter()
-const store = useBackgroundOperationStore()
 const { requestConfirmation } = useConfirmDialog()
+const store = useBackgroundOperationStore()
 const notifications = useNotificationStore()
 const { currentProject, openProject, showToast } = useWorkspace()
 const { creations, finalizations, operations } = storeToRefs(store)

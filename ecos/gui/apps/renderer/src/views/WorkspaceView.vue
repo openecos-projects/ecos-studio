@@ -50,7 +50,12 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <WorkspaceWorkbench :flow-title="currentStepTitle" :loading="isLoading" :nodes="[]">
+  <WorkspaceWorkbench
+    :flow-title="currentStepTitle"
+    :loading="isLoading"
+    :nodes="[]"
+    full-width
+  >
     <template #left>
       <section class="workspace-step-view">
         <header>

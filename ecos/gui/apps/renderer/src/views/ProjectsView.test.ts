@@ -1536,7 +1536,7 @@ describe('ProjectsView background lifecycle integration', () => {
     )
   })
 
-  it('exposes the field names used by Quick Start project creation', async () => {
+  it('exposes the fields used to create a project', async () => {
     const wrapper = shallowMount(ProjectsView)
     await flushPromises()
 

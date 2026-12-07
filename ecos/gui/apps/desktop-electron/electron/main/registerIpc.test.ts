@@ -1,5 +1,13 @@
 import { EventEmitter } from 'node:events'
-import { realpath, lstat, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import {
+  access,
+  realpath,
+  lstat,
+  mkdtemp,
+  writeFile,
+  rm,
+  symlink,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -36,6 +44,7 @@ const {
   showSaveDialog,
   mkdirMock,
   realpathMock,
+  renameMock,
   statMock,
 } = vi.hoisted(() => ({
   fromWebContents: vi.fn(),
@@ -44,6 +53,7 @@ const {
   openExternal: vi.fn(),
   openPath: vi.fn(),
   realpathMock: vi.fn<typeof import('node:fs/promises').realpath>(),
+  renameMock: vi.fn<typeof import('node:fs/promises').rename>(),
   showMessageBox: vi.fn(),
   showItemInFolder: vi.fn(),
   showOpenDialog: vi.fn(),
@@ -57,6 +67,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...actual,
     mkdir: mkdirMock,
     realpath: realpathMock.mockImplementation(actual.realpath),
+    rename: renameMock.mockImplementation(actual.rename),
     stat: statMock,
   }
 })
@@ -266,6 +277,9 @@ function registerHandlers() {
     createWindow: vi.fn(),
     eccRuntimeService: {
       cancelOperation: vi.fn(),
+      candidateCapabilities: vi.fn(),
+      candidateRerun: vi.fn(),
+      candidateResume: vi.fn(),
       cancelOperationLegacy: vi.fn(),
       closeWorkspace: vi.fn(),
       createWorkspace: vi.fn(),
@@ -381,6 +395,9 @@ function registerHandlers() {
       write: vi.fn(),
     },
     chipViewerService: {
+      setOverlay: vi.fn(),
+      visualFocusTarget: vi.fn(),
+      captureViewport: vi.fn(),
       focusTarget: vi.fn(),
       setTheme: vi.fn(),
       notifySnapshotUpdating: vi.fn(),
@@ -2806,6 +2823,75 @@ describe('registerIpc', () => {
     expect(sendB).not.toHaveBeenCalled()
     expect(deadSend).not.toHaveBeenCalled()
   })
+  it.each([
+    {
+      channel: desktopApiIpcChannels.chipViewerSetOverlay,
+      method: 'setOverlay',
+      fields: { kind: 'rudy', layer: 'M2', focusPeak: true },
+      invalidFields: [{ kind: 'invalid' }, { layer: [] }, { focusPeak: 'true' }],
+      result: { active: true, kind: 'rudy' },
+    },
+    {
+      channel: desktopApiIpcChannels.chipViewerVisualFocusTarget,
+      method: 'visualFocusTarget',
+      fields: { kind: 'clock_tree', target: 'clk', zoomPadding: 0.2 },
+      invalidFields: [{ kind: 'invalid' }, { target: ' ' }, { zoomPadding: Infinity }],
+      result: { focused: false, kind: 'clock_tree' },
+    },
+    {
+      channel: desktopApiIpcChannels.chipViewerCaptureViewport,
+      method: 'captureViewport',
+      fields: { outputPath: 'viewport.png', width: 640, height: 480, canvasOnly: false },
+      invalidFields: [
+        { outputPath: ' ' },
+        { width: 63 },
+        { width: 64.5 },
+        { height: 8193 },
+        { height: NaN },
+        { canvasOnly: 1 },
+      ],
+      result: { path: '/work/demo/viewport.png', width: 640, height: 480 },
+    },
+  ] as const)(
+    'authorizes and validates visual IPC on $channel',
+    async ({ channel, method, fields, invalidFields, result }) => {
+      const { handlers, services } = registerHandlers()
+      const handler = handlers.get(channel)!
+      const delegate = services.chipViewerService[method]
+      delegate.mockResolvedValue(result)
+      const event = { sender: {} }
+      const projectPath = '/work/demo'
+      services.workspaceService.getProjectRoot.mockResolvedValue(projectPath)
+      const request = {
+        projectPath: '/alias/demo',
+        step: ' Floorplan ',
+        mode: 'edit',
+        ...fields,
+      }
+
+      realpathMock.mockResolvedValueOnce('/outside')
+      await expect(handler(event, request)).resolves.toMatchObject({
+        ok: false,
+        error: { message: 'Chip Viewer requires the active workspace' },
+      })
+      for (const malformed of [...invalidFields, { mode: 'replay' }]) {
+        realpathMock.mockResolvedValueOnce(projectPath)
+        await expect(handler(event, { ...request, ...malformed })).resolves.toMatchObject(
+          { ok: false },
+        )
+      }
+      expect(delegate).not.toHaveBeenCalled()
+
+      realpathMock.mockResolvedValueOnce(projectPath)
+      await expect(handler(event, request)).resolves.toEqual(result)
+      expect(delegate).toHaveBeenCalledExactlyOnceWith({
+        projectPath,
+        step: 'Floorplan',
+        mode: 'edit',
+        ...fields,
+      })
+    },
+  )
 
   it.each(['ENOENT', 'EACCES'])(
     'uses a uniform viewer authorization error for %s',
@@ -3614,6 +3700,8 @@ describe('registerIpc', () => {
       await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce())
     },
   )
+
+
 
   it('reads the Engineering Snapshot through the runtime service', async () => {
     const { handlers, services } = registerHandlers()

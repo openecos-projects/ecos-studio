@@ -393,6 +393,8 @@ export class ChipViewerSessions {
       session.state.step = step
       session.result = {
         ...snapshot.result,
+        ipcSessionId: session.launchResult.ipcSessionId,
+        captureDirectory: session.launchResult.captureDirectory,
         ...(session.state.mode === 'edit' && {
           editCommandDirectory: session.launchResult.editCommandDirectory,
           editResultDirectory: session.launchResult.editResultDirectory,

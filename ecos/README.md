@@ -2,7 +2,7 @@
 
 ECOS Studio is a desktop environment for chip design. It combines project and
 workspace management, an RTL-to-GDS flow dashboard, and a native Chip Viewer.
-You can run backend flows from the GUI or the built-in terminal; both use ECC
+You can run backend flows from the GUI or the built-in terminal. Both use ECC
 and update the same workspace state. An experimental frontend environment
 supports RTL review, elaboration, lint, and CPU verification.
 
@@ -54,7 +54,8 @@ advisory checks: their warnings do not prevent Harden from completing. EMIR
 requires a real process technology file; see
 [Advisory checks](docs/user-guide.md#advisory-checks).
 
-The **User Guide** button opens the guide inside the application.
+The **User Guide** button opens the guide inside the application. The **ECC MCP**
+card in **Resource Manager** exports configuration for external coding agents.
 
 ### Running ECC from the terminal
 

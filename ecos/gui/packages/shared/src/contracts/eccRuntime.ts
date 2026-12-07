@@ -332,6 +332,34 @@ export interface EccRuntimeStartStepRequest extends EccRuntimeStartFlowRequest {
   step: string
 }
 
+export interface EccCandidatePatchItem {
+  knob_id: string
+  value: unknown
+}
+
+export interface EccCandidateCapabilitiesRequest extends EccWorkspaceHandleRequest {}
+
+export interface EccCandidateCapabilitiesResult {
+  registrySha256?: string
+  schema: string
+  schemaVersion: number
+  targets: Record<string, unknown>[]
+}
+
+export interface EccCandidateRerunRequest extends EccWorkspaceMutationRequest {
+  candidateId: string
+  contextSha256: string
+  executionScope: string
+  endStep: string
+  floorplanMode?: string
+  idempotencyKey: string
+  parameterCardSha256: string
+  parentCandidateRootRef?: string
+  patch: EccCandidatePatchItem[]
+  seed: number
+  targetStep: string
+}
+
 export interface EccWorkspaceDeriveRequest {
   /** Defaults to "workspace.derived". */
   cause?: string
@@ -350,6 +378,14 @@ export interface EccWorkspaceDeriveResult {
   workspaceHandle: string
   workspaceId?: string
   workspaceRevision: number
+}
+
+export interface EccCandidateResumeRequest extends EccWorkspaceMutationRequest {
+  candidateId: string
+  contextSha256: string
+  idempotencyKey: string
+  parameterCardSha256: string
+  seed: number
 }
 
 export interface EccRuntimeOperationRequest extends EccWorkspaceHandleRequest {
@@ -645,7 +681,7 @@ export type EccPersistedEngineeringSnapshot = Omit<
  * Studio. Both are synthesized inside Electron (`frontendRpcRuntime.ts` maps
  * the legacy ECC-FE progress stream onto them; `registerIpc.ts` republishes
  * layout-edit saves as `workspace.committed`) — the sidecar never pushes this
- * envelope directly.
+ * envelope.
  */
 export interface EccRuntimeProtocolPayload {
   eventId: string
@@ -668,8 +704,8 @@ export interface EccRuntimeProtocolPayload {
  *
  * Compile-time pin: both `Exclude` directions below must collapse to `never`,
  * so this tuple and the `type` union cannot drift apart. When the wire-side
- * `runtime.event` vocabulary gains a kind, decide here whether ECOS Studio
- * synthesizes it on this envelope and update both.
+ * vocabulary gains a kind, decide
+ * here whether ECOS Studio synthesizes it on this envelope and update both.
  */
 export const ECC_RUNTIME_PROTOCOL_EVENT_TYPES = [
   'execution.progress',

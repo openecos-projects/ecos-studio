@@ -14,13 +14,16 @@ import {
   mkdir,
   mkdtemp,
   realpath,
+  readdir,
+  readFile,
+  rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ChipViewerWireCommand, WorkspaceStepInfoResult } from '@ecos-studio/shared'
 import { ChipViewerService, type ChipViewerServiceOptions } from './chipViewerService'
 
@@ -34,7 +37,18 @@ interface ExecFileResult {
 const REPO_ROOT = '/repo'
 const PROJECT_ROOT = '/project'
 const STEP_NAME = 'Floorplan'
-const IPC_LAUNCH_ARGS = ['--ipc-port', '12345', '--theme', 'dark']
+const IPC_LAUNCH_ARGS = [
+  '--ipc-command-dir',
+  expect.any(String),
+  '--ipc-result-dir',
+  expect.any(String),
+  '--capture-dir',
+  expect.any(String),
+  '--ipc-port',
+  '12345',
+  '--theme',
+  'dark',
+]
 const STEP_DIRECTORY = join(PROJECT_ROOT, 'Floorplan_ecc')
 const DEF_PATH = join(STEP_DIRECTORY, 'output', 'gcd_Floorplan.def.gz')
 const DB_PATH = join(STEP_DIRECTORY, 'output', 'gcd_Floorplan_db')
@@ -147,6 +161,9 @@ function createSpawnedViewerProcess() {
 }
 
 function createService(options: {
+  ensureDirectory?: ChipViewerServiceOptions['ensureDirectory']
+  renameFile?: ChipViewerServiceOptions['renameFile']
+  writeTextFile?: ChipViewerServiceOptions['writeTextFile']
   appPath?: string
   bridgeIdFactory?: (sequence: number) => string
   createViewerIpcServer?: ChipViewerServiceOptions['createViewerIpcServer']
@@ -191,7 +208,7 @@ function createService(options: {
   const spawnedProcess = createSpawnedViewerProcess()
   const unref = spawnedProcess.unref
   const spawnProcess = options.spawnProcess ?? vi.fn(() => spawnedProcess)
-  const ensureDirectory = vi.fn(async () => undefined)
+  const ensureDirectory = vi.fn(options.ensureDirectory ?? (async () => undefined))
   let nextLogFd = 10
   const openLogFile =
     options.openLogFile ??
@@ -205,8 +222,8 @@ function createService(options: {
       close: vi.fn(),
     }),
   )
-  const renameFile = vi.fn(async () => undefined)
-  const writeTextFile = vi.fn(async (_path: string, _content: string) => undefined)
+  const renameFile = vi.fn(options.renameFile ?? (async () => undefined))
+  const writeTextFile = vi.fn(options.writeTextFile ?? (async () => undefined))
   const workspaceResourceService = {
     resolveStepInfoForWorkspace: vi.fn(
       (
@@ -319,6 +336,8 @@ function createService(options: {
     readTextFile:
       options.readTextFile ??
       (async (path) => {
+        if (path.includes(join('.chip-viewer', 'visual-ipc')))
+          return readFile(path, 'utf8')
         const text = files.get(path)
         if (text === undefined) {
           throw new Error(`file not found: ${path}`)
@@ -1333,7 +1352,20 @@ describe('ChipViewerService', () => {
       ).resolves.toMatchObject({
         spawned: false,
         geometryManifestPath: nextManifest,
+        ipcSessionId: expect.any(String),
+        captureDirectory: argv[argv.indexOf('--capture-dir') + 1],
       })
+      await expect(
+        service.setOverlay({ ...request, kind: 'density' }),
+      ).rejects.toMatchObject({ code: 'VIEWER_NOT_OPEN' })
+      await expect(
+        service.captureViewport({
+          ...request,
+          step: 'Placement',
+          width: 0,
+          outputPath: 'invalid.png',
+        }),
+      ).rejects.toThrow('capture dimensions')
       expect(commands.map((command) => command.type)).toEqual([
         'raise_window',
         'switch_step',
@@ -4379,5 +4411,242 @@ describe('ChipViewerService', () => {
     expect(saveResultText).toContain(
       'WARNING: macro.placements writeback failed: revision_conflict',
     )
+  })
+})
+
+async function openVisualTestViewer() {
+  const projectPath = await mkdtemp(join(tmpdir(), 'ecos-visual-ipc-'))
+  const devPaths = devChipViewerPaths()
+  const stepDir = join(projectPath, 'Floorplan_ecc')
+  const geometryDir = join(stepDir, 'output', 'geometry')
+  const manifest = join(geometryDir, 'geometry.manifest')
+  await mkdir(geometryDir, { recursive: true })
+  const fixture = createService({
+    ensureDirectory: async (path) => {
+      await mkdir(path, { recursive: true })
+    },
+    existingPaths: [
+      devPaths.cargoManifest,
+      devPaths.viewer,
+      ...DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
+        path.replace(GEOMETRY_DIR, geometryDir),
+      ),
+    ],
+    files: { [manifest]: geometryManifest() },
+    realPath: realpath,
+    renameFile: rename,
+    stepInfoResult: {
+      id: 'layout',
+      info: { geometryManifest: manifest },
+      message: [],
+      missing: [],
+      response: 'available',
+      step: STEP_NAME,
+    },
+    viewerLogDirectory: join(projectPath, 'logs'),
+    writeTextFile: (path, content) => writeFile(path, content),
+  })
+  onTestFinished(async () => {
+    await fixture.service.dispose()
+    await rm(projectPath, { recursive: true, force: true })
+  })
+  const target = { projectPath, step: STEP_NAME }
+  const opened = await fixture.service.open(target)
+  expect(opened.ipcSessionId).toEqual(expect.any(String))
+  const sessionDir = join(stepDir, '.chip-viewer', 'visual-ipc', opened.ipcSessionId!)
+  const commandDir = join(sessionDir, 'commands')
+  const resultDir = join(sessionDir, 'results')
+  const captureDir = join(stepDir, '.chip-viewer', 'captures', opened.ipcSessionId!)
+  expect(opened.captureDirectory).toBe(captureDir)
+  expect(vi.mocked(fixture.spawnProcess).mock.calls[0]?.[1]?.slice(-10, -4)).toEqual([
+    '--ipc-command-dir',
+    commandDir,
+    '--ipc-result-dir',
+    resultDir,
+    '--capture-dir',
+    captureDir,
+  ])
+
+  async function takeCommand() {
+    return vi.waitFor(async () => {
+      const [name] = (await readdir(commandDir)).filter((entry) =>
+        /^cmd-.*\.json$/.test(entry),
+      )
+      expect(name).toBeDefined()
+      const path = join(commandDir, name!)
+      const packet = JSON.parse(await readFile(path, 'utf8'))
+      expect(name).toBe(`cmd-${packet.id}.json`)
+      expect(fixture.renameFile).toHaveBeenCalledWith(`${path}.tmp`, path)
+      await rm(path)
+      return packet
+    })
+  }
+
+  async function reply(id: string, response: object) {
+    const path = join(resultDir, `res-${id}.json`)
+    await writeFile(`${path}.tmp`, JSON.stringify({ id, ...response }))
+    await rename(`${path}.tmp`, path)
+    return path
+  }
+
+  return { ...fixture, target, takeCommand, reply, captureDir }
+}
+
+describe('Chip Viewer visual IPC', () => {
+  it('publishes an overlay command atomically and decodes peak data through polling', async () => {
+    const { service, target, takeCommand, reply } = await openVisualTestViewer()
+    await expect(
+      service.setOverlay({ ...target, mode: 'edit', kind: 'rudy' }),
+    ).rejects.toMatchObject({ code: 'VIEWER_NOT_OPEN' })
+    const command = service.setOverlay({
+      ...target,
+      kind: 'congestion',
+      layer: 'M2',
+      focusPeak: true,
+    })
+    const packet = await takeCommand()
+    expect(packet.command).toEqual({
+      cmd: 'set_overlay',
+      kind: 'congestion',
+      layer: 'M2',
+      focus_peak: true,
+    })
+    const resultPath = await reply(packet.id, {
+      ok: true,
+      data: {
+        active: true,
+        kind: 'congestion',
+        label: 'M2',
+        peak_cell: [2, 5],
+        peak_value: 0.91,
+        peak_bbox: [10, 20, 30, 40],
+      },
+    })
+    await expect(command).resolves.toEqual({
+      active: true,
+      kind: 'congestion',
+      label: 'M2',
+      peakCell: [2, 5],
+      peakValue: 0.91,
+      peakBbox: [10, 20, 30, 40],
+    })
+    await expect(access(resultPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it.each(['lvs', 'clock_tree'] as const)(
+    'returns graceful focus failures for %s',
+    async (kind) => {
+      const { service, target, takeCommand, reply, watchDirectory } =
+        await openVisualTestViewer()
+      const result = service.visualFocusTarget({
+        ...target,
+        kind,
+        target: 'group-1',
+        zoomPadding: 0.2,
+      })
+      const { command, id } = await takeCommand()
+      expect(command).toEqual({
+        cmd: 'focus_target',
+        kind,
+        target: 'group-1',
+        zoom_padding: 0.2,
+      })
+      const resultPath = await reply(id, {
+        ok: true,
+        data: {
+          focused: false,
+          kind,
+          target: 'group-1',
+          reason: 'unavailable',
+          group_count: 0,
+        },
+      })
+      watchDirectory.mock.calls.at(-1)?.[1](basename(resultPath))
+      await expect(result).resolves.toEqual({
+        focused: false,
+        kind,
+        target: 'group-1',
+        reason: 'unavailable',
+        groupCount: 0,
+      })
+      expect(watchDirectory.mock.results.at(-1)?.value.close).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('rejects unsafe capture requests before writing a command and returns valid PNG metadata', async () => {
+    const { service, target, takeCommand, reply, captureDir, writeTextFile } =
+      await openVisualTestViewer()
+    const outputPath = join(captureDir, 'viewport.PNG')
+    await writeFile(join(captureDir, 'existing.png'), '')
+    await symlink(join(captureDir, 'existing.png'), join(captureDir, 'symlink.png'))
+    await mkdir(join(captureDir, 'directory.png'))
+    for (const badPath of [
+      '',
+      'bad\0.png',
+      'capture.jpeg',
+      '../escape.png',
+      'nested/../capture.png',
+      join(target.projectPath, 'outside.png'),
+      'symlink.png',
+      'directory.png',
+    ]) {
+      await expect(
+        service.captureViewport({ ...target, outputPath: badPath }),
+      ).rejects.toThrow(/Chip Viewer capture/)
+    }
+    for (const dimension of [NaN, Infinity, 63, 8193, 64.5]) {
+      await expect(
+        service.captureViewport({ ...target, outputPath, width: dimension }),
+      ).rejects.toThrow(/capture dimensions/)
+      await expect(
+        service.captureViewport({ ...target, outputPath, height: dimension }),
+      ).rejects.toThrow(/capture dimensions/)
+    }
+    expect(writeTextFile).not.toHaveBeenCalled()
+    const result = service.captureViewport({
+      ...target,
+      outputPath: basename(outputPath),
+      width: 640,
+      height: 480,
+      canvasOnly: true,
+    })
+    const { command, id } = await takeCommand()
+    expect(command).toEqual({
+      cmd: 'capture_viewport',
+      output_path: outputPath,
+      width: 640,
+      height: 480,
+      canvas_only: true,
+    })
+    const capture = { path: outputPath, width: 640, height: 480 }
+    await reply(id, { ok: true, data: capture })
+    await expect(result).resolves.toEqual(capture)
+  })
+
+  it('propagates native errors, then rejects pending commands when the viewer exits', async () => {
+    const { service, target, takeCommand, reply, spawnedProcess } =
+      await openVisualTestViewer()
+    const first = service.setOverlay({ ...target, kind: 'power' })
+    await Promise.all([
+      expect(first).rejects.toMatchObject({
+        code: 'NO_DATA',
+        message: 'No power map is available.',
+      }),
+      takeCommand().then(({ id }) =>
+        reply(id, {
+          ok: false,
+          error: { code: 'NO_DATA', message: 'No power map is available.' },
+        }),
+      ),
+    ])
+
+    const pending = service.setOverlay({ ...target, kind: 'density' })
+    await Promise.all([
+      expect(pending).rejects.toMatchObject({ code: 'VIEWER_EXITED' }),
+      takeCommand().then(() => spawnedProcess.emit('exit', 0, null)),
+    ])
+    await expect(service.setOverlay({ ...target, kind: 'none' })).rejects.toMatchObject({
+      code: 'VIEWER_NOT_OPEN',
+    })
   })
 })
