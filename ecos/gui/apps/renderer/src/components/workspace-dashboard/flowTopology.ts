@@ -13,14 +13,16 @@ export interface FlowPosition {
 export interface FlowEdge {
   from: string
   to: string
-  route?: 'collector' | 'bypass'
+  route?: 'collector' | 'bypass' | 'stacked-entry' | 'mid-collector'
 }
 
 export interface FlowLane {
-  id: 'floorplan' | 'implementation' | 'verification'
-  titleKey: 'flowLaneFloorplan' | 'flowLaneImplementation' | 'flowLaneVerification'
+  id: keyof typeof laneTitles
+  titleKey: (typeof laneTitles)[FlowLane['id']]
   rowStart: number
   rowSpan: number
+  colStart: number
+  colSpan: number
 }
 
 export interface FlowTopology {
@@ -40,16 +42,16 @@ const floorplan = [
   'macroPlacement',
   'postFloorplan',
 ]
-const implementation = [
-  'preplace',
-  'place',
-  'diffOpt',
-  'cts',
-  'legalize',
-  'sizer',
-  'route',
-  'filler',
-]
+const placement = ['preplace', 'place', 'diffOpt', 'cts']
+const routing = ['legalize', 'sizer', 'route', 'filler']
+const implementation = [...placement, ...routing]
+const laneTitles = {
+  floorplan: 'flowLaneFloorplan',
+  placement: 'flowLanePlacement',
+  routing: 'flowLaneRouting',
+  implementation: 'flowLaneImplementation',
+  verification: 'flowLaneVerification',
+} as const
 const verification = [
   ['lvs'],
   ['drc'],
@@ -79,6 +81,11 @@ export function withSignoffMilestone(
     ...topology,
     nodes: [...topology.nodes, { id: SIGNOFF_MILESTONE_ID, column, row: finalNode.row }],
     edges: [...topology.edges, { from: finalNode.id, to: SIGNOFF_MILESTONE_ID }],
+    lanes: topology.lanes.map((lane) =>
+      lane.id === 'verification'
+        ? { ...lane, colSpan: Math.max(lane.colSpan, column - lane.colStart + 1) }
+        : lane,
+    ),
     columns: Math.max(topology.columns, column + 1),
   }
 }
@@ -101,12 +108,27 @@ export function buildFlowTopology(steps: readonly TopologyStep[]): FlowTopology 
     (last, step, index) => (matches(step, floorplan) ? index : last),
     -1,
   )
-  const split = lastFloorplan >= 0 && firstImplementation > lastFloorplan
+  const splitFloorplan = lastFloorplan >= 0 && firstImplementation > lastFloorplan
+  const floorplanCount =
+    lastFloorplan >= 0 && (splitFloorplan || firstImplementation < 0)
+      ? lastFloorplan + 1
+      : 0
+  const physicalSteps = steps.slice(
+    floorplanCount,
+    filler >= 0 ? filler + 1 : steps.length,
+  )
+  const clockTree = physicalSteps.findIndex((step) => matches(step, ['cts']))
+  const splitImplementation =
+    physicalSteps.length > 4 &&
+    clockTree >= 0 &&
+    physicalSteps.slice(clockTree + 1).some((step) => matches(step, routing))
   const hasVerification =
     checks.length > 0 &&
     branches.flat().length === checks.length &&
-    (branches.length > 1 || split)
+    (branches.length > 1 || splitFloorplan || splitImplementation)
   const mainline = hasVerification ? steps.slice(0, filler + 1) : steps
+  const early = mainline.slice(0, floorplanCount)
+  const physical = mainline.slice(floorplanCount)
   const join = (from?: TopologyStep, to?: TopologyStep, route?: FlowEdge['route']) => {
     if (from && to) edges.push({ from: from.id, to: to.id, ...(route ? { route } : {}) })
   }
@@ -126,7 +148,42 @@ export function buildFlowTopology(steps: readonly TopologyStep[]): FlowTopology 
     })
   }
 
-  if (steps.length <= 4 || (!hasVerification && !split)) {
+  let rowStart = 0
+  const addLane = (id: FlowLane['id'], rowSpan: number, firstNode: number) => {
+    const columns = nodes.slice(firstNode).map((node) => node.column)
+    const colStart = Math.min(...columns)
+    lanes.push({
+      id,
+      titleKey: laneTitles[id],
+      rowStart,
+      rowSpan,
+      colStart,
+      colSpan: Math.max(...columns) - colStart + 1,
+    })
+    rowStart += rowSpan
+  }
+  const addStage = (
+    id: FlowLane['id'],
+    stage: readonly TopologyStep[],
+    columns = stage.length,
+  ) => {
+    if (!stage.length) return
+    const firstNode = nodes.length
+    stage.forEach((step, index) => {
+      nodes.push({
+        id: step.id,
+        column: index % columns,
+        row: rowStart + Math.floor(index / columns),
+      })
+      join(stage[index - 1], step)
+    })
+    addLane(id, Math.ceil(stage.length / columns), firstNode)
+  }
+
+  if (
+    steps.length <= 4 ||
+    (!hasVerification && !splitFloorplan && !splitImplementation)
+  ) {
     steps.forEach((step, index) => {
       nodes.push({ id: step.id, column: index % 8, row: Math.floor(index / 8) })
     })
@@ -159,54 +216,47 @@ export function buildFlowTopology(steps: readonly TopologyStep[]): FlowTopology 
         join(steps[index - 1], steps[index])
     }
   } else {
-    const floorplanCount =
-      lastFloorplan >= 0 && (split || firstImplementation < 0) ? lastFloorplan + 1 : 0
-    const early = mainline.slice(0, floorplanCount)
-    const physical = mainline.slice(floorplanCount)
-    if (early.length) {
-      addChain(early, 0, lanes.length)
-      lanes.push({
-        id: 'floorplan',
-        titleKey: 'flowLaneFloorplan',
-        rowStart: 0,
-        rowSpan: 1,
-      })
-    }
-    if (physical.length) {
-      const rowStart = lanes.length
-      const columns = hasVerification ? physical.length : 8
-      physical.forEach((step, index) => {
-        nodes.push({
-          id: step.id,
-          column: index % columns,
-          row: rowStart + Math.floor(index / columns),
-        })
-        join(physical[index - 1], step)
-      })
-      lanes.push({
-        id: 'implementation',
-        titleKey: 'flowLaneImplementation',
-        rowStart,
-        rowSpan: Math.ceil(physical.length / columns),
-      })
-      join(early[early.length - 1], physical[0])
+    addStage('floorplan', early)
+    join(early[early.length - 1], physical[0])
+    if (splitImplementation) {
+      addStage('placement', physical.slice(0, clockTree + 1))
+      join(physical[clockTree], physical[clockTree + 1])
+      addStage('routing', physical.slice(clockTree + 1))
+    } else {
+      addStage('implementation', physical, hasVerification ? physical.length : 8)
     }
     if (hasVerification) {
-      const rowStart = lanes.length
+      const firstNode = nodes.length
       const rowSpan = Math.max(...branches.map((branch) => branch.length))
-      lanes.push({
-        id: 'verification',
-        titleKey: 'flowLaneVerification',
-        rowStart,
-        rowSpan,
-      })
-      branches.forEach((branch, column) => {
-        addChain(branch, column, rowStart, true)
-        join(mainline[mainline.length - 1], branch[0])
+      const singleChecks = branches.filter((branch) => branch.length === 1)
+      const chainChecks = branches.filter((branch) => branch.length > 1)
+      const stackSingles = chainChecks.length > 0 && singleChecks.length >= 2
+      const singleColCount = stackSingles ? Math.ceil(singleChecks.length / 2) : 0
+      if (stackSingles) {
+        singleChecks.forEach(([step], index) => {
+          const bottomRow = index % 2 === 1
+          nodes.push({
+            id: step.id,
+            column: Math.floor(index / 2),
+            row: rowStart + Number(bottomRow),
+          })
+          join(steps[filler], step, bottomRow ? 'stacked-entry' : undefined)
+          join(step, steps[harden], bottomRow ? 'collector' : 'mid-collector')
+        })
+      }
+      const remainingBranches = stackSingles ? chainChecks : branches
+      remainingBranches.forEach((branch, index) => {
+        addChain(branch, singleColCount + index, rowStart, true)
+        join(steps[filler], branch[0])
         join(branch[branch.length - 1], steps[harden], 'collector')
       })
       if (harden >= 0)
-        addChain(steps.slice(harden), branches.length, rowStart + (rowSpan - 1) / 2)
+        addChain(
+          steps.slice(harden),
+          singleColCount + remainingBranches.length,
+          rowStart + (rowSpan - 1) / 2,
+        )
+      addLane('verification', rowSpan, firstNode)
     }
   }
   return {

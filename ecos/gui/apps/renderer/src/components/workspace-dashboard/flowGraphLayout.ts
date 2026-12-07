@@ -1,14 +1,18 @@
 import type { FlowTopology } from './flowTopology'
 
 export const FLOW_CARD = { width: 156, height: 164 } as const
-const COMPACT_FLOW_CARD = { width: 156, height: 112 } as const
+const COMPACT_FLOW_CARD = { width: 172, height: 108 } as const
 const COLUMN_GAP = 32
-const LANE_HEADER = 28
+const LANE_HEADER = 24
 
 export function flowGraphLayout(topology: FlowTopology, compact = false) {
   const card = compact ? COMPACT_FLOW_CARD : FLOW_CARD
   const rowGap = compact ? 16 : 28
-  const padding = compact ? 12 : 16
+  const padding = compact
+    ? topology.edges.some((edge) => edge.route === 'stacked-entry')
+      ? 18
+      : 14
+    : 20
   const rowTop = (row: number) =>
     padding +
     row * (card.height + rowGap) +
@@ -28,19 +32,32 @@ export function flowGraphLayout(topology: FlowTopology, compact = false) {
       ]),
     ),
     lanes: topology.lanes.map((lane) => {
+      const left = padding + lane.colStart * (card.width + COLUMN_GAP) - 10
+      const width =
+        lane.colSpan * card.width + Math.max(0, lane.colSpan - 1) * COLUMN_GAP + 20
       const top = rowTop(lane.rowStart) - LANE_HEADER
       return {
         ...lane,
+        left,
+        width,
         top,
         rowTop: top + LANE_HEADER,
-        // The CSS pill starts at the lane border plus its margins.
-        heading: { x: 17, y: top + 4, width: 192, height: 22 },
-        height: rowTop(lane.rowStart + lane.rowSpan - 1) + card.height + 8 - top,
+        heading: {
+          x: left + 10,
+          y: top + 3,
+          width: Math.min(220, width - 20),
+          height: 18,
+        },
+        height: rowTop(lane.rowStart + lane.rowSpan - 1) + card.height + 10 - top,
       }
     }),
     width,
     height:
-      (topology.edges.some((edge) => edge.route) ? collectorY : cardsBottom) + padding,
+      (topology.edges.some(
+        (edge) => edge.route === 'collector' || edge.route === 'bypass',
+      )
+        ? collectorY
+        : cardsBottom) + padding,
     collectorY,
   }
 }

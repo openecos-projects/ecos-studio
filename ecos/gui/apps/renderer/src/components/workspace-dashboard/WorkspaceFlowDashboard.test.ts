@@ -129,6 +129,22 @@ describe('workspace flow diagram', () => {
       const sta = wrapper.get('.flow-step-card--compact[data-step="sta"]')
       expect(rcx.attributes('aria-pressed')).toBe('true')
       expect(sta.attributes('aria-pressed')).toBe('false')
+      const relatedEdges = () =>
+        wrapper
+          .findAll('.flow-edges > path.is-related')
+          .map((edge) => edge.text())
+          .sort()
+      expect(relatedEdges()).toEqual(['RCX → sta', 'filler → RCX'])
+      expect(
+        wrapper
+          .findAll('.flow-edges > path')
+          .slice(-2)
+          .every((edge) => edge.classes().includes('is-related')),
+      ).toBe(true)
+      await sta.trigger('mouseenter')
+      expect(relatedEdges()).toEqual(['RCX → sta', 'sta → Harden'])
+      await sta.trigger('mouseleave')
+      expect(relatedEdges()).toEqual(['RCX → sta', 'filler → RCX'])
       await sta.trigger('click')
       expect(wrapper.emitted('details')).toEqual([
         [expect.objectContaining({ id: 'sta' })],
@@ -264,12 +280,73 @@ describe('workspace flow diagram', () => {
     const wrapper = render()
     await wrapper.setProps({ minimalToolbar: true })
     const toolbar = wrapper.get('.flow-header')
+    expect(toolbar.element.parentElement).toBe(wrapper.get('.flow-viewport').element)
     expect(toolbar.find('h2').exists()).toBe(false)
     expect(
       toolbar.findAll('button').map((button) => button.attributes('aria-label')),
     ).toEqual(['Zoom out', 'Zoom to 100%', 'Zoom in', 'Fit flow diagram'])
     await toolbar.get('input[type="range"]').setValue('0.8')
     expect(toolbar.get('output').text()).toBe('80%')
+    wrapper.unmount()
+  })
+
+  it('summarizes raw runtimes and cycles through issues in the Inspector', async () => {
+    state.steps.value = [
+      {
+        stepId: 'Synthesis',
+        name: 'Synthesis',
+        order: 0,
+        state: 'succeeded',
+        runtimeSeconds: 60,
+      },
+      {
+        stepId: 'place',
+        name: 'Place',
+        order: 1,
+        state: 'succeeded',
+        runtimeSeconds: 30,
+        checklistStatus: 'attention',
+      },
+      { stepId: 'cts', name: 'CTS', order: 2, state: 'failed', runtimeSeconds: 12 },
+      {
+        stepId: 'route',
+        name: 'Route',
+        order: 3,
+        state: 'running',
+        checklistStatus: 'blocked',
+      },
+    ]
+    const wrapper = render()
+    await wrapper.setProps({ inlineDetails: true, minimalToolbar: true })
+    const pill = wrapper.get('.flow-viewport > .flow-status-pill')
+    expect(pill.get('.flow-status-progress').text()).toBe('2/4')
+    expect(pill.find('.flow-status-live').exists()).toBe(true)
+    expect(pill.get('.flow-status-runtime').text()).toBe('1m 42s')
+    expect(
+      wrapper.get('[data-step="place"] .step-runtime-bar span').attributes('style'),
+    ).toBe('width: 50%;')
+    expect(wrapper.find('[data-step="route"] .step-runtime-bar span').exists()).toBe(
+      false,
+    )
+    const badge = pill.get('button')
+    expect(badge.text()).toBe('1 failed · 2 warnings')
+    expect(badge.classes()).toContain('has-failure')
+    for (const id of ['place', 'cts', 'route', 'place']) {
+      await badge.trigger('click')
+      expect(wrapper.emitted('details')?.slice(-1)[0]).toEqual([
+        expect.objectContaining({ id }),
+      ])
+      await wrapper.setProps({ selectedStepId: id })
+    }
+    state.steps.value = state.steps.value.map((step: Record<string, unknown>) => ({
+      ...step,
+      state: 'succeeded',
+      checklistStatus: 'passed',
+    }))
+    await nextTick()
+    expect(pill.find('button').exists()).toBe(false)
+    expect(pill.get('.flow-status-progress').text()).toBe('4/4')
+    expect(pill.find('.flow-status-done').exists()).toBe(true)
     wrapper.unmount()
   })
 

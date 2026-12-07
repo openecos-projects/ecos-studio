@@ -2,13 +2,16 @@
   <article
     v-bind="$attrs"
     class="flow-signoff-card"
-    :class="{ 'flow-signoff-card--compact': inlineReview }"
+    :class="{ 'flow-signoff-card--compact': inlineReview, 'is-eligible': eligible }"
     aria-label="Signoff delivery milestone"
   >
-    <header>Signoff</header>
-    <i class="ri-shield-check-line" aria-hidden="true" />
+    <header>
+      <span>Signoff</span>
+      <i v-if="inlineReview" class="ri-shield-check-fill" aria-hidden="true" />
+    </header>
+    <i v-if="!inlineReview" class="ri-shield-check-line" aria-hidden="true" />
     <strong>{{ eligible ? 'Ready for review' : 'Waiting for verification' }}</strong>
-    <p>Delivery review, not a runtime step</p>
+    <p v-if="!inlineReview">Delivery review, not a runtime step</p>
     <button
       type="button"
       :disabled="!inlineReview && !eligible"
@@ -66,13 +69,46 @@ const {
   text-align: center;
 }
 .flow-signoff-card--compact {
-  padding: 4px 6px;
+  width: var(--flow-step-width, 172px);
+  height: var(--flow-step-height, 108px);
+  padding: 0 7px 7px;
+  border-radius: 8px;
+}
+.flow-signoff-card--compact header {
+  display: flex;
+  flex: 0 0 24px;
+  align-items: center;
+  justify-content: space-between;
+  align-self: stretch;
+  font-size: 12px;
+  font-weight: 700;
 }
 .flow-signoff-card--compact i {
-  font-size: 20px;
+  color: color-mix(in srgb, var(--accent-color) 65%, var(--text-secondary));
+  font-size: 13px;
+}
+.flow-signoff-card--compact.is-eligible i {
+  color: var(--success-color);
+}
+.flow-signoff-card--compact strong {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 .flow-signoff-card--compact button {
-  padding-block: 2px;
+  width: 100%;
+  padding-block: 4px;
+  background: var(--bg-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.flow-signoff-card--compact.is-eligible button {
+  border-color: color-mix(in srgb, var(--accent-color) 35%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-color) 12%, var(--bg-secondary));
+}
+.flow-signoff-card--compact button:hover {
+  border-color: var(--accent-color);
 }
 header {
   align-self: flex-start;
