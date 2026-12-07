@@ -1,5 +1,5 @@
 const PROTECTED_PREFIX =
-  /^(agent|secret|secrets|auth|token|tokens|ecc|cli|runtime|pdk|mpc|security)\./i
+  /^(copilot|agent|secret|secrets|auth|token|tokens|ecc|cli|runtime|pdk|mpc|security)\./i
 const PROTECTED_FRAGMENT = /apikey|secret|token/i
 
 export function assertRendererSettingKeyAllowed(key: unknown): string {

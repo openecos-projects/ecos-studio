@@ -121,6 +121,13 @@ function registerHandlers() {
   const handlers = new Map<string, RegisteredHandler>()
   const services = {
     getAuthorizedWorkspaceRoot: vi.fn<(windowId: number) => string | undefined>(),
+    copilotService: {
+      getStatus: vi.fn(),
+      saveConfig: vi.fn(),
+      clearApiKey: vi.fn(),
+      sendMessage: vi.fn(),
+      abort: vi.fn(),
+    },
     eccMcpDiscoveryService: { getStatus: vi.fn() },
     settingsStore: {
       delete: vi.fn(),
@@ -4997,34 +5004,37 @@ describe('registerIpc', () => {
     expect(services.shellService.resize).toHaveBeenCalledWith('shell-1', 100, 28)
   })
 
-  it('denies generic reads, writes, and deletes of protected settings', async () => {
-    const { handlers, services } = registerHandlers()
-    const event = { sender: { id: 'web-contents' } }
-    await expect(
-      handlers.get(desktopApiIpcChannels.settingsGet)?.(
-        event,
-        'agent.profile.codex.apiKey',
-      ),
-    ).resolves.toMatchObject({
-      ok: false,
-      error: { message: expect.stringContaining('denied') },
-    })
-    await expect(
-      handlers.get(desktopApiIpcChannels.settingsSet)?.(event, 'AUTH.state', ''),
-    ).resolves.toMatchObject({
-      ok: false,
-      error: { message: expect.stringContaining('denied') },
-    })
-    await expect(
-      handlers.get(desktopApiIpcChannels.settingsDelete)?.(event, 'ui.refreshToken'),
-    ).resolves.toMatchObject({
-      ok: false,
-      error: { message: expect.stringContaining('denied') },
-    })
-    expect(services.settingsStore.get).not.toHaveBeenCalled()
-    expect(services.settingsStore.set).not.toHaveBeenCalled()
-    expect(services.settingsStore.delete).not.toHaveBeenCalled()
-  })
+  it.each([
+    ['copilot.config', 'COPILOT.config', 'copilot.config'],
+    ['agent.profile.codex.apiKey', 'AUTH.state', 'ui.refreshToken'],
+  ])(
+    'denies generic reads, writes, and deletes of protected settings',
+    async (readKey, writeKey, deleteKey) => {
+      const { handlers, services } = registerHandlers()
+      const event = { sender: { id: 'web-contents' } }
+      await expect(
+        handlers.get(desktopApiIpcChannels.settingsGet)?.(event, readKey),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { message: expect.stringContaining('denied') },
+      })
+      await expect(
+        handlers.get(desktopApiIpcChannels.settingsSet)?.(event, writeKey, ''),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { message: expect.stringContaining('denied') },
+      })
+      await expect(
+        handlers.get(desktopApiIpcChannels.settingsDelete)?.(event, deleteKey),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: { message: expect.stringContaining('denied') },
+      })
+      expect(services.settingsStore.get).not.toHaveBeenCalled()
+      expect(services.settingsStore.set).not.toHaveBeenCalled()
+      expect(services.settingsStore.delete).not.toHaveBeenCalled()
+    },
+  )
 
   it('rejects cross-window terminal controls and invalid owner payloads', async () => {
     const { handlers, services } = registerHandlers()

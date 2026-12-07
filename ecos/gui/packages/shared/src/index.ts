@@ -700,3 +700,5 @@ export {
 export { buildEccMcpClientSnippet } from './utils/eccMcpConfig.ts'
 
 export type * from './contracts/chipViewerIpc.ts'
+
+export * from './contracts/copilot.ts'

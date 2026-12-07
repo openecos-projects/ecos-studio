@@ -1,0 +1,263 @@
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { CopilotStreamEvent } from '@ecos-studio/shared'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { workspaceWindowRegistry } from '../workspaceWindowRegistry'
+import { CopilotService } from './copilotService'
+
+let path: string
+beforeEach(async () => {
+  path = await realpath(await mkdtemp(join(tmpdir(), 'copilot-workspace-')))
+})
+afterEach(async () => {
+  workspaceWindowRegistry.clearAll()
+  await rm(path, { recursive: true, force: true })
+})
+
+function setup() {
+  let config: unknown = null
+  let key: string | null = null
+  const settings = {
+    get: vi.fn(async () => config),
+    set: vi.fn(async (_name, value) => {
+      config = value
+    }),
+  }
+  const secrets = {
+    encryptionAvailable: vi.fn(() => true),
+    hasApiKey: vi.fn(async () => Boolean(key)),
+    getApiKey: vi.fn(async () => key),
+    setApiKey: vi.fn(async (input: string) => {
+      key = input
+    }),
+    clearApiKey: vi.fn(async () => {
+      key = null
+    }),
+  }
+  const options: ConstructorParameters<typeof CopilotService>[0] = {
+    settings: settings as ConstructorParameters<typeof CopilotService>[0]['settings'],
+    secrets,
+    local: {
+      probe: async (tool) => ({
+        tool,
+        availability: 'ready',
+        command: tool,
+        version: '1.0',
+        detail: null,
+      }),
+      run: vi.fn(),
+    },
+    byok: { run: vi.fn() },
+    getEccStatus: async () => ({
+      availability: 'ready',
+      command: '/ecc',
+      commandSource: 'shim',
+      eccVersion: '1',
+      mcpSupported: true,
+      detail: null,
+      defaultCloudUrl: 'https://factory.openecos.com/eda',
+      defaultTokenEnv: 'ECC_API_TOKEN',
+    }),
+    getAuthorizedWorkspacePath: vi.fn(async () => path),
+    discoverProject: vi.fn(async () => ({
+      projectRoot: '/project',
+      projectId: 'project',
+    })),
+    findWorkspaceId: async () => 'ws',
+    getEnv: async () => ({
+      BYOK_FROM_PARENT: 'private-secret-123',
+      PATH: '/bin',
+      ANTHROPIC_API_KEY: 'different',
+    }),
+  }
+  const makeCaller = (id: number) => {
+    const events: CopilotStreamEvent[] = []
+    const caller = {
+      window: {
+        isDestroyed: () => false,
+        isMinimized: () => false,
+        focus: vi.fn(),
+        restore: vi.fn(),
+        show: vi.fn(),
+      },
+      sender: {
+        id,
+        isDestroyed: () => false,
+        send: vi.fn((_channel, payload: CopilotStreamEvent) => events.push(payload)),
+      },
+    }
+    return { caller, events }
+  }
+  const first = makeCaller(1)
+  const second = makeCaller(2)
+  workspaceWindowRegistry.register(path, first.caller.window)
+  return {
+    service: new CopilotService(options),
+    options,
+    settings,
+    secrets,
+    first,
+    second,
+  }
+}
+
+describe('Copilot main service', () => {
+  it('keeps API keys out of settings and status and resolves context per window', async () => {
+    const { service, first, second, settings, secrets } = setup()
+    const config = await service.saveConfig({
+      mode: 'byok',
+      apiKey: 'private-secret-123',
+    })
+    expect(config).toMatchObject({ hasApiKey: true, encryptionAvailable: true })
+    expect(config).not.toHaveProperty('apiKey')
+    expect(settings.set).toHaveBeenCalledWith(
+      'copilot.config',
+      expect.not.objectContaining({ apiKey: expect.anything() }),
+    )
+    expect(secrets.setApiKey).toHaveBeenCalledWith('private-secret-123')
+    await expect(service.getStatus(first.caller)).resolves.toMatchObject({
+      activeContext: { workspacePath: path, projectRoot: '/project', workspaceId: 'ws' },
+    })
+    await expect(service.getStatus(second.caller)).resolves.toMatchObject({
+      activeContext: { workspacePath: null, projectRoot: null },
+    })
+    await expect(service.clearApiKey()).resolves.toMatchObject({ hasApiKey: false })
+  })
+
+  it('saves a valid endpoint and clears the API key when the persisted URL is corrupted', async () => {
+    const { service, settings, secrets } = setup()
+    await settings.set('copilot.config', { mode: 'byok', baseUrl: 'not-a-url' })
+    await secrets.setApiKey('stale-key')
+
+    const baseUrl = 'https://provider.example/v1'
+    await expect(service.saveConfig({ baseUrl })).resolves.toMatchObject({
+      baseUrl,
+      hasApiKey: false,
+    })
+    expect(secrets.clearApiKey).toHaveBeenCalledOnce()
+    expect(settings.set).toHaveBeenLastCalledWith(
+      'copilot.config',
+      expect.objectContaining({ baseUrl }),
+    )
+  })
+
+  it('blocks a workspace registry path without a matching main-process scope', async () => {
+    const { service, first, options } = setup()
+    vi.mocked(options.getAuthorizedWorkspacePath).mockResolvedValue('/different')
+    service.sendMessage(first.caller, { prompt: 'hello' })
+    await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.error'))
+    expect(options.discoverProject).not.toHaveBeenCalled()
+    expect(options.local.run).not.toHaveBeenCalled()
+  })
+
+  it('redacts credentials split across deltas and nested tool output and isolates events', async () => {
+    const { service, options, first, second } = setup()
+    await service.saveConfig({ mode: 'byok', apiKey: 'private-secret-123' })
+    vi.mocked(options.byok.run).mockImplementation(async (turn, _config, key) => {
+      expect(key).toBe('private-secret-123')
+      expect(turn.env).toEqual({ PATH: '/bin' })
+      for (const text of [
+        'a private-sec',
+        'ret-123 and Bear',
+        'er another-value with x-api-key:',
+        ' sk-ant-123 and ecc_pat_abc done.',
+      ]) {
+        turn.emit({ type: 'text.delta', text })
+      }
+      turn.emit({
+        type: 'tool.result',
+        id: 'x',
+        ok: false,
+        durationMs: 1,
+        result: { headers: { 'x-api-key': 'another-key' }, prompt: 'private-secret-123' },
+      })
+      throw new Error('provider failed with sk-another-secret')
+    })
+    service.sendMessage(first.caller, { prompt: 'Review' })
+    await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.error'))
+    const serialized = JSON.stringify(first.events)
+    for (const token of [
+      'private-sec',
+      'another-value',
+      'sk-ant-123',
+      'ecc_pat_abc',
+      'another-key',
+      'sk-another-secret',
+    ])
+      expect(serialized).not.toContain(token)
+    expect(serialized).toContain('[REDACTED]')
+    expect(second.events).toEqual([])
+  })
+
+  it('holds one turn per window, ignores foreign aborts, then cancels on window close', async () => {
+    const { service, options, first, second } = setup()
+    vi.mocked(options.local.run).mockImplementation(
+      async (_tool, turn) =>
+        new Promise((_resolve, reject) => {
+          turn.signal.addEventListener('abort', () => reject(turn.signal.reason), {
+            once: true,
+          })
+        }),
+    )
+    const { runId } = service.sendMessage(first.caller, { prompt: 'Review' })
+    expect(() => service.sendMessage(first.caller, { prompt: 'Duplicate' })).toThrow(
+      'already running',
+    )
+    await vi.waitFor(() => expect(options.local.run).toHaveBeenCalledOnce())
+    service.abort(second.caller, runId)
+    const turn = vi.mocked(options.local.run).mock.calls[0]![1]
+    expect(turn.signal.aborted).toBe(false)
+    service.clearWindow(first.caller.sender.id)
+    await service.dispose()
+    expect(first.events.at(-1)?.type).toBe('turn.aborted')
+    expect(turn.signal.aborted).toBe(true)
+    expect(() => service.sendMessage(first.caller, { prompt: 'Late' })).toThrow(
+      'shutting down',
+    )
+  })
+
+  it('requires a matching one-time preview in the same window', async () => {
+    const { service, options, first } = setup()
+    await service.saveConfig({
+      mode: 'byok',
+      policy: 'workspace-write',
+      baseUrl: 'http://localhost:11434/v1',
+    })
+    const selection = {
+      workspaceId: 'ws',
+      candidateId: 'candidate',
+      keys: ['density'],
+      expectedRevision: 4,
+    }
+    const request = { prompt: 'Confirm', confirmedCandidateAdopt: selection }
+    service.sendMessage(first.caller, request)
+    await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.error'))
+    expect(options.byok.run).not.toHaveBeenCalled()
+    vi.mocked(options.byok.run)
+      .mockImplementationOnce(async (turn) => {
+        turn.emit({
+          type: 'candidate.summary',
+          candidate: {
+            ...selection,
+            summary: 'Preview',
+            diffPreview: {},
+            requiresConfirmation: true,
+          },
+        })
+      })
+      .mockImplementationOnce(async (turn) => {
+        expect(await turn.canAdopt()).toBe(true)
+      })
+    service.sendMessage(first.caller, { prompt: 'Preview' })
+    await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
+    service.sendMessage(first.caller, request)
+    await vi.waitFor(() => expect(options.byok.run).toHaveBeenCalledTimes(2))
+    await vi.waitFor(async () =>
+      expect((await service.getStatus(first.caller)).activeRunId).toBeNull(),
+    )
+    service.sendMessage(first.caller, request)
+    await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.error'))
+    expect(options.byok.run).toHaveBeenCalledTimes(2)
+  })
+})

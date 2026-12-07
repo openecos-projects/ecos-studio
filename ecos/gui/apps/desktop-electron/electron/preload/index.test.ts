@@ -3,6 +3,7 @@ import {
   desktopApiIpcChannels,
   desktopMenuEventIds,
   type DesktopApi,
+  type DesktopCopilotApi,
 } from '@ecos-studio/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -34,6 +35,7 @@ async function loadDesktopBridge() {
   return contextBridgeExposeInMainWorld.mock.calls
     .filter(([key]) => key === 'ecosDesktop')
     .at(-1)?.[1] as {
+    copilot: DesktopCopilotApi
     getPathForFile: NonNullable<DesktopApi['getPathForFile']>
     eccMcp: { getStatus(): Promise<unknown> }
     chipViewer: DesktopApi['chipViewer']
@@ -213,6 +215,32 @@ describe('preload desktop bridge contract', () => {
       [desktopApiIpcChannels.studioMetaRead, root],
       [desktopApiIpcChannels.studioMetaUpdate, root, patch],
     ])
+  })
+  it('exposes the Copilot commands and strips the Electron event from subscriptions', async () => {
+    const { copilot } = await loadDesktopBridge()
+    const config = { mode: 'byok' } as const
+    const message = { prompt: 'Inspect workspace' }
+    await copilot.getStatus()
+    await copilot.saveConfig(config)
+    await copilot.clearApiKey()
+    await copilot.sendMessage(message)
+    await copilot.abort('run')
+    expect(ipcRenderer.invoke.mock.calls.slice(-5)).toEqual([
+      [desktopApiIpcChannels.copilotGetStatus],
+      [desktopApiIpcChannels.copilotSaveConfig, config],
+      [desktopApiIpcChannels.copilotClearApiKey],
+      [desktopApiIpcChannels.copilotSendMessage, message],
+      [desktopApiIpcChannels.copilotAbort, 'run'],
+    ])
+    const listener = vi.fn()
+    const unsubscribe = copilot.onEvent(listener)
+    const [channel, handler] = ipcRenderer.on.mock.calls.at(-1)!
+    const payload = { runId: 'run', type: 'text.delta', text: 'Result' }
+    expect(channel).toBe(desktopApiEventChannels.copilotEvent)
+    handler({ sender: 'private' }, payload)
+    expect(listener).toHaveBeenCalledWith(payload)
+    unsubscribe()
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler)
   })
 
   it('exposes read-only Replay settings and launches through the viewer channel', async () => {
