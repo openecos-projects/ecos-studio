@@ -601,6 +601,9 @@ const desktopApi: DesktopApi = {
         invokeDesktop(desktopApiIpcChannels.eccRuntimeWaitForOperation, request),
     },
   },
+  eccMcp: {
+    getStatus: () => invokeDesktop(desktopApiIpcChannels.eccMcpGetStatus),
+  },
   cliInstaller: {
     getStatus: () => invokeDesktop(desktopApiIpcChannels.cliInstallerGetStatus),
     install: () => invokeDesktop(desktopApiIpcChannels.cliInstallerInstall),

@@ -683,6 +683,16 @@ export {
   isJsonValue,
 } from './contracts/workspaceRepair.ts'
 export { wirelengthDivisor } from './wirelength.ts'
+export {
+  ECC_MCP_DEFAULT_CLOUD_URL,
+  ECC_MCP_DEFAULT_TOKEN_ENV,
+  type DesktopEccMcpAvailability,
+  type DesktopEccMcpMode,
+  type DesktopEccMcpPolicy,
+  type DesktopEccMcpClientId,
+  type DesktopEccMcpStatus,
+} from './contracts/eccMcp.ts'
+export { buildEccMcpClientSnippet } from './utils/eccMcpConfig.ts'
 
 export { frontendSdcText, type FrontendSdc } from './types/frontendSdc.ts'
 export {

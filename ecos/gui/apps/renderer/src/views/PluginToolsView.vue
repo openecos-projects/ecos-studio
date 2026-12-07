@@ -32,6 +32,7 @@
       </header>
 
       <CliInstallerCard />
+      <EccMcpConfigCard />
 
       <div class="manager-grid">
         <PluginManagerSidebar
@@ -109,6 +110,7 @@ import { useStorageI18n } from '@/components/storage/storageI18n'
 import { loadProjectHistory } from '@/utils/projectHistory'
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
+import EccMcpConfigCard from '@/components/EccMcpConfigCard.vue'
 import PluginFrontendReadiness from '@/components/plugins/PluginFrontendReadiness.vue'
 import PluginManagerSidebar from '@/components/plugins/PluginManagerSidebar.vue'
 import PluginManagerToolbar from '@/components/plugins/PluginManagerToolbar.vue'
