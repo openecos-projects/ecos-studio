@@ -1,13 +1,19 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
 import FrontendWorkspaceQorPanel from './FrontendWorkspaceQorPanel.vue'
-import type { FrontendStepQorAnalysis } from '@/utils/frontendQor'
+import { useCopilotStore } from '@/stores/copilotStore'
+import {
+  parseFrontendStepQorArtifacts,
+  type FrontendStepQorAnalysis,
+} from '@/utils/frontendQor'
 
 describe('FrontendWorkspaceQorPanel', () => {
   it('renders input snapshot metadata when a valid QoR result has no score', () => {
     const fingerprint = 'a'.repeat(64)
     const qor: FrontendStepQorAnalysis = {
+      ...parseFrontendStepQorArtifacts(null),
       status: 'pass',
       analysisStatus: 'valid',
       available: true,
@@ -29,5 +35,52 @@ describe('FrontendWorkspaceQorPanel', () => {
     expect(wrapper.text()).toContain('Input snapshot')
     expect(wrapper.text()).toContain('Tracked')
     expect(wrapper.find('code').text()).toBe(fingerprint)
+  })
+
+  it('shows coverage and clockless badges, emits source jumps, and seeds case diagnostics', async () => {
+    const pinia = createPinia()
+    const store = useCopilotStore(pinia)
+    const qor = parseFrontendStepQorArtifacts(null, {
+      handoff: { design: { clock_port_source: 'none' } },
+      coverage: {
+        status: 'ok',
+        by_ownership: { design: { line: { covered: 9, total: 12 } } },
+      },
+      cases: [{ name: 'reset_timeout', ok: false }],
+      review: {
+        issues: [
+          {
+            severity: 'warning',
+            category: 'timing',
+            detail: 'Long mux chain',
+            source: 'rtl/mux.sv',
+            line: 12,
+          },
+        ],
+      },
+    })
+    const wrapper = mount(FrontendWorkspaceQorPanel, {
+      global: { plugins: [pinia] },
+      props: { qor, stepLabel: 'Simulation' },
+    })
+
+    expect(wrapper.text()).toContain('行覆盖率 75%')
+    expect(wrapper.get('[title="no_clock"]').text()).toBe('无时钟')
+    const sourceLink = wrapper.get('.workspace-qor__source')
+    expect(sourceLink.text()).toBe('rtl/mux.sv:12')
+    await sourceLink.trigger('click')
+    expect(wrapper.emitted('jump-to-source')).toEqual([
+      [{ file: 'rtl/mux.sv', line: 12 }],
+    ])
+
+    const [finding, failedCase] = wrapper.findAll('.diagnostic-button')
+    expect(finding!.text()).toBe('交给 Copilot 诊断')
+    await finding!.trigger('click')
+    expect(store.open).toBe(true)
+    expect(store.draft).toContain('rtl/mux.sv:12')
+    await failedCase!.trigger('click')
+    expect(store.draft).toContain('reset_timeout')
+    expect(store.draft).toContain('行覆盖率 75%')
+    expect(store.turns).toEqual([])
   })
 })

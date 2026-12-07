@@ -1,5 +1,31 @@
 import type { ConfigData } from '@/composables/useParameters'
 import type { FrontendDesignKind } from '@ecos-studio/shared'
+import type { FrontendCoverage } from './frontendQor'
+
+export function frontendCoverageLabels(coverage: FrontendCoverage) {
+  const percent = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
+  return [
+    { label: '覆盖率评分', value: coverage.coverageScore },
+    { label: '行覆盖率', value: coverage.lineCoveragePct },
+    { label: '分支覆盖率', value: coverage.branchCoveragePct },
+  ].flatMap(({ label, value }) =>
+    value === null ? [] : [`${label} ${percent.format(value)}%`],
+  )
+}
+
+export function frontendDiagnosticPrompt(
+  kind: 'RTL Review' | 'Simulation',
+  evidence: Record<string, string | number>,
+  coverage: FrontendCoverage,
+): string {
+  return [
+    `请诊断当前 Workspace 的 ${kind} 结果，说明可能的根因、相关 RTL 和验证步骤。`,
+    ...Object.entries(evidence).map(
+      ([label, value]) => `- ${label}: ${String(value).slice(0, 2000)}`,
+    ),
+    ...frontendCoverageLabels(coverage).map((label) => `- ${label}`),
+  ].join('\n')
+}
 
 /** Prepare reports list generic RTL inputs separately from generated artifacts. */
 export function preparedFrontendSourceItems(

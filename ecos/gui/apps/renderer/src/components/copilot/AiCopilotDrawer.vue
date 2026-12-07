@@ -150,6 +150,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import {
   COPILOT_MAX_WIDTH,
   COPILOT_MIN_WIDTH,
@@ -163,7 +164,7 @@ import { renderCopilotMarkdown } from './copilotMarkdown'
 const props = defineProps<{ workspacePath?: string | null; activeStep?: string | null }>()
 const store = useCopilotStore()
 const showConfig = ref(false)
-const draft = computed({ get: () => store.draft, set: (value) => (store.draft = value) })
+const { draft } = storeToRefs(store)
 const notice = ref('')
 const scrollArea = ref<HTMLElement | null>(null)
 const context = computed(() => store.status?.activeContext)
@@ -284,7 +285,6 @@ function startResize(event: PointerEvent): void {
 watch(
   () => props.workspacePath,
   (path) => {
-    draft.value = ''
     notice.value = ''
     store.setWorkspace(path ?? null)
   },

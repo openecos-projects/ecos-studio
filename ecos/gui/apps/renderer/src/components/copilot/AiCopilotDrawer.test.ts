@@ -133,6 +133,28 @@ describe('EDA Copilot drawer', () => {
     wrapper.unmount()
   })
 
+  it('opens with an editable diagnostic draft and waits for explicit Send', async () => {
+    const { store, wrapper, copilot } = setup()
+    const prompt = 'Please diagnose the RTL review finding in rtl/mux.sv:12.'
+    store.openWithPrompt(prompt)
+    await flushPromises()
+    const textarea = wrapper.get<HTMLTextAreaElement>('textarea')
+    expect(textarea.element.value).toBe(prompt)
+    expect(copilot.sendMessage).not.toHaveBeenCalled()
+
+    const edited = `${prompt} Check the reset path too.`
+    await textarea.setValue(edited)
+    await wrapper.get('.composer').trigger('submit')
+    expect(copilot.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: edited, activeStep: 'route' }),
+    )
+    expect(textarea.element.value).toBe('')
+    store.openWithPrompt(prompt)
+    await wrapper.setProps({ workspacePath: '/work/other' })
+    expect(store.draft).toBe('')
+    wrapper.unmount()
+  })
+
   it('offers a blank write-only API key field and saves a new key', async () => {
     const { store, wrapper, copilot } = setup()
     store.open = true
