@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +10,7 @@ const testState = vi.hoisted(() => ({
   themeStore: vi.fn(),
   toggleTheme: vi.fn(),
   desktopApi: {
+    copilot: {},
     window: {
       isMaximized: vi.fn().mockResolvedValue(false),
       onMaximizedChanged: vi.fn(() => () => undefined),
@@ -34,13 +36,13 @@ vi.mock('@/components/BackgroundTasksButton.vue', () => ({
 vi.mock('@/components/ShutdownStatusButton.vue', () => ({
   default: { template: '<div />' },
 }))
-vi.mock('./AIChatPanel.vue', () => ({ default: { template: '<div />' } }))
 
 import TopBar from './TopBar.vue'
 import { useI18n } from '@/i18n'
 import { appMenuActionIds } from '@ecos-studio/shared'
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.clearAllMocks()
   testState.themeStore.mockReturnValue({
     themeName: 'light',
@@ -50,8 +52,7 @@ beforeEach(() => {
   testState.route.query = {}
 })
 
-afterEach(() => {
-})
+afterEach(() => {})
 
 describe('TopBar title', () => {
   it('emits the command palette action', async () => {
@@ -373,5 +374,19 @@ describe('TopBar theme palette', () => {
     } finally {
       wrapper.unmount()
     }
+  })
+})
+
+describe('TopBar Copilot toggle', () => {
+  it('opens and closes the drawer with an accessible pressed state', async () => {
+    const wrapper = mount(TopBar)
+    const copilot = wrapper.get('button[aria-label="EDA Copilot"]')
+    expect(copilot.attributes('aria-pressed')).toBe('false')
+    expect(copilot.find('.ri-sparkling-2-line').exists()).toBe(true)
+    await copilot.trigger('click')
+    expect(copilot.attributes('aria-pressed')).toBe('true')
+    await copilot.trigger('click')
+    expect(copilot.attributes('aria-pressed')).toBe('false')
+    wrapper.unmount()
   })
 })

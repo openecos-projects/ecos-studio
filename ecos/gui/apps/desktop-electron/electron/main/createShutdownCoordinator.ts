@@ -31,6 +31,7 @@ export function createShutdownCoordinator(
   runtime: RuntimeHost,
   journal: CreationJournal,
   disposeViewer?: () => Promise<void>,
+  disposeCopilot?: () => Promise<void>,
 ): ShutdownCoordinator {
   const withoutDetachedFlows = (
     projection: EccBackgroundOperationProjection,
@@ -51,6 +52,7 @@ export function createShutdownCoordinator(
   coordinator = new ShutdownCoordinator({
     approve: async (scope) => {
       if (scope.kind === 'application') {
+        await disposeCopilot?.()
         await disposeViewer?.()
         for (const window of BrowserWindow.getAllWindows()) {
           confirmWindowClose(window)

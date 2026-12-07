@@ -1,0 +1,447 @@
+<template>
+  <aside
+    v-if="store.open"
+    id="ai-copilot-drawer"
+    class="copilot"
+    :style="{ width: `${store.width}px` }"
+    aria-label="EDA Copilot"
+  >
+    <div
+      class="resize"
+      role="separator"
+      aria-label="调整 Copilot 宽度"
+      aria-orientation="vertical"
+      :aria-valuemin="COPILOT_MIN_WIDTH"
+      :aria-valuemax="COPILOT_MAX_WIDTH"
+      :aria-valuenow="store.width"
+      tabindex="0"
+      @pointerdown="startResize"
+      @keydown.left.prevent="store.setWidth(store.width + 16)"
+      @keydown.right.prevent="store.setWidth(store.width - 16)"
+    ></div>
+    <header>
+      <div class="heading">
+        <i class="ri-sparkling-2-line" aria-hidden="true"></i>
+        <h2>EDA Copilot</h2>
+      </div>
+      <div class="header-actions">
+        <button
+          type="button"
+          class="icon-button"
+          aria-label="Copilot 设置"
+          title="Copilot 设置"
+          :disabled="!store.status"
+          :aria-expanded="showConfig"
+          @click="showConfig = !showConfig"
+        >
+          <i class="ri-settings-3-line" aria-hidden="true"></i>
+        </button>
+        <button
+          type="button"
+          class="icon-button"
+          aria-label="关闭 Copilot"
+          title="关闭 Copilot"
+          @click="store.open = false"
+        >
+          <i class="ri-close-line" aria-hidden="true"></i>
+        </button>
+      </div>
+    </header>
+    <div v-if="store.status" class="status">
+      <span class="mode">{{ modeLabel }}</span>
+      <span class="tag">{{ store.status.config.policy }}</span>
+      <span
+        v-if="!store.status.eccMcp.mcpSupported"
+        class="tag"
+        :title="store.status.eccMcp.detail ?? undefined"
+        >ECC MCP 不可用</span
+      >
+    </div>
+    <CopilotConfigPopover v-if="showConfig && store.status" :status="store.status" />
+    <div class="context" :title="context?.workspacePath ?? undefined">
+      <i class="ri-folder-3-line" aria-hidden="true"></i>
+      <span>{{ workspaceLabel }}</span>
+      <span v-if="activeStep && context?.workspacePath" class="tag">{{
+        activeStep
+      }}</span>
+    </div>
+
+    <div ref="scrollArea" class="conversation" role="log" aria-label="Copilot 对话">
+      <div v-if="!store.turns.length" class="quick-actions">
+        <button
+          v-for="item in shortcuts"
+          :key="item.label"
+          type="button"
+          :disabled="!canSend"
+          @click="send(item.prompt)"
+        >
+          <i :class="item.icon" aria-hidden="true"></i>{{ item.label }}
+        </button>
+      </div>
+      <div v-for="(turn, index) in store.turns" :key="index" class="turn">
+        <p class="user-message">{{ turn.prompt }}</p>
+        <div
+          v-if="turn.text"
+          class="markdown"
+          v-html="renderCopilotMarkdown(turn.text)"
+        ></div>
+        <CopilotToolTrace
+          :traces="turn.traces"
+          :actions="turn.actions"
+          :candidates="turn.candidates"
+          :context="turn.context"
+          :active-step="activeStep"
+        />
+        <p v-if="turn.error" class="error" role="alert">{{ turn.error }}</p>
+        <p v-else-if="turn.state === 'aborted'" class="turn-status">已停止</p>
+        <p v-else-if="turn.state === 'running' && !turn.text" class="turn-status">
+          <i class="ri-loader-4-line" aria-hidden="true"></i> 正在处理…
+        </p>
+      </div>
+    </div>
+
+    <form class="composer" @submit.prevent="send(draft)">
+      <p v-if="store.error" class="error" role="alert">{{ store.error }}</p>
+      <textarea
+        v-model="draft"
+        rows="3"
+        maxlength="16384"
+        aria-label="向 Copilot 提问"
+        placeholder="询问当前 Workspace…"
+        :disabled="!context?.workspacePath"
+        @keydown.enter.exact="submitOnEnter"
+      />
+      <div class="composer-actions">
+        <button v-if="store.busy" type="button" class="send" @click="store.stop()">
+          <i class="ri-stop-circle-line" aria-hidden="true"></i> 停止
+        </button>
+        <button v-else type="submit" class="send" :disabled="!canSend || !draft.trim()">
+          <i class="ri-arrow-up-line" aria-hidden="true"></i> 发送
+        </button>
+      </div>
+    </form>
+  </aside>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import {
+  COPILOT_MAX_WIDTH,
+  COPILOT_MIN_WIDTH,
+  useCopilotStore,
+} from '@/stores/copilotStore'
+import CopilotConfigPopover from './CopilotConfigPopover.vue'
+import CopilotToolTrace from './CopilotToolTrace.vue'
+import { renderCopilotMarkdown } from './copilotMarkdown'
+
+const props = defineProps<{ workspacePath?: string | null; activeStep?: string | null }>()
+const store = useCopilotStore()
+const showConfig = ref(false)
+const draft = computed({ get: () => store.draft, set: (value) => (store.draft = value) })
+const scrollArea = ref<HTMLElement | null>(null)
+const context = computed(() => store.status?.activeContext)
+const canSend = computed(() => !store.busy && Boolean(context.value?.workspacePath))
+const workspaceLabel = computed(() => {
+  const path = context.value?.workspacePath
+  if (path) return context.value?.workspaceId ?? path.split(/[\\/]/).filter(Boolean).pop()
+  return store.refreshing ? '正在检查 Workspace…' : '未打开 Workspace'
+})
+const modeLabel = computed(() => {
+  const config = store.status?.config
+  if (config?.mode === 'byok')
+    return config.byokProvider === 'anthropic' ? 'Anthropic API' : 'BYOK'
+  return config?.localCliTool === 'codex' ? 'Codex' : 'Claude Code'
+})
+
+const shortcuts = [
+  {
+    label: '诊断当前 Workspace',
+    icon: 'ri-stethoscope-line',
+    prompt: '用 ECC MCP 诊断当前 Workspace，按影响排序总结发现和可执行的下一步。',
+  },
+  {
+    label: '时序违例排查',
+    icon: 'ri-timer-flash-line',
+    prompt:
+      '检查当前 Workspace 的时序违例。列出关键路径和最差 slack，并提供可定位的问题目标。',
+  },
+  {
+    label: 'DRC & LVS 热点',
+    icon: 'ri-focus-3-line',
+    prompt:
+      '检查当前 Workspace 的 DRC 与 LVS 报告，归纳问题热点并提供 Chip Viewer 定位目标。',
+  },
+  {
+    label: '候选参数探索',
+    icon: 'ri-git-branch-line',
+    prompt: '基于当前 Workspace 的指标探索候选参数，给出候选变更和风险，并预览差异。',
+  },
+]
+
+function send(prompt: string): void {
+  if (!canSend.value || !prompt.trim()) return
+  draft.value = ''
+  void store.sendMessage(prompt.trim(), props.activeStep)
+}
+
+function submitOnEnter(event: KeyboardEvent): void {
+  if (event.isComposing) return
+  event.preventDefault()
+  send(draft.value)
+}
+
+let resizing: AbortController | null = null
+function stopResize(): void {
+  resizing?.abort()
+  resizing = null
+}
+
+function startResize(event: PointerEvent): void {
+  if (event.button !== 0) return
+  event.preventDefault()
+  stopResize()
+  const startX = event.clientX
+  const startWidth = store.width
+  const controller = new AbortController()
+  resizing = controller
+  const options = { signal: controller.signal }
+  window.addEventListener(
+    'pointermove',
+    (move) => {
+      if (move.pointerId === event.pointerId)
+        store.setWidth(startWidth + startX - move.clientX)
+    },
+    options,
+  )
+  window.addEventListener('pointerup', stopResize, options)
+  window.addEventListener('pointercancel', stopResize, options)
+  window.addEventListener('blur', stopResize, options)
+}
+
+watch(
+  () => props.workspacePath,
+  (path) => {
+    draft.value = ''
+    store.setWorkspace(path ?? null)
+  },
+  { immediate: true },
+)
+watch(
+  () => store.open,
+  (open) => {
+    if (open) void store.refresh()
+    else {
+      showConfig.value = false
+      stopResize()
+    }
+  },
+  { immediate: true },
+)
+watch(
+  () => store.turns,
+  async () => {
+    const area = scrollArea.value
+    if (!area || area.scrollHeight - area.clientHeight - area.scrollTop > 100) return
+    await nextTick()
+    area.scrollTop = area.scrollHeight
+  },
+  { deep: true },
+)
+onMounted(() => store.connect())
+onUnmounted(() => {
+  stopResize()
+  store.disconnect()
+})
+</script>
+
+<style scoped>
+.copilot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-height: 0;
+  max-width: calc(100% - 16px);
+  border-left: 1px solid var(--border-color);
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  font-size: 13px;
+  padding-bottom: var(--terminal-panel-height, 0px);
+}
+.resize {
+  position: absolute;
+  inset: 0 auto 0 -3px;
+  z-index: 2;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resize:hover,
+.resize:focus-visible {
+  background: var(--accent-color, #688ee8);
+  opacity: 0.6;
+}
+header,
+.heading,
+.header-actions,
+.status,
+.context {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+header {
+  justify-content: space-between;
+  padding: 10px 14px 4px;
+}
+.heading i {
+  color: var(--accent-color, #688ee8);
+  font-size: 17px;
+}
+h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.icon-button {
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  padding: 4px;
+  font-size: 16px;
+}
+.icon-button:hover:enabled {
+  background: var(--bg-secondary);
+}
+.status {
+  padding: 0 16px 8px;
+}
+.mode {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.tag {
+  font-size: 11px;
+  border: 1px solid var(--border-color);
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.context {
+  min-width: 0;
+  margin: 4px 14px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+.context span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+}
+.quick-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.quick-actions button {
+  text-align: start;
+  padding: 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+.quick-actions i {
+  margin-inline-end: 5px;
+}
+.turn {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.user-message {
+  justify-self: end;
+  max-width: 92%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 7px 10px;
+  margin: 0;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+.markdown {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.markdown :deep(p) {
+  margin: 0 0 6px;
+}
+.markdown :deep(pre) {
+  white-space: pre-wrap;
+  padding: 7px;
+  background: var(--bg-secondary);
+  border-radius: 6px;
+}
+.markdown :deep(table) {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+}
+.markdown :deep(a) {
+  color: var(--accent-color, #688ee8);
+}
+.turn-status,
+.error {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.turn-status {
+  color: var(--text-secondary);
+}
+.error {
+  color: var(--error-color, #da6565);
+}
+.composer {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-color);
+  display: grid;
+  gap: 6px;
+}
+textarea {
+  resize: vertical;
+  width: 100%;
+  max-height: 160px;
+  padding: 8px;
+  background: var(--bg-secondary);
+  color: inherit;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font: inherit;
+}
+.composer-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.send {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+</style>

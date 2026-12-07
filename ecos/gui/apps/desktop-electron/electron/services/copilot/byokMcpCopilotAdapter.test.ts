@@ -1,0 +1,383 @@
+import { createInterface } from 'node:readline'
+import type { CopilotStreamPayload } from '@ecos-studio/shared'
+import { describe, expect, it, vi } from 'vitest'
+import { ByokMcpCopilotAdapter } from './byokMcpCopilotAdapter'
+import { CopilotMcpClient } from './copilotMcpClient'
+import { validateCopilotEndpoint } from './copilotProviderStream'
+import { copilotProcessFixture } from './copilotProcessFixture.test-helper'
+import type { CopilotSpawn, CopilotTurn } from './copilotRuntime'
+
+const context = {
+  projectRoot: process.cwd(),
+  projectId: 'demo',
+  workspacePath: '/work/ws',
+  workspaceId: 'ws',
+}
+const config = {
+  baseUrl: 'https://api.example.test/v1',
+  model: 'engineering',
+  byokProvider: 'openai-compatible',
+} as const
+const adoptTool = {
+  name: 'ecc_candidate_adopt',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      workspaceId: {},
+      candidateId: {},
+      dryRun: {},
+      expectedRevision: {},
+      keys: {},
+    },
+  },
+}
+
+function setup(overrides: Partial<CopilotTurn> = {}) {
+  const events: CopilotStreamPayload[] = []
+  const turn: CopilotTurn = {
+    context,
+    command: '/bin/ecc',
+    env: {},
+    policy: 'workspace-write',
+    signal: new AbortController().signal,
+    request: { prompt: 'Diagnose', activeStep: 'route' },
+    emit: (event) => events.push(event),
+    canAdopt: async () => true,
+    ...overrides,
+  }
+  const viewer = { setOverlay: vi.fn(), visualFocusTarget: vi.fn(), captureViewport: vi.fn() }
+  const mcp = {
+    initialize: vi.fn().mockResolvedValue([adoptTool]),
+    callTool: vi.fn().mockResolvedValue({
+      structuredContent: { summary: 'Preview', diff: { density: 0.65 }, revision: 7 },
+    }),
+    close: vi.fn().mockResolvedValue(undefined),
+  }
+  const request = vi.fn<typeof fetch>()
+  const adapter = new ByokMcpCopilotAdapter(viewer, request, () => mcp)
+  return { turn, viewer, mcp, request, adapter, events }
+}
+
+function sse(...events: unknown[]) {
+  return new Response(
+    events
+      .map(
+        (event) =>
+          `data: ${typeof event === 'string' ? event : JSON.stringify(event)}\r\n\r\n`,
+      )
+      .join(''),
+  )
+}
+function openAi(delta: unknown, finish_reason: string | null = null) {
+  return { choices: [{ index: 0, delta, finish_reason }] }
+}
+function tool(name: string, args: unknown, id = 'call') {
+  return openAi(
+    {
+      tool_calls: [{ index: 0, id, function: { name, arguments: JSON.stringify(args) } }],
+    },
+    'tool_calls',
+  )
+}
+
+describe('BYOK MCP adapter', () => {
+  it.each([
+    'http://192.0.2.1/v1',
+    'file:///tmp/file',
+    'https://user:pass@host.test',
+    'https://@host.test',
+    'https://169.254.169.254',
+    'https://169.254.170.2',
+    'https://[fd00:ec2::254]',
+    'https://[::ffff:169.254.169.254]',
+    'https://metadata.google.internal.',
+    'https://host.test\n',
+    'https://host.test/?key=plaintext',
+  ])('rejects endpoint %s', (endpoint) =>
+    expect(() => validateCopilotEndpoint(endpoint)).toThrow(/Copilot endpoint/i),
+  )
+
+  it.each([
+    'https://host.test/v1',
+    'http://127.0.0.1:11434/v1',
+    'http://localhost/v1',
+    'http://[::1]/v1',
+  ])('allows endpoint %s', (endpoint) => {
+    expect(validateCopilotEndpoint(endpoint)).toBeInstanceOf(URL)
+  })
+
+  it('round-trips OpenAI streamed tool fragments and forces candidate dry run', async () => {
+    const { turn, adapter, request, mcp, events } = setup()
+    request
+      .mockResolvedValueOnce(
+        sse(
+          openAi({ content: 'Checking. ' }),
+          openAi({
+            tool_calls: [
+              {
+                index: 0,
+                id: 'adopt',
+                function: {
+                  name: 'ecc_candidate_adopt',
+                  arguments: '{"workspaceId":"ws",',
+                },
+              },
+            ],
+          }),
+          openAi(
+            {
+              tool_calls: [
+                {
+                  index: 0,
+                  function: { arguments: '"candidateId":"cand","dryRun":false}' },
+                },
+              ],
+            },
+            'tool_calls',
+          ),
+          '[DONE]',
+        ),
+      )
+      .mockResolvedValueOnce(sse(openAi({ content: 'Preview ready.' }, 'stop'), '[DONE]'))
+    await adapter.run(turn, config, 'sk-provider-test')
+    expect(mcp.callTool).toHaveBeenCalledExactlyOnceWith('ecc_candidate_adopt', {
+      workspaceId: 'ws',
+      candidateId: 'cand',
+      dryRun: true,
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'candidate.summary',
+        candidate: expect.objectContaining({
+          candidateId: 'cand',
+          expectedRevision: 7,
+          requiresConfirmation: true,
+          diffPreview: { density: 0.65 },
+        }),
+      }),
+    )
+    expect(request.mock.calls[0]?.[0].toString()).toBe(
+      'https://api.example.test/v1/chat/completions',
+    )
+    expect(request.mock.calls[0]?.[1]).toMatchObject({
+      redirect: 'error',
+      headers: { Authorization: 'Bearer sk-provider-test' },
+      signal: expect.any(AbortSignal),
+    })
+    const nextBody = JSON.parse(String(request.mock.calls[1]?.[1]?.body))
+    expect(nextBody.messages.at(-1)).toMatchObject({
+      role: 'tool',
+      tool_call_id: 'adopt',
+    })
+    expect(mcp.close).toHaveBeenCalledOnce()
+  })
+
+  it('adopts only a confirmed workspace selection and skips the LLM during adoption', async () => {
+    const { turn, adapter, request, mcp, events } = setup({
+      request: {
+        prompt: 'I confirm',
+        confirmedCandidateAdopt: {
+          workspaceId: 'ws',
+          candidateId: 'cand',
+          expectedRevision: 7,
+          keys: ['density'],
+        },
+      },
+    })
+    await adapter.run(turn, config, null)
+    expect(mcp.callTool).toHaveBeenCalledExactlyOnceWith('ecc_candidate_adopt', {
+      workspaceId: 'ws',
+      candidateId: 'cand',
+      dryRun: false,
+      expectedRevision: 7,
+      keys: ['density'],
+    })
+    expect(request).not.toHaveBeenCalled()
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        candidate: expect.objectContaining({
+          adopted: true,
+          requiresConfirmation: false,
+        }),
+      }),
+    )
+    await expect(
+      adapter.run({ ...turn, canAdopt: async () => false }, config, null),
+    ).rejects.toThrow('workspace changed')
+    expect(mcp.callTool).toHaveBeenCalledTimes(1)
+  })
+
+  it('routes visual tools to the bound workspace and emits a retry chip when the viewer is closed', async () => {
+    const { turn, adapter, request, viewer, events } = setup()
+    viewer.captureViewport.mockRejectedValue(
+      Object.assign(new Error('closed'), { code: 'VIEWER_NOT_OPEN' }),
+    )
+    request
+      .mockResolvedValueOnce(
+        sse(
+          tool('chip_viewer_capture_viewport', {
+            outputPath: '../../elsewhere.png',
+            projectPath: '/wrong',
+            width: 320,
+            height: 240,
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(sse(openAi({ content: 'Open the viewer.' }, 'stop')))
+    await adapter.run(turn, { ...config, baseUrl: 'http://127.0.0.1:11434/v1' }, null)
+    expect(viewer.captureViewport).toHaveBeenCalledWith({
+      projectPath: context.workspacePath,
+      mode: 'view',
+      step: 'route',
+      outputPath: expect.stringMatching(/^copilot-\d+-route-[\w-]+\.png$/),
+      width: 320,
+      height: 240,
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'visual.action',
+        action: expect.objectContaining({ needsViewerOpen: true }),
+      }),
+    )
+    expect(request.mock.calls[0]?.[1]?.headers).not.toHaveProperty('Authorization')
+    expect(request.mock.calls[1]?.[1]?.body).toContain('VIEWER_NOT_OPEN')
+  })
+
+  it('maps Anthropic events and tool results to Messages API blocks', async () => {
+    const { turn, adapter, request, viewer } = setup()
+    viewer.visualFocusTarget.mockResolvedValue({ focused: true, kind: 'net', target: 'clk' })
+    request
+      .mockResolvedValueOnce(
+        sse(
+          {
+            type: 'content_block_start',
+            index: 0,
+            content_block: {
+              type: 'tool_use',
+              id: 'toolu_1',
+              name: 'chip_viewer_focus_target',
+              input: {},
+            },
+          },
+          {
+            type: 'content_block_delta',
+            index: 0,
+            delta: {
+              type: 'input_json_delta',
+              partial_json: '{"kind":"net","target":"clk"}',
+            },
+          },
+          { type: 'message_stop' },
+        ),
+      )
+      .mockResolvedValueOnce(sse({ type: 'message_stop' }))
+    await adapter.run(
+      turn,
+      { ...config, byokProvider: 'anthropic', baseUrl: 'https://api.anthropic.com' },
+      'sk-ant-provider',
+    )
+    expect(request.mock.calls[0]?.[0].toString()).toBe(
+      'https://api.anthropic.com/v1/messages',
+    )
+    expect(request.mock.calls[0]?.[1]?.headers).toMatchObject({
+      'x-api-key': 'sk-ant-provider',
+      'anthropic-version': '2023-06-01',
+    })
+    const { messages, system, max_tokens } = JSON.parse(
+      String(request.mock.calls[1]?.[1]?.body),
+    )
+    expect(system).toContain('EDA copilot')
+    expect(max_tokens).toBe(4096)
+    expect(messages.at(-1)).toMatchObject({
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'toolu_1', is_error: false }],
+    })
+    expect(viewer.visualFocusTarget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectPath: context.workspacePath,
+        kind: 'net',
+        target: 'clk',
+      }),
+    )
+  })
+
+  it('caps repeated provider tool calls at eight rounds', async () => {
+    const { turn, adapter, request, mcp } = setup()
+    request.mockImplementation(async () =>
+      sse(tool('ecc_candidate_adopt', { workspaceId: 'ws', candidateId: 'cand' })),
+    )
+    await expect(adapter.run(turn, config, 'key')).rejects.toThrow('round limit')
+    expect(mcp.callTool).toHaveBeenCalledTimes(8)
+    expect(mcp.close).toHaveBeenCalledOnce()
+  })
+
+  it('propagates turn abort to fetch and closes the sidecar', async () => {
+    const controller = new AbortController()
+    const { turn, adapter, request, mcp } = setup({ signal: controller.signal })
+    request.mockImplementation(
+      (_url, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => reject(options.signal?.reason),
+            { once: true },
+          )
+        }),
+    )
+    const pending = adapter.run(turn, config, 'key')
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(mcp.close).toHaveBeenCalledOnce()
+  })
+
+  it('uses newline-delimited JSON-RPC for initialize, notification, list, and tool call', async () => {
+    const { turn } = setup()
+    const child = copilotProcessFixture()
+    const requests: Array<{
+      jsonrpc: string
+      id?: number
+      method: string
+      params: unknown
+    }> = []
+    const input = createInterface({ input: child.stdin })
+    input.on('line', (line) => {
+      const message = JSON.parse(line)
+      requests.push(message)
+      const { jsonrpc, id, method, params } = message
+      if (method === 'notifications/initialized') return
+      let result: unknown
+      if (method === 'initialize') {
+        expect(params.protocolVersion).toBe('2025-03-26')
+        result = { protocolVersion: '2025-03-26' }
+      } else if (method === 'tools/list') {
+        result = { tools: [{ name: 'ecc_diagnose', inputSchema: { type: 'object' } }] }
+      } else {
+        result = { echoed: params }
+      }
+      child.stdout.write(JSON.stringify({ jsonrpc, id, result }) + '\n')
+    })
+    const launch = vi.fn<CopilotSpawn>(() => child)
+    const mcp = new CopilotMcpClient(turn, launch)
+    try {
+      await expect(mcp.initialize()).resolves.toMatchObject([{ name: 'ecc_diagnose' }])
+      await expect(mcp.callTool('ecc_diagnose', { workspaceId: 'ws' })).resolves.toEqual({
+        echoed: { name: 'ecc_diagnose', arguments: { workspaceId: 'ws' } },
+      })
+      expect(launch).toHaveBeenCalledWith(
+        '/bin/ecc',
+        expect.arrayContaining(['mcp', '--project', context.projectRoot]),
+        expect.objectContaining({ shell: false, env: {} }),
+      )
+      expect(requests.map(({ method }) => method)).toEqual([
+        'initialize',
+        'notifications/initialized',
+        'tools/list',
+        'tools/call',
+      ])
+      expect(requests.every(({ jsonrpc }) => jsonrpc === '2.0')).toBe(true)
+    } finally {
+      await mcp.close()
+    }
+  })
+})

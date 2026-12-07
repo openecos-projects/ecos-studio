@@ -60,6 +60,19 @@
       >
         <i class="ri-search-line text-base" aria-hidden="true" />
       </button>
+      <button
+        v-if="desktopApi.copilot"
+        type="button"
+        class="window-btn"
+        :class="{ active: copilot.open }"
+        title="EDA Copilot"
+        aria-label="EDA Copilot"
+        aria-controls="ai-copilot-drawer"
+        :aria-pressed="copilot.open"
+        @click="copilot.open = !copilot.open"
+      >
+        <i class="ri-sparkling-2-line text-base" aria-hidden="true"></i>
+      </button>
       <BackgroundTasksButton ref="backgroundTasks" />
       <ShutdownStatusButton />
       <NotificationCenter />
@@ -145,6 +158,7 @@
 import type { AppMenuAction } from '@ecos-studio/shared'
 import { appMenuActionIds } from '@ecos-studio/shared'
 import { ref, onMounted, onUnmounted, computed, toRef } from 'vue'
+import { useCopilotStore } from '@/stores/copilotStore'
 import { useI18n } from '@/i18n'
 import ThemePaletteButton from './ThemePaletteButton.vue'
 import { commandPaletteShortcut } from '@/shell/shellActions'
@@ -197,6 +211,7 @@ const workspaceTitle = useWorkspaceTitle({
 const titleLabel = computed(() => (isWorkspaceRoute.value ? workspaceTitle.value : ''))
 
 const { t } = useI18n()
+const copilot = useCopilotStore()
 const paletteShortcut = commandPaletteShortcut(navigator.platform)
 const backgroundTasks = ref<InstanceType<typeof BackgroundTasksButton> | null>(null)
 defineExpose({ openBackgroundTasks: () => backgroundTasks.value?.openTasks() })
@@ -204,7 +219,6 @@ const isMac = /Mac/i.test(navigator.platform)
 const shortcutModifier = isMac ? '⌘' : 'Ctrl+'
 const shiftedShortcutModifier = isMac ? '⇧⌘' : 'Ctrl+Shift+'
 const desktopApi = getDesktopApi()
-
 
 function openCommandPalette(): void {
   activeMenu.value = null

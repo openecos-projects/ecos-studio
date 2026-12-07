@@ -11,6 +11,8 @@ describe('renderer settings policy', () => {
   ])('allows %s', (key) => expect(assertRendererSettingKeyAllowed(key)).toBe(key))
 
   it.each([
+    'copilot.config',
+    ' CoPilot.other ',
     'Agent.modelProfiles',
     'Secret.x',
     'SECRETS.x',

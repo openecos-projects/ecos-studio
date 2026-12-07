@@ -34,7 +34,16 @@ import type { EccRuntimeEnvOptions } from '../services/eccCli/runtimeEnv'
 import { EccRpcRuntimeService } from '../services/frontendRpc/runtimeService'
 import { resolveEccSidecarLogDirectory } from '../services/frontendRpc/sidecarLogDirectory'
 import { EccRpcSidecarProcess } from '../services/frontendRpc/sidecarProcess'
-import { EccCliRuntimeService } from '../services/eccCli/runtimeService'
+import {
+  declaredWorkspaceForDirectory,
+  EccCliRuntimeService,
+} from '../services/eccCli/runtimeService'
+import { readPersistedEngineeringSnapshot } from '../services/eccCli/engineeringSnapshotReader'
+import { readProjectManifest } from '../services/eccCli/persistedState'
+import { ByokMcpCopilotAdapter } from '../services/copilot/byokMcpCopilotAdapter'
+import { CopilotService } from '../services/copilot/copilotService'
+import { CopilotSecretStore } from '../services/copilot/copilotSecretStore'
+import { LocalCliCopilotAdapter } from '../services/copilot/localCliCopilotAdapter'
 import {
   createFrontendRpcLaunchResolver,
   frontendRuntimeEventFromNotification,
@@ -112,6 +121,7 @@ let services: {
   backendProjectComparisonService: BackendProjectComparisonService
   projectWorkspaceFlowService: ProjectWorkspaceFlowService
   cliInstallerService: CliInstallerService
+  copilotService: CopilotService
   eccMcpDiscoveryService: EccMcpDiscoveryService
   eccRuntimeService: EccCliRuntimeService
   frontendRpcRuntimeService: FrontendRpcRuntimeService
@@ -452,10 +462,30 @@ function getDesktopServices() {
     workspaceResourceService,
   })
 
+  const copilotService = new CopilotService({
+    settings: settingsStore,
+    secrets: new CopilotSecretStore(app.getPath('userData')),
+    local: new LocalCliCopilotAdapter(),
+    byok: new ByokMcpCopilotAdapter(chipViewerService),
+    getEccStatus: () => eccMcpDiscoveryService.getStatus(),
+    getAuthorizedWorkspacePath: () => workspaceService.getProjectRoot(),
+    discoverProject: (path) => eccRuntimeService.discoverProject(path),
+    findWorkspaceId: async (root, path) => {
+      const manifest = await readProjectManifest(root)
+      return (
+        (await declaredWorkspaceForDirectory(manifest, path))?.entry.workspace_id ?? null
+      )
+    },
+    getEnv: () => runtimeEnvProvider('backend'),
+    readWorkspaceRevision: async (path, id) =>
+      (await readPersistedEngineeringSnapshot(path, id)).workspaceRevision,
+  })
+
   const shutdownCoordinator = createShutdownCoordinator(
     eccRuntimeService,
     workspaceCreationJournal,
     () => chipViewerService.dispose(),
+    () => copilotService.dispose(),
   )
 
   services = {
@@ -466,6 +496,7 @@ function getDesktopServices() {
     projectWorkspaceFlowService,
     cliInstallerService,
     eccMcpDiscoveryService,
+    copilotService,
     frontendRpcRuntimeService,
     chipViewerService,
     eccRuntimeService,
@@ -524,6 +555,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       projectWorkspaceFlowService: desktopServices.projectWorkspaceFlowService,
       cliInstallerService: desktopServices.cliInstallerService,
       eccMcpDiscoveryService: desktopServices.eccMcpDiscoveryService,
+      copilotService: desktopServices.copilotService,
       createWindow: async (options) => {
         await launchWindow({
           initialRoute:
@@ -577,6 +609,7 @@ async function launchWindow(
   mainWindow.on('closed', () => {
     services?.shutdownCoordinator.windowClosed(windowId)
     workspaceWindowRegistry.unregisterByWindow(mainWindow as WorkspaceWindowLike)
+    services?.copilotService.clearWindow(windowId)
     services?.backendWorkspaceService.clearWindow(windowId)
     services?.backendProjectComparisonService.disposeWindow(windowId)
     services?.projectWorkspaceFlowService.clearWindow(windowId)

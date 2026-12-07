@@ -86,6 +86,7 @@ import type {
   DesktopShellSessionOptions,
 } from './desktopShell.ts'
 import type { CliInstallState, CliInstallerProgressEvent } from './cliInstaller.ts'
+import type { DesktopCopilotApi } from './copilot.ts'
 import type { DesktopEccMcpStatus } from './eccMcp.ts'
 import type { EnvironmentDoctorResult } from './environmentDoctor.ts'
 
@@ -538,6 +539,7 @@ export interface DesktopApi {
   runtime: DesignRuntimeApi
   ecc: EccRuntimeApi
   shutdown?: DesktopShutdownApi
+  copilot?: DesktopCopilotApi
   eccMcp?: {
     getStatus(): Promise<DesktopEccMcpStatus>
   }

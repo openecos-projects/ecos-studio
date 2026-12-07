@@ -123,6 +123,7 @@ import {
   type ChipViewerRunProtection,
 } from '../services/chipViewer/chipViewerRunExecution'
 import type { ChipViewerWorkspaceRevisionNotification } from '../services/chipViewerService'
+import { registerCopilotIpc, type CopilotIpcService } from './registerCopilotIpc'
 import type { ProjectWorkspaceConfiguration } from '../services/projectManagementReadService'
 import {
   closeWindow,
@@ -224,6 +225,7 @@ const acceptedWorkChannels = new Set<string>([
 
 export interface DesktopBridgeServices {
   getAuthorizedWorkspaceRoot(windowId: number): string | undefined
+  copilotService: CopilotIpcService
   eccMcpDiscoveryService?: { getStatus(): Promise<DesktopEccMcpStatus> }
   cliInstallerService?: {
     status(): Promise<import('@ecos-studio/shared').CliInstallState>
@@ -991,6 +993,8 @@ export function registerIpc(
     }
     target.handle(channel, wrapIpcHandler(channel, trackedHandler))
   }
+
+  registerCopilotIpc(handle, services.copilotService)
 
   services.backendWorkspaceService.onInvalidated((event) => {
     const targetWindow = BrowserWindow.getAllWindows().find(
