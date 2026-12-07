@@ -1,5 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import {
+  normalizeFlowState,
+  parseEngineeringSnapshotJson,
+  reconcileAdvisoryStepChecklistStatus,
+} from '@ecos-studio/shared'
 import type { Page } from 'playwright-core'
 
 export async function readFlowSteps(workspaceDir: string): Promise<
@@ -32,6 +37,13 @@ export async function readChecklistCardMismatches(
 ): Promise<string[]> {
   const steps = await readFlowSteps(workspaceDir)
   if (!steps.length) return ['No persisted flow steps']
+  const snapshot = parseEngineeringSnapshotJson(
+    await readFile(join(workspaceDir, 'home/engineering-snapshot.json')),
+  )
+  if (!snapshot.ok || snapshot.sections.checklist.status !== 'ready') {
+    return ['No persisted checklist evidence']
+  }
+  const findings = snapshot.sections.checklist.data.items
   const cards = await page
     .locator('.workspace-flow-dashboard .flow-step-card')
     .evaluateAll((items) =>
@@ -47,7 +59,13 @@ export async function readChecklistCardMismatches(
     unknown: 'unavailable',
   }
   return steps.flatMap((step) => {
-    const expected = expectedStates[step.checklistStatus ?? '']
+    const status = reconcileAdvisoryStepChecklistStatus(
+      step.name,
+      normalizeFlowState(step.state),
+      step.checklistStatus,
+      findings,
+    )
+    const expected = expectedStates[status ?? '']
     const actual = cards.find((card) => card.step === step.name)?.checkState
     return expected && actual === expected
       ? []

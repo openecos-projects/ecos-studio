@@ -10,6 +10,9 @@ import type {
 } from '../contracts/eccRuntime.ts'
 import type { ReadIssue, ReadSection } from '../contracts/backendWorkspace.ts'
 
+import { reconcileAdvisorySignoffAssessment } from './advisoryChecklist.ts'
+import { normalizeFlowState } from './flowStepRegistry.ts'
+
 export const ENGINEERING_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
 export const ENGINEERING_SNAPSHOT_SCHEMA_VERSION = 7
 export const ENGINEERING_SNAPSHOT_ARTIFACT_LIMIT = 4096
@@ -198,6 +201,24 @@ export function validateEngineeringSnapshot(
     }
   }
 
+  const flow = validFlow(value.flow) ? value.flow : null
+  const checklist = validChecklist(value.checklist) ? value.checklist : null
+  const signoff = validSignoff(value.signoffAssessment) ? value.signoffAssessment : null
+  // Signoff consumers share these validated sections, including persisted reads
+  // and explicit reviews. Keep the raw producer checklist as evidence.
+  const projectedSignoff =
+    flow && checklist && signoff
+      ? reconcileAdvisorySignoffAssessment(
+          signoff,
+          checklist.items,
+          new Set(
+            flow.steps
+              .filter((step) => normalizeFlowState(step.state) === 'succeeded')
+              .map((step) => step.name),
+          ),
+        )
+      : signoff
+
   return {
     ok: true,
     snapshot: {
@@ -219,9 +240,7 @@ export function validateEngineeringSnapshot(
       workspaceRevision: value.workspaceRevision,
     },
     sections: {
-      flow: validFlow(value.flow)
-        ? ready(value.flow)
-        : unavailable('ENGINEERING_FLOW_INVALID'),
+      flow: flow ? ready(flow) : unavailable('ENGINEERING_FLOW_INVALID'),
       metrics: value.metrics.every(validMetric)
         ? ready(value.metrics)
         : unavailable('ENGINEERING_METRICS_INVALID'),
@@ -231,11 +250,11 @@ export function validateEngineeringSnapshot(
           : validQorSnapshotExtension(value.qorSnapshotExtension)
             ? ready(value.qorSnapshotExtension)
             : unavailable('ENGINEERING_QOR_SNAPSHOT_EXTENSION_INVALID'),
-      signoff: validSignoff(value.signoffAssessment)
-        ? ready(value.signoffAssessment)
+      signoff: projectedSignoff
+        ? ready(projectedSignoff)
         : unavailable('ENGINEERING_SIGNOFF_INVALID'),
-      checklist: validChecklist(value.checklist)
-        ? ready(value.checklist)
+      checklist: checklist
+        ? ready(checklist)
         : unavailable('ENGINEERING_CHECKLIST_INVALID'),
       timingPreview: validTimingPreview(value.timingPreview)
         ? ready(value.timingPreview)
@@ -260,7 +279,9 @@ function unavailable<T>(code: string): ReadSection<T> {
   return { status: 'unavailable', issues: [{ code }] }
 }
 
-function validFlow(value: unknown): value is EccEngineeringSnapshot['flow'] {
+function validFlow(value: unknown): value is EccEngineeringSnapshot['flow'] & {
+  steps: { name: string; state: string }[]
+} {
   if (!record(value) || !Array.isArray(value.steps)) return false
   return value.steps.every(
     (step) => record(step) && nonEmptyString(step.name) && nonEmptyString(step.state),

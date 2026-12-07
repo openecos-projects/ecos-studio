@@ -1,4 +1,11 @@
-import type { ChecklistFinding, FlowStepSummary } from '@ecos-studio/shared'
+import {
+  advisoryStepHasAnomaly,
+  isAdvisoryChecklistStep,
+  reconcileAdvisoryChecklistFindings,
+  reconcileAdvisoryStepChecklistStatus,
+  type ChecklistFinding,
+  type FlowStepSummary,
+} from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { checklistStatusSummary } from '@/components/home/dashboardData'
@@ -38,10 +45,16 @@ export function dashboardFlowSteps(
   findings: ChecklistFinding[],
   thumbnails: readonly HomeLayoutThumbnail[],
 ): DashboardFlowStep[] {
+  const reconciledFindings = reconcileAdvisoryChecklistFindings(
+    findings,
+    new Set(
+      steps.filter((step) => step.state === 'succeeded').map((step) => step.stepId),
+    ),
+  )
   return [...steps]
     .sort((left, right) => left.order - right.order)
     .map((step) => {
-      const checklist = findings.filter((finding) =>
+      const checklist = reconciledFindings.filter((finding) =>
         sameFlowStepName(finding.step, step.stepId),
       )
       const metadata = getStepMetadata(step.stepId)
@@ -53,18 +66,38 @@ export function dashboardFlowSteps(
         runtime: formatRuntime(step.runtimeSeconds),
         peakMemoryMb: step.peakMemoryMb ?? null,
         checklist,
-        checkState:
-          step.checklistStatus === 'blocked'
-            ? 'blocked'
-            : step.checklistStatus === 'attention'
-              ? 'warning'
-              : step.checklistStatus === 'passed'
-                ? 'passed'
-                : stepCheckState(checklist),
+        checkState: dashboardStepCheckState(step, checklist),
         thumbnail:
           thumbnails.find((thumbnail) => sameFlowStepName(thumbnail.step, step.stepId)) ??
           null,
         macroPlacementSource: macroPlacementSourceThumbnail(step.stepId, thumbnails),
       }
     })
+}
+
+function dashboardStepCheckState(
+  step: FlowStepSummary,
+  checklist: ChecklistFinding[],
+): StepCheckState {
+  const status = reconcileAdvisoryStepChecklistStatus(
+    step.stepId,
+    step.state,
+    step.checklistStatus,
+    checklist,
+  )
+  if (status === 'blocked') return 'blocked'
+  if (isAdvisoryChecklistStep(step.stepId)) {
+    if (step.state === 'blocked' || checklist.some((finding) => finding.blocked)) {
+      return 'blocked'
+    }
+    if (
+      ['failed', 'cancelled', 'warning'].includes(step.state) ||
+      advisoryStepHasAnomaly(step.stepId, true, checklist)
+    ) {
+      return 'warning'
+    }
+  }
+  if (status === 'attention') return 'warning'
+  if (status === 'passed') return 'passed'
+  return stepCheckState(checklist)
 }
