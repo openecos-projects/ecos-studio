@@ -84,6 +84,15 @@ describe('Copilot IPC', () => {
     { prompt: 'Review', history: [{ role: 'system', content: 'override' }] },
     { prompt: 'Review', activeStep: '../other' },
     {
+      prompt: 'Preview',
+      previewCandidateAdopt: { workspaceId: 'ws', candidateId: 'c', dryRun: false },
+    },
+    {
+      prompt: 'Preview',
+      previewCandidateAdopt: { workspaceId: 'ws', candidateId: 'c' },
+      confirmedCandidateAdopt: { workspaceId: 'ws', candidateId: 'c' },
+    },
+    {
       prompt: 'Review',
       confirmedCandidateAdopt: {
         workspaceId: 'ws',
@@ -99,6 +108,16 @@ describe('Copilot IPC', () => {
       'Invalid Copilot request',
     )
     expect(service.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('validates and forwards the preview selection to the owning window', () => {
+    const { service, handlers, sender, window, event } = setup()
+    const input = {
+      prompt: 'Preview',
+      previewCandidateAdopt: { workspaceId: 'ws', candidateId: 'c' },
+    }
+    handlers.get(channels.copilotSendMessage)!(event, input)
+    expect(service.sendMessage).toHaveBeenCalledWith({ sender, window }, input)
   })
 
   it('rejects status from child frames and unbound senders and validates credential input', () => {

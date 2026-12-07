@@ -93,7 +93,9 @@ export class ByokMcpCopilotAdapter {
 
   async run(turn: CopilotTurn, config: ByokConfig, apiKey: string | null): Promise<void> {
     const confirmed = turn.request.confirmedCandidateAdopt
-    const url = confirmed ? null : providerUrl(config.baseUrl, config.byokProvider)
+    const preview = turn.request.previewCandidateAdopt
+    const selection = confirmed ?? preview
+    const url = selection ? null : providerUrl(config.baseUrl, config.byokProvider)
     if (url && (!config.model || (!apiKey && !isLoopback(url)))) {
       throw new Error('Configure a Copilot model and API key before sending a message.')
     }
@@ -105,12 +107,23 @@ export class ByokMcpCopilotAdapter {
       const tools = new Map(
         [...eccTools, ...visualTools].map((tool) => [tool.name, tool]),
       )
-      if (confirmed) {
-        if (!(await turn.canAdopt()))
+      if (selection) {
+        if (confirmed && !(await turn.canAdopt()))
           throw new Error('The active workspace changed before candidate adoption.')
-        const result = await this.invoke(ADOPT, { ...confirmed }, tools, mcp, turn, true)
+        const result = await this.invoke(
+          ADOPT,
+          { ...selection },
+          tools,
+          mcp,
+          turn,
+          Boolean(confirmed),
+        )
         if (result.isError)
-          throw new Error('ECC could not adopt the candidate. Review the tool result.')
+          throw new Error(
+            confirmed
+              ? 'ECC could not adopt the candidate. Review the tool result.'
+              : 'ECC could not preview candidate adoption. Review the tool result.',
+          )
         return
       }
       if (!url) return

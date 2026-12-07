@@ -60,6 +60,7 @@ export interface CopilotSendMessageRequest {
   prompt: string
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
   activeStep?: string | null
+  previewCandidateAdopt?: Pick<CopilotCandidateAdopt, 'workspaceId' | 'candidateId'>
   confirmedCandidateAdopt?: CopilotCandidateAdopt
 }
 
@@ -120,6 +121,235 @@ export interface CopilotToolTrace {
   result?: Extract<CopilotStreamEvent, { type: 'tool.result' }>
 }
 
+export interface CopilotSweepMetrics {
+  wnsNs: number | null
+  tnsNs: number | null
+  coreAreaUm2: number | null
+  utilization: number | null
+  drcCount: number | null
+  lvsClean: boolean | null
+  wirelengthUm: number | null
+}
+
+export interface CopilotSweepParamDiff {
+  param: string
+  baseline: string | null
+  candidate: string | null
+}
+
+export interface CopilotSweepCandidate {
+  workspaceId: string
+  label?: string | null
+  status: string
+  failedStep?: string | null
+  metrics: CopilotSweepMetrics
+  deltas?: Record<string, number | null>
+  paramDiffs?: CopilotSweepParamDiff[]
+  paretoOptimal: boolean
+  dominatedBy: string[]
+  rank?: number
+}
+
+export interface CopilotSweepComparison {
+  baselineWorkspaceId: string
+  objectives: string[]
+  baseline: Pick<
+    CopilotSweepCandidate,
+    'workspaceId' | 'status' | 'failedStep' | 'metrics'
+  >
+  candidates: CopilotSweepCandidate[]
+  paretoFrontier: string[]
+  recommendedCandidateId: string | null
+  rationale: string
+  adoptRequiresConfirmation: boolean
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+const isString = (value: unknown): value is string => typeof value === 'string'
+const isNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value)
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
+
+function arrayOf<T>(value: unknown, check: (item: unknown) => item is T): value is T[] {
+  return Array.isArray(value) && value.every(check)
+}
+
+function nullable<T>(
+  value: unknown,
+  check: (item: unknown) => item is T,
+): value is T | null {
+  return value === null || check(value)
+}
+
+function parseMetrics(value: unknown): CopilotSweepMetrics | null {
+  if (!record(value)) return null
+  const { wnsNs, tnsNs, coreAreaUm2, utilization, drcCount, lvsClean, wirelengthUm } =
+    value
+  if (
+    !nullable(wnsNs, isNumber) ||
+    !nullable(tnsNs, isNumber) ||
+    !nullable(coreAreaUm2, isNumber) ||
+    !nullable(utilization, isNumber) ||
+    !nullable(drcCount, isNumber) ||
+    !nullable(lvsClean, isBoolean) ||
+    !nullable(wirelengthUm, isNumber)
+  )
+    return null
+  return { wnsNs, tnsNs, coreAreaUm2, utilization, drcCount, lvsClean, wirelengthUm }
+}
+
+function parseSweepEntry(value: unknown): CopilotSweepComparison['baseline'] | null {
+  if (!record(value)) return null
+  const { workspaceId, status, failedStep } = value
+  const metrics = parseMetrics(value.metrics)
+  if (
+    !isString(workspaceId) ||
+    !workspaceId ||
+    !isString(status) ||
+    !status ||
+    (failedStep !== undefined && !nullable(failedStep, isString)) ||
+    !metrics
+  )
+    return null
+  return { workspaceId, status, failedStep, metrics }
+}
+
+function isParamDiff(value: unknown): value is CopilotSweepParamDiff {
+  return (
+    record(value) &&
+    isString(value.param) &&
+    nullable(value.baseline, isString) &&
+    nullable(value.candidate, isString)
+  )
+}
+
+function isDeltas(value: unknown): value is Record<string, number | null> {
+  return record(value) && Object.values(value).every((delta) => nullable(delta, isNumber))
+}
+
+function parseSweepCandidate(value: unknown): CopilotSweepCandidate | null {
+  if (!record(value)) return null
+  const entry = parseSweepEntry(value)
+  const { label, deltas, paramDiffs, paretoOptimal, dominatedBy, rank } = value
+  if (
+    !entry ||
+    (label !== undefined && !nullable(label, isString)) ||
+    (deltas !== undefined && !isDeltas(deltas)) ||
+    (paramDiffs !== undefined && !arrayOf(paramDiffs, isParamDiff)) ||
+    !isBoolean(paretoOptimal) ||
+    !arrayOf(dominatedBy, isString) ||
+    (rank !== undefined && (!isNumber(rank) || !Number.isSafeInteger(rank) || rank < 1))
+  )
+    return null
+  return {
+    ...entry,
+    label,
+    deltas,
+    paretoOptimal,
+    dominatedBy,
+    rank,
+    paramDiffs: paramDiffs?.map(({ param, baseline, candidate }) => ({
+      param,
+      baseline,
+      candidate,
+    })),
+  }
+}
+
+function parseComparison(value: Record<string, unknown>): CopilotSweepComparison | null {
+  const {
+    baselineWorkspaceId,
+    objectives,
+    paretoFrontier,
+    recommendedCandidateId,
+    rationale,
+    adoptRequiresConfirmation,
+  } = value
+  const baseline = parseSweepEntry(value.baseline)
+  if (
+    !baseline ||
+    baselineWorkspaceId !== baseline.workspaceId ||
+    !arrayOf(objectives, isString) ||
+    !Array.isArray(value.candidates) ||
+    !arrayOf(paretoFrontier, isString) ||
+    !nullable(recommendedCandidateId, isString) ||
+    !isString(rationale) ||
+    !isBoolean(adoptRequiresConfirmation)
+  )
+    return null
+  const ids = new Set<string>()
+  const candidates: CopilotSweepCandidate[] = []
+  for (const item of value.candidates) {
+    const candidate = parseSweepCandidate(item)
+    if (!candidate || ids.has(candidate.workspaceId)) return null
+    ids.add(candidate.workspaceId)
+    candidates.push(candidate)
+  }
+  if (
+    !paretoFrontier.every((id) => ids.has(id)) ||
+    (recommendedCandidateId !== null && !ids.has(recommendedCandidateId))
+  )
+    return null
+  return {
+    baselineWorkspaceId,
+    objectives,
+    baseline,
+    candidates,
+    paretoFrontier,
+    recommendedCandidateId,
+    rationale,
+    adoptRequiresConfirmation,
+  }
+}
+
+export function parseSweepComparison(payload: unknown): CopilotSweepComparison | null {
+  if (typeof payload === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(payload)
+      return record(parsed) ? parseComparison(parsed) : null
+    } catch {
+      return null
+    }
+  }
+  if (Array.isArray(payload)) {
+    for (const part of payload) {
+      if (!record(part) || part.type !== 'text' || typeof part.text !== 'string') continue
+      const parsed = parseSweepComparison(part.text)
+      if (parsed) return parsed
+    }
+    return null
+  }
+  if (!record(payload) || payload.isError === true || payload.is_error === true)
+    return null
+  const structured = payload.structuredContent ?? payload.structured_content
+  return (
+    (record(structured) ? parseComparison(structured) : null) ??
+    (Array.isArray(payload.content)
+      ? parseSweepComparison(payload.content)
+      : parseComparison(payload))
+  )
+}
+
+export function sweepComparisonFromTrace({
+  call,
+  result,
+}: CopilotToolTrace): CopilotSweepComparison | null {
+  return result?.ok &&
+    call.source === 'ecc-mcp' &&
+    (call.name === 'ecc_sweep_compare' || call.name === 'mcp__ecc__ecc_sweep_compare')
+    ? parseSweepComparison(result.result)
+    : null
+}
+
+export function sweepCandidateSucceeded(
+  candidate: Pick<CopilotSweepCandidate, 'status'>,
+): boolean {
+  return candidate.status === 'succeeded' || candidate.status === 'warning'
+}
+
 export interface CopilotStoredTurn {
   runId: string
   prompt: string
@@ -128,6 +358,7 @@ export interface CopilotStoredTurn {
   traces: CopilotToolTrace[]
   actions: CopilotVisualAction[]
   candidates: CopilotCandidateCard[]
+  sweepComparisons?: CopilotSweepComparison[]
   captures: Omit<CopilotVisualCapture, 'dataUrl'>[]
   state: 'completed' | 'error'
   error?: string

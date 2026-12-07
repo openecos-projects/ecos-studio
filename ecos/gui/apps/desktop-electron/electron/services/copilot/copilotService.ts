@@ -265,12 +265,17 @@ export class CopilotService {
         projectRoot: context.projectRoot,
       }
       const confirmation = request.confirmedCandidateAdopt
+      const preview = request.previewCandidateAdopt
       if (
-        confirmation &&
+        (preview || confirmation) &&
         (config.mode !== 'byok' || config.policy !== 'workspace-write')
       ) {
         throw new Error('Candidate adoption requires BYOK and workspace-write policy.')
       }
+      if (preview && preview.workspaceId !== scope.workspaceId)
+        throw new Error(
+          'Open the baseline workspace before previewing candidate adoption.',
+        )
       const confirmationKey = confirmation?.candidateId
       const pending = confirmationKey
         ? this.pending.get(windowId)?.get(confirmationKey)
@@ -367,12 +372,13 @@ export class CopilotService {
       if (config.mode === 'byok') {
         if (
           !confirmation &&
+          !preview &&
           !key &&
           !isLoopback(validateCopilotEndpoint(config.baseUrl))
         ) {
           throw new Error('An encrypted API key is required for this Copilot endpoint.')
         }
-        await this.options.byok.run(turn, config, confirmation ? null : key)
+        await this.options.byok.run(turn, config, confirmation || preview ? null : key)
       } else {
         await this.options.local.run(config.localCliTool, turn)
       }

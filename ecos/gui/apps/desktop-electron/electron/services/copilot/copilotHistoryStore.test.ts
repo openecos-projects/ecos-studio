@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { CopilotStoredTurn } from '@ecos-studio/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CopilotHistoryStore } from './copilotHistoryStore'
+import { CopilotHistoryRecorder } from './copilotHistoryRecorder'
 
 let dir: string
 let store: CopilotHistoryStore
@@ -38,6 +39,111 @@ function turn(runId: string): CopilotStoredTurn {
 }
 
 describe('Copilot history store', () => {
+  it.each(['structured', 'codex', 'claude', 'ecc text'])(
+    'stores a redacted %s sweep result across reloads',
+    async (shape) => {
+      const recorder = new CopilotHistoryRecorder(
+        'sweep',
+        'Compare',
+        turn('sweep').context,
+      )
+      const metrics = {
+        wnsNs: -0.1,
+        tnsNs: null,
+        coreAreaUm2: 100,
+        utilization: null,
+        drcCount: 0,
+        lvsClean: true,
+        wirelengthUm: null,
+      }
+      const comparison = {
+        baselineWorkspaceId: 'ws',
+        baseline: { workspaceId: 'ws', status: 'succeeded', metrics },
+        objectives: ['wns'],
+        candidates: [
+          {
+            workspaceId: 'cand_one',
+            status: 'succeeded',
+            metrics: { ...metrics, wnsNs: 0.05 },
+            paretoOptimal: true,
+            dominatedBy: [],
+            paramDiffs: [
+              { param: 'api_key', baseline: null, candidate: 'sk-local-test-token' },
+            ],
+          },
+        ],
+        paretoFrontier: ['cand_one'],
+        recommendedCandidateId: 'cand_one',
+        rationale: 'Chosen for timing.',
+        adoptRequiresConfirmation: true,
+        extra: 'unrelated tool metadata',
+      }
+      const content = [{ type: 'text', text: JSON.stringify(comparison) }]
+      const result = {
+        structured: { structuredContent: comparison },
+        codex: { structured_content: comparison },
+        claude: content,
+        'ecc text': { content },
+      }[shape]
+      for (const [id, name, ok, value] of [
+        [
+          'malformed',
+          'ecc_sweep_compare',
+          true,
+          {
+            ...comparison,
+            baseline: { ...comparison.baseline, metrics: { ...metrics, wnsNs: 'bad' } },
+          },
+        ],
+        [
+          'error',
+          'ecc_sweep_compare',
+          true,
+          { isError: true, structuredContent: comparison },
+        ],
+        ['failed', 'ecc_sweep_compare', false, result],
+        ['unrelated', 'ecc_report', true, {}],
+        [
+          'valid',
+          shape === 'claude' ? 'mcp__ecc__ecc_sweep_compare' : 'ecc_sweep_compare',
+          true,
+          result,
+        ],
+      ] as const) {
+        recorder.record({ type: 'tool.call', id, name, source: 'ecc-mcp', args: {} })
+        recorder.record({ type: 'tool.result', id, ok, durationMs: 1, result: value })
+      }
+      expect(recorder.turn.sweepComparisons).toHaveLength(1)
+      recorder.turn.traces = recorder.turn.traces.slice(-1)
+      await store.append(workspace, recorder.turn)
+      const file = await readFile(join(dir, 'copilot-history.json'), 'utf8')
+      expect(file).not.toMatch(/unrelated tool metadata|sk-local-test-token/)
+      const reopened = new CopilotHistoryStore(dir)
+      expect(await reopened.get(workspace)).toMatchObject([
+        {
+          sweepComparisons: [
+            {
+              baselineWorkspaceId: 'ws',
+              recommendedCandidateId: 'cand_one',
+              candidates: [
+                {
+                  metrics: { wnsNs: 0.05, tnsNs: null },
+                  paramDiffs: [
+                    { param: 'api_key', baseline: null, candidate: '[REDACTED]' },
+                  ],
+                },
+              ],
+            },
+          ],
+          traces: [
+            { result: { result: { baselineWorkspaceId: 'ws', candidateCount: 1 } } },
+          ],
+        },
+      ])
+      expect(await reopened.get('/work/other')).toEqual([])
+    },
+  )
+
   it('atomically writes private redacted history, preserves capture metadata and clears only the named workspace', async () => {
     const path = join(dir, 'copilot-history.json')
     const capture = {

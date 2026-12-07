@@ -105,12 +105,14 @@ function readAdoption(value: unknown): CopilotCandidateAdopt {
 }
 
 function readMessage(value: unknown): CopilotSendMessageRequest {
-  const { prompt, history, activeStep, confirmedCandidateAdopt } = record(value, [
-    'prompt',
-    'history',
-    'activeStep',
-    'confirmedCandidateAdopt',
-  ])
+  const { prompt, history, activeStep, previewCandidateAdopt, confirmedCandidateAdopt } =
+    record(value, [
+      'prompt',
+      'history',
+      'activeStep',
+      'previewCandidateAdopt',
+      'confirmedCandidateAdopt',
+    ])
   const request: CopilotSendMessageRequest = { prompt: text(prompt, 16_384) }
   if (activeStep === null) request.activeStep = null
   else if (activeStep !== undefined) {
@@ -123,6 +125,17 @@ function readMessage(value: unknown): CopilotSendMessageRequest {
       const { role, content } = record(item, ['role', 'content'])
       return { role: option(role, ['user', 'assistant']), content: text(content, 16_384) }
     })
+  }
+  if (previewCandidateAdopt !== undefined) {
+    if (confirmedCandidateAdopt !== undefined) return invalid()
+    const { workspaceId, candidateId } = record(previewCandidateAdopt, [
+      'workspaceId',
+      'candidateId',
+    ])
+    request.previewCandidateAdopt = {
+      workspaceId: text(workspaceId, 256),
+      candidateId: text(candidateId, 256),
+    }
   }
   if (confirmedCandidateAdopt !== undefined)
     request.confirmedCandidateAdopt = readAdoption(confirmedCandidateAdopt)

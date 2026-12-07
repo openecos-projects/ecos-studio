@@ -177,6 +177,37 @@ describe('BYOK MCP adapter', () => {
     expect(mcp.close).toHaveBeenCalledOnce()
   })
 
+  it('previews an explicit sweep selection locally and emits a confirmation card', async () => {
+    const { turn, adapter, request, mcp, events } = setup({
+      request: {
+        prompt: 'Preview',
+        previewCandidateAdopt: { workspaceId: 'ws', candidateId: 'cand' },
+      },
+      readWorkspaceRevision: async () => 7,
+      canAdopt: async () => false,
+    })
+    await adapter.run(turn, config, null)
+    expect(request).not.toHaveBeenCalled()
+    expect(mcp.callTool).toHaveBeenCalledExactlyOnceWith('ecc_candidate_adopt', {
+      workspaceId: 'ws',
+      candidateId: 'cand',
+      expectedRevision: 7,
+      dryRun: true,
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'candidate.summary',
+        candidate: expect.objectContaining({
+          workspaceId: 'ws',
+          candidateId: 'cand',
+          expectedRevision: 7,
+          requiresConfirmation: true,
+          adopted: false,
+        }),
+      }),
+    )
+  })
+
   it('adopts only a confirmed workspace selection and skips the LLM during adoption', async () => {
     const { turn, adapter, request, mcp, events } = setup({
       request: {

@@ -113,6 +113,7 @@
           :captures="turn.captures"
           :actions="turn.actions"
           :candidates="turn.candidates"
+          :sweep-comparisons="turn.sweepComparisons"
           :context="turn.context"
           :active-step="activeStep"
         />
@@ -213,6 +214,12 @@ const shortcuts = [
     icon: 'ri-image-line',
     prompt:
       '用 Chip Viewer 截取当前步骤的版图视口，观察拥塞与宏单元布局，并给出具体修复建议。',
+  },
+  {
+    label: '多候选 Sweep Pareto 寻优',
+    icon: 'ri-line-chart-line',
+    prompt:
+      '为当前 Workspace 设计多组参数变体。权限允许时用 ecc_sweep_create 创建候选，再用 ecc_sweep_compare 比较 QoR 和 Pareto 前沿。只读模式下比较已有候选。若指标尚未生成，说明哪些候选需要运行。采纳前必须由用户确认。',
   },
 ]
 
