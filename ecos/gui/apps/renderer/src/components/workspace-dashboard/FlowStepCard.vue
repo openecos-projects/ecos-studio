@@ -16,12 +16,17 @@
   >
     <header :title="step.label">
       <span>{{ step.label }}</span>
-      <span class="step-header-indicators">
-        <span
+      <span class="step-header-icons">
+        <i
           v-if="showCheckIndicator"
-          class="step-check-dot"
-          :class="`check-${step.checkState}`"
+          class="step-check-indicator step-check-dot"
+          :class="
+            step.checkState === 'blocked'
+              ? 'ri-error-warning-fill check-blocked'
+              : 'ri-alert-fill check-warning'
+          "
           :title="t('flowStepChecklistState', { state: checkStateLabel })"
+          aria-hidden="true"
         />
         <i
           :class="[
@@ -35,17 +40,29 @@
       </span>
     </header>
     <div class="step-visual">
-      <img
-        v-if="ownLayout?.url"
-        :src="ownLayout.url"
-        :alt="t('flowStepLayoutImage', { step: step.label })"
-      />
+      <div v-if="ownLayout?.url" class="step-thumb-frame">
+        <img :src="ownLayout.url" :alt="t('flowStepLayoutImage', { step: step.label })" />
+      </div>
       <span v-else-if="ownLayout">
         <i class="ri-cpu-line" aria-hidden="true" /> {{ label('Layout', '版图') }}
       </span>
       <span v-else-if="macroPlacementSourceAvailable">
         <i class="ri-drag-move-2-line" aria-hidden="true" />
         {{ t('flowStepPlaceMacros') }}
+      </span>
+      <span
+        v-else-if="sameFlowStepName(step.id, 'Synthesis')"
+        class="step-visual-semantic"
+      >
+        <i class="ri-git-branch-line" aria-hidden="true" />
+        <span>{{ label('RTL → Netlist', 'RTL → 网表') }}</span>
+      </span>
+      <span
+        v-else-if="sameFlowStepName(step.id, 'Preplace')"
+        class="step-visual-semantic"
+      >
+        <i class="ri-grid-line" aria-hidden="true" />
+        <span>{{ label('Floorplan Prep', '布图规划准备') }}</span>
       </span>
       <i v-else class="step-visual-placeholder ri-cpu-line" aria-hidden="true" />
     </div>
@@ -56,6 +73,12 @@
       <span class="step-memory" :title="t('flowStepPeak')">{{
         formatPeakMemory(step.peakMemoryMb)
       }}</span>
+    </div>
+    <div class="step-runtime-bar" aria-hidden="true">
+      <span
+        v-if="runtimeRatio && runtimeRatio > 0"
+        :style="{ width: `${Math.round(runtimeRatio * 100)}%` }"
+      />
     </div>
   </article>
   <article
@@ -193,6 +216,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { sameFlowStepName } from '@/api/type'
 import { isForkableFlowStep } from '@/composables/useStepForkAction'
 import { useI18n } from '@/i18n'
 import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
@@ -210,6 +234,7 @@ const props = defineProps<{
   inlineDetails?: boolean
   selected?: boolean
   configurable?: boolean
+  runtimeRatio?: number
 }>()
 const { t } = useI18n()
 const { label } = useWorkbenchI18n()
@@ -353,14 +378,46 @@ footer button {
   flex: 1;
 }
 .flow-step-card--compact {
-  height: var(--flow-step-height, 112px);
+  width: var(--flow-step-width, 172px);
+  height: var(--flow-step-height, 108px);
   cursor: pointer;
   user-select: none;
-  box-shadow: none;
+  border: 1px solid var(--compact-border, var(--border-color));
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.flow-step-card--compact:where([data-status='running']) {
+  --compact-border: var(--accent-color);
+}
+.flow-step-card--compact:where(
+  [data-status='warning'],
+  [data-check-state='warning']:not([data-status='queued'], [data-status='skipped'])
+) {
+  --compact-border: color-mix(
+    in srgb,
+    var(--warning-color, #f59e0b) 55%,
+    var(--border-color)
+  );
+  --runtime-tone: var(--warning-color, #f59e0b);
+}
+.flow-step-card--compact:where(
+  [data-status='failed'],
+  [data-check-state='blocked']:not([data-status='queued'], [data-status='skipped'])
+) {
+  --compact-border: color-mix(in srgb, var(--error-color) 65%, var(--border-color));
+  --runtime-tone: var(--error-color);
+}
+.flow-step-card--compact:hover {
+  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
 }
 .flow-step-card--compact.is-selected {
   border-color: var(--accent-color);
-  box-shadow: 0 0 0 1px var(--accent-color);
+  box-shadow:
+    0 0 0 1px var(--accent-color),
+    0 4px 12px rgba(0, 0, 0, 0.14);
 }
 .flow-step-card--compact:focus-visible {
   outline: 1px solid var(--accent-color);
@@ -377,17 +434,14 @@ footer button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.step-header-indicators {
+.step-header-icons {
   display: flex;
   flex: none;
   align-items: center;
   gap: 5px;
 }
-.step-check-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
+.step-check-indicator {
+  font-size: 12px;
 }
 .step-visual {
   display: grid;
@@ -395,14 +449,32 @@ footer button {
   place-items: center;
   flex: 1;
   min-height: 0;
-  padding-inline: 4px;
+  padding: 0 5px 3px;
   color: var(--text-secondary);
 }
-.step-visual img {
+.step-thumb-frame {
+  box-sizing: border-box;
   width: 100%;
   height: 100%;
-  min-height: 0;
-  object-fit: contain;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 85%, transparent);
+  border-radius: 5px;
+  background: var(--bg-primary);
+}
+.step-thumb-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.1);
+}
+.step-visual-semantic {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: var(--bg-primary);
+  font-size: 10px;
 }
 .step-visual-placeholder {
   opacity: 0.55;
@@ -420,7 +492,23 @@ footer button {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.step-runtime-bar {
+  flex: 0 0 2px;
+  background: var(--bg-primary);
+}
+.step-runtime-bar span {
+  display: block;
+  height: 100%;
+  background: color-mix(
+    in srgb,
+    var(--runtime-tone, var(--accent-color)) 55%,
+    transparent
+  );
+}
 @media (prefers-reduced-motion: reduce) {
+  .flow-step-card--compact {
+    transition: none;
+  }
   .flow-step-card--compact .animate-spin {
     animation: none;
   }

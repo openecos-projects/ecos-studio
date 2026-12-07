@@ -53,4 +53,28 @@ describe('Signoff delivery milestone', () => {
     expect(card.attributes('style')).toContain('top: 400px')
     wrapper.unmount()
   })
+
+  it('shows compact verification status and opens inline review in either state', async () => {
+    const wrapper = mount(FlowSignoffCard, {
+      props: { eligible: false, inlineReview: true },
+      global: { stubs: { SignoffPackageReviewDialog: true } },
+    })
+    const card = wrapper.get('.flow-signoff-card--compact')
+    expect(card.attributes('aria-label')).toBe('Signoff delivery milestone')
+    expect(card.get('header').text()).toBe('Signoff')
+    expect(card.get('header .ri-shield-check-fill').attributes('aria-hidden')).toBe(
+      'true',
+    )
+    expect(card.get('strong').text()).toBe('Waiting for verification')
+    expect(card.find('p').exists()).toBe(false)
+    const button = card.get('button')
+    expect(button.text()).toBe('Review & export')
+    await button.trigger('click')
+    await wrapper.setProps({ eligible: true })
+    expect(card.classes()).toContain('is-eligible')
+    expect(card.get('strong').text()).toBe('Ready for review')
+    await button.trigger('click')
+    expect(wrapper.emitted('review')).toEqual([[], []])
+    wrapper.unmount()
+  })
 })

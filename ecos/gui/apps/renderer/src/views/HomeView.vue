@@ -1316,7 +1316,7 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   background: var(--bg-primary);
   border-inline-start: 1px solid var(--border-color);
   box-shadow: var(--shadow-popover);
-  z-index: 1;
+  z-index: 10;
 }
 .step-drawer-slide-enter-active,
 .step-drawer-slide-leave-active {

@@ -118,8 +118,17 @@ const { t } = useI18n()
   min-height: 33px;
 }
 .flow-header.is-minimal {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 6;
   justify-content: flex-end;
-  padding-block: 3px;
+  flex-wrap: nowrap;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
 }
 h2 {
   font-size: 12px;

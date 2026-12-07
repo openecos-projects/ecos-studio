@@ -5,10 +5,10 @@
     aria-label="Flow diagram"
   >
     <FlowDiagramToolbar
+      v-if="!minimalToolbar"
       :zoom="zoom"
       :minimum-zoom="minimumZoom"
       :live-log-open="liveLogOpen"
-      :minimal-toolbar="minimalToolbar"
       @zoom="void setZoom($event)"
       @fit="fitDiagram"
       @toggle-log="emit('toggle-log')"
@@ -56,20 +56,33 @@
             }"
           >
             <div
-              v-for="lane in layout.lanes"
+              v-for="lane in stageLanes"
               :key="lane.id"
               class="flow-lane"
               :data-lane="lane.id"
-              :style="{ top: `${lane.top}px`, height: `${lane.height}px` }"
+              :style="{
+                left: `${lane.left}px`,
+                width: `${lane.width}px`,
+                top: `${lane.top}px`,
+                height: `${lane.height}px`,
+              }"
             >
-              <span
+              <div
+                class="flow-lane-heading"
                 :style="{
-                  maxWidth: `${lane.heading.width}px`,
+                  left: `${lane.heading.x - lane.left}px`,
+                  top: `${lane.heading.y - lane.top}px`,
+                  width: `${lane.heading.width}px`,
                   height: `${lane.heading.height}px`,
                 }"
               >
-                {{ t(lane.titleKey) }}
-              </span>
+                <span class="flow-lane-title" :title="t(lane.titleKey)">{{
+                  t(lane.titleKey)
+                }}</span>
+                <span class="flow-lane-count"
+                  >· {{ lane.completed }}/{{ lane.total }}</span
+                >
+              </div>
             </div>
             <svg
               class="flow-edges"
@@ -79,25 +92,29 @@
             >
               <defs>
                 <marker
-                  :id="arrowId"
+                  v-for="markerId in [arrowId, accentArrowId]"
+                  :id="markerId"
+                  :key="markerId"
+                  :class="{ 'is-accent': markerId === accentArrowId }"
                   viewBox="0 0 10 10"
                   refX="9"
                   refY="5"
-                  markerWidth="6"
-                  markerHeight="6"
+                  markerWidth="5.5"
+                  markerHeight="5.5"
                   orient="auto"
                 >
                   <path d="M 0 0 L 10 5 L 0 10 z" />
                 </marker>
               </defs>
               <path
-                v-for="edge in topology.edges"
+                v-for="edge in orderedEdges"
                 :key="`${edge.from}:${edge.to}`"
-                :d="edgePath(edge)"
+                :d="edge.path"
                 :class="{
+                  'is-related': edge.related,
                   'is-active': runningSteps.has(edge.from) || runningSteps.has(edge.to),
                 }"
-                :marker-end="`url(#${arrowId})`"
+                :marker-end="`url(#${edge.related || runningSteps.has(edge.from) || runningSteps.has(edge.to) ? accentArrowId : arrowId})`"
               >
                 <title>{{ edge.from }} → {{ edge.to }}</title>
               </path>
@@ -108,6 +125,11 @@
               :step="node.step"
               :inline-details="inlineDetails"
               :selected="node.step.id === selectedStepId"
+              :runtime-ratio="
+                runtime.max > 0 ? (runtime.byId.get(node.step.id) ?? 0) / runtime.max : 0
+              "
+              @mouseenter="inlineDetails && (hoveredStepId = node.step.id)"
+              @mouseleave="hoveredStepId = null"
               @details="emit('details', $event)"
               :configurable="canConfigure(node.step.path)"
               class="positioned-step"
@@ -132,6 +154,47 @@
           </div>
         </div>
       </div>
+      <div v-if="inlineDetails && steps.length" class="flow-status-pill">
+        <span class="flow-status-progress" role="status">
+          <i
+            v-if="runningSteps.size"
+            class="flow-status-live ri-circle-fill"
+            :title="t('flowStepRunning')"
+            aria-hidden="true"
+          />
+          <i
+            v-else-if="completedSteps.size === steps.length"
+            class="flow-status-done ri-checkbox-circle-fill"
+            :title="t('flowStepSucceeded')"
+            aria-hidden="true"
+          />
+          {{ completedSteps.size }}/{{ steps.length }}
+        </span>
+        <span class="flow-status-runtime" :title="t('flowSummaryRuntime')">
+          <i class="ri-time-line" aria-hidden="true" /> {{ runtime.total }}
+        </span>
+        <button
+          v-if="issues.length"
+          class="flow-status-issue"
+          :class="{ 'has-failure': failedCount > 0 }"
+          type="button"
+          @click="selectNextIssue"
+        >
+          <i
+            :class="failedCount ? 'ri-close-circle-fill' : 'ri-alert-fill'"
+            aria-hidden="true"
+          />
+          {{ issueLabel }}
+        </button>
+      </div>
+      <FlowDiagramToolbar
+        v-if="minimalToolbar"
+        :zoom="zoom"
+        :minimum-zoom="minimumZoom"
+        minimal-toolbar
+        @zoom="void setZoom($event)"
+        @fit="fitDiagram"
+      />
     </div>
     <StepChecklistDialog
       v-if="selectedStep && detailKind === 'checklist'"
@@ -252,6 +315,7 @@ const layoutThumbnails = computed(
 )
 const session = useBackendWorkspaceSession()
 const arrowId = `flow-arrow-${useId()}`
+const accentArrowId = `${arrowId}-accent`
 const zoom = ref(0.75)
 const flowScroll = ref<HTMLElement | null>(null)
 const {
@@ -264,6 +328,9 @@ const {
   preventDragClick,
 } = useFlowDiagramPan(flowScroll)
 const selectedId = ref<string | null>(null)
+const hoveredStepId = ref<string | null>(null)
+const focusedNodeId = computed(() => hoveredStepId.value ?? props.selectedStepId ?? null)
+const lastIssueId = ref<string | null>(null)
 const detailKind = ref<'run' | 'checklist' | 'reports' | 'log' | null>(null)
 const findings = computed(() => {
   const section = session.projection.data?.checklist
@@ -274,6 +341,56 @@ const findings = computed(() => {
 const steps = computed(() =>
   dashboardFlowSteps(projectedSteps.value, findings.value, layoutThumbnails.value),
 )
+const completedSteps = computed(
+  () =>
+    new Set(
+      steps.value
+        .filter((step) => step.status === 'succeeded' || step.status === 'warning')
+        .map((step) => step.id),
+    ),
+)
+const issues = computed(() =>
+  steps.value.filter(
+    (step) =>
+      step.status === 'failed' ||
+      step.status === 'warning' ||
+      step.checkState === 'warning' ||
+      step.checkState === 'blocked',
+  ),
+)
+const failedCount = computed(
+  () => issues.value.filter((step) => step.status === 'failed').length,
+)
+const issueLabel = computed(() => {
+  const count = issues.value.length - failedCount.value
+  return [
+    failedCount.value ? t('flowSummaryFailed', { count: failedCount.value }) : '',
+    count ? t(count === 1 ? 'flowSummaryWarning' : 'flowSummaryWarnings', { count }) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+})
+const runtime = computed(() => {
+  const byId = new Map<string, number>()
+  let max = 0
+  let total = 0
+  for (const { stepId, runtimeSeconds } of projectedSteps.value) {
+    if (
+      runtimeSeconds === undefined ||
+      !Number.isFinite(runtimeSeconds) ||
+      runtimeSeconds < 0
+    )
+      continue
+    byId.set(stepId, runtimeSeconds)
+    max = Math.max(max, runtimeSeconds)
+    total += runtimeSeconds
+  }
+  const seconds = Math.round(total)
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const duration = `${hours ? `${hours}h ` : ''}${hours || minutes ? `${minutes}m ` : ''}${seconds % 60}s`
+  return { byId, max, total: byId.size ? duration : '--' }
+})
 const runningSteps = computed(
   () =>
     new Set(
@@ -285,6 +402,21 @@ const topology = computed(() =>
 )
 const nextForkSteps = computed(() => nextForkTargets(steps.value))
 const layout = computed(() => flowGraphLayout(topology.value, props.inlineDetails))
+const stageLanes = computed(() =>
+  layout.value.lanes.map((lane) => {
+    const nodes = topology.value.nodes.filter(
+      (node) =>
+        node.row >= lane.rowStart &&
+        node.row < lane.rowStart + lane.rowSpan &&
+        node.id !== SIGNOFF_MILESTONE_ID,
+    )
+    return {
+      ...lane,
+      completed: nodes.filter((node) => completedSteps.value.has(node.id)).length,
+      total: nodes.length,
+    }
+  }),
+)
 const positions = computed(() => layout.value.positions)
 const signoffPosition = computed(() => positions.value.get(SIGNOFF_MILESTONE_ID))
 const positionedSteps = computed(() =>
@@ -292,6 +424,17 @@ const positionedSteps = computed(() =>
 )
 const graphWidth = computed(() => layout.value.width)
 const graphHeight = computed(() => layout.value.height)
+const drawnEdges = computed(() =>
+  topology.value.edges.map((edge) => ({ ...edge, path: edgePath(edge) })),
+)
+const orderedEdges = computed(() =>
+  drawnEdges.value
+    .map((edge) => ({
+      ...edge,
+      related: edge.from === focusedNodeId.value || edge.to === focusedNodeId.value,
+    }))
+    .sort((a, b) => Number(a.related) - Number(b.related)),
+)
 const flowContentReady = computed(
   () => Boolean(session.workspaceContextId) && !isLoading.value && steps.value.length > 0,
 )
@@ -325,7 +468,9 @@ function isFinalizationStep(step: DashboardFlowStep): boolean {
 function edgePath(edge: FlowEdge): string {
   const from = positions.value.get(edge.from)!
   const to = positions.value.get(edge.to)!
-  const heading = layout.value.lanes.find((lane) => lane.rowTop === to.y)?.heading
+  const heading = layout.value.lanes.find(
+    (lane) => lane.rowTop > from.y && lane.rowTop <= to.y,
+  )?.heading
   return flowEdgePath(
     from,
     to,
@@ -334,6 +479,15 @@ function edgePath(edge: FlowEdge): string {
     heading,
     layout.value.card,
   )
+}
+function selectNextIssue(): void {
+  const current = issues.value.findIndex(
+    (step) => step.id === (props.selectedStepId ?? lastIssueId.value),
+  )
+  const next = issues.value[(current + 1) % issues.value.length]
+  if (!next) return
+  lastIssueId.value = next.id
+  emit('details', next)
 }
 function openDetails(kind: typeof detailKind.value, step: DashboardFlowStep): void {
   if (props.inlineDetails) {
@@ -418,6 +572,8 @@ watch(
   () => {
     closeDetails()
     cancelPan()
+    hoveredStepId.value = null
+    lastIssueId.value = null
   },
 )
 watch(selectedStep, (step) => {
@@ -433,9 +589,9 @@ watch(selectedStep, (step) => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  background: var(--bg-tertiary);
+  background: var(--bg-primary);
 }
 
 .flow-viewport {
@@ -444,6 +600,11 @@ watch(selectedStep, (step) => {
   min-height: 240px;
   min-width: 0;
   overflow: hidden;
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--text-secondary) 16%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
 }
 .flow-scroll {
   position: absolute;
@@ -454,27 +615,48 @@ watch(selectedStep, (step) => {
 }
 .flow-lane {
   position: absolute;
-  inset-inline: 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent-color) 4%, var(--bg-secondary));
-}
-.flow-lane span {
-  display: block;
-  width: max-content;
   box-sizing: border-box;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-secondary) 55%, var(--bg-primary));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border-subtle) 85%, transparent);
+  --lane-accent: var(--accent-color);
+}
+.flow-lane::before {
+  position: absolute;
+  inset: 6px auto 6px 0;
+  width: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--lane-accent) 55%, var(--bg-secondary));
+  content: '';
+}
+.flow-lane[data-lane='floorplan'] {
+  --lane-accent: var(--text-secondary);
+}
+.flow-lane[data-lane='routing'] {
+  --lane-accent: var(--warning-color);
+}
+.flow-lane[data-lane='verification'] {
+  --lane-accent: var(--success-color);
+}
+.flow-lane-heading {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.flow-lane-title {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 16px;
-  margin: 3px 8px;
-  padding: 2px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
+}
+.flow-lane-count {
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
 }
 .flow-scroll.is-panning,
 .flow-scroll.is-panning :deep(*) {
@@ -501,20 +683,96 @@ watch(selectedStep, (step) => {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  color: var(--text-secondary);
+  color: color-mix(in srgb, var(--text-secondary) 55%, transparent);
 }
 .flow-edges > path {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.5px;
+  stroke-width: 1.4px;
 }
 .flow-edges > path.is-active {
   color: var(--accent-color);
   stroke-dasharray: 6 5;
 }
+.flow-edges > path.is-related {
+  stroke: var(--accent-color);
+  stroke-width: 2px;
+  stroke-dasharray: none;
+  opacity: 1;
+}
 
 .flow-edges marker path {
   fill: currentColor;
+}
+.flow-edges marker.is-accent {
+  color: var(--accent-color);
+}
+.flow-status-pill {
+  position: absolute;
+  bottom: 12px;
+  left: 14px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 35px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.flow-status-progress,
+.flow-status-runtime {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.flow-status-progress {
+  color: var(--text-primary);
+  font-weight: 650;
+}
+.flow-status-runtime {
+  border-inline-start: 1px solid var(--border-subtle);
+  padding-inline-start: 8px;
+}
+.flow-status-live {
+  color: var(--accent-ink);
+  font-size: 8px;
+}
+.flow-status-done {
+  color: var(--success-color);
+}
+.flow-status-issue {
+  --issue-color: var(--warning-color, #f59e0b);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--issue-color) 30%, var(--border-color));
+  border-radius: 4px;
+  color: var(--issue-color);
+  background: color-mix(in srgb, var(--issue-color) 10%, var(--bg-secondary));
+  cursor: pointer;
+}
+.flow-status-issue.has-failure {
+  --issue-color: var(--error-color);
+}
+.flow-status-issue:hover {
+  border-color: var(--issue-color);
+}
+.flow-status-issue:focus-visible {
+  outline: 2px solid var(--accent-color);
+}
+@container (max-width: 520px) {
+  .flow-status-pill {
+    bottom: 53px;
+  }
 }
 .flow-empty {
   padding: 12px;
