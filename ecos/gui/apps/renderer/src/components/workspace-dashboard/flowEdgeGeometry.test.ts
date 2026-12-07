@@ -75,6 +75,36 @@ describe('flow edge geometry', () => {
     expect(path).toBe('M 78 164 L 78 169 Q 78 174 83 174 L 188 174')
   })
 
+  it.each([
+    { compact: true, laneGap: 28, rowGap: 16 },
+    { compact: false, laneGap: 36, rowGap: 28 },
+  ])(
+    'spaces stage lanes and centers Harden between rows (compact $compact)',
+    ({ compact, laneGap, rowGap }) => {
+      const steps = [
+        'postFloorplan',
+        'preplace',
+        'place',
+        'cts',
+        'route',
+        'filler',
+        'lvs',
+        'drc',
+        'RCX',
+        'sta',
+        'Harden',
+      ].map((id) => ({ id }))
+      const layout = flowGraphLayout(buildFlowTopology(steps), compact)
+      const [floorplan, placement] = layout.lanes
+      expect(placement.top - (floorplan.top + floorplan.height)).toBe(laneGap)
+
+      const topRow = layout.positions.get('RCX')!.y
+      const bottomRow = layout.positions.get('sta')!.y
+      expect(bottomRow - topRow - layout.card.height).toBe(rowGap)
+      expect(layout.positions.get('Harden')!.y).toBe((topRow + bottomRow) / 2)
+    },
+  )
+
   it.each(
     [
       [
