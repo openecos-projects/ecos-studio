@@ -281,8 +281,8 @@ async function copy(value: string) {
         <img
           :src="step.thumbnail.url"
           :alt="t('flowStepLayoutImage', { step: step.label })"
-          width="76"
-          height="56"
+          width="64"
+          height="64"
         />
       </button>
       <dl
@@ -566,9 +566,14 @@ async function copy(value: string) {
   padding-block: 4px 8px;
 }
 .snapshot-preview {
+  box-sizing: border-box;
   flex: none;
+  width: 64px;
+  height: 64px;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 0;
   background: var(--bg-secondary);
   cursor: pointer;
@@ -578,9 +583,10 @@ async function copy(value: string) {
 }
 .snapshot-preview img {
   display: block;
-  width: 76px;
-  height: 56px;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
+  transform: scale(1.13);
 }
 .snapshot-metrics {
   display: grid;

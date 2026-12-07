@@ -236,7 +236,7 @@ describe('compact workspace flow cards', () => {
       expect(statusIcon.classes().includes('animate-spin')).toBe(status === 'running')
       expect(wrapper.attributes('aria-label')).toBe(`${step.label} · ${label}`)
       expect(wrapper.text()).not.toContain(label)
-      const visual = wrapper.get('.step-visual')
+      const visual = wrapper.get('.step-visual > .step-visual-box')
       expect(visual.text()).toBe('')
       expect(
         visual.get('.step-visual-placeholder.ri-cpu-line').attributes('aria-hidden'),
@@ -270,20 +270,34 @@ describe('compact workspace flow cards', () => {
     ['00:00:42', 5837, '00:00:42', '5.7 GB'],
     ['', null, '--', '--'],
   ] as const)(
-    'shows runtime %s and peak memory %s together below the visual',
+    'shows runtime %s and peak memory %s in separate rows beside the visual',
     (runtime, peakMemoryMb, timeText, memoryText) => {
       const step = { ...flowStep('succeeded'), runtime, peakMemoryMb }
       const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
-      const telemetry = wrapper.get('.step-visual + .step-status-bar')
-      expect(telemetry.findAll('span').map((value) => value.text())).toEqual([
-        timeText,
-        memoryText,
-      ])
-      expect(telemetry.get('.step-duration').attributes('title')).toBe('Time')
-      expect(telemetry.get('.step-memory').attributes('title')).toBe('Peak')
+      const body = wrapper.get('header + .step-compact-body')
+      const telemetry = body.get(':scope > .step-visual + .step-status-bar')
+      const [runtimeRow, memoryRow] = telemetry.findAll(':scope > .step-metric')
+      expect(runtimeRow.get('.ri-time-line').attributes('aria-hidden')).toBe('true')
+      expect(memoryRow.get('.ri-database-2-line').attributes('aria-hidden')).toBe('true')
+      const duration = runtimeRow.get('.step-duration')
+      const memory = memoryRow.get('.step-memory')
+      expect(duration.text()).toBe(timeText)
+      expect(duration.attributes('title')).toBe('Time')
+      expect(memory.text()).toBe(memoryText)
+      expect(memory.attributes('title')).toBe('Peak')
       wrapper.unmount()
     },
   )
+
+  it('lays out a square preview beside vertically stacked metrics', () => {
+    expect(source).toMatch(/\.step-compact-body \{[^}]*display: flex;/)
+    expect(source).toMatch(/\.step-status-bar \{[^}]*flex-direction: column;/)
+    expect(source).toMatch(/\.step-visual \{[^}]*width: 68px;[^}]*height: 68px;/)
+    expect(source).toMatch(/\.step-thumb-frame \{[^}]*aspect-ratio: 1 \/ 1;/)
+    expect(source).toMatch(
+      /\.step-thumb-frame img \{[^}]*object-fit: contain;[^}]*transform: scale\(1\.13\);/,
+    )
+  })
 
   it('shows a layout image, geometry indicator, or macro placement source as available', async () => {
     const thumbnail = {
@@ -300,15 +314,17 @@ describe('compact workspace flow cards', () => {
     const wrapper = mount(FlowStepCard, {
       props: { step: { ...step, thumbnail }, inlineDetails: true },
     })
-    expect(wrapper.get('.step-thumb-frame img').attributes()).toMatchObject({
+    expect(
+      wrapper.get('.step-visual > .step-thumb-frame img').attributes(),
+    ).toMatchObject({
       src: 'blob:place',
       alt: 'Place layout',
     })
     expect(wrapper.find('.step-check-dot').exists()).toBe(false)
     await wrapper.setProps({ step: { ...step, thumbnail: { ...thumbnail, url: null } } })
-    expect(wrapper.get('.step-visual').text()).toBe('Layout')
+    expect(wrapper.get('.step-visual > .step-visual-box').text()).toBe('Layout')
     await wrapper.setProps({ step: { ...step, macroPlacementSource: thumbnail } })
-    expect(wrapper.get('.step-visual').text()).toBe('Place macros')
+    expect(wrapper.get('.step-visual > .step-visual-box').text()).toBe('Place macros')
     wrapper.unmount()
   })
 
@@ -319,10 +335,9 @@ describe('compact workspace flow cards', () => {
     const wrapper = mount(FlowStepCard, {
       props: { step: { ...flowStep('queued'), id, label: id }, inlineDetails: true },
     })
-    expect(wrapper.get('.step-visual-semantic').text()).toBe(text)
-    expect(wrapper.get(`.step-visual-semantic .${icon}`).attributes('aria-hidden')).toBe(
-      'true',
-    )
+    const visual = wrapper.get('.step-visual > .step-visual-box .step-visual-semantic')
+    expect(visual.text()).toBe(text)
+    expect(visual.get(`.${icon}`).attributes('aria-hidden')).toBe('true')
     expect(wrapper.get('header').text()).toBe(id)
     wrapper.unmount()
   })
@@ -332,7 +347,7 @@ describe('compact workspace flow cards', () => {
       props: { step: flowStep('succeeded'), inlineDetails: true, runtimeRatio: 0.426 },
     })
     expect(
-      wrapper.get('.step-status-bar + .step-runtime-bar span').attributes('style'),
+      wrapper.get('.step-compact-body + .step-runtime-bar span').attributes('style'),
     ).toBe('width: 43%;')
     await wrapper.setProps({ runtimeRatio: 0 })
     expect(wrapper.find('.step-runtime-bar span').exists()).toBe(false)

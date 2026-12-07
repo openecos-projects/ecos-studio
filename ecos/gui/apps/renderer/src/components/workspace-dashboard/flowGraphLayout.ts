@@ -8,15 +8,22 @@ const LANE_HEADER = 24
 export function flowGraphLayout(topology: FlowTopology, compact = false) {
   const card = compact ? COMPACT_FLOW_CARD : FLOW_CARD
   const rowGap = compact ? 16 : 28
+  const laneGap = compact ? 22 : 18
   const padding = compact
     ? topology.edges.some((edge) => edge.route === 'stacked-entry')
       ? 18
       : 14
     : 20
-  const rowTop = (row: number) =>
-    padding +
-    row * (card.height + rowGap) +
-    topology.lanes.filter((lane) => lane.rowStart <= row).length * LANE_HEADER
+  const rowTop = (row: number) => {
+    const startedLanes = topology.lanes.filter((lane) => lane.rowStart <= row).length
+    const laneBreaks = Math.max(0, startedLanes - 1)
+    return (
+      padding +
+      row * (card.height + rowGap) +
+      startedLanes * LANE_HEADER +
+      laneBreaks * laneGap
+    )
+  }
   const width =
     padding * 2 +
     Math.max(0, topology.columns - 1) * (card.width + COLUMN_GAP) +

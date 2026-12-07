@@ -39,40 +39,54 @@
         />
       </span>
     </header>
-    <div class="step-visual">
-      <div v-if="ownLayout?.url" class="step-thumb-frame">
-        <img :src="ownLayout.url" :alt="t('flowStepLayoutImage', { step: step.label })" />
+    <div class="step-compact-body">
+      <div class="step-visual">
+        <div v-if="ownLayout?.url" class="step-thumb-frame">
+          <img
+            :src="ownLayout.url"
+            :alt="t('flowStepLayoutImage', { step: step.label })"
+          />
+        </div>
+        <div v-else class="step-visual-box">
+          <template v-if="ownLayout">
+            <i class="ri-cpu-line" aria-hidden="true" />
+            <span>{{ label('Layout', '版图') }}</span>
+          </template>
+          <template v-else-if="macroPlacementSourceAvailable">
+            <i class="ri-drag-move-2-line" aria-hidden="true" />
+            <span>{{ t('flowStepPlaceMacros') }}</span>
+          </template>
+          <span
+            v-else-if="sameFlowStepName(step.id, 'Synthesis')"
+            class="step-visual-semantic"
+          >
+            <i class="ri-git-branch-line" aria-hidden="true" />
+            <span>{{ label('RTL → Netlist', 'RTL → 网表') }}</span>
+          </span>
+          <span
+            v-else-if="sameFlowStepName(step.id, 'Preplace')"
+            class="step-visual-semantic"
+          >
+            <i class="ri-grid-line" aria-hidden="true" />
+            <span>{{ label('Floorplan Prep', '布图规划准备') }}</span>
+          </span>
+          <i v-else class="step-visual-placeholder ri-cpu-line" aria-hidden="true" />
+        </div>
       </div>
-      <span v-else-if="ownLayout">
-        <i class="ri-cpu-line" aria-hidden="true" /> {{ label('Layout', '版图') }}
-      </span>
-      <span v-else-if="macroPlacementSourceAvailable">
-        <i class="ri-drag-move-2-line" aria-hidden="true" />
-        {{ t('flowStepPlaceMacros') }}
-      </span>
-      <span
-        v-else-if="sameFlowStepName(step.id, 'Synthesis')"
-        class="step-visual-semantic"
-      >
-        <i class="ri-git-branch-line" aria-hidden="true" />
-        <span>{{ label('RTL → Netlist', 'RTL → 网表') }}</span>
-      </span>
-      <span
-        v-else-if="sameFlowStepName(step.id, 'Preplace')"
-        class="step-visual-semantic"
-      >
-        <i class="ri-grid-line" aria-hidden="true" />
-        <span>{{ label('Floorplan Prep', '布图规划准备') }}</span>
-      </span>
-      <i v-else class="step-visual-placeholder ri-cpu-line" aria-hidden="true" />
-    </div>
-    <div class="step-status-bar">
-      <span class="step-duration" :title="t('flowStepTime')">{{
-        step.runtime || '--'
-      }}</span>
-      <span class="step-memory" :title="t('flowStepPeak')">{{
-        formatPeakMemory(step.peakMemoryMb)
-      }}</span>
+      <div class="step-status-bar">
+        <div class="step-metric">
+          <i class="ri-time-line" aria-hidden="true" />
+          <span class="step-duration" :title="t('flowStepTime')">{{
+            step.runtime || '--'
+          }}</span>
+        </div>
+        <div class="step-metric">
+          <i class="ri-database-2-line" aria-hidden="true" />
+          <span class="step-memory" :title="t('flowStepPeak')">{{
+            formatPeakMemory(step.peakMemoryMb)
+          }}</span>
+        </div>
+      </div>
     </div>
     <div class="step-runtime-bar" aria-hidden="true">
       <span
@@ -443,54 +457,104 @@ footer button {
 .step-check-indicator {
   font-size: 12px;
 }
-.step-visual {
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  place-items: center;
+.step-compact-body {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   flex: 1;
   min-height: 0;
-  padding: 0 5px 3px;
-  color: var(--text-secondary);
+  padding: 3px 8px 6px;
+}
+.step-visual {
+  flex: 0 0 68px;
+  width: 68px;
+  height: 68px;
+  aspect-ratio: 1 / 1;
 }
 .step-thumb-frame {
   box-sizing: border-box;
   width: 100%;
   height: 100%;
+  aspect-ratio: 1 / 1;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border-subtle) 85%, transparent);
   border-radius: 5px;
   background: var(--bg-primary);
 }
 .step-thumb-frame img {
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  transform: scale(1.1);
+  object-fit: contain;
+  transform: scale(1.13);
+}
+.step-visual-box {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  height: 100%;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  text-align: center;
+  font-size: 9px;
+  line-height: 1.2;
 }
 .step-visual-semantic {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 3px 7px;
-  border-radius: 4px;
-  background: var(--bg-primary);
-  font-size: 10px;
+  gap: 3px;
+}
+.step-visual-box i {
+  font-size: 14px;
+  line-height: 1;
 }
 .step-visual-placeholder {
   opacity: 0.55;
 }
 .step-status-bar {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  flex: 0 0 18px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding-inline: 7px;
-  border-block-start: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-size: 10px;
-  white-space: nowrap;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 0;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.step-metric {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.step-metric i {
+  font-size: 11px;
+  color: var(--text-secondary);
+  opacity: 0.75;
+  flex: none;
+}
+.step-duration,
+.step-memory {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.step-duration {
+  color: var(--text-primary);
+  font-weight: 550;
+}
+.step-memory {
+  color: var(--text-secondary);
 }
 .step-runtime-bar {
   flex: 0 0 2px;
