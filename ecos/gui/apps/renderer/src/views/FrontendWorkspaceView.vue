@@ -93,6 +93,11 @@
         </button>
       </div>
       <div v-else class="header-actions">
+        <FrontendResultBadges
+          v-if="activeTab !== 'qor'"
+          :coverage="currentStepQor"
+          :no-clock="handoffClock.noClock"
+        />
         <button
           v-if="isReviewStep"
           type="button"
@@ -1200,6 +1205,7 @@
               v-else-if="activeTab === 'qor'"
               :qor="currentStepQor"
               :step-label="humanStepTitle"
+              @jump-to-source="jumpToFinding"
             />
 
             <FrontendReviewDiagnostics
@@ -1343,31 +1349,38 @@
                         <em>{{ sourceScanIssues.length }}</em>
                       </header>
                       <div class="review-issues">
-                        <button
+                        <div
                           v-for="issue in sourceScanIssues"
                           :key="reviewIssueKey(issue)"
-                          type="button"
-                          class="review-issue"
-                          :class="[issue.severity, { waived: issue.waived }]"
-                          @click="openReviewIssue(issue)"
+                          class="review-diagnostic-card"
                         >
-                          <div class="review-issue-icon">
-                            <i :class="problemIcon(issue.severity)"></i>
-                          </div>
-                          <div class="review-issue-body">
-                            <div class="review-issue-title">
-                              <strong>{{ issue.title }}</strong>
-                              <span>{{ reviewIssueMeta(issue) }}</span>
+                          <button
+                            type="button"
+                            class="review-issue"
+                            :class="[issue.severity, { waived: issue.waived }]"
+                            @click="openReviewIssue(issue)"
+                          >
+                            <div class="review-issue-icon">
+                              <i :class="problemIcon(issue.severity)"></i>
                             </div>
-                            <p>{{ issue.detail }}</p>
-                            <small v-if="issue.recommendation">{{
-                              issue.recommendation
-                            }}</small>
-                            <em v-if="reviewIssueSource(issue)">{{
-                              reviewIssueLocationLabel(issue)
-                            }}</em>
-                          </div>
-                        </button>
+                            <div class="review-issue-body">
+                              <div class="review-issue-title">
+                                <strong>{{ issue.title }}</strong>
+                                <span>{{ reviewIssueMeta(issue) }}</span>
+                              </div>
+                              <p>{{ issue.detail }}</p>
+                              <small v-if="issue.recommendation">{{
+                                issue.recommendation
+                              }}</small>
+                              <em v-if="reviewIssueSource(issue)">{{
+                                reviewIssueLocationLabel(issue)
+                              }}</em>
+                            </div>
+                          </button>
+                          <FrontendDiagnosticButton
+                            :prompt="reviewDiagnosticPrompt(issue)"
+                          />
+                        </div>
                         <div v-if="sourceScanIssues.length === 0" class="empty-panel">
                           <i class="ri-checkbox-circle-line"></i>
                           <span>No source scan issues.</span>
@@ -1396,34 +1409,41 @@
                             }}</strong>
                           </div>
                           <div class="review-yosys-list">
-                            <button
+                            <div
                               v-for="issue in reviewYosysIssues"
                               :key="reviewIssueKey(issue)"
-                              type="button"
-                              class="review-issue"
-                              :class="[issue.severity, { waived: issue.waived }]"
-                              @click="openReviewIssue(issue)"
+                              class="review-diagnostic-card"
                             >
-                              <div class="review-issue-icon">
-                                <i :class="problemIcon(issue.severity)"></i>
-                              </div>
-                              <div class="review-issue-body">
-                                <div class="review-issue-title">
-                                  <strong>{{ issue.title }}</strong>
-                                  <span>{{ reviewIssueMeta(issue) }}</span>
+                              <button
+                                type="button"
+                                class="review-issue"
+                                :class="[issue.severity, { waived: issue.waived }]"
+                                @click="openReviewIssue(issue)"
+                              >
+                                <div class="review-issue-icon">
+                                  <i :class="problemIcon(issue.severity)"></i>
                                 </div>
-                                <p>{{ issue.detail }}</p>
-                                <small v-if="issue.recommendation">{{
-                                  issue.recommendation
-                                }}</small>
-                                <em v-if="reviewIssueSource(issue)">{{
-                                  reviewIssueLocationLabel(issue)
-                                }}</em>
-                                <em v-if="reviewEvidenceLabel(issue)">{{
-                                  reviewEvidenceLabel(issue)
-                                }}</em>
-                              </div>
-                            </button>
+                                <div class="review-issue-body">
+                                  <div class="review-issue-title">
+                                    <strong>{{ issue.title }}</strong>
+                                    <span>{{ reviewIssueMeta(issue) }}</span>
+                                  </div>
+                                  <p>{{ issue.detail }}</p>
+                                  <small v-if="issue.recommendation">{{
+                                    issue.recommendation
+                                  }}</small>
+                                  <em v-if="reviewIssueSource(issue)">{{
+                                    reviewIssueLocationLabel(issue)
+                                  }}</em>
+                                  <em v-if="reviewEvidenceLabel(issue)">{{
+                                    reviewEvidenceLabel(issue)
+                                  }}</em>
+                                </div>
+                              </button>
+                              <FrontendDiagnosticButton
+                                :prompt="reviewDiagnosticPrompt(issue)"
+                              />
+                            </div>
                             <button
                               v-for="diagnostic in reviewYosysDiagnostics"
                               :key="yosysDiagnosticKey(diagnostic)"
@@ -2030,6 +2050,10 @@
                                 </small>
                               </span>
                             </div>
+                            <FrontendDiagnosticButton
+                              v-if="testCase.ok === false"
+                              :prompt="simulationDiagnosticPrompt(testCase)"
+                            />
                           </td>
                           <td>
                             <span
@@ -2276,6 +2300,7 @@
 import {
   difftestCounts,
   type FrontendDifftest,
+  frontendDiagnosticPrompt,
   genericRtlConfigItems,
   preparedFrontendSourceItems,
 } from '@/utils/frontendDesignPresentation'
@@ -2311,12 +2336,18 @@ import {
   confirmStaleResourceRerun,
 } from '@/composables/useResourceStalenessGuard'
 import { useParameters } from '@/composables/useParameters'
-import { readOptionalProjectTextFileTail } from '@/utils/projectFiles'
+import {
+  readOptionalProjectTextFileTail,
+  resolveProjectFilePath,
+} from '@/utils/projectFiles'
 import {
   frontendQorForStepState,
   frontendQorStatusIcon,
   frontendQorStatusLabel,
+  parseFrontendHandoffClock,
+  parseFrontendReviewFinding,
   parseFrontendStepQorArtifacts,
+  type FrontendSourceLocation,
   type FrontendStepQorArtifacts,
 } from '@/utils/frontendQor'
 import {
@@ -2329,6 +2360,7 @@ import {
 } from '@/utils/simRunContext'
 import { getDesktopApi } from '@/platform/desktop'
 import FrontendCaseFilters from '@/components/frontend/FrontendCaseFilters.vue'
+import FrontendDiagnosticButton from '@/components/frontend/FrontendDiagnosticButton.vue'
 import FrontendDisassemblyViewer from '@/components/frontend/FrontendDisassemblyViewer.vue'
 import {
   frontendSourceDraftScope,
@@ -2365,6 +2397,7 @@ import {
 } from '@/components/frontend/selectedReview'
 import FrontendReviewChecks from '@/components/frontend/FrontendReviewChecks.vue'
 import FrontendSimulationChecks from '@/components/frontend/FrontendSimulationChecks.vue'
+import FrontendResultBadges from '@/components/frontend/FrontendResultBadges.vue'
 import FrontendSrcWorkspace from '@/components/frontend/FrontendSrcWorkspace.vue'
 import FrontendWaveWorkspace from '@/components/frontend/FrontendWaveWorkspace.vue'
 import FrontendWorkspaceQorPanel from '@/components/frontend/FrontendWorkspaceQorPanel.vue'
@@ -2482,6 +2515,8 @@ interface FrontendStepDetail {
   peak_memory_mb?: number
   summary: Record<string, unknown>
   qor?: FrontendStepQorArtifacts
+  handoff?: unknown
+  coverage?: unknown
   prepare?: PrepareReport
   cases?: SimCase[]
   sim?: SimReport
@@ -3482,16 +3517,22 @@ const currentStepQorRunning = computed(() => {
     .toLowerCase()
   return state === 'ongoing' || state === 'pending' || state === 'running'
 })
-const currentStepQor = computed(() =>
-  frontendQorForStepState(
-    parseFrontendStepQorArtifacts(detail.value?.qor),
+const handoffClock = computed(() => parseFrontendHandoffClock(detail.value?.handoff))
+const currentStepQor = computed(() => ({
+  ...frontendQorForStepState(
+    parseFrontendStepQorArtifacts(
+      detail.value?.qor,
+      detail.value,
+      currentProject.value?.path,
+    ),
     currentStep.value?.state,
     {
       running: currentStepQorRunning.value,
       stale: Boolean(stepStaleReason.value),
     },
   ),
-)
+  ...handoffClock.value,
+}))
 const humanSummaryStateTone = computed(() => {
   const state = currentStepDisplayState.value
   if (state === StateEnum.Success || state === 'Success') return 'ok'
@@ -5227,6 +5268,22 @@ function caseIssue(testCase: SimCase): string {
   return ''
 }
 
+function simulationDiagnosticPrompt(testCase: SimCase): string {
+  return frontendDiagnosticPrompt(
+    'Simulation',
+    {
+      Case: testCase.name,
+      Status: 'failed',
+      Failure:
+        caseIssue(testCase) ||
+        testCase.metrics?.difftest?.first_mismatch?.message ||
+        'Simulation case failed',
+      ...(testCase.log ? { Log: shortPath(testCase.log) } : {}),
+    },
+    currentStepQor.value,
+  )
+}
+
 function caseCycles(testCase: SimCase): string {
   const cycles = testCase.metrics?.cycles
   return typeof cycles === 'number' ? cycles.toLocaleString() : '-'
@@ -5720,14 +5777,15 @@ function openProblem(problem: ConsoleProblem): void {
 
 function normalizeReviewIssues(items: RtlReviewIssue[]): RtlReviewIssue[] {
   return items
-    .filter((item) => item && item.title)
+    .filter((item) => item && (item.title || item.message))
     .map((item) => ({
       severity:
         item.severity === 'error' || item.severity === 'warning' ? item.severity : 'info',
-      category: String(item.category || 'review'),
-      title: String(item.title || 'RTL review issue'),
-      detail: String(item.detail || ''),
+      category: String(item.code || item.category || 'review'),
+      title: String(item.title || item.code || 'RTL review issue'),
+      detail: String(item.message || item.detail || ''),
       source: reviewIssueSource(item),
+      location: parseFrontendReviewFinding(item, currentProject.value?.path) ?? undefined,
       line: reviewIssueLine(item),
       column: reviewIssueColumn(item),
       evidence: item.evidence || {},
@@ -5974,9 +6032,33 @@ function openReviewIssue(issue: RtlReviewIssue): void {
 }
 
 function reviewIssueLocationLabel(issue: RtlReviewIssue): string {
-  const source = reviewIssueSource(issue)
+  if (issue.location) return `${issue.location.file}:${issue.location.line}`
+  const source = resolveDiagnosticSourcePath(reviewIssueSource(issue))
   const line = reviewIssueLine(issue)
   return shortPath(source) + (line ? ':' + line : '')
+}
+
+function reviewDiagnosticPrompt(issue: RtlReviewIssue): string {
+  const location = issue.location ? reviewIssueLocationLabel(issue) : ''
+  return frontendDiagnosticPrompt(
+    'RTL Review',
+    {
+      Severity: issue.severity,
+      Rule: issue.category,
+      Finding: issue.detail || issue.title,
+      ...(location ? { Location: location } : {}),
+    },
+    currentStepQor.value,
+  )
+}
+
+function jumpToFinding(location: FrontendSourceLocation, column = 1): void {
+  openSourceAt(
+    resolveProjectFilePath(location.file, currentProject.value?.path),
+    location.line,
+    column,
+    true,
+  )
 }
 
 function yosysDiagnosticLocationLabel(diagnostic: YosysDiagnostic): string {
@@ -6050,6 +6132,7 @@ function openLintRule(rule: LintRule): void {
 function reviewIssueSource(issue: Partial<RtlReviewIssue>): string {
   const evidence = issue.evidence || {}
   return firstText(
+    issue.file,
     issue.source,
     evidence.source,
     evidence.src,
@@ -6179,8 +6262,13 @@ function problemFromDiagnostic(
   }
 }
 
-function openSourceAt(path: string, line: number, column: number): void {
-  const targetPath = resolveDiagnosticSourcePath(path)
+function openSourceAt(path: string, line: number, column: number, exact = false): void {
+  const targetPath = exact ? path : resolveDiagnosticSourcePath(path)
+  const matchingSource = (item: PathItem) =>
+    exact
+      ? normalizeWorkspacePath(item.path) === normalizeWorkspacePath(targetPath)
+      : diagnosticMatchesPath(targetPath, item.path) ||
+        diagnosticMatchesPath(path, item.path)
   const source =
     sourceArtifacts.value.find((item) => diagnosticMatchesPath(targetPath, item.path)) ||
     sourceArtifacts.value.find((item) => diagnosticMatchesPath(path, item.path)) ||
@@ -8136,6 +8224,13 @@ button:disabled {
   color: var(--text-primary);
   cursor: pointer;
   text-align: left;
+}
+
+.review-diagnostic-card {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
 }
 
 .review-issue:hover {

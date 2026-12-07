@@ -58,7 +58,7 @@ export const useCopilotStore = defineStore('copilot', () => {
   const busy = computed(() => Boolean(active.value || status.value?.activeRunId))
   let unsubscribe: (() => void) | undefined
   let refreshVersion = 0
-  let workspace: string | null = null
+  let workspace: string | null | undefined
   let historyLoaded = false
   let receiving: { turn: CopilotTurnView; events: CopilotStreamEvent[] } | undefined
 
@@ -190,7 +190,7 @@ export const useCopilotStore = defineStore('copilot', () => {
 
   function setWorkspace(path: string | null): void {
     if (path === workspace) return
-    draft.value = ''
+    if (workspace !== undefined) draft.value = ''
     if (active.value?.runId) void stop()
     workspace = path
     receiving = undefined

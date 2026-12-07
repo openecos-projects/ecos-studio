@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { InfoEnum } from './type'
+import { InfoEnum, ResponseEnum } from './type'
 
 const { getInfoApi, resolveWorkspaceStepInfoApi } = vi.hoisted(() => ({
   getInfoApi: vi.fn(),
@@ -63,5 +63,30 @@ describe('loadFrontendStepDetailApi', () => {
       }),
     ).resolves.toBeNull()
     expect(getInfoApi).not.toHaveBeenCalled()
+  })
+
+  it('preserves local diagnostics when an older runtime supplies the step detail via RPC', async () => {
+    const coverage = { status: 'ok', by_ownership: {} }
+    const handoff = { design: { clock_port_source: 'none' } }
+    const detail = { step: 'sim', cases: [{ name: 'tb', ok: false }] }
+    resolveWorkspaceStepInfoApi.mockResolvedValue({
+      response: 'available',
+      info: { coverage, handoff },
+    })
+    getInfoApi.mockResolvedValue({
+      response: ResponseEnum.success,
+      data: { info: detail },
+    })
+    const { loadFrontendStepDetailApi } = await import('./frontendDetail')
+
+    await expect(
+      loadFrontendStepDetailApi({
+        allowRpcFallback: true,
+        designTool: 'frontend',
+        directory: '/work/demo',
+        step: 'sim',
+        workspaceHandle: 'workspace-demo',
+      }),
+    ).resolves.toEqual({ ...detail, coverage, handoff })
   })
 })

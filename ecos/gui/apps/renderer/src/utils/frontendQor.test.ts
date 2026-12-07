@@ -140,7 +140,157 @@ describe('frontend QoR parser', () => {
       metrics: [{ id: 'simulation_pass_rate', display: '100%' }],
       gates: [{ id: 'all_required_cases_pass', state: 'pass' }],
       hotspots: [{ id: 'slow_case-0', severity: 'warning' }],
+      coverageScore: null,
+      lineCoveragePct: null,
+      branchCoveragePct: null,
+      simCases: [],
+      findings: [],
+      clockPort: null,
+      clockPortSource: null,
+      noClock: false,
     })
+  })
+
+  it('normalizes coverage points, simulation cases, handoff clock, and RTL review locations', () => {
+    const parsed = parseFrontendStepQorArtifacts(
+      {
+        metrics: {
+          ...metrics,
+          metrics: [{ id: 'line_coverage', unit: 'ratio', value: 0.55 }],
+        },
+        summary: {
+          ...summary,
+          score: {
+            value: 8,
+            maximum: 20,
+            scoring_version: 1,
+            label: 'Simulation Confidence',
+            components: [
+              {
+                id: 'code_coverage',
+                label: 'Code coverage',
+                earned: 8,
+                possible: 20,
+                evaluated: true,
+                summary: 'Coverage of the design under test.',
+              },
+            ],
+          },
+        },
+        hotspots,
+      },
+      {
+        coverage: {
+          status: 'ok',
+          by_ownership: {
+            cpu: { line: { covered: 6, total: 8 }, branch: { covered: 1, total: 2 } },
+            design: { line: { covered: 0, total: 2 }, branch: { covered: 0, total: 2 } },
+            fixture: { line: { covered: 40, total: 40 } },
+          },
+        },
+        cases: [
+          { name: 'smoke', ok: true },
+          { name: 'reset', ok: false, duration_ms: 0 },
+          { name: 'incomplete' },
+        ],
+        handoff: { design: { clock_port: null, clock_port_source: 'none' } },
+        review: {
+          issues: [
+            {
+              severity: 'warning',
+              category: 'timing',
+              detail: 'Long mux chain',
+              source: '/demo/rtl/mux.sv',
+              line: 12,
+            },
+            {
+              severity: 'error',
+              code: 'LATCH',
+              message: 'Latch inferred',
+              file: './rtl/ctrl.sv',
+              line: 3,
+            },
+            { severity: 'info', title: 'No location', source: 'rtl/mux.sv', line: 0 },
+            { severity: 'info', title: 'Outside', source: '../other.sv', line: 1 },
+            {
+              severity: 'info',
+              title: 'Outside',
+              source: '/demo-other/rtl/mux.sv',
+              line: 1,
+            },
+          ],
+        },
+      },
+      '/demo',
+    )
+    expect(parsed).toMatchObject({
+      status: 'pass',
+      coverageScore: 40,
+      lineCoveragePct: 60,
+      branchCoveragePct: 25,
+      simCases: [
+        { name: 'smoke', status: 'passed' },
+        { name: 'reset', status: 'failed', durationMs: 0 },
+      ],
+      clockPort: null,
+      clockPortSource: 'none',
+      noClock: true,
+      findings: [
+        {
+          severity: 'warning',
+          code: 'timing',
+          message: 'Long mux chain',
+          file: 'rtl/mux.sv',
+          line: 12,
+        },
+        {
+          severity: 'error',
+          code: 'LATCH',
+          message: 'Latch inferred',
+          file: 'rtl/ctrl.sv',
+          line: 3,
+        },
+      ],
+    })
+    expect(frontendQorForStepState(parsed, 'Success', { stale: true })).toMatchObject({
+      coverageScore: null,
+      simCases: [],
+      findings: [],
+    })
+  })
+
+  it.each([
+    ['parameter', 'declared'],
+    ['detected', 'inferred'],
+  ] as const)(
+    'normalizes a %s clock without marking it clockless',
+    (source, expected) => {
+      expect(
+        parseFrontendStepQorArtifacts(null, {
+          handoff: { design: { clock_port: 'clk_i', clock_port_source: source } },
+        }),
+      ).toMatchObject({ clockPort: 'clk_i', clockPortSource: expected, noClock: false })
+    },
+  )
+
+  it('preserves measured zero coverage and skips an unevaluated score component', () => {
+    expect(
+      parseFrontendStepQorArtifacts({
+        metrics: {
+          ...metrics,
+          metrics: [{ id: 'line_coverage', value: 0, unit: 'ratio' }],
+        },
+        summary: {
+          ...summary,
+          score: {
+            components: [
+              { id: 'code_coverage', earned: 0, possible: 20, evaluated: false },
+            ],
+          },
+        },
+        hotspots,
+      }),
+    ).toMatchObject({ coverageScore: null, lineCoveragePct: 0, branchCoveragePct: null })
   })
 
   it('uses the same parser for Project Management JSON text artifacts', () => {
@@ -309,7 +459,7 @@ describe('frontend QoR parser', () => {
     (state) => {
       const parsed = parseFrontendStepQorArtifacts({ metrics, summary, hotspots })
 
-      expect(frontendQorForStepState(parsed, state)).toEqual({
+      expect(frontendQorForStepState(parsed, state)).toMatchObject({
         status: 'incomplete',
         analysisStatus: 'incomplete',
         available: false,
