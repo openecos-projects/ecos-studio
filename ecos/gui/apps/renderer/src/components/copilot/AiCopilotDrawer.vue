@@ -28,6 +28,28 @@
         <button
           type="button"
           class="icon-button"
+          aria-label="清空对话"
+          title="清空对话"
+          :disabled="
+            !store.turns.length || store.busy || store.clearing || store.refreshing
+          "
+          @click="clearConversation"
+        >
+          <i class="ri-delete-bin-line" aria-hidden="true"></i>
+        </button>
+        <button
+          type="button"
+          class="icon-button"
+          aria-label="导出诊断报告"
+          title="导出诊断报告"
+          :disabled="!store.turns.some((turn) => turn.context)"
+          @click="exportReport"
+        >
+          <i class="ri-download-2-line" aria-hidden="true"></i>
+        </button>
+        <button
+          type="button"
+          class="icon-button"
           aria-label="Copilot 设置"
           title="Copilot 设置"
           :disabled="!store.status"
@@ -57,6 +79,7 @@
         >ECC MCP 不可用</span
       >
     </div>
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <CopilotConfigPopover v-if="showConfig && store.status" :status="store.status" />
     <div class="context" :title="context?.workspacePath ?? undefined">
       <i class="ri-folder-3-line" aria-hidden="true"></i>
@@ -78,7 +101,7 @@
           <i :class="item.icon" aria-hidden="true"></i>{{ item.label }}
         </button>
       </div>
-      <div v-for="(turn, index) in store.turns" :key="index" class="turn">
+      <div v-for="(turn, index) in store.turns" :key="turn.runId ?? index" class="turn">
         <p class="user-message">{{ turn.prompt }}</p>
         <div
           v-if="turn.text"
@@ -87,6 +110,7 @@
         ></div>
         <CopilotToolTrace
           :traces="turn.traces"
+          :captures="turn.captures"
           :actions="turn.actions"
           :candidates="turn.candidates"
           :context="turn.context"
@@ -132,15 +156,23 @@ import {
 } from '@/stores/copilotStore'
 import CopilotConfigPopover from './CopilotConfigPopover.vue'
 import CopilotToolTrace from './CopilotToolTrace.vue'
+import { copilotDiagnosticMarkdown } from './copilotDiagnosticMarkdown'
 import { renderCopilotMarkdown } from './copilotMarkdown'
 
 const props = defineProps<{ workspacePath?: string | null; activeStep?: string | null }>()
 const store = useCopilotStore()
 const showConfig = ref(false)
 const draft = computed({ get: () => store.draft, set: (value) => (store.draft = value) })
+const notice = ref('')
 const scrollArea = ref<HTMLElement | null>(null)
 const context = computed(() => store.status?.activeContext)
-const canSend = computed(() => !store.busy && Boolean(context.value?.workspacePath))
+const canSend = computed(
+  () =>
+    !store.busy &&
+    !store.refreshing &&
+    !store.clearing &&
+    Boolean(context.value?.workspacePath),
+)
 const workspaceLabel = computed(() => {
   const path = context.value?.workspacePath
   if (path) return context.value?.workspaceId ?? path.split(/[\\/]/).filter(Boolean).pop()
@@ -176,7 +208,31 @@ const shortcuts = [
     icon: 'ri-git-branch-line',
     prompt: '基于当前 Workspace 的指标探索候选参数，给出候选变更和风险，并预览差异。',
   },
+  {
+    label: '版图视觉诊断',
+    icon: 'ri-image-line',
+    prompt:
+      '用 Chip Viewer 截取当前步骤的版图视口，观察拥塞与宏单元布局，并给出具体修复建议。',
+  },
 ]
+
+async function clearConversation(): Promise<void> {
+  notice.value = ''
+  if (await store.clearHistory()) notice.value = '已清空当前 Workspace 的对话。'
+}
+
+function exportReport(): void {
+  const report = copilotDiagnosticMarkdown(store.turns)
+  const url = URL.createObjectURL(
+    new Blob([report], { type: 'text/markdown;charset=utf-8' }),
+  )
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'copilot-diagnostic.md'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  notice.value = '已下载 Markdown 诊断报告。'
+}
 
 function send(prompt: string): void {
   if (!canSend.value || !prompt.trim()) return
@@ -222,6 +278,7 @@ watch(
   () => props.workspacePath,
   (path) => {
     draft.value = ''
+    notice.value = ''
     store.setWorkspace(path ?? null)
   },
   { immediate: true },
@@ -348,6 +405,10 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.notice {
+  margin: 4px 14px;
+  color: var(--text-secondary);
 }
 .conversation {
   flex: 1;

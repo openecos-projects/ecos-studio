@@ -130,6 +130,8 @@ export const desktopApiIpcChannels = {
   copilotSaveConfig: 'copilot:saveConfig',
   copilotClearApiKey: 'copilot:clearApiKey',
   copilotSendMessage: 'copilot:sendMessage',
+  copilotGetHistory: 'copilot:getHistory',
+  copilotClearHistory: 'copilot:clearHistory',
   copilotAbort: 'copilot:abort',
   eccMcpGetStatus: 'ecc-mcp:get-status',
   cliInstallerGetStatus: 'cli-installer:get-status',

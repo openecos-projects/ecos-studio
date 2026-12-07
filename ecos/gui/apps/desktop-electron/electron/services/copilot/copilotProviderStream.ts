@@ -1,5 +1,5 @@
 import type { CopilotByokProviderKind } from '@ecos-studio/shared'
-import { lines, object } from './copilotRuntime'
+import { abortable, lines, object } from './copilotRuntime'
 
 export function validateCopilotEndpoint(value: string): URL {
   if (/[\s\p{Cc}\\]|%(?:0[\da-f]|1[\da-f]|7f)/iu.test(value))
@@ -187,5 +187,25 @@ export async function readProviderTurn(
     anthropicContent: [...blocks.entries()]
       .sort(([a], [b]) => a - b)
       .map(([, block]) => block),
+  }
+}
+
+export async function rejectsVisionContent(response: Response, signal: AbortSignal) {
+  if (![400, 422].includes(response.status) || !response.body) return false
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let detail = ''
+  try {
+    while (detail.length < 8192) {
+      const part = await abortable(reader.read(), signal)
+      if (part.done) break
+      detail += decoder.decode(part.value.subarray(0, 8192 - detail.length), {
+        stream: true,
+      })
+    }
+    return /image|vision|multimodal/i.test(detail)
+  } finally {
+    void reader.cancel().catch(() => undefined)
+    reader.releaseLock()
   }
 }

@@ -225,12 +225,16 @@ describe('preload desktop bridge contract', () => {
     await copilot.clearApiKey()
     await copilot.sendMessage(message)
     await copilot.abort('run')
-    expect(ipcRenderer.invoke.mock.calls.slice(-5)).toEqual([
+    await copilot.getHistory('/workspace')
+    await copilot.clearHistory()
+    expect(ipcRenderer.invoke.mock.calls.slice(-7)).toEqual([
       [desktopApiIpcChannels.copilotGetStatus],
       [desktopApiIpcChannels.copilotSaveConfig, config],
       [desktopApiIpcChannels.copilotClearApiKey],
       [desktopApiIpcChannels.copilotSendMessage, message],
       [desktopApiIpcChannels.copilotAbort, 'run'],
+      [desktopApiIpcChannels.copilotGetHistory, '/workspace'],
+      [desktopApiIpcChannels.copilotClearHistory, undefined],
     ])
     const listener = vi.fn()
     const unsubscribe = copilot.onEvent(listener)
