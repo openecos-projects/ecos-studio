@@ -9,6 +9,12 @@ import {
 } from '@ecos-studio/shared'
 import type { CodexDependencySettingsStore } from './codexDependencyService'
 import { BUILTIN_MODEL_PROFILES, writeProfileConfigHome } from './profileConfigHome'
+import {
+  decodeSecret,
+  encodeSecret,
+  isSecretEncryptionAvailable,
+  type SecretStorageLike,
+} from './secretCodec'
 
 /**
  * cc-switch style model profile registry: built-in profiles ship in code,
@@ -34,16 +40,20 @@ export interface ModelProfileServiceOptions {
   configRoot?: string
   settingsStore: CodexDependencySettingsStore
   homedir?: () => string
+  secretStorage?: SecretStorageLike | null
 }
 
 export class ModelProfileService {
   private readonly configRoot: string
   private readonly settingsStore: CodexDependencySettingsStore
+  private readonly secretStorage?: SecretStorageLike | null
+  private credentialQueue = Promise.resolve()
   private migrated: Promise<void> | null = null
   private readonly materializePromises = new Map<string, Promise<void>>()
 
   constructor(options: ModelProfileServiceOptions) {
     this.settingsStore = options.settingsStore
+    this.secretStorage = options.secretStorage
     this.configRoot =
       options.configRoot ??
       join(
@@ -70,9 +80,13 @@ export class ModelProfileService {
       apiKeyConfigured[profile.id] = (await this.getApiKey(profile.id)) !== null
     }
     return {
-      profiles,
+      profiles: profiles.map((profile) => ({
+        ...profile,
+        hasApiKey: apiKeyConfigured[profile.id]!,
+      })),
       activeProfileId: active.id,
       apiKeyConfigured,
+      encryptionAvailable: isSecretEncryptionAvailable(this.secretStorage),
     }
   }
 
@@ -91,10 +105,40 @@ export class ModelProfileService {
   }
 
   async getApiKey(profileId: string): Promise<string | null> {
-    const stored = await this.settingsStore.get<string>(
-      modelProfileApiKeySettingKey(profileId),
+    await this.ensureMigrated()
+    return await this.withCredentials(() => this.readAndUpgradeApiKey(profileId))
+  }
+
+  private async readAndUpgradeApiKey(
+    profileId: string,
+    migrateBare = false,
+  ): Promise<string | null> {
+    const key = modelProfileApiKeySettingKey(profileId)
+    const stored = await this.settingsStore.get(key)
+    const decoded = decodeSecret(stored, this.secretStorage)
+    if (!decoded) return null
+    const value = decoded.value.trim()
+    if (!value) return null
+
+    if (
+      decoded.needsUpgrade &&
+      ((migrateBare && typeof stored === 'string') ||
+        isSecretEncryptionAvailable(this.secretStorage))
+    ) {
+      await this.settingsStore.set(key, encodeSecret(value, this.secretStorage))
+    }
+    return value
+  }
+
+  private withCredentials<T>(operation: () => Promise<T>): Promise<T> {
+    // Serialize read/upgrade with credential changes so an older key cannot
+    // overwrite a concurrent save or reappear after deletion.
+    const next = this.credentialQueue.then(operation)
+    this.credentialQueue = next.then(
+      () => undefined,
+      () => undefined,
     )
-    return typeof stored === 'string' && stored.trim() ? stored.trim() : null
+    return next
   }
 
   async upsert(input: unknown): Promise<DesktopModelProfileState> {
@@ -127,7 +171,9 @@ export class ModelProfileService {
     )
     // Removing a built-in override restores its defaults, not its credentials.
     if (!builtIn) {
-      await this.settingsStore.delete(modelProfileApiKeySettingKey(profileId))
+      await this.withCredentials(() =>
+        this.settingsStore.delete(modelProfileApiKeySettingKey(profileId)),
+      )
       if (active.id === profileId) {
         await this.settingsStore.set(DESKTOP_ACTIVE_MODEL_PROFILE_SETTING_KEY, 'codex')
       }
@@ -150,10 +196,16 @@ export class ModelProfileService {
     if (!trimmed || trimmed.length > 4096) {
       throw new Error('API Key 不能为空')
     }
-    if (!(await this.allProfiles()).some((profile) => profile.id === profileId)) {
-      throw new Error(`未知的模型配置: ${profileId}`)
-    }
-    await this.settingsStore.set(modelProfileApiKeySettingKey(profileId), trimmed)
+    await this.ensureMigrated()
+    await this.withCredentials(async () => {
+      if (!(await this.allProfiles()).some((profile) => profile.id === profileId)) {
+        throw new Error(`未知的模型配置: ${profileId}`)
+      }
+      await this.settingsStore.set(
+        modelProfileApiKeySettingKey(profileId),
+        encodeSecret(trimmed, this.secretStorage),
+      )
+    })
     // Saving a key implies using that profile — the “保存并使用” action.
     return await this.select(profileId)
   }
@@ -196,7 +248,10 @@ export class ModelProfileService {
   }
 
   private ensureMigrated(): Promise<void> {
-    this.migrated ??= this.runMigration()
+    this.migrated ??= this.runMigration().catch((error: unknown) => {
+      this.migrated = null
+      throw error
+    })
     return this.migrated
   }
 
@@ -207,14 +262,19 @@ export class ModelProfileService {
       this.settingsStore.get<string>(LEGACY_OPENAI_API_KEY),
       this.settingsStore.get<string>(DESKTOP_ACTIVE_MODEL_PROFILE_SETTING_KEY),
     ])
-    if (typeof glmKey === 'string' && glmKey.trim()) {
-      await this.settingsStore.set(modelProfileApiKeySettingKey('glm'), glmKey.trim())
+    for (const [profileId, legacyKey] of [
+      ['glm', glmKey],
+      ['codex', openaiKey],
+    ] as const) {
+      const value = typeof legacyKey === 'string' ? legacyKey.trim() : ''
+      const key = modelProfileApiKeySettingKey(profileId)
+      if (value && (await this.settingsStore.get(key)) === null) {
+        await this.settingsStore.set(key, encodeSecret(value, this.secretStorage))
+      }
     }
-    if (typeof openaiKey === 'string' && openaiKey.trim()) {
-      await this.settingsStore.set(
-        modelProfileApiKeySettingKey('codex'),
-        openaiKey.trim(),
-      )
+    const profiles = [...BUILTIN_MODEL_PROFILES, ...(await this.storedProfiles())]
+    for (const profileId of new Set(profiles.map(({ id }) => id))) {
+      await this.readAndUpgradeApiKey(profileId, true)
     }
     if (!activeProfileId && legacySource === 'glm') {
       await this.settingsStore.set(DESKTOP_ACTIVE_MODEL_PROFILE_SETTING_KEY, 'glm')

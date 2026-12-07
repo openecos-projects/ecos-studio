@@ -68,6 +68,7 @@ import {
   type DesktopProjectTextFileChunk,
   type DesktopProjectTextFileTail,
   type DesktopSettingsValue,
+  type DesktopEccMcpStatus,
   type DesktopShutdownStatus,
   type ChipViewerOpenRequest,
   type ChipViewerOpenResult,
@@ -117,6 +118,7 @@ import {
   type WorkspaceStepInfoResult,
 } from '@ecos-studio/shared'
 import type { AgentProviderRuntime } from '../services/agent/agentProviderContract'
+import { assertRendererSettingKeyAllowed } from './settingsKeyPolicy'
 import {
   AGENT_STEP_OPTION_STEPS,
   readAgentWorkspaceParameterValues,
@@ -276,6 +278,7 @@ export interface DesktopBridgeServices {
       apiKey: string,
     ): Promise<import('@ecos-studio/shared').DesktopModelProfileState>
   }
+  eccMcpDiscoveryService?: { getStatus(): Promise<DesktopEccMcpStatus> }
   cliInstallerService?: {
     status(): Promise<import('@ecos-studio/shared').CliInstallState>
     ensureBundle(options?: { installShim?: boolean }): Promise<string>
@@ -1623,6 +1626,19 @@ export function registerIpc(
       workspaceRerunToken: token,
     })
   })
+  const requireShellSessionOwner = (
+    sender: IpcMainInvokeEvent['sender'],
+    sessionId: unknown,
+  ): string => {
+    if (
+      typeof sessionId !== 'string' ||
+      shellSessions.get(sessionId)?.sender !== sender
+    ) {
+      throw new Error('Unknown shell session for this window.')
+    }
+    return sessionId
+  }
+
   const killShellSession = async (sessionId: string): Promise<void> => {
     const session = shellSessions.get(sessionId)
 
@@ -2029,15 +2045,18 @@ export function registerIpc(
   })
 
   handle(desktopApiIpcChannels.settingsGet, async (_event, key) => {
-    return await services.settingsStore.get(key as string)
+    return await services.settingsStore.get(assertRendererSettingKeyAllowed(key))
   })
 
   handle(desktopApiIpcChannels.settingsSet, async (_event, key, value) => {
-    await services.settingsStore.set(key as string, value as DesktopSettingsValue)
+    await services.settingsStore.set(
+      assertRendererSettingKeyAllowed(key),
+      value as DesktopSettingsValue,
+    )
   })
 
   handle(desktopApiIpcChannels.settingsDelete, async (_event, key) => {
-    await services.settingsStore.delete(key as string)
+    await services.settingsStore.delete(assertRendererSettingKeyAllowed(key))
   })
 
   handle(desktopApiIpcChannels.projectManifestMutate, async (event, request) => {
@@ -3457,6 +3476,13 @@ export function registerIpc(
     return state
   })
 
+  handle(desktopApiIpcChannels.eccMcpGetStatus, async () => {
+    if (!services.eccMcpDiscoveryService) {
+      throw new Error('ECC MCP discovery service is unavailable.')
+    }
+    return await services.eccMcpDiscoveryService.getStatus()
+  })
+
   handle(desktopApiIpcChannels.cliInstallerGetStatus, async () => {
     return await requireCliInstallerService(services).status()
   })
@@ -3566,6 +3592,7 @@ export function registerIpc(
     const isSenderDestroyed = (): boolean =>
       typeof sender.isDestroyed === 'function' ? sender.isDestroyed() : false
     let sessionId: string | null = null
+    let exited = false
     const onDestroyed = (): void => {
       if (!sessionId) return
       void killShellSession(sessionId)
@@ -3574,20 +3601,20 @@ export function registerIpc(
     const session = await services.shellService.createSession(
       options as DesktopShellSessionOptions,
       (payload) => {
-        if (isSenderDestroyed()) return
-        if (typeof sender.send !== 'function') return
-
         if ('data' in payload) {
-          sender.send(desktopApiEventChannels.shellData, payload)
-        } else {
-          shellSessions.delete(payload.sessionId)
-          if (typeof sender.off === 'function') {
-            sender.off('destroyed', onDestroyed)
-          }
-          sender.send(desktopApiEventChannels.shellExit, payload)
+          if (!isSenderDestroyed())
+            sender.send?.(desktopApiEventChannels.shellData, payload)
+          return
         }
+
+        exited = true
+        shellSessions.delete(payload.sessionId)
+        sender.off?.('destroyed', onDestroyed)
+        if (!isSenderDestroyed())
+          sender.send?.(desktopApiEventChannels.shellExit, payload)
       },
     )
+    if (exited) return session
     sessionId = session.sessionId
     shellSessions.set(session.sessionId, {
       sender,
@@ -3604,20 +3631,28 @@ export function registerIpc(
     return session
   })
 
-  handle(desktopApiIpcChannels.shellWrite, async (_event, sessionId, data) => {
-    await services.shellService.write(sessionId as string, data as string)
+  handle(desktopApiIpcChannels.shellWrite, async (event, sessionId, data) => {
+    const id = requireShellSessionOwner(event.sender, sessionId)
+    if (typeof data !== 'string') throw new Error('Shell input must be a string.')
+    await services.shellService.write(id, data)
   })
 
-  handle(desktopApiIpcChannels.shellResize, async (_event, sessionId, cols, rows) => {
-    await services.shellService.resize(
-      sessionId as string,
-      cols as number,
-      rows as number,
-    )
+  handle(desktopApiIpcChannels.shellResize, async (event, sessionId, cols, rows) => {
+    const id = requireShellSessionOwner(event.sender, sessionId)
+    if (
+      typeof cols !== 'number' ||
+      !Number.isFinite(cols) ||
+      typeof rows !== 'number' ||
+      !Number.isFinite(rows)
+    ) {
+      throw new Error('Shell dimensions must be finite numbers.')
+    }
+    await services.shellService.resize(id, cols, rows)
   })
 
-  handle(desktopApiIpcChannels.shellKill, async (_event, sessionId) => {
-    await killShellSession(sessionId as string)
+  handle(desktopApiIpcChannels.shellKill, async (event, sessionId) => {
+    if (typeof sessionId === 'string' && !shellSessions.has(sessionId)) return
+    await killShellSession(requireShellSessionOwner(event.sender, sessionId))
   })
 
   handle(desktopApiIpcChannels.systemOpenExternal, async (_event, url) => {

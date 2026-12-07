@@ -30,6 +30,7 @@ export interface DesktopModelProfile {
   models: DesktopModelProfileModel[]
   defaultModel: string
   builtIn: boolean
+  hasApiKey?: boolean
 }
 
 export interface DesktopModelProfileState {
@@ -37,12 +38,14 @@ export interface DesktopModelProfileState {
   activeProfileId: string
   /** profileId → whether an API key is stored. Keys themselves never leave main. */
   apiKeyConfigured: Record<string, boolean>
+  encryptionAvailable?: boolean
 }
 
 export interface DesktopCodexDependencyStatus {
   authState: DesktopCodexAuthState
   activeProfileId?: string
   apiKeyConfigured?: boolean
+  hasApiKey?: boolean
   binPath?: string
   message?: string
   platformSupportsInstall: boolean

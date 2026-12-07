@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol } from 'electron'
+import { app, BrowserWindow, ipcMain, protocol, safeStorage } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { runAfterAppReady } from './appReady'
@@ -42,6 +42,7 @@ import {
 import { FrontendRpcRuntimeService } from '../services/frontendRpcRuntimeService'
 import { ChipViewerService } from '../services/chipViewerService'
 import { CliInstallerService } from '../services/cliInstallerService'
+import { EccMcpDiscoveryService } from '../services/eccMcpDiscoveryService'
 import { desktopApiEventChannels, type DesignTool } from '@ecos-studio/shared'
 import { configureElectronLoggerFile, electronLogger } from '../services/logger'
 import {
@@ -105,6 +106,7 @@ let services: {
   backendProjectComparisonService: BackendProjectComparisonService
   projectWorkspaceFlowService: ProjectWorkspaceFlowService
   cliInstallerService: CliInstallerService
+  eccMcpDiscoveryService: EccMcpDiscoveryService
   codexDependencyService: CodexDependencyService
   eccRuntimeService: EccCliRuntimeService
   frontendRpcRuntimeService: FrontendRpcRuntimeService
@@ -234,6 +236,11 @@ function getDesktopServices() {
     userDataPath: app.getPath('userData'),
     externalBinDir: resolveExternalEccOverride(),
     runtimeInUse,
+  })
+  const eccMcpDiscoveryService = new EccMcpDiscoveryService({
+    cliInstallerService,
+    resolveDurableEccExecutable: () => resolveDurableEccExecutable(eccRuntimeOptions),
+    resolveEccExecutable: () => resolveEccExecutable(eccRuntimeOptions),
   })
   const runtimeEnvProvider = (designTool: DesignTool = 'backend') => {
     // Rebuild the base env on every resolution so a bundle acquired (or
@@ -432,6 +439,7 @@ function getDesktopServices() {
 
   const modelProfileService = new ModelProfileService({
     settingsStore,
+    secretStorage: safeStorage,
   })
   const codexDependencyService = new CodexDependencyService({
     env: process.env,
@@ -449,6 +457,7 @@ function getDesktopServices() {
     backendProjectComparisonService,
     projectWorkspaceFlowService,
     cliInstallerService,
+    eccMcpDiscoveryService,
     frontendRpcRuntimeService,
     chipViewerService,
     codexDependencyService,
@@ -548,6 +557,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       backendProjectComparisonService: desktopServices.backendProjectComparisonService,
       projectWorkspaceFlowService: desktopServices.projectWorkspaceFlowService,
       cliInstallerService: desktopServices.cliInstallerService,
+      eccMcpDiscoveryService: desktopServices.eccMcpDiscoveryService,
       codexDependencyService: desktopServices.codexDependencyService,
       createWindow: async (options) => {
         await launchWindow({

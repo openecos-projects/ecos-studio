@@ -21,6 +21,7 @@
       </header>
 
       <CliInstallerCard />
+      <EccMcpConfigCard />
 
       <div class="manager-grid">
         <PluginManagerSidebar
@@ -75,6 +76,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
+import EccMcpConfigCard from '@/components/EccMcpConfigCard.vue'
 import PluginFrontendReadiness from '@/components/plugins/PluginFrontendReadiness.vue'
 import PluginManagerSidebar from '@/components/plugins/PluginManagerSidebar.vue'
 import PluginManagerToolbar from '@/components/plugins/PluginManagerToolbar.vue'

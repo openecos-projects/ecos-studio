@@ -713,3 +713,14 @@ export {
   genericRtlFlowSteps,
   type FrontendDesignKind,
 } from './utils/frontendDesign'
+
+export {
+  ECC_MCP_DEFAULT_CLOUD_URL,
+  ECC_MCP_DEFAULT_TOKEN_ENV,
+  type DesktopEccMcpAvailability,
+  type DesktopEccMcpMode,
+  type DesktopEccMcpPolicy,
+  type DesktopEccMcpClientId,
+  type DesktopEccMcpStatus,
+} from './contracts/eccMcp.ts'
+export { buildEccMcpClientSnippet } from './utils/eccMcpConfig.ts'

@@ -108,11 +108,17 @@ export class CodexDependencyService {
 
   private async probeStatus(): Promise<DesktopCodexDependencyStatus> {
     const profile = await this.profileService.activeProfile()
+    const hasApiKey = Boolean(await this.profileService.getApiKey(profile.id))
+    const profileStatus = {
+      activeProfileId: profile.id,
+      hasApiKey,
+      apiKeyConfigured: hasApiKey,
+    }
     const resolved = await this.resolveBinPath()
     if (!resolved) {
       return {
         authState: 'unknown',
-        activeProfileId: profile.id,
+        ...profileStatus,
         message: this.platformSupportsInstall()
           ? '未检测到 Codex CLI。可一键安装到 Studio 托管目录，或选择本机已有二进制。'
           : '未检测到 Codex CLI。请先安装 Codex CLI，再选择本机二进制路径。',
@@ -125,7 +131,7 @@ export class CodexDependencyService {
     if (!version) {
       return {
         authState: 'unknown',
-        activeProfileId: profile.id,
+        ...profileStatus,
         binPath: resolved,
         message: '已找到 Codex 路径，但无法执行。请重新安装或选择其他二进制。',
         platformSupportsInstall: this.platformSupportsInstall(),
@@ -133,14 +139,14 @@ export class CodexDependencyService {
       }
     }
 
-    const apiKey = await this.profileService.getApiKey(profile.id)
-    const authState: DesktopCodexAuthState = apiKey ? 'authenticated' : 'unauthenticated'
+    const authState: DesktopCodexAuthState = hasApiKey
+      ? 'authenticated'
+      : 'unauthenticated'
     return {
-      activeProfileId: profile.id,
-      apiKeyConfigured: Boolean(apiKey),
+      ...profileStatus,
       authState,
       binPath: resolved,
-      message: apiKey
+      message: hasApiKey
         ? `${profile.name} API Key 已配置，Codex CLI 已就绪。`
         : `已选择 ${profile.name}。请填入 API Key 后使用 Agent。`,
       platformSupportsInstall: this.platformSupportsInstall(),

@@ -167,8 +167,10 @@ const activeProfile = computed(() =>
 
 const keyConfigured = computed(
   () =>
-    props.apiKeyConfigured?.[activeProfileId.value] === true ||
-    props.status.apiKeyConfigured === true,
+    activeProfile.value?.hasApiKey ??
+    props.status.hasApiKey ??
+    (props.apiKeyConfigured?.[activeProfileId.value] === true ||
+      props.status.apiKeyConfigured === true),
 )
 
 function submitKey(): void {

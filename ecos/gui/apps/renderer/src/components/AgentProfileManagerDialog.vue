@@ -44,7 +44,7 @@
                 }}</span>
                 <span class="profile-manager__item-badges">
                   <span
-                    v-if="state?.apiKeyConfigured[profile.id]"
+                    v-if="profile.hasApiKey ?? state?.apiKeyConfigured[profile.id]"
                     class="profile-manager__badge"
                     >已配置</span
                   >
@@ -122,7 +122,8 @@
                 spellcheck="false"
                 :disabled="busy"
                 :placeholder="
-                  state?.apiKeyConfigured[draft.id]
+                  (state?.profiles.find((profile) => profile.id === draft?.id)
+                    ?.hasApiKey ?? state?.apiKeyConfigured[draft.id])
                     ? '已配置（输入可更换）'
                     : '粘贴 API Key'
                 "

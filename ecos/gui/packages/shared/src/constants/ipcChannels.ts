@@ -113,6 +113,7 @@ export const desktopApiIpcChannels = {
   pdkInventoryResolveBinding: 'pdk-inventory:resolve-binding',
   projectEccConfigRead: 'project-ecc-config:read',
   projectEccConfigWrite: 'project-ecc-config:write',
+  eccMcpGetStatus: 'ecc-mcp:get-status',
   cliInstallerGetStatus: 'cli-installer:get-status',
   cliInstallerInstall: 'cli-installer:install',
   cliInstallerUninstall: 'cli-installer:uninstall',
