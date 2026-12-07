@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from '@/i18n'
+import ReplayControl from '@/components/workbench/ReplayControl.vue'
 import type { FlowKpi } from '@/components/workspace-dashboard/flowKpiData'
 import type { AnalysisTab, WorkbenchTab } from './workbenchNavigation'
 import { analysisTabFor } from './workbenchNavigation'
@@ -141,6 +142,7 @@ function switchWorkspace(event: Event, selectedId?: string) {
         >
           {{ w('viewer') }}
         </button>
+        <ReplayControl />
         <details ref="menu" class="workbench-more" @keydown.esc.prevent.stop="closeMenu">
           <summary ref="menuTrigger" class="wb-button">{{ w('moreShort') }}</summary>
           <div class="wb-stack surface-popover">
@@ -245,3 +247,22 @@ function switchWorkspace(event: Event, selectedId?: string) {
     </div>
   </header>
 </template>
+
+<style scoped>
+.workbench-command-actions > :deep(.replay-entry) {
+  min-height: 29px;
+  padding: 5px 9px;
+  background: var(--bg-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.workbench-command-actions > :deep(.replay-entry:hover) {
+  color: var(--accent-ink);
+}
+
+.workbench-command-actions > :deep(.replay-entry:focus-visible) {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+</style>
