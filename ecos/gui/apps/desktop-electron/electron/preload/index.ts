@@ -610,6 +610,19 @@ const desktopApi: DesktopApi = {
         invokeDesktop(desktopApiIpcChannels.eccRuntimeWaitForOperation, request),
     },
   },
+  copilot: {
+    getStatus: () => invokeDesktop(desktopApiIpcChannels.copilotGetStatus),
+    saveConfig: (request) =>
+      invokeDesktop(desktopApiIpcChannels.copilotSaveConfig, request),
+    clearApiKey: () => invokeDesktop(desktopApiIpcChannels.copilotClearApiKey),
+    sendMessage: (request) =>
+      invokeDesktop(desktopApiIpcChannels.copilotSendMessage, request),
+    abort: (runId) => invokeDesktop(desktopApiIpcChannels.copilotAbort, runId),
+    onEvent: (listener) =>
+      subscribeToDesktopEvent(desktopApiEventChannels.copilotEvent, (_event, payload) =>
+        listener(payload as Parameters<typeof listener>[0]),
+      ),
+  },
   eccMcp: {
     getStatus: () => invokeDesktop(desktopApiIpcChannels.eccMcpGetStatus),
   },

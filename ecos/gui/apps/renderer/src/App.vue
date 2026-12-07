@@ -45,6 +45,10 @@
             @toggle-maximize="toggleTerminalMaximized"
           />
         </div>
+        <AiCopilotDrawer
+          :workspace-path="isWelcome ? null : (currentProject?.path ?? null)"
+          :active-step="copilotStep"
+        />
       </div>
       <StatusBar
         :terminal-expanded="terminalExpanded"
@@ -315,6 +319,7 @@ import ShortcutsDialog from '@/shell/ShortcutsDialog.vue'
 import { useShellController } from '@/shell/useShellController'
 import { summarizeResourceReadiness } from '@/components/dashboard/dashboardModel'
 import '@/shell/shell.css'
+import AiCopilotDrawer from '@/components/copilot/AiCopilotDrawer.vue'
 import UserGuidePanel from '@/components/UserGuidePanel.vue'
 import StatusBar from '@/components/StatusBar.vue'
 import ECOSTerminal from '@/components/ECOSTerminal.vue'
@@ -369,7 +374,6 @@ import {
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
 
-
 const router = useRouter()
 const themeStore = useThemeStore()
 const pluginStore = usePluginStore()
@@ -377,6 +381,10 @@ const userGuide = useUserGuideStore()
 const route = useRoute()
 const isWelcome = computed(() => route.path === '/')
 const isWorkspaceRoute = computed(() => isActiveWorkspaceRoute(route.path))
+const copilotStep = computed(() => {
+  const step = route.params.step
+  return typeof step === 'string' && /^[\w-]{1,64}$/.test(step) ? step : null
+})
 const zoomFactors = [0.8, 0.9, 1, 1.1, 1.25, 1.4] as const
 const zoomFactor = ref<(typeof zoomFactors)[number]>(1)
 const zoomSettingKey = 'ui.zoomFactor'

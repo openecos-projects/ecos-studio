@@ -703,3 +703,5 @@ export {
   type FrontendReviewUpdate,
 } from './types/frontendReview.ts'
 export type * from './contracts/chipViewerIpc.ts'
+
+export * from './contracts/copilot.ts'

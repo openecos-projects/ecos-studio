@@ -1,0 +1,159 @@
+import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import {
+  desktopApiIpcChannels as channels,
+  type CopilotCandidateAdopt,
+  type CopilotConfigSaveInput,
+  type CopilotSendMessageRequest,
+} from '@ecos-studio/shared'
+import type { CopilotCaller, CopilotService } from '../services/copilot/copilotService'
+
+export type CopilotIpcService = Pick<
+  CopilotService,
+  'getStatus' | 'saveConfig' | 'clearApiKey' | 'sendMessage' | 'abort'
+>
+type Handler = (event: IpcMainInvokeEvent, value?: unknown) => unknown
+
+function invalid(): never {
+  throw new Error('Invalid Copilot request.')
+}
+
+function record(value: unknown, fields: readonly string[]): Record<string, unknown> {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    ![null, Object.prototype].includes(Object.getPrototypeOf(value)) ||
+    Object.keys(value).some((key) => !fields.includes(key))
+  )
+    return invalid()
+  return value as Record<string, unknown>
+}
+
+function text(value: unknown, max: number, allowEmpty = false): string {
+  if (typeof value !== 'string' || value.length > max || (!allowEmpty && !value.trim()))
+    return invalid()
+  return value
+}
+
+function option<const T extends string>(value: unknown, options: readonly T[]): T {
+  return options.find((option) => option === value) ?? invalid()
+}
+
+function readConfig(value: unknown): CopilotConfigSaveInput {
+  const data = record(value, [
+    'mode',
+    'localCliTool',
+    'policy',
+    'byokProvider',
+    'baseUrl',
+    'model',
+    'apiKey',
+  ])
+  const config: CopilotConfigSaveInput = {}
+  if (data.mode !== undefined) config.mode = option(data.mode, ['local-cli', 'byok'])
+  if (data.localCliTool !== undefined)
+    config.localCliTool = option(data.localCliTool, ['claude', 'codex'])
+  if (data.policy !== undefined)
+    config.policy = option(data.policy, ['read-only', 'candidate', 'workspace-write'])
+  if (data.byokProvider !== undefined)
+    config.byokProvider = option(data.byokProvider, ['openai-compatible', 'anthropic'])
+  if (data.baseUrl !== undefined) config.baseUrl = text(data.baseUrl, 2048)
+  if (data.model !== undefined) {
+    config.model = text(data.model, 256, true).trim()
+    if (/\p{Cc}/u.test(config.model)) return invalid()
+  }
+  if (data.apiKey !== undefined) {
+    config.apiKey = text(data.apiKey, 4096, true)
+    if (/[^!-~]/.test(config.apiKey)) return invalid()
+  }
+  return config
+}
+
+function readAdoption(value: unknown): CopilotCandidateAdopt {
+  const { workspaceId, candidateId, keys, expectedRevision, reason } = record(value, [
+    'workspaceId',
+    'candidateId',
+    'keys',
+    'expectedRevision',
+    'reason',
+  ])
+  const result: CopilotCandidateAdopt = {
+    workspaceId: text(workspaceId, 256),
+    candidateId: text(candidateId, 256),
+  }
+  if (keys !== undefined) {
+    if (!Array.isArray(keys) || keys.length > 128) return invalid()
+    result.keys = keys.map((key) => text(key, 256))
+  }
+  if (expectedRevision !== undefined) {
+    if (
+      typeof expectedRevision !== 'number' ||
+      !Number.isSafeInteger(expectedRevision) ||
+      expectedRevision < 0
+    )
+      return invalid()
+    result.expectedRevision = expectedRevision
+  }
+  if (reason !== undefined) result.reason = text(reason, 2048)
+  return result
+}
+
+function readMessage(value: unknown): CopilotSendMessageRequest {
+  const { prompt, history, activeStep, confirmedCandidateAdopt } = record(value, [
+    'prompt',
+    'history',
+    'activeStep',
+    'confirmedCandidateAdopt',
+  ])
+  const request: CopilotSendMessageRequest = { prompt: text(prompt, 16_384) }
+  if (activeStep === null) request.activeStep = null
+  else if (activeStep !== undefined) {
+    request.activeStep = text(activeStep, 64)
+    if (!/^[\w-]+$/.test(request.activeStep)) return invalid()
+  }
+  if (history !== undefined) {
+    if (!Array.isArray(history) || history.length > 24) return invalid()
+    request.history = history.map((item) => {
+      const { role, content } = record(item, ['role', 'content'])
+      return { role: option(role, ['user', 'assistant']), content: text(content, 16_384) }
+    })
+  }
+  if (confirmedCandidateAdopt !== undefined)
+    request.confirmedCandidateAdopt = readAdoption(confirmedCandidateAdopt)
+  return request
+}
+
+function caller(event: IpcMainInvokeEvent): CopilotCaller {
+  const sender = event.sender
+  const window = BrowserWindow.fromWebContents(sender)
+  if (
+    !window ||
+    window.isDestroyed() ||
+    sender.isDestroyed() ||
+    event.senderFrame !== sender.mainFrame
+  ) {
+    throw new Error('Copilot requires an active desktop window.')
+  }
+  return { window, sender }
+}
+
+export function registerCopilotIpc(
+  handle: (channel: string, handler: Handler) => void,
+  service: CopilotIpcService,
+): void {
+  handle(channels.copilotGetStatus, (event) => service.getStatus(caller(event)))
+  handle(channels.copilotSaveConfig, (event, value) => {
+    caller(event)
+    return service.saveConfig(readConfig(value))
+  })
+  handle(channels.copilotClearApiKey, (event) => {
+    caller(event)
+    return service.clearApiKey()
+  })
+  handle(channels.copilotSendMessage, (event, value) =>
+    service.sendMessage(caller(event), readMessage(value)),
+  )
+  handle(channels.copilotAbort, (event, value) =>
+    service.abort(caller(event), value === undefined ? undefined : text(value, 64)),
+  )
+}
