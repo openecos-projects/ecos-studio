@@ -1,21 +1,31 @@
 <script setup lang="ts">
+import { normalizeLocalPath } from '@ecos-studio/shared'
+import { getActivePinia } from 'pinia'
 import { computed, inject, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
-import DashboardProjectTable from '@/components/dashboard/DashboardProjectTable.vue'
+import DashboardActivityPanel from '@/components/dashboard/DashboardActivityPanel.vue'
+import DashboardProjectGrid from '@/components/dashboard/DashboardProjectGrid.vue'
 import DashboardQuickStartGrid from '@/components/dashboard/DashboardQuickStartGrid.vue'
 import DashboardReadinessStrip from '@/components/dashboard/DashboardReadinessStrip.vue'
 import DashboardResumeHero from '@/components/dashboard/DashboardResumeHero.vue'
 import {
+  buildDashboardAttentionQueue,
   dashboardHistory,
+  groupDashboardProjects,
   resolveResumeHero,
+  summarizeDashboardOverview,
   summarizeResourceReadiness,
   type DashboardProjectAction,
 } from '@/components/dashboard/dashboardModel'
+import { readDashboardLiveSnapshot } from '@/components/dashboard/dashboardLiveSnapshot'
+import { useDashboardProjectContexts } from '@/components/dashboard/useDashboardProjectContexts'
+import { recentProjectSnapshot } from '@/composables/recentProjectSnapshot'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useI18n } from '@/i18n'
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
 import { useShellWorkspaceNavigation } from '@/shell/useShellWorkspaceNavigation'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { usePluginStore } from '@/stores/pluginStore'
 import type { Project } from '@/types'
@@ -26,17 +36,44 @@ const { t, locale } = useI18n()
 const shell = inject(SHELL_ACTIONS_KEY, null)
 const pluginStore = usePluginStore()
 const background = useBackgroundOperationStore()
+const session = getActivePinia() ? useBackendWorkspaceSession() : null
 const { currentProject, recentProjects } = useWorkspace()
 const { openWorkspace, openingWorkspace } = useShellWorkspaceNavigation()
 const resourcesReady = ref(false)
-const resume = computed(() =>
-  resolveResumeHero({
+
+function enrichProject(project: Project): Project {
+  const committed = session?.committedOverview?.(project.path)
+  if (!committed) return project
+  const snapshot = recentProjectSnapshot(committed)
+  return {
+    ...project,
+    status: snapshot.status ?? project.status,
+    totalSteps: snapshot.totalSteps ?? project.totalSteps,
+    completedSteps: snapshot.completedSteps ?? project.completedSteps,
+    currentStep: snapshot.currentStep ?? project.currentStep,
+    totalRuntime: snapshot.totalRuntime ?? project.totalRuntime,
+    pdk: snapshot.pdk ?? project.pdk,
+    topModule: snapshot.topModule ?? project.topModule,
+    frequencyTarget: snapshot.frequencyTarget ?? project.frequencyTarget,
+    coreUtilization: snapshot.coreUtilization ?? project.coreUtilization,
+  }
+}
+
+const resume = computed(() => {
+  const resolved = resolveResumeHero({
     activeOperations: background.operations,
     currentProject: currentProject.value,
     recentProjects: recentProjects.value,
-  }),
+  })
+  if (!resolved) return null
+  const project = enrichProject(resolved.project)
+  return resolved.kind === 'running'
+    ? { ...resolved, project, stepLabel: resolved.stepLabel || project.currentStep || '' }
+    : { ...resolved, project }
+})
+const history = computed(() =>
+  dashboardHistory(recentProjects.value.map(enrichProject), resume.value),
 )
-const history = computed(() => dashboardHistory(recentProjects.value, resume.value))
 const runningPaths = computed(
   () =>
     new Set(
@@ -44,6 +81,37 @@ const runningPaths = computed(
         .filter(({ state }) => state === 'running')
         .map(({ workspaceDirectory }) => workspaceDirectory),
     ),
+)
+const projectContexts = useDashboardProjectContexts(() => history.value)
+const focusContext = computed(() =>
+  resume.value
+    ? projectContexts.get(normalizeLocalPath(resume.value.project.path))
+    : undefined,
+)
+const projectGroups = computed(() =>
+  groupDashboardProjects(history.value, {
+    runningPaths: runningPaths.value,
+    projectContexts,
+  }),
+)
+const activity = computed(() => ({
+  activeOperations: [...background.operations, ...background.outcomes],
+  recentProjects: history.value,
+  runningPaths: runningPaths.value,
+}))
+const attentionItems = computed(() => buildDashboardAttentionQueue(activity.value))
+const overview = computed(() =>
+  summarizeDashboardOverview({
+    ...activity.value,
+    totalProjects: projectGroups.value.totalProjects,
+  }),
+)
+const liveSnapshot = computed(() =>
+  readDashboardLiveSnapshot(
+    session,
+    currentProject.value?.path,
+    resume.value?.project.path,
+  ),
 )
 const readiness = computed(() =>
   summarizeResourceReadiness(
@@ -60,7 +128,22 @@ onMounted(async () => {
 })
 
 function openProjectRow(project: Project, action: DashboardProjectAction): void {
-  void openWorkspace(project, { debug: action === 'debug_failed' })
+  void openWorkspace(project, {
+    debug: action === 'debug_failed',
+    tab: action === 'debug_failed' ? 'logs' : undefined,
+  })
+}
+
+function openFocusWorkspace(project: Project): void {
+  const debug =
+    resume.value?.kind !== 'running' &&
+    project.status !== 'running' &&
+    (project.status === 'failed' || project.status === 'warning')
+  openProjectRow(project, debug ? 'debug_failed' : 'open')
+}
+
+function openProjectHub(projectRoot: string): void {
+  void router.push({ path: '/projects', query: { projectRoot } })
 }
 
 function navigate(path: string): void {
@@ -72,7 +155,39 @@ function navigate(path: string): void {
   <main class="studio-dashboard">
     <div class="dashboard-layout">
       <header class="dashboard-heading-row">
-        <h1>ECOS Studio</h1>
+        <div class="dashboard-heading-title">
+          <h1>ECOS Studio</h1>
+          <div
+            v-if="overview.projectCount || overview.runningCount"
+            class="dashboard-overview"
+          >
+            <span v-if="overview.runningCount" class="dashboard-chip" data-tone="running">
+              {{
+                locale === 'zh-CN'
+                  ? `${overview.runningCount} 项运行中`
+                  : `${overview.runningCount} running`
+              }}
+            </span>
+            <span
+              v-if="overview.attentionCount"
+              class="dashboard-chip"
+              data-tone="warning"
+            >
+              {{
+                locale === 'zh-CN'
+                  ? `${overview.attentionCount} 项需关注`
+                  : `${overview.attentionCount} need attention`
+              }}
+            </span>
+            <span v-if="overview.projectCount" class="dashboard-chip">
+              {{
+                locale === 'zh-CN'
+                  ? `${overview.projectCount} 个项目`
+                  : `${overview.projectCount} ${overview.projectCount === 1 ? 'project' : 'projects'}`
+              }}
+            </span>
+          </div>
+        </div>
         <div class="dashboard-actions">
           <button
             class="dashboard-button"
@@ -87,18 +202,37 @@ function navigate(path: string): void {
           </button>
         </div>
       </header>
-      <DashboardResumeHero
-        :resume="resume"
-        :busy="openingWorkspace"
-        @open-workspace="openWorkspace"
-      />
-      <DashboardProjectTable
-        v-if="history.length"
-        :projects="history"
-        :running-paths="runningPaths"
-        :busy="openingWorkspace"
-        @open-workspace="openProjectRow"
-      />
+      <template v-if="resume || projectGroups.groups.length">
+        <div class="dashboard-bento" :class="{ 'dashboard-bento--single': !resume }">
+          <DashboardResumeHero
+            :resume="resume"
+            :busy="openingWorkspace"
+            :project-name="focusContext?.projectName"
+            :project-root="focusContext?.projectRoot"
+            :live-snapshot="liveSnapshot"
+            @open-workspace="openFocusWorkspace"
+            @open-logs="openWorkspace($event, { tab: 'logs' })"
+            @open-layout="openWorkspace($event, { tab: 'layout' })"
+            @open-project="openProjectHub"
+          />
+          <DashboardActivityPanel
+            :attention-items="attentionItems"
+            :busy="openingWorkspace"
+            @open-workspace="openProjectRow"
+            @new-backend="shell?.openNewBackendWizard()"
+            @open-frontend="navigate('/fe')"
+            @open-templates="navigate('/mpc')"
+          />
+        </div>
+        <DashboardProjectGrid
+          :groups="projectGroups.groups"
+          :total-projects="projectGroups.totalProjects"
+          :busy="openingWorkspace"
+          @open-workspace="openProjectRow"
+          @open-project="openProjectHub"
+          @open-projects="navigate('/projects')"
+        />
+      </template>
       <DashboardQuickStartGrid
         v-else
         @open-frontend="navigate('/fe')"

@@ -95,10 +95,20 @@ describe('TopBar title', () => {
   it('emits the command palette action and hides the Agent without an adapter', async () => {
     const wrapper = mount(TopBar)
     expect(wrapper.find('[aria-label="ECOS Agent"]').exists()).toBe(false)
-    await wrapper.get('.command-trigger-btn').trigger('click')
+    expect(wrapper.find('.topbar-center button').exists()).toBe(false)
+    await wrapper.get('.topbar-right .command-trigger-btn').trigger('click')
     expect(wrapper.emitted('open-command-palette')).toHaveLength(1)
     wrapper.unmount()
   })
+  it('leaves the Dashboard title area empty', () => {
+    testState.route.path = '/'
+    const wrapper = mount(TopBar, { props: { hasWorkspace: false } })
+    expect(wrapper.get('.topbar-center').text()).toBe('')
+    expect(wrapper.find('.topbar-center button').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Design Dashboard')
+    wrapper.unmount()
+  })
+
   it('toggles the workspace Agent panel from the workspace route', async () => {
     testState.route.path = '/workspace/home'
     const agentStore = await import('@/stores/agentShellStore')

@@ -16,16 +16,63 @@ export interface HomeLayoutThumbnail {
   reason: string | null
 }
 
-const layoutUrls = new Map<string, string>()
+const layoutUrls = new Map<string, { url: string; blob: Blob }>()
+const latestPreviewByWorkspace = new Map<string, { url: string; sourceUrl: string }>()
+const previewVersion = ref(0)
+
+function workspaceKey(path?: string | null): string {
+  return path?.replace(/\\/g, '/').replace(/\/+$/g, '') ?? ''
+}
 
 function revoke(url: string): void {
   if (url.startsWith('blob:')) URL.revokeObjectURL(url)
 }
 
 export function clearHomeSnapshotCache(): void {
-  for (const url of layoutUrls.values()) revoke(url)
+  for (const { url } of layoutUrls.values()) revoke(url)
   layoutUrls.clear()
 }
+
+export function clearWorkspacePreviewCache(path: string): void {
+  const key = workspaceKey(path)
+  const preview = latestPreviewByWorkspace.get(key)
+  if (!preview) return
+  revoke(preview.url)
+  latestPreviewByWorkspace.delete(key)
+  previewVersion.value += 1
+}
+
+export function latestWorkspaceLayoutThumbnail(workspacePath?: string): string | null {
+  void previewVersion.value
+  const key = workspaceKey(workspacePath)
+  const preview = latestPreviewByWorkspace.get(key)
+  if (!preview) return null
+  latestPreviewByWorkspace.delete(key)
+  latestPreviewByWorkspace.set(key, preview)
+  return preview.url
+}
+
+function rememberWorkspacePreview(
+  key: string,
+  layout: { url: string; blob: Blob },
+): void {
+  const previous = latestPreviewByWorkspace.get(key)
+  const preview =
+    previous?.sourceUrl === layout.url
+      ? previous
+      : { url: URL.createObjectURL(layout.blob), sourceUrl: layout.url }
+  if (previous && previous !== preview) revoke(previous.url)
+  latestPreviewByWorkspace.delete(key)
+  latestPreviewByWorkspace.set(key, preview)
+  if (latestPreviewByWorkspace.size > 4) {
+    const oldest = latestPreviewByWorkspace.keys().next().value!
+    clearWorkspacePreviewCache(oldest)
+  } else if (previous !== preview) {
+    previewVersion.value += 1
+  }
+}
+
+onWorkspaceRerunPrepared(({ projectPath }) => clearWorkspacePreviewCache(projectPath))
 
 function availableArtifacts(
   artifacts: WorkspaceArtifactDescriptor[],
@@ -46,6 +93,7 @@ export function useHomeSnapshots() {
   let lastViewKey: string | null = null
 
   async function refresh(): Promise<void> {
+    const key = workspaceKey(currentProject.value?.path)
     const contextId = session.workspaceContextId
     const overview = session.projection.data
     const revisionSection = overview?.revision
@@ -56,14 +104,11 @@ export function useHomeSnapshots() {
         ? revisionSection.data.workspaceRevision
         : null
     const version = ++requestVersion
-    const viewKey =
-      currentProject.value && contextId
-        ? `${currentProject.value.path.replace(/\\/g, '/')}\u0000${contextId}`
-        : null
+    const viewKey = key && contextId ? `${key}\u0000${contextId}` : null
     const viewChanged = viewKey !== lastViewKey
     lastViewKey = viewKey
     if (
-      !currentProject.value ||
+      !key ||
       !contextId ||
       revision === null ||
       !artifactSection ||
@@ -153,8 +198,8 @@ export function useHomeSnapshots() {
               : thumbnail(null, 'stale', reason)
           const artifactRevision = artifact.sourceRevision ?? revision
           const cacheId = `${contextId}:${session.generation}:${artifactRevision}:${artifact.artifactId}`
-          let url = layoutUrls.get(cacheId)
-          if (!url) {
+          let layout = layoutUrls.get(cacheId)
+          if (!layout) {
             let result
             try {
               result = await getDesktopApi().backendWorkspace.getArtifact({
@@ -182,30 +227,39 @@ export function useHomeSnapshots() {
             ) {
               return readFailed('ARTIFACT_READ_FAILED')
             }
-            const bytes = result.artifact.data.bytes
-            url = URL.createObjectURL(
-              new Blob([bytes.slice()], { type: result.artifact.data.mimeType }),
-            )
+            const { bytes, mimeType } = result.artifact.data
+            const blob = new Blob([bytes.slice()], { type: mimeType })
+            const url = URL.createObjectURL(blob)
             if (version !== requestVersion) {
               revoke(url)
               return null
             }
-            layoutUrls.set(cacheId, url)
+            layout = { url, blob }
+            layoutUrls.set(cacheId, layout)
           }
-          return thumbnail(url, artifact.availability)
+          return thumbnail(layout.url, artifact.availability)
         }),
       )
       if (version !== requestVersion) return
       const next = thumbnails.filter(
         (thumbnail): thumbnail is HomeLayoutThumbnail => thumbnail !== null,
       )
-      const retained = new Set(
-        next.flatMap((thumbnail) => (thumbnail.url ? [thumbnail.url] : [])),
-      )
-      for (const [key, url] of layoutUrls) {
+      const retained = new Set<string>()
+      let latestUrl: string | undefined
+      for (const { url } of next) {
+        if (url) {
+          retained.add(url)
+          latestUrl = url
+        }
+      }
+      for (const [cacheId, layout] of layoutUrls) {
+        const { url } = layout
+        if (url === latestUrl && key === workspaceKey(session.workspacePath)) {
+          rememberWorkspacePreview(key, layout)
+        }
         if (!retained.has(url)) {
           revoke(url)
-          layoutUrls.delete(key)
+          layoutUrls.delete(cacheId)
         }
       }
       layoutThumbnails.value = next
@@ -217,7 +271,8 @@ export function useHomeSnapshots() {
     }
   }
 
-  const unregisterRerun = onWorkspaceRerunPrepared(() => {
+  const unregisterRerun = onWorkspaceRerunPrepared(({ projectPath }) => {
+    if (workspaceKey(projectPath) !== workspaceKey(currentProject.value?.path)) return
     requestVersion += 1
     clearHomeSnapshotCache()
     layoutThumbnails.value = []
@@ -242,4 +297,20 @@ export function useHomeSnapshots() {
   })
 
   return { error, layoutThumbnails, loading, refresh }
+}
+
+export function cachedHomeLayoutThumbnail(
+  contextId: string,
+  generation: number,
+  revision: number,
+  artifacts: readonly WorkspaceArtifactDescriptor[],
+): string | null {
+  for (const artifact of artifacts.slice().reverse()) {
+    if (artifact.kind !== 'layout_image' || artifact.availability !== 'available')
+      continue
+    const key = `${contextId}:${generation}:${artifact.sourceRevision ?? revision}:${artifact.artifactId}`
+    const layout = layoutUrls.get(key)
+    if (layout) return layout.url
+  }
+  return null
 }

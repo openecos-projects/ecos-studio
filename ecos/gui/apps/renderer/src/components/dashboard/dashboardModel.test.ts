@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { Project } from '@/types'
 import {
+  buildDashboardAttentionQueue,
   dashboardHistory,
+  groupDashboardProjects,
   filterDashboardProjects,
   resolveResumeHero,
+  summarizeDashboardOverview,
   summarizeResourceReadiness,
   type DashboardFilter,
 } from './dashboardModel'
@@ -204,5 +207,151 @@ describe('resource readiness', () => {
         { status: 'installing' },
       ]),
     ).toEqual({ installed: 1, missing: 2, updates: 1, attention: 2, status: 'attention' })
+  })
+})
+
+describe('project grouping', () => {
+  const projectContexts = new Map(
+    [gcd, idle, warning].map(({ path }) => [path, { projectRoot: '/designs/core/' }]),
+  )
+
+  it('deduplicates paths and prioritizes live work, then the first recognized issue', () => {
+    const ready = { ...idle, completedSteps: 11, totalSteps: 8 }
+    const duplicate = { ...gcd, path: `${gcd.path}/`, status: 'success' as const }
+    const projects = [ready, gcd, duplicate, warning, orca, missing]
+    const live = groupDashboardProjects(projects, {
+      projectContexts,
+      runningPaths: new Set([ready.path + '/']),
+    })
+    expect(live.totalProjects).toBe(3)
+    expect(live.groups[0]).toMatchObject({
+      id: '/designs/core/',
+      name: 'core',
+      projectRoot: '/designs/core/',
+      workspaceCount: 3,
+      workspaces: [ready, gcd, warning],
+      primaryWorkspace: ready,
+      statusTone: 'running',
+      action: 'view_running',
+      progressPercent: 100,
+    })
+    const { groups } = groupDashboardProjects(projects, {
+      projectContexts,
+      runningPaths: new Set(),
+    })
+    expect(groups.find(({ name }) => name === 'core')).toMatchObject({
+      primaryWorkspace: gcd,
+      statusTone: 'error',
+      action: 'debug_failed',
+      pdk: 'ics55',
+      topModule: 'gcd_core',
+    })
+    expect(groups.find(({ name }) => name === 'Orca')).toMatchObject({
+      id: orca.path,
+      projectRoot: null,
+      designTool: 'frontend',
+      statusTone: 'completed',
+    })
+    expect(groups.find(({ name }) => name === 'Missing')).toMatchObject({
+      statusTone: 'unavailable',
+    })
+  })
+
+  it('skips unrecognized rows when choosing a primary and sorts by its last-opened date', () => {
+    const old = project('old', { lastOpened: new Date(0), totalSteps: 0 })
+    const newest = project('new', {
+      lastOpened: new Date(10),
+      completedSteps: -1,
+      totalSteps: 5,
+    })
+    const contexts = new Map(
+      [missing, old].map(({ path }) => [
+        path,
+        { projectRoot: '/designs/core', projectName: 'Managed Core' },
+      ]),
+    )
+    const { groups, totalProjects } = groupDashboardProjects([missing, old, newest], {
+      projectContexts: contexts,
+      runningPaths: new Set(),
+      limit: 2,
+    })
+    expect(totalProjects).toBe(2)
+    expect(groups[0]).toMatchObject({ name: 'new', progressPercent: 0 })
+    expect(groups[1]).toMatchObject({
+      name: 'Managed Core',
+      primaryWorkspace: old,
+      statusTone: 'idle',
+      progressPercent: null,
+    })
+  })
+
+  it('preserves total projects when truncating the cards', () => {
+    const projects = Array.from({ length: 8 }, (_, index) => project(String(index)))
+    expect(
+      groupDashboardProjects(projects, { runningPaths: new Set() }).groups,
+    ).toHaveLength(6)
+    expect(
+      groupDashboardProjects(projects, { runningPaths: new Set(), limit: 0 }),
+    ).toEqual({
+      groups: [],
+      totalProjects: 8,
+    })
+  })
+})
+
+describe('dashboard attention', () => {
+  const completedOperation = {
+    ...operation,
+    state: 'succeeded' as const,
+    workspaceDirectory: orca.path,
+  }
+  const input = {
+    activeOperations: [
+      completedOperation,
+      { ...completedOperation, workspaceDirectory: '' },
+      operation,
+      { ...operation, workspaceDirectory: gcd.path },
+      { ...completedOperation, workspaceDirectory: warning.path },
+    ],
+    recentProjects: [gcd, { ...missing, status: 'failed' as const }, warning, orca, idle],
+    runningPaths: new Set<string>(),
+  }
+
+  it('ranks live runs ahead of issues and completed operations, once per normalized path', () => {
+    expect(buildDashboardAttentionQueue(input)).toEqual([
+      { kind: 'running', project: gcd, action: 'view_running', stepLabel: 'Routing' },
+      { kind: 'issue', project: warning, action: 'debug_failed', stepLabel: '' },
+      { kind: 'completed', project: orca, action: 'open', stepLabel: 'Routing' },
+    ])
+    expect(buildDashboardAttentionQueue({ ...input, limit: 2 })).toHaveLength(2)
+  })
+
+  it('includes workspace-only runs and live work outside of history', () => {
+    const running = { ...idle, currentStep: 'cts' }
+    const unknown = { ...operation, workspaceDirectory: '/external/ws/' }
+    const items = buildDashboardAttentionQueue({
+      activeOperations: [unknown],
+      recentProjects: [running],
+      runningPaths: new Set([running.path + '/']),
+    })
+    expect(items).toMatchObject([
+      { kind: 'running', project: { name: 'ws', path: '/external/ws/' } },
+      { kind: 'running', project: running, stepLabel: 'cts' },
+    ])
+  })
+
+  it('counts all distinct live, attention, and completed workspaces beyond the panel limit', () => {
+    expect(
+      summarizeDashboardOverview({
+        ...input,
+        recentProjects: [
+          ...input.recentProjects,
+          project('done', { status: 'success' }),
+          project('error1', { status: 'failed' }),
+          project('error2', { status: 'failed' }),
+        ],
+        totalProjects: 5,
+      }),
+    ).toEqual({ projectCount: 5, runningCount: 1, attentionCount: 3, completedCount: 2 })
   })
 })

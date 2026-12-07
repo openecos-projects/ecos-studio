@@ -44,23 +44,8 @@
       </div>
     </div>
 
-    <div class="topbar-drag-spacer" data-window-drag-region aria-hidden="true"></div>
-
-    <div class="topbar-center">
-      <button
-        type="button"
-        class="command-trigger-btn"
-        :title="t('shellCommandPalette')"
-        :aria-label="t('shellCommandPalette')"
-        aria-haspopup="dialog"
-        @click="openCommandPalette"
-      >
-        <i class="ri-search-line" aria-hidden="true" />
-        <span class="project-name">{{
-          titleLabel || t(sectionTitles[route.path] ?? 'shellCommandPalette')
-        }}</span>
-        <kbd class="shell-shortcut">{{ paletteShortcut }}</kbd>
-      </button>
+    <div class="topbar-center" data-window-drag-region>
+      <span v-if="titleLabel" class="project-name">{{ titleLabel }}</span>
     </div>
 
     <!-- 右侧：窗口控制按钮 -->
@@ -83,6 +68,16 @@
         class="topbar-right-separator"
         aria-hidden="true"
       ></span>
+      <button
+        type="button"
+        class="window-btn command-trigger-btn"
+        :title="`${t('shellCommandPalette')} (${paletteShortcut})`"
+        :aria-label="t('shellCommandPalette')"
+        aria-haspopup="dialog"
+        @click="openCommandPalette"
+      >
+        <i class="ri-search-line text-base" aria-hidden="true" />
+      </button>
       <button
         type="button"
         class="window-btn"
@@ -225,7 +220,7 @@ import type { AppMenuAction } from '@ecos-studio/shared'
 import { appMenuActionIds } from '@ecos-studio/shared'
 import { ref, onMounted, onUnmounted, computed, nextTick, toRef } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useI18n, type MessageKey } from '@/i18n'
+import { useI18n } from '@/i18n'
 import ThemePaletteButton from './ThemePaletteButton.vue'
 import { useThemeStore } from '@/stores/themeStore'
 import {
@@ -266,15 +261,6 @@ interface Menu {
 
 const route = useRoute()
 const router = useRouter()
-const sectionTitles: Readonly<Record<string, MessageKey>> = {
-  '/': 'shellDashboard',
-  '/ecc': 'shellBackend',
-  '/fe': 'shellFrontend',
-  '/tools': 'shellResourceManager',
-  '/mpc': 'shellMpcResources',
-  '/projects': 'shellProjectHub',
-  '/workspace/projects': 'shellProjectHub',
-}
 const isWorkspaceRoute = computed(() => isActiveWorkspaceRoute(route.path))
 const workspaceProjectRoot = computed(() => queryString(route.query.projectRoot))
 const workspaceProjectName = computed(() => queryString(route.query.projectName))
@@ -294,10 +280,11 @@ const emit = defineEmits<{
   (e: 'open-command-palette'): void
 }>()
 
-const titleLabel = useWorkspaceTitle({
+const workspaceTitle = useWorkspaceTitle({
   workspacePath: toRef(props, 'workspacePath'),
   fallbackName: toRef(props, 'projectName'),
 })
+const titleLabel = computed(() => (isWorkspaceRoute.value ? workspaceTitle.value : ''))
 
 const workspaceFocusId = computed(
   () =>
@@ -813,54 +800,20 @@ const handleClose = async () => {
   flex-shrink: 0;
 }
 
-/*
- * 只让中间空白区域承担窗口拖拽。
- * 如果把 drag region 挂在覆盖全宽的标题层上，桌面端会优先命中拖拽层，
- * 左侧菜单即使视觉上在上面，也可能被判定为“不可点击”。
- */
-.topbar-drag-spacer {
+.topbar-center {
+  display: flex;
   flex: 1;
+  align-items: center;
+  justify-content: center;
   min-width: 0;
   height: 100%;
-}
-
-/* Only the command trigger receives pointer events in the centered layer. */
-.topbar-center {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   pointer-events: none;
-  z-index: 0;
-}
-
-.command-trigger-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: min(30vw, 380px);
-  max-width: calc(100% - 32px);
-  height: 27px;
-  padding: 0 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-  cursor: pointer;
-}
-
-.command-trigger-btn:hover {
-  border-color: var(--accent-color);
-  background: var(--accent-soft);
 }
 
 .project-name {
-  font-size: 13px;
+  max-width: 30vw;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -957,11 +910,11 @@ const handleClose = async () => {
   transition: background-color 100ms ease;
 }
 
-.topbar :is(.window-btn, .menu-btn, .command-trigger-btn):focus:not(:focus-visible) {
+.topbar :is(.window-btn, .menu-btn):focus:not(:focus-visible) {
   outline: none;
 }
 
-.topbar :is(.window-btn, .menu-btn, .command-trigger-btn):focus-visible {
+.topbar :is(.window-btn, .menu-btn):focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: -2px;
 }
@@ -995,16 +948,5 @@ body.window-maximized .topbar {
 
 body.window-maximized .window-btn-close {
   border-radius: 0;
-}
-
-@media (max-width: 960px) {
-  .command-trigger-btn {
-    width: auto;
-  }
-
-  .command-trigger-btn .project-name,
-  .command-trigger-btn kbd {
-    display: none;
-  }
 }
 </style>
