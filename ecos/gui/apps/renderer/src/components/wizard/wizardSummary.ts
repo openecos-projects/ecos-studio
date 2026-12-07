@@ -60,7 +60,7 @@ export function buildWizardSummary(
       | { kind: 'netlist'; path: string }
     topModule: string
     clock: string
-    clockPeriod: number | ''
+    frequencyMhz: number | ''
     pdk: string
     start: string
     end: string
@@ -83,7 +83,7 @@ export function buildWizardSummary(
     { label: t('topModule'), value: input.topModule },
     {
       label: t('summaryClock'),
-      value: `${input.clock || '—'} · ${input.clockPeriod || '—'} ns`,
+      value: `${input.clock || '—'} · ${input.frequencyMhz || '—'} MHz`,
     },
     { label: 'PDK', value: input.pdk },
     { label: t('flowScope'), value: `${input.start} → ${input.end}` },

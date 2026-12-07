@@ -67,12 +67,3 @@ export function flowStepsBetween(
   if (startIndex < 0 || endIndex < startIndex) return []
   return names.slice(startIndex, endIndex + 1)
 }
-
-export function clockPeriodNs(frequency: unknown): number | '' {
-  const mhz = Number(frequency)
-  return mhz > 0 ? Number((1000 / mhz).toPrecision(10)) : ''
-}
-
-export function clockFrequencyMhz(period: number | ''): number {
-  return Number(period) > 0 ? 1000 / Number(period) : 0
-}

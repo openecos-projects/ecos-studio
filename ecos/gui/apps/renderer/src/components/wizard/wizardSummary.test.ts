@@ -54,7 +54,7 @@ describe('wizard validation and summary', () => {
       workspace: 'ws_0001',
       topModule: 'gcd',
       clock: 'clk',
-      clockPeriod: 2.5,
+      frequencyMhz: 400,
       pdk: 'ICS55',
       start: 'CTS',
       end: 'route',
@@ -74,9 +74,15 @@ describe('wizard validation and summary', () => {
     ).toEqual(
       expect.arrayContaining([
         { label: 'summaryNetlist', value: '/design/gcd.v' },
-        { label: 'summaryClock', value: 'clk · 2.5 ns' },
+        { label: 'summaryClock', value: 'clk · 400 MHz' },
         { label: 'flowScope', value: 'CTS → route' },
       ]),
     )
+    expect(
+      buildWizardSummary(
+        { ...input, frequencyMhz: '', source: { kind: 'filelist' } },
+        translate,
+      ),
+    ).toContainEqual({ label: 'summaryClock', value: 'clk · — MHz' })
   })
 })

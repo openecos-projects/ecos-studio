@@ -589,11 +589,13 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-semibold text-(--text-primary)"
-                        >{{ t('targetClockPeriod') }}
+                        for="workspace-target-frequency"
+                        >{{ t('targetFrequency') }}
                         <span class="text-red-500">*</span></label
                       >
                       <input
-                        v-model.number="targetClockPeriod"
+                        id="workspace-target-frequency"
+                        v-model.number="config.parameters.frequency_max"
                         :readonly="timingDefinesClock"
                         :title="
                           timingDefinesClock ? t('clockFromConstraints') : undefined
@@ -1776,8 +1778,6 @@ import { isNetlistOnlyFlowEntry } from '@/utils/workspaceBranchWizardRequest'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from '@/i18n'
 import {
-  clockFrequencyMhz,
-  clockPeriodNs,
   commonClockNames,
   flowStepsBetween,
   initialFlowScope,
@@ -3063,12 +3063,6 @@ const canProceed = computed(() =>
     runnableFlowSteps.value.length,
   ),
 )
-const targetClockPeriod = computed({
-  get: () => clockPeriodNs(config.value.parameters.frequency_max),
-  set: (period) => {
-    config.value.parameters.frequency_max = clockFrequencyMhz(period)
-  },
-})
 const utilizationHint = computed(() =>
   workspaceUtilizationHint(
     dieAreaMode.value,
@@ -3093,7 +3087,10 @@ const creationSummary = computed(() =>
           : { kind: 'rtl', count: designSourceSummary.value?.rtlPaths.length ?? 0 },
       topModule: effectiveTopModule.value,
       clock: String(config.value.parameters.clock ?? ''),
-      clockPeriod: targetClockPeriod.value,
+      frequencyMhz:
+        Number(config.value.parameters.frequency_max) > 0
+          ? Number(config.value.parameters.frequency_max)
+          : '',
       pdk: selectedPdk.value?.name || config.value.pdk,
       start: flowStartStep.value,
       end: flowEndStep.value,
