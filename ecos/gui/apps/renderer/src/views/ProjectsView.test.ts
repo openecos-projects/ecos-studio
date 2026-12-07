@@ -317,12 +317,7 @@ describe('ProjectsView background lifecycle integration', () => {
     const wrapper = shallowMount(ProjectsView)
     await flushPromises()
 
-    await wrapper.get('button[aria-label="More actions for demo"]').trigger('click')
-    const importAction = wrapper
-      .findAll('.row-action-menu-item')
-      .find((item) => item.text().includes('Import workspace'))
-    expect(importAction).toBeDefined()
-    await importAction!.trigger('click')
+    await wrapper.get('button[aria-label="Import workspace into demo"]').trigger('click')
     await flushPromises()
 
     expect(importProjectManagementWorkspace).toHaveBeenCalledWith('/projects/demo')
@@ -341,12 +336,12 @@ describe('ProjectsView background lifecycle integration', () => {
     const projectTrigger = wrapper.get('button[aria-label="More actions for demo"]')
     const projectList = wrapper.get('.project-list')
     vi.spyOn(projectTrigger.element, 'getBoundingClientRect').mockReturnValue({
-      top: 700,
-      bottom: 728,
+      top: 530,
+      bottom: 558,
     } as DOMRect)
     vi.spyOn(projectList.element, 'getBoundingClientRect').mockReturnValue({
       top: 120,
-      bottom: 740,
+      bottom: 570,
     } as DOMRect)
 
     await projectTrigger.trigger('click')
@@ -354,11 +349,29 @@ describe('ProjectsView background lifecycle integration', () => {
 
     const workspaceTrigger = wrapper.get('button[aria-label="More actions for ws_0001"]')
     vi.spyOn(workspaceTrigger.element, 'getBoundingClientRect').mockReturnValue({
-      top: 700,
-      bottom: 728,
+      top: 530,
+      bottom: 558,
     } as DOMRect)
+    const workspaceBounds = vi.spyOn(
+      wrapper.get('.hub-content').element,
+      'getBoundingClientRect',
+    )
+    workspaceBounds.mockReturnValue({ top: 140, bottom: 710 } as DOMRect)
     await workspaceTrigger.trigger('click')
-    expect(wrapper.find('.row-action-menu').classes()).toContain('row-action-menu--above')
+    expect(wrapper.get('.row-action-menu').classes()).not.toContain(
+      'row-action-menu--above',
+    )
+
+    await workspaceTrigger.trigger('click')
+    workspaceBounds.mockReturnValue({ top: 140, bottom: 570 } as DOMRect)
+    await workspaceTrigger.trigger('click')
+    expect(wrapper.get('.row-action-menu').classes()).toContain('row-action-menu--above')
+
+    await workspaceTrigger.trigger('click')
+    workspaceBounds.mockReturnValue({ top: 0, bottom: 0 } as DOMRect)
+    await workspaceTrigger.trigger('click')
+    expect(wrapper.get('.row-action-menu').classes()).toContain('row-action-menu--above')
+    wrapper.unmount()
   })
 
   it('persists signoff targets and applies Studio locks to workspace actions', async () => {
@@ -410,7 +423,7 @@ describe('ProjectsView background lifecycle integration', () => {
     }
   })
 
-  it('requests the workspace wizard from a project row New action', async () => {
+  it('requests the workspace wizard from the selected project header', async () => {
     const wrapper = shallowMount(ProjectsView)
     await flushPromises()
 
@@ -511,11 +524,7 @@ describe('ProjectsView background lifecycle integration', () => {
     const wrapper = shallowMount(ProjectsView)
     await flushPromises()
 
-    await wrapper.get('button[aria-label="More actions for demo"]').trigger('click')
-    const importAction = wrapper
-      .findAll('.row-action-menu-item')
-      .find((item) => item.text().includes('Import workspace'))
-    await importAction!.trigger('click')
+    await wrapper.get('button[aria-label="Import workspace into demo"]').trigger('click')
     await flushPromises()
 
     expect(testState.showToast).toHaveBeenCalledWith(
@@ -613,11 +622,7 @@ describe('ProjectsView background lifecycle integration', () => {
       workspacePath: '/projects/demo/ws_0001',
     })
 
-    await wrapper.get('button[aria-label="More actions for demo"]').trigger('click')
-    const importAction = wrapper
-      .findAll('.row-action-menu-item')
-      .find((item) => item.text().includes('Import workspace'))
-    await importAction!.trigger('click')
+    await wrapper.get('button[aria-label="Import workspace into demo"]').trigger('click')
     await flushPromises()
 
     expect(knownProgressHint(wrapper)).toMatchObject({
@@ -730,7 +735,7 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(wrapper.find('.project-list-preview-toggle').exists()).toBe(false)
   })
 
-  it('loads Flow files only for rendered workspace rows and stops when collapsed', async () => {
+  it('loads Flow files only for visible workspace rows on Overview', async () => {
     const manifest = await readProjectManagementManifest('/projects/demo')
     if (!manifest) throw new Error('Missing test manifest')
     testState.projectManifestOverride = {
@@ -756,14 +761,20 @@ describe('ProjectsView background lifecycle integration', () => {
     await flushPromises()
     expect(request().projects[0].workspaceIds).toHaveLength(21)
 
-    await wrapper
-      .get('button[aria-label="Collapse workspaces for demo"]')
-      .trigger('click')
+    const [overview, compare] = wrapper.findAll('.hub-tabs button')
+    await compare!.trigger('click')
     await flushPromises()
     expect(request()).toEqual({ projects: [] })
-    await wrapper.get('button[aria-label="Expand workspaces for demo"]').trigger('click')
+    await overview!.trigger('click')
     await flushPromises()
     expect(request().projects[0].workspaceIds).toHaveLength(21)
+
+    const search = wrapper.get('input[aria-label="Search projects or workspaces"]')
+    await search.setValue('ws_0021')
+    await flushPromises()
+    expect(wrapper.get('.project-list').text()).toContain('demo')
+    expect(request().projects[0].workspaceIds).toEqual(['ws_0021'])
+
     await wrapper
       .get('input[aria-label="Search projects or workspaces"]')
       .setValue('no-matching-project')
@@ -773,26 +784,76 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(request()).toEqual({ projects: [] })
   })
 
-  it('does not request Flow files from collapsed projects', async () => {
+  it('keeps project actions in the sidebar and switches workspace actions with the selected project', async () => {
     vi.mocked(loadProjectHistory).mockResolvedValue([
       historyProject(1),
       historyProject(2),
     ])
     const wrapper = shallowMount(ProjectsView)
     await flushPromises()
-    const request = () => testState.watchWorkspaceFlows.mock.lastCall![0]
-    expect(request().projects).toHaveLength(1)
-    const collapsed = wrapper
-      .findAll('button.project-collapse-toggle')
-      .find((button) => button.attributes('aria-expanded') === 'false')!
-    await collapsed.trigger('click')
-    await flushPromises()
-    expect(request().projects).toHaveLength(2)
+
+    const sidebar = wrapper.get('.manager-sidebar')
     expect(
-      new Set(
-        request().projects.map((project: { projectRoot: string }) => project.projectRoot),
-      ),
-    ).toEqual(new Set(['/projects/project-1', '/projects/project-2']))
+      sidebar.findAll('.project-list-actions button').map((button) => button.text()),
+    ).toEqual(['Import', 'New project'])
+    expect(sidebar.findAll('.project-workspace-tree')).toHaveLength(2)
+    expect(
+      sidebar
+        .find('.workspace-tree-list, .workspace-flow-popover, .project-collapse-toggle')
+        .exists(),
+    ).toBe(false)
+    expect(
+      sidebar
+        .find('[aria-label^="New workspace"], [aria-label^="Open workspace"]')
+        .exists(),
+    ).toBe(false)
+    await sidebar.get('button[aria-label="More actions for project-1"]').trigger('click')
+    expect(sidebar.findAll('.row-action-menu-item').map((item) => item.text())).toEqual([
+      'Check project',
+      'Remove project',
+    ])
+
+    const header = wrapper.get('.hub-project-actions')
+    expect(header.find('button[aria-label="New workspace in project-1"]').exists()).toBe(
+      true,
+    )
+    expect(
+      header.find('button[aria-label="Import workspace into project-1"]').exists(),
+    ).toBe(true)
+
+    const request = () => testState.watchWorkspaceFlows.mock.lastCall![0]
+    expect(request().projects).toEqual([
+      { projectRoot: '/projects/project-1', workspaceIds: ['ws_0001'] },
+    ])
+    const workspaces = wrapper.get('.project-workspaces-panel')
+    const open = workspaces.get('button[aria-label="Open workspace ws_0001"]')
+    expect(open.attributes('title')).toBe('Open workspace ws_0001')
+    expect(open.text()).toBe('Open')
+    expect(wrapper.findComponent({ name: 'WorkspaceLineageTree' }).exists()).toBe(false)
+    await workspaces.get('button[aria-label="More actions for ws_0001"]').trigger('click')
+    expect(
+      workspaces.findAll('.row-action-menu-item').map((item) => item.text()),
+    ).toEqual(['Create from output', 'Delete workspace'])
+
+    await sidebar.findAll('.project-tree-row')[1]!.trigger('click')
+    await flushPromises()
+    expect(sidebar.get('.project-workspace-tree.selected').text()).toContain('project-2')
+    expect(header.find('button[aria-label="New workspace in project-2"]').exists()).toBe(
+      true,
+    )
+    expect(
+      header.find('button[aria-label="Import workspace into project-2"]').exists(),
+    ).toBe(true)
+    expect(workspaces.find('[data-project-id="/projects/project-1"]').exists()).toBe(
+      false,
+    )
+    expect(workspaces.get('[data-project-id="/projects/project-2"]').text()).toContain(
+      'ws_0001',
+    )
+    expect(workspaces.find('.row-action-menu').exists()).toBe(false)
+    expect(request().projects).toEqual([
+      { projectRoot: '/projects/project-2', workspaceIds: ['ws_0001'] },
+    ])
     wrapper.unmount()
   })
 
@@ -1012,6 +1073,22 @@ describe('ProjectsView background lifecycle integration', () => {
         b: 'ws_0002',
       })
       expect(wrapper.findComponent({ name: 'DesignSpecCard' }).exists()).toBe(false)
+      await tabs[0]!.trigger('click')
+      const workspaces = wrapper.get('.project-workspaces-panel')
+      await workspaces
+        .get('button[aria-label="More actions for ws_0002"]')
+        .trigger('click')
+      const compareWithSelected = workspaces
+        .findAll('.row-action-menu-item')
+        .find((item) => item.text() === 'Compare with selected')
+      expect(compareWithSelected).toBeDefined()
+      await compareWithSelected!.trigger('click')
+      expect(
+        wrapper.getComponent({ name: 'WorkspaceComparePanel' }).props(),
+      ).toMatchObject({
+        a: 'ws_0002',
+        b: 'ws_0001',
+      })
       await tabs[3]!.trigger('click')
       expect(wrapper.findComponent({ name: 'ProjectReadinessStrip' }).exists()).toBe(true)
       expect(wrapper.findComponent({ name: 'WorkspaceAnnotationEditor' }).exists()).toBe(
@@ -1642,6 +1719,34 @@ describe('ProjectsView background lifecycle integration', () => {
       expect(row, `popover row for ${step}`).toBeDefined()
       return row!
     }
+
+    it('positions the output picker above a workspace near the bottom of the detail pane', async () => {
+      const wrapper = await openBranchPopover()
+      vi.spyOn(
+        wrapper.get('.hub-content').element,
+        'getBoundingClientRect',
+      ).mockReturnValue({
+        top: 120,
+        bottom: 680,
+        left: 320,
+        right: 980,
+        height: 560,
+      } as DOMRect)
+      vi.spyOn(
+        wrapper.get('.workspace-tree-row-shell').element,
+        'getBoundingClientRect',
+      ).mockReturnValue({ top: 600, bottom: 658, right: 976 } as DOMRect)
+
+      window.dispatchEvent(new Event('resize'))
+      await flushPromises()
+
+      const popover = wrapper.get<HTMLElement>('[aria-label="Workspace Flow Steps"]')
+      expect(popover.classes()).toContain('workspace-flow-popover--above')
+      expect(popover.element.style.top).toBe('592px')
+      expect(popover.element.style.maxHeight).toBe('456px')
+      expect(popover.element.style.left).toBe('636px')
+      wrapper.unmount()
+    })
 
     it('maps the persisted Incomplete state to a failed step row', async () => {
       const wrapper = await openBranchPopover()

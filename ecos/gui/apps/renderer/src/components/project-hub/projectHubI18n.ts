@@ -102,6 +102,7 @@ const messages = {
   ],
   from: ['from', '源自'],
   open: ['Open Workspace', '打开工作区'],
+  openShort: ['Open', '打开'],
   deleteWorkspace: ['Delete workspace', '删除工作区'],
   archiveWorkspace: ['Archive workspace', '归档工作区'],
   fork: ['Fork', '分支'],

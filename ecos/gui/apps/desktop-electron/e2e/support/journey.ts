@@ -254,12 +254,10 @@ export async function openWorkspaceInUi(page: Page, ws: WorkspaceJourney): Promi
     throw new Error(`Workspace missing from project manifest: ${ws.workspaceDir}`)
 
   await openProjectHub(page, ws.projectRoot, workspace.workspace_id)
-  const openButton = page
-    .locator('.project-workspace-tree.selected')
-    .getByRole('button', {
-      name: `Open workspace ${workspace.workspace_id}`,
-      exact: true,
-    })
+  const openButton = page.locator('.project-workspaces-panel').getByRole('button', {
+    name: `Open workspace ${workspace.workspace_id}`,
+    exact: true,
+  })
   await openButton.click({ timeout: 60_000 })
   await page.waitForFunction(
     ({ projectRoot, workspaceId }) => {
