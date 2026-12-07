@@ -221,11 +221,7 @@ describe('Copilot main service', () => {
 
   it('requires a matching one-time preview in the same window', async () => {
     const { service, options, first } = setup()
-    await service.saveConfig({
-      mode: 'byok',
-      policy: 'workspace-write',
-      baseUrl: 'http://localhost:11434/v1',
-    })
+    await service.saveConfig({ mode: 'byok', policy: 'workspace-write' })
     const selection = {
       workspaceId: 'ws',
       candidateId: 'candidate',
@@ -238,6 +234,10 @@ describe('Copilot main service', () => {
     expect(options.byok.run).not.toHaveBeenCalled()
     vi.mocked(options.byok.run)
       .mockImplementationOnce(async (turn) => {
+        expect(turn.request.previewCandidateAdopt).toEqual({
+          workspaceId: 'ws',
+          candidateId: 'candidate',
+        })
         turn.emit({
           type: 'candidate.summary',
           candidate: {
@@ -251,7 +251,10 @@ describe('Copilot main service', () => {
       .mockImplementationOnce(async (turn) => {
         expect(await turn.canAdopt()).toBe(true)
       })
-    service.sendMessage(first.caller, { prompt: 'Preview' })
+    service.sendMessage(first.caller, {
+      prompt: 'Preview',
+      previewCandidateAdopt: { workspaceId: 'ws', candidateId: 'candidate' },
+    })
     await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
     service.sendMessage(first.caller, request)
     await vi.waitFor(() => expect(options.byok.run).toHaveBeenCalledTimes(2))

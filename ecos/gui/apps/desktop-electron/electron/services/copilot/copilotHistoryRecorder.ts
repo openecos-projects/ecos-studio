@@ -1,8 +1,9 @@
-import type {
-  CopilotStoredTurn,
-  CopilotStreamEvent,
-  CopilotStreamPayload,
-  CopilotWindowContext,
+import {
+  sweepComparisonFromTrace,
+  type CopilotStoredTurn,
+  type CopilotStreamEvent,
+  type CopilotStreamPayload,
+  type CopilotWindowContext,
 } from '@ecos-studio/shared'
 
 export class CopilotHistoryRecorder {
@@ -36,7 +37,19 @@ export class CopilotHistoryRecorder {
         break
       case 'tool.result': {
         const trace = turn.traces.find((item) => item.call.id === event.id)
-        if (trace) trace.result = { ...event, result: bounded(event.result) }
+        if (trace && !trace.result) {
+          const comparison = sweepComparisonFromTrace({ call: trace.call, result: event })
+          if (comparison) (turn.sweepComparisons ??= []).push(comparison)
+          trace.result = {
+            ...event,
+            result: comparison
+              ? {
+                  baselineWorkspaceId: comparison.baselineWorkspaceId,
+                  candidateCount: comparison.candidates.length,
+                }
+              : bounded(event.result),
+          }
+        }
         break
       }
       case 'visual.action':
