@@ -85,7 +85,8 @@ fn retained_camera_reprojection_cost() {
             {
                 continue;
             }
-            let Some(style) = visible_style_for_shape_fast(shape, owner, owner_type, &layer_index)
+            let Some(style) =
+                visible_style_for_shape_fast(shape, owner, owner_type, category, &layer_index)
             else {
                 continue;
             };

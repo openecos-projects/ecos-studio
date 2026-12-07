@@ -119,7 +119,7 @@ impl LoadedViewer {
         let row_height = ui.spacing().interact_size.y;
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("query-matches")
-            .max_height(106.0);
+            .max_height(ui.available_height());
         if let Some(index) = browser
             .cursor
             .filter(|_| std::mem::take(&mut browser.reveal_cursor))

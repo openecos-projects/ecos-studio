@@ -20,9 +20,11 @@ mod batch;
 mod cache;
 mod camera_plan;
 mod canvas;
+pub(crate) use crate::cell_style;
 mod cinema;
 #[cfg(all(test, target_os = "linux"))]
 mod cinema_visual_test;
+mod macro_io;
 mod report_stage;
 use cinema::PlaybackMode;
 mod caption;
@@ -163,6 +165,8 @@ pub struct ReplayApp {
     motion: Motion,
     reveal: Reveal,
     focus: Option<[i64; 4]>,
+    macro_io: std::sync::Arc<macro_io::MacroIoCatalog>,
+    clock_instances: std::sync::Arc<std::collections::HashSet<String>>,
     scene_index: crate::replay::index::SceneIndex,
     canvas_cache: crate::replay::batch::CanvasCache,
     gpu_format: Option<wgpu::TextureFormat>,
@@ -286,6 +290,8 @@ impl ReplayApp {
             clock_compare_view: Default::default(),
             catalog,
             focus: None,
+            macro_io: Default::default(),
+            clock_instances: Default::default(),
             scene_index: Default::default(),
             canvas_cache: Default::default(),
             gpu_format: None,

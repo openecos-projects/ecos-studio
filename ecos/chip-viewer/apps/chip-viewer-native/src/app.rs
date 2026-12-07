@@ -121,7 +121,6 @@ const HOVER_NEAREST_RADIUS_PX: f32 = 8.0;
 const EDIT_PICK_TOLERANCE_PX: f32 = 6.0;
 const MAX_PARAMETERIZED_GRID_LINES_PER_GRID: usize = 4096;
 const MAX_JAVASCRIPT_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
-const SIDEBAR_SECTION_RESERVE_HEIGHT: f32 = 34.0;
 const CLOCK_TREE_NODE_MARKER_RADIUS_PX: f32 = 7.0;
 const CLOCK_TREE_SELECTED_MARKER_RADIUS_PX: f32 = 10.0;
 const MAP_HEATMAP_WIDTH_FRACTION: f32 = 0.46;
@@ -146,6 +145,8 @@ static RENDER_STATS_LOGGER: OnceLock<Option<Mutex<LineWriter<std::fs::File>>>> =
 static LAST_RENDER_STATS_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 // Keep the state definitions in a focused file while retaining app-module privacy.
+mod special_instances;
+use special_instances::{special_detail_pin, SpecialInstancePaths};
 include!("app/state.rs");
 
 impl ChipViewerApp {
@@ -176,9 +177,14 @@ impl ChipViewerApp {
                     if !edit_enabled
                         && !env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref())
                     {
-                        prepared.step_view = std::env::var(CHIP_VIEWER_STEP_ENV)
-                            .ok()
-                            .and_then(|step| step_view::StepView::prepare(&prepared.db, &step));
+                        prepared.step_view =
+                            std::env::var(CHIP_VIEWER_STEP_ENV).ok().and_then(|step| {
+                                step_view::StepView::prepare(
+                                    &prepared.db,
+                                    &step,
+                                    Arc::clone(&prepared.special_paths),
+                                )
+                            });
                     }
                     prepared
                 })

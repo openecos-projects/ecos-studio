@@ -1,4 +1,4 @@
-//! Recorded bounds adapted to the existing 3D renderer. No final shapes are read.
+//! Replay bounds and side-loaded cell detail adapted to the 3D renderer.
 use crate::canvas_gpu3d::{slab_instance, GpuShapeInstance3d, FLAG_REPLAY_CHANGED};
 use crate::replay::data::Recording;
 use crate::replay::motion::Motion;
@@ -10,6 +10,9 @@ use chipgeom_format::{
     Rect32,
 };
 use std::{collections::BTreeMap, sync::Arc};
+
+#[path = "scene3d_cells.rs"]
+mod cells;
 
 pub struct Metadata {
     pub layers: BTreeMap<String, (u16, LayerRole, u32)>,
@@ -149,6 +152,7 @@ pub struct Scene3d {
     pub(super) pins: Vec<(String, Arc<Object>)>,
 }
 impl Scene3d {
+    #[cfg(test)]
     pub fn build(
         scene: &Scene,
         motion: &Motion,
@@ -157,22 +161,61 @@ impl Scene3d {
         budget: usize,
         alive: &impl Fn() -> bool,
     ) -> Result<Self> {
+        Self::build_with_details(
+            scene,
+            motion,
+            reveal,
+            metadata,
+            budget,
+            &Default::default(),
+            Default::default(),
+            alive,
+        )
+    }
+    pub fn build_with_details(
+        scene: &Scene,
+        motion: &Motion,
+        reveal: &Reveal,
+        metadata: Arc<Metadata>,
+        budget: usize,
+        catalog: &super::macro_io::MacroIoCatalog,
+        clocks: Arc<std::collections::HashSet<String>>,
+        alive: &impl Fn() -> bool,
+    ) -> Result<Self> {
         let world = metadata.rect(
             scene
                 .objects
                 .get("die")
                 .map_or([0, 0, 1000, 1000], |o| o.bbox),
         )?;
-        let mut instances = Vec::new();
         let mut active_band: Option<[f32; 2]> = None;
-        let mut ids = Vec::new();
         let mut overflow: BTreeMap<(&str, &str, i64, i64), Object> = BTreeMap::new();
         let cell = ((world.hx as i64 - world.lx as i64).max(world.hy as i64 - world.ly as i64)
             / 24)
             .max(1);
-        let mut simplified = false;
-        let overflow_budget = if scene.objects.len() > budget {
-            budget / 3
+        let classifier = super::cell_style::CellClassifier::new(
+            catalog.macro_masters.clone(),
+            catalog.io_masters.clone(),
+            clocks,
+        );
+        let cells::CellGeometry {
+            mut instances,
+            mut ids,
+            parent_count,
+            mut simplified,
+        } = cells::emit(
+            scene,
+            motion,
+            reveal,
+            &metadata,
+            budget,
+            catalog,
+            &classifier,
+            alive,
+        )?;
+        let remaining = budget - instances.len();
+        let overflow_budget = if scene.objects.len().saturating_sub(parent_count) > remaining {
+            (budget / 3).min(remaining)
         } else {
             0
         };
@@ -182,7 +225,11 @@ impl Scene3d {
         for pass in [Priority::Physical, Priority::Animated, Priority::Background] {
             for (id, object) in scene.objects.iter() {
                 ensure!(alive(), "Seek superseded");
-                if !supported(object) || Priority::of(scene, motion, reveal, id, object) != pass {
+                if !supported(object)
+                    || ((object.kind == "macro" || object.kind == "instance")
+                        && classifier.special_kind(object).is_some())
+                    || Priority::of(scene, motion, reveal, id, object) != pass
+                {
                     continue;
                 }
                 if pass != Priority::Background
@@ -200,6 +247,7 @@ impl Scene3d {
                         motion,
                         reveal,
                         &metadata,
+                        &classifier,
                     )?);
                     ids.push(Some(id.clone()));
                 } else {
@@ -231,6 +279,7 @@ impl Scene3d {
                 &static_motion,
                 &static_reveal,
                 &metadata,
+                &classifier,
             )?);
             ids.push(None);
         }
@@ -310,20 +359,24 @@ fn instance(
     motion: &Motion,
     reveal: &Reveal,
     meta: &Metadata,
+    classifier: &super::cell_style::CellClassifier,
 ) -> Result<GpuShapeInstance3d> {
-    let (z0, z1, role, layer) = meta.band(object);
+    let (mut z0, mut z1, role, layer) = meta.band(object);
     let material = MaterialKind::from_role(role);
-    let style = LayerStyle::default_for_metadata(
-        layer,
-        &object.layer,
-        usize::from(layer),
-        ColorTheme::Vivid,
-    );
-    let mut color = style.rgba;
-    if matches!(object.kind.as_str(), "instance" | "macro") {
-        color = [70, 147, 129, 255];
-    }
-    if touched && matches!(object.kind.as_str(), "instance" | "macro") {
+    let mut color = if matches!(object.kind.as_str(), "instance" | "macro") {
+        let kind = classifier.classify(object);
+        (z0, z1) = kind.z_band_3d();
+        kind.rgba_3d()
+    } else {
+        LayerStyle::default_for_metadata(
+            layer,
+            &object.layer,
+            usize::from(layer),
+            ColorTheme::Vivid,
+        )
+        .rgba
+    };
+    if touched && object.kind == "instance" && classifier.special_kind(object).is_none() {
         color = [237, 179, 198, 255];
     }
     if object.kind == "guide" {
@@ -352,6 +405,11 @@ fn instance(
         MaterialKind::pack_semantic_info(role, material, 0, layer),
         if touched { FLAG_REPLAY_CHANGED } else { 0 },
     );
+    if matches!(object.kind.as_str(), "instance" | "macro")
+        && classifier.special_kind(object).is_some()
+    {
+        out.flags |= crate::canvas_gpu3d::FLAG_REPLAY_FULL_LAYERS;
+    }
     out._pad[0] = u32::from(layer);
     out._pad[1] = super::layer_focus::class(object);
     if let Some(start) = motion.start_bounds(id) {
@@ -470,7 +528,7 @@ mod tests {
         assert_eq!(small.instances.len(), 3);
         assert_eq!(
             small.ids,
-            [Some("b-wire".into()), Some("c-macro".into()), None]
+            [Some("c-macro".into()), Some("b-wire".into()), None]
         );
         assert_eq!(small.instances[2].rect_dbu, [100, 100, 130, 130]);
         assert_eq!(small.active_band, Some([lo, hi]));
@@ -595,4 +653,88 @@ fn recorded_layer_names_resolve_to_the_same_3d_band_across_casing() {
     assert_eq!(meta.layer("METAL1"), meta.layer("Metal1"));
     assert_eq!(meta.layer("metal1"), meta.layer("7"));
     assert_eq!(meta.layer("METAL1").unwrap().0, 7);
+}
+
+#[cfg(test)]
+#[test]
+fn placed_detail_moves_with_parent_and_respects_pin_budget() {
+    use super::macro_io::*;
+    use crate::canvas_gpu3d::FLAG_REPLAY_FULL_LAYERS;
+    use serde_json::json;
+    let fixture = super::data::tests::Fixture::new();
+    let record = fixture.open();
+    let mut frames = record.manifest.frames.clone();
+    for f in &mut frames {
+        f.phase = "pre_optimizer_step".into();
+    }
+    let mut meta = Metadata::open(&record, &|| true).unwrap();
+    meta.layers = BTreeMap::from([("M4".into(), (4, LayerRole::Metal { level: 4 }, 4))]);
+    meta.stack = chip_display::heuristic_layer_stack(meta.layers.values().copied());
+    meta.origin = [0; 2];
+    meta.divisor = 1.;
+    let meta = Arc::new(meta);
+    let mut cat = MacroIoCatalog::default();
+    Arc::make_mut(&mut cat.io_masters).insert("PAD".into());
+    let before = Scene {
+        objects: serde_json::from_value(
+            json!({"inst:u":{"kind":"instance","name":"u","master":"PAD","bbox":[0,0,100,50]}}),
+        )
+        .unwrap(),
+        revision: Some(0),
+        ..Default::default()
+    };
+    let mut after = before.clone();
+    after.revision = Some(1);
+    Arc::make_mut(Arc::make_mut(&mut after.objects).get_mut("inst:u").unwrap()).bbox =
+        [20, 5, 120, 55];
+    cat.instances.insert(
+        "u".into(),
+        SpecialInstanceGeometry {
+            kind: SpecialKind::IoCell,
+            master: "PAD".into(),
+            snapshot_bbox: [0, 0, 100, 50],
+            snapshot_orient: None,
+            shapes: [(false, 10), (true, 4), (true, 8), (true, 6)]
+                .into_iter()
+                .map(|(is_pin, n)| SpecialDetailShape {
+                    layer_id: 4,
+                    layer_name: "M4".into(),
+                    is_pin,
+                    area: n as u64 * 10,
+                    rel_bbox: [0, 0, n, 10],
+                })
+                .collect(),
+        },
+    );
+    let mut motion = Motion::default();
+    motion.begin(&before, &after, &frames);
+    let build = |budget| {
+        Scene3d::build_with_details(
+            &after,
+            &motion,
+            &Reveal::default(),
+            meta.clone(),
+            budget,
+            &cat,
+            Default::default(),
+            &|| true,
+        )
+        .unwrap()
+    };
+    for budget in 0..15 {
+        assert!(build(budget).instances.len() <= budget);
+    }
+    let s = build(7); // Two detail slots: one obstruction and the largest pin.
+    assert_eq!(s.ids, vec![Some("inst:u".into()); 3]);
+    assert!(s.active_band.is_none());
+    for i in s.instances.iter() {
+        assert_ne!(i.flags & FLAG_REPLAY_FULL_LAYERS, 0);
+        assert_eq!(i.animation, [0., 1., 2., 0.]);
+    }
+    let obs = &s.instances[1];
+    let pin = &s.instances[2];
+    assert_eq!(pin._pad, [4, 1]);
+    assert!(obs.z1 < pin.z1 && obs.z0 < pin.z0);
+    assert_eq!(pin.rect_dbu, [20, 5, 28, 15]);
+    assert_eq!(pin.from_rect, [0., 0., 8., 10.]);
 }

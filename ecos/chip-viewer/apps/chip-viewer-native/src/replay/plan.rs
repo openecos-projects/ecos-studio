@@ -38,6 +38,7 @@ pub struct StepPlan {
     pub clips: Vec<Clip>,
     pub process_seconds: f64,
     pub seconds: f64,
+    pub geometry_manifest: Option<std::path::PathBuf>,
     pub attempt_id: Option<String>,
     pub error: String,
     pub(super) cinema: Option<super::cinema::Filter>,
@@ -53,6 +54,7 @@ impl StepPlan {
             clips: Vec::new(),
             process_seconds: 0.0,
             seconds: RESULT_SECONDS,
+            geometry_manifest: None,
             attempt_id: None,
             error,
             cinema: None,
@@ -203,6 +205,7 @@ impl StepPlan {
             clips,
             process_seconds: duration,
             seconds,
+            geometry_manifest: None,
             attempt_id: Some(attempt),
             error: String::new(),
             cinema: None,
@@ -355,6 +358,10 @@ pub fn prepare(catalog: &Catalog, progress: super::loading::Progress) -> Receive
                     plan.alternate = Some(Box::new(super::cinema::curate_step(
                         &recording, &plan, &maps, &views,
                     )));
+                    plan.geometry_manifest = recording.final_geometry_path()?;
+                    if let Some(alternate) = &mut plan.alternate {
+                        alternate.geometry_manifest = plan.geometry_manifest.clone();
+                    }
                     Ok(plan)
                 })();
                 result.unwrap_or_else(|error| StepPlan::unavailable(error.to_string()))

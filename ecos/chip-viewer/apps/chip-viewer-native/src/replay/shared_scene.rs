@@ -44,7 +44,7 @@ pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
     let macros: HashSet<_> = db
         .master_metadata()
         .iter()
-        .filter(|master| master.master_type.starts_with("BLOCK"))
+        .filter(|master| super::cell_style::is_macro_master_type(&master.master_type))
         .map(|master| master.name.as_str())
         .collect();
     let nets: HashMap<_, _> = db

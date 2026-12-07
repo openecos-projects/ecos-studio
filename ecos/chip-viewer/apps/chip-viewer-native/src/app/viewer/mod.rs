@@ -1,5 +1,8 @@
+mod docks;
 pub(super) mod ipc_bridge;
 mod layers;
+use docks::dock_heading;
+mod command_bar;
 pub(super) mod layout_diff;
 mod macro_edits;
 pub(super) mod macro_history;
@@ -12,7 +15,7 @@ mod screenshot;
 mod slice_picking;
 mod violation_browser;
 
-pub(super) use layers::LayerPanel;
+pub(super) use layers::{LayerPanel, Solo};
 pub(super) use match_browser::MatchBrowser;
 pub(super) use navigation::{Navigation, SidePanels};
 pub(super) use net_selection::NetSelection;
@@ -40,11 +43,11 @@ impl LoadedViewer {
         render_mode: crate::RenderMode,
     ) -> Self {
         let PreparedViewer {
+            special_paths,
             step_view,
             db,
             stats,
             grid_bounds,
-            drawing_category_counts,
             snapshot_signature,
             layer_catalog,
         } = db.into();
@@ -52,7 +55,7 @@ impl LoadedViewer {
             CoordinateUnit::Micron,
             db.snapshot().manifest().dbu_per_micron,
         );
-        let gpu_tile_worker = GpuTileWorker::new(std::sync::Arc::clone(&db));
+        let gpu_tile_worker = GpuTileWorker::new(Arc::clone(&db), Arc::clone(&special_paths));
         let all_visible = env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref());
         let initial_zoom = std::env::var(PERF_INITIAL_ZOOM_ENV)
             .ok()
@@ -115,22 +118,19 @@ impl LoadedViewer {
                 None
             }
         };
-        let drawing_category_counts = {
-            let counts = Arc::new(OnceLock::new());
-            if !drawing_category_counts.is_empty() {
-                let _ = counts.set(drawing_category_counts);
-            }
-            counts
-        };
+        let drawing_category_counts = Arc::new(OnceLock::new());
         let unrouted_net_guides = Arc::new(OnceLock::new());
         let index_db = Arc::clone(&db);
         thread::spawn(move || index_db.prewarm_render_indexes());
         start_drawing_category_data(
             Arc::clone(&db),
+            Arc::clone(&special_paths),
             Arc::clone(&drawing_category_counts),
             Arc::clone(&unrouted_net_guides),
         );
         Self {
+            special_paths,
+            clock_drivers: db_clock_drivers(&db),
             snapshot_epoch: 1,
             layout_diff: Default::default(),
             explicit_timing_feature: None,
@@ -241,7 +241,11 @@ impl LoadedViewer {
             layer_stack: LayerStack::default(),
             view3d_fitted: false,
             view3d_bootstrapped: false,
-            sidebar_info_panel: None,
+            left_dock_tab: None,
+            open_diagnostics: false,
+            layers_collapsed: false,
+            objects_collapsed: false,
+            cursor_readout: String::new(),
             geometry_epoch: 1,
             visibility_rules_cache: VisibilityRulesCache::default(),
             gpu_canvas,
@@ -257,7 +261,7 @@ impl LoadedViewer {
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
-        self.sidebar_contents(ui);
+        self.right_dock(ui);
     }
 
     pub(super) fn has_analysis_panel(&self) -> bool {
@@ -291,7 +295,7 @@ impl LoadedViewer {
         let has_clock_tree = self.clock_tree.is_some();
         let has_timing = self.timing.is_some();
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             if has_timing
                 && analysis_tab_button(ui, "TIMING", self.analysis_tab == AnalysisTab::Timing)
@@ -702,365 +706,52 @@ impl LoadedViewer {
         self.activate_map_item(&prev_item, prev_layout.as_deref());
     }
 
-    fn sidebar_contents(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical()
-            .id_salt("viewer_sidebar")
-            .auto_shrink([false, false])
-            .show(ui, |ui| self.sidebar_sections(ui));
+    fn apply_palette(&mut self, theme: chip_display::ColorTheme) {
+        self.color_theme = theme;
+        let visibility = self
+            .layers
+            .iter()
+            .map(|l| (l.layer_id, l.visible))
+            .collect();
+        self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
+        self.view_tile_cache.clear();
+        self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
     }
-
-    fn sidebar_sections(&mut self, ui: &mut egui::Ui) {
-        self.diff_section(ui);
-        let section_heights = sidebar_section_heights(ui.available_height());
-        let available_width = ui.available_width();
-
-        ui.add_space(4.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(available_width, section_heights.view),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| self.sidebar_view_section(ui),
-        );
-        ui.separator();
-        ui.allocate_ui_with_layout(
-            egui::vec2(available_width, section_heights.physical_layers),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| self.sidebar_physical_layers_section(ui, section_heights.physical_layers),
-        );
-        ui.separator();
-        ui.allocate_ui_with_layout(
-            egui::vec2(available_width, section_heights.drawing_data),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| self.sidebar_drawing_data_section(ui, section_heights.drawing_data),
-        );
-        ui.separator();
-        ui.allocate_ui_with_layout(
-            egui::vec2(available_width, section_heights.interaction),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| self.sidebar_interaction_section(ui, section_heights.interaction),
-        );
-    }
-
-    fn sidebar_view_section(&mut self, ui: &mut egui::Ui) {
+    fn sidebar_physical_layers_section(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            section_heading(ui, "VIEW");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if self.edit_enabled {
-                    let action_pending = self.pending_session_action.is_some();
-                    let can_manage_session =
-                        self.pending_edit.is_none() && self.draft.is_none() && !action_pending;
-                    if ui
-                        .add_enabled(
-                            can_manage_session && self.session_dirty,
-                            egui::Button::new(egui::RichText::new("💾").size(16.0))
-                                .min_size(egui::vec2(28.0, 26.0))
-                                .selected(self.session_dirty),
-                        )
-                        .on_hover_text("Save uncommitted layout edits")
-                        .clicked()
-                    {
-                        self.request_session_action(SessionActionKind::Save, false);
-                    }
-                    if ui
-                        .add_enabled(
-                            can_manage_session && self.session_dirty,
-                            egui::Button::new(egui::RichText::new("↶").size(18.0))
-                                .min_size(egui::vec2(28.0, 26.0)),
-                        )
-                        .on_hover_text("Discard uncommitted layout edits")
-                        .clicked()
-                    {
-                        self.request_session_action(SessionActionKind::Discard, false);
-                    }
-                    ui.separator();
-                }
-                for panel in [SidebarInfoPanel::Diagnostics, SidebarInfoPanel::Selection] {
-                    let active = self.sidebar_info_panel == Some(panel);
-                    if ui
-                        .add_sized(
-                            egui::vec2(28.0, 26.0),
-                            egui::Button::new(egui::RichText::new(panel.icon()).size(17.0))
-                                .selected(active),
-                        )
-                        .on_hover_text(panel.label())
-                        .clicked()
-                    {
-                        self.sidebar_info_panel = if active { None } else { Some(panel) };
-                    }
-                }
-            });
-        });
-        ui.horizontal(|ui| {
-            for (mode, label) in [(ViewMode::TwoD, "2D"), (ViewMode::ThreeD, "3D")] {
-                let enabled = mode == ViewMode::TwoD || self.is_gpu_active();
-                ui.add_enabled_ui(enabled, |ui| {
-                    if ui
-                        .selectable_label(self.view_mode == mode, label)
-                        .on_hover_text(if !enabled && mode == ViewMode::ThreeD {
-                            "3D view requires hardware acceleration (running in CPU fallback)"
-                        } else if mode == ViewMode::ThreeD {
-                            "Orbit the extruded metal stack"
-                        } else {
-                            "Plan-view layout canvas"
-                        })
-                        .clicked()
-                    {
-                        if self.view_mode != mode {
-                            if mode == ViewMode::ThreeD {
-                                self.switch_to_3d_mode();
-                            } else {
-                                self.switch_to_2d_mode();
-                            }
-                        }
-                    }
-                });
+            if dock_heading(ui, "PHYSICAL LAYERS", self.layers_collapsed).clicked() {
+                self.layers_collapsed = !self.layers_collapsed;
             }
-            ui.separator();
-            if ui.button("⛶").on_hover_text("Fit layout to view").clicked() {
-                self.focus_animation = None;
-                self.pan_drag.reset();
-                if self.view_mode == ViewMode::ThreeD {
-                    self.view3d_fitted = false;
-                } else {
-                    self.queue_fit_view();
-                }
-            }
-            let can_reload = self.pending_edit.is_none()
-                && self.draft.is_none()
-                && self.pending_reload.is_none();
-            if ui
-                .add_enabled(can_reload, egui::Button::new("↻"))
-                .on_hover_text("Reload geometry snapshot")
-                .clicked()
-            {
-                match self.reload_snapshot(ReloadCompletion::notify(
-                    "geometry snapshot reloaded",
-                    "failed to reload geometry",
-                )) {
-                    Ok(()) => {
-                        self.last_edit_result = Some("reloading geometry snapshot...".to_string());
-                    }
-                    Err(err) => {
-                        self.last_edit_result = Some(format!("failed to reload geometry: {err}"));
-                    }
-                }
-            }
-            let ruler_response = ui
-                .add_sized(
-                    egui::vec2(30.0, 26.0),
-                    egui::Button::new("").selected(self.ruler_tool.enabled),
-                )
-                .on_hover_text("Measure");
-            paint_ruler_tool_icon(ui.painter(), ruler_response.rect, ecos_text_primary());
-            if ruler_response.clicked() {
-                self.ruler_tool.toggle();
-                self.pan_drag.reset();
-            }
-            ui.separator();
-            let dbu_per_micron = self.db.snapshot().manifest().dbu_per_micron;
-            for unit in [CoordinateUnit::Dbu, CoordinateUnit::Micron] {
-                ui.add_enabled_ui(unit.is_available(dbu_per_micron), |ui| {
-                    ui.selectable_value(&mut self.coordinate_unit, unit, unit.label());
-                });
-            }
-            ui.separator();
-            if ui
-                .add_sized(
-                    egui::vec2(28.0, 26.0),
-                    egui::Button::new(
-                        egui::RichText::new("?")
-                            .strong()
-                            .size(13.0)
-                            .color(ecos_accent()),
-                    )
-                    .selected(self.shortcuts_overlay_visible),
-                )
-                .on_hover_text("Keyboard Shortcuts (?)")
-                .clicked()
-            {
-                self.shortcuts_overlay_visible = !self.shortcuts_overlay_visible;
-            }
-        });
-
-        if self.view_mode == ViewMode::TwoD {
-            self.ruler_tool.controls(ui);
-        }
-        if self.view_mode == ViewMode::ThreeD {
-            ui.add_space(3.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .small_button("Iso")
-                    .on_hover_text("Isometric camera (Key: 2 / I)")
-                    .clicked()
-                {
-                    self.camera_ctrl_3d.set_iso();
-                }
-                if ui
-                    .small_button("Top")
-                    .on_hover_text("Look down from +Z (Key: 1 / T)")
-                    .clicked()
-                {
-                    self.camera_ctrl_3d.set_top();
-                }
-                if ui
-                    .small_button("Front")
-                    .on_hover_text("Look across the stack (Key: 3)")
-                    .clicked()
-                {
-                    self.camera_ctrl_3d.set_front();
-                }
-                ui.separator();
-                if ui
-                    .selectable_label(self.show_3d_grid, "Grid")
-                    .on_hover_text("Toggle floor grid (Shift+G)")
-                    .clicked()
-                {
-                    self.show_3d_grid = !self.show_3d_grid;
-                }
-            });
-
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Shading:")
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-                let mut shading = self.shading_style_3d;
-                egui::ComboBox::from_id_salt("shading_style_combo")
-                    .selected_text(shading.label())
-                    .show_ui(ui, |ui| {
-                        for s in crate::canvas_gpu3d::ShadingStyle::ALL {
-                            ui.selectable_value(&mut shading, *s, s.label());
-                        }
-                    });
-                if shading != self.shading_style_3d {
-                    self.shading_style_3d = shading;
-                    ui.ctx().request_repaint();
-                }
-            });
-
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Lighting:")
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-                let mut lighting = self.lighting_preset_3d;
-                egui::ComboBox::from_id_salt("lighting_preset_combo")
-                    .selected_text(lighting.label())
-                    .show_ui(ui, |ui| {
-                        for l in chip_display::LightingPreset::ALL {
-                            ui.selectable_value(&mut lighting, *l, l.label());
-                        }
-                    });
-                if lighting != self.lighting_preset_3d {
-                    self.lighting_preset_3d = lighting;
-                    ui.ctx().request_repaint();
-                }
-            });
-
-            ui.add_space(2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new("Presets:").small().color(ecos_text_secondary()));
-                if ui.small_button("Engineering").on_hover_text("Foundry Palette + PBR Normal + Studio Lighting").clicked() {
-                    self.color_theme = chip_display::ColorTheme::Foundry;
-                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Normal;
-                    self.lighting_preset_3d = chip_display::LightingPreset::Studio;
-                    let visibility = self.layers.iter().map(|l| (l.layer_id, l.visible)).collect();
-                    self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
-                    self.view_tile_cache.clear();
-                    self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-                    ui.ctx().request_repaint();
-                }
-                if ui.small_button("EDA Classic").on_hover_text("Classic Rainbow + PBR Normal + Laboratory Neutral Light").clicked() {
-                    self.color_theme = chip_display::ColorTheme::Classic;
-                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Normal;
-                    self.lighting_preset_3d = chip_display::LightingPreset::Laboratory;
-                    let visibility = self.layers.iter().map(|l| (l.layer_id, l.visible)).collect();
-                    self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
-                    self.view_tile_cache.clear();
-                    self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-                    ui.ctx().request_repaint();
-                }
-                if ui.small_button("Die Shot").on_hover_text("DieShot Realistic Metals + Optical Thin-Film Iridescence + Studio Lighting").clicked() {
-                    self.color_theme = chip_display::ColorTheme::DieShot;
-                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Iridescent;
-                    self.lighting_preset_3d = chip_display::LightingPreset::Studio;
-                    let visibility = self.layers.iter().map(|l| (l.layer_id, l.visible)).collect();
-                    self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
-                    self.view_tile_cache.clear();
-                    self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-                    ui.ctx().request_repaint();
-                }
-                if ui.small_button("Diorama").on_hover_text("Playful Palette + Cartoon Cel-Shading + Softbox Lighting").clicked() {
-                    self.color_theme = chip_display::ColorTheme::Playful;
-                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Cartoon;
-                    self.lighting_preset_3d = chip_display::LightingPreset::Softbox;
-                    let visibility = self.layers.iter().map(|l| (l.layer_id, l.visible)).collect();
-                    self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
-                    self.view_tile_cache.clear();
-                    self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-                    ui.ctx().request_repaint();
-                }
-                if ui.small_button("Cyber").on_hover_text("Cyber Palette + Tech Wireframe + Blueprint Light").clicked() {
-                    self.color_theme = chip_display::ColorTheme::Cyber;
-                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Tech;
-                    self.lighting_preset_3d = chip_display::LightingPreset::Blueprint;
-                    let visibility = self.layers.iter().map(|l| (l.layer_id, l.visible)).collect();
-                    self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
-                    self.view_tile_cache.clear();
-                    self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-                    ui.ctx().request_repaint();
-                }
-            });
-
-            ui.add_space(2.0);
-            crate::controls3d::scale(ui, &mut self.camera_ctrl_3d.target.z_scale);
-            ui.add_space(2.0);
-            crate::controls3d::slice(ui, &mut self.slice_3d);
-        }
-    }
-
-    fn sidebar_physical_layers_section(&mut self, ui: &mut egui::Ui, max_height: f32) {
-        ui.horizontal(|ui| {
-            section_heading(ui, "PHYSICAL LAYERS");
+            ui.small(format!(
+                "{}/{}",
+                visible_layer_count(&self.layers),
+                self.layers.len()
+            ));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.checkbox(&mut self.hide_empty_layers, "Hide empty");
             });
         });
+        if self.layers_collapsed {
+            return;
+        }
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("Theme:")
-                    .small()
-                    .color(ecos_text_secondary()),
-            );
-            let mut theme = self.color_theme;
-            egui::ComboBox::from_id_salt("single_app_color_theme")
-                .selected_text(theme.label())
-                .show_ui(ui, |ui| {
-                    for t in [
-                        chip_display::ColorTheme::Foundry,
-                        chip_display::ColorTheme::Classic,
-                        chip_display::ColorTheme::Vivid,
-                        chip_display::ColorTheme::DieShot,
-                        chip_display::ColorTheme::Playful,
-                        chip_display::ColorTheme::Cyber,
-                    ] {
-                        ui.selectable_value(&mut theme, t, t.label());
-                    }
-                });
-            if theme != self.color_theme {
-                self.color_theme = theme;
-                let visibility = self
-                    .layers
-                    .iter()
-                    .map(|l| (l.layer_id, l.visible))
-                    .collect();
-                self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
-                self.view_tile_cache.clear();
-                self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut theme = self.color_theme;
+                egui::ComboBox::from_id_salt("single_app_color_theme")
+                    .width(80.0)
+                    .selected_text(theme.label())
+                    .show_ui(ui, |ui| {
+                        for t in chip_display::ColorTheme::ALL {
+                            ui.selectable_value(&mut theme, *t, t.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text("Layer color palette");
+                self.layer_panel.filter_ui(ui);
+                if theme != self.color_theme {
+                    self.apply_palette(theme);
+                }
+            })
         });
 
         ui.add_space(2.0);
@@ -1072,35 +763,40 @@ impl LoadedViewer {
             );
             return;
         }
-        self.physical_layer_rows(ui, max_height);
+        self.physical_layer_rows(ui);
     }
 
-    fn sidebar_drawing_data_section(&mut self, ui: &mut egui::Ui, max_height: f32) {
-        section_heading(ui, "DRAWING DATA");
+    fn sidebar_drawing_data_section(&mut self, ui: &mut egui::Ui) {
         let mut object_visibility_changed = false;
         ui.horizontal(|ui| {
-            if ui.small_button("All").clicked() {
-                self.object_visibility.set_all_visible(true);
-                object_visibility_changed = true;
+            if dock_heading(ui, "OBJECTS", self.objects_collapsed).clicked() {
+                self.objects_collapsed = !self.objects_collapsed;
             }
-            if ui.small_button("None").clicked() {
-                self.object_visibility.set_all_visible(false);
-                object_visibility_changed = true;
-            }
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} / {} shapes",
-                    self.visible_object_shape_count(),
-                    self.stats.shape_count
-                ))
-                .small()
-                .color(ecos_text_secondary()),
-            );
+            ui.small(format!(
+                "{}/{}",
+                self.visible_shape_count()
+                    .map(layers::compact_count)
+                    .unwrap_or_else(|| "…".into()),
+                layers::compact_count(self.stats.shape_count)
+            ));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for (label, visible) in [("None", false), ("All", true)] {
+                    if ui.small_button(label).clicked() {
+                        self.object_visibility.set_all_visible(visible);
+                        object_visibility_changed = true;
+                    }
+                }
+            });
         });
-        let scroll_height = (max_height - 48.0).max(72.0);
+        if self.objects_collapsed {
+            if object_visibility_changed {
+                self.apply_object_visibility();
+            }
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt("chip_viewer_drawing_data_scroll")
-            .max_height(scroll_height)
+            .max_height(ui.available_height())
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 object_visibility_changed |= self.sidebar_instances_tree(ui);
@@ -1132,47 +828,31 @@ impl LoadedViewer {
         }
     }
 
-    /// Tri-state "Instances" node with macro / standard-cell / filler
-    /// children; single click toggles every class, double click expands or
-    /// collapses the children. Returns true when any visibility flag changed.
     fn sidebar_instances_tree(&mut self, ui: &mut egui::Ui) -> bool {
-        use crate::instance_visibility::{InstanceClass, SidebarGroupAction, SidebarGroupChild};
-
-        let mut changed = false;
-        let children = [
-            (
-                "Macro",
-                InstanceClass::Macro.tooltip(),
-                self.drawing_category_shape_count(DrawingCategory::InstanceMacro),
-                self.object_visibility.instances.macro_,
-            ),
-            (
-                "Halo",
-                DrawingCategory::Halo.tooltip(),
-                self.drawing_category_shape_count(DrawingCategory::Halo),
-                self.object_visibility.halo,
-            ),
-            (
-                "StdCell",
-                InstanceClass::StdCell.tooltip(),
-                self.drawing_category_shape_count(DrawingCategory::InstanceStdCell),
-                self.object_visibility.instances.stdcell,
-            ),
-            (
-                "Filler",
-                InstanceClass::Filler.tooltip(),
-                self.drawing_category_shape_count(DrawingCategory::InstanceFiller),
-                self.object_visibility.instances.filler,
-            ),
-        ]
-        .into_iter()
-        .map(|(label, tooltip, count, visible)| SidebarGroupChild {
-            label,
-            tooltip,
-            count,
-            visible,
-        })
-        .collect::<Vec<_>>();
+        use crate::instance_visibility::{SidebarGroupAction, SidebarGroupChild};
+        use DrawingCategory::*;
+        let categories = [
+            InstanceMacro,
+            InstanceIo,
+            Halo,
+            InstanceClock,
+            InstanceBuffer,
+            InstanceSequential,
+            InstanceLogic,
+            InstanceTapTie,
+            InstanceDecap,
+            InstanceFiller,
+        ];
+        let children = categories.map(|category| SidebarGroupChild {
+            label: category.label(),
+            tooltip: category.tooltip(),
+            count: self.drawing_category_shape_count(category),
+            visible: self.object_visibility.is_category_visible(category),
+            swatch: Some(category.instance_class().map_or(
+                egui::Color32::from_rgb(255, 140, 0),
+                crate::cell_style::CellKind::swatch_color,
+            )),
+        });
         if let Some(action) = crate::instance_visibility::sidebar_tristate_tree(
             ui,
             "drawing_data_instances_tree",
@@ -1182,25 +862,18 @@ impl LoadedViewer {
         ) {
             match action {
                 SidebarGroupAction::SetAll(visible) => {
-                    self.object_visibility.instances.set_all(visible);
-                    self.object_visibility.halo = visible;
+                    for category in categories {
+                        self.object_visibility
+                            .set_category_visible(category, visible);
+                    }
                 }
-                SidebarGroupAction::SetChild { index, visible } => match index {
-                    0 => self.object_visibility.instances.set_visible(InstanceClass::Macro, visible),
-                    1 => self.object_visibility.halo = visible,
-                    2 => self
-                        .object_visibility
-                        .instances
-                        .set_visible(InstanceClass::StdCell, visible),
-                    _ => self
-                        .object_visibility
-                        .instances
-                        .set_visible(InstanceClass::Filler, visible),
-                },
+                SidebarGroupAction::SetChild { index, visible } => self
+                    .object_visibility
+                    .set_category_visible(categories[index], visible),
             }
-            changed = true;
+            return true;
         }
-        changed
+        false
     }
 
     /// Tri-state "Nets" node with signal, clock, and other children.
@@ -1227,6 +900,7 @@ impl LoadedViewer {
         ]
         .into_iter()
         .map(|(category, label, visible)| SidebarGroupChild {
+            swatch: None,
             label,
             tooltip: category.tooltip(),
             count: self.drawing_category_shape_count(category),
@@ -1278,6 +952,7 @@ impl LoadedViewer {
         ]
         .into_iter()
         .map(|(category, label, visible)| SidebarGroupChild {
+            swatch: None,
             label,
             tooltip: category.tooltip(),
             count: self.drawing_category_shape_count(category),
@@ -1309,102 +984,58 @@ impl LoadedViewer {
         changed
     }
 
-    fn sidebar_interaction_section(&mut self, ui: &mut egui::Ui, max_height: f32) {
-        self.handle_search_shortcut(ui);
-        section_heading(ui, "QUERY");
-        self.query_input_ui(ui, (max_height - 52.0).clamp(90.0, 150.0));
-        if self.query_input_mode == QueryInputMode::Search {
-            self.query_matches_ui(ui);
+    fn query_panel(&mut self, ui: &mut egui::Ui) {
+        if self.layout_diff.active() || self.layout_diff.is_loading() {
+            self.diff_section(ui);
+            ui.separator();
+        } else {
+            egui::TopBottomPanel::bottom("query_layout_diff")
+                .frame(egui::Frame::NONE)
+                .default_height(24.0)
+                .show_inside(ui, |ui| self.diff_section(ui));
         }
-        if self.edit_enabled {
-            if self.edit_command_dir.is_none() || self.edit_result_dir.is_none() {
-                ui.colored_label(ecos_warning(), "edit channel is not configured");
-            } else if let Some(pending) = &self.pending_session_action {
-                ui.label(
-                    egui::RichText::new(format!("{} pending", pending.action.label()))
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            } else if let Some(result) = &self.last_edit_result {
-                ui.label(
-                    egui::RichText::new(result)
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            } else if self.session_dirty {
-                ui.label(
-                    egui::RichText::new("Unsaved changes")
-                        .small()
-                        .color(ecos_warning()),
-                );
+        ui.horizontal(|ui| {
+            self.query_mode_picker(ui);
+            if self.query_send_button(ui).clicked() {
+                self.submit_query();
+            }
+        });
+        match self.query_input_mode {
+            QueryInputMode::Search => self.search_input_ui(ui, 24.0),
+            QueryInputMode::ShapeId => {
+                self.shape_id_input_ui(ui, 24.0);
+                return;
             }
         }
-    }
-
-    fn query_input_ui(&mut self, ui: &mut egui::Ui, height: f32) {
-        const QUERY_FRAME_VERTICAL_MARGIN: f32 = 24.0;
-        let content_height = (height - QUERY_FRAME_VERTICAL_MARGIN).max(88.0);
-        egui::Frame::NONE
-            .fill(ecos_canvas())
-            .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
-            .corner_radius(14)
-            .inner_margin(egui::Margin::same(12))
-            .show(ui, |ui| {
-                ui.set_min_height(content_height);
-                ui.set_max_height(content_height);
-                ui.vertical(|ui| {
-                    let input_height = (content_height - 46.0).max(42.0);
-                    match self.query_input_mode {
-                        QueryInputMode::Search => self.search_input_ui(ui, input_height),
-                        QueryInputMode::ShapeId => self.shape_id_input_ui(ui, input_height),
+        if self.last_query_status.is_some()
+            || self.search_worker.is_pending()
+            || !self.search_text.is_empty()
+        {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(status) = &self.last_query_status {
+                    ui.small(status);
+                } else if self.search_worker.is_pending() {
+                    ui.small("Searching…");
+                } else if !self.search_text.is_empty() {
+                    ui.small(format!(
+                        "{}{} matches",
+                        self.search_highlighted.len(),
+                        if self.search_truncated { "+" } else { "" }
+                    ));
+                }
+                if !self.search_text.is_empty() {
+                    if ui.small_button("Locate").clicked() {
+                        self.focus_search_highlights();
                     }
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                        ui.horizontal(|ui| {
-                            if self.query_input_mode == QueryInputMode::Search {
-                                if let Some(status) = &self.last_query_status {
-                                    ui.label(
-                                        egui::RichText::new(status).small().color(ecos_warning()),
-                                    );
-                                } else if self.search_worker.is_pending() {
-                                    ui.label(
-                                        egui::RichText::new("Searching…")
-                                            .small()
-                                            .color(ecos_text_secondary()),
-                                    );
-                                } else if !self.search_text.trim().is_empty() {
-                                    let count = self.search_highlighted.len();
-                                    let (label, color) = if self.search_truncated {
-                                        (format!("{count}+ matches"), ecos_warning())
-                                    } else {
-                                        (format!("{count} matches"), ecos_text_secondary())
-                                    };
-                                    ui.label(egui::RichText::new(label).small().color(color));
-                                    if ui.small_button("Locate").clicked() {
-                                        self.focus_search_highlights();
-                                    }
-                                }
-                                if !self.search_text.is_empty()
-                                    && ui.small_button("Clear").clicked()
-                                {
-                                    self.search_text.clear();
-                                    self.schedule_search();
-                                }
-                            }
-                            self.query_mode_picker(ui);
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if self.query_send_button(ui).clicked() {
-                                        self.submit_query();
-                                    }
-                                },
-                            );
-                        });
-                    });
-                });
+                    if ui.small_button("Clear").clicked() {
+                        self.search_text.clear();
+                        self.schedule_search();
+                    }
+                }
             });
+        }
+        self.query_matches_ui(ui);
     }
-
     fn query_mode_picker(&mut self, ui: &mut egui::Ui) {
         egui::ComboBox::from_id_salt("chip_viewer_query_input_mode")
             .selected_text(match self.query_input_mode {
@@ -1468,10 +1099,8 @@ impl LoadedViewer {
     fn search_input_ui(&mut self, ui: &mut egui::Ui, input_height: f32) {
         let response = ui.add_sized(
             egui::vec2(ui.available_width(), input_height),
-            egui::TextEdit::multiline(&mut self.search_text)
-                .hint_text("Name, net, instance, pin, bus, or group")
-                .desired_rows(2)
-                .frame(false),
+            egui::TextEdit::singleline(&mut self.search_text)
+                .hint_text("Name, net, instance, pin, bus, or group"),
         );
         if std::mem::take(&mut self.focus_query_input) {
             response.request_focus();
@@ -1490,10 +1119,7 @@ impl LoadedViewer {
     fn shape_id_input_ui(&mut self, ui: &mut egui::Ui, input_height: f32) {
         let response = ui.add_sized(
             egui::vec2(ui.available_width(), input_height),
-            egui::TextEdit::multiline(&mut self.shape_id_text)
-                .hint_text("Input shape id")
-                .desired_rows(2)
-                .frame(false),
+            egui::TextEdit::singleline(&mut self.shape_id_text).hint_text("Input shape id"),
         );
         if response.changed() {
             self.shape_id_text = single_line_query_text(&self.shape_id_text);
@@ -1525,6 +1151,15 @@ impl LoadedViewer {
         let owner_name = owner.and_then(|owner| self.db.owner_name(owner));
         let owner_local_name = owner.and_then(|owner| self.db.owner_local_name(owner));
         self.selection_coordinates(ui, shape);
+        if let Some(owner) = owner.filter(|owner| owner.owner_type == OwnerType::InstanceBBox as u8)
+        {
+            let kind =
+                crate::cell_style::classify_db_instance(&self.db, owner, Some(&self.clock_drivers));
+            ui.horizontal(|ui| {
+                crate::instance_visibility::color_swatch(ui, kind.swatch_color());
+                info_panel_label(ui, format!("Cell Type: {}", kind.label()));
+            });
+        }
         for line in selection_detail_lines(shape, owner, owner_name, owner_local_name) {
             info_panel_label(ui, line);
         }
@@ -1650,6 +1285,7 @@ impl LoadedViewer {
     }
 
     pub(super) fn canvas(&mut self, ui: &mut egui::Ui) {
+        self.cursor_readout.clear();
         let canvas_start = Instant::now();
         let mut query_duration = Duration::ZERO;
         let mut filter_duration = Duration::ZERO;
@@ -2256,6 +1892,7 @@ impl LoadedViewer {
                         .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
 
                     let callback = crate::canvas_gpu::CanvasGpuCallback {
+                        tile_bbox: Some(tile_bbox),
                         uniform,
                         instances: std::sync::Arc::clone(&tile_instances.instances),
                         buffer_key,
@@ -2772,9 +2409,8 @@ impl LoadedViewer {
         }
 
         if let Some(point) = hover_world_point {
-            self.status_line_buffer.clear();
             hover_status_line_into(
-                &mut self.status_line_buffer,
+                &mut self.cursor_readout,
                 point,
                 self.coordinate_unit,
                 self.db.snapshot().manifest().dbu_per_micron,
@@ -2785,7 +2421,7 @@ impl LoadedViewer {
                     if let Some((row, col)) = heatmap.data.cell_at_world_point(point) {
                         if let Some(val) = heatmap.data.value(row, col) {
                             let _ = std::fmt::Write::write_fmt(
-                                &mut self.status_line_buffer,
+                                &mut self.cursor_readout,
                                 format_args!(
                                     " | Heatmap: {} (Row {row}, Col {col})",
                                     format_map_value(val)
@@ -2795,13 +2431,6 @@ impl LoadedViewer {
                     }
                 }
             }
-            painter.text(
-                canvas.left_top() + egui::vec2(10.0, if self.show_debug_hud { 28.0 } else { 10.0 }),
-                egui::Align2::LEFT_TOP,
-                self.status_line_buffer.as_str(),
-                egui::FontId::monospace(12.0),
-                ecos_text_secondary(),
-            );
         }
         paint_coordinate_rulers(
             &ruler_painter,
@@ -2813,7 +2442,7 @@ impl LoadedViewer {
             self.coordinate_unit,
             self.db.snapshot().manifest().dbu_per_micron,
         );
-        self.canvas_info_overlay(ui, canvas);
+
         self.drc_detail_overlay(ui, canvas);
         self.antenna_detail_overlay(ui, canvas);
         self.map_heatmap_overlay(ui, canvas);
@@ -3038,63 +2667,6 @@ impl LoadedViewer {
         }
     }
 
-    fn canvas_info_overlay(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
-        let Some(panel) = self.sidebar_info_panel else {
-            return;
-        };
-
-        let ctx = ui.ctx().clone();
-        let popup_width = (canvas.width() * 0.32)
-            .clamp(320.0, 430.0)
-            .min((canvas.width() - 24.0).max(180.0));
-        let popup_height = (canvas.height() * 0.34)
-            .clamp(220.0, 310.0)
-            .min((canvas.height() - 24.0).max(160.0));
-        let popup_y = if self.analysis_tab == AnalysisTab::Map && self.active_heatmap.is_some() {
-            canvas.top() + 12.0
-        } else {
-            (canvas.bottom() - popup_height - 12.0).max(canvas.top() + 12.0)
-        };
-        let popup_pos = egui::pos2(
-            (canvas.right() - popup_width - 12.0).max(canvas.left() + 12.0),
-            popup_y,
-        );
-
-        egui::Area::new(egui::Id::new("chip_viewer_canvas_info_popup"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(popup_pos)
-            .show(&ctx, |ui| {
-                ui.set_width(popup_width);
-                egui::Frame::NONE
-                    .fill(ecos_panel())
-                    .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
-                    .corner_radius(12)
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.set_min_size(egui::vec2(popup_width - 20.0, popup_height - 20.0));
-                        ui.horizontal(|ui| {
-                            section_heading(ui, panel.label());
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.small_button("×").on_hover_text("Hide panel").clicked() {
-                                        self.sidebar_info_panel = None;
-                                    }
-                                },
-                            );
-                        });
-                        egui::ScrollArea::vertical()
-                            .id_salt("chip_viewer_canvas_info_popup_scroll")
-                            .max_height(popup_height - 56.0)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| match panel {
-                                SidebarInfoPanel::Selection => self.selection_panel(ui),
-                                SidebarInfoPanel::Diagnostics => self.diagnostics_panel(ui),
-                            });
-                    });
-            });
-    }
-
     fn canvas_3d(
         &mut self,
         ui: &mut egui::Ui,
@@ -3288,7 +2860,10 @@ impl LoadedViewer {
         };
 
         // Overview slabs replace shapes once the camera is far enough out.
-        let overview_lod = (self.db.view_tile_count() > 0
+        let overview_lod = (self.object_visibility.allows_view_tiles()
+            && self.selected.is_none()
+            && self.highlighted.is_empty()
+            && self.db.view_tile_count() > 0
             && crate::canvas_gpu3d::use_overview_slabs(current_camera, world))
         .then(|| crate::canvas_gpu3d::overview_lod_level(current_camera, world));
         let pixels_per_point = ui.ctx().pixels_per_point();
@@ -3367,8 +2942,8 @@ impl LoadedViewer {
             painter.text(
                 canvas.left_top() + egui::vec2(10.0, 10.0),
                 egui::Align2::LEFT_TOP,
-                self.status_line_buffer.as_str(),
-                egui::FontId::proportional(13.0),
+                &self.status_line_buffer,
+                egui::FontId::monospace(12.0),
                 ecos_text_secondary(),
             );
         }
@@ -3380,21 +2955,12 @@ impl LoadedViewer {
             .filter(|_| pointer_over_layout)
         {
             if let Some(point) = self.hover_world_point_3d(pos, canvas) {
-                self.status_line_buffer.clear();
                 hover_status_line_into(
-                    &mut self.status_line_buffer,
+                    &mut self.cursor_readout,
                     point,
                     self.coordinate_unit,
                     self.db.snapshot().manifest().dbu_per_micron,
                     None,
-                );
-                painter.text(
-                    canvas.left_top()
-                        + egui::vec2(10.0, if self.show_debug_hud { 28.0 } else { 10.0 }),
-                    egui::Align2::LEFT_TOP,
-                    self.status_line_buffer.as_str(),
-                    egui::FontId::monospace(12.0),
-                    ecos_text_secondary(),
                 );
             }
         }
@@ -3418,7 +2984,6 @@ impl LoadedViewer {
             );
         }
 
-        self.canvas_info_overlay(ui, canvas);
         self.drc_detail_overlay(ui, canvas);
         self.antenna_detail_overlay(ui, canvas);
         self.map_heatmap_overlay(ui, canvas);
@@ -3834,14 +3399,15 @@ impl LoadedViewer {
         }
     }
 
-    pub(super) fn handle_search_shortcut(&mut self, ui: &egui::Ui) {
+    pub(super) fn handle_search_shortcut(&mut self, ui: &egui::Ui, panels: &mut SidePanels) {
         let allow_slash = !ui.ctx().wants_keyboard_input();
         if ui.input_mut(|input| {
             input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)
                 || input.consume_key(egui::Modifiers::CTRL, egui::Key::F)
                 || (allow_slash && input.consume_key(egui::Modifiers::NONE, egui::Key::Slash))
         }) {
-            self.sidebar_info_panel = None;
+            panels.left_collapsed = false;
+            self.left_dock_tab = Some(LeftDockTab::Query);
             self.query_input_mode = QueryInputMode::Search;
             self.focus_query_input = true;
         }
@@ -3875,6 +3441,7 @@ impl LoadedViewer {
                     .map(|layer| (layer.layer_id, layer.visible))
                     .collect(),
                 objects: self.object_visibility,
+                solo: self.layer_panel.solo.take(),
             });
             self.view_mode = ViewMode::ThreeD;
             self.pan_drag.reset();
@@ -3898,6 +3465,7 @@ impl LoadedViewer {
                         .copied()
                         .unwrap_or(false);
                 }
+                self.layer_panel.solo = visibility.solo;
                 self.object_visibility = visibility.objects;
                 self.apply_object_visibility();
             }
@@ -4616,10 +4184,7 @@ impl LoadedViewer {
         let staged_fill = egui::Color32::from_rgba_unmultiplied(96, 140, 210, 70);
         let staged_selected_fill = egui::Color32::from_rgba_unmultiplied(96, 160, 230, 120);
         if let Some(blob) = &staging.stdcell_blob {
-            let stdcell_visible = self
-                .object_visibility
-                .instances
-                .is_visible(crate::instance_visibility::InstanceClass::StdCell);
+            let stdcell_visible = self.object_visibility.instances.any_standard_visible();
             let screen = world_to_screen_rect(blob.rect, world, canvas, self.zoom, self.pan);
             if stdcell_visible && screen.is_positive() && screen.intersects(canvas) {
                 crate::macro_staging::paint_stdcell_blob(painter, blob, screen);
@@ -5089,7 +4654,7 @@ impl LoadedViewer {
                                 ("B", "Bookmarks (2D)"),
                                 ("[ / ]", "View history back / forward (2D)"),
                                 ("Alt+← / Alt+→", "View history back / forward (2D)"),
-                                ("Alt+[ / Alt+]", "Toggle analysis / layers panel"),
+                                ("Alt+[ / Alt+]", "Toggle Explorer / Layers & Objects"),
                                 ("Z", "Focus selected object"),
                                 ("Q", "Switch 2D / 3D"),
                                 ("Wheel", "Zoom / dolly"),
@@ -5213,10 +4778,10 @@ impl LoadedViewer {
 
     pub(super) fn replace_db(&mut self, prepared: PreparedViewer) {
         let PreparedViewer {
+            special_paths,
             db,
             stats,
             grid_bounds,
-            drawing_category_counts: _,
             step_view: _,
             snapshot_signature,
             layer_catalog,
@@ -5235,8 +4800,15 @@ impl LoadedViewer {
         self.spatial_index_prewarm_started = false;
         let index_db = Arc::clone(&db);
         thread::spawn(move || index_db.prewarm_render_indexes());
-        start_drawing_category_data(Arc::clone(&db), Arc::clone(&counts), Arc::clone(&guides));
+        self.special_paths = special_paths;
+        start_drawing_category_data(
+            Arc::clone(&db),
+            Arc::clone(&self.special_paths),
+            Arc::clone(&counts),
+            Arc::clone(&guides),
+        );
         self.layers = layer_ui_states_from_summaries(layer_catalog, &visibility, self.color_theme);
+        self.layer_panel.sync_solo(&self.layers);
         self.gpu_3d_worker.reset();
         if self.db.snapshot().manifest().path != db.snapshot().manifest().path {
             self.pending_focus = None;
@@ -5248,6 +4820,7 @@ impl LoadedViewer {
             self.map_item_error = None;
             self.reset_report_selections_for_manifest();
         }
+        self.clock_drivers = db_clock_drivers(&db);
         self.db = db;
         self.snapshot_epoch += 1;
         self.invalidate_diff_snapshot();
@@ -5262,7 +4835,8 @@ impl LoadedViewer {
             self.analysis_tab = self.default_analysis_tab();
             self.analysis_tab_user_selected = false;
         }
-        self.gpu_tile_worker = GpuTileWorker::new(std::sync::Arc::clone(&self.db));
+        self.gpu_tile_worker =
+            GpuTileWorker::new(Arc::clone(&self.db), Arc::clone(&self.special_paths));
         let guide_db = std::sync::Arc::clone(&self.db);
         if let Err(err) = thread::Builder::new()
             .name("chip-viewer-net-guides".to_string())
@@ -5392,17 +4966,34 @@ impl LoadedViewer {
     fn drawing_category_shape_count(&self, category: DrawingCategory) -> usize {
         self.drawing_category_counts
             .get()
-            .and_then(|counts| counts.get(&category))
+            .and_then(|counts| counts.objects.get(&category))
             .copied()
             .unwrap_or(0)
     }
 
-    fn visible_object_shape_count(&self) -> usize {
-        DrawingCategory::ALL
-            .into_iter()
-            .filter(|category| self.object_visibility.is_category_visible(*category))
-            .map(|category| self.drawing_category_shape_count(category))
-            .sum()
+    fn visible_shape_count(&self) -> Option<usize> {
+        let counts = self.drawing_category_counts.get()?;
+        let count_layer = |layer| {
+            counts
+                .shapes
+                .get(&layer)
+                .into_iter()
+                .flatten()
+                .filter(|(category, _)| {
+                    category.is_none_or(|c| self.object_visibility.is_category_visible(c))
+                })
+                .map(|(_, count)| count)
+                .sum::<usize>()
+        };
+        Some(
+            count_layer(None)
+                + self
+                    .layers
+                    .iter()
+                    .filter(|l| l.visible)
+                    .map(|l| count_layer(Some(l.layer_id)))
+                    .sum::<usize>(),
+        )
     }
 
     fn queue_selected_pin_label(&mut self, world: Rect32, canvas: egui::Rect) {
@@ -5458,7 +5049,14 @@ impl LoadedViewer {
         let owner_visible = self
             .db
             .owner_for_shape(shape)
-            .and_then(|owner| drawing_category_for_owner(&self.db, owner))
+            .and_then(|owner| {
+                drawing_category_for_owner_with_context(
+                    &self.db,
+                    owner,
+                    Some(&self.clock_drivers),
+                    &self.special_paths,
+                )
+            })
             .is_none_or(|category| self.object_visibility.is_category_visible(category));
         layer_visible && owner_visible
     }
@@ -5541,6 +5139,10 @@ impl LoadedViewer {
             return false;
         }
         self.zoom > 1.25
+            || self
+                .db
+                .owner_for_shape(shape)
+                .is_some_and(|owner| self.special_paths.contains_detail(owner))
             || owner_type
                 .map(|owner_type| !is_context_owner_type(owner_type as u8))
                 .unwrap_or(true)

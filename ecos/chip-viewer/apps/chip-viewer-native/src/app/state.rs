@@ -106,27 +106,38 @@ struct LoadingViewer {
 }
 
 struct PreparedViewer {
+    special_paths: Arc<SpecialInstancePaths>,
     step_view: Option<step_view::StepView>,
     db: std::sync::Arc<ChipViewDb>,
     stats: SnapshotStats,
     grid_bounds: Option<Rect32>,
-    drawing_category_counts: BTreeMap<DrawingCategory, usize>,
     snapshot_signature: SnapshotFileSignature,
     layer_catalog: Vec<LayerSummary>,
 }
 
-type DrawingCategoryCounts = Arc<OnceLock<BTreeMap<DrawingCategory, usize>>>;
+#[derive(Default)]
+struct DrawingCounts {
+    objects: BTreeMap<DrawingCategory, usize>,
+    // Physical visibility applies only to layer-bound geometry. Object counts also include guides.
+    shapes: BTreeMap<Option<LayerId>, BTreeMap<Option<DrawingCategory>, usize>>,
+}
+type DrawingCategoryCounts = Arc<OnceLock<DrawingCounts>>;
 type UnroutedGuides = Arc<OnceLock<Vec<UnroutedNetGuide>>>;
 
 fn start_drawing_category_data(
     db: Arc<ChipViewDb>,
+    special_paths: Arc<SpecialInstancePaths>,
     counts: DrawingCategoryCounts,
     guides: UnroutedGuides,
 ) {
     thread::spawn(move || {
         let prepared_guides = db.unrouted_net_guides().to_vec();
         let _ = guides.set(prepared_guides.clone());
-        let _ = counts.set(drawing_category_counts(&db, &prepared_guides));
+        let _ = counts.set(drawing_category_counts(
+            &db,
+            &prepared_guides,
+            special_paths,
+        ));
     });
 }
 
@@ -135,15 +146,14 @@ impl From<ChipViewDb> for PreparedViewer {
         // Stats are cached; category counts and guides prepare off the UI thread.
         let stats = db.stats();
         let grid_bounds = stats.die_bbox.or(stats.bbox);
-        let drawing_category_counts = BTreeMap::new();
         let snapshot_signature = snapshot_signature_for_db(&db);
         let layer_catalog = db.layer_catalog();
         Self {
+            special_paths: Arc::new(SpecialInstancePaths::from_db(&db)),
             db: std::sync::Arc::new(db),
             step_view: None,
             stats,
             grid_bounds,
-            drawing_category_counts,
             snapshot_signature,
             layer_catalog,
         }
@@ -151,6 +161,8 @@ impl From<ChipViewDb> for PreparedViewer {
 }
 
 struct LoadedViewer {
+    special_paths: Arc<SpecialInstancePaths>,
+    clock_drivers: Arc<std::collections::HashSet<String>>,
     snapshot_epoch: u64,
     layout_diff: viewer::layout_diff::LayoutDiff,
     explicit_timing_feature: Option<(PathBuf, timing::TimingSource)>,
@@ -263,7 +275,11 @@ struct LoadedViewer {
     layer_stack: LayerStack,
     view3d_fitted: bool,
     view3d_bootstrapped: bool,
-    sidebar_info_panel: Option<SidebarInfoPanel>,
+    left_dock_tab: Option<LeftDockTab>,
+    open_diagnostics: bool,
+    layers_collapsed: bool,
+    objects_collapsed: bool,
+    cursor_readout: String,
     geometry_epoch: u64,
     visibility_rules_cache: VisibilityRulesCache,
     pub gpu_canvas: Option<crate::canvas_gpu::GpuCanvasState>,
@@ -279,6 +295,7 @@ struct LoadedViewer {
 }
 
 struct Visibility2d {
+    solo: Option<viewer::Solo>,
     layers: BTreeMap<LayerId, bool>,
     objects: ObjectVisibility,
 }
@@ -318,14 +335,6 @@ struct LayerUiState {
     lef58_rule_count: u32,
     visible: bool,
     style: LayerStyle,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct SidebarSectionHeights {
-    view: f32,
-    interaction: f32,
-    physical_layers: f32,
-    drawing_data: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,8 +390,9 @@ fn build_heatmap_instances(
         instances.push(crate::canvas_gpu::GpuShapeInstance {
             rect_dbu: [rect.lx, rect.ly, rect.hx, rect.hy],
             fill_rgba: crate::canvas_gpu::pack_rgba_u32(color.to_array()),
-            frame_rgba: 0,               // no outline
-            pattern_bits: 1 | (u32::from(crate::canvas_gpu::UNMASKED_LAYER_SLOT) << 24)
+            frame_rgba: 0, // no outline
+            pattern_bits: 1
+                | (u32::from(crate::canvas_gpu::UNMASKED_LAYER_SLOT) << 24)
                 | (u32::from(crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY) << 18),
             line_width_px: 0.0,
         });
@@ -400,7 +410,12 @@ impl ActiveHeatmap {
 
     fn instances(&self) -> &std::sync::Arc<Vec<crate::canvas_gpu::GpuShapeInstance>> {
         self.instances.get_or_init(|| {
-            build_heatmap_instances(&self.data, self.colormap_mode, self.threshold, self.invert_threshold)
+            build_heatmap_instances(
+                &self.data,
+                self.colormap_mode,
+                self.threshold,
+                self.invert_threshold,
+            )
         })
     }
 
@@ -674,9 +689,11 @@ enum QueryInputMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SidebarInfoPanel {
-    Selection,
-    Diagnostics,
+enum LeftDockTab {
+    Macros,
+    Analysis,
+    Query,
+    Inspect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -712,72 +729,6 @@ struct ObjectVisibility {
     explicitly_hidden_categories: u32,
 }
 
-impl ObjectVisibility {
-    pub fn bits(&self) -> u32 {
-        let mut b = 0;
-        // Bit 0 mirrors "any instance class visible" so tile-cache keys keep
-        // their coarse instance granularity; bits 14..16 hold the classes.
-        if self.instances.any_visible() {
-            b |= 1 << 0;
-        }
-        if self.instances.macro_ {
-            b |= 1 << 14;
-        }
-        if self.instances.stdcell {
-            b |= 1 << 15;
-        }
-        if self.instances.filler {
-            b |= 1 << 16;
-        }
-        if self.net_signal {
-            b |= 1 << 1;
-        }
-        if self.net_clock {
-            b |= 1 << 2;
-        }
-        if self.net_other {
-            b |= 1 << 3;
-        }
-        if self.pdn_power {
-            b |= 1 << 4;
-        }
-        if self.pdn_ground {
-            b |= 1 << 17;
-        }
-        if self.vias {
-            b |= 1 << 5;
-        }
-        if self.io_pin {
-            b |= 1 << 6;
-        }
-        if self.placement {
-            b |= 1 << 7;
-        }
-        if self.tracks {
-            b |= 1 << 8;
-        }
-        if self.gcells {
-            b |= 1 << 9;
-        }
-        if self.obstructions {
-            b |= 1 << 10;
-        }
-        if self.boundaries {
-            b |= 1 << 11;
-        }
-        if self.fill {
-            b |= 1 << 12;
-        }
-        if self.regions {
-            b |= 1 << 13;
-        }
-        if self.halo {
-            b |= 1 << 18;
-        }
-        b
-    }
-}
-
 impl Default for ObjectVisibility {
     fn default() -> Self {
         Self {
@@ -806,7 +757,13 @@ impl Default for ObjectVisibility {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum DrawingCategory {
     InstanceMacro,
-    InstanceStdCell,
+    InstanceIo,
+    InstanceClock,
+    InstanceBuffer,
+    InstanceSequential,
+    InstanceLogic,
+    InstanceTapTie,
+    InstanceDecap,
     InstanceFiller,
     Halo,
     NetSignal,
@@ -841,9 +798,15 @@ impl DrawingCategory {
         Self::Regions,
     ];
 
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 24] = [
         Self::InstanceMacro,
-        Self::InstanceStdCell,
+        Self::InstanceIo,
+        Self::InstanceClock,
+        Self::InstanceBuffer,
+        Self::InstanceSequential,
+        Self::InstanceLogic,
+        Self::InstanceTapTie,
+        Self::InstanceDecap,
         Self::InstanceFiller,
         Self::Halo,
         Self::NetSignal,
@@ -865,7 +828,13 @@ impl DrawingCategory {
     fn instance_class(self) -> Option<crate::instance_visibility::InstanceClass> {
         match self {
             Self::InstanceMacro => Some(crate::instance_visibility::InstanceClass::Macro),
-            Self::InstanceStdCell => Some(crate::instance_visibility::InstanceClass::StdCell),
+            Self::InstanceIo => Some(crate::cell_style::CellKind::IoCell),
+            Self::InstanceClock => Some(crate::cell_style::CellKind::Clock),
+            Self::InstanceBuffer => Some(crate::cell_style::CellKind::Buffer),
+            Self::InstanceSequential => Some(crate::cell_style::CellKind::Sequential),
+            Self::InstanceLogic => Some(crate::cell_style::CellKind::Logic),
+            Self::InstanceTapTie => Some(crate::cell_style::CellKind::TapTie),
+            Self::InstanceDecap => Some(crate::cell_style::CellKind::Decap),
             Self::InstanceFiller => Some(crate::instance_visibility::InstanceClass::Filler),
             _ => None,
         }
@@ -873,9 +842,6 @@ impl DrawingCategory {
 
     fn label(self) -> &'static str {
         match self {
-            Self::InstanceMacro => "Macro",
-            Self::InstanceStdCell => "StdCell",
-            Self::InstanceFiller => "Filler",
             Self::Halo => "Halo",
             Self::NetSignal => "Signal Nets",
             Self::NetClock => "Clock Nets",
@@ -891,14 +857,15 @@ impl DrawingCategory {
             Self::Boundaries => "Die / Core",
             Self::Fill => "Fill",
             Self::Regions => "Regions / Slots",
+            category => category.instance_class().unwrap().label(),
         }
     }
 
     fn tooltip(self) -> &'static str {
+        if let Some(kind) = self.instance_class() {
+            return kind.tooltip();
+        }
         match self {
-            Self::InstanceMacro | Self::InstanceStdCell | Self::InstanceFiller => {
-                "Toggle this instance class in the layout canvas."
-            }
             Self::Halo => "Instance halo keep-out rectangles.",
             Self::NetSignal => "Regular signal net wire segments.",
             Self::NetClock => "Clock net wire segments from DEF net connect type.",
@@ -916,9 +883,15 @@ impl DrawingCategory {
 
     fn includes_owner_type(self, owner_type: OwnerType) -> bool {
         match self {
-            Self::InstanceMacro | Self::InstanceStdCell | Self::InstanceFiller => {
-                owner_type == OwnerType::InstanceBBox
-            }
+            Self::InstanceMacro
+            | Self::InstanceIo
+            | Self::InstanceClock
+            | Self::InstanceBuffer
+            | Self::InstanceSequential
+            | Self::InstanceLogic
+            | Self::InstanceTapTie
+            | Self::InstanceDecap
+            | Self::InstanceFiller => owner_type == OwnerType::InstanceBBox,
             Self::Halo => owner_type == OwnerType::InstanceHalo,
             Self::NetSignal | Self::NetClock | Self::NetOther => {
                 owner_type == OwnerType::NetWireSegment
@@ -1041,19 +1014,33 @@ impl ObjectVisibility {
     }
 }
 
-fn drawing_shape_category_counts(db: &ChipViewDb) -> BTreeMap<DrawingCategory, usize> {
-    let mut counts = [0usize; DrawingCategory::ALL.len()];
+fn drawing_shape_category_counts(
+    db: &ChipViewDb,
+    special_paths: Arc<SpecialInstancePaths>,
+) -> DrawingCounts {
+    let mut counts = DrawingCounts::default();
+    let mut cache = OwnerCategoryCache::new(db_clock_drivers(db), special_paths);
     for shape in db.snapshot().shapes() {
-        if let Some(category) = drawing_category_for_shape(db, shape) {
-            counts[category as usize] += 1;
+        if shape.state != chipgeom_format::ShapeState::Alive as u8 {
+            continue;
+        }
+        let owner = db.owner_for_shape(shape);
+        let owner_type = owner.and_then(|o| OwnerType::from_raw(o.owner_type));
+        let category = owner.and_then(|o| cache.get(0, db, o));
+        let layer = shape_uses_layer_visibility(shape, owner_type).then_some(shape.layer_id);
+        *counts
+            .shapes
+            .entry(layer)
+            .or_default()
+            .entry(category)
+            .or_default() += 1;
+        if let Some(category) = category {
+            if special_detail_pin(owner_type, Some(category)).is_none() {
+                *counts.objects.entry(category).or_default() += 1;
+            }
         }
     }
     counts
-        .into_iter()
-        .zip(DrawingCategory::ALL)
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, category)| (category, count))
-        .collect()
 }
 
 fn add_unrouted_net_guide_counts(
@@ -1070,26 +1057,55 @@ fn add_unrouted_net_guide_counts(
 fn drawing_category_counts(
     db: &ChipViewDb,
     guides: &[UnroutedNetGuide],
-) -> BTreeMap<DrawingCategory, usize> {
-    let mut counts = drawing_shape_category_counts(db);
-    add_unrouted_net_guide_counts(&mut counts, guides);
+    special_paths: Arc<SpecialInstancePaths>,
+) -> DrawingCounts {
+    let mut counts = drawing_shape_category_counts(db, special_paths);
+    add_unrouted_net_guide_counts(&mut counts.objects, guides);
     counts
 }
 
-fn drawing_category_for_shape(db: &ChipViewDb, shape: &ShapeRecord) -> Option<DrawingCategory> {
-    db.owner_for_shape(shape)
-        .and_then(|owner| drawing_category_for_owner(db, owner))
+fn db_clock_drivers(db: &ChipViewDb) -> Arc<std::collections::HashSet<String>> {
+    Arc::new(
+        db.clock_tree()
+            .ok()
+            .flatten()
+            .map(crate::cell_style::clock_tree_driver_instances)
+            .unwrap_or_default(),
+    )
 }
-
-/// Maps an owner to its drawing category; instance owners are classified into
-/// the macro / standard-cell / filler classes (see `instance_visibility`).
-fn drawing_category_for_owner(db: &ChipViewDb, owner: &OwnerRef) -> Option<DrawingCategory> {
+fn drawing_category_for_owner_with_context(
+    db: &ChipViewDb,
+    owner: &OwnerRef,
+    clock_drivers: Option<&std::collections::HashSet<String>>,
+    special_paths: &SpecialInstancePaths,
+) -> Option<DrawingCategory> {
     let owner_type = OwnerType::from_raw(owner.owner_type)?;
     Some(match owner_type {
+        OwnerType::Obs | OwnerType::InstancePinPortShape => {
+            match special_paths.get(owner.path0).map(|p| p.0) {
+                Some(crate::cell_style::CellKind::Macro) => DrawingCategory::InstanceMacro,
+                Some(crate::cell_style::CellKind::IoCell) => DrawingCategory::InstanceIo,
+                _ if owner_type == OwnerType::Obs => DrawingCategory::Obstructions,
+                _ => DrawingCategory::IoPins,
+            }
+        }
         OwnerType::InstanceHalo => DrawingCategory::Halo,
-        OwnerType::InstanceBBox => match crate::instance_visibility::classify_instance(db, owner) {
+        OwnerType::InstanceBBox => match clock_drivers.map_or_else(
+            || crate::instance_visibility::classify_instance(db, owner),
+            |clocks| {
+                crate::instance_visibility::classify_instance_with_clocks(db, owner, Some(clocks))
+            },
+        ) {
             crate::instance_visibility::InstanceClass::Macro => DrawingCategory::InstanceMacro,
-            crate::instance_visibility::InstanceClass::StdCell => DrawingCategory::InstanceStdCell,
+            crate::instance_visibility::InstanceClass::IoCell => DrawingCategory::InstanceIo,
+            crate::instance_visibility::InstanceClass::Clock => DrawingCategory::InstanceClock,
+            crate::instance_visibility::InstanceClass::Buffer => DrawingCategory::InstanceBuffer,
+            crate::instance_visibility::InstanceClass::Sequential => {
+                DrawingCategory::InstanceSequential
+            }
+            crate::instance_visibility::InstanceClass::Logic => DrawingCategory::InstanceLogic,
+            crate::instance_visibility::InstanceClass::TapTie => DrawingCategory::InstanceTapTie,
+            crate::instance_visibility::InstanceClass::Decap => DrawingCategory::InstanceDecap,
             crate::instance_visibility::InstanceClass::Filler => DrawingCategory::InstanceFiller,
         },
         OwnerType::NetWireSegment => net_kind_drawing_category(
@@ -1098,13 +1114,11 @@ fn drawing_category_for_owner(db: &ChipViewDb, owner: &OwnerRef) -> Option<Drawi
         ),
         OwnerType::SpecialWireSegment => pdn_category_for_name(db.owner_name(owner)),
         OwnerType::Via => DrawingCategory::Vias,
-        OwnerType::PinPortShape | OwnerType::InstancePinPortShape | OwnerType::IoPinPortShape => {
-            DrawingCategory::IoPins
-        }
+        OwnerType::PinPortShape | OwnerType::IoPinPortShape => DrawingCategory::IoPins,
         OwnerType::Row => DrawingCategory::Placement,
         OwnerType::TrackGrid => DrawingCategory::Tracks,
         OwnerType::GCellGrid => DrawingCategory::GCells,
-        OwnerType::Blockage | OwnerType::Obs => DrawingCategory::Obstructions,
+        OwnerType::Blockage => DrawingCategory::Obstructions,
         OwnerType::Die | OwnerType::Core => DrawingCategory::Boundaries,
         OwnerType::Fill => DrawingCategory::Fill,
         OwnerType::Region | OwnerType::Slot => DrawingCategory::Regions,
@@ -1139,21 +1153,50 @@ fn pdn_category_for_name(name: Option<&str>) -> DrawingCategory {
 
 #[derive(Clone, Debug, Default)]
 struct OwnerCategoryCache {
+    special_paths: Arc<SpecialInstancePaths>,
+    clock_drivers: Arc<std::collections::HashSet<String>>,
     epoch: u64,
     categories: std::collections::HashMap<(u8, u64, u32), Option<DrawingCategory>>,
 }
 
 impl OwnerCategoryCache {
+    fn new(
+        clock_drivers: Arc<std::collections::HashSet<String>>,
+        special_paths: Arc<SpecialInstancePaths>,
+    ) -> Self {
+        Self {
+            special_paths,
+            clock_drivers,
+            ..Self::default()
+        }
+    }
     fn get(&mut self, epoch: u64, db: &ChipViewDb, owner: &OwnerRef) -> Option<DrawingCategory> {
         if self.epoch != epoch {
             self.epoch = epoch;
             self.categories.clear();
         }
+        // Detail owners share their classification by parent path and need no per-shape cache entry.
+        if matches!(
+            OwnerType::from_raw(owner.owner_type),
+            Some(OwnerType::Obs | OwnerType::InstancePinPortShape)
+        ) {
+            return drawing_category_for_owner_with_context(
+                db,
+                owner,
+                Some(&self.clock_drivers),
+                &self.special_paths,
+            );
+        }
         let key = (owner.owner_type, owner.owner_id, owner.name_id);
         if let Some(cat) = self.categories.get(&key) {
             return *cat;
         }
-        let cat = drawing_category_for_owner(db, owner);
+        let cat = drawing_category_for_owner_with_context(
+            db,
+            owner,
+            Some(&self.clock_drivers),
+            &self.special_paths,
+        );
         self.categories.insert(key, cat);
         cat
     }
@@ -1201,6 +1244,7 @@ struct VisibilityRulesCache {
 
 #[derive(Clone, Debug, Default)]
 struct LayerRenderIndex {
+    detail_colors: std::collections::HashMap<LayerId, [[u8; 4]; 2]>,
     visible_layer_map: BTreeMap<LayerId, bool>,
     style_map: BTreeMap<LayerId, LayerStyle>,
     gpu_slots: BTreeMap<LayerId, u8>,
@@ -1217,14 +1261,51 @@ impl LayerRenderIndex {
         visible_layer_map.insert(LAYOUT_GEOMETRY_LAYER, true);
         style_map.insert(LAYOUT_GEOMETRY_LAYER, layout_geometry_layer_style());
         Self {
+            detail_colors: layers
+                .iter()
+                .map(|l| {
+                    (
+                        l.layer_id,
+                        [false, true].map(|pin| {
+                            crate::cell_style::special_detail_rgba_2d(l.layer_id, &l.name, pin)
+                        }),
+                    )
+                })
+                .collect(),
             visible_layer_map,
             style_map,
-            gpu_slots: gpu_layers::physical_layers(layers).map(|(slot, layer)| (layer.layer_id, slot)).collect(),
+            gpu_slots: gpu_layers::physical_layers(layers)
+                .map(|(slot, layer)| (layer.layer_id, slot))
+                .collect(),
         }
     }
 
+    fn shape_style(
+        &self,
+        mut style: LayerStyle,
+        owner: Option<&OwnerRef>,
+        owner_type: Option<OwnerType>,
+        category: Option<DrawingCategory>,
+    ) -> LayerStyle {
+        if let Some(pin) = special_detail_pin(owner_type, category) {
+            if let Some(colors) = self.detail_colors.get(&style.layer_id) {
+                style.rgba = colors[usize::from(pin)];
+                return solid_owner_texture_style(
+                    style,
+                    style.rgba[3],
+                    if pin { 245 } else { 165 },
+                    1,
+                );
+            }
+        }
+        style_for_shape(style, owner, category)
+    }
+
     fn gpu_slot(&self, layer_id: LayerId) -> u8 {
-        self.gpu_slots.get(&layer_id).copied().unwrap_or(crate::canvas_gpu::UNMASKED_LAYER_SLOT)
+        self.gpu_slots
+            .get(&layer_id)
+            .copied()
+            .unwrap_or(crate::canvas_gpu::UNMASKED_LAYER_SLOT)
     }
 
     fn visibility_hash(&self) -> u64 {
@@ -1274,6 +1355,7 @@ fn visible_style_for_shape_fast<'a>(
     shape: &ShapeRecord,
     owner: Option<&'a OwnerRef>,
     owner_type: Option<OwnerType>,
+    owner_category: Option<DrawingCategory>,
     layer_index: &'a LayerRenderIndex,
 ) -> Option<LayerStyle> {
     let layer_id = shape.layer_id;
@@ -1286,7 +1368,7 @@ fn visible_style_for_shape_fast<'a>(
     } else {
         layer_index.get_style(layer_id)?
     };
-    Some(style_for_shape(*base_style, owner))
+    Some(layer_index.shape_style(*base_style, owner, owner_type, owner_category))
 }
 
 impl SearchMode {
@@ -1326,34 +1408,41 @@ impl SearchMode {
         is_current: &(impl Fn() -> bool + Sync),
     ) -> Option<chip_view_db::BoundedShapeSearch> {
         match self {
-            SearchMode::All | SearchMode::Net | SearchMode::Instance => {
-                db.query_owner_name_pattern_bounded(
+            SearchMode::All | SearchMode::Net | SearchMode::Instance => db
+                .query_owner_name_pattern_bounded(
                     pattern,
                     self.owner_types(),
                     search_worker::SEARCH_RESULT_LIMIT,
                     is_current,
-                )
-            }
+                ),
             SearchMode::Pin => bounded_metadata_search(
                 db.connectivity_metadata()
                     .iter()
                     .map(|endpoint| endpoint.pin_name.as_str()),
                 pattern,
                 is_current,
-                |name| db.query_pin_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current),
+                |name| {
+                    db.query_pin_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current)
+                },
             ),
             SearchMode::Bus => bounded_metadata_search(
                 db.bus_metadata().iter().map(|bus| bus.name.as_str()),
                 pattern,
                 is_current,
-                |name| db.query_bus_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current),
+                |name| {
+                    db.query_bus_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current)
+                },
             ),
             SearchMode::Group => bounded_metadata_search(
                 db.group_metadata().iter().map(|group| group.name.as_str()),
                 pattern,
                 is_current,
                 |name| {
-                    db.query_group_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current)
+                    db.query_group_name_bounded(
+                        name,
+                        search_worker::SEARCH_RESULT_LIMIT,
+                        is_current,
+                    )
                 },
             ),
         }
@@ -1423,22 +1512,6 @@ mod bounded_metadata_search_tests {
         assert_eq!(result.shape_ids, vec![1, 2, 3]);
         assert!(!result.truncated);
         assert_eq!(queried, ["pin_a", "pin_b"]);
-    }
-}
-
-impl SidebarInfoPanel {
-    fn label(self) -> &'static str {
-        match self {
-            SidebarInfoPanel::Selection => "Selection",
-            SidebarInfoPanel::Diagnostics => "Diagnostics",
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            SidebarInfoPanel::Selection => "⌖",
-            SidebarInfoPanel::Diagnostics => "ⓘ",
-        }
     }
 }
 

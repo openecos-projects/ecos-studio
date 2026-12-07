@@ -82,6 +82,8 @@ pub struct Recording {
     pub metadata3d: Option<std::sync::Arc<crate::replay::scene3d::Metadata>>,
     cache: std::cell::RefCell<crate::replay::cache::DeltaCache>,
     verified_geometry: std::cell::RefCell<GeometryVerification>,
+    macro_io: std::cell::RefCell<Option<std::sync::Arc<super::macro_io::MacroIoCatalog>>>,
+    clock_instances: std::cell::RefCell<Option<std::sync::Arc<std::collections::HashSet<String>>>>,
     shared_scene: std::cell::RefCell<Option<super::shared_scene::Objects>>,
     anchor: std::cell::RefCell<Option<Delta>>,
 }
@@ -353,6 +355,85 @@ impl Recording {
             .transpose()
     }
 
+    pub fn clock_driver_instances(&self) -> std::sync::Arc<std::collections::HashSet<String>> {
+        self.clock_instances
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                self.clock_tree()
+                    .ok()
+                    .flatten()
+                    .map(|t| super::cell_style::clock_tree_driver_instances(&t))
+                    .unwrap_or_default()
+                    .into()
+            })
+            .clone()
+    }
+
+    pub fn macro_io_catalog(
+        &self,
+        alive: &impl Fn() -> bool,
+    ) -> Result<Option<std::sync::Arc<super::macro_io::MacroIoCatalog>>> {
+        if let Some(cat) = self.macro_io.borrow().as_ref() {
+            return Ok(Some(cat.clone()));
+        }
+        let Some(path) = self.final_geometry_path()? else {
+            return Ok(None);
+        };
+        self.load_macro_io_catalog(&path, alive, true).map(Some)
+    }
+
+    pub(super) fn load_macro_io_catalog(
+        &self,
+        path: &Path,
+        alive: &impl Fn() -> bool,
+        hydrate_frame: bool,
+    ) -> Result<std::sync::Arc<super::macro_io::MacroIoCatalog>> {
+        let db = chip_view_db::ChipViewDb::open(path)?;
+        if hydrate_frame
+            && self.manifest.geometry_detail.as_deref() == Some("shared_geometry")
+            && self.shared_scene.borrow().is_none()
+        {
+            *self.shared_scene.borrow_mut() = Some(super::shared_scene::hydrate(&db)?);
+        }
+        let mut orients = std::collections::HashMap::new();
+        if self.manifest.geometry_detail.as_deref() == Some("physical_bounds") {
+            let masters: std::collections::HashSet<_> = db
+                .master_metadata()
+                .iter()
+                .filter(|m| {
+                    super::cell_style::is_macro_master_type(&m.master_type)
+                        || super::cell_style::is_io_master_type(&m.master_type)
+                })
+                .map(|m| m.name.as_str())
+                .collect();
+            let last = self.manifest.frames.len().checked_sub(1);
+            let objects = if masters.is_empty() {
+                None
+            } else if self.scene.revision == last {
+                Some(self.scene.objects.clone())
+            } else if let Some(i) = last.filter(|i| self.manifest.frames[*i].checkpoint) {
+                Some(self.delta(i)?.upsert)
+            } else {
+                None
+            };
+            if let Some(objects) = objects {
+                for o in objects
+                    .values()
+                    .filter(|o| masters.contains(o.master.as_str()))
+                {
+                    if let Some(orient) = &o.orient {
+                        orients.insert(o.name.clone(), super::macro_io::orientation(orient).into());
+                    }
+                }
+            }
+        }
+        let cat = std::sync::Arc::new(super::macro_io::MacroIoCatalog::from_db(
+            &db, &orients, alive,
+        )?);
+        *self.macro_io.borrow_mut() = Some(cat.clone());
+        Ok(cat)
+    }
+
     pub fn clock_tree(&self) -> Result<Option<chipgeom_reader::ClockTreeSnapshot>> {
         if let Some(shared) = &self.manifest.shared_geometry {
             return self.shared_clock_tree(shared);
@@ -464,6 +545,8 @@ impl Recording {
             metadata3d: None,
             cache: Default::default(),
             verified_geometry: Default::default(),
+            macro_io: Default::default(),
+            clock_instances: Default::default(),
             shared_scene: Default::default(),
             anchor: Default::default(),
         };

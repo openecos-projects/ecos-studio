@@ -1,12 +1,12 @@
 use super::*;
 use crate::app::session_close::{session_action_recovery_actions, SessionActionRecoveryActions};
-use crate::instance_visibility::is_filler_instance;
+
 use std::io::Write;
 
 #[test]
 fn gpu_tile_counts_follow_visibility_without_rebuilding() {
     let signal = DrawingCategory::NetSignal as u8;
-    let cell = DrawingCategory::InstanceStdCell as u8;
+    let cell = DrawingCategory::InstanceLogic as u8;
     let tile = GpuTileData {
         instances: Arc::new(Vec::new()),
         labels: Vec::new(),
@@ -47,7 +47,7 @@ fn gpu_tile_worker_returns_current_geometry_without_blocking_ui() {
     let dir = temp_snapshot_dir("gpu-tile-worker");
     write_empty_snapshot(&dir, false);
     let db = std::sync::Arc::new(ChipViewDb::open(dir.join("geometry.manifest")).unwrap());
-    let mut worker = GpuTileWorker::new(db);
+    let mut worker = GpuTileWorker::new(db, Arc::default());
     let key = crate::canvas_gpu::GpuBufferKey {
         geometry_epoch: 1,
         tile_x: 0,
@@ -1113,14 +1113,14 @@ fn selection_detail_lines_expand_rich_via_local_info() {
         ..chipgeom_format::OwnerRef::default()
     };
     let lines = selection_detail_lines(
-            &shape,
-            Some(&owner),
-            Some("clk"),
-            Some(
-                "via:VIA12 master:VIA12 type:generated rule:VIA12RULE bottom:M1 cut:VIA12 top:M2 cut_size:4x4 \
+        &shape,
+        Some(&owner),
+        Some("clk"),
+        Some(
+            "via:VIA12 master:VIA12 type:generated rule:VIA12RULE bottom:M1 cut:VIA12 top:M2 cut_size:4x4 \
                  cut_spacing:8,8 enclosure_bottom:1,2 enclosure_top:3,4 rowcol:1x2 default:true",
-            ),
-        );
+        ),
+    );
 
     assert!(lines.contains(&"via: VIA12".to_string()));
     assert!(lines.contains(&"via master: VIA12".to_string()));
@@ -1495,9 +1495,9 @@ fn focus_animation_moves_target_monotonically_to_viewport_center() {
         let target_offset = target_from_world_center * frame.zoom + frame.pan;
         let distance = target_offset.length();
         assert!(
-                distance <= previous_distance + f32::EPSILON,
-                "target moved away from center at progress {progress}: {distance} > {previous_distance}"
-            );
+            distance <= previous_distance + f32::EPSILON,
+            "target moved away from center at progress {progress}: {distance} > {previous_distance}"
+        );
         assert!(target_offset.x >= -f32::EPSILON);
         assert!(target_offset.y <= f32::EPSILON);
         previous_distance = distance;
@@ -1888,7 +1888,13 @@ fn object_visibility_default_matches_startup_drawing_data() {
         enabled,
         vec![
             DrawingCategory::InstanceMacro,
-            DrawingCategory::InstanceStdCell,
+            DrawingCategory::InstanceIo,
+            DrawingCategory::InstanceClock,
+            DrawingCategory::InstanceBuffer,
+            DrawingCategory::InstanceSequential,
+            DrawingCategory::InstanceLogic,
+            DrawingCategory::InstanceTapTie,
+            DrawingCategory::InstanceDecap,
             DrawingCategory::InstanceFiller,
             DrawingCategory::Halo,
             DrawingCategory::NetSignal,
@@ -1914,7 +1920,7 @@ fn default_object_visibility_allows_view_tiles_until_a_category_is_hidden() {
     }
     .allows_view_tiles());
     let mut without_std_cells = default;
-    without_std_cells.instances.stdcell = false;
+    without_std_cells.instances.logic = false;
     assert!(!without_std_cells.allows_view_tiles());
 
     let mut visibility = default;
@@ -1931,7 +1937,13 @@ fn object_visibility_hides_only_the_requested_owner_categories() {
     let visibility = ObjectVisibility {
         instances: crate::instance_visibility::InstanceClassVisibility {
             macro_: false,
-            stdcell: false,
+            io_cell: false,
+            clock: false,
+            buffer: false,
+            sequential: false,
+            logic: false,
+            tap_tie: false,
+            decap: false,
             filler: false,
         },
         fill: false,
@@ -1980,8 +1992,8 @@ fn instance_class_categories_toggle_independently() {
         crate::instance_visibility::TriState::All
     );
 
-    visibility.set_category_visible(DrawingCategory::InstanceStdCell, false);
-    assert!(!visibility.is_category_visible(DrawingCategory::InstanceStdCell));
+    visibility.set_category_visible(DrawingCategory::InstanceLogic, false);
+    assert!(!visibility.is_category_visible(DrawingCategory::InstanceLogic));
     assert!(visibility.is_category_visible(DrawingCategory::InstanceMacro));
     assert!(visibility.is_category_visible(DrawingCategory::InstanceFiller));
     assert_eq!(
@@ -1990,8 +2002,7 @@ fn instance_class_categories_toggle_independently() {
     );
     assert!(visibility.includes_owner_type(OwnerType::InstanceBBox as u8));
 
-    visibility.set_category_visible(DrawingCategory::InstanceMacro, false);
-    visibility.set_category_visible(DrawingCategory::InstanceFiller, false);
+    visibility.instances.set_all(false);
     assert!(!visibility.includes_owner_type(OwnerType::InstanceBBox as u8));
     assert_eq!(
         visibility.instances.tri_state(),
@@ -2126,46 +2137,46 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
         ..OwnerRef::default()
     };
 
-    let track_style = style_for_shape(base, Some(&track));
+    let track_style = style_for_shape(base, Some(&track), None);
     assert_layer_color(track_style);
     assert_eq!(track_style.fill_pattern, FillPattern::Hollow);
     assert_eq!(track_style.fill_alpha, 0);
     assert_eq!(track_style.frame_alpha, 82);
     assert_eq!(track_style.line_width_px, 1);
 
-    let gcell_style = style_for_shape(base, Some(&gcell));
+    let gcell_style = style_for_shape(base, Some(&gcell), None);
     assert_layer_color(gcell_style);
     assert_eq!(gcell_style.fill_pattern, FillPattern::Hollow);
     assert_eq!(gcell_style.line_width_px, 2);
 
-    let instance_style = style_for_shape(base, Some(&instance));
+    let instance_style = style_for_shape(base, Some(&instance), None);
     assert_layer_color(instance_style);
     assert_eq!(instance_style.fill_pattern, FillPattern::Solid);
     assert_eq!(instance_style.fill_alpha, 64);
     assert_eq!(instance_style.frame_alpha, 172);
     assert_eq!(instance_style.line_width_px, 1);
 
-    let net_style = style_for_shape(base, Some(&net));
+    let net_style = style_for_shape(base, Some(&net), None);
     assert_layer_color(net_style);
     assert_eq!(net_style.fill_pattern, FillPattern::DiagonalHatch);
     assert!(net_style.fill_alpha >= 56);
 
-    let pdn_style = style_for_shape(base, Some(&pdn));
+    let pdn_style = style_for_shape(base, Some(&pdn), None);
     assert_layer_color(pdn_style);
     assert_eq!(pdn_style.fill_pattern, FillPattern::Grid);
     assert_eq!(pdn_style.line_width_px, 2);
 
-    let pin_style = style_for_shape(base, Some(&pin));
+    let pin_style = style_for_shape(base, Some(&pin), None);
     assert_layer_color(pin_style);
     assert_eq!(pin_style.fill_pattern, FillPattern::Grid);
     assert_eq!(pin_style.line_width_px, 2);
 
-    let instance_pin_style = style_for_shape(base, Some(&instance_pin));
+    let instance_pin_style = style_for_shape(base, Some(&instance_pin), None);
     assert_layer_color(instance_pin_style);
     assert_eq!(instance_pin_style.fill_pattern, FillPattern::Grid);
     assert_eq!(instance_pin_style.line_width_px, 2);
 
-    let io_pin_style = style_for_shape(base, Some(&io_pin));
+    let io_pin_style = style_for_shape(base, Some(&io_pin), None);
     assert_eq!(&io_pin_style.rgba[..3], &[245, 190, 32]);
     assert_eq!(&io_pin_style.frame_rgba[..3], &[255, 222, 89]);
     assert_eq!(io_pin_style.fill_pattern, FillPattern::CrossHatch);
@@ -2175,7 +2186,7 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
         owner_type: OwnerType::InstanceHalo as u8,
         ..OwnerRef::default()
     };
-    let halo_style = style_for_shape(base, Some(&halo));
+    let halo_style = style_for_shape(base, Some(&halo), None);
     assert_eq!(&halo_style.rgba[..3], &[255, 140, 0]);
     assert_eq!(&halo_style.frame_rgba[..3], &[255, 140, 0]);
     assert_eq!(halo_style.fill_pattern, FillPattern::HorizontalHatch);
@@ -2183,12 +2194,12 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
     // The fixed orange must not follow the owning layer's color.
     let other_base =
         LayerStyle::default_for_metadata(9, "MET3", 0, chip_display::ColorTheme::Vivid);
-    let other_halo_style = style_for_shape(other_base, Some(&halo));
+    let other_halo_style = style_for_shape(other_base, Some(&halo), None);
     assert_eq!(&other_halo_style.rgba[..3], &[255, 140, 0]);
     assert_eq!(&other_halo_style.frame_rgba[..3], &[255, 140, 0]);
     // Real halo shapes live on the layout-geometry layer; the fixed orange
     // must survive that layer's transparent-gray conversion.
-    let layout_halo_style = style_for_shape(layout_geometry_layer_style(), Some(&halo));
+    let layout_halo_style = style_for_shape(layout_geometry_layer_style(), Some(&halo), None);
     assert_eq!(&layout_halo_style.rgba, &[255, 140, 0, 38]);
     assert_eq!(&layout_halo_style.frame_rgba, &[255, 140, 0, 156]);
 
@@ -2196,7 +2207,7 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
         owner_type: OwnerType::Via as u8,
         ..OwnerRef::default()
     };
-    let via_style = style_for_shape(base, Some(&via));
+    let via_style = style_for_shape(base, Some(&via), None);
     assert_layer_color(via_style);
     assert_eq!(via_style.fill_pattern, FillPattern::XMark);
     assert_eq!(via_style.line_width_px, 1);
@@ -2212,19 +2223,21 @@ fn layout_geometry_layer_uses_transparent_gray_styles() {
         owner_type: OwnerType::InstanceBBox as u8,
         ..OwnerRef::default()
     };
-    let instance_style = style_for_shape(layout, Some(&instance));
+    let instance_style = style_for_shape(layout, Some(&instance), None);
     assert_eq!(instance_style.rgba, [148, 148, 148, 48]);
     assert_eq!(instance_style.frame_rgba, [148, 148, 148, 128]);
     assert_eq!(instance_style.fill_pattern, FillPattern::Solid);
 
-    let die = OwnerRef {
-        owner_type: OwnerType::Die as u8,
-        ..OwnerRef::default()
-    };
-    let die_style = style_for_shape(layout, Some(&die));
-    assert_eq!(die_style.rgba, [148, 148, 148, 0]);
-    assert_eq!(die_style.frame_rgba, [148, 148, 148, 128]);
-    assert_eq!(die_style.fill_pattern, FillPattern::Hollow);
+    for owner_type in [OwnerType::Die, OwnerType::Core, OwnerType::Row] {
+        let owner = OwnerRef {
+            owner_type: owner_type as u8,
+            ..OwnerRef::default()
+        };
+        let style = style_for_shape(layout, Some(&owner), None);
+        assert_eq!(&style.rgba[..3], &[148; 3]);
+        assert_eq!(&style.frame_rgba[..3], &[148; 3]);
+        assert_eq!(style.fill_pattern, FillPattern::Hollow);
+    }
 }
 
 #[test]
@@ -3156,9 +3169,10 @@ fn drawing_category_counts_includes_unrouted_net_guides() {
     write_empty_snapshot(&dir, false);
     let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
     let guides = db.unrouted_net_guides();
-    let counts = drawing_category_counts(&db, guides);
+    let counts = drawing_category_counts(&db, guides, Arc::new(SpecialInstancePaths::from_db(&db)));
     assert_eq!(
         counts
+            .objects
             .get(&DrawingCategory::NetSignal)
             .copied()
             .unwrap_or(0),
@@ -3168,63 +3182,20 @@ fn drawing_category_counts_includes_unrouted_net_guides() {
 }
 
 #[test]
-fn filler_instance_detection_matches_standard_asic_filler_cells() {
-    // icsprout55-pdk standard cell fillers & caps
-    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER1H7H")));
-    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER2H7H")));
-    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER4H7H")));
-    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER8H7H")));
-    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER16H7H")));
-    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER32H7H")));
-    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER64H7H")));
-    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER1H7L")));
-    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER16H7R")));
-    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP4H7H")));
-    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP8H7H")));
-    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP16H7H")));
-    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP32H7H")));
-    assert!(is_filler_instance(Some("inst_tap"), Some("FILLTAPH7H")));
-    assert!(is_filler_instance(Some("inst_tap"), Some("FILLTAPH7L")));
-    assert!(is_filler_instance(Some("inst_tap"), Some("FILLTAPH7R")));
-
-    // icsprout55-pdk IO fillers
-    assert!(is_filler_instance(
-        Some("io_fill"),
-        Some("P65_1233_FILLER0005")
-    ));
-    assert!(is_filler_instance(
-        Some("io_fill"),
-        Some("P65_1233_FILLER001")
-    ));
-    assert!(is_filler_instance(
-        Some("io_fill"),
-        Some("P65_1233_FILLER01")
-    ));
-    assert!(is_filler_instance(
-        Some("io_fill"),
-        Some("P65_1233_FILLER1")
-    ));
-    assert!(is_filler_instance(
-        Some("io_fill"),
-        Some("P65_1233_FILLER10")
-    ));
-    assert!(is_filler_instance(
-        Some("io_fill"),
-        Some("P65_1233_FILLER50")
-    ));
-
-    // Instance name matches
-    assert!(is_filler_instance(Some("FILLER_0_0"), None));
-    assert!(is_filler_instance(Some("fill_123"), None));
-    assert!(is_filler_instance(Some("PHY_EDGE_0"), None));
-    assert!(is_filler_instance(Some("PHY_TAP_1"), None));
-
-    // Logic instances should NOT match
-    assert!(!is_filler_instance(Some("_042_"), Some("AND2X1H7H")));
-    assert!(!is_filler_instance(Some("u_dff"), Some("SDFFQX1H7H")));
-    assert!(!is_filler_instance(Some("clk_buf"), Some("BUFX4H7H")));
-    assert!(!is_filler_instance(Some("inv_1"), Some("INVX1H7H")));
-    assert!(!is_filler_instance(Some("core_inst"), Some("alu_top")));
+fn physical_only_cell_families_are_distinct() {
+    use crate::cell_style::{classify_master_and_name, CellKind::*};
+    for (master, name, kind) in [
+        ("FILLER64H7H", "", Filler),
+        ("FILLCAP8H7H", "", Decap),
+        ("FILLTAPH7R", "", TapTie),
+        ("", "inst_fill", Filler),
+        ("", "PHY_EDGE_0", Filler),
+        ("", "PHY_TAP_1", TapTie),
+        ("", "u_decap", Decap),
+        ("", "u_endcap", TapTie),
+    ] {
+        assert_eq!(classify_master_and_name(None, master, name, None), kind);
+    }
 }
 
 #[test]
@@ -3332,9 +3303,9 @@ fn layer_hover_text_includes_rule_metadata_when_available() {
     layer.lef58_rule_count = 5;
 
     assert_eq!(
-            layer_hover_text(&layer),
-            "id: 4\norder: 4\ntype: routing\nstyle role: metal\ndirection: vertical\nwidth: 100\npitch: 200 300\nmin spacing: 70\nmin area: 400\nmin step: 50\ncut spacing: 80\nenclosure below: 1,2\nenclosure above: 3,4\nLEF58 rules: 5"
-        );
+        layer_hover_text(&layer),
+        "id: 4\norder: 4\ntype: routing\nstyle role: metal\ndirection: vertical\nwidth: 100\npitch: 200 300\nmin spacing: 70\nmin area: 400\nmin step: 50\ncut spacing: 80\nenclosure below: 1,2\nenclosure above: 3,4\nLEF58 rules: 5"
+    );
 }
 
 #[test]
@@ -3382,11 +3353,16 @@ fn visible_style_for_shape_skips_shapes_from_invisible_layers() {
         ..OwnerRef::default()
     };
 
-    assert!(visible_style_for_shape(&visible_shape, None, &visible_layers, &all_layers).is_some());
-    assert!(visible_style_for_shape(&hidden_shape, None, &visible_layers, &all_layers).is_none());
+    assert!(
+        visible_style_for_shape(&visible_shape, None, None, &visible_layers, &all_layers).is_some()
+    );
+    assert!(
+        visible_style_for_shape(&hidden_shape, None, None, &visible_layers, &all_layers).is_none()
+    );
     assert!(visible_style_for_shape(
         &hidden_shape,
         Some(&hidden_instance),
+        None,
         &visible_layers,
         &all_layers
     )
@@ -4391,19 +4367,6 @@ fn native_command_ids_are_javascript_safe_and_monotonic() {
 }
 
 #[test]
-fn sidebar_keeps_query_section_at_the_original_bottom_height() {
-    let heights = sidebar_section_heights(640.0);
-    let used_height = heights.view
-        + heights.interaction
-        + heights.physical_layers
-        + heights.drawing_data
-        + SIDEBAR_SECTION_RESERVE_HEIGHT;
-
-    assert!((136.0..=180.0).contains(&heights.interaction));
-    assert!(used_height <= 640.0);
-}
-
-#[test]
 fn viewer_edit_command_preserves_geometry_fields_and_instance_name() {
     let directory = temp_snapshot_dir("viewer-edit-command");
     let path = directory.join("command-42.json");
@@ -4937,3 +4900,6 @@ fn macro_feedback_warning_recognizes_actionable_failures() {
 fn layer_visibility(layers: &[LayerUiState]) -> Vec<bool> {
     layers.iter().map(|layer| layer.visible).collect()
 }
+
+#[path = "cell_classes.rs"]
+mod cell_classes;

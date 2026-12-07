@@ -71,15 +71,25 @@ fn is_power_or_pin_layer(value: &str) -> bool {
 #[derive(Default)]
 pub(in crate::app) struct LayerPanel {
     filter: String,
-    solo: Option<Solo>,
+    pub(super) solo: Option<Solo>,
     profiles: BTreeMap<String, BTreeMap<LayerId, bool>>,
     profile_name: String,
     profile_error: Option<&'static str>,
 }
 
-struct Solo {
+pub(in crate::app) struct Solo {
     layer: LayerId,
     visibility: BTreeMap<LayerId, bool>,
+}
+
+pub(super) fn compact_count(count: usize) -> String {
+    if count >= 1_000_000 {
+        format!("{:.1}M", count as f64 / 1e6)
+    } else if count >= 10000 {
+        format!("{:.1}k", count as f64 / 1e3)
+    } else {
+        count.to_string()
+    }
 }
 
 fn matches_filter(name: &str, id: LayerId, filter: &str) -> bool {
@@ -87,6 +97,31 @@ fn matches_filter(name: &str, id: LayerId, filter: &str) -> bool {
 }
 
 impl LayerPanel {
+    pub(super) fn sync_solo(&mut self, layers: &[LayerUiState]) {
+        if self.solo.as_ref().is_some_and(|solo| {
+            !layers.iter().any(|l| l.layer_id == solo.layer)
+                || layers
+                    .iter()
+                    .any(|l| l.visible != (l.layer_id == solo.layer))
+        }) {
+            self.solo = None;
+        }
+    }
+
+    pub(super) fn filter_ui(&mut self, ui: &mut egui::Ui) {
+        if !self.filter.is_empty()
+            && ui
+                .small_button("×")
+                .on_hover_text("Clear layer filter")
+                .clicked()
+        {
+            self.filter.clear();
+        }
+        ui.add_sized(
+            [ui.available_width(), 20.0],
+            egui::TextEdit::singleline(&mut self.filter).hint_text("Filter layers"),
+        );
+    }
     fn save_profile(
         &mut self,
         name: &str,
@@ -137,18 +172,87 @@ impl LayerPanel {
 }
 
 impl LoadedViewer {
-    pub(super) fn physical_layer_rows(&mut self, ui: &mut egui::Ui, max_height: f32) {
-        ui.add(egui::TextEdit::singleline(&mut self.layer_panel.filter).hint_text("Filter layers"));
+    pub(super) fn solo_badge(&mut self, ui: &mut egui::Ui, restore: bool) {
+        let Some(id) = self.layer_panel.solo.as_ref().map(|solo| solo.layer) else {
+            return;
+        };
+        let Some(layer) = self.layers.iter().find(|l| l.layer_id == id) else {
+            return;
+        };
+        let label = format!("Solo: {}", layer.name);
+        let clicked = if restore {
+            egui::Frame::NONE
+                .fill(ui.visuals().selection.bg_fill)
+                .stroke(ui.visuals().selection.stroke)
+                .corner_radius(4)
+                .inner_margin(egui::Margin::symmetric(5, 2))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let clicked = ui.small_button("Restore").clicked();
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&label)
+                                                .strong()
+                                                .color(ecos_text_primary()),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&label);
+                                },
+                            );
+                            clicked
+                        })
+                        .inner
+                    })
+                    .inner
+                })
+                .inner
+        } else {
+            ui.scope(|ui| {
+                ui.set_max_width(150.0);
+                ui.add(egui::Button::new(&label).small().truncate().selected(true))
+                    .on_hover_text("Restore previous layer visibility")
+                    .clicked()
+            })
+            .inner
+        };
+        if clicked {
+            self.toggle_layer_solo(id);
+        }
+    }
+
+    pub(super) fn toggle_layer_solo(&mut self, id: LayerId) {
+        let visibility = self
+            .layer_panel
+            .toggle_solo(id, self.layers.iter().map(|l| (l.layer_id, l.visible)));
+        for layer in &mut self.layers {
+            if let Some(value) = visibility.get(&layer.layer_id) {
+                layer.visible = *value;
+            }
+        }
+        self.apply_object_visibility();
+    }
+
+    pub(super) fn physical_layer_rows(&mut self, ui: &mut egui::Ui) {
         let filter = self.layer_panel.filter.trim().to_lowercase();
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Button, egui::FontId::proportional(11.0));
+            ui.spacing_mut().button_padding.x = 2.0;
             for (label, preset) in [
                 ("All", Preset::All),
                 ("Metals", Preset::Metals),
-                ("Metal + Via", Preset::MetalVia),
+                ("M+Via", Preset::MetalVia),
                 ("Cells", Preset::Cells),
-                ("Power / Pins", Preset::PowerPins),
+                ("PG/Pin", Preset::PowerPins),
             ] {
-                if ui.small_button(label).clicked() {
+                if ui.button(label).clicked() {
                     self.layer_panel.solo = None;
                     for layer in &mut self.layers {
                         layer.visible = preset.includes_layer(&layer.name, &layer.layer_type);
@@ -156,40 +260,24 @@ impl LoadedViewer {
                     self.apply_object_visibility();
                 }
             }
-        });
-        ui.horizontal(|ui| {
-            if ui.small_button("None").clicked() {
+            if ui.button("None").clicked() {
                 self.layer_panel.solo = None;
                 set_layer_visibility(&mut self.layers, false);
                 self.apply_object_visibility();
             }
-            if ui.small_button("Invert").clicked() {
+            if ui.button("Invert").clicked() {
                 self.layer_panel.solo = None;
                 invert_layer_visibility(&mut self.layers);
                 self.apply_object_visibility();
             }
-            ui.small(format!(
-                "{}/{}",
-                visible_layer_count(&self.layers),
-                self.layers.len()
-            ));
+            self.layer_profiles_ui(ui);
         });
-        let profile_height = self.layer_profiles_ui(ui);
-        let via_count = self.drawing_category_shape_count(DrawingCategory::Vias);
-        if via_count > 0
-            && !self.layers.iter().any(|layer| {
-                let role = LayerRole::from_metadata(&layer.name, &layer.layer_type);
-                Preset::MetalVia.includes(role) && !Preset::Metals.includes(role)
-            })
-        {
-            ui.small(format!(
-                "Drawing Data controls {via_count} vias without a cut layer"
-            ));
-        }
+        self.solo_badge(ui, true);
         let mut changed = false;
         let mut solo_layer = None;
         egui::ScrollArea::vertical()
-            .max_height((max_height - 130.0 - profile_height).max(44.0))
+            .id_salt("physical_layer_list")
+            .max_height(ui.available_height())
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for layer in &mut self.layers {
@@ -201,79 +289,103 @@ impl LoadedViewer {
                     ui.push_id(layer.layer_id, |ui| {
                         ui.horizontal(|ui| {
                             changed |= ui.checkbox(&mut layer.visible, "").changed();
-                            let row = ui.horizontal(|ui| {
-                                let [r, g, b, _] = layer.style.rgba;
-                                let (rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(10.0, 10.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().rect(
-                                    rect,
-                                    1.0,
-                                    egui::Color32::from_rgb(r, g, b),
-                                    egui::Stroke::new(1.0, ecos_text_secondary()),
-                                    egui::StrokeKind::Inside,
-                                );
-                                let soloed = self
-                                    .layer_panel
-                                    .solo
-                                    .as_ref()
-                                    .is_some_and(|solo| solo.layer == layer.layer_id);
-                                let label = egui::RichText::new(&layer.name);
-                                ui.label(if soloed {
-                                    label.strong().color(ecos_accent())
-                                } else {
-                                    label
-                                });
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.small(layer.shape_count.to_string());
-                                    },
-                                );
-                            });
-                            if ui
-                                .interact(
-                                    row.response.rect,
-                                    ui.id().with("solo"),
-                                    egui::Sense::click(),
-                                )
-                                .on_hover_text(format!(
-                                    "{}\nDouble-click to solo or restore",
-                                    layer_hover_text(layer)
-                                ))
-                                .double_clicked()
-                            {
-                                solo_layer = Some(layer.layer_id);
-                            }
+                            let [r, g, b, _] = layer.style.rgba;
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(11.0, 11.0), egui::Sense::hover());
+                            ui.painter().rect(
+                                rect,
+                                2.0,
+                                egui::Color32::from_rgb(r, g, b),
+                                egui::Stroke::new(1.0, ecos_text_secondary()),
+                                egui::StrokeKind::Inside,
+                            );
+                            let soloed = self
+                                .layer_panel
+                                .solo
+                                .as_ref()
+                                .is_some_and(|solo| solo.layer == layer.layer_id);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add_sized(
+                                        [42.0, 18.0],
+                                        egui::Label::new(
+                                            egui::RichText::new(compact_count(layer.shape_count))
+                                                .size(11.0)
+                                                .color(ecos_text_secondary()),
+                                        ),
+                                    )
+                                    .on_hover_text(layer.shape_count.to_string());
+                                    let mut button =
+                                        egui::Button::new(egui::RichText::new("Only").size(11.0))
+                                            .stroke(egui::Stroke::new(1.0, ecos_border()));
+                                    if soloed {
+                                        button = egui::Button::new(
+                                            egui::RichText::new("Only")
+                                                .size(11.0)
+                                                .strong()
+                                                .color(egui::Color32::BLACK),
+                                        )
+                                        .fill(ecos_accent());
+                                    }
+                                    if ui
+                                        .add_sized([34.0, 18.0], button)
+                                        .on_hover_text(if soloed {
+                                            "Restore previous layer visibility".into()
+                                        } else {
+                                            format!(
+                                                "Show only {} (click again to restore)",
+                                                layer.name
+                                            )
+                                        })
+                                        .clicked()
+                                    {
+                                        solo_layer = Some(layer.layer_id);
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            let label = egui::RichText::new(&layer.name);
+                                            if ui
+                                                .add(
+                                                    egui::Label::new(if soloed {
+                                                        label.strong().color(ecos_accent())
+                                                    } else {
+                                                        label
+                                                    })
+                                                    .truncate()
+                                                    .sense(egui::Sense::click()),
+                                                )
+                                                .on_hover_text(format!(
+                                                    "{}\nDouble-click to solo or restore",
+                                                    layer_hover_text(layer)
+                                                ))
+                                                .double_clicked()
+                                            {
+                                                solo_layer = Some(layer.layer_id);
+                                            }
+                                        },
+                                    );
+                                },
+                            );
                         })
                     });
                 }
             });
         if let Some(id) = solo_layer {
-            let visibility = self.layer_panel.toggle_solo(
-                id,
-                self.layers
-                    .iter()
-                    .map(|layer| (layer.layer_id, layer.visible)),
-            );
-            for layer in &mut self.layers {
-                if let Some(visible) = visibility.get(&layer.layer_id) {
-                    layer.visible = *visible;
-                }
-            }
-            changed = true;
-        }
-        if changed {
+            self.toggle_layer_solo(id);
+        } else if changed {
+            self.layer_panel.solo = None;
             self.apply_object_visibility();
         }
     }
 
-    fn layer_profiles_ui(&mut self, ui: &mut egui::Ui) -> f32 {
+    fn layer_profiles_ui(&mut self, ui: &mut egui::Ui) {
         let panel = &mut self.layer_panel;
         let mut apply = None;
         let mut delete = None;
-        let response = ui.collapsing("Profiles", |ui| {
+        ui.menu_button("Profiles", |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut panel.profile_name)
@@ -341,10 +453,6 @@ impl LoadedViewer {
             }
             self.apply_object_visibility();
         }
-        response.header_response.rect.height()
-            + response
-                .body_response
-                .map_or(0.0, |body| body.rect.height())
     }
 }
 

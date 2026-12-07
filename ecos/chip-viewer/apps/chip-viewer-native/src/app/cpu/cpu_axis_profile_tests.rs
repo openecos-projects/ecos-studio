@@ -109,7 +109,9 @@ fn axis_raster_real_command_profile() {
             {
                 continue;
             }
-            let Some(style) = visible_style_for_shape_fast(shape, owner, kind, &layer_index) else {
+            let Some(style) =
+                visible_style_for_shape_fast(shape, owner, kind, category, &layer_index)
+            else {
                 continue;
             };
             drawn += usize::from(pass.draw(db.shape_geometry(shape), &style, &mut profile) > 0);

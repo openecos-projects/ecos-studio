@@ -8,6 +8,7 @@ use wgpu::util::DeviceExt;
 #[derive(Clone, Copy)]
 pub enum Slot {
     Base,
+    MacroIo,
     Ghosts,
     Deleted,
     Highlights,
@@ -121,7 +122,7 @@ struct Resources {
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
-    slots: [Option<Buffers>; 6],
+    slots: [Option<Buffers>; 7],
 }
 
 impl Resources {

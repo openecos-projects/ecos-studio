@@ -320,7 +320,9 @@ fn world_source_full_commands_and_counts_match_production_ordered_stream() {
             {
                 continue;
             }
-            let Some(style) = visible_style_for_shape_fast(shape, owner, kind, &base.layers) else {
+            let Some(style) =
+                visible_style_for_shape_fast(shape, owner, kind, category, &base.layers)
+            else {
                 continue;
             };
             let geometry = base.db.shape_geometry(shape);

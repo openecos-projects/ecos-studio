@@ -12,7 +12,7 @@ impl LayoutDiff {
             self.sync_filters(layers, db, snapshot_epoch);
         }
         let mut focus = None;
-        egui::CollapsingHeader::new("Diff")
+        egui::CollapsingHeader::new("Layout Diff")
             .default_open(self.baseline.is_some() || self.is_loading() || self.error.is_some())
             .show(ui, |ui| {
                 let input = ui.add(

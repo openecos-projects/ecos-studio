@@ -326,9 +326,9 @@ fn canvas_debug_hud_controls_raw_draw_and_nearest_text() {
                 )
             })
         };
-        assert!(contains("cursor:"));
+        assert!(viewer.cursor_readout.contains("cursor:"));
         assert_eq!(contains("drawn:"), enabled);
-        assert_eq!(contains("nearest: shape"), enabled);
+        assert_eq!(viewer.cursor_readout.contains("nearest: shape"), enabled);
     }
     drop(viewer);
     fs::remove_dir_all(dir).unwrap();
