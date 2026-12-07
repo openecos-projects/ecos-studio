@@ -2625,6 +2625,66 @@ describe('NewProjectWizard behavior', () => {
       plan: { steps: ['synthesis', 'floorplan'] },
     })
 
+    it('edits, reviews, and submits the target frequency in MHz', async () => {
+      const wrapper = await mountAtSpecSetting()
+      try {
+        const input = wrapper.get<HTMLInputElement>('#workspace-target-frequency')
+        expect(wrapper.get('label[for="workspace-target-frequency"]').text()).toContain(
+          'Target Frequency (MHz)',
+        )
+        expect(wrapper.text()).not.toContain('Target Clock Period (ns)')
+        expect(input.element.value).toBe('50')
+        expect(input.element.readOnly).toBe(false)
+
+        await input.setValue('125.5')
+        await continueWizard(wrapper)
+        expect(wrapper.get('dd[title="clk · 125.5 MHz"]').text()).toBe('clk · 125.5 MHz')
+
+        const create = createButton(wrapper)
+        await vi.waitFor(() => expect(create.attributes('disabled')).toBeUndefined())
+        await create.trigger('click')
+        expect(wrapper.emitted('create')?.[0]?.[0]).toMatchObject({
+          parameters: { frequency_max: 125.5 },
+        })
+      } finally {
+        wrapper.unmount()
+      }
+    })
+
+    it('translates the target frequency label when switching to Chinese', async () => {
+      const wrapper = await mountAtSpecSetting()
+      const { locale, setLocale } = useI18n()
+      const originalLocale = locale.value
+      try {
+        setLocale('zh-CN')
+        await flushPromises()
+        expect(wrapper.get('label[for="workspace-target-frequency"]').text()).toContain(
+          '目标频率（MHz）',
+        )
+      } finally {
+        setLocale(originalLocale)
+        wrapper.unmount()
+      }
+    })
+
+    it('locks the target frequency when timing constraints define the clock', async () => {
+      const wrapper = await mountAtSpecSetting({
+        reconfigureWorkspace: true,
+        sdc: '/projects/gcd/constraints/design.sdc',
+        parameters: { frequency_max: 100 },
+      })
+      try {
+        const input = wrapper.get<HTMLInputElement>('#workspace-target-frequency')
+        expect(input.element.value).toBe('100')
+        expect(input.element.readOnly).toBe(true)
+        expect(input.attributes('title')).toBe(
+          'Set the clock frequency in Design Files → Timing Constraints.',
+        )
+      } finally {
+        wrapper.unmount()
+      }
+    })
+
     it.each([
       [1, true],
       [200, true],

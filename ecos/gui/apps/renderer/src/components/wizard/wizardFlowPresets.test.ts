@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  clockFrequencyMhz,
-  clockPeriodNs,
   flowStepsBetween,
   initialFlowScope,
   presetFlowRange,
@@ -45,11 +43,7 @@ describe('wizard flow presets', () => {
     expect(flowStepsBetween(steps, 'unknown', 'sta')).toEqual([])
   })
 
-  it('converts clock units and flags outlying die settings', () => {
-    expect(clockPeriodNs(400)).toBe(2.5)
-    expect(clockFrequencyMhz(2.5)).toBe(400)
-    expect(clockPeriodNs(0)).toBe('')
-    expect(clockFrequencyMhz('')).toBe(0)
+  it('flags outlying die settings', () => {
     expect(workspaceUtilizationHint('width_height', 0.5, 100, 0)).toBeTruthy()
     expect(workspaceUtilizationHint('utilization_margin', 0.75, 0, 0)).toContain('70%')
     expect(workspaceUtilizationHint('utilization_margin', 0.05, 0, 0)).toContain('10%')

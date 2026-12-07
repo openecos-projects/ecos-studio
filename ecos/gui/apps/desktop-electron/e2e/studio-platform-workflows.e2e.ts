@@ -109,13 +109,8 @@ async function verifyTemplateWizard(page: Page, app: ElectronApplication, work: 
           ),
         )
         .toBe('uart_tx')
-      // The wizard displays clock period in ns. A 10 ns period is 100 MHz.
-      const period = wizard
-        .locator('label')
-        .filter({ hasText: 'Target Clock Period (ns)' })
-        .locator('..')
-        .getByRole('spinbutton')
-      await expect.poll(async () => 1000 / Number(await period.inputValue())).toBe(100)
+      const targetFrequency = wizard.getByLabel('Target Frequency (MHz)')
+      await expect.poll(() => targetFrequency.inputValue()).toBe('100')
     }
     await wizard.getByTitle('Close', { exact: true }).click()
     await wizard.waitFor({ state: 'hidden' })
