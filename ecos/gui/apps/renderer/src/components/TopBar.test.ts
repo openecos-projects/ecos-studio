@@ -22,27 +22,6 @@ vi.mock('vue-router', () => ({
 vi.mock('@/stores/themeStore', () => ({
   useThemeStore: testState.themeStore,
 }))
-vi.mock('@/stores/agentShellStore', async () => {
-  const { ref } = await import('vue')
-  const agentStore = {
-    homeAgentOpen: ref(false),
-    workspaceAgentOpen: ref(false),
-    panelWidthPx: ref(400),
-    closeHomeAgent: vi.fn(() => {
-      agentStore.homeAgentOpen.value = false
-    }),
-    closeWorkspaceAgent: vi.fn(() => {
-      agentStore.workspaceAgentOpen.value = false
-    }),
-    toggleHomeAgent: vi.fn(() => {
-      agentStore.homeAgentOpen.value = !agentStore.homeAgentOpen.value
-    }),
-    toggleWorkspaceAgent: vi.fn(() => {
-      agentStore.workspaceAgentOpen.value = !agentStore.workspaceAgentOpen.value
-    }),
-  }
-  return { useAgentShellStore: () => agentStore }
-})
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => testState.desktopApi,
 }))
@@ -58,17 +37,10 @@ vi.mock('@/components/ShutdownStatusButton.vue', () => ({
 vi.mock('./AIChatPanel.vue', () => ({ default: { template: '<div />' } }))
 
 import TopBar from './TopBar.vue'
-import HomeAgentDrawer from './HomeAgentDrawer.vue'
 import { useI18n } from '@/i18n'
-import { registerAgentSlotAdapter } from '@/shell/agentSlotBridge'
-import { createLegacyAgentAdapter } from '@/shell/legacyAgentAdapter'
 import { appMenuActionIds } from '@ecos-studio/shared'
 
-beforeEach(async () => {
-  const { useAgentShellStore } = await import('@/stores/agentShellStore')
-  const store = useAgentShellStore()
-  store.closeHomeAgent()
-  store.closeWorkspaceAgent()
+beforeEach(() => {
   vi.clearAllMocks()
   testState.themeStore.mockReturnValue({
     themeName: 'light',
@@ -79,13 +51,11 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  registerAgentSlotAdapter(null)
 })
 
 describe('TopBar title', () => {
-  it('emits the command palette action and hides the Agent without an adapter', async () => {
+  it('emits the command palette action', async () => {
     const wrapper = mount(TopBar)
-    expect(wrapper.find('[aria-label="ECOS Agent"]').exists()).toBe(false)
     expect(wrapper.find('.topbar-center button').exists()).toBe(false)
     await wrapper.get('.topbar-right .command-trigger-btn').trigger('click')
     expect(wrapper.emitted('open-command-palette')).toHaveLength(1)
@@ -100,52 +70,6 @@ describe('TopBar title', () => {
     wrapper.unmount()
   })
 
-  it('toggles the workspace Agent panel from the workspace route', async () => {
-    testState.route.path = '/workspace/home'
-    const agentStore = await import('@/stores/agentShellStore')
-    const store = agentStore.useAgentShellStore()
-    registerAgentSlotAdapter(createLegacyAgentAdapter(() => true))
-    const wrapper = mount(TopBar, {
-      props: { hasWorkspace: true },
-    })
-
-    const button = wrapper.get('button[aria-label="ECOS Agent"]')
-    expect(button.attributes('aria-pressed')).toBe('false')
-    await button.trigger('click')
-    expect(store.toggleWorkspaceAgent).toHaveBeenCalledTimes(1)
-    expect(store.toggleHomeAgent).not.toHaveBeenCalled()
-    await nextTick()
-    expect(button.attributes('aria-pressed')).toBe('true')
-
-    await button.trigger('click')
-    expect(store.toggleWorkspaceAgent).toHaveBeenCalledTimes(2)
-    await nextTick()
-    expect(button.attributes('aria-pressed')).toBe('false')
-
-    wrapper.unmount()
-  })
-
-  it.each(['/workspace/projects', '/workspace/home'])(
-    'opens the shared Agent drawer on %s without a workspace workbench',
-    async (path) => {
-      testState.route.path = path
-      registerAgentSlotAdapter(createLegacyAgentAdapter(() => false))
-      const wrapper = mount(TopBar, {
-        props: { hasWorkspace: true },
-      })
-      const drawer = mount(HomeAgentDrawer, { global: { stubs: { Teleport: true } } })
-      const button = wrapper.get('button[aria-label="ECOS Agent"]')
-      expect(drawer.find('[role="dialog"]').exists()).toBe(false)
-      await button.trigger('click')
-      expect(button.attributes('aria-pressed')).toBe('true')
-      expect(drawer.get('[role="dialog"]').attributes('aria-label')).toBe('ECOS Agent')
-      await button.trigger('click')
-      expect(button.attributes('aria-pressed')).toBe('false')
-      expect(drawer.find('[role="dialog"]').exists()).toBe(false)
-      drawer.unmount()
-      wrapper.unmount()
-    },
-  )
   it('shows the Background Tasks identity label from the route query before project state loads', async () => {
     testState.route.path = '/workspace/home'
     testState.route.query = {

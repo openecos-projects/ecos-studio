@@ -681,8 +681,7 @@ export type EccPersistedEngineeringSnapshot = Omit<
  * Studio. Both are synthesized inside Electron (`frontendRpcRuntime.ts` maps
  * the legacy ECC-FE progress stream onto them; `registerIpc.ts` republishes
  * layout-edit saves as `workspace.committed`) — the sidecar never pushes this
- * envelope. The wire-side `runtime.event` vocabulary is the raw set listed in
- * `ecos/agent/docs/ecc-agent-rpc.md` §5.
+ * envelope.
  */
 export interface EccRuntimeProtocolPayload {
   eventId: string
@@ -705,7 +704,7 @@ export interface EccRuntimeProtocolPayload {
  *
  * Compile-time pin: both `Exclude` directions below must collapse to `never`,
  * so this tuple and the `type` union cannot drift apart. When the wire-side
- * vocabulary in `ecos/agent/docs/ecc-agent-rpc.md` §5 gains a kind, decide
+ * vocabulary gains a kind, decide
  * here whether ECOS Studio synthesizes it on this envelope and update both.
  */
 export const ECC_RUNTIME_PROTOCOL_EVENT_TYPES = [

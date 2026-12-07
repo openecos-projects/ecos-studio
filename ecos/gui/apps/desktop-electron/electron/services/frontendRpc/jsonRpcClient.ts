@@ -70,10 +70,8 @@ export class EccJsonRpcClient {
   private nextId = 1
 
   constructor(private readonly options: EccJsonRpcClientOptions) {
-    // Shared timeout policy with the Python ECC client
-    // (ecos_agent/optimization/ecc/rpc_client.py): 30s default for control-plane
-    // calls; known-slow calls opt out explicitly (timeoutMs: 0 or a longer
-    // budget). See ecos/agent/docs/ecc-agent-rpc.md.
+    // Control-plane calls default to 30s. Known slow calls specify a longer
+    // timeout or disable it with timeoutMs: 0.
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? 30_000
   }
 

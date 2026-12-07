@@ -99,25 +99,10 @@ vi.mock('./windowTitle', () => ({
   setDesktopWindowTitle: setDesktopWindowTitleMock,
 }))
 
-vi.mock('@/stores/messageStore', () => ({
-  useMessageStore: () => ({
-    clearMessages: clearMessagesMock,
-  }),
-}))
-
-vi.mock('@/stores/agentShellStore', () => ({
-  useAgentShellStore: () => ({
-    shouldPreserveMessages: () => false,
-    consumePreserveMessages: vi.fn(() => false),
-    resetShell: vi.fn(),
-  }),
-}))
-
 vi.mock('./homeRunArtifacts', () => ({
   requestHomeRunArtifactReset: requestHomeRunArtifactResetMock,
   clearHomeRunArtifactResetAwaitingBackendStart:
     clearHomeRunArtifactResetAwaitingBackendStartMock,
-  isAgentWorkspaceRerunHomePrepared: vi.fn(() => false),
   notifyWorkspaceRerunPrepared: notifyWorkspaceRerunPreparedMock,
 }))
 
@@ -918,73 +903,6 @@ describe('useWorkspace openProject', () => {
 
     expect(useSnapshotOpenRecovery().pendingRequest.value).toBeNull()
     expect(routerMock.replace).toHaveBeenCalledWith('/')
-  })
-
-  it('keeps Agent chat messages when a workspace opens successfully', async () => {
-    const workspace = useWorkspace()
-    const existingProject: Project = {
-      id: '/work/old',
-      name: 'old',
-      path: '/work/old',
-      lastOpened: new Date('2026-01-01T00:00:00.000Z'),
-    }
-
-    loadWorkspaceApiMock.mockResolvedValueOnce({
-      response: 'success',
-      data: {
-        directory: '/work/old',
-        workspace_handle: '/work/old',
-      },
-    })
-
-    expect(await workspace.openProject(existingProject)).toBe(true)
-    expect(clearMessagesMock).not.toHaveBeenCalled()
-
-    vi.mocked(desktopApi.dialog.pickDirectory).mockResolvedValueOnce('/work/bad')
-    loadWorkspaceApiMock.mockResolvedValueOnce({
-      response: 'error',
-      message: ['not an ECOS workspace'],
-      data: {},
-    })
-
-    expect(await workspace.openProject()).toBe(false)
-    expect(clearMessagesMock).not.toHaveBeenCalled()
-
-    vi.mocked(desktopApi.dialog.pickDirectory).mockResolvedValueOnce('/work/new')
-    loadWorkspaceApiMock.mockResolvedValueOnce({
-      response: 'success',
-      data: {
-        directory: '/work/new',
-        workspace_handle: '/work/new',
-      },
-    })
-
-    expect(await workspace.openProject()).toBe(true)
-    expect(clearMessagesMock).not.toHaveBeenCalled()
-  })
-
-  it('keeps Agent chat messages when the workspace closes', async () => {
-    const workspace = useWorkspace()
-    const project: Project = {
-      id: '/work/old',
-      name: 'old',
-      path: '/work/old',
-      lastOpened: new Date('2026-01-01T00:00:00.000Z'),
-    }
-
-    loadWorkspaceApiMock.mockResolvedValueOnce({
-      response: 'success',
-      data: {
-        directory: '/work/old',
-        workspace_handle: '/work/old',
-      },
-    })
-
-    expect(await workspace.openProject(project)).toBe(true)
-
-    await workspace.closeProject()
-
-    expect(clearMessagesMock).not.toHaveBeenCalled()
   })
 
   it('does not let an in-flight project open commit after the workspace closes', async () => {

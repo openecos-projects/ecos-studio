@@ -143,7 +143,7 @@ impl LoadedViewer {
         }
     }
 
-    fn net_layout_shapes(&self, name: &str) -> BTreeSet<u64> {
+    pub(super) fn net_layout_shapes(&self, name: &str) -> BTreeSet<u64> {
         let mut shapes = self
             .db
             .query_owner_name_for_owner_types(
@@ -161,7 +161,11 @@ impl LoadedViewer {
         shapes
     }
 
-    fn focus_clock_target(&mut self, target: LayoutTarget, selection: ClockTreeSelection) {
+    pub(super) fn focus_clock_target(
+        &mut self,
+        target: LayoutTarget,
+        selection: ClockTreeSelection,
+    ) -> bool {
         let (label, shapes, selected_shapes, parent_shapes, child_shapes, markers, fallback) =
             match target {
                 LayoutTarget::Node {
@@ -286,6 +290,7 @@ impl LoadedViewer {
             }));
             panel.last_layout_selection = self.selected;
         }
+        located
     }
 }
 

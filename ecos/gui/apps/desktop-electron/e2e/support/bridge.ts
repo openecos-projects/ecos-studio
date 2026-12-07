@@ -14,7 +14,6 @@ import type {
 export interface E2EBridge {
   app: {
     getVersions(): Promise<Record<string, string | undefined>>
-    getQuickStartRoot?(): Promise<string>
   }
   cliInstaller: {
     getStatus(): Promise<{ status: string; error?: string | null }>

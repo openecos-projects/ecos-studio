@@ -3,13 +3,13 @@ import { effectScope, ref } from 'vue'
 import { expect, it, vi } from 'vitest'
 import { useDiagnosticActions } from './useDiagnosticActions'
 import { diagnoseFailure } from './failureDiagnosis'
-const { askAgent, showToast, exportDiagnosticBundle, focusTarget } = vi.hoisted(() => ({
-  askAgent: vi.fn(),
+const { askCopilot, showToast, exportDiagnosticBundle, focusTarget } = vi.hoisted(() => ({
+  askCopilot: vi.fn(),
   showToast: vi.fn(),
   exportDiagnosticBundle: vi.fn(),
   focusTarget: vi.fn(),
 }))
-vi.mock('@/composables/useAskAgent', () => ({ useAskAgent: () => ({ askAgent }) }))
+vi.mock('@/composables/useAskCopilot', () => ({ useAskCopilot: () => ({ askCopilot }) }))
 vi.mock('@/composables/useWorkspace', () => ({ useWorkspace: () => ({ showToast }) }))
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
@@ -64,7 +64,7 @@ it('routes failure evidence to the workspace tools and editable agent prompt', a
   await jump('resource_manager')
   expect(opts.resources).toHaveBeenCalledOnce()
   actions.ask()
-  const handoff = askAgent.mock.lastCall?.[0]
+  const handoff = askCopilot.mock.lastCall?.[0]
   expect(handoff.workspacePath).toBe('/p/a')
   expect(JSON.parse(handoff.prompt.slice(handoff.prompt.indexOf('{')))).toMatchObject({
     code: null,

@@ -191,7 +191,7 @@ async function copy(text: string) {
         class="wb-button"
         @click="emit('agent')"
       >
-        {{ label('Ask Agent', '交给 Agent 排查') }}
+        {{ label('Ask Copilot', '交给 Copilot 排查') }}
       </button>
       <button
         v-if="cliCommand"

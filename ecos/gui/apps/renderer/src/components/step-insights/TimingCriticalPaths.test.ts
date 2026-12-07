@@ -8,8 +8,8 @@ import type {
 } from '../flow-insights/flowInsightsData'
 import TimingCriticalPaths from './TimingCriticalPaths.vue'
 
-const askAgent = vi.hoisted(() => vi.fn())
-vi.mock('@/composables/useAskAgent', () => ({ useAskAgent: () => ({ askAgent }) }))
+const askCopilot = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useAskCopilot', () => ({ useAskCopilot: () => ({ askCopilot }) }))
 
 function path(
   id: string,
@@ -153,9 +153,9 @@ it('offers diagnosis only for failing paths and includes the timing context', as
   const wrapper = mount(TimingCriticalPaths, {
     props: { criticalPaths: { setup: [path('passing', 'setup', 0.1)], hold: [failing] } },
   })
-  expect(wrapper.findAll('[aria-label="Ask Agent"]')).toHaveLength(1)
-  await wrapper.get('[aria-label="Ask Agent"]').trigger('click')
-  expect(askAgent).toHaveBeenCalledExactlyOnceWith(
+  expect(wrapper.findAll('[aria-label="Ask Copilot"]')).toHaveLength(1)
+  await wrapper.get('[aria-label="Ask Copilot"]').trigger('click')
+  expect(askCopilot).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       title: 'failure',
       prompt: expect.stringContaining(

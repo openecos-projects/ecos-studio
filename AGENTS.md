@@ -11,7 +11,7 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
 
 - The parent repository owns product integration, packaging, and release
   validation.
-- `ecos/` owns the desktop product, its built-in Agent, and native Chip Viewer.
+- `ecos/` owns the desktop product and native Chip Viewer.
 - ECC and ECC-FE remain independent repositories so their source, tests, and
   releases are maintained by the toolchain owners.
 - IP and PDK repositories remain pinned inputs rather than parent-repository
@@ -21,7 +21,6 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
 
 - `ecos/**`: @ecos/AGENTS.md
 - `ecos/gui/**`: @ecos/gui/AGENTS.md
-- `ecos/agent/**`: @ecos/agent/AGENTS.md
 - `ecos/chip-viewer/**`: @ecos/chip-viewer/AGENTS.md
 - `ecc/**`: @ecc/AGENTS.md
 - Other submodules follow their own instructions and README.

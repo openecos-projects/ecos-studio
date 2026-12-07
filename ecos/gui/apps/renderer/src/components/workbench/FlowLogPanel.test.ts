@@ -7,8 +7,8 @@ import { StepEnum } from '@/api/type'
 import { consumeRequestedStepConfigStep } from '@/composables/stepConfigDialogState'
 import FlowLogPanel from './FlowLogPanel.vue'
 
-const askAgent = vi.hoisted(() => vi.fn())
-vi.mock('@/composables/useAskAgent', () => ({ useAskAgent: () => ({ askAgent }) }))
+const askCopilot = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useAskCopilot', () => ({ useAskCopilot: () => ({ askCopilot }) }))
 
 it('filters the visible log, jumps to the mapped source error and opens diagnostic config', async () => {
   const revealLine = vi.fn()
@@ -69,8 +69,8 @@ it('filters the visible log, jumps to the mapped source error and opens diagnost
   await wrapper.get('[aria-label="Regular expression"]').trigger('click')
   await wrapper.get('input[type="search"]').setValue('[')
   expect(wrapper.get('[role="status"]').text()).toBe('Invalid regular expression.')
-  await button('Ask Agent').trigger('click')
-  expect(askAgent).toHaveBeenCalledExactlyOnceWith(
+  await button('Ask Copilot').trigger('click')
+  expect(askCopilot).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       step: 'place',
       title: 'Placement overflow',

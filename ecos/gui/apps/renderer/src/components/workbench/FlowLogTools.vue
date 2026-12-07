@@ -42,7 +42,7 @@
         @click="diagnose()"
       >
         <i class="ri-sparkling-2-line" aria-hidden="true" />
-        {{ t('askAgentDiagnose') }}
+        {{ t('askCopilotDiagnose') }}
       </button>
       <label
         ><input
@@ -70,7 +70,7 @@
         </button>
         <button type="button" class="flow-log-ask-agent" @click="diagnose(hint)">
           <i class="ri-sparkling-2-line" aria-hidden="true" />
-          {{ t('askAgent') }}
+          {{ t('askCopilot') }}
         </button>
         <button
           type="button"
@@ -87,7 +87,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n, type MessageKey } from '@/i18n'
-import { useAskAgent } from '@/composables/useAskAgent'
+import { useAskCopilot } from '@/composables/useAskCopilot'
 import { openStepConfigDialog } from '@/composables/stepConfigDialogState'
 import type { SafeRegexError } from './safeRegex'
 import type { FlowDiagnostic } from './flowDiagnostics'
@@ -104,19 +104,22 @@ const props = defineProps<{
 const filter = defineModel<FlowLogFilter>({ required: true })
 const emit = defineEmits<{ jump: []; dismiss: [id: string]; diagnose: [] }>()
 const { t } = useI18n()
-const { askAgent } = useAskAgent()
+const { askCopilot } = useAskCopilot()
 
 function diagnose(hint?: FlowDiagnostic) {
-  const title = hint ? t(hint.titleKey) : t('askAgentDiagnose')
+  const title = hint ? t(hint.titleKey) : t('askCopilotDiagnose')
   const prompt = [
-    t('askAgentFlowPrompt'),
-    t('askAgentFlowDetails', { step: props.step, count: props.result.stats.errorCount }),
+    t('askCopilotFlowPrompt'),
+    t('askCopilotFlowDetails', {
+      step: props.step,
+      count: props.result.stats.errorCount,
+    }),
     hint && `${title} — ${t(hint.detailKey)}`,
     props.excerpt,
   ]
     .filter(Boolean)
     .join('\n\n')
-  askAgent({ title, step: props.step, prompt, workspacePath: props.workspacePath })
+  askCopilot({ title, step: props.step, prompt, workspacePath: props.workspacePath })
   emit('diagnose')
 }
 

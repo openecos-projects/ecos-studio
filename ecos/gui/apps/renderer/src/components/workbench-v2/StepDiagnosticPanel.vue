@@ -555,7 +555,7 @@ const showAnalysisAction = computed(() =>
     props.diagnosis?.code === 'lvs.violations_detected',
   ),
 )
-const showAgentAction = computed(() =>
+const showCopilotAction = computed(() =>
   Boolean(
     props.diagnosis &&
     (props.diagnosis.confidence !== 'confirmed' ||
@@ -837,12 +837,12 @@ const hasContent = computed(() =>
               {{ label('Export Bundle', '导出诊断包') }}
             </button>
             <button
-              v-if="showAgentAction"
+              v-if="showCopilotAction"
               type="button"
               class="wb-button"
               @click="emit('agent')"
             >
-              {{ label('Ask Agent', '交给 Agent 排查') }}
+              {{ label('Ask Copilot', '交给 Copilot 排查') }}
             </button>
           </div>
         </div>
@@ -898,12 +898,12 @@ const hasContent = computed(() =>
             {{ label('Export Bundle', '导出诊断包') }}
           </button>
           <button
-            v-if="showAgentAction"
+            v-if="showCopilotAction"
             type="button"
             class="wb-button"
             @click="emit('agent')"
           >
-            {{ label('Ask Agent', '交给 Agent 排查') }}
+            {{ label('Ask Copilot', '交给 Copilot 排查') }}
           </button>
         </div>
       </div>

@@ -65,6 +65,11 @@ struct LvsFaultGroup {
     terminal_examples: Vec<String>,
 }
 
+pub(super) struct LvsIpcTarget {
+    pub(super) group_index: Option<usize>,
+    pub(super) bbox: Rect32,
+}
+
 struct ParsedLvs {
     run_state: Option<String>,
     summary_counts: Vec<(String, usize)>,
@@ -126,6 +131,51 @@ impl LvsAnalysis {
             cached_filtered_indices: Vec::new(),
             load_error: Some(load_error),
         }
+    }
+
+    pub(super) fn group_count(&self) -> usize {
+        self.groups.len()
+    }
+
+    pub(super) fn resolve_ipc_target(&self, query: &str) -> Result<LvsIpcTarget, &'static str> {
+        if self.load_error.is_some() {
+            return Err("lvs_data_unavailable");
+        }
+        if self.anomaly_count() == 0 {
+            return Err("no_lvs_anomalies");
+        }
+        let query = query.trim();
+        if query.is_empty() || query.eq_ignore_ascii_case("all") {
+            return self
+                .all_bbox()
+                .map(|bbox| LvsIpcTarget {
+                    group_index: None,
+                    bbox,
+                })
+                .ok_or("target_not_found");
+        }
+
+        let group_index = match query.trim_start_matches('#').parse::<usize>() {
+            Ok(index) => Some(index),
+            Err(_) => {
+                let query = query.to_ascii_lowercase();
+                self.groups.iter().position(|group| {
+                    group.bbox.is_some()
+                        && (group.net.to_ascii_lowercase().contains(&query)
+                            || group.violation_type.to_ascii_lowercase().contains(&query))
+                })
+            }
+        }
+        .ok_or("target_not_found")?;
+        let bbox = self
+            .groups
+            .get(group_index)
+            .and_then(|group| group.bbox)
+            .ok_or("target_not_found")?;
+        Ok(LvsIpcTarget {
+            group_index: Some(group_index),
+            bbox,
+        })
     }
 
     pub(super) fn anomaly_count(&self) -> usize {

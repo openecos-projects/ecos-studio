@@ -1,8 +1,6 @@
 /**
  * Canonical ECC flow step catalog shared by the Electron main process and the
- * renderer. The Python counterpart is `ECCStepName`
- * (ecos/agent/src/ecos_agent/ecc_contracts.py) — keep the entries and their
- * order identical. The joint contract lives in `ecos/agent/docs/ecc-agent-rpc.md`.
+ * renderer. Keep this list in ECC flow order.
  */
 export const ECC_FLOW_STEPS = [
   'Synthesis',
@@ -62,16 +60,13 @@ export const ECC_DEFAULT_STEP_TOOLS: Record<EccFlowStep, string> = {
 }
 
 /**
- * The names ECC persists for these stage ids (`ecc/chipcompiler/data/types.py`),
- * pinned by `ecos/agent/docs/ecc-agent-rpc.md`. ECC renamed its persisted step
+ * The names ECC persists for these stage ids (`ecc/chipcompiler/data/types.py`).
+ * ECC renamed its persisted step
  * names in `feat(runtime)!: add step workers` (#380); the stage ids above are
  * the spellings ECOS speaks internally, so every call that names a step to ECC
  * goes through {@link persistedStepName} instead of comparing one spelling.
  *
- * Python counterpart: `ECC_PERSISTED_STEP_NAMES`
- * (ecos/agent/src/ecos_agent/ecc_contracts.py) — keep entries and values
- * identical. The golden contract both suites pin to is
- * `ecos/agent/tests/optimization/fixtures/persisted_step_names.json`.
+ * The contract test checks the mapping against `fixtures/persisted_step_names.json`.
  */
 export const ECC_PERSISTED_STEP_NAMES: Readonly<
   Record<EccFlowStep | 'Floorplan', string>
@@ -107,9 +102,7 @@ export const ECC_PERSISTED_STEP_NAMES: Readonly<
  * The step name ECC persists for an RPC-level stage id.
  *
  * Unpinned names (`lec@synthesis`) pass through unchanged: they are already
- * ECC names. Idempotent, so payloads that already carry persisted names (the
- * Python agent adapter) are sent byte-identically. Mirrors Python's
- * `persisted_step_name` in `ecos/agent/src/ecos_agent/ecc_contracts.py`.
+ * ECC names, so converting an already persisted name leaves it unchanged.
  */
 export function persistedStepName(stage: string): string {
   return ECC_PERSISTED_STEP_NAMES[stage as EccFlowStep | 'Floorplan'] ?? stage
@@ -117,9 +110,7 @@ export function persistedStepName(stage: string): string {
 
 /**
  * Whether a `home/flow.json` step name is *stage* under either spelling
- * (`place` / `placement`). Mirrors Python's `matches_flow_step_name` in
- * `ecos/agent/src/ecos_agent/ecc_contracts.py`: the agent API speaks the
- * RPC-era stage ids while ledgers record whichever spelling their era used.
+ * (`place` or `placement`).
  */
 export function flowStepNameMatches(name: unknown, stage: string): boolean {
   return typeof name === 'string' && (name === stage || name === persistedStepName(stage))

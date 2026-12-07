@@ -1067,7 +1067,7 @@ it('exposes the fork preview, bundle export and agent handoff independently', as
     expect(wrapper.emitted('jump')?.[0]?.[0]).toMatchObject({ step: 'placement', action })
     for (const [label, event] of [
       ['Export Bundle', 'bundle'],
-      ['Ask Agent', 'agent'],
+      ['Ask Copilot', 'agent'],
     ] as const) {
       await wrapper
         .findAll('button')
@@ -1078,7 +1078,7 @@ it('exposes the fork preview, bundle export and agent handoff independently', as
     await wrapper.setProps({
       diagnosis: { ...diagnosis, confidence: 'confirmed', actions: [] },
     })
-    expect(wrapper.text()).not.toContain('Ask Agent')
+    expect(wrapper.text()).not.toContain('Ask Copilot')
   } finally {
     wrapper.unmount()
   }

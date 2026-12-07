@@ -301,8 +301,11 @@ pub(super) mod tests {
             })
             .collect();
         for (index, &(label, values)) in items.iter().enumerate() {
-            maps.items
-                .push((label.to_owned(), MapSource::Geometry(PathBuf::new()), None));
+            maps.items.push((
+                label.to_owned(),
+                MapSource::Geometry(PathBuf::new(), crate::map_data::GeometryMapKind::Grid),
+                None,
+            ));
             maps.cache.insert(
                 index,
                 Arc::new(HeatmapData::geometry(

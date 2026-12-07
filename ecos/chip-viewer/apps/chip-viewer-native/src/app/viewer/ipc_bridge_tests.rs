@@ -21,6 +21,7 @@ fn open(manifest: PathBuf) -> ChipViewerApp {
         None,
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::EguiOnly,
+        None,
     )
 }
 

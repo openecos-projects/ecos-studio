@@ -24,17 +24,13 @@ import FrontendLeftSidebar from '../components/FrontendLeftSidebar.vue'
 import { clearHomeSnapshotCache } from '../composables/useHomeSnapshots'
 import { clearStepDashboardDataCache } from '../composables/useStepDashboardData'
 import { useWorkspace } from '../composables/useWorkspace'
-import { useWorkspaceAgentFlowCapture } from '../composables/workspaceAgentFlowCapture'
-import { useAgentShellStore } from '@/stores/agentShellStore'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 
 const { currentProject, workspaceSession } = useWorkspace()
 const route = useRoute()
-const agentShell = useAgentShellStore()
 const backendWorkspaceSession = useBackendWorkspaceSession()
 const backgroundOperations = useBackgroundOperationStore()
-useWorkspaceAgentFlowCapture()
 const showLeftSidebar = computed(() => route.path !== '/workspace/projects')
 const workspaceViewKey = computed(() =>
   frontendSourceDraftScope(currentProject.value?.path, workspaceSession.value.sessionId),
@@ -71,23 +67,10 @@ watch(
         void backgroundOperations.refresh()
       }
     }
-    if (!path || !previousPath || path === previousPath) return
-    // Agent chat tabs keep their frozen context across workspace switches.
-    if (agentShell.shouldPreserveSession()) {
-      agentShell.consumePreserveSession()
-    }
   },
 )
 
 onMounted(() => {
-  agentShell.setMode('workspace')
-  agentShell.closeHomeAgent()
-  const handoffSessionId = agentShell.consumeWorkspaceAgentOpenOnMount()
-  if (handoffSessionId && agentShell.activateTab(handoffSessionId)) {
-    agentShell.openWorkspaceAgent()
-  } else {
-    agentShell.closeWorkspaceAgent()
-  }
   const path = currentProject.value?.path
   if (path && currentProject.value?.designTool !== 'frontend') {
     void backendWorkspaceSession.start(path)
@@ -99,8 +82,6 @@ onBeforeRouteLeave(() => {
   backendWorkspaceSession.dispose()
   clearStepDashboardDataCache()
   clearHomeSnapshotCache()
-  // Keep Agent tabs across workspace navigation.
-  agentShell.resetShell({ keepHomeOpen: false })
 })
 </script>
 

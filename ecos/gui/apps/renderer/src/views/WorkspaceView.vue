@@ -54,7 +54,7 @@ onUnmounted(() => {
     :flow-title="currentStepTitle"
     :loading="isLoading"
     :nodes="[]"
-    agent-only
+    full-width
   >
     <template #left>
       <section class="workspace-step-view">

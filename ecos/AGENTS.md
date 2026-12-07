@@ -8,13 +8,11 @@ the repository-root `AGENTS.md`.
 - The Vue renderer presents workspaces and flows but delegates privileged work
   through the Electron desktop bridge.
 - Electron main owns filesystem access, workspace mutation, subprocess
-  lifecycle, and integration with ECC, ECC-FE, the Agent, and Chip Viewer.
+  lifecycle, and integration with ECC, ECC-FE, and Chip Viewer.
 - ECC supplies the packaged RTL-to-GDS runtime.
 - ECC-FE runs as a process-isolated front-end runtime. Packaged installations
   use the runtime installed by Resource Manager; source development requires an
   explicit override.
-- The Agent produces bounded proposals while ECOS Studio retains validation,
-  confirmation, execution, and result recording.
 - Chip Viewer remains a native process so Rust rendering and large layout data
   stay outside the Electron renderer.
 
@@ -41,10 +39,9 @@ the repository-root `AGENTS.md`.
 
 ## Packaging
 
-- `.github/scripts/build-binaries.sh` builds and stages Chip Viewer and the
-  packaged Agent before Electron packaging. ECC is deliberately not staged:
-  packages stay slim and acquire the pinned ECC bundle from the registry on
-  first run through the CLI installer.
+- `.github/scripts/build-binaries.sh` builds and stages Chip Viewer before Electron
+  packaging. On first run, the CLI installer acquires the pinned ECC bundle
+  from the registry.
 - Do not edit `gui/apps/desktop-electron/resources/`, `release/`, `dist/`,
   `build/`, or `target/` outputs by hand.
 - For changes to integration scripts, packaged binaries, manifests, or Electron

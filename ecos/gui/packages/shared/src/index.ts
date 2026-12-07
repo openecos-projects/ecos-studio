@@ -191,8 +191,6 @@ export type {
   DesktopProjectTextFileChunk,
   DesktopProjectTextFileTail,
   DesktopSettingsValue,
-  QuickStartBuiltinResource,
-  QuickStartBuiltinResources,
   ChipViewerOpenRequest,
   ChipViewerOpenResult,
   ChipViewerOpenStatus,
@@ -433,25 +431,6 @@ export type {
   DesktopShellSessionOptions,
 } from './contracts/desktopShell.ts'
 export type {
-  DesktopCodexAuthState,
-  DesktopCodexDependencyState,
-  DesktopCodexDependencyStatus,
-  DesktopCodexInstallProgressEvent,
-  DesktopCodexSetBinPathRequest,
-  DesktopModelProfile,
-  DesktopModelProfileIdRequest,
-  DesktopModelProfileModel,
-  DesktopModelProfileSetApiKeyRequest,
-  DesktopModelProfileState,
-  DesktopModelProfileUpsertRequest,
-  DesktopModelProfileWireApi,
-} from './contracts/desktopCodex.ts'
-export {
-  DESKTOP_ACTIVE_MODEL_PROFILE_SETTING_KEY,
-  DESKTOP_CODEX_BIN_SETTING_KEY,
-  DESKTOP_MODEL_PROFILES_SETTING_KEY,
-} from './contracts/desktopCodex.ts'
-export type {
   CliInstallSelfCheck,
   CliInstallSource,
   CliInstallState,
@@ -471,98 +450,6 @@ export {
   ECC_BUNDLE_RESOURCE_ID,
   EXPECTED_ECC_BUNDLE_VERSION,
 } from './constants/eccBundle.ts'
-export type {
-  DesktopAgentActivity,
-  DesktopAgentActivityNotice,
-  DesktopAgentActivityStatus,
-  DesktopAgentCommandActivity,
-  DesktopAgentEvent,
-  DesktopAgentChoiceInteraction,
-  DesktopAgentConfirmInteraction,
-  DesktopAgentContractField,
-  DesktopAgentExecutionContract,
-  DesktopAgentFormInteraction,
-  DesktopAgentInteractionAnswerRequest,
-  DesktopAgentInteractionAnswerResponse,
-  DesktopAgentInteractionField,
-  DesktopAgentInteractionKind,
-  DesktopAgentInteractionOption,
-  DesktopAgentInteractionPayload,
-  DesktopAgentInteractionPurpose,
-  DesktopAgentInteractionRequest,
-  DesktopAgentInteractionStatus,
-  DesktopAgentNumberField,
-  DesktopAgentPathField,
-  DesktopAgentSelectField,
-  DesktopAgentTextField,
-  DesktopAgentParameterWriteFile,
-  DesktopAgentParameterWriteSurface,
-  DesktopAgentWorkspaceContinueContract,
-  DesktopAgentWorkspaceSignoffAction,
-  DesktopAgentWorkspaceSignoffContract,
-  DesktopAgentWorkspaceParameterUpdateContract,
-  DesktopAgentWorkspaceParameterWrite,
-  DesktopAgentWorkspaceRerunContract,
-  DesktopAgentWorkspaceRerunExecuteRequest,
-  DesktopAgentWorkspaceRerunParameterPatch,
-  DesktopAgentWorkspaceRerunParameterValue,
-  DesktopAgentWorkspaceRerunPrepareRequest,
-  DesktopAgentWorkspaceRerunPrepareResult,
-  DesktopAgentWorkspaceSetupContract,
-  DesktopAgentWorkspaceSetupParameters,
-  DesktopAgentEventType,
-  DesktopAgentOptimizationEpisodeControlRequest,
-  DesktopAgentOptimizationEpisodeNotificationAckRequest,
-  DesktopAgentOptimizationEpisodeNotificationState,
-  DesktopAgentOptimizationEpisodeResumeRequest,
-  DesktopAgentOptimizationEpisodeInvalidatedEvent,
-  DesktopAgentOptimizationEpisodeProjection,
-  DesktopAgentOptimizationEpisodeState,
-  DesktopAgentOptimizationEpisodeSummary,
-  DesktopAgentOptimizationPayload,
-  DesktopAgentReasoningActivity,
-  DesktopAgentInterruptRequest,
-  DesktopAgentModelOption,
-  DesktopAgentModelSettings,
-  DesktopAgentModelSettingsRequest,
-  DesktopAgentReasoningEffort,
-  DesktopAgentListSessionsRequest,
-  DesktopAgentListSessionsResponse,
-  DesktopAgentProviderRequest,
-  DesktopAgentRunStatus,
-  DesktopAgentResumeSessionRequest,
-  DesktopAgentResumeSessionResponse,
-  DesktopAgentSendMessageRequest,
-  DesktopAgentSendMessageResponse,
-  DesktopAgentOperationAssociationRequest,
-  DesktopAgentOperationAssociationCommand,
-  DesktopAgentSessionSummary,
-  DesktopAgentSetModeRequest,
-  DesktopAgentStartRequest,
-  DesktopAgentKnownProject,
-  DesktopAgentPdkInstallation,
-  DesktopAgentSessionMode,
-  DesktopAgentStartSessionRequest,
-  DesktopAgentStartSessionResponse,
-  DesktopAgentSetModelSettingsRequest,
-  DesktopAgentStatus,
-  DesktopAgentStatusState,
-  DesktopAgentStepConfigurationUpdate,
-  DesktopAgentToolCallActivity,
-  DesktopAgentWebSearchAction,
-  DesktopAgentWebSearchActivity,
-} from './contracts/desktopAgent.ts'
-export { desktopAgentParameterWriteFiles } from './contracts/desktopAgent.ts'
-export {
-  canonicalParameterWriteKey,
-  parameterWritesMatchPatch,
-} from './utils/agentParameterWrites.ts'
-export {
-  assignOwnJsonPathValue,
-  hasSafeJsonPath,
-  isForbiddenJsonPathSegment,
-  readOwnJsonPathSegment,
-} from './utils/jsonPath.ts'
 export {
   appMenuActionIds,
   desktopMenuEventIds,
@@ -771,7 +658,7 @@ export {
   type FrontendDesignKind,
 } from './utils/frontendDesign'
 
-export type * from './contracts/chipViewerIpc.ts'
+export type * from './contracts/chipViewerVisualIpc.ts'
 
 export * from './contracts/studioMeta.ts'
 export type * from './contracts/studioStorage.ts'
@@ -811,3 +698,5 @@ export {
   type DesktopEccMcpStatus,
 } from './contracts/eccMcp.ts'
 export { buildEccMcpClientSnippet } from './utils/eccMcpConfig.ts'
+
+export type * from './contracts/chipViewerIpc.ts'

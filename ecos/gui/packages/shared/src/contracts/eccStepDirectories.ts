@@ -2,10 +2,8 @@
  * Canonical ECC step-directory vocabulary shared by the Electron main process
  * and the renderer.
  *
- * The rows mirror the shared Golden Contract fixture
- * `ecos/agent/tests/optimization/fixtures/step_directories.json` (the Python
- * owner is `ecos_agent.workspace.flow_layout.StepDirectoryLayout`); the
- * contract test pins this table to that file. Directory resolution follows
+ * The contract test checks these rows against `fixtures/step_directories.json`.
+ * Directory resolution follows
  * ECC `chipcompiler/data/step/directories.py` semantics: a step is addressed
  * by the `directory` its `home/flow.json` record carries — spellings here are
  * fallbacks for trees without recorded directories, never hard overrides.
@@ -254,8 +252,7 @@ function recordMatchesRow(
 
 /**
  * Resolve the step directory a workspace uses, mirroring ECC
- * `data/step/directories.py` and the Python resolver
- * (`ecos_agent.workspace.flow_layout.resolve_step_directory`):
+ * `data/step/directories.py`.
  *
  * 1. the `directory` the step's `home/flow.json` record records wins;
  * 2. a record that predates the rename (`place`) keeps the pre-rename stems

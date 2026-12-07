@@ -28,7 +28,6 @@ jobs:
     outputs:
       version: ${{ steps.filter.outputs.version }}
       gui: ${{ steps.filter.outputs.gui }}
-      agent: ${{ steps.filter.outputs.agent }}
       chip_viewer: ${{ steps.filter.outputs.chip_viewer }}
       build: ${{ steps.filter.outputs.build }}
       ci: ${{ steps.filter.outputs.ci }}
@@ -60,12 +59,9 @@ jobs:
               - 'ecos/gui/tailwind.config.ts'
             chip_viewer:
               - 'ecos/chip-viewer/**'
-            agent:
-              - 'ecos/agent/**'
             build:
               - 'Makefile'
               - 'ecos/scripts/**'
-              - 'ecos/agent/**'
               - '.github/scripts/**'
             ci:
               - '.github/actions/**'
@@ -157,44 +153,6 @@ jobs:
           ELECTRON_DISABLE_SANDBOX: '1'
           ECOS_ELECTRON_DISABLE_GPU: '1'
         run: xvfb-run --auto-servernum pnpm run desktop:smoke
-
-  agent-checks:
-    name: Agent Checks
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    needs: changes
-    if: ${{ needs.changes.outputs.agent == 'true' || needs.changes.outputs.ci == 'true' }}
-    defaults:
-      run:
-        working-directory: ecos/agent
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Checkout ECC Submodule
-        # The knowledge generator reads and hashes ecc sources, including files
-        # under the nested ecc-tools and ecc-dreamplace checkouts in thirdparty.
-        # Two levels are enough: no hashed path lives deeper than those repos.
-        run: |
-          git -C "${{ github.workspace }}" submodule update --init ecc
-          git -C "${{ github.workspace }}/ecc" submodule update --init
-
-      - name: Set Up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Set Up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          version: 0.11.12
-          enable-cache: true
-
-      - name: Install Dependencies
-        run: uv sync --frozen --group dev
-
-      - name: Run Agent Tests
-        run: uv run pytest -q
 
   chip-viewer-rust:
     name: Chip Viewer Rust Checks
@@ -596,29 +554,15 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set Up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          version: 0.11.12
-          enable-cache: true
-
       - name: Build chip-viewer-native
         working-directory: ecos/chip-viewer
         run: cargo build --release -p chip-viewer-native
 
-      - name: Build Agent
-        run: ./.github/scripts/build-agent.sh
-
       - name: Stage Resources
         run: |
           mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          mkdir -p ecos/gui/apps/desktop-electron/resources/agent
           cp ecos/chip-viewer/target/release/chip-viewer-native \
              ecos/gui/apps/desktop-electron/resources/binaries/
-          cp ecos/agent/dist/ecos-agent \
-             ecos/gui/apps/desktop-electron/resources/agent/
-          cp ecos/agent/agent-provider.packaged.json \
-             ecos/gui/apps/desktop-electron/resources/agent/agent-provider.json
 
       - name: Install GUI Dependencies
         working-directory: ecos/gui
@@ -677,31 +621,16 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set Up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          version: 0.11.12
-          enable-cache: true
-
       - name: Build chip-viewer-native
         working-directory: ecos/chip-viewer
         run: cargo build --release -p chip-viewer-native
-
-      - name: Build Agent
-        shell: bash
-        run: ./.github/scripts/build-agent.sh
 
       - name: Stage Resources
         shell: bash
         run: |
           mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          mkdir -p ecos/gui/apps/desktop-electron/resources/agent
           cp ecos/chip-viewer/target/release/chip-viewer-native.exe \
              ecos/gui/apps/desktop-electron/resources/binaries/
-          cp ecos/agent/dist/ecos-agent.exe \
-             ecos/gui/apps/desktop-electron/resources/agent/
-          cp ecos/agent/agent-provider.packaged.json \
-             ecos/gui/apps/desktop-electron/resources/agent/agent-provider.json
 
       - name: Install GUI Dependencies
         working-directory: ecos/gui

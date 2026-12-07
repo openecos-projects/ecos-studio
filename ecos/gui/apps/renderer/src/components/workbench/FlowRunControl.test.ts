@@ -1,15 +1,11 @@
 // @vitest-environment happy-dom
 
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
 import { StateEnum } from '@/api/type'
 import type { ChipViewerStateEvent, EccBackgroundOperation } from '@ecos-studio/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const episodeForParent = vi.hoisted(() => vi.fn())
 const dynamicFlowStages = vi.hoisted(() => ({ value: [] as Array<{ state: string }> }))
 const runStep = vi.hoisted(() => vi.fn())
 const {
@@ -54,10 +50,6 @@ vi.mock('@/platform/desktop', () => ({
   }),
 }))
 
-vi.mock('@/stores/optimizationEpisodeStore', () => ({
-  useOptimizationEpisodeStore: () => ({ episodeForParent }),
-}))
-
 vi.mock('@/composables/useCurrentStage', () => ({
   useCurrentStage: () => ({ currentStage: ref('home') }),
 }))
@@ -98,11 +90,6 @@ vi.mock('@/composables/useWorkspace', () => ({
 
 import FlowRunControl from './FlowRunControl.vue'
 
-const source = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), 'FlowRunControl.vue'),
-  'utf8',
-)
-
 const viewerState: ChipViewerStateEvent = {
   open: true,
   workspacePath: '/work/demo',
@@ -128,18 +115,12 @@ describe('FlowRunControl', () => {
       sessionId: 'demo-session',
     }
     cancelOperation.mockReset()
-    episodeForParent.mockReset()
     onStateChanged.mockReset()
     showToast.mockReset()
     notifySnapshotUpdating.mockReset()
     reloadSnapshot.mockReset()
     viewerStatus.mockReset().mockResolvedValue({ open: false, saving: false })
     runStep.mockReset().mockResolvedValue(null)
-  })
-
-  it('starts the flow without owning Agent artifact capture', () => {
-    expect(source).not.toContain('startFlowRunArtifactCapture')
-    expect(source).not.toContain('useFlowRunArtifacts')
   })
 
   it('stops only an active, cancelable operation in the selected workspace', async () => {
@@ -495,22 +476,6 @@ describe('FlowRunControl', () => {
       wrapper.unmount()
     },
   )
-
-  it('guards the Parent run control without presenting it as running', () => {
-    episodeForParent.mockReturnValue({ episodeId: 'episode-1', state: 'running' })
-
-    const wrapper = mount(FlowRunControl, {
-      global: { stubs: { Dialog: true } },
-    })
-    const button = wrapper.get('button.flow-run-start-button')
-
-    expect(episodeForParent).toHaveBeenCalledWith('workspace-parent', '/work/demo')
-    expect(button.attributes('disabled')).toBeDefined()
-    expect(button.attributes('aria-busy')).toBe('false')
-    expect(button.attributes('title')).toBe('Optimization is running in the background.')
-    expect(button.get('i').classes()).toContain('ri-play-fill')
-    expect(button.get('i').classes()).not.toContain('ri-loader-4-line')
-  })
 
   it('presents an externally started flow as running', () => {
     dynamicFlowStages.value = [{ state: 'Ongoing' }]

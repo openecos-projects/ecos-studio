@@ -10,14 +10,8 @@ import {
   persistedStepName,
 } from './eccFlowSteps'
 
-// The golden contract generated from the Python owner
-// (ecos/agent/src/ecos_agent/ecc_contracts.py); the Python suite pins the same
-// file in tests/optimization/test_ecc_contract_names.py.
 const GOLDEN_PATH = fileURLToPath(
-  new URL(
-    '../../../../../agent/tests/optimization/fixtures/persisted_step_names.json',
-    import.meta.url,
-  ),
+  new URL('./fixtures/persisted_step_names.json', import.meta.url),
 )
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Record<string, string>
 
@@ -67,10 +61,6 @@ describe('persistedStepName', () => {
 })
 
 describe('flowStepNameMatches', () => {
-  // Mirrors Python's `matches_flow_step_name`
-  // (ecos/agent/src/ecos_agent/ecc_contracts.py): a flow record names its
-  // stage in the spelling of the ledger's era, the agent API speaks the
-  // RPC-era stage id.
   it('matches a flow record name to its stage under either spelling', () => {
     expect(flowStepNameMatches('place', 'place')).toBe(true)
     expect(flowStepNameMatches('placement', 'place')).toBe(true)

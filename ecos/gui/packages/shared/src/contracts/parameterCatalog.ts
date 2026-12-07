@@ -4,7 +4,7 @@
  * `workspace_spec.describe` returns a `parameterCatalog` array whose entries
  * describe every tunable workspace parameter. Newer ECC versions annotate
  * each entry with `display_key` (the wizard-facing display key, e.g.
- * "frequency_max") and `knob_id` (the Agent-facing knob id, e.g.
+ * "frequency_max") and `knob_id` (the knob id, e.g.
  * "design.frequency_max"). Older ECC versions omit both fields; consumers
  * must fall back to their built-in tables when the indexes come back empty.
  */
@@ -14,7 +14,7 @@ export interface WorkspaceParameterCatalogEntry {
   id?: string
   /** Wizard-facing display key, e.g. "frequency_max"; null/absent on old ECC. */
   display_key?: string | null
-  /** Agent-facing knob id, e.g. "design.frequency_max"; null/absent on old ECC. */
+  /** knob id, e.g. "design.frequency_max"; null/absent on old ECC. */
   knob_id?: string | null
   group?: string
   name?: string
@@ -67,7 +67,7 @@ export function buildWorkspaceDisplayKeyIndex(
 }
 
 /**
- * Build the knob index (knob_id -> spec key) used to map Agent parameter
+ * Build the knob index (knob_id -> spec key) used to map parameter
  * patches onto ECC spec keys. Returns {} when no entry carries a knob_id,
  * which callers treat as "old ECC: use the built-in knob table".
  */

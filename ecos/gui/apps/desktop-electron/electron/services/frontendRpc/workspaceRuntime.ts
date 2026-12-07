@@ -615,7 +615,7 @@ export class EccWorkspaceRuntime {
       candidateId: request.candidateId,
       contextSha256: request.contextSha256,
       // ECC names its flow steps as persisted in home/flow.json
-      // (ecc-agent-rpc.md §1); the stage ids stay internal.
+      // while Studio uses stage IDs internally.
       endStep: persistedStepName(request.endStep),
       executionScope: request.executionScope,
       expectedWorkspaceRevision: request.expectedWorkspaceRevision,

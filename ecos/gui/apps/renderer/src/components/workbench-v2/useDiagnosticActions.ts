@@ -4,7 +4,7 @@ import {
   type RemediationAction,
   type WorkspaceDiagnosticInput,
 } from '@ecos-studio/shared'
-import { useAskAgent } from '@/composables/useAskAgent'
+import { useAskCopilot } from '@/composables/useAskCopilot'
 import { getDesktopApi } from '@/platform/desktop'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useWorkbenchI18n } from './workbenchV2I18n'
@@ -29,7 +29,7 @@ export function useDiagnosticActions(options: {
 }) {
   const { label } = useWorkbenchI18n()
   const { showToast } = useWorkspace()
-  const { askAgent } = useAskAgent()
+  const { askCopilot } = useAskCopilot()
   const repair = shallowRef<RemediationAction>()
   const configKey = ref<string>()
   const context = computed((): WorkspaceDiagnosticInput | undefined =>
@@ -52,7 +52,7 @@ export function useDiagnosticActions(options: {
   function ask() {
     const d = options.diagnosis.value
     if (d)
-      askAgent({
+      askCopilot({
         prompt: diagnosticPrompt(d, label),
         workspacePath: options.workspace.value,
         step: d.causeStep ?? d.step ?? undefined,

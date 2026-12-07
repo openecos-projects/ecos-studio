@@ -138,6 +138,7 @@ fn wire_harness(domain: crate::EditDomain, readonly: bool) -> (PathBuf, Harness)
         None,
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::EguiOnly,
+        None,
     );
     let deadline = Instant::now() + Duration::from_secs(10);
     while matches!(app.state, ViewerState::Loading(_)) {

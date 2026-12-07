@@ -32,6 +32,7 @@ fn headless_wire_panel_snapshot() {
         None,
         wgpu::TextureFormat::Rgba8Unorm,
         crate::RenderMode::EguiOnly,
+        None,
     );
     let ctx = egui::Context::default();
     let mut frame = eframe::Frame::_new_kittest();

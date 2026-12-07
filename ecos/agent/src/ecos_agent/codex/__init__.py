@@ -1,1 +1,0 @@
-"""Codex proposal-provider adapter."""

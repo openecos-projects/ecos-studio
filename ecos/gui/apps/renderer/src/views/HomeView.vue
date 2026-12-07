@@ -3,7 +3,7 @@
     flow-title="Flow status"
     :loading="flowLoading"
     :nodes="[]"
-    agent-only
+    full-width
   >
     <template #left>
       <div class="workbench-v2-shell">
@@ -383,7 +383,6 @@ import { resetFlowApi } from '@/api/flow'
 import { CMDEnum, StepEnum, sameFlowStepName } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
-import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
 import { useFlowRunner } from '@/composables/useFlowRunner'
 import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
@@ -530,7 +529,6 @@ const viewer = useChipViewerBridge(workspacePath, undefined, {
 })
 const selection = viewer.selection
 
-const optimization = useOptimizationEpisodeStore()
 const {
   active,
   latest,
@@ -688,17 +686,7 @@ const {
 const running = computed(() =>
   Boolean(active.value || isRunning.value || currentWorkspaceFlowExecutionActive.value),
 )
-const workspaceBusy = computed(
-  () =>
-    running.value ||
-    actionPending.value ||
-    Boolean(
-      optimization.episodeForParent(
-        workspaceSession.value.workspaceId,
-        workspacePath.value,
-      ),
-    ),
-)
+const workspaceBusy = computed(() => running.value || actionPending.value)
 const busy = computed(() => workspaceBusy.value || hasChipViewerEdits(viewer))
 const {
   checks,

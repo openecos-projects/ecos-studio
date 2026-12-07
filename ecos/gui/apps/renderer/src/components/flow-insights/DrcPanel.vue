@@ -151,8 +151,8 @@
                   v-if="!inline && type.total > 0"
                   type="button"
                   class="drc-type-focus"
-                  :title="t('askAgent')"
-                  :aria-label="t('askAgent')"
+                  :title="t('askCopilot')"
+                  :aria-label="t('askCopilot')"
                   @click.stop="diagnoseRule(type)"
                 >
                   <i class="ri-sparkling-2-line" aria-hidden="true" />
@@ -275,7 +275,7 @@
 import { computed, ref, watch } from 'vue'
 import { StepEnum, getStepMetadata } from '@/api/type'
 import { chipViewerActions } from '@/composables/useChipViewerBridge'
-import { useAskAgent } from '@/composables/useAskAgent'
+import { useAskCopilot } from '@/composables/useAskCopilot'
 import { useI18n } from '@/i18n'
 import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
 import FlowTrendChart from './FlowTrendChart.vue'
@@ -295,14 +295,14 @@ const { t } = useI18n()
 const { label } = useWorkbenchI18n()
 const emit = defineEmits<{ 'chip-viewer-error': [] }>()
 
-const { askAgent } = useAskAgent()
+const { askCopilot } = useAskCopilot()
 
 function diagnoseRule(rule: DrcLayerTypeMatrix['types'][number]) {
-  askAgent({
+  askCopilot({
     title: rule.name,
     step: related.value.drcStepName ?? StepEnum.DRC,
     workspacePath: props.workspacePath,
-    prompt: t('askAgentDrcPrompt', {
+    prompt: t('askCopilotDrcPrompt', {
       rule: rule.name,
       count: rule.total,
       total: props.model?.totalCount ?? '—',

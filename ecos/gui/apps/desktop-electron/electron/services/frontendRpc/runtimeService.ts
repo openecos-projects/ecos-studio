@@ -58,7 +58,6 @@ import { assertRunResourcesFresh } from '../resourceStalenessGuard'
 
 import { normalizeWorkspacePath } from '../workspacePath'
 import { WorkspaceSessionNotFoundError } from './workspaceSessions'
-import { reconcileQuickStartOperationReceipt } from './quickStartRunReceipt'
 import {
   EccWorkspaceRuntime,
   type EccRpcRuntimeClient,
@@ -570,10 +569,6 @@ export class EccRpcRuntimeService {
   ): Promise<EccRuntimeOperation> {
     const runtime = this.runtimeForHandle(request.workspaceHandle)
     const operation = await runtime.waitForOperation(request)
-    await reconcileQuickStartOperationReceipt(
-      operation,
-      this.requireDirectory(request.workspaceHandle),
-    )
     return operation
   }
 

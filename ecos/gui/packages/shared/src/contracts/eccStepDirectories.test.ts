@@ -16,14 +16,8 @@ import {
   resolveEccStepName,
 } from './eccStepDirectories'
 
-// The golden contract generated from the Python owner
-// (ecos_agent/workspace/flow_layout.py); the Python suite pins the same file
-// in tests/workspace/test_flow_layout.py.
 const GOLDEN_PATH = fileURLToPath(
-  new URL(
-    '../../../../../agent/tests/optimization/fixtures/step_directories.json',
-    import.meta.url,
-  ),
+  new URL('./fixtures/step_directories.json', import.meta.url),
 )
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as Record<
   string,

@@ -221,42 +221,6 @@ describe('workspace dashboard layout', () => {
     await page.keyboard.press('Escape')
   })
 
-  it('refits after the Agent panel opens and preserves manual zoom when it closes', async () => {
-    const page = launched!.page
-    await resize(1024, 768)
-    const agent = page.getByRole('button', { name: 'ECOS Agent', exact: true })
-    const previous = await readLayout(page)
-    await agent.click()
-    try {
-      await expect
-        .poll(async () => {
-          const { canvas, viewport } = await readLayout(page)
-          return (
-            viewport.width < previous.viewport.width &&
-            canvas.width <= viewport.width + 1 &&
-            canvas.height <= viewport.height + 1 &&
-            Math.abs(
-              canvas.left + canvas.width / 2 - viewport.left - viewport.width / 2,
-            ) < 12 &&
-            Math.abs(
-              canvas.top + canvas.height / 2 - viewport.top - viewport.height / 2,
-            ) < 12
-          )
-        })
-        .toBe(true)
-      await assertClearLayout()
-      await shot('dashboard-with-agent')
-      await page.getByRole('button', { name: 'Zoom to 100%' }).click()
-    } finally {
-      await agent.click()
-    }
-    await expect
-      .poll(async () => (await readLayout(page)).viewport.width)
-      .toBe(previous.viewport.width)
-    expect(
-      await page.getByRole('slider', { name: 'Flow diagram zoom' }).inputValue(),
-    ).toBe('1')
-  })
   it('opens resolved ECC DB inputs from Parameters & Recipes', async () => {
     const page = launched!.page
     await resize(1280, 800)

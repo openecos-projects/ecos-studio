@@ -113,7 +113,7 @@ export function jumpLabel({ action, step }: DiagnosticJump, label: Label) {
     case 'location':
       return label('Open source', '打开源文件')
     case 'agent':
-      return label('Ask Agent', '交给 Agent 排查')
+      return label('Ask Copilot', '交给 Copilot 排查')
   }
   return action.label_fallback || label('Design configuration', '设计配置')
 }
