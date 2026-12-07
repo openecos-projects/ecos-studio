@@ -1,9 +1,12 @@
 import { relative, resolve } from 'node:path'
 import {
+  isAdvisoryChecklistStep,
   isObsoleteFlowStepName,
+  normalizeFlowState,
+  reconcileAdvisoryChecklistFindings,
+  reconcileAdvisoryStepChecklistStatus,
   parseRuntimeSeconds,
   type ChecklistFinding,
-  type FlowStepState,
   type EngineeringSnapshotValidationResult,
   type ProjectManifest,
   type ReadSection,
@@ -126,41 +129,6 @@ export function configurationSection(
   }
 }
 
-function normalizeFlowState(value: string): FlowStepState {
-  switch (value.trim().toLowerCase()) {
-    case 'success':
-    case 'succeeded':
-    case 'completed':
-    case 'complete':
-      return 'succeeded'
-    case 'warning':
-      return 'warning'
-    case 'ongoing':
-    case 'running':
-      return 'running'
-    case 'incomplete':
-    case 'invalid':
-    case 'failed':
-    case 'failure':
-    case 'error':
-      return 'failed'
-    case 'pending':
-    case 'unstart':
-    case 'unstarted':
-    case 'not_started':
-    case 'not-started':
-    case 'not started':
-      return 'not-started'
-    case 'skipped':
-      return 'skipped'
-    case 'cancelled':
-    case 'canceled':
-      return 'cancelled'
-    default:
-      return value.trim() ? 'unknown' : 'not-started'
-  }
-}
-
 export function flowSection(
   snapshot: EngineeringSnapshotValidationResult | null,
   liveFlow?: {
@@ -187,6 +155,7 @@ export function flowSection(
   if (!Array.isArray(steps)) {
     return { status: 'error', issues: [{ code: 'WORKSPACE_FLOW_INVALID' }] }
   }
+  const checklistSection = snapshot.sections.checklist
   const liveSteps = new Map(liveFlow?.steps.map((step) => [step.name, step]))
   return {
     status: 'ready',
@@ -207,14 +176,24 @@ export function flowSection(
         )
         const checklistStatusRecord = record(step.checklist_status)
         const checklist = record(step.checklist)
-        const checklistStatus =
+        const state = normalizeFlowState(String(liveStep?.state ?? step.state ?? ''))
+        const rawChecklistStatus =
           stringValue(checklistStatusRecord, 'status') || stringValue(checklist, 'status')
+        const checklistStatus =
+          checklistSection.status === 'ready' || checklistSection.status === 'partial'
+            ? reconcileAdvisoryStepChecklistStatus(
+                step.name,
+                state,
+                rawChecklistStatus,
+                checklistSection.data.items,
+              )
+            : rawChecklistStatus
         return [
           {
             stepId: step.name,
             order,
             name: step.name,
-            state: normalizeFlowState(String(liveStep?.state ?? step.state ?? '')),
+            state,
             ...(toolId ? { toolId } : {}),
             ...(runtimeSeconds === null ? {} : { runtimeSeconds }),
             ...(peakMemoryMb === null ? {} : { peakMemoryMb }),
@@ -260,6 +239,7 @@ function reconcileFinding(
   successfulSteps: ReadonlySet<string>,
 ): ChecklistFinding {
   if (
+    isAdvisoryChecklistStep(finding.step) ||
     finding.category !== 'flow' ||
     finding.state !== 'failed' ||
     !successfulSteps.has(finding.step.trim().toLowerCase())
@@ -299,8 +279,11 @@ export function checklistSection(
   return {
     status: 'ready',
     data: {
-      findings: section.data.items.map((item) =>
-        reconcileFinding(checklistFinding(item), successfulSteps),
+      findings: reconcileAdvisoryChecklistFindings(
+        section.data.items.map((item) =>
+          reconcileFinding(checklistFinding(item), successfulSteps),
+        ),
+        successfulSteps,
       ),
     },
     issues: [],

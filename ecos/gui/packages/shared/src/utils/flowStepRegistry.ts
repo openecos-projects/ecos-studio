@@ -1,3 +1,5 @@
+import type { FlowStepState } from '../contracts/backendWorkspace.ts'
+
 /**
  * Single source of truth for backend (RTL-to-GDS) flow-step identity.
  *
@@ -293,6 +295,42 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
 
 /** Steps ECC once persisted but the GUI no longer surfaces (removed from flows). */
 const OBSOLETE_FLOW_STEP_NAMES = ['fixfanout'] as const
+
+export function normalizeFlowState(value: string): FlowStepState {
+  switch (value.trim().toLowerCase()) {
+    case 'success':
+    case 'succeeded':
+    case 'completed':
+    case 'complete':
+      return 'succeeded'
+    case 'warning':
+      return 'warning'
+    case 'ongoing':
+    case 'running':
+      return 'running'
+    case 'incomplete':
+    case 'invalid':
+    case 'failed':
+    case 'failure':
+    case 'error':
+      return 'failed'
+    case 'pending':
+    case 'unstart':
+    case 'unstarted':
+    case 'not_started':
+    case 'not-started':
+    case 'not started':
+      return 'not-started'
+    case 'skipped':
+      return 'skipped'
+    case 'cancelled':
+    case 'canceled':
+    case 'interrupted':
+      return 'cancelled'
+    default:
+      return value.trim() ? 'unknown' : 'not-started'
+  }
+}
 
 export function normalizeFlowStepName(value: string): string {
   return String(value)

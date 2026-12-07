@@ -543,6 +543,70 @@ describe('BackendWorkspaceService', () => {
     })
   })
 
+  it.each([
+    {
+      state: 'Success',
+      findingState: 'pass',
+      expected: ['passed', 'passed', 'attention'],
+      findingStates: ['pass', 'pass', 'pass', 'warning'],
+    },
+    {
+      state: 'Incomplete',
+      findingState: 'unavailable',
+      expected: ['attention', 'attention', 'attention'],
+      findingStates: ['warning', 'warning', 'unavailable', 'warning'],
+    },
+    {
+      state: 'Interrupted',
+      findingState: 'failed',
+      expected: ['attention', 'attention', 'attention'],
+      findingStates: ['warning', 'warning', 'failed', 'warning'],
+    },
+  ])(
+    'projects advisory checklist status with EMIR $state and antenna report $findingState',
+    async ({ state, findingState, expected, findingStates }) => {
+      const snapshot = engineeringSnapshot()
+      snapshot.flow.steps = [
+        { name: 'antennaCheck', state: 'Success' },
+        { name: 'emir', state },
+        { name: 'drc', state: 'Success' },
+      ].map((step) => ({
+        ...step,
+        checklist_status: { status: 'attention', blocked: false, failed_items: [] },
+      }))
+      snapshot.checklist.items = [
+        {
+          id: 'flow.antenna_check.completed',
+          step: 'antenna_check',
+          state: 'warning',
+          category: 'flow',
+        },
+        { id: 'flow.emir.completed', step: 'emir', state: 'warning', category: 'flow' },
+        {
+          id: 'artifact.antenna_check.report',
+          step: 'antenna_check',
+          state: findingState,
+          category: 'report',
+        },
+        { id: 'flow.drc.completed', step: 'drc', state: 'warning', category: 'flow' },
+      ].map((item) => ({ ...item, blocked: false, title: item.id, summary: '' }))
+      const service = new BackendWorkspaceService({
+        projectManagementReadService: persistedReadService(snapshot),
+        workspaceRootProvider: workspaceRootProvider(),
+      })
+
+      const { overview } = await runWithWindowScope(43, () => service.getOverview())
+      expect(overview.flow).toMatchObject({
+        status: 'ready',
+        data: { steps: expected.map((checklistStatus) => ({ checklistStatus })) },
+      })
+      expect(overview.checklist).toMatchObject({
+        status: 'ready',
+        data: { findings: findingStates.map((state) => ({ state })) },
+      })
+    },
+  )
+
   it('coalesces one Query per generation and refreshes with a new generation', async () => {
     let resolveRoot!: (value: string) => void
     const getProjectRoot = vi

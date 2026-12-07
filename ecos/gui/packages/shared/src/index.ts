@@ -362,6 +362,14 @@ export {
   type EngineeringSnapshotValidationResult,
   type WorkspaceOpenSnapshotErrorCode,
 } from './utils/engineeringSnapshot.ts'
+export {
+  advisoryStepHasAnomaly,
+  isAdvisoryChecklistStep,
+  isAdvisoryFlowCompletedFinding,
+  reconcileAdvisoryChecklistFindings,
+  reconcileAdvisorySignoffAssessment,
+  reconcileAdvisoryStepChecklistStatus,
+} from './utils/advisoryChecklist.ts'
 export { engineeringSnapshotMetricStep } from './utils/engineeringMetricStep.ts'
 export {
   QOR_SCORE_BAND_GREEN_MIN,
@@ -628,6 +636,7 @@ export {
   eccFlowStepKey,
   isLayoutFlowStep,
   isObsoleteFlowStepName,
+  normalizeFlowState,
   normalizeFlowStepName,
 } from './utils/flowStepRegistry.ts'
 export type { FlowStepDefinition } from './utils/flowStepRegistry.ts'

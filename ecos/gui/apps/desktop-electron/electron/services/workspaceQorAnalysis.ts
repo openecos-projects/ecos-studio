@@ -2,6 +2,7 @@ import {
   engineeringSnapshotMetricStep,
   parseProjectManifestFlowStep,
   projectManifestFlowSteps,
+  reconcileAdvisoryChecklistFindings,
   type EccEngineeringSnapshot,
   type EccEngineeringAnalysisArtifactRef,
   type EccQorSnapshotExtension,
@@ -182,6 +183,7 @@ export function workspaceFlowStepStatus(value: unknown): ProjectStepStatus | und
     case 'success':
     case 'succeeded':
     case 'completed':
+    case 'complete':
       return 'success'
     case 'warning':
       return 'warning'
@@ -257,10 +259,18 @@ function snapshotComparisonMetrics(
 
 function snapshotReportItems(
   checklist: EccSnapshotChecklistProjection | undefined,
+  statuses: ProjectQorWorkspaceInput['stepStatuses'],
 ): Partial<Record<ProjectManifestFlowStep, ProjectAnalysisReportItem[]>> {
   const grouped: Partial<Record<ProjectManifestFlowStep, ProjectAnalysisReportItem[]>> =
     {}
-  for (const item of checklist?.items ?? []) {
+  if (!checklist) return grouped
+  const successfulSteps = new Set(
+    Object.keys(statuses).filter((step) => statuses[step] === 'success'),
+  )
+  for (const item of reconcileAdvisoryChecklistFindings(
+    checklist.items,
+    successfulSteps,
+  )) {
     const step = parseProjectManifestFlowStep(item.step)
     if (!step) continue
     const items = grouped[step] ?? []
@@ -302,7 +312,7 @@ export function projectQorInputForWorkspace(
     qorSnapshotExtension: snapshot.qorSnapshotExtension,
     stepHotspotTexts: {},
     stepMetricTexts: {},
-    stepReportItems: snapshotReportItems(engineeringSnapshot?.checklist),
+    stepReportItems: snapshotReportItems(engineeringSnapshot?.checklist, statuses),
     stepArtifactStatuses: projectAnalysisArtifactStatuses(engineeringSnapshot?.artifacts),
     analysisSummaryLoaded: options.stepSummariesLoaded ?? false,
     stepStatuses: statuses,
