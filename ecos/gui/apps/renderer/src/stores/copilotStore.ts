@@ -1,11 +1,18 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
+import {
+  parseSweepComparison,
+  sweepCandidateSucceeded,
+  sweepComparisonFromTrace,
+} from '@ecos-studio/shared'
 import type {
   CopilotCandidateCard,
   CopilotConfigSaveInput,
   CopilotSendMessageRequest,
   CopilotStatus,
   CopilotStreamEvent,
+  CopilotSweepCandidate,
+  CopilotSweepComparison,
   CopilotToolTrace,
   CopilotVisualCapture,
   CopilotVisualAction,
@@ -22,6 +29,7 @@ export interface CopilotTurnView {
   captures: Array<Omit<CopilotVisualCapture, 'dataUrl'> & { dataUrl?: string }>
   actions: CopilotVisualAction[]
   candidates: CopilotCandidateCard[]
+  sweepComparisons?: CopilotSweepComparison[]
   state: 'running' | 'completed' | 'aborted' | 'error'
   error?: string
 }
@@ -98,7 +106,11 @@ export const useCopilotStore = defineStore('copilot', () => {
         break
       case 'tool.result': {
         const trace = turn.traces.find((item) => item.call.id === event.id)
-        if (trace) trace.result = event
+        if (trace && !trace.result) {
+          const comparison = sweepComparisonFromTrace({ call: trace.call, result: event })
+          if (comparison) (turn.sweepComparisons ??= []).push(comparison)
+          trace.result = event
+        }
         break
       }
       case 'visual.action':
@@ -151,6 +163,10 @@ export const useCopilotStore = defineStore('copilot', () => {
         if (version !== refreshVersion) return
         turns.value = previous.map((turn) => ({
           ...turn,
+          sweepComparisons: (
+            turn.sweepComparisons?.map(parseSweepComparison) ??
+            turn.traces.map(sweepComparisonFromTrace)
+          ).filter((comparison) => comparison !== null),
           candidates: turn.candidates.map((candidate) => ({
             ...candidate,
             requiresConfirmation: false,
@@ -227,7 +243,10 @@ export const useCopilotStore = defineStore('copilot', () => {
   async function sendMessage(
     prompt: string,
     activeStep?: string | null,
-    confirmation?: CopilotSendMessageRequest['confirmedCandidateAdopt'],
+    adoption?: Pick<
+      CopilotSendMessageRequest,
+      'previewCandidateAdopt' | 'confirmedCandidateAdopt'
+    >,
   ): Promise<void> {
     const api = getOptionalDesktopApi()?.copilot
     if (!api || busy.value || refreshing.value || clearing.value || !prompt.trim()) return
@@ -258,9 +277,9 @@ export const useCopilotStore = defineStore('copilot', () => {
     try {
       const { runId } = await api.sendMessage({
         prompt,
-        history,
+        history: adoption ? undefined : history,
         activeStep,
-        confirmedCandidateAdopt: confirmation,
+        ...adoption,
       })
       turn.runId = runId
       if (receiving !== request || workspace !== sourceWorkspace) {
@@ -362,10 +381,36 @@ export const useCopilotStore = defineStore('copilot', () => {
   ): Promise<void> {
     if (!candidate.requiresConfirmation || candidate.adopted) return
     await sendMessage(`采用候选参数 ${candidate.candidateId}`, activeStep, {
-      workspaceId: candidate.workspaceId,
-      candidateId: candidate.candidateId,
-      keys: candidate.keys ? [...candidate.keys] : undefined,
-      expectedRevision: candidate.expectedRevision,
+      confirmedCandidateAdopt: {
+        workspaceId: candidate.workspaceId,
+        candidateId: candidate.candidateId,
+        keys: candidate.keys ? [...candidate.keys] : undefined,
+        expectedRevision: candidate.expectedRevision,
+      },
+    })
+  }
+
+  async function previewSweepCandidate(
+    baselineWorkspaceId: string,
+    candidate: CopilotSweepCandidate,
+    context: CopilotWindowContext | null,
+    activeStep?: string | null,
+  ): Promise<void> {
+    if (
+      !sweepCandidateSucceeded(candidate) ||
+      baselineWorkspaceId === candidate.workspaceId ||
+      !context?.workspacePath ||
+      context.workspacePath !== status.value?.activeContext.workspacePath ||
+      baselineWorkspaceId !== status.value.activeContext.workspaceId ||
+      status.value.config.mode !== 'byok' ||
+      status.value.config.policy !== 'workspace-write'
+    )
+      return
+    await sendMessage(`预览采纳 ${candidate.workspaceId}`, activeStep, {
+      previewCandidateAdopt: {
+        workspaceId: baselineWorkspaceId,
+        candidateId: candidate.workspaceId,
+      },
     })
   }
 
@@ -394,5 +439,6 @@ export const useCopilotStore = defineStore('copilot', () => {
     executeVisualAction,
     openCapture,
     confirmAdoptCandidate,
+    previewSweepCandidate,
   }
 })

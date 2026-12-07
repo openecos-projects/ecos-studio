@@ -2,7 +2,11 @@
 
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import type { CopilotStoredTurn, CopilotStreamEvent } from '@ecos-studio/shared'
+import type {
+  CopilotStoredTurn,
+  CopilotStreamEvent,
+  CopilotSweepComparison,
+} from '@ecos-studio/shared'
 import { describe, expect, it, vi } from 'vitest'
 import { useCopilotStore } from '@/stores/copilotStore'
 import AiCopilotDrawer from './AiCopilotDrawer.vue'
@@ -15,6 +19,36 @@ const context = {
   workspaceId: 'demo',
   projectRoot: '/work',
   projectId: 'work',
+}
+
+const metrics = {
+  wnsNs: -0.2,
+  tnsNs: -2,
+  coreAreaUm2: 1150,
+  utilization: 0.55,
+  drcCount: 0,
+  lvsClean: true,
+  wirelengthUm: 6700,
+}
+const comparison: CopilotSweepComparison = {
+  baselineWorkspaceId: 'demo',
+  baseline: { workspaceId: 'demo', status: 'succeeded', metrics },
+  objectives: ['wns', 'area'],
+  candidates: [
+    {
+      workspaceId: 'cand1',
+      status: 'succeeded',
+      metrics: { ...metrics, wnsNs: 0.03 },
+      deltas: { wnsNs: 0.23 },
+      paramDiffs: [{ param: 'density', baseline: '0.55', candidate: '0.5|low' }],
+      paretoOptimal: true,
+      dominatedBy: [],
+    },
+  ],
+  paretoFrontier: ['cand1'],
+  recommendedCandidateId: 'cand1',
+  rationale: 'Timing closed.',
+  adoptRequiresConfirmation: true,
 }
 
 function setup() {
@@ -146,6 +180,80 @@ describe('EDA Copilot drawer', () => {
   })
 })
 
+it('renders a completed sweep tool trace and previews adoption before offering confirmation', async () => {
+  const { store, wrapper, copilot, dispatch } = setup()
+  store.open = true
+  await flushPromises()
+  await wrapper
+    .findAll('.quick-actions button')
+    .find((button) => button.text().includes('多候选 Sweep Pareto 寻优'))!
+    .trigger('click')
+  await flushPromises()
+  expect(copilot.sendMessage.mock.calls[0]?.[0].prompt).toMatch(
+    /ecc_sweep_create.*ecc_sweep_compare/,
+  )
+  dispatch({ runId: 'run', type: 'turn.started', context })
+  dispatch({
+    runId: 'run',
+    type: 'tool.call',
+    id: 'compare',
+    name: 'mcp__ecc__ecc_sweep_compare',
+    source: 'ecc-mcp',
+    args: { workspaceId: 'demo' },
+  })
+  dispatch({
+    runId: 'run',
+    type: 'tool.result',
+    id: 'compare',
+    ok: true,
+    durationMs: 2,
+    result: [{ type: 'text', text: JSON.stringify(comparison) }],
+  })
+  await flushPromises()
+  const panel = wrapper.get('.pareto-panel')
+  expect(panel.get('svg').findAll('.point')).toHaveLength(2)
+  expect(panel.get('.preview-cell button').attributes('disabled')).toBeDefined()
+  dispatch({ runId: 'run', type: 'turn.completed' })
+  await flushPromises()
+  copilot.sendMessage.mockResolvedValueOnce({ runId: 'preview' })
+  await panel.get('.preview-cell button').trigger('click')
+  await flushPromises()
+  const request = copilot.sendMessage.mock.calls[1]?.[0]
+  expect(request.previewCandidateAdopt).toEqual({
+    workspaceId: 'demo',
+    candidateId: 'cand1',
+  })
+  expect(request.confirmedCandidateAdopt).toBeUndefined()
+  expect(wrapper.find('.confirmation').exists()).toBe(false)
+  dispatch({
+    runId: 'preview',
+    type: 'candidate.summary',
+    candidate: {
+      workspaceId: 'demo',
+      candidateId: 'cand1',
+      expectedRevision: 4,
+      diffPreview: { sets: ['density=0.5'], unsets: [] },
+      requiresConfirmation: true,
+      summary: 'Preview ready',
+    },
+  })
+  dispatch({ runId: 'preview', type: 'turn.completed' })
+  await flushPromises()
+  await wrapper.get('.candidate button').trigger('click')
+  expect(copilot.sendMessage).toHaveBeenCalledTimes(2)
+  await wrapper.get('.confirmation button').trigger('click')
+  expect(copilot.sendMessage).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      confirmedCandidateAdopt: expect.objectContaining({
+        workspaceId: 'demo',
+        candidateId: 'cand1',
+        expectedRevision: 4,
+      }),
+    }),
+  )
+  wrapper.unmount()
+})
+
 it('captures a viewport from the visual shortcut and opens the same step in Chip Viewer', async () => {
   const { store, wrapper, copilot, chipViewer, dispatch } = setup()
   store.open = true
@@ -196,6 +304,7 @@ it('loads workspace history, exports Markdown tool findings and clears only the 
     actions: [],
     state: 'completed',
     captures: [],
+    sweepComparisons: [comparison],
     traces: [
       {
         call: {
@@ -226,16 +335,21 @@ it('loads workspace history, exports Markdown tool findings and clears only the 
       },
     ],
   }
-  copilot.getHistory
-    .mockResolvedValueOnce([turn])
-    .mockResolvedValueOnce([
-      { ...turn, runId: 'two', context: other, prompt: 'Other workspace question' },
-    ])
+  copilot.getHistory.mockResolvedValueOnce([turn]).mockResolvedValueOnce([
+    {
+      ...turn,
+      runId: 'two',
+      context: other,
+      prompt: 'Other workspace question',
+      sweepComparisons: undefined,
+    },
+  ])
   store.open = true
   await flushPromises()
   expect(copilot.getHistory).toHaveBeenCalledWith(context.workspacePath)
   expect(wrapper.text()).toContain('Stored question')
   expect(wrapper.find('.candidate button').exists()).toBe(false)
+  expect(wrapper.get('.pareto-panel').text()).toContain('Timing closed.')
   const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:report')
   const click = vi
     .spyOn(HTMLAnchorElement.prototype, 'click')
@@ -247,6 +361,10 @@ it('loads workspace history, exports Markdown tool findings and clears only the 
     expect(report).toContain('Stored analysis')
     expect(report).toContain('WNS -0.2')
     expect(report).toContain('"density": 0.5')
+    expect(report).toContain('### Sweep QoR / Pareto')
+    expect(report).toContain('| cand1 | succeeded | 0.03 | +0.23 |')
+    expect(report).toContain('★ Pareto · 推荐')
+    expect(report).toContain('density: 0.55 → 0.5\\|low')
     expect((click.mock.instances[0] as HTMLAnchorElement | undefined)?.download).toBe(
       'copilot-diagnostic.md',
     )
@@ -261,6 +379,7 @@ it('loads workspace history, exports Markdown tool findings and clears only the 
   await flushPromises()
   expect(wrapper.text()).not.toContain('Stored question')
   expect(wrapper.text()).toContain('Other workspace question')
+  expect(wrapper.find('.pareto-panel').exists()).toBe(false)
   await wrapper.get('button[aria-label="清空对话"]').trigger('click')
   await flushPromises()
   expect(copilot.clearHistory).toHaveBeenCalledWith(other.workspacePath)

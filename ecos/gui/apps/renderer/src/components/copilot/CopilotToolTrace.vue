@@ -1,8 +1,29 @@
 <template>
   <div
-    v-if="traces.length || actions.length || candidates.length || captures.length"
+    v-if="
+      traces.length ||
+      actions.length ||
+      candidates.length ||
+      captures.length ||
+      sweepComparisons?.length
+    "
     class="tool-trace"
   >
+    <CopilotParetoPanel
+      v-for="(comparison, index) in sweepComparisons"
+      :key="index"
+      :comparison="comparison"
+      :policy="store.status?.config.policy"
+      :preview-unavailable="previewUnavailable(comparison.baselineWorkspaceId)"
+      @preview="
+        store.previewSweepCandidate(
+          comparison.baselineWorkspaceId,
+          $event,
+          context,
+          activeStep,
+        )
+      "
+    />
     <details v-if="traces.length">
       <summary>MCP 调用 · {{ traces.length }}</summary>
       <details v-for="trace in traces" :key="trace.call.id" class="call">
@@ -98,17 +119,20 @@
 import { computed, ref } from 'vue'
 import type {
   CopilotCandidateCard,
+  CopilotSweepComparison,
   CopilotToolTrace,
   CopilotVisualAction,
   CopilotWindowContext,
 } from '@ecos-studio/shared'
 import { useCopilotStore, type CopilotTurnView } from '@/stores/copilotStore'
+import CopilotParetoPanel from './CopilotParetoPanel.vue'
 
 const props = defineProps<{
   traces: CopilotToolTrace[]
   captures: CopilotTurnView['captures']
   actions: CopilotVisualAction[]
   candidates: CopilotCandidateCard[]
+  sweepComparisons?: CopilotSweepComparison[]
   context: CopilotWindowContext | null
   activeStep?: string | null
 }>()
@@ -120,6 +144,18 @@ const canAdopt = computed(
     store.status?.config.mode === 'byok' &&
     store.status.config.policy === 'workspace-write',
 )
+
+function previewUnavailable(baselineWorkspaceId: string): string {
+  if (store.busy || store.refreshing || store.clearing) return '等待当前 Copilot 操作完成'
+  if (store.status?.config.mode !== 'byok') return '预览采纳需要 BYOK 模式'
+  if (
+    !props.context?.workspacePath ||
+    props.context.workspacePath !== store.status.activeContext.workspacePath ||
+    baselineWorkspaceId !== store.status.activeContext.workspaceId
+  )
+    return '请打开基线 Workspace'
+  return ''
+}
 
 function json(value: unknown): string {
   return typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? '')
