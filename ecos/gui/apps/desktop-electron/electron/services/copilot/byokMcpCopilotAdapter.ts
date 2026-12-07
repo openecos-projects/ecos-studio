@@ -4,15 +4,15 @@ import { redactValue } from './copilotRedaction'
 import { CopilotMcpClient, type McpTool } from './copilotMcpClient'
 import {
   isLoopback,
+  rejectsVisionContent,
   providerUrl,
   readProviderTurn,
   type ProviderToolCall,
 } from './copilotProviderStream'
-import { abortable, object, turnInstructions, type CopilotTurn } from './copilotRuntime'
+import { object, turnInstructions, type CopilotTurn } from './copilotRuntime'
 import {
   emitVisualHints,
-  executeVisualAction,
-  visualAction,
+  runVisualTool,
   visualTools,
   type CopilotViewer,
 } from './copilotVisualActions'
@@ -139,9 +139,10 @@ export class ByokMcpCopilotAdapter {
         if (anthropic) headers['x-api-key'] = apiKey
         else headers.Authorization = `Bearer ${apiKey}`
       }
-      for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-        const signal = AbortSignal.any([turn.signal, AbortSignal.timeout(60_000)])
-        const response = await this.fetchImpl(url, {
+      const imageMessages = new Set<unknown>()
+      let visionEnabled = true
+      const fetchRound = (signal: AbortSignal) =>
+        this.fetchImpl(url, {
           method: 'POST',
           headers,
           redirect: 'error',
@@ -154,8 +155,23 @@ export class ByokMcpCopilotAdapter {
             ...(anthropic ? { system, max_tokens: 4096 } : {}),
           }),
         })
+      for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+        const signal = AbortSignal.any([turn.signal, AbortSignal.timeout(60_000)])
+        let response = await fetchRound(signal)
+        if (
+          !anthropic &&
+          imageMessages.size &&
+          (await rejectsVisionContent(response, signal))
+        ) {
+          for (let i = messages.length - 1; i >= 0; i--) {
+            if (imageMessages.has(messages[i])) messages.splice(i, 1)
+          }
+          imageMessages.clear()
+          visionEnabled = false
+          response = await fetchRound(signal)
+        }
         if (!response.ok || !response.body) {
-          void response.body?.cancel().catch(() => undefined)
+          if (!response.bodyUsed) void response.body?.cancel().catch(() => undefined)
           throw new Error(`Copilot provider returned HTTP ${response.status}.`)
         }
         const reply = await readProviderTurn(
@@ -181,12 +197,25 @@ export class ByokMcpCopilotAdapter {
               },
         )
         const results = []
+        const previews = []
         for (const call of reply.calls) {
           turn.signal.throwIfAborted()
-          results.push(await this.handleCall(call, tools, mcp, turn, anthropic, apiKey))
+          const { result, preview } = await this.handleCall(
+            call,
+            tools,
+            mcp,
+            turn,
+            anthropic,
+            apiKey,
+          )
+          results.push(result)
+          if (preview && visionEnabled) {
+            imageMessages.add(preview)
+            previews.push(preview)
+          }
         }
         if (anthropic) messages.push({ role: 'user', content: results })
-        else messages.push(...results)
+        else messages.push(...results, ...previews)
       }
     } finally {
       await mcp.close()
@@ -201,7 +230,7 @@ export class ByokMcpCopilotAdapter {
     anthropic: boolean,
     apiKey: string | null,
   ) {
-    let result: { isError: boolean; value: unknown }
+    let result: Awaited<ReturnType<ByokMcpCopilotAdapter['invoke']>>
     let args: unknown
     try {
       args = JSON.parse(call.json || '{}')
@@ -217,9 +246,41 @@ export class ByokMcpCopilotAdapter {
       result = await this.invoke(call.name, object(args), tools, mcp, turn, false)
     }
     const content = JSON.stringify(redactValue(result.value, apiKey))
-    return anthropic
-      ? { type: 'tool_result', tool_use_id: call.id, content, is_error: result.isError }
-      : { role: 'tool', tool_call_id: call.id, content }
+    const image = result.image
+    if (anthropic) {
+      const blocks = image
+        ? [
+            { type: 'text', text: content },
+            {
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/png', data: image.base64 },
+            },
+          ]
+        : content
+      return {
+        result: {
+          type: 'tool_result',
+          tool_use_id: call.id,
+          content: blocks,
+          is_error: result.isError,
+        },
+      }
+    }
+    return {
+      result: { role: 'tool', tool_call_id: call.id, content },
+      preview: image
+        ? {
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: 'Captured Chip Viewer layout viewport for visual inspection.',
+              },
+              { type: 'image_url', image_url: { url: image.dataUrl } },
+            ],
+          }
+        : undefined,
+    }
   }
 
   private async invoke(
@@ -229,9 +290,15 @@ export class ByokMcpCopilotAdapter {
     mcp: McpClient,
     turn: CopilotTurn,
     confirmed: boolean,
-  ): Promise<{ isError: boolean; value: unknown }> {
+  ): Promise<{
+    isError: boolean
+    value: unknown
+    image?: Awaited<ReturnType<typeof runVisualTool>>['image']
+  }> {
+    if (visualTools.some((tool) => tool.name === name)) {
+      return runVisualTool(this.viewer, name, args, turn)
+    }
     const id = randomUUID()
-    const visual = visualTools.some((tool) => tool.name === name)
     const started = Date.now()
     let isError = false
     let value: unknown
@@ -262,55 +329,46 @@ export class ByokMcpCopilotAdapter {
         id,
         name,
         args,
-        source: visual ? 'chip-viewer' : 'ecc-mcp',
+        source: 'ecc-mcp',
       })
       turn.signal.throwIfAborted()
-      if (visual) {
-        const action = visualAction(name, args, turn.request.activeStep)
-        value = await abortable(
-          executeVisualAction(this.viewer, action, turn),
-          AbortSignal.any([turn.signal, AbortSignal.timeout(30_000)]),
-        )
-      } else {
-        const result = await mcp.callTool(name, args)
-        isError = result.isError === true
-        value = result
-        if (!isError && candidate) {
-          const data = resultData(result)
-          const revision =
-            data.expectedRevision ?? data.expected_revision ?? data.revision
-          turn.emit({
-            type: 'candidate.summary',
-            candidate: {
-              workspaceId: candidate.workspaceId,
-              candidateId: candidate.candidateId,
-              keys: candidate.keys,
-              expectedRevision:
-                typeof revision === 'number' &&
-                Number.isSafeInteger(revision) &&
-                revision >= 0
-                  ? revision
-                  : candidate.expectedRevision,
-              summary:
-                typeof data.summary === 'string'
-                  ? data.summary
-                  : confirmed
-                    ? 'Candidate adopted.'
-                    : 'Preview candidate changes.',
-              diffPreview:
-                data.diffPreview ??
-                data.diff_preview ??
-                data.diff ??
-                (Array.isArray(data.sets) && Array.isArray(data.unsets)
-                  ? { sets: data.sets, unsets: data.unsets }
-                  : data),
-              requiresConfirmation: !confirmed,
-              adopted: confirmed,
-            },
-          })
-        }
-        if (!isError) emitVisualHints(result, turn)
+      const result = await mcp.callTool(name, args)
+      isError = result.isError === true
+      value = result
+      if (!isError && candidate) {
+        const data = resultData(result)
+        const revision = data.expectedRevision ?? data.expected_revision ?? data.revision
+        turn.emit({
+          type: 'candidate.summary',
+          candidate: {
+            workspaceId: candidate.workspaceId,
+            candidateId: candidate.candidateId,
+            keys: candidate.keys,
+            expectedRevision:
+              typeof revision === 'number' &&
+              Number.isSafeInteger(revision) &&
+              revision >= 0
+                ? revision
+                : candidate.expectedRevision,
+            summary:
+              typeof data.summary === 'string'
+                ? data.summary
+                : confirmed
+                  ? 'Candidate adopted.'
+                  : 'Preview candidate changes.',
+            diffPreview:
+              data.diffPreview ??
+              data.diff_preview ??
+              data.diff ??
+              (Array.isArray(data.sets) && Array.isArray(data.unsets)
+                ? { sets: data.sets, unsets: data.unsets }
+                : data),
+            requiresConfirmation: !confirmed,
+            adopted: confirmed,
+          },
+        })
       }
+      if (!isError) emitVisualHints(result, turn)
     } catch (error) {
       turn.signal.throwIfAborted()
       isError = true

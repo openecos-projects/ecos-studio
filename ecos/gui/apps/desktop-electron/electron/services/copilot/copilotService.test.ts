@@ -1,9 +1,10 @@
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CopilotStreamEvent } from '@ecos-studio/shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workspaceWindowRegistry } from '../workspaceWindowRegistry'
+import { CopilotHistoryStore } from './copilotHistoryStore'
 import { CopilotService } from './copilotService'
 
 let path: string
@@ -38,6 +39,7 @@ function setup() {
   const options: ConstructorParameters<typeof CopilotService>[0] = {
     settings: settings as ConstructorParameters<typeof CopilotService>[0]['settings'],
     secrets,
+    history: new CopilotHistoryStore(join(path, 'userdata')),
     local: {
       probe: async (tool) => ({
         tool,
@@ -260,4 +262,51 @@ describe('Copilot main service', () => {
     await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.error'))
     expect(options.byok.run).toHaveBeenCalledTimes(2)
   })
+})
+
+it('persists sanitized completed and errored turns and authorizes history against the active workspace', async () => {
+  const { service, options, first, second } = setup()
+  const key = 'opaque-current-key'
+  await service.saveConfig({ apiKey: key })
+  vi.mocked(options.local.run)
+    .mockImplementationOnce(async (_tool, turn) => {
+      turn.emit({ type: 'text.delta', text: `Found ${key} and Bearer another-secret` })
+      turn.emit({
+        type: 'visual.capture',
+        capture: {
+          id: 'shot',
+          step: 'route',
+          outputPath: join(path, 'route.png'),
+          byteLength: 10,
+          dataUrl: 'data:image/png;base64,omitted',
+        },
+      })
+    })
+    .mockRejectedValueOnce(new Error(`Failed with ${key}`))
+  service.sendMessage(first.caller, { prompt: `Inspect ${key}` })
+  await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
+  service.sendMessage(first.caller, { prompt: 'Try again' })
+  await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.error'))
+  const history = await service.getHistory(first.caller, path)
+  expect(history).toMatchObject([
+    {
+      prompt: 'Inspect [REDACTED]',
+      text: 'Found [REDACTED] and [REDACTED]',
+      state: 'completed',
+      captures: [{ step: 'route', outputPath: join(path, 'route.png') }],
+    },
+    { state: 'error', error: 'Failed with [REDACTED]' },
+  ])
+  expect(JSON.stringify(first.events)).not.toContain(key)
+  const raw = await readFile(join(path, 'userdata', 'copilot-history.json'), 'utf8')
+  expect(raw).not.toMatch(/opaque-current-key|another-secret|dataUrl|omitted/)
+  await expect(service.getHistory(second.caller)).resolves.toEqual([])
+  await expect(service.getHistory(second.caller, path)).rejects.toThrow(
+    'active workspace',
+  )
+  await expect(service.clearHistory(first.caller, tmpdir())).rejects.toThrow(
+    'active workspace',
+  )
+  await service.clearHistory(first.caller, path)
+  await expect(service.getHistory(first.caller)).resolves.toEqual([])
 })

@@ -127,6 +127,8 @@ function registerHandlers() {
       clearApiKey: vi.fn(),
       sendMessage: vi.fn(),
       abort: vi.fn(),
+      getHistory: vi.fn(),
+      clearHistory: vi.fn(),
     },
     eccMcpDiscoveryService: { getStatus: vi.fn() },
     settingsStore: {

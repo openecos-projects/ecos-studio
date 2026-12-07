@@ -1,3 +1,6 @@
+import { constants } from 'node:fs'
+import { open, realpath } from 'node:fs/promises'
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { CopilotVisualAction, DesktopApi } from '@ecos-studio/shared'
 import {
@@ -5,7 +8,7 @@ import {
   isCaptureDimension,
   overlayKinds,
 } from '../chipViewerVisualIpc'
-import { object, type CopilotTurn } from './copilotRuntime'
+import { abortable, object, type CopilotTurn } from './copilotRuntime'
 
 export const visualToolNames = [
   'chip_viewer_set_overlay',
@@ -73,6 +76,9 @@ export function visualAction(
   value: unknown,
   activeStep?: string | null,
 ): CopilotVisualAction {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Tool arguments must be a JSON object.')
+  }
   const {
     step = activeStep,
     kind,
@@ -169,10 +175,12 @@ export async function executeVisualAction(
         result = capture
       }
     }
+    turn.signal.throwIfAborted()
     action.executed = true
     turn.emit({ type: 'visual.action', action })
     return result
   } catch (error) {
+    turn.signal.throwIfAborted()
     if (object(error).code !== 'VIEWER_NOT_OPEN') throw error
     turn.emit({ type: 'visual.action', action: { ...action, needsViewerOpen: true } })
     return {
@@ -181,6 +189,144 @@ export async function executeVisualAction(
         'The user can open Chip Viewer and apply the action from the Copilot drawer.',
     }
   }
+}
+
+const MAX_CAPTURE_BYTES = 4 * 1024 * 1024
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+function isInside(root: string, path: string): boolean {
+  const inner = relative(root, path)
+  return (
+    Boolean(inner) &&
+    inner !== '..' &&
+    !inner.startsWith(`..${sep}`) &&
+    !isAbsolute(inner)
+  )
+}
+
+export async function readCapturedViewportImage(
+  workspacePath: string,
+  path: string,
+  expectedName?: string,
+) {
+  if (path.split(/[\\/]/).includes('..')) return null
+  if (expectedName && basename(path) !== expectedName) return null
+  try {
+    const root = await realpath(workspacePath)
+    const outputPath = await realpath(resolve(root, path))
+    if (!isInside(root, outputPath)) return null
+    // Reject special files and avoid following a replaced final symlink.
+    const file = await open(
+      outputPath,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    )
+    try {
+      if (
+        process.platform === 'linux' &&
+        !isInside(root, await realpath(`/proc/self/fd/${file.fd}`))
+      )
+        return null
+      const stat = await file.stat()
+      if (
+        !stat.isFile() ||
+        stat.size < PNG_SIGNATURE.length ||
+        stat.size > MAX_CAPTURE_BYTES
+      )
+        return null
+      const data = Buffer.alloc(stat.size + 1)
+      let bytesRead = 0
+      while (bytesRead < data.length) {
+        const read = await file.read(data, bytesRead, data.length - bytesRead, bytesRead)
+        if (!read.bytesRead) break
+        bytesRead += read.bytesRead
+      }
+      if (
+        bytesRead !== stat.size ||
+        !data.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+      )
+        return null
+      const base64 = data.subarray(0, bytesRead).toString('base64')
+      return {
+        base64,
+        dataUrl: `data:image/png;base64,${base64}`,
+        byteLength: bytesRead,
+        outputPath,
+      }
+    } finally {
+      await file.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function runVisualTool(
+  viewer: CopilotViewer,
+  name: string,
+  args: unknown,
+  turn: CopilotTurn,
+) {
+  const id = randomUUID()
+  const started = Date.now()
+  const signal = AbortSignal.any([turn.signal, AbortSignal.timeout(30_000)])
+  turn.emit({ type: 'tool.call', id, name, args, source: 'chip-viewer' })
+  let value: unknown
+  let image: Awaited<ReturnType<typeof readCapturedViewportImage>> = null
+  let isError = false
+  try {
+    if (
+      (await abortable(
+        turn.workspaceStillActive?.() ?? Promise.resolve(false),
+        signal,
+      )) === false
+    )
+      throw new Error('The active workspace changed before the tool call.')
+    const action = visualAction(name, args, turn.request.activeStep)
+    value = await abortable(
+      executeVisualAction(viewer, action, { ...turn, signal }),
+      signal,
+    )
+    if (action.kind === 'captureViewport' && action.capturedPath) {
+      image = await abortable(
+        readCapturedViewportImage(
+          turn.context.workspacePath,
+          action.capturedPath,
+          action.args.outputPath,
+        ),
+        signal,
+      )
+      if (image) {
+        const { width, height } = object(value)
+        turn.emit({
+          type: 'visual.capture',
+          capture: {
+            id: action.id,
+            step: action.step,
+            outputPath: image.outputPath,
+            byteLength: image.byteLength,
+            dataUrl: image.dataUrl,
+            width: typeof width === 'number' ? width : undefined,
+            height: typeof height === 'number' ? height : undefined,
+          },
+        })
+      }
+    }
+    isError = object(value).code === 'VIEWER_NOT_OPEN'
+  } catch (error) {
+    turn.signal.throwIfAborted()
+    isError = true
+    value = {
+      message: error instanceof Error ? error.message : 'Chip Viewer tool failed.',
+    }
+  }
+  turn.emit({
+    type: 'tool.result',
+    id,
+    ok: !isError,
+    result: value,
+    durationMs: Date.now() - started,
+  })
+  return { isError, value, image }
 }
 
 export function emitVisualHints(result: unknown, turn: CopilotTurn, depth = 0): void {

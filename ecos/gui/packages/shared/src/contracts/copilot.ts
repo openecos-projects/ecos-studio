@@ -84,9 +84,19 @@ export interface CopilotCandidateCard extends Omit<CopilotCandidateAdopt, 'reaso
   adopted?: boolean
 }
 
+export interface CopilotVisualCapture {
+  id: string
+  step: string
+  outputPath: string
+  width?: number
+  height?: number
+  dataUrl: string
+  byteLength: number
+}
+
 type CopilotToolSource = 'ecc-mcp' | 'chip-viewer' | 'local-cli'
 export type CopilotStreamPayload =
-  | { type: 'turn.started'; context: CopilotWindowContext }
+  | { type: 'turn.started'; context: CopilotWindowContext; prompt?: string }
   | { type: 'text.delta'; text: string }
   | {
       type: 'tool.call'
@@ -97,6 +107,7 @@ export type CopilotStreamPayload =
     }
   | { type: 'tool.result'; id: string; ok: boolean; durationMs: number; result: unknown }
   | { type: 'visual.action'; action: CopilotVisualAction }
+  | { type: 'visual.capture'; capture: CopilotVisualCapture }
   | { type: 'candidate.summary'; candidate: CopilotCandidateCard }
   | { type: 'turn.completed' }
   | { type: 'turn.aborted' }
@@ -104,12 +115,32 @@ export type CopilotStreamPayload =
 
 export type CopilotStreamEvent = CopilotStreamPayload & { runId: string }
 
+export interface CopilotToolTrace {
+  call: Extract<CopilotStreamEvent, { type: 'tool.call' }>
+  result?: Extract<CopilotStreamEvent, { type: 'tool.result' }>
+}
+
+export interface CopilotStoredTurn {
+  runId: string
+  prompt: string
+  text: string
+  context: CopilotWindowContext
+  traces: CopilotToolTrace[]
+  actions: CopilotVisualAction[]
+  candidates: CopilotCandidateCard[]
+  captures: Omit<CopilotVisualCapture, 'dataUrl'>[]
+  state: 'completed' | 'error'
+  error?: string
+}
+
 export interface DesktopCopilotApi {
   getStatus(): Promise<CopilotStatus>
   saveConfig(input: CopilotConfigSaveInput): Promise<CopilotPublicConfig>
   clearApiKey(): Promise<CopilotPublicConfig>
   sendMessage(request: CopilotSendMessageRequest): Promise<{ runId: string }>
   abort(runId?: string): Promise<void>
+  getHistory(workspacePath?: string): Promise<CopilotStoredTurn[]>
+  clearHistory(workspacePath?: string): Promise<void>
   onEvent(listener: (event: CopilotStreamEvent) => void): () => void
 }
 

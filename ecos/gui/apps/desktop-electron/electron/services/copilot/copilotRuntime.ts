@@ -65,17 +65,20 @@ export function object(value: unknown): Record<string, unknown> {
     : {}
 }
 
-export async function* lines(stream: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
+export async function* lines(
+  stream: AsyncIterable<Uint8Array>,
+  maxLength = 1_048_576,
+): AsyncGenerator<string> {
   const decoder = new StringDecoder('utf8')
   let pending = ''
   for await (const chunk of stream) {
     const parts = (pending + decoder.write(Buffer.from(chunk))).split('\n')
     pending = parts.pop() ?? ''
     for (const line of parts) {
-      if (line.length > 1_048_576) throw new Error('Copilot stream line is too large.')
+      if (line.length > maxLength) throw new Error('Copilot stream line is too large.')
       yield line.replace(/\r$/, '')
     }
-    if (pending.length > 1_048_576) throw new Error('Copilot stream line is too large.')
+    if (pending.length > maxLength) throw new Error('Copilot stream line is too large.')
   }
   pending += decoder.end()
   if (pending) yield pending

@@ -41,6 +41,7 @@ import {
 import { readPersistedEngineeringSnapshot } from '../services/eccCli/engineeringSnapshotReader'
 import { readProjectManifest } from '../services/eccCli/persistedState'
 import { ByokMcpCopilotAdapter } from '../services/copilot/byokMcpCopilotAdapter'
+import { CopilotHistoryStore } from '../services/copilot/copilotHistoryStore'
 import { CopilotService } from '../services/copilot/copilotService'
 import { CopilotSecretStore } from '../services/copilot/copilotSecretStore'
 import { LocalCliCopilotAdapter } from '../services/copilot/localCliCopilotAdapter'
@@ -465,7 +466,8 @@ function getDesktopServices() {
   const copilotService = new CopilotService({
     settings: settingsStore,
     secrets: new CopilotSecretStore(app.getPath('userData')),
-    local: new LocalCliCopilotAdapter(),
+    history: new CopilotHistoryStore(app.getPath('userData')),
+    local: new LocalCliCopilotAdapter(undefined, chipViewerService),
     byok: new ByokMcpCopilotAdapter(chipViewerService),
     getEccStatus: () => eccMcpDiscoveryService.getStatus(),
     getAuthorizedWorkspacePath: () => workspaceService.getProjectRoot(),

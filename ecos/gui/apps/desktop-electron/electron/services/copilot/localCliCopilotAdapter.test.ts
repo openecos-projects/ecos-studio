@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { rpc, runViewerShim, type ShimCommand } from './chipViewerMcpBridge.test-helper'
 import type { CopilotStreamPayload } from '@ecos-studio/shared'
 import { describe, expect, it, vi } from 'vitest'
 import { LocalCliCopilotAdapter } from './localCliCopilotAdapter'
@@ -232,3 +233,94 @@ describe('subscription CLI adapter', () => {
     expect(existsSync(config!)).toBe(false)
   })
 })
+
+it.each(['claude', 'codex'] as const)(
+  'injects both MCP servers into %s, relays a Viewer call and removes its socket directory',
+  async (tool) => {
+    const viewer = {
+      setOverlay: vi.fn().mockResolvedValue({ visible: true }),
+      visualFocusTarget: vi.fn(),
+      captureViewport: vi.fn(),
+    }
+    const active = turn({ workspaceStillActive: async () => true })
+    let configDir = ''
+    let result: Promise<string> | undefined
+    const launch: CopilotSpawn = (command, args, options) => {
+      expect(command).toBe(tool)
+      expect(options.shell).toBe(false)
+      let chip: ShimCommand
+      if (tool === 'claude') {
+        const { mcpServers } = JSON.parse(
+          readFileSync(args[args.indexOf('--mcp-config') + 1]!, 'utf8'),
+        )
+        expect(args).toContain('mcp__ecc__*,mcp__chip_viewer__*')
+        expect(mcpServers.ecc.command).toBe(active.command)
+        chip = mcpServers.chip_viewer
+        expect(chip.env).toEqual({ ELECTRON_RUN_AS_NODE: '1' })
+      } else {
+        expect(args).toContain(
+          `mcp_servers.ecc.command=${JSON.stringify(active.command)}`,
+        )
+        expect(args).toContain('mcp_servers.chip_viewer.env.ELECTRON_RUN_AS_NODE="1"')
+        const config = (key: string) =>
+          JSON.parse(args.find((arg) => arg.startsWith(key))!.slice(key.length))
+        chip = {
+          command: config('mcp_servers.chip_viewer.command='),
+          args: config('mcp_servers.chip_viewer.args='),
+        }
+      }
+      configDir = dirname(chip.args[0]!)
+      const child = copilotProcessFixture()
+      result = runViewerShim(
+        chip,
+        rpc('tools/call', {
+          name: 'chip_viewer_set_overlay',
+          arguments: { kind: 'congestion' },
+        }) + '\n',
+      )
+      void result.then(
+        () => {
+          const echoes =
+            tool === 'claude'
+              ? [
+                  {
+                    type: 'assistant',
+                    message: {
+                      content: [
+                        {
+                          type: 'tool_use',
+                          id: 'echo',
+                          name: 'mcp__chip_viewer__chip_viewer_set_overlay',
+                        },
+                      ],
+                    },
+                  },
+                  {
+                    type: 'user',
+                    message: { content: [{ type: 'tool_result', tool_use_id: 'echo' }] },
+                  },
+                ]
+              : [
+                  {
+                    type: 'item.completed',
+                    item: { type: 'mcp_tool_call', server: 'chip_viewer', id: 'echo' },
+                  },
+                ]
+          child.stdout.end(jsonLines(echoes))
+          child.emit('close', 0)
+        },
+        (error) => child.emit('error', error),
+      )
+      return child
+    }
+    await new LocalCliCopilotAdapter(launch, viewer).run(tool, active)
+    expect(JSON.parse((await result)!)).toMatchObject({ result: { isError: false } })
+    expect(viewer.setOverlay).toHaveBeenCalledOnce()
+    expect(active.emit).toHaveBeenCalledTimes(3)
+    expect(active.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'tool.call', source: 'chip-viewer' }),
+    )
+    expect(configDir).not.toBe('')
+    expect(existsSync(configDir)).toBe(false)
+  },
+)

@@ -6,23 +6,20 @@ import type {
   CopilotSendMessageRequest,
   CopilotStatus,
   CopilotStreamEvent,
+  CopilotToolTrace,
+  CopilotVisualCapture,
   CopilotVisualAction,
   CopilotWindowContext,
 } from '@ecos-studio/shared'
 import { getOptionalDesktopApi } from '@/platform/desktop'
 
-type ToolCall = Extract<CopilotStreamEvent, { type: 'tool.call' }>
-type ToolResult = Extract<CopilotStreamEvent, { type: 'tool.result' }>
-export interface CopilotTrace {
-  call: ToolCall
-  result?: ToolResult
-}
 export interface CopilotTurnView {
   runId: string | null
   prompt: string
   text: string
   context: CopilotWindowContext | null
-  traces: CopilotTrace[]
+  traces: CopilotToolTrace[]
+  captures: Array<Omit<CopilotVisualCapture, 'dataUrl'> & { dataUrl?: string }>
   actions: CopilotVisualAction[]
   candidates: CopilotCandidateCard[]
   state: 'running' | 'completed' | 'aborted' | 'error'
@@ -49,10 +46,13 @@ export const useCopilotStore = defineStore('copilot', () => {
     const turn = turns.value[turns.value.length - 1]
     return turn?.state === 'running' ? turn : undefined
   })
+  const clearing = ref(false)
   const busy = computed(() => Boolean(active.value || status.value?.activeRunId))
   let unsubscribe: (() => void) | undefined
   let refreshVersion = 0
   let workspace: string | null = null
+  let historyLoaded = false
+  let receiving: { turn: CopilotTurnView; events: CopilotStreamEvent[] } | undefined
 
   function setWidth(value: number): void {
     width.value = Math.round(
@@ -80,10 +80,14 @@ export const useCopilotStore = defineStore('copilot', () => {
       }
       return
     }
-    turn.runId = event.runId
+    if (!turn.runId && receiving?.turn === turn) {
+      if (receiving.events.length < 256) receiving.events.push(event)
+      return
+    }
     switch (event.type) {
       case 'turn.started':
         turn.context = event.context
+        if (event.prompt !== undefined) turn.prompt = event.prompt
         if (status.value) status.value.activeContext = event.context
         break
       case 'text.delta':
@@ -99,6 +103,9 @@ export const useCopilotStore = defineStore('copilot', () => {
       }
       case 'visual.action':
         turn.actions.push(event.action)
+        break
+      case 'visual.capture':
+        turn.captures.push(event.capture)
         break
       case 'candidate.summary':
         turn.candidates.push(event.candidate)
@@ -138,7 +145,20 @@ export const useCopilotStore = defineStore('copilot', () => {
     refreshing.value = true
     try {
       const next = await api.getStatus()
-      if (version === refreshVersion) status.value = next
+      if (version !== refreshVersion) return
+      if (workspace && next.activeContext.workspacePath && !historyLoaded) {
+        const previous = await api.getHistory(workspace)
+        if (version !== refreshVersion) return
+        turns.value = previous.map((turn) => ({
+          ...turn,
+          candidates: turn.candidates.map((candidate) => ({
+            ...candidate,
+            requiresConfirmation: false,
+          })),
+        }))
+        historyLoaded = true
+      }
+      status.value = next
     } catch (cause) {
       if (version === refreshVersion) error.value = errorMessage(cause)
     } finally {
@@ -155,14 +175,37 @@ export const useCopilotStore = defineStore('copilot', () => {
   function setWorkspace(path: string | null): void {
     if (path === workspace) return
     draft.value = ''
+    if (active.value?.runId) void stop()
     workspace = path
-    if (active.value) void stop()
+    receiving = undefined
+    historyLoaded = false
+    clearing.value = false
     turns.value = []
     status.value = null
     error.value = ''
     refreshVersion++
     refreshing.value = false
     if (open.value) void refresh()
+  }
+
+  async function clearHistory(): Promise<boolean> {
+    const api = getOptionalDesktopApi()?.copilot
+    const source = workspace
+    const version = refreshVersion
+    if (!api || !source || busy.value || clearing.value || refreshing.value) return false
+    clearing.value = true
+    error.value = ''
+    try {
+      await api.clearHistory(source)
+      if (version !== refreshVersion) return false
+      turns.value = []
+      return true
+    } catch (cause) {
+      if (version === refreshVersion) error.value = errorMessage(cause)
+      return false
+    } finally {
+      if (workspace === source) clearing.value = false
+    }
   }
 
   async function saveConfig(input: CopilotConfigSaveInput): Promise<void> {
@@ -187,7 +230,7 @@ export const useCopilotStore = defineStore('copilot', () => {
     confirmation?: CopilotSendMessageRequest['confirmedCandidateAdopt'],
   ): Promise<void> {
     const api = getOptionalDesktopApi()?.copilot
-    if (!api || busy.value || !prompt.trim()) return
+    if (!api || busy.value || refreshing.value || clearing.value || !prompt.trim()) return
     connect()
     error.value = ''
     const history = turns.value
@@ -203,12 +246,15 @@ export const useCopilotStore = defineStore('copilot', () => {
       text: '',
       context: null,
       traces: [],
+      captures: [],
       actions: [],
       candidates: [],
       state: 'running',
     })
     const turn = turns.value[turns.value.length - 1]!
     const sourceWorkspace = workspace
+    const request = { turn, events: [] as CopilotStreamEvent[] }
+    receiving = request
     try {
       const { runId } = await api.sendMessage({
         prompt,
@@ -217,10 +263,16 @@ export const useCopilotStore = defineStore('copilot', () => {
         confirmedCandidateAdopt: confirmation,
       })
       turn.runId = runId
-      if (workspace !== sourceWorkspace) await api.abort(runId)
+      if (receiving !== request || workspace !== sourceWorkspace) {
+        await api.abort(runId)
+      } else {
+        for (const event of request.events) reduce(event)
+      }
     } catch (cause) {
       turn.state = 'error'
       turn.error = errorMessage(cause)
+    } finally {
+      if (receiving === request) receiving = undefined
     }
   }
 
@@ -276,6 +328,34 @@ export const useCopilotStore = defineStore('copilot', () => {
     }
   }
 
+  async function openCapture(
+    capture: Pick<CopilotVisualCapture, 'id' | 'step'>,
+    context: CopilotWindowContext | null,
+  ): Promise<void> {
+    const api = getOptionalDesktopApi()
+    if (!api?.copilot || !context?.workspacePath || visualBusy.value) return
+    visualBusy.value = capture.id
+    error.value = ''
+    const source = workspace
+    try {
+      const current = await api.copilot.getStatus()
+      if (
+        source !== workspace ||
+        current.activeContext.workspacePath !== context.workspacePath
+      )
+        throw new Error('Open the workspace that produced this capture.')
+      await api.chipViewer.open({
+        projectPath: context.workspacePath,
+        step: capture.step,
+        mode: 'view',
+      })
+    } catch (cause) {
+      if (source === workspace) error.value = errorMessage(cause)
+    } finally {
+      visualBusy.value = null
+    }
+  }
+
   async function confirmAdoptCandidate(
     candidate: CopilotCandidateCard,
     activeStep?: string | null,
@@ -298,6 +378,7 @@ export const useCopilotStore = defineStore('copilot', () => {
     turns,
     error,
     refreshing,
+    clearing,
     busy,
     visualBusy,
     setWidth,
@@ -307,9 +388,11 @@ export const useCopilotStore = defineStore('copilot', () => {
     setWorkspace,
     saveConfig,
     clearApiKey,
+    clearHistory,
     sendMessage,
     stop,
     executeVisualAction,
+    openCapture,
     confirmAdoptCandidate,
   }
 })

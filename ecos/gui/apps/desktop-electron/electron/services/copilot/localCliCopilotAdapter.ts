@@ -17,7 +17,8 @@ import {
   type CopilotTurn,
   type CopilotSpawn,
 } from './copilotRuntime'
-import { emitVisualHints } from './copilotVisualActions'
+import { startChipViewerMcpBridge } from './chipViewerMcpBridge'
+import { emitVisualHints, type CopilotViewer } from './copilotVisualActions'
 
 function cliEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean = { ...env }
@@ -33,7 +34,10 @@ function cliEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export class LocalCliCopilotAdapter {
-  constructor(private readonly launch: CopilotSpawn = spawn) {}
+  constructor(
+    private readonly launch: CopilotSpawn = spawn,
+    private readonly viewer?: CopilotViewer,
+  ) {}
 
   async probe(tool: CopilotLocalCliTool): Promise<CopilotLocalCliAvailability> {
     const base = { tool, command: tool, version: null }
@@ -89,25 +93,37 @@ export class LocalCliCopilotAdapter {
           !/KEY|TOKEN|SECRET|PASSWORD/i.test(name),
       ),
     )
-    const instructions = turnInstructions(turn)
+    const instructions = [
+      turnInstructions(turn),
+      ...(this.viewer
+        ? ['Use the chip_viewer MCP tools for active workspace layout diagnostics.']
+        : []),
+    ].join('\n')
     const history = turn.request.history ?? []
     const prompt = history.length
       ? `Conversation history (JSON):\n${JSON.stringify(history)}\n\nCurrent user request:\n${turn.request.prompt}`
       : turn.request.prompt
     let configDir: string | undefined
+    let bridge: Awaited<ReturnType<typeof startChipViewerMcpBridge>> | undefined
     try {
+      if (tool === 'claude' || this.viewer) {
+        configDir = await mkdtemp(join(tmpdir(), 'ecos-copilot-'))
+        if (process.platform !== 'win32') await chmod(configDir, 0o700)
+      }
+      if (this.viewer && configDir) {
+        bridge = await startChipViewerMcpBridge(configDir, this.viewer, turn)
+      }
       let args: string[]
       // Read-only and candidate turns keep Codex's shell sandbox read-only.
       const sandbox = turn.policy === 'workspace-write' ? 'workspace-write' : 'read-only'
       if (tool === 'claude') {
-        configDir = await mkdtemp(join(tmpdir(), 'ecos-copilot-'))
-        await chmod(configDir, 0o700)
-        const config = join(configDir, 'mcp.json')
+        const config = join(configDir!, 'mcp.json')
         await writeFile(
           config,
           JSON.stringify({
             mcpServers: {
               ecc: { command: turn.command, args: mcpArgs, env: runtimeEnv },
+              ...(bridge ? { chip_viewer: bridge.config } : {}),
             },
           }),
           { mode: 0o600, flag: 'wx' },
@@ -125,7 +141,7 @@ export class LocalCliCopilotAdapter {
           '--tools',
           '',
           '--allowedTools',
-          'mcp__ecc__*',
+          bridge ? 'mcp__ecc__*,mcp__chip_viewer__*' : 'mcp__ecc__*',
           '--disallowedTools',
           'mcp__ecc__ecc_candidate_adopt',
           '--append-system-prompt',
@@ -152,6 +168,16 @@ export class LocalCliCopilotAdapter {
           'mcp_servers.ecc.disabled_tools=["ecc_candidate_adopt"]',
           '-c',
           'approval_policy="never"',
+          ...(bridge
+            ? [
+                '-c',
+                `mcp_servers.chip_viewer.command=${JSON.stringify(bridge.config.command)}`,
+                '-c',
+                `mcp_servers.chip_viewer.args=${JSON.stringify(bridge.config.args)}`,
+                '-c',
+                'mcp_servers.chip_viewer.env.ELECTRON_RUN_AS_NODE="1"',
+              ]
+            : []),
           '--',
           `${instructions}\n\n${prompt}`,
         ]
@@ -169,7 +195,7 @@ export class LocalCliCopilotAdapter {
       void exited.catch(() => undefined)
       child.stdin.end()
       child.stderr.resume()
-      const consume = this.consume(child.stdout, turn)
+      const consume = this.consume(child.stdout, turn, Boolean(bridge))
       try {
         await abortable(consume, turn.signal)
         if ((await abortable(exited, turn.signal)) !== 0)
@@ -181,20 +207,34 @@ export class LocalCliCopilotAdapter {
         await stopChild(child, exited)
       }
     } finally {
-      if (configDir) await rm(configDir, { recursive: true, force: true })
+      try {
+        await bridge?.close()
+      } finally {
+        if (configDir) await rm(configDir, { recursive: true, force: true })
+      }
     }
   }
 
   private async consume(
     stdout: AsyncIterable<Uint8Array>,
     turn: CopilotTurn,
+    hasViewer: boolean,
   ): Promise<void> {
     const calls = new Map<string, { time: number; mcp: boolean }>()
+    const viewerCalls = new Set<unknown>()
     let claudePartial = false
     const emitText = (text: unknown) => {
       if (typeof text === 'string' && text) turn.emit({ type: 'text.delta', text })
     }
     const call = (id: unknown, name: unknown, args: unknown) => {
+      if (
+        hasViewer &&
+        typeof name === 'string' &&
+        name.startsWith('mcp__chip_viewer__')
+      ) {
+        viewerCalls.add(id)
+        return
+      }
       if (typeof id !== 'string' || typeof name !== 'string' || calls.has(id)) return
       const mcp = name.startsWith('mcp__ecc__') || name.startsWith('ecc_')
       calls.set(id, { time: Date.now(), mcp })
@@ -207,7 +247,7 @@ export class LocalCliCopilotAdapter {
       })
     }
     const result = (id: unknown, data: unknown, ok: boolean) => {
-      if (typeof id !== 'string') return
+      if (viewerCalls.delete(id) || typeof id !== 'string') return
       const started = calls.get(id)
       turn.emit({
         type: 'tool.result',
@@ -219,7 +259,7 @@ export class LocalCliCopilotAdapter {
       if (started?.mcp && ok) emitVisualHints(data, turn)
       calls.delete(id)
     }
-    for await (const line of lines(stdout)) {
+    for await (const line of lines(stdout, hasViewer ? 16 * 1024 * 1024 : undefined)) {
       turn.signal.throwIfAborted()
       let event: Record<string, unknown>
       try {
@@ -251,6 +291,7 @@ export class LocalCliCopilotAdapter {
         }
         if (event.type === 'assistant') claudePartial = false
       } else if (item.type === 'mcp_tool_call' || item.type === 'command_execution') {
+        if (hasViewer && item.server === 'chip_viewer') continue
         if (event.type === 'item.started' || event.type === 'item.completed') {
           const name =
             item.type === 'mcp_tool_call' ? (item.tool ?? item.name) : 'command_execution'
