@@ -9,7 +9,11 @@ import {
 describe('dashboard data presentation', () => {
   it('keeps checklist states visible in the pie data', () => {
     expect(
-      checklistPieSlices([{ state: 'pass' }, { state: 'failed' }, { state: 'pass' }]),
+      checklistPieSlices([
+        { state: 'pass' },
+        { state: 'failed', blocked: true },
+        { state: 'pass' },
+      ]),
     ).toEqual([
       { id: 'pass', label: 'Pass', value: 2, tone: 'good' },
       { id: 'failed', label: 'Failed', value: 1, tone: 'bad' },
@@ -21,7 +25,7 @@ describe('dashboard data presentation', () => {
       checklistStatusSummary([
         { state: 'pass' },
         { state: 'pass' },
-        { state: 'failed' },
+        { state: 'failed', blocked: true },
         { state: 'warning' },
       ]),
     ).toMatchObject({
@@ -30,6 +34,18 @@ describe('dashboard data presentation', () => {
       blocked: 1,
       warning: 1,
       passingPercent: 50,
+    })
+  })
+
+  it('counts non-blocking raw failures as warnings', () => {
+    const items = [{ state: 'failed', blocked: false }]
+    expect(checklistPieSlices(items)).toEqual([
+      { id: 'warning', label: 'Warning', value: 1, tone: 'warn' },
+    ])
+    expect(checklistStatusSummary(items)).toMatchObject({
+      total: 1,
+      blocked: 0,
+      warning: 1,
     })
   })
 

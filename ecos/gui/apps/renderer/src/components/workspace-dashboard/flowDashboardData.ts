@@ -1,5 +1,6 @@
 import {
   advisoryStepHasAnomaly,
+  checklistDisplayState,
   isAdvisoryChecklistStep,
   reconcileAdvisoryChecklistFindings,
   reconcileAdvisoryStepChecklistStatus,
@@ -8,7 +9,6 @@ import {
 } from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
-import { checklistStatusSummary } from '@/components/home/dashboardData'
 import { macroPlacementSourceThumbnail } from './layoutThumbnail'
 import {
   flowNodeStatus,
@@ -27,16 +27,12 @@ export interface DashboardFlowStep extends FlowStatusNode {
 }
 
 export function stepCheckState(findings: ChecklistFinding[]): StepCheckState {
-  const summary = checklistStatusSummary(findings)
-  if (summary.blocked || findings.some((finding) => finding.blocked)) return 'blocked'
-  if (
-    findings.some(
-      (finding) => !['pass', 'warning'].includes(finding.state.trim().toLowerCase()),
-    )
+  const states = findings.map(({ state, blocked }) =>
+    checklistDisplayState(state, blocked),
   )
-    return 'unavailable'
-  if (!summary.total || summary.unavailable) return 'unavailable'
-  if (summary.warning) return 'warning'
+  if (states.includes('failed')) return 'blocked'
+  if (!states.length || states.includes('unavailable')) return 'unavailable'
+  if (states.includes('warning')) return 'warning'
   return 'passed'
 }
 
@@ -85,9 +81,10 @@ function dashboardStepCheckState(
     step.checklistStatus,
     checklist,
   )
-  if (status === 'blocked') return 'blocked'
+  const itemState = stepCheckState(checklist)
+  if (status === 'blocked' || itemState === 'blocked') return 'blocked'
   if (isAdvisoryChecklistStep(step.stepId)) {
-    if (step.state === 'blocked' || checklist.some((finding) => finding.blocked)) {
+    if (step.state === 'blocked') {
       return 'blocked'
     }
     if (
@@ -97,7 +94,7 @@ function dashboardStepCheckState(
       return 'warning'
     }
   }
-  if (status === 'attention') return 'warning'
+  if (status === 'attention' || itemState === 'warning') return 'warning'
   if (status === 'passed') return 'passed'
-  return stepCheckState(checklist)
+  return itemState
 }

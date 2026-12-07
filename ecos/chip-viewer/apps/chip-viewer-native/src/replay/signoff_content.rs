@@ -271,20 +271,16 @@ pub fn qor(ui: &mut egui::Ui, s: &SignoffSummary) {
 }
 
 fn check_color(c: &Check) -> egui::Color32 {
-    if c.blocked {
-        RED
-    } else {
-        color(&c.state)
-    }
+    color(c.display_state())
 }
 fn group_counts(checks: &[&Check]) -> [usize; 4] {
     let mut counts = [0; 4];
     for c in checks {
-        let index = if c.blocked || c.state == "blocked" {
+        let index = if c.is_blocked() {
             2
-        } else if matches!(c.state.as_str(), "pass" | "passed") {
+        } else if c.display_state() == "pass" {
             0
-        } else if c.state == "unavailable" {
+        } else if c.display_state() == "unavailable" {
             3
         } else {
             1
@@ -325,7 +321,7 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
         .details
         .checks
         .iter()
-        .filter(|c| !matches!(c.state.as_str(), "pass" | "passed") || c.blocked)
+        .filter(|c| c.needs_review())
         .collect();
     if attention.is_empty() {
         text(
@@ -344,7 +340,7 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
             ui,
             &format!("{} / {}", c.step, c.title),
             &c.summary,
-            if c.blocked { "blocked" } else { &c.state },
+            c.display_state(),
         );
     }
     heading(ui, "02  CHECKS BY STEP");
@@ -384,7 +380,7 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
         text(ui, "No Harden artifacts recorded", 16.0, LABEL);
     }
     for c in deliveries {
-        row(ui, &c.title, &c.state, check_color(c));
+        row(ui, &c.title, c.display_state(), check_color(c));
     }
     heading(
         ui,
@@ -400,7 +396,7 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
         ui.push_id(i, |ui| {
             ui.add_space(10.0);
             text(ui, &format!("{} / {}", c.step, c.category), 14.0, CYAN);
-            row(ui, &c.title, &c.state, check_color(c));
+            row(ui, &c.title, c.display_state(), check_color(c));
             text(ui, &c.summary, 15.0, LABEL);
             for e in &c.evidence {
                 text(ui, &format!("Evidence: {e}"), 14.0, LABEL);

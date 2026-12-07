@@ -13,6 +13,7 @@ import { formatPeakMemory, statusLabel } from '@/components/workbench/flowStatus
 import ChecklistEvidenceValue from '@/components/workspace-dashboard/ChecklistEvidenceValue.vue'
 import StepReportTreeNode from '@/components/workspace-dashboard/StepReportTreeNode.vue'
 import {
+  checklistBadgeLabel,
   checklistBadgeTone,
   parseChecklistEvidence,
 } from '@/components/workspace-dashboard/checklistEvidenceFormat'
@@ -441,7 +442,7 @@ async function copy(value: string) {
               class="wb-pill finding-badge"
               :data-tone="checklistBadgeTone(finding.state, finding.blocked)"
             >
-              {{ finding.state }}
+              {{ checklistBadgeLabel(finding.state, finding.blocked) }}
             </span>
           </div>
           <small class="wb-muted">{{ finding.category }}</small>

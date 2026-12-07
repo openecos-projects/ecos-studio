@@ -373,7 +373,7 @@ impl ReplayApp {
                     let mark = CheckMark::for_item(item, ready);
                     ui.horizontal_top(|ui| {
                         if mark == CheckMark::Advisory {
-                            ui.colored_label(AMBER, "!");
+                            ui.colored_label(mark.color(), "!");
                         } else {
                             mark.paint(ui);
                         }
@@ -381,7 +381,7 @@ impl ReplayApp {
                     })
                     .response
                     .on_hover_text(if ready {
-                        format!("{} · {}", item.state, item.summary)
+                        format!("{} · {}", item.display_state(), item.summary)
                     } else {
                         item.title.clone()
                     });

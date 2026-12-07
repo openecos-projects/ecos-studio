@@ -2,6 +2,7 @@ import type {
   EccSignoffReviewDetail,
   EccWorkspaceInspectSignoffResult,
 } from '../contracts/eccRuntime.ts'
+import { checklistDisplayState } from './checklistDisplay.ts'
 import { normalizeFlowStepName } from './flowStepRegistry.ts'
 
 type Finding = {
@@ -46,12 +47,12 @@ export function advisoryStepHasAnomaly(
   const token = stepToken(step)
   return (
     !stepSucceeded ||
-    findingsForStep.some(
-      (finding) =>
-        (finding.step === undefined || stepToken(finding.step) === token) &&
-        !isAdvisoryFlowCompletedFinding(finding) &&
-        (finding.blocked === true || finding.state?.trim().toLowerCase() !== 'pass'),
-    )
+    findingsForStep.some((finding) => {
+      if (finding.step !== undefined && stepToken(finding.step) !== token) return false
+      if (isAdvisoryFlowCompletedFinding(finding)) return false
+      const state = checklistDisplayState(finding.state, finding.blocked)
+      return state !== 'pass' && state !== 'skipped'
+    })
   )
 }
 

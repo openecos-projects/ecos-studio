@@ -442,3 +442,66 @@ fn signoff_centers_on_the_viewport_and_handles_tiny_bounds() {
         },
     );
 }
+
+#[test]
+fn checklist_card_uses_blocking_policy_for_badges_rows_and_step_counts() {
+    for (state, blocked, label, tone, counts) in [
+        ("failed", false, "warning", AMBER, "0 / 1 / 0 / 0"),
+        ("failed", true, "failed", RED, "0 / 0 / 1 / 0"),
+        ("blocked", true, "failed", RED, "0 / 0 / 1 / 0"),
+        (" BLOCKED ", false, "failed", RED, "0 / 0 / 1 / 0"),
+        ("unknown", false, "unavailable", LABEL, "0 / 0 / 0 / 1"),
+    ] {
+        let mut s = summary();
+        s.details = ReportDetails::load(
+            None,
+            Some(&serde_json::json!({
+                "checklist": [{
+                    "step": "harden", "category": "artifact", "title": "Check artifact",
+                    "state": state, "blocked": blocked, "summary": "Artifact checklist finding"
+                }]
+            })),
+        );
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(450.0);
+                content::checklist(ui, &s);
+            });
+        });
+        let mut statuses = Vec::new();
+        let mut step_counts = Vec::new();
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let job = &text.galley.job;
+                let colors = job.sections.iter().map(|section| {
+                    text.override_text_color.unwrap_or_else(|| {
+                        if section.format.color == egui::Color32::PLACEHOLDER {
+                            text.fallback_color
+                        } else {
+                            section.format.color
+                        }
+                    })
+                });
+                if ["warning", "failed", "unavailable"].contains(&job.text.to_lowercase().as_str())
+                    && (job.text != "unavailable" || job.sections[0].format.font_id.size == 17.0)
+                {
+                    statuses.push((job.text.as_str(), colors.collect::<Vec<_>>()));
+                }
+                if job.text == counts {
+                    step_counts.push(job.text.as_str());
+                }
+            }
+        }
+        let badge = label.to_uppercase();
+        assert_eq!(
+            statuses,
+            [
+                (badge.as_str(), vec![tone]),
+                (label, vec![tone]),
+                (label, vec![tone])
+            ]
+        );
+        assert_eq!(step_counts, [counts]);
+    }
+}

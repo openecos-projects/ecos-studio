@@ -3,6 +3,7 @@ import type {
   ProjectAnalysisReportItem,
   ProjectAnalysisStepSnapshot,
 } from '../contracts/backendProjectComparison'
+import { checklistDisplayState, isChecklistItemBlocked } from './checklistDisplay'
 
 /**
  * Resolve display availability without conflating missing evidence, incomplete
@@ -46,13 +47,11 @@ function reportAvailability(
   requirement: ProjectAnalysisStepSnapshot['analysisRequirement'],
 ): ProjectAnalysisAvailability {
   if (!items || items.length === 0) return 'unavailable'
-  const blocking = items.some(
-    (item) => item.blocked || item.state === 'failed' || item.state === 'blocked',
-  )
-  if (blocking) return 'incomplete'
-  const attention = items.some(
-    (item) => item.state === 'warning' || item.state === 'unavailable',
-  )
+  if (items.some(isChecklistItemBlocked)) return 'incomplete'
+  const attention = items.some((item) => {
+    const state = checklistDisplayState(item.state, item.blocked)
+    return state === 'warning' || state === 'unavailable'
+  })
   if (!attention) return 'available'
   return requirement === 'advisory' ? 'available' : 'incomplete'
 }

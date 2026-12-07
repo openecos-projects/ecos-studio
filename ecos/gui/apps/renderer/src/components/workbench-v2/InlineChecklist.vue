@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { ChecklistFinding } from '@ecos-studio/shared'
+import { checklistDisplayState, type ChecklistFinding } from '@ecos-studio/shared'
 import {
   useChecklistEvidence,
   checklistEvidenceLabel,
@@ -32,14 +32,20 @@ const rows = computed(() =>
       const step = props.steps.find(({ id }) => stepToken(id) === stepToken(finding.step))
       const pending =
         !step || ['not-started', 'blocked', 'unknown', 'skipped'].includes(step.state)
-      return { ...finding, pending }
+      return {
+        ...finding,
+        pending,
+        state: checklistDisplayState(finding.state, finding.blocked),
+      }
     })
     .filter(
       (finding) =>
         (scope.value === 'all' || finding.pending === (scope.value === 'pending')) &&
         (!attention.value ||
-          finding.blocked ||
-          (!finding.pending && finding.state !== 'pass')) &&
+          finding.state === 'failed' ||
+          (!finding.pending &&
+            finding.state !== 'pass' &&
+            finding.state !== 'skipped')) &&
         `${finding.step} ${finding.title} ${finding.summary} ${finding.state}`
           .toLowerCase()
           .includes(query.value.trim().toLowerCase()),
@@ -90,7 +96,9 @@ const rows = computed(() =>
         ><span class="wb-pill">{{ item.step }}</span>
         <span
           class="wb-pill"
-          :class="item.blocked ? 'wb-bad' : item.state === 'warning' ? 'wb-warn' : ''"
+          :class="
+            item.state === 'failed' ? 'wb-bad' : item.state === 'warning' ? 'wb-warn' : ''
+          "
           >{{ item.state }}</span
         >
         <span class="wb-muted">{{ w(item.pending ? 'pending' : 'active') }}</span>

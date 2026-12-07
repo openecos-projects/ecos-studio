@@ -11,7 +11,9 @@
       <section
         v-for="finding in step.checklist"
         :key="finding.id"
-        :class="{ blocked: finding.blocked }"
+        :class="{
+          blocked: checklistBadgeLabel(finding.state, finding.blocked) === 'failed',
+        }"
       >
         <header>
           <strong>{{ finding.title }}</strong>
@@ -19,7 +21,7 @@
             class="finding-badge"
             :data-tone="checklistBadgeTone(finding.state, finding.blocked)"
           >
-            {{ finding.state }}
+            {{ checklistBadgeLabel(finding.state, finding.blocked) }}
           </span>
         </header>
         <small>{{ finding.category }}</small>
@@ -62,7 +64,11 @@ import {
   checklistEvidenceLabel,
 } from '@/composables/useChecklistEvidence'
 import ChecklistEvidenceValue from './ChecklistEvidenceValue.vue'
-import { checklistBadgeTone, parseChecklistEvidence } from './checklistEvidenceFormat'
+import {
+  checklistBadgeLabel,
+  checklistBadgeTone,
+  parseChecklistEvidence,
+} from './checklistEvidenceFormat'
 import type { DashboardFlowStep } from './flowDashboardData'
 
 defineProps<{ step: DashboardFlowStep }>()
