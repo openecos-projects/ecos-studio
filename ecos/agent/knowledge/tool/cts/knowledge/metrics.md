@@ -89,7 +89,7 @@
 <a id="metric.cts_worst_max_insertion_latency_ns"></a>
 ## metric.cts_worst_max_insertion_latency_ns
 
-**Meaning:** The largest maximum insertion latency over available CTS clock timing facts, in nanoseconds.
+**Meaning:** The largest maximum clock-tree insertion latency reported over available CTS clock timing facts, in nanoseconds.
 
 **Calculation:** The native CTS timing bridge takes `max(clock.max_insertion_latency_ns)` and the metric builder requires `timing_quality.availability == 'available'` before publishing it.
 
