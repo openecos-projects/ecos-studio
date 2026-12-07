@@ -5,7 +5,9 @@ import { ref } from 'vue'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
+import type { WorkspaceOverviewCore } from '@ecos-studio/shared'
 import type { ResourceItem } from '@/api/plugin'
 import type { Project } from '@/types'
 import ECOSView from './ECOSView.vue'
@@ -42,6 +44,7 @@ vi.mock('@/utils/projectManifestRegistration', async (importOriginal) => ({
 }))
 
 enableAutoUnmount(afterEach)
+afterEach(() => vi.unstubAllGlobals())
 
 function mountHome() {
   const shell = {
@@ -56,7 +59,11 @@ function mountHome() {
       provide: { [SHELL_ACTIONS_KEY]: shell },
     },
   })
-  return Object.assign(wrapper, { shell, background: useBackgroundOperationStore(pinia) })
+  return Object.assign(wrapper, {
+    shell,
+    background: useBackgroundOperationStore(pinia),
+    session: useBackendWorkspaceSession(pinia),
+  })
 }
 
 function project(name: string, overrides: Partial<Project> = {}): Project {
@@ -119,7 +126,7 @@ describe('ECOSView', () => {
       'Frontend RTL Design',
     ])
     expect(
-      wrapper.find('section[aria-labelledby="recent-workspaces-heading"]').exists(),
+      wrapper.find('section[aria-labelledby="recent-projects-heading"]').exists(),
     ).toBe(false)
     const [newBackend, openFrontend] = starters
     await newBackend.trigger('click')
@@ -131,15 +138,16 @@ describe('ECOSView', () => {
   it('opens a recent backend workspace with its project context', async () => {
     const backend = project('gcd_run')
     openProject.mockResolvedValue(true)
-    resolveProjectContext.mockResolvedValue({
-      projectRoot: '/projects/demo',
-      projectName: 'Demo',
-    })
+    resolveProjectContext.mockImplementation(async (path) =>
+      path === backend.path
+        ? { projectRoot: '/projects/demo', projectName: 'Demo' }
+        : null,
+    )
     const wrapper = mountHome()
     recentProjects.value = [backend, project('missing', { workspaceRecognized: false })]
     await flushPromises()
 
-    const recent = wrapper.get('section[aria-labelledby="recent-workspaces-heading"]')
+    const recent = wrapper.get('section[aria-labelledby="recent-projects-heading"]')
     expect(recent.text()).toContain('gcd_run')
     expect(
       recent.get('button[title="/projects/demo/missing"]').attributes('disabled'),
@@ -177,7 +185,7 @@ describe('ECOSView', () => {
     expect(wrapper.shell.openDoctor).toHaveBeenCalledOnce()
   })
 
-  it('filters history and takes Debug to the failed step with project context', async () => {
+  it('takes the focus CTA to the failed step with project context', async () => {
     const backend = project('gcd_run', { status: 'failed', currentStep: 'sta' })
     recentProjects.value = [backend, project('frontend', { designTool: 'frontend' })]
     openProject.mockResolvedValue(true)
@@ -186,15 +194,8 @@ describe('ECOSView', () => {
       projectName: 'Demo',
     })
     const wrapper = mountHome()
-    const recent = wrapper.get('section[aria-labelledby="recent-workspaces-heading"]')
-    const issues = recent.findAll('button').find((button) => button.text() === 'Issues')
-    await issues?.trigger('click')
-    expect(recent.findAll('tbody tr')).toHaveLength(1)
-    await recent.get('input').setValue('unknown')
-    expect(recent.find('tbody').exists()).toBe(false)
-    await recent.get('input').setValue('gcd')
-    const debug = recent.get('tbody button')
-    expect(debug.text()).toBe('Debug')
+    const debug = wrapper.get('.dashboard-resume .dashboard-button--primary')
+    expect(debug.text()).toBe('Inspect Failure')
     await debug.trigger('click')
     await flushPromises()
     expect(push).toHaveBeenCalledWith({
@@ -206,6 +207,204 @@ describe('ECOSView', () => {
         workspaceId: 'gcd_run',
       },
     })
+  })
+
+  it('renders history immediately and merges sibling workspaces after discovery', async () => {
+    const first = project('ws_base')
+    const sibling = project('ws_next')
+    recentProjects.value = [first, sibling, { ...sibling, path: sibling.path + '/' }]
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo',
+      projectName: 'Demo',
+    })
+
+    const wrapper = mountHome()
+    expect(wrapper.findAll('article.project-card')).toHaveLength(2)
+    await flushPromises()
+    expect(resolveProjectContext).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('article.project-card')).toHaveLength(1)
+    expect(wrapper.get('article.project-card h3').text()).toBe('Demo')
+    expect(wrapper.text()).toContain('2 workspaces · ws_base')
+    expect(wrapper.find('input[type="search"]').exists()).toBe(false)
+    await wrapper.get('article.project-card button:last-child').trigger('click')
+    expect(push).toHaveBeenLastCalledWith({
+      path: '/projects',
+      query: { projectRoot: '/projects/demo' },
+    })
+    await wrapper.get('.dashboard-recent header button').trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/projects')
+    await wrapper.get('.dashboard-launch button:last-child').trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/mpc')
+  })
+
+  it('adds a workbench tab for the focus shortcuts and falls back to Logs without a failed step', async () => {
+    const backend = project('ws_base', { status: 'warning' })
+    currentProject.value = backend
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo',
+      projectName: 'Demo',
+    })
+    const wrapper = mountHome()
+    await flushPromises()
+    const [inspect, logs, layout] = wrapper.findAll('.dashboard-focus-actions button')
+    for (const [button, tab] of [
+      [inspect, 'logs'],
+      [logs, 'logs'],
+      [layout, 'layout'],
+    ] as const) {
+      await button.trigger('click')
+      await flushPromises()
+      expect(push).toHaveBeenLastCalledWith({
+        path: '/workspace/home',
+        query: {
+          projectRoot: '/projects/demo',
+          projectName: 'Demo',
+          workspaceId: 'ws_base',
+          tab,
+        },
+      })
+    }
+    expect(openProject).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a recently completed operation even when its workspace is outside history', async () => {
+    recentProjects.value = [project('ws_base')]
+    const wrapper = mountHome()
+    wrapper.background.outcomes = [
+      {
+        operationId: 'flow-1',
+        workspaceId: 'external-run',
+        workspaceHandle: 'external-run',
+        workspaceDirectory: '/work/external-run',
+        kind: 'flow',
+        state: 'succeeded',
+        createdAt: 1,
+        updatedAt: 2,
+        origin: 'cli',
+        currentStep: 'sta',
+        currentTool: '',
+        step: '',
+        rerun: false,
+        error: null,
+        result: null,
+      },
+    ]
+    await flushPromises()
+    const row = wrapper.get('.dashboard-activity-row')
+    expect(row.text()).toContain('external-run')
+    expect(row.get('button').text()).toBe('Open')
+  })
+
+  it('shows an in-memory snapshot only when the ready projection belongs to the focused workspace', async () => {
+    const workspace = project('ws_base')
+    currentProject.value = workspace
+    const wrapper = mountHome()
+    const unavailable = { status: 'unavailable' as const, issues: [] }
+    const overview: WorkspaceOverviewCore = {
+      identity: { workspaceName: workspace.name },
+      configuration: unavailable,
+      flow: unavailable,
+      checklist: unavailable,
+      keyMetrics: unavailable,
+      baselineComparison: unavailable,
+      qor: {
+        status: 'ready',
+        data: { score: { value: 87, scalarStatus: 'GREEN' }, metrics: [], steps: [] },
+        issues: [],
+      },
+    }
+    wrapper.session.workspacePath = workspace.path
+    wrapper.session.projection = { status: 'ready', data: overview }
+    await flushPromises()
+    expect(wrapper.get('.dashboard-live-snapshot').text()).toContain('87')
+    wrapper.session.workspacePath = '/work/other'
+    await flushPromises()
+    expect(wrapper.find('.dashboard-live-snapshot').exists()).toBe(false)
+  })
+
+  it('hydrates focus and recent cards from committed data after the workspace session is disposed', async () => {
+    const workspace = project('GCD_Showcase/ws_base', {
+      frequencyTarget: 50,
+      pdk: 'old-pdk',
+    })
+    recentProjects.value = [workspace]
+    resolveProjectContext.mockResolvedValue({
+      projectRoot: '/projects/demo/GCD_Showcase',
+      projectName: 'GCD_Showcase',
+    })
+    const unavailable = { status: 'unavailable' as const, issues: [] }
+    const overview: WorkspaceOverviewCore = {
+      identity: { workspaceName: 'ws_base' },
+      configuration: {
+        status: 'ready',
+        issues: [],
+        data: {
+          clock: 'clk',
+          coreUtilization: 0.6,
+          design: 'gcd_showcase',
+          dieArea: null,
+          frequencyMaxMhz: 100,
+          maxFanout: null,
+          mpcConstraints: null,
+          mpcDisplayName: null,
+          pdk: 'ics55',
+          topModule: 'gcd_showcase',
+        },
+      },
+      flow: {
+        status: 'ready',
+        issues: [],
+        data: {
+          steps: Array.from({ length: 21 }, (_, order) => ({
+            name: `Step ${order}`,
+            order,
+            runtimeSeconds: 2,
+            state: 'succeeded',
+            stepId: `step-${order}`,
+          })),
+        },
+      },
+      checklist: unavailable,
+      keyMetrics: unavailable,
+      baselineComparison: unavailable,
+      qor: unavailable,
+    }
+    vi.stubGlobal('ecosDesktop', {
+      backendWorkspace: {
+        getOverview: async () => ({ overview, workspaceContextId: 'gcd', generation: 0 }),
+        onInvalidated: () => () => undefined,
+      },
+    })
+    const wrapper = mountHome()
+    expect(wrapper.get('.dashboard-focus-status').text()).toBe('Ready')
+
+    await wrapper.session.start(workspace.path)
+    wrapper.session.dispose()
+    await flushPromises()
+
+    const focusCard = wrapper.get('.dashboard-resume')
+    const recentCard = wrapper.get('article.project-card')
+    for (const card of [focusCard, recentCard]) {
+      for (const value of [
+        'ics55',
+        'gcd_showcase',
+        '100 MHz',
+        '21 / 21',
+        'Total Runtime 42s',
+      ]) {
+        expect(card.text()).toContain(value)
+      }
+    }
+    expect(focusCard.get('.dashboard-focus-status').text()).toBe('Completed')
+    expect(recentCard.get('.dashboard-project-status').attributes('aria-label')).toBe(
+      'Completed',
+    )
+    expect(recentProjects.value).toEqual([workspace])
+
+    wrapper.session.clearWorkspace(workspace.path)
+    await flushPromises()
+    expect(focusCard.get('.dashboard-focus-status').text()).toBe('Ready')
+    expect(recentCard.text()).toContain('old-pdk')
   })
 
   it('preserves the project context when opening a managed frontend workspace', async () => {
@@ -239,5 +438,9 @@ describe('ECOSView', () => {
     await flushPromises()
     expect(openProject).toHaveBeenLastCalledWith(frontend)
     expect(push).toHaveBeenCalledWith('/workspace')
+    currentProject.value = frontend
+    await wrapper.get('.dashboard-focus-actions button:nth-child(2)').trigger('click')
+    await flushPromises()
+    expect(push).toHaveBeenLastCalledWith('/workspace')
   })
 })

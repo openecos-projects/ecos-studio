@@ -28,6 +28,7 @@ export function isShutdownInProgress(state: DesktopShutdownStatus['state']): boo
 
 export const useBackgroundOperationStore = defineStore('backgroundOperations', () => {
   const operations = ref<EccBackgroundOperation[]>([])
+  const outcomes = ref<EccBackgroundOperationOutcome[]>([])
   const finalizations = ref<EccBackgroundFinalization[]>([])
   const creations = ref<EccBackgroundWorkspaceCreation[]>([])
   const generation = ref(-1)
@@ -70,6 +71,7 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
       )
       generation.value = projection.generation
       operations.value = visibleOperations
+      outcomes.value = visibleOutcomes
       finalizations.value = visibleFinalizations
       creations.value = visibleCreations
       setBackendFlowProjectionUnknown(
@@ -135,6 +137,7 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     setBackendFlowProjectionUnknown([])
     generation.value = -1
     operations.value = []
+    outcomes.value = []
     finalizations.value = []
     creations.value = []
     hiddenProjectRoots.value = []
@@ -161,6 +164,7 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     operations.value = operations.value.filter(
       (operation) => !belongsToHiddenProject(operation),
     )
+    outcomes.value = outcomes.value.filter((outcome) => !belongsToHiddenProject(outcome))
     finalizations.value = finalizations.value.filter(
       (finalization) => !belongsToHiddenProject(finalization),
     )
@@ -363,6 +367,7 @@ export const useBackgroundOperationStore = defineStore('backgroundOperations', (
     markCancellationRequested,
     operationForWorkspace,
     operations,
+    outcomes,
     refresh,
     rememberProject,
     retryFinalSnapshot,

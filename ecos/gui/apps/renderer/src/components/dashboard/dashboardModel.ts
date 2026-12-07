@@ -154,3 +154,229 @@ export function summarizeResourceReadiness(
 }
 
 export type ResourceReadiness = ReturnType<typeof summarizeResourceReadiness>
+
+export interface DashboardProjectContext {
+  projectRoot: string
+  projectName?: string
+}
+
+export interface DashboardProjectGroup {
+  id: string
+  name: string
+  projectRoot: string | null
+  designTool: 'backend' | 'frontend'
+  primaryWorkspace: Project
+  workspaceCount: number
+  workspaces: Project[]
+  statusTone: DashboardStatusTone
+  action: DashboardProjectAction
+  pdk: string | null
+  topModule: string | null
+  frequency: string | number | null
+  completedSteps: number | null
+  totalSteps: number | null
+  progressPercent: number | null
+  currentStep: string | null
+  totalRuntime: string | null
+}
+
+export function dashboardPathName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() || path
+}
+
+export function dashboardProgress(
+  completed: number | null | undefined,
+  total: number | null | undefined,
+): number | null {
+  if (!total || total <= 0 || !Number.isFinite(total)) return null
+  const count = completed != null && Number.isFinite(completed) ? completed : 0
+  return Math.min(100, Math.max(0, Math.round((count / total) * 100)))
+}
+
+function uniqueWorkspaceRows(
+  projects: readonly Project[],
+  runningPaths: ReadonlySet<string>,
+) {
+  const seen = new Set<string>()
+  const unique = projects.filter(({ path }) => {
+    const key = normalizeLocalPath(path)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return filterDashboardProjects(unique, { query: '', filter: 'all', runningPaths })
+}
+
+export function groupDashboardProjects(
+  projects: readonly Project[],
+  {
+    runningPaths,
+    projectContexts,
+    limit = 6,
+  }: {
+    runningPaths: ReadonlySet<string>
+    projectContexts?: ReadonlyMap<string, DashboardProjectContext>
+    limit?: number
+  },
+): { groups: DashboardProjectGroup[]; totalProjects: number } {
+  const buckets = new Map<string, DashboardProjectRow[]>()
+  for (const row of uniqueWorkspaceRows(projects, runningPaths)) {
+    const path = normalizeLocalPath(row.project.path)
+    const root = projectContexts?.get(path)?.projectRoot
+    const key = root ? `project:${root}` : `workspace:${path}`
+    const bucket = buckets.get(key)
+    if (bucket) bucket.push(row)
+    else buckets.set(key, [row])
+  }
+
+  const groups = Array.from(buckets.values(), (rows): DashboardProjectGroup => {
+    const first = rows[0]!
+    const path = normalizeLocalPath(first.project.path)
+    const context = projectContexts?.get(path)
+    const projectRoot = context?.projectRoot || null
+    const { project, statusTone, action } =
+      rows.find((row) => row.isRunning) ??
+      rows.find((row) => row.statusTone === 'error') ??
+      rows.find((row) => row.statusTone !== 'unavailable') ??
+      first
+
+    return {
+      id: projectRoot ?? path,
+      name: projectRoot
+        ? context?.projectName || dashboardPathName(projectRoot)
+        : first.project.name,
+      projectRoot,
+      designTool: project.designTool ?? 'backend',
+      primaryWorkspace: project,
+      workspaceCount: rows.length,
+      workspaces: rows.map((row) => row.project),
+      statusTone,
+      action,
+      pdk: project.pdk || null,
+      topModule: project.topModule || null,
+      frequency: project.frequencyTarget ?? project.frequency ?? null,
+      completedSteps: project.completedSteps ?? null,
+      totalSteps: project.totalSteps ?? null,
+      progressPercent: dashboardProgress(project.completedSteps, project.totalSteps),
+      currentStep: project.currentStep || null,
+      totalRuntime: project.totalRuntime || null,
+    }
+  })
+
+  groups.sort(
+    (a, b) =>
+      Number(b.statusTone === 'running') - Number(a.statusTone === 'running') ||
+      b.primaryWorkspace.lastOpened.getTime() - a.primaryWorkspace.lastOpened.getTime(),
+  )
+  return { groups: groups.slice(0, Math.max(0, limit)), totalProjects: groups.length }
+}
+
+export interface DashboardAttentionItem {
+  kind: 'running' | 'issue' | 'completed'
+  project: Project
+  action: DashboardProjectAction
+  stepLabel: string
+}
+
+interface DashboardActivityInput {
+  activeOperations: readonly RunningOperation[]
+  recentProjects: readonly Project[]
+  runningPaths: ReadonlySet<string>
+}
+
+export function buildDashboardAttentionQueue({
+  activeOperations,
+  recentProjects,
+  runningPaths,
+  limit = 4,
+}: DashboardActivityInput & { limit?: number }): DashboardAttentionItem[] {
+  const rows = uniqueWorkspaceRows(recentProjects, runningPaths)
+  const projects = new Map(
+    rows.map(({ project }) => [normalizeLocalPath(project.path), project]),
+  )
+  const events = new Map<string, DashboardAttentionItem>()
+
+  function add(item: DashboardAttentionItem): void {
+    const path = normalizeLocalPath(item.project.path)
+    if (events.size < limit && !events.has(path)) events.set(path, item)
+  }
+
+  function addOperation(
+    operation: RunningOperation,
+    kind: 'running' | 'completed',
+  ): void {
+    const path = operation.workspaceDirectory
+    const normalizedPath = normalizeLocalPath(path)
+    if (!normalizedPath) return
+    const known = projects.get(normalizedPath)
+    const project =
+      known && known.workspaceRecognized !== false
+        ? known
+        : {
+            id: operation.workspaceId,
+            name: dashboardPathName(path) || operation.workspaceId,
+            path,
+            lastOpened: new Date(0),
+          }
+    add({
+      kind,
+      project,
+      action: kind === 'running' ? 'view_running' : 'open',
+      stepLabel: operation.currentStep || operation.step || project.currentStep || '',
+    })
+  }
+
+  for (const operation of activeOperations) {
+    if (operation.state === 'running') addOperation(operation, 'running')
+  }
+  for (const { project, isRunning } of rows) {
+    if (isRunning) {
+      add({
+        kind: 'running',
+        project,
+        action: 'view_running',
+        stepLabel: project.currentStep || '',
+      })
+    }
+  }
+  for (const { project, statusTone } of rows) {
+    if (statusTone === 'error') {
+      add({
+        kind: 'issue',
+        project,
+        action: 'debug_failed',
+        stepLabel: project.currentStep || '',
+      })
+    }
+  }
+  for (const operation of activeOperations) {
+    if (operation.state === 'succeeded') addOperation(operation, 'completed')
+  }
+  return Array.from(events.values())
+}
+
+export function summarizeDashboardOverview({
+  totalProjects,
+  ...activity
+}: DashboardActivityInput & { totalProjects: number }) {
+  const queue = buildDashboardAttentionQueue({ ...activity, limit: Infinity })
+  const counts = { running: 0, issue: 0, completed: 0 }
+  const seen = new Set<string>()
+  for (const { kind, project } of queue) {
+    counts[kind] += 1
+    seen.add(normalizeLocalPath(project.path))
+  }
+  for (const { project, statusTone } of uniqueWorkspaceRows(
+    activity.recentProjects,
+    activity.runningPaths,
+  )) {
+    if (statusTone === 'completed' && !seen.has(normalizeLocalPath(project.path)))
+      counts.completed += 1
+  }
+  return {
+    projectCount: totalProjects,
+    runningCount: counts.running,
+    attentionCount: counts.issue,
+    completedCount: counts.completed,
+  }
+}

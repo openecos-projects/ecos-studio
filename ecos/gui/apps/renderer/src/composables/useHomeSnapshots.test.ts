@@ -17,7 +17,13 @@ vi.mock('@/stores/backendWorkspaceSession', () => ({
   useBackendWorkspaceSession: () => testState.session,
 }))
 
-import { clearHomeSnapshotCache, useHomeSnapshots } from './useHomeSnapshots'
+import { notifyWorkspaceRerunPrepared } from './homeRunArtifacts'
+import {
+  clearHomeSnapshotCache,
+  clearWorkspacePreviewCache,
+  latestWorkspaceLayoutThumbnail,
+  useHomeSnapshots,
+} from './useHomeSnapshots'
 
 function overview(revision = 9) {
   return {
@@ -60,7 +66,9 @@ function overview(revision = 9) {
 
 describe('useHomeSnapshots', () => {
   let scope: EffectScope
-  const createObjectURL = vi.fn(() => 'blob:layout-place')
+  const createObjectURL = vi.fn(
+    (): string => `blob:layout-${createObjectURL.mock.calls.length}`,
+  )
   const revokeObjectURL = vi.fn()
 
   beforeEach(() => {
@@ -73,6 +81,7 @@ describe('useHomeSnapshots', () => {
       generation: 0,
       projection: { data: overview() },
       workspaceContextId: 'context-a',
+      workspacePath: '/project/ws-a',
     })
     testState.getArtifact.mockReset()
     testState.getArtifact.mockResolvedValue({
@@ -91,12 +100,21 @@ describe('useHomeSnapshots', () => {
       workspaceContextId: 'context-a',
       workspaceRevision: 9,
     })
-    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }))
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = createObjectURL
+        static revokeObjectURL = revokeObjectURL
+      },
+    )
   })
 
   afterEach(() => {
     scope.stop()
     clearHomeSnapshotCache()
+    for (const name of ['ws-a', 'ws-b', 'ws-c', 'ws-d', 'ws-e']) {
+      clearWorkspacePreviewCache(`/project/${name}`)
+    }
     vi.unstubAllGlobals()
   })
 
@@ -112,13 +130,51 @@ describe('useHomeSnapshots', () => {
     expect(snapshots.layoutThumbnails.value[0]).toMatchObject({
       hasGeometry: true,
       step: 'Place',
-      url: 'blob:layout-place',
+      url: 'blob:layout-1',
     })
     expect(JSON.stringify(snapshots.layoutThumbnails.value)).not.toContain('/project/')
 
     await snapshots.refresh()
     expect(testState.getArtifact).toHaveBeenCalledTimes(1)
-    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    expect(createObjectURL).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a separate preview after route cleanup and revokes it on rerun', async () => {
+    const snapshots = scope.run(() => useHomeSnapshots())!
+    await vi.waitFor(() => expect(snapshots.layoutThumbnails.value).toHaveLength(1))
+    const preview = latestWorkspaceLayoutThumbnail('\\project\\ws-a\\\\')
+    expect(preview).toBe('blob:layout-2')
+
+    scope.stop()
+    clearHomeSnapshotCache()
+    expect(revokeObjectURL.mock.calls).toEqual([['blob:layout-1']])
+    expect(latestWorkspaceLayoutThumbnail('/project/ws-a')).toBe(preview)
+
+    notifyWorkspaceRerunPrepared({
+      projectPath: '/project/ws-a/',
+      affectedSteps: ['Place'],
+      scope: 'step',
+      targetStep: 'Place',
+    })
+    expect(latestWorkspaceLayoutThumbnail('/project/ws-a')).toBeNull()
+    expect(revokeObjectURL).toHaveBeenLastCalledWith(preview)
+  })
+
+  it('evicts the least recently used workspace preview at four entries', async () => {
+    const snapshots = scope.run(() => useHomeSnapshots())!
+    await vi.waitFor(() => expect(snapshots.layoutThumbnails.value).toHaveLength(1))
+    for (const name of ['ws-b', 'ws-c', 'ws-d', 'ws-e']) {
+      const path = `/project/${name}`
+      testState.session!.workspacePath = path
+      testState.currentProject!.value = { path }
+      await vi.waitFor(() => expect(latestWorkspaceLayoutThumbnail(path)).toBeTruthy())
+      if (name === 'ws-d')
+        expect(latestWorkspaceLayoutThumbnail('/project/ws-a')).toBeTruthy()
+    }
+
+    expect(latestWorkspaceLayoutThumbnail('/project/ws-a')).toBeTruthy()
+    expect(latestWorkspaceLayoutThumbnail('/project/ws-b')).toBeNull()
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:layout-3')
   })
 
   it('exposes every step with saved geometry, including checkers beyond the 16th card without PNGs', async () => {
@@ -250,7 +306,7 @@ describe('useHomeSnapshots', () => {
       await vi.waitFor(() => expect(snapshots.layoutThumbnails.value).toHaveLength(1))
       expect(snapshots.layoutThumbnails.value[0]).toMatchObject({
         step,
-        url: 'blob:layout-place',
+        url: 'blob:layout-1',
       })
     },
   )
