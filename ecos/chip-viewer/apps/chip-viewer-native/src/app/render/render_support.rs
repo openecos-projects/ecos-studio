@@ -86,6 +86,13 @@ pub(super) fn apply_ecos_theme(ctx: &egui::Context, theme: UiTheme) {
     visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
     visuals.widgets.active.bg_fill = theme_fonts::palette([35, 72, 66], [195, 226, 220]);
     visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
+    for widgets in [
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+    ] {
+        widgets.corner_radius = egui::CornerRadius::same(4);
+    }
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
@@ -464,7 +471,7 @@ pub(super) fn info_panel_label(ui: &mut egui::Ui, text: impl Into<String>) {
 
 pub(super) fn drc_type_card(ui: &mut egui::Ui, state: &mut DrcTypeState) {
     egui::Frame::NONE
-        .fill(egui::Color32::from_rgb(30, 30, 34))
+        .fill(ui.visuals().faint_bg_color)
         .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(10, 8))
@@ -499,7 +506,7 @@ pub(super) fn drc_type_card(ui: &mut egui::Ui, state: &mut DrcTypeState) {
 
 pub(super) fn antenna_type_card(ui: &mut egui::Ui, state: &mut AntennaTypeState) {
     egui::Frame::NONE
-        .fill(egui::Color32::from_rgb(30, 30, 34))
+        .fill(ui.visuals().faint_bg_color)
         .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(10, 8))
@@ -587,7 +594,11 @@ pub(super) fn overview_tile_color(style: LayerStyle, shape_count: u32) -> egui::
     egui::Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
-pub(super) fn style_for_shape(style: LayerStyle, owner: Option<&OwnerRef>) -> LayerStyle {
+pub(super) fn style_for_shape(
+    style: LayerStyle,
+    owner: Option<&OwnerRef>,
+    owner_category: Option<DrawingCategory>,
+) -> LayerStyle {
     let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
     let style = match owner_type {
         Some(OwnerType::Die | OwnerType::Core) => context_style(style, 170, 2),
@@ -640,6 +651,10 @@ pub(super) fn style_for_shape(style: LayerStyle, owner: Option<&OwnerRef>) -> La
     // above would otherwise mute it to dark gray.
     if owner_type == Some(OwnerType::InstanceHalo) {
         halo_texture_style(style)
+    } else if owner_type == Some(OwnerType::InstanceBBox) {
+        owner_category
+            .and_then(DrawingCategory::instance_class)
+            .map_or(style, |kind| kind.viewer_style_2d(style))
     } else {
         style
     }
@@ -2474,8 +2489,8 @@ pub(super) fn paint_coordinate_rulers(
         frame.right_bottom(),
     );
     let vertical = egui::Rect::from_min_max(frame.left_top(), canvas.left_bottom());
-    let background = egui::Color32::from_rgb(34, 35, 39);
-    let tick_color = egui::Color32::from_rgb(91, 94, 101);
+    let background = theme_fonts::palette([34, 35, 39], [232, 237, 242]);
+    let tick_color = theme_fonts::palette([91, 94, 101], [121, 133, 147]);
     let text_color = ecos_text_secondary();
     painter.rect_filled(horizontal, 0.0, background);
     painter.rect_filled(vertical, 0.0, background);
@@ -3973,23 +3988,6 @@ where
     shape_id.filter(|shape_id| exists(*shape_id))
 }
 
-pub(super) fn sidebar_section_heights(available_height: f32) -> SidebarSectionHeights {
-    let available_height = available_height.max(360.0);
-    let view = (available_height / 13.0).clamp(54.0, 78.0);
-    let interaction = (available_height * 2.0 / 13.0).clamp(136.0, 180.0);
-    let list_total =
-        (available_height - view - interaction - SIDEBAR_SECTION_RESERVE_HEIGHT).max(220.0);
-    let physical_layers = (list_total * 0.5).clamp(120.0, 420.0);
-    let drawing_data = (list_total - physical_layers).clamp(120.0, 420.0);
-
-    SidebarSectionHeights {
-        view,
-        interaction,
-        physical_layers,
-        drawing_data,
-    }
-}
-
 pub(super) fn next_native_command_id(counter: &mut u32) -> u64 {
     let command_id = u64::from(*counter);
     assert!(
@@ -4066,20 +4064,22 @@ pub(super) fn render_query_layer_ids(
 }
 
 #[cfg(test)]
-pub(super) fn visible_style_for_shape<'a>(
+pub(super) fn visible_style_for_shape(
     shape: &ShapeRecord,
     owner: Option<&OwnerRef>,
-    visible_layers: &'a BTreeMap<LayerId, LayerStyle>,
-    all_layers: &'a BTreeMap<LayerId, LayerStyle>,
-) -> Option<&'a LayerStyle> {
+    owner_category: Option<DrawingCategory>,
+    visible_layers: &BTreeMap<LayerId, LayerStyle>,
+    all_layers: &BTreeMap<LayerId, LayerStyle>,
+) -> Option<LayerStyle> {
     let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-    if shape_uses_layer_visibility(shape, owner_type) {
+    let style = if shape_uses_layer_visibility(shape, owner_type) {
         visible_layers.get(&shape.layer_id)
     } else {
         all_layers
             .get(&shape.layer_id)
             .or_else(|| visible_layers.get(&shape.layer_id))
-    }
+    }?;
+    Some(style_for_shape(*style, owner, owner_category))
 }
 
 pub(super) fn layer_hover_text(layer: &LayerUiState) -> String {

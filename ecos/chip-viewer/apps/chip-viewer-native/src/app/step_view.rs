@@ -23,17 +23,42 @@ fn normalize_step(step: &str) -> String {
 fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
     use DrawingCategory::*;
     Some(match step {
-        "prefloorplan" | "floorplan" => {
-            &[Boundaries, Placement, IoPins, InstanceMacro, Halo, Regions]
-        }
-        "macroplacement" => &[Boundaries, InstanceMacro, Halo, Regions, Obstructions],
-        "postfloorplan" => &[Boundaries, InstanceMacro, IoPins, PdnPower, PdnGround],
+        "prefloorplan" | "floorplan" => &[
+            Boundaries,
+            Placement,
+            IoPins,
+            InstanceMacro,
+            InstanceIo,
+            Halo,
+            Regions,
+        ],
+        "macroplacement" => &[
+            Boundaries,
+            InstanceMacro,
+            InstanceIo,
+            Halo,
+            Regions,
+            Obstructions,
+        ],
+        "postfloorplan" => &[
+            Boundaries,
+            InstanceMacro,
+            InstanceIo,
+            IoPins,
+            PdnPower,
+            PdnGround,
+        ],
         "preplace" | "place" | "placement" | "diffopt" | "diffsizing" | "legalization"
         | "timingoptimization" => &[
             Boundaries,
             Placement,
             InstanceMacro,
-            InstanceStdCell,
+            InstanceIo,
+            InstanceClock,
+            InstanceBuffer,
+            InstanceSequential,
+            InstanceLogic,
+            InstanceTapTie,
             Halo,
             Obstructions,
             IoPins,
@@ -42,7 +67,12 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
         "cts" => &[
             Boundaries,
             InstanceMacro,
-            InstanceStdCell,
+            InstanceIo,
+            InstanceClock,
+            InstanceBuffer,
+            InstanceSequential,
+            InstanceLogic,
+            InstanceTapTie,
             NetClock,
             Placement,
             Obstructions,
@@ -51,7 +81,13 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
             Boundaries,
             Placement,
             InstanceMacro,
-            InstanceStdCell,
+            InstanceIo,
+            InstanceClock,
+            InstanceBuffer,
+            InstanceSequential,
+            InstanceLogic,
+            InstanceTapTie,
+            InstanceDecap,
             InstanceFiller,
         ],
         "drc" => &[Boundaries, NetSignal, NetClock, Vias],
@@ -59,7 +95,13 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
         | "harden" => &[
             Boundaries,
             InstanceMacro,
-            InstanceStdCell,
+            InstanceIo,
+            InstanceClock,
+            InstanceBuffer,
+            InstanceSequential,
+            InstanceLogic,
+            InstanceTapTie,
+            InstanceDecap,
             InstanceFiller,
             IoPins,
             NetSignal,
@@ -69,7 +111,13 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
         "poweranalysis" | "emir" => &[
             Boundaries,
             InstanceMacro,
-            InstanceStdCell,
+            InstanceIo,
+            InstanceClock,
+            InstanceBuffer,
+            InstanceSequential,
+            InstanceLogic,
+            InstanceTapTie,
+            InstanceDecap,
             InstanceFiller,
             IoPins,
             PdnPower,
@@ -81,7 +129,11 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
 }
 
 impl StepView {
-    pub(super) fn prepare(db: &ChipViewDb, step: &str) -> Option<Self> {
+    pub(super) fn prepare(
+        db: &ChipViewDb,
+        step: &str,
+        special_paths: Arc<SpecialInstancePaths>,
+    ) -> Option<Self> {
         let step = normalize_step(step);
         let selected = categories(&step)?;
         let mut objects = ObjectVisibility::default();
@@ -92,16 +144,22 @@ impl StepView {
         // Layout objects (rows, cell outlines, etc.) live on the implicit
         // layout layer. Enable physical layers only for matching geometry.
         let mut physical_layers = BTreeSet::new();
+        let include_details = !special_paths.is_empty()
+            && (objects.is_category_visible(DrawingCategory::InstanceMacro)
+                || objects.is_category_visible(DrawingCategory::InstanceIo));
         let mut candidates = [false; 256];
         for (raw, candidate) in candidates.iter_mut().enumerate() {
             if let Some(owner) = OwnerType::from_raw(raw as u8) {
                 *candidate = owner_uses_layer_visibility(Some(owner))
-                    && selected
+                    && (selected
                         .iter()
-                        .any(|category| category.includes_owner_type(owner));
+                        .any(|category| category.includes_owner_type(owner))
+                        || (include_details
+                            && matches!(owner, OwnerType::Obs | OwnerType::InstancePinPortShape)));
             }
         }
         if candidates.iter().any(|&candidate| candidate) {
+            let mut cache = OwnerCategoryCache::new(db_clock_drivers(db), special_paths);
             for shape in db.snapshot().shapes() {
                 if shape.layer_id == LAYOUT_GEOMETRY_LAYER
                     || physical_layers.contains(&shape.layer_id)
@@ -112,7 +170,8 @@ impl StepView {
                     continue;
                 };
                 if candidates[usize::from(owner.owner_type)]
-                    && drawing_category_for_owner(db, owner)
+                    && cache
+                        .get(0, db, owner)
                         .is_some_and(|c| objects.is_category_visible(c))
                 {
                     physical_layers.insert(shape.layer_id);
@@ -140,7 +199,13 @@ mod tests {
                 &[
                     Boundaries,
                     InstanceMacro,
-                    InstanceStdCell,
+                    InstanceIo,
+                    InstanceClock,
+                    InstanceBuffer,
+                    InstanceSequential,
+                    InstanceLogic,
+                    InstanceTapTie,
+                    InstanceDecap,
                     InstanceFiller,
                     IoPins,
                     PdnPower,

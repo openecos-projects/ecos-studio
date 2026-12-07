@@ -245,6 +245,8 @@ impl Fixture {
             )
         });
         SceneRequest {
+            clock_drivers: db_clock_drivers(&self.db),
+            special_paths: Arc::new(SpecialInstancePaths::from_db(&self.db)),
             data_bounds: self.db.stats().bbox,
             key: SceneKey {
                 epoch: 1,
@@ -320,8 +322,14 @@ fn cached_mesh_matches_original_rect_line_point_draw_order_and_colors() {
                     let shape = fixture.db.find_shape(shape_id).unwrap();
                     let owner = fixture.db.owner_for_shape(shape);
                     let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-                    let category =
-                        owner.and_then(|owner| drawing_category_for_owner(&fixture.db, owner));
+                    let category = owner.and_then(|owner| {
+                        drawing_category_for_owner_with_context(
+                            &fixture.db,
+                            owner,
+                            None,
+                            &request.special_paths,
+                        )
+                    });
                     if !is_renderable_shape(shape)
                         || !request.zoom_rules.is_drawn_at_zoom(owner_type, zoom)
                         || !shape_is_visible_fast(
@@ -334,9 +342,14 @@ fn cached_mesh_matches_original_rect_line_point_draw_order_and_colors() {
                     {
                         continue;
                     }
-                    let style =
-                        visible_style_for_shape_fast(shape, owner, owner_type, &request.layers)
-                            .unwrap();
+                    let style = visible_style_for_shape_fast(
+                        shape,
+                        owner,
+                        owner_type,
+                        category,
+                        &request.layers,
+                    )
+                    .unwrap();
                     if paint_styled_shape_geometry(
                         &painter,
                         fixture.db.shape_geometry(shape),

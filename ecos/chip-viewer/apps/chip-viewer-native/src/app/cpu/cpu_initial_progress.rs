@@ -54,7 +54,7 @@ pub(in crate::app::cpu_scene) fn build_initial_scene_with_budget(
     }
     let started = Instant::now();
     let mut sampled = sampled_layers(request, is_current, MAX_CANDIDATES)?;
-    let ui_layers = ui_sampled_layers(request, is_current)?;
+    let mut ui_layers = ui_sampled_layers(request, is_current)?;
     // Cached priority IDs can lie outside the bounded spatial sample. Merge
     // them before preparing sorted prefixes so every UI ID below a frontier
     // has actually been painted. The protected set is at most 512 records.
@@ -62,6 +62,9 @@ pub(in crate::app::cpu_scene) fn build_initial_scene_with_budget(
         ids.extend_from_slice(required);
         ids.sort_unstable();
         ids.dedup();
+    }
+    for ids in sampled.iter_mut().chain(&mut ui_layers) {
+        order_sample(request, ids);
     }
     let mut layers = sampled
         .into_iter()
@@ -121,10 +124,13 @@ pub(in crate::app::cpu_scene) fn build_initial_scene_with_budget(
         if !is_current() {
             return None;
         }
-        let frontier = layer.next.checked_sub(1).map(|index| layer.ids[index]);
+        let frontier = layer
+            .next
+            .checked_sub(1)
+            .map(|index| sample_key(request, layer.ids[index]));
         layer.tail = ui_ids
             .into_iter()
-            .filter(|id| frontier.is_none_or(|last| *id > last))
+            .filter(|id| frontier.is_none_or(|last| sample_key(request, *id) > last))
             .collect();
         for tail in layer.tail.chunks(SHAPES_PER_CHUNK) {
             let sink = layer.sink.take().unwrap_or_else(|| {
@@ -182,12 +188,15 @@ pub(in crate::app::cpu_scene) fn build_ui_initial_scene(
     // Cache selection projects cached bounds only. Reuse its result if the
     // small spatial query reaches the deadline; never rank via DB/owner scans.
     let priority = ui_priority(request);
-    let layers = mixed_ui_layers(
+    let mut layers = mixed_ui_layers(
         request,
         &|| started.elapsed() < UI_BUDGET,
         priority.as_deref(),
     )
     .or_else(|| mixed_ui_layers(request, &|| true, priority.as_deref()))?;
+    for ids in &mut layers {
+        order_sample(request, ids);
+    }
     let mut ids = layers.into_iter().flatten().collect::<Vec<_>>();
     let sink = SeedSink(geometry::GeometryMeshSink::for_raster_with_patterns(
         request.tessellator.clone(),
@@ -212,6 +221,21 @@ fn ui_priority(request: &SceneRequest) -> Option<Vec<(LayerId, ShapeId)>> {
         .as_ref()
         .map(|cache| cache.select(request, UI_PRIORITY_CANDIDATES))
         .filter(|ids| !ids.is_empty())
+}
+
+fn sample_key(request: &SceneRequest, id: ShapeId) -> (bool, ShapeId) {
+    let pin = !request.special_paths.is_empty()
+        && request
+            .db
+            .find_shape(id)
+            .is_some_and(|shape| request.special_paths.is_detail_pin(&request.db, shape));
+    (pin, id)
+}
+
+fn order_sample(request: &SceneRequest, ids: &mut [ShapeId]) {
+    if !request.special_paths.is_empty() {
+        ids.sort_by_cached_key(|id| sample_key(request, *id));
+    }
 }
 
 fn ui_sampled_layers(

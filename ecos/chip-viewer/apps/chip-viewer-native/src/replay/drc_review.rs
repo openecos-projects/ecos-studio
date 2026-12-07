@@ -86,6 +86,7 @@ impl DrcReview {
         };
         const BELOW_SCAN: f32 = 0.12;
         let focused = Style {
+            full_layers: 0.70,
             classes: [0.25, 0.12, 1.0, 1.0],
             band: [lower, layer.z1, BELOW_SCAN, 0.0],
         };
@@ -106,6 +107,7 @@ impl DrcReview {
         } else {
             let prior = &self.layers[index - 1];
             Style {
+                full_layers: 0.70,
                 classes: focused.classes,
                 band: [
                     if index < 2 {

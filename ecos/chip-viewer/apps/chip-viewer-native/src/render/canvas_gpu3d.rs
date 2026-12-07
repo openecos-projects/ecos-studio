@@ -49,7 +49,9 @@ pub struct CanvasUniform3d {
     pub shading_mode: u32,
     pub time: f32,
     pub lighting_mode: u32,
-    pub _pad_uniform: [u32; 3],
+    pub replay_full_layers_from: f32,
+    pub replay_full_layers_to: f32,
+    pub _pad_uniform: u32,
     pub replay_classes_from: [f32; 4],
     pub replay_classes_to: [f32; 4],
     pub replay_band_from: [f32; 4],
@@ -125,7 +127,9 @@ impl CanvasUniform3d {
             shading_mode: shading_style as u32,
             time,
             lighting_mode: lighting_preset as u32,
-            _pad_uniform: [0; 3],
+            replay_full_layers_from: 1.,
+            replay_full_layers_to: 1.,
+            _pad_uniform: 0,
             replay_classes_from: [1.0; 4],
             replay_classes_to: [1.0; 4],
             replay_band_from: [-f32::MAX, f32::MAX, 1.0, 1.0],
@@ -287,6 +291,8 @@ fn line_to_rect_dbu(line: chipgeom_format::LinePayload) -> [i32; 4] {
 pub const FLAG_GROUND_GRID: u32 = 4;
 pub const FLAG_SELECTED: u32 = 8;
 pub const FLAG_HIGHLIGHTED: u32 = 16;
+pub const FLAG_REPLAY_FULL_LAYERS: u32 = 1024;
+pub const RENDER_FLAG_IO_MACRO_EXEMPT_SLICE: u32 = 4;
 pub const FLAG_REPLAY_CHANGED: u32 = 512;
 pub const FLAG_OVERVIEW_TILE: u32 = 64;
 pub const FLAG_CLOCK_TREE_PARENT: u32 = 128;
@@ -327,8 +333,8 @@ struct Uniform3d {
     shading_mode: u32,
     time: f32,
     lighting_mode: u32,
-    _pad0: u32,
-    _pad1: u32,
+    replay_full_layers_from:f32,
+    replay_full_layers_to:f32,
     _pad2: u32,
     replay_classes_from: vec4<f32>,
     replay_classes_to: vec4<f32>,
@@ -523,8 +529,12 @@ fn vs_main(
         max_xy = mix(inst.from_rect.zw, max_xy, f);
     }
     // Intersect the box before building its faces so cross-sections have caps.
-    let lower = max(vec3<f32>(min_xy, inst.z0 * u_scene.z_scale), u_scene.slice_min.xyz);
-    let upper = min(vec3<f32>(max_xy, inst.z1 * u_scene.z_scale), u_scene.slice_max.xyz);
+    var lower = vec3<f32>(min_xy, inst.z0 * u_scene.z_scale);
+    var upper = vec3<f32>(max_xy, inst.z1 * u_scene.z_scale);
+    if !full_layers_enabled(inst) {
+        lower=max(lower,u_scene.slice_min.xyz);
+        upper=min(upper,u_scene.slice_max.xyz);
+    }
     if any(lower > upper) || (inst.flags & 4u) != 0u {
         out.clip_position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         out.world_normal = vec3<f32>(0.0, 0.0, 1.0);
@@ -557,7 +567,11 @@ fn vs_main(
     return out;
 }
 
+fn full_layers_enabled(inst: Instance3d) -> bool {
+    return ((inst.flags & 1024u) != 0u) && ((u_scene.render_flags & 4u) != 0u);
+}
 fn replay_coverage(inst: Instance3d, classes: vec4<f32>, band: vec4<f32>) -> f32 {
+    if full_layers_enabled(inst) { return 1.0; }
     let z = (inst.z0 + inst.z1) * 0.5;
     var coverage = 1.0;
     if z < band.x { coverage = band.z; }
@@ -569,6 +583,8 @@ fn replay_coverage(inst: Instance3d, classes: vec4<f32>, band: vec4<f32>) -> f32
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let pixel_size_dbu = max(fwidth(in.world_position.x), fwidth(in.world_position.y));
     let inst = s_instances[in.instance_idx];
+    let is_full_layers = full_layers_enabled(inst);
+    var full_layer_luma = mix(u_scene.replay_full_layers_from, u_scene.replay_full_layers_to, u_scene.replay_blend.x);
     var coverage = mix(
         replay_coverage(inst, u_scene.replay_classes_from, u_scene.replay_band_from),
         replay_coverage(inst, u_scene.replay_classes_to, u_scene.replay_band_to),
@@ -579,13 +595,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if reroute > 0.01 {
         if is_active_route {
             coverage = 1.0;
+        } else if is_full_layers {
+            full_layer_luma *= mix(1.0, 0.72, reroute);
         } else {
             coverage *= mix(1.0, 0.22, reroute);
         }
     }
     let staged_reveal = inst.animation.z == 1.0;
     let reveal_t = clamp((u_scene.time - inst.animation.x) / max(inst.animation.y, 0.0001), 0.0, 1.0);
-    if staged_reveal {
+    if staged_reveal && !is_full_layers {
         coverage *= smoothstep(0.0, 1.0, reveal_t);
     }
     // Coverage fade also removes depth samples, so hidden power metal cannot
@@ -602,8 +620,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Allow rounding in perspective interpolation along the generated caps.
     let epsilon = max(abs(in.world_position) * 0.00000025, vec3<f32>(0.0001));
-    if any(in.world_position < u_scene.slice_min.xyz - epsilon)
-        || any(in.world_position > u_scene.slice_max.xyz + epsilon) {
+    if !is_full_layers && (any(in.world_position < u_scene.slice_min.xyz - epsilon)
+        || any(in.world_position > u_scene.slice_max.xyz + epsilon)) {
         discard;
     }
 
@@ -741,7 +759,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             color = mix(color, highlight, 0.7);
         }
     } else {
-        color *= 1.0 - u_scene.replay_blend.z;
+        color *= 1.0 - u_scene.replay_blend.z * select(1.0,0.35,full_layers_enabled(inst));
     }
     if staged_reveal {
         let t = reveal_t;
@@ -765,6 +783,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         alpha = 1.0;
     }
+    if is_full_layers { color *= full_layer_luma; }
     color = clamp(color * (1.0 - u_scene.replay_blend.y), vec3<f32>(0.0), vec3<f32>(1.0));
 
     return vec4<f32>(color, alpha);
@@ -823,8 +842,8 @@ struct Uniform3d {
     shading_mode: u32,
     time: f32,
     lighting_mode: u32,
-    _pad0: u32,
-    _pad1: u32,
+    replay_full_layers_from:f32,
+    replay_full_layers_to:f32,
     _pad2: u32,
     replay_classes_from: vec4<f32>,
     replay_classes_to: vec4<f32>,
@@ -1716,6 +1735,14 @@ mod tests {
             };
             assert_eq!(*span as usize, size_of::<CanvasUniform3d>());
             for (name, offset) in [
+                (
+                    "replay_full_layers_from",
+                    offset_of!(CanvasUniform3d, replay_full_layers_from),
+                ),
+                (
+                    "replay_full_layers_to",
+                    offset_of!(CanvasUniform3d, replay_full_layers_to),
+                ),
                 ("slice_min", offset_of!(CanvasUniform3d, slice_min)),
                 ("slice_max", offset_of!(CanvasUniform3d, slice_max)),
             ] {
@@ -1724,7 +1751,9 @@ mod tests {
                     .find(|m| m.name.as_deref() == Some(name))
                     .unwrap();
                 assert_eq!(member.offset as usize, offset);
-                assert_eq!(offset % 16, 0);
+                if name.starts_with("slice_") {
+                    assert_eq!(offset % 16, 0);
+                }
             }
         }
     }
@@ -1733,10 +1762,8 @@ mod tests {
     #[cfg_attr(not(feature = "render-pixel-tests"), ignore)]
     fn staged_reveal_preserves_background_at_uncovered_samples_in_both_draw_orders() {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let Some(adapter) = pollster::block_on(instance.request_adapter(&Default::default()))
-        else {
-            return;
-        };
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+            .expect("offscreen pixel test requires a graphics adapter");
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default(), None)).unwrap();
         let mut resources =
@@ -1777,7 +1804,6 @@ mod tests {
             [0.0, 0.0, 0.0, 1.0],
         ];
         uniform.z_scale = 1.0;
-        queue.write_buffer(&resources.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
         let back = GpuShapeInstance3d {
             rect_dbu: [-100, -100, 100, 100],
             z0: 65.0,
@@ -1798,7 +1824,8 @@ mod tests {
             animation: [0.0, 1.0, 1.0, 0.0],
             ..back
         };
-        let mut render = |instances: [GpuShapeInstance3d; 2], key| {
+        let mut render = |instances: [GpuShapeInstance3d; 2], key, uniform: &CanvasUniform3d| {
+            queue.write_buffer(&resources.uniform_buffer, 0, bytemuck::bytes_of(uniform));
             resources.ensure_scene(&device, &queue, &instances, key);
             let offscreen = resources.offscreen.as_ref().unwrap();
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -1857,8 +1884,8 @@ mod tests {
             let pixels = buffer.slice(..).get_mapped_range().to_vec();
             pixels
         };
-        let front_first = render([front, back], 1);
-        let back_first = render([back, front], 2);
+        let front_first = render([front, back], 1, &uniform);
+        let back_first = render([back, front], 2, &uniform);
         assert!(
             front_first == back_first,
             "staged reveal depends on draw order"
@@ -1872,6 +1899,49 @@ mod tests {
             .clone()
             .any(|p| p[1] > 180 && p[0] < 150 && p[3] == 255));
         assert!(pixels.clone().all(|p| p[0].max(p[1]) > 180 && p[3] == 255));
+
+        // A flagged slab above the cut must survive both vertex clipping and
+        // fragment coverage. The identical unflagged slab remains hidden.
+        uniform.slice_max[2] = 5.;
+        uniform.replay_classes_from = [0.; 4];
+        uniform.replay_classes_to = [0.; 4];
+        let flagged = GpuShapeInstance3d {
+            flags: FLAG_REPLAY_FULL_LAYERS,
+            ..back
+        };
+        for (key, policy, visible) in [(3, 0, false), (4, RENDER_FLAG_IO_MACRO_EXEMPT_SLICE, true)]
+        {
+            uniform.render_flags = policy;
+            let image = render([flagged, front], key, &uniform);
+            let center = &image[row + SIZE as usize * 2..][..3];
+            assert_eq!(center[1] > 180, visible);
+            assert!(center[0] < 150);
+        }
+
+        // Leave headroom for the lighting gain so both brightness levels are measurable.
+        let slab = GpuShapeInstance3d {
+            fill_rgba: pack_rgba_u32([0, 144, 0, 255]),
+            ..flagged
+        };
+        let bright = render([slab, front], 5, &uniform);
+        uniform.replay_full_layers_from = 0.70;
+        uniform.replay_full_layers_to = 0.70;
+        for (key, reroute) in [(6, 0.0), (7, 1.0)] {
+            uniform.replay_blend[3] = reroute;
+            let dim = render([slab, front], key, &uniform);
+            // Sample every phase of the 4x4 Bayer pattern inside the slab.
+            for y in 24..40 {
+                for x in 24..40 {
+                    let green = (y * SIZE as usize + x) * 4 + 1;
+                    assert!(
+                        dim[green] > 100 && bright[green].saturating_sub(dim[green]) > 10,
+                        "pixel ({x}, {y}), reroute {reroute}: green {} -> {}",
+                        bright[green],
+                        dim[green]
+                    );
+                }
+            }
+        }
     }
 
     #[test]

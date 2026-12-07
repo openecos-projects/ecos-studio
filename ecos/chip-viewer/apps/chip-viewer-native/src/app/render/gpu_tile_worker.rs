@@ -24,7 +24,7 @@ pub(super) struct GpuTileWorker {
 }
 
 impl GpuTileWorker {
-    pub(super) fn new(db: Arc<ChipViewDb>) -> Self {
+    pub(super) fn new(db: Arc<ChipViewDb>, special_paths: Arc<SpecialInstancePaths>) -> Self {
         let worker_count = thread::available_parallelism()
             .map(|threads| threads.get())
             .unwrap_or(2)
@@ -38,6 +38,7 @@ impl GpuTileWorker {
         let cancelled = Arc::new(AtomicBool::new(false));
         for _ in 0..worker_count {
             let db = Arc::clone(&db);
+            let special_paths = Arc::clone(&special_paths);
             let incoming = Arc::clone(&incoming);
             let outgoing = outgoing.clone();
             let worker_epoch = Arc::clone(&active_epoch);
@@ -45,7 +46,8 @@ impl GpuTileWorker {
             let worker_tiles = Arc::clone(&active_tiles);
             let worker_cancelled = Arc::clone(&cancelled);
             thread::spawn(move || {
-                let mut owner_cache = OwnerCategoryCache::default();
+                let mut owner_cache =
+                    OwnerCategoryCache::new(db_clock_drivers(&db), Arc::clone(&special_paths));
                 let zoom_rules = ZoomVisibilityRules::new(&db);
                 loop {
                     let request = {
@@ -70,72 +72,86 @@ impl GpuTileWorker {
                     if !is_current() {
                         continue;
                     }
-                    let shape_ids = db.query_layers_intersect(&request.layer_ids, request.bbox);
-                    let mut instances = Vec::with_capacity(shape_ids.len());
+                    let mut instances = Vec::new();
                     let mut labels = Vec::new();
                     let mut counts = BTreeMap::new();
-                    for (index, shape_id) in shape_ids.into_iter().enumerate() {
-                        if index % 4096 == 0 && !is_current() {
+                    'layers: for &layer in &request.layer_ids {
+                        if !is_current() {
                             break;
                         }
-                        let Some(shape) = db.find_shape(shape_id) else {
-                            continue;
-                        };
-                        if !is_renderable_shape(shape) {
-                            continue;
-                        }
-                        let owner = db.owner_for_shape(shape);
-                        let owner_type =
-                            owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-                        if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
-                            continue;
-                        }
-                        let owner_category = owner.and_then(|owner| {
-                            owner_cache.get(request.key.geometry_epoch, &db, owner)
-                        });
-                        let Some(base_style) = request.layers.get_style(shape.layer_id) else {
-                            continue;
-                        };
-                        let style = style_for_shape(*base_style, owner);
-                        let layer_slot = request.layers.gpu_slot(shape.layer_id);
-                        let geometry = db.shape_geometry(shape);
-                        let category = owner_category.map_or(
-                            crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
-                            |category| category as u8,
-                        );
-                        let context_only = owner_type
-                            .is_some_and(|owner_type| is_context_owner_type(owner_type as u8));
-                        // Avoid OwnerNameIndex lookups for shapes whose geometry or owner type
-                        // cannot produce a label (vias, rows, fills, blockages, lines, points).
-                        if request.key.zoom_tier != 0
-                            && matches!(geometry, ShapeGeometry::Rect(_))
-                            && owner
-                                .zip(owner_type)
-                                .and_then(|(owner, owner_type)| shape_label_kind(owner_type, owner))
-                                .is_some()
-                        {
-                            if let Some(mut label) = shape_label_info(
-                                &geometry,
-                                owner,
-                                owner.and_then(|owner| db.owner_name(owner)),
-                                shape.id,
-                            ) {
-                                label.category = category;
-                                label.context_only = context_only;
-                                label.layer_slot = layer_slot;
-                                labels.push(label);
+                        let indices = special_paths.ordered_layer_indices(&db, layer, request.bbox);
+                        instances.reserve(indices.len());
+                        for (index, &record) in indices.iter().enumerate() {
+                            if index % 4096 == 0 && !is_current() {
+                                break 'layers;
                             }
+                            let shape = &db.snapshot().shapes()[record];
+                            if !is_renderable_shape(shape) {
+                                continue;
+                            }
+                            let owner = db.owner_for_shape(shape);
+                            let owner_type =
+                                owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
+                            if !zoom_rules.is_drawn_at_zoom(owner_type, f32::INFINITY) {
+                                continue;
+                            }
+                            let owner_category = owner.and_then(|owner| {
+                                owner_cache.get(request.key.geometry_epoch, &db, owner)
+                            });
+                            let Some(base_style) = request.layers.get_style(shape.layer_id) else {
+                                continue;
+                            };
+                            let style = request.layers.shape_style(
+                                *base_style,
+                                owner,
+                                owner_type,
+                                owner_category,
+                            );
+                            let layer_slot = request.layers.gpu_slot(shape.layer_id);
+                            let geometry = db.shape_geometry(shape);
+                            let category = owner_category.map_or(
+                                crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
+                                |category| category as u8,
+                            );
+                            let context_only = special_detail_pin(owner_type, owner_category)
+                                .is_none()
+                                && owner_type.is_some_and(|owner_type| {
+                                    is_context_owner_type(owner_type as u8)
+                                });
+                            // Avoid OwnerNameIndex lookups for shapes whose geometry or owner type
+                            // cannot produce a label (vias, rows, fills, blockages, lines, points).
+                            if request.key.zoom_tier != 0
+                                && matches!(geometry, ShapeGeometry::Rect(_))
+                                && owner
+                                    .zip(owner_type)
+                                    .and_then(|(owner, owner_type)| {
+                                        shape_label_kind(owner_type, owner)
+                                    })
+                                    .is_some()
+                            {
+                                if let Some(mut label) = shape_label_info(
+                                    &geometry,
+                                    owner,
+                                    owner.and_then(|owner| db.owner_name(owner)),
+                                    shape.id,
+                                ) {
+                                    label.category = category;
+                                    label.context_only = context_only;
+                                    label.layer_slot = layer_slot;
+                                    labels.push(label);
+                                }
+                            }
+                            *counts
+                                .entry((layer_slot, category, context_only))
+                                .or_default() += 1;
+                            instances.push(crate::canvas_gpu::pack_gpu_instance(
+                                geometry,
+                                style,
+                                category,
+                                context_only,
+                                layer_slot,
+                            ));
                         }
-                        *counts
-                            .entry((layer_slot, category, context_only))
-                            .or_default() += 1;
-                        instances.push(crate::canvas_gpu::pack_gpu_instance(
-                            geometry,
-                            style,
-                            category,
-                            context_only,
-                            layer_slot,
-                        ));
                     }
                     if !is_current() {
                         continue;

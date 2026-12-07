@@ -225,7 +225,9 @@ impl LoadedViewer {
         layers_visibility_hash(&self.layers).hash(&mut hasher);
         self.color_theme.hash(&mut hasher);
         self.layer_stack.height().to_bits().hash(&mut hasher);
-        self.object_visibility.bits().hash(&mut hasher);
+        self.object_visibility
+            .gpu_visibility_mask()
+            .hash(&mut hasher);
         overview_lod.hash(&mut hasher);
         self.selected.hash(&mut hasher);
         self.highlighted.len().hash(&mut hasher);

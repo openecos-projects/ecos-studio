@@ -47,7 +47,14 @@ impl Screenshot {
             }
         }
         if let Some(status) = &self.status {
-            ui.small(status);
+            ui.small(if status.starts_with("Saved ") {
+                "PNG saved"
+            } else if status.contains("failed") {
+                "PNG failed"
+            } else {
+                status
+            })
+            .on_hover_text(status);
         }
     }
 }
@@ -57,7 +64,7 @@ impl LoadedViewer {
         let busy = self.screenshot.pending.is_some();
         let enabled = !busy && self.view_mode == ViewMode::TwoD && self.stats.bbox.is_some();
         let clicked = ui
-            .add_enabled(enabled, egui::Button::new("Export PNG").small())
+            .add_enabled(enabled, egui::Button::new("Export PNG"))
             .on_hover_text("Export 2D viewport (Ctrl+Shift+S)")
             .clicked();
         let shortcut = enabled

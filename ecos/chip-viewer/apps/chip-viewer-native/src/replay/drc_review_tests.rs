@@ -33,6 +33,7 @@ fn review_follows_physical_order_and_seeks_deterministically() {
         let progress = (seconds / duration(3)) as f32;
         let scan = review.scan(progress).unwrap();
         assert_eq!(scan.layer, index);
+        assert_eq!(scan.transition.to.full_layers, 0.70);
         assert_eq!(scan.transition, review.scan(progress).unwrap().transition);
         assert_eq!(scan.transition.to.coverage(2, 1600.0), 0.0);
         assert_eq!(scan.transition.to.coverage(2, review.layers[index].z1), 1.0);

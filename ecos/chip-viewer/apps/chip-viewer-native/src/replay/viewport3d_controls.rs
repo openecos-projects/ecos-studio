@@ -45,6 +45,13 @@ impl ReplayApp {
                 self.view3d.epoch = self.view3d.epoch.wrapping_add(1);
             }
             ui.menu_button("Layers", |ui| {
+                let mut full_layers=self.view3d.io_macro_always_all_layers;
+                if ui.checkbox(&mut full_layers, "IO & Macros: always all layers")
+                    .on_hover_text("Keep IO cells and hard macros visible across all layers during stage focus and layer cuts")
+                    .changed() {
+                    self.view3d.set_full_layers(full_layers);
+                }
+                ui.separator();
                 if let Some(scene) = &self.view3d.scene {
                     egui::ScrollArea::vertical()
                         .max_height(320.0)
@@ -64,6 +71,20 @@ impl ReplayApp {
                             }
                         });
                 }
+                ui.separator();
+                ui.small("Cell types");
+                egui::Grid::new("replay_cell_legend").num_columns(2).show(ui, |ui| {
+                    for (i, kind) in super::cell_style::CellKind::LEGEND.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 2.0, kind.color_2d());
+                            ui.small(kind.label());
+                        });
+                        if i % 2 == 1 {
+                            ui.end_row();
+                        }
+                    }
+                });
             });
             if ui
                 .add(
@@ -161,4 +182,19 @@ fn stage_camera_button_and_fit_restore_automatic_z_scale() {
     app.view3d.z_scale_manual = true;
     app.fit_views();
     assert!(app.view3d.fit_requested && !app.view3d.z_scale_manual);
+}
+
+#[cfg(test)]
+#[test]
+fn changing_full_layer_policy_invalidates_cached_geometry() {
+    let mut view = super::view3d::View3d::default();
+    assert!(view.io_macro_always_all_layers);
+    for enabled in [false, true] {
+        let previous = view.epoch;
+        view.filtered = Some(Default::default());
+        view.set_full_layers(enabled);
+        assert!(view.filtered.is_none());
+        assert_eq!(view.epoch, previous.wrapping_add(1));
+        assert_eq!(view.io_macro_always_all_layers, enabled);
+    }
 }

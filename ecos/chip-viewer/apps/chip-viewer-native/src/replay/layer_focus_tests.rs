@@ -158,3 +158,23 @@ fn power_creation_focuses_the_current_band_without_moving_geometry() {
 }
 
 use bytemuck::Zeroable;
+
+#[test]
+fn special_cells_keep_full_layers_until_opted_out() {
+    let mut i = GpuShapeInstance3d::zeroed();
+    i.flags = crate::canvas_gpu3d::FLAG_REPLAY_FULL_LAYERS;
+    i._pad[1] = 1;
+    i.z0 = 1200.;
+    i.z1 = 1250.;
+    for style in [
+        for_phase("floorplan", "stripes", Some([400., 800.])),
+        for_phase("route", "detailed_route", Some([400., 800.])),
+        for_result_overlay(Some("ir"), false, false),
+    ] {
+        let transition = Transition::between(Style::default(), style, 1.);
+        assert_eq!(transition.coverage(&i), 1.0);
+        assert!(
+            (transition.coverage_with_policy(&i, false) - style.coverage(1, 1225.)).abs() < 1e-6
+        );
+    }
+}

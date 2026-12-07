@@ -125,6 +125,7 @@ impl LoadedViewer {
         self.selected_drc = selected.map(|violation| violation.id);
         if let Some(violation) = selected {
             reveal_physical_layer(&mut self.layers, &violation.layer);
+            self.layer_panel.sync_solo(&self.layers);
         }
         selected.map(|violation| violation.bbox)
     }
@@ -165,6 +166,7 @@ impl LoadedViewer {
         self.selected_antenna = selected.map(|violation| violation.id);
         if let Some(violation) = selected {
             reveal_physical_layer(&mut self.layers, &violation.layer);
+            self.layer_panel.sync_solo(&self.layers);
         }
         selected.map(|violation| violation.bbox)
     }

@@ -102,7 +102,13 @@ impl ReplayApp {
             },
         );
         if self.canvas_cache.key.as_ref() != Some(&key) {
-            self.canvas_cache.prepare(
+            let (cat, clocks) = self
+                .retained_display()
+                .map(|f| (&f.macro_io, &f.clock_instances))
+                .unwrap_or((&self.macro_io, &self.clock_instances));
+            let cat = cat.clone();
+            let clocks = clocks.clone();
+            self.canvas_cache.prepare_with_style(
                 key,
                 scene,
                 &self.scene_index,
@@ -112,6 +118,8 @@ impl ReplayApp {
                 focus.is_some(),
                 &project,
                 scale,
+                &cat,
+                clocks,
             );
             if self.gpu_format.is_some() {
                 self.canvas_cache.animation = crate::replay::gpu_animation::Animation::build(
@@ -167,6 +175,26 @@ impl ReplayApp {
                 self.route_overlay.context_opacity() * if spotlight { 0.32 } else { 1.0 }
             },
         );
+        let scanning = drc_scan.is_some_and(|scan| !scan.restoring);
+        if scanning {
+            painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));
+        }
+        let reroute = self
+            .retained_display()
+            .map_or_else(|| self.reroute_spotlight(), |f| f.reroute_spotlight);
+        paint(
+            &painter,
+            self.canvas_cache.macro_io.clone(),
+            Slot::MacroIo,
+            self.gpu_format,
+            if scanning {
+                0.70
+            } else if spotlight || reroute {
+                0.80
+            } else {
+                1.
+            },
+        );
         let mut moving = egui::Mesh::default();
         let mut highlights = egui::Mesh::default();
         let progress = self
@@ -193,6 +221,7 @@ impl ReplayApp {
                 &mut highlights,
                 &item.id,
                 &item.object,
+                item.cell_kind,
                 item.accent,
                 &self.motion,
                 &self.reveal,
@@ -268,7 +297,6 @@ impl ReplayApp {
         self.paint_clock_evolution(&painter, |x, y, _| Some(project(x, y)));
         if let Some(scan) = drc_scan {
             if !scan.restoring {
-                painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));
                 self.analysis
                     .drc
                     .paint_2d(&painter, transform, &self.scene_index, scan);

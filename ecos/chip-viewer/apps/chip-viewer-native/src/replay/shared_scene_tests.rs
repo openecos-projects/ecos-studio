@@ -24,7 +24,7 @@ fn write_records<T: bytemuck::Pod>(dir: &Path, name: &str, kind: GeometryFileKin
     .unwrap();
 }
 
-fn snapshot(dir: &Path, die: Rect32) {
+fn snapshot(dir: &Path, die: Rect32, extra_cells: bool) {
     use GeometryFileKind as F;
     use OwnerType as O;
     let mut owners = Vec::new();
@@ -32,7 +32,7 @@ fn snapshot(dir: &Path, die: Rect32) {
     let mut index = Vec::new();
     let mut shapes = Vec::new();
     let mut sidmap = Vec::new();
-    for (kind, name) in [
+    let mut entries = vec![
         (O::Die, "die"),
         (O::Core, "core"),
         (O::InstanceBBox, "U1"),
@@ -43,17 +43,42 @@ fn snapshot(dir: &Path, die: Rect32) {
         (O::Row, "R0"),
         (O::IoPinPortShape, "IN"),
         (O::NetWireSegment, "data"),
-    ] {
+    ];
+    if extra_cells {
+        entries.extend([
+            (O::Obs, "ram_obs"),
+            (O::InstanceBBox, "pad"),
+            (O::Obs, "pad_obs"),
+            (O::InstancePinPortShape, "pad_pin"),
+            (O::InstanceBBox, "logic"),
+            (O::Obs, "core_obs"),
+            (O::InstancePinPortShape, "core_pin"),
+        ]);
+    }
+    let mut locals = Vec::new();
+    let mut path0 = 0;
+    for (kind, name) in entries.iter().copied() {
         let id = shapes.len() as u64 + 1;
         let owner_id = if kind == O::Via {
             (O::NetWireSegment as u64) << 56 | id
         } else {
             id
         };
+        let mut name_id = 0;
+        if kind == O::InstanceBBox {
+            path0 += 1;
+            locals.push(match name {
+                "pad" => "master:PCORNER",
+                "logic" => "master:NAND",
+                _ => "master:RAM",
+            });
+            name_id = (entries.len() + locals.len()) as u32;
+        }
         let owner = OwnerRef {
             owner_type: kind as u8,
             owner_id,
-            name_id: if kind == O::InstanceBBox { 11 } else { 0 },
+            name_id,
+            path0,
             ..Default::default()
         };
         index.push(GeometryNameRecord {
@@ -88,13 +113,15 @@ fn snapshot(dir: &Path, die: Rect32) {
         });
         owners.push(owner);
     }
-    let master = b"master:RAM";
-    index.push(GeometryNameRecord {
-        name_offset: names.len() as u64,
-        name_size: master.len() as u32,
-        ..Default::default()
-    });
-    names.extend_from_slice(master);
+    for local in locals {
+        let master = local.as_bytes();
+        index.push(GeometryNameRecord {
+            name_offset: names.len() as u64,
+            name_size: master.len() as u32,
+            ..Default::default()
+        });
+        names.extend_from_slice(master);
+    }
     let n = shapes.len() as u64;
     write_records(
         dir,
@@ -119,7 +146,7 @@ fn snapshot(dir: &Path, die: Rect32) {
     fs::write(dir.join("layers"), "7\t1\trouting\tH\t1\t1\t1\tM1\n").unwrap();
     fs::write(
         dir.join("masters"),
-        "RAM\tBLOCK\tcore\tX\t0\t0\t6\t6\t1\t0\n",
+        "RAM\tBLOCK\tcore\tX\t0\t0\t6\t6\t1\t0\nPCORNER\tENDCAP BOTTOMLEFT\tcore\tX\t0\t0\t6\t6\t1\t0\nNAND\tCORE\tcore\tX\t0\t0\t6\t6\t1\t0\n",
     )
     .unwrap();
     fs::write(
@@ -134,7 +161,7 @@ pub(in crate::replay) fn shared_recording(die: Rect32) -> (Fixture, std::path::P
     let f = Fixture::new();
     let dir = f.0.join("step/output/geometry");
     fs::create_dir_all(&dir).unwrap();
-    snapshot(&dir, die);
+    snapshot(&dir, die, false);
     let mut files = serde_json::Map::new();
     for file in dir.read_dir().unwrap() {
         let file = file.unwrap();
@@ -287,4 +314,26 @@ fn shared_checkpoint_mutations_survive_empty_non_checkpoint_frames() {
     let plan = crate::replay::plan::StepPlan::build(&record, 0).unwrap();
     assert_eq!(plan.clips[1].kind, crate::replay::plan::Kind::Motion);
     assert_eq!(plan.clips[2].kind, crate::replay::plan::Kind::Hold);
+}
+
+#[test]
+fn catalog_extracts_only_macro_and_io_children() {
+    use crate::replay::macro_io::{MacroIoCatalog, SpecialKind};
+    let f = Fixture::new();
+    snapshot(&f.0, Rect32::default(), true);
+    let db = chip_view_db::ChipViewDb::open(f.0.join("geometry.manifest")).unwrap();
+    let build = |alive| MacroIoCatalog::from_db(&db, &Default::default(), &|| alive);
+    assert!(build(false).is_err());
+    let cat = build(true).unwrap();
+    assert_eq!(cat.instances.len(), 2);
+    for (name, kind) in [("U1", SpecialKind::Macro), ("pad", SpecialKind::IoCell)] {
+        let g = &cat.instances[name];
+        assert_eq!(g.kind, kind);
+        assert_eq!(g.shapes.len(), 2);
+        assert_eq!(g.shapes.iter().filter(|s| s.is_pin).count(), 1);
+        assert!(g
+            .shapes
+            .iter()
+            .all(|s| s.rel_bbox == [0, 0, 6, 6] && s.layer_name == "M1" && s.area == 36));
+    }
 }

@@ -200,7 +200,7 @@ fn switching_modes_restores_2d_layer_and_object_visibility() {
     viewer.layers = vec![layer_state(1, false), layer_state(2, true)];
     viewer
         .object_visibility
-        .set_category_visible(DrawingCategory::InstanceStdCell, false);
+        .set_category_visible(DrawingCategory::InstanceLogic, false);
     let original_objects = viewer.object_visibility;
 
     press_canvas_key(&mut viewer, egui::Key::Q);
@@ -234,15 +234,21 @@ fn search_shortcuts_focus_the_query_text_edit() {
         (egui::Key::Slash, egui::Modifiers::NONE),
     ] {
         viewer.query_input_mode = QueryInputMode::ShapeId;
-        viewer.sidebar_info_panel = Some(SidebarInfoPanel::Selection);
+        viewer.left_dock_tab = Some(LeftDockTab::Inspect);
+        let mut panels = SidePanels {
+            left_collapsed: true,
+            ..Default::default()
+        };
         let ctx = egui::Context::default();
         let _ = ctx.run(key_input(key, modifiers), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                viewer.sidebar_interaction_section(ui, 150.0);
+                viewer.handle_search_shortcut(ui, &mut panels);
+                viewer.left_dock(ui);
             });
         });
         assert_eq!(viewer.query_input_mode, QueryInputMode::Search);
-        assert!(viewer.sidebar_info_panel.is_none());
+        assert!(!panels.left_collapsed);
+        assert_eq!(viewer.left_dock_tab, Some(LeftDockTab::Query));
         assert!(!viewer.focus_query_input);
         viewer.search_text.clear();
         let _ = ctx.run(
@@ -252,7 +258,8 @@ fn search_shortcuts_focus_the_query_text_edit() {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    viewer.sidebar_interaction_section(ui, 150.0);
+                    viewer.handle_search_shortcut(ui, &mut panels);
+                    viewer.left_dock(ui);
                 });
             },
         );
@@ -351,7 +358,7 @@ fn physical_layers_sidebar_shows_theme_and_filters_empty_rows_in_2d() {
         let ctx = egui::Context::default();
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                viewer.sidebar_physical_layers_section(ui, 180.0);
+                viewer.sidebar_physical_layers_section(ui);
             });
         });
         let has_text = |label| {
@@ -369,4 +376,203 @@ fn physical_layers_sidebar_shows_theme_and_filters_empty_rows_in_2d() {
         assert!(viewer.layers[0].visible);
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn layer_row_buttons_restore_switch_and_end_solo_on_manual_changes() {
+    let (dir, mut viewer) = close_test_loaded_viewer("layer-controls");
+    viewer.layers = vec![
+        layer_state(1, true),
+        layer_state(2, false),
+        layer_state(3, true),
+    ];
+    let ctx = egui::Context::default();
+    let draw = |viewer: &mut LoadedViewer, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(296.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| viewer.right_dock(ui));
+            },
+        )
+    };
+    for (label, index, checkbox, expected, solo) in [
+        ("Only", 1, false, [false, true, false], true),
+        ("Only", 2, false, [false, false, true], true),
+        ("Only", 2, false, [true, false, true], false),
+        ("Only", 0, false, [true, false, false], true),
+        ("Restore", 0, false, [true, false, true], false),
+        ("Only", 1, false, [false, true, false], true),
+        ("Only", 0, true, [true, true, false], false),
+    ] {
+        let frame = draw(&mut viewer, vec![]);
+        let mut point = frame
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .nth(index)
+            .expect("row control must be visible");
+        if checkbox {
+            point.x = 16.0;
+        }
+        for pressed in [true, false] {
+            draw(
+                &mut viewer,
+                vec![
+                    egui::Event::PointerMoved(point),
+                    egui::Event::PointerButton {
+                        pos: point,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(
+            viewer.layers.iter().map(|l| l.visible).collect::<Vec<_>>(),
+            expected,
+            "{label} {index}"
+        );
+        assert_eq!(viewer.layer_panel.solo.is_some(), solo);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn visible_shape_count_and_solo_follow_mode_changes() {
+    let (dir, mut viewer) = render_tests::stacked_rect_viewer();
+    viewer.drawing_category_counts.wait();
+    enable_gpu_state(&mut viewer);
+    assert_eq!(viewer.visible_shape_count(), Some(2));
+    viewer.toggle_layer_solo(1);
+    assert_eq!(viewer.visible_shape_count(), Some(1));
+    viewer.switch_to_3d_mode();
+    assert!(viewer.layer_panel.solo.is_none());
+    assert_eq!(viewer.visible_shape_count(), Some(2));
+    viewer.toggle_layer_solo(2);
+    viewer.switch_to_2d_mode();
+    assert!(viewer.layer_panel.solo.is_some());
+    assert_eq!(viewer.visible_shape_count(), Some(1));
+    viewer.toggle_layer_solo(1);
+    assert_eq!(viewer.visible_shape_count(), Some(2));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn workstation_panels_fit_both_desktop_sizes_and_themes() {
+    use eframe::App;
+    for theme in [UiTheme::Dark, UiTheme::Light] {
+        for size in [egui::vec2(1280.0, 860.0), egui::vec2(1920.0, 1080.0)] {
+            let (dir, mut viewer) = close_test_loaded_viewer("workstation-size");
+            viewer.edit_enabled = true;
+            viewer.session_dirty = true;
+            viewer.layers = (1..=24).map(|id| layer_state(id, true)).collect();
+            enable_gpu_state(&mut viewer);
+            let mut app = ChipViewerApp::open(
+                dir.join("geometry.manifest"),
+                "edit".into(),
+                None,
+                None,
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                wgpu::TextureFormat::Bgra8Unorm,
+                crate::RenderMode::EguiOnly,
+            )
+            .with_theme(theme);
+            app.state = ViewerState::Loaded(viewer);
+            let ctx = egui::Context::default();
+            let mut frame = eframe::Frame::_new_kittest();
+            for mode in [ViewMode::TwoD, ViewMode::ThreeD] {
+                let ViewerState::Loaded(viewer) = &mut app.state else {
+                    unreachable!()
+                };
+                viewer.view_mode = mode;
+                let draw = |app: &mut ChipViewerApp, frame: &mut eframe::Frame| {
+                    ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                            ..Default::default()
+                        },
+                        |ctx| app.update(ctx, frame),
+                    )
+                };
+                draw(&mut app, &mut frame);
+                let output = draw(&mut app, &mut frame);
+                let panel = |id| {
+                    egui::containers::panel::PanelState::load(&ctx, egui::Id::new(id))
+                        .unwrap()
+                        .rect
+                };
+                let header = panel("chip_viewer_header");
+                let left = panel("chip_viewer_left_dock");
+                let right = panel("chip_viewer_right_dock");
+                let status = panel("chip_viewer_status");
+                assert_eq!(left.width(), 276.0);
+                assert_eq!(right.width(), 296.0);
+                assert_eq!(status.bottom(), size.y);
+                assert!(header.height() <= 36.0);
+                let rect = |label: &str| {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == label => {
+                                Some(t.visual_bounding_rect())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {label}"))
+                };
+                for label in [
+                    "Explorer",
+                    "Fit",
+                    "Bookmarks",
+                    "Go to",
+                    "Save",
+                    "Discard",
+                    "Info",
+                    "Layers & Objects",
+                ] {
+                    assert!(
+                        header.contains_rect(rect(label)),
+                        "{label} outside command bar"
+                    );
+                }
+                assert!(rect("Invert")
+                    .y_range()
+                    .intersects(rect("Profiles").y_range()));
+                if mode == ViewMode::ThreeD {
+                    let context = panel("chip_viewer_context_bar");
+                    assert!(context.height() <= 38.0);
+                    for label in [
+                        "Iso", "Front", "Grid", "Preset", "Shading", "Lighting", "Slice",
+                    ] {
+                        assert!(context.contains_rect(rect(label)));
+                    }
+                } else {
+                    assert_eq!(header.bottom(), left.top());
+                }
+            }
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
 }

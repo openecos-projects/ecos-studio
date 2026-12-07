@@ -64,8 +64,8 @@ pub(in crate::app::cpu_scene) fn build_command_stream(
         is_current,
         |layer| {
             request
-                .db
-                .query_cached_layer_record_indices(layer, request.key.viewport)
+                .special_paths
+                .ordered_layer_indices(&request.db, layer, request.key.viewport)
         },
         |indices: Arc<[usize]>, range| {
             build_chunk_sink_indices(

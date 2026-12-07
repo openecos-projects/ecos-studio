@@ -5,6 +5,7 @@ mod camera3d;
 mod canvas_gpu;
 #[path = "render/canvas_gpu3d.rs"]
 mod canvas_gpu3d;
+mod cell_style;
 mod clock_tree;
 mod controls3d;
 mod geometry_maps;

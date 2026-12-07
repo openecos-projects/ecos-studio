@@ -397,8 +397,7 @@ impl OrbitCamera {
     pub fn view_proj(self, aspect: f32) -> Mat4 {
         let eye = self.eye();
         let view = look_at(eye, self.target, Vec3::UNIT_Z);
-        let near = (self.distance * 0.001).clamp(0.01, 50.0);
-        let far = (self.distance * 50.0).max(50_000_000.0);
+        let (near, far) = depth_planes(self.distance);
         perspective(self.fov_y, aspect.max(0.05), near, far).mul(view)
     }
 
@@ -419,12 +418,10 @@ impl OrbitCamera {
         let up = right.cross(forward).normalized();
         let aspect = (canvas_size[0] / canvas_size[1]).max(0.05);
         let half_height = (self.fov_y * 0.5).tan();
-        // The far plane can round to infinity in the projection matrix when
-        // zoomed in. Construct the ray from the camera basis and near plane.
         let direction = forward
             .add(right.scale(ndc_x * half_height * aspect))
             .add(up.scale(ndc_y * half_height));
-        let near = (self.distance * 0.001).clamp(0.01, 50.0);
+        let (near, _) = depth_planes(self.distance);
         Some(Ray3 {
             origin: eye.add(direction.scale(near)),
             direction: direction.normalized(),
@@ -601,6 +598,12 @@ pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
     ])
 }
 
+fn depth_planes(distance: f32) -> (f32, f32) {
+    let near = (distance * 0.01).max(0.01);
+    let far = (distance * 40.0).max(near * 2000.0);
+    (near, far)
+}
+
 pub fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     let f = 1.0 / (fov_y * 0.5).tan();
     Mat4::from_cols([
@@ -672,6 +675,21 @@ pub fn unproject(inv_view_proj: Mat4, ndc: [f32; 3]) -> Option<Vec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn perspective_resolves_pad_layers_at_chip_scale() {
+        let mut camera = OrbitCamera {
+            distance: 1_500_000.0,
+            ..Default::default()
+        };
+        camera.set_top();
+        let projection = camera.view_proj(1.0);
+        let ndc_depth = |z| {
+            let clip = projection.transform_point([camera.target.x, camera.target.y, z, 1.0]);
+            clip[2] / clip[3]
+        };
+        assert!((ndc_depth(6400.0) - ndc_depth(6600.0)).abs() > 1e-6);
+    }
 
     #[test]
     fn orthographic_matrix_inverts_and_transforms_bounds() {

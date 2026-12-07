@@ -29,6 +29,7 @@ pub struct View3d {
     pub z_cut: f32,
     pub z_scale: f32,
     pub hidden_layers: std::collections::BTreeSet<u16>,
+    pub io_macro_always_all_layers: bool,
     pub auto_layers: bool,
     pub filtered: Option<std::sync::Arc<Vec<crate::canvas_gpu3d::GpuShapeInstance3d>>>,
     pub epoch: u64,
@@ -53,6 +54,7 @@ impl Default for View3d {
             z_cut: 1.0,
             z_scale: DEFAULT_Z_SCALE,
             hidden_layers: Default::default(),
+            io_macro_always_all_layers: true,
             auto_layers: true,
             filtered: None,
             epoch: 0,
@@ -60,6 +62,16 @@ impl Default for View3d {
     }
 }
 impl View3d {
+    pub(super) fn set_full_layers(&mut self, enabled: bool) {
+        if self.io_macro_always_all_layers != enabled {
+            self.io_macro_always_all_layers = enabled;
+            self.filtered = None;
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+    }
+    fn exempt(&self, flags: u32) -> bool {
+        self.io_macro_always_all_layers && flags & crate::canvas_gpu3d::FLAG_REPLAY_FULL_LAYERS != 0
+    }
     pub fn configure(&mut self, cc: &eframe::CreationContext<'_>) {
         self.state = cc.wgpu_render_state.clone();
         if let Some(state) = &self.state {
@@ -376,6 +388,9 @@ impl crate::replay::ReplayApp {
             chip_display::LightingPreset::Studio,
             progress,
         );
+        if self.view3d.io_macro_always_all_layers {
+            uniform.render_flags |= crate::canvas_gpu3d::RENDER_FLAG_IO_MACRO_EXEMPT_SLICE;
+        }
         layer_transition.apply(&mut uniform);
         if spotlight {
             uniform.replay_blend[2] = 0.68;
@@ -393,7 +408,10 @@ impl crate::replay::ReplayApp {
                 scene
                     .instances
                     .iter()
-                    .filter(|i| !self.view3d.hidden_layers.contains(&(i._pad[0] as u16)))
+                    .filter(|i| {
+                        self.view3d.exempt(i.flags)
+                            || !self.view3d.hidden_layers.contains(&(i._pad[0] as u16))
+                    })
                     .copied()
                     .collect(),
             ));
@@ -453,18 +471,28 @@ impl crate::replay::ReplayApp {
                         .zip(&scene.ids)
                         .filter_map(|(inst, id)| {
                             let id = id.as_ref()?;
-                            if (!self.view3d.auto_layers
+                            let exempt = self.view3d.exempt(inst.flags);
+                            if (!exempt
+                                && !self.view3d.auto_layers
                                 && self.view3d.hidden_layers.contains(&(inst._pad[0] as u16)))
-                                || layer_transition.coverage(inst) <= 0.01
+                                || layer_transition.coverage_with_policy(
+                                    inst,
+                                    self.view3d.io_macro_always_all_layers,
+                                ) <= 0.01
                                 || (inst.animation[2] == 1.0 && progress <= inst.animation[0])
                             {
                                 return None;
                             }
                             let b = crate::replay::scene3d::bounds_at(inst, progress);
-                            let (min, max) = slice.clip_box(
+                            let (min, max) = (
                                 Vec3::new(b[0], b[1], inst.z0 * camera.z_scale),
                                 Vec3::new(b[2], b[3], inst.z1 * camera.z_scale),
-                            )?;
+                            );
+                            let (min, max) = if exempt {
+                                (min, max)
+                            } else {
+                                slice.clip_box(min, max)?
+                            };
                             ray.intersect_aabb(min, max).map(|d| (d, id))
                         })
                         .min_by(|a, b| a.0.total_cmp(&b.0));

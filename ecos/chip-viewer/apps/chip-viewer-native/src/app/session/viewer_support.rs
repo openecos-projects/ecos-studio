@@ -155,84 +155,68 @@ impl eframe::App for ChipViewerApp {
         egui::TopBottomPanel::top("chip_viewer_header").show(ctx, |ui| {
             self.studio_updating_banner(ui);
             ui.horizontal_wrapped(|ui| {
-                let loaded = match &mut self.state {
-                    ViewerState::Loaded(loaded) => Some(loaded),
-                    _ => None,
-                };
-                let has_left = loaded.as_ref().is_some_and(|viewer| {
-                    viewer.macro_staging.is_some() || viewer.has_analysis_panel()
-                });
-                self.panels.controls(ui, has_left);
-                let target = self.ui_theme.opposite();
-                if ui
-                    .small_button(target.label())
-                    .on_hover_text("Switch UI theme")
-                    .clicked()
-                {
-                    self.ui_theme = target;
-                    apply_ecos_theme(ctx, target);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().interact_size.y = 24.0;
+                ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+                let loaded = matches!(self.state, ViewerState::Loaded(_));
+                self.panels.left_button(ui, loaded);
+                ui.separator();
+                if let ViewerState::Loaded(loaded) = &mut self.state {
+                    loaded.handle_search_shortcut(ui, &mut self.panels);
+                    loaded.command_bar(ui);
                 }
-                if let Some(loaded) = loaded {
-                    if self.panels.right_collapsed {
-                        loaded.handle_search_shortcut(ui);
-                        self.panels.right_collapsed = !loaded.focus_query_input;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.panels.right_button(ui);
+                    ui.separator();
+                    if let ViewerState::Loaded(loaded) = &mut self.state {
+                        loaded.help_button(ui);
                     }
-                    loaded.diff_badge(ui);
-                    loaded.navigation_toolbar(ui);
-                    loaded.screenshot_button(ui);
-                    loaded.screenshot.status_ui(ui);
-                }
+                    let target = self.ui_theme.opposite();
+                    if ui
+                        .button(target.label())
+                        .on_hover_text("Switch UI theme")
+                        .clicked()
+                    {
+                        self.ui_theme = target;
+                        apply_ecos_theme(ctx, target);
+                    }
+                    if let ViewerState::Loaded(loaded) = &mut self.state {
+                        if ui
+                            .button("Info")
+                            .on_hover_text("Open design diagnostics")
+                            .clicked()
+                        {
+                            loaded.show_diagnostics(&mut self.panels);
+                        }
+                    }
+                });
             });
         });
+        // Reserve the outer edge first, then paint it with this frame’s canvas coordinates.
+        let mut status_ui = None;
         if let ViewerState::Loaded(loaded) = &mut self.state {
-            if !self.panels.left_collapsed && loaded.macro_staging.is_some() {
-                egui::SidePanel::left("chip_viewer_macro_tools")
+            loaded.context_bar(ctx);
+            egui::TopBottomPanel::bottom("chip_viewer_status")
+                .exact_height(24.0)
+                .show(ctx, |ui| {
+                    status_ui = Some(ui.new_child(
+                        egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()),
+                    ));
+                });
+            if !self.panels.left_collapsed {
+                egui::SidePanel::left("chip_viewer_left_dock")
+                    .width_range(248.0..=460.0)
+                    .default_width(276.0)
                     .resizable(true)
-                    .min_width(268.0)
-                    .max_width(520.0)
-                    .default_width(292.0)
-                    .frame(egui::Frame::side_top_panel(&ctx.style()).fill(ecos_panel()))
-                    .show(ctx, |ui| {
-                        let mut analysis = ui
-                            .data_mut(|data| {
-                                data.get_temp::<bool>(egui::Id::new("macro_analysis_sidebar"))
-                            })
-                            .unwrap_or(false)
-                            && loaded.has_analysis_panel();
-                        if loaded.has_analysis_panel() {
-                            ui.horizontal(|ui| {
-                                ui.selectable_value(&mut analysis, false, "Macro tools");
-                                ui.selectable_value(&mut analysis, true, "Analysis");
-                            });
-                            ui.data_mut(|data| {
-                                data.insert_temp(egui::Id::new("macro_analysis_sidebar"), analysis)
-                            });
-                        }
-                        if analysis {
-                            loaded.analysis_sidebar(ui);
-                        } else {
-                            loaded.macro_toolbar(ui);
-                        }
-                    });
-            }
-            if !self.panels.left_collapsed
-                && loaded.macro_staging.is_none()
-                && loaded.has_analysis_panel()
-            {
-                egui::SidePanel::left("chip_viewer_analysis")
-                    .resizable(true)
-                    .min_width(240.0)
-                    .max_width(380.0)
-                    .default_width(292.0)
-                    .show(ctx, |ui| loaded.analysis_sidebar(ui));
+                    .show(ctx, |ui| loaded.left_dock(ui));
             }
         }
         if !self.panels.right_collapsed {
-            egui::SidePanel::right("chip_viewer_operations")
+            egui::SidePanel::right("chip_viewer_right_dock")
                 .resizable(true)
-                .min_width(280.0)
+                .min_width(268.0)
                 .max_width(460.0)
-                .default_width(320.0)
+                .default_width(296.0)
                 .show(ctx, |ui| self.sidebar(ui));
         }
         if let ViewerState::Loaded(loaded) = &mut self.state {
@@ -257,6 +241,9 @@ impl eframe::App for ChipViewerApp {
             self.canvas(ui);
         });
         if let ViewerState::Loaded(loaded) = &mut self.state {
+            if let Some(mut ui) = status_ui {
+                loaded.status_bar(&mut ui, &mut self.panels);
+            }
             loaded.show_close_confirmation(ctx);
             loaded.show_session_action_progress(ctx);
             loaded.show_shortcuts_overlay(ctx);

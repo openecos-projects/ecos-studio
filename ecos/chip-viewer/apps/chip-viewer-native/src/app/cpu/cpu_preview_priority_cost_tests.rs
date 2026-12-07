@@ -32,7 +32,7 @@ fn style(
     {
         return None;
     }
-    visible_style_for_shape_fast(shape, owner, kind, &request.layers)
+    visible_style_for_shape_fast(shape, owner, kind, category, &request.layers)
 }
 
 fn ordered(request: &SceneRequest, ids: &mut Vec<ShapeId>) {

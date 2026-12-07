@@ -477,6 +477,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tile_scissors_partition_both_axes_inside_fractional_dpi_clip() {
+        use chipgeom_format::Rect32;
+        let viewport = egui::Rect::from_min_size(egui::pos2(13.3, 7.7), egui::vec2(200., 100.));
+        let info = egui::PaintCallbackInfo {
+            viewport,
+            clip_rect: viewport.shrink(5.),
+            pixels_per_point: 1.5,
+            screen_size_px: [500, 300],
+        };
+        let uniform = CanvasUniform {
+            canvas_center_px: [100., 50.],
+            scale_px_per_dbu: 0.001,
+            pixels_per_point: 1.5,
+            screen_size_px: [200., 100.],
+            world_center_dbu_i: [101, GPU_TILE_SIZE_DBU - 101],
+            world_center_dbu_frac: [0.25, 0.75],
+            ..bytemuck::Zeroable::zeroed()
+        };
+        let scissor = |tx, ty| {
+            tile_scissor(
+                &uniform,
+                Some(Rect32 {
+                    lx: tx * GPU_TILE_SIZE_DBU,
+                    hx: (tx + 1) * GPU_TILE_SIZE_DBU,
+                    ly: ty * GPU_TILE_SIZE_DBU,
+                    hy: (ty + 1) * GPU_TILE_SIZE_DBU,
+                }),
+                &info,
+            )
+        };
+        // Viewport origin (20,12); projected shared edges round to (170,87).
+        assert_eq!(scissor(-1, 1), Some([27, 19, 143, 68]));
+        assert_eq!(scissor(0, 1), Some([170, 19, 142, 68]));
+        assert_eq!(scissor(-1, 0), Some([27, 87, 143, 67]));
+        assert_eq!(scissor(0, 0), Some([170, 87, 142, 67]));
+        assert_eq!(scissor(-2, 1), None);
+        assert_eq!(scissor(0, 2), None);
+    }
+
+    #[test]
     fn gpu_canvas_env_flag_parsing() {
         for value in ["1", "true", "TRUE", "yes", "on"] {
             assert!(env_flag_requested(Some(value)));
@@ -758,7 +798,49 @@ pub fn device_supports_storage_buffers(device: &wgpu::Device) -> bool {
     device.limits().max_storage_buffers_per_shader_stage >= 1
 }
 
+fn tile_scissor(
+    uniform: &CanvasUniform,
+    tile: Option<chipgeom_format::Rect32>,
+    info: &egui::PaintCallbackInfo,
+) -> Option<[u32; 4]> {
+    let clip = info.clip_rect_in_pixels();
+    let (mut left, mut top) = (clip.left_px, clip.top_px);
+    let (mut right, mut bottom) = (left + clip.width_px, top + clip.height_px);
+    if let Some(tile) = tile {
+        let vp = info.viewport_in_pixels();
+        // screen_position in WGSL produces logical points. NDC maps those onto
+        // egui-wgpu's rounded physical viewport, including its screen offset.
+        let edge = |axis: usize, dbu: i32| {
+            let center = uniform.world_center_dbu_i[axis];
+            let relative = dbu
+                .checked_sub(center)
+                .map_or_else(|| dbu as f32 - center as f32, |delta| delta as f32)
+                - uniform.world_center_dbu_frac[axis];
+            let (delta, origin, extent) = if axis == 0 {
+                (relative, vp.left_px, vp.width_px)
+            } else {
+                (-relative, vp.top_px, vp.height_px)
+            };
+            let point = uniform.canvas_center_px[axis] + delta * uniform.scale_px_per_dbu;
+            (origin as f32 + point / uniform.screen_size_px[axis] * extent as f32).round() as i32
+        };
+        left = left.max(edge(0, tile.lx));
+        right = right.min(edge(0, tile.hx));
+        top = top.max(edge(1, tile.hy));
+        bottom = bottom.min(edge(1, tile.ly));
+    }
+    (left < right && top < bottom).then(|| {
+        [
+            left as u32,
+            top as u32,
+            (right - left) as u32,
+            (bottom - top) as u32,
+        ]
+    })
+}
+
 pub struct CanvasGpuCallback {
+    pub tile_bbox: Option<chipgeom_format::Rect32>,
     pub uniform: CanvasUniform,
     pub instances: std::sync::Arc<Vec<GpuShapeInstance>>,
     pub buffer_key: GpuBufferKey,
@@ -883,16 +965,11 @@ impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
                 return;
             }
 
-            let clip = info.clip_rect_in_pixels();
-            let clip_min_x = clip.left_px.max(0) as u32;
-            let clip_min_y = clip.top_px.max(0) as u32;
-            let clip_w = clip.width_px.max(0) as u32;
-            let clip_h = clip.height_px.max(0) as u32;
-
-            if clip_w > 0 && clip_h > 0 {
-                render_pass.set_scissor_rect(clip_min_x, clip_min_y, clip_w, clip_h);
-            }
-
+            let Some([x, y, width, height]) = tile_scissor(&self.uniform, self.tile_bbox, &info)
+            else {
+                return;
+            };
+            render_pass.set_scissor_rect(x, y, width, height);
             render_pass.set_pipeline(&resources.pipeline);
             render_pass.set_bind_group(0, &entry.bind_group, &[]);
             render_pass.draw(0..6, 0..entry.count);

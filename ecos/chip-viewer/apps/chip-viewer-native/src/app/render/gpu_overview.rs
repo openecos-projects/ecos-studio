@@ -429,6 +429,7 @@ impl LoadedViewer {
             .map(|g| g.target_format)
             .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
         let callback = crate::canvas_gpu::CanvasGpuCallback {
+            tile_bbox: None,
             uniform,
             instances: std::sync::Arc::clone(&tile_instances.instances),
             buffer_key,

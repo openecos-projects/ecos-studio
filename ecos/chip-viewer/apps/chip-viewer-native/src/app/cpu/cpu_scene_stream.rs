@@ -57,8 +57,8 @@ fn build_output(
         is_current,
         |layer| {
             request
-                .db
-                .query_cached_layer_record_indices(layer, request.key.viewport)
+                .special_paths
+                .ordered_layer_indices(&request.db, layer, request.key.viewport)
         },
         |indices: Arc<[usize]>, range| {
             let chunk = build_chunk_indices(request, &indices[range], is_current, output)?;

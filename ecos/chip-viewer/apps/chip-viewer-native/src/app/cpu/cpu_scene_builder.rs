@@ -51,7 +51,7 @@ pub(super) trait SceneSink: chip_render::geometry2d::PaintSink {
 impl SceneSink for geometry::GeometryMeshSink {}
 
 #[cfg(any(test, not(target_os = "linux")))]
-pub(super) fn build_scene(
+pub(in crate::app) fn build_scene(
     request: &SceneRequest,
     is_current: impl Fn() -> bool + Sync,
 ) -> Option<CpuScene> {
@@ -72,9 +72,14 @@ pub(super) fn build_with_workers(
     workers: usize,
 ) -> Option<CpuScene> {
     let started = Instant::now();
-    let ids = request
-        .db
-        .query_layers_intersect(&request.layer_ids, request.key.viewport);
+    let mut ids = Vec::new();
+    for &layer in &request.layer_ids {
+        ids.extend_from_slice(&request.special_paths.ordered_layer_indices(
+            &request.db,
+            layer,
+            request.key.viewport,
+        ));
+    }
     let query_duration = started.elapsed();
     if !is_current() {
         return None;
@@ -85,7 +90,7 @@ pub(super) fn build_with_workers(
             .chunks(chunk_size)
             .map(|ids| {
                 scope.spawn(move || {
-                    build_chunk(
+                    build_chunk_indices(
                         request,
                         ids,
                         is_current,
@@ -147,16 +152,6 @@ pub(super) fn empty_scene(key: &SceneKey, pattern_textures: Arc<PatternTextureSe
         priority_collector: None,
         world_source: None,
     }
-}
-
-fn build_chunk(
-    request: &SceneRequest,
-    ids: &[ShapeId],
-    is_current: &(impl Fn() -> bool + Sync),
-    output: geometry::GeometryOutput,
-) -> Option<CpuScene> {
-    let shapes = ids.iter().filter_map(|id| request.db.find_shape(*id));
-    build_chunk_from_shapes(request, shapes, is_current, output)
 }
 
 pub(super) fn build_chunk_indices(
@@ -230,7 +225,11 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
 ) -> Option<(CpuScene, Sink)> {
     let key = &request.key;
     let filter_started = Instant::now();
-    let mut owner_cache = OwnerCategoryCache::default();
+    let all_visible = key.visibility.is_all_visible();
+    let mut owner_cache = OwnerCategoryCache::new(
+        Arc::clone(&request.clock_drivers),
+        Arc::clone(&request.special_paths),
+    );
     let mut shapes = Vec::new();
     for (index, shape) in records.enumerate() {
         if index % 1024 == 0 && !is_current() {
@@ -241,14 +240,16 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         }
         let owner = request.db.owner_for_shape(shape);
         let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-        if !request.zoom_rules.is_drawn_at_zoom(owner_type, key.zoom) {
+        let special_detail = owner.is_some_and(|o| request.special_paths.contains_detail(o));
+        if !special_detail && !request.zoom_rules.is_drawn_at_zoom(owner_type, key.zoom) {
             continue;
         }
-        let category = if key.visibility.is_all_visible() {
-            None
-        } else {
-            owner.and_then(|owner| owner_cache.get(key.epoch, &request.db, owner))
-        };
+        let category =
+            if all_visible && owner_type != Some(OwnerType::InstanceBBox) && !special_detail {
+                None
+            } else {
+                owner.and_then(|owner| owner_cache.get(key.epoch, &request.db, owner))
+            };
         if !shape_is_visible_fast(
             shape,
             owner_type,
@@ -258,7 +259,8 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         ) {
             continue;
         }
-        let Some(style) = visible_style_for_shape_fast(shape, owner, owner_type, &request.layers)
+        let Some(style) =
+            visible_style_for_shape_fast(shape, owner, owner_type, category, &request.layers)
         else {
             continue;
         };

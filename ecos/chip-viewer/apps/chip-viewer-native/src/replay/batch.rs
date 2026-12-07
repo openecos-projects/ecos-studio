@@ -1,4 +1,5 @@
 //! Retained static geometry and compact dynamic meshes for Replay's 2D canvas.
+use super::cell_style::CellKind;
 use crate::replay::{index::SceneIndex, motion::Motion, reveal::Reveal};
 use chipgeom_format::replay::{Object, Scene};
 use egui::{Color32, Mesh, Pos2, Rect};
@@ -11,6 +12,7 @@ pub(super) const CHANGED_ACCENT: Color32 = Color32::from_rgb(255, 157, 185);
 #[derive(Default)]
 pub struct CanvasCache {
     pub key: Option<Key>,
+    pub macro_io: Arc<Mesh>,
     pub base: Arc<Mesh>,
     pub highlights: Arc<Mesh>,
     pub dynamic: Vec<AnimatedObject>,
@@ -23,10 +25,12 @@ pub struct CanvasCache {
 pub struct AnimatedObject {
     pub id: String,
     pub object: Arc<Object>,
+    pub cell_kind: Option<CellKind>,
     pub accent: Option<Color32>,
 }
 
 impl CanvasCache {
+    #[cfg(test)]
     pub fn prepare(
         &mut self,
         key: Key,
@@ -39,6 +43,42 @@ impl CanvasCache {
         project: &impl Fn(i64, i64) -> Pos2,
         scale: f32,
     ) {
+        self.prepare_with_style(
+            key,
+            scene,
+            index,
+            motion,
+            reveal,
+            viewport,
+            focused,
+            project,
+            scale,
+            &Default::default(),
+            Default::default(),
+        );
+    }
+    pub fn prepare_with_style(
+        &mut self,
+        key: Key,
+        scene: &Scene,
+        index: &SceneIndex,
+        motion: &Motion,
+        reveal: &Reveal,
+        viewport: [i64; 4],
+        focused: bool,
+        project: &impl Fn(i64, i64) -> Pos2,
+        scale: f32,
+        catalog: &super::macro_io::MacroIoCatalog,
+        clocks: Arc<std::collections::HashSet<String>>,
+    ) {
+        let classifier = super::cell_style::CellClassifier::new(
+            catalog.macro_masters.clone(),
+            catalog.io_masters.clone(),
+            clocks,
+        );
+        let mut special = Mesh::default();
+        let mut detail_count = 0;
+        let mut detail_colors = std::collections::HashMap::new();
         let mut base = Mesh::default();
         let mut highlights = Mesh::default();
         // Resolve subpixel static vias as pixel coverage at full-chip scale.
@@ -55,6 +95,8 @@ impl CanvasCache {
             if object.kind == "track_grid" && f32::from_bits(key.2) < 2.0 && !focused {
                 continue;
             }
+            let cell_kind = matches!(object.kind.as_str(), "macro" | "instance")
+                .then(|| classifier.classify(object));
             let accent = (matches!(object.kind.as_str(), "instance" | "macro")
                 && scene.touched.contains(id))
             .then_some(key.5);
@@ -62,6 +104,7 @@ impl CanvasCache {
                 self.dynamic.push(AnimatedObject {
                     id: id.to_owned(),
                     object: object.clone(),
+                    cell_kind,
                     accent,
                 });
             } else {
@@ -77,10 +120,15 @@ impl CanvasCache {
                     }
                 }
                 paint_object(
-                    &mut base,
+                    if cell_kind.is_some_and(CellKind::is_macro_or_io) {
+                        &mut special
+                    } else {
+                        &mut base
+                    },
                     &mut highlights,
                     id,
                     object,
+                    cell_kind,
                     accent,
                     motion,
                     reveal,
@@ -88,6 +136,34 @@ impl CanvasCache {
                     scale,
                     key.0,
                 );
+                if cell_kind.is_some_and(CellKind::is_macro_or_io) && detail_count < 80_000 {
+                    if let Some(shapes) = catalog.resolve_shapes(object) {
+                        for ([x, y, hx, hy], s) in shapes {
+                            let r = Rect::from_two_pos(project(x, y), project(hx, hy));
+                            let min = if s.is_pin { 0.75 } else { 0.5 };
+                            if !r.intersects(key.0) || r.width().max(r.height()) < min {
+                                continue;
+                            }
+                            let color =
+                                detail_colors
+                                    .entry((s.layer_id, s.is_pin))
+                                    .or_insert_with(|| {
+                                        let [r, g, b, a] =
+                                            super::cell_style::special_detail_rgba_2d(
+                                                s.layer_id,
+                                                &s.layer_name,
+                                                s.is_pin,
+                                            );
+                                        Color32::from_rgba_unmultiplied(r, g, b, a)
+                                    });
+                            special.add_colored_rect(r, *color);
+                            detail_count += 1;
+                            if detail_count == 80_000 {
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
         // Accumulate in constant time, then keep deterministic mesh order.
@@ -132,6 +208,7 @@ impl CanvasCache {
         }
         self.ghosts = Arc::new(ghosts);
         self.deleted = Arc::new(deleted);
+        self.macro_io = Arc::new(special);
         self.base = Arc::new(base);
         self.highlights = Arc::new(highlights);
         self.key = Some(key);
@@ -143,6 +220,7 @@ pub fn paint_object(
     highlights: &mut Mesh,
     id: &str,
     object: &Object,
+    cell_kind: Option<CellKind>,
     accent: Option<Color32>,
     motion: &Motion,
     reveal: &Reveal,
@@ -168,7 +246,7 @@ pub fn paint_object(
         return;
     }
     let color = match object.kind.as_str() {
-        "macro" => Color32::from_rgb(124, 151, 214),
+        "instance" | "macro" => cell_kind.unwrap_or(CellKind::Logic).color_2d(),
         "pdn" => Color32::from_rgb(177, 143, 88),
         "wire" => layer_color(&object.layer),
         "via" => Color32::from_rgb(255, 211, 112),
@@ -217,7 +295,27 @@ pub fn paint_object(
             1.0,
         );
     } else if matches!(object.kind.as_str(), "row" | "halo" | "instance" | "macro") {
-        outline(mesh, bounds, 0.5, color, 1.0);
+        if matches!(cell_kind, Some(CellKind::Decap | CellKind::Filler))
+            && bounds.width().min(bounds.height()) < 4.
+        {
+            return;
+        }
+        let width = if cell_kind.is_some_and(CellKind::is_macro_or_io) {
+            1.
+        } else {
+            0.5
+        };
+        outline(
+            mesh,
+            bounds,
+            width,
+            if cell_kind.is_some() {
+                color.linear_multiply(0.85)
+            } else {
+                color
+            },
+            1.0,
+        );
     }
 }
 
@@ -400,4 +498,132 @@ mod tests {
         line(&mut mesh, Pos2::ZERO, Pos2::ZERO, 1.0, Color32::WHITE);
         assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn standalone_mesh_keeps_pad_detail_and_cell_palette() {
+    use crate::replay::macro_io::*;
+    use serde_json::json;
+    let mut cat = MacroIoCatalog::default();
+    Arc::make_mut(&mut cat.io_masters).insert("PAD".into());
+    let mut scene = Scene::default();
+    for (i, (master, name)) in [
+        ("FILL1", ""),
+        ("DECAP1", ""),
+        ("TAPX1", ""),
+        ("NAND2", ""),
+        ("DFFX1", ""),
+        ("BUFX1", ""),
+        ("ICG", ""),
+        ("PAD", "pad"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = i as i64 * 10;
+        Arc::make_mut(&mut scene.objects).insert(
+            format!("inst:{i}"),
+            Arc::new(
+                serde_json::from_value(
+                    json!({"kind":"instance","master":master,"name":name,"bbox":[x,0,x+8,8]}),
+                )
+                .unwrap(),
+            ),
+        );
+    }
+    cat.instances.insert(
+        "pad".into(),
+        SpecialInstanceGeometry {
+            kind: SpecialKind::IoCell,
+            master: "PAD".into(),
+            snapshot_bbox: [0, 0, 8, 8],
+            snapshot_orient: None,
+            shapes: [false, true]
+                .into_iter()
+                .map(|is_pin| SpecialDetailShape {
+                    rel_bbox: [1, 1, 6, 6],
+                    layer_id: 2,
+                    layer_name: "M2".into(),
+                    area: 25,
+                    is_pin,
+                })
+                .collect(),
+        },
+    );
+    let motion = Motion::default();
+    let index = SceneIndex::build(&scene, &motion);
+    let mut cache = CanvasCache::default();
+    let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(100., 100.));
+    cache.prepare_with_style(
+        (
+            rect,
+            [0, 0, 100, 100],
+            1f32.to_bits(),
+            [0.; 2],
+            None,
+            CHANGED_ACCENT,
+        ),
+        &scene,
+        &index,
+        &motion,
+        &Reveal::default(),
+        [0, 0, 100, 100],
+        false,
+        &|x, y| Pos2::new(x as f32, y as f32),
+        1.,
+        &cat,
+        Default::default(),
+    );
+    let meta = super::scene3d::Metadata {
+        layers: Default::default(),
+        stack: chip_display::heuristic_layer_stack([]),
+        origin: [0; 2],
+        divisor: 1.,
+        units: None,
+    };
+    let s = super::scene3d::Scene3d::build_with_details(
+        &scene,
+        &motion,
+        &Reveal::default(),
+        Arc::new(meta),
+        100,
+        &cat,
+        Default::default(),
+        &|| true,
+    )
+    .unwrap();
+    let mut previous = 0.;
+    for (i, kind) in CellKind::LEGEND[..7].iter().rev().enumerate() {
+        assert!(cache
+            .base
+            .vertices
+            .iter()
+            .any(|v| v.color == kind.color_2d()));
+        let gpu = &s.instances[s
+            .ids
+            .iter()
+            .position(|id| *id == Some(format!("inst:{i}")))
+            .unwrap()];
+        assert_eq!(
+            gpu.fill_rgba,
+            crate::canvas_gpu::pack_rgba_u32(kind.rgba_3d())
+        );
+        assert_eq!((gpu.z0, gpu.z1), kind.z_band_3d());
+        assert!(previous < gpu.z1 && gpu.z1 < 300.);
+        previous = gpu.z1;
+    }
+    assert!(!cache
+        .base
+        .vertices
+        .iter()
+        .any(|v| v.color == CellKind::IoCell.color_2d()));
+    for alpha in [115, 235] {
+        assert!(cache.macro_io.vertices.iter().any(|v| v.color.a() == alpha));
+    }
+    assert!(cache
+        .macro_io
+        .vertices
+        .iter()
+        .any(|v| v.color == CellKind::IoCell.color_2d()));
 }

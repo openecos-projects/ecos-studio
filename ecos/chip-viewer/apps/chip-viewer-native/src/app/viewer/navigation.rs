@@ -99,43 +99,49 @@ pub(in crate::app) struct SidePanels {
 }
 
 impl SidePanels {
-    pub(in crate::app) fn controls(&mut self, ui: &mut egui::Ui, has_left: bool) {
+    pub(in crate::app) fn left_button(&mut self, ui: &mut egui::Ui, available: bool) {
+        Self::dock_button(
+            ui,
+            "Explorer",
+            egui::Key::OpenBracket,
+            &mut self.left_collapsed,
+            available,
+        );
+    }
+    pub(in crate::app) fn right_button(&mut self, ui: &mut egui::Ui) {
+        Self::dock_button(
+            ui,
+            "Layers & Objects",
+            egui::Key::CloseBracket,
+            &mut self.right_collapsed,
+            true,
+        );
+    }
+    fn dock_button(
+        ui: &mut egui::Ui,
+        label: &str,
+        key: egui::Key,
+        collapsed: &mut bool,
+        available: bool,
+    ) {
         let shortcuts = !text_input_focused(ui.ctx());
-        for (label, key, collapsed, available) in [
-            (
-                "Layers & Query",
-                egui::Key::CloseBracket,
-                &mut self.right_collapsed,
-                true,
-            ),
-            (
-                "Analysis & Tools",
-                egui::Key::OpenBracket,
-                &mut self.left_collapsed,
-                has_left,
-            ),
-        ] {
-            let clicked = ui
-                .add_enabled(
-                    available,
-                    egui::Button::new(label).small().selected(!*collapsed),
-                )
-                .on_hover_text(if key == egui::Key::OpenBracket {
-                    "Alt+["
-                } else {
-                    "Alt+]"
+        let clicked = ui
+            .add_enabled(available, egui::Button::new(label).selected(!*collapsed))
+            .on_hover_text(if key == egui::Key::OpenBracket {
+                "Alt+["
+            } else {
+                "Alt+]"
+            })
+            .clicked();
+        if clicked
+            || available
+                && shortcuts
+                && ui.input_mut(|input| {
+                    input.modifiers == egui::Modifiers::ALT
+                        && input.consume_key(egui::Modifiers::ALT, key)
                 })
-                .clicked();
-            if clicked
-                || available
-                    && shortcuts
-                    && ui.input_mut(|input| {
-                        input.modifiers == egui::Modifiers::ALT
-                            && input.consume_key(egui::Modifiers::ALT, key)
-                    })
-            {
-                *collapsed = !*collapsed;
-            }
+        {
+            *collapsed = !*collapsed;
         }
     }
 }
@@ -395,23 +401,30 @@ impl LoadedViewer {
         ui.add_enabled_ui(in_2d, |ui| {
             let nav = &mut self.navigation;
             if ui
-                .add_enabled(nav.cursor > 0, egui::Button::new("←").small())
+                .add_enabled(nav.cursor > 0, egui::Button::new("‹"))
                 .on_hover_text("View back (Alt+Left)")
                 .clicked()
             {
                 nav.action = Some(HistoryAction::Back);
             }
             if ui
-                .add_enabled(
-                    nav.cursor + 1 < nav.history.len(),
-                    egui::Button::new("→").small(),
-                )
+                .add_enabled(nav.cursor + 1 < nav.history.len(), egui::Button::new("›"))
                 .on_hover_text("View forward (Alt+Right)")
                 .clicked()
             {
                 nav.action = Some(HistoryAction::Forward);
             }
-            let bookmarks = ui.small_button("Bookmarks").on_hover_text("Bookmarks (B)");
+        });
+        if ui
+            .button("Go to")
+            .on_hover_text("Go to Coordinate (G)")
+            .clicked()
+        {
+            self.open_go_to();
+        }
+        ui.add_enabled_ui(in_2d, |ui| {
+            let nav = &mut self.navigation;
+            let bookmarks = ui.button("Bookmarks").on_hover_text("Bookmarks (B)");
             let popup = egui::Id::new("chip-viewer-viewport-bookmarks");
             if in_2d {
                 if bookmarks.clicked() || nav.go_to.is_none() && plain_shortcut(ui, egui::Key::B) {
@@ -432,17 +445,17 @@ impl LoadedViewer {
                 });
             }
         });
-        if ui
-            .small_button("Go to")
-            .on_hover_text("Go to Coordinate (G)")
-            .clicked()
-        {
-            self.open_go_to();
-        }
         if let Some((message, until)) = &self.navigation.coordinate_toast {
             let now = ui.input(|input| input.time);
             if now < *until {
-                ui.label(egui::RichText::new(message).small().monospace().weak());
+                ui.scope(|ui| {
+                    ui.set_max_width(150.0);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(message).small().monospace())
+                            .truncate(),
+                    )
+                    .on_hover_text(message);
+                });
                 ui.ctx()
                     .request_repaint_after(Duration::from_secs_f64(until - now));
             }
@@ -928,40 +941,47 @@ mod tests {
 
     #[test]
     fn sidebar_shortcut_ignores_brackets_typed_into_a_text_edit() {
-        let ctx = egui::Context::default();
-        let mut panels = SidePanels::default();
-        let mut value = String::new();
-        let key = egui::Event::Key {
-            key: egui::Key::CloseBracket,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::ALT,
-        };
-        let input = || egui::RawInput {
-            events: vec![key.clone()],
-            modifiers: egui::Modifiers::ALT,
-            ..Default::default()
-        };
-        let id = egui::Id::new("test-navigation-input");
-        let _ = ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut value).id(id))
-                    .request_focus();
+        for key in [egui::Key::CloseBracket, egui::Key::OpenBracket] {
+            let ctx = egui::Context::default();
+            let mut panels = SidePanels::default();
+            let mut value = String::new();
+            let event = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::ALT,
+            };
+            let input = || egui::RawInput {
+                events: vec![event.clone()],
+                modifiers: egui::Modifiers::ALT,
+                ..Default::default()
+            };
+            let id = egui::Id::new("test-navigation-input");
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut value).id(id))
+                        .request_focus();
+                });
             });
-        });
-        let _ = ctx.run(input(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                panels.controls(ui, true);
-                ui.add(egui::TextEdit::singleline(&mut value).id(id));
+            let _ = ctx.run(input(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    panels.left_button(ui, true);
+                    panels.right_button(ui);
+                    ui.add(egui::TextEdit::singleline(&mut value).id(id));
+                });
             });
-        });
-        assert!(!panels.right_collapsed);
-        ctx.memory_mut(|memory| memory.surrender_focus(id));
-        let _ = ctx.run(input(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| panels.controls(ui, true));
-        });
-        assert!(panels.right_collapsed);
+            assert!(!panels.right_collapsed && !panels.left_collapsed);
+            ctx.memory_mut(|memory| memory.surrender_focus(id));
+            let _ = ctx.run(input(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    panels.left_button(ui, true);
+                    panels.right_button(ui)
+                });
+            });
+            assert_eq!(panels.right_collapsed, key == egui::Key::CloseBracket);
+            assert_eq!(panels.left_collapsed, key == egui::Key::OpenBracket);
+        }
     }
 
     #[test]

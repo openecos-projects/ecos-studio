@@ -4,6 +4,9 @@ use chipgeom_format::replay::Scene;
 use std::time::{Duration, Instant};
 
 pub(super) struct RetainedFrame {
+    pub macro_io: std::sync::Arc<super::macro_io::MacroIoCatalog>,
+    pub clock_instances: std::sync::Arc<std::collections::HashSet<String>>,
+
     step: usize,
     recording: Recording,
     pub complete: bool,
@@ -42,6 +45,8 @@ impl ReplayApp {
         let phase = self.current_phase();
         let caption = self.caption_text();
         self.retained = Some(RetainedFrame {
+            macro_io: self.macro_io.clone(),
+            clock_instances: self.clock_instances.clone(),
             step: self.step,
             recording: self.recording.take().unwrap(),
             complete: self.complete,
