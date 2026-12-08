@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { getShellShortcut } from './shellShortcuts'
 
 function dispatchShortcut(
@@ -35,6 +35,17 @@ describe('shell keyboard shortcuts', () => {
     expect(
       dispatchShortcut(input, 'k', { ctrlKey: true, isComposing: true }),
     ).toBeUndefined()
+  })
+
+  it('opens the terminal with Command and backquote on macOS', () => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    try {
+      expect(
+        dispatchShortcut(document.createElement('div'), '`', { metaKey: true }),
+      ).toBe('terminal')
+    } finally {
+      platform.mockRestore()
+    }
   })
 
   it('handles question mark only outside editing surfaces and shell overlays', () => {

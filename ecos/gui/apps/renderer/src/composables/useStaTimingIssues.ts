@@ -1,3 +1,4 @@
+import { useI18n } from '@/i18n'
 import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
@@ -11,17 +12,18 @@ export type StaTimingIssuesState =
   | { status: 'unavailable'; code: string }
 
 export function staTimingIssuesLabel(code: string): string {
+  const { t } = useI18n()
   if (code === 'ARTIFACT_REFERENCE_MISSING') {
-    return 'The full timing issue list is not available for this snapshot: the STA timing issues artifact is not indexed or the file is missing.'
+    return t('useStaTimingIssuesTheFullTimingIssueListIsNot')
   }
   if (code === 'ARTIFACT_REFERENCE_OUTSIDE_WORKSPACE') {
-    return 'Full timing issues unavailable: the artifact reference is unsafe.'
+    return t('useStaTimingIssuesFullTimingIssuesUnavailableTheArtifactReference')
   }
   if (code === 'ARTIFACT_TOO_LARGE')
-    return 'Full timing issues unavailable: the analysis file is too large.'
+    return t('useStaTimingIssuesFullTimingIssuesUnavailableTheAnalysisFile')
   if (code === 'ARTIFACT_INVALID_JSON')
-    return 'Full timing issues unavailable: the analysis file is not valid.'
-  return 'The full timing issue list could not be read.'
+    return t('useStaTimingIssuesFullTimingIssuesUnavailableTheAnalysisFileDetail')
+  return t('useStaTimingIssuesTheFullTimingIssueListCouldNot')
 }
 
 /**

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, nextTick, ref } from 'vue'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
@@ -64,7 +65,7 @@ async function exportReport(print: boolean) {
             'wb-bad': gate.state === 'failed',
             'wb-warn': gate.state === 'warning',
           }"
-          >{{ gate.state }}</strong
+          >{{ localizedStatus(gate.state) }}</strong
         >
       </button>
     </div>
@@ -91,7 +92,7 @@ async function exportReport(print: boolean) {
       </p>
       <p v-else-if="review.error" class="wb-bad" role="alert">{{ review.error }}</p>
       <template v-else-if="review.result">
-        <strong>{{ review.result.status }}</strong>
+        <strong>{{ localizedStatus(review.result.status) }}</strong>
         <ul>
           <li v-for="group in review.result.groups" :key="group.id">
             <strong>{{ group.label }}</strong> · {{ group.available }}/{{
@@ -104,14 +105,15 @@ async function exportReport(print: boolean) {
           v-for="risk in review.result.risks"
           :key="`${risk.severity}:${risk.title}`"
         >
-          <summary>{{ risk.title }} · {{ risk.severity }}</summary>
+          <summary>{{ risk.title }} · {{ localizedStatus(risk.severity) }}</summary>
           <p>{{ risk.summary }}</p>
           <ul>
             <li
               v-for="detail in risk.details"
               :key="`${detail.label}:${detail.location}`"
             >
-              {{ detail.label }} · {{ detail.state }} · {{ detail.reason }}
+              {{ detail.label }} · {{ localizedStatus(detail.state) }} ·
+              {{ detail.reason }}
               <ul v-if="detail.evidence.length">
                 <li
                   v-for="item in detail.evidence"

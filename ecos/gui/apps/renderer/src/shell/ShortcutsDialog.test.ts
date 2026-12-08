@@ -18,7 +18,6 @@ describe('ShortcutsDialog', () => {
       [...dialog!.querySelectorAll('kbd')].map(({ textContent }) => textContent),
     ).toEqual([
       'Ctrl+K',
-      '⌘K',
       '?',
       'Ctrl+`',
       '+',

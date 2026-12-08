@@ -340,7 +340,7 @@ describe('buildDashboardQorInsights', () => {
       key: 'power',
       label: 'Power',
       value: null,
-      display: '61.3 uW',
+      display: '61.3 µW',
       state: 'NO BUDGET',
       tone: 'neutral',
       percent: null,

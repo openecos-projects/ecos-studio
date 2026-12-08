@@ -62,16 +62,16 @@
         <EmirPanel v-else-if="activeTab === 'emir'" :summary="emirSummary" />
         <StepDetailsPanel
           v-else-if="activeTab === 'lvs'"
-          title="LVS Results"
-          source="lvs.step.json"
+          :title="t('analysisLvsTitle')"
+          :source="t('lvsVerificationStep')"
           :summary="lvsSummary"
           :loading="lvsSummaryLoading"
           :error="lvsSummaryError"
         />
         <StepDetailsPanel
           v-else-if="activeTab === 'antenna'"
-          title="Antenna Check"
-          source="ECC antenna results"
+          :title="t('analysisAntennaTitle')"
+          :source="t('antennaVerificationStep')"
           :summary="antennaSummary"
           :loading="antennaSummaryLoading"
           :error="antennaSummaryError"
@@ -107,6 +107,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import type { WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
@@ -134,6 +135,8 @@ import type {
   StaOverviewModel,
   StepResourcesModel,
 } from './flowInsightsData'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   steps: FlowInsightStep[]

@@ -1,28 +1,28 @@
 <template>
   <div class="timing-kpis" :class="{ 'is-compact': compact }">
     <div class="timing-kpi" :class="slackTone(overview.worstSetup?.wns)">
-      <span>Worst setup WNS</span>
+      <span>{{ t('timingKpisWorstSetupWNS') }}</span>
       <strong>{{ formatSlack(overview.worstSetup?.wns) }}</strong>
       <small v-if="attributesCorner" :title="overview.worstSetup?.corner">{{
         overview.worstSetup?.corner ?? '--'
       }}</small>
     </div>
     <div class="timing-kpi" :class="slackTone(worstSetupTns?.tns)">
-      <span>Worst setup TNS</span>
+      <span>{{ t('timingKpisWorstSetupTNS') }}</span>
       <strong>{{ formatSlack(worstSetupTns?.tns) }}</strong>
       <small v-if="attributesCorner" :title="worstSetupTns?.corner">{{
         worstSetupTns?.corner ?? '--'
       }}</small>
     </div>
     <div class="timing-kpi" :class="slackTone(overview.worstHold?.wns)">
-      <span>Worst hold WNS</span>
+      <span>{{ t('timingKpisWorstHoldWNS') }}</span>
       <strong>{{ formatSlack(overview.worstHold?.wns) }}</strong>
       <small v-if="attributesCorner" :title="overview.worstHold?.corner">{{
         overview.worstHold?.corner ?? '--'
       }}</small>
     </div>
     <div class="timing-kpi" :class="slackTone(worstHoldTns?.tns)">
-      <span>Worst hold TNS</span>
+      <span>{{ t('timingKpisWorstHoldTNS') }}</span>
       <strong>{{ formatSlack(worstHoldTns?.tns) }}</strong>
       <small v-if="attributesCorner" :title="worstHoldTns?.corner">{{
         worstHoldTns?.corner ?? '--'
@@ -37,9 +37,12 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed } from 'vue'
 import type { StaOverviewModel } from '../flow-insights/flowInsightsData'
 import { formatFrequency, formatSlack, slackTone } from './timingFormat'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   overview: StaOverviewModel
@@ -64,7 +67,9 @@ function worstTns(
   return values.sort((left, right) => left.tns - right.tns)[0] ?? null
 }
 
-const thirdLabel = computed(() => (hasFrequency.value ? 'Frequency' : 'Violating paths'))
+const thirdLabel = computed(() =>
+  hasFrequency.value ? t('timingKpisFrequency') : t('timingKpisViolatingPaths'),
+)
 
 const thirdValue = computed(() =>
   hasFrequency.value
@@ -79,9 +84,9 @@ const thirdHint = computed(() => {
   if (hasFrequency.value) {
     const met = props.overview.allCornersMet
     if (met === null || met === undefined) return ''
-    return met ? 'all corners met' : 'violations'
+    return met ? t('timingKpisAllCornersMet') : t('timingKpisViolations')
   }
-  return 'setup + hold NVP'
+  return t('timingKpisSetupHoldNVP')
 })
 
 const thirdTone = computed(() => {

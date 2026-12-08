@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, ref } from 'vue'
 import { checklistDisplayState, type ChecklistFinding } from '@ecos-studio/shared'
 import {
@@ -99,15 +100,16 @@ const rows = computed(() =>
           :class="
             item.state === 'failed' ? 'wb-bad' : item.state === 'warning' ? 'wb-warn' : ''
           "
-          >{{ item.state }}</span
+          >{{ localizedStatus(item.state) }}</span
         >
         <span class="wb-muted">{{ w(item.pending ? 'pending' : 'active') }}</span>
       </div>
       <p>{{ item.summary }}</p>
       <p v-if="item.reconciled" class="wb-muted">
         {{ label('Reconciled with the committed flow', '已与已提交的流程状态同步') }} ·
-        {{ item.reconciled.previousState }} → pass ({{
-          item.reconciled.committedFlowState
+        {{ localizedStatus(item.reconciled.previousState) }} →
+        {{ localizedStatus('pass') }} ({{
+          localizedStatus(item.reconciled.committedFlowState)
         }})
       </p>
       <button

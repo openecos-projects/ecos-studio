@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, onMounted, ref, toRef, useId, watch } from 'vue'
 import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
 import {
@@ -96,8 +97,8 @@ const tabsView = computed(() => ({
   checklist: {
     label: w('checklist'),
     badge: props.step.checklist.length
-      ? `${props.step.checkState} · ${props.step.checklist.length}`
-      : props.step.checkState,
+      ? `${localizedStatus(props.step.checkState)} · ${props.step.checklist.length}`
+      : localizedStatus(props.step.checkState),
   },
 }))
 const segment = computed(() => {
@@ -449,8 +450,9 @@ async function copy(value: string) {
           <p>{{ finding.summary }}</p>
           <p v-if="finding.reconciled" class="wb-muted">
             {{ label('Reconciled with committed flow', '已与已提交的流程核对') }}
-            · {{ finding.reconciled.previousState }} → pass ({{
-              finding.reconciled.committedFlowState
+            · {{ localizedStatus(finding.reconciled.previousState) }} →
+            {{ localizedStatus('pass') }} ({{
+              localizedStatus(finding.reconciled.committedFlowState)
             }})
           </p>
           <button

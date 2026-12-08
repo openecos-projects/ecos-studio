@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatSlack } from '../step-insights/timingFormat'
 import { computed } from 'vue'
 import type { StaCriticalPath } from '@/components/flow-insights/flowInsightsData'
 import { buildStageDelaySegments } from './engineeringAnalysisModels'
@@ -13,7 +14,7 @@ const segments = computed(() => buildStageDelaySegments(props.path))
     <div class="wb-row">
       <h3>{{ label('Critical Path Stage Delays', '关键路径各级延迟') }}</h3>
       <span class="wb-pill font-mono-tech"
-        >{{ path.corner }} · {{ path.slackNs ?? '—' }} ns</span
+        >{{ path.corner }} · {{ formatSlack(path.slackNs) }} ns</span
       >
       <button class="wb-button" :disabled="!canLocate" @click="emit('locate', path)">
         {{ w('locate') }}

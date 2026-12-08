@@ -27,8 +27,8 @@
   --danger-bg: color-mix(in srgb, var(--danger-color) 12%, transparent);
   --success-bg: color-mix(in srgb, var(--success-color) 12%, transparent);
   --warn-bg: color-mix(in srgb, var(--warn-color) 12%, transparent);
-  --warning-color: #92400e;
-  --error-color: #be123c;
+  --warning-color: var(--warn-color);
+  --error-color: var(--danger-color);
 
   /* Match the Flow Log overlay thumb and transparent gutter. */
   --scrollbar-size: 8px;

@@ -4,15 +4,19 @@
     class="timing-paths-card"
   >
     <header class="timing-subheader">
-      <h3>Critical Paths</h3>
-      <span class="timing-hint">worst slack first · stage delay waterfall</span>
+      <h3>{{ t('timingCriticalPathsCriticalPaths') }}</h3>
+      <span class="timing-hint">{{
+        t('timingCriticalPathsWorstSlackFirstStageDelayWaterfall')
+      }}</span>
     </header>
     <p v-if="truncationNote" class="timing-truncation-note">
       <i class="ri-information-line" aria-hidden="true" />
       <span>{{ truncationNote }}</span>
     </p>
     <div v-for="group in pathGroups" :key="group.id" class="timing-path-group">
-      <h4>{{ group.title }} · {{ group.paths.length }} paths</h4>
+      <h4>
+        {{ group.title }} · {{ group.paths.length }} {{ t('timingCriticalPathsPaths') }}
+      </h4>
       <article v-for="path in group.paths" :key="path.id" class="timing-path-card">
         <button
           v-if="focusPath"
@@ -40,8 +44,13 @@
             <span :class="slackClass(path.slackNs)"
               >{{ formatSlack(path.slackNs) }} ns</span
             >
-            <small>{{ path.stageCount }} stages · {{ path.corner }}</small>
-            <small v-if="path.pathGroup">Group: {{ path.pathGroup }}</small>
+            <small
+              >{{ path.stageCount }} {{ t('timingCriticalPathsStages') }}
+              {{ path.corner }}</small
+            >
+            <small v-if="path.pathGroup"
+              >{{ t('timingCriticalPathsGroup') }} {{ path.pathGroup }}</small
+            >
             <span v-if="path.startPoint || path.endPoint" class="timing-path-endpoints"
               >{{ path.startPoint || '—' }} → {{ path.endPoint || '—' }}</span
             >
@@ -55,13 +64,16 @@
             />
           </div>
           <div class="timing-path-stage-scroll">
-            <table class="timing-path-stages" :aria-label="`${path.id} stages`">
+            <table
+              class="timing-path-stages"
+              :aria-label="t('timingCriticalPathsPathStages', { path: path.id })"
+            >
               <thead>
                 <tr>
-                  <th scope="col">Pin</th>
-                  <th scope="col">Cell</th>
-                  <th scope="col">Delay (ns)</th>
-                  <th scope="col">Arrival (ns)</th>
+                  <th scope="col">{{ t('timingCriticalPathsPin') }}</th>
+                  <th scope="col">{{ t('timingCriticalPathsCell') }}</th>
+                  <th scope="col">{{ t('timingCriticalPathsDelayNs') }}</th>
+                  <th scope="col">{{ t('timingCriticalPathsArrivalNs') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -69,7 +81,9 @@
                   v-for="(stage, index) in path.stages"
                   :key="`${path.id}-stage-${index}`"
                 >
-                  <td>{{ stage.pin || `stage ${index + 1}` }}</td>
+                  <td>
+                    {{ stage.pin || t('timingCriticalPathsStageN', { n: index + 1 }) }}
+                  </td>
                   <td>{{ stage.cell || '—' }}</td>
                   <td>{{ formatDelay(stage.delayNs) }}</td>
                   <td>{{ formatDelay(stage.arrivalNs) }}</td>
@@ -129,14 +143,14 @@ const pathGroups = computed<
   if (props.criticalPaths?.setup.length) {
     groups.push({
       id: 'setup',
-      title: `Worst setup${props.setupCorner ? ` @ ${props.setupCorner}` : ''}`,
+      title: `${t('timingWorstSetup')}${props.setupCorner ? ` @ ${props.setupCorner}` : ''}`,
       paths: props.criticalPaths.setup,
     })
   }
   if (props.criticalPaths?.hold.length) {
     groups.push({
       id: 'hold',
-      title: `Worst hold${props.holdCorner ? ` @ ${props.holdCorner}` : ''}`,
+      title: `${t('timingWorstHold')}${props.holdCorner ? ` @ ${props.holdCorner}` : ''}`,
       paths: props.criticalPaths.hold,
     })
   }
@@ -151,12 +165,12 @@ const truncationNote = computed(() => {
   const shown = model.setup.length + model.hold.length
   const total = model.issueCount
   return typeof total === 'number' && total > shown
-    ? `Showing the ${shown} worst-slack issues of ${total} committed. The full list loads on demand from the STA timing issues artifact.`
-    : `Showing the ${shown} worst-slack issues. The full list loads on demand from the STA timing issues artifact.`
+    ? t('timingCriticalPathsShowingTheShownWorstSlackIssuesOf', { shown, total })
+    : t('timingCriticalPathsShowingTheShownWorstSlackIssuesThe', { shown })
 })
 
 function stageTitle(stage: StaPathStage, index: number): string {
-  const pin = stage.pin || `stage ${index + 1}`
+  const pin = stage.pin || t('timingCriticalPathsStageN', { n: index + 1 })
   const cell = stage.cell ? ` · ${stage.cell}` : ''
   return `${pin}${cell} · ${formatDelay(stage.delayNs)}`
 }

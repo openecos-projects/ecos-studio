@@ -15,7 +15,7 @@ export function useProjectSourceGuard(options: {
   activeWorkspacePath: () => string
   onError: (error: unknown) => void
   onRefresh: () => Promise<void>
-  confirmRefresh: () => boolean
+  confirmRefresh: () => Promise<boolean>
 }) {
   const { project, selectedWorkspace, route, normalizePath } = options
   const updating = ref(false)
@@ -71,10 +71,16 @@ export function useProjectSourceGuard(options: {
 
   async function refresh() {
     const target = workspace.value
-    if (!target || refreshDisabled.value || !options.confirmRefresh()) return
+    if (!target || refreshDisabled.value) return
     const root = project.value.path
     const key = workspaceKey.value
     const version = sourceVersions.get(root) ?? 0
+    if (
+      !(await options.confirmRefresh()) ||
+      refreshDisabled.value ||
+      workspaceKey.value !== key
+    )
+      return
     const designTool = 'backend'
     updating.value = true
     try {

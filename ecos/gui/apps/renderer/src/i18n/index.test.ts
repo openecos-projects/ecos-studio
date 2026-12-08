@@ -43,6 +43,13 @@ describe('renderer localization', () => {
 
   it('keeps catalog keys identical across locales', () => {
     expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort())
+    for (const key of Object.keys(en) as Array<keyof typeof en>) {
+      const placeholders = (text: string) => text.match(/\{\w+\}/g)?.sort() ?? []
+      expect({ key, placeholders: placeholders(zhCN[key]) }).toEqual({
+        key,
+        placeholders: placeholders(en[key]),
+      })
+    }
   })
 
   it('reactively interpolates messages and keeps document and storage in sync', () => {

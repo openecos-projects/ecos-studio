@@ -130,11 +130,13 @@ function formatFallback(v: unknown): string {
   }
 }
 
+const jsonInvalid = ref(false)
 const jsonEdit = ref<string>()
 
 watch(
   [() => model.value, () => props.json],
   ([value, json]) => {
+    jsonInvalid.value = false
     if (json) jsonEdit.value = formatFallback(value)
   },
   { deep: true, immediate: true },
@@ -143,9 +145,10 @@ watch(
 function applyJsonEdit(): void {
   if (props.readonly) return
   try {
+    jsonInvalid.value = false
     setScalar(JSON.parse(jsonEdit.value ?? ''))
   } catch {
-    /* Keep editor text on invalid JSON */
+    jsonInvalid.value = true
   }
 }
 </script>
@@ -163,7 +166,11 @@ function applyJsonEdit(): void {
         class="w-full min-w-0 font-mono text-[11px]"
         :readonly="readonly"
         @blur="applyJsonEdit"
+        :aria-invalid="jsonInvalid"
       />
+      <small v-if="jsonInvalid" role="alert" class="text-(--danger-color)">{{
+        t('invalidParameterJson')
+      }}</small>
     </div>
 
     <select

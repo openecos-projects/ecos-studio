@@ -17,10 +17,11 @@
   text-size-adjust: 100%;
 }
 
-/* 全局禁用文字选择（桌面应用体验） */
-*,
-*::before,
-*::after {
+button,
+[role='button'],
+[draggable='true'],
+[class*='resize-handle'],
+[class*='drag-handle'] {
   -webkit-user-select: none;
   user-select: none;
 }
@@ -31,8 +32,15 @@ textarea,
 [contenteditable='true'],
 pre,
 code,
-.selectable,
-.selectable * {
+.p-toast-message,
+.p-toast-detail,
+.p-toast-summary,
+.doctor-content,
+.project-name,
+table,
+td,
+th,
+.selectable {
   -webkit-user-select: text;
   user-select: text;
 }

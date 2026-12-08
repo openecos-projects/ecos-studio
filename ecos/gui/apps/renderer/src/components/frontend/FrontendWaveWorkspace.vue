@@ -313,7 +313,7 @@ onBeforeUnmount(() => {
   flex: 1;
   width: 100%;
   min-height: 0;
-  background: #111827;
+  background: var(--bg-primary);
 }
 
 .wave-surfer-shell {
@@ -324,7 +324,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   border: 0;
-  background: #111827;
+  background: var(--bg-primary);
 }
 
 .wave-status {

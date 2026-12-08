@@ -1,21 +1,23 @@
 <template>
   <div class="insight-module power-summary-panel">
-    <div v-if="loading" class="insight-empty">Loading power analysis…</div>
+    <div v-if="loading" class="insight-empty">
+      {{ t('powerSummaryPanelLoadingPowerAnalysis') }}
+    </div>
     <div v-else-if="error" class="insight-empty is-error">{{ error }}</div>
     <div v-else-if="!summary" class="insight-empty">
-      Power analysis has not produced a result for this workspace.
+      {{ t('powerSummaryPanelPowerAnalysisHasNotProducedAResult') }}
     </div>
     <section v-else class="power-summary-card">
       <header class="power-summary-header">
         <div>
-          <p class="power-summary-eyebrow">powerAnalysis.step.json</p>
-          <h3>Power Summary</h3>
+          <p class="power-summary-eyebrow">{{ t('powerSummaryPanelPowerAnalysis') }}</p>
+          <h3>{{ t('powerSummaryPanelPowerSummary') }}</h3>
         </div>
         <span>µW</span>
       </header>
       <dl class="power-summary-grid">
         <div v-for="metric in metrics" :key="metric.id">
-          <dt>{{ metric.label }}</dt>
+          <dt>{{ t(metric.label) }}</dt>
           <dd>{{ formatValue(metric.key) }}</dd>
         </div>
       </dl>
@@ -24,7 +26,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import type { PowerSummaryModel } from './powerSummary'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   summary: PowerSummaryModel | null
@@ -33,10 +38,10 @@ const props = defineProps<{
 }>()
 
 const metrics = [
-  { id: 'internal', label: 'Internal', key: 'internalUw' },
-  { id: 'switching', label: 'Switching', key: 'switchingUw' },
-  { id: 'dynamic', label: 'Dynamic', key: 'dynamicUw' },
-  { id: 'leakage', label: 'Leakage', key: 'leakageUw' },
+  { id: 'internal', label: 'powerInternal', key: 'internalUw' },
+  { id: 'switching', label: 'powerSwitching', key: 'switchingUw' },
+  { id: 'dynamic', label: 'powerDynamic', key: 'dynamicUw' },
+  { id: 'leakage', label: 'powerLeakage', key: 'leakageUw' },
 ] as const
 
 function formatValue(key: (typeof metrics)[number]['key']): string {

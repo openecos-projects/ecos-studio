@@ -1,8 +1,12 @@
 <template>
   <div class="insight-module step-details-panel">
-    <div v-if="loading" class="insight-empty">Loading {{ title }}…</div>
+    <div v-if="loading" class="insight-empty">
+      {{ t('stepDetailsPanelLoading') }} {{ title }}…
+    </div>
     <div v-else-if="error" class="insight-empty is-error">{{ error }}</div>
-    <div v-else-if="!summary" class="insight-empty">{{ emptyMessage }}</div>
+    <div v-else-if="!summary" class="insight-empty">
+      {{ emptyMessage ?? t('analysisNoResults') }}
+    </div>
     <template v-else>
       <header class="step-details-header">
         <div>
@@ -16,13 +20,15 @@
         >
           <strong>{{ summary.violationCount }}</strong>
           <span>{{
-            summary.violationCount === 0 ? 'Violations · clean' : 'Violations'
+            summary.violationCount === 0
+              ? t('stepDetailsPanelViolationsClean')
+              : t('drcPanelViolations')
           }}</span>
         </div>
       </header>
 
       <p v-if="!summary.sections.length" class="insight-empty">
-        {{ source }} contains no displayable data.
+        {{ t('stepDetailsEmpty', { source }) }}
       </p>
       <div v-else class="step-details-sections">
         <section
@@ -31,7 +37,7 @@
           class="step-details-section"
         >
           <header class="step-details-section-header">
-            <h4>{{ section.title }}</h4>
+            <h4>{{ caption(section.title) }}</h4>
             <span>{{ rowSummary(section.rows.length) }}</span>
           </header>
           <div v-if="section.rows.length" class="step-details-table-scroll">
@@ -43,18 +49,24 @@
                     :key="column.key"
                     :title="column.key"
                   >
-                    {{ column.label }}
+                    {{ caption(column.label) }}
                   </th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(row, rowIndex) in section.rows" :key="rowIndex">
-                  <td v-for="(cell, cellIndex) in row" :key="cellIndex">{{ cell }}</td>
+                  <td v-for="(cell, cellIndex) in row" :key="cellIndex">
+                    {{
+                      section.columns[cellIndex]?.key === 'field' ? caption(cell) : cell
+                    }}
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p v-else class="step-details-section-empty">{{ section.emptyLabel }}</p>
+          <p v-else class="step-details-section-empty">
+            {{ caption(section.emptyLabel) }}
+          </p>
         </section>
       </div>
     </template>
@@ -62,7 +74,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n, type MessageKey } from '@/i18n'
 import type { StepDetailsModel } from './stepDetails'
+
+const { t } = useI18n()
 
 withDefaults(
   defineProps<{
@@ -76,12 +91,43 @@ withDefaults(
   {
     loading: false,
     error: null,
-    emptyMessage: 'This analysis has not produced a result for this workspace.',
   },
 )
 
+const captions = new Map<string, MessageKey>([
+  ['Entity', 'analysisEntity'],
+  ['Connectivity', 'analysisConnectivity'],
+  ['Violations', 'drcPanelViolations'],
+  ['Antenna Check', 'analysisAntennaTitle'],
+  ['Schema Version', 'analysisSchemaVersion'],
+  ['Step', 'stepConfigPanelStep'],
+  ['Difference', 'analysisDifference'],
+  ['Netlist', 'analysisNetlist'],
+  ['Connected Count', 'analysisConnectedCount'],
+  ['Connected %', 'analysisConnectedPercent'],
+  ['Open Count', 'analysisOpenCount'],
+  ['Open %', 'analysisOpenPercent'],
+  ['Short Count', 'analysisShortCount'],
+  ['Short %', 'analysisShortPercent'],
+  ['Total', 'drcPanelTotal'],
+  ['Pins Missing Antenna Info', 'analysisPinsMissingAntennaInfo'],
+  ['Components Without Gate', 'analysisComponentsWithoutGate'],
+  ['Violation Count', 'analysisViolationCount'],
+  ['Signal Net Count', 'analysisSignalNetCount'],
+  ['Field', 'analysisField'],
+  ['Value', 'analysisValue'],
+  ['No violations reported.', 'analysisNoViolationsReported'],
+  ['No records reported.', 'analysisNoRecordsReported'],
+  ['No data reported.', 'analysisNoDataReported'],
+])
+
+function caption(text: string) {
+  const key = captions.get(text)
+  return key ? t(key) : text
+}
+
 function rowSummary(count: number): string {
-  return `${count} ${count === 1 ? 'record' : 'records'}`
+  return t(count === 1 ? 'analysisRecord' : 'analysisRecords', { count })
 }
 </script>
 

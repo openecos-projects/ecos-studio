@@ -129,6 +129,7 @@ import {
   markFileSaved,
 } from './frontendSourceDraftStore'
 import type { FrontendSourceTab } from './frontendSourceTabs'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useI18n } from '@/i18n'
 import type * as Monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -197,6 +198,7 @@ const loading = ref(false)
 const localSaveInFlight = ref(false)
 const error = ref('')
 const { t } = useI18n()
+const { requestConfirmation } = useConfirmDialog()
 const draftScope = frontendSourceDraftScope(
   currentProject.value?.path,
   workspaceSession.value.sessionId,
@@ -279,10 +281,11 @@ function selectSourceTab(tab: FrontendSourceTab): void {
   emit('selectSource', tab)
 }
 
-function closeSourceTab(tab: FrontendSourceTab): void {
-  const wasActive = activeSource.value?.path === tab.path
+async function closeSourceTab(tab: FrontendSourceTab): Promise<void> {
   const discard = sourceTabs.isDirty(tab.path)
-  if (!confirmDiscard(tab)) return
+  if (discard && !(await confirmDiscard(tab))) return
+  if (componentDisposed) return
+  const wasActive = activeSource.value?.path === tab.path
   if (!sourceTabs.close(tab.path, discard)) return
   const draft = drafts.get(tab.path)
   if (draft?.saveToken !== undefined) {
@@ -293,16 +296,21 @@ function closeSourceTab(tab: FrontendSourceTab): void {
   if (wasActive) emit('selectSource', activeSource.value)
 }
 
-function confirmDiscard(tab: FrontendSourceTab): boolean {
-  return (
-    !sourceTabs.isDirty(tab.path) ||
-    window.confirm(t('frontendSourceDiscard', { name: tab.label }))
-  )
+function confirmDiscard(tab: FrontendSourceTab): Promise<boolean> {
+  return requestConfirmation({
+    title: t('discardSourceEdits'),
+    message: t('frontendSourceDiscard', { name: tab.label }),
+    confirmLabel: t('discardEdits'),
+    cancelLabel: t('cancel'),
+    tone: 'warn',
+  })
 }
 
-function reloadSource(): void {
+async function reloadSource(): Promise<void> {
   const tab = activeSource.value
-  if (tab && confirmDiscard(tab)) void loadSource({ reload: true })
+  if (!tab || (sourceTabs.isDirty(tab.path) && !(await confirmDiscard(tab)))) return
+  if (activeSource.value?.path === tab.path && !componentDisposed)
+    await loadSource({ reload: true })
 }
 
 onBeforeUnmount(() => {

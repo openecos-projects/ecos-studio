@@ -55,8 +55,8 @@
           type="button"
           class="window-btn workspace-quick-menu-btn"
           :class="{ active: quickMenuOpen }"
-          title="Workspace shortcuts"
-          aria-label="Workspace shortcuts"
+          :title="t('topBarWorkspaceShortcuts')"
+          :aria-label="t('topBarWorkspaceShortcuts')"
           :aria-expanded="quickMenuOpen"
           @click.stop="toggleQuickMenu"
         >
@@ -83,8 +83,8 @@
         class="window-btn"
         v-if="isAgentSlotAvailable()"
         :class="{ active: chatButtonActive }"
-        title="ECOS Agent"
-        aria-label="ECOS Agent"
+        :title="t('topBarECOSAgent')"
+        :aria-label="t('topBarECOSAgent')"
         :aria-pressed="chatButtonActive"
         @click="handleAgentChatClick"
       >
@@ -94,8 +94,8 @@
         type="button"
         class="window-btn"
         :class="{ active: userGuideOpen }"
-        title="User Guide"
-        aria-label="User Guide"
+        :title="t('topBarUserGuide')"
+        :aria-label="t('topBarUserGuide')"
         :aria-pressed="userGuideOpen"
         @click="handleUserGuideClick"
       >
@@ -116,7 +116,11 @@
       <ThemePaletteButton />
       <template v-if="desktopApi">
         <!-- 最小化 -->
-        <button @click="handleMinimize" class="window-btn" aria-label="Minimize window">
+        <button
+          @click="handleMinimize"
+          class="window-btn"
+          :aria-label="t('topBarMinimizeWindow')"
+        >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <rect x="2" y="5.5" width="8" height="1" fill="currentColor" />
           </svg>
@@ -125,7 +129,7 @@
         <button
           @click="handleMaximize"
           class="window-btn"
-          :aria-label="isMaximized ? 'Restore window' : 'Maximize window'"
+          :aria-label="isMaximized ? t('restoreWindow') : t('maximizeWindow')"
         >
           <!-- 最大化：单框 -->
           <svg
@@ -171,7 +175,7 @@
         <button
           @click="handleClose"
           class="window-btn window-btn-close"
-          aria-label="Close window"
+          :aria-label="t('topBarCloseWindow')"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path
@@ -195,21 +199,21 @@
       <button
         type="button"
         class="quick-dropdown-item"
-        title="Back to Home"
-        aria-label="Back to Home"
+        :title="t('topBarBackToHome')"
+        :aria-label="t('topBarBackToHome')"
         @click="handleGoHome"
       >
         <i class="ri-home-4-line item-icon"></i>
-        <span class="item-label">Back to Home</span>
+        <span class="item-label">{{ t('topBarBackToHome') }}</span>
       </button>
       <button
         type="button"
         class="quick-dropdown-item"
-        title="Return to Project Management"
+        :title="t('topBarReturnToProjectManagement')"
         @click="goToProjectManagement"
       >
         <i class="ri-folder-chart-line item-icon"></i>
-        <span class="item-label">Back to Project Management</span>
+        <span class="item-label">{{ t('topBarBackToProjectManagement') }}</span>
       </button>
     </div>
   </Teleport>
@@ -268,6 +272,7 @@ const workspaceProjectName = computed(() => queryString(route.query.projectName)
 const props = defineProps<{
   projectName?: string | null
   workspacePath?: string | null
+  backendWorkspace?: boolean
   hasWorkspace?: boolean
   mutationsDisabled?: boolean
   signoffExportDisabled?: boolean
@@ -307,9 +312,7 @@ const isMac = /Mac/i.test(navigator.platform)
 const shortcutModifier = isMac ? '⌘' : 'Ctrl+'
 const shiftedShortcutModifier = isMac ? '⇧⌘' : 'Ctrl+Shift+'
 const desktopApi = getDesktopApi()
-const canOpenStepConfig = computed(
-  () => isWorkspaceRoute.value && Boolean(props.hasWorkspace),
-)
+const canOpenStepConfig = computed(() => Boolean(props.backendWorkspace))
 const toggleTheme = () => {
   themeStore.toggleTheme()
 }
@@ -339,11 +342,11 @@ const handleGoHome = () => {
 }
 
 const editMenu = computed<Menu>(() => ({
-  label: 'Edit',
+  label: t('topBarEdit'),
   action: 'edit',
   children: [
     {
-      label: 'Config',
+      label: t('flowConfig'),
       icon: 'ri-settings-3-line',
       event: 'step-config',
       disabled: !canOpenStepConfig.value,
@@ -354,30 +357,30 @@ const editMenu = computed<Menu>(() => ({
 // ---- 菜单配置 ----
 const menus = computed<Menu[]>(() => [
   {
-    label: 'File',
+    label: t('genericFile'),
     action: 'file',
     children: [
       {
-        label: 'New Window',
+        label: t('topBarNewWindow'),
         icon: 'ri-window-line',
         shortcut: `${shiftedShortcutModifier}N`,
         event: appMenuActionIds.newWindow,
       },
       {
-        label: 'New Workspace',
+        label: t('newWorkspace'),
         icon: 'ri-add-line',
         shortcut: `${shortcutModifier}N`,
         event: appMenuActionIds.newProject,
         disabled: props.mutationsDisabled,
       },
       {
-        label: 'Open Workspace',
+        label: t('topBarOpenWorkspace'),
         icon: 'ri-folder-open-line',
         shortcut: `${shortcutModifier}O`,
         event: appMenuActionIds.openProject,
       },
       {
-        label: 'Update Workspace',
+        label: t('updateWorkspace'),
         icon: 'ri-settings-3-line',
         event: appMenuActionIds.reconfigureWorkspace,
         disabled:
@@ -386,22 +389,22 @@ const menus = computed<Menu[]>(() => [
           props.mutationsDisabled ||
           props.workspaceUpdateDisabled,
         title: props.workspaceUpdateDisabled
-          ? 'Workspace update is unavailable while its flow is running. Create another Workspace for a parallel comparison.'
+          ? t('topBarWorkspaceUpdateIsUnavailableWhileItsFlow')
           : undefined,
       },
-      ...(isWorkspaceRoute.value
+      ...(props.backendWorkspace
         ? [
             {
-              label: 'Export Signoff Package',
+              label: t('topBarExportSignoffPackage'),
               icon: 'ri-archive-line',
               event: appMenuActionIds.exportSignoffPackage,
               disabled: !props.hasWorkspace || props.signoffExportDisabled,
               title: props.signoffExportDisabled
-                ? 'Signoff export is unavailable while a flow is running.'
+                ? t('topBarSignoffExportIsUnavailableWhileAFlow')
                 : undefined,
             },
             {
-              label: 'Export Design Summary',
+              label: t('topBarExportDesignSummary'),
               icon: 'ri-file-chart-line',
               event: appMenuActionIds.exportDesignSummary,
               disabled: !props.hasWorkspace,
@@ -410,31 +413,35 @@ const menus = computed<Menu[]>(() => [
         : []),
     ],
   },
-  ...(isWorkspaceRoute.value ? [editMenu.value] : []),
+  ...(props.backendWorkspace ? [editMenu.value] : []),
   {
-    label: 'View',
+    label: t('topBarView'),
     action: 'view',
     children: [
+      ...(props.backendWorkspace
+        ? [
+            {
+              label: t('topBarDEFLayout'),
+              icon: 'ri-layout-line',
+              event: appMenuActionIds.viewDef,
+            },
+            { separator: true },
+          ]
+        : []),
       {
-        label: 'DEF Layout',
-        icon: 'ri-layout-line',
-        event: appMenuActionIds.viewDef,
-      },
-      { separator: true },
-      {
-        label: 'Zoom In',
+        label: t('topBarZoomIn'),
         icon: 'ri-zoom-in-line',
         shortcut: `${shortcutModifier}+`,
         event: appMenuActionIds.zoomIn,
       },
       {
-        label: 'Zoom Out',
+        label: t('topBarZoomOut'),
         icon: 'ri-zoom-out-line',
         shortcut: `${shortcutModifier}−`,
         event: appMenuActionIds.zoomOut,
       },
       {
-        label: 'Reset Zoom',
+        label: t('topBarResetZoom'),
         icon: 'ri-refresh-line',
         shortcut: `${shortcutModifier}0`,
         event: appMenuActionIds.zoomReset,
@@ -442,16 +449,20 @@ const menus = computed<Menu[]>(() => [
     ],
   },
   {
-    label: 'Help',
+    label: t('topBarHelp'),
     action: 'help',
     children: [
       {
-        label: 'Documentation',
+        label: t('topBarDocumentation'),
         icon: 'ri-book-open-line',
         event: appMenuActionIds.documentation,
       },
       { separator: true },
-      { label: 'About', icon: 'ri-information-line', event: appMenuActionIds.about },
+      {
+        label: t('topBarAbout'),
+        icon: 'ri-information-line',
+        event: appMenuActionIds.about,
+      },
     ],
   },
 ])

@@ -9,8 +9,7 @@ export function getShellShortcut(
   const key = event.key.toLowerCase()
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && key === 'k') return 'palette'
   if (
-    event.ctrlKey &&
-    !event.metaKey &&
+    (event.ctrlKey || (event.metaKey && /Mac/i.test(navigator.platform))) &&
     !event.shiftKey &&
     (key === '`' || event.code === 'Backquote')
   )

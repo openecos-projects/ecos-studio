@@ -39,7 +39,7 @@
         role="status"
       >
         <i class="ri-error-warning-line" aria-hidden="true"></i>
-        <span>Project runtime registry needs maintenance.</span>
+        <span>{{ t('projectsViewProjectRuntimeRegistryNeedsMaintenance') }}</span>
       </div>
 
       <div
@@ -48,22 +48,25 @@
         role="alert"
       >
         <i class="ri-lock-line" aria-hidden="true"></i>
-        <span>Legacy project is read-only: {{ selectedProjectMigration.reason }}</span>
+        <span
+          >{{ t('projectsViewLegacyProjectIsReadOnly') }}
+          {{ selectedProjectMigration.reason }}</span
+        >
         <button type="button" class="inline-action" @click="refreshProjectManifests">
-          Retry migration
+          {{ t('projectsViewRetryMigration') }}
         </button>
       </div>
 
       <div class="manager-grid">
-        <aside class="manager-sidebar" aria-label="Projects">
-          <div class="project-list-panel" aria-label="Projects">
+        <aside class="manager-sidebar" :aria-label="t('shellProjects')">
+          <div class="project-list-panel" :aria-label="t('shellProjects')">
             <div class="project-list-toolbar">
               <div class="resource-search sidebar-search">
                 <i class="ri-search-line"></i>
                 <input
                   v-model="searchQuery"
                   type="text"
-                  aria-label="Search projects or workspaces"
+                  :aria-label="t('projectsViewSearchProjectsOrWorkspaces')"
                   :placeholder="hubT('workspaceSearch')"
                 />
               </div>
@@ -74,7 +77,7 @@
                   @click="importProject"
                 >
                   <i class="ri-file-add-line" aria-hidden="true"></i>
-                  <span>Import</span>
+                  <span>{{ t('projectsViewImport') }}</span>
                 </button>
                 <button
                   type="button"
@@ -83,12 +86,12 @@
                   @click="openNewProjectDialog"
                 >
                   <i class="ri-add-line" aria-hidden="true"></i>
-                  <span>New project</span>
+                  <span>{{ t('projectsViewNewProject') }}</span>
                 </button>
               </div>
             </div>
 
-            <div class="project-list" aria-label="Project list">
+            <div class="project-list" :aria-label="t('projectsViewProjectList')">
               <article
                 v-for="project in visibleProjectCards"
                 :key="project.source.id"
@@ -123,13 +126,17 @@
                   </button>
                   <div
                     class="project-tree-actions"
-                    :aria-label="`Actions for ${project.model.name}`"
+                    :aria-label="
+                      t('projectsViewActionsForName', { name: project.model.name })
+                    "
                   >
                     <button
                       type="button"
                       class="circle-action row-action-menu-trigger"
                       :aria-expanded="projectActionMenuId === project.model.id"
-                      :aria-label="`More actions for ${project.model.name}`"
+                      :aria-label="
+                        t('projectsViewMoreActionsForName', { name: project.model.name })
+                      "
                       aria-haspopup="menu"
                       @click="toggleProjectActionMenu(project.model.id, $event)"
                     >
@@ -142,7 +149,9 @@
                         'row-action-menu--above': rowActionMenuPlacement === 'above',
                       }"
                       role="group"
-                      :aria-label="`More actions for ${project.model.name}`"
+                      :aria-label="
+                        t('projectsViewMoreActionsForName', { name: project.model.name })
+                      "
                     >
                       <button
                         v-if="project.model.projectType === 'backend'"
@@ -151,7 +160,7 @@
                         @click="checkProjectRegistration(project.source.path)"
                       >
                         <i class="ri-shield-check-line" aria-hidden="true"></i>
-                        <span>Check project</span>
+                        <span>{{ t('projectsViewCheckProject') }}</span>
                       </button>
                       <button
                         type="button"
@@ -159,7 +168,7 @@
                         @click="requestDeleteProject(project.source)"
                       >
                         <i class="ri-delete-bin-line" aria-hidden="true"></i>
-                        <span>Remove project</span>
+                        <span>{{ t('projectsViewRemoveProject') }}</span>
                       </button>
                     </div>
                   </div>
@@ -175,21 +184,21 @@
               <div v-if="projectCards.length === 0" class="empty-state">
                 <template v-if="searchQuery.trim()">
                   <i class="ri-search-line" aria-hidden="true"></i>
-                  <strong>No matching projects</strong>
-                  <span>Try another name, or clear the search to see all projects.</span>
+                  <strong>{{ t('projectsViewNoMatchingProjects') }}</strong>
+                  <span>{{ t('projectsViewTryAnotherNameOrClearTheSearch') }}</span>
                   <div class="empty-state-actions">
                     <button
                       type="button"
                       class="empty-state-action"
                       @click="searchQuery = ''"
                     >
-                      Clear search
+                      {{ t('projectsViewClearSearch') }}
                     </button>
                   </div>
                 </template>
                 <template v-else>
                   <i class="ri-folder-chart-line" aria-hidden="true"></i>
-                  <strong>No projects yet</strong>
+                  <strong>{{ t('projectsViewNoProjectsYet') }}</strong>
                 </template>
               </div>
             </div>
@@ -200,8 +209,8 @@
               :aria-expanded="projectPreviewShowsAll"
               :aria-label="
                 projectPreviewShowsAll
-                  ? 'Show fewer projects'
-                  : `Show all ${projectCards.length} projects`
+                  ? t('projectsViewShowFewerProjects')
+                  : t('projectsViewShowAllCountProjects', { count: projectCards.length })
               "
               @click="projectPreviewShowsAll = !projectPreviewShowsAll"
             >
@@ -213,8 +222,8 @@
               ></i>
               <span>{{
                 projectPreviewShowsAll
-                  ? 'Show fewer projects'
-                  : `Show all ${projectCards.length} projects`
+                  ? t('projectsViewShowFewerProjects')
+                  : t('projectsViewShowAllCountProjects', { count: projectCards.length })
               }}</span>
             </button>
           </div>
@@ -241,23 +250,31 @@
                 <button
                   type="button"
                   class="project-toolbar-action primary"
-                  :aria-label="`New workspace in ${selectedProject.name}`"
-                  :title="`New workspace in ${selectedProject.name}`"
+                  :aria-label="
+                    t('projectsViewNewWorkspaceInName', { name: selectedProject.name })
+                  "
+                  :title="
+                    t('projectsViewNewWorkspaceInName', { name: selectedProject.name })
+                  "
                   :disabled="selectedProjectMutationsDisabled"
                   @click="createWorkspaceForProject(selectedProject)"
                 >
                   <i class="ri-add-line" aria-hidden="true"></i>
-                  <span>New workspace</span>
+                  <span>{{ t('projectsViewNewWorkspace') }}</span>
                 </button>
                 <button
                   type="button"
                   class="project-toolbar-action"
-                  :aria-label="`Import workspace into ${selectedProject.name}`"
+                  :aria-label="
+                    t('projectsViewImportWorkspaceIntoName', {
+                      name: selectedProject.name,
+                    })
+                  "
                   :disabled="selectedProjectMutationsDisabled"
                   @click="importWorkspaceIntoProject(selectedProject)"
                 >
                   <i class="ri-file-add-line" aria-hidden="true"></i>
-                  <span>Import workspace</span>
+                  <span>{{ t('projectsViewImportWorkspace') }}</span>
                 </button>
                 <button
                   v-if="
@@ -369,7 +386,7 @@
                   <div
                     v-if="selectedProject.workspaces.length"
                     class="workspace-tree-list"
-                    aria-label="Project workspaces"
+                    :aria-label="t('projectsViewProjectWorkspaces')"
                   >
                     <div
                       v-for="workspace in visibleProjectWorkspaces(selectedProject)"
@@ -414,7 +431,7 @@
                               v-if="workspace.sourceWorkspaceId"
                               class="workspace-fork-origin"
                             >
-                              from {{ workspace.sourceWorkspaceId
+                              {{ t('projectsViewFrom') }} {{ workspace.sourceWorkspaceId
                               }}<template v-if="workspace.branchStep">
                                 @ {{ workspace.branchStep }}</template
                               >
@@ -456,13 +473,19 @@
                         </button>
                         <div
                           class="workspace-tree-actions"
-                          :aria-label="`Actions for ${workspace.id}`"
+                          :aria-label="
+                            t('projectsViewActionsForName', { name: workspace.id })
+                          "
                         >
                           <button
                             type="button"
                             class="workspace-open-action row-primary-action"
-                            :title="`Open workspace ${workspace.id}`"
-                            :aria-label="`Open workspace ${workspace.id}`"
+                            :title="
+                              t('projectsViewOpenWorkspaceName', { name: workspace.id })
+                            "
+                            :aria-label="
+                              t('projectsViewOpenWorkspaceName', { name: workspace.id })
+                            "
                             @click="openWorkspace(selectedProject, workspace)"
                           >
                             <span>{{ hubT('openShort') }}</span>
@@ -478,7 +501,9 @@
                                 workspace.id,
                               )
                             "
-                            :aria-label="`More actions for ${workspace.id}`"
+                            :aria-label="
+                              t('projectsViewMoreActionsForName', { name: workspace.id })
+                            "
                             aria-haspopup="menu"
                             @click="
                               toggleWorkspaceActionMenu(
@@ -504,7 +529,9 @@
                                 rowActionMenuPlacement === 'above',
                             }"
                             role="group"
-                            :aria-label="`More actions for ${workspace.id}`"
+                            :aria-label="
+                              t('projectsViewMoreActionsForName', { name: workspace.id })
+                            "
                           >
                             <button
                               v-if="selectedProject.projectType === 'backend'"
@@ -519,7 +546,7 @@
                               "
                             >
                               <i class="ri-git-branch-line" aria-hidden="true"></i>
-                              <span>Create from output</span>
+                              <span>{{ t('projectsViewCreateFromOutput') }}</span>
                             </button>
                             <button
                               v-if="
@@ -532,7 +559,7 @@
                               @click="hub.compare(workspace.id, selectedWorkspaceId)"
                             >
                               <i class="ri-git-commit-line" aria-hidden="true"></i>
-                              <span>Compare with selected</span>
+                              <span>{{ t('projectsViewCompareWithSelected') }}</span>
                             </button>
                             <button
                               type="button"
@@ -551,7 +578,7 @@
                               "
                             >
                               <i class="ri-delete-bin-line" aria-hidden="true"></i>
-                              <span>Delete workspace</span>
+                              <span>{{ t('projectsViewDeleteWorkspace') }}</span>
                             </button>
                           </div>
                         </div>
@@ -571,10 +598,10 @@
                         }"
                         :style="workspacePopoverStyle"
                         role="dialog"
-                        aria-label="Workspace Flow Steps"
+                        :aria-label="t('projectsViewWorkspaceFlowSteps')"
                       >
                         <header>
-                          <strong>Workspace Flow Steps</strong>
+                          <strong>{{ t('projectsViewWorkspaceFlowSteps') }}</strong>
                           <small
                             >{{ selectedPopoverWorkspace.id }} ·
                             {{ selectedPopoverWorkspace.startStep }} ->
@@ -585,26 +612,26 @@
                           v-if="popoverBranchRows.status === 'loading'"
                           class="popover-step-empty"
                         >
-                          Loading step outputs…
+                          {{ t('projectsViewLoadingStepOutputs') }}
                         </p>
                         <p
                           v-else-if="popoverBranchRows.status === 'error'"
                           class="popover-step-empty"
                         >
-                          Step outputs unavailable.
+                          {{ t('projectsViewStepOutputsUnavailable') }}
                           <button
                             type="button"
                             class="popover-step-retry"
                             @click="retryWorkspaceStepOutputs"
                           >
-                            Retry
+                            {{ t('retry') }}
                           </button>
                         </p>
                         <p
                           v-else-if="!popoverBranchRows.rows.length"
                           class="popover-step-empty"
                         >
-                          No committed flow steps.
+                          {{ t('projectsViewNoCommittedFlowSteps') }}
                         </p>
                         <button
                           v-for="row in popoverBranchRows.rows"
@@ -636,8 +663,13 @@
                     :aria-expanded="workspacePreviewShowsAll(selectedProject.id)"
                     :aria-label="
                       workspacePreviewShowsAll(selectedProject.id)
-                        ? `Show fewer workspaces in ${selectedProject.name}`
-                        : `Show all ${selectedProject.workspaces.length} workspaces in ${selectedProject.name}`
+                        ? t('projectsViewShowFewerWorkspacesInName', {
+                            name: selectedProject.name,
+                          })
+                        : t('projectsViewShowAllCountWorkspacesInName', {
+                            count: selectedProject.workspaces.length,
+                            name: selectedProject.name,
+                          })
                     "
                     @click="toggleWorkspacePreview(selectedProject.id)"
                   >
@@ -651,8 +683,10 @@
                     ></i>
                     <span>{{
                       workspacePreviewShowsAll(selectedProject.id)
-                        ? 'Show fewer workspaces'
-                        : `Show all ${selectedProject.workspaces.length} workspaces`
+                        ? t('projectsViewShowFewerWorkspaces')
+                        : t('projectsViewShowAllCountWorkspaces', {
+                            count: selectedProject.workspaces.length,
+                          })
                     }}</span>
                   </button>
 
@@ -668,7 +702,7 @@
                         :disabled="selectedProjectMutationsDisabled"
                         @click="createWorkspaceForProject(selectedProject)"
                       >
-                        New workspace
+                        {{ t('projectsViewNewWorkspace') }}
                       </button>
                       <button
                         type="button"
@@ -676,7 +710,7 @@
                         :disabled="selectedProjectMutationsDisabled"
                         @click="importWorkspaceIntoProject(selectedProject)"
                       >
-                        Import workspace
+                        {{ t('projectsViewImportWorkspace') }}
                       </button>
                     </div>
                   </div>
@@ -931,11 +965,8 @@
               class="empty-state hub-empty-state"
             >
               <i class="ri-folder-chart-line" aria-hidden="true"></i>
-              <strong>Get started with a project</strong>
-              <span
-                >Import an existing project or create a new one from the Projects
-                sidebar.</span
-              >
+              <strong>{{ t('projectsViewGetStartedWithAProject') }}</strong>
+              <span>{{ t('projectsViewImportAnExistingProjectOrCreateA') }}</span>
             </div>
           </div>
         </main>
@@ -965,18 +996,18 @@
         <button
           type="button"
           class="manager-close modal-close"
-          aria-label="Close new project"
+          :aria-label="t('projectsViewCloseNewProject')"
           @click="closeNewProjectDialog"
         >
           <i class="ri-close-line"></i>
         </button>
         <header>
-          <p class="manager-eyebrow">Project root</p>
-          <h2 id="new-project-title">New Project</h2>
+          <p class="manager-eyebrow">{{ t('projectsViewProjectRoot') }}</p>
+          <h2 id="new-project-title">{{ t('projectsViewNewProjectDetail') }}</h2>
         </header>
 
         <label class="form-field">
-          <span>Project Name</span>
+          <span>{{ t('projectName') }}</span>
           <input
             v-model="projectRootDraft.name"
             type="text"
@@ -987,7 +1018,7 @@
         </label>
 
         <label class="form-field">
-          <span>Design Name</span>
+          <span>{{ t('designName') }}</span>
           <input
             v-model="projectRootDraft.designName"
             type="text"
@@ -997,7 +1028,7 @@
         </label>
 
         <fieldset class="project-type-field">
-          <legend>Project Type</legend>
+          <legend>{{ t('projectsViewProjectType') }}</legend>
           <div class="project-type-segmented">
             <button
               type="button"
@@ -1006,7 +1037,7 @@
               @click="projectRootDraft.projectType = 'backend'"
             >
               <i class="ri-layout-grid-line" aria-hidden="true"></i>
-              <span>Backend</span>
+              <span>{{ t('dashboardBackend') }}</span>
             </button>
             <button
               type="button"
@@ -1015,13 +1046,13 @@
               @click="projectRootDraft.projectType = 'frontend'"
             >
               <i class="ri-code-s-slash-line" aria-hidden="true"></i>
-              <span>Frontend</span>
+              <span>{{ t('dashboardFrontend') }}</span>
             </button>
           </div>
         </fieldset>
 
         <label class="form-field">
-          <span>Project Storage Location</span>
+          <span>{{ t('projectsViewProjectStorageLocation') }}</span>
           <div class="path-picker">
             <input
               v-model="projectRootDraft.directory"
@@ -1031,13 +1062,15 @@
               name="project-storage-location"
               @click="selectProjectStorageLocation"
             />
-            <button type="button" @click="selectProjectStorageLocation">Browse</button>
+            <button type="button" @click="selectProjectStorageLocation">
+              {{ t('browse') }}
+            </button>
           </div>
         </label>
 
         <template v-if="projectRootDraft.projectType === 'backend'">
           <label class="form-field">
-            <span>Managed MPC</span>
+            <span>{{ t('projectsViewManagedMPC') }}</span>
             <div class="flex items-center gap-2">
               <button
                 type="button"
@@ -1050,7 +1083,7 @@
                   {{
                     selectedProjectMpcCandidate
                       ? `${selectedProjectMpcCandidate.display_name} (${selectedProjectMpcCandidate.installed_version})`
-                      : 'No MPC selected'
+                      : t('projectsViewNoMPCSelected')
                   }}
                 </span>
               </button>
@@ -1060,27 +1093,28 @@
                 class="secondary-button"
                 @click="clearProjectMpcSelection"
               >
-                Clear
+                {{ t('clear') }}
               </button>
             </div>
           </label>
-          <p v-if="isLoadingProjectMpcs" class="modal-help">Loading managed MPCs...</p>
+          <p v-if="isLoadingProjectMpcs" class="modal-help">
+            {{ t('projectsViewLoadingManagedMPCs') }}
+          </p>
           <p v-else-if="projectMpcLoadError" class="modal-help">
-            Managed MPCs could not be loaded. You can still create this project without
-            one.
+            {{ t('projectsViewManagedMPCsCouldNotBeLoadedYou') }}
           </p>
           <p v-else-if="projectMpcs.length === 0" class="modal-help">
-            No eligible managed MPCs are installed.
+            {{ t('projectsViewNoEligibleManagedMPCsAreInstalled') }}
           </p>
           <p v-if="isLoadingProjectMpcSpec" class="modal-help">
-            Loading MPC design specification...
+            {{ t('projectsViewLoadingMPCDesignSpecification') }}
           </p>
           <p v-else-if="projectMpcSpecError" class="modal-error">
             {{ projectMpcSpecError }}
           </p>
           <template v-if="selectedProjectMpcCandidate && selectedProjectMpcDesign">
             <label v-if="projectMpcDesigns.length > 1" class="form-field">
-              <span>MPC Design</span>
+              <span>{{ t('projectsViewMPCDesign') }}</span>
               <select v-model="selectedProjectMpcDesignIndex">
                 <option
                   v-for="design in projectMpcDesigns"
@@ -1094,7 +1128,7 @@
             <MpcTemplatePreview :design="selectedProjectMpcDesign" />
           </template>
           <div class="form-field project-rtl-import">
-            <span>Import RTL</span>
+            <span>{{ t('importRtl') }}</span>
             <RtlImportStep
               :verilog="projectRtlSelection.verilog"
               :filelist="projectRtlSelection.filelist"
@@ -1103,23 +1137,25 @@
               @update:selection="projectRtlSelection = $event"
             />
             <p class="modal-help">
-              Required: the selected RTL files or filelist are copied into the project's
-              rtl/ folder by <code>ecc rtl import</code> at creation. A managed MPC wraps
-              this design in its frame template.
+              {{ t('projectsViewRequiredTheSelectedRTLFilesOrFilelist') }}
+              <code>ecc rtl import</code>
+              {{ t('projectsViewAtCreationAManagedMPCWrapsThis') }}
             </p>
           </div>
         </template>
 
-        <p class="modal-help">Project manifest: {{ projectManifestPreview }}</p>
+        <p class="modal-help">
+          {{ t('projectsViewProjectManifest') }} {{ projectManifestPreview }}
+        </p>
         <p v-if="projectRootError" class="modal-error">{{ projectRootError }}</p>
 
         <footer class="modal-actions">
           <button type="button" class="secondary-button" @click="closeNewProjectDialog">
-            Cancel
+            {{ t('cancel') }}
           </button>
           <button type="button" class="primary-button" @click="createProjectFolderDraft">
             <i class="ri-check-line"></i>
-            <span>Create</span>
+            <span>{{ t('projectsViewCreate') }}</span>
           </button>
         </footer>
       </section>
@@ -1141,16 +1177,18 @@
         <button
           type="button"
           class="manager-close modal-close"
-          aria-label="Close managed MPC selection"
+          :aria-label="t('projectsViewCloseManagedMPCSelection')"
           @click="cancelProjectMpcSelection"
         >
           <i class="ri-close-line"></i>
         </button>
         <header class="mpc-selection-dialog__header">
           <div>
-            <p class="manager-eyebrow">Project template</p>
-            <h2 id="project-mpc-selection-title">Select Managed MPC</h2>
-            <p>Choose the template that defines this backend project.</p>
+            <p class="manager-eyebrow">{{ t('projectsViewProjectTemplate') }}</p>
+            <h2 id="project-mpc-selection-title">
+              {{ t('projectsViewSelectManagedMPC') }}
+            </h2>
+            <p>{{ t('projectsViewChooseTheTemplateThatDefinesThisBackend') }}</p>
           </div>
         </header>
 
@@ -1161,17 +1199,19 @@
           >
             <div class="mpc-selection-dialog__section-heading">
               <div>
-                <p class="mpc-selection-dialog__label">Available templates</p>
-                <h3 id="mpc-picker-title">Managed MPC</h3>
+                <p class="mpc-selection-dialog__label">
+                  {{ t('projectsViewAvailableTemplates') }}
+                </p>
+                <h3 id="mpc-picker-title">{{ t('projectsViewManagedMPC') }}</h3>
               </div>
               <span v-if="projectMpcs.length" class="mpc-selection-dialog__count">
-                {{ projectMpcs.length }} installed
+                {{ projectMpcs.length }} {{ t('projectsViewInstalled') }}
               </span>
             </div>
 
             <div v-if="isLoadingProjectMpcs" class="mpc-selection-dialog__state">
               <i class="ri-loader-4-line ri-spin" aria-hidden="true"></i>
-              <span>Loading managed MPCs...</span>
+              <span>{{ t('projectsViewLoadingManagedMPCs') }}</span>
             </div>
             <div
               v-else-if="projectMpcLoadError"
@@ -1180,7 +1220,7 @@
               {{ projectMpcLoadError }}
             </div>
             <div v-else-if="projectMpcs.length === 0" class="mpc-selection-dialog__state">
-              No eligible managed MPCs are installed.
+              {{ t('projectsViewNoEligibleManagedMPCsAreInstalled') }}
             </div>
             <div v-else class="mpc-selection-dialog__options">
               <button
@@ -1200,10 +1240,12 @@
                 </span>
                 <span class="mpc-selection-option__copy">
                   <strong>{{ mpc.display_name }}</strong>
-                  <small>Version {{ mpc.installed_version }}</small>
+                  <small>{{ t('version') }} {{ mpc.installed_version }}</small>
                 </span>
                 <span class="mpc-selection-option__status">
-                  <span v-if="mpc.resource_id === projectRootDraft.mpcId">Selected</span>
+                  <span v-if="mpc.resource_id === projectRootDraft.mpcId">{{
+                    t('selected')
+                  }}</span>
                   <i
                     v-if="mpc.resource_id === projectRootDraft.mpcId"
                     class="ri-check-line"
@@ -1216,14 +1258,14 @@
 
           <div v-if="isLoadingProjectMpcSpec" class="mpc-selection-dialog__state">
             <i class="ri-loader-4-line ri-spin" aria-hidden="true"></i>
-            <span>Loading MPC design specification...</span>
+            <span>{{ t('projectsViewLoadingMPCDesignSpecification') }}</span>
           </div>
           <p v-else-if="projectMpcSpecError" class="mpc-selection-dialog__state is-error">
             {{ projectMpcSpecError }}
           </p>
           <template v-else-if="selectedProjectMpcCandidate && selectedProjectMpcDesign">
             <label v-if="projectMpcDesigns.length > 1" class="form-field">
-              <span>MPC Design</span>
+              <span>{{ t('projectsViewMPCDesign') }}</span>
               <select v-model="selectedProjectMpcDesignIndex">
                 <option
                   v-for="design in projectMpcDesigns"
@@ -1244,7 +1286,7 @@
           </p>
           <span v-else class="mpc-selection-dialog__hint">
             <i class="ri-information-line" aria-hidden="true"></i>
-            You can change this later in the project manifest.
+            {{ t('projectsViewYouCanChangeThisLaterInThe') }}
           </span>
           <div class="mpc-selection-dialog__action-buttons">
             <button
@@ -1252,7 +1294,7 @@
               class="secondary-button"
               @click="cancelProjectMpcSelection"
             >
-              Cancel
+              {{ t('cancel') }}
             </button>
             <button
               type="button"
@@ -1263,7 +1305,7 @@
               @click="confirmProjectMpcSelection"
             >
               <i class="ri-check-line"></i>
-              <span>Use template</span>
+              <span>{{ t('projectsViewUseTemplate') }}</span>
             </button>
           </div>
         </footer>
@@ -1282,24 +1324,27 @@
         <button
           type="button"
           class="manager-close modal-close"
-          aria-label="Close create workspace dialog"
+          :aria-label="t('projectsViewCloseCreateWorkspaceDialog')"
           @click="closeWorkspaceDraftDialog"
         >
           <i class="ri-close-line"></i>
         </button>
         <header>
-          <p class="manager-eyebrow">Workspace branch</p>
-          <h2 id="branch-draft-title">Create Workspace</h2>
-          <p>{{ branchDraft.sourceWorkspaceId }} / {{ branchDraft.step }} output</p>
+          <p class="manager-eyebrow">{{ t('projectsViewWorkspaceBranch') }}</p>
+          <h2 id="branch-draft-title">{{ t('createWorkspace') }}</h2>
+          <p>
+            {{ branchDraft.sourceWorkspaceId }} / {{ branchDraft.step }}
+            {{ t('projectsViewOutput') }}
+          </p>
         </header>
 
         <code class="modal-path">{{ branchDraft.targetWorkspacePath }}</code>
 
         <div class="branch-artifacts">
-          <strong>Input Artifacts</strong>
+          <strong>{{ t('projectsViewInputArtifacts') }}</strong>
           <dl>
             <div>
-              <dt>Source output</dt>
+              <dt>{{ t('projectsViewSourceOutput') }}</dt>
               <dd>{{ branchDraft.sourceOutputPath }}</dd>
             </div>
             <div v-if="branchDraft.originDef">
@@ -1324,11 +1369,11 @@
             data-dialog-initial-focus
             @click="closeWorkspaceDraftDialog"
           >
-            Cancel
+            {{ t('cancel') }}
           </button>
           <button type="button" class="primary-button" @click="continueWorkspaceDraft">
             <i class="ri-arrow-right-line"></i>
-            <span>Continue</span>
+            <span>{{ t('continue') }}</span>
           </button>
         </footer>
       </section>
@@ -1346,18 +1391,20 @@
         <button
           type="button"
           class="manager-close modal-close"
-          aria-label="Close delete workspace dialog"
+          :aria-label="t('projectsViewCloseDeleteWorkspaceDialog')"
           @click="closeDeleteWorkspaceDialog"
         >
           <i class="ri-close-line"></i>
         </button>
         <header>
-          <p class="manager-eyebrow">Confirm delete</p>
-          <h2 id="delete-workspace-title">Delete Workspace</h2>
+          <p class="manager-eyebrow">{{ t('projectsViewConfirmDelete') }}</p>
+          <h2 id="delete-workspace-title">
+            {{ t('projectsViewDeleteWorkspaceDetail') }}
+          </h2>
         </header>
         <p class="modal-help">
-          Remove {{ pendingDeleteWorkspaceId }} from project.json. Keep workspace data is
-          checked by default.
+          {{ t('stepConfigRemoveItem') }} {{ pendingDeleteWorkspaceId }}
+          {{ t('projectsViewFromProjectJsonKeepWorkspaceDataIs') }}
         </p>
         <label class="workspace-delete-option">
           <input
@@ -1366,18 +1413,18 @@
             :disabled="pendingDeleteWorkspaceIsExternal"
           />
           <span>
-            <strong>Keep workspace data</strong>
+            <strong>{{ t('projectsViewKeepWorkspaceData') }}</strong>
             <small v-if="pendingDeleteWorkspaceIsExternal">
-              External workspace data cannot be deleted from Project Management. The
-              manifest entry only will be removed.
+              {{ t('projectsViewExternalWorkspaceDataCannotBeDeletedFrom') }}
             </small>
             <small v-else-if="keepWorkspaceDataOnDelete">
-              Workspace folder will remain at
+              {{ t('projectsViewWorkspaceFolderWillRemainAt') }}
               {{ pendingDeleteWorkspace?.workspacePath || '-' }}.
             </small>
             <small v-else>
-              Workspace folder {{ pendingDeleteWorkspace?.workspacePath || '-' }} will be
-              deleted.
+              {{ t('projectsViewWorkspaceFolder') }}
+              {{ pendingDeleteWorkspace?.workspacePath || '-' }}
+              {{ t('projectsViewWillBeDeleted') }}
             </small>
           </span>
         </label>
@@ -1391,7 +1438,7 @@
             data-dialog-initial-focus
             @click="closeDeleteWorkspaceDialog"
           >
-            Cancel
+            {{ t('cancel') }}
           </button>
           <button
             type="button"
@@ -1400,7 +1447,9 @@
             @click="confirmDeleteWorkspace"
           >
             <i class="ri-delete-bin-line"></i>
-            <span>{{ deleteWorkspaceError ? 'Retry delete' : 'Delete' }}</span>
+            <span>{{
+              deleteWorkspaceError ? t('projectsViewRetryDelete') : t('delete')
+            }}</span>
           </button>
         </footer>
       </section>
@@ -1418,18 +1467,20 @@
         <button
           type="button"
           class="manager-close modal-close"
-          aria-label="Close remove project dialog"
+          :aria-label="t('projectsViewCloseRemoveProjectDialog')"
           @click="closeDeleteProjectDialog"
         >
           <i class="ri-close-line"></i>
         </button>
         <header>
-          <p class="manager-eyebrow">Confirm removal</p>
-          <h2 id="remove-project-title">Remove from Project Management</h2>
+          <p class="manager-eyebrow">{{ t('projectsViewConfirmRemoval') }}</p>
+          <h2 id="remove-project-title">
+            {{ t('projectsViewRemoveFromProjectManagement') }}
+          </h2>
         </header>
         <p class="modal-help">
-          Remove {{ pendingDeleteProject.name }} from this list? The project folder and
-          project.json on disk will be kept. Use Import Project to add it back later.
+          {{ t('stepConfigRemoveItem') }} {{ pendingDeleteProject.name }}
+          {{ t('projectsViewFromThisListTheProjectFolderAnd') }}
         </p>
         <footer class="modal-actions">
           <button
@@ -1438,7 +1489,7 @@
             data-dialog-initial-focus
             @click="closeDeleteProjectDialog"
           >
-            Cancel
+            {{ t('cancel') }}
           </button>
           <button
             type="button"
@@ -1447,7 +1498,7 @@
             @click="confirmDeleteProject"
           >
             <i class="ri-subtract-line"></i>
-            <span>Remove</span>
+            <span>{{ t('stepConfigRemoveItem') }}</span>
           </button>
         </footer>
       </section>
@@ -1456,6 +1507,8 @@
 </template>
 
 <script setup lang="ts">
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useI18n } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Project, ProjectStatus } from '../types'
@@ -1555,6 +1608,9 @@ import {
   rememberProjectHistoryEntry,
   removeProjectHistoryEntry,
 } from '@/utils/projectHistory'
+
+const { t } = useI18n()
+const { requestConfirmation } = useConfirmDialog()
 
 type BranchDraft = WorkspaceBranchDraft
 type ModalId =
@@ -1803,7 +1859,8 @@ function workspaceListFlowHint(
 ): ProjectFlowStatusHint {
   if (projectManifests.value[projectRoot]?.project_type === 'frontend')
     return workspace.flowStatusHint
-  if (workspace.status === 'archived') return { state: 'skipped', label: 'Archived' }
+  if (workspace.status === 'archived')
+    return { state: 'skipped', label: t('analysisStatusArchived') }
   return workspaceFlowHint(visibleWorkspaceFlows.value[projectRoot]?.[workspace.id])
 }
 
@@ -1934,7 +1991,14 @@ const sourceGuard = reactive(
     normalizePath,
     activeWorkspacePath: () => currentProject?.value?.path ?? '',
     onError: reportHubError,
-    confirmRefresh: () => window.confirm(sourcesT('confirmRefresh')),
+    confirmRefresh: () =>
+      requestConfirmation({
+        title: sourcesT('refresh'),
+        message: sourcesT('confirmRefresh'),
+        confirmLabel: sourcesT('refresh'),
+        cancelLabel: t('cancel'),
+        tone: 'warn',
+      }),
     onRefresh: async () => {
       await refreshProjectManifests()
       showToast({ severity: 'success', summary: sourcesT('refreshed') })
@@ -2272,10 +2336,11 @@ watch(projectSources, () => {
   void refreshProjectManifests()
 })
 
-function selectProject(projectId: string, requestedWorkspaceId?: string) {
+async function selectProject(projectId: string, requestedWorkspaceId?: string) {
   if (
     selectedProjectId.value !== projectId &&
-    projectSourcesPanel.value?.canDiscard?.() === false
+    projectSourcesPanel.value?.dirty &&
+    !(await projectSourcesPanel.value.canDiscard())
   )
     return
   pendingProjectWorkspaceTarget = requestedWorkspaceId
@@ -2323,11 +2388,11 @@ function toggleWorkspacePreview(projectId: string): void {
 
 function writeFailureDetail(fileName: string, error: unknown): string {
   const reason = error instanceof Error && error.message ? ` ${error.message}` : ''
-  return `${fileName} could not be updated. Check project path access, then retry.${reason}`
+  return t('projectUpdateFailure', { fileName, reason })
 }
 
-function selectWorkspace(projectId: string, workspaceId: string) {
-  if (selectedProjectId.value !== projectId) selectProject(projectId, workspaceId)
+async function selectWorkspace(projectId: string, workspaceId: string) {
+  if (selectedProjectId.value !== projectId) await selectProject(projectId, workspaceId)
   if (selectedProjectId.value !== projectId) return
   selectedWorkspaceId.value = workspaceId
   selectedIssueMetric.value = null
@@ -2375,9 +2440,9 @@ async function applyRouteProjectFocus(): Promise<boolean> {
   if (!focus) return false
 
   if (focus.workspaceId) {
-    selectWorkspace(focus.projectId, focus.workspaceId)
+    await selectWorkspace(focus.projectId, focus.workspaceId)
   } else {
-    selectProject(focus.projectId)
+    await selectProject(focus.projectId)
   }
   await nextTick()
   if (focus.workspaceId) {
@@ -2444,14 +2509,16 @@ async function setQorBaseline(payload: { workspaceId: string }) {
     selectedWorkspaceId.value = payload.workspaceId
     showToast({
       severity: 'success',
-      summary: 'QoR baseline updated',
-      detail: `${payload.workspaceId} is now the project QoR baseline.`,
+      summary: t('projectsViewQoRBaselineUpdated'),
+      detail: t('projectsViewNameIsNowTheProjectQoRBaseline', {
+        name: payload.workspaceId,
+      }),
     })
   } catch (error) {
     console.warn('Failed to update QoR baseline.', error)
     showToast({
       severity: 'warn',
-      summary: 'QoR baseline not updated',
+      summary: t('projectsViewQoRBaselineNotUpdated'),
       detail: writeFailureDetail('project.json', error),
     })
   }
@@ -2556,14 +2623,14 @@ function retryWorkspaceStepOutputs() {
   void loadWorkspaceStepOutputs(target.projectId, target.workspaceId, true)
 }
 
-function toggleWorkspaceFlowPopover(projectId: string, workspaceId: string) {
+async function toggleWorkspaceFlowPopover(projectId: string, workspaceId: string) {
   const wasOpen = workspaceTargetMatches(
     popoverWorkspaceTarget.value,
     projectId,
     workspaceId,
   )
-  selectWorkspace(projectId, workspaceId)
-  selectedWorkspaceId.value = workspaceId
+  await selectWorkspace(projectId, workspaceId)
+  if (selectedProjectId.value !== projectId) return
   branchDraft.value = null
   closeRowActionMenus()
   popoverWorkspaceTarget.value = wasOpen ? null : { projectId, workspaceId }
@@ -2789,8 +2856,8 @@ async function startWorkspaceFromPopoverStep(workspaceId: string, row: PopoverBr
   ) {
     showToast({
       severity: 'warn',
-      summary: 'Workspace output changed',
-      detail: 'Reload the workspace step outputs before creating a branch.',
+      summary: t('projectsViewWorkspaceOutputChanged'),
+      detail: t('projectsViewReloadTheWorkspaceStepOutputsBeforeCreating'),
     })
     return
   }
@@ -2827,7 +2894,10 @@ async function continueWorkspaceDraft() {
 }
 
 async function returnToWorkspace() {
-  if (returningToWorkspace.value || projectSourcesPanel.value?.canDiscard?.() === false)
+  if (
+    returningToWorkspace.value ||
+    (projectSourcesPanel.value?.dirty && !(await projectSourcesPanel.value.canDiscard()))
+  )
     return
   const { projectRoot, returnPath, returnId } = hubRoute.value
   const project = projectCards.value.find(({ model }) =>
@@ -2921,16 +2991,18 @@ async function openWorkspace(
     } else {
       showToast({
         severity: 'info',
-        summary: 'Workspace ready',
-        detail: `${workspace.id} is available in Recent Workspaces.`,
+        summary: t('projectsViewWorkspaceReady'),
+        detail: t('projectsViewNameIsAvailableInRecentWorkspaces', {
+          name: workspace.id,
+        }),
         life: 5000,
       })
     }
   } else {
     showToast({
       severity: 'warn',
-      summary: 'Workspace not opened',
-      detail: `${workspace.workspacePath} is not available yet.`,
+      summary: t('projectsViewWorkspaceNotOpened'),
+      detail: t('projectsViewNameIsNotAvailableYet', { name: workspace.workspacePath }),
     })
     if (!returning && route.fullPath === originFullPath) {
       const returnRoute = consumeWorkspaceManagementReturnRoute() ?? '/workspace/home'
@@ -2982,14 +3054,14 @@ async function checkProjectRegistration(projectRoot: string) {
     await projectConsistency.check(projectRoot)
     showToast({
       severity: 'info',
-      summary: 'Project checked',
-      detail: 'The project consistency report has been refreshed.',
+      summary: t('projectsViewProjectChecked'),
+      detail: t('projectsViewTheProjectConsistencyReportHasBeenRefreshed'),
       life: 3000,
     })
   } catch (error) {
     showToast({
       severity: 'warn',
-      summary: 'Project check failed',
+      summary: t('projectsViewProjectCheckFailed'),
       detail: error instanceof Error ? error.message : String(error),
       life: 5000,
     })
@@ -3076,7 +3148,7 @@ async function importProject() {
   try {
     const desktopApi = getDesktopApi()
     const directory = await desktopApi.dialog.pickDirectory({
-      title: 'Select Project Folder',
+      title: t('projectsViewSelectProjectFolder'),
     })
     if (!directory) return
 
@@ -3097,8 +3169,8 @@ async function importProject() {
     console.warn('Failed to import project root.', error)
     showToast({
       severity: 'warn',
-      summary: 'Project not imported',
-      detail: 'Select a folder that contains a valid project.json.',
+      summary: t('projectsViewProjectNotImported'),
+      detail: t('projectsViewSelectAFolderThatContainsAValid'),
     })
   }
 }
@@ -3120,20 +3192,24 @@ async function importWorkspaceIntoProject(project: ProjectManagementProject) {
       result.status === 'already_registered'
         ? {
             severity: 'info',
-            summary: 'Workspace already registered',
-            detail: `${result.workspaceId} is already part of this project.`,
+            summary: t('projectsViewWorkspaceAlreadyRegistered'),
+            detail: t('projectsViewNameIsAlreadyPartOfThisProject', {
+              name: result.workspaceId,
+            }),
           }
         : {
             severity: 'success',
-            summary: 'Workspace imported',
-            detail: `${result.workspaceId} was imported into this project.`,
+            summary: t('projectsViewWorkspaceImported'),
+            detail: t('projectsViewNameWasImportedIntoThisProject', {
+              name: result.workspaceId,
+            }),
           },
     )
   } catch (error) {
     console.warn('Failed to import workspace into project.', error)
     showToast({
       severity: 'warn',
-      summary: 'Workspace not imported',
+      summary: t('projectsViewWorkspaceNotImported'),
       detail: writeFailureDetail('project.json', error),
     })
   }
@@ -3257,7 +3333,7 @@ async function deleteWorkspace(
     deleteWorkspaceError.value = writeFailureDetail('project.json', error)
     showToast({
       severity: 'warn',
-      summary: 'Workspace not deleted',
+      summary: t('projectsViewWorkspaceNotDeleted'),
       detail: deleteWorkspaceError.value,
     })
     return false
@@ -3274,8 +3350,8 @@ async function nextAvailableWorkspaceId(
     console.warn('Failed to inspect existing workspace directories.', error)
     showToast({
       severity: 'warn',
-      summary: 'Workspace not created',
-      detail: 'The project directory could not be inspected safely.',
+      summary: t('projectsViewWorkspaceNotCreated'),
+      detail: t('projectsViewTheProjectDirectoryCouldNotBeInspected'),
     })
     return null
   }
@@ -3357,7 +3433,7 @@ function clearProjectMpcSelection() {
 function confirmProjectMpcSelection() {
   if (isLoadingProjectMpcSpec.value || !selectedProjectMpc.value) {
     projectMpcSelectionError.value =
-      projectMpcSpecError.value || 'Select a valid MPC design before continuing.'
+      projectMpcSpecError.value || t('projectsViewSelectAValidMPCDesignBeforeContinuing')
     return
   }
   showProjectMpcSelection.value = false
@@ -3393,7 +3469,7 @@ async function loadProjectMpcs(generation: number): Promise<void> {
   } catch (error) {
     console.warn('Failed to load managed MPC resources.', error)
     if (generation !== projectMpcLoadGeneration) return
-    projectMpcLoadError.value = 'Unable to load managed MPC resources.'
+    projectMpcLoadError.value = t('projectsViewUnableToLoadManagedMPCResources')
   } finally {
     if (generation === projectMpcLoadGeneration) {
       isLoadingProjectMpcs.value = false
@@ -3415,7 +3491,7 @@ async function loadProjectMpcSpec(resourceId: string): Promise<void> {
 
   const candidate = projectMpcs.value.find((mpc) => mpc.resource_id === resourceId)
   if (!candidate) {
-    projectMpcSpecError.value = 'The selected MPC is no longer available.'
+    projectMpcSpecError.value = t('projectsViewTheSelectedMPCIsNoLongerAvailable')
     return
   }
 
@@ -3428,7 +3504,7 @@ async function loadProjectMpcSpec(resourceId: string): Promise<void> {
       result.installed_version !== candidate.installed_version ||
       normalizePath(result.spec_path) !== normalizePath(candidate.spec_path)
     ) {
-      throw new Error('The selected MPC changed while its specification was loading.')
+      throw new Error(t('projectsViewTheSelectedMPCChangedWhileItsSpecification'))
     }
     const designs = parseMpcSpecDesigns(result.spec)
     projectMpcDesigns.value = designs
@@ -3439,7 +3515,7 @@ async function loadProjectMpcSpec(resourceId: string): Promise<void> {
     projectMpcSpecError.value =
       error instanceof Error
         ? error.message
-        : 'Unable to read the selected MPC specification.'
+        : t('projectsViewUnableToReadTheSelectedMPCSpecification')
   } finally {
     if (generation === projectMpcSpecLoadGeneration) {
       isLoadingProjectMpcSpec.value = false
@@ -3452,12 +3528,14 @@ async function selectProjectStorageLocation() {
   try {
     const desktopApi = getDesktopApi()
     const directory = await desktopApi.dialog.pickDirectory({
-      title: 'Select Project Storage Location',
+      title: t('projectsViewSelectProjectStorageLocation'),
     })
     if (directory) projectRootDraft.value.directory = normalizePath(directory)
   } catch {
     const manualPath =
-      typeof window !== 'undefined' ? window.prompt('Project Storage Location') : null
+      typeof window !== 'undefined'
+        ? window.prompt(t('projectsViewProjectStorageLocation'))
+        : null
     if (manualPath) projectRootDraft.value.directory = normalizePath(manualPath)
   }
 }
@@ -3465,7 +3543,7 @@ async function selectProjectStorageLocation() {
 async function createProjectFolderDraft() {
   const directory = normalizePath(projectRootDraft.value.directory.trim())
   if (!directory) {
-    projectRootError.value = 'Project Storage Location is required.'
+    projectRootError.value = t('projectsViewProjectStorageLocationIsRequired')
     return
   }
 
@@ -3474,7 +3552,7 @@ async function createProjectFolderDraft() {
     projectRootDraft.value.mpcId &&
     isLoadingProjectMpcSpec.value
   ) {
-    projectRootError.value = 'Wait for the selected MPC specification to load.'
+    projectRootError.value = t('projectsViewWaitForTheSelectedMPCSpecificationTo')
     return
   }
 
@@ -3484,8 +3562,7 @@ async function createProjectFolderDraft() {
     !selectedProjectMpc.value
   ) {
     projectRootError.value =
-      projectMpcSpecError.value ||
-      'Select a valid MPC design before creating the project.'
+      projectMpcSpecError.value || t('projectsViewSelectAValidMPCDesignBeforeCreating')
     return
   }
 
@@ -3496,8 +3573,7 @@ async function createProjectFolderDraft() {
         projectRtlSelection.value.filelist,
       )
     ) {
-      projectRootError.value =
-        'Import RTL files or a filelist before creating the project.'
+      projectRootError.value = t('projectsViewImportRTLFilesOrAFilelistBefore')
       return
     }
   }
@@ -3534,8 +3610,9 @@ async function createProjectFolderDraft() {
   closeNewProjectDialog()
 }
 
-const goBack = () => {
-  if (projectSourcesPanel.value?.canDiscard?.() === false) return
+const goBack = async () => {
+  if (projectSourcesPanel.value?.dirty && !(await projectSourcesPanel.value.canDiscard()))
+    return
   const returnRoute = consumeWorkspaceManagementReturnRoute()
   if (returnRoute) {
     void router.replace(returnRoute)
@@ -3545,11 +3622,11 @@ const goBack = () => {
 }
 
 function workspaceCountLabel(count: number): string {
-  return `${count} workspace${count === 1 ? '' : 's'}`
+  return t(count === 1 ? 'projectsOneWorkspace' : 'projectsWorkspaces', { count })
 }
 
 function projectTypeLabel(projectType: ProjectManifestType): string {
-  return projectType === 'frontend' ? 'Frontend' : 'Backend'
+  return projectType === 'frontend' ? t('dashboardFrontend') : t('dashboardBackend')
 }
 
 function stepStatusClass(status: ProjectStepStatus): string {
@@ -3579,7 +3656,7 @@ async function loadProjectFromRoot(projectRoot: string): Promise<Project> {
 
 async function readProjectManifest(projectRoot: string): Promise<ProjectManifest> {
   const manifest = await readProjectManagementManifest(projectRoot)
-  if (!manifest) throw new Error('Project manifest does not exist.')
+  if (!manifest) throw new Error(t('projectsViewProjectManifestDoesNotExist'))
   return manifest
 }
 

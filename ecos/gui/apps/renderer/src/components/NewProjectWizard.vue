@@ -783,7 +783,7 @@
                     </div>
                     <p
                       v-if="utilizationHint"
-                      class="mt-3 text-xs text-amber-700 dark:text-amber-300"
+                      class="mt-3 text-xs text-(--warn-color) dark:text-amber-300"
                       aria-live="polite"
                     >
                       {{ utilizationHint }}
@@ -900,7 +900,7 @@
                                 class="mt-1 ml-1 inline-block rounded-md px-2 py-0.5 text-xs font-semibold"
                                 :class="
                                   pdk.readiness === 'unverified'
-                                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                    ? 'bg-amber-500/10 text-(--warn-color) dark:text-amber-400'
                                     : 'bg-red-500/10 text-red-500'
                                 "
                               >
@@ -947,7 +947,7 @@
                           class="mt-2 block text-xs leading-5"
                           :class="
                             pdk.readiness === 'unverified'
-                              ? 'text-amber-600 dark:text-amber-400'
+                              ? 'text-(--warn-color) dark:text-amber-400'
                               : 'text-red-500'
                           "
                         >
@@ -1060,7 +1060,7 @@
                       <div
                         v-if="projectPdkMismatch"
                         role="alert"
-                        class="mt-2 text-xs text-amber-600"
+                        class="mt-2 text-xs text-(--warn-color)"
                       >
                         {{ t('declaredPdkMismatch') }}
                         {{
@@ -1166,7 +1166,7 @@
                       </p>
                       <p
                         v-if="selectedPdk && !defaultConfigAvailable"
-                        class="mt-2 text-xs leading-5 text-amber-600"
+                        class="mt-2 text-xs leading-5 text-(--warn-color)"
                       >
                         <i class="ri-information-line mr-1" aria-hidden="true"></i>
                         {{ defaultConfigUnavailableReason }}
@@ -1179,8 +1179,8 @@
                         class="flex items-center gap-2 rounded-lg border px-3 py-2"
                         :class="
                           item.ready
-                            ? 'border-emerald-300/60 bg-emerald-500/5 text-emerald-700'
-                            : 'border-amber-300/60 bg-amber-500/5 text-amber-700'
+                            ? 'border-emerald-300/60 bg-emerald-500/5 text-(--success-color)'
+                            : 'border-amber-300/60 bg-amber-500/5 text-(--warn-color)'
                         "
                       >
                         <i
@@ -1304,7 +1304,7 @@
                           pdkConfigMode === 'manual' &&
                           activeManualPdkSelections.length === 0
                         "
-                        class="mb-3 rounded-lg border border-amber-300/60 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-700"
+                        class="mb-3 rounded-lg border border-amber-300/60 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-(--warn-color)"
                       >
                         <i class="ri-information-line mr-1" aria-hidden="true"></i>
                         {{ t('pdkFileInstructions') }}

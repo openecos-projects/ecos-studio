@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
@@ -1518,15 +1519,17 @@ describe('ProjectsView background lifecycle integration', () => {
     })
     testState.refreshSourcesWorkspace.mockResolvedValue({ refreshed: true })
     testState.closeSourcesWorkspace.mockResolvedValue({ ok: true })
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-    vi.stubGlobal('confirm', confirm)
+    const dialog = useConfirmDialog()
     const wrapper = shallowMount(ProjectsView)
     try {
       await flushPromises()
       const refresh = wrapper.get('.source-dirty-banner').findAll('button')[2]!
       await refresh.trigger('click')
+      dialog.settle(dialog.active.value!, false)
+      await flushPromises()
       expect(testState.openSourcesWorkspace).not.toHaveBeenCalled()
       await refresh.trigger('click')
+      dialog.settle(dialog.active.value!, true)
       await flushPromises()
       expect(testState.openSourcesWorkspace).toHaveBeenCalledWith({
         designTool: 'backend',

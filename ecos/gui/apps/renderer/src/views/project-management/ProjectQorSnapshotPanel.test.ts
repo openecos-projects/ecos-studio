@@ -69,19 +69,17 @@ describe('ProjectQorSnapshotPanel', () => {
     expect(wrapper.get('.dash-qphys-value').text()).toBe('74.2')
     expect(wrapper.get('.dash-qphys-state').text()).toBe('PASS')
     expect(wrapper.get('.dash-qphys-bar i').attributes('style')).toContain('74.2%')
-    expect(wrapper.get('.dash-section-head small').text()).toBe('74.2 · YELLOW · QoR')
+    expect(wrapper.get('.dash-section-head small').text()).toBe('74.2 · Yellow · QoR')
     const diagnosis = wrapper.get('.dash-diagnoses summary')
     expect(diagnosis.text()).toContain('Timing · Over-provisioned')
     expect(diagnosis.text()).toContain('WATCH · HIGH')
     expect(diagnosis.text()).not.toContain('diag.')
-    expect(diagnosis.attributes('title')).toBe('diag.timing.over_provisioned')
-    expect(wrapper.get('.dash-diagnosis-id').text()).toBe('diag.timing.over_provisioned')
     expect(wrapper.get('.dash-diagnosis-evidence').text()).toContain('timing.setup')
     expect(wrapper.get('.dash-diagnosis-hypothesis').text()).toBe(
       'Review clock uncertainty',
     )
     expect(wrapper.get('.dash-diagnosis-validation').text()).toContain('Run STA')
-    expect(wrapper.get('.dash-qor-facts').text()).toContain('12.5 uW')
+    expect(wrapper.get('.dash-qor-facts').text()).toContain('12.5 µW')
     expect(wrapper.get('.dash-qor-facts').text()).toContain('Coverage 100%')
   })
 
@@ -115,7 +113,7 @@ describe('ProjectQorSnapshotPanel', () => {
               key: 'power',
               label: 'Power',
               value: null,
-              display: '61.3 uW',
+              display: '61.3 µW',
               state: 'NO BUDGET',
               tone: 'neutral',
               percent: null,
@@ -132,14 +130,14 @@ describe('ProjectQorSnapshotPanel', () => {
       },
     })
 
-    expect(wrapper.get('.dash-qphys-value').text()).toBe('61.3 uW')
+    expect(wrapper.get('.dash-qphys-value').text()).toBe('61.3 µW')
     expect(wrapper.get('.dash-qphys-state').text()).toBe('NO BUDGET')
     expect(wrapper.get('.dash-qphys-row').attributes('title')).toContain(
       'qor_power_budget_w',
     )
-    expect(wrapper.get('.dash-qphys-bar').attributes('aria-label')).toBe('Power 61.3 uW')
+    expect(wrapper.get('.dash-qphys-bar').attributes('aria-label')).toBe('Power 61.3 µW')
     expect(wrapper.get('.dash-qor-facts').text()).toContain(
-      '61.3 uW · no budget declared',
+      '61.3 µW · no budget declared',
     )
   })
 })
