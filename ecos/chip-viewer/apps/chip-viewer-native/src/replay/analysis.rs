@@ -1,4 +1,5 @@
 //! Resolve frozen reports once against the final scene, then paint bounded overlays.
+use crate::replay::console_style as palette;
 use crate::replay::data::Recording;
 use crate::replay::timing::{self, TimingPath};
 use chipgeom_format::replay::Scene;
@@ -470,8 +471,11 @@ impl ReplayAnalysis {
                 }
                 ui.small("Routed wires and vias · click a path to inspect");
                 ui.horizontal(|ui| {
-                    ui.colored_label(Color32::from_rgb(255, 177, 92), "Setup");
-                    ui.colored_label(Color32::from_rgb(90, 210, 240), "Hold");
+                    ui.colored_label(palette::amber(), "Setup");
+                    ui.colored_label(
+                        palette::themed(Color32::from_rgb(90, 210, 240), palette::cyan()),
+                        "Hold",
+                    );
                 });
                 if self.item.is_some() && ui.small_button("Show all paths").clicked() {
                     self.item = None;

@@ -1,4 +1,5 @@
 //! Small replay widgets shared by the dock, analysis window and results column.
+use crate::replay::console_style as palette;
 use crate::replay::{
     checklist::Item,
     console_style::{amber, teal},
@@ -47,8 +48,10 @@ impl CheckMark {
         match self {
             Self::Pass => teal(),
             Self::Advisory => amber(),
-            Self::Failed => Color32::from_rgb(244, 104, 104),
-            Self::Pending | Self::Ignored => Color32::from_gray(135),
+            Self::Failed => palette::themed(Color32::from_rgb(244, 104, 104), palette::rose()),
+            Self::Pending | Self::Ignored => {
+                palette::themed(Color32::from_gray(135), palette::muted())
+            }
         }
     }
 

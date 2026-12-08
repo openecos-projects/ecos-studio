@@ -133,7 +133,7 @@ impl ReplayApp {
                         if self.log_expanded {
                             action = self.log.controls(ui);
                         } else if self.log.unsynchronized() {
-                            ui.weak("Unsynchronized log");
+                            muted_label(ui, "Unsynchronized log");
                         }
                     });
                 });

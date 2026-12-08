@@ -1,5 +1,6 @@
 //! Centered, independently scrollable summaries of existing signoff reports.
 use super::dashboard::SignoffSummary;
+use crate::replay::console_style as palette;
 use egui::{Align2, Color32, Id, Order, RichText, Stroke, Vec2};
 #[path = "signoff_content.rs"]
 mod content;
@@ -8,11 +9,17 @@ mod widgets;
 use widgets::*;
 
 fn scrim_color() -> Color32 {
-    Color32::from_rgba_unmultiplied(5, 12, 22, 64)
+    palette::themed(
+        Color32::from_rgba_unmultiplied(5, 12, 22, 64),
+        Color32::from_rgba_unmultiplied(240, 245, 249, 235),
+    )
 }
 
 fn card_glass() -> Color32 {
-    Color32::from_rgba_unmultiplied(12, 29, 45, 199)
+    palette::themed(
+        Color32::from_rgba_unmultiplied(12, 29, 45, 199),
+        palette::glass(),
+    )
 }
 
 pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -> egui::Response {
@@ -45,7 +52,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
                 return;
             }
             ui.set_width(width);
-            ui.visuals_mut().override_text_color = Some(TEXT);
+            ui.visuals_mut().override_text_color = Some(primary());
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 5.0);
             // A short window can scroll the complete overlay as well as each report.
             egui::ScrollArea::vertical()
@@ -60,7 +67,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
                                 RichText::new("SIGNOFF READY / HARDEN COMPLETE")
                                     .strong()
                                     .size(25.0)
-                                    .color(TEXT),
+                                    .color(primary()),
                             )
                             .wrap(),
                         );
@@ -72,7 +79,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
                                 value(&summary.design.pdk)
                             ),
                             16.0,
-                            LABEL,
+                            secondary(),
                         );
                     });
                     ui.add_space(14.0);
@@ -90,7 +97,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
                                     card_width,
                                     height,
                                     ("01 / DESIGN", reveal_progress(elapsed, 0)),
-                                    TEAL,
+                                    teal(),
                                     |ui| {
                                         hero(
                                             ui,
@@ -105,7 +112,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
                                                 value(&summary.design.pdk)
                                             ),
                                             16.0,
-                                            LABEL,
+                                            secondary(),
                                         );
                                     },
                                     |ui| content::design(ui, summary),
@@ -115,7 +122,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
                                     card_width,
                                     height,
                                     ("02 / QOR", reveal_progress(elapsed, 1)),
-                                    AMBER,
+                                    amber(),
                                     |ui| {
                                         hero(
                                             ui,
@@ -125,7 +132,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
                                             ),
                                             &summary.qor.scalar_status,
                                         );
-                                        text(ui, "Quality & diagnostics", 16.0, LABEL);
+                                        text(ui, "Quality & diagnostics", 16.0, secondary());
                                     },
                                     |ui| content::qor(ui, summary),
                                 );
@@ -134,7 +141,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
                                     card_width,
                                     height,
                                     ("03 / CHECKLIST", reveal_progress(elapsed, 2)),
-                                    AMBER,
+                                    amber(),
                                     |ui| {
                                         hero(
                                             ui,
@@ -153,7 +160,7 @@ pub fn show(ctx: &egui::Context, summary: &SignoffSummary, bounds: egui::Rect) -
                                                 )
                                             ),
                                         );
-                                        text(ui, "Signoff coverage & evidence", 16.0, LABEL);
+                                        text(ui, "Signoff coverage & evidence", 16.0, secondary());
                                     },
                                     |ui| content::checklist(ui, summary),
                                 );
@@ -193,7 +200,7 @@ fn hero(ui: &mut egui::Ui, title: &str, status: &str) {
         ui.add(
             egui::Label::new(RichText::new(value(title)).size(28.0).color(
                 if title.eq_ignore_ascii_case("attention") {
-                    AMBER
+                    amber()
                 } else {
                     color(status)
                 },
@@ -207,7 +214,7 @@ fn hero(ui: &mut egui::Ui, title: &str, status: &str) {
         ui.add(
             egui::Label::new(RichText::new(value(title)).size(30.0).strong().color(
                 if title.eq_ignore_ascii_case("attention") {
-                    AMBER
+                    amber()
                 } else {
                     color(status)
                 },
@@ -229,7 +236,7 @@ fn card(
     let glass = card_glass();
     let frame = egui::Frame::NONE
         .fill(glass)
-        .stroke(Stroke::new(1.0, Color32::from_rgb(75, 116, 137)))
+        .stroke(Stroke::new(1.0, palette::report_border()))
         .corner_radius(12)
         .inner_margin(18);
     let margins = frame.total_margin().sum();
@@ -272,7 +279,7 @@ fn card(
                     let end = report.inner_rect.bottom();
                     let fade_end = end - 8.0;
                     let mut fade = egui::Mesh::default();
-                    let shade = Color32::from_rgb(12, 29, 45);
+                    let shade = palette::report_surface();
                     let bounds = report.inner_rect;
                     for (y, color) in [
                         (end - 24.0, Color32::TRANSPARENT),
@@ -289,7 +296,7 @@ fn card(
                     ui.painter().add(egui::Shape::mesh(fade));
                 }
                 ui.add_space(5.0);
-                text(ui, "Scroll for full report details", 13.0, LABEL);
+                text(ui, "Scroll for full report details", 13.0, secondary());
             });
         });
         if progress > 0.0 && progress < 1.0 {

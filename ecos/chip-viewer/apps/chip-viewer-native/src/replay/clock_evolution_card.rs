@@ -31,7 +31,7 @@ impl ReplayApp {
                     let ready = preview != ClockCompareView::PostRoute || self.clock_load.is_none();
                     if ui
                         .add_enabled_ui(ready, |ui| {
-                            pill(ui, stage.label, stage.kind.color(), choice == preview)
+                            pill(ui, stage.label, stage.kind.card_color(), choice == preview)
                         })
                         .inner
                         .clicked()
@@ -102,7 +102,7 @@ fn metrics(ui: &mut Ui, stages: &[ClockStageSummary]) -> Rect {
                             RichText::new(stage.label)
                                 .size(10.0)
                                 .strong()
-                                .color(stage.kind.color()),
+                                .color(stage.kind.card_color()),
                         )
                         .wrap_mode(egui::TextWrapMode::Extend),
                     )
@@ -195,13 +195,13 @@ impl Histogram {
                     painter.rect_filled(
                         Rect::from_min_max(pos2(left, top), pos2(left + step, chart.bottom())),
                         0.0,
-                        kind.color().gamma_multiply(0.18),
+                        kind.card_color().gamma_multiply(0.18),
                     );
                 }
                 path.extend([pos2(left, top), pos2(left + step, top)]);
             }
             path.push(chart.right_bottom());
-            painter.add(Shape::line(path, Stroke::new(1.5, kind.color())));
+            painter.add(Shape::line(path, Stroke::new(1.5, kind.card_color())));
         }
         let axis_label = |value: f64, x, align| {
             painter.text(
@@ -223,8 +223,12 @@ impl Histogram {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let (swatch, _) = ui.allocate_exact_size(vec2(9.0, 2.0), Sense::hover());
-                    ui.painter().rect_filled(swatch, 1.0, kind.color());
-                    ui.label(RichText::new(kind.label()).size(10.0).color(kind.color()));
+                    ui.painter().rect_filled(swatch, 1.0, kind.card_color());
+                    ui.label(
+                        RichText::new(kind.label())
+                            .size(10.0)
+                            .color(kind.card_color()),
+                    );
                 });
             }
         });

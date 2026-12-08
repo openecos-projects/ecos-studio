@@ -185,7 +185,7 @@ impl ReplayApp {
         ui.add_space(5.0);
         heading(ui, "PROCESS OBSERVATIONS");
         if self.pending.is_some() {
-            ui.weak("Preparing recorded view…");
+            muted_label(ui, "Preparing recorded view…");
             return;
         }
         if let Some(record) = &self.recording {
@@ -304,7 +304,7 @@ impl ReplayApp {
             self.metric_card(ui, label, stage, metric);
         }
         if !current && !cumulative {
-            ui.weak("Awaiting recorded stage results");
+            muted_label(ui, "Awaiting recorded stage results");
         }
     }
 
@@ -379,7 +379,7 @@ impl ReplayApp {
         self.final_score(ui);
         let Some(data) = &self.dashboard else {
             ui.spinner();
-            ui.weak("Loading recorded results…");
+            muted_label(ui, "Loading recorded results…");
             return;
         };
         let complete = self.stage_complete();
@@ -399,7 +399,7 @@ impl ReplayApp {
             ui.colored_label(amber(), "Results changed. Reopen Replay.");
         }
         if total == 0 {
-            ui.weak("No checklist items recorded");
+            muted_label(ui, "No checklist items recorded");
         } else {
             ui.add(
                 egui::ProgressBar::new(passed as f32 / total as f32)
@@ -432,13 +432,16 @@ impl ReplayApp {
             .default_open(true)
             .show(ui, |ui| {
                 if !ready {
-                    ui.weak(if data.stale {
-                        "Result no longer current"
-                    } else if complete || group.step != Some(self.step) {
-                        "Result unavailable"
-                    } else {
-                        "Awaiting completion"
-                    });
+                    muted_label(
+                        ui,
+                        if data.stale {
+                            "Result no longer current"
+                        } else if complete || group.step != Some(self.step) {
+                            "Result unavailable"
+                        } else {
+                            "Awaiting completion"
+                        },
+                    );
                 }
                 for item in &group.items {
                     let mark = CheckMark::for_item(item, ready);
@@ -467,7 +470,7 @@ impl ReplayApp {
                     format!(" (stages {first}–{last})")
                 }
             });
-            ui.weak(format!("{upcoming} upcoming signoff gates{stages}"));
+            muted_label(ui, format!("{upcoming} upcoming signoff gates{stages}"));
         }
         if !data.errors.is_empty() {
             ui.collapsing("Unavailable reports", |ui| {
