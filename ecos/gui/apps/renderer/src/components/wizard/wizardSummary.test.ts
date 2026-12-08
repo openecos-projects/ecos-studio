@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  buildWizardSummary,
-  wizardCanProceed,
-  workspaceSpecsReady,
-} from './wizardSummary'
+import { buildWizardSummary, wizardCanProceed, workspaceSpecIssue } from './wizardSummary'
 
 describe('wizard validation and summary', () => {
   it('gates progression on each completed stage and requires runnable steps to create', () => {
@@ -33,19 +29,29 @@ describe('wizard validation and summary', () => {
       dieAreaMode: 'utilization_margin' as const,
       mpcDieAreaError: false,
     }
-    expect(workspaceSpecsReady(fields, options)).toBe(true)
-    expect(workspaceSpecsReady(fields, { ...options, topModuleReady: false })).toBe(false)
-    expect(workspaceSpecsReady(fields, { ...options, staParallelCornerLimit: 1 })).toBe(
-      false,
+    expect(workspaceSpecIssue(fields, options)).toBeNull()
+    expect(workspaceSpecIssue(fields, { ...options, topModuleReady: false })).toBe(
+      'selectModule',
     )
-    expect(workspaceSpecsReady({ ...fields, target_density: NaN }, options)).toBe(false)
-    expect(workspaceSpecsReady({ ...fields, margin: -1 }, options)).toBe(false)
+    expect(workspaceSpecIssue(fields, { ...options, staParallelCornerLimit: 1 })).toBe(
+      'invalidParallelCorners',
+    )
+    for (const [field, value, issue] of [
+      ['design', '', 'enterDesignName'],
+      ['clock', '', 'enterClockPort'],
+      ['frequency_max', 0, 'positiveFrequency'],
+      ['max_fanout', 201, 'invalidWizardFanout'],
+      ['margin', -1, 'invalidMargin'],
+      ['target_density', NaN, 'invalidTargetDensity'],
+    ] as const) {
+      expect(workspaceSpecIssue({ ...fields, [field]: value }, options)).toBe(issue)
+    }
     expect(
-      workspaceSpecsReady(
+      workspaceSpecIssue(
         { ...fields, die_width: 100, die_height: 200 },
         { ...options, dieAreaMode: 'width_height', mpcDieAreaError: true },
       ),
-    ).toBe(false)
+    ).toBe('invalidMpcArea')
   })
 
   it('summarizes the selected RTL, filelist, or netlist with its flow range', () => {

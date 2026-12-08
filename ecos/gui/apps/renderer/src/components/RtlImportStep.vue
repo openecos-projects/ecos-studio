@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { droppedFilePaths } from '@/utils/droppedFilePaths'
 import { getDesktopApi } from '@/platform/desktop'
 import { isHdlFilePath, type PickedRtlSources } from '@ecos-studio/shared'
 import DesignFileTransfer from './DesignFileTransfer.vue'
@@ -201,10 +202,13 @@ function handleFileDrop(event: DragEvent) {
   const files = event.dataTransfer?.files
   if (!files) return
 
-  const paths = Array.from(files)
-    .map((file) => (file as File & { path?: string }).path ?? file.name)
-    .filter((path): path is string => Boolean(path))
-    .filter((path) => isHdlFilePath(path))
+  const resolved = droppedFilePaths(files)
+  if (!resolved) {
+    manualFilePickError.value =
+      'Could not resolve the dropped file path. Use Browse to select RTL files.'
+    return
+  }
+  const paths = resolved.filter(isHdlFilePath)
 
   if (paths.length === 0) {
     manualFilePickError.value =

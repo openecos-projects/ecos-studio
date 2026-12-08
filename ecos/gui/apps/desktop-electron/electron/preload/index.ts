@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
@@ -85,6 +85,7 @@ function subscribeToDesktopEvent(
 }
 
 const desktopApi: DesktopApi = {
+  getPathForFile: (file) => webUtils.getPathForFile(file),
   app: {
     getVersions: () => invokeDesktop(desktopApiIpcChannels.appGetVersions),
     getEnvironmentDoctor: () =>

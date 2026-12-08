@@ -334,6 +334,7 @@ import type { StudioMetaApi } from './studioMeta.ts'
 export type { StudioMetaApi } from './studioMeta.ts'
 
 export interface DesktopApi {
+  getPathForFile?(file: File): string
   studioMeta?: StudioMetaApi
   studioStorage?: StudioStorageApi
   studioSources?: StudioSourcesApi

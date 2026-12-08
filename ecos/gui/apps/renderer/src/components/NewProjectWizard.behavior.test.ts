@@ -252,6 +252,28 @@ describe('NewProjectWizard behavior', () => {
     await flushPromises()
   }
 
+  it('inherits the project design name and preserves a design edit when the workspace is renamed', async () => {
+    const wrapper = mountNewWorkspace({
+      parameters: {},
+      project_context: {
+        mode: 'select',
+        project_root: '/projects/gcd',
+        project_name: 'chip',
+        project_json_path: '/projects/gcd/project.json',
+      },
+    })
+    const wizard = wrapper.vm as unknown as {
+      workspaceName: string
+      config: { parameters: { design: string } }
+    }
+    expect(wizard.config.parameters.design).toBe('chip')
+    wizard.config.parameters.design = 'custom_chip'
+    wizard.workspaceName = 'ws_0002'
+    await flushPromises()
+    expect(wizard.config.parameters.design).toBe('custom_chip')
+    wrapper.unmount()
+  })
+
   const templateRoot = '/projects/my-starter'
   const templateRtl = `${templateRoot}/rtl/gcd.v`
   const templateSdc = `${templateRoot}/constraints/design.sdc`
@@ -474,9 +496,9 @@ describe('NewProjectWizard behavior', () => {
     await continueWizard(wrapper)
     expect(panel.attributes('data-current-step')).toBe('2')
 
-    wizardMocks.pickFiles.mockResolvedValueOnce(['/inputs/start.def'])
-    await wizardControl(wrapper, 'Import DEF').trigger('click')
-    await flushPromises()
+    const next = wrapper.get('[data-testid="workspace-wizard-continue"]')
+    expect(next.attributes('title')).toBe('Select the post-synthesis Verilog netlist.')
+    expect(wrapper.text()).toContain(next.attributes('title'))
     await wizardControl(wrapper, 'Verilog').trigger('click')
     wizardMocks.discoverHdlModules.mockResolvedValueOnce({
       candidates: [],
@@ -485,6 +507,11 @@ describe('NewProjectWizard behavior', () => {
     })
     wizardMocks.pickFiles.mockResolvedValueOnce(['/inputs/netlist.v'])
     await wizardControl(wrapper, 'Import Verilog').trigger('click')
+    await flushPromises()
+    expect(next.attributes('title')).toBe('Select the input DEF file.')
+    await wizardControl(wrapper, 'DEF').trigger('click')
+    wizardMocks.pickFiles.mockResolvedValueOnce(['/inputs/start.def'])
+    await wizardControl(wrapper, 'Import DEF').trigger('click')
     await flushPromises()
     await continueWizard(wrapper)
     expect(panel.attributes('data-current-step')).toBe('3')
@@ -3684,6 +3711,7 @@ describe('workspace wizard project type routing', () => {
     const initialConfig: WorkspaceWizardInitialConfig = {
       directory: `${projectRoot}/ws_0003`,
       lockWorkspaceDirectory: true,
+      replaceExistingWorkspace: true,
       parameters: {
         design: 'simple_cpu',
         description: 'Existing workspace settings',
@@ -3719,6 +3747,13 @@ describe('workspace wizard project type routing', () => {
     expect(wrapper.get('textarea').element.value).toBe('Existing workspace settings')
     expect(initialConfig.parameters?.clock).toBe('sys_clk')
     expect(initialConfig.parameters?.frequency_max).toBe(150)
+    expect(wrapper.get('#frontend-wizard-title').text()).toBe('Reconfigure Workspace')
+    const frontend = wrapper.getComponent(FrontendProjectWizard)
+    ;(frontend.vm as unknown as { currentStep: number }).currentStep = 3
+    await flushPromises()
+    expect(frontend.findAll('button').map((button) => button.text())).toContain(
+      'Save Changes',
+    )
     wrapper.unmount()
   })
 

@@ -14,7 +14,10 @@ import { CodexDependencyService } from '../services/agent/codexDependencyService
 import { ModelProfileService } from '../services/agent/modelProfileService'
 import { AppInfoService } from '../services/appInfoService'
 import { EccCliCommandError, EccCliProcess } from '../services/eccCli/cliProcess'
-import { verifyIcs55PdkRoot } from '../services/eccCli/verifyPdkRoot'
+import {
+  createCachedPdkVerifier,
+  verifyIcs55PdkRoot,
+} from '../services/eccCli/verifyPdkRoot'
 import {
   EnvironmentDoctorService,
   environmentDoctorLimits,
@@ -203,7 +206,17 @@ function getDesktopServices() {
   const runtimeInUse = () =>
     eccRuntimeService?.isRuntimeResourceInUse('tool:ecc') ?? false
   const resourceManagerService: ResourceManagerService = new ResourceManagerService({
-    verifyIcs55Root: (root) => verifyIcs55PdkRoot(eccCliProcess, root),
+    verifyIcs55Root: createCachedPdkVerifier(
+      () => resolveDurableEccExecutable(eccRuntimeOptions),
+      (root, command) =>
+        verifyIcs55PdkRoot(
+          new EccCliProcess({
+            resolveLaunch: () => ({ command }),
+            envProvider: () => runtimeEnvProvider(),
+          }),
+          root,
+        ),
+    ),
     resourceInUse: (resourceId) =>
       eccRuntimeService?.isRuntimeResourceInUse(resourceId) ?? false,
   })

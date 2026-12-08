@@ -1,8 +1,43 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, realpath, stat, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { ManualPdkConfiguration } from '@ecos-studio/shared'
 import type { EccCliProcess } from './cliProcess'
+
+export function createCachedPdkVerifier(
+  executable: () => string | null,
+  verify: (root: string, command: string) => Promise<ManualPdkConfiguration>,
+) {
+  const cache = new Map<
+    string,
+    { signature: string; expires: number; result: Promise<ManualPdkConfiguration> }
+  >()
+  return async (root: string, refresh = false) => {
+    const command = executable()
+    if (!command) throw new Error('ECC PDK verification is unavailable')
+    const canonical = await realpath(root)
+    const stats = await stat(canonical)
+    const signature = JSON.stringify([
+      await realpath(command),
+      stats.dev,
+      stats.ino,
+      stats.ctimeMs,
+      stats.mtimeMs,
+    ])
+    const hit = cache.get(canonical)
+    if (!refresh && hit && hit.signature === signature && hit.expires > Date.now())
+      return structuredClone(await hit.result)
+    const result = verify(canonical, command)
+    if (cache.size >= 64) cache.delete(cache.keys().next().value!)
+    cache.set(canonical, { signature, expires: Date.now() + 30_000, result })
+    try {
+      return structuredClone(await result)
+    } catch (error) {
+      if (cache.get(canonical)?.result === result) cache.delete(canonical)
+      throw error
+    }
+  }
+}
 
 export async function verifyIcs55PdkRoot(
   cli: EccCliProcess,

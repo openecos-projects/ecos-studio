@@ -55,8 +55,7 @@ export function useWorkbenchOverview(
     drcCount: drc.value?.totalCount,
     overflow:
       drcRelated.value?.routeLaOverflow ??
-      flowInsights.value?.congestion.find(({ mapKind }) => mapKind === 'egr')
-        ?.hotspotCount,
+      flowInsights.value?.congestion.find(({ mapKind }) => mapKind === 'egr')?.total,
     utilization: configuration.value?.coreUtilization,
     dieArea: configuration.value?.dieArea,
     maxDieArea: configuration.value?.mpcConstraints?.maximumArea,

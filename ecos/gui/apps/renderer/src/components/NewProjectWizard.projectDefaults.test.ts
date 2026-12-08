@@ -94,6 +94,7 @@ async function createProjectWithWorkspace(mode: 'rtl' | 'filelist') {
       base_design: {
         top_module: 'top',
         clock: 'clk',
+        parameters: { utilization: 0.47, margin: 6 },
         rtl_list: mode === 'rtl' ? ['rtl/top.v', 'rtl/helper.v'] : ['rtl/sources.f'],
       },
       objectives: {},
@@ -197,6 +198,7 @@ describe('new workspace from persisted project design defaults', () => {
         await flushPromises()
         await wizard.refreshTopModuleDiscovery()
 
+        expect(wizard.config.parameters).toMatchObject({ utilization: 0.47, margin: 6 })
         expect(wizard.config.parameters.top_module).toBe('top')
         expect(wizard.topModuleDiscovery).toMatchObject({
           status: 'complete',

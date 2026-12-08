@@ -1669,22 +1669,12 @@
                 {{ t('back') }}
               </button>
               <p
-                v-if="currentStep === 2 && !pdkReady && pdkBlockedReason"
+                v-if="currentStep === 2 && stepTwoBlockedReason"
                 class="text-xs leading-5 text-(--error-color)"
                 role="status"
               >
                 <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
-                {{ pdkBlockedReason }}
-              </p>
-              <p
-                v-else-if="
-                  currentStep === 2 && topModuleReturnToDesignFiles && startsFromSynthesis
-                "
-                class="text-xs leading-5 text-(--error-color)"
-                role="status"
-              >
-                <i class="ri-error-warning-line mr-1" aria-hidden="true"></i>
-                {{ topModuleFieldMessage }}
+                {{ stepTwoBlockedReason }}
               </p>
             </div>
 
@@ -1720,7 +1710,9 @@
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-2 rounded-md bg-(--accent-action) px-5 py-2.5 text-sm font-semibold text-(--accent-text) hover:bg-(--accent-action-hover) disabled:cursor-not-allowed disabled:opacity-45"
                 :disabled="!canProceed"
-                :title="currentStep === 2 && !canProceed ? pdkBlockedReason : undefined"
+                :title="
+                  currentStep === 2 && !canProceed ? stepTwoBlockedReason : undefined
+                "
                 data-testid="workspace-wizard-continue"
                 @click="nextStep"
               >
@@ -1788,7 +1780,7 @@ import {
 import {
   buildWizardSummary,
   wizardCanProceed,
-  workspaceSpecsReady,
+  workspaceSpecIssue,
 } from './wizard/wizardSummary'
 import type { Project, WorkspaceConfig } from '../types'
 import { usePdkManager } from '../composables/usePdkManager'
@@ -2052,7 +2044,11 @@ const canScaffoldTemplate = computed(
     !mpcDesignProject.value,
 )
 const designNameTouched = ref(
-  String(props.initialConfig?.parameters?.design ?? '').trim() !== '',
+  String(
+    props.initialConfig?.parameters?.design ??
+      props.initialConfig?.source_config?.parameters?.design ??
+      '',
+  ).trim() !== '',
 )
 
 function wizardFlowId(): string {
@@ -2395,7 +2391,7 @@ function createInitialConfig(
       initialConfig?.pdk_installation_id ?? source_config?.pdk_installation_id ?? '',
     pdk_requirement: initialConfig?.pdk_requirement ?? source_config?.pdk_requirement,
     parameters: normalizeInitialParameters({
-      design: '',
+      design: projectContext.value.project_name,
       description: '',
       top_module: '',
       clock: commonClockNames[0],
@@ -2463,7 +2459,9 @@ function createInitialProjectContext(
   const projectRoot = initialProjectRoot(initialConfig)
   return {
     mode: initialConfig?.mpc && !projectRoot ? 'create' : 'select',
-    project_name: projectRoot ? getFileName(projectRoot) : '',
+    project_name:
+      initialConfig?.project_context?.project_name ||
+      (projectRoot ? getFileName(projectRoot) : ''),
     project_root: projectRoot,
     project_json_path: projectRoot ? joinPath(projectRoot, 'project.json') : '',
     project_id: initialConfig?.project_context?.project_id,
@@ -2529,8 +2527,8 @@ const SYSTEM_PARAMETER_DEFAULTS: Record<string, number> = {
   sta_max_parallel_corners: 1,
   die_width: 100,
   die_height: 100,
-  utilization: 0.6,
-  margin: 0,
+  utilization: 0.3,
+  margin: 2,
 }
 
 function initialDesignInputType(startStep: FlowStepName): DesignInputKey {
@@ -3138,12 +3136,13 @@ watch(managedWorkspaceRoot, syncManagedWorkspaceDirectory, { immediate: true })
 
 watch(projectParentPath, syncNewProjectRoot)
 
-watch(workspaceName, (nextName) => {
-  if (!designNameTouched.value) {
-    config.value.parameters.design = nextName
-  }
-  syncWorkspaceConfig()
-})
+watch(
+  () => projectContext.value.project_name,
+  (name) => {
+    if (!designNameTouched.value) config.value.parameters.design = name
+  },
+)
+watch(workspaceName, syncWorkspaceConfig)
 
 // The ECC-discovered step list arrives asynchronously; keep the selected
 // boundaries inside whichever list is currently active.
@@ -4444,9 +4443,8 @@ function updatePdkResourceSelection(files: string[]) {
   pdkSelections.value[activePdkWizardStep.value] = uniquePaths(files)
 }
 
-function specReady() {
-  if (projectManifestError.value || isLoadingProjectManifest.value) return false
-  return workspaceSpecsReady(config.value.parameters, {
+const specIssue = computed(() =>
+  workspaceSpecIssue(config.value.parameters, {
     topModuleReady:
       !startsFromSynthesis.value ||
       canSubmitTopModule(
@@ -4457,8 +4455,48 @@ function specReady() {
     staParallelCornerLimit: staParallelCornerLimit.value,
     dieAreaMode: dieAreaMode.value,
     mpcDieAreaError: Boolean(mpcDieAreaValidation.value.error),
-  })
+  }),
+)
+
+function specReady() {
+  return (
+    !projectManifestError.value && !isLoadingProjectManifest.value && !specIssue.value
+  )
 }
+
+const stepTwoBlockedReason = computed(() => {
+  if (canProceed.value) return ''
+  if (pdkBlockedReason.value) return pdkBlockedReason.value
+  if (projectManifestError.value || mpcTemplateRestoreError.value)
+    return projectManifestError.value || mpcTemplateRestoreError.value
+  if (isLoadingProjectManifest.value) return t('readingProjectManifest')
+  if (!designFilesReady()) {
+    if (startsFromSynthesis.value) return t('rtlSelectionRequired')
+    return !config.value.origin_verilog.trim()
+      ? t('selectOriginVerilog')
+      : t('selectOriginDef')
+  }
+  if (specIssue.value === 'selectModule' && topModuleFieldMessage.value)
+    return topModuleFieldMessage.value
+  if (specIssue.value === 'invalidMpcArea' && mpcDieAreaValidation.value.error)
+    return mpcDieAreaValidation.value.error
+  if (specIssue.value) return t(specIssue.value)
+  if (templateBusy.value || mpcTemplatePending.value) return t('loadingMpcTemplate')
+  if (!standaloneWorkspace.value) {
+    if (selectedProjectIsFrontend.value) return t('selectBackendProject')
+    if (
+      !projectContext.value.project_root.trim() ||
+      !projectContext.value.project_name.trim()
+    )
+      return t('selectWizardProject')
+    if (projectNameError.value) return projectNameError.value
+  }
+  return (
+    workspaceNameError.value ||
+    workspaceLocationError.value ||
+    t('enterWorkspaceLocation')
+  )
+})
 
 function syncWorkspaceConfig() {
   config.value.directory = workspaceLocation.value

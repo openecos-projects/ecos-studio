@@ -157,7 +157,7 @@
                 </div>
                 <button
                   type="button"
-                  class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-(--text-secondary) opacity-0 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500"
+                  class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-(--text-secondary) opacity-0 group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100"
                   title="Remove from workspace"
                   @click="removeWorkspaceFile(file)"
                 >
@@ -239,6 +239,7 @@ import {
   type PickedRtlSources,
   type WorkspaceDesignFileEntry,
 } from '@ecos-studio/shared'
+import { droppedFilePaths } from '@/utils/droppedFilePaths'
 import { getDesktopApi } from '@/platform/desktop'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { resetFlowApi } from '@/api/flow'
@@ -331,6 +332,7 @@ watch(
       void loadWorkspaceFiles()
     }
   },
+  { immediate: true },
 )
 
 function closeBrowseMenu() {
@@ -383,7 +385,7 @@ async function browseRtlFiles() {
   let picked: PickedRtlSources | null = null
   try {
     picked = await getDesktopApi().dialog.pickRtlSources({
-      multiple: false,
+      multiple: true,
       title: 'Add RTL Design Files',
     })
   } catch (error) {
@@ -461,10 +463,13 @@ function handleFileDrop(event: DragEvent) {
     return
   }
 
-  const paths = Array.from(files)
-    .map((file) => (file as File & { path?: string }).path ?? file.name)
-    .filter((path): path is string => Boolean(path))
-    .filter((path) => isHdlFilePath(path))
+  const resolved = droppedFilePaths(files)
+  if (!resolved) {
+    manualFilePickError.value =
+      'Could not resolve the dropped file path. Use Browse to select RTL files.'
+    return
+  }
+  const paths = resolved.filter(isHdlFilePath)
 
   if (paths.length === 0) {
     manualFilePickError.value =

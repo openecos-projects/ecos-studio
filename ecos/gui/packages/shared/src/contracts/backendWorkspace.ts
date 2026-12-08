@@ -215,9 +215,9 @@ export interface WorkspaceCongestionStatistic {
   stepId: string
   mapKind: 'egr' | 'rudy' | 'lut_rudy' | 'density'
   direction: 'horizontal' | 'vertical' | 'union' | ''
-  max: number
-  total: number
-  hotspotCount: number
+  max: number | null
+  total: number | null
+  hotspotCount: number | null
 }
 
 export interface WorkspaceStaCornerSummary {
