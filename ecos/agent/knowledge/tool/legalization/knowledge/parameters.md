@@ -127,27 +127,27 @@
 <a id="parameter.legalization.buffering_candidate_drive_strength_table"></a>
 ## parameter.legalization.buffering_candidate_drive_strength_table
 
-**Meaning:** The external four-buffer drive-strength table.
+**Meaning:** The external four-buffer drive-strength table for candidate buffering.
 
-**Role:** It names the buffer masters consumed by typed discrete candidate buffering and is required when `buffering_candidate_drive_type_mode` is `four_strength_table`.
+**Role:** It supplies the drive-strength mapping used by typed discrete candidate buffering.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.buffering_candidate_drive_type_mode"></a>
 ## parameter.legalization.buffering_candidate_drive_type_mode
 
-**Meaning:** The candidate-buffering buffer-type selection.
+**Meaning:** The candidate discrete buffer type selection mode.
 
-**Role:** It selects a single fixed buffer master or a typed four-strength drive table for discrete candidate buffering.
+**Role:** It selects between a single fixed buffer type (`single_fixed`) and a four-strength table (`four_strength_table`).
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.buffering_candidate_strategy"></a>
 ## parameter.legalization.buffering_candidate_strategy
 
-**Meaning:** The candidate-buffering update strategy.
+**Meaning:** The candidate buffering action selector used by joint placement.
 
-**Role:** It selects the continuous candidate lane or the discrete net-gradient candidate lane; the discrete lane requires `buffering_mode=candidate`.
+**Role:** It selects between `continuous` relaxation and `discrete_net_gradient` updates.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -424,36 +424,36 @@
 <a id="parameter.legalization.diff_buffering_rounds"></a>
 ## parameter.legalization.diff_buffering_rounds
 
-**Meaning:** The standalone diff-buffering step count.
+**Meaning:** The number of standalone differential-buffering rounds.
 
-**Role:** It bounds the continuous buffering phase of the diff buffering flow to an integer number of steps in [1, 1000].
+**Role:** It configures the buffering step count executed by the standalone diff-buffering profile.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.diff_buffering_selection_fraction"></a>
 ## parameter.legalization.diff_buffering_selection_fraction
 
-**Meaning:** The diff-buffering candidate selection fraction.
+**Meaning:** The fraction of eligible buffering candidates selected per standalone diff-buffering round.
 
-**Role:** It sets the fraction of eligible nets buffered in each discrete buffering batch; the value must lie in (0, 1].
+**Role:** It controls how sparsely candidates are sampled during standalone differential buffering.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.diff_optimization_flows"></a>
 ## parameter.legalization.diff_optimization_flows
 
-**Meaning:** The ordered diff-optimization flow list.
+**Meaning:** The ordered phase schedule for the diff_opt discrete optimization flow.
 
-**Role:** Each entry names an action, its step count, and its WNS, TNS, slew, and capacitance coefficients; an unset value selects the mode defaults.
+**Role:** It defines alternating sizing (`sz`) and buffering (`bf`) stages with per-phase round counts and timing coefficients.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.diff_optimization_mode"></a>
 ## parameter.legalization.diff_optimization_mode
 
-**Meaning:** The diff-optimization flow mode.
+**Meaning:** The diff_opt discrete phase mode.
 
-**Role:** It selects the sizing, buffering, or joint lane and restricts which actions the ordered flow list may contain.
+**Role:** It selects `sizing`, `buffering`, or `joint` discrete optimization while keeping standalone `diff_sizing` separate.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -505,27 +505,27 @@
 <a id="parameter.legalization.diff_sizing_optimization_flows"></a>
 ## parameter.legalization.diff_sizing_optimization_flows
 
-**Meaning:** The ordered standalone sizing-phase list.
+**Meaning:** The ordered phase schedule for standalone diff_sizing.
 
-**Role:** Each entry names an action, its round count, its timing coefficients, and its selection percentage in (0, 100]; null selects a single quad phase.
+**Role:** When set, it overrides the default standalone diff-sizing stages with explicit action, round count, timing weight, and selection-percent tuples.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.diff_sizing_terminal_gr_sta_enabled"></a>
 ## parameter.legalization.diff_sizing_terminal_gr_sta_enabled
 
-**Meaning:** The terminal global-route STA switch for standalone sizing.
+**Meaning:** The post-diff-sizing terminal GR and STA switch.
 
-**Role:** It must normalize to 0 or 1; when enabled the sizing phase judges its terminal state with global-route parasitics instead of placement-only timing.
+**Role:** When enabled, it re-reads the final DEF after diff_sizing to run terminal global routing with RRR and STA.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.diff_sizing_timing_rc_mode"></a>
 ## parameter.legalization.diff_sizing_timing_rc_mode
 
-**Meaning:** The standalone-sizing timing RC source.
+**Meaning:** The standalone diff_sizing timing RC source.
 
-**Role:** It selects placement parasitics or the frozen global-route snapshot as the RC basis for terminal timing checks.
+**Role:** It selects placement parasitics (`placement`) or the frozen global-routing snapshot (`gr`).
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -811,18 +811,18 @@
 <a id="parameter.legalization.inflation_density_weight_scale"></a>
 ## parameter.legalization.inflation_density_weight_scale
 
-**Meaning:** The post-inflation density-weight restart scale.
+**Meaning:** The positive scale for the post-inflation density-weight restart ratio.
 
-**Role:** It scales the Xplace-style gradient-ratio density-weight restart; 1.0 uses the normalized gradient ratio directly and 0.1 reproduces the historical DreamPlace post-restart factor.
+**Role:** It scales the normalized gradient ratio when reinitializing density weight after routability inflation.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.inflation_filler_consumption_mode"></a>
 ## parameter.legalization.inflation_filler_consumption_mode
 
-**Meaning:** The routability-inflation filler consumption mode.
+**Meaning:** The filler-consumption policy during routability inflation.
 
-**Role:** It selects whether inflation subtracts its area from filler first, shrinks filler and non-filler whitespace proportionally, or only raises the target-density limit.
+**Role:** It selects `filler_first`, `proportional`, or `capacity_only` to decide how inflated cell area is offset against filler and target density.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -856,54 +856,54 @@
 <a id="parameter.legalization.joint_alternating_buffer_commit_policy"></a>
 ## parameter.legalization.joint_alternating_buffer_commit_policy
 
-**Meaning:** The alternating-profile physical buffer commit policy.
+**Meaning:** The physical buffer commit policy for the discrete alternating sizing and buffering profile.
 
-**Role:** It controls when buffered netlist changes are written back to the physical design during alternating rounds.
+**Role:** It controls when buffered net changes are committed to physical geometry (`final_only`).
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.joint_alternating_buffering_rounds"></a>
 ## parameter.legalization.joint_alternating_buffering_rounds
 
-**Meaning:** The candidate buffering rounds per alternating block.
+**Meaning:** The number of candidate buffering rounds after each alternating sizing block.
 
-**Role:** It sets how many candidate buffering rounds run after each sizing block.
+**Role:** It bounds buffering work per outer round in the discrete alternating profile.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.joint_alternating_buffering_selection_fraction"></a>
 ## parameter.legalization.joint_alternating_buffering_selection_fraction
 
-**Meaning:** The alternating-buffering candidate selection fraction.
+**Meaning:** The fraction of eligible nets selected per alternating candidate buffering round.
 
-**Role:** It sets the fraction of eligible nets selected by each candidate buffering round.
+**Role:** It controls candidate sparsity inside each buffering pass of the alternating profile.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.joint_alternating_outer_rounds"></a>
 ## parameter.legalization.joint_alternating_outer_rounds
 
-**Meaning:** The outer round count of the discrete alternating profile.
+**Meaning:** The outer iteration count for the discrete alternating sizing and buffering profile.
 
-**Role:** It bounds how many times the alternating controller repeats its sizing and buffering blocks.
+**Role:** It sets how many sizing-and-buffering cycles execute in one alternating optimization run.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.joint_alternating_sizing_rounds"></a>
 ## parameter.legalization.joint_alternating_sizing_rounds
 
-**Meaning:** The discrete sizing rounds per alternating block.
+**Meaning:** The number of discrete sizing rounds before each alternating candidate buffering round.
 
-**Role:** It sets how many sizing rounds run before each candidate buffering round.
+**Role:** It bounds sizing refinement per outer round in the alternating profile.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.joint_alternating_sizing_shared_budget_percent"></a>
 ## parameter.legalization.joint_alternating_sizing_shared_budget_percent
 
-**Meaning:** The shared sizing budget percentage of the alternating profile.
+**Meaning:** The shared sizing budget percentage for the alternating profile.
 
-**Role:** It scales the budget each sizing round may consume from the shared sizing allowance.
+**Role:** It caps the share of sizeable cells modified within each discrete sizing round.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -1027,9 +1027,9 @@
 <a id="parameter.legalization.l_shape_weight_max_multiplier"></a>
 ## parameter.legalization.l_shape_weight_max_multiplier
 
-**Meaning:** The adaptive L-shape weight cap multiplier.
+**Meaning:** The maximum adaptive L-shape weight multiplier.
 
-**Role:** It bounds the adaptive L-shape routability weight to a multiple of the first calibrated weight in each calibration epoch; 0 disables the relative cap.
+**Role:** It caps the adaptive L-shape weight relative to the first calibrated weight in each epoch; zero disables the relative cap.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -1558,18 +1558,18 @@
 <a id="parameter.legalization.timing_action_gradient_mode"></a>
 ## parameter.legalization.timing_action_gradient_mode
 
-**Meaning:** The discrete sizing gradient mode.
+**Meaning:** The discrete sizing gradient computation mode.
 
-**Role:** It selects the LUT-action gradient path for discrete sizing; the off value keeps the legacy path.
+**Role:** It selects the `lut_action` discrete gradient path or disables it (`off`) to use the legacy path.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
 <a id="parameter.legalization.timing_action_score_objective"></a>
 ## parameter.legalization.timing_action_score_objective
 
-**Meaning:** The LUT action-score objective.
+**Meaning:** The objective differentiated for local LUT action scoring in diff_sizing.
 
-**Role:** It selects the differentiated local action score: the full weighted loss, or a single TNS or WNS timing metric.
+**Role:** It selects the composite weighted loss (`loss`), `tns`, or `wns` for discrete action ranking.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -1612,9 +1612,9 @@
 <a id="parameter.legalization.timing_grad_balance_reset_on_restart"></a>
 ## parameter.legalization.timing_grad_balance_reset_on_restart
 
-**Meaning:** The timing-gradient balance restart switch.
+**Meaning:** The timing-gradient balance reset switch on GP restarts.
 
-**Role:** It controls whether the timing-gradient balance weight is reset and reinitialized after each inflation or global-placement restart; 0 preserves the current weight.
+**Role:** When enabled, it resets and reinitializes the timing-gradient balance weight after each inflation or global-placement restart.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -1630,9 +1630,9 @@
 <a id="parameter.legalization.timing_metric_scope"></a>
 ## parameter.legalization.timing_metric_scope
 
-**Meaning:** The max timing-check scope behind placement WNS and TNS.
+**Meaning:** The maximum-delay check scope used by placement WNS and TNS.
 
-**Role:** It selects setup checks only or setup plus recovery checks in the reported timing metrics.
+**Role:** It selects `setup_only` or `setup_plus_recovery` checks for placement timing evaluation.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -1774,9 +1774,9 @@
 <a id="parameter.legalization.timing_propagation_device"></a>
 ## parameter.legalization.timing_propagation_device
 
-**Meaning:** The timing-propagation device.
+**Meaning:** The execution device for timing propagation.
 
-**Role:** It selects the device running timing propagation: inherit the placement device or use an explicit CPU or CUDA device.
+**Role:** It inherits the placement device (`inherit`) or explicitly selects `cpu` or `cuda`.
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 
@@ -1792,9 +1792,9 @@
 <a id="parameter.legalization.timing_sizing_action"></a>
 ## parameter.legalization.timing_sizing_action
 
-**Meaning:** The sizing-window action family.
+**Meaning:** The action family for placement sizing windows and diff_opt sizing.
 
-**Role:** It selects up, down, or quad size and VT actions for placement sizing windows and diff-opt sizing; explicit diff-sizing phase masks take precedence.
+**Role:** It selects upsizing (`up`), downsizing (`down`), or combined size-and-VT moves (`quad`).
 
 **Source evidence:** **dreamplace.runner**, **dreamplace.module**, **ecc.runner**, **ecc.module**, **config.legalization**
 

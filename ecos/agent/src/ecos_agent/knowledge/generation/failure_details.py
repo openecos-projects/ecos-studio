@@ -96,7 +96,7 @@ FAILURE_DETAILS = {
 FAILURE_NATIVE_SOURCE_IDS = {
     "synthesis": ("yosys.runner", "yosys.script"),
     "floorplan": ("ecc.workspace", "ifp.interface", "ifp.io_placer", "ifp.macro_placer"),
-    "cts": ("icts.api", "icts.synthesis", "icts.topology", "icts.htree", "icts.router", "icts.optimization"),
+    "cts": ("ecc.cts_outputs", "icts.api", "icts.synthesis", "icts.clustering", "icts.root_closure", "icts.router", "icts.optimization"),
     "legalization": (
         "dreamplace.runner",
         "dreamplace.module",

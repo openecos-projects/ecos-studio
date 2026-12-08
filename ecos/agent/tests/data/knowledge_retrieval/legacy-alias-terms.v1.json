@@ -21,13 +21,14 @@
       "cts internal pipeline",
       "icts synthesis optimization instantiation evaluation"
     ],
-    "cts:algorithm.cts.htree_topology_search": [
-      "cts htree topology search",
-      "cts depth candidate search"
+    "cts:algorithm.cts.unified_clock_optimization": [
+      "cts clock optimizer",
+      "cts post synthesis skew balance area recovery"
     ],
-    "cts:algorithm.cts.rc_tree_sizing_optimization": [
-      "cts rc tree sizing optimization",
-      "cts post synthesis buffer sizing"
+    "cts:algorithm.cts.unified_cluster_synthesis": [
+      "cts clustering",
+      "cts root closure",
+      "cts unified cluster synthesis"
     ],
     "cts:artifact.cts.feature_db": [
       "cts feature database",
@@ -912,6 +913,27 @@
       "floorplan stage io_placer.file_path",
       "布局规划阶段 io_placer.file_path"
     ],
+    "floorplan:parameter.floorplan.io_placer_io_cell_auto_resize_enable": [
+      "floorplan io_placer.io_cell.auto_resize.enable",
+      "floor plan io_placer.io_cell.auto_resize.enable",
+      "floorplanning io_placer.io_cell.auto_resize.enable",
+      "floorplan stage io_placer.io_cell.auto_resize.enable",
+      "布局规划阶段 io_placer.io_cell.auto_resize.enable"
+    ],
+    "floorplan:parameter.floorplan.io_placer_io_cell_definition_file_path": [
+      "floorplan io_placer.io_cell.definition_file_path",
+      "floor plan io_placer.io_cell.definition_file_path",
+      "floorplanning io_placer.io_cell.definition_file_path",
+      "floorplan stage io_placer.io_cell.definition_file_path",
+      "布局规划阶段 io_placer.io_cell.definition_file_path"
+    ],
+    "floorplan:parameter.floorplan.io_placer_io_cell_power_target_group_spacing": [
+      "floorplan io_placer.io_cell.power.target_group_spacing",
+      "floor plan io_placer.io_cell.power.target_group_spacing",
+      "floorplanning io_placer.io_cell.power.target_group_spacing",
+      "floorplan stage io_placer.io_cell.power.target_group_spacing",
+      "布局规划阶段 io_placer.io_cell.power.target_group_spacing"
+    ],
     "floorplan:parameter.floorplan.io_placer_io_layer_list": [
       "floorplan io_placer.io_layer_list",
       "floor plan io_placer.io_layer_list",
@@ -947,13 +969,6 @@
       "floorplan stage macro_placer.macro_routing_halo",
       "布局规划阶段 macro_placer.macro_routing_halo"
     ],
-    "floorplan:parameter.floorplan.macro_placer_mode": [
-      "floorplan macro_placer.mode",
-      "floor plan macro_placer.mode",
-      "floorplanning macro_placer.mode",
-      "floorplan stage macro_placer.mode",
-      "布局规划阶段 macro_placer.mode"
-    ],
     "floorplan:parameter.floorplan.pdn_generator_connect_layers": [
       "floorplan pdn_generator.connect_layers",
       "floor plan pdn_generator.connect_layers",
@@ -961,12 +976,33 @@
       "floorplan stage pdn_generator.connect_layers",
       "布局规划阶段 pdn_generator.connect_layers"
     ],
+    "floorplan:parameter.floorplan.pdn_generator_core_ground_net": [
+      "floorplan pdn_generator.core_ground_net",
+      "floor plan pdn_generator.core_ground_net",
+      "floorplanning pdn_generator.core_ground_net",
+      "floorplan stage pdn_generator.core_ground_net",
+      "布局规划阶段 pdn_generator.core_ground_net"
+    ],
+    "floorplan:parameter.floorplan.pdn_generator_core_power_net": [
+      "floorplan pdn_generator.core_power_net",
+      "floor plan pdn_generator.core_power_net",
+      "floorplanning pdn_generator.core_power_net",
+      "floorplan stage pdn_generator.core_power_net",
+      "布局规划阶段 pdn_generator.core_power_net"
+    ],
     "floorplan:parameter.floorplan.pdn_generator_global_connect": [
       "floorplan pdn_generator.global_connect",
       "floor plan pdn_generator.global_connect",
       "floorplanning pdn_generator.global_connect",
       "floorplan stage pdn_generator.global_connect",
       "布局规划阶段 pdn_generator.global_connect"
+    ],
+    "floorplan:parameter.floorplan.pdn_generator_io_core_connect_enable": [
+      "floorplan pdn_generator.io_core_connect.enable",
+      "floor plan pdn_generator.io_core_connect.enable",
+      "floorplanning pdn_generator.io_core_connect.enable",
+      "floorplan stage pdn_generator.io_core_connect.enable",
+      "布局规划阶段 pdn_generator.io_core_connect.enable"
     ],
     "floorplan:parameter.floorplan.pdn_generator_rail": [
       "floorplan pdn_generator.rail",
@@ -1378,6 +1414,27 @@
       "legalization stage bndry_padding_y",
       "合法化阶段 bndry_padding_y"
     ],
+    "legalization:parameter.legalization.buffering_candidate_drive_strength_table": [
+      "legalization buffering_candidate_drive_strength_table",
+      "legalize buffering_candidate_drive_strength_table",
+      "placement legalization buffering_candidate_drive_strength_table",
+      "legalization stage buffering_candidate_drive_strength_table",
+      "合法化阶段 buffering_candidate_drive_strength_table"
+    ],
+    "legalization:parameter.legalization.buffering_candidate_drive_type_mode": [
+      "legalization buffering_candidate_drive_type_mode",
+      "legalize buffering_candidate_drive_type_mode",
+      "placement legalization buffering_candidate_drive_type_mode",
+      "legalization stage buffering_candidate_drive_type_mode",
+      "合法化阶段 buffering_candidate_drive_type_mode"
+    ],
+    "legalization:parameter.legalization.buffering_candidate_strategy": [
+      "legalization buffering_candidate_strategy",
+      "legalize buffering_candidate_strategy",
+      "placement legalization buffering_candidate_strategy",
+      "legalization stage buffering_candidate_strategy",
+      "合法化阶段 buffering_candidate_strategy"
+    ],
     "legalization:parameter.legalization.buffering_continuous_relaxed_optimization": [
       "legalization buffering_continuous_relaxed_optimization",
       "legalization stage buffering_continuous_relaxed_optimization",
@@ -1560,6 +1617,82 @@
       "legalization stage deterministic_flag",
       "合法化阶段 deterministic_flag"
     ],
+    "legalization:parameter.legalization.diff_buffering_coefficients_cap": [
+      "legalization diff_buffering_coefficients_cap",
+      "legalize diff_buffering_coefficients_cap",
+      "placement legalization diff_buffering_coefficients_cap",
+      "legalization stage diff_buffering_coefficients_cap",
+      "合法化阶段 diff_buffering_coefficients_cap",
+      "legalization diff_buffering_coefficients.cap",
+      "legalization stage diff_buffering_coefficients.cap",
+      "legalize diff_buffering_coefficients.cap",
+      "placement legalization diff_buffering_coefficients.cap",
+      "合法化阶段 diff_buffering_coefficients.cap"
+    ],
+    "legalization:parameter.legalization.diff_buffering_coefficients_slew": [
+      "legalization diff_buffering_coefficients_slew",
+      "legalize diff_buffering_coefficients_slew",
+      "placement legalization diff_buffering_coefficients_slew",
+      "legalization stage diff_buffering_coefficients_slew",
+      "合法化阶段 diff_buffering_coefficients_slew",
+      "legalization diff_buffering_coefficients.slew",
+      "legalization stage diff_buffering_coefficients.slew",
+      "legalize diff_buffering_coefficients.slew",
+      "placement legalization diff_buffering_coefficients.slew",
+      "合法化阶段 diff_buffering_coefficients.slew"
+    ],
+    "legalization:parameter.legalization.diff_buffering_coefficients_tns": [
+      "legalization diff_buffering_coefficients_tns",
+      "legalize diff_buffering_coefficients_tns",
+      "placement legalization diff_buffering_coefficients_tns",
+      "legalization stage diff_buffering_coefficients_tns",
+      "合法化阶段 diff_buffering_coefficients_tns",
+      "legalization diff_buffering_coefficients.tns",
+      "legalization stage diff_buffering_coefficients.tns",
+      "legalize diff_buffering_coefficients.tns",
+      "placement legalization diff_buffering_coefficients.tns",
+      "合法化阶段 diff_buffering_coefficients.tns"
+    ],
+    "legalization:parameter.legalization.diff_buffering_coefficients_wns": [
+      "legalization diff_buffering_coefficients_wns",
+      "legalize diff_buffering_coefficients_wns",
+      "placement legalization diff_buffering_coefficients_wns",
+      "legalization stage diff_buffering_coefficients_wns",
+      "合法化阶段 diff_buffering_coefficients_wns",
+      "legalization diff_buffering_coefficients.wns",
+      "legalization stage diff_buffering_coefficients.wns",
+      "legalize diff_buffering_coefficients.wns",
+      "placement legalization diff_buffering_coefficients.wns",
+      "合法化阶段 diff_buffering_coefficients.wns"
+    ],
+    "legalization:parameter.legalization.diff_buffering_rounds": [
+      "legalization diff_buffering_rounds",
+      "legalize diff_buffering_rounds",
+      "placement legalization diff_buffering_rounds",
+      "legalization stage diff_buffering_rounds",
+      "合法化阶段 diff_buffering_rounds"
+    ],
+    "legalization:parameter.legalization.diff_buffering_selection_fraction": [
+      "legalization diff_buffering_selection_fraction",
+      "legalize diff_buffering_selection_fraction",
+      "placement legalization diff_buffering_selection_fraction",
+      "legalization stage diff_buffering_selection_fraction",
+      "合法化阶段 diff_buffering_selection_fraction"
+    ],
+    "legalization:parameter.legalization.diff_optimization_flows": [
+      "legalization diff_optimization_flows",
+      "legalize diff_optimization_flows",
+      "placement legalization diff_optimization_flows",
+      "legalization stage diff_optimization_flows",
+      "合法化阶段 diff_optimization_flows"
+    ],
+    "legalization:parameter.legalization.diff_optimization_mode": [
+      "legalization diff_optimization_mode",
+      "legalize diff_optimization_mode",
+      "placement legalization diff_optimization_mode",
+      "legalization stage diff_optimization_mode",
+      "合法化阶段 diff_optimization_mode"
+    ],
     "legalization:parameter.legalization.diff_sizing_coefficients_cap": [
       "legalization diff_sizing_coefficients_cap",
       "legalization stage diff_sizing_coefficients_cap",
@@ -1594,6 +1727,27 @@
       "legalize diff_sizing_continuous_steps",
       "placement legalization diff_sizing_continuous_steps",
       "合法化阶段 diff_sizing_continuous_steps"
+    ],
+    "legalization:parameter.legalization.diff_sizing_optimization_flows": [
+      "legalization diff_sizing_optimization_flows",
+      "legalize diff_sizing_optimization_flows",
+      "placement legalization diff_sizing_optimization_flows",
+      "legalization stage diff_sizing_optimization_flows",
+      "合法化阶段 diff_sizing_optimization_flows"
+    ],
+    "legalization:parameter.legalization.diff_sizing_terminal_gr_sta_enabled": [
+      "legalization diff_sizing_terminal_gr_sta_enabled",
+      "legalize diff_sizing_terminal_gr_sta_enabled",
+      "placement legalization diff_sizing_terminal_gr_sta_enabled",
+      "legalization stage diff_sizing_terminal_gr_sta_enabled",
+      "合法化阶段 diff_sizing_terminal_gr_sta_enabled"
+    ],
+    "legalization:parameter.legalization.diff_sizing_timing_rc_mode": [
+      "legalization diff_sizing_timing_rc_mode",
+      "legalize diff_sizing_timing_rc_mode",
+      "placement legalization diff_sizing_timing_rc_mode",
+      "legalization stage diff_sizing_timing_rc_mode",
+      "合法化阶段 diff_sizing_timing_rc_mode"
     ],
     "legalization:parameter.legalization.diff_timing_driven_placement": [
       "legalization diff_timing_driven_placement",
@@ -1812,6 +1966,20 @@
       "legalization stage ignore_net_weight",
       "合法化阶段 ignore_net_weight"
     ],
+    "legalization:parameter.legalization.inflation_density_weight_scale": [
+      "legalization inflation_density_weight_scale",
+      "legalize inflation_density_weight_scale",
+      "placement legalization inflation_density_weight_scale",
+      "legalization stage inflation_density_weight_scale",
+      "合法化阶段 inflation_density_weight_scale"
+    ],
+    "legalization:parameter.legalization.inflation_filler_consumption_mode": [
+      "legalization inflation_filler_consumption_mode",
+      "legalize inflation_filler_consumption_mode",
+      "placement legalization inflation_filler_consumption_mode",
+      "legalization stage inflation_filler_consumption_mode",
+      "合法化阶段 inflation_filler_consumption_mode"
+    ],
     "legalization:parameter.legalization.inflation_min_interval": [
       "legalization inflation_min_interval",
       "legalization stage inflation_min_interval",
@@ -1832,6 +2000,48 @@
       "placement legalization init_loc_perc_y",
       "legalization stage init_loc_perc_y",
       "合法化阶段 init_loc_perc_y"
+    ],
+    "legalization:parameter.legalization.joint_alternating_buffer_commit_policy": [
+      "legalization joint_alternating_buffer_commit_policy",
+      "legalize joint_alternating_buffer_commit_policy",
+      "placement legalization joint_alternating_buffer_commit_policy",
+      "legalization stage joint_alternating_buffer_commit_policy",
+      "合法化阶段 joint_alternating_buffer_commit_policy"
+    ],
+    "legalization:parameter.legalization.joint_alternating_buffering_rounds": [
+      "legalization joint_alternating_buffering_rounds",
+      "legalize joint_alternating_buffering_rounds",
+      "placement legalization joint_alternating_buffering_rounds",
+      "legalization stage joint_alternating_buffering_rounds",
+      "合法化阶段 joint_alternating_buffering_rounds"
+    ],
+    "legalization:parameter.legalization.joint_alternating_buffering_selection_fraction": [
+      "legalization joint_alternating_buffering_selection_fraction",
+      "legalize joint_alternating_buffering_selection_fraction",
+      "placement legalization joint_alternating_buffering_selection_fraction",
+      "legalization stage joint_alternating_buffering_selection_fraction",
+      "合法化阶段 joint_alternating_buffering_selection_fraction"
+    ],
+    "legalization:parameter.legalization.joint_alternating_outer_rounds": [
+      "legalization joint_alternating_outer_rounds",
+      "legalize joint_alternating_outer_rounds",
+      "placement legalization joint_alternating_outer_rounds",
+      "legalization stage joint_alternating_outer_rounds",
+      "合法化阶段 joint_alternating_outer_rounds"
+    ],
+    "legalization:parameter.legalization.joint_alternating_sizing_rounds": [
+      "legalization joint_alternating_sizing_rounds",
+      "legalize joint_alternating_sizing_rounds",
+      "placement legalization joint_alternating_sizing_rounds",
+      "legalization stage joint_alternating_sizing_rounds",
+      "合法化阶段 joint_alternating_sizing_rounds"
+    ],
+    "legalization:parameter.legalization.joint_alternating_sizing_shared_budget_percent": [
+      "legalization joint_alternating_sizing_shared_budget_percent",
+      "legalize joint_alternating_sizing_shared_budget_percent",
+      "placement legalization joint_alternating_sizing_shared_budget_percent",
+      "legalization stage joint_alternating_sizing_shared_budget_percent",
+      "合法化阶段 joint_alternating_sizing_shared_budget_percent"
     ],
     "legalization:parameter.legalization.joint_buffer_commit_period": [
       "legalization joint_buffer_commit_period",
@@ -1923,6 +2133,13 @@
       "legalize l_shape_use_ggr_topology",
       "placement legalization l_shape_use_ggr_topology",
       "合法化阶段 l_shape_use_ggr_topology"
+    ],
+    "legalization:parameter.legalization.l_shape_weight_max_multiplier": [
+      "legalization l_shape_weight_max_multiplier",
+      "legalize l_shape_weight_max_multiplier",
+      "placement legalization l_shape_weight_max_multiplier",
+      "legalization stage l_shape_weight_max_multiplier",
+      "合法化阶段 l_shape_weight_max_multiplier"
     ],
     "legalization:parameter.legalization.lef_input": [
       "legalization lef_input",
@@ -2355,6 +2572,20 @@
       "legalization stage target_density",
       "合法化阶段 target_density"
     ],
+    "legalization:parameter.legalization.timing_action_gradient_mode": [
+      "legalization timing_action_gradient_mode",
+      "legalize timing_action_gradient_mode",
+      "placement legalization timing_action_gradient_mode",
+      "legalization stage timing_action_gradient_mode",
+      "合法化阶段 timing_action_gradient_mode"
+    ],
+    "legalization:parameter.legalization.timing_action_score_objective": [
+      "legalization timing_action_score_objective",
+      "legalize timing_action_score_objective",
+      "placement legalization timing_action_score_objective",
+      "legalization stage timing_action_score_objective",
+      "合法化阶段 timing_action_score_objective"
+    ],
     "legalization:parameter.legalization.timing_aggregation_mode": [
       "legalization stage timing_aggregation_mode",
       "legalization timing_aggregation_mode",
@@ -2383,12 +2614,26 @@
       "legalization stage timing_eval_flag",
       "合法化阶段 timing_eval_flag"
     ],
+    "legalization:parameter.legalization.timing_grad_balance_reset_on_restart": [
+      "legalization timing_grad_balance_reset_on_restart",
+      "legalize timing_grad_balance_reset_on_restart",
+      "placement legalization timing_grad_balance_reset_on_restart",
+      "legalization stage timing_grad_balance_reset_on_restart",
+      "合法化阶段 timing_grad_balance_reset_on_restart"
+    ],
     "legalization:parameter.legalization.timing_grad_balance_target_ratio": [
       "legalization stage timing_grad_balance_target_ratio",
       "legalization timing_grad_balance_target_ratio",
       "legalize timing_grad_balance_target_ratio",
       "placement legalization timing_grad_balance_target_ratio",
       "合法化阶段 timing_grad_balance_target_ratio"
+    ],
+    "legalization:parameter.legalization.timing_metric_scope": [
+      "legalization timing_metric_scope",
+      "legalize timing_metric_scope",
+      "placement legalization timing_metric_scope",
+      "legalization stage timing_metric_scope",
+      "合法化阶段 timing_metric_scope"
     ],
     "legalization:parameter.legalization.timing_obj_profile": [
       "legalization stage timing_obj_profile",
@@ -2495,12 +2740,26 @@
       "placement legalization timing_placement_carrier",
       "合法化阶段 timing_placement_carrier"
     ],
+    "legalization:parameter.legalization.timing_propagation_device": [
+      "legalization timing_propagation_device",
+      "legalize timing_propagation_device",
+      "placement legalization timing_propagation_device",
+      "legalization stage timing_propagation_device",
+      "合法化阶段 timing_propagation_device"
+    ],
     "legalization:parameter.legalization.timing_rc_mode": [
       "legalization stage timing_rc_mode",
       "legalization timing_rc_mode",
       "legalize timing_rc_mode",
       "placement legalization timing_rc_mode",
       "合法化阶段 timing_rc_mode"
+    ],
+    "legalization:parameter.legalization.timing_sizing_action": [
+      "legalization timing_sizing_action",
+      "legalize timing_sizing_action",
+      "placement legalization timing_sizing_action",
+      "legalization stage timing_sizing_action",
+      "合法化阶段 timing_sizing_action"
     ],
     "legalization:parameter.legalization.timing_surrogate_mode": [
       "legalization stage timing_surrogate_mode",
@@ -2922,6 +3181,21 @@
       "bndry padding y",
       "DreamPlace bndry_padding_y"
     ],
+    "place:parameter.dreamplace.buffering_candidate_drive_strength_table": [
+      "buffering_candidate_drive_strength_table",
+      "buffering candidate drive strength table",
+      "DreamPlace buffering_candidate_drive_strength_table"
+    ],
+    "place:parameter.dreamplace.buffering_candidate_drive_type_mode": [
+      "buffering_candidate_drive_type_mode",
+      "buffering candidate drive type mode",
+      "DreamPlace buffering_candidate_drive_type_mode"
+    ],
+    "place:parameter.dreamplace.buffering_candidate_strategy": [
+      "buffering_candidate_strategy",
+      "buffering candidate strategy",
+      "DreamPlace buffering_candidate_strategy"
+    ],
     "place:parameter.dreamplace.buffering_continuous_relaxed_optimization": [
       "DreamPlace buffering_continuous_relaxed_optimization",
       "buffering continuous relaxed optimization",
@@ -3052,6 +3326,31 @@
       "deterministic flag",
       "DreamPlace deterministic_flag"
     ],
+    "place:parameter.dreamplace.diff_buffering_coefficients": [
+      "diff_buffering_coefficients",
+      "diff buffering coefficients",
+      "DreamPlace diff_buffering_coefficients"
+    ],
+    "place:parameter.dreamplace.diff_buffering_rounds": [
+      "diff_buffering_rounds",
+      "diff buffering rounds",
+      "DreamPlace diff_buffering_rounds"
+    ],
+    "place:parameter.dreamplace.diff_buffering_selection_fraction": [
+      "diff_buffering_selection_fraction",
+      "diff buffering selection fraction",
+      "DreamPlace diff_buffering_selection_fraction"
+    ],
+    "place:parameter.dreamplace.diff_optimization_flows": [
+      "diff_optimization_flows",
+      "diff optimization flows",
+      "DreamPlace diff_optimization_flows"
+    ],
+    "place:parameter.dreamplace.diff_optimization_mode": [
+      "diff_optimization_mode",
+      "diff optimization mode",
+      "DreamPlace diff_optimization_mode"
+    ],
     "place:parameter.dreamplace.diff_sizing_coefficients": [
       "DreamPlace diff_sizing_coefficients",
       "diff sizing coefficients",
@@ -3061,6 +3360,21 @@
       "DreamPlace diff_sizing_continuous_steps",
       "diff sizing continuous steps",
       "diff_sizing_continuous_steps"
+    ],
+    "place:parameter.dreamplace.diff_sizing_optimization_flows": [
+      "diff_sizing_optimization_flows",
+      "diff sizing optimization flows",
+      "DreamPlace diff_sizing_optimization_flows"
+    ],
+    "place:parameter.dreamplace.diff_sizing_terminal_gr_sta_enabled": [
+      "diff_sizing_terminal_gr_sta_enabled",
+      "diff sizing terminal gr sta enabled",
+      "DreamPlace diff_sizing_terminal_gr_sta_enabled"
+    ],
+    "place:parameter.dreamplace.diff_sizing_timing_rc_mode": [
+      "diff_sizing_timing_rc_mode",
+      "diff sizing timing rc mode",
+      "DreamPlace diff_sizing_timing_rc_mode"
     ],
     "place:parameter.dreamplace.diff_timing_driven_placement": [
       "DreamPlace diff_timing_driven_placement",
@@ -3217,6 +3531,16 @@
       "ignore net weight",
       "DreamPlace ignore_net_weight"
     ],
+    "place:parameter.dreamplace.inflation_density_weight_scale": [
+      "inflation_density_weight_scale",
+      "inflation density weight scale",
+      "DreamPlace inflation_density_weight_scale"
+    ],
+    "place:parameter.dreamplace.inflation_filler_consumption_mode": [
+      "inflation_filler_consumption_mode",
+      "inflation filler consumption mode",
+      "DreamPlace inflation_filler_consumption_mode"
+    ],
     "place:parameter.dreamplace.inflation_min_interval": [
       "DreamPlace inflation_min_interval",
       "inflation min interval",
@@ -3231,6 +3555,36 @@
       "init_loc_perc_y",
       "init loc perc y",
       "DreamPlace init_loc_perc_y"
+    ],
+    "place:parameter.dreamplace.joint_alternating_buffer_commit_policy": [
+      "joint_alternating_buffer_commit_policy",
+      "joint alternating buffer commit policy",
+      "DreamPlace joint_alternating_buffer_commit_policy"
+    ],
+    "place:parameter.dreamplace.joint_alternating_buffering_rounds": [
+      "joint_alternating_buffering_rounds",
+      "joint alternating buffering rounds",
+      "DreamPlace joint_alternating_buffering_rounds"
+    ],
+    "place:parameter.dreamplace.joint_alternating_buffering_selection_fraction": [
+      "joint_alternating_buffering_selection_fraction",
+      "joint alternating buffering selection fraction",
+      "DreamPlace joint_alternating_buffering_selection_fraction"
+    ],
+    "place:parameter.dreamplace.joint_alternating_outer_rounds": [
+      "joint_alternating_outer_rounds",
+      "joint alternating outer rounds",
+      "DreamPlace joint_alternating_outer_rounds"
+    ],
+    "place:parameter.dreamplace.joint_alternating_sizing_rounds": [
+      "joint_alternating_sizing_rounds",
+      "joint alternating sizing rounds",
+      "DreamPlace joint_alternating_sizing_rounds"
+    ],
+    "place:parameter.dreamplace.joint_alternating_sizing_shared_budget_percent": [
+      "joint_alternating_sizing_shared_budget_percent",
+      "joint alternating sizing shared budget percent",
+      "DreamPlace joint_alternating_sizing_shared_budget_percent"
     ],
     "place:parameter.dreamplace.joint_buffer_commit_period": [
       "DreamPlace joint_buffer_commit_period",
@@ -3296,6 +3650,11 @@
       "DreamPlace l_shape_use_ggr_topology",
       "l shape use ggr topology",
       "l_shape_use_ggr_topology"
+    ],
+    "place:parameter.dreamplace.l_shape_weight_max_multiplier": [
+      "l_shape_weight_max_multiplier",
+      "l shape weight max multiplier",
+      "DreamPlace l_shape_weight_max_multiplier"
     ],
     "place:parameter.dreamplace.lef_input": [
       "lef_input",
@@ -3590,6 +3949,16 @@
       "target density",
       "DreamPlace target_density"
     ],
+    "place:parameter.dreamplace.timing_action_gradient_mode": [
+      "timing_action_gradient_mode",
+      "timing action gradient mode",
+      "DreamPlace timing_action_gradient_mode"
+    ],
+    "place:parameter.dreamplace.timing_action_score_objective": [
+      "timing_action_score_objective",
+      "timing action score objective",
+      "DreamPlace timing_action_score_objective"
+    ],
     "place:parameter.dreamplace.timing_aggregation_mode": [
       "DreamPlace timing_aggregation_mode",
       "timing aggregation mode",
@@ -3610,10 +3979,20 @@
       "timing eval flag",
       "DreamPlace timing_eval_flag"
     ],
+    "place:parameter.dreamplace.timing_grad_balance_reset_on_restart": [
+      "timing_grad_balance_reset_on_restart",
+      "timing grad balance reset on restart",
+      "DreamPlace timing_grad_balance_reset_on_restart"
+    ],
     "place:parameter.dreamplace.timing_grad_balance_target_ratio": [
       "DreamPlace timing_grad_balance_target_ratio",
       "timing grad balance target ratio",
       "timing_grad_balance_target_ratio"
+    ],
+    "place:parameter.dreamplace.timing_metric_scope": [
+      "timing_metric_scope",
+      "timing metric scope",
+      "DreamPlace timing_metric_scope"
     ],
     "place:parameter.dreamplace.timing_obj_profile": [
       "DreamPlace timing_obj_profile",
@@ -3670,10 +4049,20 @@
       "timing placement carrier",
       "timing_placement_carrier"
     ],
+    "place:parameter.dreamplace.timing_propagation_device": [
+      "timing_propagation_device",
+      "timing propagation device",
+      "DreamPlace timing_propagation_device"
+    ],
     "place:parameter.dreamplace.timing_rc_mode": [
       "DreamPlace timing_rc_mode",
       "timing rc mode",
       "timing_rc_mode"
+    ],
+    "place:parameter.dreamplace.timing_sizing_action": [
+      "timing_sizing_action",
+      "timing sizing action",
+      "DreamPlace timing_sizing_action"
     ],
     "place:parameter.dreamplace.timing_surrogate_mode": [
       "DreamPlace timing_surrogate_mode",
@@ -4584,381 +4973,6 @@
       "synthesis runtime",
       "synthesis stage runtime",
       "综合阶段 runtime"
-    ],
-    "floorplan:parameter.floorplan.io_placer_io_cell_auto_resize_enable": [
-      "floorplan io_placer.io_cell.auto_resize.enable",
-      "floor plan io_placer.io_cell.auto_resize.enable",
-      "floorplanning io_placer.io_cell.auto_resize.enable",
-      "floorplan stage io_placer.io_cell.auto_resize.enable",
-      "布局规划阶段 io_placer.io_cell.auto_resize.enable"
-    ],
-    "floorplan:parameter.floorplan.io_placer_io_cell_definition_file_path": [
-      "floorplan io_placer.io_cell.definition_file_path",
-      "floor plan io_placer.io_cell.definition_file_path",
-      "floorplanning io_placer.io_cell.definition_file_path",
-      "floorplan stage io_placer.io_cell.definition_file_path",
-      "布局规划阶段 io_placer.io_cell.definition_file_path"
-    ],
-    "floorplan:parameter.floorplan.io_placer_io_cell_power_target_group_spacing": [
-      "floorplan io_placer.io_cell.power.target_group_spacing",
-      "floor plan io_placer.io_cell.power.target_group_spacing",
-      "floorplanning io_placer.io_cell.power.target_group_spacing",
-      "floorplan stage io_placer.io_cell.power.target_group_spacing",
-      "布局规划阶段 io_placer.io_cell.power.target_group_spacing"
-    ],
-    "floorplan:parameter.floorplan.pdn_generator_core_ground_net": [
-      "floorplan pdn_generator.core_ground_net",
-      "floor plan pdn_generator.core_ground_net",
-      "floorplanning pdn_generator.core_ground_net",
-      "floorplan stage pdn_generator.core_ground_net",
-      "布局规划阶段 pdn_generator.core_ground_net"
-    ],
-    "floorplan:parameter.floorplan.pdn_generator_core_power_net": [
-      "floorplan pdn_generator.core_power_net",
-      "floor plan pdn_generator.core_power_net",
-      "floorplanning pdn_generator.core_power_net",
-      "floorplan stage pdn_generator.core_power_net",
-      "布局规划阶段 pdn_generator.core_power_net"
-    ],
-    "floorplan:parameter.floorplan.pdn_generator_io_core_connect_enable": [
-      "floorplan pdn_generator.io_core_connect.enable",
-      "floor plan pdn_generator.io_core_connect.enable",
-      "floorplanning pdn_generator.io_core_connect.enable",
-      "floorplan stage pdn_generator.io_core_connect.enable",
-      "布局规划阶段 pdn_generator.io_core_connect.enable"
-    ],
-    "place:parameter.dreamplace.joint_alternating_outer_rounds": [
-      "joint_alternating_outer_rounds",
-      "joint alternating outer rounds",
-      "DreamPlace joint_alternating_outer_rounds"
-    ],
-    "place:parameter.dreamplace.joint_alternating_sizing_rounds": [
-      "joint_alternating_sizing_rounds",
-      "joint alternating sizing rounds",
-      "DreamPlace joint_alternating_sizing_rounds"
-    ],
-    "place:parameter.dreamplace.joint_alternating_sizing_shared_budget_percent": [
-      "joint_alternating_sizing_shared_budget_percent",
-      "joint alternating sizing shared budget percent",
-      "DreamPlace joint_alternating_sizing_shared_budget_percent"
-    ],
-    "place:parameter.dreamplace.joint_alternating_buffering_rounds": [
-      "joint_alternating_buffering_rounds",
-      "joint alternating buffering rounds",
-      "DreamPlace joint_alternating_buffering_rounds"
-    ],
-    "place:parameter.dreamplace.joint_alternating_buffering_selection_fraction": [
-      "joint_alternating_buffering_selection_fraction",
-      "joint alternating buffering selection fraction",
-      "DreamPlace joint_alternating_buffering_selection_fraction"
-    ],
-    "place:parameter.dreamplace.joint_alternating_buffer_commit_policy": [
-      "joint_alternating_buffer_commit_policy",
-      "joint alternating buffer commit policy",
-      "DreamPlace joint_alternating_buffer_commit_policy"
-    ],
-    "place:parameter.dreamplace.diff_sizing_terminal_gr_sta_enabled": [
-      "diff_sizing_terminal_gr_sta_enabled",
-      "diff sizing terminal gr sta enabled",
-      "DreamPlace diff_sizing_terminal_gr_sta_enabled"
-    ],
-    "place:parameter.dreamplace.diff_sizing_timing_rc_mode": [
-      "diff_sizing_timing_rc_mode",
-      "diff sizing timing rc mode",
-      "DreamPlace diff_sizing_timing_rc_mode"
-    ],
-    "place:parameter.dreamplace.diff_sizing_optimization_flows": [
-      "diff_sizing_optimization_flows",
-      "diff sizing optimization flows",
-      "DreamPlace diff_sizing_optimization_flows"
-    ],
-    "place:parameter.dreamplace.diff_buffering_rounds": [
-      "diff_buffering_rounds",
-      "diff buffering rounds",
-      "DreamPlace diff_buffering_rounds"
-    ],
-    "place:parameter.dreamplace.diff_buffering_selection_fraction": [
-      "diff_buffering_selection_fraction",
-      "diff buffering selection fraction",
-      "DreamPlace diff_buffering_selection_fraction"
-    ],
-    "place:parameter.dreamplace.diff_buffering_coefficients": [
-      "diff_buffering_coefficients",
-      "diff buffering coefficients",
-      "DreamPlace diff_buffering_coefficients"
-    ],
-    "place:parameter.dreamplace.timing_action_gradient_mode": [
-      "timing_action_gradient_mode",
-      "timing action gradient mode",
-      "DreamPlace timing_action_gradient_mode"
-    ],
-    "place:parameter.dreamplace.timing_sizing_action": [
-      "timing_sizing_action",
-      "timing sizing action",
-      "DreamPlace timing_sizing_action"
-    ],
-    "place:parameter.dreamplace.timing_action_score_objective": [
-      "timing_action_score_objective",
-      "timing action score objective",
-      "DreamPlace timing_action_score_objective"
-    ],
-    "place:parameter.dreamplace.timing_metric_scope": [
-      "timing_metric_scope",
-      "timing metric scope",
-      "DreamPlace timing_metric_scope"
-    ],
-    "place:parameter.dreamplace.timing_propagation_device": [
-      "timing_propagation_device",
-      "timing propagation device",
-      "DreamPlace timing_propagation_device"
-    ],
-    "place:parameter.dreamplace.timing_grad_balance_reset_on_restart": [
-      "timing_grad_balance_reset_on_restart",
-      "timing grad balance reset on restart",
-      "DreamPlace timing_grad_balance_reset_on_restart"
-    ],
-    "place:parameter.dreamplace.diff_optimization_mode": [
-      "diff_optimization_mode",
-      "diff optimization mode",
-      "DreamPlace diff_optimization_mode"
-    ],
-    "place:parameter.dreamplace.diff_optimization_flows": [
-      "diff_optimization_flows",
-      "diff optimization flows",
-      "DreamPlace diff_optimization_flows"
-    ],
-    "place:parameter.dreamplace.inflation_density_weight_scale": [
-      "inflation_density_weight_scale",
-      "inflation density weight scale",
-      "DreamPlace inflation_density_weight_scale"
-    ],
-    "place:parameter.dreamplace.inflation_filler_consumption_mode": [
-      "inflation_filler_consumption_mode",
-      "inflation filler consumption mode",
-      "DreamPlace inflation_filler_consumption_mode"
-    ],
-    "place:parameter.dreamplace.buffering_candidate_strategy": [
-      "buffering_candidate_strategy",
-      "buffering candidate strategy",
-      "DreamPlace buffering_candidate_strategy"
-    ],
-    "place:parameter.dreamplace.buffering_candidate_drive_type_mode": [
-      "buffering_candidate_drive_type_mode",
-      "buffering candidate drive type mode",
-      "DreamPlace buffering_candidate_drive_type_mode"
-    ],
-    "place:parameter.dreamplace.buffering_candidate_drive_strength_table": [
-      "buffering_candidate_drive_strength_table",
-      "buffering candidate drive strength table",
-      "DreamPlace buffering_candidate_drive_strength_table"
-    ],
-    "place:parameter.dreamplace.l_shape_weight_max_multiplier": [
-      "l_shape_weight_max_multiplier",
-      "l shape weight max multiplier",
-      "DreamPlace l_shape_weight_max_multiplier"
-    ],
-    "legalization:parameter.legalization.buffering_candidate_drive_strength_table": [
-      "legalization buffering_candidate_drive_strength_table",
-      "legalize buffering_candidate_drive_strength_table",
-      "placement legalization buffering_candidate_drive_strength_table",
-      "legalization stage buffering_candidate_drive_strength_table",
-      "合法化阶段 buffering_candidate_drive_strength_table"
-    ],
-    "legalization:parameter.legalization.buffering_candidate_drive_type_mode": [
-      "legalization buffering_candidate_drive_type_mode",
-      "legalize buffering_candidate_drive_type_mode",
-      "placement legalization buffering_candidate_drive_type_mode",
-      "legalization stage buffering_candidate_drive_type_mode",
-      "合法化阶段 buffering_candidate_drive_type_mode"
-    ],
-    "legalization:parameter.legalization.buffering_candidate_strategy": [
-      "legalization buffering_candidate_strategy",
-      "legalize buffering_candidate_strategy",
-      "placement legalization buffering_candidate_strategy",
-      "legalization stage buffering_candidate_strategy",
-      "合法化阶段 buffering_candidate_strategy"
-    ],
-    "legalization:parameter.legalization.diff_buffering_coefficients_cap": [
-      "legalization diff_buffering_coefficients_cap",
-      "legalize diff_buffering_coefficients_cap",
-      "placement legalization diff_buffering_coefficients_cap",
-      "legalization stage diff_buffering_coefficients_cap",
-      "合法化阶段 diff_buffering_coefficients_cap"
-    ],
-    "legalization:parameter.legalization.diff_buffering_coefficients_slew": [
-      "legalization diff_buffering_coefficients_slew",
-      "legalize diff_buffering_coefficients_slew",
-      "placement legalization diff_buffering_coefficients_slew",
-      "legalization stage diff_buffering_coefficients_slew",
-      "合法化阶段 diff_buffering_coefficients_slew"
-    ],
-    "legalization:parameter.legalization.diff_buffering_coefficients_tns": [
-      "legalization diff_buffering_coefficients_tns",
-      "legalize diff_buffering_coefficients_tns",
-      "placement legalization diff_buffering_coefficients_tns",
-      "legalization stage diff_buffering_coefficients_tns",
-      "合法化阶段 diff_buffering_coefficients_tns"
-    ],
-    "legalization:parameter.legalization.diff_buffering_coefficients_wns": [
-      "legalization diff_buffering_coefficients_wns",
-      "legalize diff_buffering_coefficients_wns",
-      "placement legalization diff_buffering_coefficients_wns",
-      "legalization stage diff_buffering_coefficients_wns",
-      "合法化阶段 diff_buffering_coefficients_wns"
-    ],
-    "legalization:parameter.legalization.diff_buffering_rounds": [
-      "legalization diff_buffering_rounds",
-      "legalize diff_buffering_rounds",
-      "placement legalization diff_buffering_rounds",
-      "legalization stage diff_buffering_rounds",
-      "合法化阶段 diff_buffering_rounds"
-    ],
-    "legalization:parameter.legalization.diff_buffering_selection_fraction": [
-      "legalization diff_buffering_selection_fraction",
-      "legalize diff_buffering_selection_fraction",
-      "placement legalization diff_buffering_selection_fraction",
-      "legalization stage diff_buffering_selection_fraction",
-      "合法化阶段 diff_buffering_selection_fraction"
-    ],
-    "legalization:parameter.legalization.diff_optimization_flows": [
-      "legalization diff_optimization_flows",
-      "legalize diff_optimization_flows",
-      "placement legalization diff_optimization_flows",
-      "legalization stage diff_optimization_flows",
-      "合法化阶段 diff_optimization_flows"
-    ],
-    "legalization:parameter.legalization.diff_optimization_mode": [
-      "legalization diff_optimization_mode",
-      "legalize diff_optimization_mode",
-      "placement legalization diff_optimization_mode",
-      "legalization stage diff_optimization_mode",
-      "合法化阶段 diff_optimization_mode"
-    ],
-    "legalization:parameter.legalization.diff_sizing_optimization_flows": [
-      "legalization diff_sizing_optimization_flows",
-      "legalize diff_sizing_optimization_flows",
-      "placement legalization diff_sizing_optimization_flows",
-      "legalization stage diff_sizing_optimization_flows",
-      "合法化阶段 diff_sizing_optimization_flows"
-    ],
-    "legalization:parameter.legalization.diff_sizing_terminal_gr_sta_enabled": [
-      "legalization diff_sizing_terminal_gr_sta_enabled",
-      "legalize diff_sizing_terminal_gr_sta_enabled",
-      "placement legalization diff_sizing_terminal_gr_sta_enabled",
-      "legalization stage diff_sizing_terminal_gr_sta_enabled",
-      "合法化阶段 diff_sizing_terminal_gr_sta_enabled"
-    ],
-    "legalization:parameter.legalization.diff_sizing_timing_rc_mode": [
-      "legalization diff_sizing_timing_rc_mode",
-      "legalize diff_sizing_timing_rc_mode",
-      "placement legalization diff_sizing_timing_rc_mode",
-      "legalization stage diff_sizing_timing_rc_mode",
-      "合法化阶段 diff_sizing_timing_rc_mode"
-    ],
-    "legalization:parameter.legalization.inflation_density_weight_scale": [
-      "legalization inflation_density_weight_scale",
-      "legalize inflation_density_weight_scale",
-      "placement legalization inflation_density_weight_scale",
-      "legalization stage inflation_density_weight_scale",
-      "合法化阶段 inflation_density_weight_scale"
-    ],
-    "legalization:parameter.legalization.inflation_filler_consumption_mode": [
-      "legalization inflation_filler_consumption_mode",
-      "legalize inflation_filler_consumption_mode",
-      "placement legalization inflation_filler_consumption_mode",
-      "legalization stage inflation_filler_consumption_mode",
-      "合法化阶段 inflation_filler_consumption_mode"
-    ],
-    "legalization:parameter.legalization.joint_alternating_buffer_commit_policy": [
-      "legalization joint_alternating_buffer_commit_policy",
-      "legalize joint_alternating_buffer_commit_policy",
-      "placement legalization joint_alternating_buffer_commit_policy",
-      "legalization stage joint_alternating_buffer_commit_policy",
-      "合法化阶段 joint_alternating_buffer_commit_policy"
-    ],
-    "legalization:parameter.legalization.joint_alternating_buffering_rounds": [
-      "legalization joint_alternating_buffering_rounds",
-      "legalize joint_alternating_buffering_rounds",
-      "placement legalization joint_alternating_buffering_rounds",
-      "legalization stage joint_alternating_buffering_rounds",
-      "合法化阶段 joint_alternating_buffering_rounds"
-    ],
-    "legalization:parameter.legalization.joint_alternating_buffering_selection_fraction": [
-      "legalization joint_alternating_buffering_selection_fraction",
-      "legalize joint_alternating_buffering_selection_fraction",
-      "placement legalization joint_alternating_buffering_selection_fraction",
-      "legalization stage joint_alternating_buffering_selection_fraction",
-      "合法化阶段 joint_alternating_buffering_selection_fraction"
-    ],
-    "legalization:parameter.legalization.joint_alternating_outer_rounds": [
-      "legalization joint_alternating_outer_rounds",
-      "legalize joint_alternating_outer_rounds",
-      "placement legalization joint_alternating_outer_rounds",
-      "legalization stage joint_alternating_outer_rounds",
-      "合法化阶段 joint_alternating_outer_rounds"
-    ],
-    "legalization:parameter.legalization.joint_alternating_sizing_rounds": [
-      "legalization joint_alternating_sizing_rounds",
-      "legalize joint_alternating_sizing_rounds",
-      "placement legalization joint_alternating_sizing_rounds",
-      "legalization stage joint_alternating_sizing_rounds",
-      "合法化阶段 joint_alternating_sizing_rounds"
-    ],
-    "legalization:parameter.legalization.joint_alternating_sizing_shared_budget_percent": [
-      "legalization joint_alternating_sizing_shared_budget_percent",
-      "legalize joint_alternating_sizing_shared_budget_percent",
-      "placement legalization joint_alternating_sizing_shared_budget_percent",
-      "legalization stage joint_alternating_sizing_shared_budget_percent",
-      "合法化阶段 joint_alternating_sizing_shared_budget_percent"
-    ],
-    "legalization:parameter.legalization.l_shape_weight_max_multiplier": [
-      "legalization l_shape_weight_max_multiplier",
-      "legalize l_shape_weight_max_multiplier",
-      "placement legalization l_shape_weight_max_multiplier",
-      "legalization stage l_shape_weight_max_multiplier",
-      "合法化阶段 l_shape_weight_max_multiplier"
-    ],
-    "legalization:parameter.legalization.timing_action_gradient_mode": [
-      "legalization timing_action_gradient_mode",
-      "legalize timing_action_gradient_mode",
-      "placement legalization timing_action_gradient_mode",
-      "legalization stage timing_action_gradient_mode",
-      "合法化阶段 timing_action_gradient_mode"
-    ],
-    "legalization:parameter.legalization.timing_action_score_objective": [
-      "legalization timing_action_score_objective",
-      "legalize timing_action_score_objective",
-      "placement legalization timing_action_score_objective",
-      "legalization stage timing_action_score_objective",
-      "合法化阶段 timing_action_score_objective"
-    ],
-    "legalization:parameter.legalization.timing_grad_balance_reset_on_restart": [
-      "legalization timing_grad_balance_reset_on_restart",
-      "legalize timing_grad_balance_reset_on_restart",
-      "placement legalization timing_grad_balance_reset_on_restart",
-      "legalization stage timing_grad_balance_reset_on_restart",
-      "合法化阶段 timing_grad_balance_reset_on_restart"
-    ],
-    "legalization:parameter.legalization.timing_metric_scope": [
-      "legalization timing_metric_scope",
-      "legalize timing_metric_scope",
-      "placement legalization timing_metric_scope",
-      "legalization stage timing_metric_scope",
-      "合法化阶段 timing_metric_scope"
-    ],
-    "legalization:parameter.legalization.timing_propagation_device": [
-      "legalization timing_propagation_device",
-      "legalize timing_propagation_device",
-      "placement legalization timing_propagation_device",
-      "legalization stage timing_propagation_device",
-      "合法化阶段 timing_propagation_device"
-    ],
-    "legalization:parameter.legalization.timing_sizing_action": [
-      "legalization timing_sizing_action",
-      "legalize timing_sizing_action",
-      "placement legalization timing_sizing_action",
-      "legalization stage timing_sizing_action",
-      "合法化阶段 timing_sizing_action"
     ]
   }
 }
