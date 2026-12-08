@@ -225,7 +225,7 @@ impl eframe::App for ChipViewerApp {
                     .resizable(true)
                     .min_height(170.0)
                     .max_height(420.0)
-                    .default_height(260.0)
+                    .default_height(228.0)
                     .frame(egui::Frame::side_top_panel(&ctx.style()).fill(ecos_panel()))
                     .show(ctx, |ui| loaded.timing_timeline(ui));
             }

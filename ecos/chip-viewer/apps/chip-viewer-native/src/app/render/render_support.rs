@@ -112,25 +112,8 @@ pub(super) fn section_heading(ui: &mut egui::Ui, label: &str) {
 }
 
 pub(super) fn analysis_tab_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
-    let width = match label {
-        "ANTENNA" => 64.0,
-        "CLOCK TREE" => 92.0,
-        _ => 52.0,
-    };
-    let response = ui.add_sized(
-        egui::vec2(width, 28.0),
-        egui::Button::new(
-            egui::RichText::new(label)
-                .strong()
-                .size(12.5)
-                .color(if selected {
-                    ecos_text_primary()
-                } else {
-                    ecos_text_secondary()
-                }),
-        )
-        .frame(false),
-    );
+    let response =
+        ui.add(egui::Button::new(egui::RichText::new(label).small().strong()).selected(selected));
     if selected {
         ui.painter().line_segment(
             [
@@ -469,112 +452,53 @@ pub(super) fn info_panel_label(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(egui::RichText::new(text).size(12.5).color(ecos_info_text()));
 }
 
-pub(super) fn drc_type_card(ui: &mut egui::Ui, state: &mut DrcTypeState) {
-    egui::Frame::NONE
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut state.visible, "");
-                ui.label(
-                    egui::RichText::new(&state.name)
-                        .strong()
-                        .size(13.5)
-                        .color(ecos_text_primary()),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(state.total_count.to_string())
-                            .size(12.5)
-                            .color(ecos_info_text()),
-                    );
-                });
-            });
-            let layer_summary = drc_layer_counts_summary(&state.layer_counts);
-            if !layer_summary.is_empty() {
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(layer_summary)
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            }
-        });
-}
-
-pub(super) fn antenna_type_card(ui: &mut egui::Ui, state: &mut AntennaTypeState) {
-    egui::Frame::NONE
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut state.visible, "");
-                ui.label(
-                    egui::RichText::new(&state.name)
-                        .strong()
-                        .size(13.5)
-                        .color(ecos_text_primary()),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(state.total_count.to_string())
-                            .size(12.5)
-                            .color(ecos_info_text()),
-                    );
-                });
-            });
-            let layer_summary = antenna_layer_counts_summary(&state.layer_counts);
-            if !layer_summary.is_empty() {
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(layer_summary)
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            }
-        });
-}
-
-pub(super) fn drc_layer_counts_summary(layer_counts: &BTreeMap<String, usize>) -> String {
-    const MAX_LAYER_SUMMARY_ITEMS: usize = 6;
-    let mut parts = layer_counts
-        .iter()
-        .filter(|(_, count)| **count > 0)
-        .take(MAX_LAYER_SUMMARY_ITEMS)
-        .map(|(layer, count)| format!("{layer}: {count}"))
-        .collect::<Vec<_>>();
-    let omitted = layer_counts
-        .iter()
-        .filter(|(_, count)| **count > 0)
-        .count()
-        .saturating_sub(MAX_LAYER_SUMMARY_ITEMS);
-    if omitted > 0 {
-        parts.push(format!("+{omitted} layers"));
+pub(super) fn success_color(ui: &egui::Ui) -> egui::Color32 {
+    if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(96, 222, 152)
+    } else {
+        egui::Color32::from_rgb(12, 111, 61)
     }
-    parts.join("  ")
 }
 
-pub(super) fn antenna_layer_counts_summary(layer_counts: &BTreeMap<String, usize>) -> String {
-    const MAX_LAYER_SUMMARY_ITEMS: usize = 6;
-    let mut parts = layer_counts
-        .iter()
-        .filter(|(_, count)| **count > 0)
-        .take(MAX_LAYER_SUMMARY_ITEMS)
-        .map(|(layer, count)| format!("{layer}: {count}"))
-        .collect::<Vec<_>>();
-    let omitted = layer_counts
-        .iter()
-        .filter(|(_, count)| **count > 0)
-        .count()
-        .saturating_sub(MAX_LAYER_SUMMARY_ITEMS);
-    if omitted > 0 {
-        parts.push(format!("+{omitted} layers"));
-    }
-    parts.join("  ")
+pub(super) fn clean_card(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let color = success_color(ui);
+    egui::Frame::group(ui.style())
+        .stroke(egui::Stroke::new(1.0, color))
+        .fill(color.gamma_multiply(0.09))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (icon, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                let point = |x, y| icon.min + egui::vec2(x, y);
+                ui.painter().add(egui::Shape::line(
+                    vec![point(1., 7.), point(5., 11.), point(13., 2.)],
+                    egui::Stroke::new(2., color),
+                ));
+                ui.colored_label(color, egui::RichText::new(text).strong());
+            });
+        })
+        .response
+}
+
+pub(super) fn filter_input(ui: &mut egui::Ui, text: &mut String, hint: &str) -> bool {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 20.0),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            let cleared = ui.small_button("×").on_hover_text("Clear filter").clicked();
+            if cleared {
+                text.clear();
+            }
+            ui.add_sized(
+                [ui.available_width(), 20.0],
+                egui::TextEdit::singleline(text).hint_text(hint),
+            )
+            .changed()
+                || cleared
+        },
+    )
+    .inner
 }
 
 pub(super) fn single_line_query_text(text: &str) -> String {

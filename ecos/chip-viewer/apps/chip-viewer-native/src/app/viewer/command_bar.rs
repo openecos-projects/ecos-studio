@@ -25,6 +25,7 @@ impl LoadedViewer {
             }
         }
         ui.separator();
+        self.step_switcher(ui);
         if ui
             .button("Fit")
             .on_hover_text("Fit layout to view")

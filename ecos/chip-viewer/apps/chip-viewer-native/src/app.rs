@@ -73,6 +73,8 @@ mod search_worker;
 mod session_close;
 #[path = "app/session/snapshot_reload.rs"]
 mod snapshot_reload;
+#[path = "app/analysis/step_report.rs"]
+mod step_report;
 mod step_view;
 mod theme_fonts;
 pub(crate) use theme_fonts::{install_cjk_fonts, UiTheme};
@@ -87,9 +89,7 @@ mod wheel_camera;
 mod world_heatmap;
 #[cfg(test)]
 use analysis_overlays::{parse_antenna_json_text, parse_drc_json_text, parse_drc_statis_csv};
-use analysis_overlays::{
-    AntennaOverlay, AntennaTypeState, AntennaViolation, DrcOverlay, DrcTypeState, DrcViolation,
-};
+use analysis_overlays::{AntennaOverlay, AntennaViolation, DrcOverlay, DrcTypeState, DrcViolation};
 use gpu_tile_worker::GpuTileWorker;
 use label_layout::{
     ResolvedLabels, ShapeLabelCandidate, ShapeLabelCollector, ShapeLabelKey, ShapeLabelKind,

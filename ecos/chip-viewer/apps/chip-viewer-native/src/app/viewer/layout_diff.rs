@@ -71,6 +71,14 @@ impl LayoutDiff {
             .is_some_and(|pending| !pending.cleared)
     }
 
+    pub(super) fn matches_manifest(&self, path: &Path) -> bool {
+        self.active()
+            && self
+                .baseline
+                .as_ref()
+                .is_some_and(|b| b.db.snapshot().manifest().path == path)
+    }
+
     pub(super) fn baseline_bounds(&self) -> Option<Rect32> {
         self.baseline.as_ref().and_then(|baseline| baseline.bounds)
     }
