@@ -15,6 +15,8 @@ it('routes Metrics and stage shortcuts to inline workbench tabs', async () => {
   const wrapper = mount(LeftSidebar, { global: { plugins: [router] } })
   try {
     expect(wrapper.get('[aria-current="page"]').text()).toBe('Step & DB Trends')
+    await router.push({ query: { ...router.currentRoute.value.query, insight: 'emir' } })
+    expect(wrapper.get('[aria-current="page"]').text()).toBe('Power')
     await wrapper
       .findAll('a')
       .find((link) => link.text() === 'Metrics')!

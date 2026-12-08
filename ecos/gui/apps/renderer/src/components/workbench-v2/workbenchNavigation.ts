@@ -20,6 +20,7 @@ export const analysisTabs = [
 export type WorkbenchTab = (typeof workbenchTabs)[number]
 export type AnalysisTab = (typeof analysisTabs)[number]
 export function analysisTabFor(value: unknown): AnalysisTab {
+  if (value === 'emir') return 'power'
   if (value === 'lvs' || value === 'antenna') return 'drc'
   if (value === 'resources' || value === 'db-trends') return 'trends'
   return analysisTabs.find((tab) => tab === value) ?? 'qor'
