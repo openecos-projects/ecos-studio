@@ -9,6 +9,11 @@ import type { CopilotCaller, CopilotService } from '../services/copilot/copilotS
 
 export type CopilotIpcService = Pick<
   CopilotService,
+  | 'applyMacroProposal'
+  | 'applyWorkspaceRtlPatch'
+  | 'runWorkspaceFastcheck'
+  | 'applyRtlProposal'
+  | 'runFastcheck'
   | 'getStatus'
   | 'saveConfig'
   | 'clearApiKey'
@@ -160,6 +165,44 @@ export function registerCopilotIpc(
   handle: (channel: string, handler: Handler) => void,
   service: CopilotIpcService,
 ): void {
+  handle(channels.workspaceApplyRtlPatch, (event, value) => {
+    const r = record(value, ['projectRoot', 'relativePath', 'content', 'baseSha256'])
+    const baseSha256 = text(r.baseSha256, 64)
+    if (!/^[a-f0-9]{64}$/i.test(baseSha256)) return invalid()
+    return service.applyWorkspaceRtlPatch(caller(event), {
+      projectRoot: text(r.projectRoot, 4096),
+      relativePath: text(r.relativePath, 4096),
+      content: text(r.content, 2 ** 21, true),
+      baseSha256,
+    })
+  })
+  handle(channels.workspaceRunFastcheck, (event, value) => {
+    const r = record(value, ['projectRoot', 'files', 'top', 'overrides'])
+    if (
+      !Array.isArray(r.overrides) ||
+      r.overrides.length > 128 ||
+      (r.files !== undefined && (!Array.isArray(r.files) || r.files.length > 512))
+    )
+      return invalid()
+    return service.runWorkspaceFastcheck(caller(event), {
+      projectRoot: text(r.projectRoot, 4096),
+      files: r.files?.map((f: unknown) => text(f, 4096)),
+      top: r.top === undefined ? undefined : text(r.top, 256),
+      overrides: r.overrides.map((v) => {
+        const o = record(v, ['path', 'content'])
+        return { path: text(o.path, 4096), content: text(o.content, 2 ** 21, true) }
+      }),
+    })
+  })
+  handle(channels.applyMacroProposal, (event, id) =>
+    service.applyMacroProposal(caller(event), text(id, 64)),
+  )
+  handle(channels.applyRtlProposal, (event, id) =>
+    service.applyRtlProposal(caller(event), text(id, 64)),
+  )
+  handle(channels.runFastcheck, (event, id) =>
+    service.runFastcheck(caller(event), text(id, 64)),
+  )
   handle(channels.copilotGetHistory, (event, value) =>
     service.getHistory(
       caller(event),

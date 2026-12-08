@@ -201,9 +201,15 @@ function isShutdownBlockedProductCommand(value: unknown): boolean {
   ].includes(value.command)
 }
 
+const proposalWriteChannels = new Set<string>([
+  desktopApiIpcChannels.workspaceApplyRtlPatch,
+  desktopApiIpcChannels.applyRtlProposal,
+  desktopApiIpcChannels.applyMacroProposal,
+])
 const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.applyWorkspaceRepair,
   desktopApiIpcChannels.repairProjectDoctor,
+  ...proposalWriteChannels,
   desktopApiIpcChannels.productCommandExecute,
   desktopApiIpcChannels.studioMetaUpdate,
   desktopApiIpcChannels.studioSourcesWriteFile,
@@ -994,8 +1000,6 @@ export function registerIpc(
     target.handle(channel, wrapIpcHandler(channel, trackedHandler))
   }
 
-  registerCopilotIpc(handle, services.copilotService)
-
   services.backendWorkspaceService.onInvalidated((event) => {
     const targetWindow = BrowserWindow.getAllWindows().find(
       (window) => window.webContents.id === event.windowId,
@@ -1110,6 +1114,16 @@ export function registerIpc(
       code: 'SHUTDOWN_IN_PROGRESS',
     })
   }
+
+  registerCopilotIpc((channel, listener) => {
+    if (!proposalWriteChannels.has(channel)) return handle(channel, listener)
+    handle(channel, async (event, input) => {
+      requireBackendMutationAllowed(event)
+      const result = await listener(event, input)
+      invalidateBackendWorkspaceForSender(event.sender)
+      return result
+    })
+  }, services.copilotService)
 
   const requireCreationCleanupAllowed = async (
     event: IpcMainInvokeEvent,
@@ -1268,7 +1282,7 @@ export function registerIpc(
         eventId: `layout-edit-${action}:${notification.workspaceHandle}:${notification.workspaceRevision}:${randomUUID()}`,
         operationId: `layout-edit-${action}:${notification.workspaceHandle}`,
         origin: 'gui',
-        payload: { source: `layout.edit.${action}` },
+        payload: { source: notification.source ?? `layout.edit.${action}` },
         sequence: 0,
         timestamp: Date.now(),
         workspaceId: notification.workspaceHandle,
@@ -2481,7 +2495,6 @@ export function registerIpc(
     )
   })
 
-
   handle(desktopApiIpcChannels.workspaceResourcesGetIndex, async () => {
     return await services.workspaceResourceService.getIndex()
   })
@@ -3244,18 +3257,18 @@ export function registerIpc(
       services.shellService.createSession(
         options as DesktopShellSessionOptions,
         (payload) => {
-        if ('data' in payload) {
-          if (!isSenderDestroyed())
-            sender.send?.(desktopApiEventChannels.shellData, payload)
-          return
-        }
+          if ('data' in payload) {
+            if (!isSenderDestroyed())
+              sender.send?.(desktopApiEventChannels.shellData, payload)
+            return
+          }
 
-        exited = true
-        finishRun?.()
-        shellSessions.delete(payload.sessionId)
-        sender.off?.('destroyed', onDestroyed)
-        if (!isSenderDestroyed())
-          sender.send?.(desktopApiEventChannels.shellExit, payload)
+          exited = true
+          finishRun?.()
+          shellSessions.delete(payload.sessionId)
+          sender.off?.('destroyed', onDestroyed)
+          if (!isSenderDestroyed())
+            sender.send?.(desktopApiEventChannels.shellExit, payload)
         },
       )
     const input = options as DesktopShellSessionOptions

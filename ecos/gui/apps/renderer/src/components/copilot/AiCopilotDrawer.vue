@@ -108,6 +108,14 @@
           class="markdown"
           v-html="renderCopilotMarkdown(turn.text)"
         ></div>
+        <CopilotRtlDiffCard v-for="p in turn.rtlProposals" :key="p.id" :proposal="p" />
+        <CopilotMacroPreviewCard
+          v-for="p in turn.macroProposals"
+          :key="p.id"
+          :proposal="p"
+          :context="turn.context"
+          :step="activeStep"
+        />
         <CopilotToolTrace
           :traces="turn.traces"
           :captures="turn.captures"
@@ -156,6 +164,8 @@ import {
   COPILOT_MIN_WIDTH,
   useCopilotStore,
 } from '@/stores/copilotStore'
+import CopilotRtlDiffCard from './CopilotRtlDiffCard.vue'
+import CopilotMacroPreviewCard from './CopilotMacroPreviewCard.vue'
 import CopilotConfigPopover from './CopilotConfigPopover.vue'
 import CopilotToolTrace from './CopilotToolTrace.vue'
 import { copilotDiagnosticMarkdown } from './copilotDiagnosticMarkdown'

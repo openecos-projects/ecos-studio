@@ -1,3 +1,4 @@
+import { applyRtlPatch } from './rtlPatch'
 import { randomUUID } from 'node:crypto'
 import {
   mkdir,
@@ -274,6 +275,7 @@ async function createUniqueReplacementBackupPath(targetPath: string): Promise<st
 }
 
 export class WorkspaceService {
+  readonly applyRtlPatch = applyRtlPatch
   private readonly projectScopeProvider: ProjectScopeProvider
   private readonly replacementJournalDirectory: string
   private readonly runtimeMutationGuard?: RuntimeMutationGuard

@@ -1,3 +1,11 @@
+import { runFastcheck } from '../fastcheckService'
+import { applyRtlPatch } from '../rtlPatch'
+import type {
+  WorkspaceFastcheckRequest,
+  WorkspaceRtlPatch,
+  CopilotRtlDiffProposal,
+  CopilotMacroPlacementProposal,
+} from '@ecos-studio/shared'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import {
@@ -48,6 +56,8 @@ export interface CopilotCaller {
 }
 
 interface Options {
+  applyRtlPatch?: typeof applyRtlPatch
+  importMacro?(path: string, proposal: CopilotMacroPlacementProposal): Promise<void>
   settings: Pick<SettingsStore, 'get' | 'set'>
   secrets: Pick<
     CopilotSecretStore,
@@ -81,6 +91,14 @@ interface PendingAdoption {
 export class CopilotService {
   private readonly active = new Map<number, ActiveTurn>()
   private readonly pending = new Map<number, Map<string, PendingAdoption>>()
+  private readonly proposals = new Map<
+    string,
+    {
+      windowId: number
+      context: CopilotWindowContext
+      proposal: CopilotRtlDiffProposal | CopilotMacroPlacementProposal
+    }
+  >()
   private writes: Promise<unknown> = Promise.resolve()
   private disposed = false
 
@@ -153,6 +171,8 @@ export class CopilotService {
     const workspace = await this.historyWorkspace(caller, path)
     if (workspace) {
       await this.options.history?.clear(workspace)
+      for (const [id, entry] of this.proposals)
+        if (entry.context.workspacePath === workspace) this.proposals.delete(id)
       for (const pending of this.pending.values()) {
         for (const [id, selection] of pending) {
           if (selection.workspacePath === workspace) pending.delete(id)
@@ -201,7 +221,82 @@ export class CopilotService {
     if (active && (!runId || active.id === runId)) active.abort.abort()
   }
 
+  private async requireProject(caller: CopilotCaller, root: string) {
+    const context = await this.context(caller)
+    if (
+      !context.workspacePath ||
+      root !== context.projectRoot ||
+      caller.sender.isDestroyed()
+    )
+      throw Error('Active project required')
+  }
+  async applyWorkspaceRtlPatch(caller: CopilotCaller, input: WorkspaceRtlPatch) {
+    await this.requireProject(caller, input.projectRoot)
+    return await (this.options.applyRtlPatch ?? applyRtlPatch)(input)
+  }
+  async runWorkspaceFastcheck(caller: CopilotCaller, input: WorkspaceFastcheckRequest) {
+    await this.requireProject(caller, input.projectRoot)
+    return await runFastcheck(input, await this.options.getEnv())
+  }
+  private async proposalFor(caller: CopilotCaller, id: string) {
+    const [context, config] = await Promise.all([
+      this.context(caller),
+      this.writes.then(() => this.readConfig()),
+    ])
+    const record = this.proposals.get(id)
+    if (
+      !record ||
+      record.windowId !== caller.sender.id ||
+      caller.sender.isDestroyed() ||
+      config.policy !== 'workspace-write' ||
+      config.mode !== 'byok' ||
+      !context.workspacePath ||
+      context.workspacePath !== record.context.workspacePath ||
+      context.projectRoot !== record.context.projectRoot ||
+      context.workspaceId !== record.context.workspaceId
+    )
+      throw Error('Proposal unavailable in the active workspace')
+    return record.proposal
+  }
+  async applyRtlProposal(caller: CopilotCaller, id: string) {
+    const p = await this.proposalFor(caller, id)
+    if (!('baseSha256' in p)) throw Error('Expected RTL proposal')
+    const result = await (this.options.applyRtlPatch ?? applyRtlPatch)({
+      projectRoot: p.projectRoot,
+      relativePath: p.path,
+      content: p.proposedContent,
+      baseSha256: p.baseSha256,
+    })
+    this.proposals.delete(id)
+    return result
+  }
+  async runFastcheck(caller: CopilotCaller, id: string) {
+    const p = await this.proposalFor(caller, id)
+    if (!('baseSha256' in p)) throw Error('Expected RTL proposal')
+    return await runFastcheck(
+      {
+        projectRoot: p.projectRoot,
+        overrides: [{ path: p.path, content: p.proposedContent }],
+      },
+      await this.options.getEnv(),
+    )
+  }
+  async applyMacroProposal(caller: CopilotCaller, id: string) {
+    const p = await this.proposalFor(caller, id)
+    const path = this.proposals.get(id)?.context.workspacePath
+    if (
+      !path ||
+      !('placements' in p) ||
+      p.validation.blockingCount ||
+      !this.options.importMacro
+    )
+      throw Error('Macro placement cannot be applied')
+    await this.options.importMacro(path, p)
+    this.proposals.delete(id)
+  }
   clearWindow(windowId: number): void {
+    for (const [id, record] of this.proposals)
+      if (record.windowId === windowId) this.proposals.delete(id)
     this.pending.delete(windowId)
     this.active.get(windowId)?.abort.abort()
   }
@@ -209,6 +304,7 @@ export class CopilotService {
   async dispose(): Promise<void> {
     this.disposed = true
     const turns = [...this.active.values()]
+    this.proposals.clear()
     this.pending.clear()
     for (const turn of turns) turn.abort.abort()
     await Promise.allSettled(turns.map((turn) => turn.done))
@@ -364,6 +460,19 @@ export class CopilotService {
               })
               this.pending.set(windowId, windowPending)
             }
+          }
+          if (payload.type === 'rtl.proposal' || payload.type === 'macro.proposal') {
+            if (config.mode !== 'byok' || config.policy !== 'workspace-write')
+              throw Error('Proposal requires BYOK workspace-write mode')
+            if (JSON.stringify(payload) !== JSON.stringify(redactValue(payload, key)))
+              throw Error('Proposal contains redacted values and cannot be confirmed')
+            if (this.proposals.size >= 64)
+              this.proposals.delete(this.proposals.keys().next().value!)
+            this.proposals.set(payload.proposal.id, {
+              windowId,
+              context: scope,
+              proposal: payload.proposal,
+            })
           }
           safeEmit(payload)
         },

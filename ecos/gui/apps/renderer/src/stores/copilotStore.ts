@@ -6,6 +6,8 @@ import {
   sweepComparisonFromTrace,
 } from '@ecos-studio/shared'
 import type {
+  CopilotRtlDiffProposal,
+  CopilotMacroPlacementProposal,
   CopilotCandidateCard,
   CopilotConfigSaveInput,
   CopilotSendMessageRequest,
@@ -28,6 +30,8 @@ export interface CopilotTurnView {
   traces: CopilotToolTrace[]
   captures: Array<Omit<CopilotVisualCapture, 'dataUrl'> & { dataUrl?: string }>
   actions: CopilotVisualAction[]
+  rtlProposals?: CopilotRtlDiffProposal[]
+  macroProposals?: CopilotMacroPlacementProposal[]
   candidates: CopilotCandidateCard[]
   sweepComparisons?: CopilotSweepComparison[]
   state: 'running' | 'completed' | 'aborted' | 'error'
@@ -118,6 +122,12 @@ export const useCopilotStore = defineStore('copilot', () => {
         break
       case 'visual.capture':
         turn.captures.push(event.capture)
+        break
+      case 'rtl.proposal':
+        ;(turn.rtlProposals ??= []).push(event.proposal)
+        break
+      case 'macro.proposal':
+        ;(turn.macroProposals ??= []).push(event.proposal)
         break
       case 'candidate.summary':
         turn.candidates.push(event.candidate)
@@ -375,6 +385,36 @@ export const useCopilotStore = defineStore('copilot', () => {
     }
   }
 
+  async function applyRtlProposal(p: CopilotRtlDiffProposal) {
+    const api = getOptionalDesktopApi()?.copilot
+    if (!api || p.status !== 'pending') return
+    try {
+      const result = await api.applyRtlProposal(p.id)
+      p.status = result.ok ? 'applied' : 'conflict'
+      if (!result.ok) p.conflictMessage = result.message
+    } catch (cause) {
+      error.value = errorMessage(cause)
+    }
+  }
+  async function runFastcheck(p: CopilotRtlDiffProposal) {
+    const api = getOptionalDesktopApi()?.copilot
+    if (!api) return
+    try {
+      p.fastcheck = await api.runFastcheck(p.id)
+    } catch (cause) {
+      error.value = errorMessage(cause)
+    }
+  }
+  async function applyMacroProposal(p: CopilotMacroPlacementProposal) {
+    const api = getOptionalDesktopApi()?.copilot
+    if (!api || p.status !== 'pending' || p.validation.blockingCount) return
+    try {
+      await api.applyMacroProposal(p.id)
+      p.status = 'applied'
+    } catch (cause) {
+      error.value = errorMessage(cause)
+    }
+  }
   async function confirmAdoptCandidate(
     candidate: CopilotCandidateCard,
     activeStep?: string | null,
@@ -438,6 +478,9 @@ export const useCopilotStore = defineStore('copilot', () => {
     stop,
     executeVisualAction,
     openCapture,
+    applyRtlProposal,
+    applyMacroProposal,
+    runFastcheck,
     confirmAdoptCandidate,
     previewSweepCandidate,
   }

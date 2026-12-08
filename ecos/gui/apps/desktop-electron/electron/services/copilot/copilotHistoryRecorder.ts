@@ -1,3 +1,4 @@
+import { object } from './copilotRuntime'
 import {
   sweepComparisonFromTrace,
   type CopilotStoredTurn,
@@ -27,17 +28,50 @@ export class CopilotHistoryRecorder {
     const turn = this.turn
     const event = { ...payload, runId: turn.runId } as CopilotStreamEvent
     switch (event.type) {
+      case 'rtl.proposal':
+      case 'macro.proposal':
+        ;(turn.proposalSummaries ??= []).push({
+          type: event.type,
+          id: event.proposal.id,
+          summary: event.proposal.summary,
+        })
+        break
       case 'text.delta':
         turn.text += event.text
         break
       case 'tool.call':
         if (turn.traces.length < 128) {
-          turn.traces.push({ call: { ...event, args: bounded(event.args) } })
+          const input = object(event.args)
+          const args =
+            event.name === 'ecc_file_patch'
+              ? { path: input.path }
+              : event.name === 'ecc_macro_manage'
+                ? { action: input.action, instance: input.instance }
+                : bounded(event.args)
+          turn.traces.push({ call: { ...event, args } })
         }
         break
       case 'tool.result': {
         const trace = turn.traces.find((item) => item.call.id === event.id)
         if (trace && !trace.result) {
+          const response = object(event.result)
+          if (response.status === 'proposal_ready') {
+            const { status, path, baseSha256, addedLines, removedLines, workspaceId } =
+              response
+            trace.result = {
+              ...event,
+              result: {
+                status,
+                path,
+                baseSha256,
+                addedLines,
+                removedLines,
+                workspaceId,
+                requiresConfirmation: true,
+              },
+            }
+            break
+          }
           const comparison = sweepComparisonFromTrace({ call: trace.call, result: event })
           if (comparison) (turn.sweepComparisons ??= []).push(comparison)
           trace.result = {

@@ -101,7 +101,7 @@ export function validateMpcSpec(
   return { source, designs }
 }
 
-function validateMpc66Manifest(spec: unknown): ValidatedMpcSpec {
+export function validateMpc66Manifest(spec: unknown): ValidatedMpcSpec {
   const source = recordValue(spec)
   const rtl = recordValue(source?.rtl)
   if (
