@@ -99,7 +99,7 @@ pub(super) fn stage_name(name: &str) -> String {
 }
 
 const DESIGN_BADGES_WIDTH: f32 = 420.0;
-const COMMAND_CONTROLS_WIDTH: f32 = 425.0;
+const COMMAND_CONTROLS_WIDTH: f32 = 485.0;
 const HEADER_GAP: f32 = 10.0;
 
 impl ReplayApp {
@@ -307,6 +307,7 @@ impl ReplayApp {
     }
 
     fn command_controls(&mut self, ui: &mut Ui) {
+        self.export_menu(ui);
         ui.spacing_mut().item_spacing.x = 4.0;
         for (mode, name) in [
             (PlaybackMode::Cinema, "Cinema"),

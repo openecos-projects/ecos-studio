@@ -49,10 +49,9 @@ impl ReplayApp {
                 (frame.focus, Some(frame.pan_2d), frame.zoom)
             });
         let [lx, ly, hx, hy] = focus.unwrap_or(die.bbox);
-        let scale = (((rect.width() - 60.0).max(1.0) / hx.saturating_sub(lx).max(1) as f32)
-            .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32)
-            * zoom)
-            .max(1e-6);
+        let base_scale = ((rect.width() - 60.0).max(1.0) / hx.saturating_sub(lx).max(1) as f32)
+            .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32);
+        let scale = (base_scale * zoom).max(1e-6);
         if held_pan.is_none() && zoom != old_zoom {
             Viewport2d::anchor_zoom(
                 &mut self.pan_2d,
@@ -66,6 +65,13 @@ impl ReplayApp {
             Viewport2d::pan(&mut self.pan_2d, response.drag_delta(), scale);
         }
         let pan = held_pan.unwrap_or(self.pan_2d);
+        self.camera_sync.viewport = Some(super::camera_sync::Viewport {
+            bounds: [lx, ly, hx, hy],
+            size: rect.size(),
+            base_scale: scale / zoom,
+            pan,
+            zoom,
+        });
         let transform = Viewport2d::new(rect, [lx, ly, hx, hy], pan, scale);
         let project = |x, y| transform.project(x, y);
         let viewport = transform.bounds();

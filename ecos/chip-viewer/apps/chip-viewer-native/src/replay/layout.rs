@@ -39,6 +39,7 @@ impl ReplayApp {
                     super::gpu_mesh::release_resources(state);
                 }
             }
+            self.camera_sync.invalidate();
             self.view_mode = mode;
         }
     }
@@ -51,13 +52,60 @@ impl ReplayApp {
         } else {
             match self.effective_view_mode() {
                 ViewMode::TwoD => self.layout2d(ui),
-                ViewMode::Split => ui.columns(2, |columns| {
-                    self.layout2d(&mut columns[0]);
-                    self.canvas3d(&mut columns[1]);
-                }),
+                ViewMode::Split => self.split_views(ui),
                 ViewMode::ThreeD => self.canvas3d(ui),
             }
         }
+    }
+
+    fn split_views(&mut self, ui: &mut egui::Ui) {
+        let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+        let divider = 7.0_f32.min(rect.width());
+        let width = rect.width() - divider;
+        let divider_rect = |ratio| {
+            egui::Rect::from_min_size(
+                rect.min + egui::vec2(width * ratio, 0.0),
+                egui::vec2(divider, rect.height()),
+            )
+        };
+        let drag = ui
+            .interact(
+                divider_rect(self.split_ratio),
+                ui.id().with("split"),
+                egui::Sense::click_and_drag(),
+            )
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        self.split_ratio = resize(
+            self.split_ratio,
+            drag.drag_delta().x,
+            width,
+            drag.double_clicked(),
+        );
+        let bar = divider_rect(self.split_ratio);
+        let ink = if drag.hovered() || drag.dragged() {
+            palette::cyan()
+        } else {
+            palette::border()
+        };
+        ui.painter()
+            .vline(bar.center().x, bar.y_range(), egui::Stroke::new(1.0, ink));
+        let pane = |ui: &mut egui::Ui, bounds| {
+            let mut pane = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(bounds)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            pane.set_clip_rect(ui.clip_rect().intersect(bounds));
+            pane
+        };
+        self.layout2d(&mut pane(
+            ui,
+            egui::Rect::from_min_max(rect.min, bar.left_bottom()),
+        ));
+        self.canvas3d(&mut pane(
+            ui,
+            egui::Rect::from_min_max(bar.right_top(), rect.max),
+        ));
     }
 
     fn layout2d(&mut self, ui: &mut egui::Ui) {
@@ -95,4 +143,21 @@ impl ReplayApp {
             }
         }
     }
+}
+
+fn resize(ratio: f32, dx: f32, width: f32, reset: bool) -> f32 {
+    if reset {
+        0.5
+    } else if width > 0.0 {
+        (ratio + dx / width).clamp(0.20, 0.80)
+    } else {
+        ratio
+    }
+}
+#[test]
+fn split_drag_clamps_and_double_click_centers() {
+    assert_eq!(resize(0.5, 50., 200., false), 0.75);
+    assert_eq!(resize(0.5, -500., 200., false), 0.20);
+    assert_eq!(resize(0.5, 500., 200., false), 0.80);
+    assert_eq!(resize(0.80, 500., 0., true), 0.5);
 }

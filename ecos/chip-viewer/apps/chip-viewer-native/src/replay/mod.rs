@@ -19,7 +19,10 @@ pub(crate) mod analysis_data;
 mod batch;
 mod cache;
 mod camera_plan;
+mod camera_sync;
 mod canvas;
+mod export;
+mod export_encoder;
 pub(crate) use crate::cell_style;
 mod cinema;
 #[cfg(all(test, target_os = "linux"))]
@@ -117,6 +120,11 @@ pub struct ReplayApp {
     log_expanded: bool,
     chapters: Vec<flow_stepper::Chapter>,
     view_mode: layout::ViewMode,
+    split_ratio: f32,
+    sync_2d_3d_camera: bool,
+    camera_sync: camera_sync::SyncState,
+    export: export::PresentationExport,
+    manifest_dir: std::path::PathBuf,
     starts: Vec<f64>,
     total: f64,
     step: usize,
@@ -316,6 +324,11 @@ impl ReplayApp {
             log_expanded: false,
             chapters: flow_stepper::Chapter::catalog(&catalog),
             view_mode: layout::ViewMode::Split,
+            split_ratio: 0.5,
+            sync_2d_3d_camera: false,
+            camera_sync: Default::default(),
+            export: Default::default(),
+            manifest_dir: path.parent().unwrap_or(Path::new(".")).to_owned(),
             clock_evolution: clock_evolution::ClockEvolution::load_async(&catalog),
             clock_compare_view: Default::default(),
             catalog,
@@ -450,7 +463,10 @@ impl eframe::App for ReplayApp {
         self.poll_clock_overlay(ctx);
         self.clock_evolution.poll(ctx);
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
-        self.keyboard_shortcuts(ctx);
+        self.poll_export(ctx);
+        if !self.export.recording() {
+            self.keyboard_shortcuts(ctx);
+        }
         if self.playing {
             self.advance_playback(delta);
             ctx.request_repaint();
@@ -475,6 +491,7 @@ impl eframe::App for ReplayApp {
         } else {
             signoff_cards::reset_animation(ctx);
         }
+        self.export_overlay(ctx);
         self.finish_startup(ctx);
         if self.first_layout_loading && self.pending.is_some() && self.error.is_empty() {
             self.loading.show(ctx, Some("Loading the first layout"));
