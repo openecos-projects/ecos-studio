@@ -191,7 +191,12 @@ impl crate::replay::ReplayApp {
         let reroute_spotlight = self.view3d.auto_layers
             && retained.map_or_else(|| self.reroute_spotlight(), |frame| frame.reroute_spotlight);
         let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
-        let ease = 1.0 - (-9.0 * dt).exp();
+        let recording_video = self.export.recording();
+        let ease = if recording_video {
+            1.0
+        } else {
+            1.0 - (-9.0 * dt).exp()
+        };
         if !self.view3d.z_scale_manual {
             let goal = retained_scale.unwrap_or_else(|| {
                 super::camera_plan::stage_scale(
@@ -262,6 +267,18 @@ impl crate::replay::ReplayApp {
             Color32::GRAY,
         );
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.1);
+        let sync = self.sync_2d_3d_camera
+            && self.effective_view_mode() == super::layout::ViewMode::Split
+            && self.retained_display().is_none();
+        let mapping = super::camera_sync::Mapping {
+            aspect,
+            origin: scene.metadata.origin,
+            divisor: scene.metadata.divisor,
+        };
+        if sync {
+            self.view3d.automatic = false;
+            self.view3d.auto_spin = false;
+        }
         let fit = if self.view3d.automatic {
             let pose = if self.camera_exact {
                 preset
@@ -281,7 +298,11 @@ impl crate::replay::ReplayApp {
                     (self.view3d.yaw_drift + dt * AUTO_SPIN_DEGREES_PER_SECOND).rem_euclid(360.0);
             }
             preset = pose;
-            preset.yaw += self.view3d.yaw_drift;
+            preset.yaw += if recording_video && self.view3d.auto_spin {
+                (self.position as f32 * AUTO_SPIN_DEGREES_PER_SECOND).rem_euclid(360.0)
+            } else {
+                self.view3d.yaw_drift
+            };
             if self.view3d.auto_spin && self.show_harden_signoff() {
                 let elapsed = super::signoff_cards::animation_elapsed(ui.ctx());
                 preset.yaw += (elapsed * 2.0).rem_euclid(360.0) as f32;
@@ -308,7 +329,7 @@ impl crate::replay::ReplayApp {
             self.view3d.fit_requested = false;
             self.view3d.camera_fitted = true;
         }
-        if locate {
+        if locate && !sync {
             if self.effective_view_mode() == super::layout::ViewMode::ThreeD {
                 self.view_mode = super::layout::ViewMode::Split;
             }
@@ -334,6 +355,14 @@ impl crate::replay::ReplayApp {
                 self.view3d.yaw_drift = 0.0;
             }
         }
+        if sync {
+            if fit.is_some() {
+                self.camera_sync.invalidate();
+            }
+            self.camera_sync
+                .apply_viewport(mapping, &mut self.view3d.camera.current);
+        }
+        let before_input = self.view3d.camera.current;
         if response.dragged() {
             self.view3d.automatic = false;
             self.view3d.auto_spin = false;
@@ -361,6 +390,24 @@ impl crate::replay::ReplayApp {
                 self.view3d.camera.current.distance =
                     (self.view3d.camera.current.distance / zoom).clamp(1.0, 1.0e12);
             }
+        }
+        if sync {
+            if self.view3d.camera.current.target != before_input.target
+                || self.view3d.camera.current.distance != before_input.distance
+            {
+                if let Some((pan, zoom)) = self
+                    .camera_sync
+                    .apply_orbit(mapping, &mut self.view3d.camera.current)
+                {
+                    self.pan_2d = pan;
+                    self.zoom = zoom;
+                    ui.ctx().request_repaint();
+                }
+            }
+            // Orbit-only gestures keep the linked 2D region and refit it at the new angle.
+            self.camera_sync
+                .apply_viewport(mapping, &mut self.view3d.camera.current);
+            self.view3d.camera.target = self.view3d.camera.current;
         }
         let mut camera = self.view3d.camera.current;
         camera.z_scale = self.view3d.z_scale;

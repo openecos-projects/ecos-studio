@@ -13,6 +13,7 @@ impl ReplayApp {
                 .on_hover_text("Follow the current stage's camera and schematic layer heights")
                 .clicked()
             {
+                self.sync_2d_3d_camera = false;
                 self.view3d.automatic = true;
                 self.view3d.auto_spin = true;
                 self.view3d.z_scale_manual = false;
@@ -36,6 +37,12 @@ impl ReplayApp {
             locate = pill(ui, "2D region", text(), false)
                 .on_hover_text("Frame the visible 2D region in the 3D viewport")
                 .clicked();
+            let sync = self.sync_2d_3d_camera;
+            if pill(ui, "Sync 2D↔3D", if sync { cyan() } else { muted() }, sync)
+                .on_hover_text("Link both cameras in Split view").clicked() {
+                self.sync_2d_3d_camera = !sync;
+                self.camera_sync.invalidate();
+            }
             let auto = self.view3d.auto_layers;
             if pill(ui, "Auto layers", if auto { cyan() } else { muted() }, auto)
                 .on_hover_text("Follow the stage's layer selection")
