@@ -115,7 +115,12 @@ export interface ChipViewerHello {
   capabilities: string[]
 }
 
+export type ChipViewerEditEvent =
+  | { type: 'edit_command'; command: Record<string, unknown> }
+  | { type: 'edit_control'; request: Record<string, unknown> }
+
 export type ChipViewerWireEvent =
+  | ChipViewerEditEvent
   | ChipViewerHello
   | ({ type: 'state_changed' } & ChipViewerWireState)
   | ({ type: 'selection_changed' } & ChipViewerWireSelection)
@@ -156,6 +161,8 @@ export type ChipViewerCommand =
   | { type: 'clear_snapshot_updating' }
   | ({ type: 'reload_snapshot' } & ChipViewerSnapshotPaths)
   | { type: 'set_compare_manifest'; manifest?: string | null }
+  | { type: 'enable_edit_ipc' }
+  | { type: 'edit_result' | 'edit_control_result'; result: Record<string, unknown> }
   | { type: 'raise_window' }
 
 export type ChipViewerWireCommand = ChipViewerCommand & { request_id?: string | null }

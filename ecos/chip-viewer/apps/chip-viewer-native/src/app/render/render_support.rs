@@ -4101,32 +4101,7 @@ impl PanDragState {
     }
 }
 
-pub(super) fn write_edit_command(
-    path: &Path,
-    command: &GeometryEditCommand,
-    instance_name: Option<&str>,
-    orient: Option<&str>,
-    placement_status: Option<&str>,
-) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let content = serde_json::to_vec_pretty(&ViewerEditCommand {
-        command,
-        instance_name,
-        orient,
-        placement_status,
-    })
-    .map_err(std::io::Error::other)?;
-    let temp_path = path.with_extension("json.tmp");
-    fs::write(&temp_path, content)?;
-    fs::rename(temp_path, path)
-}
-
-pub(super) fn write_session_action_command(
-    path: &Path,
-    command: &SessionActionCommand,
-) -> std::io::Result<()> {
+pub(super) fn write_bridge_json(path: &Path, command: &impl Serialize) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

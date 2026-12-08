@@ -3680,8 +3680,8 @@ fn stopping_a_session_action_wait_restores_the_close_dialog() {
         action: SessionActionKind::Discard,
         command_id: 41,
         queued_at: Instant::now(),
-        progress_path: dir.join("control-progress-discard-41.json"),
-        result_path: dir.join("control-result-discard-41.json"),
+        progress_path: Some(dir.join("control-progress-discard-41.json")),
+        result_path: Some(dir.join("control-result-discard-41.json")),
     });
     loaded.session_action_progress = Some(SessionActionProgress::new(
         SessionActionKind::Discard,
@@ -3717,8 +3717,8 @@ fn closing_without_session_action_bypasses_an_unavailable_host() {
         action: SessionActionKind::Discard,
         command_id: 42,
         queued_at: Instant::now(),
-        progress_path: dir.join("control-progress-discard-42.json"),
-        result_path: dir.join("control-result-discard-42.json"),
+        progress_path: Some(dir.join("control-progress-discard-42.json")),
+        result_path: Some(dir.join("control-result-discard-42.json")),
     });
     loaded.session_action_progress = Some(SessionActionProgress::new(
         SessionActionKind::Discard,
@@ -4344,7 +4344,7 @@ fn session_action_command_is_written_atomically_with_action_and_id() {
         command_id: 42,
     };
 
-    write_session_action_command(&path, &command).unwrap();
+    write_bridge_json(&path, &command).unwrap();
 
     let content: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -4383,7 +4383,9 @@ fn viewer_edit_command_preserves_geometry_fields_and_instance_name() {
         },
     };
 
-    write_edit_command(&path, &command, Some("u_sram_0"), None, None).unwrap();
+    viewer::edit_transport::EditTransport::default()
+        .send_geometry(Some(&path), &command, Some("u_sram_0"), None, None)
+        .unwrap();
 
     let content: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -4397,14 +4399,15 @@ fn viewer_edit_command_preserves_geometry_fields_and_instance_name() {
     assert!(content.get("placement_status").is_none());
 
     let macro_path = directory.join("command-43.json");
-    write_edit_command(
-        &macro_path,
-        &command,
-        Some("u_sram_0"),
-        Some("R90"),
-        Some("fixed"),
-    )
-    .unwrap();
+    viewer::edit_transport::EditTransport::default()
+        .send_geometry(
+            Some(&macro_path),
+            &command,
+            Some("u_sram_0"),
+            Some("R90"),
+            Some("fixed"),
+        )
+        .unwrap();
     let macro_content: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&macro_path).unwrap()).unwrap();
     assert_eq!(macro_content["orient"], "R90");
@@ -4622,7 +4625,13 @@ fn accepted_staged_macro_edit_updates_local_staging_rect() {
         geometry_manifest_path: Some(dir.join("geometry.manifest").to_string_lossy().into_owned()),
     };
     let source_db = Arc::clone(&loaded.db);
-    let result_path = &loaded.pending_edit.as_ref().unwrap().result_path;
+    let result_path = loaded
+        .pending_edit
+        .as_ref()
+        .unwrap()
+        .result_path
+        .as_ref()
+        .unwrap();
     fs::write(result_path, serde_json::to_vec(&result).unwrap()).unwrap();
 
     loaded.poll_edit_result();
@@ -4674,7 +4683,13 @@ fn accepted_staged_macro_edit_updates_local_staging_rect() {
             staging_revision: Some(command_id),
             ..result.clone()
         };
-        let result_path = &loaded.pending_edit.as_ref().unwrap().result_path;
+        let result_path = loaded
+            .pending_edit
+            .as_ref()
+            .unwrap()
+            .result_path
+            .as_ref()
+            .unwrap();
         fs::write(result_path, serde_json::to_vec(&result).unwrap()).unwrap();
         loaded.poll_edit_result();
         let staging = loaded.macro_staging.as_ref().unwrap();
@@ -4708,6 +4723,7 @@ fn session_action_result_message_includes_status_and_diagnostic() {
 fn macro_save_blocker_rejects_only_macros_still_outside_the_core() {
     assert!(macro_save_blocker(None).is_none());
     let mut state = crate::macro_staging::MacroStagingState {
+        placed_shape_ids: Default::default(),
         placed_edits: Default::default(),
         saved: Default::default(),
         staged: Vec::new(),

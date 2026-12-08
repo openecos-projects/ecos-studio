@@ -158,6 +158,8 @@ impl From<ChipViewDb> for PreparedViewer {
 }
 
 struct LoadedViewer {
+    macro_browser: viewer::macro_browser::MacroBrowser,
+    edit_transport: viewer::edit_transport::EditTransport,
     special_paths: Arc<SpecialInstancePaths>,
     clock_drivers: Arc<std::collections::HashSet<String>>,
     snapshot_epoch: u64,
@@ -175,6 +177,7 @@ struct LoadedViewer {
     edit_enabled: bool,
     edit_command_dir: Option<PathBuf>,
     edit_result_dir: Option<PathBuf>,
+    manifest_macro_mode: bool,
     macro_staging: Option<MacroStagingState>,
     macro_history: crate::macro_history::MacroHistory,
     macro_review: viewer::macro_review::MacroReview,
@@ -508,7 +511,7 @@ struct EditDraft {
 }
 
 struct PendingEdit {
-    result_path: PathBuf,
+    result_path: Option<PathBuf>,
     /// Set for a manual drag from the unplaced macro staging row. These
     /// instances have no snapshot shape (shape_id 0), so the accepted result
     /// must update the local staging rectangle explicitly.
@@ -641,8 +644,8 @@ struct PendingSessionAction {
     action: SessionActionKind,
     command_id: u64,
     queued_at: Instant,
-    progress_path: PathBuf,
-    result_path: PathBuf,
+    progress_path: Option<PathBuf>,
+    result_path: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

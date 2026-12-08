@@ -12,7 +12,8 @@ pub(in crate::app) struct MacroReview {
     pending_review: Option<Receiver<MacroReview>>,
     pending_nets: Option<(BTreeSet<String>, Receiver<MacroNets>)>,
     placed: BTreeMap<String, Pose>,
-    placed_shape_ids: BTreeMap<String, ShapeId>,
+    pub(super) masters: BTreeMap<String, String>,
+    pub(super) placed_shape_ids: BTreeMap<String, ShapeId>,
     keepouts: Keepouts,
     selection: BTreeSet<String>,
     nets: MacroNets,
@@ -26,9 +27,20 @@ struct ReviewEvaluation {
     placed: BTreeSet<String>,
     flylines: FlylineReview,
     overlaps: Vec<Rect32>,
+    issues: BTreeSet<String>,
+}
+
+fn strict_overlap(a: Rect32, b: Rect32) -> bool {
+    a.lx < b.hx && b.lx < a.hx && a.ly < b.hy && b.ly < a.hy
 }
 
 impl MacroReview {
+    pub(super) fn issue(&self, name: &str) -> bool {
+        self.evaluation
+            .as_ref()
+            .is_some_and(|e| e.issues.contains(name))
+    }
+
     fn poll_nets(&mut self, selection: &BTreeSet<String>) -> bool {
         let mut nets_updated = false;
         if let Some((requested, rx)) = &self.pending_nets {
@@ -84,6 +96,13 @@ impl MacroReview {
                                     .is_some_and(|master| block_masters.contains(master))
                             });
                     if is_macro {
+                        if let Some(master) = db
+                            .owner_local_name(owner)
+                            .and_then(OwnerLocalInfo::parse)
+                            .and_then(|local| local.field("master").map(str::to_owned))
+                        {
+                            review.masters.insert(name.to_owned(), master);
+                        }
                         review.placed_shape_ids.insert(name.to_owned(), shape.id);
                         review.placed.insert(
                             name.to_owned(),
@@ -126,13 +145,6 @@ impl LoadedViewer {
         let Some(staging) = self.macro_staging.as_ref().filter(|_| self.edit_enabled) else {
             return;
         };
-        if !self
-            .object_visibility
-            .instances
-            .is_visible(crate::instance_visibility::InstanceClass::Macro)
-        {
-            return;
-        }
         let review = &mut self.macro_review;
         if !review.db.ptr_eq(&Arc::downgrade(&self.db)) {
             let mut orientations = staging.orient_by_name.clone();
@@ -157,7 +169,13 @@ impl LoadedViewer {
         }
         if let Some(rx) = &review.pending_review {
             match rx.try_recv() {
-                Ok(loaded) => *review = loaded,
+                Ok(loaded) => {
+                    staging
+                        .placed_shape_ids
+                        .borrow_mut()
+                        .clone_from(&loaded.placed_shape_ids);
+                    *review = loaded;
+                }
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(_) => {
                     *review = Default::default();
@@ -275,6 +293,26 @@ impl LoadedViewer {
                 live.iter().filter(|(name, _)| placed.contains(*name)),
                 &live,
             );
+            let mut issues = BTreeSet::new();
+            let mut bodies: Vec<_> = live
+                .iter()
+                .filter(|(name, _)| placed.contains(*name))
+                .collect();
+            bodies.sort_unstable_by_key(|(_, p)| p.rect.lx);
+            for (i, (name, pose)) in bodies.iter().enumerate() {
+                if overlaps.iter().any(|r| strict_overlap(pose.rect, *r)) {
+                    issues.insert((*name).clone());
+                }
+                for (other, b) in bodies[i + 1..]
+                    .iter()
+                    .take_while(|(_, p)| p.rect.lx < pose.rect.hx)
+                {
+                    if strict_overlap(pose.rect, b.rect) {
+                        issues.insert((*name).clone());
+                        issues.insert((*other).clone());
+                    }
+                }
+            }
             review.evaluation = Some(ReviewEvaluation {
                 waiting_for_nets: selection_changed,
                 live,
@@ -282,6 +320,7 @@ impl LoadedViewer {
                 placed,
                 flylines,
                 overlaps,
+                issues,
             });
             painter.ctx().request_repaint();
         }
@@ -290,6 +329,13 @@ impl LoadedViewer {
         let Some(evaluation) = &review.evaluation else {
             return;
         };
+        if !self
+            .object_visibility
+            .instances
+            .is_visible(crate::instance_visibility::InstanceClass::Macro)
+        {
+            return;
+        }
         let screen_rect = |rect| world_to_screen_rect(rect, world, canvas, self.zoom, self.pan);
         if let Some(pending) = &self.pending_macro_history {
             for item in &pending.preview {

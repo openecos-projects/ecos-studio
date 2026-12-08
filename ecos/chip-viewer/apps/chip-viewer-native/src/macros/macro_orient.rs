@@ -71,19 +71,24 @@ impl MacroOrientation {
     }
 
     /// Maps a DEF placement orientation token (N/W/S/E/FN/FE/FS/FW).
+    pub(crate) fn def_alias(self) -> &'static str {
+        match self {
+            Self::R0 => "N",
+            Self::R90 => "W",
+            Self::R180 => "S",
+            Self::R270 => "E",
+            Self::My => "FN",
+            Self::My90 => "FE",
+            Self::Mx => "FS",
+            Self::Mx90 => "FW",
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn from_def_alias(value: &str) -> Option<Self> {
-        match value.to_ascii_uppercase().as_str() {
-            "N" => Some(MacroOrientation::R0),
-            "W" => Some(MacroOrientation::R90),
-            "S" => Some(MacroOrientation::R180),
-            "E" => Some(MacroOrientation::R270),
-            "FN" => Some(MacroOrientation::My),
-            "FE" => Some(MacroOrientation::My90),
-            "FS" => Some(MacroOrientation::Mx),
-            "FW" => Some(MacroOrientation::Mx90),
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|orient| orient.def_alias().eq_ignore_ascii_case(value))
     }
 
     /// Linear part of the master-local transform as `[[xx, xy], [yx, yy]]`.

@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:net'
 import type { Duplex } from 'node:stream'
 import type {
   ChipViewerCommand,
+  ChipViewerEditEvent,
   ChipViewerHello,
   ChipViewerWireSelection,
   ChipViewerWireState,
@@ -13,6 +14,7 @@ const AUTH_TIMEOUT_MS = 1500
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 export interface ViewerCallbacks {
+  onEdit?(event: ChipViewerEditEvent): void
   onHello(event: ChipViewerHello): void
   onStateChanged(event: ChipViewerWireState): void
   onSelectionChanged(event: ChipViewerWireSelection): void
@@ -276,6 +278,31 @@ export class ChipViewerIpcServer {
       return true
     }
     switch (event.type) {
+      case 'edit_command':
+      case 'edit_control': {
+        const payload = event.type === 'edit_command' ? event.command : event.request
+        if (
+          !payload ||
+          typeof payload !== 'object' ||
+          Array.isArray(payload) ||
+          !this.callbacks.onEdit
+        )
+          return false
+        const record = payload as Record<string, unknown>
+        if (!safeUnsignedInteger(record.command_id)) return false
+        if (
+          event.type === 'edit_control' &&
+          record.action !== 'save' &&
+          record.action !== 'discard'
+        )
+          return false
+        this.callbacks.onEdit(
+          event.type === 'edit_command'
+            ? { type: event.type, command: record }
+            : { type: event.type, request: record },
+        )
+        return true
+      }
       case 'state_changed':
         if (!validState(event)) return false
         this.callbacks.onStateChanged(event)

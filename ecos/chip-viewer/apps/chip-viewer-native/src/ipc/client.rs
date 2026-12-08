@@ -65,6 +65,10 @@ impl Client {
         )
     }
 
+    pub(crate) fn sender(&self) -> Arc<Outbound> {
+        Arc::clone(&self.outbound)
+    }
+
     pub(crate) fn try_command(&self) -> Result<Command, mpsc::TryRecvError> {
         self.commands.try_recv()
     }
@@ -141,7 +145,7 @@ impl Outbound {
         true
     }
 
-    fn send(&self, event: ViewerEvent) -> bool {
+    pub(crate) fn send(&self, event: ViewerEvent) -> bool {
         let mut state = self.state.lock().unwrap();
         if state.stopped || state.closing {
             // Closing already guarantees EOF for any requests still outstanding.
@@ -151,7 +155,10 @@ impl Outbound {
             ViewerEvent::SelectionChanged(_) => state.selection = Some(event),
             ViewerEvent::StateChanged(_) => state.status = Some(event),
             ViewerEvent::Closing => state.closing = true,
-            ViewerEvent::Hello { .. } | ViewerEvent::CommandAck { .. } => {
+            ViewerEvent::EditCommand { .. }
+            | ViewerEvent::EditControl { .. }
+            | ViewerEvent::Hello { .. }
+            | ViewerEvent::CommandAck { .. } => {
                 if state.control.len() == CONTROL_CAPACITY {
                     log::warn!("Studio IPC control queue is full; closing the connection");
                     state.abort();

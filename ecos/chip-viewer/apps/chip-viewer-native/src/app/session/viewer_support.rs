@@ -131,9 +131,7 @@ impl eframe::App for ChipViewerApp {
             if env_flag_requested(std::env::var(PERF_BENCHMARK_ENV).ok().as_deref()) {
                 ctx.request_repaint_after(Duration::from_millis(16));
             } else if let Some(interval) = edit_poll_repaint_interval(
-                loaded.pending_edit.is_some()
-                    || loaded.pending_session_action.is_some()
-                    || loaded.pending_reload.is_some(),
+                loaded.waiting_for_file_reply() || loaded.pending_reload.is_some(),
             ) {
                 ctx.request_repaint_after(interval);
             } else {

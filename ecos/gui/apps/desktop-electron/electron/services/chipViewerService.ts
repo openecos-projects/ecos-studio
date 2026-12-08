@@ -1,3 +1,4 @@
+import type { ViewerEditHandler } from './chipViewer/chipViewerProcessRegistry'
 import {
   execFile as execFileCallback,
   spawn as spawnProcessCallback,
@@ -826,6 +827,7 @@ export class ChipViewerService {
     }
     const { viewerPath, env, repoRoot } = await this.prepareViewer()
 
+    let handleEdit: ViewerEditHandler | undefined
     let viewerManifestPath = snapshotInputs.manifestPath
     let editCommandDirectory: string | undefined
     let editResultDirectory: string | undefined
@@ -882,6 +884,7 @@ export class ChipViewerService {
         else macroStagingWarning = staging.warning
       }
       this.startEditCommandBridge({ eccPath, env }, viewerSnapshotInputs, layoutEdit)
+      handleEdit = this.editIpcHandler({ eccPath, env }, viewerSnapshotInputs, layoutEdit)
     }
 
     const viewerArgs = ['--manifest', viewerManifestPath, '--mode', mode]
@@ -946,6 +949,7 @@ export class ChipViewerService {
         snapshotPaths(snapshotInputs),
         compareManifest,
         layoutEdit?.dirty,
+        handleEdit,
       )
       await this.launchViewer(
         viewerPath,
@@ -1436,6 +1440,52 @@ export class ChipViewerService {
     layoutEdit.macroPlacement = true
   }
 
+  private editIpcHandler(
+    runtime: LayoutImageRuntime,
+    inputs: SnapshotInputs,
+    context: LayoutEditContext,
+  ): ViewerEditHandler {
+    const directory = inputs.editCommandDirectory
+    return async (event) => {
+      if (this.layoutEditContexts.get(directory) !== context)
+        throw new Error('Edit session closed')
+      const command = event.type === 'edit_command' ? event.command : event.request
+      const raw = JSON.stringify(command)
+      const control =
+        event.type === 'edit_control' ? parseNativeSessionControlCommand(raw) : undefined
+      const file = control
+        ? `control-${control.action}-${control.command_id}.json`
+        : `command-${command.command_id}.json`
+      const key = join(directory, file)
+      let pending = this.socketEditResults.get(key)
+      if (!pending) {
+        const saving = control?.action === 'save'
+        if (saving) this.changeSaveCount(context, 1)
+        pending = (
+          control
+            ? this.handleSessionControlCommand(
+                runtime,
+                raw,
+                undefined,
+                context,
+                control.action,
+                inputs,
+              )
+            : this.handleGeometryEditCommand(raw, context)
+        ).finally(() => {
+          if (saving) this.changeSaveCount(context, -1)
+        })
+        this.socketEditResults.set(key, pending)
+      }
+      return {
+        type: control ? 'edit_control_result' : 'edit_result',
+        result: await pending,
+      }
+    }
+  }
+
+  private readonly socketEditResults = new Map<string, Promise<Record<string, unknown>>>()
+
   private startEditCommandBridge(
     runtime: LayoutImageRuntime,
     snapshotInputs: SnapshotInputs,
@@ -1459,6 +1509,9 @@ export class ChipViewerService {
     this.editBridgeWatchers.get(editCommandDirectory)?.close()
     this.editBridgeWatchers.delete(editCommandDirectory)
     this.layoutEditContexts.delete(editCommandDirectory)
+    for (const key of this.socketEditResults.keys()) {
+      if (dirname(key) === editCommandDirectory) this.socketEditResults.delete(key)
+    }
     for (const commandPath of this.processedEditCommands) {
       if (dirname(commandPath) === editCommandDirectory) {
         this.processedEditCommands.delete(commandPath)
@@ -1519,23 +1572,45 @@ export class ChipViewerService {
         )
       : undefined
 
-    const saving = controlMatch?.[1] === 'save'
+    const replay = this.socketEditResults.get(commandPath)
+    const saving = !replay && controlMatch?.[1] === 'save'
     try {
       if (saving) this.changeSaveCount(layoutEdit, 1)
-      if (editMatch) {
-        await this.handleGeometryEditCommand(commandPath, temporaryResultPath, layoutEdit)
-      } else if (controlMatch) {
-        await this.handleSessionControlCommand(
-          runtime,
-          commandPath,
-          temporaryResultPath,
-          progressPath!,
-          layoutEdit,
-          controlMatch[1] as NativeSessionControlCommand['action'],
-          snapshotInputs,
-        )
+      let result: Record<string, unknown>
+      if (replay) {
+        // The socket may have closed after Studio started a long save. Acknowledge
+        // the fallback request so the viewer keeps waiting for its original result.
+        if (controlMatch && progressPath) {
+          const action = controlMatch[1] === 'save' ? 'save' : 'discard'
+          await this.writeSessionActionProgress(
+            progressPath,
+            { action, command_id: Number(controlMatch[2]) },
+            {
+              phase: action === 'save' ? 'saving' : 'discarding',
+              percent: 0,
+              message: 'Waiting for the original edit request to finish',
+            },
+          )
+        }
+        result = await replay
+      } else {
+        const raw = await this.readTextFile(commandPath).catch(() => '')
+        result = editMatch
+          ? await this.handleGeometryEditCommand(raw, layoutEdit)
+          : await this.handleSessionControlCommand(
+              runtime,
+              raw,
+              progressPath,
+              layoutEdit,
+              controlMatch?.[1] === 'save' ? 'save' : 'discard',
+              snapshotInputs,
+            )
       }
       await this.ensureDirectory(dirname(temporaryResultPath))
+      await this.writeTextFile(
+        temporaryResultPath,
+        `${JSON.stringify(result, null, 2)}\n`,
+      )
       await this.renameFile(temporaryResultPath, resultPath)
     } finally {
       if (saving) this.changeSaveCount(layoutEdit, -1)
@@ -1557,12 +1632,11 @@ export class ChipViewerService {
   }
 
   private async handleGeometryEditCommand(
-    commandPath: string,
-    resultPath: string,
+    raw: string,
     layoutEdit: LayoutEditContext,
-  ): Promise<void> {
+  ): Promise<Record<string, unknown>> {
     try {
-      const command = parseNativeGeometryEditCommand(await this.readTextFile(commandPath))
+      const command = parseNativeGeometryEditCommand(raw)
       if (command.op !== 'move_shape') {
         throw new Error('only instance move is supported by the layout edit session')
       }
@@ -1597,24 +1671,16 @@ export class ChipViewerService {
         )
         layoutEdit.revision = applied.revision
         layoutEdit.geometryManifestPath = applied.geometryManifestPath
-        await this.writeTextFile(
-          resultPath,
-          `${JSON.stringify(
-            {
-              command_id: command.command_id,
-              committed_bbox: command.requested_bbox,
-              geometry_manifest_path: applied.geometryManifestPath,
-              message: geometryDeltaMessage(applied.geometryDelta),
-              new_version: newVersion,
-              source_version: newVersion,
-              shape_id: command.shape_id,
-              status: 'accepted',
-            },
-            null,
-            2,
-          )}\n`,
-        )
-        return
+        return {
+          command_id: command.command_id,
+          committed_bbox: command.requested_bbox,
+          geometry_manifest_path: applied.geometryManifestPath,
+          message: geometryDeltaMessage(applied.geometryDelta),
+          new_version: newVersion,
+          source_version: newVersion,
+          shape_id: command.shape_id,
+          status: 'accepted',
+        }
       }
       const current = layoutEdit.placements.get(command.instance_name)
       if (!current) {
@@ -1659,26 +1725,19 @@ export class ChipViewerService {
         yDbu: command.requested_bbox.ly,
       })
       layoutEdit.dirty = true
-      await this.writeTextFile(
-        resultPath,
-        `${JSON.stringify(
-          {
-            command_id: command.command_id,
-            committed_bbox: command.requested_bbox,
-            geometry_manifest_path: layoutEdit.geometryManifestPath,
-            message: 'macro placement staged locally',
-            new_version: acceptedSourceVersion,
-            source_version: acceptedSourceVersion,
-            staging_revision: layoutEdit.stagingRevision,
-            shape_id: command.shape_id,
-            status: 'accepted',
-          },
-          null,
-          2,
-        )}\n`,
-      )
+      return {
+        command_id: command.command_id,
+        committed_bbox: command.requested_bbox,
+        geometry_manifest_path: layoutEdit.geometryManifestPath,
+        message: 'macro placement staged locally',
+        new_version: acceptedSourceVersion,
+        source_version: acceptedSourceVersion,
+        staging_revision: layoutEdit.stagingRevision,
+        shape_id: command.shape_id,
+        status: 'accepted',
+      }
     } catch (error) {
-      await this.writeRejectedEditResult(commandPath, resultPath, error)
+      return this.rejectedEditResult(raw, error)
     }
   }
 
@@ -1752,16 +1811,15 @@ export class ChipViewerService {
 
   private async handleSessionControlCommand(
     imageRuntime: LayoutImageRuntime,
-    commandPath: string,
-    resultPath: string,
-    progressPath: string,
+    raw: string,
+    progressPath: string | undefined,
     layoutEdit: LayoutEditContext,
     expectedAction: NativeSessionControlCommand['action'],
     snapshotInputs: SnapshotInputs,
-  ): Promise<void> {
+  ): Promise<Record<string, unknown>> {
     let command: NativeSessionControlCommand | undefined
     try {
-      command = parseNativeSessionControlCommand(await this.readTextFile(commandPath))
+      command = parseNativeSessionControlCommand(raw)
       if (command.action !== expectedAction) {
         throw new Error('session control action does not match its file name')
       }
@@ -1905,20 +1963,13 @@ export class ChipViewerService {
         })
       }
 
-      await this.writeTextFile(
-        resultPath,
-        `${JSON.stringify(
-          {
-            accepted: true,
-            action: command.action,
-            command_id: command.command_id,
-            geometry_manifest_path: geometryManifestPath,
-            message,
-          },
-          null,
-          2,
-        )}\n`,
-      )
+      return {
+        accepted: true,
+        action: command.action,
+        command_id: command.command_id,
+        geometry_manifest_path: geometryManifestPath,
+        message,
+      }
     } catch (error) {
       if (command) {
         try {
@@ -1931,18 +1982,12 @@ export class ChipViewerService {
           // The final rejection result remains the authoritative failure signal.
         }
       }
-      await this.ensureDirectory(dirname(resultPath))
-      await this.writeRejectedControlResult(
-        commandPath,
-        resultPath,
-        expectedAction,
-        error,
-      )
+      return this.rejectedControlResult(raw, expectedAction, error)
     }
   }
 
   private async writeSessionActionProgress(
-    progressPath: string,
+    progressPath: string | undefined,
     command: NativeSessionControlCommand,
     progress: {
       message: string
@@ -1957,6 +2002,7 @@ export class ChipViewerService {
         | 'failed'
     },
   ): Promise<void> {
+    if (!progressPath) return
     const temporaryProgressPath = `${progressPath}.tmp`
     await this.ensureDirectory(dirname(progressPath))
     await this.writeTextFile(
@@ -2019,69 +2065,48 @@ export class ChipViewerService {
     )
   }
 
-  private async writeRejectedEditResult(
-    commandPath: string,
-    resultPath: string,
-    error: unknown,
-  ): Promise<void> {
+  private rejectedEditResult(raw: string, error: unknown): Record<string, unknown> {
     let command: { command_id?: unknown; shape_id?: unknown } = {}
     try {
-      command = JSON.parse(await this.readTextFile(commandPath)) as typeof command
+      command = JSON.parse(raw) as typeof command
     } catch {
       command = {}
     }
 
     const commandId = typeof command.command_id === 'number' ? command.command_id : 0
     const shapeId = typeof command.shape_id === 'number' ? command.shape_id : 0
-    await this.writeTextFile(
-      resultPath,
-      `${JSON.stringify(
-        {
-          command_id: commandId,
-          shape_id: shapeId,
-          new_version: 0,
-          status: 'rejected',
-          committed_bbox: {
-            hx: 0,
-            hy: 0,
-            lx: 0,
-            ly: 0,
-          },
-          message: error instanceof Error ? error.message : String(error),
-        },
-        null,
-        2,
-      )}\n`,
-    )
+    return {
+      command_id: commandId,
+      shape_id: shapeId,
+      new_version: 0,
+      status: 'rejected',
+      committed_bbox: {
+        hx: 0,
+        hy: 0,
+        lx: 0,
+        ly: 0,
+      },
+      message: error instanceof Error ? error.message : String(error),
+    }
   }
 
-  private async writeRejectedControlResult(
-    commandPath: string,
-    resultPath: string,
+  private rejectedControlResult(
+    raw: string,
     action: NativeSessionControlCommand['action'],
     error: unknown,
-  ): Promise<void> {
+  ): Record<string, unknown> {
     let commandId = 0
     try {
-      commandId = parseNativeSessionControlCommand(
-        await this.readTextFile(commandPath),
-      ).command_id
+      commandId = parseNativeSessionControlCommand(raw).command_id
     } catch {
       // Preserve a machine-readable rejection even if the command is malformed.
     }
-    await this.writeTextFile(
-      resultPath,
-      `${JSON.stringify(
-        {
-          accepted: false,
-          action,
-          command_id: commandId,
-          message: error instanceof Error ? error.message : String(error),
-        },
-        null,
-        2,
-      )}\n`,
-    )
+    return {
+      accepted: false,
+      action,
+      command_id: commandId,
+      message: error instanceof Error ? error.message : String(error),
+    }
   }
 
   private async prepareViewer() {

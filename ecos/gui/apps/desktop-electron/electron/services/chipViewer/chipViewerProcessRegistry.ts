@@ -2,6 +2,8 @@ import { dirname, basename, join } from 'node:path'
 import { isWorkspaceStepDirectory } from '../workspaceStepDirectory'
 import type {
   ChipViewerIpcMode,
+  ChipViewerEditEvent,
+  ChipViewerCommand,
   ChipViewerOpenRequest,
   ChipViewerOpenResult,
   ChipViewerSelectionEvent,
@@ -14,6 +16,7 @@ import { ChipViewerIpcServer, type ViewerCallbacks } from './chipViewerIpcServer
 import { ViewerSidecars } from './chipViewerSidecars'
 
 export const CONNECTION_TIMEOUT_MS = 10_000
+export type ViewerEditHandler = (event: ChipViewerEditEvent) => Promise<ChipViewerCommand>
 export type ViewerServerFactory = (callbacks: ViewerCallbacks) => ChipViewerIpcServer
 
 export interface ViewerSession {
@@ -70,6 +73,7 @@ export class ChipViewerProcessRegistry {
     paths: ChipViewerSnapshotPaths,
     compareManifest?: string,
     dirty = false,
+    handleEdit?: ViewerEditHandler,
   ) {
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
     const workspacePath = request.projectPath
@@ -98,6 +102,15 @@ export class ChipViewerProcessRegistry {
       this.publishClosed(state)
     }
     const server = createServer({
+      onEdit: (event) => {
+        if (mode !== 'edit' || !handleEdit || !state.open) {
+          server.close()
+          return
+        }
+        void handleEdit(event)
+          .then((reply) => server.sendCommand(reply))
+          .catch(() => server.close())
+      },
       onHello: (hello) => {
         if (hello.mode !== mode) {
           server.close()
@@ -107,6 +120,8 @@ export class ChipViewerProcessRegistry {
         session.status = 'connected'
         state.open = true
         state.theme = hello.theme
+        if (mode === 'edit' && handleEdit && hello.capabilities.includes('edit_ipc'))
+          void server.sendCommand({ type: 'enable_edit_ipc' }).catch(() => undefined)
         this.publish(state)
         this.options.onConnected?.(session)
         if (state.theme !== session.desiredTheme) {

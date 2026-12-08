@@ -27,6 +27,8 @@ pub(crate) struct MacroToolboxPreferences {
     pub array_columns: usize,
     pub array_x_gap_um: f64,
     pub array_y_gap_um: f64,
+    #[serde(default = "default_smart_guides")]
+    pub smart_guides: bool,
     pub snap_enabled: bool,
     #[serde(default)]
     pub snap_to_site: bool,
@@ -39,6 +41,10 @@ pub(crate) struct MacroToolboxPreferences {
     pub align_reference: AlignReference,
     pub pack_direction: PackDirection,
     pub placement_status: PlacementStatus,
+}
+
+fn default_smart_guides() -> bool {
+    true
 }
 
 impl MacroToolboxPreferences {
@@ -103,6 +109,7 @@ impl Default for MacroToolboxPreferences {
             array_columns: 2,
             array_x_gap_um: 1.0,
             array_y_gap_um: 1.0,
+            smart_guides: true,
             snap_enabled: false,
             snap_to_site: false,
             snap_x_um: 1.0,
@@ -1263,6 +1270,8 @@ fn more_tools(
     ui.add_space(10.0);
     tool_group_heading(ui, "Grid snap");
     settings_panel(ui, |ui| {
+        ui.checkbox(&mut preferences.smart_guides, "Smart Guides")
+            .on_hover_text("Hold Alt to place freely");
         ui.checkbox(&mut preferences.snap_enabled, "Snap dragging and placement");
         ui.add_enabled(preferences.snap_enabled, egui::Checkbox::new(&mut preferences.snap_to_site, "Use site / row grid"))
             .on_hover_text("Snap X to site width and Y to row height. Manual steps apply when site dimensions are unavailable.");
