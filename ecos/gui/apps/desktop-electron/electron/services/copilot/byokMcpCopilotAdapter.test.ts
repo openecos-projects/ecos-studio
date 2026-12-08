@@ -1,3 +1,4 @@
+import { sha256 } from '../rtlPatch'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -36,7 +37,10 @@ const adoptTool = {
   },
 }
 
-function setup(overrides: Partial<CopilotTurn> = {}) {
+function setup(
+  overrides: Partial<CopilotTurn> = {},
+  geometry?: ConstructorParameters<typeof ByokMcpCopilotAdapter>[3],
+) {
   const events: CopilotStreamPayload[] = []
   const turn: CopilotTurn = {
     context,
@@ -50,7 +54,11 @@ function setup(overrides: Partial<CopilotTurn> = {}) {
     workspaceStillActive: async () => true,
     ...overrides,
   }
-  const viewer = { setOverlay: vi.fn(), visualFocusTarget: vi.fn(), captureViewport: vi.fn() }
+  const viewer = {
+    setOverlay: vi.fn(),
+    visualFocusTarget: vi.fn(),
+    captureViewport: vi.fn(),
+  }
   const mcp = {
     initialize: vi.fn().mockResolvedValue([adoptTool]),
     callTool: vi.fn().mockResolvedValue({
@@ -59,7 +67,7 @@ function setup(overrides: Partial<CopilotTurn> = {}) {
     close: vi.fn().mockResolvedValue(undefined),
   }
   const request = vi.fn<typeof fetch>()
-  const adapter = new ByokMcpCopilotAdapter(viewer, request, () => mcp)
+  const adapter = new ByokMcpCopilotAdapter(viewer, request, () => mcp, geometry)
   return { turn, viewer, mcp, request, adapter, events }
 }
 
@@ -86,6 +94,132 @@ function tool(name: string, args: unknown, id = 'call') {
 }
 
 describe('BYOK MCP adapter', () => {
+  it('forces RTL dry run and emits a locally prechecked immutable preview', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'rtl-preview-'))
+    const content = 'module top; endmodule'
+    try {
+      const { adapter, mcp, turn, request, events } = setup({
+        context: { ...context, projectRoot: root },
+      })
+      const name = 'ecc_file_patch'
+      mcp.initialize.mockResolvedValue([{ ...adoptTool, name }])
+      mcp.callTool.mockResolvedValue({
+        structuredContent: {
+          baseSha256: sha256(''),
+          nextSha256: sha256(content),
+          unifiedDiff: '+module top; endmodule',
+          addedLines: 1,
+          removedLines: 0,
+        },
+      })
+      request
+        .mockResolvedValueOnce(
+          sse(tool(name, { path: 'top.sv', content, dryRun: false })),
+        )
+        .mockResolvedValueOnce(sse(openAi({ content: 'Confirm' }, 'stop')))
+      await adapter.run(turn, config, 'key')
+      expect(mcp.callTool).toHaveBeenCalledExactlyOnceWith(name, {
+        path: 'top.sv',
+        content,
+        dryRun: true,
+      })
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'rtl.proposal',
+          proposal: expect.objectContaining({
+            proposedContent: content,
+            status: 'pending',
+          }),
+        }),
+      )
+      await expect(realpath(join(root, 'top.sv'))).rejects.toThrow(/ENOENT/)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 60000)
+  it('renders full local review content when a dry run exceeds the MCP output limit', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'large-rtl-preview-'))
+    try {
+      const { adapter, mcp, turn, request, events } = setup({
+        context: { ...context, projectRoot: root },
+      })
+      const name = 'ecc_file_patch',
+        content = 'module top;\n//' + 'x'.repeat(20000) + '\nendmodule'
+      mcp.initialize.mockResolvedValue([{ ...adoptTool, name }])
+      mcp.callTool.mockResolvedValue({
+        content: [{ type: 'text', text: JSON.stringify({ truncated: true }) }],
+      })
+      request
+        .mockResolvedValueOnce(sse(tool(name, { path: 'top.sv', content })))
+        .mockResolvedValueOnce(sse(openAi({ content: 'Confirm' }, 'stop')))
+      await adapter.run(turn, config, 'key')
+      const event = events.find((e) => e.type === 'rtl.proposal')
+      expect(event?.proposal).toMatchObject({
+        nextSha256: sha256(content),
+        addedLines: 3,
+        removedLines: 0,
+        unifiedDiff: expect.stringContaining('@@ -0,0 +1,3 @@'),
+      })
+      expect(event?.proposal.unifiedDiff).toContain(
+        '+endmodule\n\\ No newline at end of file',
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 60000)
+  it.each(['set', 'remove', 'import'])(
+    'reads placements without forwarding macro %s',
+    async (action) => {
+      const { adapter, mcp, turn, request, events } = setup(
+        { readWorkspaceRevision: async () => 7 },
+        async () => ({
+          inventory: [
+            {
+              instance: 'u',
+              placed: true,
+              orientation: 'R0',
+              x: 0,
+              y: 0,
+              width: 1,
+              height: 1,
+            },
+          ],
+          dbuPerMicron: 1000,
+          dieArea: { lx: 0, ly: 0, hx: 10, hy: 10 },
+          coreArea: null,
+        }),
+      )
+      const name = 'ecc_macro_manage'
+      mcp.initialize.mockResolvedValue([{ ...adoptTool, name }])
+      mcp.callTool.mockResolvedValue({ structuredContent: { placements: [] } })
+      request
+        .mockResolvedValueOnce(
+          sse(
+            tool(name, {
+              action,
+              workspaceId: 'ws',
+              instance: 'u',
+              x: 1,
+              y: 3,
+              orientation: 'R0',
+              content: 'placeInstance u 2 2 R0',
+            }),
+          ),
+        )
+        .mockResolvedValueOnce(sse(openAi({ content: 'Confirm' }, 'stop')))
+      await adapter.run(turn, config, 'key')
+      expect(mcp.callTool).toHaveBeenCalledExactlyOnceWith(name, {
+        action: 'show',
+        workspaceId: 'ws',
+      })
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'macro.proposal',
+          proposal: expect.objectContaining({ expectedRevision: 7, status: 'pending' }),
+        }),
+      )
+    },
+  )
   it.each([
     'http://192.0.2.1/v1',
     'file:///tmp/file',
@@ -281,7 +415,11 @@ describe('BYOK MCP adapter', () => {
 
   it('maps Anthropic events and tool results to Messages API blocks', async () => {
     const { turn, adapter, request, viewer } = setup()
-    viewer.visualFocusTarget.mockResolvedValue({ focused: true, kind: 'net', target: 'clk' })
+    viewer.visualFocusTarget.mockResolvedValue({
+      focused: true,
+      kind: 'net',
+      target: 'clk',
+    })
     request
       .mockResolvedValueOnce(
         sse(

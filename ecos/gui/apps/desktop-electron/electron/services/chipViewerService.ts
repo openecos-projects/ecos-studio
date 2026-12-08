@@ -7,6 +7,7 @@ import {
 } from './chipViewer/chipViewerWireEdits'
 import { eccFlowStepKey } from '@ecos-studio/shared'
 import type { ViewerEditHandler } from './chipViewer/chipViewerProcessRegistry'
+import { readCoreBounds } from './macroCoreBounds'
 import {
   execFile as execFileCallback,
   spawn as spawnProcessCallback,
@@ -204,6 +205,7 @@ interface LayoutEditContext {
 
 /** Adopted by the IPC layer to republish a layout-edit revision bump. */
 export interface ChipViewerWorkspaceRevisionNotification {
+  source?: 'layout.edit.save' | 'copilot.macro.apply'
   projectPath: string
   workspaceHandle: string
   workspaceRevision: number
@@ -1476,6 +1478,54 @@ export class ChipViewerService {
     })
   }
 
+  async readMacroGeometry(projectPath: string, step: string) {
+    const inputs = await this.snapshotResolver.resolveSaved(projectPath, step, 'view')
+    const values = parseGeometryManifestText(await this.readTextFile(inputs.manifestPath))
+    const sidecar = (key: string) => {
+      const value = values.get(key)
+      if (!value) throw Error('Missing geometry sidecar: ' + key)
+      return resolveManifestPath(inputs.manifestPath, value, this.realPath)
+    }
+    const defComponents = await readDefComponents(inputs.defPath, this.readBinaryFile)
+    const scale = defComponents.dbuPerMicron
+    if (!scale || scale <= 0 || !defComponents.dieArea)
+      throw Error('Missing DEF scale or die bounds')
+    const staging = buildMacroStagingManifest({
+      defComponents,
+      mastersText: await this.readTextFile(await sidecar('masters')),
+    })
+    const { lx, ly, hx, hy } = defComponents.dieArea
+    const components = new Map(defComponents.components.map((c) => [c.name, c]))
+    const inventory = staging.macros.map((m) => {
+      const c = components.get(m.name)!
+      return {
+        instance: m.name,
+        orientation: m.orient,
+        width: m.widthDbu / scale,
+        height: m.heightDbu / scale,
+        x: c.x / scale,
+        y: c.y / scale,
+        placed: c.placed,
+      }
+    })
+    return {
+      inventory,
+      dbuPerMicron: scale,
+      dieArea: { lx: lx / scale, ly: ly / scale, hx: hx / scale, hy: hy / scale },
+      coreArea: await readCoreBounds(
+        await sidecar('shapes'),
+        await sidecar('owners'),
+        scale,
+      ),
+    }
+  }
+
+  /**
+   * Builds the macro staging manifest for a macro-placement edit session and
+   * publishes it into the bridge command directory. A staging failure keeps
+   * the viewer usable in move-only edit mode while returning the reason to the
+   * renderer for an explicit warning.
+   */
   private async prepareMacroStaging(
     snapshotInputs: SnapshotInputs,
     layoutEdit: LayoutEditContext,

@@ -187,6 +187,8 @@ const desktopBridge = {
     openOrFocus: async () => ({ action: 'proceed' as const }),
     bindWindow: async (path: string) => path,
     unbindWindow: async () => undefined,
+    applyRtlPatch: vi.fn(),
+    runFastcheck: vi.fn(),
     getBoundPath: async () => null,
     isProjectDirectory: async () => false,
     registerProjectRoot: async (path: string) => path,

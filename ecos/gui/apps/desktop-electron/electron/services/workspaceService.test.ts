@@ -1,4 +1,5 @@
 import { frontendReviewSettings } from '@ecos-studio/shared'
+import { sha256 } from './rtlPatch'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   mkdir,
@@ -223,6 +224,47 @@ describe('WorkspaceService', () => {
     await mkdir(join(project, '.ecc-fe', 'template'), { recursive: true })
     await writeFile(join(project, 'ecc-fe.toml'), '')
     await expect(service.updateFrontendReview(update)).rejects.toThrow('read only')
+  })
+  it('applies only a matching RTL snapshot and refuses escaping paths', async () => {
+    const projectRoot = await createTempDir('rtl-patch-')
+    const outside = await createTempDir('rtl-outside-')
+    const { service } = createWorkspaceService(projectRoot, projectRoot)
+    const patch = {
+      projectRoot,
+      relativePath: 'top.sv',
+      content: 'first',
+      baseSha256: sha256(''),
+    }
+    expect(await service.applyRtlPatch(patch)).toEqual({
+      ok: true,
+      nextSha256: sha256('first'),
+    })
+    expect(await service.applyRtlPatch({ ...patch, content: 'second' })).toMatchObject({
+      ok: false,
+      code: 'FILE_CONTENT_CHANGED',
+      currentSha256: sha256('first'),
+    })
+    expect(await readFile(join(projectRoot, 'top.sv'), 'utf8')).toBe('first')
+    await symlink(outside, join(projectRoot, 'escape'))
+    for (const relativePath of [
+      '../outside.sv',
+      'escape/out.sv',
+      'config/top.sv',
+      'ecc.toml',
+    ])
+      await expect(service.applyRtlPatch({ ...patch, relativePath })).rejects.toThrow(
+        /path|symlink|Protected/,
+      )
+    const results = await Promise.all(
+      ['a', 'b'].map((content) =>
+        service.applyRtlPatch({
+          ...patch,
+          content,
+          baseSha256: sha256('first').toUpperCase(),
+        }),
+      ),
+    )
+    expect(results.filter((r) => r.ok)).toHaveLength(1)
   })
   it('reads project-scoped text through the validated canonical path', async () => {
     const directory = await createTempDir('ecos-workspace-service-')

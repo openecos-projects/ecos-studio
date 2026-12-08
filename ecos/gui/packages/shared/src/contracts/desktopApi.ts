@@ -86,7 +86,13 @@ import type {
   DesktopShellSessionOptions,
 } from './desktopShell.ts'
 import type { CliInstallState, CliInstallerProgressEvent } from './cliInstaller.ts'
-import type { DesktopCopilotApi } from './copilot.ts'
+import type {
+  DesktopCopilotApi,
+  WorkspaceRtlPatch,
+  WorkspaceFastcheckRequest,
+  ApplyRtlResult,
+  FastcheckResult,
+} from './copilot.ts'
 import type { DesktopEccMcpStatus } from './eccMcp.ts'
 import type { EnvironmentDoctorResult } from './environmentDoctor.ts'
 
@@ -412,6 +418,8 @@ export interface DesktopApi {
     readLayoutEditSummary(
       request: Pick<EccLayoutEditResetRequest, 'workspaceHandle' | 'step'>,
     ): Promise<{ count: number; tcl: string } | null>
+    applyRtlPatch(input: WorkspaceRtlPatch): Promise<ApplyRtlResult>
+    runFastcheck(input: WorkspaceFastcheckRequest): Promise<FastcheckResult>
     isProjectDirectory(path: string): Promise<boolean>
     openOrFocus(path: string): Promise<WorkspaceOpenOrFocusResult>
     bindWindow(path: string): Promise<string>
