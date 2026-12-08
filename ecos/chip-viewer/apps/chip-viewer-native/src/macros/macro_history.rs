@@ -5,7 +5,7 @@ use chipgeom_format::Rect32;
 
 use crate::macro_ops::PlacementStatus;
 use crate::macro_orient::MacroOrientation;
-use crate::macro_staging::{instance_shape, MacroStagingState, StagedMacro};
+use crate::macro_staging::{MacroStagingState, StagedMacro};
 
 const HISTORY_LIMIT: usize = 128;
 
@@ -29,7 +29,7 @@ impl Placement {
             });
         }
         Some(Self {
-            rect: instance_shape(db, name)?.bbox,
+            rect: staging.placed_rect(db, name)?,
             orient: staging.orient_of(name),
             status,
             staged: None,

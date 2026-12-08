@@ -122,6 +122,18 @@ impl ReplayApp {
                 clocks,
             );
             if self.gpu_format.is_some() {
+                let cache = &mut self.canvas_cache;
+                cache.static_truncated = false;
+                for slot in [
+                    &mut cache.base,
+                    &mut cache.macro_io,
+                    &mut cache.ghosts,
+                    &mut cache.deleted,
+                    &mut cache.highlights,
+                ] {
+                    cache.static_truncated |=
+                        super::gpu_mesh::fit_static(slot, self.gpu_max_buffer_size);
+                }
                 self.canvas_cache.animation = crate::replay::gpu_animation::Animation::build(
                     &self.canvas_cache.dynamic,
                     &self.motion,
@@ -302,6 +314,15 @@ impl ReplayApp {
                     .paint_2d(&painter, transform, &self.scene_index, scan);
             }
             self.analysis.paint(&painter, hud, project);
+        }
+        if self.canvas_cache.static_truncated {
+            painter.text(
+                rect.left_bottom() + egui::vec2(8., -8.),
+                egui::Align2::LEFT_BOTTOM,
+                "Geometry sampled to fit GPU buffer limit",
+                egui::FontId::proportional(13.),
+                Color32::YELLOW,
+            );
         }
         for id in &self.selected_objects {
             if let Some(obj) = scene.objects.get(id) {

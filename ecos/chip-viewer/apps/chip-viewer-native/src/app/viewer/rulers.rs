@@ -96,8 +96,12 @@ impl RulerTool {
         }
     }
 
+    pub(super) fn controls_visible(&self) -> bool {
+        self.enabled || !self.saved.is_empty()
+    }
+
     pub(super) fn controls(&mut self, ui: &mut egui::Ui) {
-        if !self.enabled && self.saved.is_empty() {
+        if !self.controls_visible() {
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -243,4 +247,25 @@ mod tests {
         assert!(tool.anchor().is_none());
         assert_eq!(tool.saved.len(), 2);
     }
+}
+
+#[test]
+fn free_anchor_snaps_to_nearest_edge_and_saved_rulers_keep_controls_visible() {
+    let rect = Rect32 {
+        lx: 0,
+        ly: 10,
+        hx: 20,
+        hy: 30,
+    };
+    let pointer = Point32 { x: 19, y: 25 };
+    assert_eq!(
+        nearest_ruler_edge_snap(None, pointer, &[rect], 2),
+        Some(Point32 { x: 20, y: 25 })
+    );
+    let mut ruler = RulerTool::default();
+    ruler.toggle();
+    ruler.commit(pointer);
+    ruler.commit(Point32 { x: 30, y: 25 });
+    ruler.toggle();
+    assert!(ruler.controls_visible());
 }

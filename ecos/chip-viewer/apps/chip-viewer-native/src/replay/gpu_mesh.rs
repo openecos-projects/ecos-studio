@@ -75,6 +75,43 @@ fn mesh_fits(mesh: &Mesh, max_buffer_size: u64) -> bool {
         && std::mem::size_of_val(mesh.indices.as_slice()) as u64 <= max_buffer_size
 }
 
+/// Sample complete triangles across the slot, remapping only their referenced vertices.
+pub(super) fn fit_static(mesh: &mut Arc<Mesh>, limit: u64) -> bool {
+    if mesh_fits(mesh, limit) {
+        return false;
+    }
+    let budget = limit / (3 * std::mem::size_of::<egui::epaint::Vertex>().max(4)) as u64;
+    let mut sampled = Mesh::with_texture(mesh.texture_id);
+    if budget > 0 {
+        let triangles = mesh.indices.chunks_exact(3);
+        let stride = triangles.len().div_ceil(budget as usize).max(1);
+        for triangle in triangles.step_by(stride) {
+            for &index in triangle {
+                sampled.indices.push(sampled.vertices.len() as u32);
+                sampled.vertices.push(mesh.vertices[index as usize]);
+            }
+        }
+    }
+    *mesh = Arc::new(sampled);
+    true
+}
+
+#[test]
+fn oversized_static_slot_retains_valid_sampled_triangles() {
+    let mut mesh = Mesh::default();
+    for x in 0..8 {
+        mesh.add_colored_rect(
+            egui::Rect::from_min_size(egui::pos2(x as f32, 0.), egui::vec2(1., 1.)),
+            egui::Color32::WHITE,
+        );
+    }
+    let mut mesh = Arc::new(mesh);
+    let limit = 6 * std::mem::size_of::<egui::epaint::Vertex>() as u64;
+    assert!(fit_static(&mut mesh, limit));
+    assert!(mesh.is_valid() && !mesh.is_empty() && mesh_fits(&mesh, limit));
+    assert!(!fit_static(&mut mesh, limit));
+}
+
 fn motion_fits(
     mesh: &Mesh,
     motion: &[VertexMotion],

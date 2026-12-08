@@ -107,6 +107,11 @@ impl ReloadCompletion {
                 expected_command_id,
                 close_after,
             } => {
+                if expected_action == SessionActionKind::Save {
+                    if let Some(staging) = viewer.macro_staging.as_mut() {
+                        staging.remember_saved();
+                    }
+                }
                 viewer.session_dirty = false;
                 viewer.macro_history = Default::default();
                 viewer.close_confirmation_visible = false;
@@ -201,6 +206,17 @@ impl LoadedViewer {
                 let mut completion = pending.completion;
                 if let ReloadCompletion::Refresh(paths) = &mut completion {
                     self.apply_snapshot_sidecars(std::mem::take(paths.as_mut()));
+                }
+                if matches!(
+                    completion,
+                    ReloadCompletion::SessionAction {
+                        expected_action: SessionActionKind::Discard,
+                        ..
+                    }
+                ) {
+                    if let Some(staging) = self.macro_staging.as_mut() {
+                        staging.restore_saved();
+                    }
                 }
                 if let ReloadCompletion::SwitchStep(name) = &completion {
                     self.replace_step(prepared, name);

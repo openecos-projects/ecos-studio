@@ -1,6 +1,6 @@
 //! Exact endpoint port rectangles, indexed once per snapshot for routed overlays.
 use super::{lookup_name_variants, OwnerNameIndex};
-use chipgeom_format::{OwnerRef, OwnerType, ShapeId, ShapeRecord, ShapeState};
+use chipgeom_format::{OwnerRef, OwnerType, Rect32, ShapeId, ShapeRecord, ShapeState};
 use std::collections::HashMap;
 
 // The ordinal retains original shape-table order across names and instance paths.
@@ -12,6 +12,22 @@ pub(super) struct EndpointShapes {
     instances: HashMap<String, Vec<u32>>,
     pins: HashMap<u32, NamedShapes>,
     ports: NamedShapes,
+    timing_ports: HashMap<String, Rect32>,
+    timing_pins: HashMap<u32, PinBounds>,
+}
+
+#[derive(Default)]
+struct PinBounds {
+    exact: HashMap<String, Rect32>,
+    indexed_by_base: HashMap<String, Rect32>,
+}
+
+fn include(table: &mut HashMap<String, Rect32>, name: &str, bbox: Rect32) {
+    if let Some(existing) = table.get_mut(name) {
+        existing.include(bbox);
+    } else {
+        table.insert(name.to_owned(), bbox);
+    }
 }
 
 impl EndpointShapes {
@@ -50,6 +66,14 @@ impl EndpointShapes {
                         .push(owner.path0);
                 }
                 Some(OwnerType::InstancePinPortShape) => {
+                    let bounds = index.timing_pins.entry(owner.path0).or_default();
+                    for variant in lookup_name_variants(name) {
+                        let folded = variant.to_ascii_lowercase();
+                        include(&mut bounds.exact, &folded, shape.bbox);
+                        if let Some((base, _)) = folded.split_once('[') {
+                            include(&mut bounds.indexed_by_base, base, shape.bbox);
+                        }
+                    }
                     index
                         .pins
                         .entry(owner.path0)
@@ -60,6 +84,9 @@ impl EndpointShapes {
                 }
                 Some(OwnerType::PinPortShape) if owner.path0 != 0 => {}
                 Some(OwnerType::IoPinPortShape | OwnerType::PinPortShape) => {
+                    if owner.path0 == 0 {
+                        include(&mut index.timing_ports, name, shape.bbox);
+                    }
                     index
                         .ports
                         .entry(name.to_owned())
@@ -70,6 +97,33 @@ impl EndpointShapes {
             }
         }
         index
+    }
+
+    pub(super) fn top_port_bbox(&self, name: &str) -> Option<Rect32> {
+        self.timing_ports.get(name).copied()
+    }
+
+    pub(super) fn pin_bbox(&self, path: u32, pin: &str) -> Option<Rect32> {
+        let bounds = self.timing_pins.get(&path)?;
+        let mut result = None;
+        for name in lookup_name_variants(pin) {
+            let name = name.to_ascii_lowercase();
+            let base = name
+                .split_once('[')
+                .and_then(|(base, _)| bounds.exact.get(base));
+            for &r in [
+                bounds.exact.get(&name),
+                bounds.indexed_by_base.get(&name),
+                base,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                result = Some(result.map_or(r, |old| super::union_rect(old, r)));
+            }
+        }
+
+        result
     }
 
     pub(super) fn query(&self, instance: &str, pin: &str) -> Vec<ShapeId> {

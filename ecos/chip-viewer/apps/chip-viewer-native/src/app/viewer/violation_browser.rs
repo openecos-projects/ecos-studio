@@ -1,7 +1,6 @@
 use super::match_browser::Step;
 use super::*;
 use crate::timing::TimingAnalysis;
-use std::sync::mpsc;
 
 #[derive(Default)]
 pub(in crate::app) struct ViolationBrowsers {
@@ -25,7 +24,6 @@ impl ViolationBrowsers {
 struct TimingViolations {
     paths: Vec<String>,
     cursor: Option<usize>,
-    loading: Option<mpsc::Receiver<Vec<String>>>,
     pending: Option<Step>,
     loaded: bool,
 }
@@ -456,48 +454,14 @@ impl LoadedViewer {
     }
 
     fn queue_timing_violation_step(&mut self, ctx: &egui::Context, step: Step) {
-        if !self
-            .timing
-            .as_ref()
-            .is_some_and(timing::TimingPanelState::has_paths)
-        {
+        let Some(panel) = self.timing.as_ref().filter(|panel| panel.has_paths()) else {
             return;
-        }
+        };
         let browser = &mut self.violations.timing;
         browser.pending = Some(step);
-        if !browser.loaded && browser.loading.is_none() {
-            // The timing panel owns the report and exposes selection by display ID.
-            // Index only the IDs needed for stepping, using the panel's report source.
-            let manifest = self.db.snapshot().manifest().path.clone();
-            let (directory, source) = self.explicit_timing_feature.clone().unwrap_or_else(|| {
-                let directory = manifest
-                    .parent()
-                    .filter(|path| !path.as_os_str().is_empty())
-                    .unwrap_or_else(|| Path::new("."));
-                (directory.to_path_buf(), timing::TimingSource::Discover)
-            });
-            let (sender, receiver) = mpsc::channel();
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                let files = match source {
-                    timing::TimingSource::Directory => Vec::new(),
-                    timing::TimingSource::Discover => crate::geometry_maps::assets(&manifest)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter_map(|(path, asset)| {
-                            (asset.metadata["kind"] == "timing").then_some(path)
-                        })
-                        .collect(),
-                };
-                let analysis = if files.is_empty() {
-                    TimingAnalysis::load(&directory)
-                } else {
-                    TimingAnalysis::load_files(&directory, files)
-                };
-                let _ = sender.send(timing_violation_ids(&analysis));
-                ctx.request_repaint();
-            });
-            browser.loading = Some(receiver);
+        if !browser.loaded {
+            browser.paths = timing_violation_ids(panel.analysis());
+            browser.loaded = true;
         }
         self.poll_timing_violation_step(ctx);
     }
@@ -510,20 +474,6 @@ impl LoadedViewer {
         }
         if self.analysis_tab != AnalysisTab::Timing {
             browser.pending = None;
-        }
-        if let Some(receiver) = &browser.loading {
-            match receiver.try_recv() {
-                Ok(paths) => {
-                    browser.paths = paths;
-                    browser.loaded = true;
-                    browser.loading = None;
-                }
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    *browser = TimingViolations::default();
-                    return;
-                }
-            }
         }
         let Some(step) = browser.pending.take() else {
             return;

@@ -86,7 +86,7 @@ impl GpuTileWorker {
                                 break 'layers;
                             }
                             let shape = &db.snapshot().shapes()[record];
-                            if !is_renderable_shape(shape) {
+                            if special_paths.suppressed(&db, shape) || !is_renderable_shape(shape) {
                                 continue;
                             }
                             let owner = db.owner_for_shape(shape);
@@ -120,8 +120,7 @@ impl GpuTileWorker {
                                 });
                             // Avoid OwnerNameIndex lookups for shapes whose geometry or owner type
                             // cannot produce a label (vias, rows, fills, blockages, lines, points).
-                            if request.key.zoom_tier != 0
-                                && matches!(geometry, ShapeGeometry::Rect(_))
+                            if matches!(geometry, ShapeGeometry::Rect(_))
                                 && owner
                                     .zip(owner_type)
                                     .and_then(|(owner, owner_type)| {
@@ -156,9 +155,8 @@ impl GpuTileWorker {
                     if !is_current() {
                         continue;
                     }
-                    instances.shrink_to_fit();
                     let instances = Arc::new(instances);
-                    let byte_size = instances.len()
+                    let byte_size = instances.capacity()
                         * std::mem::size_of::<crate::canvas_gpu::GpuShapeInstance>()
                         + labels
                             .iter()

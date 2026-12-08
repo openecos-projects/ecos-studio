@@ -161,6 +161,9 @@ impl TimingPanelState {
             TimingSource::Discover => load_discovered_timing(feature_dir, db),
             TimingSource::Directory => TimingAnalysis::load(feature_dir),
         };
+        if !analysis.paths.is_empty() {
+            db.prewarm_timing_endpoints();
+        }
         let corner = analysis
             .paths
             .first()
@@ -185,6 +188,10 @@ impl TimingPanelState {
 
     pub(super) fn path_count(&self) -> usize {
         self.analysis.paths.len()
+    }
+
+    pub(super) fn analysis(&self) -> &TimingAnalysis {
+        &self.analysis
     }
 
     pub(super) fn has_paths(&self) -> bool {
