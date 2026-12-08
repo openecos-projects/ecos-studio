@@ -48,6 +48,10 @@ describe('persistedStepName', () => {
     expect(persistedStepName('lec@cts')).toBe('lec@cts')
   })
 
+  it('preserves unknown step names', () => {
+    expect(persistedStepName('custom_future_step')).toBe('custom_future_step')
+  })
+
   it('is idempotent for every known spelling', () => {
     const spellings = [
       ...ECC_FLOW_STEPS,
