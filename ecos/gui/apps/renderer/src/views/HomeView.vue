@@ -35,6 +35,10 @@
             Boolean(projectContext && baselineId && baselineId !== studioWorkspaceId)
           "
           @tune="clockOpen = true"
+          :is-baseline="isBaseline"
+          :can-set-baseline="canSetBaseline"
+          :setting-baseline="settingBaseline"
+          @set-baseline="setBaseline"
           @compare="compareInProjectHub"
           @project-config="openProjectConfig()"
         />
@@ -46,20 +50,11 @@
           :diagnosis="diagnosis"
           :freshness="freshnessNotice"
           :stoppable="stoppable"
-          :viewer-available="Boolean(latestLayout)"
           @logs="navigate('logs')"
           @stop="stop()"
-          @viewer="openLayout()"
-          @signoff="navigate('signoff')"
           @resume="action('resume')"
           @restart="check('restart')"
           @fix="fix"
-          :score="score"
-          :is-baseline="isBaseline"
-          :can-set-baseline="canSetBaseline"
-          :setting-baseline="settingBaseline"
-          @set-baseline="setBaseline"
-          @fix-gap="fixSpecGap"
           @open-source="openSource"
         />
         <section
@@ -68,6 +63,13 @@
           class="workspace-spec-panel wb-stack"
           :aria-label="w('specNotes')"
         >
+          <button
+            class="wb-button spec-panel-close"
+            type="button"
+            @click="specPanelOpen = false"
+          >
+            {{ w('close') }}
+          </button>
           <template v-if="studioMetadata">
             <DesignSpecCard
               :key="workspacePath"
@@ -122,6 +124,7 @@
           :aria-label="w('flow')"
         >
           <WorkspaceFlowDashboard
+            :operation="active"
             inline-details
             minimal-toolbar
             :log="flowLogView"
@@ -417,10 +420,7 @@ import {
   projectSourcePath,
   type LogSourceLocation,
 } from '@/components/workbench-v2/logSourceLinks'
-import {
-  specGapDestination,
-  workbenchSpecScorecard,
-} from '@/components/workbench-v2/workbenchSpecScorecard'
+import { workbenchSpecScorecard } from '@/components/workbench-v2/workbenchSpecScorecard'
 import StepDetailDrawer, {
   type StepRunAction,
 } from '@/components/workbench-v2/StepDetailDrawer.vue'
@@ -1268,12 +1268,6 @@ function navigateSpecAction(action: SpecActionKind) {
     )
   }
 }
-function fixSpecGap(action: SpecActionKind) {
-  const destination = specGapDestination[action]
-  if (destination.tab === 'analysis') navigate('analysis', destination.analysis)
-  else if (action === 'clock_tune') tuneClock()
-  else navigateSpecAction(action)
-}
 async function saveSpec(specTargets: DesignSpecTargets) {
   const root = projectContext.value?.projectRoot
   if (!root) return
@@ -1323,6 +1317,9 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
 .workspace-notice {
   background: var(--accent-soft);
   border-inline-start: 3px solid var(--accent-color);
+}
+.spec-panel-close {
+  justify-self: end;
 }
 .workspace-spec-panel {
   flex: 0 0 auto;

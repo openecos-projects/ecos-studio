@@ -6,15 +6,12 @@ import { useProjectHubI18n } from '@/components/project-hub/projectHubI18n'
 import { useVersion } from '@/composables/useVersion'
 import { useI18n } from '@/i18n'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
-import { useThemeStore } from '@/stores/themeStore'
 
 const isMac = /Mac/i.test(navigator.platform)
 
 defineProps<{ terminalExpanded?: boolean }>()
 const emit = defineEmits<{
   'toggle-terminal': []
-  'open-doctor': []
-  'open-storage': []
   'open-background-tasks': []
 }>()
 
@@ -24,9 +21,7 @@ const background = useBackgroundOperationStore()
 const router = useRouter()
 const sweepQueue = useSweepQueueStore()
 const hubT = useProjectHubI18n()
-const theme = useThemeStore()
 const guiVersion = computed(() => versions.value?.gui ?? '')
-const preset = computed(() => t(`themePreset-${theme.themePreset}-${theme.themeName}`))
 
 function openSweepQueue() {
   const task = sweepQueue.tasks.find(
@@ -46,25 +41,6 @@ function openSweepQueue() {
       <span class="status-text"
         >ECOS Studio{{ guiVersion ? ` v${guiVersion}` : '' }}</span
       >
-      <button
-        class="status-chip"
-        type="button"
-        :title="t('shellDoctor')"
-        :aria-label="t('shellDoctor')"
-        @click="emit('open-doctor')"
-      >
-        <i class="ri-stethoscope-line" aria-hidden="true" />
-        <span class="status-optional">{{ t('shellDoctor') }}</span>
-      </button>
-      <button
-        class="status-chip"
-        type="button"
-        :title="t('shellLocalStorage')"
-        :aria-label="t('shellLocalStorage')"
-        @click="emit('open-storage')"
-      >
-        <i class="ri-hard-drive-2-line" aria-hidden="true" />
-      </button>
       <button
         v-if="background.activeCount"
         class="status-chip"
@@ -88,15 +64,6 @@ function openSweepQueue() {
             total: sweepQueue.progressTotal,
           })
         }}
-      </button>
-      <button
-        class="status-chip status-preset font-mono-tech"
-        type="button"
-        :title="t('shellCyclePreset')"
-        @click="theme.cycleThemePreset"
-      >
-        <i class="ri-palette-line" aria-hidden="true" />
-        <span>{{ preset }}</span>
       </button>
     </div>
     <div class="status-group status-right">
@@ -173,14 +140,6 @@ function openSweepQueue() {
 }
 .status-chip i {
   font-size: 13px;
-}
-.status-preset {
-  overflow: hidden;
-  border: 1px solid var(--border-subtle);
-}
-.status-preset span {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .locale-active {
   color: var(--text-primary);

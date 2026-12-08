@@ -33,6 +33,9 @@ defineProps<{
   resumable: boolean
   rangeAvailable: boolean
   viewerAvailable: boolean
+  isBaseline?: boolean
+  canSetBaseline?: boolean
+  settingBaseline?: boolean
   baselineAvailable?: boolean
   projectAvailable?: boolean
   workspaces?: { id: string; name?: string; baseline: boolean; locked: boolean }[]
@@ -45,6 +48,7 @@ const emit = defineEmits<{
   action: [action: HeaderAction]
   tune: []
   compare: []
+  setBaseline: []
   projectConfig: []
   switchWorkspace: [id: string]
   navigate: [tab: WorkbenchTab, analysis?: AnalysisTab]
@@ -146,7 +150,12 @@ function switchWorkspace(event: Event, selectedId?: string) {
         <details ref="menu" class="workbench-more" @keydown.esc.prevent.stop="closeMenu">
           <summary ref="menuTrigger" class="wb-button">{{ w('moreShort') }}</summary>
           <div class="wb-stack surface-popover">
-            <button class="wb-button" :disabled="busy" @click="menuAction('resume')">
+            <button
+              v-if="!resumable"
+              class="wb-button"
+              :disabled="busy"
+              @click="menuAction('resume')"
+            >
               {{ w('resume') }}
             </button>
             <button
@@ -167,6 +176,14 @@ function switchWorkspace(event: Event, selectedId?: string) {
               {{ label('Compare vs Baseline', '与基准比较') }}
             </button>
             <button
+              v-if="canSetBaseline && !isBaseline"
+              class="wb-button"
+              :disabled="settingBaseline"
+              @click="selectMenuAction(() => emit('setBaseline'))"
+            >
+              {{ w('setBaseline') }}
+            </button>
+            <button
               v-if="projectAvailable"
               class="wb-button"
               @click="selectMenuAction(() => emit('projectConfig'))"
@@ -183,12 +200,7 @@ function switchWorkspace(event: Event, selectedId?: string) {
               {{ w(action) }}
             </button>
             <button
-              class="wb-button"
-              @click="selectMenuAction(() => emit('navigate', 'signoff'))"
-            >
-              {{ w('exportReport') }}
-            </button>
-            <button
+              v-if="projectAvailable && !score.total"
               class="wb-button"
               :aria-expanded="specPanelOpen"
               :aria-controls="specPanelOpen ? 'workspace-spec-panel' : undefined"
@@ -231,6 +243,7 @@ function switchWorkspace(event: Event, selectedId?: string) {
         </button>
       </div>
       <button
+        v-if="projectAvailable && score.total > 0"
         class="wb-button wb-pill workbench-spec-toggle"
         :class="{
           'wb-good': score.overall === 'pass',
@@ -242,7 +255,7 @@ function switchWorkspace(event: Event, selectedId?: string) {
         :aria-controls="specPanelOpen ? 'workspace-spec-panel' : undefined"
         @click="emit('toggleSpec')"
       >
-        {{ w('spec') }} {{ score.total ? `${score.passed}/${score.total}` : '—' }}
+        {{ w('spec') }} {{ score.passed }}/{{ score.total }}
       </button>
     </div>
   </header>

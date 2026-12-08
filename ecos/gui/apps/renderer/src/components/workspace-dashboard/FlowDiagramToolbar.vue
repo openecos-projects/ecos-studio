@@ -15,8 +15,7 @@
         :aria-valuetext="`${Math.round(zoom * 100)}%`"
         @input="$emit('zoom', Number(($event.target as HTMLInputElement).value))"
       />
-      <output>{{ Math.round(zoom * 100) }}%</output></label
-    >
+    </label>
     <button
       class="flow-tool"
       type="button"
@@ -26,12 +25,13 @@
       −
     </button>
     <button
-      class="flow-tool"
+      class="flow-tool flow-zoom-reset"
       type="button"
+      :title="t('flowZoomReset')"
       :aria-label="t('flowZoomReset')"
       @click="$emit('zoom', 1)"
     >
-      100%
+      {{ Math.round(zoom * 100) }}%
     </button>
     <button
       class="flow-tool"
@@ -149,8 +149,9 @@ input[type='range'] {
   width: 88px;
   accent-color: var(--accent-color);
 }
-output {
-  min-width: 30px;
+.flow-zoom-reset {
+  min-width: 42px;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .flow-tool {

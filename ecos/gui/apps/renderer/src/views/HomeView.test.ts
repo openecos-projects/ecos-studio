@@ -882,9 +882,12 @@ it('sets the passing workspace as the project baseline in one click', async () =
     outcomes.push(completedRun)
     emitStepEvent('flow.completed', 'sta')
     await flushPromises()
-    expect(wrapper.text()).toContain('All 1/1 Spec Targets Passed')
+    expect(wrapper.text()).not.toContain('Flow complete')
+    expect(wrapper.text()).not.toContain('Go to Signoff')
+    const menu = wrapper.get('details.workbench-more')
+    await menu.get('summary').trigger('click')
     const baseline = () =>
-      wrapper.findAll('button').find((item) => item.text() === 'Set as QoR Baseline')
+      menu.findAll('button').find((item) => item.text() === 'Set as QoR Baseline')
     await baseline()!.trigger('click')
     await flushPromises()
     expect(mutate).toHaveBeenCalledOnce()
@@ -910,11 +913,12 @@ it('jumps directly to Timing from a completed run with a setup spec gap', async 
   })
   const { wrapper, router } = await render()
   try {
-    expect(wrapper.text()).toContain('Spec Gap: Setup WNS -0.2 ns')
-    await wrapper
-      .findAll('button')
-      .find((item) => item.text() === 'Fix Gap')!
-      .trigger('click')
+    expect(wrapper.text()).not.toContain('Flow complete')
+    const spec = wrapper.get('.workbench-spec-toggle')
+    expect(spec.text()).toBe('Spec 0/1')
+    expect(spec.classes()).toContain('wb-warn')
+    await spec.trigger('click')
+    await wrapper.get('#workspace-spec-panel .spec-action').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({
       tab: 'analysis',
@@ -999,12 +1003,8 @@ it('opens a failing spec criterion inline and compares the managed workspace wit
     expect(wrapper.get('.workbench-spec-toggle').text()).toBe('Spec 0/1')
     expect(wrapper.get('.workbench-spec-toggle').classes()).toContain('wb-warn')
     const more = wrapper.get('details.workbench-more')
-    more.element.setAttribute('open', '')
-    await more
-      .findAll('button')
-      .find((button) => button.text() === 'Spec & Notes')!
-      .trigger('click')
-    expect(more.attributes('open')).toBeUndefined()
+    expect(more.text()).not.toContain('Spec & Notes')
+    await wrapper.get('.workbench-spec-toggle').trigger('click')
     expect(wrapper.get('.workbench-spec-toggle').attributes('aria-expanded')).toBe('true')
     const spec = wrapper.get('.spec-summary')
     expect(spec.get('.spec-target').text()).toBe('Setup ≥ 0 ns')
@@ -1055,6 +1055,18 @@ it('opens a failing spec criterion inline and compares the managed workspace wit
   }
 })
 
+async function openSpecFromMore(wrapper: Awaited<ReturnType<typeof render>>['wrapper']) {
+  expect(wrapper.find('.workbench-spec-toggle').exists()).toBe(false)
+  const more = wrapper.get('details.workbench-more')
+  await more.get('summary').trigger('click')
+  await more
+    .findAll('button')
+    .find((button) => button.text() === 'Spec & Notes')!
+    .trigger('click')
+  expect(more.attributes('open')).toBeUndefined()
+  return wrapper.get('#workspace-spec-panel')
+}
+
 it('persists a workspace pin through studio metadata', async () => {
   resolution.value = { projectRoot: '/projects/demo' }
   vi.mocked(studioMetaApi.read).mockResolvedValue(createEmptyStudioMeta())
@@ -1064,7 +1076,7 @@ it('persists a workspace pin through studio metadata', async () => {
   }))
   const { wrapper } = await render()
   try {
-    await wrapper.get('.workbench-spec-toggle').trigger('click')
+    await openSpecFromMore(wrapper)
     const pin = wrapper
       .findAll('button')
       .find((item) => item.text() === 'Pin & lock workspace')!
@@ -1074,6 +1086,8 @@ it('persists a workspace pin through studio metadata', async () => {
       workspaceAnnotations: { ws_0001: expect.objectContaining({ pinned: true }) },
     })
     expect(pin.attributes('aria-pressed')).toBe('true')
+    await wrapper.get('#workspace-spec-panel .spec-panel-close').trigger('click')
+    expect(wrapper.find('#workspace-spec-panel').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }
@@ -1088,7 +1102,7 @@ it('keeps workspace annotation edits in a draft until Save', async () => {
   }))
   const { wrapper } = await render()
   try {
-    await wrapper.get('.workbench-spec-toggle').trigger('click')
+    await openSpecFromMore(wrapper)
     const annotation = wrapper.get('.annotation-compact')
     const action = (label: string) =>
       annotation.findAll('button').find((button) => button.text() === label)!
@@ -1127,7 +1141,7 @@ it('saves spec targets from the on-demand panel', async () => {
   }))
   const { wrapper } = await render()
   try {
-    await wrapper.get('.workbench-spec-toggle').trigger('click')
+    await openSpecFromMore(wrapper)
     await wrapper
       .get('.spec-summary')
       .findAll('button')

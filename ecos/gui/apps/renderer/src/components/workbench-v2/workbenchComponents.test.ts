@@ -588,6 +588,7 @@ it('keeps primary commands and metric links in two compact rows', async () => {
     expect(wrapper.get('.identity').text()).not.toContain('Flow complete')
     await actions.get('.flow-run-start-button').trigger('click')
     expect(wrapper.emitted('action')).toEqual([['run']])
+    expect(actions.get('details').text()).toContain('Resume (--resume)')
     await wrapper.setProps({ resumable: true, status: 'stopped' })
     await actions.findAll(':scope > button')[1]!.trigger('click')
     expect(wrapper.emitted('action')).toEqual([['run'], ['resume']])
@@ -595,7 +596,6 @@ it('keeps primary commands and metric links in two compact rows', async () => {
 
     const menu = actions.get('details')
     expect(menu.findAll('button').map((button) => button.text())).toEqual([
-      'Resume (--resume)',
       'Run Range',
       'Fork',
       'Compare vs Baseline',
@@ -603,16 +603,26 @@ it('keeps primary commands and metric links in two compact rows', async () => {
       'Preflight Check',
       'Refresh',
       'Reset Flow',
-      'Export Report',
-      'Spec & Notes',
     ])
+    const baseline = () =>
+      menu
+        .findAll('.surface-popover button')
+        .find((item) => item.text() === 'Set as QoR Baseline')
+    await wrapper.setProps({ canSetBaseline: true, settingBaseline: true })
+    expect(baseline()!.attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ settingBaseline: false })
+    await baseline()!.trigger('click')
+    expect(wrapper.emitted('setBaseline')).toEqual([[]])
+    await wrapper.setProps({ isBaseline: true })
+    expect(baseline()).toBeUndefined()
+
     const [setup, power] = wrapper.findAll('.flow-kpi')
     expect(setup!.text()).not.toContain('Δ')
     expect(power!.text()).toContain('Δ +0.5')
     await setup!.trigger('click')
     expect(wrapper.emitted('navigate')).toEqual([['analysis', 'timing']])
 
-    const spec = wrapper.get('.workbench-spec-toggle')
+    const spec = wrapper.get('.workbench-metrics .workbench-spec-toggle')
     expect(spec.text()).toBe('Spec 1/1')
     expect(spec.classes()).toContain('wb-good')
     expect(spec.attributes('aria-expanded')).toBe('false')
@@ -622,6 +632,38 @@ it('keeps primary commands and metric links in two compact rows', async () => {
     wrapper.unmount()
   }
 })
+
+it.each([
+  [true, false, true],
+  [false, false, false],
+  [false, true, false],
+] as const)(
+  'places Spec for projectAvailable=%s with targets=%s',
+  (projectAvailable, hasTargets, menuEntry) => {
+    const wrapper = mount(WorkspaceWorkbenchHeader, {
+      global: headerGlobal,
+      props: {
+        name: 'Experiment',
+        items: [],
+        busy: false,
+        resumable: false,
+        rangeAvailable: false,
+        viewerAvailable: false,
+        projectAvailable,
+        score: workbenchSpecScorecard(hasTargets ? { minSetupWnsNs: 0 } : null, {}),
+        specPanelOpen: false,
+      },
+    })
+    expect(wrapper.find('.workbench-spec-toggle').exists()).toBe(false)
+    expect(
+      wrapper
+        .get('details')
+        .findAll('button')
+        .some((button) => button.text() === 'Spec & Notes'),
+    ).toBe(menuEntry)
+    wrapper.unmount()
+  },
+)
 
 it('places Replay directly between Open Chip Viewer and the More menu', () => {
   const wrapper = mount(WorkspaceWorkbenchHeader, {
@@ -678,20 +720,12 @@ it('previews frequency and period in both directions and opens the detected cons
   }
 })
 
-it('shows live spec status, exposes completion actions, and hides the baseline action when selected', async () => {
+it('omits the completion banner for a succeeded operation', () => {
   const wrapper = mount(WorkspaceStatusBanners, {
     props: {
       journey: buildWorkspaceJourney([{ id: 'sta', state: 'succeeded' }]),
-      score: workbenchSpecScorecard({ minSetupWnsNs: 0 }, { setupWnsNs: 0.12 }),
       tail: '',
       stoppable: false,
-      viewerAvailable: true,
-      canSetBaseline: true,
-    },
-  })
-  try {
-    expect(wrapper.find('[role="status"]').exists()).toBe(false)
-    await wrapper.setProps({
       operation: {
         operationId: 'recent',
         kind: 'flow',
@@ -707,21 +741,13 @@ it('shows live spec status, exposes completion actions, and hides the baseline a
         step: '',
         workspaceId: 'demo',
       },
-    })
-    expect(wrapper.text()).toContain('All 1/1 Spec Targets Passed')
-    expect(wrapper.text()).toContain('Open Chip Viewer')
-    expect(wrapper.text()).toContain('Go to Signoff')
-    await wrapper.get('.wb-primary').trigger('click')
-    expect(wrapper.emitted('set-baseline')).toEqual([[]])
-    await wrapper.setProps({ isBaseline: true })
-    expect(wrapper.find('.wb-primary').exists()).toBe(false)
-    await wrapper.setProps({
-      score: workbenchSpecScorecard({ maxDrcCount: 0 }, { drcCount: 2 }),
-    })
-    expect(wrapper.text()).toContain('Spec Gap: DRC violations -2')
-    expect(wrapper.get('.wb-primary').text()).toBe('Fix Gap')
-    await wrapper.get('.wb-primary').trigger('click')
-    expect(wrapper.emitted('fix-gap')).toEqual([['drc_inspect']])
+    },
+  })
+  try {
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Flow complete')
+    expect(wrapper.text()).not.toContain('Open Chip Viewer')
+    expect(wrapper.text()).not.toContain('Go to Signoff')
   } finally {
     wrapper.unmount()
   }
@@ -736,7 +762,6 @@ it('shows run progress, tail, and controls in one line before a stale warning', 
       ]),
       tail: 'first line\nlast line\n',
       stoppable: true,
-      viewerAvailable: false,
       freshness: { message: 'Rerun the remaining steps.', detail: 'Outdated results' },
     },
   })
