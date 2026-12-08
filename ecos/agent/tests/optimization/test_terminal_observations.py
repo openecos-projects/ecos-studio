@@ -24,14 +24,14 @@ from ecos_agent.optimization.rules import (
     freeze_routability_objective,
 )
 
-
-
+from tests.optimization import observation_support
 from tests.optimization.observation_support import (
     _checklist,
     _write_json,
     frozen_workspace,
     legacy_workspace,
 )
+
 
 def test_terminal_observation_uses_fixed_signoff_sources_and_reads_lvs_rcx(
     frozen_workspace: Path,
@@ -77,18 +77,16 @@ def test_terminal_observation_uses_fixed_signoff_sources_and_reads_lvs_rcx(
     assert by_id[("routing_diagnostic", "total_clock_wirelength", None)].value == 950.0
     clock_period_ns = 1000.0 / 672.0 + 8.5
     assert by_id[("qor", "qor_timing_quality", None)].value == pytest.approx(
-        50.0 + 50.0 * (0.2 / (0.05 * clock_period_ns)), abs=0.001
+        0.75 * (50.0 + 40.0 * 0.2 / (0.05 * clock_period_ns)) + 25.0, abs=0.001
     )
     assert by_id[("qor", "qor_interconnect_quality", None)].value == pytest.approx(
-        100.0 * (1.0 - 0.55)
+        (55.0 + 30.0 * (1.0 - 0.5 * 0.88)) / 0.85, abs=0.001
     )
     assert by_id[("qor", "qor_area_quality", None)].value == 100.0
     assert by_id[("qor", "qor_robustness_quality", None)].value == pytest.approx(
-        100.0 * (1.0 - 0.5 * ((8.9 - 6.8) / clock_period_ns)), abs=0.001
+        75.0 + 25.0 * (0.85 - (8.9 - 6.8) / (clock_period_ns - 6.8)) / 0.35, abs=0.001
     )
-    assert "qor_power_quality" not in {
-        metric_id for _, metric_id, _ in by_id
-    }
+    assert "qor_power_quality" not in {metric_id for _, metric_id, _ in by_id}
     summary = (
         0.30 * by_id[("qor", "qor_timing_quality", None)].value
         + 0.25 * by_id[("qor", "qor_interconnect_quality", None)].value
@@ -96,7 +94,8 @@ def test_terminal_observation_uses_fixed_signoff_sources_and_reads_lvs_rcx(
         + 0.15 * by_id[("qor", "qor_robustness_quality", None)].value
     ) / 0.85
     assert by_id[("qor", "qor_summary_balanced", None)].value == pytest.approx(
-        summary, abs=0.01
+        0.80 * summary + 0.20 * by_id[("qor", "qor_timing_quality", None)].value,
+        abs=0.01,
     )
     assert observation.objective_metrics == {
         ObjectiveMetric.ROUTE_DR_TOTAL_VIOLATION_COUNT: 0.0,
@@ -504,24 +503,37 @@ def test_terminal_observation_requires_sta_standard_cell_area(
     ("path_pattern", "source_id", "candidate_value", "decision", "decisive_metric"),
     [
         (
-            "*/*", "dynamic_uw", 1.0, IncumbentDecision.CANDIDATE_BETTER,
+            "*/*",
+            "dynamic_uw",
+            1.0,
+            IncumbentDecision.CANDIDATE_BETTER,
             PowerMetric.STA_TYPICAL_DYNAMIC_POWER,
         ),
         (
-            "*/*", "leakage_uw", 0.1, IncumbentDecision.CANDIDATE_BETTER,
+            "*/*",
+            "leakage_uw",
+            0.1,
+            IncumbentDecision.CANDIDATE_BETTER,
             PowerMetric.STA_TYPICAL_LEAKAGE_POWER,
         ),
         (
-            "*/*", "dynamic_uw", 200.0, IncumbentDecision.INCUMBENT_RETAINED,
+            "*/*",
+            "dynamic_uw",
+            200.0,
+            IncumbentDecision.INCUMBENT_RETAINED,
             PowerMetric.STA_TYPICAL_DYNAMIC_POWER,
         ),
         (
-            "MAX_125/Cworst", "dynamic_uw", 100.0,
+            "MAX_125/Cworst",
+            "dynamic_uw",
+            100.0,
             IncumbentDecision.CANDIDATE_BETTER,
             PowerMetric.STA_WORST_DYNAMIC_POWER,
         ),
         (
-            "ML_125/RCworst", "leakage_uw", 70.0,
+            "ML_125/RCworst",
+            "leakage_uw",
+            70.0,
             IncumbentDecision.CANDIDATE_BETTER,
             PowerMetric.STA_WORST_LEAKAGE_POWER,
         ),

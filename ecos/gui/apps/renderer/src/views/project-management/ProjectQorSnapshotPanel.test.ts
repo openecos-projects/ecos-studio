@@ -47,6 +47,20 @@ function insights(overrides: Partial<DashboardQorInsights> = {}): DashboardQorIn
 }
 
 describe('ProjectQorSnapshotPanel', () => {
+  it('labels interim progress only while the primary score is unrated', async () => {
+    const partial = insights({
+      scoringEngine: 'qor-v4',
+      score: null,
+      scalarStatus: 'NOT_RATED',
+      interimScore: 84.5,
+    })
+    const wrapper = mount(ProjectQorSnapshotPanel, { props: { insights: partial } })
+    expect(wrapper.get('.dash-section-head small').text()).toBe('NR · QoR')
+    expect(wrapper.text()).toContain('Interim 84.5 (unverified)')
+    await wrapper.setProps({ insights: { ...partial, score: 90, scalarStatus: 'GREEN' } })
+    expect(wrapper.text()).not.toContain('Interim')
+  })
+
   it('renders typed Qphys and diagnosis facts without recomputing them', () => {
     const wrapper = mount(ProjectQorSnapshotPanel, {
       props: { insights: insights() },
@@ -55,7 +69,7 @@ describe('ProjectQorSnapshotPanel', () => {
     expect(wrapper.get('.dash-qphys-value').text()).toBe('74.2')
     expect(wrapper.get('.dash-qphys-state').text()).toBe('PASS')
     expect(wrapper.get('.dash-qphys-bar i').attributes('style')).toContain('74.2%')
-    expect(wrapper.get('.dash-section-head small').text()).toBe('74.2 · YELLOW · QoR v3')
+    expect(wrapper.get('.dash-section-head small').text()).toBe('74.2 · YELLOW · QoR')
     const diagnosis = wrapper.get('.dash-diagnoses summary')
     expect(diagnosis.text()).toContain('Timing · Over-provisioned')
     expect(diagnosis.text()).toContain('WATCH · HIGH')
@@ -88,8 +102,8 @@ describe('ProjectQorSnapshotPanel', () => {
       },
     })
 
-    expect(wrapper.get('.dash-qphys-empty').text()).toBe('QoR v3 Snapshot unavailable')
-    expect(wrapper.get('.dash-section-head small').text()).toBe('QoR v3')
+    expect(wrapper.get('.dash-qphys-empty').text()).toBe('QoR Snapshot unavailable')
+    expect(wrapper.get('.dash-section-head small').text()).toBe('QoR')
   })
 
   it('shows measured power and explains that an undeclared budget is not scored', () => {

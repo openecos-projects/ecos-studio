@@ -225,7 +225,15 @@ describe('analyzeWorkspaceQor', () => {
       qor_baseline: null,
     } as ProjectManifest
     const snapshot = engineeringSnapshot(5000)
-    const extension = qorSnapshotExtension()
+    const extension: EccQorSnapshotExtension = {
+      ...qorSnapshotExtension(),
+      scoringEngine: 'qor-v4',
+      score: null,
+      scalarStatus: 'NOT_RATED',
+      interimScore: 84.5,
+      interimStatus: 'YELLOW',
+      calibrationPreset: 'default',
+    }
     snapshot.qorSnapshotExtension = extension
 
     const input = projectQorInputForWorkspace(manifest, 'current', snapshot)
@@ -233,6 +241,7 @@ describe('analyzeWorkspaceQor', () => {
 
     expect(input?.qorSnapshotExtension).toBe(extension)
     expect(summary?.qorSnapshotExtension).toBe(extension)
+    expect(summary).toMatchObject({ overallScore: null, scalarStatus: 'NOT_RATED' })
   })
 
   it('uses the artifact index and loaded summaries for overview step status', () => {

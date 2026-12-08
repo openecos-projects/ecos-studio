@@ -352,7 +352,7 @@ export interface WorkspaceChecklistSummary {
   findings: ChecklistFinding[]
 }
 
-/** qor-v3 scalar score from the Snapshot extension; the only score source. */
+/** qor-v3/qor-v4 scalar score from the Snapshot extension; the only score source. */
 export interface QorScore {
   value: number | null
   scalarStatus: EccQorSnapshotExtension['scalarStatus']

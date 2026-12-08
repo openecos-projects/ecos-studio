@@ -247,8 +247,10 @@ export type {
   QorReportSupportingMetric,
   QorReportTimingSlack,
   QorReportV3,
+  QorReport,
+  QorScoringEngine,
 } from './contracts/qorReport.ts'
-export { parseQorReport } from './contracts/qorReport.ts'
+export { parseQorReport, SUPPORTED_QOR_SCORING_ENGINES } from './contracts/qorReport.ts'
 export type {
   EccFlowRunRequest,
   EccFlowRunResult,

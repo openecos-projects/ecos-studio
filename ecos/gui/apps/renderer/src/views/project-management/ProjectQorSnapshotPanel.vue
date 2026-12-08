@@ -1,9 +1,15 @@
 <template>
-  <section class="dash-qphys" aria-label="QoR v3 Snapshot">
+  <section class="dash-qphys" aria-label="QoR Snapshot">
     <header class="dash-section-head">
       <span>QoR record breakdown</span>
       <small :class="dashboardToneClass(insights.scoreTone)">{{ headerNote }}</small>
     </header>
+    <small
+      v-if="insights.score == null && insights.interimScore != null"
+      class="tone-neutral"
+    >
+      Interim {{ formatScore(insights.interimScore) }} (unverified)
+    </small>
     <div v-if="insights.dimensions.length > 0" class="dash-qphys-list">
       <div
         v-for="dimension in insights.dimensions"
@@ -30,7 +36,13 @@
         <small class="dash-qphys-state">{{ dimension.state }}</small>
       </div>
     </div>
-    <p v-else class="dash-qphys-empty">QoR v3 Snapshot unavailable</p>
+    <p v-else class="dash-qphys-empty">
+      {{
+        insights.status === 'unavailable'
+          ? 'QoR Snapshot unavailable'
+          : 'No QoR dimensions available'
+      }}
+    </p>
     <div v-if="insights.diagnoses.length > 0" class="dash-diagnoses">
       <details v-for="diagnosis in insights.diagnoses" :key="diagnosis.id">
         <summary :title="diagnosis.id">
@@ -108,11 +120,11 @@ const props = defineProps<{
 
 const headerNote = computed(() => {
   const { insights } = props
-  if (insights.status !== 'available') return 'QoR v3'
+  if (insights.status !== 'available') return 'QoR'
   if (insights.scalarStatus === 'NOT_RATED' || insights.score === null) {
-    return 'NR · QoR v3'
+    return 'NR · QoR'
   }
-  return `${formatScore(insights.score)} · ${insights.scalarStatus} · QoR v3`
+  return `${formatScore(insights.score)} · ${insights.scalarStatus} · QoR`
 })
 
 function formatIndex(value: number | null): string {

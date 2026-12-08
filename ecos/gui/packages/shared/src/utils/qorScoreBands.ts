@@ -2,7 +2,7 @@ import type { EccQorSnapshotExtension } from '../contracts/eccRuntime.ts'
 
 export type QorScalarStatus = EccQorSnapshotExtension['scalarStatus']
 
-/** qor-v3 scalar bands: GREEN >= 90, YELLOW >= 75, ORANGE >= 60, below that RED. */
+/** qor-v3/qor-v4 scalar bands: GREEN >= 90, YELLOW >= 75, ORANGE >= 60, below that RED. */
 export const QOR_SCORE_BAND_GREEN_MIN = 90
 export const QOR_SCORE_BAND_YELLOW_MIN = 75
 export const QOR_SCORE_BAND_ORANGE_MIN = 60

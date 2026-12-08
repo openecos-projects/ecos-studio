@@ -9,6 +9,12 @@
  * scalar projection.
  */
 
+export type QorScoringEngine = 'qor-v3' | 'qor-v4'
+export const SUPPORTED_QOR_SCORING_ENGINES: readonly QorScoringEngine[] = [
+  'qor-v3',
+  'qor-v4',
+]
+
 export type QorReportDimensionKey =
   | 'timing'
   | 'interconnect'
@@ -124,6 +130,8 @@ export interface QorReportScalarSummary {
   status: 'GREEN' | 'YELLOW' | 'ORANGE' | 'RED' | 'FAIL' | 'NOT_RATED'
   profile: string
   weights: Record<string, number>
+  coverage?: number | null
+  band_provisional?: boolean
 }
 
 export interface QorReportInflation {
@@ -144,7 +152,10 @@ export interface QorReportPowerObservation {
 
 export interface QorReportV3 {
   schema_version: 3
-  scoring_engine: 'qor-v3'
+  scoring_engine: QorScoringEngine
+  calibration_preset?: string
+  interim_summary?: QorReportScalarSummary | null
+  supplementary_features?: QorReportFeature[]
   design: string
   workspace: string
   timestamp: string
@@ -163,6 +174,8 @@ export interface QorReportV3 {
   flow_steps: Record<string, string>
   config_warnings: string[]
 }
+
+export type QorReport = QorReportV3
 
 const QPHYS_KEYS: readonly QorReportDimensionKey[] = [
   'timing',
@@ -186,6 +199,24 @@ function isNullableFinite(value: unknown): boolean {
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+function isScalarSummary(value: unknown): value is QorReportScalarSummary {
+  if (!isRecord(value)) return false
+  const { score, status, profile, weights, coverage, band_provisional } = value
+  return (
+    (score === null || (isFiniteNumber(score) && score >= 0 && score <= 100)) &&
+    ['GREEN', 'YELLOW', 'ORANGE', 'RED', 'FAIL', 'NOT_RATED'].includes(
+      status as string,
+    ) &&
+    typeof profile === 'string' &&
+    isRecord(weights) &&
+    Object.values(weights).every(isFiniteNumber) &&
+    (coverage === undefined ||
+      coverage === null ||
+      (isFiniteNumber(coverage) && coverage >= 0 && coverage <= 1)) &&
+    (band_provisional === undefined || typeof band_provisional === 'boolean')
+  )
 }
 
 function isFeatureSource(value: unknown): boolean {
@@ -326,7 +357,11 @@ export function parseQorReport(text: string | null | undefined): QorReportV3 | n
     return null
   }
   if (!isRecord(parsed)) return null
-  if (parsed.schema_version !== 3 || parsed.scoring_engine !== 'qor-v3') return null
+  if (
+    parsed.schema_version !== 3 ||
+    !SUPPORTED_QOR_SCORING_ENGINES.includes(parsed.scoring_engine as QorScoringEngine)
+  )
+    return null
   if (
     typeof parsed.design !== 'string' ||
     typeof parsed.workspace !== 'string' ||
@@ -336,7 +371,7 @@ export function parseQorReport(text: string | null | undefined): QorReportV3 | n
   )
     return null
   if (!isRecord(parsed.feasibility) || !isRecord(parsed.evidence)) return null
-  if (!isRecord(parsed.qor_record) || !isRecord(parsed.scalar_summary)) return null
+  if (!isRecord(parsed.qor_record) || !isScalarSummary(parsed.scalar_summary)) return null
   for (const key of QPHYS_KEYS) {
     if (!isDimension(parsed.qor_record[key]) || parsed.qor_record[key].key !== key)
       return null
@@ -358,13 +393,13 @@ export function parseQorReport(text: string | null | undefined): QorReportV3 | n
     !isNullableFinite(parsed.evidence.integrity) ||
     !isNullableFinite(parsed.evidence.coverage) ||
     !isNullableFinite(parsed.evidence.consistency) ||
-    !isNullableFinite(parsed.scalar_summary.score) ||
-    !['GREEN', 'YELLOW', 'ORANGE', 'RED', 'FAIL', 'NOT_RATED'].includes(
-      parsed.scalar_summary.status as string,
-    ) ||
-    typeof parsed.scalar_summary.profile !== 'string' ||
-    !isRecord(parsed.scalar_summary.weights) ||
-    !Object.values(parsed.scalar_summary.weights).every(isFiniteNumber) ||
+    (parsed.calibration_preset !== undefined &&
+      (typeof parsed.calibration_preset !== 'string' ||
+        !parsed.calibration_preset.trim())) ||
+    (parsed.interim_summary != null && !isScalarSummary(parsed.interim_summary)) ||
+    (parsed.supplementary_features !== undefined &&
+      (!Array.isArray(parsed.supplementary_features) ||
+        !parsed.supplementary_features.every(isFeature))) ||
     !Array.isArray(parsed.diagnoses) ||
     !parsed.diagnoses.every(isDiagnosis)
   ) {
