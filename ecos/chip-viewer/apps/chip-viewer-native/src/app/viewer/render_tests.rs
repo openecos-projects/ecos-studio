@@ -628,3 +628,25 @@ fn gpu_tiles_survive_interaction_and_settled_labels_reuse_layout() {
     drop(viewer);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn masked_3d_content_is_stable_across_visibility_and_selection_changes() {
+    let (dir, mut viewer) = stacked_rect_viewer();
+    viewer.layers = (1..=129).map(|id| layer_state(id, true)).collect();
+    let key = viewer.gpu_3d_content_key(None);
+    for slot in [0, 31, 32, 64, 96, 127] {
+        viewer.layers[slot].visible = false;
+    }
+    assert_eq!(
+        gpu_layers::GpuLayerVisibility::new(&viewer.layers).mask,
+        [0x7fff_fffe, 0xffff_fffe, 0xffff_fffe, 0x7fff_fffe]
+    );
+    viewer.object_visibility.set_all_visible(false);
+    viewer.selected = Some(1);
+    viewer.highlighted.insert(2);
+    assert_eq!(viewer.gpu_3d_content_key(None), key);
+    viewer.layers[128].visible = false;
+    assert_ne!(viewer.gpu_3d_content_key(None), key);
+    drop(viewer);
+    fs::remove_dir_all(dir).unwrap();
+}

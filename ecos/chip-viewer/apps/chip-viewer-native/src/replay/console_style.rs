@@ -1,49 +1,123 @@
 //! Shared palette and controls for the Replay console.
 use egui::{Button, Color32, Frame, Response, RichText, Stroke, Ui};
 
-pub(super) const OBSIDIAN: Color32 = Color32::from_rgb(11, 17, 24);
-pub(super) const GLASS: Color32 = Color32::from_rgb(15, 28, 43);
-pub(super) const BORDER: Color32 = Color32::from_rgb(42, 68, 89);
-pub(super) const CYAN: Color32 = Color32::from_rgb(74, 237, 244);
-pub(super) const TEAL: Color32 = Color32::from_rgb(0, 168, 157);
-pub(super) const AMBER: Color32 = Color32::from_rgb(255, 177, 92);
-pub(super) const EMERALD: Color32 = Color32::from_rgb(61, 214, 140);
-pub(super) const ROSE: Color32 = Color32::from_rgb(251, 114, 153);
-pub(super) const TEXT: Color32 = Color32::from_rgb(224, 237, 247);
-pub(super) const MUTED: Color32 = Color32::from_rgb(146, 170, 190);
+thread_local! {static LIGHT: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};}
+pub(super) fn set_theme(theme: crate::app::UiTheme) {
+    LIGHT.set(matches!(theme, crate::app::UiTheme::Light));
+}
+pub(super) fn obsidian() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(240, 245, 249)
+    } else {
+        Color32::from_rgb(11, 17, 24)
+    }
+}
+pub(super) fn glass() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(255, 255, 255)
+    } else {
+        Color32::from_rgb(15, 28, 43)
+    }
+}
+pub(super) fn border() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(169, 187, 201)
+    } else {
+        Color32::from_rgb(42, 68, 89)
+    }
+}
+pub(super) fn cyan() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(0, 95, 112)
+    } else {
+        Color32::from_rgb(74, 237, 244)
+    }
+}
+pub(super) fn teal() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(0, 105, 98)
+    } else {
+        Color32::from_rgb(0, 168, 157)
+    }
+}
+pub(super) fn amber() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(143, 80, 8)
+    } else {
+        Color32::from_rgb(255, 177, 92)
+    }
+}
+pub(super) fn emerald() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(15, 112, 65)
+    } else {
+        Color32::from_rgb(61, 214, 140)
+    }
+}
+pub(super) fn rose() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(162, 52, 91)
+    } else {
+        Color32::from_rgb(251, 114, 153)
+    }
+}
+pub(super) fn text() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(27, 45, 60)
+    } else {
+        Color32::from_rgb(224, 237, 247)
+    }
+}
+pub(super) fn muted() -> Color32 {
+    if LIGHT.get() {
+        Color32::from_rgb(75, 97, 116)
+    } else {
+        Color32::from_rgb(146, 170, 190)
+    }
+}
 
 pub(super) fn panel() -> Frame {
     Frame::NONE
-        .fill(OBSIDIAN)
+        .fill(obsidian())
         .inner_margin(egui::Margin::symmetric(12, 5))
 }
 
 pub(super) fn card() -> Frame {
     Frame::NONE
-        .fill(GLASS)
-        .stroke(Stroke::new(1.0, BORDER))
+        .fill(glass())
+        .stroke(Stroke::new(1.0, border()))
         .corner_radius(9)
         .inner_margin(11)
 }
 
 pub(super) fn style(ui: &mut Ui) {
     let v = ui.visuals_mut();
-    v.panel_fill = OBSIDIAN;
-    v.window_fill = GLASS;
-    v.window_stroke = Stroke::new(1.0, BORDER);
-    v.extreme_bg_color = OBSIDIAN;
-    v.override_text_color = Some(TEXT);
-    v.selection.bg_fill = Color32::from_rgb(18, 69, 76);
+    v.panel_fill = obsidian();
+    v.window_fill = glass();
+    v.window_stroke = Stroke::new(1.0, border());
+    v.extreme_bg_color = obsidian();
+    v.override_text_color = Some(text());
+    let active = if LIGHT.get() {
+        Color32::from_rgb(192, 226, 230)
+    } else {
+        Color32::from_rgb(18, 69, 76)
+    };
+    let hover = if LIGHT.get() {
+        Color32::from_rgb(223, 236, 244)
+    } else {
+        Color32::from_rgb(25, 49, 66)
+    };
+    v.selection.bg_fill = active;
     for (widget, fill, border) in [
-        (&mut v.widgets.inactive, GLASS, BORDER),
-        (&mut v.widgets.hovered, Color32::from_rgb(25, 49, 66), TEAL),
-        (&mut v.widgets.active, Color32::from_rgb(18, 69, 76), CYAN),
-        (&mut v.widgets.open, GLASS, TEAL),
+        (&mut v.widgets.inactive, glass(), border()),
+        (&mut v.widgets.hovered, hover, teal()),
+        (&mut v.widgets.active, active, cyan()),
+        (&mut v.widgets.open, glass(), teal()),
     ] {
         widget.bg_fill = fill;
         widget.weak_bg_fill = fill;
         widget.bg_stroke = Stroke::new(1.0, border);
-        widget.fg_stroke.color = TEXT;
+        widget.fg_stroke.color = text();
         widget.expansion = 0.0;
     }
 }
@@ -52,16 +126,16 @@ pub(super) fn pill(ui: &mut Ui, label: &str, accent: Color32, selected: bool) ->
     ui.add(
         Button::new(RichText::new(label).size(12.0).strong().color(accent))
             .fill(if selected {
-                GLASS.lerp_to_gamma(accent, 0.14)
+                glass().lerp_to_gamma(accent, 0.14)
             } else {
-                GLASS
+                glass()
             })
             .stroke(Stroke::new(
                 1.0,
                 if selected {
                     accent.gamma_multiply(0.8)
                 } else {
-                    BORDER
+                    border()
                 },
             ))
             .corner_radius(7)
@@ -71,7 +145,7 @@ pub(super) fn pill(ui: &mut Ui, label: &str, accent: Color32, selected: bool) ->
 
 pub(super) fn badge(ui: &mut Ui, label: &str, accent: Color32) {
     Frame::NONE
-        .fill(GLASS.lerp_to_gamma(accent, 0.09))
+        .fill(glass().lerp_to_gamma(accent, 0.09))
         .stroke(Stroke::new(1.0, accent.gamma_multiply(0.42)))
         .corner_radius(6)
         .inner_margin(egui::Margin::symmetric(7, 3))
@@ -83,5 +157,14 @@ pub(super) fn badge(ui: &mut Ui, label: &str, accent: Color32) {
 }
 
 pub(super) fn heading(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(11.0).strong().color(CYAN));
+    ui.label(RichText::new(text).size(11.0).strong().color(cyan()));
+}
+
+#[test]
+fn light_and_dark_console_have_opposite_surface_and_text_contrast() {
+    set_theme(crate::app::UiTheme::Light);
+    assert!(glass().r() > text().r());
+    set_theme(crate::app::UiTheme::Dark);
+    assert_eq!(glass(), Color32::from_rgb(15, 28, 43));
+    assert!(glass().r() < text().r());
 }

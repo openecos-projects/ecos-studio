@@ -9,7 +9,7 @@ impl ReplayApp {
             ui.spacing_mut().item_spacing.x = 4.0;
             heading(ui, "3D");
             let auto = self.view3d.automatic || self.view3d.auto_spin;
-            if pill(ui, "Stage camera", if auto { CYAN } else { MUTED }, auto)
+            if pill(ui, "Stage camera", if auto { cyan() } else { muted() }, auto)
                 .on_hover_text("Follow the current stage's camera and schematic layer heights")
                 .clicked()
             {
@@ -22,7 +22,7 @@ impl ReplayApp {
                 ("Top", 88.0, -90.0),
                 ("Front", 12.0, -90.0),
             ] {
-                if pill(ui, name, TEXT, false).clicked() {
+                if pill(ui, name, text(), false).clicked() {
                     self.view3d.automatic = false;
                     self.view3d.auto_spin = false;
                     self.view3d.stage_pose = None;
@@ -33,11 +33,11 @@ impl ReplayApp {
                     self.view3d.camera.target = self.view3d.camera.current;
                 }
             }
-            locate = pill(ui, "2D region", TEXT, false)
+            locate = pill(ui, "2D region", text(), false)
                 .on_hover_text("Frame the visible 2D region in the 3D viewport")
                 .clicked();
             let auto = self.view3d.auto_layers;
-            if pill(ui, "Auto layers", if auto { CYAN } else { MUTED }, auto)
+            if pill(ui, "Auto layers", if auto { cyan() } else { muted() }, auto)
                 .on_hover_text("Follow the stage's layer selection")
                 .clicked()
             {
@@ -65,8 +65,7 @@ impl ReplayApp {
                                     } else {
                                         self.view3d.hidden_layers.insert(*id);
                                     }
-                                    self.view3d.filtered = None;
-                                    self.view3d.epoch = self.view3d.epoch.wrapping_add(1);
+                                    if scene.layer_slots.get(id)==Some(&128) {self.view3d.filtered=None;self.view3d.epoch=self.view3d.epoch.wrapping_add(1);}
                                 }
                             }
                         });

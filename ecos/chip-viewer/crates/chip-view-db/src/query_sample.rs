@@ -54,7 +54,7 @@ impl LayerShapeIndex {
                 }
                 let index = (probe as u128 * indices.len() as u128 / probes as u128) as usize;
                 result.visited_candidates += 1;
-                let shape = &shapes[indices[index]];
+                let shape = &shapes[indices.get(index)];
                 if shape.bbox.intersects(bbox) {
                     result.ids.push(shape.id);
                 }
@@ -118,7 +118,7 @@ impl ChipViewDb {
             .and_then(|_| self.layer_index.spatial_tree(shapes, layer));
         whole_layer
             .into_iter()
-            .flat_map(|indices| indices.iter().copied())
+            .flat_map(|indices| indices.iter())
             .chain(
                 partial_layer
                     .into_iter()
@@ -133,6 +133,34 @@ impl ChipViewDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn querying_one_layer_builds_only_its_tree() {
+        let shapes = [1, 2].map(|layer_id| ShapeRecord {
+            layer_id,
+            id: u64::from(layer_id),
+            state: ShapeState::Alive as u8,
+            bbox: Rect32 {
+                lx: 0,
+                ly: 0,
+                hx: 100,
+                hy: 100,
+            },
+            ..Default::default()
+        });
+        let index = LayerShapeIndex::from_shapes(&shapes);
+        assert!(index
+            .spatial_by_layer
+            .values()
+            .all(|tree| tree.get().is_none()));
+        assert_eq!(index.by_layer[&2].bytes(), 4);
+        assert_eq!(
+            index.query_layer_intersect(&shapes, 2, Rect32::default()),
+            vec![2]
+        );
+        assert!(index.spatial_by_layer[&1].get().is_none());
+        assert!(index.spatial_by_layer[&2].get().is_some());
+    }
 
     #[test]
     fn dense_spatial_and_whole_layer_samples_stop_at_the_candidate_budget() {

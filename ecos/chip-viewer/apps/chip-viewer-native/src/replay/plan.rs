@@ -329,44 +329,70 @@ pub fn prepare(catalog: &Catalog, progress: super::loading::Progress) -> Receive
         .collect::<Vec<_>>();
     std::thread::spawn(move || {
         let count = paths.len();
-        let plans = paths
-            .into_iter()
-            .enumerate()
-            .map(|(index, (name, path))| {
-                progress.step(index, count, &name);
-                let Some(path) = path else {
-                    return StepPlan::unavailable(String::new());
-                };
-                let result = (|| -> Result<StepPlan> {
-                    let recording = Recording::open(&workspace, &path)?;
-                    let _verification = recording.cache_verified_geometry();
-                    progress.phase("Reading layer and map catalogs");
-                    let mut maps = ReplayMaps::from_record(&recording)?;
-                    if matches!(
-                        super::step_kind(&recording.manifest.step).as_str(),
-                        "placement" | "diffsizing" | "cts"
-                    ) {
-                        maps.preload(|| true);
-                    }
-                    let mut plan =
-                        StepPlan::build_with_progress(&recording, maps.len(), |frame, frames| {
-                            progress.frame(frame, frames)
-                        })?;
-                    progress.phase("Preparing result views");
-                    let views = super::analysis_data::catalog(&recording)?;
-                    plan.seconds += views.iter().map(|view| view.seconds).sum::<f64>();
-                    plan.alternate = Some(Box::new(super::cinema::curate_step(
-                        &recording, &plan, &maps, &views,
-                    )));
-                    plan.geometry_manifest = recording.final_geometry_path()?;
-                    if let Some(alternate) = &mut plan.alternate {
-                        alternate.geometry_manifest = plan.geometry_manifest.clone();
-                    }
-                    Ok(plan)
-                })();
-                result.unwrap_or_else(|error| StepPlan::unavailable(error.to_string()))
-            })
-            .collect();
+        let prepare_step = |index: usize,
+                            (name, path): &(String, Option<std::path::PathBuf>),
+                            progress: &super::loading::Progress| {
+            progress.step(index, count, name);
+            let Some(path) = path else {
+                return StepPlan::unavailable(String::new());
+            };
+            let result = (|| -> Result<StepPlan> {
+                let recording = Recording::open(&workspace, &path)?;
+                let _verification = recording.cache_verified_geometry();
+                progress.phase("Reading layer and map catalogs");
+                let mut maps = ReplayMaps::from_record(&recording)?;
+                if matches!(
+                    super::step_kind(&recording.manifest.step).as_str(),
+                    "placement" | "diffsizing" | "cts"
+                ) {
+                    maps.preload(|| true);
+                }
+                let mut plan =
+                    StepPlan::build_with_progress(&recording, maps.len(), |frame, frames| {
+                        progress.frame(frame, frames)
+                    })?;
+                progress.phase("Preparing result views");
+                let views = super::analysis_data::catalog(&recording)?;
+                plan.seconds += views.iter().map(|view| view.seconds).sum::<f64>();
+                plan.alternate = Some(Box::new(super::cinema::curate_step(
+                    &recording, &plan, &maps, &views,
+                )));
+                plan.geometry_manifest = recording.final_geometry_path()?;
+                if let Some(alternate) = &mut plan.alternate {
+                    alternate.geometry_manifest = plan.geometry_manifest.clone();
+                }
+                Ok(plan)
+            })();
+            result.unwrap_or_else(|error| StepPlan::unavailable(error.to_string()))
+        };
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4);
+        let chunk = count.div_ceil(workers).max(1);
+        let plans = std::thread::scope(|scope| {
+            let jobs = paths
+                .chunks(chunk)
+                .enumerate()
+                .map(|(group, steps)| {
+                    let prepare = &prepare_step;
+                    let progress = if group == 0 {
+                        progress.clone()
+                    } else {
+                        Default::default()
+                    };
+                    scope.spawn(move || {
+                        steps
+                            .iter()
+                            .enumerate()
+                            .map(|(i, step)| prepare(group * chunk + i, step, &progress))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect::<Vec<_>>();
+            jobs.into_iter()
+                .flat_map(|job| job.join().expect("step preparation worker panicked"))
+                .collect()
+        });
         progress.phase("Loading the first layout");
         let _ = sender.send(plans);
     });

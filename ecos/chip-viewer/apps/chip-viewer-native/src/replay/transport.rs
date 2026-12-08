@@ -15,7 +15,7 @@ impl ReplayApp {
     pub(super) fn transport_panel(&mut self, ctx: &egui::Context) -> [Rect; 4] {
         let expand = ctx.animate_bool(egui::Id::new("replay_log_expanded"), self.log_expanded);
         let log_height = 52.0 + 106.0 * expand;
-        let frame = panel().stroke(Stroke::new(1.0, BORDER));
+        let frame = panel().stroke(Stroke::new(1.0, border()));
         // Bottom panels clip to their allocated rectangle on the first frame
         // and throughout height changes, so reserve space for every row.
         let height = frame.total_margin().sum().y
@@ -123,7 +123,7 @@ impl ReplayApp {
                     } else {
                         "Log +"
                     };
-                    if pill(ui, label, CYAN, self.log_expanded)
+                    if pill(ui, label, cyan(), self.log_expanded)
                         .on_hover_text("Toggle recorded log (L)")
                         .clicked()
                     {
@@ -185,7 +185,7 @@ impl ReplayApp {
                     0.25
                 };
                 let segment = Rect::from_min_max(pos2(left, y - 3.0), pos2(right, y + 3.0));
-                painter.rect_filled(segment, 1, GLASS.lerp_to_gamma(color, shade));
+                painter.rect_filled(segment, 1, glass().lerp_to_gamma(color, shade));
                 if thumb > left {
                     painter.rect_filled(
                         Rect::from_min_max(segment.min, pos2(right.min(thumb), segment.bottom())),
@@ -195,7 +195,7 @@ impl ReplayApp {
                 }
             }
             if i > 0 && new_chapter {
-                painter.vline(left, (y - 5.0)..=(y + 5.0), Stroke::new(1.5, OBSIDIAN));
+                painter.vline(left, (y - 5.0)..=(y + 5.0), Stroke::new(1.5, obsidian()));
             }
             nodes.push((end, i, None, "Completed"));
             for node in &step.nodes {
@@ -211,12 +211,12 @@ impl ReplayApp {
             painter.circle_filled(
                 pos2(x(*time), y),
                 if source.is_none() { 2.2 } else { 1.1 },
-                MUTED,
+                muted(),
             );
         }
-        painter.circle_filled(pos2(thumb, y), 8.0, ROSE.gamma_multiply(0.23));
-        painter.circle_filled(pos2(thumb, y), 4.5, ROSE);
-        painter.circle_stroke(pos2(thumb, y), 4.5, Stroke::new(1.0, TEXT));
+        painter.circle_filled(pos2(thumb, y), 8.0, rose().gamma_multiply(0.23));
+        painter.circle_filled(pos2(thumb, y), 4.5, rose());
+        painter.circle_stroke(pos2(thumb, y), 4.5, Stroke::new(1.0, text()));
         for (chapter, left, right) in chapter_spans {
             let font = FontId::proportional(10.0);
             let galley =
@@ -293,7 +293,7 @@ impl ReplayApp {
                 ui.label(
                     RichText::new(format!("{} / {}", timecode(time), timecode(self.total)))
                         .monospace()
-                        .color(MUTED),
+                        .color(muted()),
                 );
             });
         }
@@ -325,14 +325,14 @@ impl ReplayApp {
             .monospace()
             .size(14.0)
             .strong()
-            .color(TEXT),
+            .color(text()),
         );
         if wide {
             let mode = match self.playback_mode {
                 PlaybackMode::Cinema => "CINEMA",
                 PlaybackMode::Inspect => "INSPECT",
             };
-            badge(&mut left, mode, CYAN);
+            badge(&mut left, mode, cyan());
         }
         let x = if wide {
             row.center().x - 104.0
@@ -359,6 +359,21 @@ impl ReplayApp {
         ) {
             self.navigate_subflow(Direction::Previous);
         }
+        if middle
+            .small_button("[")
+            .on_hover_text("Previous frame")
+            .clicked()
+        {
+            self.step_frame(-1);
+        }
+        if middle
+            .small_button("]")
+            .on_hover_text("Next frame")
+            .clicked()
+        {
+            self.step_frame(1);
+        }
+        middle.toggle_value(&mut self.looping, "Loop");
         if icon(
             &mut middle,
             Icon::Play(self.playing),
@@ -392,8 +407,8 @@ impl ReplayApp {
                 .layout(Layout::right_to_left(Align::Center)),
         );
         right.spacing_mut().item_spacing.x = 4.0;
-        pill(&mut right, "?", MUTED, false).on_hover_text(
-            "Space  Play / pause\nLeft / Right  Subflow\nShift+Left / Right  Stage\nHome / End  Start / end\nC  Cinema / Inspect\n1 / 2 / 3  2D / Split / 3D\nF  Fit\nP  Panel\nL  Log\nR  Restart stage\n+ / −  Playback speed",
+        pill(&mut right, "?", muted(), false).on_hover_text(
+            "Space  Play / pause\n[ / ]  Previous / next frame\nLeft / Right  Subflow\nShift+Left / Right  Stage\nHome / End  Start / end\nC  Cinema / Inspect\n1 / 2 / 3  2D / Split / 3D\nF  Fit\nP  Panel\nL  Log\nR  Restart stage\n+ / −  Playback speed",
         );
         let speeds = if wide {
             &[0.25, 8.0, 32.0, 64.0][..]
@@ -416,7 +431,7 @@ impl ReplayApp {
                 if pill(
                     &mut right,
                     &format!("{speed}×"),
-                    if selected { CYAN } else { MUTED },
+                    if selected { cyan() } else { muted() },
                     selected,
                 )
                 .clicked()
@@ -435,7 +450,7 @@ fn interpolate_ns(start: u64, end: u64, fraction: f64) -> u64 {
 
 fn paint_log_fade(ui: &Ui, rect: Rect) {
     let mut mesh = egui::Mesh::default();
-    let shade = OBSIDIAN.gamma_multiply(0.72);
+    let shade = obsidian().gamma_multiply(0.72);
     for (position, color) in [
         (rect.left_top(), shade),
         (rect.right_top(), shade),
@@ -467,20 +482,20 @@ fn icon(ui: &mut Ui, icon: Icon, tooltip: &str) -> bool {
             [if play { 41.0 } else { 29.0 }, 24.0],
             egui::Button::new("")
                 .fill(if play {
-                    GLASS.lerp_to_gamma(TEAL, 0.42)
+                    glass().lerp_to_gamma(teal(), 0.42)
                 } else {
-                    GLASS
+                    glass()
                 })
-                .stroke(Stroke::new(1.0, if play { TEAL } else { BORDER }))
+                .stroke(Stroke::new(1.0, if play { teal() } else { border() }))
                 .corner_radius(7),
         )
         .on_hover_text(tooltip);
     let painter = ui.painter();
     let center = response.rect.center();
     let color: Color32 = if response.hovered() || play {
-        CYAN
+        cyan()
     } else {
-        TEXT
+        text()
     };
     let triangle = |at: egui::Pos2, sign: f32, size: f32| {
         painter.add(egui::Shape::convex_polygon(

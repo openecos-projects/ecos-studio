@@ -35,7 +35,7 @@ impl LayerShapeIndex {
             if indices.len() > limits.max_candidates {
                 return None;
             }
-            ids.extend(indices.iter().map(|index| shapes[*index].id));
+            ids.extend(indices.iter().map(|index| shapes[index].id));
         } else if let Some(tree) = self.spatial_tree(shapes, layer_id) {
             for (visited, entry) in tree
                 .locate_in_envelope_intersecting(rect_envelope(bbox))

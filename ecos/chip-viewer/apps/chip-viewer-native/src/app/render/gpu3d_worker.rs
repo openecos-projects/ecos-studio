@@ -50,6 +50,7 @@ pub(super) struct Gpu3dWorker {
     responses: Receiver<ReadyScene>,
     pending: Option<SceneKey>,
     ready: Option<ReadyScene>,
+    overlay: Option<(u64, Instances)>,
     stopped: bool,
 }
 
@@ -95,6 +96,7 @@ impl Gpu3dWorker {
             responses,
             pending: None,
             ready: None,
+            overlay: None,
             stopped: false,
         }
     }
@@ -151,6 +153,7 @@ impl Gpu3dWorker {
     pub(super) fn reset(&mut self) {
         self.cancel_pending();
         self.ready = None;
+        self.overlay = None;
     }
 }
 
@@ -166,6 +169,36 @@ impl Drop for Gpu3dWorker {
 }
 
 impl LoadedViewer {
+    pub(super) fn gpu_3d_overlay(&mut self) -> Option<Instances> {
+        use std::hash::{Hash, Hasher};
+        if self.selected.is_none() && self.highlighted.is_empty() {
+            self.gpu_3d_worker.overlay = None;
+            return None;
+        }
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        self.gpu_3d_content_key(None).hash(&mut key);
+        layers_visibility_hash(&self.layers).hash(&mut key);
+        self.object_visibility.gpu_visibility_mask().hash(&mut key);
+        self.selected.hash(&mut key);
+        self.highlighted.hash(&mut key);
+        if let Some(h) = self.clock_tree_overlay.highlight() {
+            h.parent_shapes.hash(&mut key);
+            h.child_shapes.hash(&mut key);
+        }
+        let key = key.finish();
+        if let Some((_, instances)) = self
+            .gpu_3d_worker
+            .overlay
+            .as_ref()
+            .filter(|(old, _)| *old == key)
+        {
+            return Some(instances.clone());
+        }
+        let instances = Arc::new(BuildInput::overlay(self));
+        self.gpu_3d_worker.overlay = Some((key, instances.clone()));
+        Some(instances)
+    }
+
     pub(super) fn gpu_3d_scene(
         &mut self,
         ctx: &egui::Context,
@@ -193,13 +226,13 @@ impl LoadedViewer {
                 .is_some_and(|key| key.covers(content, viewport))
         {
             let envelope = padded_envelope(world, viewport);
-            let input = BuildInput::new(self);
-            let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
+            let input = BuildInput::base(self);
+            let query_layer_ids = gpu_layers::GpuLayerVisibility::query_ids(&self.layers);
             self.gpu_3d_worker.submit(
                 SceneKey { content, envelope },
                 ctx.clone(),
                 Box::new(move |cancelled| {
-                    input.build_3d_instances(
+                    input.build_base_scene(
                         world,
                         envelope,
                         &query_layer_ids,
@@ -209,41 +242,26 @@ impl LoadedViewer {
                 }),
             );
         }
-        // Retain the prior view while panning. Content changes such as hiding a layer
-        // must never keep displaying stale geometry while its replacement builds.
         self.gpu_3d_worker
             .ready
             .as_ref()
-            .filter(|scene| scene.key.content == content)
             .map(|scene| (scene.generation, Arc::clone(&scene.instances)))
     }
 
-    fn gpu_3d_content_key(&self, overview_lod: Option<u8>) -> u64 {
+    pub(super) fn gpu_3d_content_key(&self, overview_lod: Option<u8>) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.geometry_epoch.hash(&mut hasher);
-        layers_visibility_hash(&self.layers).hash(&mut hasher);
-        self.color_theme.hash(&mut hasher);
-        self.layer_stack.height().to_bits().hash(&mut hasher);
-        self.object_visibility
-            .gpu_visibility_mask()
+        gpu_layers::GpuLayerVisibility::new(&self.layers)
+            .overflow_hash
             .hash(&mut hasher);
+        self.color_theme.hash(&mut hasher);
+        for band in &self.layer_stack.bands {
+            band.layer_id.hash(&mut hasher);
+            band.z0.to_bits().hash(&mut hasher);
+            band.z1.to_bits().hash(&mut hasher);
+        }
         overview_lod.hash(&mut hasher);
-        self.selected.hash(&mut hasher);
-        self.highlighted.len().hash(&mut hasher);
-        for id in &self.highlighted {
-            id.hash(&mut hasher);
-        }
-        if let Some(highlight) = self.clock_tree_overlay.highlight() {
-            for id in &highlight.parent_shapes {
-                1u8.hash(&mut hasher);
-                id.hash(&mut hasher);
-            }
-            for id in &highlight.child_shapes {
-                2u8.hash(&mut hasher);
-                id.hash(&mut hasher);
-            }
-        }
         hasher.finish()
     }
 

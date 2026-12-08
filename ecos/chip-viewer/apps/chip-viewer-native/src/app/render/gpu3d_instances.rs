@@ -36,6 +36,79 @@ impl BuildInput {
         }
     }
 
+    pub(super) fn base(viewer: &LoadedViewer) -> Self {
+        let mut input = Self::new(viewer);
+        input.selected = None;
+        input.highlighted.clear();
+        input.clock_highlight = None;
+        for layer in input
+            .layers
+            .iter_mut()
+            .filter(|l| l.layer_id != LAYOUT_GEOMETRY_LAYER)
+            .take(128)
+        {
+            layer.visible = true;
+        }
+        input.object_visibility.set_all_visible(true);
+        input
+    }
+    pub(super) fn overlay(viewer: &LoadedViewer) -> Vec<GpuShapeInstance3d> {
+        let input = Self::new(viewer);
+        let ids = overlay_shape_ids(input.selected, &input.highlighted);
+        let mut result = Vec::with_capacity(ids.len().min(crate::canvas_gpu3d::MAX_3D_INSTANCES));
+        let mut cache =
+            OwnerCategoryCache::new(input.clock_drivers.clone(), input.special_paths.clone());
+        input.append_overlay(
+            &ids,
+            &LayerRenderIndex::new(&input.layers),
+            &mut cache,
+            crate::canvas_gpu3d::MAX_3D_INSTANCES,
+            &|| false,
+            &mut result,
+        );
+        // Overlay styling has already applied current object/layer visibility.
+        for i in &mut result {
+            i._pad = [128, 32];
+        }
+        result
+    }
+    pub(super) fn build_base_scene(
+        &self,
+        world: Rect32,
+        viewport: Rect32,
+        ids: &[LayerId],
+        lod: Option<u8>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<Vec<GpuShapeInstance3d>> {
+        if let Some(lod) = lod.filter(|_| self.db.view_tile_count() > 0) {
+            let tiles = self.build_3d_overview_instances(world, viewport, lod, cancelled)?;
+            if tiles.len() > 1 {
+                // Tile counts aggregate object categories. Keep a bounded, maskable
+                // sample alongside them for object filtering and exact highlights.
+                let mut exact = self.build_exact_instances(
+                    world,
+                    viewport,
+                    ids,
+                    crate::canvas_gpu3d::OVERVIEW_INSTANCE_BUDGET,
+                    cancelled,
+                )?;
+                for shape in &mut exact {
+                    shape.flags |= crate::canvas_gpu3d::FLAG_OVERVIEW_SAMPLE;
+                }
+                exact.extend(tiles.into_iter().skip(1));
+                return Some(exact);
+            }
+        }
+        self.build_exact_instances(
+            world,
+            viewport,
+            ids,
+            crate::canvas_gpu3d::MAX_3D_INSTANCES.saturating_sub(100),
+            cancelled,
+        )
+    }
+
+    #[cfg(test)]
     pub(super) fn build_3d_instances(
         &self,
         world: Rect32,
@@ -68,8 +141,230 @@ impl BuildInput {
         let layer_index = &LayerRenderIndex::new(&self.layers);
         let mut instances = Vec::new();
 
+        let mut cache =
+            OwnerCategoryCache::new(self.clock_drivers.clone(), self.special_paths.clone());
         let overlays = overlay_shape_ids(self.selected, &self.highlighted);
-        for &shape_id in &overlays {
+        self.append_overlay(
+            &overlays,
+            layer_index,
+            &mut cache,
+            total_budget,
+            cancelled,
+            &mut instances,
+        )?;
+        let overlay_count = instances.len();
+        let remaining_budget = total_budget - overlay_count;
+        if remaining_budget == 0 {
+            instances.push(crate::canvas_gpu3d::ground_grid_instance(world));
+            return Some(instances);
+        }
+        let mut layers_with_bands: Vec<(LayerId, f32, f32)> = query_layer_ids
+            .iter()
+            .copied()
+            .map(|layer_id| {
+                let band =
+                    self.layer_stack
+                        .band(layer_id)
+                        .unwrap_or(chip_display::LayerStackBand {
+                            layer_id,
+                            z0: 0.0,
+                            z1: 400.0,
+                        });
+                (layer_id, band.z0, band.z1)
+            })
+            .collect();
+        layers_with_bands.sort_by(|a, b| a.1.total_cmp(&b.1));
+
+        let mut layer_queries: Vec<_> = Vec::with_capacity(layers_with_bands.len());
+        let mut total_query_shapes = 0usize;
+        for &(layer_id, z0, z1) in &layers_with_bands {
+            if cancelled() {
+                return None;
+            }
+            let count = self
+                .db
+                .query_layer_intersect_bounded(layer_id, viewport, usize::MAX)
+                .count();
+            total_query_shapes += count;
+            let layer_info = self.layers.iter().find(|l| l.layer_id == layer_id);
+            let role = layer_info
+                .map(|l| chip_display::LayerRole::from_metadata(&l.name, &l.layer_type))
+                .unwrap_or(chip_display::LayerRole::Metal { level: 1 });
+
+            let name = layer_info.map_or("", |l| l.name.as_str());
+            let colors = [false, true]
+                .map(|pin| crate::cell_style::special_detail_rgba_3d(layer_id, name, pin));
+            layer_queries.push((
+                LayerAppearance {
+                    role,
+                    z0,
+                    z1,
+                    colors,
+                },
+                layer_id,
+                count,
+            ));
+        }
+
+        let mut pack = |shape: &ShapeRecord, layer: LayerAppearance| {
+            if overlays.contains(&shape.id) {
+                return None;
+            }
+            let (style, geometry, role, z0, z1) = self.shape_style(
+                &mut cache,
+                shape,
+                layer_index,
+                layer.role,
+                layer.z0,
+                layer.z1,
+                &layer.colors,
+            )?;
+            let mut inst = pack_gpu_instance_3d(geometry, style, role, z0, z1, 0)?;
+            let owner = self.db.owner_for_shape(shape);
+            inst._pad = [
+                if shape_uses_layer_visibility(
+                    shape,
+                    owner.and_then(|o| OwnerType::from_raw(o.owner_type)),
+                ) {
+                    layer_index.gpu_slot(shape.layer_id) as u32
+                } else {
+                    128
+                },
+                owner
+                    .and_then(|o| cache.get(0, &self.db, o))
+                    .map_or(32, |c| c as u32),
+            ];
+            Some(inst)
+        };
+        instances.reserve(remaining_budget.min(total_query_shapes));
+
+        let prioritize = total_query_shapes > remaining_budget && !self.special_paths.is_empty();
+        let special_type = |shape: &ShapeRecord| {
+            self.db.owner_for_shape(shape).and_then(|owner| {
+                let ty = OwnerType::from_raw(owner.owner_type)?;
+                (matches!(ty, OwnerType::Obs | OwnerType::InstancePinPortShape)
+                    || (ty == OwnerType::InstanceBBox && shape.layer_id == LAYOUT_GEOMETRY_LAYER))
+                    .then(|| self.special_paths.get(owner.path0).map(|_| ty))
+                    .flatten()
+            })
+        };
+        if prioritize {
+            let mut details = Vec::new();
+            for (layer, layer_id, count) in &mut layer_queries {
+                let mut groups = [0usize; 2];
+                let mut bulk = 0;
+                for (index, shape) in self
+                    .db
+                    .query_layer_intersect_bounded(*layer_id, viewport, usize::MAX)
+                    .enumerate()
+                {
+                    if index % 4096 == 0 && cancelled() {
+                        return None;
+                    }
+                    let special = special_type(shape);
+                    if let Some(ty) = special {
+                        if let Some(instance) = pack(shape, *layer) {
+                            if ty == OwnerType::InstanceBBox {
+                                if instances.len() < total_budget {
+                                    instances.push(instance);
+                                }
+                            } else {
+                                groups[usize::from(ty == OwnerType::InstancePinPortShape)] += 1;
+                            }
+                        }
+                    } else {
+                        bulk += 1;
+                    }
+                }
+                *count = bulk;
+                for (ty, count) in [OwnerType::Obs, OwnerType::InstancePinPortShape]
+                    .into_iter()
+                    .zip(groups)
+                {
+                    if count > 0 {
+                        details.push((*layer, *layer_id, ty, count));
+                    }
+                }
+            }
+            let footprints = instances.len() - overlay_count;
+            let mut reserve = (remaining_budget / 3).saturating_sub(footprints);
+            // Satisfy small groups first, then share spare slots equally among
+            // the remaining layer/pin-kind groups. Sample across each whole group.
+            details.sort_by_key(|(_, _, _, count)| *count);
+            let group_count = details.len();
+            for (index, (appearance, layer_id, ty, count)) in details.into_iter().enumerate() {
+                let quota = reserve.div_ceil(group_count - index).min(count);
+                if quota == 0 {
+                    break;
+                }
+                let mut sampled = 0;
+                let mut seen = 0;
+                for (i, shape) in self
+                    .db
+                    .query_layer_intersect_bounded(layer_id, viewport, usize::MAX)
+                    .enumerate()
+                {
+                    if i % 4096 == 0 && cancelled() {
+                        return None;
+                    }
+                    if special_type(shape) != Some(ty) {
+                        continue;
+                    }
+                    if let Some(instance) = pack(shape, appearance) {
+                        if seen == (sampled as u128 * count as u128 / quota as u128) as usize {
+                            instances.push(instance);
+                            sampled += 1;
+                            if sampled == quota {
+                                break;
+                            }
+                        }
+                        seen += 1;
+                    }
+                }
+                reserve -= sampled;
+            }
+            total_query_shapes = layer_queries.iter().map(|(_, _, count)| count).sum();
+        }
+        let bulk_budget = total_budget - instances.len();
+        if bulk_budget > 0 {
+            let stride = total_query_shapes.div_ceil(bulk_budget).max(1);
+            let mut offset = 0;
+            for (layer, layer_id, count) in layer_queries {
+                for shape in self
+                    .db
+                    .query_layer_intersect_bounded(layer_id, viewport, usize::MAX)
+                    .filter(|s| !prioritize || special_type(s).is_none())
+                    .skip(offset)
+                    .step_by(stride)
+                {
+                    if cancelled() {
+                        return None;
+                    }
+                    if instances.len() == total_budget {
+                        break;
+                    }
+                    instances.extend(pack(shape, layer));
+                }
+                if prioritize {
+                    offset = (offset + stride - count % stride) % stride;
+                }
+            }
+        }
+
+        instances.push(crate::canvas_gpu3d::ground_grid_instance(world));
+        Some(instances)
+    }
+
+    fn append_overlay(
+        &self,
+        overlays: &BTreeSet<ShapeId>,
+        layer_index: &LayerRenderIndex,
+        cache: &mut OwnerCategoryCache,
+        total_budget: usize,
+        cancelled: &dyn Fn() -> bool,
+        instances: &mut Vec<GpuShapeInstance3d>,
+    ) -> Option<()> {
+        for &shape_id in overlays {
             if instances.len() >= total_budget {
                 break;
             }
@@ -95,7 +390,7 @@ impl BuildInput {
             let colors = [false, true]
                 .map(|pin| crate::cell_style::special_detail_rgba_3d(shape.layer_id, name, pin));
             let Some((mut style, geometry, role, z0, z1)) =
-                self.shape_style(shape, layer_index, role, band.z0, band.z1, &colors)
+                self.shape_style(cache, shape, layer_index, role, band.z0, band.z1, &colors)
             else {
                 continue;
             };
@@ -137,161 +432,12 @@ impl BuildInput {
             ));
         }
 
-        let overlay_count = instances.len();
-        let remaining_budget = total_budget - overlay_count;
-        if remaining_budget == 0 {
-            instances.push(crate::canvas_gpu3d::ground_grid_instance(world));
-            return Some(instances);
-        }
-        let mut layers_with_bands: Vec<(LayerId, f32, f32)> = query_layer_ids
-            .iter()
-            .copied()
-            .map(|layer_id| {
-                let band =
-                    self.layer_stack
-                        .band(layer_id)
-                        .unwrap_or(chip_display::LayerStackBand {
-                            layer_id,
-                            z0: 0.0,
-                            z1: 400.0,
-                        });
-                (layer_id, band.z0, band.z1)
-            })
-            .collect();
-        layers_with_bands.sort_by(|a, b| a.1.total_cmp(&b.1));
-
-        let mut layer_queries: Vec<_> = Vec::with_capacity(layers_with_bands.len());
-        let mut total_query_shapes = 0usize;
-        for &(layer_id, z0, z1) in &layers_with_bands {
-            if cancelled() {
-                return None;
-            }
-            let shapes = self.db.query_layer_intersect_records(layer_id, viewport);
-            total_query_shapes += shapes.len();
-            let layer_info = self.layers.iter().find(|l| l.layer_id == layer_id);
-            let role = layer_info
-                .map(|l| chip_display::LayerRole::from_metadata(&l.name, &l.layer_type))
-                .unwrap_or(chip_display::LayerRole::Metal { level: 1 });
-
-            let name = layer_info.map_or("", |l| l.name.as_str());
-            let colors = [false, true]
-                .map(|pin| crate::cell_style::special_detail_rgba_3d(layer_id, name, pin));
-            layer_queries.push((
-                LayerAppearance {
-                    role,
-                    z0,
-                    z1,
-                    colors,
-                },
-                shapes,
-            ));
-        }
-
-        let pack = |shape: &ShapeRecord, layer: LayerAppearance| {
-            if overlays.contains(&shape.id) {
-                return None;
-            }
-            let (style, geometry, role, z0, z1) = self.shape_style(
-                shape,
-                layer_index,
-                layer.role,
-                layer.z0,
-                layer.z1,
-                &layer.colors,
-            )?;
-            pack_gpu_instance_3d(geometry, style, role, z0, z1, 0)
-        };
-        instances.reserve(remaining_budget.min(total_query_shapes));
-
-        let prioritize = total_query_shapes > remaining_budget && !self.special_paths.is_empty();
-        if prioritize {
-            let mut details = Vec::new();
-            for (layer, shapes) in &mut layer_queries {
-                let mut groups = [Vec::new(), Vec::new()];
-                let mut bulk = 0;
-                for index in 0..shapes.len() {
-                    if index % 4096 == 0 && cancelled() {
-                        return None;
-                    }
-                    let shape = shapes[index];
-                    let special = self.db.owner_for_shape(shape).and_then(|owner| {
-                        let ty = OwnerType::from_raw(owner.owner_type)?;
-                        if matches!(ty, OwnerType::Obs | OwnerType::InstancePinPortShape)
-                            || (ty == OwnerType::InstanceBBox
-                                && shape.layer_id == LAYOUT_GEOMETRY_LAYER)
-                        {
-                            self.special_paths.get(owner.path0).map(|_| ty)
-                        } else {
-                            None
-                        }
-                    });
-                    if let Some(ty) = special {
-                        if let Some(instance) = pack(shape, *layer) {
-                            if ty == OwnerType::InstanceBBox {
-                                if instances.len() < total_budget {
-                                    instances.push(instance);
-                                }
-                            } else {
-                                groups[usize::from(ty == OwnerType::InstancePinPortShape)]
-                                    .push(shape);
-                            }
-                        }
-                    } else {
-                        shapes[bulk] = shape;
-                        bulk += 1;
-                    }
-                }
-                shapes.truncate(bulk);
-                for group in groups {
-                    if !group.is_empty() {
-                        details.push((*layer, group));
-                    }
-                }
-            }
-            let footprints = instances.len() - overlay_count;
-            let mut reserve = (remaining_budget / 3).saturating_sub(footprints);
-            // Satisfy small groups first, then share spare slots equally among
-            // the remaining layer/pin-kind groups. Sample across each whole group.
-            details.sort_by_key(|(_, group)| group.len());
-            let group_count = details.len();
-            for (index, (layer, group)) in details.into_iter().enumerate() {
-                let quota = reserve.div_ceil(group_count - index).min(group.len());
-                for sample in 0..quota {
-                    if cancelled() {
-                        return None;
-                    }
-                    instances.extend(pack(group[sample * group.len() / quota], layer));
-                }
-                reserve -= quota;
-            }
-            total_query_shapes = layer_queries.iter().map(|(_, shapes)| shapes.len()).sum();
-        }
-        let bulk_budget = total_budget - instances.len();
-        if bulk_budget > 0 {
-            let stride = total_query_shapes.div_ceil(bulk_budget).max(1);
-            let mut offset = 0;
-            for (layer, shapes) in layer_queries {
-                for shape in shapes.iter().skip(offset).step_by(stride) {
-                    if cancelled() {
-                        return None;
-                    }
-                    if instances.len() == total_budget {
-                        break;
-                    }
-                    instances.extend(pack(shape, layer));
-                }
-                if prioritize {
-                    offset = (offset + stride - shapes.len() % stride) % stride;
-                }
-            }
-        }
-
-        instances.push(crate::canvas_gpu3d::ground_grid_instance(world));
-        Some(instances)
+        Some(())
     }
 
     fn shape_style(
         &self,
+        cache: &mut OwnerCategoryCache,
         shape: &ShapeRecord,
         layers: &LayerRenderIndex,
         role: chip_display::LayerRole,
@@ -318,14 +464,7 @@ impl BuildInput {
         {
             return None;
         }
-        let owner_category = owner.and_then(|owner| {
-            drawing_category_for_owner_with_context(
-                &self.db,
-                owner,
-                Some(&self.clock_drivers),
-                &self.special_paths,
-            )
-        });
+        let owner_category = owner.and_then(|owner| cache.get(0, &self.db, owner));
         if !shape_is_visible_fast(
             shape,
             owner_type,
@@ -389,13 +528,16 @@ impl BuildInput {
                 return None;
             }
             let role = chip_display::LayerRole::from_metadata(&layer.0.name, &layer.0.layer_type);
+            let slot = gpu_layers::physical_layers(&self.layers)
+                .find(|(_, l)| l.layer_id == layer.0.layer_id)
+                .map_or(128, |(slot, _)| slot);
             for tile in
                 overview_tiles_for_layer(&self.db, preferred_lod, layer.0.layer_id, viewport, world)
             {
                 if cancelled() {
                     return None;
                 }
-                crate::canvas_gpu3d::push_overview_tile_instance(
+                if crate::canvas_gpu3d::push_overview_tile_instance(
                     &mut instances,
                     tile.bbox,
                     tile.shape_count,
@@ -403,7 +545,9 @@ impl BuildInput {
                     layer.1.z1,
                     &layer.0.style,
                     role,
-                );
+                ) {
+                    instances.last_mut().unwrap()._pad = [u32::from(slot), 32];
+                }
                 if instances.len() >= crate::canvas_gpu3d::MAX_3D_INSTANCES {
                     return Some(instances);
                 }

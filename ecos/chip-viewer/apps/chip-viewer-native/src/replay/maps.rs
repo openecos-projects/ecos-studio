@@ -16,6 +16,7 @@ pub struct ReplayMaps {
     items: Vec<(String, MapSource, Option<PathBuf>)>,
     pub selected: Option<usize>,
     active: Option<Arc<HeatmapData>>,
+    pub(super) mesh_3d: std::cell::RefCell<Option<(super::overlays3d::MeshKey, Arc<egui::Mesh>)>>,
     cache: BTreeMap<usize, Arc<HeatmapData>>,
     previous: Option<Arc<HeatmapData>>,
     morph: f32,
@@ -30,6 +31,7 @@ impl Default for ReplayMaps {
             items: Vec::new(),
             selected: None,
             active: None,
+            mesh_3d: Default::default(),
             cache: BTreeMap::new(),
             previous: None,
             morph: 1.0,
@@ -229,6 +231,16 @@ impl ReplayMaps {
         changed
     }
 
+    pub(super) fn mesh_state(&self) -> (Option<usize>, usize, usize, u32) {
+        (
+            self.selected,
+            self.active.as_ref().map_or(0, |v| Arc::as_ptr(v) as usize),
+            self.previous
+                .as_ref()
+                .map_or(0, |v| Arc::as_ptr(v) as usize),
+            self.morph.to_bits(),
+        )
+    }
     pub fn morphed_cells(&self) -> impl Iterator<Item = (Rect32, f32)> + '_ {
         self.active.iter().flat_map(move |data| {
             let previous = self.previous.as_ref().filter(|previous| {

@@ -174,7 +174,6 @@ struct LoadedViewer {
     grid_bounds: Option<Rect32>,
     drawing_category_counts: DrawingCategoryCounts,
     unrouted_net_guides: UnroutedGuides,
-    spatial_index_prewarm_started: bool,
     layers: Vec<LayerUiState>,
     hide_empty_layers: bool,
     edit_enabled: bool,
@@ -1238,6 +1237,7 @@ impl OwnerCategoryCache {
             Some(&self.clock_drivers),
             &self.special_paths,
         );
+        if self.categories.len() >= 200_000 { self.categories.clear(); }
         self.categories.insert(key, cat);
         cat
     }

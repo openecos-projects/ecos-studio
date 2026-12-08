@@ -128,13 +128,13 @@ impl ReplayApp {
         {
             return;
         }
-        use super::console_style::{BORDER, GLASS, MUTED};
+        use super::console_style::{border, glass, muted};
         let painter = ui.painter_at(viewport);
         let stage = super::flow_stepper::stage_name(&self.catalog.steps[self.step].name);
         let galley = painter.layout_no_wrap(
             format!("Loading {stage}…"),
             egui::FontId::proportional(11.0),
-            MUTED,
+            muted(),
         );
         let rect = egui::Align2::RIGHT_BOTTOM.anchor_size(
             viewport.right_bottom() - egui::vec2(12.0, 12.0),
@@ -143,10 +143,10 @@ impl ReplayApp {
         painter.rect(
             rect,
             7.0,
-            GLASS.gamma_multiply(0.90),
-            egui::Stroke::new(1.0, BORDER),
+            glass().gamma_multiply(0.90),
+            egui::Stroke::new(1.0, border()),
             egui::StrokeKind::Inside,
         );
-        painter.galley(rect.min + egui::vec2(8.0, 4.0), galley, MUTED);
+        painter.galley(rect.min + egui::vec2(8.0, 4.0), galley, muted());
     }
 }

@@ -162,6 +162,21 @@ pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
 }
 
 // Mirror ecc::replay::ShapeKeys (FNV-1a of sorted, compact JSON plus a duplicate ordinal).
+#[derive(Clone, Copy)]
+struct Fnv1a(u64);
+
+impl std::io::Write for Fnv1a {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(1099511628211);
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn shape_key(object: &Object, ordinals: &mut HashMap<u64, usize>) -> Result<String> {
     #[derive(serde::Serialize)]
     struct CanonicalShape<'a> {
@@ -180,12 +195,34 @@ fn shape_key(object: &Object, ordinals: &mut HashMap<u64, usize>) -> Result<Stri
         name: &object.name,
         attributes: &object.attributes,
     };
-    let mut hash = 14695981039346656037u64;
-    for byte in serde_json::to_vec(&fields)? {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(1099511628211);
-    }
+    let mut writer = Fnv1a(14695981039346656037);
+    serde_json::to_writer(&mut writer, &fields)?;
+    let hash = writer.0;
     let ordinal = ordinals.entry(hash).or_default();
     let key = format!("g:{}:{hash:016x}:{ordinal}", object.kind);
     *ordinal += 1;
     Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn streamed_ids_match_canonical_json_bytes_and_duplicate_ordinals() {
+        let fields = json!({"bbox":[-12,20,34,56],"kind":"wire","layer":"金属","name":"net\"α","net_kind":"signal","segment":{"end":[34,56],"begin":[-12,20],"width":4}});
+        let object: Object = serde_json::from_value(fields.clone()).unwrap();
+        let hash = serde_json::to_vec(&fields)
+            .unwrap()
+            .iter()
+            .fold(14695981039346656037u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(1099511628211)
+            });
+        let mut ordinals = HashMap::new();
+        for i in 0..2 {
+            assert_eq!(
+                shape_key(&object, &mut ordinals).unwrap(),
+                format!("g:wire:{hash:016x}:{i}")
+            );
+        }
+    }
 }

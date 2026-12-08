@@ -9,12 +9,18 @@ impl ReplayApp {
     }
 
     pub(super) fn prefetch_playback(&mut self, ctx: &egui::Context) {
-        if !self.playing || self.pending.is_some() || !self.error.is_empty() {
+        if self.plans.is_empty() || self.pending.is_some() || !self.error.is_empty() {
             return;
         }
         let plan = &self.plans[self.step];
         let next_clip = self.active_clip.map(|index| index + 1);
-        let request = if let Some(index) = next_clip.filter(|&index| index < plan.clips.len()) {
+        let adjacent = (!self.playing)
+            .then(|| self.recording.as_ref()?.scene.revision?.checked_add(1))
+            .flatten()
+            .filter(|&frame| plan.final_frame().is_some_and(|last| frame <= last));
+        let request = if let Some(frame) = adjacent {
+            self.frame_request(self.step, frame, None, true, false)
+        } else if let Some(index) = next_clip.filter(|&index| index < plan.clips.len()) {
             self.frame_request(
                 self.step,
                 plan.clips[index].frame,

@@ -64,6 +64,8 @@ impl ReplayApp {
                     super::PlaybackMode::Cinema => super::PlaybackMode::Inspect,
                     super::PlaybackMode::Inspect => super::PlaybackMode::Cinema,
                 }),
+                Key::OpenBracket => self.step_frame(-1),
+                Key::CloseBracket => self.step_frame(1),
                 Key::Space => self.toggle_playback(),
                 Key::Home => {
                     self.playing = false;
@@ -102,6 +104,31 @@ impl ReplayApp {
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn step_frame(&mut self, direction: isize) {
+        let Some(record) = self.recording.as_ref() else {
+            return;
+        };
+        let frames = &record.manifest.frames;
+        if frames.is_empty() {
+            return;
+        }
+        let current = self
+            .pending
+            .map(|p| p.frame)
+            .or(record.scene.revision)
+            .unwrap_or(0);
+        let frame = current
+            .saturating_add_signed(direction)
+            .min(frames.len() - 1);
+        let source = frames[frame].elapsed_ns as f64 / 1e9;
+        let position = self.starts[self.step]
+            + self.plans[self.step]
+                .display_at_frame(frame)
+                .unwrap_or_else(|| self.plans[self.step].display_at_source(source));
+        self.playing = false;
+        self.select_node_frame(self.step, position, Some((source, Some(frame))));
     }
 
     pub(super) fn toggle_playback(&mut self) {

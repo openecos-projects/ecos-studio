@@ -220,3 +220,26 @@ fn harden_signoff_hides_2d_caption_and_disables_panel_controls() {
     let _ = ctx.run(raw, |ctx| app.keyboard_shortcuts(ctx));
     assert_eq!(app.drawer_open, initial);
 }
+
+#[test]
+fn selected_object_card_shows_geometry_and_identity_with_the_drawer_open_or_closed() {
+    let fixture = Fixture::new();
+    let mut app = super::app(&fixture);
+    app.selected_objects.insert("inst:a".to_owned());
+    for open in [true, false] {
+        app.drawer_open = open;
+        let ctx = egui::Context::default();
+        let paint = |ctx: &egui::Context| app.telemetry_drawer(ctx);
+        let mut paint = paint;
+        let _ = ctx.run(input(1400.), &mut paint);
+        let output = ctx.run(input(1400.), paint);
+        let text = labels(&output).collect::<Vec<_>>();
+        assert!(
+            text.contains(&"inst:a") && text.contains(&"Clear"),
+            "{text:?}"
+        );
+        assert!(text
+            .iter()
+            .any(|label| label.ends_with("DBU") || label.ends_with("µm")));
+    }
+}

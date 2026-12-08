@@ -37,8 +37,11 @@ impl ReplayApp {
             );
             return;
         };
+        let old_zoom = self.zoom;
         if response.hovered() && !self.is_step_transition_pending() {
-            self.zoom = (self.zoom * ui.input(|i| i.zoom_delta())).clamp(0.2, 8.0);
+            self.zoom = (self.zoom
+                * ui.input(|i| i.zoom_delta() * (i.smooth_scroll_delta.y * 0.002).exp()))
+            .clamp(0.2, 256.0);
         }
         let (focus, held_pan, zoom) = self
             .retained_display()
@@ -50,6 +53,15 @@ impl ReplayApp {
             .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32)
             * zoom)
             .max(1e-6);
+        if held_pan.is_none() && zoom != old_zoom {
+            Viewport2d::anchor_zoom(
+                &mut self.pan_2d,
+                response.hover_pos().unwrap_or(rect.center()) - rect.center(),
+                old_zoom,
+                zoom,
+                scale,
+            );
+        }
         if response.dragged() && held_pan.is_none() {
             Viewport2d::pan(&mut self.pan_2d, response.drag_delta(), scale);
         }

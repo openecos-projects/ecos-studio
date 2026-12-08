@@ -78,6 +78,7 @@ pub struct Recording {
     workspace: PathBuf,
     root: PathBuf,
     pointer: PathBuf,
+    validated_pointer: std::cell::Cell<Option<(std::time::SystemTime, u64)>>,
     pub scene: Scene,
     pub metadata3d: Option<std::sync::Arc<crate::replay::scene3d::Metadata>>,
     cache: std::cell::RefCell<crate::replay::cache::DeltaCache>,
@@ -547,6 +548,7 @@ impl Recording {
             verified_geometry: Default::default(),
             macro_io: Default::default(),
             clock_instances: Default::default(),
+            validated_pointer: Default::default(),
             shared_scene: Default::default(),
             anchor: Default::default(),
         };
@@ -565,12 +567,18 @@ impl Recording {
     }
 
     pub fn check_current(&self) -> Result<()> {
+        let metadata = self.pointer.metadata()?;
+        let stamp = metadata.modified().ok().map(|t| (t, metadata.len()));
+        if stamp.is_some() && self.validated_pointer.get() == stamp {
+            return Ok(());
+        }
         let pointer: serde_json::Value = read(&self.pointer)?;
         ensure!(
             pointer["status"] == self.manifest.status
                 && pointer["attempt_id"] == self.manifest.attempt_id,
             "Replay invalidated by a rerun. Reopen after completion."
         );
+        self.validated_pointer.set(stamp);
         Ok(())
     }
 

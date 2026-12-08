@@ -43,8 +43,8 @@ impl ClockStageKind {
     fn color(self) -> Color32 {
         match self {
             Self::PreCts => Color32::from_rgb(172, 138, 224),
-            Self::PostCts => super::console_style::CYAN,
-            Self::PostRoute => super::console_style::EMERALD,
+            Self::PostCts => super::console_style::cyan(),
+            Self::PostRoute => super::console_style::emerald(),
         }
     }
 }

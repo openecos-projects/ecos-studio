@@ -142,6 +142,11 @@ impl Metadata {
 }
 
 pub struct Scene3d {
+    pub pick_index: rstar::RTree<
+        rstar::primitives::GeomWithData<rstar::primitives::Rectangle<[f32; 2]>, usize>,
+    >,
+    pub pick_z: [f32; 2],
+    pub layer_slots: BTreeMap<u16, u8>,
     pub active_band: Option<[f32; 2]>,
     pub instances: Arc<Vec<GpuShapeInstance3d>>,
     pub ids: Vec<Option<String>>,
@@ -283,7 +288,44 @@ impl Scene3d {
             )?);
             ids.push(None);
         }
+        // Keep the recording's layer ID in the low word for picking and inspectors.
+        // The shader indexes its four visibility words using the compact high word.
+        let layer_slots: BTreeMap<_, _> = metadata
+            .layers
+            .values()
+            .map(|v| v.0)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .enumerate()
+            .map(|(slot, id)| (id, slot.min(128) as u8))
+            .collect();
+        for inst in &mut instances {
+            let id = inst._pad[0] as u16;
+            inst._pad[0] |= u32::from(layer_slots.get(&id).copied().unwrap_or(128)) << 16;
+        }
+        let mut pick_z = [f32::MAX, f32::MIN];
+        let entries = instances
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| ids[*i].is_some())
+            .map(|(index, inst)| {
+                let a = bounds_at(inst, 0.0);
+                let b = inst.rect_dbu.map(|v| v as f32);
+                pick_z[0] = pick_z[0].min(inst.z0);
+                pick_z[1] = pick_z[1].max(inst.z1);
+                rstar::primitives::GeomWithData::new(
+                    rstar::primitives::Rectangle::from_corners(
+                        [a[0].min(b[0]), a[1].min(b[1])],
+                        [a[2].max(b[2]), a[3].max(b[3])],
+                    ),
+                    index,
+                )
+            })
+            .collect();
         Ok(Self {
+            pick_index: rstar::RTree::bulk_load(entries),
+            pick_z,
+            layer_slots,
             instances: Arc::new(instances),
             active_band,
             ids,
@@ -733,7 +775,7 @@ fn placed_detail_moves_with_parent_and_respects_pin_budget() {
     }
     let obs = &s.instances[1];
     let pin = &s.instances[2];
-    assert_eq!(pin._pad, [4, 1]);
+    assert_eq!([pin._pad[0] & 0xffff, pin._pad[1]], [4, 1]);
     assert!(obs.z1 < pin.z1 && obs.z0 < pin.z0);
     assert_eq!(pin.rect_dbu, [20, 5, 28, 15]);
     assert_eq!(pin.from_rect, [0., 0., 8., 10.]);
