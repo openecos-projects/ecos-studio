@@ -5,6 +5,34 @@ thread_local! {static LIGHT: std::cell::Cell<bool> = const {std::cell::Cell::new
 pub(super) fn set_theme(theme: crate::app::UiTheme) {
     LIGHT.set(matches!(theme, crate::app::UiTheme::Light));
 }
+/// Select a console color while preserving a renderer's original dark appearance.
+pub(super) fn themed(dark: Color32, light: Color32) -> Color32 {
+    if LIGHT.get() {
+        light
+    } else {
+        dark
+    }
+}
+
+pub(super) fn violet() -> Color32 {
+    themed(
+        Color32::from_rgb(172, 138, 224),
+        Color32::from_rgb(90, 59, 139),
+    )
+}
+
+pub(super) fn report_success() -> Color32 {
+    themed(Color32::from_rgb(111, 223, 175), emerald())
+}
+
+pub(super) fn report_surface() -> Color32 {
+    themed(Color32::from_rgb(12, 29, 45), glass())
+}
+
+pub(super) fn report_border() -> Color32 {
+    themed(Color32::from_rgb(75, 116, 137), border())
+}
+
 pub(super) fn obsidian() -> Color32 {
     if LIGHT.get() {
         Color32::from_rgb(240, 245, 249)
@@ -74,6 +102,11 @@ pub(super) fn muted() -> Color32 {
     } else {
         Color32::from_rgb(146, 170, 190)
     }
+}
+
+pub(super) fn muted_label(ui: &mut Ui, label: impl Into<RichText>) -> Response {
+    let ink = themed(ui.visuals().weak_text_color(), muted());
+    ui.label(label.into().color(ink))
 }
 
 pub(super) fn panel() -> Frame {
@@ -158,6 +191,36 @@ pub(super) fn badge(ui: &mut Ui, label: &str, accent: Color32) {
 
 pub(super) fn heading(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(11.0).strong().color(cyan()));
+}
+
+#[test]
+fn light_card_text_meets_aa_on_surfaces_and_selected_pills() {
+    fn luminance(color: Color32) -> f32 {
+        let linear = egui::Rgba::from(color);
+        0.2126 * linear.r() + 0.7152 * linear.g() + 0.0722 * linear.b()
+    }
+
+    set_theme(crate::app::UiTheme::Light);
+    for ink in [
+        text(),
+        muted(),
+        teal(),
+        cyan(),
+        violet(),
+        amber(),
+        rose(),
+        emerald(),
+    ] {
+        for surface in [
+            report_surface(),
+            obsidian(),
+            glass().lerp_to_gamma(ink, 0.15),
+        ] {
+            let ratio = (luminance(surface) + 0.05) / (luminance(ink) + 0.05);
+            assert!(ratio >= 4.5, "{ink:?} on {surface:?}: {ratio:.2}:1");
+        }
+    }
+    set_theme(crate::app::UiTheme::Dark);
 }
 
 #[test]

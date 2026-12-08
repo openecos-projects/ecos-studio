@@ -446,11 +446,17 @@ fn signoff_centers_on_the_viewport_and_handles_tiny_bounds() {
 #[test]
 fn checklist_card_uses_blocking_policy_for_badges_rows_and_step_counts() {
     for (state, blocked, label, tone, counts) in [
-        ("failed", false, "warning", AMBER, "0 / 1 / 0 / 0"),
-        ("failed", true, "failed", RED, "0 / 0 / 1 / 0"),
-        ("blocked", true, "failed", RED, "0 / 0 / 1 / 0"),
-        (" BLOCKED ", false, "failed", RED, "0 / 0 / 1 / 0"),
-        ("unknown", false, "unavailable", LABEL, "0 / 0 / 0 / 1"),
+        ("failed", false, "warning", amber(), "0 / 1 / 0 / 0"),
+        ("failed", true, "failed", red(), "0 / 0 / 1 / 0"),
+        ("blocked", true, "failed", red(), "0 / 0 / 1 / 0"),
+        (" BLOCKED ", false, "failed", red(), "0 / 0 / 1 / 0"),
+        (
+            "unknown",
+            false,
+            "unavailable",
+            secondary(),
+            "0 / 0 / 0 / 1",
+        ),
     ] {
         let mut s = summary();
         s.details = ReportDetails::load(

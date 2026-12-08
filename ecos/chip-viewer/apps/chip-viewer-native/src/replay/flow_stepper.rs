@@ -35,12 +35,12 @@ impl Chapter {
 
     pub(super) fn color(self) -> Color32 {
         match self {
-            Self::Rtl => Color32::from_rgb(56, 189, 248),
-            Self::Floorplan => Color32::from_rgb(245, 158, 11),
-            Self::Placement => Color32::from_rgb(167, 139, 250),
-            Self::Clock => Color32::from_rgb(34, 211, 238),
-            Self::Routing => Color32::from_rgb(52, 211, 153),
-            Self::Signoff => Color32::from_rgb(251, 113, 133),
+            Self::Rtl => themed(Color32::from_rgb(56, 189, 248), cyan()),
+            Self::Floorplan => themed(Color32::from_rgb(245, 158, 11), amber()),
+            Self::Placement => themed(Color32::from_rgb(167, 139, 250), violet()),
+            Self::Clock => themed(Color32::from_rgb(34, 211, 238), teal()),
+            Self::Routing => themed(Color32::from_rgb(52, 211, 153), emerald()),
+            Self::Signoff => themed(Color32::from_rgb(251, 113, 133), rose()),
         }
     }
 

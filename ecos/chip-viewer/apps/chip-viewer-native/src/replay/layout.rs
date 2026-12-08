@@ -1,5 +1,6 @@
 //! Layout composition independent of geometry preparation and playback.
 use super::ReplayApp;
+use crate::replay::console_style as palette;
 use egui::Color32;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,11 +75,14 @@ impl ReplayApp {
             ui.small(&self.clock_tree_error);
         }
         if !self.clock_overlay.error.is_empty() {
-            ui.colored_label(Color32::LIGHT_YELLOW, &self.clock_overlay.error);
+            ui.colored_label(
+                palette::themed(Color32::LIGHT_YELLOW, palette::amber()),
+                &self.clock_overlay.error,
+            );
         }
         if self.clock_overlay.missing > 0 {
             ui.colored_label(
-                Color32::LIGHT_YELLOW,
+                palette::themed(Color32::LIGHT_YELLOW, palette::amber()),
                 format!(
                     "{} branches have no verified geometry",
                     self.clock_overlay.missing

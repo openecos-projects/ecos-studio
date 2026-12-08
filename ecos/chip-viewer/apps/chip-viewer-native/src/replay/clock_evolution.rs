@@ -40,6 +40,13 @@ impl ClockStageKind {
         }
     }
 
+    fn card_color(self) -> Color32 {
+        match self {
+            Self::PreCts => super::console_style::violet(),
+            Self::PostCts | Self::PostRoute => self.color(),
+        }
+    }
+
     fn color(self) -> Color32 {
         match self {
             Self::PreCts => Color32::from_rgb(172, 138, 224),

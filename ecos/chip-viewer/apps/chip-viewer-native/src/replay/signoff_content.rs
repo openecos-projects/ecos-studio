@@ -1,5 +1,6 @@
 //! Sectioned design, quality and checklist bodies.
 use super::{widgets::*, SignoffSummary};
+use crate::replay::console_style as palette;
 use crate::replay::dashboard::signoff_report::{Check, Field, Section};
 use std::collections::BTreeMap;
 
@@ -35,7 +36,7 @@ pub fn design(ui: &mut egui::Ui, s: &SignoffSummary) {
         ui,
         "IO pins / nets",
         &format!("{} / {}", get("IO Pins"), get("Total Nets")),
-        TEXT,
+        primary(),
     );
     heading(ui, "02  TIMING & CLOCK");
     for name in [
@@ -54,7 +55,7 @@ pub fn design(ui: &mut egui::Ui, s: &SignoffSummary) {
         ui,
         "Clock depth / buffers",
         &format!("{} / {}", get("Clock Tree Depth"), get("Clock Buffers")),
-        TEXT,
+        primary(),
     );
     if let Some(corners) = s
         .details
@@ -72,9 +73,9 @@ pub fn design(ui: &mut egui::Ui, s: &SignoffSummary) {
             "Multi-corner timing",
             &format!("{passed} / {} PASS", corners.rows.len()),
             if passed == corners.rows.len() {
-                TEAL
+                teal()
             } else {
-                AMBER
+                amber()
             },
         );
     }
@@ -88,14 +89,14 @@ pub fn design(ui: &mut egui::Ui, s: &SignoffSummary) {
         ui,
         "Vias / route overflow",
         &format!("{} / {}", get("Via Count"), get("Global Route Overflow")),
-        TEXT,
+        primary(),
     );
-    row(ui, "Total power", get("Total Power"), TEAL);
+    row(ui, "Total power", get("Total Power"), teal());
     row(
         ui,
         "Dynamic / leakage",
         &format!("{} / {}", get("Dynamic Power"), get("Leakage Power")),
-        TEXT,
+        primary(),
     );
     heading(ui, "04  VERIFICATION & EXECUTION");
     for name in [
@@ -128,15 +129,15 @@ pub fn design(ui: &mut egui::Ui, s: &SignoffSummary) {
 }
 fn report_field(ui: &mut egui::Ui, f: &Field) {
     let tone = if f.note == "PASS" || f.note == "TIMING MET" {
-        TEAL
+        teal()
     } else if matches!(f.note.as_str(), "FAIL" | "VIOLATION") {
-        RED
+        red()
     } else {
-        TEXT
+        primary()
     };
     row(ui, &f.label, &f.value, tone);
     if let Some(frequency) = f.note.strip_prefix("Target freq:") {
-        row(ui, "Target freq", frequency.trim(), TEXT);
+        row(ui, "Target freq", frequency.trim(), primary());
     }
 }
 fn report_table(ui: &mut egui::Ui, table: &Section) {
@@ -145,11 +146,14 @@ fn report_table(ui: &mut egui::Ui, table: &Section) {
     for (index, values) in table.rows.iter().enumerate() {
         ui.push_id(index, |ui| {
             egui::Frame::NONE
-                .fill(egui::Color32::from_rgb(17, 41, 58))
+                .fill(palette::themed(
+                    egui::Color32::from_rgb(17, 41, 58),
+                    palette::obsidian(),
+                ))
                 .corner_radius(5)
                 .inner_margin(9)
                 .show(ui, |ui| {
-                    text(ui, &values[0], 17.0, CYAN);
+                    text(ui, &values[0], 17.0, cyan());
                     for (label, value) in table.columns.iter().zip(values).skip(1) {
                         row(
                             ui,
@@ -158,7 +162,7 @@ fn report_table(ui: &mut egui::Ui, table: &Section) {
                             if matches!(label.as_str(), "State" | "Status") {
                                 color(value)
                             } else {
-                                TEXT
+                                primary()
                             },
                         );
                     }
@@ -169,7 +173,7 @@ fn report_table(ui: &mut egui::Ui, table: &Section) {
 }
 
 pub fn qor(ui: &mut egui::Ui, s: &SignoffSummary) {
-    row(ui, "Profile", &s.details.profile, TEXT);
+    row(ui, "Profile", &s.details.profile, primary());
     notice(
         ui,
         "Physical feasibility",
@@ -178,7 +182,7 @@ pub fn qor(ui: &mut egui::Ui, s: &SignoffSummary) {
     );
     heading(ui, "01  QUALITY BREAKDOWN");
     if s.details.quality.is_empty() {
-        text(ui, "Quality breakdown unavailable", 16.0, LABEL);
+        text(ui, "Quality breakdown unavailable", 16.0, secondary());
     }
     for q in &s.details.quality {
         row(
@@ -195,7 +199,11 @@ pub fn qor(ui: &mut egui::Ui, s: &SignoffSummary) {
                     .desired_height(5.0),
             );
         } else {
-            ui.add(egui::ProgressBar::new(0.0).fill(LABEL).desired_height(5.0));
+            ui.add(
+                egui::ProgressBar::new(0.0)
+                    .fill(secondary())
+                    .desired_height(5.0),
+            );
         }
         text(ui, value(&q.state), 14.0, color(&q.state));
         if q.label == "Power" && q.score.is_none() {
@@ -203,7 +211,7 @@ pub fn qor(ui: &mut egui::Ui, s: &SignoffSummary) {
                 ui,
                 "Power score unavailable; check the report's power budget and evidence.",
                 15.0,
-                LABEL,
+                secondary(),
             );
         }
         ui.add_space(8.0);
@@ -217,13 +225,13 @@ pub fn qor(ui: &mut egui::Ui, s: &SignoffSummary) {
             if e.label == "Evidence state" {
                 color(&e.value)
             } else {
-                TEXT
+                primary()
             },
         );
     }
     heading(ui, "03  DIAGNOSES");
     if s.details.diagnoses.is_empty() {
-        text(ui, "No diagnoses recorded", 16.0, LABEL);
+        text(ui, "No diagnoses recorded", 16.0, secondary());
     }
     for d in &s.details.diagnoses {
         notice(ui, &d.title, &d.explanation, &d.state);
@@ -231,7 +239,7 @@ pub fn qor(ui: &mut egui::Ui, s: &SignoffSummary) {
             ui,
             &format!("Diagnosis confidence: {}", value(&d.confidence)),
             14.0,
-            LABEL,
+            secondary(),
         );
     }
     heading(ui, "04  PRIORITIZED ACTIONS");
@@ -243,12 +251,12 @@ pub fn qor(ui: &mut egui::Ui, s: &SignoffSummary) {
         .collect();
     actions.sort_by(|a, b| a.label.cmp(&b.label));
     if actions.is_empty() {
-        text(ui, "No intervention hypotheses recorded", 16.0, LABEL);
+        text(ui, "No intervention hypotheses recorded", 16.0, secondary());
     }
     for (index, a) in actions.iter().enumerate() {
-        text(ui, &format!("{}. {}", index + 1, a.label), 15.0, CYAN);
-        text(ui, &a.value, 16.0, TEXT);
-        text(ui, &a.note, 14.0, LABEL);
+        text(ui, &format!("{}. {}", index + 1, a.label), 15.0, cyan());
+        text(ui, &a.value, 16.0, primary());
+        text(ui, &a.note, 14.0, secondary());
         ui.add_space(9.0);
     }
     heading(ui, "05  PHYSICAL SIGNOFF GATES");
@@ -259,13 +267,13 @@ pub fn qor(ui: &mut egui::Ui, s: &SignoffSummary) {
             &g.value,
             color(&g.value),
         );
-        text(ui, &g.note, 14.0, LABEL);
+        text(ui, &g.note, 14.0, secondary());
     }
     let notes: Vec<_> = s.details.quality.iter().flat_map(|q| &q.notes).collect();
     if !notes.is_empty() {
         heading(ui, "06  REPORT COMPATIBILITY");
         for note in notes {
-            text(ui, note, 16.0, LABEL);
+            text(ui, note, 16.0, secondary());
         }
     }
 }
@@ -294,24 +302,27 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
     let columns = if ui.available_width() >= 440.0 { 4 } else { 2 };
     ui.columns(columns, |cols| {
         for (i, (label, number, tone)) in [
-            ("PASSED", c.passed, TEAL),
-            ("ATTENTION", c.attention, AMBER),
-            ("BLOCKED", c.blocked, RED),
-            ("UNAVAILABLE", c.unavailable, LABEL),
+            ("PASSED", c.passed, teal()),
+            ("ATTENTION", c.attention, amber()),
+            ("BLOCKED", c.blocked, red()),
+            ("UNAVAILABLE", c.unavailable, secondary()),
         ]
         .into_iter()
         .enumerate()
         {
             let ui = &mut cols[i % columns];
             let frame = egui::Frame::NONE
-                .fill(egui::Color32::from_rgb(20, 43, 61))
+                .fill(palette::themed(
+                    egui::Color32::from_rgb(20, 43, 61),
+                    palette::obsidian(),
+                ))
                 .corner_radius(6)
                 .inner_margin(8);
             let width = ui.available_width() - frame.total_margin().sum().x;
             frame.show(ui, |ui| {
                 ui.set_width(width);
                 text(ui, &count(number), 26.0, tone);
-                text(ui, &label.to_ascii_lowercase(), 12.0, TEXT);
+                text(ui, &label.to_ascii_lowercase(), 12.0, primary());
             });
             ui.add_space(5.0);
         }
@@ -332,7 +343,7 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
                 "No recorded checks require review"
             },
             16.0,
-            LABEL,
+            secondary(),
         );
     }
     for c in attention {
@@ -348,7 +359,7 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
         ui,
         "Passed / Attention / Blocked / Unavailable",
         14.0,
-        LABEL,
+        secondary(),
     );
     let mut groups: BTreeMap<&str, Vec<&Check>> = BTreeMap::new();
     for c in &s.details.checks {
@@ -361,11 +372,11 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
             name,
             &format!("{pass} / {attention} / {blocked} / {unavailable}"),
             if blocked > 0 {
-                RED
+                red()
             } else if attention + unavailable > 0 {
-                AMBER
+                amber()
             } else {
-                TEAL
+                teal()
             },
         );
     }
@@ -377,7 +388,7 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
         .filter(|c| c.step.eq_ignore_ascii_case("harden") && c.category == "artifact")
         .collect();
     if deliveries.is_empty() {
-        text(ui, "No Harden artifacts recorded", 16.0, LABEL);
+        text(ui, "No Harden artifacts recorded", 16.0, secondary());
     }
     for c in deliveries {
         row(ui, &c.title, c.display_state(), check_color(c));
@@ -390,16 +401,16 @@ pub fn checklist(ui: &mut egui::Ui, s: &SignoffSummary) {
         ui,
         &format!("Revision: {}", value(&s.details.revision)),
         14.0,
-        LABEL,
+        secondary(),
     );
     for (i, c) in s.details.checks.iter().enumerate() {
         ui.push_id(i, |ui| {
             ui.add_space(10.0);
-            text(ui, &format!("{} / {}", c.step, c.category), 14.0, CYAN);
+            text(ui, &format!("{} / {}", c.step, c.category), 14.0, cyan());
             row(ui, &c.title, c.display_state(), check_color(c));
-            text(ui, &c.summary, 15.0, LABEL);
+            text(ui, &c.summary, 15.0, secondary());
             for e in &c.evidence {
-                text(ui, &format!("Evidence: {e}"), 14.0, LABEL);
+                text(ui, &format!("Evidence: {e}"), 14.0, secondary());
             }
             ui.separator();
         });

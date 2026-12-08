@@ -1,18 +1,16 @@
 //! Full-width presentation of logical snapshots and frozen report summaries.
 use super::ReplayApp;
+use crate::replay::console_style as palette;
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
 use serde_json::Value;
 
-pub(super) const TEAL: Color32 = Color32::from_rgb(74, 237, 244);
 pub(super) const AMBER: Color32 = Color32::from_rgb(255, 177, 92);
 pub(super) const EMERALD: Color32 = Color32::from_rgb(111, 223, 175);
-const GLASS: Color32 = Color32::from_rgb(12, 29, 45);
-const BORDER: Color32 = Color32::from_rgb(75, 116, 137);
 
 pub(super) fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     Frame::new()
-        .fill(GLASS)
-        .stroke(Stroke::new(1.0, BORDER))
+        .fill(palette::report_surface())
+        .stroke(Stroke::new(1.0, palette::report_border()))
         .corner_radius(10)
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
@@ -83,13 +81,13 @@ impl ReplayApp {
                         };
                         ui.heading(title);
                         if !self.analysis.error.is_empty() {
-                            ui.colored_label(AMBER, &self.analysis.error);
+                            ui.colored_label(palette::amber(), &self.analysis.error);
                         } else if !self.displayed_complete()
                             || (self.pending.is_some() && !self.is_step_transition_pending())
                         {
-                            ui.weak("Loading recorded report progress…");
+                            palette::muted_label(ui, "Loading recorded report progress…");
                         } else if self.analysis.report_views().is_empty() {
-                            ui.weak("Recorded report unavailable");
+                            palette::muted_label(ui, "Recorded report unavailable");
                         }
                         for view in self.analysis.report_views() {
                             ui.strong(&view.label);
@@ -104,12 +102,18 @@ impl ReplayApp {
 fn formal_dashboard(ui: &mut Ui, summary: &Value, hold_progress: f32) {
     let status = summary["status"].as_str();
     let (verdict, color, mark) = match status {
-        Some("proven") => ("EQUIVALENCE PROVEN".to_owned(), EMERALD, Some(true)),
-        Some("not_equivalent" | "disproven" | "inequivalent") => {
-            ("NOT EQUIVALENT".to_owned(), Color32::LIGHT_RED, Some(false))
-        }
-        Some(text) => (super::caption::title_case(text), AMBER, None),
-        None => ("Verdict unavailable".into(), AMBER, None),
+        Some("proven") => (
+            "EQUIVALENCE PROVEN".to_owned(),
+            palette::report_success(),
+            Some(true),
+        ),
+        Some("not_equivalent" | "disproven" | "inequivalent") => (
+            "NOT EQUIVALENT".to_owned(),
+            palette::themed(Color32::LIGHT_RED, palette::rose()),
+            Some(false),
+        ),
+        Some(text) => (super::caption::title_case(text), palette::amber(), None),
+        None => ("Verdict unavailable".into(), palette::amber(), None),
     };
     panel(ui, |ui| {
         ui.label(
@@ -193,7 +197,12 @@ pub(super) fn paint_check(painter: &egui::Painter, bounds: egui::Rect, color: Co
 
 fn netlist(ui: &mut Ui, summary: &Value, title: &str, prefix: &str) {
     panel(ui, |ui| {
-        ui.label(RichText::new(title).size(18.0).strong().color(TEAL));
+        ui.label(
+            RichText::new(title)
+                .size(18.0)
+                .strong()
+                .color(palette::cyan()),
+        );
         ui.add_space(8.0);
         if let Some(filename) = basename(&summary[format!("{prefix}_verilog")]) {
             ui.label(RichText::new(filename).monospace());
@@ -211,7 +220,7 @@ fn netlist(ui: &mut Ui, summary: &Value, title: &str, prefix: &str) {
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         {
             ui.add_space(8.0);
-            ui.scope(|ui| pill(ui, &format!("SHA-256 · {}", &hash[..12]), TEAL))
+            ui.scope(|ui| pill(ui, &format!("SHA-256 · {}", &hash[..12]), palette::cyan()))
                 .response
                 .on_hover_text(hash);
         }

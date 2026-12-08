@@ -1,4 +1,5 @@
 //! Attempt-bound frozen logs; all file I/O stays off the render thread.
+use crate::replay::console_style as palette;
 use crate::replay::data::{read, within, Recording};
 use anyhow::{ensure, Result};
 use egui::Color32;
@@ -29,11 +30,27 @@ struct Observation {
     elapsed_ns: u64,
     end_byte: u64,
 }
+enum Severity {
+    Info,
+    Warning,
+    Error,
+}
+
+impl Severity {
+    fn color(&self) -> Color32 {
+        match self {
+            Self::Info => palette::themed(Color32::from_rgb(179, 198, 211), palette::text()),
+            Self::Warning => palette::themed(Color32::from_rgb(238, 196, 118), palette::amber()),
+            Self::Error => palette::themed(Color32::from_rgb(245, 120, 120), palette::rose()),
+        }
+    }
+}
+
 struct Line {
     time: u64,
     text: String,
     key: bool,
-    color: Color32,
+    severity: Severity,
 }
 struct Log {
     lines: Vec<Line>,
@@ -199,7 +216,7 @@ impl ReplayLog {
             },
         );
         if let Some(data) = self.data.as_ref().filter(|data| !data.synced) {
-            ui.weak("Unsynchronized").on_hover_text(&data.note);
+            palette::muted_label(ui, "Unsynchronized").on_hover_text(&data.note);
         }
         if ui.small_button("Latest").clicked() {
             ScrollAction::Latest
@@ -221,14 +238,14 @@ impl ReplayLog {
         let filter_changed = action == ScrollAction::Reset;
         let latest = action == ScrollAction::Latest;
         let Some(data) = &self.data else {
-            ui.weak(self.empty_message());
+            palette::muted_label(ui, self.empty_message());
             return false;
         };
         let end = data.visible_end(time);
         let count = if self.all { end } else { data.key_end(end) };
         if count == 0 {
             self.scroll.reset();
-            ui.weak("No log lines at this captured position");
+            palette::muted_label(ui, "No log lines at this captured position");
             return false;
         }
         if filter_changed {
@@ -281,7 +298,7 @@ impl ReplayLog {
                                 egui::RichText::new(&line.text)
                                     .monospace()
                                     .size(11.0)
-                                    .color(line.color),
+                                    .color(line.severity.color()),
                             )
                             .truncate(),
                         )
@@ -463,18 +480,18 @@ fn parse(
                 || lower
                     .split(|c: char| !c.is_ascii_alphanumeric())
                     .any(|word| matches!(word, "via" | "vias" | "drc" | "lvs" | "ir" | "abc")));
-        let color = if error {
-            Color32::from_rgb(245, 120, 120)
+        let severity = if error {
+            Severity::Error
         } else if warn {
-            Color32::from_rgb(238, 196, 118)
+            Severity::Warning
         } else {
-            Color32::from_rgb(179, 198, 211)
+            Severity::Info
         };
         lines.push(Line {
             time,
             text,
             key,
-            color,
+            severity,
         });
     }
     let key_indices = lines
