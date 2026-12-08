@@ -72,6 +72,7 @@ fn is_power_or_pin_layer(value: &str) -> bool {
 pub(in crate::app) struct LayerPanel {
     filter: String,
     pub(super) solo: Option<Solo>,
+    path: Option<PathBuf>,
     profiles: BTreeMap<String, BTreeMap<LayerId, bool>>,
     profile_name: String,
     profile_error: Option<&'static str>,
@@ -97,6 +98,19 @@ fn matches_filter(name: &str, id: LayerId, filter: &str) -> bool {
 }
 
 impl LayerPanel {
+    pub(super) fn load(dir: Option<&Path>) -> Self {
+        let path = dir.map(|d| d.join("layer_profiles.json"));
+        let profiles = path
+            .as_deref()
+            .and_then(|p| preferences::read(p).ok())
+            .unwrap_or_default();
+        Self {
+            path,
+            profiles,
+            ..Default::default()
+        }
+    }
+
     pub(super) fn sync_solo(&mut self, layers: &[LayerUiState]) {
         if self.solo.as_ref().is_some_and(|solo| {
             !layers.iter().any(|l| l.layer_id == solo.layer)
@@ -134,8 +148,12 @@ impl LayerPanel {
         if self.profiles.len() >= PROFILE_LIMIT && !self.profiles.contains_key(name) {
             return Err("Delete a profile before adding another (limit: 12)");
         }
-        self.profiles
-            .insert(name.to_owned(), layers.into_iter().collect());
+        let visibility = layers.into_iter().collect();
+        if let Some(path) = &self.path {
+            preferences::update(path, name, Some(&visibility))
+                .map_err(|_| "Could not save profile")?;
+        }
+        self.profiles.insert(name.to_owned(), visibility);
         Ok(())
     }
 
@@ -146,6 +164,14 @@ impl LayerPanel {
     }
 
     fn delete_profile(&mut self, name: &str) -> bool {
+        if self
+            .path
+            .as_ref()
+            .is_some_and(|p| preferences::update::<BTreeMap<LayerId, bool>>(p, name, None).is_err())
+        {
+            self.profile_error = Some("Could not delete profile");
+            return false;
+        }
         self.profiles.remove(name).is_some()
     }
 
@@ -456,8 +482,8 @@ impl LoadedViewer {
                 });
         });
         if let Some(name) = delete {
-            panel.delete_profile(&name);
             panel.profile_error = None;
+            panel.delete_profile(&name);
         }
         if let Some(visibility) = apply.as_deref().and_then(|name| panel.apply_profile(name)) {
             for layer in &mut self.layers {
@@ -573,4 +599,24 @@ mod tests {
         assert!(panel.delete_profile("1"));
         assert_eq!(panel.save_profile("extra", []), Ok(()));
     }
+}
+
+#[test]
+fn profile_persistence_survives_reload_deletion_and_corruption() {
+    let root = crate::app::tests::temp_snapshot_dir("layer-profile-persistence");
+    let dir = Some(root.as_path());
+    let mut panel = LayerPanel::load(dir);
+    panel
+        .save_profile("metal", [(1, true), (2, false)])
+        .unwrap();
+    let mut reopened = LayerPanel::load(dir);
+    assert_eq!(
+        reopened.apply_profile("metal"),
+        Some(&BTreeMap::from([(1, true), (2, false)]))
+    );
+    assert!(reopened.delete_profile("metal"));
+    assert!(LayerPanel::load(dir).profiles.is_empty());
+    fs::write(root.join("layer_profiles.json"), b"{").unwrap();
+    assert!(LayerPanel::load(dir).profiles.is_empty());
+    fs::remove_dir_all(root).unwrap();
 }
