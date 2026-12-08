@@ -113,6 +113,7 @@
         :power-summary="powerSummary"
         :power-summary-loading="powerSummaryLoading"
         :power-summary-error="powerSummaryError"
+        :emir-summary="emirSummary"
         :lvs-summary="lvsSummary"
         :lvs-summary-loading="lvsSummaryLoading"
         :lvs-summary-error="lvsSummaryError"
@@ -195,6 +196,7 @@ import {
 } from '@/components/workspace-dashboard/layoutThumbnail'
 import WorkspaceWorkbench from '@/components/workbench/WorkspaceWorkbench.vue'
 import FlowInsightsPanel from '@/components/flow-insights/FlowInsightsPanel.vue'
+import { parseEmirChecklist } from '@/components/flow-insights/emirSummary'
 import StatusPieChart from '@/components/home/StatusPieChart.vue'
 import {
   checklistPieSlices,
@@ -263,6 +265,7 @@ const checklistItems = computed(() => {
     ? section.data.findings
     : []
 })
+const emirSummary = computed(() => parseEmirChecklist(checklistItems.value))
 const {
   stepResources: flowInsightResources,
   dbTrends: flowInsightDbTrends,

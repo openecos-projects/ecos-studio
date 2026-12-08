@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 
+from ecos_agent.ecc_contracts import persisted_step_name
 from ecos_agent.optimization.contracts import (
     OptimizationKnob,
     RequestedKnobValue,
@@ -50,8 +51,8 @@ def test_adapter_starts_only_fixed_full_flow_candidate_rerun() -> None:
             "candidate.rerun",
             {
                 "workspaceId": "workspace-1",
-                "targetStep": "place",
-                "endStep": "Harden",
+                "targetStep": "placement",
+                "endStep": "harden",
                 "candidateId": "candidate-0c4c4b249d945101-intervention-1",
                 "patch": [{"knob_id": "place.target_density", "value": 0.65}],
                 "executionScope": "full_flow",
@@ -154,8 +155,9 @@ def test_adapter_routes_each_knob_from_its_own_stage(
     adapter.start(_request(knob_id, value, direction))
 
     candidate_call = _candidate_call(rpc)
-    assert candidate_call[1]["targetStep"] == target_step
-    assert candidate_call[1]["endStep"] == "Harden"
+    # The wire carries ECC's persisted step names (ecc-agent-rpc.md §1).
+    assert candidate_call[1]["targetStep"] == persisted_step_name(target_step)
+    assert candidate_call[1]["endStep"] == persisted_step_name("Harden")
     assert candidate_call[1]["patch"] == [{"knob_id": knob_id, "value": value}]
     assert candidate_call[1].get("floorplanMode") == (
         "die_util" if target_step == "Floorplan" else None
