@@ -15,7 +15,13 @@
             this workspace.
           </p>
         </div>
-        <button type="button" class="dialog-close" @click="handleCancel">
+        <button
+          type="button"
+          class="dialog-close"
+          aria-label="Close"
+          title="Close"
+          @click="handleCancel"
+        >
           <i class="ri-close-line"></i>
         </button>
       </div>

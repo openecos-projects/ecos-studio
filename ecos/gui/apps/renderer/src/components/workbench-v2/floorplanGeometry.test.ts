@@ -276,3 +276,22 @@ it('augments file placements and preserves known footprint dimensions through ov
   ])
   expect(extractFloorplanGeometry(db, file, params)?.macros).toEqual(merged)
 })
+
+it('localizes macro validation errors and die bounds warnings', () => {
+  const result = validateMacroPlacementDrafts(
+    [
+      { instance: '', x: -1, y: 2, orientation: 'bad' },
+      { instance: 'ram', x: 1, y: 1, orientation: 'R0' },
+      { instance: 'ram', x: '', y: 1, orientation: 'R0' },
+    ],
+    { width: 10, height: 10 },
+    (_, zh) => zh,
+  )
+  expect(result.errors).toEqual([
+    '第 1 行需要填写实例名称。',
+    '第 1 行需要选择有效的朝向。',
+    '第 3 行重复了实例 "ram"。',
+    '第 3 行需要填写有效的 X 和 Y 坐标。',
+  ])
+  expect(result.warnings).toEqual(['第 1 行（未命名）超出芯片边界。'])
+})

@@ -207,6 +207,20 @@ it('uses the post-floorplan report and draws proportional, actionable macro foot
     )
     expect(wrapper.get('tbody').text()).toContain('ram020 / 10MYLocate in Chip Viewer')
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    await wrapper.setProps({
+      thumbnails: [
+        {
+          id: 'place',
+          step: 'place',
+          label: 'Place',
+          kind: 'layout',
+          availability: 'available',
+          hasGeometry: true,
+          reason: null,
+          url: null,
+        },
+      ],
+    })
     await wrapper.findAll('.macro-mark')[0].trigger('keydown', { key: 'Enter' })
     await wrapper.findAll('tbody button')[1].trigger('click')
     expect(wrapper.emitted('locate-macro')).toEqual([
@@ -1124,5 +1138,35 @@ it('keeps the layout thumbnail visible with checklist findings and expandable ev
   } finally {
     wrapper.unmount()
     evidence.mockRestore()
+  }
+})
+
+it('loads legacy pre-floorplan geometry and disables macro location until a layout exists', async () => {
+  vi.stubGlobal('ecosDesktop', {
+    workspace: {
+      readOptionalProjectTextFile: async (path: string) => {
+        if (path === '/workspace/preFloorplan_ecc/feature/preFloorplan.db.json')
+          return floorplanDb(80, 1)
+        if (path.endsWith('/config/macro_location.json'))
+          return JSON.stringify([{ name: 'ram', x: 10, y: 10, orient: 'N' }])
+        return null
+      },
+    },
+  })
+  const wrapper = mountFloorplan()
+  try {
+    await flushPromises()
+    expect(wrapper.get('.geometry-kpis').text()).toContain('80 × 50 µm')
+    expect(wrapper.get('tbody').text()).toContain('ram')
+    expect(wrapper.get('tbody button').attributes('disabled')).toBeDefined()
+    const mark = wrapper.get('.macro-mark')
+    expect(mark.attributes('aria-disabled')).toBe('true')
+    expect(mark.attributes('tabindex')).toBe('-1')
+    await mark.trigger('click')
+    await mark.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('locate-macro')).toBeUndefined()
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   }
 })

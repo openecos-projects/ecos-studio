@@ -1828,6 +1828,85 @@ describe('ECC CLI run registration handshake', () => {
     pid: 222,
   } as import('@ecos-studio/shared').ProjectRuntimeProcessEntry
 
+  it.each([
+    ['Synthesis', 'synthesis'],
+    ['MacroPlacement', 'macro_placement'],
+    ['Route', 'routing'],
+    ['Sizer', 'timing_optimization'],
+    ['custom', 'custom'],
+  ])(
+    'passes the workspace step for %s to --only and reports early CLI stderr',
+    async (requested, expected) => {
+      const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-step-launch-'))
+      temporaryDirectories.push(projectRoot)
+      const directory = join(projectRoot, 'ws_1')
+      await mkdir(join(directory, 'home'), { recursive: true })
+      await writeFile(
+        join(projectRoot, 'project.json'),
+        JSON.stringify({
+          schema_version: 1,
+          project_id: 'project',
+          name: 'demo',
+          design_name: 'demo',
+          root_path: projectRoot,
+          base_design: {},
+          objectives: {},
+          workspaces: [],
+        }),
+      )
+      await writeFile(
+        join(directory, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 1,
+          steps: [
+            'pre_floorplan',
+            'macro_placement',
+            'synthesis',
+            'routing',
+            'timing_optimization',
+          ].map((name) => ({ name, state: 'Pending' })),
+        }),
+      )
+      vi.spyOn(EccCliProcess.prototype, 'run').mockResolvedValue({
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify({
+          schema_version: 2,
+          runtime: 'ECC CLI',
+          cli_contract: 1,
+        }),
+      })
+      const service = new EccCliRuntimeService({
+        resolveLaunch: async () => ({
+          command: process.execPath,
+          args: [
+            '-e',
+            "console.error('Cannot run', process.argv[process.argv.indexOf('--only') + 1]); process.exitCode = 2",
+            '--',
+          ],
+        }),
+      })
+      service['sessions'].set('handle', {
+        handle: 'handle',
+        workspaceId: 'ws_1',
+        workspaceRevision: 1,
+        projectRoot,
+        directory,
+      })
+      await expect(
+        service.startStepOperation({
+          workspaceHandle: 'handle',
+          step: requested,
+          expectedWorkspaceRevision: 1,
+          idempotencyKey: 'test',
+        }),
+      ).rejects.toMatchObject({
+        code: 'ECC_RUN_START_FAILED',
+        message: `ECC CLI exited before registering the run (status 2): Cannot run ${expected}`,
+      })
+    },
+  )
+
   it('accepts the registered ECC child when a launcher owns a different PID', () => {
     expect(registeredRunMatches(entry, 'run-1', 'runtime-1')).toBe(true)
   })

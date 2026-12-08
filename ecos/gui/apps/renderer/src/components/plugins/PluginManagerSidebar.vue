@@ -54,7 +54,9 @@ const emit = defineEmits<{
   flex-direction: column;
   justify-content: space-between;
   min-height: 0;
-  padding: 16px;
+  overflow-y: auto;
+  gap: 12px;
+  padding: 12px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
@@ -63,7 +65,7 @@ const emit = defineEmits<{
 
 .resource-nav {
   display: grid;
-  gap: 10px;
+  gap: 4px;
 }
 
 .resource-nav-item {
@@ -114,8 +116,8 @@ const emit = defineEmits<{
 .manager-help {
   display: grid;
   grid-template-columns: 24px 1fr;
-  gap: 10px;
-  padding: 16px;
+  gap: 8px;
+  padding: 12px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg-primary) 78%, transparent);
@@ -139,7 +141,7 @@ const emit = defineEmits<{
 }
 
 .manager-help p {
-  margin: 3px 0 12px;
+  margin: 3px 0 6px;
   color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.45;

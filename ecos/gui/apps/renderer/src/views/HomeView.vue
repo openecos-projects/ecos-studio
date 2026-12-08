@@ -63,13 +63,16 @@
           class="workspace-spec-panel wb-stack"
           :aria-label="w('specNotes')"
         >
-          <button
-            class="wb-button spec-panel-close"
-            type="button"
-            @click="specPanelOpen = false"
-          >
-            {{ w('close') }}
-          </button>
+          <header class="workspace-spec-panel-bar">
+            <strong>{{ w('specNotes') }}</strong>
+            <button
+              class="wb-button spec-panel-close"
+              type="button"
+              @click="specPanelOpen = false"
+            >
+              {{ w('close') }}
+            </button>
+          </header>
           <template v-if="studioMetadata">
             <DesignSpecCard
               :key="workspacePath"
@@ -302,7 +305,7 @@
               </summary>
               <dl class="wb-row">
                 <div
-                  v-for="[param, value] in parameterRows(item.parameter_patch)"
+                  v-for="[param, value] in parameterRows(item.parameter_patch ?? {})"
                   :key="param"
                   class="wb-pill"
                 >
@@ -792,7 +795,7 @@ const recipeSweep = computed(() => {
 const iterations = computed(
   () =>
     manifest.value?.workspaces.filter(
-      (item) => Object.keys(item.parameter_patch).length,
+      (item) => Object.keys(item.parameter_patch ?? {}).length,
     ) ?? [],
 )
 const { forkWorkspace, forkRecipe } = useWorkbenchFork({
@@ -1186,7 +1189,7 @@ function action(
 function runStep(action: StepRunAction) {
   const step = selectedNode.value
   if (!step || busy.value || !canRunStep.value) return
-  if (action === 'runOnly') void runFlow({ step: step.path })
+  if (action === 'runOnly') void runFlow({ step: step.id })
   else if (action === 'force') void executeCli(['--only', step.id, '--force'])
   else void executeCli([action === 'runFrom' ? '--from' : '--to', step.id])
 }
@@ -1318,12 +1321,16 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   background: var(--accent-soft);
   border-inline-start: 3px solid var(--accent-color);
 }
-.spec-panel-close {
-  justify-self: end;
+.workspace-spec-panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .workspace-spec-panel {
   flex: 0 0 auto;
-  padding: 8px 0;
+  gap: 6px;
+  padding: 6px 0;
 }
 .workbench-body {
   flex: 1 0 auto;

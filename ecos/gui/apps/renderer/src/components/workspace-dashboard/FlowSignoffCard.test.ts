@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
+import { useI18n } from '@/i18n'
 import { describe, expect, it, vi } from 'vitest'
 
 const review = vi.hoisted(() => vi.fn())
@@ -77,4 +78,26 @@ describe('Signoff delivery milestone', () => {
     expect(wrapper.emitted('review')).toEqual([[], []])
     wrapper.unmount()
   })
+})
+
+it('localizes the delivery milestone and both review states in Chinese', async () => {
+  const { locale, setLocale } = useI18n()
+  const previous = locale.value
+  setLocale('zh-CN')
+  const wrapper = mount(FlowSignoffCard, {
+    props: { eligible: false },
+    global: { stubs: { SignoffPackageReviewDialog: true } },
+  })
+  try {
+    expect(wrapper.get('article').attributes('aria-label')).toBe('签核交付里程碑')
+    expect(wrapper.get('header').text()).toBe('签核')
+    expect(wrapper.get('strong').text()).toBe('等待验证完成')
+    expect(wrapper.get('p').text()).toBe('交付审查节点，非运行步骤')
+    expect(wrapper.get('button').text()).toBe('审查与导出')
+    await wrapper.setProps({ eligible: true })
+    expect(wrapper.get('strong').text()).toBe('可进行签核审查')
+  } finally {
+    wrapper.unmount()
+    setLocale(previous)
+  }
 })

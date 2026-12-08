@@ -316,7 +316,9 @@ function trendsCsv() {
         :workspace-path="workspacePath"
         step="powerAnalysis"
         overlay="power"
-        >Inspect Power Map in Chip Viewer</LayoutInspectButton
+        >{{
+          label('Inspect Power Map in Chip Viewer', '在 Chip Viewer 中查看功耗热图')
+        }}</LayoutInspectButton
       >
       <PowerBreakdownCard v-if="power && !powerLoading && !powerError" :summary="power" />
       <PowerSummaryPanel

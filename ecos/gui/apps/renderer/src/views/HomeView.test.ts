@@ -33,6 +33,7 @@ const projectRoot = '/projects/demo'
 const currentProject = ref({ path: workspacePath })
 const openProject = vi.fn()
 const refresh = vi.fn()
+const runFlow = vi.fn()
 const runAllFlow = vi.fn()
 const running = ref(false)
 const manifest = ref<ProjectManifest | null>(null)
@@ -115,7 +116,7 @@ vi.mock('@/stores/backgroundOperationStore', () => ({
 }))
 vi.mock('@/composables/useFlowRunner', () => ({
   isFlowExecutionActiveForWorkspace: () => running.value,
-  useFlowRunner: () => ({ isRunning: ref(false), runFlow: vi.fn(), runAllFlow }),
+  useFlowRunner: () => ({ isRunning: ref(false), runFlow, runAllFlow }),
 }))
 vi.mock('@/api/workspaceResources', () => ({
   readWorkspaceParametersResourceApi: vi.fn(),
@@ -172,6 +173,7 @@ beforeEach(() => {
   running.value = false
   openProject.mockReset()
   refresh.mockReset()
+  runFlow.mockReset()
   runAllFlow.mockReset()
   vi.mocked(readWorkspaceParametersResourceApi).mockReset().mockResolvedValue(null)
   mutate.mockReset()
@@ -355,7 +357,6 @@ it.each([
   },
   { snapshots: ['preFloorplan', 'route'], step: 'preFloorplan', sized: true },
   { snapshots: ['route'], step: 'route', sized: false },
-  { snapshots: [], step: 'macroPlacement', sized: false },
 ])(
   'cross-probes a macro in $step from the floorplan inventory',
   async ({ snapshots, step, sized }) => {
@@ -1295,3 +1296,40 @@ it.each(['before save', 'during save'])(
     }
   },
 )
+
+it('opens Iterations when ECC omits an empty parameter patch', async () => {
+  const project = managedProject()
+  project.workspaces[0]!.parameter_patch = undefined as unknown as Record<string, unknown>
+  project.workspaces[1]!.parameter_patch = { 'place.target_density': 0.6 }
+  const { wrapper } = await render()
+  try {
+    const tab = wrapper
+      .findAll('.workspace-tabs button')
+      .find((button) => button.text() === 'Iterations')!
+    await tab.trigger('click')
+    await flushPromises()
+    expect(tab.attributes('aria-current')).toBe('page')
+    expect(wrapper.get('.workbench-body details').text()).toContain(
+      'place.target_density',
+    )
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('runs only the selected persisted synthesis step from the inspector', async () => {
+  projectedSteps.value = [
+    { stepId: 'synthesis', name: 'Synthesis', state: 'not-started', order: 1 },
+  ]
+  const { wrapper } = await render('?tab=flow&step=synthesis')
+  try {
+    const drawer = wrapper.getComponent(StepDetailDrawer)
+    await drawer
+      .findAll('button')
+      .find((button) => button.text() === 'Run Step (--only)')!
+      .trigger('click')
+    expect(runFlow).toHaveBeenCalledExactlyOnceWith({ step: 'synthesis' })
+  } finally {
+    wrapper.unmount()
+  }
+})

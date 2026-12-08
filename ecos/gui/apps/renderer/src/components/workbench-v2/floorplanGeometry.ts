@@ -63,32 +63,55 @@ function isMacroOrientation(value: unknown): value is MacroOrientation {
 export function validateMacroPlacementDrafts(
   drafts: readonly MacroPlacementDraft[],
   dieBounds?: DieBounds,
+  label: (en: string, zh: string) => string = (en) => en,
 ) {
   const errors: string[] = []
   const warnings: string[] = []
   const entries: MacroPlacementRecord[] = []
   const seen = new Set<string>()
   for (const [index, draft] of drafts.entries()) {
-    const row = `Row ${index + 1}`
+    const n = index + 1
     const instance = typeof draft.instance === 'string' ? draft.instance.trim() : ''
     const duplicate = seen.has(instance)
     const x = numeric(draft.x)
     const y = numeric(draft.y)
     const { orientation } = draft
-    if (!instance) errors.push(`${row} requires an instance name.`)
-    else if (duplicate) errors.push(`${row} repeats instance "${instance}".`)
+    if (!instance)
+      errors.push(
+        label(`Row ${n} requires an instance name.`, `第 ${n} 行需要填写实例名称。`),
+      )
+    else if (duplicate)
+      errors.push(
+        label(
+          `Row ${n} repeats instance "${instance}".`,
+          `第 ${n} 行重复了实例 "${instance}"。`,
+        ),
+      )
     else seen.add(instance)
     if (x === null || y === null)
-      errors.push(`${row} requires finite X and Y coordinates.`)
+      errors.push(
+        label(
+          `Row ${n} requires finite X and Y coordinates.`,
+          `第 ${n} 行需要填写有效的 X 和 Y 坐标。`,
+        ),
+      )
     const validOrientation = isMacroOrientation(orientation)
-    if (!validOrientation) errors.push(`${row} requires a valid orientation.`)
+    if (!validOrientation)
+      errors.push(
+        label(`Row ${n} requires a valid orientation.`, `第 ${n} 行需要选择有效的朝向。`),
+      )
     if (x === null || y === null) continue
     if (
       dieBounds?.width != null &&
       dieBounds.height != null &&
       (x < 0 || y < 0 || x > dieBounds.width || y > dieBounds.height)
     ) {
-      warnings.push(`${row} (${instance || 'unnamed'}) is outside the die bounds.`)
+      warnings.push(
+        label(
+          `Row ${n} (${instance || 'unnamed'}) is outside the die bounds.`,
+          `第 ${n} 行（${instance || '未命名'}）超出芯片边界。`,
+        ),
+      )
     }
     if (instance && !duplicate && validOrientation) {
       entries.push({ instance, x, y, orientation })
