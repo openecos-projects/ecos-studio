@@ -37,6 +37,7 @@ pub struct SpecialInstanceGeometry {
 }
 #[derive(Clone, Debug, Default)]
 pub struct MacroIoCatalog {
+    pub dbu_per_micron: Option<u32>,
     pub macro_masters: Arc<HashSet<String>>,
     pub io_masters: Arc<HashSet<String>>,
     /// Snapshot placement keyed by the unprefixed instance name.
@@ -67,7 +68,10 @@ impl MacroIoCatalog {
         final_orients: &HashMap<String, String>,
         alive: &impl Fn() -> bool,
     ) -> Result<Self> {
-        let mut cat = Self::default();
+        let mut cat = Self {
+            dbu_per_micron: db.snapshot().manifest().dbu_per_micron,
+            ..Self::default()
+        };
         for m in db.master_metadata() {
             if is_macro_master_type(&m.master_type) {
                 Arc::make_mut(&mut cat.macro_masters).insert(m.name.clone());

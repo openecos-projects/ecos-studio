@@ -150,7 +150,6 @@ impl LoadedViewer {
             grid_bounds,
             drawing_category_counts,
             unrouted_net_guides,
-            spatial_index_prewarm_started: false,
             layers,
             hide_empty_layers: false,
             edit_enabled,
@@ -1710,11 +1709,6 @@ impl LoadedViewer {
         }
         let geometry_drawn_shapes =
             drawn.saturating_sub(cpu_scene.as_ref().map_or(0, |scene| scene.overlay_drawn));
-        if !self.spatial_index_prewarm_started && !cpu_scene_pending && drawn > 0 {
-            self.spatial_index_prewarm_started = true;
-            let db = Arc::clone(&self.db);
-            thread::spawn(move || db.prewarm_spatial_indexes());
-        }
         if !is_interacting && cached_gpu_labels.is_none() {
             self.queue_selected_pin_label(world, canvas);
         }
@@ -2609,12 +2603,8 @@ impl LoadedViewer {
         };
 
         // Overview slabs replace shapes once the camera is far enough out.
-        let overview_lod = (self.object_visibility.allows_view_tiles()
-            && self.selected.is_none()
-            && self.highlighted.is_empty()
-            && self.db.view_tile_count() > 0
-            && crate::canvas_gpu3d::use_overview_slabs(current_camera, world))
-        .then(|| crate::canvas_gpu3d::overview_lod_level(current_camera, world));
+        let overview_lod = crate::canvas_gpu3d::use_overview_slabs(current_camera, world)
+            .then(|| crate::canvas_gpu3d::overview_lod_level(current_camera, world));
         let pixels_per_point = ui.ctx().pixels_per_point();
 
         let scene = self.gpu_3d_scene(ui.ctx(), world, stable_viewport, overview_lod);
@@ -2650,18 +2640,28 @@ impl LoadedViewer {
                 .as_ref()
                 .map(|g| g.target_format)
                 .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
+            let mut uniform = crate::canvas_gpu3d::CanvasUniform3d::from_camera(
+                current_camera,
+                aspect,
+                bg,
+                self.show_3d_grid,
+                true,
+                slice,
+                self.shading_style_3d,
+                self.lighting_preset_3d,
+                elapsed_time,
+            );
+            if self.object_visibility.allows_view_tiles()
+                && self.selected.is_none()
+                && self.highlighted.is_empty()
+            {
+                uniform.render_flags |= crate::canvas_gpu3d::SHOW_OVERVIEW_TILES;
+            }
+            uniform.layer_visibility_mask = gpu_layers::GpuLayerVisibility::new(&self.layers).mask;
+            uniform.object_visibility_mask = self.object_visibility.gpu_visibility_mask();
             let callback = crate::canvas_gpu3d::CanvasGpu3dCallback::<false> {
-                uniform: crate::canvas_gpu3d::CanvasUniform3d::from_camera(
-                    current_camera,
-                    aspect,
-                    bg,
-                    self.show_3d_grid,
-                    true,
-                    slice,
-                    self.shading_style_3d,
-                    self.lighting_preset_3d,
-                    elapsed_time,
-                ),
+                uniform,
+                overlay: self.gpu_3d_overlay(),
                 instances,
                 instances_key,
                 target_pixels: [target_w, target_h],
@@ -4578,7 +4578,6 @@ impl LoadedViewer {
         let guides = Arc::new(OnceLock::new());
         self.drawing_category_counts = Arc::clone(&counts);
         self.unrouted_net_guides = Arc::clone(&guides);
-        self.spatial_index_prewarm_started = false;
         let index_db = Arc::clone(&db);
         thread::spawn(move || index_db.prewarm_render_indexes());
         self.special_paths = special_paths;

@@ -155,7 +155,7 @@ impl ChipViewDb {
                 self.layer_index
                     .by_layer
                     .get(&layer)
-                    .cloned()
+                    .map(|indices| indices.iter().collect::<Arc<[usize]>>())
                     .unwrap_or_else(|| Arc::from([]))
             } else {
                 Arc::from(

@@ -9,6 +9,8 @@ use crate::macro_staging::is_block_master;
 #[derive(Default)]
 pub(in crate::app) struct MacroReview {
     db: std::sync::Weak<ChipViewDb>,
+    pending_review: Option<Receiver<MacroReview>>,
+    pending_nets: Option<(BTreeSet<String>, Receiver<MacroNets>)>,
     placed: BTreeMap<String, Pose>,
     placed_shape_ids: BTreeMap<String, ShapeId>,
     keepouts: Keepouts,
@@ -18,6 +20,7 @@ pub(in crate::app) struct MacroReview {
 }
 
 struct ReviewEvaluation {
+    waiting_for_nets: bool,
     live: BTreeMap<String, Pose>,
     baseline: BTreeMap<String, Pose>,
     placed: BTreeSet<String>,
@@ -26,7 +29,26 @@ struct ReviewEvaluation {
 }
 
 impl MacroReview {
-    fn load(db: &Arc<ChipViewDb>, staging: &MacroStagingState) -> Self {
+    fn poll_nets(&mut self, selection: &BTreeSet<String>) -> bool {
+        let mut nets_updated = false;
+        if let Some((requested, rx)) = &self.pending_nets {
+            match rx.try_recv() {
+                Ok(nets) => {
+                    if requested == selection {
+                        self.nets = nets;
+                        self.selection = selection.clone();
+                        nets_updated = true;
+                    }
+                    self.pending_nets = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(_) => self.pending_nets = None,
+            }
+        }
+        nets_updated
+    }
+
+    fn load(db: &Arc<ChipViewDb>, orientations: BTreeMap<String, MacroOrientation>) -> Self {
         let mut review = Self {
             db: Arc::downgrade(db),
             ..Self::default()
@@ -52,7 +74,7 @@ impl MacroReview {
                     let Some(name) = db.owner_name(owner) else {
                         continue;
                     };
-                    let is_macro = staging.orient_by_name.contains_key(name)
+                    let is_macro = orientations.contains_key(name)
                         || db
                             .owner_local_name(owner)
                             .and_then(chip_view_db::OwnerLocalInfo::parse)
@@ -67,10 +89,10 @@ impl MacroReview {
                             name.to_owned(),
                             Pose {
                                 rect: shape.bbox,
-                                orient: staging.placed_edits.get(name).map_or_else(
-                                    || staging.orient_of(name),
-                                    |edit| edit.snapshot_orient,
-                                ),
+                                orient: orientations
+                                    .get(name)
+                                    .copied()
+                                    .unwrap_or(MacroOrientation::R0),
                             },
                         );
                     }
@@ -113,7 +135,35 @@ impl LoadedViewer {
         }
         let review = &mut self.macro_review;
         if !review.db.ptr_eq(&Arc::downgrade(&self.db)) {
-            *review = MacroReview::load(&self.db, staging);
+            let mut orientations = staging.orient_by_name.clone();
+            orientations.extend(
+                staging
+                    .placed_edits
+                    .iter()
+                    .map(|(name, edit)| (name.clone(), edit.snapshot_orient)),
+            );
+            let db = self.db.clone();
+            let ctx = painter.ctx().clone();
+            let (tx, rx) = mpsc::channel();
+            *review = MacroReview {
+                db: Arc::downgrade(&db),
+                pending_review: Some(rx),
+                ..Default::default()
+            };
+            thread::spawn(move || {
+                let _ = tx.send(MacroReview::load(&db, orientations));
+                ctx.request_repaint();
+            });
+        }
+        if let Some(rx) = &review.pending_review {
+            match rx.try_recv() {
+                Ok(loaded) => *review = loaded,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => {
+                    *review = Default::default();
+                    return;
+                }
+            }
         }
 
         let mut current = review.placed.clone();
@@ -187,8 +237,9 @@ impl LoadedViewer {
                 restore_baseline(&mut baseline, &change.before);
             }
         }
+        let nets_updated = review.poll_nets(&selection);
         let selection_changed = selection != review.selection;
-        if selection_changed {
+        if selection_changed && review.pending_nets.is_none() {
             let mut pin_poses = current;
             pin_poses.extend(
                 review
@@ -196,20 +247,36 @@ impl LoadedViewer {
                     .iter()
                     .map(|(name, pose)| (name.clone(), *pose)),
             );
-            review.nets = MacroNets::load(&self.db, staging, &selection, &pin_poses);
-            review.selection = selection;
+            let db = self.db.clone();
+            let staged = staging.staged.iter().map(|e| e.name.clone()).collect();
+            let requested = selection.clone();
+            let ctx = painter.ctx().clone();
+            let (tx, rx) = mpsc::channel();
+            review.pending_nets = Some((requested.clone(), rx));
+            thread::spawn(move || {
+                let _ = tx.send(MacroNets::load(&db, &staged, &requested, &pin_poses));
+                ctx.request_repaint();
+            });
         }
-        if selection_changed
+        if nets_updated
             || review.evaluation.as_ref().is_none_or(|last| {
-                last.live != live || last.baseline != baseline || last.placed != placed
+                last.waiting_for_nets != selection_changed
+                    || last.live != live
+                    || last.baseline != baseline
+                    || last.placed != placed
             })
         {
-            let flylines = review.nets.review(&review.selection, &live, &baseline);
+            let flylines = if selection_changed {
+                Default::default()
+            } else {
+                review.nets.review(&review.selection, &live, &baseline)
+            };
             let overlaps = review.keepouts.overlaps(
                 live.iter().filter(|(name, _)| placed.contains(*name)),
                 &live,
             );
             review.evaluation = Some(ReviewEvaluation {
+                waiting_for_nets: selection_changed,
                 live,
                 baseline,
                 placed,
@@ -363,4 +430,26 @@ fn paint_pin_one(painter: &egui::Painter, rect: egui::Rect, orient: MacroOrienta
         egui::Color32::from_rgb(255, 225, 129),
         egui::Stroke::new(1.0, egui::Color32::from_rgb(42, 31, 9)),
     ));
+}
+
+#[test]
+fn stale_flyline_results_do_not_replace_the_current_selection() {
+    let (tx, rx) = mpsc::channel();
+    let requested = BTreeSet::from(["old".to_owned()]);
+    let current = BTreeSet::from(["new".to_owned()]);
+    let mut review = MacroReview {
+        pending_nets: Some((requested.clone(), rx)),
+        ..Default::default()
+    };
+    assert!(!review.poll_nets(&current));
+    assert!(review.pending_nets.is_some());
+    tx.send(Default::default()).unwrap();
+    assert!(!review.poll_nets(&current));
+    assert!(review.pending_nets.is_none());
+    assert!(review.selection.is_empty());
+    let (tx, rx) = mpsc::channel();
+    review.pending_nets = Some((current.clone(), rx));
+    tx.send(Default::default()).unwrap();
+    assert!(review.poll_nets(&current));
+    assert_eq!(review.selection, current);
 }

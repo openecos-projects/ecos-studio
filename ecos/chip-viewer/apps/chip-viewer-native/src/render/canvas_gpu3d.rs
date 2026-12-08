@@ -51,7 +51,7 @@ pub struct CanvasUniform3d {
     pub lighting_mode: u32,
     pub replay_full_layers_from: f32,
     pub replay_full_layers_to: f32,
-    pub _pad_uniform: u32,
+    pub object_visibility_mask: u32,
     pub replay_classes_from: [f32; 4],
     pub replay_classes_to: [f32; 4],
     pub replay_band_from: [f32; 4],
@@ -60,6 +60,7 @@ pub struct CanvasUniform3d {
     pub replay_blend: [f32; 4],
     pub slice_min: [f32; 4],
     pub slice_max: [f32; 4],
+    pub layer_visibility_mask: [u32; 4],
 }
 
 #[repr(C)]
@@ -129,7 +130,7 @@ impl CanvasUniform3d {
             lighting_mode: lighting_preset as u32,
             replay_full_layers_from: 1.,
             replay_full_layers_to: 1.,
-            _pad_uniform: 0,
+            object_visibility_mask: u32::MAX,
             replay_classes_from: [1.0; 4],
             replay_classes_to: [1.0; 4],
             replay_band_from: [-f32::MAX, f32::MAX, 1.0, 1.0],
@@ -137,6 +138,7 @@ impl CanvasUniform3d {
             replay_blend: [0.0; 4],
             slice_min: slice.min,
             slice_max: slice.max,
+            layer_visibility_mask: [u32::MAX; 4],
         }
     }
 }
@@ -294,6 +296,9 @@ pub const FLAG_HIGHLIGHTED: u32 = 16;
 pub const FLAG_REPLAY_FULL_LAYERS: u32 = 1024;
 pub const RENDER_FLAG_IO_MACRO_EXEMPT_SLICE: u32 = 4;
 pub const FLAG_REPLAY_CHANGED: u32 = 512;
+pub const FLAG_OVERVIEW_SAMPLE: u32 = 2048;
+pub const REPLAY_LAYER_SLOTS: u32 = 16;
+pub const SHOW_OVERVIEW_TILES: u32 = 8;
 pub const FLAG_OVERVIEW_TILE: u32 = 64;
 pub const FLAG_CLOCK_TREE_PARENT: u32 = 128;
 pub const FLAG_CLOCK_TREE_CHILD: u32 = 256;
@@ -335,7 +340,7 @@ struct Uniform3d {
     lighting_mode: u32,
     replay_full_layers_from:f32,
     replay_full_layers_to:f32,
-    _pad2: u32,
+    object_visibility_mask: u32,
     replay_classes_from: vec4<f32>,
     replay_classes_to: vec4<f32>,
     replay_band_from: vec4<f32>,
@@ -343,6 +348,7 @@ struct Uniform3d {
     replay_blend: vec4<f32>,
     slice_min: vec4<f32>,
     slice_max: vec4<f32>,
+    layer_visibility_mask: vec4<u32>,
 };
 
 struct Instance3d {
@@ -535,7 +541,12 @@ fn vs_main(
         lower=max(lower,u_scene.slice_min.xyz);
         upper=min(upper,u_scene.slice_max.xyz);
     }
-    if any(lower > upper) || (inst.flags & 4u) != 0u {
+    let slot = select(inst._pad0, inst._pad0 >> 16u,(u_scene.render_flags & 16u)!=0u);
+    let hidden_layer = slot < 128u && (u_scene.layer_visibility_mask[(slot / 32u) % 4u] & (1u << (slot % 32u))) == 0u;
+    let hidden_object = u_scene.object_visibility_mask != 0xffffffffu && inst._pad1 < 32u && (u_scene.object_visibility_mask & (1u << inst._pad1)) == 0u;
+    let show_tiles=(u_scene.render_flags & 8u)!=0u;
+    let hide_lod = (show_tiles && (inst.flags & 2048u)!=0u) || (!show_tiles && (inst.flags & 64u)!=0u);
+    if hide_lod || hidden_object || (hidden_layer && !full_layers_enabled(inst)) || any(lower > upper) || (inst.flags & 4u) != 0u {
         out.clip_position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         out.world_normal = vec3<f32>(0.0, 0.0, 1.0);
         out.world_position = vec3<f32>(0.0);
@@ -844,7 +855,7 @@ struct Uniform3d {
     lighting_mode: u32,
     replay_full_layers_from:f32,
     replay_full_layers_to:f32,
-    _pad2: u32,
+    object_visibility_mask: u32,
     replay_classes_from: vec4<f32>,
     replay_classes_to: vec4<f32>,
     replay_band_from: vec4<f32>,
@@ -852,6 +863,7 @@ struct Uniform3d {
     replay_blend: vec4<f32>,
     slice_min: vec4<f32>,
     slice_max: vec4<f32>,
+    layer_visibility_mask: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u_scene: Uniform3d;
@@ -946,6 +958,10 @@ struct OffscreenTarget {
     height: u32,
 }
 
+fn upload_matches(uploaded: Option<u64>, uploaded_count: u32, generation: u64, count: u32) -> bool {
+    uploaded == Some(generation) && uploaded_count == count
+}
+
 struct CanvasGpu3dResources<const REPLAY: bool = false> {
     scene_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
@@ -959,10 +975,14 @@ struct CanvasGpu3dResources<const REPLAY: bool = false> {
     scene_bind_group: wgpu::BindGroup,
     scene_bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    current_key: Option<u64>,
+    overlay: Option<(
+        std::sync::Weak<Vec<GpuShapeInstance3d>>,
+        wgpu::BindGroup,
+        u32,
+    )>,
+    uploaded_generation: Option<u64>,
     instance_count: u32,
     capacity: usize,
-    uploaded: Vec<GpuShapeInstance3d>,
     offscreen: Option<OffscreenTarget>,
 }
 
@@ -1244,10 +1264,10 @@ impl<const REPLAY: bool> CanvasGpu3dResources<REPLAY> {
             scene_bind_group,
             scene_bind_group_layout,
             sampler,
-            current_key: None,
+            overlay: None,
+            uploaded_generation: None,
             instance_count: 0,
             capacity: 1,
-            uploaded: Vec::new(),
             offscreen: None,
         })
     }
@@ -1340,12 +1360,16 @@ impl<const REPLAY: bool> CanvasGpu3dResources<REPLAY> {
             .min(device.limits().max_buffer_size) as usize
             / std::mem::size_of::<GpuShapeInstance3d>();
         let count = instances.len().min(MAX_3D_INSTANCES).min(limit);
-        if self.current_key == Some(key) && self.instance_count == count as u32 {
+        if upload_matches(
+            self.uploaded_generation,
+            self.instance_count,
+            key,
+            count as u32,
+        ) {
             return;
         }
         let required = count.max(1);
         if required > self.capacity {
-            self.uploaded.clear();
             self.capacity = required.next_power_of_two().min(limit);
             self.instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Canvas 3D instance capacity"),
@@ -1369,34 +1393,16 @@ impl<const REPLAY: bool> CanvasGpu3dResources<REPLAY> {
             });
         }
         if count > 0 {
-            let stride = std::mem::size_of::<GpuShapeInstance3d>();
-            let next = bytemuck::cast_slice::<_, u8>(&instances[..count]);
-            let previous = bytemuck::cast_slice::<_, u8>(&self.uploaded);
-            let first = (0..count).find(|i| {
-                previous.get(i * stride..(i + 1) * stride)
-                    != Some(&next[i * stride..(i + 1) * stride])
-            });
-            if let Some(first) = first {
-                let last = (first..count)
-                    .rfind(|i| {
-                        previous.get(i * stride..(i + 1) * stride)
-                            != Some(&next[i * stride..(i + 1) * stride])
-                    })
-                    .unwrap()
-                    + 1;
-                queue.write_buffer(
-                    &self.instance_buffer,
-                    (first * stride) as u64,
-                    &next[first * stride..last * stride],
-                );
-            }
-            self.uploaded.clear();
-            self.uploaded.extend_from_slice(&instances[..count]);
+            queue.write_buffer(
+                &self.instance_buffer,
+                0,
+                bytemuck::cast_slice(&instances[..count]),
+            );
             self.instance_count = count as u32;
         } else {
             self.instance_count = 0;
         }
-        self.current_key = Some(key);
+        self.uploaded_generation = Some(key);
     }
 }
 
@@ -1404,6 +1410,7 @@ pub struct CanvasGpu3dCallback<const REPLAY: bool = false> {
     pub uniform: CanvasUniform3d,
     pub instances: Arc<Vec<GpuShapeInstance3d>>,
     pub instances_key: u64,
+    pub overlay: Option<Arc<Vec<GpuShapeInstance3d>>>,
     pub target_pixels: [u32; 2],
     pub target_format: wgpu::TextureFormat,
 }
@@ -1443,6 +1450,43 @@ impl<const REPLAY: bool> egui_wgpu::CallbackTrait for CanvasGpu3dCallback<REPLAY
         let Some(offscreen) = resources.offscreen.as_ref() else {
             return Vec::new();
         };
+        if let Some(instances) = self.overlay.as_ref().filter(|items| !items.is_empty()) {
+            let source = Arc::downgrade(instances);
+            if resources
+                .overlay
+                .as_ref()
+                .is_none_or(|(old, _, _)| !old.ptr_eq(&source))
+            {
+                let count = instances.len().min(
+                    device.limits().max_storage_buffer_binding_size as usize
+                        / size_of::<GpuShapeInstance3d>(),
+                );
+
+                use wgpu::util::DeviceExt;
+                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("3D highlighted shapes"),
+                    contents: bytemuck::cast_slice(&instances[..count]),
+                    usage: wgpu::BufferUsages::STORAGE,
+                });
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: &resources.scene_bind_group_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: resources.uniform_buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: buffer.as_entire_binding(),
+                        },
+                    ],
+                });
+                resources.overlay = Some((source, group, count as u32));
+            }
+        } else {
+            resources.overlay = None;
+        }
         {
             let mut pass = egui_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Canvas 3D Scene Pass"),
@@ -1475,6 +1519,11 @@ impl<const REPLAY: bool> egui_wgpu::CallbackTrait for CanvasGpu3dCallback<REPLAY
                 pass.set_bind_group(0, &resources.grid_bind_group, &[]);
                 pass.set_vertex_buffer(0, resources.grid_vertex_buffer.slice(..));
                 pass.draw(0..resources.grid_vertex_count, 0..1);
+            }
+            if let Some((_, group, count)) = &resources.overlay {
+                pass.set_pipeline(&resources.scene_pipeline);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(6..36, 0..*count);
             }
             if resources.instance_count > 0 {
                 pass.set_pipeline(&resources.scene_pipeline);
@@ -1509,67 +1558,6 @@ impl<const REPLAY: bool> egui_wgpu::CallbackTrait for CanvasGpu3dCallback<REPLAY
         render_pass.set_pipeline(&resources.blit_pipeline);
         render_pass.set_bind_group(0, &offscreen.blit_bind_group, &[]);
         render_pass.draw(0..6, 0..1);
-    }
-}
-
-pub fn query_rect_for_camera(
-    camera: OrbitCamera,
-    world: chipgeom_format::Rect32,
-    aspect: f32,
-) -> chipgeom_format::Rect32 {
-    let eye = camera.eye();
-    let target = camera.target;
-    let mut lx = eye.x.min(target.x);
-    let mut hx = eye.x.max(target.x);
-    let mut ly = eye.y.min(target.y);
-    let mut hy = eye.y.max(target.y);
-
-    // Intersect frustum corner rays with ground plane z=0
-    if let Some(inv) = camera.view_proj(aspect).invert() {
-        for &(ndc_x, ndc_y) in &[
-            (-1.0, -1.0),
-            (1.0, -1.0),
-            (-1.0, 1.0),
-            (1.0, 1.0),
-            (0.0, 0.0),
-            (-1.0, 0.0),
-            (1.0, 0.0),
-        ] {
-            if let (Some(near), Some(far)) = (
-                crate::camera3d::unproject(inv, [ndc_x, ndc_y, 0.0]),
-                crate::camera3d::unproject(inv, [ndc_x, ndc_y, 1.0]),
-            ) {
-                let dir = far.sub(near);
-                if dir.z.abs() > 1e-5 {
-                    let t = -near.z / dir.z;
-                    if t > 0.0 && t < camera.distance * 10.0 {
-                        let p = near.add(dir.scale(t));
-                        lx = lx.min(p.x);
-                        hx = hx.max(p.x);
-                        ly = ly.min(p.y);
-                        hy = hy.max(p.y);
-                    }
-                }
-            }
-        }
-    }
-
-    // Expand by camera reach so side pans are smooth
-    let reach =
-        (camera.distance * (camera.fov_y * 0.5).tan() * aspect.max(1.0)).max(camera.distance * 0.5);
-    lx = lx.min(target.x - reach);
-    hx = hx.max(target.x + reach);
-    ly = ly.min(target.y - reach);
-    hy = hy.max(target.y + reach);
-
-    let pad_x = (hx - lx) * 0.20;
-    let pad_y = (hy - ly) * 0.20;
-
-    chipgeom_format::Rect32 {
-        lx: ((lx - pad_x).floor() as i32).max(world.lx),
-        ly: ((ly - pad_y).floor() as i32).max(world.ly),
-        hx: ((hx + pad_x).ceil() as i32).min(world.hx).max(world.lx + 1),
-        hy: ((hy + pad_y).ceil() as i32).min(world.hy).max(world.ly + 1),
     }
 }
 
@@ -1713,6 +1701,13 @@ pub fn push_overview_tile_instance(
 mod tests {
     use super::*;
 
+    #[test]
+    fn generation_and_count_control_uploads() {
+        assert!(!upload_matches(None, 0, 0, 0));
+        assert!(upload_matches(Some(10), 2_500_000, 10, 2_500_000));
+        assert!(!upload_matches(Some(10), 2, 11, 2));
+        assert!(!upload_matches(Some(10), 2, 10, 1));
+    }
     #[test]
     fn scene_and_grid_wgsl_match_the_aligned_uniform() {
         use std::mem::{align_of, offset_of, size_of};
@@ -1899,6 +1894,33 @@ mod tests {
             .clone()
             .any(|p| p[1] > 180 && p[0] < 150 && p[3] == 255));
         assert!(pixels.clone().all(|p| p[0].max(p[1]) > 180 && p[3] == 255));
+
+        // Update only uniforms across these draws. The red slab is in layer
+        // slot 127, object category 4. Its green background is unmasked.
+        let masked = [
+            GpuShapeInstance3d {
+                _pad: [127, 4],
+                animation: [0.0; 4],
+                ..front
+            },
+            GpuShapeInstance3d {
+                _pad: [128, 32],
+                ..back
+            },
+        ];
+        let center = row + SIZE as usize * 2;
+        for (layers, objects, visible) in [
+            (u32::MAX, u32::MAX, true),
+            (0, u32::MAX, false),
+            (u32::MAX, 0, false),
+        ] {
+            uniform.layer_visibility_mask[3] = layers;
+            uniform.object_visibility_mask = objects;
+            let image = render(masked, 10, &uniform);
+            assert_eq!(image[center] > image[center + 1], visible);
+        }
+        uniform.layer_visibility_mask = [u32::MAX; 4];
+        uniform.object_visibility_mask = u32::MAX;
 
         // A flagged slab above the cut must survive both vertex clipping and
         // fragment coverage. The identical unflagged slab remains hidden.

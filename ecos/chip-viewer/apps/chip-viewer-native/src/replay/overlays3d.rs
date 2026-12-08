@@ -2,11 +2,18 @@
 use super::{view3d::outline, ReplayApp};
 use egui::{Color32, Pos2};
 
+pub(super) type MeshKey = (
+    crate::camera3d::OrbitCamera,
+    egui::Rect,
+    u64,
+    (Option<usize>, usize, usize, u32),
+);
 impl ReplayApp {
     pub(super) fn overlays3d(
         &self,
         painter: &egui::Painter,
         canvas: egui::Rect,
+        camera: crate::camera3d::OrbitCamera,
         hud: Option<egui::Rect>,
         project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
     ) {
@@ -139,19 +146,24 @@ impl ReplayApp {
             if let Some(scan) = self.drc_scan_3d() {
                 self.analysis.drc.paint_layer_strip(painter, canvas, scan);
             }
-            let mut mesh = egui::Mesh::default();
-            for (b, value) in self.maps.morphed_cells() {
-                let [r, g, blue, _] = crate::map_data::ColormapMode::Turbo.sample(value);
-                append_quad(
-                    &mut mesh,
-                    project,
-                    [b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()],
-                    225.0 + value * 165.0,
-                    Color32::from_rgba_unmultiplied(r, g, blue, 195),
-                );
+            let key = (camera, canvas, self.view3d.epoch, self.maps.mesh_state());
+            let mut cached = self.maps.mesh_3d.borrow_mut();
+            if cached.as_ref().is_none_or(|(old, _)| old != &key) {
+                let mut mesh = egui::Mesh::default();
+                for (b, value) in self.maps.morphed_cells() {
+                    let [r, g, blue, _] = crate::map_data::ColormapMode::Turbo.sample(value);
+                    append_quad(
+                        &mut mesh,
+                        project,
+                        [b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()],
+                        225.0 + value * 165.0,
+                        Color32::from_rgba_unmultiplied(r, g, blue, 195),
+                    );
+                }
+                *cached = Some((key, std::sync::Arc::new(mesh)));
             }
-            if !mesh.is_empty() {
-                painter.add(mesh);
+            if let Some((_, mesh)) = cached.as_ref().filter(|(_, m)| !m.is_empty()) {
+                painter.add(egui::Shape::Mesh(mesh.clone()));
             }
             self.paint_clock_evolution(painter, |x, y, layer| {
                 let z = layer

@@ -230,7 +230,7 @@ impl ReplayApp {
                 card,
                 7.0,
                 Color32::from_rgba_unmultiplied(11, 17, 24, 175),
-                egui::Stroke::new(1.0, super::console_style::BORDER),
+                egui::Stroke::new(1.0, super::console_style::border()),
                 egui::StrokeKind::Inside,
             );
         } else {
@@ -274,7 +274,7 @@ impl ReplayApp {
                     egui::Align2::LEFT_BOTTOM,
                     "Capacitance",
                     FontId::proportional(11.0),
-                    super::console_style::TEXT,
+                    super::console_style::text(),
                 );
             }
             for step in 0..32 {
@@ -309,7 +309,7 @@ impl ReplayApp {
                 egui::Align2::CENTER_TOP,
                 endpoints,
                 FontId::monospace(11.0),
-                super::console_style::TEXT,
+                super::console_style::text(),
             );
         }
         if show_metrics {

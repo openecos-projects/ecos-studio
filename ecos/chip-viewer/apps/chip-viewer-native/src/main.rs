@@ -584,6 +584,7 @@ fn main() -> Result<()> {
             native_options,
             Box::new(move |cc| {
                 app::install_cjk_fonts(&cc.egui_ctx);
+                replay.configure_theme(&cc.egui_ctx, args.theme);
                 replay.configure_renderer(cc);
                 Ok(Box::new(replay))
             }),

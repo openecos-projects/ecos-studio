@@ -20,17 +20,47 @@ impl LoadedViewer {
             [canvas.left(), canvas.top()],
             [canvas.width(), canvas.height()],
         )?;
-        let aspect = (canvas.width() / canvas.height().max(1.0)).max(0.2);
-        let viewport =
-            crate::canvas_gpu3d::query_rect_for_camera(self.camera_ctrl_3d.current, world, aspect);
         let slice = self.slice_bounds_3d(world);
         let scale = self.camera_ctrl_3d.current.z_scale;
-        let mut best: Option<(f32, ShapeId)> = None;
-        for shape_id in self.db.query_layers_intersect(query_layer_ids, viewport) {
-            let Some(shape) = self.db.find_shape(shape_id) else {
-                continue;
-            };
-            if !is_renderable_shape(shape) || !self.shape_is_visible(shape) {
+        let zmax = self.layer_stack.height().max(400.0).max(
+            crate::instance_visibility::InstanceClass::Macro
+                .z_band_3d()
+                .1,
+        ) * scale;
+        let [lx, ly, hx, hy] = ray
+            .footprint(
+                [
+                    f64::from(world.lx).max(slice.min[0].into()),
+                    f64::from(world.ly).max(slice.min[1].into()),
+                    f64::from(slice.min[2].max(0.0)),
+                ],
+                [
+                    f64::from(world.hx).min(slice.max[0].into()),
+                    f64::from(world.hy).min(slice.max[1].into()),
+                    f64::from(slice.max[2].min(zmax)),
+                ],
+            )?
+            .map(|v| v as i32);
+        let viewport = Rect32 { lx, ly, hx, hy };
+        let layers = LayerRenderIndex::new(&self.layers);
+        let mut cache =
+            OwnerCategoryCache::new(self.clock_drivers.clone(), self.special_paths.clone());
+        let mut best: Option<(f32, usize, ShapeId)> = None;
+        for (order, shape) in query_layer_ids.iter().enumerate().flat_map(|(order, &id)| {
+            self.db
+                .query_layer_intersect_bounded(id, viewport, usize::MAX)
+                .map(move |shape| (order, shape))
+        }) {
+            let owner = self.db.owner_for_shape(shape);
+            if !is_renderable_shape(shape)
+                || !shape_is_visible_fast(
+                    shape,
+                    owner.and_then(|o| OwnerType::from_raw(o.owner_type)),
+                    owner.and_then(|o| cache.get(self.geometry_epoch, &self.db, o)),
+                    &layers,
+                    &self.object_visibility,
+                )
+            {
                 continue;
             }
             let Some(([lx, ly, hx, hy], _)) =
@@ -57,11 +87,11 @@ impl LoadedViewer {
             };
             if let Some(t) = ray
                 .intersect_aabb(min, max)
-                .filter(|t| best.is_none_or(|(best_t, _)| *t < best_t))
+                .filter(|&t| best.is_none_or(|prev| (t, order, shape.id) < prev))
             {
-                best = Some((t, shape_id));
+                best = Some((t, order, shape.id));
             }
         }
-        best.map(|(_, shape_id)| shape_id)
+        best.map(|(_, _, shape_id)| shape_id)
     }
 }

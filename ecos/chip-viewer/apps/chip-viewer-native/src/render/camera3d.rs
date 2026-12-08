@@ -210,6 +210,38 @@ impl Ray3 {
         self.origin.add(self.direction.scale(t))
     }
 
+    /// XY envelope of the forward ray inside a finite box, including grazing hits.
+    pub fn footprint(self, lo: [f64; 3], hi: [f64; 3]) -> Option<[f64; 4]> {
+        let origin = self.origin.to_array().map(f64::from);
+        let direction = self.direction.to_array().map(f64::from);
+        let (mut near, mut far) = (0.0_f64, f64::INFINITY);
+        for axis in 0..3 {
+            if lo[axis] > hi[axis] {
+                return None;
+            }
+            if direction[axis] == 0.0 {
+                if origin[axis] < lo[axis] || origin[axis] > hi[axis] {
+                    return None;
+                }
+            } else {
+                let a = (lo[axis] - origin[axis]) / direction[axis];
+                let b = (hi[axis] - origin[axis]) / direction[axis];
+                near = near.max(a.min(b));
+                far = far.min(a.max(b));
+            }
+        }
+        if near > far || !far.is_finite() {
+            return None;
+        }
+        let xy = |axis: usize| {
+            let a = origin[axis] + near * direction[axis];
+            let b = origin[axis] + far * direction[axis];
+            [a.min(b).floor(), a.max(b).ceil()]
+        };
+        let [lx, hx] = xy(0);
+        let [ly, hy] = xy(1);
+        Some([lx, ly, hx, hy])
+    }
     pub fn intersect_z_plane(self, z: f32) -> Option<Vec3> {
         if self.direction.z.abs() <= 1e-6 {
             return None;
@@ -826,5 +858,36 @@ mod tests {
         assert!((camera.distance - 200.0).abs() < 1e-3);
         assert!((camera.target.x - 90.0).abs() < 1e-3);
         assert!((camera.target.y - 95.0).abs() < 1e-3);
+    }
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use super::*;
+    #[test]
+    fn forward_slab_clips_near_vertical_shallow_and_horizontal_rays() {
+        let footprint = |origin, direction| {
+            Ray3 { origin, direction }.footprint([0., 0., 2.], [100., 100., 4.])
+        };
+        assert_eq!(
+            footprint(Vec3::new(5., 6., 10.), Vec3::new(0., 0., -1.)),
+            Some([5., 6., 5., 6.])
+        );
+        assert_eq!(
+            footprint(Vec3::new(5., 6., 10.), Vec3::new(0.0001, 0., -1.)),
+            Some([5., 6., 6., 6.])
+        );
+        assert_eq!(
+            footprint(Vec3::new(0., 6., 5.), Vec3::new(1., 0., -0.015625)),
+            Some([64., 6., 100., 6.])
+        );
+        assert_eq!(
+            footprint(Vec3::new(10., 6., 3.), Vec3::new(1., 0., 0.)),
+            Some([10., 6., 100., 6.])
+        );
+        assert_eq!(
+            footprint(Vec3::new(10., 6., 5.), Vec3::new(1., 0., 0.)),
+            None
+        );
     }
 }

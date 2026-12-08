@@ -183,9 +183,7 @@ impl ReplayApp {
                                 == Some(&recording.manifest.attempt_id),
                             "Replay changed during preparation. Reopen after completion."
                         );
-                        let flow: serde_json::Value = crate::replay::data::read(
-                            &self.catalog.workspace.join("home/flow.json"),
-                        )?;
+                        let flow = self.flow()?;
                         let expected = if recording.manifest.diagnostic_only {
                             "Incomplete"
                         } else {
@@ -535,6 +533,8 @@ impl ReplayApp {
         if self.position >= end {
             if self.step + 1 < self.plans.len() {
                 self.select(self.step + 1, end, false);
+            } else if self.looping {
+                self.select(0, 0.0, false);
             } else {
                 self.playing = false;
             }

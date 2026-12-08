@@ -4,7 +4,7 @@ use chip_view_db::ChipViewDb;
 use chipgeom_format::Rect32;
 
 use crate::macro_orient::MacroOrientation;
-use crate::macro_staging::{instance_shape, MacroStagingState};
+use crate::macro_staging::instance_shape;
 
 const FLYLINE_BUDGET: usize = 256;
 
@@ -99,7 +99,7 @@ pub(crate) struct FlylineReview {
 impl MacroNets {
     pub fn load(
         db: &ChipViewDb,
-        staging: &MacroStagingState,
+        staged_names: &BTreeSet<String>,
         selection: &BTreeSet<String>,
         poses: &BTreeMap<String, Pose>,
     ) -> Self {
@@ -131,8 +131,7 @@ impl MacroNets {
                                 return pin.map(Endpoint::Io);
                             }
                             if let Some(pose) = poses.get(name) {
-                                let local = if staging.staged.iter().any(|entry| entry.name == name)
-                                {
+                                let local = if staged_names.contains(name) {
                                     [0.0; 2]
                                 } else {
                                     pin.map_or([0.0; 2], |point| pose.local(point))

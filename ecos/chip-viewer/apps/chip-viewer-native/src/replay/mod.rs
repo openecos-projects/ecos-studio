@@ -139,6 +139,13 @@ pub struct ReplayApp {
     clock_tree_error: String,
     clock_tree_attempted: bool,
     error: String,
+    flow_cache: std::cell::RefCell<
+        Option<(
+            (std::time::SystemTime, u64),
+            std::sync::Arc<serde_json::Value>,
+        )>,
+    >,
+    looping: bool,
     playing: bool,
     speed: f64,
     tick: Instant,
@@ -200,6 +207,13 @@ impl ReplayApp {
         Ok(app)
     }
 
+    pub fn configure_theme(&self, ctx: &egui::Context, theme: crate::app::UiTheme) {
+        console_style::set_theme(theme);
+        ctx.set_visuals(match theme {
+            crate::app::UiTheme::Light => egui::Visuals::light(),
+            crate::app::UiTheme::Dark => egui::Visuals::dark(),
+        });
+    }
     pub fn configure_renderer(&mut self, cc: &eframe::CreationContext<'_>) {
         self.view3d.configure(cc);
         if let Some(state) = &cc.wgpu_render_state {
@@ -232,8 +246,24 @@ impl ReplayApp {
         }
     }
 
+    fn flow(&self) -> Result<std::sync::Arc<serde_json::Value>> {
+        let path = self.catalog.workspace.join("home/flow.json");
+        let metadata = path.metadata()?;
+        let stamp = (metadata.modified()?, metadata.len());
+        if let Some((_, value)) = self
+            .flow_cache
+            .borrow()
+            .as_ref()
+            .filter(|(s, _)| *s == stamp)
+        {
+            return Ok(value.clone());
+        }
+        let value = std::sync::Arc::new(read(&path)?);
+        *self.flow_cache.borrow_mut() = Some((stamp, std::sync::Arc::clone(&value)));
+        Ok(value)
+    }
     fn check_flow(&self) -> Result<()> {
-        let flow: serde_json::Value = read(&self.catalog.workspace.join("home/flow.json"))?;
+        let flow = self.flow()?;
         let steps = flow["steps"].as_array().context("Missing flow steps")?;
         ensure!(
             !steps
@@ -321,6 +351,8 @@ impl ReplayApp {
             clock_tree_error: String::new(),
             clock_tree_attempted: false,
             error: String::new(),
+            flow_cache: Default::default(),
+            looping: false,
             playing: false,
             speed: 1.0,
             tick: Instant::now(),

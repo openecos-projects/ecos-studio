@@ -51,6 +51,7 @@ pub struct ChipViewDb {
     shape_index: ShapeIdIndex,
     snapshot: GeometrySnapshot,
     view_index: OnceLock<ViewTileIndex>,
+    stats: OnceLock<SnapshotStats>,
     window_queries: query_window::WindowQueries,
 }
 
@@ -207,9 +208,38 @@ pub enum ShapeGeometry {
     Point(PointPayload),
 }
 
+#[derive(Clone, Debug)]
+enum LayerIndices {
+    Compact(Arc<[u32]>),
+    Wide(Arc<[usize]>),
+}
+impl LayerIndices {
+    fn get(&self, i: usize) -> usize {
+        match self {
+            Self::Compact(v) => v[i] as usize,
+            Self::Wide(v) => v[i],
+        }
+    }
+    fn len(&self) -> usize {
+        match self {
+            Self::Compact(v) => v.len(),
+            Self::Wide(v) => v.len(),
+        }
+    }
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Compact(v) => size_of_val(v.as_ref()),
+            Self::Wide(v) => size_of_val(v.as_ref()),
+        }
+    }
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.len()).map(|i| self.get(i))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct LayerShapeIndex {
-    by_layer: BTreeMap<u16, Arc<[usize]>>,
+    by_layer: BTreeMap<u16, LayerIndices>,
     spatial_by_layer: BTreeMap<u16, OnceLock<RTree<LayerSpatialEntry>>>,
     layer_bboxes: RTree<LayerBBoxEntry>,
 }
@@ -296,18 +326,22 @@ const CONNECTIVITY_PARALLEL_MIN_ENDPOINTS: usize = 4096;
 
 /// Result of scanning one chunk for the ordered layer directory and bounds.
 #[derive(Default)]
-struct LayerScan {
-    by_layer: BTreeMap<u16, Vec<usize>>,
+struct LayerScan<T> {
+    by_layer: BTreeMap<u16, Vec<T>>,
     layer_bbox_map: BTreeMap<u16, [i32; 4]>,
 }
 
-fn scan_layer_chunk(shapes: &[ShapeRecord], index_offset: usize) -> LayerScan {
+fn scan_layer_chunk<T: Default>(
+    shapes: &[ShapeRecord],
+    index_offset: usize,
+    convert: fn(usize) -> T,
+) -> LayerScan<T> {
     let mut scan = LayerScan::default();
     for (local_index, shape) in shapes.iter().enumerate() {
         if shape.state != ShapeState::Alive as u8 {
             continue;
         }
-        let index = index_offset + local_index;
+        let index = convert(index_offset + local_index);
         scan.by_layer.entry(shape.layer_id).or_default().push(index);
         // Merge this shape's bbox into the per-layer AABB.
         let b = shape.bbox;
@@ -328,7 +362,11 @@ fn scan_layer_chunk(shapes: &[ShapeRecord], index_offset: usize) -> LayerScan {
     scan
 }
 
-fn parallel_layer_scans(shapes: &[ShapeRecord], workers: usize) -> Vec<LayerScan> {
+fn parallel_layer_scans<T: Send + Default>(
+    shapes: &[ShapeRecord],
+    workers: usize,
+    convert: fn(usize) -> T,
+) -> Vec<LayerScan<T>> {
     let chunk_len = shapes.len().div_ceil(workers);
     std::thread::scope(|scope| {
         shapes
@@ -336,7 +374,7 @@ fn parallel_layer_scans(shapes: &[ShapeRecord], workers: usize) -> Vec<LayerScan
             .enumerate()
             .map(|(chunk_index, chunk)| {
                 let index_offset = chunk_index * chunk_len;
-                scope.spawn(move || scan_layer_chunk(chunk, index_offset))
+                scope.spawn(move || scan_layer_chunk(chunk, index_offset, convert))
             })
             .collect::<Vec<_>>()
             .into_iter()
@@ -355,13 +393,24 @@ fn timed<T>(phase: impl FnOnce() -> T) -> (T, Duration) {
 
 impl LayerShapeIndex {
     pub fn from_shapes(shapes: &[ShapeRecord]) -> Self {
+        if u32::try_from(shapes.len().saturating_sub(1)).is_ok() {
+            Self::build_directory(shapes, |i| i as u32, LayerIndices::Compact)
+        } else {
+            Self::build_directory(shapes, |i| i, LayerIndices::Wide)
+        }
+    }
+    fn build_directory<T: Default + Send>(
+        shapes: &[ShapeRecord],
+        convert: fn(usize) -> T,
+        freeze: fn(Arc<[T]>) -> LayerIndices,
+    ) -> Self {
         let workers = index_worker_count();
         let scans = if workers > 1 && shapes.len() >= PARALLEL_SCAN_MIN_SHAPES {
-            parallel_layer_scans(shapes, workers)
+            parallel_layer_scans(shapes, workers, convert)
         } else {
-            vec![scan_layer_chunk(shapes, 0)]
+            vec![scan_layer_chunk(shapes, 0, convert)]
         };
-        let mut by_layer: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
+        let mut by_layer: BTreeMap<u16, Vec<T>> = BTreeMap::new();
         let mut layer_bbox_map: BTreeMap<u16, [i32; 4]> = BTreeMap::new();
         // Merge chunk scans in chunk order so per-layer index and entry
         // vectors keep their original ascending-by-shape-index ordering.
@@ -383,7 +432,7 @@ impl LayerShapeIndex {
         }
         let by_layer = by_layer
             .into_iter()
-            .map(|(layer_id, indices)| (layer_id, Arc::from(indices)))
+            .map(|(layer_id, indices)| (layer_id, freeze(indices.into())))
             .collect::<BTreeMap<_, _>>();
         let spatial_by_layer = by_layer
             .keys()
@@ -426,11 +475,7 @@ impl LayerShapeIndex {
             + self
                 .by_layer
                 .values()
-                .map(|indices| {
-                    size_of::<u16>()
-                        + size_of::<Arc<[usize]>>()
-                        + indices.len() * size_of::<usize>()
-                })
+                .map(|indices| size_of::<u16>() + size_of::<LayerIndices>() + indices.bytes())
                 .sum::<usize>()
             + self
                 .spatial_by_layer
@@ -486,7 +531,7 @@ impl LayerShapeIndex {
                     .get(layer_id)
                     .into_iter()
                     .flat_map(|indices| indices.iter())
-                    .map(|index| shapes[*index].id)
+                    .map(|index| shapes[index].id)
                     .collect()
             } else {
                 self.query_layer_intersect(shapes, *layer_id, bbox)
@@ -518,7 +563,7 @@ impl LayerShapeIndex {
         let tree = self.spatial_by_layer.get(&layer_id)?.get_or_init(|| {
             let entries = indices
                 .iter()
-                .map(|&index| LayerSpatialEntry {
+                .map(|index| LayerSpatialEntry {
                     index,
                     envelope: rect_envelope(shapes[index].bbox),
                 })
@@ -652,7 +697,7 @@ impl LayerShapeIndex {
                     self.by_layer
                         .get(layer_id)
                         .into_iter()
-                        .flat_map(|indices| indices.iter().copied())
+                        .flat_map(|indices| indices.iter())
                 })
                 .collect::<Vec<_>>()
         };
@@ -1041,8 +1086,8 @@ impl ConnectivityIndex {
     ) -> Vec<&'a ConnectivityMetadata> {
         indices
             .into_iter()
-            .flat_map(|indices| indices.iter().copied())
-            .filter_map(|index| endpoints.get(index))
+            .flat_map(|indices| indices.iter())
+            .filter_map(|index| endpoints.get(*index))
             .collect()
     }
 
@@ -1813,15 +1858,7 @@ impl ChipViewDb {
             let views = build_auxiliary_indexes.then(|| {
                 scope.spawn(|| timed(|| ViewTileIndex::from_tiles(snapshot.view_tile_records())))
             });
-            let layers = scope.spawn(|| {
-                timed(|| {
-                    let index = LayerShapeIndex::from_shapes(snapshot.shapes());
-                    if build_auxiliary_indexes {
-                        index.prewarm_spatial_indexes(snapshot.shapes());
-                    }
-                    index
-                })
-            });
+            let layers = scope.spawn(|| timed(|| LayerShapeIndex::from_shapes(snapshot.shapes())));
             let shapes = scope.spawn(|| timed(|| ShapeIdIndex::from_shapes(snapshot.shapes())));
             let names =
                 build_auxiliary_indexes.then(|| timed(|| OwnerNameIndex::from_snapshot(&snapshot)));
@@ -1870,6 +1907,7 @@ impl ChipViewDb {
             shape_index,
             snapshot,
             view_index: OnceLock::new(),
+            stats: Default::default(),
             window_queries: Default::default(),
         };
         if build_auxiliary_indexes {
@@ -1934,6 +1972,10 @@ impl ChipViewDb {
     }
 
     pub fn stats(&self) -> SnapshotStats {
+        self.stats.get_or_init(|| self.compute_stats()).clone()
+    }
+
+    fn compute_stats(&self) -> SnapshotStats {
         let mut stats = SnapshotStats {
             owner_count: self.snapshot.owners().len(),
             name_count: self.snapshot.name_records().len(),
@@ -2600,10 +2642,12 @@ mod tests {
         assert_eq!(memory.index_bytes.connectivity_index_bytes, 0);
         assert_eq!(memory.index_bytes.view_index_bytes, 0);
 
-        let layer_indices = Arc::clone(db.layer_index.by_layer.get(&1).unwrap());
+        assert!(matches!(
+            db.layer_index.by_layer[&1],
+            LayerIndices::Compact(_)
+        ));
         let viewport = db.stats().bbox.unwrap();
         let queried_indices = db.query_cached_layer_record_indices(1, viewport);
-        assert!(Arc::ptr_eq(&layer_indices, &queried_indices));
         assert_eq!(queried_indices.as_ref(), &[0]);
         assert_eq!(db.query_cached_layer_intersect(1, viewport), vec![1]);
 
