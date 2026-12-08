@@ -28,6 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.filter.outputs.version }}
       gui: ${{ steps.filter.outputs.gui }}
+      agent: ${{ steps.filter.outputs.agent }}
       chip_viewer: ${{ steps.filter.outputs.chip_viewer }}
       build: ${{ steps.filter.outputs.build }}
       ci: ${{ steps.filter.outputs.ci }}
@@ -59,6 +60,8 @@ jobs:
               - 'ecos/gui/tailwind.config.ts'
             chip_viewer:
               - 'ecos/chip-viewer/**'
+            agent:
+              - 'ecos/agent/**'
             build:
               - 'Makefile'
               - 'ecos/scripts/**'
@@ -154,6 +157,44 @@ jobs:
           ELECTRON_DISABLE_SANDBOX: '1'
           ECOS_ELECTRON_DISABLE_GPU: '1'
         run: xvfb-run --auto-servernum pnpm run desktop:smoke
+
+  agent-checks:
+    name: Agent Checks
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    needs: changes
+    if: ${{ needs.changes.outputs.agent == 'true' || needs.changes.outputs.ci == 'true' }}
+    defaults:
+      run:
+        working-directory: ecos/agent
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout ECC Submodule
+        # The knowledge generator reads and hashes ecc sources, including files
+        # under the nested ecc-tools and ecc-dreamplace checkouts in thirdparty.
+        # Two levels are enough: no hashed path lives deeper than those repos.
+        run: |
+          git -C "${{ github.workspace }}" submodule update --init ecc
+          git -C "${{ github.workspace }}/ecc" submodule update --init
+
+      - name: Set Up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set Up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: 0.11.12
+          enable-cache: true
+
+      - name: Install Dependencies
+        run: uv sync --frozen --group dev
+
+      - name: Run Agent Tests
+        run: uv run pytest -q
 
   chip-viewer-rust:
     name: Chip Viewer Rust Checks

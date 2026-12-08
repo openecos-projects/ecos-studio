@@ -301,12 +301,14 @@ export interface ProjectManifestWorkspaceImportInput {
 
 /**
  * RTL sources to import into the created project's rtl/ directory via
- * `ecc rtl import` right after `ecc init`. Exactly one of filelist or
- * verilog must be non-empty, mirroring the ECC CLI exclusivity.
+ * `ecc rtl import` right after `ecc init`. Exactly one of filelist, verilog or
+ * feHandoff must be non-empty, mirroring the ECC CLI exclusivity.
  */
 export interface ProjectManifestRtlImport {
   filelist?: string
   verilog?: string[]
+  /** ECC-FE handoff manifest (or its directory) for `ecc rtl import --from-fe`. */
+  feHandoff?: string
 }
 
 export type ProjectManifestMutation =

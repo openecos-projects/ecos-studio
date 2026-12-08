@@ -6,14 +6,12 @@ step-dashboard stepDashboardData.ts, projectQorTrend.ts).
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from pathlib import Path
 from typing import Any
 
-from ecos_agent.ecc_contracts import ECCStepName
-from ecos_agent.workspace.step_directories import step_directories
+from ecos_agent.ecc_contracts import ECCStepName, matches_flow_step_name, persisted_step_name
 from ecos_agent.hashing import canonical_sha256, file_sha256
 from ecos_agent.optimization.contracts import (
     ROUTABILITY_OBJECTIVE_ORDER,
@@ -53,6 +51,14 @@ from ecos_agent.optimization.metrics.extraction import (
     required_nonnegative_metric,
 )
 from ecos_agent.optimization.qor_quality import timing_period_ns
+from ecos_agent.optimization.workspace_boundary import (
+    _is_file,
+    _is_nonempty_file,
+    _read_json,
+    _safe_file,
+    _workspace_path,
+    _workspace_root,
+)
 from ecos_agent.optimization.parameter_config import (
     floorplan_mode_state_evidence,
     placement_convergence_state_evidence,
@@ -60,6 +66,7 @@ from ecos_agent.optimization.parameter_config import (
     mpc_configured,
     read_workspace_parameters,
 )
+from ecos_agent.workspace.step_directories import step_directories
 
 _METRIC_ID = re.compile(r"^[a-z][a-z0-9_]*$")
 _DESIGN_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
@@ -280,7 +287,10 @@ def build_terminal_observation(workspace_root: Path) -> TerminalObservation:
     )
     power_metrics = ()
     power_ref = None
-    if any(step["name"] == "power_analysis" and step.get("state") == "Success" for step in flow["steps"]):
+    if any(
+        matches_flow_step_name(step["name"], "power_analysis") and step.get("state") == "Success"
+        for step in flow["steps"]
+    ):
         reference = f'{directories["power_analysis"]}/feature/power_summary.json'
         if _is_file(root, reference):
             power_ref = reference
@@ -630,13 +640,6 @@ def _sta_area_metrics(rows: tuple[dict[str, Any], ...]) -> tuple[TerminalEvaluat
     )
 
 
-def _workspace_root(workspace_root: Path) -> Path:
-    root = Path(workspace_root)
-    if root.is_symlink() or not root.is_dir():
-        raise OptimizationObservationError("workspace root is unavailable or unsafe")
-    return root.resolve()
-
-
 def _candidate_parent_flow(parent: Path, candidate_root_ref: object) -> Path:
     if candidate_root_ref is None:
         return _safe_file(parent, "home/flow.json")
@@ -655,69 +658,26 @@ def _canonical_stage(stage: ECCStepName | str) -> ECCStepName:
         raise OptimizationObservationError("stage is not canonical") from exc
 
 
-def _read_json(root: Path, relative_path: str) -> dict[str, Any]:
-    path = _safe_file(root, relative_path)
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise OptimizationObservationError("workspace evidence JSON is invalid") from exc
-    if not isinstance(value, dict):
-        raise OptimizationObservationError("workspace evidence JSON must be an object")
-    return value
-
-
-def _safe_file(root: Path, relative_path: str) -> Path:
-    path = _workspace_path(root, relative_path)
-    try:
-        resolved = path.resolve(strict=True)
-        resolved.relative_to(root)
-    except (OSError, ValueError) as exc:
-        raise OptimizationObservationError("workspace evidence path is unsafe or unavailable") from exc
-    if path.is_symlink() or not resolved.is_file():
-        raise OptimizationObservationError("workspace evidence path is unsafe or unavailable")
-    return resolved
-
-
-def _is_file(root: Path, relative_path: str) -> bool:
-    path = _workspace_path(root, relative_path)
-    try:
-        resolved = path.resolve(strict=True)
-        resolved.relative_to(root)
-    except (OSError, ValueError) as exc:
-        if path.exists():
-            raise OptimizationObservationError("workspace evidence path is unsafe or unavailable") from exc
-        return False
-    return resolved.is_file()
-
-
-def _is_nonempty_file(root: Path, relative_path: str) -> bool:
-    return _is_file(root, relative_path) and (root / relative_path).stat().st_size > 0
-
-
-def _workspace_path(root: Path, relative_path: str) -> Path:
-    relative = Path(relative_path)
-    if relative.is_absolute() or ".." in relative.parts:
-        raise OptimizationObservationError("workspace evidence path is unsafe or unavailable")
-    path = root
-    for part in relative.parts:
-        path /= part
-        if path.is_symlink():
-            raise OptimizationObservationError("workspace evidence path is unsafe or unavailable")
-    return path
-
-
 def _observation_step_directories(flow: object) -> dict[str, str]:
     try:
-        return step_directories(flow)
+        directories = step_directories(flow)
     except ValueError as exc:
         raise OptimizationObservationError("workspace flow is invalid") from exc
+    normalized = {persisted_step_name(name): directory for name, directory in directories.items()}
+    if len(normalized) != len(directories):
+        raise OptimizationObservationError("workspace flow contains duplicate step names")
+    return normalized
 
 
 def _require_successful_stage(flow: dict[str, Any], stage: ECCStepName) -> None:
     steps = flow.get("steps")
     if not isinstance(steps, list):
         raise OptimizationObservationError("workspace flow is invalid")
-    matches = [item for item in steps if isinstance(item, dict) and item.get("name") == stage.value]
+    matches = [
+        item
+        for item in steps
+        if isinstance(item, dict) and matches_flow_step_name(item.get("name"), stage.value)
+    ]
     if len(matches) != 1:
         raise OptimizationObservationError("workspace flow does not contain one canonical stage")
     if matches[0].get("state") != "Success":

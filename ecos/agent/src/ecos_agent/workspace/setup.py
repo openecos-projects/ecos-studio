@@ -34,6 +34,8 @@ class WorkspaceInputs:
     rtl_path: str = ""
     filelist_path: str = ""
     sdc_path: str = ""
+    #: ECC-FE handoff manifest (`handoff.json`) or its directory.
+    fe_handoff_path: str = ""
     pdk_root: str = ""
 
 
@@ -111,14 +113,15 @@ def merge_workspace_inputs(current: WorkspaceInputs, proposal: GuiWorkspaceSetup
         label="Project Root",
         require_directory=True,
     )
+    fe_handoff_path = _optional_fe_handoff_path(
+        proposal.fe_handoff_path if proposal.fe_handoff_path is not None else current.fe_handoff_path or ""
+    )
     return WorkspaceInputs(
         project_root=project_root,
         project_name=derive_project_name(project_root),
-        rtl_path=normalize_path(
+        rtl_path=_rtl_path(
             proposal.rtl_path if proposal.rtl_path is not None else current.rtl_path,
-            label="RTL path",
-            suffixes=(".v", ".sv"),
-            require_file=True,
+            fe_handoff_path=fe_handoff_path,
         ),
         filelist_path=optional_path(
             proposal.filelist_path if proposal.filelist_path is not None else current.filelist_path,
@@ -130,6 +133,7 @@ def merge_workspace_inputs(current: WorkspaceInputs, proposal: GuiWorkspaceSetup
             label="SDC path",
             suffixes=(".sdc",),
         ),
+        fe_handoff_path=fe_handoff_path,
         pdk_root=normalize_path(
             proposal.pdk_root if proposal.pdk_root is not None else current.pdk_root,
             label="PDK path",
@@ -305,6 +309,9 @@ def workspace_setup_contract(
     mpc = _project_mpc_snapshot(inputs.project_root) if mpc_enabled is not False else None
     resolved_mpc_enabled = mpc_enabled if mpc_enabled is not None else mpc is not None
     filelist = inputs.filelist_path or None
+    fe_handoff = inputs.fe_handoff_path or None
+    if fe_handoff and (filelist or inputs.rtl_path):
+        raise ValueError("workspace setup accepts an ECC-FE handoff or RTL inputs, not both")
     contract = {
         "schema_version": "flow-agent.workspace_setup_contract.v2",
         "title": "Workspace 运行方案" if language == "zh" else "Workspace run plan",
@@ -314,8 +321,9 @@ def workspace_setup_contract(
         "directory": workspace_directory,
         "pdk": "ics55",
         "pdk_root": inputs.pdk_root,
-        "rtl_list": [] if filelist else [inputs.rtl_path],
+        "rtl_list": [] if (filelist or fe_handoff) else ([inputs.rtl_path] if inputs.rtl_path else []),
         "filelist": filelist,
+        "fe_handoff": fe_handoff,
         "sdc": inputs.sdc_path or None,
         "origin_def": "",
         "origin_verilog": "",
@@ -412,14 +420,42 @@ def _validated_workspace_inputs(inputs: WorkspaceInputs) -> WorkspaceInputs:
     project_root = normalize_path(
         inputs.project_root, label="Project Root", require_directory=True
     )
+    fe_handoff_path = _optional_fe_handoff_path(inputs.fe_handoff_path)
     return WorkspaceInputs(
         project_root=project_root,
         project_name=derive_project_name(project_root),
-        rtl_path=normalize_path(inputs.rtl_path, label="RTL path", suffixes=(".v", ".sv"), require_file=True),
+        rtl_path=_rtl_path(inputs.rtl_path, fe_handoff_path=fe_handoff_path),
         filelist_path=optional_path(inputs.filelist_path, label="Filelist path", suffixes=(".f",)),
         sdc_path=optional_path(inputs.sdc_path, label="SDC path", suffixes=(".sdc",)),
+        fe_handoff_path=fe_handoff_path,
         pdk_root=normalize_path(inputs.pdk_root, label="PDK path", require_directory=True),
     )
+
+
+def _optional_fe_handoff_path(value: str) -> str:
+    """The ECC-FE handoff manifest or its directory, or empty when unset.
+
+    Either form is accepted: `ecc rtl import --from-fe` resolves a directory
+    to its `handoff.json`.
+    """
+    path = value.strip()
+    if not path:
+        return ""
+    normalized = normalize_path(path, label="FE handoff path")
+    if not Path(normalized).exists():
+        raise ValueError("FE handoff path does not exist")
+    return normalized
+
+
+def _rtl_path(value: str, *, fe_handoff_path: str) -> str:
+    """The design's RTL file; optional when a handoff carries its own sources.
+
+    A handoff already lists verified RTL, so the workspace setup needs no
+    separate RTL path — `ecc rtl import --from-fe` imports the listed files.
+    """
+    if fe_handoff_path:
+        return optional_path(value, label="RTL path", suffixes=(".v", ".sv"))
+    return normalize_path(value, label="RTL path", suffixes=(".v", ".sv"), require_file=True)
 
 
 def _validate_workspace_proposal(
@@ -431,6 +467,10 @@ def _validate_workspace_proposal(
         raise ValueError("Design Name must be provided")
     if not proposal.top_module:
         raise ValueError("Top Module Name must be provided")
+    if inputs.fe_handoff_path:
+        # The handoff declares its own top; `ecc rtl import --from-fe` verifies
+        # it against the sources the frontend checked.
+        return
     modules = _MODULE.findall(_without_verilog_comments(_read_text(inputs.rtl_path)))
     if proposal.top_module not in modules:
         raise ValueError("Top Module Name must be declared by the RTL path")

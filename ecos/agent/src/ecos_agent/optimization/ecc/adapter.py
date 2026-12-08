@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Protocol
 
+from ecos_agent.ecc_contracts import persisted_step_name
 from ecos_agent.optimization.contracts import OptimizationKnob, RequestedKnobValue
 from ecos_agent.optimization.execution import (
     CANDIDATE_END_STEP,
@@ -169,10 +170,13 @@ class EccCandidateRerunAdapter:
             params["expectedWorkspaceRevision"] = self._expected_workspace_revision
         method = "candidate.resume" if patch is None else "candidate.rerun"
         if patch is not None:
+            target_stage = candidate_target_step(requested.knob_id)
             params.update(
                 {
-                    "targetStep": candidate_target_step(requested.knob_id),
-                    "endStep": CANDIDATE_END_STEP,
+                    # ECC names its flow steps as persisted in home/flow.json
+                    # (ecc-agent-rpc.md §1); the stage ids stay internal.
+                    "targetStep": persisted_step_name(target_stage),
+                    "endStep": persisted_step_name(CANDIDATE_END_STEP),
                     "patch": [patch],
                     "executionScope": CANDIDATE_EXECUTION_SCOPE,
                 }
@@ -350,11 +354,18 @@ class EccCandidateRerunAdapter:
         )
         if all(value is None for value in fields):
             return
-        if fields != (
-            candidate_target_step(requested.knob_id),
-            CANDIDATE_END_STEP,
+        # ECC echoes the step names it acted on (its persisted spellings).
+        echoed = (
+            persisted_step_name(str(fields[0])),
+            persisted_step_name(str(fields[1])),
+            fields[2],
+        )
+        sent = (
+            persisted_step_name(candidate_target_step(requested.knob_id)),
+            persisted_step_name(CANDIDATE_END_STEP),
             CANDIDATE_EXECUTION_SCOPE,
-        ):
+        )
+        if echoed != sent:
             raise OptimizationEccAdapterError(
                 "candidate execution contract does not match"
             )

@@ -75,8 +75,8 @@ def _checked_records(stack: ExitStack, path: Path, kind: int, record_size: int):
 
 def read_terminal_geometry(workspace_root: Path, directory: str) -> GeometrySnapshot | None:
     """Missing legacy snapshots return None; present unsafe/invalid evidence fails."""
-    # Reuse the terminal reader's workspace boundary without creating an import cycle.
-    from ecos_agent.optimization.observations import _is_file, _safe_file, _workspace_root
+    # Reuse the shared workspace boundary (one IO guard for every reader).
+    from ecos_agent.optimization.workspace_boundary import _is_file, _safe_file, _workspace_root
 
     root = _workspace_root(workspace_root)
     manifest_ref = f"{directory}/output/geometry/geometry.manifest"

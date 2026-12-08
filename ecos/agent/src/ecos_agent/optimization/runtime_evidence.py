@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from ecos_agent.ecc_contracts import ECCStepName
+from ecos_agent.ecc_contracts import ECCStepName, matches_flow_step_name
 from ecos_agent.optimization.execution import CANDIDATE_END_STEP
 
 # Candidate budget stages: the ECC catalog minus the synthesis entry stages
@@ -42,7 +42,7 @@ def _optimization_rerun_runtime_seconds(workspace: Path) -> float:
         # Include their runtime when successful evidence is available.
         if stage in _ADVISORY_STAGES and not any(
             isinstance(step, dict)
-            and step.get("name") == stage
+            and matches_flow_step_name(step.get("name"), stage)
             and step.get("state") == "Success"
             for step in steps
         ):
@@ -57,7 +57,9 @@ def _successful_flow_stage_runtime_seconds(steps: list[object], stage: str) -> f
     from ecos_agent.optimization.runtime import OptimizationRuntimeError
 
     matches = [
-        item for item in steps if isinstance(item, dict) and item.get("name") == stage
+        item
+        for item in steps
+        if isinstance(item, dict) and matches_flow_step_name(item.get("name"), stage)
     ]
     if len(matches) != 1 or matches[0].get("state") != "Success":
         raise OptimizationRuntimeError(

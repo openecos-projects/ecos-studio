@@ -42,6 +42,28 @@ def knowledge_phase(step: ECCStepName) -> str:
     return step.value
 
 
+def _step_name_key(name: str) -> str:
+    return name.lower().replace("_", "").replace("-", "").replace(" ", "")
+
+
+_STEP_NAMES_BY_KEY = {
+    **{_step_name_key(stage.value): stage.value for stage in ECCStepName},
+    "place": ECCStepName.PLACEMENT.value,
+    "route": ECCStepName.ROUTING.value,
+    "floorplan": "floorplan",
+    "lec": "lec",
+}
+
+
+def persisted_step_name(stage: str) -> str:
+    """Normalize legacy stage aliases to the names used by ECC's ledger."""
+    return _STEP_NAMES_BY_KEY.get(_step_name_key(stage), stage)
+
+
+def matches_flow_step_name(name: object, stage: str) -> bool:
+    return isinstance(name, str) and persisted_step_name(name) == persisted_step_name(stage)
+
+
 _KNOB_ID = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 _UNSAFE_VALUE = re.compile(r"[\x00-\x1f`]|(?:\.\.)|[;&|]|\$\(")
 ParameterPatchScalar = StrictBool | StrictInt | StrictFloat | StrictStr

@@ -132,10 +132,11 @@ STAGES = (
         "cts",
         "CTS",
         ("cts", "clock tree synthesis", "clock tree", "cts stage", "时钟树阶段"),
-        "The ECC runner loads the design, invokes `run_cts` for clock-tree synthesis with the CTS configuration and step data directory, writes a CTS report and map, saves the design, persists clock-timing feature facts, and then runs analysis and checklist generation. The wrapper does not branch on the native `run_cts`, report, or map return values; timing-fact persistence and shared save-data results are the explicit gates it checks.",
-        "The step cannot execute without an ECC database instance. Native CTS may return not-initialized, no-op, synthesis, optimization, instantiation, evaluation, or report errors that are not reflected by the wrapper's subflow updates; CTS metric availability also depends on persisted `CTS` feature facts and must not be interpreted as zero skew.",
+        "The ECC runner loads the design, configures CTS timing inputs, invokes `run_cts` for clock-tree synthesis with the CTS configuration and step data directory, and hands output validation to `collect_cts_outputs`. It logs native `cts_last_status` diagnostics, fails the step when `run_cts`, report export, feature map export, or timing export fails outside a verified no-op clock domain, then saves the design, persists clock-timing feature facts, and runs analysis and checklist generation.",
+        "The step cannot execute without an ECC database instance or valid timing configuration. Native CTS failures or incomplete report/map/timing exports fail the step unless corroborated as a zero-clock no-op; CTS metric availability still depends on persisted `CTS` feature facts and must not be interpreted as zero skew.",
         "ECC reads the `CTS` feature record for buffer, clock-path, wirelength, level, skew, and insertion-latency facts, then the GUI selects the published normalized metrics.",
         "ecc/chipcompiler/tools/ecc/configs/defaults/cts_ecc.json",
+        ("ecc.runner", "ecc.module"),
     ),
     Stage(
         "legalization",
@@ -214,6 +215,7 @@ STAGES = (
 SOURCE_PATHS = {
     "ecc.runner": "ecc/chipcompiler/tools/ecc/runner.py",
     "ecc.module": "ecc/chipcompiler/tools/ecc/module.py",
+    "ecc.cts_outputs": "ecc/chipcompiler/tools/ecc/cts_outputs.py",
     "ecc.metrics": "ecc/chipcompiler/tools/ecc/metrics.py",
     "ecc.builder": "ecc/chipcompiler/tools/ecc/builder.py",
     "ecc.subflow": "ecc/chipcompiler/tools/ecc/subflow.py",

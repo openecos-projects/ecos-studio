@@ -59,6 +59,7 @@
           :loading="powerSummaryLoading"
           :error="powerSummaryError"
         />
+        <EmirPanel v-else-if="activeTab === 'emir'" :summary="emirSummary" />
         <StepDetailsPanel
           v-else-if="activeTab === 'lvs'"
           title="LVS Results"
@@ -104,10 +105,12 @@ import type { WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
 import StepResourcesPanel from './StepResourcesPanel.vue'
 import DbTrendsPanel from './DbTrendsPanel.vue'
 import DrcPanel from './DrcPanel.vue'
+import EmirPanel from './EmirPanel.vue'
 import PowerSummaryPanel from './PowerSummaryPanel.vue'
 import StaPanel from './StaPanel.vue'
 import StepDetailsPanel from './StepDetailsPanel.vue'
 import { resolveFlowInsightModules } from './flowInsightsModule'
+import type { EmirSummaryModel } from './emirSummary'
 import type { PowerSummaryModel } from './powerSummary'
 import type { StepDetailsModel } from './stepDetails'
 import type {
@@ -135,6 +138,7 @@ const props = defineProps<{
   powerSummary: PowerSummaryModel | null
   powerSummaryLoading?: boolean
   powerSummaryError?: string | null
+  emirSummary: EmirSummaryModel | null
   lvsSummary: StepDetailsModel | null
   lvsSummaryLoading?: boolean
   lvsSummaryError?: string | null
@@ -166,6 +170,7 @@ const modules = computed(() =>
     drc: props.drc,
     sta: props.sta,
     powerSummary: props.powerSummary,
+    emirSummary: props.emirSummary,
     lvsSummary: props.lvsSummary,
     antennaSummary: props.antennaSummary,
   }),

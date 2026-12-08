@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
 import DbTrendsPanel from './DbTrendsPanel.vue'
 import DrcPanel from './DrcPanel.vue'
+import EmirPanel from './EmirPanel.vue'
 import PowerSummaryPanel from './PowerSummaryPanel.vue'
 import StaPanel from './StaPanel.vue'
 import StepDetailsPanel from './StepDetailsPanel.vue'
@@ -11,6 +12,7 @@ import type {
   StaOverviewModel,
   StepResourcesModel,
 } from './flowInsightsData'
+import type { EmirSummaryModel } from './emirSummary'
 import type { PowerSummaryModel } from './powerSummary'
 import type { StepDetailsModel } from './stepDetails'
 
@@ -20,6 +22,7 @@ export interface FlowInsightsAvailabilityContext {
   drc: DrcLayerTypeMatrix | null
   sta: StaOverviewModel | null
   powerSummary: PowerSummaryModel | null
+  emirSummary: EmirSummaryModel | null
   lvsSummary: StepDetailsModel | null
   antennaSummary: StepDetailsModel | null
 }
@@ -48,6 +51,18 @@ export const FLOW_INSIGHT_MODULES: FlowInsightsModuleDescriptor[] = [
     availability: () => ({
       available: true,
       hint: 'Power summary from powerAnalysis',
+    }),
+  },
+  {
+    id: 'emir',
+    title: 'Power Integrity',
+    icon: 'ri-plug-line',
+    component: EmirPanel,
+    availability: (context) => ({
+      available: context.emirSummary !== null,
+      hint: context.emirSummary
+        ? 'EMIR technology data and supply coverage'
+        : 'EMIR has not reported provenance',
     }),
   },
   {

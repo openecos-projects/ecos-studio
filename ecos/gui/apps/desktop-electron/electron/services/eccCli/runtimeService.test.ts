@@ -520,7 +520,27 @@ describe('ECC CLI RTL import planning', () => {
         filelist: '/inputs/files.f',
         verilog: ['/inputs/a.v'],
       }),
-    ).toThrow('not both')
+    ).toThrow('not several')
+  })
+
+  it('imports an ECC-FE handoff through --from-fe', () => {
+    expect(
+      rtlImportArgs('/projects/demo', { feHandoff: '/inputs/handoff.json' }),
+    ).toEqual([
+      'rtl',
+      'import',
+      '--project',
+      '/projects/demo',
+      '--from-fe',
+      '/inputs/handoff.json',
+      '--plain',
+    ])
+    expect(() =>
+      rtlImportArgs('/projects/demo', {
+        feHandoff: '/inputs/handoff.json',
+        filelist: '/inputs/files.f',
+      }),
+    ).toThrow('not several')
   })
 
   it('imports pending RTL and runs regular create commands after init', async () => {
@@ -1724,7 +1744,7 @@ describe('ECC CLI Workspace discovery', () => {
       rtl: '/inputs/top.v',
     }
     expect(() => workspaceCreateRtlImport(conflictingRtl, '/projects/demo')).toThrow(
-      'either a filelist or Verilog files, not both',
+      'RTL import accepts a filelist, Verilog files or an ECC-FE handoff',
     )
   })
 

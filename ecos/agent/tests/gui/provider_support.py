@@ -27,6 +27,7 @@ def proposal(**overrides: object) -> GuiWorkspaceSetupProposal:
         "project_root": None,
         "rtl_path": None,
         "filelist_path": None,
+        "fe_handoff_path": None,
         "sdc_path": None,
         "pdk_root": None,
         "summary": "No correction.",

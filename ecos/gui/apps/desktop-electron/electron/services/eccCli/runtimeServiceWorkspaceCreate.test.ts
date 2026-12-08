@@ -458,7 +458,8 @@ describe('ECC CLI Workspace creation validation', () => {
     ).resolves.toEqual({
       availability: 'unavailable',
       issues: [],
-      reason: 'RTL import accepts either a filelist or Verilog files, not both.',
+      reason:
+        'RTL import accepts a filelist, Verilog files or an ECC-FE handoff, not several.',
     })
     expect(checked).toEqual([])
   })
