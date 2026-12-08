@@ -32,6 +32,19 @@ def test_every_stage_id_translates_to_its_ecc_persisted_name() -> None:
     assert persisted_step_name("lec@cts") == "lec@cts"
 
 
+def test_persisted_step_names_match_the_shared_golden_contract() -> None:
+    """The Electron mirror reads this same golden file.
+
+    `ecos/gui/packages/shared/src/contracts/eccFlowSteps.test.ts` pins
+    `ECC_PERSISTED_STEP_NAMES` to this fixture, so a change to either table
+    without regenerating the golden fails both suites.
+    """
+    golden_path = Path(__file__).parent / "fixtures" / "persisted_step_names.json"
+    golden = json.loads(golden_path.read_text(encoding="utf-8"))
+    assert golden == ECC_PERSISTED_STEP_NAMES
+    assert list(golden) == [stage.value for stage in ECCStepName] + ["Floorplan"]
+
+
 def test_flow_step_names_match_under_either_spelling() -> None:
     assert matches_flow_step_name("Synthesis", "Synthesis")
     assert matches_flow_step_name("synthesis", "Synthesis")

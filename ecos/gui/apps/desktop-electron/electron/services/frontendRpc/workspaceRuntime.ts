@@ -50,7 +50,7 @@ import type {
   EccWorkspaceUpdateRequest,
   EccWorkspaceUpdateResult,
 } from '@ecos-studio/shared'
-import { validateEngineeringSnapshot } from '@ecos-studio/shared'
+import { persistedStepName, validateEngineeringSnapshot } from '@ecos-studio/shared'
 
 import { normalizeRuntimeError } from './errors'
 import { electronLogger } from '../logger'
@@ -622,7 +622,9 @@ export class EccWorkspaceRuntime {
     const operation = await client.call<EccRuntimeOperation>('candidate.rerun', {
       candidateId: request.candidateId,
       contextSha256: request.contextSha256,
-      endStep: request.endStep,
+      // ECC names its flow steps as persisted in home/flow.json
+      // (ecc-agent-rpc.md §1); the stage ids stay internal.
+      endStep: persistedStepName(request.endStep),
       executionScope: request.executionScope,
       expectedWorkspaceRevision: request.expectedWorkspaceRevision,
       ...(request.floorplanMode ? { floorplanMode: request.floorplanMode } : {}),
@@ -633,7 +635,7 @@ export class EccWorkspaceRuntime {
         : {}),
       patch: request.patch,
       seed: request.seed,
-      targetStep: request.targetStep,
+      targetStep: persistedStepName(request.targetStep),
       workspaceId,
     })
     return this.boundCandidateOperation(request.workspaceHandle, operation)

@@ -210,6 +210,8 @@ export {
   ECC_DEFAULT_STEP_TOOLS,
   ECC_FLOW_STEPS,
   ECC_FLOW_STEP_SET,
+  ECC_PERSISTED_STEP_NAMES,
+  persistedStepName,
   type EccFlowStep,
 } from './contracts/eccFlowSteps.ts'
 export type {

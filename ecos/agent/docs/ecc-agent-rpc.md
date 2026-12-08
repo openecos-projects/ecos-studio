@@ -204,8 +204,12 @@ under either spelling (`matches_flow_step_name`). Still to migrate:
   `EccRuntimeProtocolPayload.type` union lists `operation.changed`,
   `execution.progress`, `workspace.committed`, `artifact.changed`, which the
   runtime does not emit; §5 lists the emitted types.
-- The TS RPC clients send GUI stage ids in `candidate.rerun`
-  `targetStep`/`endStep`; they must send ECC persisted names like the Python
-  adapter does.
 - e2e fixtures (`e2e/agent-home-options.e2e.ts`, agent test fixtures) build
   pre-rename trees; they follow the readers.
+
+Migrated: the TS RPC clients now send ECC persisted names in `candidate.rerun`
+`targetStep`/`endStep`. The translation lives at the Electron wire boundary
+(`persistedStepName` in `gui/packages/shared/src/contracts/eccFlowSteps.ts`,
+mirroring `ecc_contracts.persisted_step_name`) and is pinned to the shared
+golden `agent/tests/optimization/fixtures/persisted_step_names.json` by
+`eccFlowSteps.test.ts` and `test_ecc_contract_names.py`.
