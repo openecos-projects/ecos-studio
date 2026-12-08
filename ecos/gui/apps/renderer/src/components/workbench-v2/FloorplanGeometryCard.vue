@@ -23,16 +23,20 @@ import {
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import { stepToken } from './workspaceJourney'
 
-const props = defineProps<{
-  selectedInstance?: string | null
-  workspacePath?: string
-  workspaceHandle?: string
-  baselineWorkspacePath?: string
-  baselineLabel?: string
-  revision?: number
-  floorplanState?: string
-  busy?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    locateAvailable?: boolean
+    selectedInstance?: string | null
+    workspacePath?: string
+    workspaceHandle?: string
+    baselineWorkspacePath?: string
+    baselineLabel?: string
+    revision?: number
+    floorplanState?: string
+    busy?: boolean
+  }>(),
+  { locateAvailable: true },
+)
 const emit = defineEmits<{
   'locate-macro': [target: MacroFocusTarget]
   'saved-macros': [count: number]
@@ -60,7 +64,7 @@ const editing = computed(() => editRevision.value !== undefined)
 const workspace = computed(() => normalizeLocalPath(props.workspacePath ?? ''))
 const baselinePath = computed(() => normalizeLocalPath(props.baselineWorkspacePath ?? ''))
 const validation = computed(() =>
-  validateMacroPlacementDrafts(drafts.value, geometry.value?.die),
+  validateMacroPlacementDrafts(drafts.value, geometry.value?.die, label),
 )
 const preview = computed(() => formatMacroLocationTcl(validation.value.entries))
 const delta = computed(() => computeFloorplanDelta(geometry.value, baseline.value))
@@ -71,10 +75,12 @@ const macroStep = 'macro_placement'
 const postPaths = [
   '04_post_floorplan_ecc/feature/post_floorplan.db.json',
   'postFloorplan_ecc/feature/postFloorplan.db.json',
+  'postFloorplan_ecc/feature/post_floorplan.db.json',
 ]
 const prePaths = [
   '02_pre_floorplan_ecc/feature/pre_floorplan.db.json',
   'preFloorplan_ecc/feature/preFloorplan.db.json',
+  'preFloorplan_ecc/feature/pre_floorplan.db.json',
 ]
 
 async function indexedReports(workspace: string) {
@@ -190,7 +196,7 @@ watch(
     onCleanup(() => {
       active = false
     })
-    const model = await findReport(compareRoot, [postPaths[0], prePaths[0]], () => active)
+    const model = await findReport(compareRoot, [...postPaths, ...prePaths], () => active)
     if (active) baseline.value = model
   },
   { immediate: true },
@@ -302,7 +308,8 @@ const dieDelta = computed(() => {
 })
 const locateLabel = computed(() => label('Locate in Chip Viewer', '在版图查看器中定位'))
 const canLocate = computed(
-  () => !props.busy && Boolean(workspace.value) && !editing.value,
+  () =>
+    props.locateAvailable && !props.busy && Boolean(workspace.value) && !editing.value,
 )
 function locate(macro: MacroLocation) {
   if (canLocate.value && geometry.value)

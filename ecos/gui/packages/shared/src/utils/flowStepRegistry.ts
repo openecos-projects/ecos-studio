@@ -342,6 +342,7 @@ export function normalizeFlowStepName(value: string): string {
 /** Match persisted ECC step names across versions without grouping substages. */
 export function eccFlowStepKey(value: string): string {
   const key = normalizeFlowStepName(value)
+  if (key === 'sizer') return 'timingoptimization'
   if (key === 'place') return 'placement'
   if (key === 'route') return 'routing'
   return key

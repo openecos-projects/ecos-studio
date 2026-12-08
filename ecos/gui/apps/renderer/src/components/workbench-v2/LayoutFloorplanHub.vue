@@ -104,6 +104,7 @@ const baseline = computed(
       </button>
     </div>
     <FloorplanGeometryCard
+      :locate-available="Boolean(macro || latest)"
       :selected-instance="selection?.instanceName"
       :workspace-path="workspacePath"
       :workspace-handle="workspaceHandle"

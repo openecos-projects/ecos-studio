@@ -3,21 +3,27 @@
     v-bind="$attrs"
     class="flow-signoff-card"
     :class="{ 'flow-signoff-card--compact': inlineReview, 'is-eligible': eligible }"
-    aria-label="Signoff delivery milestone"
+    :aria-label="label('Signoff delivery milestone', '签核交付里程碑')"
   >
     <header>
-      <span>Signoff</span>
+      <span>{{ w('signoff') }}</span>
       <i v-if="inlineReview" class="ri-shield-check-fill" aria-hidden="true" />
     </header>
     <i v-if="!inlineReview" class="ri-shield-check-line" aria-hidden="true" />
-    <strong>{{ eligible ? 'Ready for review' : 'Waiting for verification' }}</strong>
-    <p v-if="!inlineReview">Delivery review, not a runtime step</p>
+    <strong>{{
+      eligible
+        ? label('Ready for review', '可进行签核审查')
+        : label('Waiting for verification', '等待验证完成')
+    }}</strong>
+    <p v-if="!inlineReview">
+      {{ label('Delivery review, not a runtime step', '交付审查节点，非运行步骤') }}
+    </p>
     <button
       type="button"
       :disabled="!inlineReview && !eligible"
       @click="inlineReview ? emit('review') : void exportSignoffPackage()"
     >
-      Review &amp; export
+      {{ label('Review & export', '审查与导出') }}
     </button>
   </article>
   <SignoffPackageReviewDialog
@@ -37,6 +43,9 @@ import SignoffPackageReviewDialog from '@/components/SignoffPackageReviewDialog.
 import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
 import { useWorkspace } from '@/composables/useWorkspace'
 
+import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
+
+const { w, label } = useWorkbenchI18n()
 defineProps<{ eligible: boolean; inlineReview?: boolean }>()
 const emit = defineEmits<{ review: [] }>()
 defineOptions({ inheritAttrs: false })

@@ -1631,20 +1631,7 @@ export class EccCliRuntimeService {
       operationId: tracked.operation.operationId,
       entry: manifest.runtime_processes?.[tracked.session.workspaceId],
     })
-    const info = await stat(path)
-    const maxBytes = 64 * 1024
-    const offset = Math.max(0, info.size - maxBytes)
-    const handle = await open(path, 'r')
-    try {
-      const buffer = Buffer.alloc(Math.min(info.size, maxBytes))
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset)
-      return {
-        content: buffer.subarray(0, bytesRead).toString('utf8'),
-        truncated: offset > 0,
-      }
-    } finally {
-      await handle.close()
-    }
+    return readOperationLogTail(path, 64 * 1024)
   }
 
   isWorkspaceRuntimeActive(directory: string): boolean {
@@ -1729,16 +1716,22 @@ export class EccCliRuntimeService {
     await this.ensureContract()
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
-    if (this.isWorkspaceRuntimeActive(session.directory)) {
-      throw codedError('Workspace already has an active ECC run.', 'WORKSPACE_BUSY')
-    }
     const runId = randomUUID()
-    const step = kind === 'step' ? (request as EccRuntimeStartStepRequest).step : ''
+    const step =
+      kind === 'step'
+        ? await resolveRunStep(
+            session.directory,
+            (request as EccRuntimeStartStepRequest).step,
+          )
+        : ''
     const rerunArgs = request.rerun
       ? kind === 'step'
         ? ['--force']
         : ['--from', await firstFlowStep(session)]
       : []
+    if (this.isWorkspaceRuntimeActive(session.directory)) {
+      throw codedError('Workspace already has an active ECC run.', 'WORKSPACE_BUSY')
+    }
     const args = [
       'run',
       '--project',
@@ -1802,8 +1795,17 @@ export class EccCliRuntimeService {
     } catch (error) {
       if (childExited) {
         this.operations.delete(runId)
+        const path = await resolveContainedLogPath(
+          session.directory,
+          operationLogPath(runId),
+        ).catch(() => null)
+        const detail = path
+          ? await readOperationLogTail(path, 4096)
+              .then(({ content }) => content.trim().replace(/\s+/g, ' ').slice(-280))
+              .catch(() => '')
+          : ''
         throw codedError(
-          `ECC CLI exited before registering the run (status ${childExitStatus(childExited)}).`,
+          `ECC CLI exited before registering the run (status ${childExitStatus(childExited)})${detail ? `: ${detail}` : '.'}`,
           'ECC_RUN_START_FAILED',
         )
       }
@@ -2954,6 +2956,30 @@ export function workspaceParameterValue(
     }
   }
   return entry.default
+}
+
+async function resolveRunStep(directory: string, requested: string): Promise<string> {
+  const flow = await readWorkspaceFlow(directory).catch(() => null)
+  if (!flow || flow.steps.some(({ name }) => name === requested)) return requested
+  const key = eccFlowStepKey(requested)
+  return flow.steps.find(({ name }) => eccFlowStepKey(name) === key)?.name ?? requested
+}
+
+async function readOperationLogTail(path: string, maxBytes: number) {
+  const info = await stat(path)
+  if (!info.isFile()) throw new Error('Expected an ECC operation log file.')
+  const offset = Math.max(0, info.size - maxBytes)
+  const handle = await open(path, 'r')
+  try {
+    const buffer = Buffer.alloc(Math.min(info.size, maxBytes))
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset)
+    return {
+      content: buffer.subarray(0, bytesRead).toString('utf8'),
+      truncated: offset > 0,
+    }
+  } finally {
+    await handle.close()
+  }
 }
 
 function operationLogPath(runId: string): string {
