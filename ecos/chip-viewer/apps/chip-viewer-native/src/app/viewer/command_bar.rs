@@ -40,6 +40,7 @@ impl LoadedViewer {
             }
         }
         self.navigation_toolbar(ui);
+        self.dim_control(ui);
         ui.separator();
         let ruler_response = ui
             .add_sized(

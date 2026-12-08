@@ -343,6 +343,7 @@ impl LoadedViewer {
             pattern_frame_fade_size_px: crate::canvas_gpu::PATTERN_FRAME_FADE_SIZE_PX,
             reserved: [0; 3],
         }
+        .with_dim_factor(self.highlight_dim_factor())
     }
 
     /// Renders the 2D overview summary on the GPU canvas: one solid
@@ -426,6 +427,7 @@ impl LoadedViewer {
             .map(|g| g.target_format)
             .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
         let callback = crate::canvas_gpu::CanvasGpuCallback {
+            highlight_pass: false,
             tile_bbox: None,
             uniform,
             instances: std::sync::Arc::clone(&tile_instances.instances),

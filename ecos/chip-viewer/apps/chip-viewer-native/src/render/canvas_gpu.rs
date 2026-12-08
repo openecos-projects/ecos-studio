@@ -44,10 +44,17 @@ pub struct CanvasUniform {
     pub visibility_mask: u32,
     pub show_context: u32,
     pub pattern_frame_fade_size_px: f32,
+    /// The first word stores the WGSL dim_factor as IEEE-754 bits. Zero keeps
+    /// existing zero-initialized uniform producers at full brightness.
     pub reserved: [u32; 3],
 }
 
 impl CanvasUniform {
+    pub(crate) fn with_dim_factor(mut self, factor: f32) -> Self {
+        self.reserved[0] = factor.to_bits();
+        self
+    }
+
     pub(crate) fn shape_visible(&self, slot: u8, category: u8, context_only: bool) -> bool {
         layer_slot_visible(self.layer_visibility_mask, slot)
             && (category == UNCATEGORIZED_DRAWING_CATEGORY
@@ -173,7 +180,7 @@ struct CanvasUniform {
     visibility_mask: u32,
     show_context: u32,
     pattern_frame_fade_size_px: f32,
-    reserved0: u32,
+    dim_factor: f32,
     reserved1: u32,
     reserved2: u32,
 };
@@ -468,7 +475,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
 
-    return vec4<f32>(out_rgb * u_canvas.global_alpha, final_a);
+    let brightness = select(1.0, u_canvas.dim_factor, u_canvas.dim_factor > 0.0);
+    return vec4<f32>(out_rgb * u_canvas.global_alpha * brightness, final_a);
 }
 "#;
 
@@ -713,13 +721,6 @@ impl CanvasGpuResources {
             return None;
         }
 
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Canvas Uniform Buffer"),
-            size: std::mem::size_of::<CanvasUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("WGSL_CANVAS_SHADER"),
             source: wgpu::ShaderSource::Wgsl(WGSL_CANVAS_SHADER.into()),
@@ -795,14 +796,29 @@ impl CanvasGpuResources {
             cache: None,
         });
 
-        Some(Self {
+        Some(Self::for_pass(device, pipeline, bind_group_layout))
+    }
+
+    fn for_pass(
+        device: &wgpu::Device,
+        pipeline: wgpu::RenderPipeline,
+        bind_group_layout: wgpu::BindGroupLayout,
+    ) -> Self {
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Canvas Uniform Buffer"),
+            size: std::mem::size_of::<CanvasUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        Self {
             pipeline,
             bind_group_layout,
             uniform_buffer,
             instance_buffers: std::collections::HashMap::new(),
             last_uniform_bytes: None,
             last_epoch: None,
-        })
+        }
     }
 }
 
@@ -851,7 +867,10 @@ fn tile_scissor(
     })
 }
 
+struct HighlightResources(CanvasGpuResources);
+
 pub struct CanvasGpuCallback {
+    pub highlight_pass: bool,
     pub tile_bbox: Option<chipgeom_format::Rect32>,
     pub uniform: CanvasUniform,
     pub instances: std::sync::Arc<Vec<GpuShapeInstance>>,
@@ -873,11 +892,28 @@ impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
             return Vec::new();
         }
         if callback_resources.get::<CanvasGpuResources>().is_none() {
-            if let Some(res) = CanvasGpuResources::new(device, self.target_format) {
-                callback_resources.insert(res);
-            }
+            let Some(base) = CanvasGpuResources::new(device, self.target_format) else {
+                return Vec::new();
+            };
+            callback_resources.insert(base);
         }
-        let Some(resources) = callback_resources.get_mut::<CanvasGpuResources>() else {
+        let resources = if self.highlight_pass {
+            if callback_resources.get::<HighlightResources>().is_none() {
+                let base = callback_resources.get::<CanvasGpuResources>().unwrap();
+                let overlay = CanvasGpuResources::for_pass(
+                    device,
+                    base.pipeline.clone(),
+                    base.bind_group_layout.clone(),
+                );
+                callback_resources.insert(HighlightResources(overlay));
+            }
+            callback_resources
+                .get_mut::<HighlightResources>()
+                .map(|res| &mut res.0)
+        } else {
+            callback_resources.get_mut::<CanvasGpuResources>()
+        };
+        let Some(resources) = resources else {
             return Vec::new();
         };
 
@@ -983,7 +1019,14 @@ impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
         render_pass: &mut wgpu::RenderPass<'static>,
         callback_resources: &egui_wgpu::CallbackResources,
     ) {
-        let Some(resources) = callback_resources.get::<CanvasGpuResources>() else {
+        let resources = if self.highlight_pass {
+            callback_resources
+                .get::<HighlightResources>()
+                .map(|res| &res.0)
+        } else {
+            callback_resources.get::<CanvasGpuResources>()
+        };
+        let Some(resources) = resources else {
             return;
         };
         if let Some(entry) = resources.instance_buffers.get(&self.buffer_key) {
@@ -1173,4 +1216,74 @@ impl egui_wgpu::CallbackTrait for HeatmapGpuCallback {
             render_pass.draw(0..6, 0..self.instances.len() as u32);
         }
     }
+}
+
+#[test]
+#[cfg_attr(not(feature = "render-pixel-tests"), ignore)]
+fn large_highlight_pass_chunks_and_reuses_device_buffers() {
+    use bytemuck::Zeroable;
+    use egui_wgpu::CallbackTrait;
+    let instance = wgpu::Instance::new(&Default::default());
+    let Some(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        eprintln!("Skipping highlight upload test: no graphics adapter");
+        return;
+    };
+    let limits = wgpu::Limits {
+        max_storage_buffer_binding_size: 65536,
+        ..Default::default()
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            required_limits: limits,
+            ..Default::default()
+        },
+        None,
+    ))
+    .unwrap();
+    let key = GpuBufferKey {
+        geometry_epoch: 1,
+        tile_x: 0,
+        tile_y: 0,
+        zoom_tier: 0,
+        layer_visibility_hash: 0,
+        object_visibility_bits: 0,
+    };
+    let mut callback = CanvasGpuCallback {
+        highlight_pass: true,
+        tile_bbox: None,
+        uniform: CanvasUniform::zeroed(),
+        instances: std::sync::Arc::new(vec![GpuShapeInstance::zeroed(); 100_001]),
+        buffer_key: key,
+        frame_counter: 1,
+        target_format: wgpu::TextureFormat::Rgba8Unorm,
+    };
+    let mut resources = egui_wgpu::CallbackResources::default();
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [640, 480],
+        pixels_per_point: 1.0,
+    };
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut prepare = |callback: &CanvasGpuCallback,
+                       resources: &mut egui_wgpu::CallbackResources| {
+        callback.prepare(&device, &queue, &screen, &mut encoder, resources);
+        let cache = &resources
+            .get::<HighlightResources>()
+            .unwrap()
+            .0
+            .instance_buffers;
+        assert_eq!(cache.len(), 1);
+        let entry = &cache[&callback.buffer_key];
+        assert_eq!(entry.chunks.iter().map(|(_, n)| n).sum::<u32>(), 100_001);
+        assert!(entry
+            .chunks
+            .iter()
+            .all(|(_, n)| *n as usize * size_of::<GpuShapeInstance>() <= 65536));
+        entry.chunks[0].0.clone()
+    };
+    let first = prepare(&callback, &mut resources);
+    callback.frame_counter += 1;
+    callback.uniform.canvas_center_px[0] += 1.0;
+    assert_eq!(first, prepare(&callback, &mut resources));
+    callback.buffer_key.geometry_epoch += 1;
+    assert_ne!(first, prepare(&callback, &mut resources));
 }

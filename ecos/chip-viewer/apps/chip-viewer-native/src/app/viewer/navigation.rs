@@ -8,21 +8,62 @@ const HISTORY_LIMIT: usize = 64;
 const WHEEL_COMMIT_SECONDS: f64 = 0.18;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-struct CameraView {
+struct BookmarkCamera3d {
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    target: [f32; 3],
+    z_scale: f32,
+    fov_y: f32,
+}
+
+impl BookmarkCamera3d {
+    fn valid(self) -> bool {
+        self.yaw.is_finite()
+            && self.pitch.abs() <= crate::camera3d::OrbitCamera::MAX_PITCH
+            && self.distance.is_finite()
+            && self.distance > 0.0
+            && self.z_scale.is_finite()
+            && self.z_scale > 0.0
+            && self.fov_y > 0.0
+            && self.fov_y < std::f32::consts::PI
+            && self.target.iter().all(|x| x.is_finite())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+struct PlanCamera {
     zoom: f32,
     world_offset: [f32; 2],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+struct CameraView {
+    camera: PlanCamera,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    camera_3d: Option<BookmarkCamera3d>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view_mode: Option<ViewMode>,
+}
+
 impl CameraView {
-    fn capture(world: Rect32, canvas: egui::Rect, zoom: f32, pan: egui::Vec2) -> Self {
+    fn plan(zoom: f32, world_offset: [f32; 2]) -> Self {
         Self {
-            zoom,
-            world_offset: (pan / world_to_screen_scale(world, canvas, zoom)).into(),
+            camera: PlanCamera { zoom, world_offset },
+            camera_3d: None,
+            view_mode: Some(ViewMode::TwoD),
         }
+    }
+    fn capture(world: Rect32, canvas: egui::Rect, zoom: f32, pan: egui::Vec2) -> Self {
+        Self::plan(
+            zoom,
+            (pan / world_to_screen_scale(world, canvas, zoom)).into(),
+        )
     }
 
     fn pan(self, world: Rect32, canvas: egui::Rect) -> egui::Vec2 {
-        egui::Vec2::from(self.world_offset) * world_to_screen_scale(world, canvas, self.zoom)
+        egui::Vec2::from(self.camera.world_offset)
+            * world_to_screen_scale(world, canvas, self.camera.zoom)
     }
 }
 
@@ -151,7 +192,25 @@ struct Bookmark {
     name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     note: String,
-    camera: CameraView,
+    #[serde(flatten)]
+    view: CameraView,
+}
+
+impl Bookmark {
+    fn valid(&self) -> bool {
+        let view = &self.view;
+        !self.name.trim().is_empty()
+            && self.name.chars().count() <= BOOKMARK_NAME_LIMIT
+            && self.note.chars().count() <= BOOKMARK_NOTE_LIMIT
+            && (0.001..=50_000.0).contains(&view.camera.zoom)
+            && view
+                .camera
+                .world_offset
+                .iter()
+                .all(|x| x.abs() <= u32::MAX as f32)
+            && view.camera_3d.is_none_or(BookmarkCamera3d::valid)
+            && (view.view_mode != Some(ViewMode::ThreeD) || view.camera_3d.is_some())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -165,6 +224,9 @@ enum HistoryAction {
 
 #[derive(Default)]
 pub(in crate::app) struct Navigation {
+    path: Option<PathBuf>,
+    design: String,
+    observed: Option<(CameraView, f64)>,
     history: Vec<CameraView>,
     cursor: usize,
     last_wheel_at: Option<f64>,
@@ -184,6 +246,62 @@ pub(in crate::app) struct Navigation {
 }
 
 impl Navigation {
+    fn design_key(db: &ChipViewDb) -> String {
+        let m = db.snapshot().manifest();
+        m.design_name
+            .clone()
+            .filter(|s| !s.is_empty())
+            .map(|name| format!("design/{name}"))
+            .unwrap_or_else(|| {
+                let path = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+                format!("manifest/{}", path.display())
+            })
+    }
+
+    pub(super) fn load(dir: Option<&Path>, db: &ChipViewDb) -> Self {
+        let mut nav = Self {
+            path: dir.map(|d| d.join("bookmarks.json")),
+            ..Default::default()
+        };
+        nav.switch_design(db);
+        nav
+    }
+
+    pub(super) fn switch_design(&mut self, db: &ChipViewDb) {
+        let design = Self::design_key(db);
+        if self.design == design {
+            return;
+        }
+        *self = Self {
+            path: self.path.take(),
+            design,
+            ..Default::default()
+        };
+        if let Some(bookmarks) = self
+            .path
+            .as_deref()
+            .and_then(|p| preferences::read::<Vec<Bookmark>>(p).ok())
+            .and_then(|mut m| m.remove(&self.design))
+        {
+            if bookmarks.len() <= BOOKMARK_LIMIT && bookmarks.iter().all(Bookmark::valid) {
+                self.bookmarks = bookmarks;
+                self.bookmark_number = self.bookmarks.len();
+            }
+        }
+    }
+
+    fn persist(&self) -> Result<(), String> {
+        if let Some(p) = &self.path {
+            preferences::update(
+                p,
+                &self.design,
+                (!self.bookmarks.is_empty()).then_some(&self.bookmarks),
+            )
+            .map_err(|e| format!("Could not save bookmarks: {e}"))?;
+        }
+        Ok(())
+    }
+
     fn bookmarks_menu(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.add(
@@ -210,6 +328,7 @@ impl Navigation {
                 .desired_width(180.0),
         );
         let mut remove = None;
+        let mut edited = false;
         egui::ScrollArea::vertical()
             .max_height(180.0)
             .show(ui, |ui| {
@@ -228,19 +347,25 @@ impl Navigation {
                                 ui.memory_mut(|memory| memory.close_popup());
                             }
                         });
-                        ui.add(
-                            egui::TextEdit::singleline(&mut bookmark.note)
-                                .hint_text("Optional note")
-                                .char_limit(BOOKMARK_NOTE_LIMIT)
-                                .desired_width(180.0),
-                        );
+                        edited |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut bookmark.note)
+                                    .hint_text("Optional note")
+                                    .char_limit(BOOKMARK_NOTE_LIMIT)
+                                    .desired_width(180.0),
+                            )
+                            .changed();
                     });
                 }
             });
         if let Some(index) = remove {
             self.bookmarks.remove(index);
+            edited = true;
         }
 
+        if edited {
+            self.bookmark_status = self.persist().err();
+        }
         ui.separator();
         ui.horizontal(|ui| {
             if ui.small_button("Copy JSON").clicked() {
@@ -290,9 +415,12 @@ impl Navigation {
 
     fn record(&mut self, view: CameraView) {
         if self.history.get(self.cursor).is_some_and(|previous| {
-            (previous.zoom / view.zoom - 1.0).abs() < 1e-5
-                && (egui::Vec2::from(previous.world_offset) - egui::Vec2::from(view.world_offset))
-                    .length()
+            previous.camera_3d == view.camera_3d
+                && previous.view_mode == view.view_mode
+                && (previous.camera.zoom / view.camera.zoom - 1.0).abs() < 1e-5
+                && (egui::Vec2::from(previous.camera.world_offset)
+                    - egui::Vec2::from(view.camera.world_offset))
+                .length()
                     < 0.01
         }) {
             return;
@@ -317,7 +445,12 @@ impl Navigation {
             entered.trim().to_owned()
         };
         let note = std::mem::take(&mut self.bookmark_note);
-        self.bookmarks.push(Bookmark { name, note, camera });
+        self.bookmarks.push(Bookmark {
+            name,
+            note,
+            view: camera,
+        });
+        self.bookmark_status = self.persist().err();
     }
 
     fn export_bookmarks_json(&self) -> serde_json::Result<String> {
@@ -333,17 +466,7 @@ impl Navigation {
         if imported.len() > BOOKMARK_LIMIT {
             return Err(format!("Import up to {BOOKMARK_LIMIT} bookmarks at a time"));
         }
-        if imported.iter().any(|bookmark| {
-            bookmark.name.trim().is_empty()
-                || bookmark.name.chars().count() > BOOKMARK_NAME_LIMIT
-                || bookmark.note.chars().count() > BOOKMARK_NOTE_LIMIT
-                || !(0.001..=50_000.0).contains(&bookmark.camera.zoom)
-                || bookmark
-                    .camera
-                    .world_offset
-                    .iter()
-                    .any(|offset| !offset.is_finite() || offset.abs() > i64::from(u32::MAX) as f32)
-        }) {
+        if !imported.iter().all(Bookmark::valid) {
             return Err("Bookmark name, note, or camera is out of range".into());
         }
         let mut unique = Vec::new();
@@ -359,6 +482,7 @@ impl Navigation {
             ));
         }
         self.bookmarks.extend(unique);
+        self.persist()?;
         Ok(count)
     }
 
@@ -374,7 +498,11 @@ impl Navigation {
                 self.history.get(self.cursor).copied()
             }
             HistoryAction::Bookmark(index) => {
-                let camera = self.bookmarks.get(index)?.camera;
+                let bookmark = self.bookmarks.get(index)?;
+                let camera = CameraView {
+                    view_mode: Some(bookmark.view.view_mode.unwrap_or(ViewMode::TwoD)),
+                    ..bookmark.view
+                };
                 self.record(camera);
                 Some(camera)
             }
@@ -383,10 +511,7 @@ impl Navigation {
                 None
             }
             HistoryAction::Fit => {
-                let camera = CameraView {
-                    zoom: 1.0,
-                    world_offset: [0.0; 2],
-                };
+                let camera = CameraView::plan(1.0, [0.0; 2]);
                 self.record(camera);
                 Some(camera)
             }
@@ -397,8 +522,7 @@ impl Navigation {
 
 impl LoadedViewer {
     pub(in crate::app) fn navigation_toolbar(&mut self, ui: &mut egui::Ui) {
-        let in_2d = self.view_mode == ViewMode::TwoD;
-        ui.add_enabled_ui(in_2d, |ui| {
+        ui.scope(|ui| {
             let nav = &mut self.navigation;
             if ui
                 .add_enabled(nav.cursor > 0, egui::Button::new("‹"))
@@ -422,28 +546,21 @@ impl LoadedViewer {
         {
             self.open_go_to();
         }
-        ui.add_enabled_ui(in_2d, |ui| {
+        ui.scope(|ui| {
             let nav = &mut self.navigation;
             let bookmarks = ui.button("Bookmarks").on_hover_text("Bookmarks (B)");
             let popup = egui::Id::new("chip-viewer-viewport-bookmarks");
-            if in_2d {
-                if bookmarks.clicked() || nav.go_to.is_none() && plain_shortcut(ui, egui::Key::B) {
-                    ui.memory_mut(|memory| memory.toggle_popup(popup));
-                }
-                egui::popup::popup_below_widget(
-                    ui,
-                    popup,
-                    &bookmarks,
-                    egui::popup::PopupCloseBehavior::CloseOnClickOutside,
-                    |ui| nav.bookmarks_menu(ui),
-                );
-            } else {
-                ui.memory_mut(|memory| {
-                    if memory.is_popup_open(popup) {
-                        memory.close_popup();
-                    }
-                });
+
+            if bookmarks.clicked() || nav.go_to.is_none() && plain_shortcut(ui, egui::Key::B) {
+                ui.memory_mut(|memory| memory.toggle_popup(popup));
             }
+            egui::popup::popup_below_widget(
+                ui,
+                popup,
+                &bookmarks,
+                egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+                |ui| nav.bookmarks_menu(ui),
+            );
         });
         if let Some((message, until)) = &self.navigation.coordinate_toast {
             let now = ui.input(|input| input.time);
@@ -605,13 +722,51 @@ impl LoadedViewer {
     }
 
     fn camera_view(&self, world: Rect32, canvas: egui::Rect) -> CameraView {
-        CameraView::capture(world, canvas, self.zoom, self.pan)
+        let mut view = CameraView::capture(world, canvas, self.zoom, self.pan);
+        view.view_mode = Some(self.view_mode);
+        if self.view_mode == ViewMode::ThreeD {
+            let c = self.camera_ctrl_3d.target;
+            view.camera_3d = Some(BookmarkCamera3d {
+                yaw: c.yaw,
+                pitch: c.pitch,
+                distance: c.distance,
+                target: [c.target.x, c.target.y, c.target.z],
+                z_scale: c.z_scale,
+                fov_y: c.fov_y,
+            });
+        }
+        view
     }
 
     pub(super) fn navigation_frame(&mut self, ui: &egui::Ui, world: Rect32, canvas: egui::Rect) {
+        if self.view_mode == ViewMode::ThreeD && !self.view3d_fitted {
+            self.ensure_3d_view(world, canvas);
+        }
         let current = self.camera_view(world, canvas);
         if self.navigation.history.is_empty() {
             self.navigation.record(current);
+        }
+        let now = ui.input(|i| i.time);
+        if self.view_mode == ViewMode::ThreeD && self.view3d_fitted {
+            if self
+                .navigation
+                .observed
+                .is_none_or(|(last, _)| last != current)
+            {
+                self.navigation.observed = Some((current, now));
+                ui.ctx().request_repaint_after(Duration::from_millis(200));
+            } else if self
+                .navigation
+                .observed
+                .is_some_and(|(_, since)| now - since >= WHEEL_COMMIT_SECONDS)
+            {
+                self.navigation.record(current);
+            }
+        } else if self.view_mode == ViewMode::TwoD {
+            if let Some((orbit, _)) = self.navigation.observed.take() {
+                self.navigation.record(orbit);
+                self.navigation.record(current);
+            }
         }
         let mut action = self.navigation.action.take();
         for (key, alias, item) in [
@@ -637,15 +792,48 @@ impl LoadedViewer {
                 action = Some(item);
             }
         }
+        if current.view_mode == Some(ViewMode::ThreeD)
+            && matches!(
+                action,
+                Some(HistoryAction::Back | HistoryAction::Bookmark(_))
+            )
+        {
+            self.navigation.record(current);
+        }
         if let Some(target) = action.and_then(|action| self.navigation.recall(action, current)) {
             self.pending_focus = None;
             self.pan_drag.reset();
-            self.animate_camera(ui.ctx(), target.zoom, target.pan(world, canvas));
+            self.navigation.observed = None;
+            if let Some(c) = target
+                .camera_3d
+                .filter(|_| target.view_mode == Some(ViewMode::ThreeD) && self.is_gpu_active())
+            {
+                self.switch_to_3d_mode();
+                self.camera_ctrl_3d.target = crate::camera3d::OrbitCamera {
+                    yaw: c.yaw,
+                    pitch: c.pitch,
+                    distance: c.distance,
+                    target: crate::camera3d::Vec3::new(c.target[0], c.target[1], c.target[2]),
+                    z_scale: c.z_scale,
+                    fov_y: c.fov_y,
+                };
+                self.camera_ctrl_3d.snap_to_target();
+                self.view3d_fitted = true;
+                self.zoom = target.camera.zoom;
+                self.pan = target.pan(world, canvas);
+            } else {
+                self.switch_to_2d_mode();
+                self.animate_camera(ui.ctx(), target.camera.zoom, target.pan(world, canvas));
+            }
         }
     }
 
     pub(super) fn queue_fit_view(&mut self) {
-        self.navigation.action = Some(HistoryAction::Fit);
+        if self.view_mode == ViewMode::ThreeD {
+            self.view3d_fitted = false;
+        } else {
+            self.navigation.action = Some(HistoryAction::Fit);
+        }
     }
 
     pub(super) fn record_focus_target(
@@ -873,10 +1061,7 @@ mod tests {
             bookmark_note: "Check VDD pins".into(),
             ..Default::default()
         };
-        source.save_bookmark(CameraView {
-            zoom: 2.0,
-            world_offset: [-1.0, 1.0],
-        });
+        source.save_bookmark(CameraView::plan(2.0, [-1.0, 1.0]));
         let json = source.export_bookmarks_json().unwrap();
         let mut target = Navigation::default();
         let legacy = r#"[{"name":"Start","camera":{"zoom":1.0,"world_offset":[0.0,0.0]}}]"#;
@@ -890,10 +1075,7 @@ mod tests {
     #[test]
     fn bookmark_import_rejects_invalid_or_oversized_data_atomically() {
         let mut nav = Navigation::default();
-        let camera = CameraView {
-            zoom: 1.0,
-            world_offset: [0.0; 2],
-        };
+        let camera = CameraView::plan(1.0, [0.0; 2]);
         for _ in 0..BOOKMARK_LIMIT {
             nav.save_bookmark(camera);
         }
@@ -978,10 +1160,7 @@ mod tests {
     #[test]
     fn history_branches_and_bookmarks_recall_within_bounded_history() {
         let mut nav = Navigation::default();
-        let view = |x| CameraView {
-            zoom: 1.0,
-            world_offset: [x, 0.0],
-        };
+        let view = |x| CameraView::plan(1.0, [x, 0.0]);
         nav.record(view(0.0));
         nav.recall(HistoryAction::SaveBookmark, view(0.0));
         assert_eq!(nav.bookmarks[0].name, "View 1");
@@ -1049,4 +1228,54 @@ mod tests {
         drop(viewer);
         fs::remove_dir_all(directory).unwrap();
     }
+}
+
+#[test]
+fn orbit_bookmark_restores_camera_history_and_design_scoped_preferences() {
+    let (dir, mut viewer) = super::render_tests::stacked_rect_viewer();
+    let (other_dir, other) = super::render_tests::stacked_rect_viewer();
+    let config = Some(dir.as_path());
+    viewer.navigation = Navigation::load(config, &viewer.db);
+    viewer.gpu_canvas = Some(crate::canvas_gpu::GpuCanvasState {
+        enabled: true,
+        failed: false,
+        target_format: wgpu::TextureFormat::Bgra8Unorm,
+    });
+    let world = viewer.stats.bbox.unwrap();
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 300.));
+    let plan = viewer.camera_view(world, canvas);
+    viewer.switch_to_3d_mode();
+    viewer.ensure_3d_view(world, canvas);
+    viewer.camera_ctrl_3d.target.yaw = 1.2;
+    viewer.camera_ctrl_3d.target.target.x = 987.;
+    let orbit = viewer.camera_view(world, canvas);
+    viewer.navigation.save_bookmark(orbit);
+    let json = viewer.navigation.export_bookmarks_json().unwrap();
+    assert!(json.contains("camera_3d"));
+    viewer.navigation.switch_design(&other.db);
+    assert!(viewer.navigation.bookmarks.is_empty());
+    viewer.navigation.save_bookmark(plan);
+    viewer.navigation = Navigation::load(config, &viewer.db);
+    assert_eq!(viewer.navigation.bookmarks.len(), 1);
+    assert_eq!(viewer.navigation.bookmarks[0].view, orbit);
+    viewer.switch_to_2d_mode();
+    viewer.navigation.record(plan);
+    let ctx = egui::Context::default();
+    for (action, expected) in [
+        (HistoryAction::Bookmark(0), orbit),
+        (HistoryAction::Back, plan),
+        (HistoryAction::Forward, orbit),
+    ] {
+        viewer.navigation.action = Some(action);
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| viewer.navigation_frame(ui, world, canvas));
+        });
+        assert_eq!(viewer.camera_view(world, canvas), expected);
+    }
+    fs::write(dir.join("bookmarks.json"), b"{bad").unwrap();
+    assert!(Navigation::load(config, &viewer.db).bookmarks.is_empty());
+    drop((viewer, other));
+    fs::remove_dir_all(dir).unwrap();
+    fs::remove_dir_all(other_dir).unwrap();
 }

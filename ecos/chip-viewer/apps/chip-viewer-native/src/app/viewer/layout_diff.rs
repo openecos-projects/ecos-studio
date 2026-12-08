@@ -29,11 +29,46 @@ struct FilterKey {
     hide_removed: bool,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct QueryKey {
     viewport: Rect32,
     filter: FilterKey,
 }
+
+fn padded(view: Rect32) -> Rect32 {
+    fn axis(lo: i32, hi: i32) -> (i32, i32) {
+        let (lo, hi) = (i64::from(lo), i64::from(hi));
+        let grid = ((hi - lo) / 8).max(1);
+        let clamp = |x: i64| x.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+        (
+            clamp((lo.div_euclid(grid) - 1) * grid),
+            clamp((hi.div_euclid(grid) + 2) * grid),
+        )
+    }
+    let (lx, hx) = axis(view.lx, view.hx);
+    let (ly, hy) = axis(view.ly, view.hy);
+    Rect32 { lx, hx, ly, hy }
+}
+
+impl QueryKey {
+    fn covers(&self, viewport: Rect32, filter: &FilterKey) -> bool {
+        let r = self.viewport;
+        // Requery after substantial zoom-in. A large, truncated cached query
+        // may have omitted geometry inside the smaller viewport.
+        let comparable = |a: i32, b: i32, c: i32, d: i32| {
+            i64::from(b) - i64::from(a) <= (i64::from(d) - i64::from(c)).max(4) * 2
+        };
+        comparable(r.lx, r.hx, viewport.lx, viewport.hx)
+            && comparable(r.ly, r.hy, viewport.ly, viewport.hy)
+            && &self.filter == filter
+            && r.lx <= viewport.lx
+            && r.ly <= viewport.ly
+            && r.hx >= viewport.hx
+            && r.hy >= viewport.hy
+    }
+}
+
+type DiffJob = Box<dyn FnOnce() + Send>;
 
 pub(super) enum ComparisonUpdate {
     Loading,
@@ -53,6 +88,8 @@ pub(in crate::app) struct LayoutDiff {
     hide_removed: bool,
     dim_unchanged: bool,
     solo: Option<LayerKey>,
+    jobs: Option<mpsc::SyncSender<DiffJob>>,
+    debounce: Option<(QueryKey, Instant)>,
     worker: Option<Receiver<(QueryKey, DiffResult)>>,
     cache: Option<(QueryKey, DiffResult)>,
     jump_filter: Option<FilterKey>,
@@ -243,14 +280,14 @@ impl LayoutDiff {
         ctx: &egui::Context,
     ) -> Option<&DiffResult> {
         let key = QueryKey {
-            viewport,
+            viewport: padded(viewport),
             filter: self.sync_filters(layers, db, snapshot_epoch),
         };
         if let Some(worker) = &self.worker {
             match worker.try_recv() {
                 Ok(result) => {
                     self.worker = None;
-                    if result.0.filter == key.filter {
+                    if result.0.covers(viewport, &key.filter) {
                         self.cache = Some(result);
                     }
                 }
@@ -269,11 +306,44 @@ impl LayoutDiff {
         if self
             .cache
             .as_ref()
-            .is_some_and(|(cached, _)| cached == &key)
+            .is_some_and(|(cached, _)| cached.covers(viewport, &key.filter))
         {
             return self.cache.as_ref().map(|(_, result)| result);
         }
         if self.worker.is_none() {
+            let now = Instant::now();
+            if self
+                .debounce
+                .as_ref()
+                .is_none_or(|(pending, _)| !pending.covers(viewport, &key.filter))
+            {
+                self.debounce = Some((key.clone(), now));
+            }
+            let delay = Duration::from_millis(35);
+            if let Some((_, since)) = &self.debounce {
+                if let Some(remaining) = delay.checked_sub(since.elapsed()) {
+                    ctx.request_repaint_after(remaining);
+                    return self.sidebar_result(&key.filter);
+                }
+            }
+            self.debounce = None;
+            if self.jobs.is_none() {
+                let (jobs, rx) = mpsc::sync_channel::<DiffJob>(1);
+                match thread::Builder::new()
+                    .name("chip-viewer-diff".into())
+                    .spawn(move || {
+                        while let Ok(job) = rx.recv() {
+                            job();
+                        }
+                    }) {
+                    Ok(_) => self.jobs = Some(jobs),
+                    Err(err) => {
+                        self.error = Some(err.to_string());
+                        self.enabled = false;
+                        return None;
+                    }
+                }
+            }
             let current_layers = query_layers(
                 db,
                 layers
@@ -290,27 +360,27 @@ impl LayoutDiff {
             let baseline = Arc::clone(&baseline.db);
             let ctx = ctx.clone();
             let (sender, receiver) = mpsc::channel();
-            match thread::Builder::new()
-                .name("chip-viewer-diff".into())
-                .spawn(move || {
-                    let result = geometry::compare(
-                        &current,
-                        &baseline,
-                        &current_layers,
-                        &baseline_layers,
-                        key.viewport,
-                    );
-                    let _ = sender.send((key, result));
-                    ctx.request_repaint();
-                }) {
-                Ok(_) => self.worker = Some(receiver),
-                Err(err) => {
-                    self.enabled = false;
-                    self.error = Some(format!("Could not start comparison: {err}"));
-                }
+            let job_key = key.clone();
+            let job = Box::new(move || {
+                let key = job_key;
+                let result = geometry::compare(
+                    &current,
+                    &baseline,
+                    &current_layers,
+                    &baseline_layers,
+                    key.viewport,
+                );
+                let _ = sender.send((key, result));
+                ctx.request_repaint();
+            });
+            if self.jobs.as_ref()?.send(job).is_ok() {
+                self.worker = Some(receiver);
+            } else {
+                self.enabled = false;
+                self.error = Some("Comparison worker stopped".into());
             }
         }
-        None
+        self.sidebar_result(&key.filter)
     }
 }
 

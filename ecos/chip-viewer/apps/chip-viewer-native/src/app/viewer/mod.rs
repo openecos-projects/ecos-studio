@@ -7,6 +7,7 @@ use docks::dock_heading;
 pub(super) use objects::ObjectSolo;
 pub(super) use step_switcher::StepCatalog;
 mod command_bar;
+mod gpu_highlights;
 pub(super) mod layout_diff;
 mod macro_edits;
 pub(super) mod macro_history;
@@ -14,6 +15,7 @@ pub(super) mod macro_review;
 mod match_browser;
 mod navigation;
 mod net_selection;
+mod preferences;
 mod rulers;
 mod screenshot;
 mod slice_picking;
@@ -134,6 +136,8 @@ impl LoadedViewer {
             Arc::clone(&drawing_category_counts),
             Arc::clone(&unrouted_net_guides),
         );
+        let config = preferences::directory();
+        let navigation = Navigation::load(config.as_deref(), &db);
         Self {
             step_catalog,
             keep_camera_on_step_switch: true,
@@ -233,9 +237,9 @@ impl LoadedViewer {
             pan_drag: PanDragState::default(),
             wheel_camera: wheel_camera::WheelCamera::default(),
             ruler_tool: RulerTool::default(),
-            navigation: Navigation::default(),
+            navigation,
             screenshot: Screenshot::default(),
-            layer_panel: LayerPanel::default(),
+            layer_panel: LayerPanel::load(config.as_deref()),
             match_browser: MatchBrowser::default(),
             violations: ViolationBrowsers::default(),
             net_selection: NetSelection::default(),
@@ -838,6 +842,7 @@ impl LoadedViewer {
 
     fn selection_panel(&mut self, ui: &mut egui::Ui) {
         section_heading(ui, "SELECTION");
+        self.active_trace(ui);
         let Some(shape_id) = self.selected else {
             info_panel_label(ui, "No shape selected");
             return;
@@ -864,6 +869,20 @@ impl LoadedViewer {
         }
         for line in edit_capability_lines(shape, owner, self.edit_enabled) {
             info_panel_label(ui, line);
+        }
+        if let Some(net) = owner_name.filter(|_| {
+            owner.is_some_and(|o| {
+                matches!(
+                    OwnerType::from_raw(o.owner_type),
+                    Some(
+                        OwnerType::NetWireSegment | OwnerType::SpecialWireSegment | OwnerType::Via
+                    )
+                )
+            })
+        }) {
+            let nets = BTreeSet::from([net.to_owned()]);
+            self.selection_net_controls(ui, nets);
+            return;
         }
         let endpoints = selection_connectivity_endpoints(&self.db, owner, owner_name);
         for line in selection_connectivity_lines(&endpoints) {
@@ -981,7 +1000,8 @@ impl LoadedViewer {
                 false,
                 [0; 4],
             )
-        };
+        }
+        .with_dim_factor(1.0);
 
         let target_format = self
             .gpu_canvas
@@ -1065,7 +1085,7 @@ impl LoadedViewer {
             .map(|staging| staging.expanded_world(world))
             .unwrap_or(world);
 
-        if self.view_mode == ViewMode::TwoD && canvas.is_positive() {
+        if canvas.is_positive() {
             self.navigation_frame(ui, world, canvas);
         }
         let camera_before_keys = (self.zoom, self.pan);
@@ -1356,7 +1376,11 @@ impl LoadedViewer {
                     })
             })
         };
-        let overlay_shape_ids = overlay_shape_ids(self.selected, &self.highlighted);
+        let overlay_shape_ids = if self.is_gpu_active() {
+            self.selected.into_iter().collect()
+        } else {
+            overlay_shape_ids(self.selected, &self.highlighted)
+        };
         self.label_collector.clear();
 
         let mut overview_visible = use_view_tiles;
@@ -1480,8 +1504,11 @@ impl LoadedViewer {
                         && key.layer_visibility_hash == gpu_layers.overflow_hash
                 });
 
-                cached_gpu_labels = gpu_label_key
-                    .and_then(|key| self.gpu_labels.as_ref()?.lookup(key, &self.highlighted));
+                cached_gpu_labels = gpu_label_key.and_then(|key| {
+                    self.gpu_labels
+                        .as_ref()?
+                        .lookup(key, self.net_selection.generation)
+                });
                 let uniform = self.gpu_canvas_uniform(
                     world,
                     canvas,
@@ -1618,6 +1645,7 @@ impl LoadedViewer {
                         .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
 
                     let callback = crate::canvas_gpu::CanvasGpuCallback {
+                        highlight_pass: false,
                         tile_bbox: Some(tile_bbox),
                         uniform,
                         instances: std::sync::Arc::clone(&tile_instances.instances),
@@ -1711,6 +1739,9 @@ impl LoadedViewer {
             drawn.saturating_sub(cpu_scene.as_ref().map_or(0, |scene| scene.overlay_drawn));
         if !is_interacting && cached_gpu_labels.is_none() {
             self.queue_selected_pin_label(world, canvas);
+        }
+        if !self.is_gpu_active() && self.highlight_dim_factor() < 1.0 {
+            painter.rect_filled(canvas, 0.0, egui::Color32::from_black_alpha(199));
         }
         self.paint_diff_dimming(&painter, canvas);
         // The heatmap is an overlay: paint it after the geometry (and after
@@ -1811,7 +1842,7 @@ impl LoadedViewer {
                 if let Some(key) = gpu_label_key.filter(|_| !gpu_scene_pending) {
                     self.gpu_labels = Some(GpuLabelResult {
                         key,
-                        highlighted: self.highlighted.clone(),
+                        generation: self.net_selection.generation,
                         labels: labels.clone(),
                     });
                 }
@@ -1946,6 +1977,7 @@ impl LoadedViewer {
             }
         }
 
+        self.paint_gpu_highlights(&painter, canvas, world);
         for shape_id in &overlay_shape_ids {
             let Some(shape) = self.db.find_shape(*shape_id) else {
                 continue;
@@ -2062,7 +2094,11 @@ impl LoadedViewer {
             canvas_status_line_into(
                 &mut self.status_line_buffer,
                 drawn,
-                overlay_shape_ids.len(),
+                self.highlighted.len()
+                    + usize::from(
+                        self.selected
+                            .is_some_and(|id| !self.highlighted.contains(&id)),
+                    ),
                 overview_visible,
                 view_lod,
                 self.zoom,
@@ -2462,14 +2498,14 @@ impl LoadedViewer {
         let current_camera = self.camera_ctrl_3d.current;
 
         if let Some(focus) = self.pending_focus.take() {
-            let span = ((focus.bbox.hx - focus.bbox.lx).max(focus.bbox.hy - focus.bbox.ly) as f32)
-                .max(1.0);
-            self.camera_ctrl_3d.focus_xy(
-                (focus.bbox.lx + focus.bbox.hx) as f32 * 0.5,
-                (focus.bbox.ly + focus.bbox.hy) as f32 * 0.5,
-                span,
-                self.layer_stack.height(),
-            );
+            let r = focus.bbox;
+            let aspect = (canvas.width() / canvas.height().max(1.0)).clamp(0.01, 1.0);
+            let span = (f64::from(r.hx) - f64::from(r.lx)).hypot(f64::from(r.hy) - f64::from(r.ly))
+                as f32
+                / aspect;
+            let [cx, cy] = world_center_dbu(r);
+            self.camera_ctrl_3d
+                .focus_xy(cx as f32, cy as f32, span, self.layer_stack.height());
             self.selected = focus.select_shape_id;
             self.pan_drag.reset();
         }
@@ -2876,7 +2912,7 @@ impl LoadedViewer {
                     || self.selected_map_bbox.is_some()
                 {
                     self.selected = None;
-                    self.net_selection.highlighted.clear();
+                    self.net_selection.clear_highlight();
                     self.cancel_search();
                     self.highlighted.clear();
                     self.clock_tree_overlay.clear();
@@ -4622,6 +4658,7 @@ impl LoadedViewer {
         }
         self.clock_drivers = db_clock_drivers(&db);
         self.step_catalog = step_catalog;
+        self.navigation.switch_design(&db);
         self.db = db;
         self.snapshot_epoch += 1;
         self.invalidate_diff_snapshot();
@@ -4720,6 +4757,11 @@ impl LoadedViewer {
     }
 
     pub(super) fn rebuild_highlights(&mut self) {
+        // Callback resources can outlive an open design.
+        static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.net_selection.generation =
+            NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.net_selection.instances = None;
         self.highlighted = self
             .search_highlighted
             .iter()

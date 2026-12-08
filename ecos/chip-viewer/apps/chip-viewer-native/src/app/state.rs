@@ -133,11 +133,7 @@ fn start_drawing_category_data(
 ) {
     thread::spawn(move || {
         let prepared_guides = guides.get_or_init(|| db.unrouted_net_guides().to_vec());
-        let _ = counts.set(drawing_category_counts(
-            &db,
-            prepared_guides,
-            special_paths,
-        ));
+        let _ = counts.set(drawing_category_counts(&db, prepared_guides, special_paths));
     });
 }
 
@@ -339,17 +335,13 @@ struct GpuLabelKey {
 
 struct GpuLabelResult {
     key: GpuLabelKey,
-    highlighted: BTreeSet<ShapeId>,
+    generation: u64,
     labels: Arc<ResolvedLabels>,
 }
 
 impl GpuLabelResult {
-    fn lookup(
-        &self,
-        key: GpuLabelKey,
-        highlighted: &BTreeSet<ShapeId>,
-    ) -> Option<Arc<ResolvedLabels>> {
-        (self.key == key && &self.highlighted == highlighted).then(|| self.labels.clone())
+    fn lookup(&self, key: GpuLabelKey, generation: u64) -> Option<Arc<ResolvedLabels>> {
+        (self.key == key && self.generation == generation).then(|| self.labels.clone())
     }
 }
 
@@ -742,7 +734,7 @@ enum CoordinateUnit {
     Micron,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 enum ViewMode {
     TwoD,
     ThreeD,
@@ -1237,7 +1229,9 @@ impl OwnerCategoryCache {
             Some(&self.clock_drivers),
             &self.special_paths,
         );
-        if self.categories.len() >= 200_000 { self.categories.clear(); }
+        if self.categories.len() >= 200_000 {
+            self.categories.clear();
+        }
         self.categories.insert(key, cat);
         cat
     }
