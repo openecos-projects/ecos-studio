@@ -9,6 +9,10 @@ import {
   type WorkspaceStaInsights,
   type WorkspaceStaTimingIssue,
 } from '@ecos-studio/shared'
+import {
+  readIndexedStepJson,
+  type WorkspaceArtifactReader,
+} from './backendWorkspaceArtifact'
 import type { ProjectEngineeringSnapshotReadResult } from './projectManagementReadService'
 
 const TREND_METRIC_IDS = new Set([
@@ -161,18 +165,65 @@ function timingIssues(
   }
 }
 
-function missingTimingCorners(
-  _snapshot: Extract<ProjectEngineeringSnapshotReadResult, { ok: true }>,
-): string[] {
-  // The bounded preview does not project missing-corner bookkeeping.
-  return []
+/** The timing preview omits coverage, including corners with no timing paths. */
+export async function missingTimingCorners(
+  snapshot: ProjectEngineeringSnapshotReadResult | null,
+  workspaceRoot: string,
+  reader: WorkspaceArtifactReader | undefined,
+): Promise<string[]> {
+  if (!snapshot?.ok) return []
+  const flow = snapshot.sections.flow
+  const steps =
+    flow.status === 'ready' || flow.status === 'partial' ? record(flow.data)?.steps : null
+  if (
+    !Array.isArray(steps) ||
+    !steps.some((value) => {
+      const step = record(value)
+      return (
+        stringValue(step, 'name').toLowerCase() === 'sta' &&
+        stringValue(step, 'state').toLowerCase() === 'success'
+      )
+    })
+  )
+    return []
+  const timing = await readIndexedStepJson(
+    snapshot,
+    workspaceRoot,
+    'STA',
+    'sta_timing_issues',
+    reader,
+  )
+  return timing?.schema_version === 1 && Array.isArray(timing.missing_corners)
+    ? [
+        ...new Set(
+          timing.missing_corners.filter(
+            (corner): corner is string => typeof corner === 'string' && !!corner.trim(),
+          ),
+        ),
+      ]
+    : []
 }
 
-function congestionStatistics(
-  _snapshot: Extract<ProjectEngineeringSnapshotReadResult, { ok: true }>,
-): WorkspaceCongestionStatistic[] {
-  // Congestion map statistics are not part of the bounded v6 projections.
-  return []
+function congestionStatistics(qor: WorkspaceQorSummary): WorkspaceCongestionStatistic[] {
+  const rows: WorkspaceCongestionStatistic[] = []
+  for (const [mapKind, maxId, totalId] of [
+    ['egr', 'place_congestion_egr_overflow_max', 'place_congestion_egr_overflow_total'],
+    ['rudy', 'place_rudy_utilization_max', ''],
+    ['lut_rudy', 'place_lutrudy_utilization_max', ''],
+  ] as const) {
+    const max = metricValue(qor, 'Place', maxId)
+    const total = totalId ? metricValue(qor, 'Place', totalId) : null
+    if (max !== null || total !== null)
+      rows.push({
+        stepId: 'Place',
+        mapKind,
+        direction: 'union',
+        max,
+        total,
+        hotspotCount: null,
+      })
+  }
+  return rows
 }
 
 function staInsights(
@@ -261,6 +312,7 @@ export function flowInsightsSection(
   snapshot: ProjectEngineeringSnapshotReadResult | null,
   flow: ReadSection<WorkspaceFlowSummary>,
   qor: ReadSection<WorkspaceQorSummary>,
+  missingCorners: string[],
 ): ReadSection<WorkspaceFlowInsightsSummary> {
   if (
     !snapshot?.ok ||
@@ -339,12 +391,12 @@ export function flowInsightsSection(
           ]),
         }
       }),
-      congestion: congestionStatistics(snapshot),
+      congestion: congestionStatistics(qor.data),
       drc: {
         totalCount: metricValue(qor.data, 'DRC', 'drc_count'),
         ...drc,
       },
-      sta: staInsights(qor.data, timing, missingTimingCorners(snapshot)),
+      sta: staInsights(qor.data, timing, missingCorners),
     },
     issues: [],
   }

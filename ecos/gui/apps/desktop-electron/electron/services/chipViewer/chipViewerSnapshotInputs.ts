@@ -306,6 +306,22 @@ export class ChipViewerSnapshotResolver {
       this.options.realPath,
       'Step feature directory',
     )
+    let selectedMapRoot: string | undefined
+    if (await hasStepMapData(mapRootPath)) selectedMapRoot = mapRootPath
+    else {
+      for (const directory of [
+        join(outputDirectory, 'geometry', 'ir'),
+        join(workspaceStepDirectory, 'report'),
+      ]) {
+        const path = join(directory, 'ir_drop.json')
+        await assertContainedPath(projectPath, path, this.options.realPath, 'IR drop map')
+        const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+        if (entries.some((entry) => entry.name === 'ir_drop.json' && entry.isFile())) {
+          selectedMapRoot = directory
+          break
+        }
+      }
+    }
     const isAntennaStep = isAntennaWorkspaceStep(step, stepLabel, workspaceStepDirectory)
     const antennaDataPath = isAntennaStep
       ? ([
@@ -363,7 +379,7 @@ export class ChipViewerSnapshotResolver {
       gdsPath: gdsPath ?? '',
       imagePath: imagePath ?? '',
       manifestPath: manifestPath!,
-      mapRootPath: (await hasStepMapData(mapRootPath)) ? mapRootPath : undefined,
+      mapRootPath: selectedMapRoot,
       workspaceStepDirectory,
     }
   }

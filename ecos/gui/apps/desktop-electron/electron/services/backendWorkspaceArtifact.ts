@@ -377,7 +377,7 @@ export async function readWorkspaceSubflow(
   return { status: 'available', steps }
 }
 
-async function readIndexedStepJson(
+export async function readIndexedStepJson(
   snapshot: ValidSnapshot,
   workspaceRoot: string,
   stepId: string,
@@ -777,6 +777,8 @@ export async function readWorkspaceArtifact(
       'qor_summary',
       'qor_hotspots',
       'report_text',
+      'power_report',
+      'power_summary',
     ].includes(artifact.kind) ||
     !reader
   ) {
@@ -818,7 +820,7 @@ export async function readWorkspaceArtifact(
     return unavailable('ARTIFACT_INVALID_JSON')
   }
   let text: string | undefined
-  if (artifact.kind === 'report_text') {
+  if (['report_text', 'power_report', 'power_summary'].includes(artifact.kind)) {
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(read.bytes)
     } catch {
@@ -832,7 +834,7 @@ export async function readWorkspaceArtifact(
       kind: artifact.kind,
       mimeType: artifact.name.toLowerCase().endsWith('.png')
         ? 'image/png'
-        : artifact.kind === 'report_text'
+        : artifact.kind === 'report_text' || artifact.kind === 'power_report'
           ? 'text/plain'
           : 'application/json',
       name: artifact.name,

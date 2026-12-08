@@ -13,7 +13,7 @@ export function wizardCanProceed(
   return step === 2 || runnableStepCount > 0
 }
 
-export function workspaceSpecsReady(
+export function workspaceSpecIssue(
   params: Record<string, unknown>,
   options: {
     topModuleReady: boolean
@@ -21,33 +21,32 @@ export function workspaceSpecsReady(
     dieAreaMode: 'width_height' | 'utilization_margin'
     mpcDieAreaError: boolean
   },
-): boolean {
+): MessageKey | null {
+  if (!String(params.design || '').trim()) return 'enterDesignName'
+  if (!options.topModuleReady) return 'selectModule'
+  if (!String(params.clock || '').trim()) return 'enterClockPort'
+  if (!(Number(params.frequency_max) > 0)) return 'positiveFrequency'
+  if (!isCtsMaxFanout(params.max_fanout)) return 'invalidWizardFanout'
   const corners = Number(params.sta_max_parallel_corners ?? 1)
   if (
-    !String(params.design || '').trim() ||
-    !options.topModuleReady ||
-    !String(params.clock || '').trim() ||
-    !(Number(params.frequency_max) > 0) ||
-    !isCtsMaxFanout(params.max_fanout) ||
     !Number.isInteger(corners) ||
     corners < 1 ||
     (options.staParallelCornerLimit !== null && corners > options.staParallelCornerLimit)
   )
-    return false
-
+    return 'invalidParallelCorners'
   const density = Number(params.target_density)
+  if (!(density >= 0.1 && density <= 1)) return 'invalidTargetDensity'
   const overflow = Number(params.target_overflow)
-  if (!(density >= 0.1 && density <= 1 && overflow > 0 && overflow <= 1)) return false
+  if (!(overflow > 0 && overflow <= 1)) return 'invalidTargetOverflow'
   if (options.dieAreaMode === 'width_height') {
-    return (
-      Number(params.die_width) > 0 &&
-      Number(params.die_height) > 0 &&
-      !options.mpcDieAreaError
-    )
+    if (!(Number(params.die_width) > 0 && Number(params.die_height) > 0))
+      return 'positiveDieDimensions'
+    return options.mpcDieAreaError ? 'invalidMpcArea' : null
   }
   const utilization = Number(params.utilization ?? params.utilitization)
+  if (!(utilization > 0 && utilization <= 1)) return 'invalidUtilization'
   const margin = Number(params.margin)
-  return utilization > 0 && utilization <= 1 && Number.isFinite(margin) && margin >= 0
+  return Number.isFinite(margin) && margin >= 0 ? null : 'invalidMargin'
 }
 
 export function buildWizardSummary(

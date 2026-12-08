@@ -49,7 +49,7 @@ import {
   identityFromManifest,
   pathsEqual,
 } from './backendWorkspaceOverviewProjection'
-import { flowInsightsSection } from './backendWorkspaceFlowInsights'
+import { missingTimingCorners, flowInsightsSection } from './backendWorkspaceFlowInsights'
 import { isPathWithinRoot } from './pathScope'
 import { projectWorkspaceResults } from './backendWorkspaceResultProjection'
 import { readWorkspaceFlowFile } from './eccCli/persistedState'
@@ -622,8 +622,19 @@ export class BackendWorkspaceService {
     const flow = flowSection(snapshot, liveFlow ?? undefined)
     const checklist = checklistSection(displaySnapshot, flow)
     const qor = await this.readQor(workspaceRoot, manifest, displaySnapshot)
-    const flowInsights = flowInsightsSection(snapshot, flow, qor.qor)
-    const displayFlowInsights = flowInsightsSection(displaySnapshot, flow, qor.qor)
+    const readService = this.options.projectManagementReadService
+    const missingCorners = await missingTimingCorners(
+      snapshot,
+      workspaceRoot,
+      readService.readVerifiedArtifact?.bind(readService),
+    )
+    const flowInsights = flowInsightsSection(snapshot, flow, qor.qor, missingCorners)
+    const displayFlowInsights = flowInsightsSection(
+      displaySnapshot,
+      flow,
+      qor.qor,
+      missingCorners,
+    )
     const displayArtifacts = artifactSection(
       displaySnapshot,
       resultProjection?.staleArtifactIds,

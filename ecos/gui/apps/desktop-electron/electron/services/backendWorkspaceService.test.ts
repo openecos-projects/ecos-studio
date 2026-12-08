@@ -1026,6 +1026,89 @@ describe('BackendWorkspaceService', () => {
     })
   })
 
+  it('projects reported congestion and missing STA corner names', async () => {
+    const snapshot = engineeringSnapshot()
+    snapshot.flow = { steps: [{ name: 'STA', state: 'Success', tool: 'ecc' }] }
+    snapshot.metrics = [
+      engineeringMetric('place_congestion_egr_overflow_total', 12),
+      engineeringMetric('place_congestion_egr_overflow_max', 3),
+      engineeringMetric('sta_missing_corner_count', 1),
+    ]
+    const artifacts = [
+      {
+        artifactId: 'sta',
+        stepId: 'STA',
+        availability: 'available',
+        kind: 'sta_timing_issues',
+        name: 'sta_timing_issues.json',
+        reference: 'STA_ecc/analysis/sta_timing_issues.json',
+      },
+    ]
+    Object.assign(snapshot, { artifacts })
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        ...persistedReadService(snapshot),
+        readVerifiedArtifact: async () => ({
+          ok: true,
+          bytes: new TextEncoder().encode(
+            JSON.stringify({ schema_version: 1, missing_corners: ['SS'] }),
+          ),
+        }),
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+    const result = await runWithWindowScope(56, () => service.getOverview())
+    expect(result.overview.flowInsights).toMatchObject({
+      status: 'ready',
+      data: {
+        congestion: [
+          { stepId: 'Place', mapKind: 'egr', direction: 'union', max: 3, total: 12 },
+        ],
+        sta: { corners: [{ corner: 'SS', availability: 'missing' }] },
+      },
+    })
+  })
+
+  it.each([
+    ['power_report', 'text/plain', 'Total power 15 mW'],
+    ['power_summary', 'application/json', '{"power_summary":{}}'],
+  ])('returns readable %s content', async (kind, mimeType, text) => {
+    const snapshot = engineeringSnapshot()
+    const artifacts = [
+      {
+        artifactId: 'power',
+        stepId: 'power_analysis',
+        availability: 'available',
+        kind,
+        name: 'power',
+        reference: 'power_analysis_ecc/report/power',
+      },
+    ]
+    Object.assign(snapshot, { artifacts })
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        ...persistedReadService(snapshot),
+        readVerifiedArtifact: async () => ({
+          ok: true,
+          bytes: new TextEncoder().encode(text),
+        }),
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+    const overview = await runWithWindowScope(58, () => service.getOverview())
+    const result = await runWithWindowScope(58, () =>
+      service.getArtifact({
+        artifactId: 'power',
+        workspaceRevision: snapshot.workspaceRevision,
+        workspaceContextId: overview.workspaceContextId,
+      }),
+    )
+    expect(result.artifact).toMatchObject({
+      status: 'ready',
+      data: { kind, mimeType, text },
+    })
+  })
+
   it('projects timing and hotspot preview truncation truth into flow insights', async () => {
     const snapshot = engineeringSnapshot()
     snapshot.workspaceRevision = 8

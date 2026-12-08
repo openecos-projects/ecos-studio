@@ -1,7 +1,7 @@
-.PHONY: help setup check-setup check-platform build demo-gcd demo-soc demo-retrosoc docker-build docker-verify-all install-deps install-apt-deps install-tools
+.PHONY: help setup check-setup check-platform build demo-gcd demo-retrosoc clean install-deps install-apt-deps install-tools
 
 PDK_ROOT ?= ./pdk/icsprout55-pdk
-ECC_CLI ?= ./eda/ecc\#cli
+ECC_CLI ?= ./ecc\#cli
 GCD_WS ?= ./ws/gcd
 SOC_WS ?= ./ws/soc
 RETROSOC_WS ?= ./ws/retrosoc
@@ -14,10 +14,7 @@ help:
 	@echo "  make setup      - Init submodules and setup PDK"
 	@echo "  make build      - Build ECOS Studio bundle"
 	@echo "  make demo-gcd   - Run GCD demo"
-	@echo "  make demo-soc   - Run SoC demo"
 	@echo "  make demo-retrosoc - Run retroSoC demo"
-	@echo "  make docker-build  - Build Docker verification image"
-	@echo "  make docker-verify-all - Run all demos in Docker"
 
 install-apt-deps:
 	@. /etc/os-release && \
@@ -67,8 +64,10 @@ install-deps: install-apt-deps install-tools
 
 setup:
 	@if command -v uv >/dev/null 2>&1 && \
+	    command -v cargo >/dev/null 2>&1 && \
+	    command -v node >/dev/null 2>&1 && \
 	    command -v pnpm >/dev/null 2>&1; then \
-	    echo "uv, pnpm found on PATH -- skipping install-deps"; \
+	    echo "uv, cargo, node, pnpm found on PATH -- skipping install-deps"; \
 	    echo "Note: if build fails, run 'make install-apt-deps' for system libraries"; \
 	    DEPS_SKIPPED=true; \
 	else \
@@ -76,10 +75,23 @@ setup:
 	    DEPS_SKIPPED=false; \
 	fi && \
 	git submodule update --init --recursive && \
+	$(MAKE) setup-pdk && \
 	echo "timestamp=$$(date +%Y-%m-%dT%H:%M:%S%z)" > .setup-done && \
 	echo "deps_skipped=$$DEPS_SKIPPED" >> .setup-done && \
 	echo "uv=$$(command -v uv) ($$(uv --version 2>/dev/null))" >> .setup-done && \
 	echo "pnpm=$$(command -v pnpm) ($$(pnpm --version 2>/dev/null))" >> .setup-done
+
+.PHONY: setup-pdk
+setup-pdk:
+	@(cd pdk/icsprout55-pdk && { \
+		if [ -f release-files.sha256 ]; then \
+			sha256sum --status --check release-files.sha256; \
+		else \
+			for dir in $(foreach vt,H L R,$(foreach view,liberty gds,IP/STD_cell/ics55_LLSC_H7C_V1p10C100/ics55_LLSC_H7C$(vt)/$(view))) IP/IO/ICsprout_55LLULP1233_IO_251013/gds; do \
+				test -n "$$(find "$$dir" -type f -print -quit 2>/dev/null)" || exit 1; \
+			done; \
+		fi; \
+	}) || $(MAKE) -C "$(CURDIR)/pdk/icsprout55-pdk" unzip
 
 check-setup:
 	@if [ ! -f .setup-done ]; then \
@@ -108,12 +120,12 @@ build: check-setup check-platform
 	ln -sf ecos/gui/apps/desktop-electron/release build
 
 clean:
-	rm -rf build ecc/build ecc/dist $(LAYOUT_VIEWER_ROOT)/target
+	rm -rf build ecc/build ecc/dist ecos/chip-viewer/target ecos/gui/apps/desktop-electron/release ecos/gui/apps/desktop-electron/dist
 	@rm -f .setup-done
 
 demo-gcd: check-setup
 	nix run $(ECC_CLI) -- --workspace $(GCD_WS) \
-		--rtl ./eda/ecc/docs/examples/gcd/gcd.v \
+		--rtl ./ecc/docs/examples/gcd/gcd.v \
 		--design gcd --top gcd --clock clk \
 		--pdk-root $(PDK_ROOT)
 

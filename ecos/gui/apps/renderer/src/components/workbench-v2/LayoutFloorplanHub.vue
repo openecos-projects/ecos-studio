@@ -172,6 +172,7 @@ const baseline = computed(
           <tr>
             <th>{{ w('stepCol') }}</th>
             <th>{{ w('metric') }}</th>
+            <th>{{ label('Maximum', '最大值') }}</th>
             <th>{{ w('total') }}</th>
             <th>{{ w('locate') }}</th>
           </tr>
@@ -183,7 +184,8 @@ const baseline = computed(
           >
             <td>{{ row.stepId }}</td>
             <td>{{ row.mapKind }} {{ row.direction }}</td>
-            <td>{{ row.hotspotCount }}</td>
+            <td>{{ row.max ?? '—' }}</td>
+            <td>{{ row.total ?? '—' }}</td>
             <td>
               <button
                 class="wb-button"

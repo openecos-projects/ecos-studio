@@ -49,7 +49,11 @@
               id="frontend-wizard-title"
               class="text-xl font-bold text-(--text-primary)"
             >
-              New Workspace
+              {{
+                initialConfig?.replaceExistingWorkspace
+                  ? 'Reconfigure Workspace'
+                  : 'New Workspace'
+              }}
             </h1>
             <p class="mt-1 text-sm text-(--text-secondary)">
               Frontend verification setup
@@ -1163,7 +1167,15 @@
               >
                 <i v-if="isCreating" class="ri-loader-4-line animate-spin"></i>
                 <i v-else class="ri-rocket-line"></i>
-                {{ isCreating ? 'Creating Workspace...' : 'Create Workspace' }}
+                {{
+                  initialConfig?.replaceExistingWorkspace
+                    ? isCreating
+                      ? 'Saving Changes...'
+                      : 'Save Changes'
+                    : isCreating
+                      ? 'Creating Workspace...'
+                      : 'Create Workspace'
+                }}
               </button>
             </div>
           </div>

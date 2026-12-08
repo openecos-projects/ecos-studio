@@ -17,6 +17,7 @@ const { contextBridgeExposeInMainWorld, ipcRenderer } = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
+  webUtils: { getPathForFile: (file: File) => '/rtl/' + file.name },
   contextBridge: {
     exposeInMainWorld: contextBridgeExposeInMainWorld,
   },
@@ -33,6 +34,7 @@ async function loadDesktopBridge() {
   return contextBridgeExposeInMainWorld.mock.calls
     .filter(([key]) => key === 'ecosDesktop')
     .at(-1)?.[1] as {
+    getPathForFile: NonNullable<DesktopApi['getPathForFile']>
     chipViewer: DesktopApi['chipViewer']
     studioMeta: NonNullable<DesktopApi['studioMeta']>
     studioSources: NonNullable<DesktopApi['studioSources']>
@@ -141,6 +143,11 @@ async function loadDesktopBridge() {
 }
 
 describe('preload desktop bridge contract', () => {
+  it('resolves a dropped file through Electron webUtils', async () => {
+    expect((await loadDesktopBridge()).getPathForFile(new File([], 'top.v'))).toBe(
+      '/rtl/top.v',
+    )
+  })
   it('exposes mirror preferences and forwards an install override', async () => {
     const api = await loadDesktopBridge()
     ipcRenderer.invoke.mockResolvedValue(undefined)

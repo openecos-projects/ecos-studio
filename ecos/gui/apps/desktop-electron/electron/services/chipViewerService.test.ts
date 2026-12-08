@@ -1688,16 +1688,23 @@ describe('ChipViewerService', () => {
   it.each([
     { name: 'power_map', directory: true, passesMapRoot: true },
     { name: 'ir_drop.json', directory: false, passesMapRoot: true },
+    {
+      name: 'ir_drop.json',
+      root: 'output/geometry/ir',
+      directory: false,
+      passesMapRoot: true,
+    },
+    { name: 'ir_drop.json', root: 'report', directory: false, passesMapRoot: true },
     { name: 'layout.csv', directory: false, passesMapRoot: true },
     { name: 'powerAnalysis.step.json', directory: false, passesMapRoot: false },
     { name: 'power_map', directory: false, passesMapRoot: false },
   ])(
     'scopes the map root to real map data ($name, directory: $directory)',
-    async ({ name, directory, passesMapRoot }) => {
+    async ({ name, root, directory, passesMapRoot }) => {
       const projectPath = await mkdtemp(join(tmpdir(), 'ecos-viewer-maps-'))
       try {
         const stepDirectory = join(projectPath, 'powerAnalysis_ecc')
-        const feature = join(stepDirectory, 'feature')
+        const feature = join(stepDirectory, root ?? 'feature')
         const manifest = join(stepDirectory, 'output/geometry/geometry.manifest')
         await mkdir(feature, { recursive: true })
         const entry = join(feature, name)
