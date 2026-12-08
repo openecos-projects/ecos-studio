@@ -401,6 +401,7 @@ describe('product e2e: backend rtl2gds journey', () => {
     expect(expected[0]).toMatch(/Total Instances\s+[\d,]+\s+Cells placed/)
     expect(expected[1]).toMatch(/Setup Slack \(WNS \/ TNS\)\s+-?[\d.]+ ns/)
     await live.getByText('Close', { exact: true }).click()
+    await live.waitFor({ state: 'hidden' })
 
     const request = { workspaceHandle: workspace!.workspaceHandle }
     await page.evaluate(
@@ -430,11 +431,11 @@ describe('product e2e: backend rtl2gds journey', () => {
         )
         .toEqual(expected)
       await shot('offline-design-summary')
-      await offline.getByText('Close', { exact: true }).click()
     } finally {
       const reportDialog = page.getByRole('dialog', { name: 'Export Design Summary' })
       if (await reportDialog.isVisible().catch(() => false)) {
         await reportDialog.getByText('Close', { exact: true }).click()
+        await reportDialog.waitFor({ state: 'hidden' })
       }
       await openWorkspaceInUi(page, { ...workspace!, creationId: undefined })
       const opened = await page.evaluate(

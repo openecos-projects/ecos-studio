@@ -432,12 +432,19 @@ describe('workspace flow diagram', () => {
     }
   })
 
-  it('fits and centers the existing diagram without replacing any step cards', async () => {
+  it('fits and centers the existing diagram without replacing any step cards', async ({
+    onTestFinished,
+  }) => {
+    const computeLayout = vi.spyOn(flowLayout, 'computeElkFlowLayout')
     const wrapper = render(false)
+    onTestFinished(() => {
+      wrapper.unmount()
+      computeLayout.mockRestore()
+    })
     const step = wrapper.find('.flow-step-card').element
-    const edge = wrapper.get('svg > path')
-    const fallbackPath = edge.attributes('d')
-    await vi.waitFor(() => expect(edge.attributes('d')).not.toBe(fallbackPath))
+    expect(computeLayout).toHaveBeenCalledOnce()
+    await computeLayout.mock.results[0].value
+    await nextTick()
     const viewport = wrapper.get('.flow-scroll').element as HTMLElement
     Object.defineProperties(viewport, {
       clientWidth: { configurable: true, value: 800 },
@@ -472,8 +479,6 @@ describe('workspace flow diagram', () => {
     expect(wrapper.find('.workspace-flow-dashboard').classes()).not.toContain(
       'is-expanded',
     )
-    await nextTick()
-    wrapper.unmount()
   })
 
   it('fits the first flow layout automatically when the workspace opens', async () => {
@@ -501,18 +506,25 @@ describe('workspace flow diagram', () => {
     wrapper.unmount()
   })
 
-  it('waits for loaded workspace content before the initial fit', async () => {
+  it('waits for loaded workspace content before the initial fit', async ({
+    onTestFinished,
+  }) => {
     state.loading.value = true
+    const computeLayout = vi.spyOn(flowLayout, 'computeElkFlowLayout')
     const wrapper = render(false)
+    onTestFinished(() => {
+      wrapper.unmount()
+      computeLayout.mockRestore()
+    })
     const viewport = wrapper.get('.flow-scroll').element as HTMLElement
     Object.defineProperties(viewport, {
       clientWidth: { configurable: true, value: 800 },
       clientHeight: { configurable: true, value: 600 },
     })
-    const edge = wrapper.get('svg > path')
-    const fallbackPath = edge.attributes('d')
     window.dispatchEvent(new Event('resize'))
-    await vi.waitFor(() => expect(edge.attributes('d')).not.toBe(fallbackPath))
+    expect(computeLayout).toHaveBeenCalledOnce()
+    await computeLayout.mock.results[0].value
+    await nextTick()
     expect(wrapper.get('output').text()).toBe('75%')
 
     state.loading.value = false
@@ -531,7 +543,6 @@ describe('workspace flow diagram', () => {
       ),
     )
     expect(wrapper.get('output').text()).toBe(`${Math.round(expectedZoom * 100)}%`)
-    wrapper.unmount()
   })
 
   it('zooms continuously with the slider and clamps exponential wheel zoom to its bounds', async () => {
