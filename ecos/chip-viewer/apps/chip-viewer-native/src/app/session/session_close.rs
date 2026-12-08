@@ -34,6 +34,9 @@ impl LoadedViewer {
 
     /// Abandons the pending host request but keeps the local edits untouched.
     pub(super) fn stop_waiting_for_session_action(&mut self) {
+        if self.pending_session_action.is_some() {
+            self.abandon_control_reply();
+        }
         self.pending_session_action = None;
         self.session_action_progress = None;
         self.close_after_session_action = false;
@@ -48,6 +51,9 @@ impl LoadedViewer {
     /// This intentionally leaves `session_dirty` unchanged because it only
     /// drops the in-memory edit session when the native window exits.
     pub(super) fn prepare_close_without_session_action(&mut self) {
+        if self.pending_session_action.is_some() {
+            self.abandon_control_reply();
+        }
         self.pending_session_action = None;
         self.pending_reload = None;
         self.session_action_progress = None;

@@ -400,7 +400,7 @@ fn edit_reload_rejects_replacement_and_accepts_the_active_manifest() {
     fs::write(&result_path, serde_json::to_vec(&result).unwrap()).unwrap();
     let viewer = loaded_viewer(&mut app);
     viewer.pending_edit = Some(PendingEdit {
-        result_path,
+        result_path: Some(result_path),
         staged_macro: None,
     });
     viewer.poll_edit_result();
@@ -1347,4 +1347,73 @@ fn pin_selection_matches_the_selected_instance_path() {
     }
     drop(app);
     fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn negotiated_edit_reply_and_disconnect_file_replay() {
+    let ctx = egui::Context::default();
+    let (dir, mut viewer) = super::super::render_tests::stacked_rect_viewer();
+    viewer.edit_enabled = true;
+    let mut app = open(dir.join("geometry.manifest"));
+    let (client, commands, outgoing) = Client::test_channels();
+    app.ipc = Some(Box::new(IpcBridge::new(client, ViewerMode::Edit)));
+    app.state = ViewerState::Loaded(viewer);
+    let command = |action| Command {
+        request_id: None,
+        action,
+    };
+    commands
+        .send(command(StudioCommand::EnableEditIpc))
+        .unwrap();
+    app.poll_studio_commands(&ctx);
+    let viewer = loaded_viewer(&mut app);
+    let bbox = Rect32 {
+        lx: 1,
+        ly: 2,
+        hx: 11,
+        hy: 22,
+    };
+    let edit = GeometryEditCommand {
+        command_id: 7,
+        shape_id: 1,
+        expected_version: 0,
+        op: GeometryEditOp::MoveShape,
+        requested_bbox: bbox,
+    };
+    let path = dir.join("command-7.json");
+    viewer
+        .edit_transport
+        .send_geometry(Some(&path), &edit, Some("ram"), Some("R0"), None)
+        .unwrap();
+    viewer.pending_edit = Some(PendingEdit {
+        result_path: None,
+        staged_macro: None,
+    });
+    assert!(!path.exists());
+    receive_until(
+        &outgoing,
+        |v| matches!(v,ViewerEvent::EditCommand{command} if command["instance_name"]=="ram"),
+    );
+    commands.send(command(StudioCommand::EditResult{result:json!({"command_id":7,"shape_id":1,"new_version":0,"status":"accepted","committed_bbox":bbox,"staging_revision":1})})).unwrap();
+    app.poll_studio_commands(&ctx);
+    let viewer = loaded_viewer(&mut app);
+    viewer.poll_edit_result();
+    assert!(viewer.session_dirty && viewer.pending_edit.is_none());
+    viewer.edit_command_dir = Some(dir.clone());
+    viewer.edit_result_dir = Some(dir.clone());
+    viewer.request_session_action(SessionActionKind::Discard, false);
+    let messages = receive_until(&outgoing, |v| matches!(v, ViewerEvent::EditControl { .. }));
+    let ViewerEvent::EditControl { request } = messages.last().unwrap() else {
+        unreachable!()
+    };
+    let file = dir.join(format!("control-discard-{}.json", request["command_id"]));
+    assert!(!file.exists());
+    drop(commands);
+    app.poll_studio_commands(&ctx);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(file).unwrap()).unwrap(),
+        *request
+    );
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
 }

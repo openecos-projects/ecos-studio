@@ -114,7 +114,7 @@ impl LoadedViewer {
                 "Pending"
             } else if self.session_dirty {
                 "Unsaved"
-            } else if self.edit_command_dir.is_none() || self.edit_result_dir.is_none() {
+            } else if !self.edit_bridge_available() {
                 "Offline"
             } else {
                 ""

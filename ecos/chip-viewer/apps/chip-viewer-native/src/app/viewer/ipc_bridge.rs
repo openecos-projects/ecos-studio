@@ -76,7 +76,12 @@ impl ChipViewerApp {
                 let Command { request_id, action } = match bridge.client.try_command() {
                     Ok(command) => command,
                     Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => return,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        if let ViewerState::Loaded(v) = &mut self.state {
+                            v.disconnect_edits();
+                        }
+                        return;
+                    }
                 };
                 self.dispatch_studio_command(ctx, &mut bridge, action, request_id);
                 self.publish_studio_state(&mut bridge);
@@ -96,6 +101,21 @@ impl ChipViewerApp {
         request_id: Option<String>,
     ) {
         let result = match action {
+            StudioCommand::EnableEditIpc => match &mut self.state {
+                ViewerState::Loaded(v) if v.edit_enabled => {
+                    v.edit_transport.sender = Some(bridge.client.sender());
+                    Ok(())
+                }
+                _ => Err("No active edit session".into()),
+            },
+            StudioCommand::EditResult { result } => match &mut self.state {
+                ViewerState::Loaded(v) => v.edit_transport.receive(false, result),
+                _ => Err("No active edit session".into()),
+            },
+            StudioCommand::EditControlResult { result } => match &mut self.state {
+                ViewerState::Loaded(v) => v.edit_transport.receive(true, result),
+                _ => Err("No active edit session".into()),
+            },
             StudioCommand::SwitchStep {
                 step,
                 manifest_path,

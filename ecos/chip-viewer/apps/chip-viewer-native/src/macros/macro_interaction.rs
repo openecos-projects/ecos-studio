@@ -81,6 +81,7 @@ impl MacroMarquee {
 }
 
 pub(crate) struct MacroGroupDrag {
+    pub guides: [Option<crate::macro_snap::Alignment>; 2],
     originals: Vec<MacroPlacementView>,
     preview: Vec<PlannedMacroMove>,
     contains_staged: bool,
@@ -102,6 +103,7 @@ impl MacroGroupDrag {
             })
             .collect();
         Self {
+            guides: [None, None],
             originals,
             preview,
             contains_staged,
@@ -110,30 +112,40 @@ impl MacroGroupDrag {
         }
     }
 
-    pub(crate) fn update_with_snap(
+    pub(crate) fn bounds(&self) -> Option<Rect32> {
+        self.preview.iter().map(|p| p.rect).reduce(|mut a, b| {
+            a.include(b);
+            a
+        })
+    }
+
+    pub(crate) fn update_guided(
         &mut self,
-        dx: i32,
-        dy: i32,
+        delta: (i32, i32),
         core: Option<Rect32>,
         snap: Option<GridSnap>,
+        targets: impl Iterator<Item = Rect32>,
+        tolerance: Option<f64>,
     ) {
-        let mut dx = i64::from(dx);
-        let mut dy = i64::from(dy);
-        if let Some((snap, translated)) = snap.zip(
-            placement_bounds(&self.originals).and_then(|bounds| translate_rect(bounds, dx, dy)),
-        ) {
-            let snapped = core
-                .filter(|core| {
-                    !self.contains_staged
-                        || crate::macro_staging::rect_fits_inside(translated, *core)
-                })
-                .and_then(|core| snap.snap_rect_within(translated, core))
-                .unwrap_or_else(|| snap.snap_rect(translated));
-            dx += i64::from(snapped.lx) - i64::from(translated.lx);
-            dy += i64::from(snapped.ly) - i64::from(translated.ly);
+        self.guides = [None, None];
+        let (dx, dy) = (i64::from(delta.0), i64::from(delta.1));
+        let Some(raw) = placement_bounds(&self.originals).and_then(|r| translate_rect(r, dx, dy))
+        else {
+            self.invalidate("group move exceeds the supported coordinate range");
+            return;
+        };
+        let grid = snap.map_or(raw, |snap| {
+            core.filter(|core| !self.contains_staged || rect_fits_inside(raw, *core))
+                .and_then(|core| snap.snap_rect_within(raw, core))
+                .unwrap_or_else(|| snap.snap_rect(raw))
+        });
+        if let Some(tolerance) = tolerance {
+            self.guides = crate::macro_snap::alignments(raw, targets, tolerance);
         }
-        if let (Ok(dx), Ok(dy)) = (i32::try_from(dx), i32::try_from(dy)) {
-            self.update(dx, dy, core);
+        let dx = dx + self.guides[0].map_or(i64::from(grid.lx) - i64::from(raw.lx), |g| g.offset);
+        let dy = dy + self.guides[1].map_or(i64::from(grid.ly) - i64::from(raw.ly), |g| g.offset);
+        if let (Ok(x), Ok(y)) = (dx.try_into(), dy.try_into()) {
+            self.update(x, y, core);
         } else {
             self.invalidate("group move exceeds the supported coordinate range");
         }
@@ -305,9 +317,8 @@ mod tests {
             view("a", rect(3, 4, 13, 14), false),
             view("b", rect(23, 4, 33, 14), false),
         ]);
-        drag.update_with_snap(
-            17,
-            6,
+        drag.update_guided(
+            (17, 6),
             Some(rect(0, 0, 100, 100)),
             Some(GridSnap {
                 origin_x: 0,
@@ -315,10 +326,24 @@ mod tests {
                 step_x: 10,
                 step_y: 10,
             }),
+            std::iter::empty(),
+            None,
         );
         assert!(drag.valid());
         assert_eq!(drag.preview()[0].rect, rect(20, 10, 30, 20));
         assert_eq!(drag.preview()[1].rect, rect(40, 10, 50, 20));
+    }
+
+    #[test]
+    fn bypass_clears_guides_and_freehand_delta_replaces_snap() {
+        let mut drag = MacroGroupDrag::new(vec![view("a", rect(0, 0, 10, 10), false)]);
+        let target = rect(13, 80, 24, 93);
+        let core = Some(rect(0, 0, 100, 100));
+        drag.update_guided((11, 17), core, None, std::iter::once(target), Some(8.));
+        assert_eq!(drag.preview()[0].rect, rect(13, 17, 23, 27));
+        drag.update_guided((11, 17), core, None, std::iter::once(target), None);
+        assert_eq!(drag.guides, [None, None]);
+        assert_eq!(drag.preview()[0].rect, rect(11, 17, 21, 27));
     }
 
     #[test]

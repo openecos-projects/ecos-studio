@@ -21,9 +21,7 @@ impl LoadedViewer {
         moves: Vec<PlannedMacroMove>,
         message: Option<String>,
     ) {
-        if moves.iter().any(|item| !item.staged)
-            && (self.edit_command_dir.is_none() || self.edit_result_dir.is_none())
-        {
+        if moves.iter().any(|item| !item.staged) && !self.edit_bridge_available() {
             if let Some(staging) = self.macro_staging.as_mut() {
                 staging.message =
                     Some("Macro placement requires an active layout edit session".into());
@@ -112,8 +110,7 @@ impl LoadedViewer {
         if self.draft.is_some()
             || self.pending_edit.is_some()
             || self.pending_session_action.is_some()
-            || self.edit_command_dir.is_none()
-            || self.edit_result_dir.is_none()
+            || !self.edit_bridge_available()
         {
             return;
         }
@@ -201,15 +198,13 @@ impl LoadedViewer {
         let command_path = self
             .edit_command_dir
             .as_ref()
-            .expect("checked above")
-            .join(format!("command-{command_id}.json"));
+            .map(|dir| dir.join(format!("command-{command_id}.json")));
         let result_path = self
             .edit_result_dir
             .as_ref()
-            .expect("checked above")
-            .join(format!("result-{command_id}.json"));
-        match write_edit_command(
-            &command_path,
+            .map(|dir| dir.join(format!("result-{command_id}.json")));
+        match self.edit_transport.send_geometry(
+            command_path.as_deref(),
             &command,
             Some(head.name.as_str()),
             Some(head.orient.as_str()),

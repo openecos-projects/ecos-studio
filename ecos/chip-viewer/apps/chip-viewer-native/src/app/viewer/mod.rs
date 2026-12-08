@@ -7,9 +7,12 @@ use docks::dock_heading;
 pub(super) use objects::ObjectSolo;
 pub(super) use step_switcher::StepCatalog;
 mod command_bar;
+pub(super) mod edit_transport;
 mod gpu_highlights;
 pub(super) mod layout_diff;
+pub(super) mod macro_browser;
 mod macro_edits;
+mod macro_guides;
 pub(super) mod macro_history;
 pub(super) mod macro_review;
 mod match_browser;
@@ -114,6 +117,14 @@ impl LoadedViewer {
                 None
             })
         });
+        let manifest_macro_mode = macro_staging.is_some();
+        let macro_staging = macro_staging.or_else(|| {
+            if edit_enabled {
+                MacroStagingState::snapshot_inventory(&db)
+            } else {
+                None
+            }
+        });
         let gpu_canvas = match render_mode {
             crate::RenderMode::Gpu => Some(crate::canvas_gpu::GpuCanvasState::new_with_wgpu(
                 true,
@@ -159,6 +170,7 @@ impl LoadedViewer {
             edit_enabled,
             edit_command_dir,
             edit_result_dir,
+            manifest_macro_mode,
             macro_staging,
             macro_history: Default::default(),
             macro_review: Default::default(),
@@ -181,6 +193,8 @@ impl LoadedViewer {
             pending_focus: None,
             macro_interaction: None,
             draft: None,
+            macro_browser: Default::default(),
+            edit_transport: Default::default(),
             pending_edit: None,
             pending_session_action: None,
             pending_reload: None,
@@ -1228,7 +1242,13 @@ impl LoadedViewer {
                 Some(CanvasDragMode::MacroMove) => {
                     let total_delta = self.pan_drag.accumulate(frame_delta);
                     let (dx, dy) = screen_to_world_delta(total_delta, world, canvas, self.zoom);
-                    self.update_macro_group_drag(dx, dy);
+                    let alt = ui.input(|i| i.modifiers.alt);
+                    let tolerance = 8.0
+                        / f64::from(
+                            world_to_screen_scale(world, canvas, self.zoom)
+                                * ui.ctx().pixels_per_point(),
+                        );
+                    self.update_macro_group_drag(dx, dy, alt, tolerance);
                     ui.ctx().request_repaint();
                 }
                 Some(CanvasDragMode::MacroMarquee) => {
@@ -3510,14 +3530,10 @@ impl LoadedViewer {
         let Some(draft) = self.draft.take() else {
             return;
         };
-        let Some(command_dir) = self.edit_command_dir.clone() else {
-            self.last_edit_result = Some("edit command directory is missing".to_string());
+        if !self.edit_bridge_available() {
+            self.last_edit_result = Some("No layout edit bridge is available".into());
             return;
-        };
-        let Some(result_dir) = self.edit_result_dir.clone() else {
-            self.last_edit_result = Some("edit result directory is missing".to_string());
-            return;
-        };
+        }
 
         if !self.validate_macro_draft(&draft) {
             return;
@@ -3548,11 +3564,17 @@ impl LoadedViewer {
             op: GeometryEditOp::MoveShape,
             requested_bbox: draft.requested_bbox,
         };
-        let command_path = command_dir.join(format!("command-{}.json", command.command_id));
-        let result_path = result_dir.join(format!("result-{}.json", command.command_id));
+        let command_path = self
+            .edit_command_dir
+            .as_ref()
+            .map(|dir| dir.join(format!("command-{}.json", command.command_id)));
+        let result_path = self
+            .edit_result_dir
+            .as_ref()
+            .map(|dir| dir.join(format!("result-{}.json", command.command_id)));
 
-        match write_edit_command(
-            &command_path,
+        match self.edit_transport.send_geometry(
+            command_path.as_deref(),
             &command,
             draft.instance_name.as_deref(),
             draft.orient.map(|orient| orient.as_str()),
@@ -3761,7 +3783,7 @@ impl LoadedViewer {
         } else {
             staging.selection.iter().find_map(|target| match target {
                 MacroTarget::Placed(name) => {
-                    crate::macro_staging::instance_shape(&self.db, name).map(|shape| shape.id)
+                    staging.placed_shape(&self.db, name).map(|shape| shape.id)
                 }
                 MacroTarget::Staged(_) => None,
             })
@@ -3813,22 +3835,14 @@ impl LoadedViewer {
             return Some(CanvasDragMode::MacroMove);
         }
 
+        if !self.manifest_macro_mode {
+            return None;
+        }
         let mode = SelectionMode::for_marquee(shift, command_or_ctrl);
         self.macro_interaction = Some(MacroCanvasInteraction::Marquee(MacroMarquee::new(
             point, mode,
         )));
         Some(CanvasDragMode::MacroMarquee)
-    }
-
-    fn update_macro_group_drag(&mut self, dx: i32, dy: i32) {
-        let core = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| staging.core_rect);
-        let snap = self.macro_grid_snap();
-        if let Some(MacroCanvasInteraction::GroupDrag(drag)) = self.macro_interaction.as_mut() {
-            drag.update_with_snap(dx, dy, core, snap);
-        }
     }
 
     fn update_macro_marquee(&mut self, point: Point32) {
@@ -3879,6 +3893,12 @@ impl LoadedViewer {
     }
 
     pub(super) fn macro_toolbar(&mut self, ui: &mut egui::Ui) {
+        if self.edit_enabled {
+            egui::CollapsingHeader::new("Macro Inventory")
+                .default_open(true)
+                .show(ui, |ui| self.show_macro_browser(ui));
+            self.direct_geometry_editor(ui);
+        }
         self.macro_history_controls(ui);
         self.macro_review_status(ui);
         let Some(staging) = self.macro_staging.as_ref() else {
@@ -4087,6 +4107,7 @@ impl LoadedViewer {
                 );
             }
             Some(MacroCanvasInteraction::GroupDrag(drag)) => {
+                self.paint_alignment_guides(drag, painter, world, canvas);
                 let invalid =
                     !drag.valid() || self.macro_moves_validation_error(drag.preview()).is_some();
                 let stroke = egui::Stroke::new(
@@ -4120,14 +4141,24 @@ impl LoadedViewer {
         let Some(pending) = &self.pending_edit else {
             return;
         };
-        if !pending.result_path.exists() {
-            return;
-        }
-
-        let result = match fs::read_to_string(&pending.result_path)
-            .ok()
-            .and_then(|content| serde_json::from_str::<GeometryEditResult>(&content).ok())
-        {
+        let result = if self.edit_transport.pending.is_some() {
+            let Some(reply) = self.edit_transport.edit_result.take() else {
+                return;
+            };
+            self.edit_transport.pending = None;
+            Some(reply)
+        } else {
+            let Some(path) = pending.result_path.as_deref() else {
+                return;
+            };
+            if !path.exists() {
+                return;
+            }
+            fs::read_to_string(path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<GeometryEditResult>(&text).ok())
+        };
+        let result = match result {
             Some(result) => result,
             None => {
                 let message = "failed to read edit result".to_string();
@@ -4208,36 +4239,41 @@ impl LoadedViewer {
             self.last_edit_result = Some("wait for the current edit to finish".to_string());
             return;
         }
-        let Some(command_dir) = self.edit_command_dir.clone() else {
-            self.last_edit_result = Some("edit command directory is missing".to_string());
+        if !self.edit_bridge_available() {
+            self.last_edit_result = Some("No layout edit bridge is available".into());
             return;
-        };
-        let Some(result_dir) = self.edit_result_dir.clone() else {
-            self.last_edit_result = Some("edit result directory is missing".to_string());
-            return;
-        };
+        }
 
         let command = SessionActionCommand {
             command_id: self.allocate_command_id(),
             action,
         };
-        let command_path = command_dir.join(format!(
-            "control-{}-{}.json",
-            action.label(),
-            command.command_id
-        ));
-        let result_path = result_dir.join(format!(
-            "control-result-{}-{}.json",
-            action.label(),
-            command.command_id
-        ));
-        let progress_path = result_dir.join(format!(
-            "control-progress-{}-{}.json",
-            action.label(),
-            command.command_id
-        ));
+        let command_path = self.edit_command_dir.as_ref().map(|dir| {
+            dir.join(format!(
+                "control-{}-{}.json",
+                action.label(),
+                command.command_id
+            ))
+        });
+        let result_path = self.edit_result_dir.as_ref().map(|dir| {
+            dir.join(format!(
+                "control-result-{}-{}.json",
+                action.label(),
+                command.command_id
+            ))
+        });
+        let progress_path = self.edit_result_dir.as_ref().map(|dir| {
+            dir.join(format!(
+                "control-progress-{}-{}.json",
+                action.label(),
+                command.command_id
+            ))
+        });
 
-        match write_session_action_command(&command_path, &command) {
+        match self
+            .edit_transport
+            .send_control(command_path.as_deref(), &command)
+        {
             Ok(()) => {
                 self.pending_session_action = Some(PendingSessionAction {
                     action,
@@ -4277,12 +4313,18 @@ impl LoadedViewer {
         let Some(pending) = self.pending_session_action.as_ref() else {
             return;
         };
+        if self.edit_transport.pending.is_some() {
+            return;
+        }
         let expected_action = pending.action;
         let expected_command_id = pending.command_id;
+        let Some(progress_path) = pending.progress_path.as_deref() else {
+            return;
+        };
         let poll = read_session_action_progress(
             expected_action,
             expected_command_id,
-            &pending.progress_path,
+            progress_path,
             pending.queued_at.elapsed(),
         );
         match poll {
@@ -4319,16 +4361,26 @@ impl LoadedViewer {
         let Some(pending) = &self.pending_session_action else {
             return false;
         };
-        if !pending.result_path.exists() {
-            return false;
-        }
-
         let expected_action = pending.action;
         let expected_command_id = pending.command_id;
-        let result = match fs::read_to_string(&pending.result_path)
-            .ok()
-            .and_then(|content| serde_json::from_str::<SessionActionResult>(&content).ok())
-        {
+        let result = if self.edit_transport.pending.is_some() {
+            let Some(reply) = self.edit_transport.control_result.take() else {
+                return false;
+            };
+            self.edit_transport.pending = None;
+            Some(reply)
+        } else {
+            let Some(path) = pending.result_path.as_deref() else {
+                return false;
+            };
+            if !path.exists() {
+                return false;
+            }
+            fs::read_to_string(path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<SessionActionResult>(&text).ok())
+        };
+        let result = match result {
             Some(result)
                 if result.action == expected_action && result.command_id == expected_command_id =>
             {
@@ -4676,6 +4728,7 @@ impl LoadedViewer {
         self.gpu_tile_worker =
             GpuTileWorker::new(Arc::clone(&self.db), Arc::clone(&self.special_paths));
         if let Some(staging) = self.macro_staging.as_mut() {
+            staging.placed_shape_ids.get_mut().clear();
             staging.reconcile(&self.db);
         }
         self.geometry_epoch = self.geometry_epoch.wrapping_add(1);

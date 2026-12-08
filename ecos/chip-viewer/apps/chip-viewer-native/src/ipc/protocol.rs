@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::UiTheme;
 
-const CAPABILITIES: [&str; 11] = [
+const CAPABILITIES: [&str; 12] = [
+    "edit_ipc",
     "switch_step",
     "set_overlay",
     "focus_target",
@@ -57,7 +58,7 @@ pub(crate) struct State {
     pub snapshot_epoch: u64,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ViewerEvent {
     Hello {
@@ -67,6 +68,12 @@ pub(crate) enum ViewerEvent {
         mode: ViewerMode,
         theme: UiTheme,
         capabilities: Vec<String>,
+    },
+    EditCommand {
+        command: serde_json::Value,
+    },
+    EditControl {
+        request: serde_json::Value,
     },
     SelectionChanged(Selection),
     StateChanged(State),
@@ -145,6 +152,13 @@ pub(crate) struct Command {
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum StudioCommand {
+    EnableEditIpc,
+    EditResult {
+        result: serde_json::Value,
+    },
+    EditControlResult {
+        result: serde_json::Value,
+    },
     FocusTarget(FocusTarget),
     SwitchStep {
         step: String,
@@ -313,5 +327,29 @@ mod tests {
                 None
             );
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn edit_events_and_replies_preserve_nested_payloads() {
+    use serde_json::json;
+    for event in [
+        json!({"type":"edit_command","command":{"command_id":1,"requested_bbox":{"lx":-7},"orient":"MX"}}),
+        json!({"type":"edit_control","request":{"command_id":2,"action":"save"}}),
+    ] {
+        assert_eq!(
+            serde_json::to_value(serde_json::from_value::<ViewerEvent>(event.clone()).unwrap())
+                .unwrap(),
+            event
+        );
+    }
+    for ty in ["edit_result", "edit_control_result"] {
+        let reply = json!({"type":ty,"result":{"command_id":3,"message":null}});
+        assert_eq!(
+            serde_json::to_value(serde_json::from_value::<StudioCommand>(reply.clone()).unwrap())
+                .unwrap(),
+            reply
+        );
     }
 }

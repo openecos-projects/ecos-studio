@@ -487,7 +487,7 @@ fn staged_placed_macro_uses_accepted_geometry_until_discard() {
         };
         fs::write(&path, serde_json::to_vec(&result).unwrap()).unwrap();
         viewer.pending_edit = Some(PendingEdit {
-            result_path: path,
+            result_path: Some(path),
             staged_macro: Some(StagedMacroCommit {
                 name: "ram".into(),
                 orient: MacroOrientation::R90,
@@ -516,7 +516,7 @@ fn staged_placed_macro_uses_accepted_geometry_until_discard() {
         let pending = viewer.pending_session_action.as_ref().unwrap();
         let result =
             serde_json::json!({"command_id":pending.command_id, "action":action,"accepted":true});
-        fs::write(&pending.result_path, result.to_string()).unwrap();
+        fs::write(pending.result_path.as_ref().unwrap(), result.to_string()).unwrap();
         viewer.poll_session_action_result();
         assert!(viewer.pending_reload.is_some());
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -540,7 +540,7 @@ fn staged_placed_macro_uses_accepted_geometry_until_discard() {
         let path = dir.join("result.json");
         fs::write(&path, serde_json::json!({"command_id":1,"shape_id":1,"new_version":0,"status":"accepted","committed_bbox":rect,"staging_revision":1}).to_string()).unwrap();
         viewer.pending_edit = Some(PendingEdit {
-            result_path: path,
+            result_path: Some(path),
             staged_macro: Some(StagedMacroCommit {
                 name: "ram".into(),
                 orient: MacroOrientation::R90,
@@ -647,6 +647,74 @@ fn masked_3d_content_is_stable_across_visibility_and_selection_changes() {
     assert_eq!(viewer.gpu_3d_content_key(None), key);
     viewer.layers[128].visible = false;
     assert_ne!(viewer.gpu_3d_content_key(None), key);
+    drop(viewer);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn inventory_row_click_and_shift_click_frame_off_die_selection() {
+    let (dir, mut viewer) = stacked_rect_viewer();
+    let manifest = dir.join("staging.json");
+    fs::write(&manifest,r#"{"schema":1,"dieArea":{"lx":0,"ly":0,"hx":100,"hy":100},"macros":[{"name":"ram_a","widthDbu":20,"heightDbu":10},{"name":"ram_b","widthDbu":20,"heightDbu":10}]}"#).unwrap();
+    viewer.edit_enabled = true;
+    viewer.macro_staging = MacroStagingState::load(&manifest, &viewer.db);
+    let ctx = egui::Context::default();
+    let draw = |viewer: &mut LoadedViewer, modifiers, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(276., 720.),
+                )),
+                modifiers,
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| viewer.left_dock(ui));
+            },
+        )
+    };
+    draw(&mut viewer, egui::Modifiers::NONE, vec![]);
+    for (name, modifiers, count) in [
+        ("ram_a", egui::Modifiers::NONE, 1),
+        ("ram_b", egui::Modifiers::SHIFT, 2),
+    ] {
+        let frame = draw(&mut viewer, modifiers, vec![]);
+        let pos = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("macro row visible");
+        for pressed in [true, false] {
+            draw(
+                &mut viewer,
+                modifiers,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers,
+                    },
+                ],
+            );
+        }
+        let staging = viewer.macro_staging.as_ref().unwrap();
+        assert_eq!(staging.selection.iter().count(), count);
+        let mut bbox = staging.staged[0].rect;
+        if count == 2 {
+            bbox.include(staging.staged[1].rect);
+        }
+        assert!(bbox.hx <= 0);
+        assert_eq!(viewer.pending_focus.take().unwrap().bbox, bbox);
+    }
     drop(viewer);
     fs::remove_dir_all(dir).unwrap();
 }

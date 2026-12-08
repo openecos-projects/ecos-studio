@@ -1,3 +1,5 @@
+import { connect as connectTcp } from 'node:net'
+import { ChipViewerIpcServer } from './chipViewer/chipViewerIpcServer'
 import { createInterface } from 'node:readline'
 import {
   createMemoryViewerServer,
@@ -351,26 +353,37 @@ function createService(options: {
   }
 }
 
-function createIpcViewerFixture(options: Parameters<typeof createService>[0] = {}) {
+function createIpcViewerFixture(
+  options: Parameters<typeof createService>[0] = {},
+  network: 'memory' | 'live TCP' = 'memory',
+) {
   const child = createSpawnedViewerProcess()
   const commands: ChipViewerWireCommand[] = []
   let transport!: ReturnType<typeof createMemoryViewerServer>
+  let port: number
   let token: string
   const binaries = devChipViewerPaths()
   const fixture = createService({
     existingPaths: [binaries.cargoManifest, binaries.viewer, GEOMETRY_MANIFEST],
     ...options,
-    spawnProcess: vi.fn((_file, _args, { env }) => {
+    spawnProcess: vi.fn((_file, args, { env }) => {
+      port = Number(args[args.indexOf('--ipc-port') + 1])
       token = env.ECOS_CHIP_VIEWER_IPC_TOKEN!
       return child
     }),
     createViewerIpcServer: (callbacks) => {
+      if (network === 'live TCP') return new ChipViewerIpcServer(callbacks)
       transport = createMemoryViewerServer(callbacks)
       return transport.ipc
     },
   })
-  function connect(mode: 'edit' | 'view' = 'view', deferReloadAcknowledgement = false) {
-    const socket = transport.connect()
+  function connect(
+    mode: 'edit' | 'view' = 'view',
+    deferReloadAcknowledgement = false,
+    editIpc = false,
+  ) {
+    const socket =
+      network === 'live TCP' ? connectTcp(port, '127.0.0.1') : transport.connect()
     const send = (event: unknown) => socket.write(JSON.stringify(event) + '\n')
     const state = {
       type: 'state_changed',
@@ -402,7 +415,9 @@ function createIpcViewerFixture(options: Parameters<typeof createService>[0] = {
         error: null,
       })
     })
-    send({ ...viewerHello(token), mode })
+    const hello = viewerHello(token)
+    if (editIpc) hello.capabilities.push('edit_ipc')
+    send({ ...hello, mode })
     send(state)
     return { socket, send, state }
   }
@@ -419,6 +434,83 @@ function createIpcViewerFixture(options: Parameters<typeof createService>[0] = {
 }
 
 describe('ChipViewerService', () => {
+  it.each(['memory', 'live TCP'] as const)(
+    'returns edit, save and discard results over %s without bridge files',
+    async (network) => {
+      const binaries = devChipViewerPaths()
+      const fixture = createIpcViewerFixture(
+        {
+          existingPaths: [
+            binaries.cargoManifest,
+            binaries.viewer,
+            GEOMETRY_MANIFEST,
+            DB_PATH,
+            GDS_PATH,
+          ],
+        },
+        network,
+      )
+      try {
+        await fixture.service.open({
+          mode: 'edit',
+          projectPath: PROJECT_ROOT,
+          step: STEP_NAME,
+        })
+        const { send } = fixture.connect('edit', false, true)
+        await vi.waitFor(() =>
+          expect(fixture.commands).toContainEqual(
+            expect.objectContaining({ type: 'enable_edit_ipc' }),
+          ),
+        )
+        send({ type: 'edit_command', command: JSON.parse(macroEditCommand(42, 3, 100)) })
+        await vi.waitFor(() =>
+          expect(fixture.commands).toContainEqual(
+            expect.objectContaining({
+              type: 'edit_result',
+              result: expect.objectContaining({ command_id: 42, status: 'accepted' }),
+            }),
+          ),
+        )
+        send({ type: 'edit_control', request: { action: 'save', command_id: 44 } })
+        await vi.waitFor(() =>
+          expect(fixture.commands).toContainEqual(
+            expect.objectContaining({
+              type: 'edit_control_result',
+              result: expect.objectContaining({
+                command_id: 44,
+                action: 'save',
+                accepted: true,
+              }),
+            }),
+          ),
+        )
+        send({ type: 'edit_control', request: { action: 'discard', command_id: 43 } })
+        await vi.waitFor(() =>
+          expect(fixture.commands).toContainEqual(
+            expect.objectContaining({
+              type: 'edit_control_result',
+              result: expect.objectContaining({
+                command_id: 43,
+                action: 'discard',
+                accepted: true,
+              }),
+            }),
+          ),
+        )
+        expect(
+          fixture.writeTextFile.mock.calls.filter(([path]) =>
+            path.includes(EDIT_SESSION_RESULT_DIR),
+          ),
+        ).toEqual([])
+        // A disconnect after applying the command can replay its id via the file bridge.
+        fixture.watchDirectory.mock.calls[0][1]('command-42.json')
+        await vi.waitFor(() => expect(fixture.renameFile).toHaveBeenCalled())
+        expect(fixture.layoutEditRuntime.layoutEditApply).toHaveBeenCalledTimes(1)
+      } finally {
+        await fixture.close()
+      }
+    },
+  )
   it.each(['open', 'focus', 'compare'] as const)(
     'waits for delayed hello when %s follows the startup fallback',
     async (action) => {

@@ -914,7 +914,7 @@ impl LoadedViewer {
         if response.drag_started_by(egui::PointerButton::Primary)
             && shift
             && !self.ruler_tool.enabled
-            && !(self.edit_enabled && self.macro_staging.is_some())
+            && !(self.edit_enabled && self.manifest_macro_mode)
             && self.macro_interaction.is_none()
             && !pointer_over_popup
         {

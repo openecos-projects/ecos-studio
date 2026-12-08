@@ -46,6 +46,7 @@ pub struct ChipViewDb {
     layer_index: LayerShapeIndex,
     endpoint_shapes: OnceLock<EndpointShapes>,
     name_index: OnceLock<OwnerNameIndex>,
+    instance_name_records: OnceLock<Vec<usize>>,
     net_guides: OnceLock<Vec<UnroutedNetGuide>>,
     net_index: OnceLock<NetMetadataIndex>,
     shape_index: ShapeIdIndex,
@@ -1902,6 +1903,7 @@ impl ChipViewDb {
             layer_index,
             endpoint_shapes: OnceLock::new(),
             name_index: OnceLock::new(),
+            instance_name_records: OnceLock::new(),
             net_guides: OnceLock::new(),
             net_index: OnceLock::new(),
             shape_index,
@@ -2416,7 +2418,52 @@ impl ChipViewDb {
             .pick_top_shape_where(self.snapshot.shapes(), layer_ids, point, predicate)
     }
 
+    /// Iterate live shapes in snapshot order without constructing a spatial query.
+    pub fn layer_records(&self, layer: u16) -> impl Iterator<Item = &ShapeRecord> {
+        self.layer_index
+            .by_layer
+            .get(&layer)
+            .into_iter()
+            .flat_map(LayerIndices::iter)
+            .map(|i| &self.snapshot.shapes()[i])
+    }
+
+    /// Mapped names (canonical first, then aliases) used by macro placement.
+    /// Only instance and halo name-record offsets are retained. No shape IDs
+    /// or name strings are copied into the global search index.
+    pub fn instance_owner_names(&self, owner: &OwnerRef) -> impl Iterator<Item = &str> {
+        let records = self.snapshot.name_records();
+        let key = |i: usize| (records[i].owner_type, records[i].owner_id);
+        let offsets = self.instance_name_records.get_or_init(|| {
+            let mut offsets: Vec<_> = (0..records.len())
+                .filter(|&i| {
+                    matches!(
+                        OwnerType::from_raw(records[i].owner_type),
+                        Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo)
+                    )
+                })
+                .collect();
+            offsets.sort_by_key(|&i| key(i));
+            offsets
+        });
+        let target = (owner.owner_type, owner.owner_id);
+        let start = offsets.partition_point(|&i| key(i) < target);
+        offsets[start..]
+            .iter()
+            .copied()
+            .take_while(move |&i| key(i) == target)
+            .filter_map(|i| self.snapshot.owner_name(&records[i]))
+    }
+
     pub fn owner_name(&self, owner: &OwnerRef) -> Option<&str> {
+        if self.name_index.get().is_none()
+            && matches!(
+                OwnerType::from_raw(owner.owner_type),
+                Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo)
+            )
+        {
+            return self.instance_owner_names(owner).next();
+        }
         self.name_index()
             .name_for_owner(owner.owner_type, owner.owner_id)
     }

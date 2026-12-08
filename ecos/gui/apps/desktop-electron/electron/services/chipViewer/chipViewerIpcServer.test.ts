@@ -14,6 +14,7 @@ afterEach(() => {
 function callbacks() {
   return {
     onHello: vi.fn(),
+    onEdit: vi.fn(),
     onStateChanged: vi.fn(),
     onSelectionChanged: vi.fn(),
     onClosing: vi.fn(),
@@ -245,7 +246,20 @@ it('binds live TCP to an ephemeral IPv4 loopback port and exchanges a command', 
       }),
     )
   })
-  socket.write(frame(viewerHello(ipc.token)))
+  socket.write(frame({ ...viewerHello(ipc.token), mode: 'edit' }))
   await expect(ipc.ready).resolves.toBe(true)
-  await expect(ipc.sendCommand({ type: 'raise_window' })).resolves.toBeUndefined()
+  for (const [event, reply] of [
+    [
+      { type: 'edit_command', command: { command_id: 8 } },
+      { type: 'edit_result', result: { command_id: 8, status: 'accepted' } },
+    ],
+    [
+      { type: 'edit_control', request: { command_id: 9, action: 'discard' } },
+      { type: 'edit_control_result', result: { command_id: 9, accepted: true } },
+    ],
+  ] as const) {
+    socket.write(frame(event))
+    await vi.waitFor(() => expect(events.onEdit).toHaveBeenCalledWith(event))
+    await expect(ipc.sendCommand(reply)).resolves.toBeUndefined()
+  }
 })
