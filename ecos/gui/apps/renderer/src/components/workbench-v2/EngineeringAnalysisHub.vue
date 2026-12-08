@@ -11,6 +11,8 @@ import DrcPanel from '@/components/flow-insights/DrcPanel.vue'
 import StepDetailsPanel from '@/components/flow-insights/StepDetailsPanel.vue'
 import DbTrendsPanel from '@/components/flow-insights/DbTrendsPanel.vue'
 import StepResourcesPanel from '@/components/flow-insights/StepResourcesPanel.vue'
+import EmirPanel from '@/components/flow-insights/EmirPanel.vue'
+import { parseEmirChecklist } from '@/components/flow-insights/emirSummary'
 import PowerSummaryPanel from '@/components/flow-insights/PowerSummaryPanel.vue'
 import RuleLayerMatrix from './RuleLayerMatrix.vue'
 import StageDelayTimeline from './StageDelayTimeline.vue'
@@ -80,6 +82,7 @@ const rcxMetrics = useWorkbenchStepMetrics(() =>
     ? physicalSteps.value.find(({ id }) => stepToken(id) === 'rcx')?.id
     : undefined,
 )
+const emirSummary = computed(() => parseEmirChecklist(props.findings))
 const emirMetrics = useWorkbenchStepMetrics(() =>
   props.tab === 'power'
     ? physicalSteps.value.find(({ id }) => stepToken(id) === 'emir')?.id
@@ -287,6 +290,7 @@ function trendsCsv() {
     </template>
     <template v-else-if="tab === 'power'">
       <PowerBreakdownCard :summary="power" />
+      <EmirPanel :summary="emirSummary" />
       <PowerSummaryPanel :summary="power" :loading="powerLoading" :error="powerError" />
       <section
         v-for="step in physicalSteps"
