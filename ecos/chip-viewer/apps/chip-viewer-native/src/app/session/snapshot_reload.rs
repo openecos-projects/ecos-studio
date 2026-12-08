@@ -42,6 +42,7 @@ impl PendingReload {
 /// swapped in; success and failure outcomes both run on the UI thread once
 /// the background open resolves.
 pub(super) enum ReloadCompletion {
+    SwitchStep(String),
     Refresh(Box<analysis_loader::SnapshotSidecars>),
     /// Report the outcome through `last_edit_result` (toolbar / external
     /// file-watch refresh).
@@ -73,6 +74,7 @@ impl ReloadCompletion {
 
     fn apply_success(self, viewer: &mut LoadedViewer) -> ReloadOutcome {
         match self {
+            ReloadCompletion::SwitchStep(_) => ReloadOutcome::default(),
             ReloadCompletion::Refresh(_) => {
                 viewer.last_edit_result = Some("Geometry snapshot reloaded".into());
                 ReloadOutcome {
@@ -127,6 +129,9 @@ impl ReloadCompletion {
 
     fn apply_failure(self, viewer: &mut LoadedViewer, err: String) -> ReloadOutcome {
         match self {
+            ReloadCompletion::SwitchStep(name) => {
+                viewer.step_switch_failed(format!("Could not load {name}: {err}"))
+            }
             ReloadCompletion::Refresh(_) => {
                 viewer.last_edit_result = Some(format!("Failed to reload geometry: {err}"));
                 return ReloadOutcome {
@@ -197,7 +202,11 @@ impl LoadedViewer {
                 if let ReloadCompletion::Refresh(paths) = &mut completion {
                     self.apply_snapshot_sidecars(std::mem::take(paths.as_mut()));
                 }
-                self.replace_db(prepared);
+                if let ReloadCompletion::SwitchStep(name) = &completion {
+                    self.replace_step(prepared, name);
+                } else {
+                    self.replace_db(prepared);
+                }
                 completion.apply_success(self)
             }
             Err(err) => pending.completion.apply_failure(self, err),

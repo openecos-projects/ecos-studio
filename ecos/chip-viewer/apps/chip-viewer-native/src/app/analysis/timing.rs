@@ -135,6 +135,8 @@ struct TimingRouteShape {
 pub(super) struct TimingPanelState {
     analysis: TimingAnalysis,
     corner: String,
+    query: String,
+    group: Option<String>,
     filter: TimingViewFilter,
     violations_only: bool,
     selected_path: Option<usize>,
@@ -168,6 +170,8 @@ impl TimingPanelState {
         let mut state = Self {
             analysis,
             corner,
+            query: String::new(),
+            group: None,
             filter: TimingViewFilter::All,
             violations_only: false,
             selected_path: None,
@@ -177,6 +181,10 @@ impl TimingPanelState {
         };
         state.ensure_selection(db);
         state
+    }
+
+    pub(super) fn path_count(&self) -> usize {
+        self.analysis.paths.len()
     }
 
     pub(super) fn has_paths(&self) -> bool {
@@ -272,17 +280,38 @@ impl TimingPanelState {
             .iter()
             .find(|corner| corner.name == next_corner);
         if let Some(summary) = corner_summary {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} setup · {} hold · {} viol · worst {:+.4} ns",
-                        summary.setup_count,
-                        summary.hold_count,
-                        summary.violation_count,
-                        summary.worst_slack_ns
-                    ))
-                    .small()
-                    .color(ecos_text_secondary()),
+            ui.group(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(format!(
+                        "Setup {} · Hold {}",
+                        summary.setup_count, summary.hold_count
+                    ));
+                    let (badge, color) = if summary.violation_count == 0 {
+                        ("MET".to_owned(), super::success_color(ui))
+                    } else {
+                        (
+                            format!(
+                                "{} {}",
+                                summary.violation_count,
+                                if summary.violation_count == 1 {
+                                    "violation"
+                                } else {
+                                    "violations"
+                                }
+                            ),
+                            super::theme_fonts::palette([255, 133, 146], [163, 31, 55]),
+                        )
+                    };
+                    timing_badge(ui, &badge, color);
+                });
+                let color = if summary.worst_slack_ns < 0.0 {
+                    super::theme_fonts::palette([255, 133, 146], [163, 31, 55])
+                } else {
+                    super::success_color(ui)
+                };
+                ui.colored_label(
+                    color,
+                    egui::RichText::new(format!("WNS {:+.4} ns", summary.worst_slack_ns)).strong(),
                 );
             });
             if summary.violation_count > 0 {
@@ -292,7 +321,33 @@ impl TimingPanelState {
             }
         }
 
-        let selection_changed = next_corner != self.corner
+        let mut changed = super::filter_input(ui, &mut self.query, "Filter start, end, or group");
+        if next_corner != self.corner {
+            self.group = None;
+        }
+        let groups: BTreeSet<_> = self
+            .analysis
+            .paths
+            .iter()
+            .filter(|p| p.corner == next_corner)
+            .map(|p| &p.path_group)
+            .collect();
+        if groups.len() > 1 {
+            egui::ComboBox::from_id_salt("path-group")
+                .selected_text(self.group.as_deref().unwrap_or("All path groups"))
+                .show_ui(ui, |ui| {
+                    changed |= ui
+                        .selectable_value(&mut self.group, None, "All path groups")
+                        .changed();
+                    for group in groups {
+                        changed |= ui
+                            .selectable_value(&mut self.group, Some(group.clone()), group)
+                            .changed();
+                    }
+                });
+        }
+        let selection_changed = changed
+            || next_corner != self.corner
             || next_filter != self.filter
             || next_violations_only != self.violations_only;
         if selection_changed {
@@ -304,6 +359,16 @@ impl TimingPanelState {
 
         let mut requested_path = None;
         let visible_paths = self.visible_path_indices();
+        ui.horizontal(|ui| {
+            if let Some(step) = super::viewer::Step::buttons(ui, !visible_paths.is_empty()) {
+                let cursor = visible_paths
+                    .iter()
+                    .position(|i| Some(*i) == self.selected_path);
+                requested_path = step
+                    .index(cursor, visible_paths.len())
+                    .map(|i| visible_paths[i]);
+            }
+        });
         if visible_paths.is_empty() {
             ui.add_space(8.0);
             ui.label(
@@ -350,6 +415,7 @@ impl TimingPanelState {
         let path_color = timing_path_color(path.analysis_type);
         let mut overlay_mode = self.overlay_mode;
         let mut selected_stage = self.selected_stage;
+        let mut close = false;
         let mut fit_requested = false;
         let mut stage_focus = None;
 
@@ -376,6 +442,10 @@ impl TimingPanelState {
                     .color(ecos_text_secondary()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = ui
+                    .small_button("×")
+                    .on_hover_text("Close timing path")
+                    .clicked();
                 if ui
                     .add_enabled(self.selected_bbox().is_some(), egui::Button::new("Fit"))
                     .clicked()
@@ -384,6 +454,12 @@ impl TimingPanelState {
                 }
             });
         });
+        if close {
+            self.selected_path = None;
+            self.selected_stage = None;
+            self.geometry = None;
+            return None;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new(format!(
@@ -514,19 +590,19 @@ impl TimingPanelState {
                     overlay_mode = mode;
                 }
             }
-        });
-        ui.horizontal_wrapped(|ui| {
-            timing_color_legend(ui, path_color, "Routed");
-            timing_color_legend(ui, SIMPLIFIED_TIMING_COLOR, "Simplified");
-            timing_color_legend(ui, START_PIN_COLOR, "Start");
-            timing_color_legend(ui, END_PIN_COLOR, "End");
-            timing_color_legend(ui, STAGE_PIN_COLOR, "Stage");
-            timing_color_legend(ui, MAX_DELAY_COLOR, "Max delay");
-            timing_color_legend(ui, NEGATIVE_DELAY_COLOR, "Negative delay");
-            timing_color_legend(ui, HIGHLIGHTED_ROUTE_COLOR, "Selected route");
-            timing_color_legend(ui, HIGHLIGHTED_CONNECTION_COLOR, "Selected link");
-            timing_color_legend(ui, LAUNCH_CLOCK_COLOR, "Launch clock route");
-            timing_color_legend(ui, CAPTURE_CLOCK_COLOR, "Capture clock route");
+            ui.menu_button("Legend", |ui| {
+                timing_color_legend(ui, path_color, "Routed");
+                timing_color_legend(ui, SIMPLIFIED_TIMING_COLOR, "Simplified");
+                timing_color_legend(ui, START_PIN_COLOR, "Start");
+                timing_color_legend(ui, END_PIN_COLOR, "End");
+                timing_color_legend(ui, STAGE_PIN_COLOR, "Stage");
+                timing_color_legend(ui, MAX_DELAY_COLOR, "Max delay");
+                timing_color_legend(ui, NEGATIVE_DELAY_COLOR, "Negative delay");
+                timing_color_legend(ui, HIGHLIGHTED_ROUTE_COLOR, "Selected route");
+                timing_color_legend(ui, HIGHLIGHTED_CONNECTION_COLOR, "Selected link");
+                timing_color_legend(ui, LAUNCH_CLOCK_COLOR, "Launch clock route");
+                timing_color_legend(ui, CAPTURE_CLOCK_COLOR, "Capture clock route");
+            });
         });
 
         let stage_count = path.stages.len();
@@ -993,6 +1069,8 @@ impl TimingPanelState {
                         })
                     })
             })?;
+        self.query.clear();
+        self.group = None;
         self.corner = paths[index].corner.clone();
         self.filter = TimingViewFilter::All;
         self.violations_only = false;
@@ -1012,6 +1090,15 @@ impl TimingPanelState {
         let mut paths = self
             .analysis
             .paths_for(&self.corner, self.filter.analysis_type());
+        let query = self.query.trim().to_lowercase();
+        paths.retain(|&i| {
+            let p = &self.analysis.paths[i];
+            self.group.as_ref().is_none_or(|g| g == &p.path_group)
+                && (query.is_empty()
+                    || [&p.start_point, &p.end_point, &p.path_group]
+                        .into_iter()
+                        .any(|s| s.to_lowercase().contains(&query)))
+        });
         if self.violations_only {
             paths.retain(|&index| self.analysis.paths[index].is_violation());
         }
@@ -1087,7 +1174,9 @@ impl LoadedViewer {
                         && timing_may_take_focus(self.analysis_tab, self.analysis_tab_user_selected)
                     {
                         self.analysis_tab = super::AnalysisTab::Timing;
-                        if let Some(bbox) = timing.selected_bbox() {
+                        if let Some(bbox) =
+                            timing.selected_bbox().filter(|_| !self.switching_analysis)
+                        {
                             self.pending_focus = Some(PendingFocus {
                                 bbox: contextual_map_focus_bbox(bbox),
                                 select_shape_id: None,
@@ -1102,6 +1191,7 @@ impl LoadedViewer {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.timing_loading = None,
             }
+            self.update_step_dock();
         }
     }
 
@@ -1731,13 +1821,27 @@ fn paint_timing_clock_endpoint_marker(
     );
 }
 
+fn timing_badge(ui: &mut egui::Ui, label: &str, color: egui::Color32) {
+    egui::Frame::NONE
+        .fill(color.gamma_multiply(0.10))
+        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.55)))
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(4, 1))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(label).small().strong().color(color));
+        });
+}
+
 fn timing_slack_status(ui: &mut egui::Ui, path: &TimingPath, precision: usize) {
     let (status, color) = if path.is_violation() {
-        ("VIOL", egui::Color32::from_rgb(255, 92, 110))
+        (
+            "VIOL",
+            super::theme_fonts::palette([255, 133, 146], [163, 31, 55]),
+        )
     } else {
-        ("MET", egui::Color32::from_rgb(74, 222, 128))
+        ("MET", super::success_color(ui))
     };
-    ui.label(egui::RichText::new(status).small().strong().color(color));
+    timing_badge(ui, status, color);
     ui.label(
         egui::RichText::new(format!("{:+.precision$} ns", path.slack_ns))
             .strong()
@@ -1748,9 +1852,9 @@ fn timing_slack_status(ui: &mut egui::Ui, path: &TimingPath, precision: usize) {
 fn timing_path_card(ui: &mut egui::Ui, path: &TimingPath, selected: bool) -> bool {
     let color = timing_path_color(path.analysis_type);
     let response = egui::Frame::NONE
-        .fill(egui::Color32::from_rgb(30, 30, 34))
+        .fill(ui.visuals().faint_bg_color)
         .stroke(if selected {
-            egui::Stroke::new(1.5_f32, egui::Color32::WHITE)
+            egui::Stroke::new(1.5_f32, super::ecos_accent())
         } else {
             egui::Stroke::new(1.0_f32, ecos_border())
         })
@@ -1806,44 +1910,29 @@ fn timing_color_legend(ui: &mut egui::Ui, color: egui::Color32, label: &str) {
     );
 }
 
-fn timing_clock_endpoint_label(
-    ui: &mut egui::Ui,
-    color: egui::Color32,
-    role: &str,
-    pin_label: &str,
-) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            egui::RichText::new(format!("◆ {role} endpoint"))
-                .small()
-                .strong()
-                .color(color),
-        );
-        ui.label(
-            egui::RichText::new(abbreviate_timing_name(pin_label, 56))
-                .small()
-                .color(ecos_text_secondary()),
-        )
-        .on_hover_text(pin_label);
-    });
-}
-
 fn timing_clock_labels(
     ui: &mut egui::Ui,
     endpoint: &TimingClockEndpointGeometry,
     color: egui::Color32,
     role: &str,
 ) {
-    if endpoint.virtual_clock {
-        let label = endpoint.pin_label.as_deref().unwrap_or("virtual clock");
-        timing_clock_endpoint_label(ui, color, &format!("{role} (virtual)"), label);
-        return;
-    }
-    if let Some(label) = &endpoint.source_pin_label {
-        timing_clock_endpoint_label(ui, color, &format!("{role} source"), label);
-    }
-    if let Some(label) = &endpoint.pin_label {
-        timing_clock_endpoint_label(ui, color, &format!("{role} endpoint"), label);
+    let names = [
+        endpoint.source_pin_label.as_deref(),
+        endpoint.pin_label.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" → ");
+    if !names.is_empty() || endpoint.virtual_clock {
+        let kind = if endpoint.virtual_clock {
+            " (virtual)"
+        } else {
+            ""
+        };
+        let line = format!("{role}{kind} · {names}");
+        ui.add(egui::Label::new(egui::RichText::new(&line).small().color(color)).truncate())
+            .on_hover_text(line);
     }
 }
 
@@ -2054,9 +2143,9 @@ mod tests {
             serde_json::json!({
                 "path_id": id,
                 "analysis_type": "setup",
-                "path_group": "clk",
+                "path_group": id,
                 "start_point": "in",
-                "end_point": "out",
+                "end_point": format!("out_{id}"),
                 "launch_clock": "clk",
                 "capture_clock": "clk",
                 "check_type": "setup",
@@ -2075,7 +2164,7 @@ mod tests {
         )
         .unwrap();
 
-        let state = TimingPanelState::load(&directory, &db);
+        let mut state = TimingPanelState::load(&directory, &db);
         assert!(crate::geometry_maps::assets(&manifest_path).is_err());
         assert!(state.has_paths());
         assert!(state.analysis.load_error.is_none());
@@ -2085,6 +2174,19 @@ mod tests {
         assert_eq!(state.visible_path_indices().len(), 2);
         assert_eq!(
             state.analysis.paths[state.selected_path.unwrap()].path_id,
+            "tight"
+        );
+        state.query = "OUT_WIDE".into();
+        assert_eq!(state.visible_path_indices().len(), 1);
+        assert_eq!(
+            state.analysis.paths[state.visible_path_indices()[0]].path_id,
+            "wide"
+        );
+        state.group = Some("tight".into());
+        assert!(state.visible_path_indices().is_empty());
+        state.query.clear();
+        assert_eq!(
+            state.analysis.paths[state.visible_path_indices()[0]].path_id,
             "tight"
         );
         drop(db);

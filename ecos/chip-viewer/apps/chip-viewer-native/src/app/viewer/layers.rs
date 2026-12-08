@@ -78,14 +78,14 @@ pub(in crate::app) struct LayerPanel {
 }
 
 pub(in crate::app) struct Solo {
-    layer: LayerId,
+    pub(super) layer: LayerId,
     visibility: BTreeMap<LayerId, bool>,
 }
 
 pub(super) fn compact_count(count: usize) -> String {
     if count >= 1_000_000 {
         format!("{:.1}M", count as f64 / 1e6)
-    } else if count >= 10000 {
+    } else if count >= 1000 {
         format!("{:.1}k", count as f64 / 1e3)
     } else {
         count.to_string()
@@ -171,6 +171,85 @@ impl LayerPanel {
     }
 }
 
+pub(super) fn visibility_badge(
+    ui: &mut egui::Ui,
+    label: &str,
+    restore: bool,
+    restore_tooltip: &str,
+) -> bool {
+    if restore {
+        egui::Frame::NONE
+            .fill(ui.visuals().selection.bg_fill)
+            .stroke(ui.visuals().selection.stroke)
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(5, 2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let clicked = ui.small_button("Restore").clicked();
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(label)
+                                        .strong()
+                                        .color(ecos_text_primary()),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(label);
+                        });
+                        clicked
+                    })
+                    .inner
+                })
+                .inner
+            })
+            .inner
+    } else {
+        ui.scope(|ui| {
+            ui.set_max_width(150.0);
+            ui.add(egui::Button::new(label).small().truncate().selected(true))
+                .on_hover_text(restore_tooltip)
+                .clicked()
+        })
+        .inner
+    }
+}
+pub(super) fn row_controls(
+    ui: &mut egui::Ui,
+    count: usize,
+    label: &str,
+    soloed: bool,
+    restore_tooltip: &str,
+) -> bool {
+    ui.add_sized(
+        [42.0, 18.0],
+        egui::Label::new(
+            egui::RichText::new(compact_count(count))
+                .size(11.0)
+                .color(ecos_text_secondary()),
+        ),
+    )
+    .on_hover_text(count.to_string());
+    let mut button = egui::Button::new(egui::RichText::new("Only").size(11.0))
+        .stroke(egui::Stroke::new(1.0, ecos_border()));
+    if soloed {
+        button = egui::Button::new(
+            egui::RichText::new("Only")
+                .size(11.0)
+                .strong()
+                .color(egui::Color32::BLACK),
+        )
+        .fill(ecos_accent());
+    }
+    ui.add_sized([34.0, 18.0], button)
+        .on_hover_text(if soloed {
+            restore_tooltip.into()
+        } else {
+            format!("Show only {label} (click again to restore)")
+        })
+        .clicked()
+}
 impl LoadedViewer {
     pub(super) fn solo_badge(&mut self, ui: &mut egui::Ui, restore: bool) {
         let Some(id) = self.layer_panel.solo.as_ref().map(|solo| solo.layer) else {
@@ -180,46 +259,7 @@ impl LoadedViewer {
             return;
         };
         let label = format!("Solo: {}", layer.name);
-        let clicked = if restore {
-            egui::Frame::NONE
-                .fill(ui.visuals().selection.bg_fill)
-                .stroke(ui.visuals().selection.stroke)
-                .corner_radius(4)
-                .inner_margin(egui::Margin::symmetric(5, 2))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let clicked = ui.small_button("Restore").clicked();
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&label)
-                                                .strong()
-                                                .color(ecos_text_primary()),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&label);
-                                },
-                            );
-                            clicked
-                        })
-                        .inner
-                    })
-                    .inner
-                })
-                .inner
-        } else {
-            ui.scope(|ui| {
-                ui.set_max_width(150.0);
-                ui.add(egui::Button::new(&label).small().truncate().selected(true))
-                    .on_hover_text("Restore previous layer visibility")
-                    .clicked()
-            })
-            .inner
-        };
+        let clicked = visibility_badge(ui, &label, restore, "Restore previous layer visibility");
         if clicked {
             self.toggle_layer_solo(id);
         }
@@ -307,39 +347,13 @@ impl LoadedViewer {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.add_sized(
-                                        [42.0, 18.0],
-                                        egui::Label::new(
-                                            egui::RichText::new(compact_count(layer.shape_count))
-                                                .size(11.0)
-                                                .color(ecos_text_secondary()),
-                                        ),
-                                    )
-                                    .on_hover_text(layer.shape_count.to_string());
-                                    let mut button =
-                                        egui::Button::new(egui::RichText::new("Only").size(11.0))
-                                            .stroke(egui::Stroke::new(1.0, ecos_border()));
-                                    if soloed {
-                                        button = egui::Button::new(
-                                            egui::RichText::new("Only")
-                                                .size(11.0)
-                                                .strong()
-                                                .color(egui::Color32::BLACK),
-                                        )
-                                        .fill(ecos_accent());
-                                    }
-                                    if ui
-                                        .add_sized([34.0, 18.0], button)
-                                        .on_hover_text(if soloed {
-                                            "Restore previous layer visibility".into()
-                                        } else {
-                                            format!(
-                                                "Show only {} (click again to restore)",
-                                                layer.name
-                                            )
-                                        })
-                                        .clicked()
-                                    {
+                                    if row_controls(
+                                        ui,
+                                        layer.shape_count,
+                                        &layer.name,
+                                        soloed,
+                                        "Restore previous layer visibility",
+                                    ) {
                                         solo_layer = Some(layer.layer_id);
                                     }
                                     ui.with_layout(

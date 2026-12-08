@@ -1,7 +1,11 @@
 mod docks;
 pub(super) mod ipc_bridge;
 mod layers;
+mod objects;
+mod step_switcher;
 use docks::dock_heading;
+pub(super) use objects::ObjectSolo;
+pub(super) use step_switcher::StepCatalog;
 mod command_bar;
 pub(super) mod layout_diff;
 mod macro_edits;
@@ -14,9 +18,10 @@ mod rulers;
 mod screenshot;
 mod slice_picking;
 mod violation_browser;
+mod violation_rules;
 
 pub(super) use layers::{LayerPanel, Solo};
-pub(super) use match_browser::MatchBrowser;
+pub(super) use match_browser::{MatchBrowser, Step};
 pub(super) use navigation::{Navigation, SidePanels};
 pub(super) use net_selection::NetSelection;
 pub(super) use rulers::RulerTool;
@@ -44,6 +49,7 @@ impl LoadedViewer {
     ) -> Self {
         let PreparedViewer {
             special_paths,
+            step_catalog,
             step_view,
             db,
             stats,
@@ -129,6 +135,9 @@ impl LoadedViewer {
             Arc::clone(&unrouted_net_guides),
         );
         Self {
+            step_catalog,
+            keep_camera_on_step_switch: true,
+            switching_analysis: false,
             special_paths,
             clock_drivers: db_clock_drivers(&db),
             snapshot_epoch: 1,
@@ -190,6 +199,9 @@ impl LoadedViewer {
             view_tile_cache: ViewTilePlaneCache::default(),
             view_tiles_latch: gpu_overview::ViewTileOverviewLatch::default(),
             next_command_counter: 1,
+            step_report: None,
+            map_grid: true,
+            map_filter: String::new(),
             drc_overlay: None,
             selected_drc: None,
             antenna_overlay: None,
@@ -229,6 +241,7 @@ impl LoadedViewer {
             violations: ViolationBrowsers::default(),
             net_selection: NetSelection::default(),
             object_visibility,
+            object_solo: None,
             visibility_2d: None,
             coordinate_unit,
             show_debug_hud: false,
@@ -265,18 +278,25 @@ impl LoadedViewer {
     }
 
     pub(super) fn has_analysis_panel(&self) -> bool {
-        self.drc_overlay.is_some()
+        self.step_report.is_some()
+            || self.drc_overlay.is_some()
             || self.antenna_overlay.is_some()
             || self.lvs_analysis.is_some()
             || self.map_catalog.is_some()
             || self.map_catalog_error.is_some()
-            || self.analysis_loader.is_some()
+            || self
+                .analysis_loader
+                .as_ref()
+                .is_some_and(|l| !l.report_only)
             || self.analysis_load_error.is_some()
             || self.clock_tree.is_some()
+            || self.timing_loading.is_some()
             || self.timing.is_some()
     }
 
     pub(super) fn analysis_sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().interact_size.y = 20.0;
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
         if let Some(error) = &self.analysis_load_error {
             ui.colored_label(ecos_warning(), error);
             ui.separator();
@@ -294,42 +314,62 @@ impl LoadedViewer {
         let has_maps = self.map_catalog.is_some() || self.map_catalog_error.is_some();
         let has_clock_tree = self.clock_tree.is_some();
         let has_timing = self.timing.is_some();
-        ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            if has_timing
-                && analysis_tab_button(ui, "TIMING", self.analysis_tab == AnalysisTab::Timing)
-            {
-                self.analysis_tab = AnalysisTab::Timing;
-                self.analysis_tab_user_selected = true;
-            }
-            if has_drc && analysis_tab_button(ui, "DRC", self.analysis_tab == AnalysisTab::Drc) {
-                self.analysis_tab = AnalysisTab::Drc;
-                self.analysis_tab_user_selected = true;
-            }
-            if has_antenna
-                && analysis_tab_button(ui, "ANTENNA", self.analysis_tab == AnalysisTab::Antenna)
-            {
-                self.analysis_tab = AnalysisTab::Antenna;
-                self.analysis_tab_user_selected = true;
-            }
-            if has_lvs && analysis_tab_button(ui, "LVS", self.analysis_tab == AnalysisTab::Lvs) {
-                self.analysis_tab = AnalysisTab::Lvs;
-                self.analysis_tab_user_selected = true;
-            }
-            if has_maps && analysis_tab_button(ui, "MAP", self.analysis_tab == AnalysisTab::Map) {
-                self.analysis_tab = AnalysisTab::Map;
-                self.analysis_tab_user_selected = true;
-            }
-            if has_clock_tree
-                && analysis_tab_button(
-                    ui,
-                    "CLOCK TREE",
-                    self.analysis_tab == AnalysisTab::ClockTree,
-                )
-            {
-                self.analysis_tab = AnalysisTab::ClockTree;
-                self.analysis_tab_user_selected = true;
+            ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+            for (tab, name, available, count) in [
+                (
+                    AnalysisTab::Timing,
+                    "TIMING",
+                    has_timing,
+                    self.timing.as_ref().map(|s| s.path_count()),
+                ),
+                (
+                    AnalysisTab::Drc,
+                    "DRC",
+                    has_drc,
+                    self.drc_overlay.as_ref().map(DrcOverlay::total_count),
+                ),
+                (
+                    AnalysisTab::Antenna,
+                    "ANTENNA",
+                    has_antenna,
+                    self.antenna_overlay
+                        .as_ref()
+                        .map(AntennaOverlay::total_count),
+                ),
+                (
+                    AnalysisTab::Lvs,
+                    "LVS",
+                    has_lvs,
+                    self.lvs_analysis
+                        .as_ref()
+                        .map(lvs::LvsAnalysis::anomaly_count),
+                ),
+                (
+                    AnalysisTab::Map,
+                    "MAP",
+                    has_maps,
+                    self.map_catalog.as_ref().map(MapCatalog::item_count),
+                ),
+                (AnalysisTab::ClockTree, "CLOCK TREE", has_clock_tree, None),
+                (
+                    AnalysisTab::Report,
+                    "REPORT",
+                    self.step_report.is_some(),
+                    None,
+                ),
+            ] {
+                if !available {
+                    continue;
+                }
+                let label = count.map_or_else(
+                    || name.to_string(),
+                    |n| format!("{name} ({})", layers::compact_count(n)),
+                );
+                if analysis_tab_button(ui, &label, self.analysis_tab == tab) {
+                    self.analysis_tab = tab;
+                    self.analysis_tab_user_selected = true;
+                }
             }
         });
         ui.add_space(4.0);
@@ -342,12 +382,16 @@ impl LoadedViewer {
         let show_clock_tree = self.analysis_tab == AnalysisTab::ClockTree && has_clock_tree;
         let show_timing = self.analysis_tab == AnalysisTab::Timing && has_timing;
 
-        if show_timing {
+        if self.analysis_tab == AnalysisTab::Report {
+            if let Some(report) = &mut self.step_report {
+                report.show(ui);
+            }
+        } else if show_timing {
             self.timing_sidebar(ui);
         } else if show_drc {
-            self.drc_sidebar(ui);
+            self.violation_browser_ui(ui, AnalysisTab::Drc);
         } else if show_antenna {
-            self.antenna_sidebar(ui);
+            self.violation_browser_ui(ui, AnalysisTab::Antenna);
         } else if show_lvs {
             self.lvs_sidebar(ui);
         } else if show_map {
@@ -355,9 +399,9 @@ impl LoadedViewer {
         } else if show_clock_tree {
             self.clock_tree_controls(ui);
         } else if has_drc {
-            self.drc_sidebar(ui);
+            self.violation_browser_ui(ui, AnalysisTab::Drc);
         } else if has_antenna {
-            self.antenna_sidebar(ui);
+            self.violation_browser_ui(ui, AnalysisTab::Antenna);
         } else if has_lvs {
             self.lvs_sidebar(ui);
         } else if has_maps {
@@ -367,167 +411,6 @@ impl LoadedViewer {
         } else if has_timing {
             self.timing_sidebar(ui);
         }
-    }
-
-    fn drc_sidebar(&mut self, ui: &mut egui::Ui) {
-        let visible_count = self.visible_drc_violation_count(None);
-        let Some(overlay) = &mut self.drc_overlay else {
-            return;
-        };
-
-        ui.horizontal(|ui| {
-            section_heading(ui, "VIOLATIONS");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!("{visible_count}/{}", overlay.total_count()))
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            });
-        });
-        ui.horizontal(|ui| {
-            if ui.small_button("All").clicked() {
-                overlay.set_all_visible(true);
-            }
-            if ui.small_button("None").clicked() {
-                overlay.set_all_visible(false);
-                self.selected_drc = None;
-            }
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} / {} types",
-                    overlay.selected_type_count(),
-                    overlay.type_states.len()
-                ))
-                .small()
-                .color(ecos_text_secondary()),
-            );
-        });
-
-        if let Some(err) = &overlay.load_error {
-            ui.add_space(6.0);
-            ui.colored_label(ecos_warning(), err);
-        }
-
-        ui.add_space(6.0);
-        if overlay.type_states.is_empty() {
-            if overlay.load_error.is_none() {
-                ui.label(
-                    egui::RichText::new("No DRC violations")
-                        .color(ecos_text_secondary())
-                        .size(13.0),
-                );
-            }
-            if let Some(path) = overlay.data_path.as_deref() {
-                ui.label(
-                    egui::RichText::new(path.display().to_string())
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            }
-            if let Some(path) = overlay.statis_path.as_deref() {
-                ui.label(
-                    egui::RichText::new(path.display().to_string())
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            }
-            return;
-        }
-
-        self.violation_browser_ui(ui, AnalysisTab::Drc);
-        let overlay = self.drc_overlay.as_mut().expect("overlay already checked");
-        egui::ScrollArea::vertical()
-            .id_salt("chip_viewer_drc_type_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for state in &mut overlay.type_states {
-                    drc_type_card(ui, state);
-                    ui.add_space(8.0);
-                }
-            });
-    }
-
-    fn antenna_sidebar(&mut self, ui: &mut egui::Ui) {
-        let visible_count = self.visible_antenna_violation_count(None);
-        let Some(overlay) = &mut self.antenna_overlay else {
-            return;
-        };
-
-        ui.horizontal(|ui| {
-            section_heading(ui, "VIOLATIONS");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!("{visible_count}/{}", overlay.total_count()))
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            });
-        });
-        ui.horizontal(|ui| {
-            if ui.small_button("All").clicked() {
-                overlay.set_all_visible(true);
-            }
-            if ui.small_button("None").clicked() {
-                overlay.set_all_visible(false);
-                self.selected_antenna = None;
-            }
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} / {} types",
-                    overlay.selected_type_count(),
-                    overlay.type_states.len()
-                ))
-                .small()
-                .color(ecos_text_secondary()),
-            );
-        });
-
-        if let Some(err) = &overlay.load_error {
-            ui.add_space(6.0);
-            ui.colored_label(ecos_warning(), err);
-        }
-
-        ui.add_space(6.0);
-        if overlay.type_states.is_empty() {
-            if overlay.load_error.is_none() {
-                ui.label(
-                    egui::RichText::new("No Antenna violations")
-                        .color(ecos_text_secondary())
-                        .size(13.0),
-                );
-            }
-            if let Some(path) = overlay.data_path.as_deref() {
-                ui.label(
-                    egui::RichText::new(path.display().to_string())
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            }
-            if let Some(path) = overlay.statis_path.as_deref() {
-                ui.label(
-                    egui::RichText::new(path.display().to_string())
-                        .small()
-                        .color(ecos_text_secondary()),
-                );
-            }
-            return;
-        }
-
-        self.violation_browser_ui(ui, AnalysisTab::Antenna);
-        let overlay = self
-            .antenna_overlay
-            .as_mut()
-            .expect("overlay already checked");
-        egui::ScrollArea::vertical()
-            .id_salt("chip_viewer_antenna_type_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for state in &mut overlay.type_states {
-                    antenna_type_card(ui, state);
-                    ui.add_space(8.0);
-                }
-            });
     }
 
     fn map_sidebar(&mut self, ui: &mut egui::Ui) {
@@ -577,50 +460,75 @@ impl LoadedViewer {
             ui.colored_label(ecos_warning(), warning);
         }
 
-        if let Some(heatmap) = self.active_heatmap.as_mut() {
-            ui.add_space(4.0);
+        let mut clear = false;
+        if let Some(heatmap) = &mut self.active_heatmap {
             ui.group(|ui| {
-                ui.label(
-                    egui::RichText::new("HEATMAP OVERLAY")
-                        .small()
-                        .strong()
-                        .color(ecos_accent()),
-                );
-                if heatmap.data.is_ir_drop() {
-                    ui.small("Static IR · maximum sample per cell · mV");
-                    ui.small("Empty cells have no samples");
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Colormap:");
-                    let mut current_mode = heatmap.colormap_mode;
-                    for mode in [
-                        ColormapMode::Turbo,
-                        ColormapMode::Viridis,
-                        ColormapMode::Plasma,
-                        ColormapMode::Inferno,
-                    ] {
-                        if ui
-                            .selectable_label(current_mode == mode, mode.label())
-                            .clicked()
-                        {
-                            current_mode = mode;
-                        }
-                    }
-                    heatmap.set_colormap_mode(current_mode);
-                });
                 ui.horizontal(|ui| {
-                    ui.label("Opacity:");
-                    ui.add(egui::Slider::new(&mut heatmap.opacity, 0.05..=1.0).show_value(true));
+                    section_heading(ui, "HEATMAP OVERLAY");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        clear = ui
+                            .small_button("×")
+                            .on_hover_text("Clear heatmap")
+                            .clicked();
+                        ui.toggle_value(&mut self.map_grid, "Grid")
+                            .on_hover_text("Show floating preview");
+                    });
                 });
+                ui.horizontal_wrapped(|ui| {
+                    ui.small("Colormap");
+                    let mut mode = heatmap.colormap_mode;
+                    egui::ComboBox::from_id_salt("map-color")
+                        .width(65.0)
+                        .selected_text(mode.label())
+                        .show_ui(ui, |ui| {
+                            for value in [
+                                ColormapMode::Turbo,
+                                ColormapMode::Viridis,
+                                ColormapMode::Plasma,
+                                ColormapMode::Inferno,
+                            ] {
+                                ui.selectable_value(&mut mode, value, value.label());
+                            }
+                        });
+                    heatmap.set_colormap_mode(mode);
+                    ui.small("Opacity");
+                    ui.spacing_mut().slider_width = 52.0;
+                    ui.add(egui::Slider::new(&mut heatmap.opacity, 0.05..=1.0).show_value(false));
+                });
+                ui.small(format!(
+                    "{:.4e} – {:.4e}",
+                    heatmap.data.min(),
+                    heatmap.data.max()
+                ));
+                if heatmap.data.is_ir_drop() {
+                    ui.small("Static IR · maximum sample per cell · mV")
+                        .on_hover_text("Empty cells have no samples");
+                }
             });
         }
-
+        if clear {
+            self.active_heatmap = None;
+            self.selected_map_item = None;
+            self.selected_map_bbox = None;
+        }
+        if catalog.item_count() > 6 {
+            filter_input(ui, &mut self.map_filter, "Filter maps...");
+        }
+        let filter = self.map_filter.trim().to_lowercase();
         ui.add_space(4.0);
         egui::ScrollArea::vertical()
             .id_salt("chip_viewer_map_catalog_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for category in categories {
+                for mut category in categories {
+                    if !filter.is_empty() && !category.label.to_lowercase().contains(&filter) {
+                        category
+                            .items
+                            .retain(|i| i.label.to_lowercase().contains(&filter));
+                    }
+                    if category.items.is_empty() {
+                        continue;
+                    }
                     let default_open = self.expanded_map_categories.contains(&category.id);
                     egui::CollapsingHeader::new(format!(
                         "{}  {}",
@@ -628,6 +536,7 @@ impl LoadedViewer {
                         category.items.len()
                     ))
                     .id_salt(("chip_viewer_map_category", &category.id))
+                    .open((!filter.is_empty()).then_some(true))
                     .default_open(default_open)
                     .show(ui, |ui| {
                         for item in &category.items {
@@ -635,32 +544,40 @@ impl LoadedViewer {
                                 || !matches!(item.source, crate::map_source::MapSource::Csv(_));
                             let selected =
                                 self.selected_map_item.as_ref() == Some(&item.source.key());
-                            ui.horizontal(|ui| {
-                                let button_width = ui.available_width().max(80.0);
-                                let response = ui.add_enabled(
-                                    available,
-                                    egui::Button::new(
-                                        egui::RichText::new(&item.label)
-                                            .size(12.5)
-                                            .color(ecos_text_primary()),
-                                    )
-                                    .selected(selected)
-                                    .truncate()
-                                    .min_size(egui::vec2(button_width, 40.0)),
-                                );
-                                let response = if available {
-                                    response.on_hover_text(format!(
-                                        "Open {}",
-                                        item.source.path().display()
-                                    ))
-                                } else {
-                                    response.on_disabled_hover_text("layout.csv is missing")
-                                };
-                                if response.clicked() {
-                                    self.activate_map_item(item, category.layout_path.as_deref());
-                                }
-                            });
-                            ui.add_space(4.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), 25.0),
+                                egui::Layout::left_to_right(egui::Align::Center)
+                                    .with_main_align(egui::Align::Min),
+                                |ui| {
+                                    let button_width = ui.available_width().max(80.0);
+                                    let response = ui.add_enabled(
+                                        available,
+                                        egui::Button::new(
+                                            egui::RichText::new(&item.label)
+                                                .size(12.5)
+                                                .color(ecos_text_primary()),
+                                        )
+                                        .selected(selected)
+                                        .truncate()
+                                        .min_size(egui::vec2(button_width, 25.0)),
+                                    );
+                                    let response = if available {
+                                        response.on_hover_text(format!(
+                                            "{}\n{}",
+                                            item.label,
+                                            item.source.path().display()
+                                        ))
+                                    } else {
+                                        response.on_disabled_hover_text("layout.csv is missing")
+                                    };
+                                    if response.clicked() {
+                                        self.activate_map_item(
+                                            item,
+                                            category.layout_path.as_deref(),
+                                        );
+                                    }
+                                },
+                            );
                         }
                     });
                     ui.add_space(4.0);
@@ -764,224 +681,6 @@ impl LoadedViewer {
             return;
         }
         self.physical_layer_rows(ui);
-    }
-
-    fn sidebar_drawing_data_section(&mut self, ui: &mut egui::Ui) {
-        let mut object_visibility_changed = false;
-        ui.horizontal(|ui| {
-            if dock_heading(ui, "OBJECTS", self.objects_collapsed).clicked() {
-                self.objects_collapsed = !self.objects_collapsed;
-            }
-            ui.small(format!(
-                "{}/{}",
-                self.visible_shape_count()
-                    .map(layers::compact_count)
-                    .unwrap_or_else(|| "…".into()),
-                layers::compact_count(self.stats.shape_count)
-            ));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for (label, visible) in [("None", false), ("All", true)] {
-                    if ui.small_button(label).clicked() {
-                        self.object_visibility.set_all_visible(visible);
-                        object_visibility_changed = true;
-                    }
-                }
-            });
-        });
-        if self.objects_collapsed {
-            if object_visibility_changed {
-                self.apply_object_visibility();
-            }
-            return;
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("chip_viewer_drawing_data_scroll")
-            .max_height(ui.available_height())
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                object_visibility_changed |= self.sidebar_instances_tree(ui);
-                object_visibility_changed |= self.sidebar_nets_tree(ui);
-                object_visibility_changed |= self.sidebar_pdn_tree(ui);
-                for category in DrawingCategory::SIDEBAR_FLAT {
-                    let shape_count = self.drawing_category_shape_count(category);
-                    let mut visible = self.object_visibility.is_category_visible(category);
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut visible, category.label())
-                            .on_hover_text(category.tooltip());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new(shape_count.to_string())
-                                    .small()
-                                    .color(ecos_text_secondary()),
-                            );
-                        });
-                    });
-                    if visible != self.object_visibility.is_category_visible(category) {
-                        self.object_visibility
-                            .set_category_visible(category, visible);
-                        object_visibility_changed = true;
-                    }
-                }
-            });
-        if object_visibility_changed {
-            self.apply_object_visibility();
-        }
-    }
-
-    fn sidebar_instances_tree(&mut self, ui: &mut egui::Ui) -> bool {
-        use crate::instance_visibility::{SidebarGroupAction, SidebarGroupChild};
-        use DrawingCategory::*;
-        let categories = [
-            InstanceMacro,
-            InstanceIo,
-            Halo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
-            InstanceDecap,
-            InstanceFiller,
-        ];
-        let children = categories.map(|category| SidebarGroupChild {
-            label: category.label(),
-            tooltip: category.tooltip(),
-            count: self.drawing_category_shape_count(category),
-            visible: self.object_visibility.is_category_visible(category),
-            swatch: Some(category.instance_class().map_or(
-                egui::Color32::from_rgb(255, 140, 0),
-                crate::cell_style::CellKind::swatch_color,
-            )),
-        });
-        if let Some(action) = crate::instance_visibility::sidebar_tristate_tree(
-            ui,
-            "drawing_data_instances_tree",
-            "Instances",
-            "Toggle all instance classes in the layout canvas. Use the arrow to expand or collapse.",
-            &children,
-        ) {
-            match action {
-                SidebarGroupAction::SetAll(visible) => {
-                    for category in categories {
-                        self.object_visibility
-                            .set_category_visible(category, visible);
-                    }
-                }
-                SidebarGroupAction::SetChild { index, visible } => self
-                    .object_visibility
-                    .set_category_visible(categories[index], visible),
-            }
-            return true;
-        }
-        false
-    }
-
-    /// Tri-state "Nets" node with signal, clock, and other children.
-    fn sidebar_nets_tree(&mut self, ui: &mut egui::Ui) -> bool {
-        use crate::instance_visibility::{SidebarGroupAction, SidebarGroupChild};
-
-        let mut changed = false;
-        let children = [
-            (
-                DrawingCategory::NetSignal,
-                "Signal",
-                self.object_visibility.net_signal,
-            ),
-            (
-                DrawingCategory::NetClock,
-                "Clock",
-                self.object_visibility.net_clock,
-            ),
-            (
-                DrawingCategory::NetOther,
-                "Other",
-                self.object_visibility.net_other,
-            ),
-        ]
-        .into_iter()
-        .map(|(category, label, visible)| SidebarGroupChild {
-            swatch: None,
-            label,
-            tooltip: category.tooltip(),
-            count: self.drawing_category_shape_count(category),
-            visible,
-        })
-        .collect::<Vec<_>>();
-        match crate::instance_visibility::sidebar_tristate_tree(
-            ui,
-            "drawing_data_nets_tree",
-            "Nets",
-            "Toggle all net kinds in the layout canvas. Use the arrow to expand or collapse.",
-            &children,
-        ) {
-            Some(SidebarGroupAction::SetAll(visible)) => {
-                self.object_visibility.net_signal = visible;
-                self.object_visibility.net_clock = visible;
-                self.object_visibility.net_other = visible;
-                changed = true;
-            }
-            Some(SidebarGroupAction::SetChild { index, visible }) => {
-                match index {
-                    0 => self.object_visibility.net_signal = visible,
-                    1 => self.object_visibility.net_clock = visible,
-                    _ => self.object_visibility.net_other = visible,
-                }
-                changed = true;
-            }
-            None => {}
-        }
-        changed
-    }
-
-    /// Tri-state "PDN" node with power and ground children.
-    fn sidebar_pdn_tree(&mut self, ui: &mut egui::Ui) -> bool {
-        use crate::instance_visibility::{SidebarGroupAction, SidebarGroupChild};
-
-        let mut changed = false;
-        let children = [
-            (
-                DrawingCategory::PdnPower,
-                "Power",
-                self.object_visibility.pdn_power,
-            ),
-            (
-                DrawingCategory::PdnGround,
-                "Ground",
-                self.object_visibility.pdn_ground,
-            ),
-        ]
-        .into_iter()
-        .map(|(category, label, visible)| SidebarGroupChild {
-            swatch: None,
-            label,
-            tooltip: category.tooltip(),
-            count: self.drawing_category_shape_count(category),
-            visible,
-        })
-        .collect::<Vec<_>>();
-        match crate::instance_visibility::sidebar_tristate_tree(
-            ui,
-            "drawing_data_pdn_tree",
-            "PDN",
-            "Toggle power and ground special nets in the layout canvas. Use the arrow to expand or collapse.",
-            &children,
-        ) {
-            Some(SidebarGroupAction::SetAll(visible)) => {
-                self.object_visibility.pdn_power = visible;
-                self.object_visibility.pdn_ground = visible;
-                changed = true;
-            }
-            Some(SidebarGroupAction::SetChild { index, visible }) => {
-                if index == 0 {
-                    self.object_visibility.pdn_power = visible;
-                } else {
-                    self.object_visibility.pdn_ground = visible;
-                }
-                changed = true;
-            }
-            None => {}
-        }
-        changed
     }
 
     fn query_panel(&mut self, ui: &mut egui::Ui) {
@@ -2449,7 +2148,7 @@ impl LoadedViewer {
     }
 
     fn map_heatmap_popup_rect(&self, canvas: egui::Rect) -> Option<egui::Rect> {
-        if self.analysis_tab != AnalysisTab::Map {
+        if !self.map_grid || self.analysis_tab != AnalysisTab::Map {
             return None;
         }
         let heatmap = self.active_heatmap.as_ref()?;
@@ -3441,6 +3140,7 @@ impl LoadedViewer {
                     .map(|layer| (layer.layer_id, layer.visible))
                     .collect(),
                 objects: self.object_visibility,
+                object_solo: self.object_solo.take(),
                 solo: self.layer_panel.solo.take(),
             });
             self.view_mode = ViewMode::ThreeD;
@@ -3467,6 +3167,7 @@ impl LoadedViewer {
                 }
                 self.layer_panel.solo = visibility.solo;
                 self.object_visibility = visibility.objects;
+                self.object_solo = visibility.object_solo;
                 self.apply_object_visibility();
             }
             self.pan_drag.reset();
@@ -4646,6 +4347,7 @@ impl LoadedViewer {
                         section(
                             "Navigation",
                             &[
+                                ("Alt+PageUp / PageDown", "Previous / next workspace step"),
                                 ("F / 0 / Home", "Fit layout"),
                                 ("+ / −", "Zoom in / out"),
                                 ("Arrows", "Pan"),
@@ -4783,6 +4485,7 @@ impl LoadedViewer {
             stats,
             grid_bounds,
             step_view: _,
+            step_catalog,
             snapshot_signature,
             layer_catalog,
         } = prepared;
@@ -4821,6 +4524,7 @@ impl LoadedViewer {
             self.reset_report_selections_for_manifest();
         }
         self.clock_drivers = db_clock_drivers(&db);
+        self.step_catalog = step_catalog;
         self.db = db;
         self.snapshot_epoch += 1;
         self.invalidate_diff_snapshot();
@@ -5069,6 +4773,7 @@ impl LoadedViewer {
             .collect()
     }
 
+    #[cfg(test)]
     fn visible_drc_violation_count(&self, viewport: Option<Rect32>) -> usize {
         let Some(overlay) = &self.drc_overlay else {
             return 0;
@@ -5083,34 +4788,6 @@ impl LoadedViewer {
 
         let is_visible = |v: &DrcViolation| {
             !hidden_layers.contains(v.layer.as_str()) && visible_types.contains(v.drc_type.as_str())
-        };
-
-        if let Some(vp) = viewport {
-            let vp_aabb = rstar::AABB::from_corners([vp.lx, vp.ly], [vp.hx, vp.hy]);
-            overlay
-                .rtree
-                .locate_in_envelope_intersecting(vp_aabb)
-                .filter(|node| is_visible(&overlay.violations[node.index]))
-                .count()
-        } else {
-            overlay.violations.iter().filter(|v| is_visible(v)).count()
-        }
-    }
-
-    fn visible_antenna_violation_count(&self, viewport: Option<Rect32>) -> usize {
-        let Some(overlay) = &self.antenna_overlay else {
-            return 0;
-        };
-        let visible_types: std::collections::HashSet<&str> = overlay
-            .type_states
-            .iter()
-            .filter(|s| s.visible)
-            .map(|s| s.name.as_str())
-            .collect();
-
-        let is_visible = |v: &AntennaViolation| {
-            antenna_layer_is_visible(&self.layers, &v.layer)
-                && visible_types.contains(v.antenna_type.as_str())
         };
 
         if let Some(vp) = viewport {
@@ -5299,6 +4976,9 @@ impl LoadedViewer {
     }
 
     fn drc_detail_overlay(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
+        if self.violations.detail_visible(ui, AnalysisTab::Drc) {
+            return;
+        }
         let (Some(selected_id), Some(overlay)) = (self.selected_drc, &self.drc_overlay) else {
             return;
         };
@@ -5371,6 +5051,9 @@ impl LoadedViewer {
     }
 
     fn antenna_detail_overlay(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
+        if self.violations.detail_visible(ui, AnalysisTab::Antenna) {
+            return;
+        }
         let (Some(selected_id), Some(overlay)) = (self.selected_antenna, &self.antenna_overlay)
         else {
             return;

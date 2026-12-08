@@ -106,6 +106,7 @@ struct LoadingViewer {
 }
 
 struct PreparedViewer {
+    step_catalog: viewer::StepCatalog,
     special_paths: Arc<SpecialInstancePaths>,
     step_view: Option<step_view::StepView>,
     db: std::sync::Arc<ChipViewDb>,
@@ -149,6 +150,7 @@ impl From<ChipViewDb> for PreparedViewer {
         let snapshot_signature = snapshot_signature_for_db(&db);
         let layer_catalog = db.layer_catalog();
         Self {
+            step_catalog: viewer::StepCatalog::discover(&db.snapshot().manifest().path),
             special_paths: Arc::new(SpecialInstancePaths::from_db(&db)),
             db: std::sync::Arc::new(db),
             step_view: None,
@@ -224,6 +226,9 @@ struct LoadedViewer {
     view_tile_cache: ViewTilePlaneCache,
     view_tiles_latch: gpu_overview::ViewTileOverviewLatch,
     next_command_counter: u32,
+    step_report: Option<step_report::StepReport>,
+    map_grid: bool,
+    map_filter: String,
     drc_overlay: Option<DrcOverlay>,
     selected_drc: Option<usize>,
     antenna_overlay: Option<AntennaOverlay>,
@@ -258,6 +263,10 @@ struct LoadedViewer {
     ruler_tool: viewer::RulerTool,
     navigation: viewer::Navigation,
     screenshot: viewer::Screenshot,
+    step_catalog: viewer::StepCatalog,
+    keep_camera_on_step_switch: bool,
+    switching_analysis: bool,
+    object_solo: Option<viewer::ObjectSolo>,
     layer_panel: viewer::LayerPanel,
     match_browser: viewer::MatchBrowser,
     violations: viewer::ViolationBrowsers,
@@ -295,6 +304,7 @@ struct LoadedViewer {
 }
 
 struct Visibility2d {
+    object_solo: Option<viewer::ObjectSolo>,
     solo: Option<viewer::Solo>,
     layers: BTreeMap<LayerId, bool>,
     objects: ObjectVisibility,
@@ -345,6 +355,7 @@ enum AnalysisTab {
     Lvs,
     Map,
     Timing,
+    Report,
 }
 
 struct ActiveHeatmap {

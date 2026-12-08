@@ -33,7 +33,7 @@ impl NetSelection {
 }
 
 impl LoadedViewer {
-    pub(super) fn highlight_net(&mut self, net: &str) {
+    pub(in crate::app) fn highlight_net(&mut self, net: &str) {
         self.net_selection.highlighted = self
             .db
             .query_owner_name_for_owner_types(

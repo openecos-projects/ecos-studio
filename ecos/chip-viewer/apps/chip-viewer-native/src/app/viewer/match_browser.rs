@@ -2,13 +2,13 @@ use super::*;
 use search_worker::{SearchMatchItem, SearchPatternMode};
 
 #[derive(Clone, Copy)]
-pub(super) enum Step {
+pub(in crate::app) enum Step {
     Previous,
     Next,
 }
 
 impl Step {
-    pub(super) fn index(self, current: Option<usize>, len: usize) -> Option<usize> {
+    pub(in crate::app) fn index(self, current: Option<usize>, len: usize) -> Option<usize> {
         if len == 0 {
             return None;
         }
@@ -39,7 +39,7 @@ impl Step {
         })
     }
 
-    pub(super) fn buttons(ui: &mut egui::Ui, enabled: bool) -> Option<Self> {
+    pub(in crate::app) fn buttons(ui: &mut egui::Ui, enabled: bool) -> Option<Self> {
         let previous = ui
             .add_enabled(enabled, egui::Button::new("Prev").small())
             .clicked();

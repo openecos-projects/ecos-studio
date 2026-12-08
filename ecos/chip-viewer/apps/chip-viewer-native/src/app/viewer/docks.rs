@@ -69,6 +69,7 @@ impl LoadedViewer {
                 if available && ui.selectable_label(active == candidate, label).clicked() {
                     tab = candidate;
                     self.left_dock_tab = Some(tab);
+                    self.switching_analysis = false;
                 }
             }
         });
@@ -116,6 +117,10 @@ impl LoadedViewer {
                     .on_hover_text(name);
             });
             ui.separator();
+            if let Some(step) = self.step_catalog.current() {
+                status_pill(ui, &step.label, ecos_text_secondary());
+                ui.separator();
+            }
             status_pill(
                 ui,
                 if self.view_mode == ViewMode::TwoD {
@@ -137,6 +142,7 @@ impl LoadedViewer {
                 );
             }
             self.solo_badge(ui, false);
+            self.object_solo_badge(ui, false);
             self.diff_badge(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Diagnostics").clicked() {

@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Default)]
 pub(super) struct AnalysisPaths {
+    pub(super) report_directory: Option<PathBuf>,
     pub(super) manifest: Option<PathBuf>,
     pub(super) overrides: ExplicitSidecarOverrides,
     pub(super) drc_data: Option<PathBuf>,
@@ -117,6 +118,7 @@ impl AnalysisPaths {
     ) -> (Option<AnalysisLoader>, Option<String>) {
         let mut paths = self.clone();
         let manifest = db.snapshot().manifest();
+        paths.report_directory = step_report::step_directory(&manifest.path).map(Path::to_owned);
         let has_sibling_timing = paths.owns_manifest_sidecar("timing")
             && manifest.path.with_file_name("timing_paths.json").is_file();
         paths.manifest =
@@ -197,6 +199,7 @@ impl AnalysisPaths {
 }
 
 struct AnalysisData {
+    step_report: Option<step_report::StepReport>,
     drc_overlay: Option<DrcOverlay>,
     antenna_overlay: Option<AntennaOverlay>,
     lvs_analysis: Option<lvs::LvsAnalysis>,
@@ -265,6 +268,10 @@ impl AnalysisData {
                 paths.discover_maps(native_error)
             };
         Self {
+            step_report: paths
+                .report_directory
+                .as_deref()
+                .and_then(step_report::StepReport::load),
             drc_overlay: DrcOverlay::load(paths.drc_data, paths.drc_stats),
             antenna_overlay: if paths.overrides.antenna_stats || paths.antenna_data.is_some() {
                 AntennaOverlay::load(paths.antenna_data, paths.antenna_stats)
@@ -280,13 +287,14 @@ impl AnalysisData {
 }
 
 pub(super) struct AnalysisLoader {
+    pub(super) report_only: bool,
     receiver: Receiver<AnalysisData>,
     selections: ReportSelections,
 }
 
 impl AnalysisLoader {
     pub(super) fn start(paths: AnalysisPaths) -> std::io::Result<Option<Self>> {
-        if [
+        let report_only = [
             &paths.manifest,
             &paths.drc_data,
             &paths.drc_stats,
@@ -297,8 +305,8 @@ impl AnalysisLoader {
         ]
         .into_iter()
         .all(Option::is_none)
-            && paths.fallback_map_roots.iter().all(Option::is_none)
-        {
+            && paths.fallback_map_roots.iter().all(Option::is_none);
+        if report_only && paths.report_directory.is_none() {
             return Ok(None);
         }
         let (sender, receiver) = mpsc::channel();
@@ -308,6 +316,7 @@ impl AnalysisLoader {
                 let _ = sender.send(AnalysisData::load(paths));
             })?;
         Ok(Some(Self {
+            report_only,
             receiver,
             selections: ReportSelections::default(),
         }))
@@ -398,6 +407,8 @@ impl LoadedViewer {
         self.map_catalog = None;
         self.map_catalog_error = None;
         self.violations = viewer::ViolationBrowsers::default();
+        self.step_report = None;
+        self.map_filter.clear();
         self.drc_overlay = None;
         self.antenna_overlay = None;
         self.lvs_analysis = None;
@@ -407,6 +418,20 @@ impl LoadedViewer {
             ReportSelections::default().restore(self);
         }
         self.refresh_timing();
+    }
+
+    pub(super) fn update_step_dock(&mut self) {
+        if self.switching_analysis {
+            if self.macro_staging.is_none() {
+                self.left_dock_tab = Some(if self.has_analysis_panel() {
+                    LeftDockTab::Analysis
+                } else {
+                    LeftDockTab::Query
+                });
+            }
+            self.switching_analysis =
+                self.analysis_loader.is_some() || self.timing_loading.is_some();
+        }
     }
 
     pub(super) fn poll_analysis(&mut self, ctx: &egui::Context) {
@@ -424,6 +449,7 @@ impl LoadedViewer {
                 self.analysis_load_error =
                     Some("Analysis data loader stopped before returning results".into());
                 ReportSelections::default().restore(self);
+                self.update_step_dock();
                 return;
             }
         };
@@ -434,6 +460,7 @@ impl LoadedViewer {
         {
             self.start_timing_load(directory, timing::TimingSource::Discover);
         }
+        self.step_report = analysis.step_report;
         self.drc_overlay = analysis.drc_overlay;
         self.antenna_overlay = analysis.antenna_overlay;
         self.lvs_analysis = analysis.lvs_analysis;
@@ -478,6 +505,7 @@ impl LoadedViewer {
         if let Some((item, layout)) = default_map {
             self.activate_map_item(&item, layout.as_deref());
         }
+        self.update_step_dock();
     }
 
     pub(super) fn default_analysis_tab(&self) -> AnalysisTab {
@@ -491,6 +519,10 @@ impl LoadedViewer {
             AnalysisTab::Antenna
         } else if self.map_catalog.is_none() && self.clock_tree.is_some() {
             AnalysisTab::ClockTree
+        } else if self.map_catalog.is_none() && self.timing.is_some() {
+            AnalysisTab::Timing
+        } else if self.map_catalog.is_none() && self.step_report.is_some() {
+            AnalysisTab::Report
         } else {
             AnalysisTab::Map
         }
