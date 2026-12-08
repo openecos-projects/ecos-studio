@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   steps: null as any,
   session: null as any,
   loading: null as any,
+  getStepDetail: vi.fn(),
 }))
 vi.mock('@/composables/useBackendFlowStages', () => ({
   useBackendFlowStages: () => ({
@@ -32,6 +33,7 @@ vi.mock('@/stores/backendWorkspaceSession', () => ({
 }))
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => ({
+    backendWorkspace: { getStepDetail: state.getStepDetail },
     workspaceCreationModel: {
       get: async () => ({
         discovery: {
@@ -41,6 +43,8 @@ vi.mock('@/platform/desktop', () => ({
     },
   }),
 }))
+import type { EccRuntimeOperation } from '@ecos-studio/shared'
+import dashboardSource from './WorkspaceFlowDashboard.vue?raw'
 import WorkspaceFlowDashboard from './WorkspaceFlowDashboard.vue'
 
 describe('workspace flow diagram', () => {
@@ -254,11 +258,11 @@ describe('workspace flow diagram', () => {
     expect(toolbar.find('.replay-control').exists()).toBe(true)
     expect(toolbar.findAll('button').map((button) => button.text())).toContain('Config')
     await wrapper.get('[aria-label="Zoom to 100%"]').trigger('click')
-    expect(wrapper.get('output').text()).toBe('100%')
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('100%')
     await wrapper.get('[aria-label="Zoom out"]').trigger('click')
-    expect(wrapper.get('output').text()).toBe('95%')
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('95%')
     await wrapper.get('[aria-label="Zoom in"]').trigger('click')
-    expect(wrapper.get('output').text()).toBe('100%')
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('100%')
     await flushPromises()
     expect(wrapper.find('[aria-label="Configure DRC"]').exists()).toBe(false)
     await wrapper.get('[aria-label="Configure Synthesis"]').trigger('click')
@@ -285,9 +289,125 @@ describe('workspace flow diagram', () => {
     expect(
       toolbar.findAll('button').map((button) => button.attributes('aria-label')),
     ).toEqual(['Zoom out', 'Zoom to 100%', 'Zoom in', 'Fit flow diagram'])
-    await toolbar.get('input[type="range"]').setValue('0.8')
-    expect(toolbar.get('output').text()).toBe('80%')
+    const slider = toolbar.get<HTMLInputElement>('input[type="range"]')
+    const reset = toolbar.get('[aria-label="Zoom to 100%"]')
+    await slider.setValue('0.75')
+    expect(reset.text()).toBe('75%')
+    expect(toolbar.find('output').exists()).toBe(false)
+    await reset.trigger('click')
+    expect(reset.text()).toBe('100%')
+    expect(slider.element.value).toBe('1')
     wrapper.unmount()
+  })
+
+  it('streams into parallel checkers and keeps one clock across telemetry updates', async () => {
+    vi.useFakeTimers()
+    const wrapper = render()
+    try {
+      const operation: EccRuntimeOperation = {
+        operationId: 'run-a',
+        kind: 'flow',
+        origin: 'gui',
+        createdAt: 1,
+        updatedAt: 1,
+        currentTool: '',
+        error: null,
+        result: null,
+        rerun: false,
+        step: '',
+        workspaceId: 'ws-a',
+        state: 'running',
+        currentStep: 'lvs',
+        ongoingSteps: ['lvs'],
+        subflows: {
+          lvs: [
+            { name: 'Load', state: 'Success' },
+            { name: 'Compare', state: 'Ongoing' },
+          ],
+        },
+      }
+      await wrapper.setProps({ inlineDetails: true, operation })
+      const timers = vi.getTimerCount()
+      await vi.advanceTimersByTimeAsync(2000)
+      await wrapper.setProps({
+        operation: {
+          ...operation,
+          ongoingSteps: ['lvs', 'drc'],
+          liveProgress: { step: 'drc', message: 'Iter 3', metrics: {} },
+        },
+      })
+      expect(vi.getTimerCount()).toBe(timers)
+      expect(wrapper.get('[data-step="lvs"] .step-duration').text()).toBe('00:02')
+      expect(wrapper.get('[data-step="drc"] .step-duration').text()).toBe('00:00')
+      expect(wrapper.get('[data-step="lvs"] .step-memory').text()).toBe('Compare')
+      expect(
+        wrapper.get('[data-step="lvs"] .step-runtime-bar span').attributes('style'),
+      ).toBe('width: 50%;')
+      expect(wrapper.get('[data-step="drc"] .step-memory').text()).toBe('Iter 3')
+      expect(
+        wrapper.findAll('path.is-active.is-flowing').map((edge) => edge.text()),
+      ).toEqual(expect.arrayContaining(['filler → lvs', 'filler → drc']))
+      expect(
+        wrapper.findAll('.is-active-lane').map((lane) => lane.attributes('data-lane')),
+      ).toEqual(['verification'])
+      await wrapper.setProps({ operation: undefined })
+      expect(wrapper.find('.is-active-lane, .is-flowing').exists()).toBe(false)
+      expect(vi.getTimerCount()).toBe(timers - 1)
+      await wrapper.setProps({ operation })
+      wrapper.unmount()
+      expect(vi.getTimerCount()).toBe(timers - 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reads subflow progress for the running step at the displayed revision', async () => {
+    state.session.projection.data.revision = {
+      status: 'ready',
+      data: { workspaceRevision: 3 },
+    }
+    state.steps.value[2].state = 'running'
+    state.getStepDetail.mockResolvedValue({
+      workspaceContextId: 'context-a',
+      workspaceRevision: 3,
+      detail: {
+        status: 'ready',
+        data: {
+          step: { state: 'running' },
+          subflow: {
+            status: 'available',
+            steps: [
+              { name: 'Load', state: 'Success' },
+              { name: 'Compare', state: 'Ongoing' },
+            ],
+          },
+        },
+      },
+    })
+    const wrapper = render()
+    await wrapper.setProps({ inlineDetails: true })
+    await flushPromises()
+    expect(state.getStepDetail).toHaveBeenCalledWith({
+      workspaceContextId: 'context-a',
+      workspaceRevision: 3,
+      stepId: 'lvs',
+    })
+    expect(wrapper.get('[data-step="lvs"] .step-memory').text()).toBe('Compare')
+    expect(
+      wrapper.get('[data-step="lvs"] .step-runtime-bar span').attributes('style'),
+    ).toBe('width: 50%;')
+    state.session.workspaceContextId = 'context-b'
+    await flushPromises()
+    expect(wrapper.get('[data-step="lvs"] .step-runtime-bar').classes()).toContain(
+      'is-sweeping',
+    )
+    wrapper.unmount()
+  })
+
+  it('keeps incoming edges static under reduced motion', () => {
+    expect(dashboardSource).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.flow-edges > path\.is-flowing\s*\{\s*animation: none;/,
+    )
   })
 
   it('summarizes raw runtimes and cycles through issues in the Inspector', async () => {
@@ -442,7 +562,9 @@ describe('workspace flow diagram', () => {
     await nextTick()
     await nextTick()
 
-    expect(wrapper.get('output').text()).toBe(`${Math.round(expectedZoom * 100)}%`)
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe(
+      `${Math.round(expectedZoom * 100)}%`,
+    )
     expect(wrapper.find('.flow-step-card').element).toBe(step)
     const canvasLeft = Number.parseFloat(canvas.style.left)
     const canvasTop = Number.parseFloat(canvas.style.top)
@@ -482,7 +604,9 @@ describe('workspace flow diagram', () => {
       ),
     )
 
-    expect(wrapper.get('output').text()).toBe(`${Math.round(expectedZoom * 100)}%`)
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe(
+      `${Math.round(expectedZoom * 100)}%`,
+    )
     wrapper.unmount()
   })
 
@@ -498,7 +622,7 @@ describe('workspace flow diagram', () => {
     await nextTick()
     await nextTick()
     await nextTick()
-    expect(wrapper.get('output').text()).toBe('75%')
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('75%')
 
     state.loading.value = false
     await nextTick()
@@ -515,7 +639,9 @@ describe('workspace flow diagram', () => {
         Math.floor(Math.min((800 - 48) / graphWidth, (600 - 48) / graphHeight) * 20) / 20,
       ),
     )
-    expect(wrapper.get('output').text()).toBe(`${Math.round(expectedZoom * 100)}%`)
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe(
+      `${Math.round(expectedZoom * 100)}%`,
+    )
     wrapper.unmount()
   })
 
@@ -524,18 +650,18 @@ describe('workspace flow diagram', () => {
     const slider = wrapper.get('input[aria-label="Flow diagram zoom"]')
     expect(slider.attributes('type')).toBe('range')
     await slider.setValue('1.1')
-    expect(wrapper.get('output').text()).toBe('110%')
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('110%')
     expect(wrapper.get('.flow-canvas').attributes('style')).toContain('scale(1.1)')
     await wrapper.get('.flow-scroll').trigger('wheel', { deltaY: -100 })
-    expect(wrapper.get('output').text()).toBe('110%')
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('110%')
     await wrapper.get('.flow-scroll').trigger('wheel', { ctrlKey: true, deltaY: -100 })
-    expect(wrapper.get('output').text()).toBe('115%')
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('115%')
     await slider.setValue('1.5')
     await wrapper.get('.flow-scroll').trigger('wheel', { ctrlKey: true, deltaY: -100 })
-    expect(wrapper.get('output').text()).toBe('150%')
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('150%')
     await slider.setValue('0.25')
     await wrapper.get('.flow-scroll').trigger('wheel', { ctrlKey: true, deltaY: 100 })
-    expect(wrapper.get('output').text()).toBe('25%')
+    expect(wrapper.get('[aria-label="Zoom to 100%"]').text()).toBe('25%')
     wrapper.unmount()
   })
 

@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watchEffect } from 'vue'
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
-import type { SpecActionKind } from '@/components/project-hub/specContract'
-import type { WorkbenchSpecScorecard } from './workbenchSpecScorecard'
 import { isStoppedOperation, type buildWorkspaceJourney } from './workspaceJourney'
 import type { FailureAction, FailureDiagnosis } from './failureDiagnosis'
 import WorkspaceStoppedCard from './WorkspaceStoppedCard.vue'
@@ -15,11 +13,6 @@ const props = defineProps<{
   diagnosis?: FailureDiagnosis
   freshness?: { message: string; detail: string } | null
   stoppable: boolean
-  viewerAvailable: boolean
-  score?: WorkbenchSpecScorecard
-  isBaseline?: boolean
-  canSetBaseline?: boolean
-  settingBaseline?: boolean
 }>()
 const now = ref(Date.now())
 const observedStart = ref(now.value)
@@ -48,16 +41,12 @@ const hint = computed(() => {
 const emit = defineEmits<{
   logs: []
   stop: []
-  viewer: []
-  signoff: []
   resume: []
   restart: []
   fix: [action: FailureAction]
   'open-source': [location: NonNullable<FailureDiagnosis['location']>]
-  'set-baseline': []
-  'fix-gap': [action: SpecActionKind]
 }>()
-const { w, passedTargetsLabel } = useWorkbenchI18n()
+const { w } = useWorkbenchI18n()
 </script>
 <template>
   <article v-if="journey.state === 'running'" class="workbench-banner" role="status">
@@ -114,42 +103,4 @@ const { w, passedTargetsLabel } = useWorkbenchI18n()
   >
     <span class="workbench-banner-text">{{ freshness.message }}</span>
   </div>
-  <article
-    v-else-if="operation?.state === 'succeeded'"
-    class="workbench-banner"
-    role="status"
-  >
-    <strong class="wb-good">{{ w('finished') }}</strong>
-    <span v-if="score?.overall === 'pass'" class="wb-pill wb-good">
-      {{ passedTargetsLabel(score.passed, score.total) }}
-    </span>
-    <span
-      v-else-if="score?.overall === 'gap' && score.topGap"
-      class="wb-pill wb-warn workbench-banner-text"
-    >
-      {{ w('specGap') }}: {{ w(score.topGap.label) }} {{ score.topGap.delta }}
-    </span>
-    <div class="workbench-banner-actions">
-      <button
-        v-if="score?.overall === 'pass' && canSetBaseline && !isBaseline"
-        class="wb-button wb-primary"
-        :disabled="settingBaseline"
-        @click="emit('set-baseline')"
-      >
-        {{ w('setBaseline') }}
-      </button>
-      <button
-        v-else-if="score?.overall === 'gap' && score.topGap"
-        class="wb-button wb-primary"
-        :title="w(score.topGap.actionLabel)"
-        @click="emit('fix-gap', score.topGap.action)"
-      >
-        {{ w('fixGap') }}
-      </button>
-      <button v-if="viewerAvailable" class="wb-button" @click="emit('viewer')">
-        {{ w('viewer') }}
-      </button>
-      <button class="wb-button" @click="emit('signoff')">{{ w('goToSignoff') }}</button>
-    </div>
-  </article>
 </template>

@@ -59,6 +59,7 @@
               v-for="lane in stageLanes"
               :key="lane.id"
               class="flow-lane"
+              :class="{ 'is-active-lane': lane.running }"
               :data-lane="lane.id"
               :style="{
                 left: `${lane.left}px`,
@@ -112,6 +113,7 @@
                 :d="edge.path"
                 :class="{
                   'is-related': edge.related,
+                  'is-flowing': runningSteps.has(edge.to),
                   'is-active': runningSteps.has(edge.from) || runningSteps.has(edge.to),
                 }"
                 :marker-end="`url(#${edge.related || runningSteps.has(edge.from) || runningSteps.has(edge.to) ? accentArrowId : arrowId})`"
@@ -123,6 +125,7 @@
               v-for="node in positionedSteps"
               :key="node.step.id"
               :step="node.step"
+              v-bind="liveTelemetry.get(node.step.id)"
               :inline-details="inlineDetails"
               :selected="node.step.id === selectedStepId"
               :runtime-ratio="
@@ -247,6 +250,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
+import type { EccRuntimeOperation } from '@ecos-studio/shared'
+import { useRunningStepTelemetry } from './useRunningStepTelemetry'
 import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'
 import {
@@ -285,6 +290,7 @@ import { flowGraphLayout } from './flowGraphLayout'
 
 const props = withDefaults(
   defineProps<{
+    operation?: EccRuntimeOperation
     liveLogOpen?: boolean
     log: FlowLogViewProps
     inlineDetails?: boolean
@@ -338,9 +344,18 @@ const findings = computed(() => {
     ? section.data.findings
     : []
 })
-const steps = computed(() =>
-  dashboardFlowSteps(projectedSteps.value, findings.value, layoutThumbnails.value),
+const activeOperation = computed(() =>
+  props.operation?.state === 'running' ? props.operation : undefined,
 )
+const steps = computed(() => {
+  const ongoing = activeOperation.value?.ongoingSteps ?? []
+  const projected = projectedSteps.value.map((step) =>
+    ongoing.some((id) => sameFlowStepName(step.stepId, id))
+      ? { ...step, state: 'running' as const }
+      : step,
+  )
+  return dashboardFlowSteps(projected, findings.value, layoutThumbnails.value)
+})
 const completedSteps = computed(
   () =>
     new Set(
@@ -397,6 +412,12 @@ const runningSteps = computed(
       steps.value.filter((step) => step.status === 'running').map((step) => step.id),
     ),
 )
+const liveTelemetry = useRunningStepTelemetry(
+  runningSteps,
+  session,
+  () => activeOperation.value,
+  (id) => runtime.value.byId.get(id),
+)
 const topology = computed(() =>
   withSignoffMilestone(buildFlowTopology(steps.value), steps.value),
 )
@@ -412,6 +433,7 @@ const stageLanes = computed(() =>
     )
     return {
       ...lane,
+      running: nodes.some((node) => runningSteps.value.has(node.id)),
       completed: nodes.filter((node) => completedSteps.value.has(node.id)).length,
       total: nodes.length,
     }
@@ -701,6 +723,32 @@ watch(selectedStep, (step) => {
   opacity: 1;
 }
 
+.flow-lane.is-active-lane::before {
+  width: 4px;
+  background: var(--accent-color);
+}
+.is-active-lane .flow-lane-heading {
+  color: var(--accent-ink);
+}
+.flow-edges > path.is-flowing {
+  stroke-width: 2px;
+  stroke-dasharray: 6 5;
+  animation: flow-edge-stream 0.9s linear infinite;
+}
+@keyframes flow-edge-stream {
+  from {
+    stroke-dashoffset: 22;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-edges > path.is-flowing {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
 .flow-edges marker path {
   fill: currentColor;
 }

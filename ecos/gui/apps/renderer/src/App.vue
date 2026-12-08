@@ -51,8 +51,6 @@
       <StatusBar
         :terminal-expanded="terminalExpanded"
         @toggle-terminal="shellActions.toggleTerminal"
-        @open-doctor="shellActions.openDoctor"
-        @open-storage="shellActions.openStorage"
         @open-background-tasks="topBar?.openBackgroundTasks()"
       />
     </div>

@@ -28,12 +28,12 @@
           :title="t('flowStepChecklistState', { state: checkStateLabel })"
           aria-hidden="true"
         />
+        <span v-if="running" class="step-running-badge" aria-hidden="true">
+          <i class="step-radar-dot" />{{ t('flowStepRunningBadge') }}
+        </span>
         <i
-          :class="[
-            statusIcon(step.status),
-            `is-${step.status}`,
-            { 'animate-spin': step.status === 'running' },
-          ]"
+          v-else
+          :class="[statusIcon(step.status), `is-${step.status}`]"
           :title="statusLabel(step.status)"
           aria-hidden="true"
         />
@@ -72,26 +72,34 @@
           </span>
           <i v-else class="step-visual-placeholder ri-cpu-line" aria-hidden="true" />
         </div>
+        <span v-if="running" class="step-scanline" aria-hidden="true" />
       </div>
       <div class="step-status-bar">
         <div class="step-metric">
           <i class="ri-time-line" aria-hidden="true" />
           <span class="step-duration" :title="t('flowStepTime')">{{
-            step.runtime || '--'
+            running ? liveElapsed || step.runtime || '00:00' : step.runtime || '--'
           }}</span>
         </div>
         <div class="step-metric">
-          <i class="ri-database-2-line" aria-hidden="true" />
-          <span class="step-memory" :title="t('flowStepPeak')">{{
-            formatPeakMemory(step.peakMemoryMb)
+          <i
+            :class="stageHint ? 'ri-pulse-line' : 'ri-database-2-line'"
+            aria-hidden="true"
+          />
+          <span class="step-memory" :title="stageHint || t('flowStepPeak')">{{
+            stageHint || formatPeakMemory(step.peakMemoryMb)
           }}</span>
         </div>
       </div>
     </div>
-    <div class="step-runtime-bar" aria-hidden="true">
+    <div
+      class="step-runtime-bar"
+      :class="{ 'is-running': running, 'is-sweeping': running && !barRatio }"
+      aria-hidden="true"
+    >
       <span
-        v-if="runtimeRatio && runtimeRatio > 0"
-        :style="{ width: `${Math.round(runtimeRatio * 100)}%` }"
+        v-if="barRatio && barRatio > 0"
+        :style="{ width: `${Math.round(barRatio * 100)}%` }"
       />
     </div>
   </article>
@@ -248,6 +256,9 @@ const props = defineProps<{
   inlineDetails?: boolean
   selected?: boolean
   configurable?: boolean
+  liveElapsed?: string
+  liveStageHint?: string
+  subflowRatio?: number
   runtimeRatio?: number
 }>()
 const { t } = useI18n()
@@ -263,6 +274,16 @@ defineEmits<{
   fork: [step: DashboardFlowStep]
 }>()
 
+const running = computed(() => props.step.status === 'running')
+const stageHint = computed(() =>
+  running.value && !props.step.peakMemoryMb ? props.liveStageHint : undefined,
+)
+const barRatio = computed(() => {
+  if (!running.value) return props.runtimeRatio
+  const ratio = props.subflowRatio
+  return ratio && ratio > 0 && ratio < 1 ? ratio : undefined
+})
+
 const checkLabels = {
   passed: 'flowStepCheckPassed',
   blocked: 'flowStepCheckBlocked',
@@ -274,6 +295,7 @@ const showCheckIndicator = computed(
   () =>
     props.step.status !== 'queued' &&
     props.step.status !== 'skipped' &&
+    props.step.status !== 'running' &&
     (props.step.checkState === 'warning' || props.step.checkState === 'blocked'),
 )
 
@@ -391,6 +413,9 @@ footer {
 footer button {
   flex: 1;
 }
+.flow-step-card[data-status='running'] {
+  border-top-color: var(--accent-color);
+}
 .flow-step-card--compact {
   width: var(--flow-step-width, 172px);
   height: var(--flow-step-height, 108px);
@@ -402,9 +427,6 @@ footer button {
   transition:
     border-color 120ms ease,
     box-shadow 120ms ease;
-}
-.flow-step-card--compact:where([data-status='running']) {
-  --compact-border: var(--accent-color);
 }
 .flow-step-card--compact:where(
   [data-status='warning'],
@@ -569,12 +591,184 @@ footer button {
     transparent
   );
 }
+@property --flow-beam-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+.flow-step-card--compact[data-status='running'] {
+  z-index: 2;
+  overflow: visible;
+  border: 2px solid color-mix(in srgb, var(--accent-color) 52%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-color) 8%, var(--bg-secondary));
+  animation: step-halo 2.2s ease-in-out infinite;
+}
+.flow-step-card--compact:not(.positioned-step) {
+  position: relative;
+}
+.flow-step-card--compact.is-selected {
+  z-index: 3;
+}
+.flow-step-card--compact[data-status='running'].is-selected {
+  outline: 1px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+@supports (mask-composite: exclude) {
+  .flow-step-card--compact[data-status='running']::before {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    padding: 2px;
+    border-radius: inherit;
+    pointer-events: none;
+    background: conic-gradient(
+      from var(--flow-beam-angle),
+      transparent 56%,
+      var(--accent-color) 78%,
+      color-mix(in srgb, var(--accent-ink) 35%, #ffffff) 92%,
+      transparent
+    );
+    mask:
+      linear-gradient(#fff 0 0) content-box,
+      linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+    animation: step-orbit 2.6s linear infinite;
+  }
+}
+@keyframes step-orbit {
+  to {
+    --flow-beam-angle: 360deg;
+  }
+}
+@keyframes step-halo {
+  0%,
+  100% {
+    box-shadow: 0 0 7px color-mix(in srgb, var(--accent-color) 25%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 15px 2px color-mix(in srgb, var(--accent-color) 45%, transparent);
+  }
+}
+.step-running-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--accent-color) 55%, var(--border-subtle));
+  border-radius: 10px;
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent-color) 13%, var(--bg-secondary));
+  font-size: 9px;
+  font-weight: 750;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+}
+.step-radar-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-color);
+}
+.step-radar-dot::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  border: 1px solid var(--accent-color);
+  border-radius: inherit;
+  animation: step-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+@keyframes step-ping {
+  to {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+.step-visual {
+  position: relative;
+  overflow: hidden;
+  border-radius: 5px;
+}
+[data-status='running'] :is(.step-visual-box, .step-thumb-frame) {
+  border-color: color-mix(in srgb, var(--accent-color) 45%, var(--border-subtle));
+}
+.step-scanline {
+  position: absolute;
+  inset: auto 1px 100%;
+  height: 18px;
+  border-bottom: 1.5px solid var(--accent-color);
+  background: linear-gradient(
+    transparent,
+    color-mix(in srgb, var(--accent-color) 20%, transparent)
+  );
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--accent-color) 50%, transparent);
+  pointer-events: none;
+  animation: step-scan 2s ease-in-out infinite;
+}
+@keyframes step-scan {
+  to {
+    transform: translateY(88px);
+  }
+}
+[data-status='running'] .step-duration {
+  color: var(--accent-color);
+}
+.step-runtime-bar.is-running {
+  position: relative;
+  overflow: hidden;
+  flex-basis: 3px;
+  margin-inline: 3px;
+  border-radius: 2px;
+}
+.step-runtime-bar.is-running span {
+  position: relative;
+  overflow: hidden;
+  background: var(--accent-color);
+}
+.step-runtime-bar.is-sweeping::after,
+.step-runtime-bar.is-running span::after {
+  position: absolute;
+  content: '';
+  inset: 0 auto 0 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, var(--accent-color), transparent);
+  animation: step-bar-sweep 1.5s ease-in-out infinite;
+}
+.step-runtime-bar.is-running span::after {
+  background: linear-gradient(90deg, transparent, var(--bg-secondary), transparent);
+}
+@keyframes step-bar-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(225%);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  .flow-step-card--compact[data-status='running'] {
+    border-color: var(--accent-color);
+  }
   .flow-step-card--compact {
     transition: none;
   }
-  .flow-step-card--compact .animate-spin {
+  .flow-step-card--compact[data-status='running'],
+  .flow-step-card--compact[data-status='running']::before,
+  .step-radar-dot::after,
+  .step-scanline,
+  .step-runtime-bar.is-sweeping::after,
+  .step-runtime-bar.is-running span::after,
+  .flow-step-card .animate-spin {
     animation: none;
+  }
+  .flow-step-card--compact[data-status='running']::before,
+  .step-runtime-bar.is-running span::after,
+  .step-runtime-bar.is-sweeping::after {
+    display: none;
+  }
+  .step-runtime-bar.is-sweeping {
+    background: var(--accent-color);
   }
 }
 .is-succeeded,
@@ -596,9 +790,6 @@ footer button {
 }
 .is-running {
   color: var(--accent-ink);
-}
-.flow-step-card[data-status='running'] {
-  --step-tone: var(--accent-color);
 }
 .is-warning,
 .check-warning {

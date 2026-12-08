@@ -213,10 +213,57 @@ describe('compact workspace flow cards', () => {
     wrapper.unmount()
   })
 
+  it('shows live telemetry, progress and a decorative scan on a running card', async () => {
+    const step = flowStep('running')
+    const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
+    expect(wrapper.attributes('aria-label')).toBe('Place · Running')
+    expect(wrapper.get('.step-running-badge').text()).toBe('LIVE')
+    expect(wrapper.get('.step-visual .step-scanline').attributes('aria-hidden')).toBe(
+      'true',
+    )
+    expect(wrapper.get('.step-duration').text()).toBe('00:00')
+    expect(wrapper.get('.step-runtime-bar').classes()).toContain('is-sweeping')
+    await wrapper.setProps({
+      liveElapsed: '01:42',
+      liveStageHint: 'Iter 17',
+      subflowRatio: 1 / 3,
+    })
+    expect(wrapper.get('.step-duration').text()).toBe('01:42')
+    expect(wrapper.get('.step-memory').attributes('title')).toBe('Iter 17')
+    expect(wrapper.get('.step-memory').text()).toBe('Iter 17')
+    expect(wrapper.get('.step-runtime-bar.is-running span').attributes('style')).toBe(
+      'width: 33%;',
+    )
+    await wrapper.setProps({ step: { ...step, peakMemoryMb: 100 }, subflowRatio: 1 })
+    expect(wrapper.get('.step-memory').text()).toBe('100 MB')
+    expect(wrapper.get('.step-runtime-bar').classes()).toContain('is-sweeping')
+    await wrapper.setProps({ step: { ...step, status: 'succeeded' } })
+    expect(
+      wrapper
+        .find('.step-scanline, .step-running-badge, .step-runtime-bar.is-running')
+        .exists(),
+    ).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('disables each running animation under reduced motion', () => {
+    const reduced = source.split('@media (prefers-reduced-motion: reduce)')[1]
+    for (const selector of [
+      "[data-status='running']",
+      "[data-status='running']::before",
+      '.step-radar-dot::after',
+      '.step-scanline',
+      '.is-sweeping::after',
+      'span::after',
+    ]) {
+      expect(reduced.split('animation: none')[0]).toContain(selector)
+    }
+    expect(reduced).toMatch(/\.is-sweeping\s*\{\s*background: var\(--accent-color\)/)
+  })
+
   it.each([
     ['succeeded', 'Succeeded', 'ri-checkbox-circle-fill'],
     ['failed', 'Failed', 'ri-close-circle-fill'],
-    ['running', 'Running', 'ri-loader-4-line'],
     ['warning', 'Completed with warnings', 'ri-error-warning-fill'],
     ['skipped', 'Skipped', 'ri-skip-forward-fill'],
     ['queued', 'Queued', 'ri-time-line'],
@@ -233,7 +280,7 @@ describe('compact workspace flow cards', () => {
         title: label,
         'aria-hidden': 'true',
       })
-      expect(statusIcon.classes().includes('animate-spin')).toBe(status === 'running')
+      expect(statusIcon.classes()).not.toContain('animate-spin')
       expect(wrapper.attributes('aria-label')).toBe(`${step.label} · ${label}`)
       expect(wrapper.text()).not.toContain(label)
       const visual = wrapper.get('.step-visual > .step-visual-box')
@@ -248,7 +295,7 @@ describe('compact workspace flow cards', () => {
 
   it.each(['warning', 'blocked'] as const)(
     'keeps the header text intact with a %s checklist icon',
-    (checkState) => {
+    async (checkState) => {
       const step = { ...flowStep('succeeded'), checkState }
       const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
       const header = wrapper.get('header')
@@ -261,6 +308,10 @@ describe('compact workspace flow cards', () => {
       expect(indicator.attributes('aria-hidden')).toBe('true')
       expect(indicators.find('.ri-checkbox-circle-fill.is-succeeded').exists()).toBe(true)
       expect(header.element.textContent?.trim()).toBe(step.label)
+      await wrapper.setProps({ step: { ...step, status: 'running' } })
+      expect(header.find('.step-check-indicator').exists()).toBe(false)
+      await wrapper.setProps({ step: { ...step, status: 'failed' } })
+      expect(header.find('.step-check-indicator').exists()).toBe(true)
       wrapper.unmount()
     },
   )

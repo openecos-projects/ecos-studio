@@ -1394,6 +1394,7 @@ export default {
   flowStepCheckWarning: 'warning',
   flowStepCheckUnavailable: 'unavailable',
   flowStepSucceeded: 'Succeeded',
+  flowStepRunningBadge: 'LIVE',
   flowStepRunning: 'Running',
   flowStepWarning: 'Completed with warnings',
   flowStepFailed: 'Failed',

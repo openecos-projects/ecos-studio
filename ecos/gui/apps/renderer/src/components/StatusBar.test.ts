@@ -8,8 +8,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useI18n } from '@/i18n'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { useSweepQueueStore } from '@/stores/sweepQueueStore'
-import { useThemeStore } from '@/stores/themeStore'
 import StatusBar from './StatusBar.vue'
+
+vi.mock('@/composables/useVersion', () => ({
+  useVersion: () => ({ versions: { value: { gui: '1.2.3' } } }),
+}))
 
 enableAutoUnmount(afterEach)
 afterEach(() => {
@@ -64,10 +67,9 @@ describe('StatusBar', () => {
     expect(wrapper.find('.status-sweep').exists()).toBe(false)
   })
 
-  it('exposes environment, task and terminal controls and keeps the theme and locale in sync', async () => {
+  it('shows the version, live jobs, terminal and language controls', async () => {
     const pinia = createPinia()
     const background = useBackgroundOperationStore(pinia)
-    const theme = useThemeStore(pinia)
     const wrapper = mount(StatusBar, {
       props: { terminalExpanded: false },
       global: { plugins: [pinia, testRouter()] },
@@ -95,18 +97,18 @@ describe('StatusBar', () => {
     await nextTick()
     expect(wrapper.find('.shell-live-dot').exists()).toBe(true)
     await wrapper.get('[title="Open Background Tasks"]').trigger('click')
-    await wrapper.get('[aria-label="Environment Doctor"]').trigger('click')
+    expect(wrapper.find('[aria-label="Environment Doctor"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="Local Storage"]').exists()).toBe(false)
+    expect(wrapper.find('.status-preset, .ri-palette-line').exists()).toBe(false)
+    expect(wrapper.get('.status-text').text()).toBe('ECOS Studio v1.2.3')
     await wrapper.get('.status-terminal-toggle').trigger('click')
     expect(wrapper.emitted('open-background-tasks')).toHaveLength(1)
-    expect(wrapper.emitted('open-doctor')).toHaveLength(1)
     expect(wrapper.emitted('toggle-terminal')).toHaveLength(1)
     await wrapper.setProps({ terminalExpanded: true })
     expect(wrapper.get('.status-terminal-toggle').attributes('aria-pressed')).toBe('true')
-    expect(wrapper.get('.status-preset').text()).toBe('Graphite Dark')
-    await wrapper.get('.status-preset').trigger('click')
-    expect(theme.themePreset).toBe('quantum-indigo')
-    expect(wrapper.get('.status-preset').text()).toBe('Midnight Slate')
-    await wrapper.get('.status-locale-toggle').trigger('click')
-    expect(wrapper.get('.status-preset').text()).toBe('极客深蓝')
+    const language = wrapper.get('.status-locale-toggle')
+    expect(language.get('.locale-active').text()).toBe('EN')
+    await language.trigger('click')
+    expect(language.get('.locale-active').text()).toBe('中文')
   })
 })

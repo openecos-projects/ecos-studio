@@ -6,8 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const testState = vi.hoisted(() => ({
   route: { path: '/workspace/demo', query: {} },
-  routerPush: vi.fn(),
-  routerReplace: vi.fn(),
   themeStore: vi.fn(),
   toggleTheme: vi.fn(),
   desktopApi: {
@@ -20,7 +18,6 @@ const testState = vi.hoisted(() => ({
 
 vi.mock('vue-router', () => ({
   useRoute: () => testState.route,
-  useRouter: () => ({ push: testState.routerPush, replace: testState.routerReplace }),
 }))
 vi.mock('@/stores/themeStore', () => ({
   useThemeStore: testState.themeStore,
@@ -268,29 +265,6 @@ describe('TopBar signoff export menu', () => {
     wrapper.unmount()
   })
 
-  it('keeps the active workspace shell when opening Project Management', async () => {
-    testState.route.path = '/workspace/floorplan'
-    testState.route.query = { projectRoot: '/work/demo', workspaceId: 'ws_0001' }
-    testState.routerPush.mockReset()
-
-    const wrapper = mount(TopBar, {
-      props: { hasWorkspace: true, projectName: 'demo' },
-    })
-
-    await wrapper.get('.workspace-quick-menu-btn').trigger('click')
-    const projectManagementButton = document.body.querySelector(
-      'button[title="Return to Project Management"]',
-    )
-    expect(projectManagementButton).not.toBeNull()
-    projectManagementButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-    expect(testState.routerPush).toHaveBeenCalledWith({
-      path: '/workspace/projects',
-      query: { projectRoot: '/work/demo', workspaceId: 'ws_0001' },
-    })
-    wrapper.unmount()
-  })
-
   it('opens Step Configuration from the workspace Edit menu', async () => {
     const wrapper = mount(TopBar, {
       props: { hasWorkspace: true, backendWorkspace: true },
@@ -313,34 +287,14 @@ describe('TopBar signoff export menu', () => {
     wrapper.unmount()
   })
 
-  it('coordinates workspace shortcuts with the other topbar popovers', async () => {
-    const overlayOpened = vi.fn()
-    document.addEventListener('ecos-topbar-overlay-open', overlayOpened)
+  it('closes the active menu when the theme palette opens', async () => {
     const wrapper = mount(TopBar, { props: { hasWorkspace: true } })
-    const trigger = wrapper.get('.workspace-quick-menu-btn')
-
-    for (const overlay of ['background-tasks', 'notifications', 'shutdown-status']) {
-      await trigger.trigger('click')
-      expect(trigger.attributes('aria-expanded')).toBe('true')
-      expect(overlayOpened).toHaveBeenLastCalledWith(
-        expect.objectContaining({ detail: 'workspace-shortcuts' }),
-      )
-
-      document.dispatchEvent(
-        new CustomEvent('ecos-topbar-overlay-open', { detail: overlay }),
-      )
-      await nextTick()
-      expect(trigger.attributes('aria-expanded')).toBe('false')
-    }
-
-    await trigger.trigger('click')
-    overlayOpened.mockClear()
-    await trigger.trigger('click')
-    expect(trigger.attributes('aria-expanded')).toBe('false')
-    expect(overlayOpened).not.toHaveBeenCalled()
-
+    expect(wrapper.find('.workspace-quick-menu-btn').exists()).toBe(false)
+    await wrapper.get('.menu-btn').trigger('click')
+    expect(wrapper.find('.dropdown-menu').exists()).toBe(true)
+    await wrapper.get('.theme-palette-btn').trigger('click')
+    expect(wrapper.find('.dropdown-menu').exists()).toBe(false)
     wrapper.unmount()
-    document.removeEventListener('ecos-topbar-overlay-open', overlayOpened)
   })
 
   it('disables Workspace mutations while shutdown is draining', async () => {

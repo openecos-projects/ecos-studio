@@ -1331,6 +1331,7 @@ export default {
   flowStepCheckWarning: '警告',
   flowStepCheckUnavailable: '暂无数据',
   flowStepSucceeded: '成功',
+  flowStepRunningBadge: '运行中',
   flowStepRunning: '运行中',
   flowStepWarning: '完成，有警告',
   flowStepFailed: '失败',
