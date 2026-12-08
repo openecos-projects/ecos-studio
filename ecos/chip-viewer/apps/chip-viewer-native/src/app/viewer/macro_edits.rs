@@ -60,10 +60,8 @@ impl LoadedViewer {
                 first.name, second.name
             ));
         }
-        let core = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| staging.core_rect);
+        let staging = self.macro_staging.as_ref()?;
+        let core = staging.core_rect;
         let moving_names = moves
             .iter()
             .map(|item| item.name.clone())
@@ -84,7 +82,8 @@ impl LoadedViewer {
                 ));
             }
             if let Some(collider) =
-                instance_names_intersecting_except(&self.db, item.rect, &moving_names).first()
+                instance_names_intersecting_except(staging, &self.db, item.rect, &moving_names)
+                    .first()
             {
                 return Some(format!(
                     "operation rejected: {} overlaps {collider}",
@@ -154,7 +153,7 @@ impl LoadedViewer {
                 current_status
             }
         });
-        let staged_macro = (shape_id == 0).then(|| StagedMacroCommit {
+        let staged_macro = Some(StagedMacroCommit {
             name: head.name.clone(),
             orient: head.orient,
             placement_status: Some(placement_status.as_str().to_string()),
@@ -172,7 +171,8 @@ impl LoadedViewer {
                     return;
                 }
             }
-            let colliders = instance_names_intersecting_except(&self.db, head.rect, &moving_names);
+            let colliders =
+                instance_names_intersecting_except(staging, &self.db, head.rect, &moving_names);
             if let Some(first) = colliders.first() {
                 let reason = format!("{} overlaps {first}", head.name);
                 staging.queue.abort(reason.clone());
@@ -256,6 +256,20 @@ impl LoadedViewer {
         let Some(staging) = self.macro_staging.as_mut() else {
             return;
         };
+        if accepted && result.shape_id != 0 && result.staging_revision.is_some() {
+            if let Some(commit) = &staged_macro {
+                staging.stage_placed(&commit.name, result.shape_id, result.committed_bbox);
+                staging
+                    .orient_by_name
+                    .insert(commit.name.clone(), commit.orient);
+                if Arc::make_mut(&mut self.special_paths).suppress_placed(&self.db, result.shape_id)
+                {
+                    self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
+                    self.gpu_tile_worker =
+                        GpuTileWorker::new(self.db.clone(), self.special_paths.clone());
+                }
+            }
+        }
         let mut accepted_name = None;
         if let Some(active) = staging.queue.active.take() {
             if active.command_id == result.command_id {
@@ -291,7 +305,9 @@ impl LoadedViewer {
                 }
             }
         }
-        staging.reconcile(&self.db);
+        if result.staging_revision.is_none() {
+            staging.reconcile(&self.db);
+        }
         staging.queue.finish_if_idle();
         if let Some(name) = accepted_name {
             self.restore_macro_staging_entry(&name);

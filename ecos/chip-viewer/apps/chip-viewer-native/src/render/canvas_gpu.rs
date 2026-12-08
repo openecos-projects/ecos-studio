@@ -678,10 +678,22 @@ use wgpu::util::DeviceExt;
 pub const MAX_CACHED_TILE_BUFFERS: usize = 128;
 pub const MAX_CACHED_TILE_BYTES: usize = 512 * 1024 * 1024;
 
+fn instances_per_binding(storage_limit: u32, buffer_limit: u64) -> usize {
+    (u64::from(storage_limit).min(buffer_limit) / std::mem::size_of::<GpuShapeInstance>() as u64)
+        as usize
+}
+
+#[test]
+fn instance_binding_limit_uses_whole_instances_and_both_limits() {
+    let stride = std::mem::size_of::<GpuShapeInstance>() as u32;
+    assert_eq!(instances_per_binding(3 * stride - 1, u64::MAX), 2);
+    assert_eq!(instances_per_binding(u32::MAX, u64::from(stride)), 1);
+    assert_eq!(instances_per_binding(stride - 1, u64::MAX), 0);
+}
+
 pub struct GpuBufferCacheEntry {
-    pub _instance_buffer: wgpu::Buffer,
-    pub count: u32,
-    pub bind_group: wgpu::BindGroup,
+    chunks: Vec<(wgpu::BindGroup, u32)>,
+    count: usize,
     pub last_used_frame: u64,
 }
 
@@ -912,33 +924,47 @@ impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
                 }
             }
 
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Canvas Instance Buffer"),
-                contents: bytemuck::cast_slice(&self.instances),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
+            let limits = device.limits();
+            let capacity = instances_per_binding(
+                limits.max_storage_buffer_binding_size,
+                limits.max_buffer_size,
+            );
+            if capacity == 0 {
+                return Vec::new();
+            }
+            let chunks = self
+                .instances
+                .chunks(capacity)
+                .map(|instances| {
+                    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Canvas Instance Buffer"),
+                        contents: bytemuck::cast_slice(instances),
+                        usage: wgpu::BufferUsages::STORAGE,
+                    });
 
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Canvas Bind Group"),
-                layout: &resources.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: resources.uniform_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: buffer.as_entire_binding(),
-                    },
-                ],
-            });
+                    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("Canvas Bind Group"),
+                        layout: &resources.bind_group_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: resources.uniform_buffer.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: buffer.as_entire_binding(),
+                            },
+                        ],
+                    });
 
+                    (bind_group, instances.len() as u32)
+                })
+                .collect();
             resources.instance_buffers.insert(
                 self.buffer_key,
                 GpuBufferCacheEntry {
-                    _instance_buffer: buffer,
-                    count: self.instances.len() as u32,
-                    bind_group,
+                    chunks,
+                    count: self.instances.len(),
                     last_used_frame: self.frame_counter,
                 },
             );
@@ -971,8 +997,10 @@ impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
             };
             render_pass.set_scissor_rect(x, y, width, height);
             render_pass.set_pipeline(&resources.pipeline);
-            render_pass.set_bind_group(0, &entry.bind_group, &[]);
-            render_pass.draw(0..6, 0..entry.count);
+            for (bind_group, count) in &entry.chunks {
+                render_pass.set_bind_group(0, bind_group, &[]);
+                render_pass.draw(0..6, 0..*count);
+            }
         }
     }
 }

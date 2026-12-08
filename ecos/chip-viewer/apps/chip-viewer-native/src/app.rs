@@ -30,8 +30,8 @@ use crate::macro_ops::{
 };
 use crate::macro_orient::MacroOrientation;
 use crate::macro_staging::{
-    clamp_rect_into, instance_names_intersecting, instance_names_intersecting_except,
-    rect_fits_inside, MacroStagingState, MacroTarget,
+    clamp_rect_into, instance_names_intersecting_except, rect_fits_inside, MacroStagingState,
+    MacroTarget,
 };
 use crate::map_data::{ColormapMode, HeatmapData, MapCatalog, MapItem};
 

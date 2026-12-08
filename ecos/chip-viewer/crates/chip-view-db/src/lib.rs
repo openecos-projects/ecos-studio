@@ -1516,10 +1516,59 @@ fn query_pin_shape_ids_from_endpoint_refs(
     shape_ids.into_iter().collect()
 }
 
+fn resolve_endpoint_pins_from_parts(
+    shapes: &[ShapeRecord],
+    owners: &[OwnerRef],
+    shape_index: &ShapeIdIndex,
+    names: &OwnerNameIndex,
+    endpoints: &EndpointShapes,
+    requests: &[(&str, &str)],
+) -> Vec<EndpointPinGeometry> {
+    requests
+        .iter()
+        .map(|&(instance, pin)| {
+            let mut geometry = EndpointPinGeometry::default();
+            if instance.trim().is_empty() {
+                if !pin.trim().is_empty() {
+                    geometry.pin_bbox = endpoints.top_port_bbox(pin.trim());
+                }
+                return geometry;
+            }
+            let named = &names.owner_shapes(shapes, owners).by_name;
+            for &id in named.get(instance.trim()).into_iter().flatten() {
+                let Some(shape) = shape_index.find(shapes, id) else {
+                    continue;
+                };
+                let Some(owner) = owners.get(shape.owner_index as usize) else {
+                    continue;
+                };
+                if shape.state != ShapeState::Alive as u8
+                    || !matches!(
+                        OwnerType::from_raw(owner.owner_type),
+                        Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo)
+                    )
+                {
+                    continue;
+                }
+                geometry.instance_bbox = Some(
+                    geometry
+                        .instance_bbox
+                        .map_or(shape.bbox, |r| union_rect(r, shape.bbox)),
+                );
+                if let Some(pin) = endpoints.pin_bbox(owner.path0, pin) {
+                    geometry.pin_bbox = Some(geometry.pin_bbox.map_or(pin, |r| union_rect(r, pin)));
+                }
+            }
+            geometry
+        })
+        .collect()
+}
+
 /// Resolves a batch of timing endpoints with one pass for instance extents and
 /// one pass for pin-port shapes. Timing paths contain tens of stages, so this
 /// avoids repeating the full shape scan performed by single-endpoint queries.
-fn resolve_endpoint_pins_from_parts(
+#[cfg(test)]
+fn legacy_endpoint_pins_from_parts(
     shapes: &[ShapeRecord],
     owners: &[OwnerRef],
     shape_index: &ShapeIdIndex,
@@ -1653,6 +1702,7 @@ fn resolve_endpoint_pins_from_parts(
     resolved
 }
 
+#[cfg(test)]
 fn pin_name_matches(requested: &str, owner_name: &str) -> bool {
     let requested = lookup_name_variants(requested);
     let owner_name = lookup_name_variants(owner_name);
@@ -2013,10 +2063,7 @@ impl ChipViewDb {
     /// Builds unrouted-net guides for a background prewarm. Safe to call more
     /// than once; only the first completed build is retained.
     pub fn prewarm_unrouted_net_guides(&self) {
-        if self.net_guides.get().is_some() {
-            return;
-        }
-        let _ = self.net_guides.set(self.build_unrouted_net_guides());
+        self.unrouted_net_guides();
     }
 
     fn build_unrouted_net_guides(&self) -> Vec<UnroutedNetGuide> {
@@ -2090,26 +2137,38 @@ impl ChipViewDb {
     }
 
     pub fn query_endpoint_pin_name(&self, instance_name: &str, pin_name: &str) -> Vec<ShapeId> {
-        self.endpoint_shapes
-            .get_or_init(|| {
-                EndpointShapes::new(
-                    self.snapshot.shapes(),
-                    self.snapshot.owners(),
-                    self.name_index(),
-                )
-            })
-            .query(instance_name, pin_name)
+        self.endpoint_index().query(instance_name, pin_name)
+    }
+
+    /// Prepare the indexes used by interactive timing-path selection on the report loader thread.
+    pub fn prewarm_timing_endpoints(&self) {
+        self.endpoint_index();
+        self.name_index()
+            .owner_shapes(self.snapshot.shapes(), self.snapshot.owners());
+    }
+
+    fn endpoint_index(&self) -> &EndpointShapes {
+        self.endpoint_shapes.get_or_init(|| {
+            EndpointShapes::new(
+                self.snapshot.shapes(),
+                self.snapshot.owners(),
+                self.name_index(),
+            )
+        })
     }
 
     /// Resolves instance and pin bounding boxes for a batch of timing
-    /// endpoints. The lookup scans shapes twice per batch instead of once per
-    /// endpoint, which keeps timing-path overlay resolution bounded.
+    /// endpoints in request order, using the snapshot's shared port index.
     pub fn resolve_endpoint_pins(&self, requests: &[(&str, &str)]) -> Vec<EndpointPinGeometry> {
+        if requests.is_empty() {
+            return Vec::new();
+        }
         resolve_endpoint_pins_from_parts(
             self.snapshot.shapes(),
             self.snapshot.owners(),
             &self.shape_index,
             self.name_index(),
+            self.endpoint_index(),
             requests,
         )
     }
@@ -4042,6 +4101,25 @@ mod tests {
         );
 
         let lookup = EndpointShapes::new(&shapes, &owners, &name_index);
+        let requests = [
+            ("u1", "A"),
+            ("u0", "A"),
+            ("u1", "A"),
+            ("", "CLK"),
+            ("", "top/CLK"),
+        ];
+        let ids = ShapeIdIndex::from_shapes(&shapes);
+        assert_eq!(
+            resolve_endpoint_pins_from_parts(
+                &shapes,
+                &owners,
+                &ids,
+                &name_index,
+                &lookup,
+                &requests
+            ),
+            legacy_endpoint_pins_from_parts(&shapes, &owners, &ids, &name_index, &requests)
+        );
         assert_eq!(lookup.query("u0", "A"), vec![9, 3]);
         assert_eq!(lookup.query("u1", "A"), vec![4]);
         assert_eq!(lookup.query("", "CLK"), vec![5]);
@@ -4147,13 +4225,26 @@ mod tests {
         );
         let shape_index = ShapeIdIndex::from_shapes(&shapes);
 
+        let index = EndpointShapes::new(&shapes, &owners, &name_index);
+        let requests = [
+            ("u0", "A"),
+            ("", "CLK"),
+            ("missing", "A"),
+            ("u0", "other/a[1]"),
+            ("u0", "A"),
+            ("", "clk"),
+        ];
         let resolved = resolve_endpoint_pins_from_parts(
             &shapes,
             &owners,
             &shape_index,
             &name_index,
-            &[("u0", "A"), ("", "CLK"), ("missing", "A")],
+            &index,
+            &requests,
         );
+        let legacy =
+            legacy_endpoint_pins_from_parts(&shapes, &owners, &shape_index, &name_index, &requests);
+        assert_eq!(resolved, legacy);
 
         assert_eq!(
             resolved[0].instance_bbox,

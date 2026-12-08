@@ -189,7 +189,24 @@ pub(crate) struct MacroPlacementView {
     pub staged: bool,
 }
 
+#[derive(Clone)]
+pub(crate) struct PlacedEdit {
+    pub shape_id: u64,
+    pub rect: Rect32,
+    pub snapshot_orient: MacroOrientation,
+}
+
+#[derive(Default)]
+pub(crate) struct SavedPlacements {
+    staged: Vec<StagedMacro>,
+    placed_edits: BTreeMap<String, PlacedEdit>,
+    orientations: BTreeMap<String, MacroOrientation>,
+    statuses: BTreeMap<String, PlacementStatus>,
+}
+
 pub(crate) struct MacroStagingState {
+    pub saved: SavedPlacements,
+    pub placed_edits: BTreeMap<String, PlacedEdit>,
     pub staged: Vec<StagedMacro>,
     pub selection: MacroSelection,
     /// Orientations of macros that already have a placed shape; the snapshot
@@ -217,6 +234,46 @@ pub(crate) struct StdcellBlob {
 }
 
 impl MacroStagingState {
+    pub(crate) fn stage_placed(&mut self, name: &str, shape_id: u64, rect: Rect32) {
+        let snapshot_orient = self.orient_of(name);
+        self.placed_edits
+            .entry(name.to_owned())
+            .or_insert(PlacedEdit {
+                shape_id,
+                rect,
+                snapshot_orient,
+            })
+            .rect = rect;
+    }
+
+    pub(crate) fn remember_saved(&mut self) {
+        self.saved.staged.clone_from(&self.staged);
+        self.saved.placed_edits.clone_from(&self.placed_edits);
+        self.saved.orientations.clone_from(&self.orient_by_name);
+        self.saved.statuses.clone_from(&self.status_by_name);
+    }
+
+    pub(crate) fn restore_saved(&mut self) {
+        self.staged.clone_from(&self.saved.staged);
+        self.placed_edits.clone_from(&self.saved.placed_edits);
+        self.orient_by_name.clone_from(&self.saved.orientations);
+        self.status_by_name.clone_from(&self.saved.statuses);
+    }
+
+    pub(crate) fn placed_rect(&self, db: &ChipViewDb, name: &str) -> Option<Rect32> {
+        self.placed_edits
+            .get(name)
+            .map(|edit| edit.rect)
+            .or_else(|| instance_shape(db, name).map(|shape| shape.bbox))
+    }
+
+    pub(crate) fn edited_shape_at(&self, point: Point32, tolerance: i32) -> Option<u64> {
+        self.placed_edits
+            .values()
+            .find(|edit| rect_contains_with_slop(edit.rect, point, tolerance))
+            .map(|edit| edit.shape_id)
+    }
+
     /// Loads the staging manifest published by the Electron bridge and
     /// reconciles it against the snapshot. Returns `None` when the file is
     /// unreadable or malformed; the viewer then stays in move-only mode.
@@ -230,6 +287,8 @@ impl MacroStagingState {
         let die_rect = die_rect(db).or(manifest.die_area);
         let mut state = MacroStagingState {
             staged: Vec::new(),
+            saved: Default::default(),
+            placed_edits: Default::default(),
             selection: MacroSelection::default(),
             orient_by_name: BTreeMap::new(),
             status_by_name: BTreeMap::new(),
@@ -296,6 +355,7 @@ impl MacroStagingState {
             }
         }
         state.reconcile(db);
+        state.remember_saved();
         Some(state)
     }
 
@@ -361,6 +421,9 @@ impl MacroStagingState {
     /// stdcell blob).
     pub(crate) fn expanded_world(&self, base: Rect32) -> Rect32 {
         let mut world = base;
+        for edit in self.placed_edits.values() {
+            world.include(edit.rect);
+        }
         for macro_entry in &self.staged {
             world.include(macro_entry.rect);
         }
@@ -516,13 +579,13 @@ impl MacroStagingState {
                     });
                 }
                 MacroTarget::Placed(name) => {
-                    let Some(shape) = instance_shape(db, name) else {
+                    let Some(bbox) = self.placed_rect(db, name) else {
                         continue;
                     };
                     views.push(MacroPlacementView {
                         name: name.to_owned(),
                         orient: self.orient_of(name),
-                        bbox: shape.bbox,
+                        bbox,
                         symmetry: instance_symmetry(db, name),
                         staged: false,
                     });
@@ -574,7 +637,10 @@ impl MacroStagingState {
             .map(|macro_entry| MacroTarget::Staged(macro_entry.name.clone()))
             .collect::<BTreeSet<_>>();
         for name in self.orient_by_name.keys() {
-            if instance_shape(db, name).is_some_and(|shape| shape.bbox.intersects(rect)) {
+            if self
+                .placed_rect(db, name)
+                .is_some_and(|bbox| bbox.intersects(rect))
+            {
                 targets.insert(MacroTarget::Placed(name.clone()));
             }
         }
@@ -692,28 +758,10 @@ pub(crate) fn shape_instance_name<'a>(db: &'a ChipViewDb, shape: &ShapeRecord) -
         .and_then(|owner| db.owner_name(owner))
 }
 
-/// Names of placed instances whose bounding boxes strictly overlap `bbox`.
-pub(crate) fn instance_names_intersecting(
-    db: &ChipViewDb,
-    bbox: Rect32,
-    skip: &str,
-) -> Vec<String> {
-    db.query_layer_intersect_records(LAYOUT_GEOMETRY_LAYER, bbox)
-        .into_iter()
-        .filter(|shape| {
-            db.owner_for_shape(shape)
-                .is_some_and(|owner| owner_type_is(owner, OwnerType::InstanceBBox))
-        })
-        .filter(|shape| rects_overlap(shape.bbox, bbox))
-        .filter_map(|shape| shape_instance_name(db, shape))
-        .filter(|name| *name != skip)
-        .map(str::to_owned)
-        .collect()
-}
-
 /// Names of placed instances overlapping `bbox`, excluding every instance
 /// participating in the same planned batch.
 pub(crate) fn instance_names_intersecting_except(
+    staging: &MacroStagingState,
     db: &ChipViewDb,
     bbox: Rect32,
     skipped_names: &BTreeSet<String>,
@@ -726,6 +774,14 @@ pub(crate) fn instance_names_intersecting_except(
         })
         .filter(|shape| rects_overlap(shape.bbox, bbox))
         .filter_map(|shape| shape_instance_name(db, shape))
+        .filter(|name| !staging.placed_edits.contains_key(*name))
+        .chain(
+            staging
+                .placed_edits
+                .iter()
+                .filter(|(_, edit)| rects_overlap(edit.rect, bbox))
+                .map(|(name, _)| name.as_str()),
+        )
         .filter(|name| !skipped_names.contains(*name))
         .map(str::to_owned)
         .collect()
@@ -1005,6 +1061,8 @@ mod tests {
                     rect: Rect32::default(),
                 })
                 .collect(),
+            saved: Default::default(),
+            placed_edits: Default::default(),
             selection: MacroSelection::default(),
             orient_by_name: BTreeMap::new(),
             status_by_name: BTreeMap::new(),

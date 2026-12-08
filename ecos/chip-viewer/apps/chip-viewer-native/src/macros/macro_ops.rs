@@ -347,7 +347,6 @@ pub(crate) enum MacroOp {
     Shift {
         direction: ShiftDirection,
         distance_dbu: i64,
-        per_item: bool,
     },
     ShiftToBoundary {
         edge: BoundaryEdge,
@@ -561,8 +560,7 @@ pub(crate) fn plan_macro_op_with_snap(
         MacroOp::Shift {
             direction,
             distance_dbu,
-            per_item,
-        } => shift_op(views, *direction, *distance_dbu, *per_item),
+        } => shift_op(views, *direction, *distance_dbu),
         MacroOp::ShiftToBoundary {
             edge,
             target,
@@ -683,7 +681,6 @@ fn shift_op(
     views: &[crate::macro_staging::MacroPlacementView],
     direction: ShiftDirection,
     distance_dbu: i64,
-    _per_item: bool,
 ) -> MacroOpPlan {
     let mut plan = MacroOpPlan::empty();
     if views.is_empty() {
@@ -1577,7 +1574,6 @@ mod tests {
             &MacroOp::Shift {
                 direction: ShiftDirection::Right,
                 distance_dbu: 25,
-                per_item: false,
             },
             &[
                 view("u_a", rect(0, 0, 10, 10), MacroOrientation::R0),
@@ -1895,7 +1891,6 @@ mod tests {
             &MacroOp::Shift {
                 direction: ShiftDirection::Right,
                 distance_dbu: 13,
-                per_item: false,
             },
             &[view("a", rect(0, 0, 10, 10), MacroOrientation::R0)],
             MacroOpBounds::default(),
@@ -1986,7 +1981,6 @@ mod tests {
                 &MacroOp::Shift {
                     direction,
                     distance_dbu: 5,
-                    per_item: true,
                 },
                 &[
                     view("a", rect(10, 10, 20, 20), MacroOrientation::R0),
@@ -2235,7 +2229,6 @@ mod tests {
             &MacroOp::Shift {
                 direction: ShiftDirection::Up,
                 distance_dbu: 13,
-                per_item: false,
             },
             &[view("a", rect(3, 4, 13, 14), MacroOrientation::R0)],
             MacroOpBounds::default(),

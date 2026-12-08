@@ -81,3 +81,18 @@ fn bounded_measurement_matches_full_egui_layout_at_font_and_pixel_boundaries() {
         }
     }
 }
+
+#[test]
+fn font_fit_finds_the_largest_half_point_with_logarithmic_measurements() {
+    let calls = std::cell::Cell::new(0);
+    let measure = |_: &str, size: f32| {
+        calls.set(calls.get() + 1);
+        egui::vec2(size * 10., size)
+    };
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(98., 40.));
+    assert_eq!(
+        fit_inside(ShapeLabelKind::Instance, rect, "instance", &measure),
+        Some((9.5, egui::vec2(95., 9.5)))
+    );
+    assert!(calls.get() <= 5);
+}

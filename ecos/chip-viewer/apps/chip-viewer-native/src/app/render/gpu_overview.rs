@@ -40,9 +40,7 @@ pub(super) enum CameraActivity {
     Interacting,
 }
 
-/// `GpuBufferKey::zoom_tier` for overview instance buffers. Exact-path
-/// tiles use tiers 0 (label-less) and 1 (label-carrying), so tier 2 keeps
-/// overview buffers from ever sharing a cache key with a shape tile.
+/// Overview buffers occupy a separate tier from exact geometry.
 pub(super) const OVERVIEW_ZOOM_TIER: u8 = 2;
 
 fn lod3_tile_screen_px(zoom: f32, world: Rect32, canvas: egui::Rect) -> f32 {
@@ -120,7 +118,7 @@ pub(super) fn pixel_overview_lod(
 }
 
 /// Shared 2D CPU/GPU predicate for the overview tile summary. The summary is
-/// lossy, so camera interaction requires exact current-camera geometry.
+/// lossy, so enter overview only after the camera settles.
 pub(super) fn should_use_view_tiles_for_state(
     view_tile_count: usize,
     has_draft: bool,
@@ -177,8 +175,7 @@ pub(super) fn should_use_view_tiles_for_state(
 /// full [`should_use_view_tiles_for_state`] test; once active the latch
 /// stays engaged until the zoom rises past the exit zoom or a
 /// precondition breaks, so zooming back and forth across a single boundary
-/// does not thrash the two render paths. Camera interaction, draft/edit mode,
-/// and tile availability are preconditions.
+/// does not thrash the two render paths. Keep an active overview during a gesture.
 #[derive(Default)]
 pub(super) struct ViewTileOverviewLatch {
     active: bool,
@@ -203,10 +200,10 @@ impl ViewTileOverviewLatch {
         camera_activity: CameraActivity,
     ) -> bool {
         if self.active {
-            let preconditions = view_tile_count > 0
-                && !has_draft
-                && !edit_enabled
-                && camera_activity == CameraActivity::Settled;
+            let preconditions = view_tile_count > 0 && !has_draft && !edit_enabled;
+            if preconditions && camera_activity == CameraActivity::Interacting {
+                return true;
+            }
             let dense = base_tile_screen_px(zoom, world, canvas, pixels_per_point) <= 1.0
                 && estimated_visible_shapes_per_pixel(
                     shape_count,
@@ -773,7 +770,7 @@ mod tests {
     }
 
     #[test]
-    fn camera_interaction_exits_overview_and_allows_it_again_after_release() {
+    fn camera_interaction_retains_overview() {
         let world = Rect32 {
             lx: 0,
             ly: 0,
@@ -795,7 +792,7 @@ mod tests {
             1.0,
             CameraActivity::Settled,
         ));
-        assert!(!latch.update(
+        assert!(latch.update(
             16,
             false,
             false,
@@ -807,7 +804,7 @@ mod tests {
             1.0,
             CameraActivity::Interacting,
         ));
-        assert!(!latch.update(
+        assert!(latch.update(
             16,
             false,
             false,

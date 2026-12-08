@@ -15,7 +15,7 @@ fn records<T: bytemuck::Pod>(dir: &Path, name: &str, kind: F, rows: &[T]) {
     );
 }
 
-fn snapshot(dir: &Path, cases: &[(&str, &str, CellKind)]) -> ChipViewDb {
+pub(in crate::app) fn snapshot(dir: &Path, cases: &[(&str, &str, CellKind)]) -> ChipViewDb {
     write_empty_snapshot(dir, false);
     let mut names = Vec::new();
     let mut index = Vec::new();

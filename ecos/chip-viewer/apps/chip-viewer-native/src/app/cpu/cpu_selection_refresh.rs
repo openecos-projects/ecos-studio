@@ -51,7 +51,8 @@ pub(in crate::app::cpu_scene) fn promoted(request: &SceneRequest) -> ShapeLabelC
         let Some(shape) = request.db.find_shape(id) else {
             continue;
         };
-        if !is_renderable_shape(shape)
+        if request.special_paths.suppressed(&request.db, shape)
+            || !is_renderable_shape(shape)
             || !shape.bbox.intersects(request.key.viewport)
             || !request.layer_ids.contains(&shape.layer_id)
         {
@@ -189,7 +190,7 @@ fn collect_chunk(
         let Some(shape) = request.db.find_shape(*id) else {
             continue;
         };
-        if !is_renderable_shape(shape) {
+        if request.special_paths.suppressed(&request.db, shape) || !is_renderable_shape(shape) {
             continue;
         }
         let geometry = request.db.shape_geometry(shape);

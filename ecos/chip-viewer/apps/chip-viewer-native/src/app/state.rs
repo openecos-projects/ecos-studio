@@ -132,11 +132,10 @@ fn start_drawing_category_data(
     guides: UnroutedGuides,
 ) {
     thread::spawn(move || {
-        let prepared_guides = db.unrouted_net_guides().to_vec();
-        let _ = guides.set(prepared_guides.clone());
+        let prepared_guides = guides.get_or_init(|| db.unrouted_net_guides().to_vec());
         let _ = counts.set(drawing_category_counts(
             &db,
-            &prepared_guides,
+            prepared_guides,
             special_paths,
         ));
     });
@@ -299,6 +298,7 @@ struct LoadedViewer {
     gpu_3d_worker: gpu3d_worker::Gpu3dWorker,
     perf_3d: Perf3dState,
     label_collector: ShapeLabelCollector,
+    gpu_labels: Option<GpuLabelResult>,
     status_line_buffer: String,
     shortcuts_overlay_visible: bool,
 }
@@ -321,6 +321,36 @@ impl LoadedViewer {
         self.gpu_canvas
             .as_ref()
             .is_some_and(|g| g.enabled && !g.failed)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct GpuLabelKey {
+    epoch: u64,
+    world: Rect32,
+    viewport: Rect32,
+    canvas: egui::Rect,
+    zoom: f32,
+    pan: egui::Vec2,
+    dpi: f32,
+    layers: u64,
+    visibility: ObjectVisibility,
+    selected: Option<ShapeId>,
+}
+
+struct GpuLabelResult {
+    key: GpuLabelKey,
+    highlighted: BTreeSet<ShapeId>,
+    labels: Arc<ResolvedLabels>,
+}
+
+impl GpuLabelResult {
+    fn lookup(
+        &self,
+        key: GpuLabelKey,
+        highlighted: &BTreeSet<ShapeId>,
+    ) -> Option<Arc<ResolvedLabels>> {
+        (self.key == key && &self.highlighted == highlighted).then(|| self.labels.clone())
     }
 }
 

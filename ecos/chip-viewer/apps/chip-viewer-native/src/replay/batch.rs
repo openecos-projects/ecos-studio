@@ -20,6 +20,7 @@ pub struct CanvasCache {
     pub deleted: Arc<Mesh>,
     pub animation: crate::replay::gpu_animation::Animation,
     pub gpu_animated: bool,
+    pub static_truncated: bool,
 }
 
 pub struct AnimatedObject {

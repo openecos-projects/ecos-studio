@@ -2595,14 +2595,12 @@ pub(super) fn orthogonal_ruler_point(anchor: Point32, pointer: Point32) -> Point
     }
 }
 
-pub(super) fn nearest_orthogonal_edge_snap(
-    anchor: Point32,
+pub(super) fn nearest_ruler_edge_snap(
+    anchor: Option<Point32>,
     pointer: Point32,
     rects: &[Rect32],
     radius: i32,
 ) -> Option<Point32> {
-    let locked = orthogonal_ruler_point(anchor, pointer);
-    let horizontal = locked.y == anchor.y;
     let max_distance_squared = i128::from(radius.max(0)).pow(2);
     let mut nearest: Option<(i128, Point32)> = None;
     let mut consider = |point: Point32| {
@@ -2617,6 +2615,23 @@ pub(super) fn nearest_orthogonal_edge_snap(
     };
 
     for rect in rects {
+        if rect.lx > rect.hx || rect.ly > rect.hy {
+            continue;
+        }
+        let Some(anchor) = anchor else {
+            let x = pointer.x.clamp(rect.lx, rect.hx);
+            let y = pointer.y.clamp(rect.ly, rect.hy);
+            for point in [
+                Point32 { x, y: rect.ly },
+                Point32 { x, y: rect.hy },
+                Point32 { x: rect.lx, y },
+                Point32 { x: rect.hx, y },
+            ] {
+                consider(point);
+            }
+            continue;
+        };
+        let horizontal = orthogonal_ruler_point(anchor, pointer).y == anchor.y;
         if horizontal && (rect.ly..=rect.hy).contains(&anchor.y) {
             consider(Point32 {
                 x: rect.lx,
@@ -3182,9 +3197,8 @@ pub(super) fn snapshot_file_signature_changed(
 }
 
 pub(super) fn edit_result_action(result: &GeometryEditResult) -> EditResultAction {
-    // Shape 0 is a staging rectangle updated locally by the viewer. A
-    // nonzero shape still uses the snapshot for rendering and picking.
-    let reload_accepted = result.staging_revision.is_none() || result.shape_id != 0;
+    // A staging revision acknowledges an in-memory placement before publication.
+    let reload_accepted = result.staging_revision.is_none();
     let (reload_snapshot, message) = match result.status {
         GeometryEditStatus::Accepted => (reload_accepted, accepted_edit_result_message(result)),
         GeometryEditStatus::AdjustedAccepted => {
@@ -3214,11 +3228,8 @@ pub(super) fn edit_result_action(result: &GeometryEditResult) -> EditResultActio
             ),
         ),
         GeometryEditStatus::Conflict => (
-            true,
-            format!(
-                "edit conflict: shape {} refreshed; retry the edit",
-                result.shape_id
-            ),
+            result.staging_revision.is_none(),
+            format!("edit conflict: shape {}; retry the edit", result.shape_id),
         ),
     };
 

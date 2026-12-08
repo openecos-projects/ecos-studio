@@ -67,7 +67,10 @@ impl MacroReview {
                             name.to_owned(),
                             Pose {
                                 rect: shape.bbox,
-                                orient: staging.orient_of(name),
+                                orient: staging.placed_edits.get(name).map_or_else(
+                                    || staging.orient_of(name),
+                                    |edit| edit.snapshot_orient,
+                                ),
                             },
                         );
                     }
@@ -117,6 +120,9 @@ impl LoadedViewer {
         for name in staging.orient_by_name.keys() {
             if let Some(pose) = current.get_mut(name) {
                 pose.orient = staging.orient_of(name);
+                if let Some(edit) = staging.placed_edits.get(name) {
+                    pose.rect = edit.rect;
+                }
             }
         }
         let mut placed = current.keys().cloned().collect::<BTreeSet<_>>();

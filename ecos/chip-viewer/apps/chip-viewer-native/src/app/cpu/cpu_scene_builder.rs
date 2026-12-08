@@ -235,7 +235,7 @@ fn build_chunk_sink_records<'a, Sink: SceneSink>(
         if index % 1024 == 0 && !is_current() {
             return None;
         }
-        if !is_renderable_shape(shape) {
+        if request.special_paths.suppressed(&request.db, shape) || !is_renderable_shape(shape) {
             continue;
         }
         let owner = request.db.owner_for_shape(shape);

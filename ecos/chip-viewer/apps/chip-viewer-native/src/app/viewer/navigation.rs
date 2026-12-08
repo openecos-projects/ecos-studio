@@ -726,20 +726,11 @@ impl LoadedViewer {
         if response.drag_started_by(egui::PointerButton::Primary)
             && shift
             && !self.ruler_tool.enabled
+            && !(self.edit_enabled && self.macro_staging.is_some())
             && self.macro_interaction.is_none()
             && !pointer_over_popup
         {
-            self.navigation.box_origin = origin.filter(|&position| {
-                if !canvas.contains(position) {
-                    return false;
-                }
-                if self.macro_staging.is_none() {
-                    return true;
-                }
-                let point = screen_to_world_point(position, world, canvas, self.zoom, self.pan);
-                let tolerance = edit_pick_tolerance_dbu(world, canvas, self.zoom);
-                self.macro_hit_at(point, tolerance).is_none()
-            });
+            self.navigation.box_origin = origin.filter(|&position| canvas.contains(position));
             if self.navigation.box_origin.is_some() {
                 self.focus_animation = None;
             }

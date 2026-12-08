@@ -2,12 +2,39 @@ use super::*;
 use crate::cell_style::{is_io_master_type, is_macro_master_type, CellKind};
 use std::collections::HashMap;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct SpecialInstancePaths {
-    by_path: HashMap<u32, (CellKind, Rect32)>,
+    by_path: Arc<HashMap<u32, (CellKind, Rect32)>>,
+    suppressed: BTreeSet<ShapeId>,
+    suppressed_paths: BTreeSet<u32>,
 }
 
 impl SpecialInstancePaths {
+    pub(super) fn suppress_placed(&mut self, db: &ChipViewDb, id: ShapeId) -> bool {
+        if let Some(owner) = db
+            .find_shape(id)
+            .and_then(|shape| db.owner_for_shape(shape))
+        {
+            self.suppressed_paths.insert(owner.path0);
+        }
+        self.suppressed.insert(id)
+    }
+
+    pub(super) fn suppressed(&self, db: &ChipViewDb, shape: &ShapeRecord) -> bool {
+        !self.suppressed.is_empty()
+            && (self.suppressed.contains(&shape.id)
+                || db.owner_for_shape(shape).is_some_and(|owner| {
+                    matches!(
+                        OwnerType::from_raw(owner.owner_type),
+                        Some(
+                            OwnerType::InstancePinPortShape
+                                | OwnerType::Obs
+                                | OwnerType::InstanceHalo
+                        )
+                    ) && self.suppressed_paths.contains(&owner.path0)
+                }))
+    }
+
     pub(super) fn get(&self, path: u32) -> Option<(CellKind, Rect32)> {
         self.by_path.get(&path).copied()
     }
@@ -91,14 +118,19 @@ impl SpecialInstancePaths {
                 if owner.owner_type != OwnerType::InstanceBBox as u8 {
                     return None;
                 }
-                let local = chip_view_db::OwnerLocalInfo::parse(db.owner_local_name(owner)?)?;
-                Some((
-                    owner.path0,
-                    (*masters.get(local.field("master")?)?, shape.bbox),
-                ))
+                let master = db
+                    .owner_local_name(owner)?
+                    .split_whitespace()
+                    .rev()
+                    .filter_map(|token| token.strip_prefix("master:"))
+                    .find(|value| !value.is_empty())?;
+                Some((owner.path0, (*masters.get(master)?, shape.bbox)))
             })
             .collect();
-        Self { by_path }
+        Self {
+            by_path: Arc::new(by_path),
+            ..Default::default()
+        }
     }
 }
 

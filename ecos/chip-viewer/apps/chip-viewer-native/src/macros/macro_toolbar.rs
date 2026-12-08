@@ -404,7 +404,6 @@ fn move_tools(
                     .speed(0.1)
                     .suffix(" µm"),
             );
-            ui.checkbox(&mut preferences.one_by_one, "Per item");
         });
     });
     ui.add_space(6.0);
@@ -448,7 +447,6 @@ fn move_tools(
                     request_op(MacroOp::Shift {
                         direction,
                         distance_dbu: distance,
-                        per_item: preferences.one_by_one,
                     });
                 }
             }
@@ -465,6 +463,7 @@ fn move_tools(
     .default_open(false)
     .show(ui, |ui| {
         ensure_available_boundary_target(state, &mut preferences.shift_target);
+        ui.checkbox(&mut preferences.one_by_one, "Per item");
         settings_panel(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Target");
@@ -616,6 +615,7 @@ fn space_tools(
                     .suffix(" µm"),
             );
             boundary_target_segments(ui, &mut preferences.space_target, state);
+            ui.checkbox(&mut preferences.one_by_one, "Per item");
         });
     });
     ui.add_space(6.0);
@@ -946,20 +946,7 @@ fn transform_tools(
     tool_group_heading(ui, "Options");
     settings_panel(ui, |ui| {
         ui.horizontal(|ui| {
-            if ui
-                .checkbox(&mut preferences.keep_relative, "Keep relative")
-                .changed()
-                && preferences.keep_relative
-            {
-                preferences.one_by_one = false;
-            }
-            if ui
-                .checkbox(&mut preferences.one_by_one, "Per item")
-                .changed()
-                && preferences.one_by_one
-            {
-                preferences.keep_relative = false;
-            }
+            ui.checkbox(&mut preferences.keep_relative, "Keep relative");
         });
     });
     ui.add_space(6.0);

@@ -4010,7 +4010,7 @@ fn edit_result_action_skips_reload_only_for_local_staging_rectangles() {
         assert!(!edit_result_action(&result).reload_snapshot);
 
         result.shape_id = 7;
-        assert!(edit_result_action(&result).reload_snapshot);
+        assert!(!edit_result_action(&result).reload_snapshot);
     }
 }
 
@@ -4708,6 +4708,8 @@ fn session_action_result_message_includes_status_and_diagnostic() {
 fn macro_save_blocker_rejects_only_macros_still_outside_the_core() {
     assert!(macro_save_blocker(None).is_none());
     let mut state = crate::macro_staging::MacroStagingState {
+        placed_edits: Default::default(),
+        saved: Default::default(),
         staged: Vec::new(),
         selection: crate::macro_staging::MacroSelection::default(),
         orient_by_name: BTreeMap::new(),
@@ -4903,3 +4905,4 @@ fn layer_visibility(layers: &[LayerUiState]) -> Vec<bool> {
 
 #[path = "cell_classes.rs"]
 mod cell_classes;
+pub(super) use cell_classes::snapshot as cell_snapshot;

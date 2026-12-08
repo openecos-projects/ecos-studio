@@ -436,3 +436,195 @@ fn gpu_overview_reuses_masked_layers_and_refreshes_palette_changes() {
     drop(viewer);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn staged_placed_macro_uses_accepted_geometry_until_discard() {
+    let dir = crate::app::tests::temp_snapshot_dir("local-placed-edit");
+    let db = crate::app::tests::cell_snapshot(
+        &dir,
+        &[("ram", "RAM", crate::cell_style::CellKind::Macro)],
+    );
+    let manifest = dir.join("macro-staging.json");
+    fs::write(
+        &manifest,
+        r#"{"schema":1,"macros":[{"name":"ram","placed":true,"orient":"R0"}]}"#,
+    )
+    .unwrap();
+    let mut viewer = LoadedViewer::new(
+        chip_display::ColorTheme::Vivid,
+        db,
+        true,
+        false,
+        Some(dir.clone()),
+        Some(dir.clone()),
+        Some(manifest),
+        Default::default(),
+        wgpu::TextureFormat::Bgra8Unorm,
+        crate::RenderMode::Gpu,
+    );
+    let db = viewer.db.clone();
+    let old = db.find_shape(1).unwrap().bbox;
+    let moved = translate_rect(old, 20_000, 30_000);
+    let point = |r: Rect32| Point32 {
+        x: r.lx + 1,
+        y: r.ly + 1,
+    };
+    for status in [
+        GeometryEditStatus::Rejected,
+        GeometryEditStatus::AdjustedAccepted,
+    ] {
+        let path = dir.join("result.json");
+        let result = GeometryEditResult {
+            command_id: 1,
+            shape_id: 1,
+            new_version: 0,
+            status,
+            committed_bbox: moved,
+            source_version: Some(0),
+            staging_revision: Some(1),
+            geometry_manifest_path: None,
+            message: None,
+        };
+        fs::write(&path, serde_json::to_vec(&result).unwrap()).unwrap();
+        viewer.pending_edit = Some(PendingEdit {
+            result_path: path,
+            staged_macro: Some(StagedMacroCommit {
+                name: "ram".into(),
+                orient: MacroOrientation::R90,
+                placement_status: None,
+            }),
+        });
+        viewer.poll_edit_result();
+        assert!(viewer.pending_reload.is_none() && Arc::ptr_eq(&db, &viewer.db));
+        let accepted = status == GeometryEditStatus::AdjustedAccepted;
+        let staging = viewer.macro_staging.as_ref().unwrap();
+        assert_eq!(
+            staging.placed_rect(&db, "ram"),
+            Some(if accepted { moved } else { old })
+        );
+        assert_eq!(
+            viewer.pick_editable_instance_bbox_at(point(old), 0),
+            (!accepted).then_some(1)
+        );
+        assert_eq!(
+            viewer.pick_editable_instance_bbox_at(point(moved), 0),
+            accepted.then_some(1)
+        );
+    }
+    let session_action = |viewer: &mut LoadedViewer, action: SessionActionKind| {
+        viewer.request_session_action(action, false);
+        let pending = viewer.pending_session_action.as_ref().unwrap();
+        let result =
+            serde_json::json!({"command_id":pending.command_id, "action":action,"accepted":true});
+        fs::write(&pending.result_path, result.to_string()).unwrap();
+        viewer.poll_session_action_result();
+        assert!(viewer.pending_reload.is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while viewer.pending_reload.is_some() {
+            viewer.poll_reload();
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+    };
+    session_action(&mut viewer, SessionActionKind::Discard);
+    assert_eq!(
+        viewer.pick_editable_instance_bbox_at(point(old), 0),
+        Some(1)
+    );
+    assert_eq!(viewer.pick_editable_instance_bbox_at(point(moved), 0), None);
+    assert_eq!(
+        viewer.macro_staging.as_ref().unwrap().orient_of("ram"),
+        MacroOrientation::R0
+    );
+    let edit = |viewer: &mut LoadedViewer, rect| {
+        let path = dir.join("result.json");
+        fs::write(&path, serde_json::json!({"command_id":1,"shape_id":1,"new_version":0,"status":"accepted","committed_bbox":rect,"staging_revision":1}).to_string()).unwrap();
+        viewer.pending_edit = Some(PendingEdit {
+            result_path: path,
+            staged_macro: Some(StagedMacroCommit {
+                name: "ram".into(),
+                orient: MacroOrientation::R90,
+                placement_status: None,
+            }),
+        });
+        viewer.poll_edit_result();
+    };
+    edit(&mut viewer, moved);
+    session_action(&mut viewer, SessionActionKind::Save);
+    assert_eq!(
+        viewer.pick_editable_instance_bbox_at(point(moved), 0),
+        Some(1)
+    );
+    edit(&mut viewer, old);
+    session_action(&mut viewer, SessionActionKind::Discard);
+    assert_eq!(
+        viewer.pick_editable_instance_bbox_at(point(moved), 0),
+        Some(1)
+    );
+    drop(viewer);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn gpu_tiles_survive_interaction_and_settled_labels_reuse_layout() {
+    let (dir, mut viewer) = stacked_rect_viewer();
+    viewer.edit_enabled = true;
+    viewer.gpu_canvas = Some(crate::canvas_gpu::GpuCanvasState {
+        enabled: true,
+        failed: false,
+        target_format: wgpu::TextureFormat::Bgra8Unorm,
+    });
+    let ctx = egui::Context::default();
+    let frame = |viewer: &mut LoadedViewer, events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300., 300.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| viewer.canvas(ui));
+            },
+        );
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while viewer.gpu_labels.is_none() {
+        frame(&mut viewer, vec![]);
+        assert!(Instant::now() < deadline);
+        thread::yield_now();
+    }
+    let labels = viewer.gpu_labels.as_ref().unwrap().labels.clone();
+    frame(
+        &mut viewer,
+        vec![egui::Event::PointerMoved(egui::pos2(150., 150.))],
+    );
+    assert!(Arc::ptr_eq(
+        &labels,
+        &viewer.gpu_labels.as_ref().unwrap().labels
+    ));
+    let key = gpu_layers::GpuLayerVisibility::new(&viewer.layers).buffer_key(
+        viewer.geometry_epoch,
+        0,
+        0,
+        0,
+    );
+    let tile = viewer.gpu_tile_instances[&key].clone();
+    frame(&mut viewer, vec![egui::Event::Zoom(1.01)]);
+    frame(&mut viewer, vec![]);
+    assert!(Arc::ptr_eq(&tile, &viewer.gpu_tile_instances[&key]));
+    assert!(viewer
+        .gpu_tile_instances
+        .keys()
+        .all(|key| key.zoom_tier == 0));
+    viewer.layers[0].visible = false;
+    frame(&mut viewer, vec![]);
+    assert!(!Arc::ptr_eq(
+        &labels,
+        &viewer.gpu_labels.as_ref().unwrap().labels
+    ));
+    drop(viewer);
+    fs::remove_dir_all(dir).unwrap();
+}

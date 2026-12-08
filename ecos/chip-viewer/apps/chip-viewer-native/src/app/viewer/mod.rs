@@ -268,6 +268,7 @@ impl LoadedViewer {
             perf_3d: Perf3dState::default(),
             gpu_frame_counter: 0,
             label_collector: ShapeLabelCollector::default(),
+            gpu_labels: None,
             status_line_buffer: String::with_capacity(128),
             shortcuts_overlay_visible: false,
         }
@@ -915,10 +916,9 @@ impl LoadedViewer {
         layer_ids: &[LayerId],
         use_view_tiles: bool,
     ) -> Option<Point32> {
-        if self.ruler_tool.mode != rulers::RulerMode::Orthogonal {
+        if !self.ruler_tool.enabled {
             return None;
         }
-        let anchor = self.ruler_tool.anchor()?;
         let radius = ruler_edge_snap_radius_dbu(world, canvas, self.zoom);
         let mut rects = Vec::new();
         if !use_view_tiles {
@@ -927,6 +927,7 @@ impl LoadedViewer {
                     continue;
                 };
                 if !is_renderable_shape(shape)
+                    || self.special_paths.suppressed(&self.db, shape)
                     || !self.shape_is_visible(shape)
                     || !self.shape_is_drawn_at_current_zoom(shape)
                 {
@@ -940,7 +941,22 @@ impl LoadedViewer {
         if let Some(rect) = self.selected_map_bbox {
             rects.push(rect);
         }
-        nearest_orthogonal_edge_snap(anchor, pointer, &rects, radius)
+        if let Some(staging) = &self.macro_staging {
+            rects.extend(staging.placed_edits.values().filter_map(|edit| {
+                self.db
+                    .find_shape(edit.shape_id)
+                    .filter(|shape| self.shape_is_visible(shape))
+                    .map(|_| edit.rect)
+            }));
+        }
+        nearest_ruler_edge_snap(
+            self.ruler_tool
+                .anchor()
+                .filter(|_| self.ruler_tool.mode == rulers::RulerMode::Orthogonal),
+            pointer,
+            &rects,
+            radius,
+        )
     }
 
     fn paint_heatmap_overlay(&self, painter: &egui::Painter, canvas: egui::Rect, world: Rect32) {
@@ -1325,9 +1341,6 @@ impl LoadedViewer {
             }
         }
         let mut drawn = 0usize;
-        let pixels_per_point = ui.ctx().pixels_per_point();
-        let use_view_tiles =
-            self.should_use_view_tiles(viewport, world, canvas, pixels_per_point, camera_activity);
         let view_lod = self.view_lod_level(world, canvas, pixels_per_point);
         let hover_nearest = if use_view_tiles || !self.show_debug_hud {
             None
@@ -1350,6 +1363,20 @@ impl LoadedViewer {
         let mut overview_visible = use_view_tiles;
 
         let visibility_hash = layers_visibility_hash(&self.layers);
+        let gpu_label_key =
+            (self.is_gpu_active() && !is_interacting && !use_view_tiles).then_some(GpuLabelKey {
+                epoch: self.geometry_epoch,
+                world,
+                viewport,
+                canvas,
+                zoom: self.zoom,
+                pan: self.pan,
+                dpi: pixels_per_point,
+                layers: visibility_hash,
+                visibility: self.object_visibility,
+                selected: self.selected,
+            });
+        let mut cached_gpu_labels = None;
         if self.visibility_rules_cache.epoch != self.geometry_epoch
             || self.visibility_rules_cache.layer_visibility_hash != visibility_hash
         {
@@ -1445,6 +1472,7 @@ impl LoadedViewer {
                         && key.layer_visibility_hash == gpu_layers.overflow_hash
                     {
                         self.gpu_tile_instances.insert(key, data);
+                        self.gpu_labels = None;
                     }
                 }
 
@@ -1453,6 +1481,8 @@ impl LoadedViewer {
                         && key.layer_visibility_hash == gpu_layers.overflow_hash
                 });
 
+                cached_gpu_labels = gpu_label_key
+                    .and_then(|key| self.gpu_labels.as_ref()?.lookup(key, &self.highlighted));
                 let uniform = self.gpu_canvas_uniform(
                     world,
                     canvas,
@@ -1479,17 +1509,9 @@ impl LoadedViewer {
                     dx * dx + dy * dy
                 });
                 let visible_tiles: std::collections::HashSet<_> = tiles.iter().copied().collect();
-                // Labels are only painted on non-interacting frames, so the
-                // worker skips owner-name/label allocations while interacting.
-                // The tier keeps label-less and label-carrying buffers from
-                // sharing a cache key; the 16ms repaint catch-up rebuilds
-                // labels when a pan or zoom ends.
-                let build_labels = !is_interacting;
                 let tiles: Vec<_> = tiles
                     .into_iter()
-                    .map(|(tx, ty)| {
-                        gpu_layers.buffer_key(self.geometry_epoch, tx, ty, u8::from(build_labels))
-                    })
+                    .map(|(tx, ty)| gpu_layers.buffer_key(self.geometry_epoch, tx, ty, 0))
                     .collect();
                 let active_tile_keys = tiles.iter().copied().collect();
                 self.gpu_tile_worker.set_active_tiles(active_tile_keys);
@@ -1556,7 +1578,7 @@ impl LoadedViewer {
                         continue;
                     };
 
-                    if !is_interacting {
+                    if !is_interacting && cached_gpu_labels.is_none() {
                         for label in &tile_instances.labels {
                             if !uniform.shape_visible(
                                 label.layer_slot,
@@ -1568,7 +1590,13 @@ impl LoadedViewer {
                             let screen_rect =
                                 shape_screen_rect(label.rect, world, canvas, self.zoom, self.pan);
                             let visible_rect = screen_rect.intersect(canvas);
-                            if screen_rect.is_positive() && visible_rect.is_positive() {
+                            if screen_rect.is_positive()
+                                && visible_rect.is_positive()
+                                && label.kind.eligible_in(
+                                    self.selected == Some(label.shape_id),
+                                    visible_rect,
+                                )
+                            {
                                 self.label_collector.insert_cached_if_winning(
                                     &label.key,
                                     screen_rect,
@@ -1687,7 +1715,7 @@ impl LoadedViewer {
             let db = Arc::clone(&self.db);
             thread::spawn(move || db.prewarm_spatial_indexes());
         }
-        if !is_interacting {
+        if !is_interacting && cached_gpu_labels.is_none() {
             self.queue_selected_pin_label(world, canvas);
         }
         self.paint_diff_dimming(&painter, canvas);
@@ -1767,6 +1795,8 @@ impl LoadedViewer {
         let label_resolve_started = collect_stats.then(Instant::now);
         let resolved_labels = if is_interacting || (cpu_scene_pending && cpu_scene.is_none()) {
             Arc::new(ResolvedLabels::default())
+        } else if let Some(labels) = cached_gpu_labels {
+            labels
         } else {
             let ctx = ui.ctx().clone();
             let measure = move |text: &str, size| {
@@ -1783,7 +1813,15 @@ impl LoadedViewer {
             if let Some(scene) = &cpu_scene {
                 scene.resolved_labels()
             } else {
-                Arc::new(self.label_collector.resolve(canvas, measure))
+                let labels = Arc::new(self.label_collector.resolve(canvas, measure));
+                if let Some(key) = gpu_label_key.filter(|_| !gpu_scene_pending) {
+                    self.gpu_labels = Some(GpuLabelResult {
+                        key,
+                        highlighted: self.highlighted.clone(),
+                        labels: labels.clone(),
+                    });
+                }
+                labels
             }
         };
         let label_resolve_duration =
@@ -1927,7 +1965,19 @@ impl LoadedViewer {
             if !self.highlighted.contains(shape_id) && !self.shape_is_drawn_at_current_zoom(shape) {
                 continue;
             }
-            let geometry = self.db.shape_geometry(shape);
+            let geometry = self
+                .macro_staging
+                .as_ref()
+                .and_then(|staging| {
+                    staging
+                        .placed_edits
+                        .values()
+                        .find(|edit| edit.shape_id == *shape_id)
+                })
+                .map_or_else(
+                    || self.db.shape_geometry(shape),
+                    |edit| ShapeGeometry::Rect(edit.rect),
+                );
             if let Some(role) = self
                 .clock_tree_overlay
                 .highlight()
@@ -2761,7 +2811,6 @@ impl LoadedViewer {
                 self.run_macro_op(&MacroOp::Shift {
                     direction,
                     distance_dbu: distance,
-                    per_item: preferences.one_by_one,
                 });
             }
         }
@@ -3330,13 +3379,21 @@ impl LoadedViewer {
             ));
             return false;
         }
-        let screen = world_to_screen_rect(shape.bbox, world, canvas, self.zoom, self.pan);
+        let original_bbox = self
+            .macro_staging
+            .as_ref()
+            .and_then(|staging| {
+                self.db
+                    .owner_name(owner)
+                    .and_then(|name| staging.placed_edits.get(name))
+            })
+            .map_or(shape.bbox, |edit| edit.rect);
+        let screen = world_to_screen_rect(original_bbox, world, canvas, self.zoom, self.pan);
         if !screen.contains(pos) {
             return false;
         }
 
         let expected_version = shape.version;
-        let original_bbox = shape.bbox;
         let instance_name = matches!(
             OwnerType::from_raw(owner.owner_type),
             Some(OwnerType::InstanceBBox)
@@ -3466,7 +3523,7 @@ impl LoadedViewer {
             draft.placement_status.as_deref(),
         ) {
             Ok(()) => {
-                let staged_macro = if draft.shape_id == 0 {
+                let staged_macro =
                     draft
                         .instance_name
                         .clone()
@@ -3475,10 +3532,7 @@ impl LoadedViewer {
                             name,
                             orient,
                             placement_status: draft.placement_status.clone(),
-                        })
-                } else {
-                    None
-                };
+                        });
                 self.pending_edit = Some(PendingEdit {
                     result_path,
                     staged_macro,
@@ -3564,7 +3618,12 @@ impl LoadedViewer {
                 Some("macro move cancelled: released outside the core".to_string());
             return false;
         }
-        let colliders = instance_names_intersecting(&self.db, draft.requested_bbox, name);
+        let colliders = instance_names_intersecting_except(
+            staging,
+            &self.db,
+            draft.requested_bbox,
+            &BTreeSet::from([name.to_owned()]),
+        );
         if let Some(first) = colliders.first() {
             self.last_edit_result = Some(format!("macro move rejected: overlaps {first}"));
             return false;
@@ -3585,9 +3644,14 @@ impl LoadedViewer {
         if !draft.requested_bbox.intersects(core) {
             return None;
         }
-        instance_names_intersecting(&self.db, draft.requested_bbox, name)
-            .into_iter()
-            .next()
+        instance_names_intersecting_except(
+            staging,
+            &self.db,
+            draft.requested_bbox,
+            &BTreeSet::from([name.to_owned()]),
+        )
+        .into_iter()
+        .next()
     }
 
     fn placed_shape_is_macro(&self, shape_id: ShapeId) -> bool {
@@ -3898,14 +3962,28 @@ impl LoadedViewer {
         {
             return;
         }
-        for staged in &staging.staged {
-            let screen = world_to_screen_rect(staged.rect, world, canvas, self.zoom, self.pan);
+        for (name, rect, target) in staging
+            .staged
+            .iter()
+            .map(|entry| {
+                (
+                    &entry.name,
+                    entry.rect,
+                    MacroTarget::Staged(entry.name.clone()),
+                )
+            })
+            .chain(
+                staging
+                    .placed_edits
+                    .iter()
+                    .map(|(name, edit)| (name, edit.rect, MacroTarget::Placed(name.clone()))),
+            )
+        {
+            let screen = world_to_screen_rect(rect, world, canvas, self.zoom, self.pan);
             if !screen.is_positive() || !screen.intersects(canvas) {
                 continue;
             }
-            let selected = staging
-                .selection
-                .contains(&MacroTarget::Staged(staged.name.clone()));
+            let selected = staging.selection.contains(&target);
             painter.rect_filled(
                 screen,
                 0.0,
@@ -3932,7 +4010,7 @@ impl LoadedViewer {
                 painter.text(
                     screen.left_top() + egui::vec2(4.0, 2.0),
                     egui::Align2::LEFT_TOP,
-                    staged.name.as_str(),
+                    name.as_str(),
                     egui::FontId::proportional(11.0),
                     ecos_text_secondary(),
                 );
@@ -3942,10 +4020,10 @@ impl LoadedViewer {
             let MacroTarget::Placed(name) = target else {
                 continue;
             };
-            let Some(shape) = crate::macro_staging::instance_shape(&self.db, name) else {
+            let Some(bbox) = staging.placed_rect(&self.db, name) else {
                 continue;
             };
-            let screen = world_to_screen_rect(shape.bbox, world, canvas, self.zoom, self.pan);
+            let screen = world_to_screen_rect(bbox, world, canvas, self.zoom, self.pan);
             painter.rect_stroke(
                 screen.expand(2.0),
                 0.0,
@@ -4504,6 +4582,26 @@ impl LoadedViewer {
         let index_db = Arc::clone(&db);
         thread::spawn(move || index_db.prewarm_render_indexes());
         self.special_paths = special_paths;
+        if let Some(staging) = &mut self.macro_staging {
+            let paths = Arc::make_mut(&mut self.special_paths);
+            // CLI Save can update macro parameters while keeping the source snapshot.
+            // Retire an overlay when the reloaded geometry has actually moved.
+            staging.placed_edits.retain(|name, edit| {
+                let Some(shape) = crate::macro_staging::instance_shape(&db, name) else {
+                    return false;
+                };
+                if self
+                    .db
+                    .find_shape(edit.shape_id)
+                    .is_none_or(|old| old.bbox != shape.bbox)
+                {
+                    return false;
+                }
+                edit.shape_id = shape.id;
+                paths.suppress_placed(&db, shape.id);
+                true
+            });
+        }
         start_drawing_category_data(
             Arc::clone(&db),
             Arc::clone(&self.special_paths),
@@ -4541,13 +4639,6 @@ impl LoadedViewer {
         }
         self.gpu_tile_worker =
             GpuTileWorker::new(Arc::clone(&self.db), Arc::clone(&self.special_paths));
-        let guide_db = std::sync::Arc::clone(&self.db);
-        if let Err(err) = thread::Builder::new()
-            .name("chip-viewer-net-guides".to_string())
-            .spawn(move || guide_db.prewarm_unrouted_net_guides())
-        {
-            log::warn!("could not start unrouted-net guide prewarm: {err}");
-        }
         if let Some(staging) = self.macro_staging.as_mut() {
             staging.reconcile(&self.db);
         }
@@ -4866,7 +4957,9 @@ impl LoadedViewer {
         }
         self.db
             .pick_top_shape_where(query_layer_ids, point, |shape| {
-                self.shape_is_visible(shape) && self.shape_is_drawn_at_current_zoom(shape)
+                !self.special_paths.suppressed(&self.db, shape)
+                    && self.shape_is_visible(shape)
+                    && self.shape_is_drawn_at_current_zoom(shape)
             })
     }
 
@@ -4875,6 +4968,18 @@ impl LoadedViewer {
         point: Point32,
         tolerance_dbu: i32,
     ) -> Option<ShapeId> {
+        if let Some(id) = self
+            .macro_staging
+            .as_ref()
+            .and_then(|staging| staging.edited_shape_at(point, tolerance_dbu))
+            .filter(|id| {
+                self.db
+                    .find_shape(*id)
+                    .is_some_and(|shape| self.shape_is_visible(shape))
+            })
+        {
+            return Some(id);
+        }
         let point_bbox = Rect32 {
             lx: point.x.saturating_sub(tolerance_dbu),
             ly: point.y.saturating_sub(tolerance_dbu),
@@ -4887,8 +4992,10 @@ impl LoadedViewer {
                 .into_iter()
                 .filter_map(|shape| {
                     let owner = self.db.owner_for_shape(shape)?;
-                    (self.shape_is_visible(shape) && self.shape_is_drawn_at_current_zoom(shape))
-                        .then_some((shape, owner))
+                    (!self.special_paths.suppressed(&self.db, shape)
+                        && self.shape_is_visible(shape)
+                        && self.shape_is_drawn_at_current_zoom(shape))
+                    .then_some((shape, owner))
                 }),
             point,
             tolerance_dbu,
