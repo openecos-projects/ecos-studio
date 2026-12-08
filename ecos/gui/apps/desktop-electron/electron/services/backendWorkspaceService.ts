@@ -1,3 +1,4 @@
+import { latestStages } from './eccCli/runTelemetry'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -267,6 +268,9 @@ export class BackendWorkspaceService {
     const flow = flowSection(snapshot)
     const checklist = checklistSection(snapshot, flow)
     const insights = context.flowInsights
+    const stages = context.workspaceRoot
+      ? await latestStages(context.workspaceRoot, request.stepId).catch(() => [])
+      : []
     const detail = workspaceStepDetail(
       snapshot,
       request.stepId,
@@ -276,6 +280,7 @@ export class BackendWorkspaceService {
         ? insights.data
         : null,
       snapshot.staleSnapshot,
+      stages,
     )
     if (
       (detail.status === 'ready' || detail.status === 'partial') &&
@@ -287,12 +292,13 @@ export class BackendWorkspaceService {
               artifactRequest,
             )
         : undefined
-      detail.data.subflow = await readWorkspaceSubflow(
-        snapshot,
-        context.workspaceRoot,
-        request.stepId,
-        reader,
-      )
+      if (detail.data.subflow.status === 'missing')
+        detail.data.subflow = await readWorkspaceSubflow(
+          snapshot,
+          context.workspaceRoot,
+          request.stepId,
+          reader,
+        )
       const analysis = detail.data.analysis
       if (!analysis.lec) {
         analysis.lec = await readWorkspaceLecResult(

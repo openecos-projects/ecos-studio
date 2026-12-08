@@ -20,12 +20,23 @@ impl LoadedViewer {
             .as_deref()
             .map(str::trim)
             .filter(|net| !net.is_empty());
-        self.switch_to_2d_mode();
 
+        if matches!(
+            target.kind,
+            FocusTargetKind::TimingPath
+                | FocusTargetKind::Drc
+                | FocusTargetKind::Antenna
+                | FocusTargetKind::Lvs
+        ) {
+            self.left_dock_tab = Some(LeftDockTab::Analysis);
+        }
         let mut shape_id = None;
         let mut timing_selected = false;
         let mut net = highlight;
         let matched = match target.kind {
+            FocusTargetKind::Bbox if bbox.is_none() && self.selected_map_item.is_some() => {
+                self.stats.bbox
+            }
             FocusTargetKind::Bbox => None,
             FocusTargetKind::TimingPath => {
                 let resolved = self.timing.as_mut().and_then(|timing| {
@@ -38,7 +49,9 @@ impl LoadedViewer {
                 }
                 resolved.flatten()
             }
-            FocusTargetKind::Drc => self.focus_studio_drc(index, name, bbox),
+            FocusTargetKind::Drc => {
+                self.focus_studio_drc(index, name, target.layer.as_deref(), bbox)
+            }
             FocusTargetKind::Antenna => self.focus_studio_antenna(index, name, bbox),
             FocusTargetKind::Net => {
                 net = name.or(highlight);
@@ -48,7 +61,21 @@ impl LoadedViewer {
                         .and_then(|highlight| self.focus_studio_net(highlight))
                 })
             }
-            FocusTargetKind::Instance => {
+            FocusTargetKind::Instance | FocusTargetKind::Lvs => {
+                let mut group_bounds = None;
+                if target.kind == FocusTargetKind::Lvs {
+                    self.analysis_tab = AnalysisTab::Lvs;
+                    self.analysis_tab_user_selected = true;
+                    if let Some((group, bounds)) = self
+                        .lvs_analysis
+                        .as_ref()
+                        .and_then(|lvs| lvs.studio_group(index, name))
+                    {
+                        self.selected_lvs_group = Some(group);
+                        group_bounds = Some(bounds);
+                    }
+                    net = name.or(net);
+                }
                 let ids = name.map(|name| {
                     self.db
                         .query_owner_name_for_owner_types(name, &[OwnerType::InstanceBBox])
@@ -58,7 +85,7 @@ impl LoadedViewer {
                     .and_then(|ids| ids.first())
                     .and_then(|id| self.db.find_shape(*id));
                 shape_id = shape.map(|shape| shape.id);
-                shape.map(|shape| shape.bbox)
+                group_bounds.or_else(|| shape.map(|shape| shape.bbox))
             }
         };
         let highlighted = if target.kind == FocusTargetKind::Net {
@@ -73,6 +100,23 @@ impl LoadedViewer {
                 Err("No matching target or fallback bounds".into())
             };
         };
+        if let Some(id) = shape_id {
+            self.reveal_studio_shape(id);
+        }
+        self.layer_panel.sync_solo(&self.layers);
+        self.apply_object_visibility();
+        if self.view_mode == ViewMode::ThreeD {
+            let [lx, ly, hx, hy] = bbox_array(bbox).map(|n| n as f32);
+            self.camera_ctrl_3d.focus_xy(
+                (lx + hx) * 0.5,
+                (ly + hy) * 0.5,
+                (hx - lx).max(hy - ly),
+                self.layer_stack.height(),
+            );
+            self.view3d_fitted = true;
+            self.selected = shape_id;
+            return Ok(());
+        }
         self.pending_focus = Some(PendingFocus {
             bbox,
             select_shape_id: shape_id,
@@ -81,8 +125,35 @@ impl LoadedViewer {
         Ok(())
     }
 
+    fn reveal_studio_shape(&mut self, id: ShapeId) {
+        let Some(shape) = self.db.find_shape(id) else {
+            return;
+        };
+        if let Some(layer) = self
+            .layers
+            .iter_mut()
+            .find(|l| l.layer_id == shape.layer_id)
+        {
+            layer.visible = true;
+        }
+        if let Some(category) = self.db.owner_for_shape(shape).and_then(|owner| {
+            drawing_category_for_owner_with_context(
+                &self.db,
+                owner,
+                Some(&self.clock_drivers),
+                &self.special_paths,
+            )
+        }) {
+            self.object_visibility.set_category_visible(category, true);
+        }
+    }
     fn focus_studio_net(&mut self, name: &str) -> Option<Rect32> {
         self.highlight_net(name);
+        let highlighted = std::mem::take(&mut self.net_selection.highlighted);
+        for &id in &highlighted {
+            self.reveal_studio_shape(id);
+        }
+        self.net_selection.highlighted = highlighted;
         self.net_selection
             .highlighted
             .iter()
@@ -97,6 +168,7 @@ impl LoadedViewer {
         &mut self,
         index: Option<usize>,
         name: Option<&str>,
+        layer: Option<&str>,
         bbox: Option<Rect32>,
     ) -> Option<Rect32> {
         self.analysis_tab = AnalysisTab::Drc;
@@ -104,15 +176,27 @@ impl LoadedViewer {
         self.selected_antenna = None;
         let overlay = self.drc_overlay.as_mut()?;
         overlay.set_all_visible(true);
-        let selected = index
-            .and_then(|index| overlay.violations.get(index))
+        let selected = name
+            .and_then(|name| {
+                let mut hits = overlay.violations.iter().filter(|v| {
+                    v.drc_type.eq_ignore_ascii_case(name)
+                        && layer.is_none_or(|l| l.eq_ignore_ascii_case(&v.layer))
+                });
+
+                let first = hits.next()?;
+                let mut previous = Some(first.id) == self.selected_drc;
+                for hit in hits {
+                    if previous {
+                        return Some(hit);
+                    }
+                    previous = Some(hit.id) == self.selected_drc;
+                }
+                Some(first)
+            })
             .or_else(|| {
-                name.and_then(|name| {
-                    overlay
-                        .violations
-                        .iter()
-                        .find(|violation| violation.drc_type.eq_ignore_ascii_case(name))
-                })
+                index
+                    .and_then(|i| overlay.violations.get(i))
+                    .filter(|v| layer.is_none_or(|l| l.eq_ignore_ascii_case(&v.layer)))
             })
             .or_else(|| {
                 bbox.and_then(|bbox| {

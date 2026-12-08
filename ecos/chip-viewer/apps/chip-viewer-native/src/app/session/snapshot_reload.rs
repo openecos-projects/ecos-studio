@@ -42,7 +42,7 @@ impl PendingReload {
 /// swapped in; success and failure outcomes both run on the UI thread once
 /// the background open resolves.
 pub(super) enum ReloadCompletion {
-    SwitchStep(String),
+    SwitchStep(String, Box<analysis_loader::SnapshotSidecars>),
     Refresh(Box<analysis_loader::SnapshotSidecars>),
     /// Report the outcome through `last_edit_result` (toolbar / external
     /// file-watch refresh).
@@ -74,7 +74,10 @@ impl ReloadCompletion {
 
     fn apply_success(self, viewer: &mut LoadedViewer) -> ReloadOutcome {
         match self {
-            ReloadCompletion::SwitchStep(_) => ReloadOutcome::default(),
+            ReloadCompletion::SwitchStep(..) => ReloadOutcome {
+                refresh: Some(Ok(())),
+                ..Default::default()
+            },
             ReloadCompletion::Refresh(_) => {
                 viewer.last_edit_result = Some("Geometry snapshot reloaded".into());
                 ReloadOutcome {
@@ -134,8 +137,12 @@ impl ReloadCompletion {
 
     fn apply_failure(self, viewer: &mut LoadedViewer, err: String) -> ReloadOutcome {
         match self {
-            ReloadCompletion::SwitchStep(name) => {
-                viewer.step_switch_failed(format!("Could not load {name}: {err}"))
+            ReloadCompletion::SwitchStep(name, _) => {
+                viewer.step_switch_failed(format!("Could not load {name}: {err}"));
+                return ReloadOutcome {
+                    refresh: Some(Err(err)),
+                    ..Default::default()
+                };
             }
             ReloadCompletion::Refresh(_) => {
                 viewer.last_edit_result = Some(format!("Failed to reload geometry: {err}"));
@@ -218,8 +225,8 @@ impl LoadedViewer {
                         staging.restore_saved();
                     }
                 }
-                if let ReloadCompletion::SwitchStep(name) = &completion {
-                    self.replace_step(prepared, name);
+                if let ReloadCompletion::SwitchStep(name, paths) = &mut completion {
+                    self.replace_step(prepared, name, std::mem::take(paths.as_mut()));
                 } else {
                     self.replace_db(prepared);
                 }

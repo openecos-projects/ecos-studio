@@ -1,10 +1,16 @@
 <script setup lang="ts">
+import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
+import { stageInstance } from '../layoutProbe'
 import { formatSlack } from '../step-insights/timingFormat'
 import { computed } from 'vue'
 import type { StaCriticalPath } from '@/components/flow-insights/flowInsightsData'
 import { buildStageDelaySegments } from './engineeringAnalysisModels'
 import { useWorkbenchI18n } from './workbenchV2I18n'
-const props = defineProps<{ path: StaCriticalPath | null; canLocate: boolean }>()
+const props = defineProps<{
+  path: StaCriticalPath | null
+  canLocate: boolean
+  workspacePath?: string
+}>()
 const emit = defineEmits<{ locate: [path: StaCriticalPath] }>()
 const { w, label } = useWorkbenchI18n()
 const segments = computed(() => buildStageDelaySegments(props.path))
@@ -22,7 +28,15 @@ const segments = computed(() => buildStageDelaySegments(props.path))
     </div>
     <ol v-if="segments.length" class="delay-list tabular-nums">
       <li v-for="stage in segments" :key="stage.index">
-        <span class="font-mono-tech" :title="stage.label">{{ stage.label }}</span>
+        <LayoutInspectButton
+          v-if="workspacePath && stageInstance(path.stages[stage.index].pin)"
+          :workspace-path="workspacePath"
+          step="sta"
+          kind="instance"
+          :name="stageInstance(path.stages[stage.index].pin)"
+          >{{ stage.label }}</LayoutInspectButton
+        >
+        <span v-else class="font-mono-tech" :title="stage.label">{{ stage.label }}</span>
         <span class="bar" :data-kind="stage.kind"
           ><span :style="{ width: `${stage.percent}%` }"
         /></span>
@@ -66,5 +80,17 @@ const segments = computed(() => buildStageDelaySegments(props.path))
 }
 .bar[data-kind='net'] > span {
   background: var(--warning-color);
+}
+</style>
+
+<style scoped>
+.delay-list li {
+  position: relative;
+}
+.delay-list li :deep(button::after) {
+  content: '';
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
 }
 </style>

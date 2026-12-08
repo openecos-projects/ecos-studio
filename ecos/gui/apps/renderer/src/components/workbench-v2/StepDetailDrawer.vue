@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { checklistProbe } from '../layoutProbe'
+import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, onMounted, ref, toRef, useId, watch } from 'vue'
 import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
@@ -31,6 +33,7 @@ import { copyText } from './workbenchExport'
 
 export type StepRunAction = 'runOnly' | 'runFrom' | 'runTo' | 'force'
 const props = defineProps<{
+  workspacePath?: string
   step: DashboardFlowStep
   previous?: string
   next?: string
@@ -447,6 +450,16 @@ async function copy(value: string) {
             </span>
           </div>
           <small class="wb-muted">{{ finding.category }}</small>
+          <LayoutInspectButton
+            v-if="
+              ['danger', 'warn'].includes(
+                checklistBadgeTone(finding.state, finding.blocked),
+              ) && checklistProbe(finding.step)
+            "
+            :workspace-path="workspacePath"
+            :step="finding.step"
+            v-bind="checklistProbe(finding.step)"
+          />
           <p>{{ finding.summary }}</p>
           <p v-if="finding.reconciled" class="wb-muted">
             {{ label('Reconciled with committed flow', '已与已提交的流程核对') }}

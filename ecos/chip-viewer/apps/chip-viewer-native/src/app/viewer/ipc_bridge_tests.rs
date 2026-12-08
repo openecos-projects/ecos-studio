@@ -97,19 +97,9 @@ fn dispatches_theme_focus_banner_comparison_and_reload() {
         unreachable!()
     };
     assert_eq!(viewer.view_mode, ViewMode::TwoD);
-    assert_eq!(
-        viewer.pending_focus,
-        Some(PendingFocus {
-            bbox: Rect32 {
-                lx: 20,
-                ly: 10,
-                hx: 40,
-                hy: 30
-            },
-            select_shape_id: None,
-            transition: FocusTransition::AnimatedWithHistory,
-        })
-    );
+    // The comparison opens in 2D after the focus command framed its 3D camera.
+    assert!(viewer.view3d_fitted);
+    assert!(viewer.pending_focus.is_none());
     assert_eq!(app.ui_theme, UiTheme::Light);
     assert_eq!(
         app.ipc.as_ref().unwrap().updating.as_deref(),
@@ -245,7 +235,8 @@ fn focuses_loaded_violations_and_normalizes_fallback_bounds() {
     let bounds = json!({"llx":10,"lly":20,"urx":30,"ury":40});
     fs::write(
         &drc,
-        json!({"drc":{"distribution":{"spacing":{"layers":{"l1":{"list":[bounds]}}}}}}).to_string(),
+        json!({"drc":{"distribution":{"spacing":{"layers":{"l1":{"list":[bounds,bounds]}}}}}})
+            .to_string(),
     )
     .unwrap();
     fs::write(&antenna, json!({"violations":[{"type":"ratio","layer":"l1","llx":40,"lly":30,"urx":60,"ury":50,"net":"clk"}]}).to_string()).unwrap();
@@ -259,6 +250,12 @@ fn focuses_loaded_violations_and_normalizes_fallback_bounds() {
     );
     assert_eq!(viewer.analysis_tab, AnalysisTab::Drc);
     assert_eq!(viewer.selected_drc, Some(0));
+    for expected in [1, 0] {
+        viewer
+            .focus_studio_target(target(json!({"kind":"drc","name":"spacing","layer":"L1"})))
+            .unwrap();
+        assert_eq!(viewer.selected_drc, Some(expected));
+    }
     assert!(viewer.layers[0].visible);
     viewer.layers[0].visible = false;
     assert_eq!(
@@ -1342,6 +1339,9 @@ fn pin_selection_matches_the_selected_instance_path() {
                 instance_name: instance_name.map(str::to_owned),
                 net_name: net_name.map(str::to_owned),
                 pin_name: Some("A".into()),
+                owner_type: Some("InstancePinPortShape".into()),
+                master_name: instance_name.map(|_| "BUF".into()),
+                cell_kind: instance_name.map(|_| "Buffer / Delay".into()),
             }))
         );
     }

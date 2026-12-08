@@ -94,6 +94,7 @@
 </template>
 
 <script setup lang="ts">
+import { timingTargetId } from '../layoutProbe'
 import { computed } from 'vue'
 import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'
@@ -149,10 +150,7 @@ async function focusTimingPath(path: StaCriticalPath): Promise<void> {
     props.timingArtifacts?.find((entry) => entry.timingCorner === path.corner) ??
     props.timingIssuesArtifact
   const step = artifact?.stepId ?? StepEnum.STA
-  const issuePrefix = `sta_timing:${path.corner}:${path.analysisType}:`
-  const id = path.id.startsWith(issuePrefix)
-    ? `${path.corner}:${path.id.slice(issuePrefix.length)}`
-    : path.id
+  const id = timingTargetId(path)
   // Top-level STA endpoints can be used as a net fallback. Hierarchical
   // endpoints identify instance pins and are resolved by the native viewer.
   const highlightNet = [path.startPoint, path.endPoint].find(

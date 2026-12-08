@@ -780,6 +780,8 @@ export class ChipViewerService {
             manifestPath,
             '--mode',
             'replay',
+            '--theme',
+            request.theme ?? this.nativeViewers.processes.currentTheme,
             '--replay-progress-file',
             progress.path,
           ],

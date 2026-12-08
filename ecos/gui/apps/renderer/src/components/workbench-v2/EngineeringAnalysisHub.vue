@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { useI18n } from '@/i18n'
 import { localizedStatus } from '@/i18n/statusLabel'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { layoutSelectionKey } from '../layoutProbe'
+import { provide, computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ChecklistFinding, EccQorSnapshotExtension } from '@ecos-studio/shared'
 import type { BackendWorkspaceQorComparison } from '@/composables/useBackendWorkspaceQor'
 import { useFlowInsights } from '@/composables/useFlowInsights'
@@ -34,6 +36,7 @@ import { exportCsv } from './workbenchExport'
 const { t } = useI18n()
 const props = defineProps<{
   tab: AnalysisTab
+  selection?: import('@ecos-studio/shared').ChipViewerSelectionEvent
   workspacePath?: string
   busy?: boolean
   projectRoot?: string
@@ -42,6 +45,10 @@ const props = defineProps<{
   findings: ChecklistFinding[]
   steps: JourneyStep[]
 }>()
+provide(
+  layoutSelectionKey,
+  computed(() => props.selection),
+)
 const emit = defineEmits<{
   tab: [tab: AnalysisTab]
   recipe: []
@@ -245,6 +252,7 @@ function trendsCsv() {
         </button>
       </div>
       <StageDelayTimeline
+        :workspace-path="workspacePath"
         :path="worstPath"
         :can-locate="Boolean(workspacePath)"
         @locate="staPanel?.focusTimingPath($event)"
@@ -268,11 +276,13 @@ function trendsCsv() {
     </template>
     <template v-else-if="tab === 'drc'">
       <RuleLayerMatrix
+        :selected-layer="selection?.layerName"
         :model="drc"
         :can-locate="Boolean(workspacePath)"
         @locate="(rule, layer) => emit('drc', rule, layer)"
       />
       <DrcPanel
+        :selected-layer="selection?.layerName"
         inline
         :model="drc"
         :related="drcRelated"
@@ -281,12 +291,18 @@ function trendsCsv() {
       />
       <StepDetailsPanel
         title="LVS"
+        kind="lvs"
+        :workspace-path="workspacePath"
+        :selection="selection"
         :source="t('lvsVerificationStep')"
         :summary="lvs"
         :loading="lvsLoading"
         :error="lvsError"
       />
       <StepDetailsPanel
+        kind="antenna"
+        :workspace-path="workspacePath"
+        :selection="selection"
         :title="label('Antenna', '天线效应')"
         :source="t('antennaVerificationStep')"
         :summary="antenna"
@@ -295,14 +311,22 @@ function trendsCsv() {
       />
     </template>
     <template v-else-if="tab === 'power'">
+      <LayoutInspectButton
+        v-if="power && !powerLoading && !powerError"
+        :workspace-path="workspacePath"
+        step="powerAnalysis"
+        overlay="power"
+        >Inspect Power Map in Chip Viewer</LayoutInspectButton
+      >
       <PowerBreakdownCard v-if="power && !powerLoading && !powerError" :summary="power" />
       <PowerSummaryPanel
+        :workspace-path="workspacePath"
         v-else
         :summary="power"
         :loading="powerLoading"
         :error="powerError"
       />
-      <EmirPanel :summary="emirSummary" />
+      <EmirPanel :workspace-path="workspacePath" :summary="emirSummary" />
       <section
         v-for="step in physicalSteps"
         :key="step.id"
@@ -325,6 +349,7 @@ function trendsCsv() {
       </section>
     </template>
     <InlineChecklist
+      :workspace-path="workspacePath"
       v-else-if="tab === 'checklist'"
       :findings="findings"
       :steps="steps"

@@ -5,6 +5,7 @@ export type ChipViewerFocusTargetKind =
   | 'timing_path'
   | 'drc'
   | 'antenna'
+  | 'lvs'
   | 'net'
   | 'instance'
 export type ChipViewerBoundingBox = [number, number, number, number]
@@ -20,6 +21,9 @@ export interface ChipViewerFocusTargetRequest extends ChipViewerWorkspaceRequest
   id?: string | null
   name?: string | null
   bbox?: ChipViewerBoundingBox | null
+  layer?: string | null
+  overlayName?: string
+  overlay?: string
   highlightNet?: string | null
   raiseWindow?: boolean
 }
@@ -46,6 +50,8 @@ export interface ChipViewerThemeRequest {
 }
 
 export interface ChipViewerWireState {
+  step?: string | null
+  manifest_path?: string | null
   mode: ChipViewerIpcMode
   theme: ChipViewerTheme
   dirty: boolean
@@ -56,6 +62,9 @@ export interface ChipViewerWireState {
 }
 
 export interface ChipViewerWireSelection {
+  owner_type?: string | null
+  master_name?: string | null
+  cell_kind?: string | null
   shape_id: number | null
   layer_id: number | null
   layer_name: string | null
@@ -81,6 +90,9 @@ export interface ChipViewerStateEvent {
 }
 
 export interface ChipViewerSelectionEvent {
+  ownerType?: string | null
+  masterName?: string | null
+  cellKind?: string | null
   workspacePath: string
   step: string
   mode: ChipViewerIpcMode
@@ -128,9 +140,17 @@ export type ChipViewerCommand =
       id?: string | null
       name?: string | null
       bbox?: ChipViewerBoundingBox | null
+      layer?: string | null
       highlight_net?: string | null
       raise_window?: boolean | null
     }
+  | {
+      type: 'switch_step'
+      step: string
+      manifest_path: string
+      sidecars?: ChipViewerSnapshotPaths
+    }
+  | { type: 'set_overlay'; kind: string; name?: string; enabled: boolean }
   | { type: 'set_theme'; theme: ChipViewerTheme }
   | { type: 'notify_snapshot_updating'; step?: string | null; message?: string | null }
   | { type: 'clear_snapshot_updating' }

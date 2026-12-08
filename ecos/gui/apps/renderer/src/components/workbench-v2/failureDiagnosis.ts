@@ -29,6 +29,7 @@ export function diagnoseFailure(
   input: {
     step?: string
     message?: string
+    hint?: string
     code?: string
     logs?: string
     flowGate?: boolean
@@ -134,7 +135,7 @@ export function diagnoseFailure(
     summary,
     excerpt: errors.length ? errors : lines.slice(-6),
     location: location ?? null,
-    suggestions: [suggestion],
+    suggestions: [input.hint?.trim() || suggestion],
     actionHint,
     fingerprint: (hash >>> 0).toString(16).padStart(8, '0').slice(0, 7),
   }

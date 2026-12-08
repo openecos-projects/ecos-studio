@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { checklistProbe } from '../layoutProbe'
+import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, ref } from 'vue'
 import { checklistDisplayState, type ChecklistFinding } from '@ecos-studio/shared'
@@ -12,7 +14,11 @@ import { parseChecklistEvidence } from '@/components/workspace-dashboard/checkli
 import { stepToken, type JourneyStep } from './workspaceJourney'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import { exportCsv } from './workbenchExport'
-const props = defineProps<{ findings: ChecklistFinding[]; steps: JourneyStep[] }>()
+const props = defineProps<{
+  workspacePath?: string
+  findings: ChecklistFinding[]
+  steps: JourneyStep[]
+}>()
 const { t } = useI18n()
 const { w, label } = useWorkbenchI18n()
 const query = ref('')
@@ -104,6 +110,12 @@ const rows = computed(() =>
         >
         <span class="wb-muted">{{ w(item.pending ? 'pending' : 'active') }}</span>
       </div>
+      <LayoutInspectButton
+        v-if="['failed', 'warning'].includes(item.state) && checklistProbe(item.step)"
+        :workspace-path="workspacePath"
+        :step="item.step"
+        v-bind="checklistProbe(item.step)"
+      />
       <p>{{ item.summary }}</p>
       <p v-if="item.reconciled" class="wb-muted">
         {{ label('Reconciled with the committed flow', '已与已提交的流程状态同步') }} ·

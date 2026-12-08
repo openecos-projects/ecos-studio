@@ -118,6 +118,19 @@ impl LvsAnalysis {
         &self.data_path
     }
 
+    pub(super) fn studio_group(
+        &self,
+        index: Option<usize>,
+        name: Option<&str>,
+    ) -> Option<(usize, Rect32)> {
+        let index = index.or_else(|| {
+            self.groups
+                .iter()
+                .position(|g| Some(g.net.as_str()) == name)
+        })?;
+        Some((index, self.groups.get(index)?.bbox?))
+    }
+
     pub(super) fn group_key(&self, index: usize) -> Option<(String, String)> {
         // Fault records are grouped by violation type and net in both report formats.
         let group = self.groups.get(index)?;

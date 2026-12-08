@@ -15,6 +15,12 @@
         </div>
         <span>µW</span>
       </header>
+      <LayoutInspectButton
+        :workspace-path="workspacePath"
+        step="powerAnalysis"
+        overlay="power"
+        >Inspect Map in Chip Viewer</LayoutInspectButton
+      >
       <dl class="power-summary-grid">
         <div v-for="metric in metrics" :key="metric.id">
           <dt>{{ t(metric.label) }}</dt>
@@ -26,12 +32,14 @@
 </template>
 
 <script setup lang="ts">
+import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { useI18n } from '@/i18n'
 import type { PowerSummaryModel } from './powerSummary'
 
 const { t } = useI18n()
 
 const props = defineProps<{
+  workspacePath?: string
   summary: PowerSummaryModel | null
   loading?: boolean
   error?: string | null

@@ -15,6 +15,7 @@ const props = defineProps<{
   projectBaseline: boolean
   insights?: WorkspaceFlowInsightsSummary
   metrics: RecipeMetrics
+  selection?: import('@ecos-studio/shared').ChipViewerSelectionEvent
   workspacePath?: string
   workspaceHandle?: string
   baselineWorkspacePath?: string
@@ -103,6 +104,7 @@ const baseline = computed(
       </button>
     </div>
     <FloorplanGeometryCard
+      :selected-instance="selection?.instanceName"
       :workspace-path="workspacePath"
       :workspace-handle="workspaceHandle"
       :baseline-workspace-path="baselineWorkspacePath"

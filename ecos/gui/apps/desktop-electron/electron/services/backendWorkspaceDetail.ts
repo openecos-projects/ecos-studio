@@ -60,6 +60,7 @@ export function workspaceStepDetail(
   checklist: ReadSection<WorkspaceChecklistSummary>,
   insights: WorkspaceFlowInsightsSummary | null,
   staleSnapshot?: ValidSnapshot,
+  liveStages: WorkspaceStepDetail['subflow']['steps'] = [],
 ): ReadSection<WorkspaceStepDetail> {
   if (flow.status !== 'ready' && flow.status !== 'partial') {
     return {
@@ -146,7 +147,7 @@ export function workspaceStepDetail(
             }
           : { findings: [] },
       step: flowStep,
-      subflow: { status: 'missing', steps: [] },
+      subflow: { status: liveStages.length ? 'available' : 'missing', steps: liveStages },
       ...(staleEvidence ? { staleEvidence } : {}),
     },
     issues: [],

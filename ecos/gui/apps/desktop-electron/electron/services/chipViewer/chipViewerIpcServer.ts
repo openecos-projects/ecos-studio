@@ -56,6 +56,9 @@ function validState(
   return (
     (value.mode === 'view' || value.mode === 'edit') &&
     (value.theme === 'dark' || value.theme === 'light') &&
+    [value.step, value.manifest_path].every(
+      (v) => v === undefined || nullableString(v),
+    ) &&
     typeof value.dirty === 'boolean' &&
     typeof value.busy === 'boolean' &&
     typeof value.snapshot_updating === 'boolean' &&
@@ -68,6 +71,9 @@ function validSelection(
   value: Record<string, unknown>,
 ): value is Record<string, unknown> & ChipViewerWireSelection {
   return (
+    [value.master_name, value.cell_kind, value.owner_type].every(
+      (v) => v === undefined || nullableString(v),
+    ) &&
     (value.shape_id === null || safeUnsignedInteger(value.shape_id)) &&
     (value.layer_id === null ||
       (integer(value.layer_id) && value.layer_id >= 0 && value.layer_id <= 65535)) &&

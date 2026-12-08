@@ -86,7 +86,14 @@ export function useWorkbenchLayout(
             `未找到规则 ${rule} 在 ${layer} 层的已保存违例。`,
           ),
         )
-      await chipViewerActions.focusTarget({ workspacePath, step, kind: 'drc', ...target })
+      await chipViewerActions.focusTarget({
+        workspacePath,
+        step,
+        kind: 'drc',
+        ...target,
+        layer,
+        name: rule,
+      })
     } catch (error) {
       report(error)
     }
@@ -108,7 +115,9 @@ export function useWorkbenchLayout(
         workspacePath,
         step,
         kind: 'bbox',
-        bbox: target,
+        bbox: target.bbox,
+        overlay: map === 'lut_rudy' ? 'rudy' : map,
+        overlayName: target.stem,
       })
     } catch (error) {
       report(error)
@@ -231,5 +240,6 @@ async function findCongestionPeak(step: string, map: string, direction: string) 
     readProjectTextFile(joinLocalPath(directory, `${resource.name}_${stems[map]}.csv`)),
     readProjectTextFile(joinLocalPath(directory, 'layout.csv')),
   ])
-  return findCongestionBox(values, layout)
+  const bbox = findCongestionBox(values, layout)
+  return bbox ? { bbox, stem: `${resource.name}_${stems[map]}` } : undefined
 }

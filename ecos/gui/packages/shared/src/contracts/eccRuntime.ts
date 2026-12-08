@@ -102,7 +102,10 @@ export interface EccRuntimeOperation {
   createdAt: number
   currentStep: string
   currentTool: string
-  error: { code: string; message: string } | null
+  ongoingSteps?: string[]
+  liveProgress?: { step: string; message: string; metrics: Record<string, number> }
+  subflows?: Record<string, EccEngineeringSubflowStep[]>
+  error: { code: string; message: string; step?: string; hint?: string } | null
   flow?: { steps: EccRuntimeStepSnapshot[] }
   /**
    * Set when the flow did not succeed because a step's checklist gate blocked

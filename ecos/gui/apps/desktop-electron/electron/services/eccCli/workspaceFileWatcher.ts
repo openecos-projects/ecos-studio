@@ -45,6 +45,14 @@ export function watchWorkspaceOperationFiles(
       persistent: false,
     }),
   ]
+  const logs = watch(join(options.workspaceDirectory, 'log'), {
+    depth: 0,
+    followSymlinks: false,
+    ignoreInitial: true,
+    persistent: false,
+  })
+  watchers.push(logs)
+  logs.on('all', (_event, path) => onChange(path, /\.events\.jsonl$/))
   let timer: ReturnType<typeof setTimeout> | null = null
   const onChange = (path: string, filter: RegExp) => {
     if (!filter.test(path)) return

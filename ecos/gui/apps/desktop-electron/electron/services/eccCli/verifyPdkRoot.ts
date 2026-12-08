@@ -2,7 +2,7 @@ import { mkdtemp, realpath, stat, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { ManualPdkConfiguration } from '@ecos-studio/shared'
-import type { EccCliProcess } from './cliProcess'
+import { EccCliCommandError, type EccCliProcess } from './cliProcess'
 
 export function createCachedPdkVerifier(
   executable: () => string | null,
@@ -39,14 +39,59 @@ export function createCachedPdkVerifier(
   }
 }
 
+function parseVerifyRecords(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
 export async function verifyIcs55PdkRoot(
   cli: EccCliProcess,
   root: string,
 ): Promise<ManualPdkConfiguration> {
+  const absolute = (v: unknown): v is string => typeof v === 'string' && isAbsolute(v)
+  const paths = (v: unknown): v is string[] =>
+    Array.isArray(v) && v.length > 0 && v.every(absolute)
+  const response = await cli
+    .run(['pdk', 'verify', '--root', root, '--pdk', 'ics55', '--json'], {
+      timeoutMs: 30000,
+    })
+    .catch((error: unknown) => {
+      if (error instanceof EccCliCommandError) {
+        const records = parseVerifyRecords(error.stdout)
+        const failure =
+          Array.isArray(records) &&
+          records.find((r) => r?.pdk === 'verify' && r.status !== 'pass')
+        if (failure)
+          throw new Error(
+            typeof failure.reason === 'string'
+              ? failure.reason
+              : 'ECC PDK verification failed',
+          )
+      }
+      return null
+    })
+  if (response) {
+    const records = parseVerifyRecords(response.stdout)
+    const record =
+      Array.isArray(records) &&
+      records.find((r) => r?.pdk === 'verify' && r.status === 'pass')
+    if (
+      absolute(record?.tech_lef_path) &&
+      paths(record.lef_paths) &&
+      paths(record.lib_paths)
+    )
+      return {
+        techLef: record.tech_lef_path,
+        cellLefs: record.lef_paths,
+        liberty: record.lib_paths,
+      }
+  }
   const directory = await mkdtemp(join(tmpdir(), 'ecos-pdk-verify-'))
   try {
-    // `pdk verify` only reports pass/fail. Creating a workspace resolves the
-    // installed runtime's defaults and validates its inputs without running tools.
+    // Older CLIs resolve the installed PDK defaults during workspace creation.
     await writeFile(
       join(directory, 'preview.v'),
       'module preview(input clk); endmodule\n',
@@ -88,12 +133,8 @@ root = ${JSON.stringify(root)}
       await readFile(join(directory, 'preview', 'config', 'db_ecc.json'), 'utf8'),
     )
     const input = config?.INPUT
-    const path = (value: unknown): value is string =>
-      typeof value === 'string' && isAbsolute(value)
-    const paths = (value: unknown): value is string[] =>
-      Array.isArray(value) && value.length > 0 && value.every(path)
     if (
-      !path(input?.tech_lef_path) ||
+      !absolute(input?.tech_lef_path) ||
       !paths(input.lef_paths) ||
       !paths(input.lib_path)
     ) {

@@ -38,6 +38,10 @@ it('cross-probes a DRC rule from its committed layout and reports unavailable da
     name: 'MetalSpacing',
     bbox: null,
   })
+  await wrapper.get('button[aria-label="MetalSpacing · met1"]').trigger('click')
+  expect(focusTarget).toHaveBeenLastCalledWith(
+    expect.objectContaining({ name: 'MetalSpacing', layer: 'met1' }),
+  )
   expect(wrapper.find('.drc-type-list .is-active').exists()).toBe(false)
   await wrapper.get('[aria-label="Ask Agent"]').trigger('click')
   expect(askAgent).toHaveBeenCalledExactlyOnceWith(

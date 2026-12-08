@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { it, expect, vi } from 'vitest'
-import { createCachedPdkVerifier } from './verifyPdkRoot'
+import { createCachedPdkVerifier, verifyIcs55PdkRoot } from './verifyPdkRoot'
 
 it('coalesces verification, invalidates by installation, CLI, stat and TTL, and retries failures', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pdk-cache-'))
@@ -38,3 +38,47 @@ it('coalesces verification, invalidates by installation, CLI, stat and TTL, and 
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+it.each(['verify', 'legacy record', 'unsupported option'])(
+  'resolves PDK resources via %s',
+  async (mode) => {
+    const paths = {
+      tech_lef_path: '/p/tech',
+      lef_paths: ['/p/cell'],
+      lib_paths: ['/p/lib'],
+    }
+    const run = vi.fn(async (args: readonly string[], options?: { cwd?: string }) => {
+      if (args[0] === 'pdk') {
+        expect(args).toEqual([
+          'pdk',
+          'verify',
+          '--root',
+          '/p',
+          '--pdk',
+          'ics55',
+          '--json',
+        ])
+        if (mode === 'unsupported option') throw new Error('unknown option --root')
+        return {
+          stdout: JSON.stringify([
+            { pdk: 'verify', status: 'pass', ...(mode === 'verify' ? paths : {}) },
+          ]),
+        }
+      }
+      const config = join(options!.cwd!, 'preview', 'config')
+      await mkdir(config, { recursive: true })
+      await writeFile(
+        join(config, 'db_ecc.json'),
+        JSON.stringify({ INPUT: { ...paths, lib_path: paths.lib_paths } }),
+      )
+      return { stdout: '' }
+    })
+    expect(
+      await verifyIcs55PdkRoot(
+        { run } as unknown as import('./cliProcess').EccCliProcess,
+        '/p',
+      ),
+    ).toEqual({ techLef: '/p/tech', cellLefs: ['/p/cell'], liberty: ['/p/lib'] })
+    expect(run).toHaveBeenCalledTimes(mode === 'verify' ? 1 : 2)
+  },
+)

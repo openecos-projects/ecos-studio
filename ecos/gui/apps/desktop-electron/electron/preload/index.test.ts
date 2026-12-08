@@ -250,7 +250,13 @@ describe('preload desktop bridge contract', () => {
   it('forwards commands and removes viewer event subscriptions', async () => {
     const { chipViewer } = await loadDesktopBridge()
     const workspacePath = '/work/demo'
-    const focus = { workspacePath, step: 'Route', kind: 'net', name: 'clk' } as const
+    const focus = {
+      workspacePath,
+      step: 'lvs',
+      kind: 'lvs',
+      name: 'clk',
+      layer: 'M1',
+    } as const
     const updating = { workspacePath, step: 'Route' }
     const reload = { workspacePath }
     const compare = { workspacePath, step: 'Route', baselineStep: 'Place' }
