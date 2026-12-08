@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { useI18n } from '@/i18n'
 import PrimeVue from 'primevue/config'
 import GenericStepConfigView from './GenericStepConfigView.vue'
+import StepConfigSchemaField from './StepConfigSchemaField.vue'
 import StepConfigValueBlock from './StepConfigValueBlock.vue'
 
 /** PrimeVue controls need the app plugin; stub them so the block's own markup is under test. */
@@ -99,6 +100,24 @@ describe('StepConfigValueBlock', () => {
     expect(wrapper.find('.field label').text()).toBe('JSON')
   })
 
+  it('keeps invalid JSON visible and commits the corrected value on blur', async () => {
+    const wrapper = mount(StepConfigSchemaField, {
+      props: { path: 'nested', json: true, modelValue: { depth: 2 } },
+      global: { plugins: [PrimeVue] },
+    })
+    const input = wrapper.get('textarea')
+    await input.setValue('{')
+    await input.trigger('blur')
+    expect(wrapper.get('[role="alert"]').text()).toBe('Enter valid JSON.')
+    expect(input.element.value).toBe('{')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    await input.setValue('{"depth": 3}')
+    await input.trigger('blur')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')).toEqual([[{ depth: 3 }]])
+  })
+
   it('uses decimal steps for float parameters', () => {
     const wrapper = mountBlock(1, {
       path: 'floorplan.core_util',
@@ -168,7 +187,7 @@ describe('schema-driven parameter controls', () => {
     })
     expect(wrapper.get('.sc-pro-subpanel__title').text()).toBe('Target Density')
     expect(wrapper.findAll('[data-parameter-key]')).toHaveLength(1)
-    expect(wrapper.text()).toContain('Modified')
+    expect(wrapper.text()).toContain('0.5 → 1.3')
     expect(wrapper.get('[role="status"]').text()).toContain('[0.1, 0.95]')
     const reset = wrapper.get('button[title="Reset to default (0.5)"]')
     await reset.trigger('click')

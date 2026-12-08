@@ -1,38 +1,41 @@
 <template>
   <div class="insight-module emir-panel">
     <div v-if="!summary" class="insight-empty">
-      EMIR has not reported power-integrity provenance for this workspace.
+      {{ t('emirPanelEMIRHasNotReportedPowerIntegrityProvenance') }}
     </div>
     <section v-else class="emir-card">
       <header class="emir-header">
         <div>
-          <p class="emir-eyebrow">quality.emir.*</p>
-          <h3>Power Integrity</h3>
+          <p class="emir-eyebrow">{{ t('emirPanelEMIRDropAnalysis') }}</p>
+          <h3>{{ t('emirPanelPowerIntegrity') }}</h3>
         </div>
-        <span>advisory</span>
+        <span>{{ t('emirPanelAdvisory') }}</span>
       </header>
       <dl class="emir-grid">
         <div v-for="row in rows" :key="row.id">
           <dt>
             {{ row.label }}
             <span class="emir-state" :data-state="row.item.state">{{
-              row.item.state
+              localizedStatus(row.item.state)
             }}</span>
           </dt>
           <dd>{{ row.item.summary }}</dd>
         </div>
       </dl>
       <p class="emir-note">
-        IR/EM numbers are advisory: review the EMIR reports and the IR-drop map before
-        treating them as signoff data.
+        {{ t('emirPanelIREMNumbersAreAdvisoryReviewThe') }}
       </p>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import { localizedStatus } from '@/i18n/statusLabel'
+import { useI18n } from '@/i18n'
 import { computed } from 'vue'
 import type { EmirSummaryModel } from './emirSummary'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   summary: EmirSummaryModel | null
@@ -42,8 +45,8 @@ const rows = computed(() => {
   const summary = props.summary
   if (!summary) return []
   return [
-    { id: 'technology', label: 'Technology data', item: summary.technology },
-    { id: 'supply', label: 'Supply coverage', item: summary.supplyCoverage },
+    { id: 'technology', label: t('emirPanelTechnologyData'), item: summary.technology },
+    { id: 'supply', label: t('emirPanelSupplyCoverage'), item: summary.supplyCoverage },
   ]
 })
 </script>
@@ -94,11 +97,11 @@ const rows = computed(() => {
 }
 
 .emir-state[data-state='warning'] {
-  color: #b26a00;
+  color: var(--warn-color);
 }
 
 .emir-state[data-state='pass'] {
-  color: #1c7c3c;
+  color: var(--success-color);
 }
 
 .emir-note {

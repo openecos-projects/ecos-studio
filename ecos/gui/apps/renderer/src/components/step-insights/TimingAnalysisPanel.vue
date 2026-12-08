@@ -1,7 +1,7 @@
 <template>
   <div class="timing-analysis-panel">
     <div v-if="!overview || !overview.corners.length" class="timing-empty">
-      {{ emptyHint ?? 'Waiting for STA corners…' }}
+      {{ emptyHint ?? t('staPanelWaitingForSTACorners') }}
     </div>
     <template v-else>
       <TimingKpis :overview="displayed" />
@@ -21,7 +21,9 @@
         class="timing-chart-disclosure"
         @toggle="activateChart"
       >
-        <summary>WNS / TNS by Corner · compare timing margins</summary>
+        <summary>
+          {{ t('timingAnalysisPanelWNSTNSByCornerCompareTimingMargins') }}
+        </summary>
         <TimingWnsChart v-if="chartActivated" :rows="sortedRows" />
       </details>
       <TimingWnsChart v-else :rows="sortedRows" />
@@ -30,9 +32,9 @@
         v-if="cornerTabs.length && cornerSelector === 'select'"
         class="timing-corner-selector"
       >
-        <span>Timing paths · corner</span>
+        <span>{{ t('timingAnalysisPanelTimingPathsCorner') }}</span>
         <select :value="cornerFilter ?? ''" @change="onCornerChange">
-          <option value="">Select a corner</option>
+          <option value="">{{ t('timingAnalysisPanelSelectACorner') }}</option>
           <option
             v-for="tab in cornerTabs.slice(1)"
             :key="tab.id"
@@ -41,15 +43,13 @@
             {{ tab.label }}
           </option>
         </select>
-        <small
-          >Setup and hold · lowest slack first · expand a path to inspect stages</small
-        >
+        <small>{{ t('timingAnalysisPanelSetupAndHoldLowestSlackFirstExpand') }}</small>
       </label>
       <div
         v-else-if="cornerTabs.length"
         class="timing-corner-tabs"
         role="tablist"
-        aria-label="Critical path corner scope"
+        :aria-label="t('timingAnalysisPanelCriticalPathCornerScope')"
       >
         <button
           v-for="tab in cornerTabs"
@@ -67,13 +67,13 @@
 
       <div v-if="cornerFilter && detailLoading" class="timing-detail-state">
         <i class="ri-loader-4-line spin" aria-hidden="true" />
-        <span>Loading timing paths</span>
+        <span>{{ t('timingAnalysisPanelLoadingTimingPaths') }}</span>
       </div>
       <div v-else-if="cornerFilter && detailError" class="timing-detail-state is-error">
         <i class="ri-error-warning-line" aria-hidden="true" />
         <span
           :data-error-code="detailError"
-          :title="`Timing detail error: ${detailError}`"
+          :title="t('timingAnalysisPanelTimingDetailErrorError', { error: detailError })"
           >{{ timingDetailErrorLabel(detailError) }}</span
         >
         <button
@@ -81,7 +81,7 @@
           type="button"
           @click="emit('retry-corner')"
         >
-          Retry paths
+          {{ t('timingAnalysisPanelRetryPaths') }}
         </button>
       </div>
       <p
@@ -94,8 +94,8 @@
         class="timing-detail-state"
         role="status"
       >
-        No timing paths were exported for {{ cornerFilter }}. This is separate from the
-        timing issue count.
+        {{ t('timingAnalysisPanelNoTimingPathsWereExportedFor') }} {{ cornerFilter
+        }}{{ t('timingAnalysisPanelThisIsSeparateFromTheTimingIssue') }}
       </p>
       <TimingCriticalPaths
         v-else-if="showCriticalPaths"
@@ -112,6 +112,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import {
   selectStaCriticalPaths,
@@ -126,6 +127,8 @@ import TimingKpis from './TimingKpis.vue'
 import TimingRunInfo from './TimingRunInfo.vue'
 import TimingWnsChart from './TimingWnsChart.vue'
 import { sortStaCornerRows } from './timingFormat'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   workspacePath?: string
@@ -173,7 +176,11 @@ const cornerTabs = computed(() => {
   const corners = props.overview?.corners.map((corner) => corner.corner) ?? []
   if (!corners.length) return []
   return [
-    { id: 'timing-scope-summary', label: 'Summary', corner: null as string | null },
+    {
+      id: 'timing-scope-summary',
+      label: t('timingCornerTableSummary'),
+      corner: null as string | null,
+    },
     ...corners.map((corner) => ({
       id: `timing-scope-${corner}`,
       label: corner,
@@ -264,19 +271,19 @@ function activateChart(event: Event): void {
 function timingDetailErrorLabel(code: string): string {
   switch (code) {
     case 'TIMING_ARTIFACT_READ_FAILED':
-      return 'Timing path data could not be read.'
+      return t('timingAnalysisPanelTimingPathDataCouldNotBeRead')
     case 'TIMING_ARTIFACT_INVALID':
-      return 'Timing path data is invalid.'
+      return t('timingAnalysisPanelTimingPathDataIsInvalid')
     case 'TIMING_ARTIFACT_UNAVAILABLE':
-      return 'Timing path data is unavailable for this corner.'
+      return t('timingAnalysisPanelTimingPathDataIsUnavailableForThis')
     case 'ARTIFACT_TOO_LARGE':
     case 'ENGINEERING_ARTIFACT_TOO_LARGE':
     case 'FINDINGS_ARTIFACT_TOO_LARGE':
-      return 'Timing path data is too large to display.'
+      return t('timingAnalysisPanelTimingPathDataIsTooLargeTo')
     case 'ARTIFACT_REVISION_MISMATCH':
-      return 'Timing path data changed after the committed snapshot.'
+      return t('timingAnalysisPanelTimingPathDataChangedAfterTheCommitted')
     default:
-      return 'Timing path data is unavailable.'
+      return t('timingAnalysisPanelTimingPathDataIsUnavailable')
   }
 }
 </script>

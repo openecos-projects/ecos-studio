@@ -26,13 +26,13 @@ describe('StepDetailsPanel', () => {
     const wrapper = mount(StepDetailsPanel, {
       props: {
         title: 'LVS Results',
-        source: 'lvs.step.json',
+        source: 'Layout versus schematic',
         summary,
       },
     })
 
     expect(wrapper.text()).toContain('LVS Results')
-    expect(wrapper.text()).toContain('lvs.step.json')
+    expect(wrapper.text()).toContain('Layout versus schematic')
     expect(wrapper.text()).toContain('IO(without pg)')
     expect(wrapper.text()).toContain('Connected %')
     expect(wrapper.text()).toContain('No violations reported.')
@@ -51,7 +51,7 @@ describe('StepDetailsPanel', () => {
     const wrapper = mount(StepDetailsPanel, {
       props: {
         title: 'Antenna Check',
-        source: 'antennaCheck.step.json',
+        source: 'Antenna verification',
         summary,
       },
     })
@@ -64,7 +64,7 @@ describe('StepDetailsPanel', () => {
     const empty = mount(StepDetailsPanel, {
       props: {
         title: 'LVS Results',
-        source: 'lvs.step.json',
+        source: 'Layout versus schematic',
         summary: null,
         emptyMessage: 'LVS analysis has not produced a result for this workspace.',
       },

@@ -11,7 +11,7 @@ const FRONTEND_E2E_ENABLED = process.env.ECOS_E2E_FRONTEND_RUNTIME === '1'
 describe.skipIf(!FRONTEND_E2E_ENABLED)(
   'product e2e: frontend Workspace DEF View guard',
   () => {
-    it('rejects DEF Layout before opening the file picker for a real frontend Workspace', async () => {
+    it('hides DEF Layout in a frontend workspace', async () => {
       const outDir = await resolveOutDir('frontend-def-view')
       const design = await prepareGcdProject(join(outDir, 'work'))
       const workspaceDir = join(design.projectRoot, 'default')
@@ -79,10 +79,8 @@ describe.skipIf(!FRONTEND_E2E_ENABLED)(
           .waitFor({ state: 'visible', timeout: 60_000 })
 
         await page.locator('.menu-btn').filter({ hasText: 'View' }).click()
-        await page.getByRole('button', { name: 'DEF Layout' }).click()
-        await expect
-          .poll(() => page.locator('body').innerText(), { timeout: 15_000 })
-          .toContain('DEF Layout is only available for backend Workspaces.')
+        await page.getByRole('button', { name: /Zoom In/ }).waitFor()
+        expect(await page.getByRole('button', { name: 'DEF Layout' }).count()).toBe(0)
         dialogCalls = await launched.app.evaluate(
           () =>
             (globalThis as unknown as Record<string, number>)

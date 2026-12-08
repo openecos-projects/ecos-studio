@@ -6,7 +6,10 @@ import EnvironmentDoctorDialog from './EnvironmentDoctorDialog.vue'
 
 const mocks = vi.hoisted(() => ({
   fetchEnvironmentDoctor: vi.fn(),
+  push: vi.fn(),
 }))
+
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 
 vi.mock('@/api/environmentDoctor', () => ({
   fetchEnvironmentDoctor: mocks.fetchEnvironmentDoctor,
@@ -73,6 +76,31 @@ describe('EnvironmentDoctorDialog', () => {
     expect(wrapper.text()).toContain('Install klayout.')
     expect(wrapper.text()).toContain('filesystem time')
     expect(mocks.fetchEnvironmentDoctor).toHaveBeenCalledTimes(1)
+  })
+
+  it('copies diagnostic details and opens resources for a missing tool', async () => {
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    const wrapper = mountDialog()
+    try {
+      await flushPromises()
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Copy Report')!
+        .trigger('click')
+      const report = copy.mock.calls[0]?.[0]
+      for (const detail of ['/work/demo', '/tools/yosys', 'Install klayout.']) {
+        expect(report).toContain(detail)
+      }
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Open Resource Manager')!
+        .trigger('click')
+      expect(mocks.push).toHaveBeenCalledWith({ name: 'PluginTools' })
+      expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
+    } finally {
+      copy.mockRestore()
+      wrapper.unmount()
+    }
   })
 
   it('shows an actionable error and retries', async () => {

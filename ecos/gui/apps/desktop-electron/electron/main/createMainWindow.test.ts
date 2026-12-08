@@ -17,7 +17,10 @@ const { browserWindowConstructor, browserWindowState } = vi.hoisted(() => {
   }
 })
 
+const openExternal = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+
 vi.mock('electron', () => ({
+  shell: { openExternal },
   BrowserWindow: browserWindowConstructor,
 }))
 
@@ -34,6 +37,7 @@ describe('createMainWindow', () => {
       loadURL: vi.fn().mockResolvedValue(undefined),
       maximize: vi.fn(),
       webContents: {
+        setWindowOpenHandler: vi.fn(),
         on: vi.fn(),
       },
     }
@@ -43,6 +47,19 @@ describe('createMainWindow', () => {
 
     await createMainWindow()
 
+    const handler = windowDouble.webContents.setWindowOpenHandler.mock.calls[0][0]
+    for (const url of [
+      'https://example.com/a',
+      'http://example.com/b',
+      'file:///tmp/input',
+      'invalid',
+    ]) {
+      expect(handler({ url })).toEqual({ action: 'deny' })
+    }
+    expect(openExternal.mock.calls).toEqual([
+      ['https://example.com/a'],
+      ['http://example.com/b'],
+    ])
     expect(browserWindowConstructor).toHaveBeenCalledTimes(1)
     expect(browserWindowConstructor).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -65,6 +82,7 @@ describe('createMainWindow', () => {
       loadURL: vi.fn().mockResolvedValue(undefined),
       maximize: vi.fn(),
       webContents: {
+        setWindowOpenHandler: vi.fn(),
         on: vi.fn(),
       },
     }
@@ -93,7 +111,7 @@ describe('createMainWindow', () => {
         loadFile: vi.fn(() => loading),
         loadURL: vi.fn(() => loading),
         maximize: vi.fn(),
-        webContents: { on: vi.fn() },
+        webContents: { setWindowOpenHandler: vi.fn(), on: vi.fn() },
       }
       browserWindowState.currentReturnValue = windowDouble
       vi.stubEnv(
@@ -118,6 +136,7 @@ describe('createMainWindow', () => {
       loadURL: vi.fn().mockResolvedValue(undefined),
       maximize: vi.fn(),
       webContents: {
+        setWindowOpenHandler: vi.fn(),
         on: vi.fn(),
         openDevTools: vi.fn(),
       },
@@ -140,6 +159,7 @@ describe('createMainWindow', () => {
       loadURL: vi.fn().mockResolvedValue(undefined),
       maximize: vi.fn(),
       webContents: {
+        setWindowOpenHandler: vi.fn(),
         on: vi.fn(),
       },
     }

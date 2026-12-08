@@ -3,7 +3,7 @@
     v-show="expanded"
     ref="terminalPanel"
     class="ecos-terminal-panel"
-    aria-label="Terminal"
+    :aria-label="t('terminal')"
   >
     <div
       class="terminal-resize-handle"
@@ -13,7 +13,7 @@
     <div class="terminal-header">
       <div class="terminal-title">
         <i class="ri-terminal-box-line" aria-hidden="true"></i>
-        <span>Terminal</span>
+        <span>{{ t('terminal') }}</span>
         <span
           v-if="activeTerminalRecord?.cwdPath"
           class="terminal-cwd"
@@ -22,12 +22,12 @@
           {{ activeTerminalRecord.cwdPath }}
         </span>
       </div>
-      <div class="terminal-actions" aria-label="Terminal actions">
+      <div class="terminal-actions" :aria-label="t('eCOSTerminalTerminalActions')">
         <button
           class="terminal-icon-button"
           type="button"
-          title="New Terminal"
-          aria-label="New Terminal"
+          :title="t('eCOSTerminalNewTerminal')"
+          :aria-label="t('eCOSTerminalNewTerminal')"
           @click="createAndActivateTerminal"
         >
           <i class="ri-add-line" aria-hidden="true"></i>
@@ -55,8 +55,12 @@
         <button
           class="terminal-icon-button"
           type="button"
-          :title="maximized ? 'Restore Panel' : 'Maximize Panel'"
-          :aria-label="maximized ? 'Restore Panel' : 'Maximize Panel'"
+          :title="
+            maximized ? t('eCOSTerminalRestorePanel') : t('eCOSTerminalMaximizePanel')
+          "
+          :aria-label="
+            maximized ? t('eCOSTerminalRestorePanel') : t('eCOSTerminalMaximizePanel')
+          "
           @click="$emit('toggleMaximize')"
         >
           <i
@@ -67,8 +71,8 @@
         <button
           class="terminal-icon-button"
           type="button"
-          title="Close Panel"
-          aria-label="Close Panel"
+          :title="t('eCOSTerminalClosePanel')"
+          :aria-label="t('eCOSTerminalClosePanel')"
           @click="closePanel"
         >
           <i class="ri-close-line" aria-hidden="true"></i>
@@ -103,7 +107,7 @@
           v-if="terminalRecords.length > 0"
           class="terminal-session-list"
           role="tablist"
-          aria-label="Terminal session list"
+          :aria-label="t('eCOSTerminalTerminalSessionList')"
           :style="terminalSessionListStyle"
         >
           <div
@@ -133,8 +137,8 @@
             <button
               class="terminal-session-delete"
               type="button"
-              title="Close Terminal"
-              aria-label="Close Terminal"
+              :title="t('eCOSTerminalCloseTerminal')"
+              :aria-label="t('eCOSTerminalCloseTerminal')"
               @click.stop="deleteTerminal(record.localId)"
             >
               <i class="ri-delete-bin-line" aria-hidden="true"></i>
@@ -320,7 +324,7 @@ function createTerminalRecord(): TerminalRecord {
   const fitAddon = new FitAddon()
   const record: TerminalRecord = {
     fitAddon,
-    label: `Terminal ${terminalSequence}`,
+    label: t('eCOSTerminalTerminalNumber', { number: terminalSequence }),
     localId: `terminal-${terminalSequence}`,
     cwdPath: null,
     exitCode: null,
@@ -579,7 +583,7 @@ function handleShellExit(event: { exitCode: number; sessionId: string }) {
   terminalRecords.value = [...terminalRecords.value]
 
   writeLine(record)
-  writeLine(record, `[shell exited with code ${event.exitCode}]`)
+  writeLine(record, t('eCOSTerminalShellExitedWithCodeCode', { code: event.exitCode }))
 }
 
 function handleData(record: TerminalRecord, data: string) {

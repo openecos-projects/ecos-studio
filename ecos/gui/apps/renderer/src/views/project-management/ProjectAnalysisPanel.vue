@@ -194,6 +194,7 @@
         <ProjectQorSnapshotPanel
           v-if="hasProjectData"
           :insights="recommendedQorInsights"
+          :workspace-name="recommendation?.workspaceId || selectedWorkspaceId"
         />
 
         <ProjectQorScoreChart

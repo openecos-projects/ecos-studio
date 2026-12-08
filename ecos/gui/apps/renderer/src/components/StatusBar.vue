@@ -8,6 +8,8 @@ import { useI18n } from '@/i18n'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { useThemeStore } from '@/stores/themeStore'
 
+const isMac = /Mac/i.test(navigator.platform)
+
 defineProps<{ terminalExpanded?: boolean }>()
 const emit = defineEmits<{
   'toggle-terminal': []
@@ -107,7 +109,7 @@ function openSweepQueue() {
       >
         <i class="ri-terminal-box-line" aria-hidden="true" />
         <span>{{ t('terminal') }}</span>
-        <kbd class="shell-shortcut status-optional">Ctrl+`</kbd>
+        <kbd class="shell-shortcut status-optional">{{ isMac ? '⌘`' : 'Ctrl+`' }}</kbd>
       </button>
       <button
         class="status-chip status-locale-toggle"

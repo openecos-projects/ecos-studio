@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
+import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { ChecklistFinding, EccQorSnapshotExtension } from '@ecos-studio/shared'
 import type { BackendWorkspaceQorComparison } from '@/composables/useBackendWorkspaceQor'
@@ -28,6 +30,8 @@ import { useBackendProjectComparisonSession } from '@/stores/backendProjectCompa
 import { useWorkbenchStepMetrics } from './useWorkbenchStepMetrics'
 import { stepToken } from './workspaceJourney'
 import { exportCsv } from './workbenchExport'
+
+const { t } = useI18n()
 const props = defineProps<{
   tab: AnalysisTab
   workspacePath?: string
@@ -194,7 +198,9 @@ function trendsCsv() {
           >{{ w('baseline') }} · {{ comparison.baselineWorkspaceName ?? '—' }} ·
           {{ formatQorValue(comparison.baselineScore) }}</span
         >
-        <span v-if="gate" class="wb-pill">{{ w('signoff') }} · {{ gate.status }}</span>
+        <span v-if="gate" class="wb-pill"
+          >{{ w('signoff') }} · {{ localizedStatus(gate.status) }}</span
+        >
       </div>
       <QorRadarChart
         v-if="Object.values(radarCurrent).filter((value) => value != null).length >= 3"
@@ -275,23 +281,28 @@ function trendsCsv() {
       />
       <StepDetailsPanel
         title="LVS"
-        source="lvs.step.json"
+        :source="t('lvsVerificationStep')"
         :summary="lvs"
         :loading="lvsLoading"
         :error="lvsError"
       />
       <StepDetailsPanel
         :title="label('Antenna', '天线效应')"
-        source="ECC"
+        :source="t('antennaVerificationStep')"
         :summary="antenna"
         :loading="antennaLoading"
         :error="antennaError"
       />
     </template>
     <template v-else-if="tab === 'power'">
-      <PowerBreakdownCard :summary="power" />
+      <PowerBreakdownCard v-if="power && !powerLoading && !powerError" :summary="power" />
+      <PowerSummaryPanel
+        v-else
+        :summary="power"
+        :loading="powerLoading"
+        :error="powerError"
+      />
       <EmirPanel :summary="emirSummary" />
-      <PowerSummaryPanel :summary="power" :loading="powerLoading" :error="powerError" />
       <section
         v-for="step in physicalSteps"
         :key="step.id"
@@ -299,7 +310,7 @@ function trendsCsv() {
       >
         <div class="wb-row">
           <h3>{{ step.label ?? step.id }}</h3>
-          <span class="wb-pill">{{ step.state }}</span>
+          <span class="wb-pill">{{ localizedStatus(step.state) }}</span>
         </div>
         <dl class="wb-row tabular-nums">
           <div

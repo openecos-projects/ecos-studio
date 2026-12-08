@@ -1,4 +1,9 @@
 // @vitest-environment happy-dom
+const confirm = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useConfirmDialog', () => ({
+  useConfirmDialog: () => ({ requestConfirmation: confirm }),
+}))
+
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { StateEnum } from '@/api/type'
@@ -143,8 +148,8 @@ describe('Source drafts', () => {
     await flushPromises()
     expect(editorContent()).toBe('module edited_other; endmodule')
     expect(wrapper.get('.source-state').text()).toBe('Unsaved')
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-    vi.stubGlobal('confirm', confirm)
+    confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    confirm.mockClear()
     try {
       await wrapper.get('button[title="Reload"]').trigger('click')
       expect(editorContent()).toBe('module edited_other; endmodule')
@@ -181,8 +186,8 @@ describe('Source drafts', () => {
       await wrapper.get('.source-tab button[title="core.sv"]').trigger('click')
       await flushPromises()
       expect(editorContent()).toBe(coreDraft)
-      const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-      vi.stubGlobal('confirm', confirm)
+      confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      confirm.mockClear()
       const close = wrapper.get('button[aria-label="Close core.sv"]')
       await close.trigger('click')
       expect(wrapper.findAll('.source-tab')).toHaveLength(2)

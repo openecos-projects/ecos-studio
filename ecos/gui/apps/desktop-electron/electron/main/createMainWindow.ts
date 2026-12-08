@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, shell } from 'electron'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
@@ -36,6 +36,10 @@ function logRendererConsoleMessage(message: string): void {
     // Ignore stdout/stderr write failures in GUI environments. Renderer logs are
     // helpful during debugging, but should never crash the main process.
   }
+}
+
+function logRendererExternalError(error: unknown): void {
+  console.warn('Could not open external link', error)
 }
 
 export interface CreateMainWindowOptions {
@@ -84,6 +88,13 @@ export async function createMainWindow(
       contextIsolation: true,
       nodeIntegration: false,
     },
+  })
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const target = URL.parse(url)
+    if (target && ['http:', 'https:'].includes(target.protocol)) {
+      void shell.openExternal(target.href).catch(logRendererExternalError)
+    }
+    return { action: 'deny' }
   })
   if (FORWARD_RENDERER_CONSOLE) {
     mainWindow.webContents.on('console-message', (details) => {

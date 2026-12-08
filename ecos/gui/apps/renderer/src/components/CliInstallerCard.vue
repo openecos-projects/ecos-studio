@@ -2,11 +2,11 @@
   <section
     class="cli-installer"
     :class="{ 'cli-installer--compact': compact }"
-    aria-label="Command line tools"
+    :aria-label="t('cliInstallerCardCommandLineTools')"
   >
     <div class="cli-installer__header">
       <div class="cli-installer__heading min-w-0 flex-1">
-        <h3 class="cli-installer__title">Command line tools</h3>
+        <h3 class="cli-installer__title">{{ t('cliInstallerCardCommandLineTools') }}</h3>
         <p class="cli-installer__message selectable">
           {{ message }}
         </p>
@@ -19,15 +19,15 @@
       class="cli-installer__meta selectable"
     >
       <div v-if="state?.installedVersion" class="cli-installer__meta-row">
-        <dt>Version</dt>
+        <dt>{{ t('version') }}</dt>
         <dd>{{ state.installedVersion }}</dd>
       </div>
       <div v-if="state?.versionDir" class="cli-installer__meta-row">
-        <dt>Bundle</dt>
+        <dt>{{ t('cliInstallerCardBundle') }}</dt>
         <dd class="break-all">{{ state.versionDir }}</dd>
       </div>
       <div v-if="state?.shimPath" class="cli-installer__meta-row">
-        <dt>Shim</dt>
+        <dt>{{ t('cliInstallerCardShim') }}</dt>
         <dd class="break-all">{{ state.shimPath }}</dd>
       </div>
     </dl>
@@ -36,7 +36,7 @@
       v-if="activeJob"
       class="cli-installer__progress"
       role="progressbar"
-      aria-label="ECC CLI install progress"
+      :aria-label="t('cliInstallerCardECCCLIInstallProgress')"
       :aria-valuenow="progressPercent"
       aria-valuemin="0"
       aria-valuemax="100"
@@ -76,13 +76,14 @@
         :disabled="actionsDisabled"
         @click="runUninstall"
       >
-        Uninstall
+        {{ t('uninstall') }}
       </button>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   fetchCliInstallerStatus,
@@ -92,6 +93,8 @@ import {
   type CliInstallState,
   type CliInstallerProgressEvent,
 } from '@/api/cliInstaller'
+
+const { t } = useI18n()
 
 defineProps<{ compact?: boolean }>()
 
@@ -106,19 +109,19 @@ const terminalPhases = new Set(['done', 'error', 'cancelled'])
 const stateLabel = computed(() => {
   switch (state.value?.status) {
     case 'unsupported':
-      return 'Unsupported'
+      return t('cliInstallerCardUnsupported')
     case 'dev-wrapper':
-      return 'Development'
+      return t('cliInstallerCardDevelopment')
     case 'not-installed':
-      return 'Not installed'
+      return t('notInstalled')
     case 'installing':
-      return 'Installing'
+      return t('installing')
     case 'ready':
-      return 'Ready'
+      return t('ready')
     case 'self-check-failed':
-      return 'Self-check failed'
+      return t('cliInstallerCardSelfCheckFailed')
     case 'failed':
-      return 'Failed'
+      return t('flowStepFailed')
     default:
       return ''
   }
@@ -127,26 +130,26 @@ const stateLabel = computed(() => {
 const message = computed(() => {
   switch (state.value?.status) {
     case 'unsupported':
-      return 'The ecos-ecc host command currently requires Linux.'
+      return t('cliInstallerCardTheEcosEccHostCommandCurrentlyRequires')
     case 'dev-wrapper':
-      return 'Development mode runs ecos-ecc from the repository wrapper (latest local source).'
+      return t('cliInstallerCardDevelopmentModeRunsEcosEccFromThe')
     case 'not-installed':
-      return 'Install the ecos-ecc host command to run ECC from any external terminal.'
+      return t('cliInstallerCardInstallTheEcosEccHostCommandTo')
     case 'installing':
-      return activeJob.value?.message ?? 'Installing the ECC bundle...'
+      return activeJob.value?.message ?? t('cliInstallerCardInstallingTheECCBundle')
     case 'ready':
       if (state.value?.source === 'external') {
         return state.value?.shimPath
-          ? 'Using an external ECC runtime; ECOS Studio will not modify it.'
-          : 'Using an external ECC runtime; ECOS Studio will not modify it. Install the shim to run ecos-ecc from a terminal.'
+          ? t('cliInstallerCardUsingAnExternalECCRuntimeECOSStudio')
+          : t('cliInstallerCardUsingAnExternalECCRuntimeECOSStudioDetail')
       }
-      return 'ecos-ecc is available from any external terminal.'
+      return t('cliInstallerCardEcosEccIsAvailableFromAnyExternal')
     case 'self-check-failed':
       return state.value?.source === 'external'
-        ? 'The external ECC runtime self-check failed. See the hint below.'
-        : 'The bundle is installed but its self-check failed. See the hint below.'
+        ? t('cliInstallerCardTheExternalECCRuntimeSelfCheckFailed')
+        : t('cliInstallerCardTheBundleIsInstalledButItsSelf')
     case 'failed':
-      return 'The last install attempt failed. Retry, or start the GUI once to download the core component.'
+      return t('cliInstallerCardTheLastInstallAttemptFailedRetryOr')
     default:
       return ''
   }
@@ -169,7 +172,7 @@ const showInstall = computed(() => {
 })
 
 const installLabel = computed(() =>
-  state.value?.status === 'ready' ? 'Reinstall' : 'Install',
+  state.value?.status === 'ready' ? t('cliInstallerCardReinstall') : t('install'),
 )
 
 const showUninstall = computed(() => {
@@ -182,7 +185,9 @@ const progressPercent = computed(() =>
   Math.min(100, Math.max(0, Math.round((activeJob.value?.progress ?? 0) * 100))),
 )
 
-const progressText = computed(() => activeJob.value?.message ?? 'Working...')
+const progressText = computed(
+  () => activeJob.value?.message ?? t('cliInstallerCardWorking'),
+)
 
 /** Buttons stay disabled while any install (including background drift) runs. */
 const actionsDisabled = computed(
@@ -374,14 +379,14 @@ function emptyState(): CliInstallState {
 
 .cli-installer__warning {
   margin: 0.65rem 0 0;
-  color: var(--text-secondary);
+  color: var(--warn-color);
   font-size: 0.6875rem;
   line-height: 1.45;
 }
 
 .cli-installer__error {
   margin: 0.65rem 0 0;
-  color: var(--text-secondary);
+  color: var(--danger-color);
   font-size: 0.6875rem;
   line-height: 1.45;
 }

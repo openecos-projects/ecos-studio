@@ -218,29 +218,33 @@ describe('TopBar signoff export menu', () => {
     },
   )
 
-  it('opens DEF layout preview from the View menu without an active workspace', async () => {
-    testState.route.path = '/'
-    const wrapper = mount(TopBar, { props: { hasWorkspace: false } })
+  it.each([false, true])(
+    'gates DEF layout on backend workspace availability (%s)',
+    async (backendWorkspace) => {
+      testState.route.path = '/workspace/home'
+      const wrapper = mount(TopBar, { props: { hasWorkspace: true, backendWorkspace } })
 
-    const viewMenu = wrapper
-      .findAll('button.menu-btn')
-      .find((item) => item.text() === 'View')
-    await viewMenu!.trigger('click')
+      const viewMenu = wrapper
+        .findAll('button.menu-btn')
+        .find((item) => item.text() === 'View')
+      await viewMenu!.trigger('click')
 
-    const defLayout = wrapper
-      .findAll('button.dropdown-item')
-      .find((item) => item.text().includes('DEF Layout'))
-    expect(defLayout).toBeDefined()
-    await defLayout!.trigger('click')
-    expect(wrapper.emitted('menu-action')).toEqual([[appMenuActionIds.viewDef]])
-    expect(wrapper.findAll('button.dropdown-item')).toHaveLength(0)
+      const defLayout = wrapper
+        .findAll('button.dropdown-item')
+        .find((item) => item.text().includes('DEF Layout'))
+      expect(Boolean(defLayout)).toBe(backendWorkspace)
+      if (defLayout) {
+        await defLayout.trigger('click')
+        expect(wrapper.emitted('menu-action')).toEqual([[appMenuActionIds.viewDef]])
+      }
 
-    wrapper.unmount()
-  })
+      wrapper.unmount()
+    },
+  )
 
   it('disables signoff export while a flow is running and explains why', async () => {
     const wrapper = mount(TopBar, {
-      props: { hasWorkspace: true, signoffExportDisabled: true },
+      props: { hasWorkspace: true, backendWorkspace: true, signoffExportDisabled: true },
     })
 
     await wrapper.get('button.menu-btn').trigger('click')
@@ -289,7 +293,7 @@ describe('TopBar signoff export menu', () => {
 
   it('opens Step Configuration from the workspace Edit menu', async () => {
     const wrapper = mount(TopBar, {
-      props: { hasWorkspace: true },
+      props: { hasWorkspace: true, backendWorkspace: true },
     })
 
     const editMenu = wrapper

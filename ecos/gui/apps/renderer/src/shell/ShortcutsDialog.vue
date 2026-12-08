@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const isMac = /Mac/i.test(navigator.platform)
 import { ref, useId } from 'vue'
 import { useI18n } from '@/i18n'
 import { useShellModalFocus } from './useShellModalFocus'
@@ -12,9 +13,9 @@ const groups = [
   {
     title: 'shellGlobalNavigation',
     shortcuts: [
-      ['shellCommandPalette', ['Ctrl+K', '⌘K']],
+      ['shellCommandPalette', [isMac ? '⌘K' : 'Ctrl+K']],
       ['shellShortcuts', ['?']],
-      ['shellToggleTerminal', ['Ctrl+`']],
+      ['shellToggleTerminal', [isMac ? '⌘`' : 'Ctrl+`']],
     ],
   },
   {

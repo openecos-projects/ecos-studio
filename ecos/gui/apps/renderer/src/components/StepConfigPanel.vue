@@ -7,10 +7,17 @@
         {{ stepHeading }}
       </h2>
       <p class="mt-0.5 text-[10px] tracking-wider text-(--text-secondary) uppercase">
-        Step configuration
+        {{ t('stepConfigPanelStepConfiguration') }}
         <span v-if="stepConfigParameterCount" class="ml-2 normal-case">
-          · {{ stepConfigParameterCount }}
-          {{ stepConfigParameterCount === 1 ? 'parameter' : 'parameters' }}
+          ·
+          {{
+            t(
+              stepConfigParameterCount === 1
+                ? 'stepConfigParameterSingle'
+                : 'stepConfigParameterPlural',
+              { count: stepConfigParameterCount },
+            )
+          }}
         </span>
       </p>
     </div>
@@ -30,15 +37,16 @@
       >
         <i class="ri-route-line mb-3 text-4xl text-(--text-secondary) opacity-40"></i>
         <p class="text-[12px] leading-relaxed text-(--text-secondary)">
-          Open a flow step (e.g. Floorplan) to view and edit the configuration file for
-          this step.
+          {{ t('stepConfigPanelOpenAFlowStepEGFloorplan') }}
         </p>
       </div>
 
       <!-- Loading -->
       <div v-else-if="loading" class="flex flex-col items-center justify-center py-20">
         <i class="ri-loader-4-line spin text-3xl text-(--accent-color)"></i>
-        <p class="mt-3 text-[11px] text-(--text-secondary)">Loading configuration…</p>
+        <p class="mt-3 text-[11px] text-(--text-secondary)">
+          {{ t('stepConfigPanelLoadingConfiguration') }}
+        </p>
       </div>
 
       <!-- Runtime error -->
@@ -59,7 +67,7 @@
           class="mt-3 cursor-pointer text-[11px] text-(--accent-color) hover:underline"
           @click="refetch"
         >
-          Retry
+          {{ t('retry') }}
         </button>
       </div>
 
@@ -71,7 +79,9 @@
         <i
           class="ri-file-settings-line mb-3 text-4xl text-(--text-secondary) opacity-40"
         ></i>
-        <p class="text-[12px] leading-relaxed text-(--text-secondary)">N/A</p>
+        <p class="text-[12px] leading-relaxed text-(--text-secondary)">
+          {{ t('stepConfigPanelNA') }}
+        </p>
         <p
           v-if="runtimeMessages.length"
           class="mt-2 text-[10px] break-words text-(--text-secondary) opacity-80"
@@ -122,7 +132,7 @@
                   <span class="title">{{ stepConfigFileLabel }}</span>
                   <span v-if="hasStepConfigChanges" class="unsaved-indicator">*</span>
                   <span class="divider">/</span>
-                  <span class="subtitle">Current workspace</span>
+                  <span class="subtitle">{{ t('stepConfigPanelCurrentWorkspace') }}</span>
                   <i
                     v-if="stepConfigSaveError"
                     class="ri-error-warning-line shrink-0 cursor-help text-(--error-color)"
@@ -137,7 +147,7 @@
                     @click="onReloadAll"
                   >
                     <i class="ri-refresh-line"></i>
-                    Reload
+                    {{ t('stepConfigPanelReload') }}
                   </button>
                   <button
                     type="button"
@@ -152,7 +162,7 @@
                     @click="onReset"
                   >
                     <i class="ri-arrow-go-back-line"></i>
-                    Reset
+                    {{ t('stepConfigPanelReset') }}
                   </button>
                   <button
                     type="button"
@@ -166,7 +176,7 @@
                     @click="onSaveStepConfig"
                   >
                     <i :class="saving ? 'ri-loader-4-line spin' : 'ri-save-line'"></i>
-                    {{ saving ? 'Saving…' : 'Save' }}
+                    {{ saving ? t('stepConfigPanelSaving') : t('save') }}
                   </button>
                 </div>
               </header>
@@ -181,12 +191,11 @@
                   <div v-if="stepConfigJsonInvalid" class="card mb-3">
                     <div class="card-head">
                       <i class="ri-alert-line c-orange"></i>
-                      <span>Raw text (invalid JSON)</span>
+                      <span>{{ t('stepConfigPanelRawTextInvalidJSON') }}</span>
                     </div>
                     <div class="card-body">
                       <p class="mb-2 text-[11px] text-(--text-secondary)">
-                        Edit and save; structured editing returns after a successful save
-                        with valid JSON.
+                        {{ t('stepConfigPanelEditAndSaveStructuredEditingReturnsAfter') }}
                       </p>
                       <Textarea
                         v-model="stepConfigTextDraft"
@@ -224,7 +233,7 @@
                 </template>
 
                 <p v-else class="px-1 text-[11px] text-(--text-secondary) italic">
-                  (empty file)
+                  {{ t('stepConfigPanelEmptyFile') }}
                 </p>
               </div>
             </div>
@@ -450,7 +459,7 @@ function onReset() {
 
 const stepTitle = computed(() => {
   const s = currentStep.value
-  if (!s) return 'Step'
+  if (!s) return t('stepConfigPanelStep')
   return getStepMetadata(s)?.label ?? s
 })
 
@@ -463,7 +472,7 @@ const hasStepFileBody = computed(() => (stepConfigDisplay.value?.trim() ?? '').l
 
 const stepConfigFileLabel = computed(() => {
   const p = stepConfigPathResolved.value
-  if (!p) return 'Config file'
+  if (!p) return t('stepConfigPanelConfigFile')
   return fileBasename(p)
 })
 

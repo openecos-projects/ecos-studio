@@ -35,8 +35,8 @@ const props = withDefaults(defineProps<Props>(), {
 })
 const emit = defineEmits<Emits>()
 
-const DIRECTORY_UPLOAD_FAILURE_MESSAGE =
-  'Folder upload is not supported in this environment. Use "Select RTL files..." or "Select design folder..." instead.'
+const directoryUploadFailureMessage = () =>
+  t('rtlImportStepFolderUploadIsNotSupportedInThis')
 
 const isDraggingFiles = ref(false)
 const isScanningDirectory = ref(false)
@@ -114,7 +114,7 @@ onMounted(() => document.addEventListener('click', handleClickOutside, true))
 onUnmounted(() => document.removeEventListener('click', handleClickOutside, true))
 
 function showDirectoryUploadFailurePrompt() {
-  manualFilePickError.value = DIRECTORY_UPLOAD_FAILURE_MESSAGE
+  manualFilePickError.value = directoryUploadFailureMessage()
 }
 
 async function browseRtlFiles() {
@@ -126,7 +126,7 @@ async function browseRtlFiles() {
   try {
     result = await getDesktopApi().dialog.pickRtlSources({
       multiple: true,
-      title: 'Select RTL Design Files',
+      title: t('rtlImportStepSelectRTLDesignFiles'),
     })
   } catch (error) {
     if (error instanceof Error && error.message.includes('not folders')) {
@@ -134,7 +134,9 @@ async function browseRtlFiles() {
       return
     }
     manualFilePickError.value =
-      error instanceof Error ? error.message : 'Failed to select RTL design files.'
+      error instanceof Error
+        ? error.message
+        : t('rtlImportStepFailedToSelectRTLDesignFiles')
     return
   }
 
@@ -146,8 +148,7 @@ async function browseRtlFiles() {
 
   const hdlFiles = result.files.filter((path) => isHdlFilePath(path))
   if (hdlFiles.length === 0) {
-    manualFilePickError.value =
-      'Please select Verilog or SystemVerilog files (.v, .sv, .v.gz, or .sv.gz).'
+    manualFilePickError.value = t('rtlImportStepPleaseSelectVerilogOrSystemVerilogFilesV')
     return
   }
 
@@ -162,11 +163,13 @@ async function browseRtlFolder() {
   let directoryPath: string | null = null
   try {
     directoryPath = await getDesktopApi().dialog.pickDirectory({
-      title: 'Select RTL Design Folder',
+      title: t('rtlImportStepSelectRTLDesignFolder'),
     })
   } catch (error) {
     directoryScanError.value =
-      error instanceof Error ? error.message : 'Please select a folder, not a file.'
+      error instanceof Error
+        ? error.message
+        : t('rtlImportStepPleaseSelectAFolderNotAFile')
     return
   }
 
@@ -185,7 +188,9 @@ async function loadRtlDirectory(directoryPath: string) {
     syncSelection()
   } catch (error) {
     directoryScanError.value =
-      error instanceof Error ? error.message : 'Failed to scan the selected directory.'
+      error instanceof Error
+        ? error.message
+        : t('rtlImportStepFailedToScanTheSelectedDirectory')
   } finally {
     isScanningDirectory.value = false
   }
@@ -204,15 +209,13 @@ function handleFileDrop(event: DragEvent) {
 
   const resolved = droppedFilePaths(files)
   if (!resolved) {
-    manualFilePickError.value =
-      'Could not resolve the dropped file path. Use Browse to select RTL files.'
+    manualFilePickError.value = t('rtlImportStepCouldNotResolveTheDroppedFilePath')
     return
   }
   const paths = resolved.filter(isHdlFilePath)
 
   if (paths.length === 0) {
-    manualFilePickError.value =
-      'Only RTL design files can be dropped here. Use Browse to select a folder.'
+    manualFilePickError.value = t('rtlImportStepOnlyRTLDesignFilesCanBeDropped')
     return
   }
 
@@ -242,22 +245,22 @@ function clearRtlSelection() {
   scannedRtlFiles.value = []
 }
 
-const FILELIST_DIALOG_OPTIONS = {
+const filelistDialogOptions = () => ({
   multiple: false,
-  title: 'Select Filelist',
+  title: t('rtlImportStepSelectFilelist'),
   filters: [
     {
-      name: 'Filelist',
+      name: t('rtlFilelist'),
       extensions: ['f', 'fl', 'flist', 'filelist', 'lst', 'txt', 'gz'],
     },
     {
       // ECC writes the workspace filelist without an extension
       // (origin/filelist); keep it selectable in the dialog.
-      name: 'All Files',
+      name: t('rtlImportStepAllFiles'),
       extensions: ['*'],
     },
   ],
-}
+})
 
 function isAllowedFilelistPath(path: string) {
   const lowerPath = path.toLowerCase()
@@ -280,17 +283,17 @@ async function pickFilelist() {
 
   let picked: string[] | null = null
   try {
-    picked = await getDesktopApi().dialog.pickFiles(FILELIST_DIALOG_OPTIONS)
+    picked = await getDesktopApi().dialog.pickFiles(filelistDialogOptions())
   } catch (error) {
     manualFilePickError.value =
-      error instanceof Error ? error.message : 'Failed to import filelist.'
+      error instanceof Error ? error.message : t('rtlImportStepFailedToImportFilelist')
     return
   }
 
   const file = picked?.[0]
   if (!file) return
   if (!isAllowedFilelistPath(file)) {
-    manualFilePickError.value = 'Please select a supported filelist file.'
+    manualFilePickError.value = t('rtlImportStepPleaseSelectASupportedFilelistFile')
     return
   }
   setFilelist(file)
@@ -329,8 +332,7 @@ function applyManualSourcePath() {
   if (!path) return
   onManualSourceInput()
   if (isAllowedFilelistPath(path) || isHdlFilePath(path)) return
-  manualFilePickError.value =
-    'Enter an RTL source file (.v, .sv, .v.gz, or .sv.gz) or a filelist path.'
+  manualFilePickError.value = t('rtlImportStepEnterAnRTLSourceFileVSv')
 }
 
 const selectedCount = computed(() =>
@@ -449,7 +451,7 @@ const selectedCount = computed(() =>
         v-model="manualSourcePath"
         :name="manualInputName"
         type="text"
-        placeholder="Or paste an RTL source / filelist path"
+        :placeholder="t('rtlImportStepOrPasteAnRTLSourceFilelistPath')"
         class="min-w-0 flex-1 rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none"
         @input="onManualSourceInput"
         @change="applyManualSourcePath"
@@ -527,7 +529,7 @@ const selectedCount = computed(() =>
           :value="filelist"
           readonly
           type="text"
-          placeholder="No filelist selected"
+          :placeholder="t('rtlImportStepNoFilelistSelected')"
           class="min-w-0 flex-1 rounded-lg border border-(--border-color) bg-(--bg-secondary)/35 px-3 py-2.5 text-sm text-(--text-primary) outline-none"
         />
         <button
@@ -542,15 +544,18 @@ const selectedCount = computed(() =>
           v-if="filelist"
           type="button"
           class="shrink-0 cursor-pointer rounded-lg border border-(--border-color) px-4 py-2.5 text-sm font-semibold text-(--text-primary) hover:bg-(--hover-bg)"
-          aria-label="Clear filelist"
+          :aria-label="t('rtlImportStepClearFilelist')"
           @click="clearFilelist"
         >
           {{ t('clear') }}
         </button>
       </div>
       <p class="mt-3 text-xs text-(--text-secondary)">
-        {{ selectedCount }} source{{ selectedCount === 1 ? '' : 's' }} selected for import
-        into the project rtl/ folder.
+        {{
+          t(selectedCount === 1 ? 'rtlSingleSource' : 'rtlMultipleSources', {
+            count: selectedCount,
+          })
+        }}
       </p>
     </div>
   </div>

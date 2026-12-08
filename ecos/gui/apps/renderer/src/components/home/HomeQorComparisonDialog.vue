@@ -53,7 +53,7 @@
         <dl class="qor-detail-dimension-list">
           <div v-for="dimension in detail.scoring.dimensions" :key="dimension.name">
             <dt>{{ dimension.name }}</dt>
-            <dd>{{ dimension.value ?? 'NR' }}</dd>
+            <dd>{{ formatQorValue(dimension.value) }}</dd>
             <small>{{ dimension.state }}</small>
           </div>
         </dl>
@@ -68,15 +68,15 @@
           </div>
           <div>
             <dt>Coverage</dt>
-            <dd>{{ detail.scoring.evidence.coverage ?? 'NR' }}</dd>
+            <dd>{{ formatQorValue(detail.scoring.evidence.coverage) }}</dd>
           </div>
           <div>
             <dt>Consistency</dt>
-            <dd>{{ detail.scoring.evidence.consistency ?? 'NR' }}</dd>
+            <dd>{{ formatQorValue(detail.scoring.evidence.consistency) }}</dd>
           </div>
           <div>
             <dt>Power</dt>
-            <dd>{{ detail.scoring.power.totalUw ?? 'NR' }} µW</dd>
+            <dd>{{ formatQorValue(detail.scoring.power.totalUw) }} µW</dd>
           </div>
           <div>
             <dt>Power source</dt>
@@ -84,26 +84,26 @@
           </div>
           <div>
             <dt>Placement inflation</dt>
-            <dd>{{ detail.scoring.inflation.iPlace ?? 'NR' }}</dd>
+            <dd>{{ formatQorValue(detail.scoring.inflation.iPlace) }}</dd>
           </div>
           <div>
             <dt>Route inflation</dt>
-            <dd>{{ detail.scoring.inflation.iRoute ?? 'NR' }}</dd>
+            <dd>{{ formatQorValue(detail.scoring.inflation.iRoute) }}</dd>
           </div>
           <div>
             <dt>Total inflation</dt>
-            <dd>{{ detail.scoring.inflation.iTotal ?? 'NR' }}</dd>
+            <dd>{{ formatQorValue(detail.scoring.inflation.iTotal) }}</dd>
           </div>
           <div>
             <dt>Congestion severity</dt>
-            <dd>{{ detail.scoring.inflation.congestionSeverity ?? 'NR' }}</dd>
+            <dd>{{ formatQorValue(detail.scoring.inflation.congestionSeverity) }}</dd>
           </div>
         </dl>
         <div class="qor-detail-subsection">
           <strong>Feasibility gates</strong>
           <ul>
             <li v-for="gate in detail.scoring.gates" :key="gate.id">
-              <span>{{ gate.stage }} · {{ gate.id }}</span>
+              <span>{{ gate.stage }} · {{ formatGateTitle(gate.id) }}</span>
               <em :class="`is-${gate.state}`"
                 >{{ gate.state }}{{ gate.blocksTapeout ? ' · tapeout blocker' : '' }}</em
               >
@@ -121,7 +121,10 @@
                 >{{ diagnosis.diagnosisId }} ·
                 {{ diagnosis.affectedDimensions.join(', ') || 'general' }}</span
               >
-              <em>{{ diagnosis.state }} · severity {{ diagnosis.severity }}</em>
+              <em
+                >{{ diagnosis.state }} · severity
+                {{ formatQorValue(diagnosis.severity) }}</em
+              >
             </li>
           </ul>
         </div>
@@ -134,8 +137,13 @@
 </template>
 
 <script setup lang="ts">
+import { formatGateTitle } from '@/views/project-management/diagnosisFormat'
 import Dialog from 'primevue/dialog'
-import { formatQorScore, type HomeQorDetailModel } from './qorComparisonData'
+import {
+  formatQorValue,
+  formatQorScore,
+  type HomeQorDetailModel,
+} from './qorComparisonData'
 
 defineProps<{
   detail: HomeQorDetailModel | null
@@ -464,7 +472,7 @@ const emit = defineEmits<{
 
 .qor-detail-metric-list dt small {
   color: var(--text-secondary);
-  font-family: var(--font-family-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 11px;
   margin-top: 2px;
   overflow: hidden;
@@ -474,7 +482,7 @@ const emit = defineEmits<{
 
 .qor-detail-metric-list dd {
   color: var(--text-primary);
-  font-family: var(--font-family-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -530,7 +538,7 @@ const emit = defineEmits<{
   .qor-detail-metric-list dd::before {
     color: var(--text-secondary);
     display: block;
-    font-family: var(--font-family-base, sans-serif);
+    font-family: inherit;
     font-size: 12px;
     font-weight: 500;
     margin-bottom: 2px;

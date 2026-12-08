@@ -4,7 +4,7 @@ import type { PowerSummaryModel } from '@/components/flow-insights/powerSummary'
 import { buildPowerBreakdown } from './engineeringAnalysisModels'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 const props = defineProps<{ summary: PowerSummaryModel | null }>()
-const { w } = useWorkbenchI18n()
+const { w, label } = useWorkbenchI18n()
 const model = computed(() => buildPowerBreakdown(props.summary))
 </script>
 <template>
@@ -24,6 +24,11 @@ const model = computed(() => buildPowerBreakdown(props.summary))
           <th scope="row">{{ w(part.id) }}</th>
           <td>{{ part.powerUw.toPrecision(4) }} µW</td>
           <td>{{ part.percent.toFixed(1) }}%</td>
+        </tr>
+        <tr v-if="summary?.dynamicUw != null">
+          <th scope="row">{{ label('Dynamic', '动态功耗') }}</th>
+          <td>{{ summary.dynamicUw.toPrecision(4) }} µW</td>
+          <td>—</td>
         </tr>
       </tbody>
     </table>

@@ -2,8 +2,8 @@
   <div class="insight-module">
     <header class="sta-overview-header">
       <div>
-        <h3>STA Timing Analysis</h3>
-        <p>Current workspace · corner summaries and timing paths · all times in ns</p>
+        <h3>{{ t('staPanelSTATimingAnalysis') }}</h3>
+        <p>{{ t('staPanelCurrentWorkspaceCornerSummariesAndTimingPaths') }}</p>
       </div>
       <button
         type="button"
@@ -11,15 +11,15 @@
         :disabled="summaryLoading"
         @click="void refresh()"
       >
-        <i class="ri-refresh-line" aria-hidden="true" /> Reload timing
+        <i class="ri-refresh-line" aria-hidden="true" /> {{ t('staPanelReloadTiming') }}
       </button>
     </header>
     <p v-if="summaryLoading" class="sta-load-note" role="status">
-      Loading STA corner summaries…
+      {{ t('staPanelLoadingSTACornerSummaries') }}
     </p>
     <p v-else-if="failedSummaryCorners.length" class="sta-issues-missing" role="status">
-      Incomplete corner data: {{ failedSummaryCorners.join(', ') }}. Reload timing to
-      retry.
+      {{ t('staPanelIncompleteCornerData') }} {{ failedSummaryCorners.join(', ')
+      }}{{ t('staPanelReloadTimingToRetry') }}
     </p>
     <TimingAnalysisPanel
       :workspace-path="workspacePath"
@@ -32,7 +32,7 @@
       :run-info="selectedRunInfo"
       :focus-path="workspacePath ? focusTimingPath : undefined"
       corner-selector="select"
-      empty-hint="Waiting for STA corners…"
+      :empty-hint="t('staPanelWaitingForSTACorners')"
       @select-corner="selectCorner"
       @retry-corner="retryCorner"
     />
@@ -56,11 +56,11 @@
           class="sta-full-list-button"
           @click="closeIssues"
         >
-          {{ t('cancel') }}
+          {{ t('close') }}
         </button>
         <div v-if="issuesState.status === 'loading'" class="sta-issues-state">
           <i class="ri-loader-4-line spin" aria-hidden="true" />
-          <span>Loading the full timing issue list</span>
+          <span>{{ t('staPanelLoadingTheFullTimingIssueList') }}</span>
         </div>
         <div
           v-else-if="issuesState.status === 'unavailable'"
@@ -73,14 +73,13 @@
           <p v-if="issuesState.missingCorners.length" class="sta-issues-missing">
             <i class="ri-error-warning-line" aria-hidden="true" />
             <span
-              >No committed timing paths for
+              >{{ t('staPanelNoCommittedTimingPathsFor') }}
               {{ issuesState.missingCorners.join(', ') }}.</span
             >
           </p>
           <p v-if="!issuesState.issues.length" class="sta-issues-state" role="status">
             <i class="ri-checkbox-circle-line" aria-hidden="true" />
-            No timing issues were reported in this STA analysis. Corner timing paths are
-            available separately in the main Timing panel.
+            {{ t('staPanelNoTimingIssuesWereReportedInThis') }}
           </p>
           <TimingCriticalPaths
             v-else
@@ -135,7 +134,7 @@ const issuesContainer = computed(() =>
         maximizable: true,
         draggable: false,
         class: 'sta-issues-dialog workspace-report-dialog',
-        header: 'STA timing issues',
+        header: t('staPanelSTATimingIssues'),
         style: { width: 'min(1080px, calc(100vw - 40px))' },
         contentStyle: { height: 'min(72vh, 680px)', overflow: 'auto' },
         'onUpdate:visible': closeIssues,
@@ -207,17 +206,17 @@ const selectedRunInfo = computed(() => {
   return [
     {
       id: 'path-limit',
-      label: 'Tool path limit per analysis type',
+      label: t('staPanelToolPathLimitPerAnalysisType'),
       value: String(pathLimits.value[corner]),
     },
     {
       id: 'setup-paths',
-      label: 'Setup paths available',
+      label: t('staPanelSetupPathsAvailable'),
       value: String(paths.filter((path) => path.analysisType === 'setup').length),
     },
     {
       id: 'hold-paths',
-      label: 'Hold paths available',
+      label: t('staPanelHoldPathsAvailable'),
       value: String(paths.filter((path) => path.analysisType === 'hold').length),
     },
   ]
@@ -230,9 +229,9 @@ function retryCorner(): void {
 const fullListButtonLabel = computed(() => {
   const preview = props.criticalPaths
   if (preview?.issuesTruncated && typeof preview.issueCount === 'number') {
-    return `View all ${preview.issueCount} timing issues`
+    return t('staPanelViewAllCountTimingIssues', { count: preview.issueCount })
   }
-  return 'View full timing issues with stages'
+  return t('staPanelViewFullTimingIssuesWithStages')
 })
 
 const fullIssuesModel = computed<StaCriticalPathsModel | null>(() => {

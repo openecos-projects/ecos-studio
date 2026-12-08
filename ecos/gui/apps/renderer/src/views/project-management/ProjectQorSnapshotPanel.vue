@@ -1,7 +1,11 @@
 <template>
   <section class="dash-qphys" aria-label="QoR Snapshot">
     <header class="dash-section-head">
-      <span>QoR record breakdown</span>
+      <span
+        >QoR record breakdown<span v-if="workspaceName">
+          · {{ workspaceName }}</span
+        ></span
+      >
       <small :class="dashboardToneClass(insights.scoreTone)">{{ headerNote }}</small>
     </header>
     <small
@@ -45,15 +49,13 @@
     </p>
     <div v-if="insights.diagnoses.length > 0" class="dash-diagnoses">
       <details v-for="diagnosis in insights.diagnoses" :key="diagnosis.id">
-        <summary :title="diagnosis.id">
+        <summary>
           {{ formatDiagnosisTitle(diagnosis.id) }}
           <small :class="dashboardToneClass(diagnosis.tone)">
             {{ diagnosis.state }} · {{ diagnosis.confidence }}
           </small>
         </summary>
-        <p class="dash-diagnosis-id">
-          <code>{{ diagnosis.id }}</code>
-        </p>
+
         <p v-if="diagnosis.severity !== null">
           Severity {{ diagnosis.severity.toFixed(2) }}
         </p>
@@ -91,11 +93,11 @@
         </div>
         <div v-if="insights.feasibility">
           <dt>Feasibility</dt>
-          <dd>{{ insights.feasibility.status }}</dd>
+          <dd>{{ localizedStatus(insights.feasibility.status) }}</dd>
           <ul v-if="insights.feasibility.gates.length" class="dash-qor-gates">
             <li v-for="gate in insights.feasibility.gates" :key="gate.id">
-              <span>{{ gate.id }}</span>
-              <small>{{ gate.state }}</small>
+              <span>{{ formatGateTitle(gate.id) }}</span>
+              <small>{{ localizedStatus(gate.state) }}</small>
             </li>
           </ul>
         </div>
@@ -109,12 +111,14 @@
 </template>
 
 <script setup lang="ts">
+import { localizedStatus } from '@/i18n/statusLabel'
 import { computed } from 'vue'
 import type { DashboardQorInsights } from './projectDashboard'
-import { formatDiagnosisTitle } from './diagnosisFormat'
+import { formatDiagnosisTitle, formatGateTitle } from './diagnosisFormat'
 import { dashboardToneClass, formatScore } from './projectDashboard'
 
 const props = defineProps<{
+  workspaceName?: string
   insights: DashboardQorInsights
 }>()
 
@@ -124,7 +128,7 @@ const headerNote = computed(() => {
   if (insights.scalarStatus === 'NOT_RATED' || insights.score === null) {
     return 'NR · QoR'
   }
-  return `${formatScore(insights.score)} · ${insights.scalarStatus} · QoR`
+  return `${formatScore(insights.score)} · ${localizedStatus(insights.scalarStatus)} · QoR`
 })
 
 function formatIndex(value: number | null): string {
@@ -136,9 +140,9 @@ function formatRatio(value: number | null): string {
 }
 
 function formatPower(totalUw: number | null, budgetUw: number | null): string {
-  const total = totalUw === null ? 'NR' : totalUw.toFixed(1) + ' uW'
+  const total = totalUw === null ? 'NR' : totalUw.toFixed(1) + ' µW'
   const budget =
-    budgetUw === null ? 'no budget declared' : budgetUw.toFixed(1) + ' uW budget'
+    budgetUw === null ? 'no budget declared' : budgetUw.toFixed(1) + ' µW budget'
   return total + ' · ' + budget
 }
 </script>
@@ -374,10 +378,6 @@ function formatPower(totalUw: number | null, budgetUw: number | null): string {
   margin-left: 6px;
   font-size: 11px;
   font-weight: 500;
-}
-
-.dash-diagnosis-id {
-  overflow-wrap: anywhere;
 }
 
 .dash-diagnoses p {

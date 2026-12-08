@@ -476,7 +476,7 @@ defineExpose({ confirmDiscardChanges, requestSave })
 }
 
 .workspace-step-config-state.is-error {
-  color: #dc2626;
+  color: var(--danger-color);
 }
 
 .workspace-step-config-editor {

@@ -1,6 +1,8 @@
 <template>
   <div class="insight-module">
-    <div v-if="!model" class="insight-empty">Waiting for DRC statistics…</div>
+    <div v-if="!model" class="insight-empty">
+      {{ t('drcPanelWaitingForDRCStatistics') }}
+    </div>
     <template v-else>
       <div class="drc-hero-row">
         <div
@@ -13,11 +15,11 @@
         </div>
         <div class="drc-related">
           <div class="drc-related-card" :class="toneClass(related.routeDrViolations)">
-            <span>Route DR</span>
+            <span>{{ t('drcPanelRouteDR') }}</span>
             <strong>{{ formatCount(related.routeDrViolations) }}</strong>
           </div>
           <div class="drc-related-card" :class="toneClass(related.routeLaOverflow)">
-            <span>LA overflow</span>
+            <span>{{ t('drcPanelLAOverflow') }}</span>
             <strong>{{ formatCount(related.routeLaOverflow) }}</strong>
           </div>
         </div>
@@ -25,12 +27,18 @@
 
       <section class="drc-card">
         <header class="drc-subheader">
-          <h3>{{ chartMode === 'pie' ? 'Violation Share' : 'Violations by Layer' }}</h3>
+          <h3>
+            {{
+              chartMode === 'pie'
+                ? t('drcPanelViolationShare')
+                : t('drcPanelViolationsByLayer')
+            }}
+          </h3>
           <div class="drc-mode">
             <span class="drc-hint">{{
               selectedTypeName
                 ? humanize(selectedTypeName)
-                : `${model.layerColumns.length} layers`
+                : t('drcPanelCountLayers', { count: model.layerColumns.length })
             }}</span>
             <button
               type="button"
@@ -38,7 +46,7 @@
               :class="{ 'is-active': chartMode === 'bar' }"
               @click="chartMode = 'bar'"
             >
-              Bars
+              {{ t('drcPanelBars') }}
             </button>
             <button
               type="button"
@@ -46,28 +54,32 @@
               :class="{ 'is-active': chartMode === 'pie' }"
               @click="chartMode = 'pie'"
             >
-              Pie
+              {{ t('drcPanelPie') }}
             </button>
           </div>
         </header>
         <FlowTrendChart
-          :label="chartMode === 'pie' ? 'DRC violation share' : 'DRC violations by layer'"
+          :label="
+            chartMode === 'pie'
+              ? t('drcPanelDRCViolationShare')
+              : t('drcPanelDRCViolationsByLayer')
+          "
           :categories="chartCategories"
           :series="layerSeries"
           :mode="chartMode === 'pie' ? 'pie' : 'cartesian'"
-          left-unit="count"
+          :left-unit="t('drcCountUnit')"
           :y-max="isClean && chartMode === 'bar' ? 1 : undefined"
           height="220px"
         />
         <p v-if="isClean" class="drc-clean-baseline">
           <i class="ri-checkbox-circle-line" aria-hidden="true" />
-          <span>All layers clean</span>
+          <span>{{ t('drcPanelAllLayersClean') }}</span>
         </p>
       </section>
 
       <section class="drc-card" v-if="model.types.length">
         <header class="drc-subheader">
-          <h3>Violations by Type</h3>
+          <h3>{{ t('drcPanelViolationsByType') }}</h3>
         </header>
         <ul class="drc-type-list">
           <li
@@ -85,7 +97,7 @@
             <span class="drc-type-count">{{ type.total }}</span>
             <span class="drc-type-share">{{ typeShare(type.total).toFixed(1) }}%</span>
             <span class="drc-type-layer">{{
-              type.maxLayer ? `main: ${type.maxLayer}` : ''
+              type.maxLayer ? t('drcPanelMainLayer', { layer: type.maxLayer }) : ''
             }}</span>
             <button
               v-if="workspacePath && type.total > 0"
@@ -111,21 +123,21 @@
         </ul>
       </section>
 
-      <section class="drc-card">
+      <section v-if="!inline" class="drc-card">
         <header class="drc-subheader">
-          <h3>Layer × Type Matrix</h3>
+          <h3>{{ t('drcPanelLayerTypeMatrix') }}</h3>
           <label class="drc-toggle">
             <input v-model="nonZeroOnly" type="checkbox" />
-            Non-zero only
+            {{ t('drcPanelNonZeroOnly') }}
           </label>
         </header>
         <div class="drc-matrix-scroll">
           <table class="drc-matrix">
             <thead>
               <tr>
-                <th class="drc-type-col">Type</th>
+                <th class="drc-type-col">{{ t('drcPanelType') }}</th>
                 <th v-for="layer in visibleLayers" :key="layer">{{ layer }}</th>
-                <th>{{ model.totalColumn }}</th>
+                <th>{{ t('drcPanelTotal') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -141,7 +153,7 @@
                 <td class="drc-row-total">{{ type.total || '·' }}</td>
               </tr>
               <tr class="drc-total-row">
-                <th class="drc-type-col">Total</th>
+                <th class="drc-type-col">{{ t('drcPanelTotal') }}</th>
                 <td v-for="layer in visibleLayers" :key="layer">
                   {{ model.totalByLayer[layerIndexOf(layer)] || '·' }}
                 </td>
@@ -150,11 +162,10 @@
             </tbody>
           </table>
         </div>
-        <p v-if="model.truncated" class="drc-clean-baseline">
-          Showing {{ model.reportedCount ?? model.types.length }} reported rule/layer
-          entries from the bounded Snapshot summary.
-        </p>
       </section>
+      <p v-if="model.truncated" class="drc-clean-baseline">
+        {{ t('drcBoundedEntries', { count: model.reportedCount ?? model.types.length }) }}
+      </p>
     </template>
   </div>
 </template>
@@ -227,10 +238,10 @@ const displayDrcCount = computed(() => drcCount.value ?? '—')
 const isClean = computed(() => drcCount.value === 0)
 const drcStatus = computed(() =>
   drcCount.value === null
-    ? 'total unavailable'
+    ? t('drcPanelTotalUnavailable')
     : isClean.value
-      ? 'CLEAN · all layers pass'
-      : 'violations detected',
+      ? t('drcPanelCLEANAllLayersPass')
+      : t('drcPanelViolationsDetected'),
 )
 
 const chartCategories = computed(() => {
@@ -247,10 +258,10 @@ const layerSeries = computed<FlowTrendSeries[]>(() => {
     return [
       {
         id: 'drc-by-type-pie',
-        label: 'Violations',
+        label: t('drcPanelViolations'),
         type: 'bar',
         values: props.model.types.map((type) => type.total),
-        unit: 'count',
+        unit: t('drcCountUnit'),
       },
     ]
   }
@@ -263,16 +274,16 @@ const layerSeries = computed<FlowTrendSeries[]>(() => {
       label: type.name,
       type: 'bar' as const,
       values: type.values,
-      unit: 'count',
+      unit: t('drcCountUnit'),
     }))
   }
   return [
     {
       id: 'drc-by-layer',
-      label: 'Violations',
+      label: t('drcPanelViolations'),
       type: 'bar',
       values: props.model.totalByLayer,
-      unit: 'count',
+      unit: t('drcCountUnit'),
     },
   ]
 })
@@ -294,11 +305,12 @@ function toggleType(name: string): void {
 }
 
 const heroTitle = computed(() => {
-  if (!related.value.drcStepName) return 'DRC step unavailable'
-  if (drcCount.value === null) return `${related.value.drcStepName} total unavailable`
+  if (!related.value.drcStepName) return t('drcPanelDRCStepUnavailable')
+  if (drcCount.value === null)
+    return t('drcPanelStepTotalUnavailable', { step: related.value.drcStepName })
   return isClean.value
-    ? `${related.value.drcStepName} is clean`
-    : `${related.value.drcStepName} violations`
+    ? t('drcPanelStepIsClean', { step: related.value.drcStepName })
+    : t('drcPanelStepViolations', { step: related.value.drcStepName })
 })
 
 function formatCount(value: number | null): string {

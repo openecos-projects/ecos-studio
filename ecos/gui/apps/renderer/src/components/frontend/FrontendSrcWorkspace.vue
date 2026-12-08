@@ -289,7 +289,7 @@ const { query, searchContents, searching, partial, matches, filtered, term } =
   padding: 2px 6px;
   border-radius: 999px;
   background: rgba(245, 158, 11, 0.12);
-  color: #f59e0b;
+  color: var(--warn-color);
   font-size: 10px;
   font-style: normal;
   font-weight: 800;

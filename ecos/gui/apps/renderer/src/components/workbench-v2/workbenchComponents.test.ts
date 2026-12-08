@@ -1019,7 +1019,7 @@ it('keeps the layout thumbnail visible with checklist findings and expandable ev
     const checklist = wrapper
       .findAll('[role="tab"]')
       .find((tab) => tab.text().startsWith('Checklist'))!
-    expect(checklist.text()).toContain('blocked · 1')
+    expect(checklist.text()).toContain('Blocked · 1')
     await checklist.trigger('click')
     expect(wrapper.find('button[aria-label="Open Place layout"]').exists()).toBe(true)
     const finding = wrapper.get('.checklist-finding')

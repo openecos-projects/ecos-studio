@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectSourceFileEntry } from '@ecos-studio/shared'
@@ -278,12 +279,13 @@ describe('ProjectSourcesPanel', () => {
     await vi.waitFor(() =>
       expect(wrapper.findComponent(ProjectSourceEditor).exists()).toBe(true),
     )
-    const confirm = vi.fn(() => false)
-    vi.stubGlobal('confirm', confirm)
+    const dialog = useConfirmDialog()
     wrapper.getComponent(ProjectSourceEditor).vm.$emit('edit', 'draft')
     await wrapper.vm.$nextTick()
     await wrapper.get('.source-actions button:last-child').trigger('click')
-    expect(confirm).toHaveBeenCalledOnce()
+    expect(dialog.active.value?.options.confirmLabel).toBe('Discard edits')
+    dialog.settle(dialog.active.value!, false)
+    await flushPromises()
     expect(wrapper.getComponent(ProjectSourceEditor).props('content')).toBe('draft')
     expect(mocks.readFile).toHaveBeenCalledOnce()
     wrapper.unmount()

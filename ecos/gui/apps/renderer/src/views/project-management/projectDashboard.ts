@@ -370,7 +370,7 @@ function qorDimension(
         key,
         label: QOR_DIMENSION_LABELS[key] ?? key,
         value: null,
-        display: `${total.toFixed(1)} uW`,
+        display: `${total.toFixed(1)} µW`,
         state: 'NO BUDGET',
         tone: 'neutral',
         percent: null,

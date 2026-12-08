@@ -65,7 +65,13 @@ const navigationCommands = [
 const toolCommands = [
   ['storage', 'shellLocalStorage', 'ri-hard-drive-2-line', 'disk space cache cleanup'],
   ['doctor', 'shellRunDoctor', 'ri-stethoscope-line', 'diagnostics check environment'],
-  ['terminal', 'shellToggleTerminal', 'ri-terminal-box-line', 'console shell', 'Ctrl+`'],
+  [
+    'terminal',
+    'shellToggleTerminal',
+    'ri-terminal-box-line',
+    'console shell',
+    /Mac/i.test(navigator.platform) ? '⌘`' : 'Ctrl+`',
+  ],
   ['shortcuts', 'shellShowShortcuts', 'ri-keyboard-line', 'key bindings help', '?'],
   ['tasks', 'shellOpenTasks', 'ri-progress-3-line', 'jobs running'],
 ] as const

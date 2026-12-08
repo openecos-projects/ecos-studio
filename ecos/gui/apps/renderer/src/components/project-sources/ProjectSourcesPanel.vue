@@ -5,6 +5,8 @@ import type {
   ProjectSourceFileEntry,
   ProjectSourceSearchHit,
 } from '@ecos-studio/shared'
+import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useI18n } from '@/i18n'
 import { studioSourcesApi } from '@/api/studioSources'
 import HdlDiagnosticsPanel from './HdlDiagnosticsPanel.vue'
 import ProjectSourceEditor from './ProjectSourceEditor.vue'
@@ -26,6 +28,8 @@ const emit = defineEmits<{
   'refresh-workspace': []
 }>()
 const t = useProjectSourcesI18n()
+const { t: ui } = useI18n()
+const { requestConfirmation } = useConfirmDialog()
 const files = ref<ProjectSourceFileEntry[]>([])
 const hits = ref<ProjectSourceSearchHit[]>([])
 const mode = ref<'files' | 'search'>('files')
@@ -57,8 +61,18 @@ function detail(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-function canDiscard() {
-  return !dirty.value || window.confirm(t('discard'))
+async function canDiscard() {
+  if (!dirty.value) return true
+  const request = editorRequest
+  const content = draft.value
+  const accepted = await requestConfirmation({
+    title: ui('discardSourceEdits'),
+    message: t('discard'),
+    confirmLabel: ui('discardEdits'),
+    cancelLabel: ui('cancel'),
+    tone: 'warn',
+  })
+  return accepted && request === editorRequest && draft.value === content
 }
 defineExpose({ canDiscard, dirty })
 
@@ -157,7 +171,7 @@ async function openFile(path: string, target?: typeof location.value, reload = f
     location.value = target
     return
   }
-  if (!canDiscard()) return
+  if (dirty.value && !(await canDiscard())) return
   const request = ++editorRequest
   opening.value = true
   editorError.value = ''

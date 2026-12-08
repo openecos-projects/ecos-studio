@@ -50,9 +50,12 @@ function applyReference(value: KnowledgeValue) {
     >
       {{ meta.unit }}
     </span>
-    <span v-if="modified" class="text-[10px] font-semibold text-(--warning-color)">{{
-      t('stepConfigModified')
-    }}</span>
+    <span
+      v-if="modified"
+      class="min-w-0 text-[10px] font-semibold break-all text-(--warning-color)"
+      >{{ t('stepConfigModified') }} · {{ JSON.stringify(meta?.defaultValue) }} →
+      {{ JSON.stringify(value) }}</span
+    >
     <button
       v-if="modified && meta?.defaultValue !== null"
       type="button"

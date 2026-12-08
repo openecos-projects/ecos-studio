@@ -7,6 +7,7 @@
         :project-name="isWelcome ? null : currentProject?.name"
         :workspace-path="currentProject?.path ?? null"
         :has-workspace="hasWorkspace"
+        :backend-workspace="backendWorkspace"
         ref="topBar"
         :mutations-disabled="mutationsDisabled"
         :signoff-export-disabled="workspaceFlowRunning"
@@ -408,6 +409,9 @@ const backgroundOperations = useBackgroundOperationStore()
 const hasWorkspace = computed(
   () => isWorkspaceRoute.value && Boolean(currentProject.value?.path),
 )
+const backendWorkspace = computed(
+  () => hasWorkspace.value && currentProject.value?.designTool !== 'frontend',
+)
 const workspaceAgentAvailable = computed(
   () =>
     isWorkspaceRoute.value &&
@@ -472,8 +476,8 @@ function updatePdkNameDialogVisibility(visible: boolean): void {
 }
 
 watch(
-  [hasWorkspace, mutationsDisabled, workspaceFlowRunning],
-  ([workspaceOpen, mutationsBlocked, flowRunning]) => {
+  [hasWorkspace, mutationsDisabled, workspaceFlowRunning, backendWorkspace],
+  ([workspaceOpen, mutationsBlocked, flowRunning, backendOpen]) => {
     void (async () => {
       try {
         const api = desktopApi.value ?? (await waitForDesktopApi({ timeoutMs: 5000 }))
@@ -483,13 +487,13 @@ watch(
             appMenuActionIds.reconfigureWorkspace,
             workspaceOpen && !mutationsBlocked && !flowRunning,
           ),
+          api.menu.setActionEnabled(appMenuActionIds.viewDef, backendOpen),
           api.menu.setActionEnabled(appMenuActionIds.manageDesignFiles, workspaceOpen),
-          api.menu.setActionEnabled(appMenuActionIds.exportDesignMetrics, workspaceOpen),
           api.menu.setActionEnabled(
             appMenuActionIds.exportSignoffPackage,
-            workspaceOpen && !flowRunning,
+            backendOpen && !flowRunning,
           ),
-          api.menu.setActionEnabled(appMenuActionIds.exportDesignSummary, workspaceOpen),
+          api.menu.setActionEnabled(appMenuActionIds.exportDesignSummary, backendOpen),
         ])
       } catch (error) {
         console.warn('[App] Failed to sync workspace menu availability:', error)
@@ -1074,19 +1078,19 @@ const { handleMenuAction } = useAppMenuActions({
   showNewProjectWizard: showCreateWorkspaceWizard,
   reconfigureWorkspace: openWorkspaceReconfigureWizard,
   exportSignoffPackage: () => {
-    if (hasWorkspace.value && !workspaceFlowRunning.value) return exportSignoffPackage()
+    if (backendWorkspace.value && !workspaceFlowRunning.value)
+      return exportSignoffPackage()
   },
   exportDesignSummary: () => {
-    if (hasWorkspace.value) openDesignReportExport()
-  },
-  exportDesignMetrics: () => {
-    if (hasWorkspace.value) openDesignReportExport()
+    if (backendWorkspace.value) openDesignReportExport()
   },
   manageDesignFiles: () => {
     if (hasWorkspace.value) openManageDialog()
   },
   adjustZoom,
-  viewDef: handleViewDef,
+  viewDef: () => {
+    if (backendWorkspace.value) return handleViewDef()
+  },
 })
 useAppWindowClose(closeProject)
 

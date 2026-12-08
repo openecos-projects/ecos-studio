@@ -34,3 +34,21 @@ export function formatDiagnosisTitle(id: string): string {
   const [, domain, slug] = match
   return `${domainTitles.get(domain) ?? humanize(domain)} · ${humanize(slug)}`
 }
+
+const gateNames = new Map([
+  ['GATE_DRC', 'Design rule checks'],
+  ['GATE_LVS', 'Layout versus schematic'],
+  ['GATE_ANTENNA', 'Antenna checks'],
+  ['GATE_SETUP_SLACK', 'Setup slack'],
+  ['GATE_HOLD_SLACK', 'Hold slack'],
+  ['GATE_SETUP_NVP', 'Violating setup paths'],
+  ['GATE_HOLD_NVP', 'Violating hold paths'],
+  ['GATE_MAX_CAPACITANCE', 'Maximum capacitance'],
+  ['GATE_MAX_FANOUT', 'Maximum fanout'],
+  ['GATE_MAX_TRANSITION', 'Maximum transition'],
+  ['GATE_HARDEN_ARTIFACTS', 'Hardened design artifacts'],
+])
+
+export function formatGateTitle(id: string): string {
+  return gateNames.get(id) ?? humanize(id.replace(/^(?:gate|qor)[._]/i, '').toLowerCase())
+}

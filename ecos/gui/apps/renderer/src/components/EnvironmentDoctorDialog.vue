@@ -2,7 +2,7 @@
   <Dialog
     v-model:visible="visible"
     modal
-    header="ECC Environment Diagnostics"
+    :header="t('environmentDoctorDialogECCEnvironmentDiagnostics')"
     :style="{ width: '760px', maxWidth: 'calc(100vw - 48px)' }"
     :contentStyle="{ padding: '0' }"
     :draggable="false"
@@ -11,28 +11,33 @@
     <div class="doctor-content">
       <div v-if="loading" class="doctor-loading" role="status">
         <i class="ri-loader-4-line doctor-spinner" />
-        Running <code>ecc doctor --json</code>...
+        {{ t('flowStepRunning') }} <code>ecc doctor --json</code>...
       </div>
 
       <div v-else-if="error" class="doctor-error" role="alert">
         <div>
-          <strong>Environment diagnostics failed</strong>
+          <strong>{{ t('environmentDoctorDialogEnvironmentDiagnosticsFailed') }}</strong>
           <p>{{ error }}</p>
         </div>
         <button type="button" class="doctor-secondary" @click="runDoctor">
-          Try again
+          {{ t('environmentDoctorDialogTryAgain') }}
         </button>
       </div>
 
       <template v-else-if="result">
-        <section class="doctor-summary">
+        <section ref="summaryElement" class="doctor-summary selectable">
           <div class="doctor-summary-heading">
             <span class="doctor-status" :class="`is-${result.summary.status}`">
               {{ summaryStatusLabel(result.summary.status) }}
             </span>
             <span class="doctor-counts">
-              {{ result.summary.checked }} checked · {{ result.summary.failed }} failed ·
-              {{ result.summary.attention }} attention
+              {{
+                t('doctorCounts', {
+                  checked: result.summary.checked,
+                  failed: result.summary.failed,
+                  attention: result.summary.attention,
+                })
+              }}
             </span>
           </div>
           <p v-if="result.summary.detail" class="doctor-version">
@@ -41,31 +46,34 @@
           <p class="doctor-context">
             {{
               result.projectPath
-                ? `Project: ${result.projectPath}`
-                : 'No active workspace. PDK validation is skipped.'
+                ? t('environmentDoctorDialogProjectPath', { path: result.projectPath })
+                : t('environmentDoctorDialogNoActiveWorkspacePDKValidationIsSkipped')
             }}
           </p>
           <p v-if="result.summary.installedAt" class="doctor-context">
-            ECC installed/updated: {{ formatTimestamp(result.summary.installedAt) }}
-            (filesystem time, approximate)
+            {{ t('environmentDoctorDialogECCInstalledUpdated') }}
+            {{ formatTimestamp(result.summary.installedAt) }}
+            {{ t('environmentDoctorDialogFilesystemTimeApproximate') }}
           </p>
         </section>
 
         <div class="doctor-table-wrap">
-          <table class="doctor-table">
+          <table ref="tableElement" class="doctor-table">
             <thead>
               <tr>
-                <th>Component</th>
-                <th>Status</th>
-                <th>Details</th>
-                <th>Installed/updated</th>
+                <th>{{ t('environmentDoctorDialogComponent') }}</th>
+                <th>{{ t('environmentDoctorDialogStatus') }}</th>
+                <th>{{ t('details') }}</th>
+                <th>{{ t('environmentDoctorDialogInstalledUpdated') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="component in result.components" :key="component.component">
                 <td class="doctor-component">
                   {{ component.component }}
-                  <span v-if="component.required" class="doctor-required">required</span>
+                  <span v-if="component.required" class="doctor-required">{{
+                    t('environmentDoctorDialogRequired')
+                  }}</span>
                 </td>
                 <td>
                   <span class="doctor-status" :class="`is-${component.status}`">
@@ -89,10 +97,24 @@
         </div>
 
         <div class="doctor-actions">
-          <span>The PDK check requires an active workspace.</span>
+          <button type="button" class="doctor-secondary" @click="copyReport">
+            {{ t('doctorCopy') }}
+          </button>
+          <span v-if="copyMessage" role="status">{{ t(copyMessage) }}</span>
+          <button
+            v-if="result.components.some((item) => item.status === 'fail')"
+            type="button"
+            class="doctor-secondary"
+            @click="openResources"
+          >
+            {{ t('doctorOpenResources') }}
+          </button>
+          <span>{{
+            t('environmentDoctorDialogThePDKCheckRequiresAnActiveWorkspace')
+          }}</span>
           <button type="button" class="doctor-secondary" @click="runDoctor">
             <i class="ri-refresh-line" />
-            Run again
+            {{ t('flowRerunConfirm') }}
           </button>
         </div>
       </template>
@@ -101,7 +123,9 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
 import { ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import Dialog from 'primevue/dialog'
 import type {
   EnvironmentDoctorComponentStatus,
@@ -110,6 +134,30 @@ import type {
 } from '@ecos-studio/shared'
 import { fetchEnvironmentDoctor } from '@/api/environmentDoctor'
 
+const { t } = useI18n()
+
+const router = useRouter()
+const summaryElement = ref<HTMLElement>()
+const tableElement = ref<HTMLTableElement>()
+const copyMessage = ref<'doctorCopied' | 'doctorCopyFailed'>()
+async function copyReport() {
+  if (!tableElement.value || !summaryElement.value) return
+  const rows = Array.from(tableElement.value.rows, (row) =>
+    Array.from(row.cells, (cell) => cell.innerText.trim()).join('\t'),
+  )
+  try {
+    await navigator.clipboard.writeText(
+      [summaryElement.value.innerText.trim(), ...rows].join('\n'),
+    )
+    copyMessage.value = 'doctorCopied'
+  } catch {
+    copyMessage.value = 'doctorCopyFailed'
+  }
+}
+function openResources() {
+  visible.value = false
+  void router.push({ name: 'PluginTools' })
+}
 const visible = defineModel<boolean>({ required: true })
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -119,26 +167,26 @@ let requestId = 0
 function summaryStatusLabel(status: EnvironmentDoctorStatus): string {
   switch (status) {
     case 'ok':
-      return 'Environment ready'
+      return t('environmentDoctorDialogEnvironmentReady')
     case 'attention':
-      return 'Needs attention'
+      return t('environmentDoctorDialogNeedsAttention')
     case 'failed':
-      return 'Missing required tools'
+      return t('environmentDoctorDialogMissingRequiredTools')
     default:
-      return 'Unknown status'
+      return t('environmentDoctorDialogUnknownStatus')
   }
 }
 
 function componentStatusLabel(status: EnvironmentDoctorComponentStatus): string {
   switch (status) {
     case 'pass':
-      return 'Pass'
+      return t('analysisStatusPass')
     case 'fail':
-      return 'Fail'
+      return t('analysisStatusFail')
     case 'skip':
-      return 'Skip'
+      return t('environmentDoctorDialogSkip')
     default:
-      return 'Unknown'
+      return t('analysisStatusUnknown')
   }
 }
 
@@ -148,6 +196,7 @@ function formatTimestamp(value: string): string {
 }
 
 async function runDoctor(): Promise<void> {
+  copyMessage.value = undefined
   const currentRequest = ++requestId
   loading.value = true
   error.value = null

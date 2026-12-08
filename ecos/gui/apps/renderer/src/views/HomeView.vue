@@ -290,11 +290,21 @@
             <h3>{{ w('params') }}</h3>
             <details v-for="item in iterations" :key="item.workspace_id">
               <summary>
-                {{ item.name }} · {{ item.status }} · {{ item.updated_at }}
+                {{ item.name }} · {{ localizedStatus(item.status) }} ·
+                {{ iterationTimestamp(item.updated_at) }}
               </summary>
-              <pre class="wb-log font-mono-tech">{{
-                JSON.stringify(item.parameter_patch, null, 2)
-              }}</pre>
+              <dl class="wb-row">
+                <div
+                  v-for="[param, value] in parameterRows(item.parameter_patch)"
+                  :key="param"
+                  class="wb-pill"
+                >
+                  <dt>{{ param }}</dt>
+                  <dd class="font-mono-tech">
+                    {{ value }}
+                  </dd>
+                </div>
+              </dl>
             </details>
           </section>
         </section>
@@ -360,6 +370,7 @@
 </template>
 
 <script setup lang="ts">
+import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isAbsoluteLocalPath, resolveContainedLocalPath } from '@ecos-studio/shared'
@@ -456,7 +467,22 @@ import { workspaceParameterKey } from '@/components/step-config/stepConfigSessio
 import '@/components/workbench-v2/workbench.css'
 import '@/components/project-hub/projectHub.css'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+function parameterRows(patch: object, prefix = ''): [string, string][] {
+  return Object.entries(patch).flatMap(([name, value]): [string, string][] => {
+    const key = prefix ? `${prefix}.${name}` : name
+    if (value !== null && typeof value === 'object') {
+      const children = parameterRows(value, key)
+      return children.length ? children : [[key, Array.isArray(value) ? '[]' : '{}']]
+    }
+    return [[key, String(value)]]
+  })
+}
+
+function iterationTimestamp(raw: string) {
+  const time = new Date(raw)
+  return Number.isNaN(time.getTime()) ? raw : time.toLocaleString(locale.value)
+}
 const { w, label, sweepCreatedLabel } = useWorkbenchI18n()
 const route = useRoute()
 const router = useRouter()

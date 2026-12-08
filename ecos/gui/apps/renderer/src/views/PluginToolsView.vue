@@ -304,7 +304,7 @@ async function handleLocalImport(row: ResourceRow): Promise<void> {
 
     const desktopApi = getDesktopApi()
     const path = await desktopApi.dialog.pickDirectory({
-      title: `Select Local ${row.name} Directory`,
+      title: t('pluginToolsViewSelectLocalNameDirectory', { name: row.name }),
     })
     if (!path) {
       return
@@ -323,14 +323,16 @@ async function handleRowRemove(row: ResourceRow): Promise<void> {
   if (!action) return
   const isDestructive = action === 'uninstall'
   const confirmMsg = isDestructive
-    ? `Are you sure you want to uninstall "${row.name}"? This action cannot be undone.`
-    : `Remove reference to "${row.name}"?`
+    ? t('pluginToolsViewAreYouSureYouWantToUninstall', { name: row.name })
+    : t('pluginToolsViewRemoveReferenceToName', { name: row.name })
   if (
     !(await requestConfirmation({
-      title: isDestructive ? 'Uninstall resource?' : 'Remove resource reference?',
+      title: isDestructive
+        ? t('pluginToolsViewUninstallResource')
+        : t('pluginToolsViewRemoveResourceReference'),
       message: confirmMsg,
-      confirmLabel: isDestructive ? 'Uninstall' : 'Remove reference',
-      cancelLabel: 'Cancel',
+      confirmLabel: isDestructive ? t('uninstall') : t('pluginToolsViewRemoveReference'),
+      cancelLabel: t('cancel'),
       tone: isDestructive ? 'danger' : 'warn',
     }))
   )
@@ -358,7 +360,8 @@ async function handleHomepage(row: ResourceRow): Promise<void> {
 }
 
 function goHome(): void {
-  router.push('/')
+  if (router.options.history.state.back) router.back()
+  else void router.push('/')
 }
 
 async function openDocs(): Promise<void> {

@@ -1236,10 +1236,12 @@
                         <em>{{ reviewRiskyModules.length }}</em>
                       </header>
                       <div class="review-module-grid">
-                        <button
+                        <component
+                          :is="module.source ? 'button' : 'article'"
                           v-for="module in reviewRiskyModules"
                           :key="String(module.module)"
-                          type="button"
+                          :type="module.source ? 'button' : undefined"
+                          @click="module.source && openElabModule(module.source)"
                           class="review-module-card"
                           :class="String(module.risk || 'low')"
                         >
@@ -1288,7 +1290,7 @@
                               <strong>{{ numberLabel(module.score) }}</strong></span
                             >
                           </div>
-                        </button>
+                        </component>
                         <div
                           v-if="reviewRiskyModules.length === 0"
                           class="empty-panel compact"
@@ -3327,12 +3329,18 @@ const reviewYosysDiagnostics = computed<YosysDiagnostic[]>(() => {
       )
     : []
 })
-const reviewRiskyModules = computed<ModuleRisk[]>(() => {
+const reviewRiskyModules = computed(() => {
   const risks = reviewStructuralProbe.value?.module_risks
   return Array.isArray(risks)
     ? risks
         .filter((item): item is ModuleRisk => Boolean(item && typeof item === 'object'))
         .slice(0, 8)
+        .map((risk) => ({
+          ...risk,
+          source: elabModules.value.find(
+            (item) => item.module === risk.module && item.path?.trim(),
+          ),
+        }))
     : []
 })
 const reviewStructuralHotspots = computed<ReviewHotspot[]>(() => {
