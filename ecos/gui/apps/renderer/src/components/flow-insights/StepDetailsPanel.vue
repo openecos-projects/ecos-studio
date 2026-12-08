@@ -54,11 +54,43 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, rowIndex) in section.rows" :key="rowIndex">
+                <tr
+                  v-for="(row, rowIndex) in section.rows"
+                  :key="rowIndex"
+                  :class="{
+                    'layout-match': row.some(
+                      (cell) =>
+                        cell === selection?.netName || cell === selection?.instanceName,
+                    ),
+                  }"
+                >
                   <td v-for="(cell, cellIndex) in row" :key="cellIndex">
-                    {{
+                    <LayoutInspectButton
+                      v-if="
+                        kind &&
+                        section.id.toLowerCase().includes('violation') &&
+                        workspacePath &&
+                        cell !== '—' &&
+                        [
+                          'net',
+                          'instance',
+                          'inst',
+                          'net_name',
+                          'instance_name',
+                          'antenna_type',
+                          'type',
+                        ].includes(section.columns[cellIndex]?.key.toLowerCase())
+                      "
+                      :workspace-path="workspacePath"
+                      :step="kind === 'lvs' ? 'lvs' : 'antennaCheck'"
+                      :kind="kind"
+                      :id="kind === 'antenna' ? String(rowIndex) : undefined"
+                      :name="cell"
+                      >{{ cell }}</LayoutInspectButton
+                    >
+                    <template v-else>{{
                       section.columns[cellIndex]?.key === 'field' ? caption(cell) : cell
-                    }}
+                    }}</template>
                   </td>
                 </tr>
               </tbody>
@@ -74,6 +106,7 @@
 </template>
 
 <script setup lang="ts">
+import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { useI18n, type MessageKey } from '@/i18n'
 import type { StepDetailsModel } from './stepDetails'
 
@@ -81,6 +114,9 @@ const { t } = useI18n()
 
 withDefaults(
   defineProps<{
+    workspacePath?: string
+    kind?: 'lvs' | 'antenna'
+    selection?: import('@ecos-studio/shared').ChipViewerSelectionEvent
     title: string
     source: string
     summary: StepDetailsModel | null
@@ -285,5 +321,10 @@ function rowSummary(count: number): string {
   .step-details-violation-count {
     align-items: flex-start;
   }
+}
+</style>
+<style scoped>
+.layout-match {
+  background: var(--p-highlight-background, #23709444);
 }
 </style>

@@ -130,6 +130,10 @@ fn badges(text: &str, stage: Option<&str>) -> Vec<&'static str> {
 }
 
 fn small_text(path: &Path, root: &Path) -> Option<String> {
+    bounded_text(path, root, 16384)
+}
+
+fn bounded_text(path: &Path, root: &Path, max_bytes: u64) -> Option<String> {
     let path = path.canonicalize().ok()?;
     if !path.starts_with(root) || !path.is_file() {
         return None;
@@ -137,7 +141,7 @@ fn small_text(path: &Path, root: &Path) -> Option<String> {
     let mut text = String::new();
     fs::File::open(path)
         .ok()?
-        .take(16384)
+        .take(max_bytes)
         .read_to_string(&mut text)
         .ok()?;
     Some(text)
@@ -146,6 +150,7 @@ fn small_text(path: &Path, root: &Path) -> Option<String> {
 #[derive(Clone)]
 pub(super) struct WorkspaceStepEntry {
     dir_name: String,
+    pub(super) step: String,
     pub(super) label: String,
     manifest_path: PathBuf,
     status: Option<Status>,
@@ -241,6 +246,12 @@ impl StepCatalog {
         let Ok(children) = fs::read_dir(workspace) else {
             return catalog;
         };
+        let ledger = bounded_text(
+            &workspace.join("home/flow.json"),
+            workspace,
+            4 * 1024 * 1024,
+        )
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
         let mut entries = vec![];
         for child in children.flatten() {
             let Ok(name) = child.file_name().into_string() else {
@@ -270,6 +281,26 @@ impl StepCatalog {
             entries.push((
                 order,
                 WorkspaceStepEntry {
+                    step: ledger
+                        .as_ref()
+                        .and_then(|v| v["steps"].as_array())
+                        .and_then(|steps| {
+                            steps
+                                .iter()
+                                .find(|s| s["directory"].as_str() == Some(&name))
+                        })
+                        .and_then(|s| s["name"].as_str())
+                        .unwrap_or_else(|| {
+                            let raw = name
+                                .split_once('_')
+                                .filter(|(p, _)| p.parse::<u32>().is_ok())
+                                .map_or(name.as_str(), |(_, rest)| rest);
+                            ["_ecc", "_yosys", "_dreamplace", "_sizer", "_kepler"]
+                                .into_iter()
+                                .find_map(|suffix| raw.strip_suffix(suffix))
+                                .unwrap_or(raw)
+                        })
+                        .to_owned(),
                     dir_name: name,
                     label,
                     manifest_path: path,
@@ -289,7 +320,12 @@ impl StepCatalog {
 }
 
 impl LoadedViewer {
-    pub(in crate::app) fn replace_step(&mut self, prepared: PreparedViewer, name: &str) {
+    pub(in crate::app) fn replace_step(
+        &mut self,
+        prepared: PreparedViewer,
+        name: &str,
+        sidecars: analysis_loader::SnapshotSidecars,
+    ) {
         let preserve = self.keep_camera_on_step_switch
             && matching_bounds(self.stats.bbox, prepared.stats.bbox)
             && self.db.snapshot().manifest().dbu_per_micron
@@ -300,6 +336,7 @@ impl LoadedViewer {
             ..Default::default()
         };
         self.explicit_timing_feature = None;
+        self.apply_snapshot_sidecars(sidecars);
         self.show_all_lvs = false;
         self.analysis_tab_user_selected = false;
         self.analysis_tab = AnalysisTab::Map;
@@ -315,6 +352,27 @@ impl LoadedViewer {
         self.update_step_dock();
     }
 
+    pub(super) fn request_studio_step(
+        &mut self,
+        step: &str,
+        manifest: &Path,
+        sidecars: analysis_loader::SnapshotSidecars,
+    ) -> Result<(), String> {
+        if self.edit_enabled || self.pending_reload.is_some() {
+            return Err("Step switch unavailable during editing or reload".into());
+        }
+        let entry = self
+            .step_catalog
+            .steps
+            .iter()
+            .find(|e| (e.dir_name == step || e.step == step) && e.manifest_path == manifest)
+            .ok_or("Step is outside the workspace catalog")?;
+        self.reload_snapshot_from(
+            manifest,
+            ReloadCompletion::SwitchStep(entry.dir_name.clone(), Box::new(sidecars)),
+        )
+    }
+
     fn switch_to_step(&mut self, entry: &WorkspaceStepEntry) {
         if self.edit_enabled
             || self.pending_reload.is_some()
@@ -327,7 +385,7 @@ impl LoadedViewer {
         }
         if let Err(err) = self.reload_snapshot_from(
             &entry.manifest_path,
-            ReloadCompletion::SwitchStep(entry.dir_name.clone()),
+            ReloadCompletion::SwitchStep(entry.dir_name.clone(), Default::default()),
         ) {
             self.step_catalog.error = Some(err);
         }

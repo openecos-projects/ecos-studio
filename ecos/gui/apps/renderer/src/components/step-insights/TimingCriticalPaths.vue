@@ -17,7 +17,16 @@
       <h4>
         {{ group.title }} · {{ group.paths.length }} {{ t('timingCriticalPathsPaths') }}
       </h4>
-      <article v-for="path in group.paths" :key="path.id" class="timing-path-card">
+      <article
+        v-for="path in group.paths"
+        :key="path.id"
+        class="timing-path-card"
+        :class="{
+          'layout-match':
+            selection?.instanceName &&
+            path.stages.some((s) => stageInstance(s.pin) === selection?.instanceName),
+        }"
+      >
         <button
           v-if="focusPath"
           type="button"
@@ -84,7 +93,16 @@
                   <td>
                     {{ stage.pin || t('timingCriticalPathsStageN', { n: index + 1 }) }}
                   </td>
-                  <td>{{ stage.cell || '—' }}</td>
+                  <td>
+                    <LayoutInspectButton
+                      v-if="workspacePath && stageInstance(stage.pin)"
+                      :workspace-path="workspacePath"
+                      step="sta"
+                      kind="instance"
+                      :name="stageInstance(stage.pin)"
+                      >{{ stage.cell || stageInstance(stage.pin) }}</LayoutInspectButton
+                    ><template v-else>{{ stage.cell || '—' }}</template>
+                  </td>
                   <td>{{ formatDelay(stage.delayNs) }}</td>
                   <td>{{ formatDelay(stage.arrivalNs) }}</td>
                 </tr>
@@ -98,7 +116,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
+import { stageInstance, layoutSelectionKey } from '../layoutProbe'
+import { computed, inject } from 'vue'
 import { useAskAgent } from '@/composables/useAskAgent'
 import { useI18n } from '@/i18n'
 import type {
@@ -117,6 +137,7 @@ const props = defineProps<{
   holdCorner?: string | null
 }>()
 
+const selection = inject(layoutSelectionKey, undefined)
 const { t } = useI18n()
 
 const { askAgent } = useAskAgent()
@@ -345,5 +366,22 @@ function stageTitle(stage: StaPathStage, index: number): string {
   font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
+}
+</style>
+<style scoped>
+.layout-match {
+  outline: 2px solid var(--accent-color, #278db5);
+}
+</style>
+
+<style scoped>
+.timing-path-stages tbody tr {
+  position: relative;
+}
+.timing-path-stages tbody tr :deep(button::after) {
+  content: '';
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
 }
 </style>

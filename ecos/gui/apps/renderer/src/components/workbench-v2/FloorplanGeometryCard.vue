@@ -24,6 +24,7 @@ import { useWorkbenchI18n } from './workbenchV2I18n'
 import { stepToken } from './workspaceJourney'
 
 const props = defineProps<{
+  selectedInstance?: string | null
   workspacePath?: string
   workspaceHandle?: string
   baselineWorkspacePath?: string
@@ -631,7 +632,11 @@ const blueprint = computed(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="macro in macros" :key="macro.name">
+          <tr
+            v-for="macro in macros"
+            :key="macro.name"
+            :class="{ 'layout-match': selectedInstance === macro.name }"
+          >
             <th scope="row" class="font-mono-tech">{{ macro.name }}</th>
             <td>{{ format(macro.x) }} / {{ format(macro.y) }}</td>
             <td>{{ macro.orient ?? '—' }}</td>
@@ -779,5 +784,11 @@ const blueprint = computed(() => {
   background: var(--bg-secondary);
   color: var(--text-primary);
   font-size: 12px;
+}
+</style>
+
+<style scoped>
+.layout-match {
+  background: var(--p-highlight-background, #23709444);
 }
 </style>

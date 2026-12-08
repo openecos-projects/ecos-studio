@@ -62,9 +62,13 @@ export function useChipViewerBridge(
       matching[matching.length - 1]
     )
   })
-  const selection = computed(() =>
-    state.value?.open ? selections.get(sessionKey(state.value)) : undefined,
-  )
+  const selection = computed(() => {
+    if (toValue(displayedStep) === undefined) {
+      const recent = [...selections.values()]
+      return recent[recent.length - 1]
+    }
+    return state.value?.open ? selections.get(sessionKey(state.value)) : undefined
+  })
 
   onMounted(() => {
     watch(
@@ -98,7 +102,10 @@ export function useChipViewerBridge(
           if (!active || event.workspacePath !== canonicalPath) return
           const key = sessionKey(event)
           receivedSelections.add(key)
-          if (states.get(key)?.open) selections.set(key, event)
+          if (states.get(key)?.open) {
+            selections.delete(key)
+            selections.set(key, event)
+          }
         })
         hydration = api
           .isOpen?.({

@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import type {
   ChipViewerCompareLayoutRequest,
   ChipViewerFocusTargetRequest,
@@ -113,11 +114,31 @@ export class ChipViewerSessions {
     const edit = this.processes.find(workspacePath, 'edit', step)
     if (edit) await this.processes.waitForConnection(edit)
     const session = edit ?? (await this.ensureView(workspacePath, step))
-    if (kind === 'timing_path' || kind === 'drc' || kind === 'antenna')
+    if (
+      kind === 'timing_path' ||
+      kind === 'drc' ||
+      kind === 'antenna' ||
+      kind === 'lvs' ||
+      request.overlay
+    )
       await this.waitForAnalysis(session)
+    if (request.overlay && !session.capabilities?.includes('set_overlay') && !bbox)
+      throw new Error('This Chip Viewer version does not support map overlays.')
+    if (request.overlay && session.capabilities?.includes('set_overlay')) {
+      await session.server.sendCommand(
+        {
+          type: 'set_overlay',
+          kind: request.overlay,
+          name: request.overlayName,
+          enabled: true,
+        },
+        CONNECTION_TIMEOUT_MS,
+      )
+    }
     await session.server.sendCommand(
       {
         type: 'focus_target',
+        layer: request.layer,
         kind,
         id,
         name,
@@ -331,10 +352,30 @@ export class ChipViewerSessions {
         session.selection = undefined
         session.switchingStep = { step, previousEpoch: session.state.snapshotEpoch }
       }
-      await session.server.sendCommand(
-        { type: 'reload_snapshot', ...paths },
-        SNAPSHOT_TIMEOUT_MS,
-      )
+      const command: import('@ecos-studio/shared').ChipViewerCommand =
+        changedStep && session.capabilities?.includes('switch_step') && paths.manifest
+          ? {
+              type: 'switch_step',
+              step: basename(snapshot.result.workspaceStepDirectory),
+              manifest_path: paths.manifest,
+              sidecars: paths,
+            }
+          : { type: 'reload_snapshot', ...paths }
+      try {
+        await session.server.sendCommand(command, SNAPSHOT_TIMEOUT_MS)
+      } catch (error) {
+        // A run can publish a new step after the native catalog was discovered.
+        if (
+          command.type !== 'switch_step' ||
+          !(error instanceof Error) ||
+          !error.message.includes('outside the workspace catalog')
+        )
+          throw error
+        await session.server.sendCommand(
+          { type: 'reload_snapshot', ...paths },
+          SNAPSHOT_TIMEOUT_MS,
+        )
+      }
       this.pendingRefreshes.delete(session)
       session.sidecars.commit(paths)
       if (changedStep && session.state.open) {
@@ -342,6 +383,7 @@ export class ChipViewerSessions {
       }
       session.state.step = step
       session.result = snapshot.result
+      session.needsSnapshotResolution = false
     } catch (error) {
       if (fixedScope || session.state.snapshotUpdating) {
         await session.server
@@ -368,7 +410,7 @@ export class ChipViewerSessions {
     fixedScope = false,
   ): Promise<void> {
     const snapshot =
-      step !== session.state.step
+      step !== session.state.step || session.needsSnapshotResolution
         ? await this.options.resolveSnapshot(session.workspacePath, step, fixedScope)
         : undefined
     const target =

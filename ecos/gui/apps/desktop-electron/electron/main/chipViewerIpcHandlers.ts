@@ -88,6 +88,7 @@ function focusKind(value: unknown): ChipViewerFocusTargetKind {
     case 'bbox':
     case 'timing_path':
     case 'drc':
+    case 'lvs':
     case 'antenna':
     case 'net':
     case 'instance':
@@ -179,7 +180,13 @@ export function registerChipViewerCommands(
     const step = stepName(input.step)
     const kind = focusKind(input.kind)
     const bbox = boundingBox(input.bbox)
-    if (kind === 'bbox' && !bbox) invalid()
+    const overlay = optionalText(input.overlay) ?? undefined
+    if (
+      overlay &&
+      !['power', 'ir', 'congestion', 'density', 'rudy', 'egr'].includes(overlay)
+    )
+      invalid()
+    if (kind === 'bbox' && !bbox && !overlay) invalid()
     const id = optionalText(input.id)
     const name = optionalText(input.name)
     const highlightNet = optionalText(input.highlightNet)
@@ -191,6 +198,10 @@ export function registerChipViewerCommands(
       id,
       name,
       bbox,
+      ...(overlay
+        ? { overlay, overlayName: optionalText(input.overlayName) ?? undefined }
+        : {}),
+      ...(input.layer !== undefined ? { layer: optionalText(input.layer) } : {}),
       highlightNet,
       raiseWindow,
     })

@@ -29,7 +29,28 @@ function path(
   }
 }
 
+const focusTarget = vi.hoisted(() => vi.fn())
+vi.mock('@/platform/desktop', () => ({
+  getOptionalDesktopApi: () => ({ chipViewer: { focusTarget } }),
+}))
 describe('TimingCriticalPaths', () => {
+  it('locates the owning hierarchical instance of a timing pin', async () => {
+    const setup = path('slow', 'setup', -0.1)
+    setup.stages[0].pin = 'cpu/reg/Q'
+    const wrapper = mount(TimingCriticalPaths, {
+      props: { criticalPaths: { setup: [setup], hold: [] }, workspacePath: '/work/demo' },
+    })
+    await wrapper.get('tbody button').trigger('click')
+    expect(focusTarget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspacePath: '/work/demo',
+        step: 'sta',
+        kind: 'instance',
+        name: 'cpu/reg',
+      }),
+    )
+    wrapper.unmount()
+  })
   it('states the projection bound when the critical paths are a truncated head', () => {
     const criticalPaths: StaCriticalPathsModel = {
       setup: [

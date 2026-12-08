@@ -15,6 +15,7 @@ import RuleLayerMatrix from './RuleLayerMatrix.vue'
 import RunRangeDialog from './RunRangeDialog.vue'
 import ClockOverrideDialog from './ClockOverrideDialog.vue'
 import WorkspaceWorkbenchHeader from './WorkspaceWorkbenchHeader.vue'
+import LayoutSelectionBar from './LayoutSelectionBar.vue'
 import WorkspaceStatusBanners from './WorkspaceStatusBanners.vue'
 import JobFailureCard from './JobFailureCard.vue'
 import LayoutFloorplanHub from './LayoutFloorplanHub.vue'
@@ -33,6 +34,33 @@ const stubs = {
   },
 }
 const headerGlobal = { stubs: { ReplayControl: true } }
+
+it('dismisses one viewer selection and displays the next picked layout object', async () => {
+  const selection = {
+    workspacePath: '/workspace',
+    step: 'place',
+    mode: 'view' as const,
+    shapeId: 1,
+    layerId: 2,
+    layerName: 'M2',
+    masterName: 'BUF',
+    ownerType: 'InstanceBBox',
+    cellKind: 'Buffer',
+    instanceName: 'U1',
+    pinName: null,
+    netName: 'clk',
+    bbox: null,
+  }
+  const wrapper = mount(LayoutSelectionBar, { props: { selection } })
+  expect(wrapper.text()).toContain('U1')
+  for (const metadata of ['BUF', 'Buffer', 'InstanceBBox', 'M2', 'clk'])
+    expect(wrapper.text()).toContain(metadata)
+  await wrapper.findAll('button')[1]!.trigger('click')
+  expect(wrapper.find('aside').exists()).toBe(false)
+  await wrapper.setProps({ selection: { ...selection, shapeId: 2, instanceName: 'U2' } })
+  expect(wrapper.text()).toContain('U2')
+  wrapper.unmount()
+})
 
 it('keeps recipes collapsed until requested and reopens them for another timing request', async () => {
   const wrapper = mount(PpaRecipeBar, {
@@ -723,6 +751,41 @@ it('shows run progress, tail, and controls in one line before a stale warning', 
     await stop!.trigger('click')
     expect(wrapper.emitted('logs')).toEqual([[]])
     expect(wrapper.emitted('stop')).toEqual([[]])
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-08T00:01:01Z'))
+      await wrapper.setProps({ journey: buildWorkspaceJourney([]) })
+      await wrapper.setProps({
+        journey: buildWorkspaceJourney([{ id: 'lvs', state: 'running' }]),
+        operation: {
+          operationId: 'checks',
+          kind: 'flow',
+          origin: 'cli',
+          state: 'running',
+          createdAt: Date.now() / 1000 - 61,
+          updatedAt: Date.now() / 1000,
+          currentStep: 'drc',
+          currentTool: 'ecc',
+          ongoingSteps: ['drc', 'lvs'],
+          liveProgress: { step: 'place', message: 'iteration 5', metrics: { hpwl: 42 } },
+          error: null,
+          result: null,
+          rerun: false,
+          step: '',
+          workspaceId: 'demo',
+        },
+      })
+      expect(wrapper.text()).toContain('drc, lvs')
+      expect(wrapper.text()).toContain('01:01')
+      expect(wrapper.text()).toContain('iteration 5 · HPWL 42')
+      vi.advanceTimersByTime(1000)
+      await nextTick()
+      expect(wrapper.text()).toContain('01:02')
+      await wrapper.setProps({ journey: buildWorkspaceJourney([]) })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
     await wrapper.setProps({ journey: buildWorkspaceJourney([]) })
     expect(wrapper.get('[role="status"]').text()).toBe('Rerun the remaining steps.')
     expect(wrapper.get('[role="status"]').attributes('title')).toBe('Outdated results')

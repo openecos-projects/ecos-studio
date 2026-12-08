@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::UiTheme;
 
-const CAPABILITIES: [&str; 9] = [
+const CAPABILITIES: [&str; 11] = [
+    "switch_step",
+    "set_overlay",
     "focus_target",
     "set_theme",
     "notify_snapshot_updating",
@@ -25,6 +27,12 @@ pub(crate) enum ViewerMode {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct Selection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell_kind: Option<String>,
     pub shape_id: Option<u64>,
     pub layer_id: Option<u16>,
     pub layer_name: Option<String>,
@@ -34,8 +42,12 @@ pub(crate) struct Selection {
     pub bbox: Option<[i32; 4]>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
     pub mode: ViewerMode,
     pub theme: UiTheme,
     pub dirty: bool,
@@ -94,6 +106,7 @@ pub(crate) enum FocusTargetKind {
     TimingPath,
     Drc,
     Antenna,
+    Lvs,
     Net,
     Instance,
 }
@@ -104,6 +117,8 @@ pub(crate) struct FocusTarget {
     pub id: Option<String>,
     pub name: Option<String>,
     pub bbox: Option<[i32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
     pub highlight_net: Option<String>,
     pub raise_window: Option<bool>,
 }
@@ -131,6 +146,18 @@ pub(crate) struct Command {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum StudioCommand {
     FocusTarget(FocusTarget),
+    SwitchStep {
+        step: String,
+        manifest_path: PathBuf,
+        #[serde(default)]
+        sidecars: SnapshotPaths,
+    },
+    SetOverlay {
+        kind: String,
+        #[serde(default)]
+        name: Option<String>,
+        enabled: bool,
+    },
     SetTheme {
         theme: UiTheme,
     },
@@ -170,6 +197,8 @@ mod tests {
         );
         assert_eq!(
             to_value(ViewerEvent::StateChanged(State {
+                step: None,
+                manifest_path: None,
                 mode: ViewerMode::Edit,
                 theme: UiTheme::Light,
                 dirty: true,
@@ -223,6 +252,7 @@ mod tests {
                     name: None,
                     bbox: Some([1, 2, 3, 4]),
                     highlight_net: None,
+                    layer: None,
                     raise_window: None,
                 }),
             ),
@@ -250,6 +280,22 @@ mod tests {
             (
                 json!({"type":"set_compare_manifest","manifest":null}),
                 StudioCommand::SetCompareManifest { manifest: None },
+            ),
+            (
+                json!({"type":"switch_step","step":"route","manifest_path":"manifest"}),
+                StudioCommand::SwitchStep {
+                    step: "route".into(),
+                    manifest_path: "manifest".into(),
+                    sidecars: SnapshotPaths::default(),
+                },
+            ),
+            (
+                json!({"type":"set_overlay","kind":"density","enabled":true}),
+                StudioCommand::SetOverlay {
+                    kind: "density".into(),
+                    name: None,
+                    enabled: true,
+                },
             ),
             (json!({"type":"raise_window"}), StudioCommand::RaiseWindow),
         ] {

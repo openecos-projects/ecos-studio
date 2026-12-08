@@ -1,3 +1,4 @@
+import { RunTelemetryTail } from './runTelemetry'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -140,6 +141,7 @@ interface WorkspaceSession {
 }
 
 interface TrackedOperation {
+  telemetry?: RunTelemetryTail
   operation: EccRuntimeOperation
   projectRoot: string
   registrationPending: boolean
@@ -1936,6 +1938,20 @@ export class EccCliRuntimeService {
     } catch {
       return
     }
+    const tail = (tracked.telemetry ??= new RunTelemetryTail(
+      tracked.session.directory,
+      tracked.operation.operationId,
+      (notice) =>
+        this.emit({
+          type: 'operation.progress',
+          method: tracked.operation.kind === 'step' ? 'flow.run_step' : 'flow.run',
+          operationId: tracked.operation.operationId,
+          workspaceDirectory: tracked.session.directory,
+          workspaceHandle: tracked.session.handle,
+          ...notice,
+        }),
+    ))
+    const telemetry = await tail.read().catch(() => undefined)
     if (
       refreshSequence !== tracked.refreshSequence ||
       isTerminal(tracked.operation.state)
@@ -1943,10 +1959,20 @@ export class EccCliRuntimeService {
       return
     }
     const current = manifest.runtime_processes?.[tracked.session.workspaceId]
-    const ongoing = flow.steps.find((step) => step.state === 'Ongoing')
+    const activeSteps = flow.steps.filter((step) => step.state === 'Ongoing')
+    const ongoingSteps = activeSteps.map((s) => s.name)
+    const ongoing = activeSteps[0]
+    const subflows = Object.fromEntries(
+      Array.from(telemetry?.stages ?? [], ([step, stages]) => [
+        step,
+        [...stages.values()],
+      ]),
+    )
     const currentStep = ongoing?.name ?? tracked.operation.currentStep
     const currentTool = ongoing?.tool ?? tracked.operation.currentTool
     const projectionChanged =
+      tracked.operation.liveProgress !== telemetry?.progress ||
+      JSON.stringify(subflows) !== JSON.stringify(tracked.operation.subflows ?? {}) ||
       currentStep !== tracked.operation.currentStep ||
       currentTool !== tracked.operation.currentTool ||
       !operationFlowMatches(tracked.operation.flow, flow)
@@ -1955,6 +1981,9 @@ export class EccCliRuntimeService {
         ...tracked.operation,
         currentStep,
         currentTool,
+        ongoingSteps,
+        liveProgress: telemetry?.progress,
+        subflows,
         flow,
         updatedAt: now(),
       }
@@ -1974,7 +2003,7 @@ export class EccCliRuntimeService {
       ...tracked.operation,
       error:
         terminal === 'failed'
-          ? { code: 'flow_failed', message: 'ECC flow failed.' }
+          ? (telemetry?.failure ?? { code: 'flow_failed', message: 'ECC flow failed.' })
           : null,
       flow,
       ...(flowBlock ? { flowBlock } : {}),
@@ -2190,7 +2219,13 @@ export class EccCliRuntimeService {
     if (type === 'operation.progress') {
       this.emit({
         ...base,
-        data: { state: tracked.operation.state },
+        data: {
+          state: tracked.operation.state,
+          ongoingSteps: tracked.operation.ongoingSteps,
+          liveProgress: tracked.operation.liveProgress,
+          subflows: tracked.operation.subflows,
+        },
+        message: tracked.operation.liveProgress?.message,
         phase: 'running',
         step: tracked.operation.currentStep,
         type,
@@ -2211,6 +2246,8 @@ export class EccCliRuntimeService {
       this.emit({
         ...base,
         code: tracked.operation.error?.code,
+        details: tracked.operation.error,
+        step: tracked.operation.error?.step,
         message: tracked.operation.error?.message ?? 'ECC flow was interrupted.',
         type,
         workspaceRevision: tracked.session.workspaceRevision,

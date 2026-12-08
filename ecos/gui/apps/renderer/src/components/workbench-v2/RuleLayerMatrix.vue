@@ -3,7 +3,11 @@ import { computed } from 'vue'
 import type { DrcLayerTypeMatrix } from '@/components/flow-insights/flowInsightsData'
 import { buildDrcRuleLayerMatrix } from './engineeringAnalysisModels'
 import { useWorkbenchI18n } from './workbenchV2I18n'
-const props = defineProps<{ model: DrcLayerTypeMatrix | null; canLocate: boolean }>()
+const props = defineProps<{
+  model: DrcLayerTypeMatrix | null
+  canLocate: boolean
+  selectedLayer?: string | null
+}>()
 const emit = defineEmits<{ locate: [rule: string, layer: string] }>()
 const matrix = computed(() => buildDrcRuleLayerMatrix(props.model))
 const { w } = useWorkbenchI18n()
@@ -33,6 +37,9 @@ const { w } = useWorkbenchI18n()
           <td v-for="(count, index) in row.cells" :key="matrix.columns[index]">
             <button
               class="wb-button heat"
+              :class="{
+                'layout-match': count && selectedLayer === matrix.columns[index],
+              }"
               :disabled="!count || !canLocate"
               :aria-label="`${row.rule} · ${matrix.columns[index]} · ${count}`"
               :style="{
@@ -50,6 +57,9 @@ const { w } = useWorkbenchI18n()
   </section>
 </template>
 <style scoped>
+.layout-match {
+  outline: 2px solid var(--accent-color, #278db5);
+}
 .heat {
   background: color-mix(in srgb, var(--error-color) var(--density), var(--bg-secondary));
   width: 100%;

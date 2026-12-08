@@ -38,6 +38,7 @@
           @compare="compareInProjectHub"
           @project-config="openProjectConfig()"
         />
+        <LayoutSelectionBar :selection="selection" />
         <WorkspaceStatusBanners
           :journey="journey"
           :operation="latest"
@@ -134,6 +135,7 @@
           />
           <Transition name="step-drawer-slide">
             <StepDetailDrawer
+              :workspace-path="workspacePath"
               v-if="selectedNode"
               :step="selectedNode"
               :previous="nodes[selectedIndex - 1]?.id"
@@ -173,6 +175,7 @@
         />
         <section v-else-if="tab === 'analysis'" class="workbench-body">
           <EngineeringAnalysisHub
+            :selection="selection"
             :tab="analysisTab"
             :workspace-path="workspacePath"
             :busy="busy || opening"
@@ -241,6 +244,7 @@
         </section>
         <section v-if="layoutMounted" v-show="tab === 'layout'" class="workbench-body">
           <LayoutFloorplanHub
+            :selection="selection"
             :key="workspaceSession.sessionId"
             :thumbnails="layouts"
             :macro="macroLayout"
@@ -400,6 +404,7 @@ import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layout
 import { workspaceResultFreshnessNotice } from '@/components/home/dashboardData'
 import { hasChipViewerEdits } from '@/components/step-config/useStagedStepConfigSave'
 import WorkspaceWorkbenchHeader from '@/components/workbench-v2/WorkspaceWorkbenchHeader.vue'
+import LayoutSelectionBar from '@/components/workbench-v2/LayoutSelectionBar.vue'
 import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
 import ClockOverrideDialog from '@/components/workbench-v2/ClockOverrideDialog.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
@@ -511,6 +516,8 @@ const { comparison, flowInsights, telemetry, recipeMetrics, specMetrics, gates }
   useWorkbenchOverview(overview)
 const { isRunning, runFlow, runAllFlow } = useFlowRunner()
 const viewer = useChipViewerBridge(workspacePath)
+const selection = viewer.selection
+
 const optimization = useOptimizationEpisodeStore()
 const {
   active,
@@ -821,6 +828,7 @@ const diagnosis = computed(() => {
   if (journey.value.state !== 'failed' && !journey.value.awaitingMacros) return undefined
   const failure = latest.value?.state === 'failed' ? latest.value : undefined
   const step =
+    failure?.error?.step ||
     failure?.flowBlock?.step ||
     failure?.currentStep ||
     failure?.step ||
@@ -830,6 +838,7 @@ const diagnosis = computed(() => {
     {
       step,
       code: failure?.error?.code,
+      hint: failure?.error?.hint,
       message:
         failure?.error?.message ??
         (journey.value.awaitingMacros ? w('awaiting_manual_macros') : undefined),

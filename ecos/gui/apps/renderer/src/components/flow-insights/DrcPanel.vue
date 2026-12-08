@@ -85,7 +85,11 @@
           <li
             v-for="type in model.types"
             :key="type.name"
-            :class="{ 'is-active': selectedTypeName === type.name }"
+            :class="{
+              'is-active': selectedTypeName === type.name,
+              'layout-match':
+                selectedLayer && type.values[layerIndexOf(selectedLayer)] > 0,
+            }"
             @click="toggleType(type.name)"
           >
             <strong class="drc-type-name" :title="type.name">{{
@@ -148,7 +152,17 @@
                   :key="layer"
                   :class="{ 'is-hot': type.values[layerIndexOf(layer)] > 0 }"
                 >
-                  {{ type.values[layerIndexOf(layer)] || '·' }}
+                  <button
+                    v-if="workspacePath && type.values[layerIndexOf(layer)]"
+                    type="button"
+                    @click="focusRule(type.name, layer)"
+                    :aria-label="`${type.name} · ${layer}`"
+                  >
+                    {{ type.values[layerIndexOf(layer)] }}
+                  </button>
+                  <template v-else>{{
+                    type.values[layerIndexOf(layer)] || '·'
+                  }}</template>
                 </td>
                 <td class="drc-row-total">{{ type.total || '·' }}</td>
               </tr>
@@ -182,6 +196,7 @@ import type { DrcLayerTypeMatrix, DrcRelatedMetrics } from './flowInsightsData'
 import { buildDrcRelatedMetrics } from './flowInsightsData'
 
 const props = defineProps<{
+  selectedLayer?: string | null
   inline?: boolean
   model: DrcLayerTypeMatrix | null
   workspacePath?: string
@@ -208,7 +223,7 @@ function diagnoseRule(rule: DrcLayerTypeMatrix['types'][number]) {
   })
 }
 
-async function focusRule(name: string): Promise<void> {
+async function focusRule(name: string, layer?: string): Promise<void> {
   const workspacePath = props.workspacePath
   if (!workspacePath) return
   const step = related.value.drcStepName ?? StepEnum.DRC
@@ -220,6 +235,7 @@ async function focusRule(name: string): Promise<void> {
       step: getStepMetadata(step)?.path ?? step,
       kind: 'drc',
       id: name,
+      ...(layer ? { layer } : {}),
       name,
       bbox: null,
     })
@@ -631,5 +647,11 @@ function humanize(value: string): string {
 
 .drc-total-row {
   background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+}
+</style>
+
+<style scoped>
+.layout-match {
+  outline: 2px solid var(--accent-color, #278db5);
 }
 </style>

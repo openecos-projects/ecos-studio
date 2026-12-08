@@ -1,3 +1,5 @@
+import { dirname, basename, join } from 'node:path'
+import { isWorkspaceStepDirectory } from '../workspaceStepDirectory'
 import type {
   ChipViewerIpcMode,
   ChipViewerOpenRequest,
@@ -21,10 +23,12 @@ export interface ViewerSession {
   state: ChipViewerStateEvent
   result: ChipViewerOpenResult
   compareManifest?: string
+  needsSnapshotResolution?: boolean
   selection?: ChipViewerSelectionEvent
   switchingStep?: { step: string; previousEpoch: number }
   desiredTheme: ChipViewerTheme
   sidecars: ViewerSidecars
+  capabilities?: string[]
   stateListeners: Set<() => void>
 }
 
@@ -54,6 +58,10 @@ export class ChipViewerProcessRegistry {
   private disposed = false
 
   constructor(private readonly options: ViewerProcessOptions) {}
+
+  get currentTheme() {
+    return this.theme
+  }
 
   async start(
     request: ChipViewerOpenRequest,
@@ -95,6 +103,7 @@ export class ChipViewerProcessRegistry {
           server.close()
           return
         }
+        session.capabilities = hello.capabilities
         session.status = 'connected'
         state.open = true
         state.theme = hello.theme
@@ -111,6 +120,42 @@ export class ChipViewerProcessRegistry {
       },
       onStateChanged: (event) => {
         if (!state.open || event.mode !== mode) return
+        const reportedStep = event.step ?? state.step
+        if (
+          mode === 'view' &&
+          !session.switchingStep &&
+          isWorkspaceStepDirectory(reportedStep)
+        ) {
+          const manifest = event.manifest_path
+          const directory = manifest ? dirname(dirname(dirname(manifest))) : undefined
+          const validPath =
+            directory &&
+            isWorkspaceStepDirectory(basename(directory)) &&
+            manifest ===
+              join(
+                workspacePath,
+                basename(directory),
+                'output',
+                'geometry',
+                'geometry.manifest',
+              )
+          if (
+            (!manifest || validPath) &&
+            (eccFlowStepKey(state.step) !== eccFlowStepKey(reportedStep) ||
+              (manifest && manifest !== session.result.geometryManifestPath))
+          ) {
+            this.publishClosed(state)
+            state.step = reportedStep
+            session.needsSnapshotResolution = !manifest
+            if (manifest && directory)
+              session.result = {
+                ...session.result,
+                geometryManifestPath: manifest,
+                workspaceStepDirectory: directory,
+              }
+            session.selection = undefined
+          }
+        }
         Object.assign(state, {
           theme: event.theme,
           dirty: event.dirty,
@@ -137,6 +182,9 @@ export class ChipViewerProcessRegistry {
           instanceName: event.instance_name,
           netName: event.net_name,
           pinName: event.pin_name,
+          ownerType: event.owner_type,
+          masterName: event.master_name,
+          cellKind: event.cell_kind,
         }
         this.publishSelection(session)
       },

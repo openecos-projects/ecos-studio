@@ -621,8 +621,28 @@
                   <tbody>
                     <tr v-for="row in data.lvsInsights.violations" :key="row.id">
                       <th :title="row.type">{{ row.type }}</th>
-                      <td :title="row.net">{{ row.net }}</td>
-                      <td :title="row.instance">{{ row.instance }}</td>
+                      <td :title="row.net">
+                        <LayoutInspectButton
+                          v-if="currentProject?.path && row.net && row.net !== '—'"
+                          :workspace-path="currentProject.path"
+                          :step="data.step"
+                          kind="lvs"
+                          :name="row.net"
+                          >{{ row.net }}</LayoutInspectButton
+                        ><template v-else>{{ row.net }}</template>
+                      </td>
+                      <td :title="row.instance">
+                        <LayoutInspectButton
+                          v-if="
+                            currentProject?.path && row.instance && row.instance !== '—'
+                          "
+                          :workspace-path="currentProject.path"
+                          :step="data.step"
+                          kind="lvs"
+                          :name="row.instance"
+                          >{{ row.instance }}</LayoutInspectButton
+                        ><template v-else>{{ row.instance }}</template>
+                      </td>
                       <td :title="row.terminals">{{ row.terminals }}</td>
                       <td :title="row.components">{{ row.components }}</td>
                     </tr>
@@ -1041,6 +1061,7 @@
 
   <TimingAnalysisDialog
     :workspace-path="currentProject?.path"
+    :focus-path="currentProject?.path ? focusTimingPath : undefined"
     :visible="showTimingAnalysis"
     :header="timingDialogTitle"
     :overview="data?.timingAnalysis?.overview ?? null"
@@ -1109,6 +1130,9 @@
 </template>
 
 <script setup lang="ts">
+import { timingTargetId } from './layoutProbe'
+import { chipViewerActions } from '@/composables/useChipViewerBridge'
+import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'
@@ -1163,6 +1187,21 @@ const { openReport, reportDialog } = useStepReportDialog(
   currentStep,
   computed(() => data.value?.step),
 )
+async function focusTimingPath(
+  path: import('./flow-insights/flowInsightsData').StaCriticalPath,
+) {
+  if (!currentProject.value?.path) return
+  try {
+    await chipViewerActions.focusTarget({
+      workspacePath: currentProject.value.path,
+      step: data.value?.step || currentStep.value,
+      kind: 'timing_path',
+      id: timingTargetId(path),
+    })
+  } catch {
+    showLayoutCompareError()
+  }
+}
 const { currentProject, showToast } = useWorkspace()
 const { t } = useI18n()
 function showLayoutCompareError(): void {

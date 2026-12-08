@@ -1997,12 +1997,14 @@ describe('ECC CLI live flow projection', () => {
         runtime: '',
         'peak memory (mb)': 120,
       },
+      { name: 'drc', state: 'Ongoing', tool: 'ecc' },
     ])
 
     await (service as any).inspectTrackedProcess(tracked)
     expect(service.operationProjection().operations).toEqual([
       expect.objectContaining({
         currentStep: 'place',
+        ongoingSteps: ['place', 'drc'],
         flow: {
           steps: [
             expect.objectContaining({ name: 'Synthesis', state: 'Success' }),
@@ -2011,6 +2013,7 @@ describe('ECC CLI live flow projection', () => {
               peakMemory: 120,
               state: 'Ongoing',
             }),
+            expect.objectContaining({ name: 'drc', state: 'Ongoing' }),
           ],
         },
       }),

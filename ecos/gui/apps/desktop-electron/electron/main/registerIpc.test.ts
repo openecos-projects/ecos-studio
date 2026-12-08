@@ -1,5 +1,13 @@
 import { EventEmitter } from 'node:events'
-import { access, lstat, mkdtemp, writeFile, rm, symlink } from 'node:fs/promises'
+import {
+  access,
+  realpath,
+  lstat,
+  mkdtemp,
+  writeFile,
+  rm,
+  symlink,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -3622,6 +3630,14 @@ describe('registerIpc', () => {
       ).resolves.toMatchObject({ ok: false })
     }
     expect(api.focusTarget).toHaveBeenCalledTimes(1)
+    for (const request of [
+      { ...focus, kind: 'lvs', name: 'clk' },
+      { ...focus, kind: 'drc', layer: 'M1' },
+      { ...focus, kind: 'bbox', overlay: 'density', overlayName: 'place_density' },
+    ]) {
+      await invoke(desktopApiIpcChannels.chipViewerFocusTarget, request)
+      expect(api.focusTarget).toHaveBeenLastCalledWith(expect.objectContaining(request))
+    }
     await expect(
       invoke(desktopApiIpcChannels.chipViewerSetTheme, { theme: 'blue' }),
     ).resolves.toMatchObject({ ok: false })
@@ -5827,6 +5843,43 @@ describe('registerIpc', () => {
     )
 
     expect(sender.send).not.toHaveBeenCalled()
+  })
+
+  it('protects PTY range runs before shell creation and refreshes on exit', async () => {
+    const { services, handlers } = registerHandlers()
+    const cwd = await realpath(tmpdir())
+    services.getAuthorizedWorkspaceRoot.mockReturnValue(cwd)
+    const sender = Object.assign(new EventEmitter(), { id: 1, send: vi.fn() })
+    const create = () =>
+      handlers.get(desktopApiIpcChannels.shellCreateSession)!(
+        { sender },
+        { cwd, cols: 80, rows: 24, workspaceRun: true },
+      )
+    services.chipViewerService.isLayoutEditActive.mockReturnValueOnce(true)
+    await expect(create()).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'CHIP_VIEWER_EDIT_ACTIVE' },
+    })
+    expect(services.shellService.createSession).not.toHaveBeenCalled()
+    const finish = vi.fn(async () => {})
+    services.chipViewerService.beginWorkspaceRun.mockImplementationOnce(
+      async (_, guard) => {
+        guard()
+        return finish
+      },
+    )
+    services.shellService.createSession.mockResolvedValue({
+      sessionId: 'range',
+      pid: 22,
+      shell: 'sh',
+    })
+    await create()
+    expect(finish).not.toHaveBeenCalled()
+    services.shellService.createSession.mock.calls[0][1]({
+      exitCode: 1,
+      sessionId: 'range',
+    })
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledTimes(1))
   })
 
   it('kills shell sessions when the renderer is destroyed or closes them explicitly', async () => {

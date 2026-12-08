@@ -972,6 +972,7 @@ describe('ChipViewerService', () => {
         })
         frame({
           ...viewerHello(env.ECOS_CHIP_VIEWER_IPC_TOKEN!),
+          capabilities: ['switch_step', 'set_overlay'],
           theme: args[args.indexOf('--theme') + 1],
         })
         return child
@@ -1027,7 +1028,7 @@ describe('ChipViewerService', () => {
       })
       expect(commands.map((command) => command.type)).toEqual([
         'raise_window',
-        'reload_snapshot',
+        'switch_step',
         'raise_window',
       ])
       expect(spawnProcess).toHaveBeenCalledTimes(1)
@@ -1042,7 +1043,24 @@ describe('ChipViewerService', () => {
         compare_active: false,
         snapshot_epoch: 2,
       }
-      send(state)
+      const otherManifest = join(
+        PROJECT_ROOT,
+        '03_drc_ecc',
+        'output',
+        'geometry',
+        'geometry.manifest',
+      )
+      send({ ...state, step: 'drc' })
+      send({ ...state, manifest_path: otherManifest })
+      await vi.waitFor(async () =>
+        expect(await service.isOpen({ ...request, step: 'drc' })).toMatchObject({
+          open: true,
+        }),
+      )
+      expect(await service.isOpen({ ...request, step: 'Route' })).toMatchObject({
+        open: false,
+      })
+      send({ ...state, step: 'Route', manifest_path: nextManifest })
       send({
         type: 'selection_changed',
         shape_id: 1,
@@ -1050,12 +1068,20 @@ describe('ChipViewerService', () => {
         layer_name: null,
         instance_name: null,
         net_name: 'clk',
+        owner_type: 'NetWireSegment',
+        master_name: null,
+        cell_kind: null,
         pin_name: null,
         bbox: null,
       })
       await vi.waitFor(() =>
         expect(selections).toHaveBeenCalledWith(
-          expect.objectContaining({ step: 'Route', mode: 'view', netName: 'clk' }),
+          expect.objectContaining({
+            step: 'Route',
+            mode: 'view',
+            netName: 'clk',
+            ownerType: 'NetWireSegment',
+          }),
         ),
       )
       await service.focusTarget({
@@ -1064,6 +1090,17 @@ describe('ChipViewerService', () => {
         kind: 'net',
         name: 'clk',
       })
+      await service.focusTarget({
+        workspacePath,
+        step: 'Route',
+        kind: 'bbox',
+        overlay: 'density',
+        bbox: [0, 0, 30, 40],
+      })
+      expect(commands.slice(-2)).toMatchObject([
+        { type: 'set_overlay', kind: 'density', enabled: true },
+        { type: 'focus_target', bbox: [0, 0, 30, 40] },
+      ])
       await service.notifySnapshotUpdating({ workspacePath, step: 'Route' })
       await service.reloadSnapshot({ workspacePath })
       await service.compareLayout({
@@ -1073,6 +1110,8 @@ describe('ChipViewerService', () => {
       })
       await service.setTheme('dark')
       expect(commands.map((command) => command.type).slice(3)).toEqual([
+        'focus_target',
+        'set_overlay',
         'focus_target',
         'notify_snapshot_updating',
         'reload_snapshot',
@@ -2003,6 +2042,7 @@ describe('ChipViewerService', () => {
       await expect(service.open(request)).rejects.toThrow(alreadyOpen)
       await opening
       const args = spawnProcess.mock.calls[0]![1]
+      expect(args[args.indexOf('--theme') + 1]).toBe('dark')
       const progressPath = args[args.indexOf('--replay-progress-file') + 1]!
       await expect(service.open(request)).rejects.toThrow(alreadyOpen)
       await expect(access(progressPath)).resolves.toBeUndefined()

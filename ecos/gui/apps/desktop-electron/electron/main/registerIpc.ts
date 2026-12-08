@@ -1063,6 +1063,7 @@ export function registerIpc(
       event,
     )
   })
+  const shellRunCompletions = new Map<string, () => void>()
   const shellSessions = new Map<
     string,
     {
@@ -1641,7 +1642,12 @@ export function registerIpc(
     if (typeof session.sender.off === 'function') {
       session.sender.off('destroyed', session.onDestroyed)
     }
-    await services.shellService.kill(sessionId)
+    try {
+      await services.shellService.kill(sessionId)
+    } finally {
+      shellRunCompletions.get(sessionId)?.()
+      shellRunCompletions.delete(sessionId)
+    }
   }
 
   const detachTrackedWorkspaceHandle = async (
@@ -3710,24 +3716,58 @@ export function registerIpc(
       void killShellSession(sessionId)
     }
 
-    const session = await services.shellService.createSession(
-      options as DesktopShellSessionOptions,
-      (payload) => {
-        if (isSenderDestroyed()) return
-        if (typeof sender.send !== 'function') return
+    const create = () =>
+      services.shellService.createSession(
+        options as DesktopShellSessionOptions,
+        (payload) => {
+          if ('exitCode' in payload) finishRun?.()
+          if (isSenderDestroyed()) return
+          if (typeof sender.send !== 'function') return
 
-        if ('data' in payload) {
-          sender.send(desktopApiEventChannels.shellData, payload)
-        } else {
-          shellSessions.delete(payload.sessionId)
-          if (typeof sender.off === 'function') {
-            sender.off('destroyed', onDestroyed)
+          if ('data' in payload) {
+            sender.send(desktopApiEventChannels.shellData, payload)
+          } else {
+            shellSessions.delete(payload.sessionId)
+            if (typeof sender.off === 'function') {
+              sender.off('destroyed', onDestroyed)
+            }
+            sender.send(desktopApiEventChannels.shellExit, payload)
           }
-          sender.send(desktopApiEventChannels.shellExit, payload)
+        },
+      )
+    const input = options as DesktopShellSessionOptions
+    let finishRun: (() => void) | undefined
+    let exited = false
+    const createProtected = async () => {
+      if (input.workspaceRun !== true || typeof input.cwd !== 'string')
+        throw new Error('Invalid workspace run')
+      const root = await realpath(input.cwd)
+      if (root !== services.getAuthorizedWorkspaceRoot(sender.id))
+        throw new Error('Workspace run requires the active workspace')
+      const done = new Promise<void>((resolve) => {
+        finishRun = () => {
+          exited = true
+          if (sessionId) shellRunCompletions.delete(sessionId)
+          resolve()
         }
-      },
-    )
+      })
+      return executeChipViewerProtectedRun(
+        services.chipViewerService,
+        {
+          workspacePath: root,
+          workspaceHandle: workspaceHandleForSender(sender, root) ?? root,
+        },
+        create,
+        () => done,
+      )
+    }
+    const session =
+      input.workspaceRun === undefined || input.workspaceRun === false
+        ? await create()
+        : await createProtected()
     sessionId = session.sessionId
+    if (exited) return session
+    if (finishRun) shellRunCompletions.set(sessionId, finishRun)
     shellSessions.set(session.sessionId, {
       sender,
       onDestroyed,

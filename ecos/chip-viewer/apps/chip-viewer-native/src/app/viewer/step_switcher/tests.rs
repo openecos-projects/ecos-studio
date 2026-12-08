@@ -179,7 +179,7 @@ fn step_handoff_preserves_matching_cameras_and_reselects_the_analysis_dock() {
     viewer.camera_ctrl_3d.target.yaw = 0.9;
     let orbit = viewer.camera_ctrl_3d.target;
     viewer.left_dock_tab = Some(LeftDockTab::Query);
-    viewer.replace_step(prepared, "13_drc_ecc");
+    viewer.replace_step(prepared, "13_drc_ecc", Default::default());
     let deadline = Instant::now() + Duration::from_secs(10);
     let ctx = egui::Context::default();
     while viewer.analysis_loader.is_some() {
@@ -204,6 +204,7 @@ fn step_handoff_preserves_matching_cameras_and_reselects_the_analysis_dock() {
     viewer.replace_step(
         PreparedViewer::from(ChipViewDb::open(&lec).unwrap()),
         "15_post_route_lec",
+        Default::default(),
     );
     while viewer.analysis_loader.is_some() {
         assert!(Instant::now() < deadline);
@@ -221,7 +222,7 @@ fn step_handoff_preserves_matching_cameras_and_reselects_the_analysis_dock() {
         prepared.stats.bbox = Some(Rect32 { hx, ..world });
         viewer.keep_camera_on_step_switch = keep;
         viewer.view3d_fitted = true;
-        viewer.replace_step(prepared, "11_filler_ecc");
+        viewer.replace_step(prepared, "11_filler_ecc", Default::default());
         assert!(!viewer.view3d_fitted);
         assert!(viewer.drc_overlay.is_none());
         assert_eq!(viewer.left_dock_tab, Some(LeftDockTab::Query));

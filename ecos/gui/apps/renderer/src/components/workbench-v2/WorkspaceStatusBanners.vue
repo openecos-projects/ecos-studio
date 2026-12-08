@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref, computed, watchEffect } from 'vue'
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import type { SpecActionKind } from '@/components/project-hub/specContract'
 import type { WorkbenchSpecScorecard } from './workbenchSpecScorecard'
@@ -7,7 +8,7 @@ import type { FailureAction, FailureDiagnosis } from './failureDiagnosis'
 import WorkspaceStoppedCard from './WorkspaceStoppedCard.vue'
 import JobFailureCard from './JobFailureCard.vue'
 import { useWorkbenchI18n } from './workbenchV2I18n'
-defineProps<{
+const props = defineProps<{
   journey: ReturnType<typeof buildWorkspaceJourney>
   operation?: EccRuntimeOperation
   tail: string
@@ -20,6 +21,30 @@ defineProps<{
   canSetBaseline?: boolean
   settingBaseline?: boolean
 }>()
+const now = ref(Date.now())
+const observedStart = ref(now.value)
+watchEffect((cleanup) => {
+  if (props.journey.state !== 'running') return
+  observedStart.value = Date.now()
+  now.value = Date.now()
+  const timer = setInterval(() => (now.value = Date.now()), 1000)
+  cleanup(() => clearInterval(timer))
+})
+const elapsed = computed(() => {
+  const timestamp =
+    props.operation?.state === 'running' ? props.operation.createdAt : observedStart.value
+  const start = timestamp < 1e12 ? timestamp * 1000 : timestamp
+  const s = Math.max(0, Math.floor((now.value - start) / 1000))
+  return [...(s >= 3600 ? [Math.floor(s / 3600)] : []), Math.floor(s / 60) % 60, s % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
+})
+const hint = computed(() => {
+  const progress = props.operation?.liveProgress
+  if (!progress) return props.tail.trimEnd().split('\n').pop()
+  const hpwl = progress.metrics.hpwl
+  return hpwl === undefined ? progress.message : `${progress.message} · HPWL ${hpwl}`
+})
 const emit = defineEmits<{
   logs: []
   stop: []
@@ -38,8 +63,13 @@ const { w, passedTargetsLabel } = useWorkbenchI18n()
   <article v-if="journey.state === 'running'" class="workbench-banner" role="status">
     <strong class="workbench-banner-text">
       {{ w('running') }}
-      {{ journey.current?.label || operation?.currentStep || operation?.step }} ·
-      {{ journey.completed }}/{{ journey.total }}
+      {{
+        operation?.ongoingSteps?.join(', ') ||
+        journey.current?.label ||
+        operation?.currentStep ||
+        operation?.step
+      }}
+      · {{ journey.completed }}/{{ journey.total }} {{ elapsed }}
     </strong>
     <progress
       v-if="journey.total"
@@ -47,8 +77,8 @@ const { w, passedTargetsLabel } = useWorkbenchI18n()
       :max="journey.total"
       :aria-label="w('running')"
     />
-    <span v-if="tail" class="workbench-banner-tail font-mono-tech wb-muted" :title="tail">
-      {{ tail.trimEnd().split('\n').pop() }}
+    <span v-if="hint" class="workbench-banner-tail font-mono-tech wb-muted" :title="hint">
+      {{ hint }}
     </span>
     <div class="workbench-banner-actions">
       <button class="wb-button" @click="emit('logs')">{{ w('logsShort') }}</button>

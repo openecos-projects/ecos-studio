@@ -96,6 +96,30 @@ impl ChipViewerApp {
         request_id: Option<String>,
     ) {
         let result = match action {
+            StudioCommand::SwitchStep {
+                step,
+                manifest_path,
+                sidecars,
+            } => match &mut self.state {
+                ViewerState::Loaded(v) => {
+                    match v.request_studio_step(&step, &manifest_path, sidecars.into()) {
+                        Ok(()) => {
+                            bridge.reload_request = request_id;
+                            return;
+                        }
+                        Err(error) => Err(error),
+                    }
+                }
+                _ => Err("No layout snapshot is ready".into()),
+            },
+            StudioCommand::SetOverlay {
+                kind,
+                name,
+                enabled,
+            } => match &mut self.state {
+                ViewerState::Loaded(v) => v.set_studio_overlay(&kind, name.as_deref(), enabled),
+                _ => Err("No layout snapshot is ready".into()),
+            },
             StudioCommand::SetTheme { theme } => {
                 self.ui_theme = theme;
                 apply_ecos_theme(ctx, theme);
@@ -211,6 +235,8 @@ impl ChipViewerApp {
             return;
         };
         let state = State {
+            step: viewer.step_catalog.current().map(|s| s.step.clone()),
+            manifest_path: Some(viewer.db.snapshot().manifest().path.clone()),
             mode: bridge.mode,
             theme: self.ui_theme,
             dirty: viewer.session_dirty || viewer.draft.is_some(),
@@ -226,7 +252,8 @@ impl ChipViewerApp {
             compare_active: viewer.layout_diff.active(),
             snapshot_epoch: viewer.snapshot_epoch,
         };
-        if bridge.last_state != Some(state) && bridge.client.send(ViewerEvent::StateChanged(state))
+        if bridge.last_state.as_ref() != Some(&state)
+            && bridge.client.send(ViewerEvent::StateChanged(state.clone()))
         {
             bridge.last_state = Some(state);
         }
@@ -271,6 +298,58 @@ pub(super) fn bbox_array(rect: Rect32) -> [i32; 4] {
 }
 
 impl LoadedViewer {
+    fn set_studio_overlay(
+        &mut self,
+        kind: &str,
+        name: Option<&str>,
+        enabled: bool,
+    ) -> Result<(), String> {
+        self.left_dock_tab = Some(LeftDockTab::Analysis);
+        self.analysis_tab = AnalysisTab::Map;
+        self.analysis_tab_user_selected = true;
+        if !enabled {
+            self.map_loading = None;
+            self.selected_map_item = None;
+            self.selected_map_bbox = None;
+            self.active_heatmap = None;
+            return Ok(());
+        }
+        let kind = kind.to_ascii_lowercase();
+        let found = self
+            .map_catalog
+            .as_ref()
+            .and_then(|c| {
+                if kind == "power" && name.is_none() {
+                    if let Some(item) = c.default_power_item() {
+                        return Some(item);
+                    }
+                }
+                c.categories.iter().find_map(|category| {
+                    let category_matches = category.id.to_ascii_lowercase().contains(&kind)
+                        || category.label.to_ascii_lowercase().contains(&kind);
+                    category
+                        .items
+                        .iter()
+                        .find(|i| {
+                            (category_matches || i.label.to_ascii_lowercase().contains(&kind))
+                                && name.is_none_or(|n| {
+                                    i.label.eq_ignore_ascii_case(n)
+                                        || i.source
+                                            .path()
+                                            .file_stem()
+                                            .and_then(|s| s.to_str())
+                                            .is_some_and(|s| s.eq_ignore_ascii_case(n))
+                                })
+                        })
+                        .map(|i| (i.clone(), category.layout_path.clone()))
+                })
+            })
+            .ok_or("Requested map is unavailable")?;
+        self.switch_to_2d_mode();
+        self.activate_map_item(&found.0, found.1.as_deref());
+        Ok(())
+    }
+
     fn studio_selection(&self) -> Selection {
         let Some(shape) = self.selected.and_then(|id| self.db.find_shape(id)) else {
             return Selection::default();
@@ -292,8 +371,23 @@ impl LoadedViewer {
                 .db
                 .owner_local_name(owner)
                 .and_then(OwnerLocalInfo::parse);
+            selection.owner_type =
+                OwnerType::from_raw(owner.owner_type).map(|kind| format!("{kind:?}"));
+            selection.master_name = local
+                .as_ref()
+                .and_then(|i| i.field("master"))
+                .map(str::to_owned);
             match OwnerType::from_raw(owner.owner_type) {
                 Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo | OwnerType::Obs) => {
+                    selection.cell_kind = Some(
+                        crate::cell_style::classify_db_instance(
+                            &self.db,
+                            owner,
+                            Some(&self.clock_drivers),
+                        )
+                        .label()
+                        .into(),
+                    );
                     selection.instance_name = name.map(str::to_owned);
                 }
                 Some(
@@ -352,6 +446,24 @@ impl LoadedViewer {
                         .or(endpoint.map(|end| end.net_name.as_str()))
                         .filter(|name| !name.is_empty())
                         .map(str::to_owned);
+                    if let Some(master) = endpoint
+                        .map(|end| end.master_name.as_str())
+                        .filter(|m| !m.is_empty())
+                    {
+                        selection.master_name = Some(master.to_owned());
+                        selection.cell_kind = Some(
+                            crate::cell_style::classify_master_and_name(
+                                self.db
+                                    .master_by_name(master)
+                                    .map(|m| m.master_type.as_str()),
+                                master,
+                                selection.instance_name.as_deref().unwrap_or(""),
+                                Some(&self.clock_drivers),
+                            )
+                            .label()
+                            .to_owned(),
+                        );
+                    }
                     selection.pin_name = pin.map(str::to_owned);
                 }
                 Some(_) | None => {}
@@ -360,10 +472,14 @@ impl LoadedViewer {
         selection
     }
 
-    fn reload_from_studio(&mut self, paths: SnapshotPaths, mode: ViewerMode) -> Result<(), String> {
+    fn reload_from_studio(
+        &mut self,
+        mut paths: SnapshotPaths,
+        mode: ViewerMode,
+    ) -> Result<(), String> {
         // Accepted edit and session publishes advance the active database.
         let current = &self.db.snapshot().manifest().path;
-        let manifest = match (mode, paths.manifest) {
+        let manifest = match (mode, paths.manifest.take()) {
             (ViewerMode::Edit, Some(requested)) => {
                 if requested != *current
                     && !fs::canonicalize(&requested)
@@ -385,18 +501,21 @@ impl LoadedViewer {
         {
             return Err("A snapshot reload or layout edit is already in progress".into());
         }
-        self.reload_snapshot_from(
-            &manifest,
-            ReloadCompletion::Refresh(Box::new(SnapshotSidecars {
-                drc_data: paths.drc_data,
-                drc_stats: paths.drc_statis,
-                antenna_data: paths.antenna_data,
-                antenna_stats: paths.antenna_statis,
-                lvs_data: paths.lvs_data,
-                sta_feature_dir: paths.sta_feature_dir,
-                map_root: paths.map_root,
-            })),
-        )
+        self.reload_snapshot_from(&manifest, ReloadCompletion::Refresh(Box::new(paths.into())))
+    }
+}
+
+impl From<SnapshotPaths> for SnapshotSidecars {
+    fn from(paths: SnapshotPaths) -> Self {
+        Self {
+            drc_data: paths.drc_data,
+            drc_stats: paths.drc_statis,
+            antenna_data: paths.antenna_data,
+            antenna_stats: paths.antenna_statis,
+            lvs_data: paths.lvs_data,
+            sta_feature_dir: paths.sta_feature_dir,
+            map_root: paths.map_root,
+        }
     }
 }
 

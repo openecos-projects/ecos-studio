@@ -178,7 +178,12 @@ export function useWorkbenchRuns(path: Readonly<Ref<string | undefined>>) {
     try {
       const command = buildCliRunCommand(directory, selector)
       const shell = getDesktopApi().shell
-      const session = await shell.createSession({ cols: 100, rows: 24, cwd: directory })
+      const session = await shell.createSession({
+        cols: 100,
+        rows: 24,
+        cwd: directory,
+        workspaceRun: true,
+      })
       if (
         !stillCurrent() ||
         !/(?:^|[/\\])(?:bash|zsh|sh|dash|ksh)$/.test(session.shell)
