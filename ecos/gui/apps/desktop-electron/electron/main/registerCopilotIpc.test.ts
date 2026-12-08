@@ -12,6 +12,11 @@ function setup() {
     Parameters<Parameters<typeof registerCopilotIpc>[0]>[1]
   >()
   const service = {
+    applyWorkspaceRtlPatch: vi.fn(),
+    runWorkspaceFastcheck: vi.fn(),
+    applyRtlProposal: vi.fn(),
+    applyMacroProposal: vi.fn(),
+    runFastcheck: vi.fn(),
     getStatus: vi.fn(),
     saveConfig: vi.fn(),
     clearApiKey: vi.fn(),

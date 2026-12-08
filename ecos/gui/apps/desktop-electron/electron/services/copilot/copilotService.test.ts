@@ -105,6 +105,85 @@ function setup() {
 }
 
 describe('Copilot main service', () => {
+  it('binds RTL and macro confirms to the window and original revision and only records summaries', async () => {
+    const { service, options, first, second } = setup()
+    await service.saveConfig({
+      mode: 'byok',
+      policy: 'workspace-write',
+      baseUrl: 'http://localhost:1234',
+    })
+    const result = {
+      ok: false as const,
+      code: 'FILE_CONTENT_CHANGED' as const,
+      currentSha256: 'b'.repeat(64),
+      message: 'Source file changed on disk since diff was generated.',
+    }
+    options.applyRtlPatch = vi.fn().mockResolvedValue(result)
+    options.importMacro = vi.fn().mockResolvedValue(undefined)
+    vi.mocked(options.byok.run).mockImplementation(async (turn) => {
+      turn.emit({
+        type: 'rtl.proposal',
+        proposal: {
+          id: 'r',
+          projectRoot: '/project',
+          path: 'top.v',
+          baseSha256: 'a'.repeat(64),
+          nextSha256: 'c'.repeat(64),
+          proposedContent: 'long HDL blob',
+          unifiedDiff: 'diff',
+          addedLines: 1,
+          removedLines: 0,
+          summary: 'top.v edit',
+          fastcheck: null,
+          status: 'pending',
+        },
+      })
+      const macro = {
+        id: 'm',
+        workspaceId: 'ws',
+        expectedRevision: 6,
+        dbuPerMicron: 1000,
+        placements: [],
+        beforePlacements: [],
+        dieArea: { lx: 0, ly: 0, hx: 1, hy: 1 },
+        coreArea: null,
+        validation: { blockingCount: 0, warningCount: 0, passed: true, issues: [] },
+        summary: 'move',
+        status: 'pending' as const,
+        tclContent: 'tcl',
+      }
+      turn.emit({ type: 'macro.proposal', proposal: macro })
+      turn.emit({
+        type: 'macro.proposal',
+        proposal: {
+          ...macro,
+          id: 'blocked',
+          validation: { ...macro.validation, blockingCount: 1, passed: false },
+        },
+      })
+    })
+    service.sendMessage(first.caller, { prompt: 'preview' })
+    await vi.waitFor(() => expect(first.events.at(-1)?.type).toBe('turn.completed'))
+    await expect(service.applyRtlProposal(second.caller, 'r')).rejects.toThrow(
+      /Proposal unavailable/,
+    )
+    expect(await service.applyRtlProposal(first.caller, 'r')).toEqual(result)
+    await expect(service.applyRtlProposal(first.caller, 'r')).rejects.toThrow(
+      /Proposal unavailable/,
+    )
+    await expect(service.applyMacroProposal(first.caller, 'blocked')).rejects.toThrow(
+      /cannot be applied/,
+    )
+    await service.applyMacroProposal(first.caller, 'm')
+    expect(options.importMacro).toHaveBeenCalledExactlyOnceWith(
+      path,
+      expect.objectContaining({ expectedRevision: 6, tclContent: 'tcl' }),
+    )
+    const history = await service.getHistory(first.caller)
+    expect(history[0]?.proposalSummaries).toHaveLength(3)
+    expect(JSON.stringify(history)).not.toContain('long HDL blob')
+  })
+
   it('keeps API keys out of settings and status and resolves context per window', async () => {
     const { service, first, second, settings, secrets } = setup()
     const config = await service.saveConfig({

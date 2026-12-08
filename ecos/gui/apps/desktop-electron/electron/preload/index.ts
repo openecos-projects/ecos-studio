@@ -313,6 +313,10 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.workspaceResetLayoutEdits, request),
     readLayoutEditSummary: (request) =>
       invokeDesktop(desktopApiIpcChannels.workspaceReadLayoutEditSummary, request),
+    applyRtlPatch: (input) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceApplyRtlPatch, input),
+    runFastcheck: (input) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceRunFastcheck, input),
     isProjectDirectory: (path) =>
       invokeDesktop(desktopApiIpcChannels.workspaceIsProjectDirectory, path),
     openOrFocus: (path) =>
@@ -587,6 +591,10 @@ const desktopApi: DesktopApi = {
     },
   },
   copilot: {
+    runFastcheck: (id) => invokeDesktop(desktopApiIpcChannels.runFastcheck, id),
+    applyRtlProposal: (id) => invokeDesktop(desktopApiIpcChannels.applyRtlProposal, id),
+    applyMacroProposal: (id) =>
+      invokeDesktop(desktopApiIpcChannels.applyMacroProposal, id),
     getStatus: () => invokeDesktop(desktopApiIpcChannels.copilotGetStatus),
     saveConfig: (request) =>
       invokeDesktop(desktopApiIpcChannels.copilotSaveConfig, request),

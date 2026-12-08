@@ -1,3 +1,75 @@
+import type {
+  MacroProposalGeometry,
+  validateMacroPlacementsProposal,
+} from '../utils/macroValidation.ts'
+
+export type FastcheckEngine = 'slang' | 'verilator'
+export interface FastcheckDiagnostic {
+  engine: FastcheckEngine
+  severity: 'warning' | 'error' | 'note'
+  message: string
+  path?: string
+  line?: number
+  column?: number
+}
+export interface FastcheckEngineStatus {
+  engine: FastcheckEngine
+  available: boolean
+  passed: boolean
+}
+export interface FastcheckResult {
+  available: boolean
+  fallbackUsed: boolean
+  passed: boolean
+  engines: FastcheckEngineStatus[]
+  diagnostics: FastcheckDiagnostic[]
+}
+export interface CopilotRtlDiffProposal {
+  id: string
+  projectRoot: string
+  path: string
+  baseSha256: string
+  nextSha256: string
+  unifiedDiff: string
+  proposedContent: string
+  addedLines: number
+  removedLines: number
+  summary: string
+  fastcheck: FastcheckResult | null
+  status: 'pending' | 'applied' | 'conflict' | 'dismissed'
+  conflictMessage?: string
+}
+export interface CopilotMacroPlacementProposal extends Omit<
+  MacroProposalGeometry,
+  'mpcManifest'
+> {
+  step?: string
+  mpcManifestChecked?: boolean
+  dbuPerMicron: number
+  id: string
+  workspaceId: string
+  expectedRevision: number
+  summary: string
+  validation: ReturnType<typeof validateMacroPlacementsProposal>
+  tclContent: string
+  status: 'pending' | 'applied' | 'dismissed'
+}
+export interface WorkspaceRtlPatch {
+  projectRoot: string
+  relativePath: string
+  content: string
+  baseSha256: string
+}
+export interface WorkspaceFastcheckRequest {
+  projectRoot: string
+  overrides: { path: string; content: string }[]
+  files?: string[]
+  top?: string
+}
+export type ApplyRtlResult =
+  | { ok: true; nextSha256: string }
+  | { ok: false; code: 'FILE_CONTENT_CHANGED'; currentSha256: string; message: string }
+
 import type { DesktopEccMcpPolicy, DesktopEccMcpStatus } from './eccMcp.ts'
 import type {
   ChipViewerCaptureViewportRequest,
@@ -109,6 +181,8 @@ export type CopilotStreamPayload =
   | { type: 'tool.result'; id: string; ok: boolean; durationMs: number; result: unknown }
   | { type: 'visual.action'; action: CopilotVisualAction }
   | { type: 'visual.capture'; capture: CopilotVisualCapture }
+  | { type: 'rtl.proposal'; proposal: CopilotRtlDiffProposal }
+  | { type: 'macro.proposal'; proposal: CopilotMacroPlacementProposal }
   | { type: 'candidate.summary'; candidate: CopilotCandidateCard }
   | { type: 'turn.completed' }
   | { type: 'turn.aborted' }
@@ -351,6 +425,11 @@ export function sweepCandidateSucceeded(
 }
 
 export interface CopilotStoredTurn {
+  proposalSummaries?: {
+    id: string
+    type: 'rtl.proposal' | 'macro.proposal'
+    summary: string
+  }[]
   runId: string
   prompt: string
   text: string
@@ -365,6 +444,9 @@ export interface CopilotStoredTurn {
 }
 
 export interface DesktopCopilotApi {
+  applyRtlProposal(id: string): Promise<ApplyRtlResult>
+  applyMacroProposal(id: string): Promise<void>
+  runFastcheck(id: string): Promise<FastcheckResult>
   getStatus(): Promise<CopilotStatus>
   saveConfig(input: CopilotConfigSaveInput): Promise<CopilotPublicConfig>
   clearApiKey(): Promise<CopilotPublicConfig>

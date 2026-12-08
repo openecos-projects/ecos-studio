@@ -17,6 +17,7 @@ import {
   type CopilotViewer,
 } from './copilotVisualActions'
 
+import { rtlProposal, macroProposal, type MacroGeometry } from './copilotProposals'
 const ADOPT = 'ecc_candidate_adopt'
 const MAX_TOOL_ROUNDS = 8
 
@@ -89,6 +90,10 @@ export class ByokMcpCopilotAdapter {
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly connect: (turn: CopilotTurn) => McpClient = (turn) =>
       new CopilotMcpClient(turn),
+    private readonly geometry?: (
+      workspace: string,
+      step: string,
+    ) => Promise<MacroGeometry>,
   ) {}
 
   async run(turn: CopilotTurn, config: ByokConfig, apiKey: string | null): Promise<void> {
@@ -319,6 +324,13 @@ export class ByokMcpCopilotAdapter {
       turn.signal.throwIfAborted()
       const tool = tools.get(name)
       if (!tool) throw new Error('Unknown Copilot tool.')
+      if (
+        (name === 'ecc_file_patch' || name === 'ecc_macro_manage') &&
+        args.projectId !== undefined &&
+        args.projectId !== '.' &&
+        args.projectId !== turn.context.projectId
+      )
+        throw Error('Proposal requires the active project')
       const candidate = name === ADOPT ? candidateArgs(args) : null
       if (turn.workspaceStillActive && !(await turn.workspaceStillActive())) {
         throw new Error('The active workspace changed before the tool call.')
@@ -341,11 +353,82 @@ export class ByokMcpCopilotAdapter {
         type: 'tool.call',
         id,
         name,
-        args,
+        args:
+          name === 'ecc_file_patch'
+            ? { path: args.path }
+            : name === 'ecc_macro_manage'
+              ? { action: args.action, instance: args.instance }
+              : args,
         source: 'ecc-mcp',
       })
       turn.signal.throwIfAborted()
-      const result = await mcp.callTool(name, args)
+      let result: Record<string, unknown>
+      if (name === 'ecc_file_patch') {
+        if (turn.policy !== 'workspace-write')
+          throw Error('Workspace write access required')
+        const proposal = await rtlProposal(turn, args, async () => {
+          const result = await mcp.callTool(name, { ...args, dryRun: true })
+          const preview = resultData(result)
+          if (result.isError) {
+            throw new Error(
+              typeof preview.error === 'string'
+                ? preview.error
+                : 'ECC rejected the RTL dry run.',
+            )
+          }
+          return preview
+        })
+        turn.emit({ type: 'rtl.proposal', proposal })
+        const { path, baseSha256, addedLines, removedLines, fastcheck } = proposal
+        result = {
+          status: 'proposal_ready',
+          requiresConfirmation: true,
+          path,
+          baseSha256,
+          addedLines,
+          removedLines,
+          fastcheck,
+        }
+      } else if (name === 'ecc_macro_manage' && args.action !== 'show') {
+        if (
+          turn.policy !== 'workspace-write' ||
+          !['set', 'import', 'remove'].includes(String(args.action)) ||
+          !this.geometry
+        )
+          throw Error('Macro proposal unavailable')
+        const step =
+          turn.request.activeStep &&
+          ['prefloorplan', 'macroplacement'].includes(
+            turn.request.activeStep.toLowerCase().replace(/_/g, ''),
+          )
+            ? turn.request.activeStep
+            : 'pre_floorplan'
+        const proposal = await macroProposal(
+          turn,
+          args,
+          () => this.geometry!(turn.context.workspacePath, step),
+          async () => {
+            const show = await mcp.callTool(name, {
+              workspaceId: turn.context.workspaceId,
+              action: 'show',
+            })
+            if (show.isError) throw Error('Cannot read macro placements')
+            if (
+              Array.isArray(show.content) &&
+              typeof object(show.content[0]).text === 'string'
+            )
+              return JSON.parse(object(show.content[0]).text as string)
+            return show.structuredContent ?? show
+          },
+        )
+        turn.emit({ type: 'macro.proposal', proposal: { ...proposal, step } })
+        result = {
+          status: 'proposal_ready',
+          requiresConfirmation: true,
+          workspaceId: proposal.workspaceId,
+          validation: proposal.validation,
+        }
+      } else result = await mcp.callTool(name, args)
       isError = result.isError === true
       value = result
       if (!isError && candidate) {

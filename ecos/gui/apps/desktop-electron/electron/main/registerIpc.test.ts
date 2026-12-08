@@ -1,13 +1,5 @@
 import { EventEmitter } from 'node:events'
-import {
-  access,
-  realpath,
-  lstat,
-  mkdtemp,
-  writeFile,
-  rm,
-  symlink,
-} from 'node:fs/promises'
+import { realpath, lstat, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -122,6 +114,11 @@ function registerHandlers() {
   const services = {
     getAuthorizedWorkspaceRoot: vi.fn<(windowId: number) => string | undefined>(),
     copilotService: {
+      applyWorkspaceRtlPatch: vi.fn(),
+      runWorkspaceFastcheck: vi.fn(),
+      applyRtlProposal: vi.fn(),
+      applyMacroProposal: vi.fn(),
+      runFastcheck: vi.fn(),
       getStatus: vi.fn(),
       saveConfig: vi.fn(),
       clearApiKey: vi.fn(),
@@ -3531,8 +3528,6 @@ describe('registerIpc', () => {
       await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce())
     },
   )
-
-
 
   it('reads the Engineering Snapshot through the runtime service', async () => {
     const { handlers, services } = registerHandlers()

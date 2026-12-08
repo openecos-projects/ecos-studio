@@ -220,6 +220,9 @@ describe('preload desktop bridge contract', () => {
     const { copilot } = await loadDesktopBridge()
     const config = { mode: 'byok' } as const
     const message = { prompt: 'Inspect workspace' }
+    await copilot.applyRtlProposal('rtl')
+    await copilot.runFastcheck('rtl')
+    await copilot.applyMacroProposal('macro')
     await copilot.getStatus()
     await copilot.saveConfig(config)
     await copilot.clearApiKey()
@@ -227,7 +230,10 @@ describe('preload desktop bridge contract', () => {
     await copilot.abort('run')
     await copilot.getHistory('/workspace')
     await copilot.clearHistory()
-    expect(ipcRenderer.invoke.mock.calls.slice(-7)).toEqual([
+    expect(ipcRenderer.invoke.mock.calls.slice(-10)).toEqual([
+      [desktopApiIpcChannels.applyRtlProposal, 'rtl'],
+      [desktopApiIpcChannels.runFastcheck, 'rtl'],
+      [desktopApiIpcChannels.applyMacroProposal, 'macro'],
       [desktopApiIpcChannels.copilotGetStatus],
       [desktopApiIpcChannels.copilotSaveConfig, config],
       [desktopApiIpcChannels.copilotClearApiKey],

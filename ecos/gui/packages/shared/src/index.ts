@@ -702,3 +702,4 @@ export { buildEccMcpClientSnippet } from './utils/eccMcpConfig.ts'
 export type * from './contracts/chipViewerIpc.ts'
 
 export * from './contracts/copilot.ts'
+export * from './utils/macroValidation.ts'

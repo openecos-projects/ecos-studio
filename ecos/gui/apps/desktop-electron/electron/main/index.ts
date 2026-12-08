@@ -42,6 +42,7 @@ import { readPersistedEngineeringSnapshot } from '../services/eccCli/engineering
 import { readProjectManifest } from '../services/eccCli/persistedState'
 import { ByokMcpCopilotAdapter } from '../services/copilot/byokMcpCopilotAdapter'
 import { CopilotHistoryStore } from '../services/copilot/copilotHistoryStore'
+import { executeChipViewerProtectedRun } from '../services/chipViewer/chipViewerRunExecution'
 import { CopilotService } from '../services/copilot/copilotService'
 import { CopilotSecretStore } from '../services/copilot/copilotSecretStore'
 import { LocalCliCopilotAdapter } from '../services/copilot/localCliCopilotAdapter'
@@ -452,7 +453,33 @@ function getDesktopServices() {
     secrets: new CopilotSecretStore(app.getPath('userData')),
     history: new CopilotHistoryStore(app.getPath('userData')),
     local: new LocalCliCopilotAdapter(undefined, chipViewerService),
-    byok: new ByokMcpCopilotAdapter(chipViewerService),
+    byok: new ByokMcpCopilotAdapter(
+      chipViewerService,
+      undefined,
+      undefined,
+      (path, step) => chipViewerService.readMacroGeometry(path, step),
+    ),
+    applyRtlPatch: workspaceService.applyRtlPatch,
+    importMacro: async (path, p) => {
+      const session = await eccRuntimeService.openWorkspace({ directory: path })
+      const updated = await executeChipViewerProtectedRun(
+        chipViewerService,
+        { workspacePath: path, workspaceHandle: session.workspaceHandle, step: p.step },
+        () =>
+          eccRuntimeService.importMacroPlacements({
+            workspaceHandle: session.workspaceHandle,
+            commandId: p.id,
+            expectedWorkspaceRevision: p.expectedRevision,
+            tcl: p.tclContent,
+          }),
+      )
+      chipViewerService.onWorkspaceRevisionChanged?.({
+        projectPath: path,
+        workspaceHandle: session.workspaceHandle,
+        workspaceRevision: updated.workspaceRevision,
+        source: 'copilot.macro.apply',
+      })
+    },
     getEccStatus: () => eccMcpDiscoveryService.getStatus(),
     getAuthorizedWorkspacePath: () => workspaceService.getProjectRoot(),
     discoverProject: (path) => eccRuntimeService.discoverProject(path),
@@ -533,7 +560,8 @@ async function ensureDesktopBridgeReady(): Promise<void> {
 
   if (!ipcRegistered) {
     registerIpc(undefined, {
-      getAuthorizedWorkspaceRoot: (windowId) => projectScopeService?.getRegisteredProjectRoot(windowId),
+      getAuthorizedWorkspaceRoot: (windowId) =>
+        projectScopeService?.getRegisteredProjectRoot(windowId),
       appInfoService: desktopServices.appInfoService,
       environmentDoctorService: desktopServices.environmentDoctorService,
       backendWorkspaceService: desktopServices.backendWorkspaceService,
