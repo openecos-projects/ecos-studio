@@ -144,6 +144,10 @@ export interface DashboardQorInsights {
   status: 'available' | 'unavailable'
   score: number | null
   scalarStatus: QorScalarStatus
+  scoringEngine?: EccQorSnapshotExtension['scoringEngine']
+  interimScore?: number | null
+  interimStatus?: QorScalarStatus | null
+  calibrationPreset?: string | null
   scoreTone: DashboardTone
   dimensions: DashboardQorDimension[]
   diagnoses: DashboardQorDiagnosis[]
@@ -326,6 +330,10 @@ export function buildDashboardQorInsights(
   return {
     status: 'available',
     score: extension.score,
+    scoringEngine: extension.scoringEngine,
+    interimScore: extension.interimScore,
+    interimStatus: extension.interimStatus,
+    calibrationPreset: extension.calibrationPreset,
     scalarStatus: extension.scalarStatus,
     scoreTone: scoreTone(extension.scalarStatus),
     dimensions: Object.entries(extension.qphys).map(([key, dimension]) =>
@@ -418,15 +426,15 @@ function buildScoreNote(
   signoff: QorGateStatus,
 ): string {
   if (score === null) {
-    return 'Not rated: the QoR v3 score needs a complete analysis run'
+    return 'Not rated: the QoR score needs a complete analysis run'
   }
   if (scalarStatus === 'RED' || scalarStatus === 'FAIL') {
     // A RED score next to a passing signoff tag reads as a contradiction.
     return signoff === 'pass'
-      ? 'QoR v3 RED band, which does not gate signoff'
-      : 'QoR v3 RED band'
+      ? 'QoR RED band, which does not gate signoff'
+      : 'QoR RED band'
   }
-  return `QoR v3 ${scalarStatus} band`
+  return `QoR ${scalarStatus} band`
 }
 
 export function buildDashboardWorkspaceRows(

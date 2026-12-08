@@ -59,6 +59,70 @@ describe('parseQorReport', () => {
     expect(report?.qor_record.robustness.value).toBe(94.1)
   })
 
+  it.each(['qor-v3', 'qor-v4'])('accepts schema 3 with engine %s', (scoring_engine) => {
+    const report = { ...fullReport(), scoring_engine }
+    expect(parseQorReport(JSON.stringify(report))).toEqual(report)
+  })
+
+  it.each([
+    null,
+    { ...fullReport().scalar_summary, coverage: 0.45, band_provisional: true },
+  ])('preserves optional ECC progress and supplementary features', (interim_summary) => {
+    const report = {
+      ...fullReport(),
+      scoring_engine: 'qor-v4',
+      calibration_preset: 'default',
+      scalar_summary: {
+        ...fullReport().scalar_summary,
+        score: null,
+        status: 'NOT_RATED',
+        coverage: null,
+        band_provisional: false,
+      },
+      interim_summary,
+      supplementary_features: [
+        {
+          feature_id: 'timing.setup',
+          value: null,
+          unit: 'ns',
+          formula: '',
+          classification: 'observed',
+          semantic_class: 'timing',
+          state: 'UNKNOWN',
+          input_metric_ids: [],
+          input_source_artifacts: [],
+        },
+      ],
+    }
+    expect(parseQorReport(JSON.stringify(report))).toEqual(report)
+  })
+
+  it.each([
+    { schema_version: 4 },
+    { scoring_engine: 'qor-v2' },
+    { scoring_engine: 'qor-v5' },
+    { calibration_preset: '' },
+    { calibration_preset: null },
+    { interim_summary: {} },
+    { interim_summary: { ...fullReport().scalar_summary, score: 101 } },
+    { supplementary_features: {} },
+    { supplementary_features: [null] },
+    ...[
+      { score: -1 },
+      { coverage: -0.1 },
+      { coverage: 1.01 },
+      { band_provisional: 1 },
+    ].map((fields) => ({
+      scalar_summary: { ...fullReport().scalar_summary, ...fields },
+    })),
+  ])('rejects malformed report fields %j', (fields) => {
+    expect(
+      parseQorReport(
+        JSON.stringify({ ...fullReport(), scoring_engine: 'qor-v4', ...fields }),
+      ),
+    ).toBeNull()
+  })
+
   it('rejects broken JSON', () => {
     expect(parseQorReport('{')).toBeNull()
   })

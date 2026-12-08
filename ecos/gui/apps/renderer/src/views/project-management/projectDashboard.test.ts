@@ -185,7 +185,7 @@ describe('buildDashboardRecommendation', () => {
       score: '74.2',
       scoreTone: 'warn',
       signoff: 'pass',
-      scoreNote: 'QoR v3 YELLOW band',
+      scoreNote: 'QoR YELLOW band',
     })
   })
 
@@ -216,7 +216,7 @@ describe('buildDashboardRecommendation', () => {
     expect(
       buildDashboardRecommendation(trendSummaryWithScoresFixture(), 'ws_a', 'reason')
         ?.scoreNote,
-    ).toBe('QoR v3 RED band, which does not gate signoff')
+    ).toBe('QoR RED band, which does not gate signoff')
   })
 
   it('explains an unrated score instead of naming a threshold', () => {
@@ -233,11 +233,29 @@ describe('buildDashboardRecommendation', () => {
 })
 
 describe('buildDashboardQorInsights', () => {
+  it('keeps the ECC interim assessment separate from the official score', () => {
+    const summary = trendSummaryWithScoresFixture()
+    const fields = {
+      scoringEngine: 'qor-v4',
+      score: null,
+      scalarStatus: 'NOT_RATED',
+      interimScore: 84.5,
+      interimStatus: 'YELLOW',
+      calibrationPreset: 'default',
+    } as const
+    summary.workspaces[1]!.qorSnapshotExtension = { ...qorSnapshotExtension(), ...fields }
+    expect(buildDashboardQorInsights(summary, 'ws_b')).toMatchObject({
+      ...fields,
+      scoreTone: 'neutral',
+    })
+  })
+
   it('maps committed Qphys and diagnosis facts without recalculating them', () => {
     const summary = trendSummaryWithScoresFixture()
     summary.workspaces[1]!.qorSnapshotExtension = qorSnapshotExtension()
 
     expect(buildDashboardQorInsights(summary, 'ws_b')).toEqual({
+      scoringEngine: 'qor-v3',
       status: 'available',
       score: 74.2,
       scalarStatus: 'GREEN',

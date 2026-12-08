@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 from ecos_agent.ecc_contracts import ECCStepName
 from ecos_agent.optimization.metrics.contracts import (
@@ -11,6 +12,11 @@ from ecos_agent.optimization.metrics.contracts import (
     EvaluationMetricRole,
     TerminalEvaluationMetric,
 )
+from ecos_agent.optimization.metrics.qor_v4_inputs import (
+    dimension_scores,
+    rcx_coupling_fraction,
+)
+from ecos_agent.optimization.qor_quality import scalar_summary, timing_period_ns
 from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 
 _GUI_DIMENSION_WEIGHTS = {
@@ -238,7 +244,11 @@ def _gui_record_score(row: dict[str, object]) -> float | None:
     if fail_value is None:
         return None
     if metric_id in _GUI_TIMING_METRICS:
-        return 100.0 if value >= 0 else _gui_clamp(100 * (value - fail_value) / -fail_value)
+        return (
+            100.0
+            if value >= 0
+            else _gui_clamp(100 * (value - fail_value) / -fail_value)
+        )
     if direction == "target_range" and metric_id == "core_utilization":
         if 0.45 <= value <= 0.7:
             return 100.0
@@ -442,62 +452,23 @@ def build_qphys_metrics(
     while any of the seven feasibility gates lacks its operand (UNKNOWN
     outranks an unevaluated projection, never the reverse).
     """
-    from ecos_agent.optimization.qor_quality import (
-        area_quality,
-        congestion_severity,
-        interconnect_quality,
-        power_quality,
-        robustness_quality,
-        scalar_summary,
-        timing_period_ns,
-        timing_quality,
-    )
-
-    place = metrics_by_path.get(layout.qor_ref(ECCStepName.PLACEMENT), {})
-    route = metrics_by_path.get(layout.qor_ref(ECCStepName.ROUTING), {})
     sta = metrics_by_path.get(layout.qor_ref(ECCStepName.STA), {})
     harden = metrics_by_path.get(layout.qor_ref(ECCStepName.HARDEN), {})
-    hpwl = place.get("place_hpwl")
-    rwl = route.get("route_wirelength")
-    inflation_total = (
-        rwl / hpwl
-        if isinstance(hpwl, (int, float)) and hpwl > 0 and rwl is not None
-        else None
-    )
-    severity = congestion_severity(
-        place.get("place_rudy_utilization_max"),
-        place.get("place_congestion_egr_overflow_max"),
-        place.get("place_congestion_egr_overflow_total"),
-    )
     if tclk_ns is None:
         tclk_ns = timing_period_ns(frequency_max_mhz, None, None)
     setup_ws = timing_guardrail["sta_setup_wns"]
     hold_ws = timing_guardrail["sta_hold_wns"]
-    cts = layout.step_facts_block(ECCStepName.CTS, cts_feature)
-    max_buffer = cts.get("clock_path_max_buffer")
-    min_buffer = cts.get("clock_path_min_buffer")
-    imbalance = (
-        (max_buffer - min_buffer) / max_buffer
-        if isinstance(max_buffer, (int, float))
-        and max_buffer >= 1
-        and isinstance(min_buffer, (int, float))
-        else None
+    coupling_cap_frac = rcx_coupling_fraction(metrics_by_path, layout)
+    scores = dimension_scores(
+        metrics_by_path,
+        timing_guardrail,
+        corner_setup_ws_ns,
+        corner_hold_ws_ns,
+        cts_feature,
+        tclk_ns,
+        coupling_cap_frac,
+        layout,
     )
-    setup_spread = _corner_spread(corner_setup_ws_ns)
-    hold_spread = _corner_spread(corner_hold_ws_ns)
-    if setup_spread is None or tclk_ns is None:
-        dispersion = None
-    elif hold_spread is None:
-        dispersion = setup_spread / tclk_ns
-    else:
-        dispersion = max(setup_spread, hold_spread) / tclk_ns
-    scores = {
-        "timing": timing_quality(setup_ws, tclk_ns),
-        "interconnect": interconnect_quality(inflation_total, severity),
-        "area": area_quality(place.get("core_utilization")),
-        "power": power_quality(None, None),
-        "robustness": robustness_quality(imbalance, dispersion),
-    }
     failed_gates = (
         _gate_count_failed(
             metrics_by_path.get(layout.qor_ref(ECCStepName.DRC), {}), "drc_count"
@@ -536,6 +507,9 @@ def build_qphys_metrics(
         layout.qor_ref(ECCStepName.ROUTING),
         layout.qor_ref(ECCStepName.STA),
     )
+    robustness_sources = sources
+    if coupling_cap_frac is not None:
+        robustness_sources += (layout.qor_ref(ECCStepName.RCX),)
     records = []
     for dimension, score in scores.items():
         if score is None:
@@ -548,7 +522,7 @@ def build_qphys_metrics(
                 EvaluationMetricCategory.QOR,
                 EvaluationMetricRole.REPORT,
                 EvaluationMetricDirection.HIGHER_IS_BETTER,
-                sources,
+                robustness_sources if dimension == "robustness" else sources,
             )
         )
     if summary is not None:
@@ -560,7 +534,7 @@ def build_qphys_metrics(
                 EvaluationMetricCategory.QOR,
                 EvaluationMetricRole.REPORT,
                 EvaluationMetricDirection.HIGHER_IS_BETTER,
-                sources,
+                robustness_sources,
             )
         )
     return tuple(records)
@@ -569,12 +543,6 @@ def build_qphys_metrics(
 def _gate_count_failed(metrics: dict[str, float], metric_id: str) -> bool:
     value = metrics.get(metric_id)
     return value is not None and value > 0
-
-
-def _corner_spread(values: tuple[float, ...]) -> float | None:
-    if len(values) < 2:
-        return None
-    return max(values) - min(values)
 
 
 def _qphys_round(value: float) -> float:
@@ -704,7 +672,9 @@ def required_nonnegative_metric(metrics: dict[str, float], metric_id: str) -> fl
     try:
         value = metrics[metric_id]
     except KeyError as exc:
-        raise OptimizationObservationError("terminal evaluation metric is unavailable") from exc
+        raise OptimizationObservationError(
+            "terminal evaluation metric is unavailable"
+        ) from exc
     if value < 0:
         raise OptimizationObservationError("terminal evaluation metric is invalid")
     return value
@@ -756,7 +726,9 @@ def _worst_power_metric(
 ) -> TerminalEvaluationMetric:
     worst = max(
         rows,
-        key=lambda row: _required_payload_number(row["power"], (source_id,), nonnegative=True),
+        key=lambda row: _required_payload_number(
+            row["power"], (source_id,), nonnegative=True
+        ),
     )
     metric = _power_summary_metric(worst, source_id, metric_id)
     return metric.model_copy(update={"corner": worst["corner"]})
@@ -788,7 +760,11 @@ def _corner_metric(
             payload,
             path,
             nonnegative=metric_id
-            in {"sta_setup_violation_count", "sta_hold_violation_count", "sta_frequency"},
+            in {
+                "sta_setup_violation_count",
+                "sta_hold_violation_count",
+                "sta_frequency",
+            },
         ),
         unit,
         EvaluationMetricCategory.CORNER_ROBUSTNESS,

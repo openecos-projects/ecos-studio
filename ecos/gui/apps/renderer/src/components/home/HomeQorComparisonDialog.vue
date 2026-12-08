@@ -47,9 +47,8 @@
           <i class="ri-function-line" aria-hidden="true" />
         </header>
         <p class="qor-detail-method">
-          The total is the authoritative QoR v3 score emitted by the runtime. It combines
-          the five normalized dimensions below; the runtime status bands classify the
-          result.
+          The total is the authoritative QoR score emitted by the runtime. It combines the
+          five normalized dimensions below; the runtime status bands classify the result.
         </p>
         <dl class="qor-detail-dimension-list">
           <div v-for="dimension in detail.scoring.dimensions" :key="dimension.name">

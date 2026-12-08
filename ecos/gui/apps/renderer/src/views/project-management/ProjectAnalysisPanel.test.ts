@@ -185,7 +185,7 @@ describe('ProjectAnalysisPanel recommendation', () => {
 
     expect(wrapper.find('.dash-recommend-id').text()).toBe('ws_b')
     expect(wrapper.find('.dash-recommend-headline strong').text()).toContain('74.2')
-    expect(wrapper.find('.dash-recommend-note').text()).toBe('QoR v3 YELLOW band')
+    expect(wrapper.find('.dash-recommend-note').text()).toBe('QoR YELLOW band')
   })
 
   it('hides the reason line when it only restates the score', () => {

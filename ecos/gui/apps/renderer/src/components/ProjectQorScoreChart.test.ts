@@ -5,8 +5,20 @@ import ProjectQorScoreChart from './ProjectQorScoreChart.vue'
 import type { ProjectQorTrendPoint } from '@ecos-studio/shared'
 
 const TREND_POINTS: ProjectQorTrendPoint[] = [
-  { workspaceId: 'ws_a', label: 'ws_a', score: 58.4, status: 'Yellow' },
-  { workspaceId: 'ws_b', label: 'ws_b', score: 74.2, status: 'Green' },
+  {
+    workspaceId: 'ws_a',
+    label: 'ws_a',
+    score: 58.4,
+    status: 'Yellow',
+    scalarStatus: 'RED',
+  },
+  {
+    workspaceId: 'ws_b',
+    label: 'ws_b',
+    score: 74.2,
+    status: 'Green',
+    scalarStatus: 'GREEN',
+  },
   { workspaceId: 'ws_c', label: 'ws_c', score: null, status: 'Blocked' },
 ]
 
@@ -103,10 +115,10 @@ describe('ProjectQorScoreChart', () => {
     const wrapper = mountChart()
 
     expect(wrapper.findAll('.qor-lollipop')[0].attributes('aria-label')).toBe(
-      'ws_a: 58.4 (baseline, QoR v3 RED band)',
+      'ws_a: 58.4 (baseline, QoR RED band)',
     )
     expect(wrapper.findAll('.qor-lollipop')[1].attributes('aria-label')).toBe(
-      'ws_b: 74.2 (selected, QoR v3 ORANGE band)',
+      'ws_b: 74.2 (selected, QoR GREEN band)',
     )
   })
 
@@ -178,7 +190,7 @@ describe('ProjectQorScoreChart', () => {
 
     expect(wrapper.findAll('.qor-lollipop')).toHaveLength(50)
     expect(wrapper.findAll('.qor-lollipop')[7].attributes('aria-label')).toBe(
-      'ws_007: 57.0 (QoR v3 RED band)',
+      'ws_007: 57.0',
     )
   })
 

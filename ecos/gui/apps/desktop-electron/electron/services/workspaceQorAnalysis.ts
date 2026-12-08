@@ -141,7 +141,7 @@ function snapshotQorProjection(
 ): SnapshotQorProjection {
   const extension = snapshot?.qorSnapshotExtension ?? null
   if (!snapshot) return { assessment: null, qor: null, qorSnapshotExtension: extension }
-  // The qor-v3 Snapshot extension is the only score source; an unavailable or
+  // The qor-v3/qor-v4 Snapshot extension is the only score source; an unavailable or
   // missing extension leaves the workspace unrated rather than reusing old facts.
   const rated = extension?.status === 'available' ? extension : null
   const score: WorkspaceQorSummary['score'] = {

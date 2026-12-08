@@ -5,7 +5,7 @@ import type { BackendWorkspaceQorComparison } from '@/composables/useBackendWork
 import { useFlowInsights } from '@/composables/useFlowInsights'
 import { usePowerSummary } from '@/composables/usePowerSummary'
 import { useAntennaSummary, useLvsSummary } from '@/composables/useStepDetails'
-import { formatQorValue } from '@/components/home/qorComparisonData'
+import { formatQorScore, formatQorValue } from '@/components/home/qorComparisonData'
 import StaPanel from '@/components/flow-insights/StaPanel.vue'
 import DrcPanel from '@/components/flow-insights/DrcPanel.vue'
 import StepDetailsPanel from '@/components/flow-insights/StepDetailsPanel.vue'
@@ -174,8 +174,19 @@ function trendsCsv() {
       <div v-if="comparison" class="wb-row">
         <strong class="wb-pill"
           >{{ comparison.workspaceName }} · QoR
-          {{ formatQorValue(comparison.score) }}</strong
+          {{ comparison.score == null ? '—' : formatQorValue(comparison.score) }}</strong
         >
+        <span
+          v-if="
+            comparison.score == null &&
+            comparison.qorSnapshotExtension?.interimScore != null
+          "
+          class="wb-pill"
+        >
+          {{ label('Interim', '阶段进度') }} ·
+          {{ formatQorScore(comparison.qorSnapshotExtension.interimScore) }}
+          {{ label('(unverified)', '(未签核)') }}
+        </span>
         <span class="wb-pill"
           >{{ w('baseline') }} · {{ comparison.baselineWorkspaceName ?? '—' }} ·
           {{ formatQorValue(comparison.baselineScore) }}</span
