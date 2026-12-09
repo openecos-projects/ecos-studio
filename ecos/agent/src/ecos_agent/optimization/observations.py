@@ -54,6 +54,7 @@ from ecos_agent.optimization.metrics.extraction import (
     required_nonnegative_metric,
 )
 from ecos_agent.optimization.qor_quality import timing_period_ns
+from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 from ecos_agent.optimization.workspace_boundary import (
     _is_file,
     _is_nonempty_file,
@@ -72,35 +73,16 @@ from ecos_agent.optimization.parameter_config import (
 
 _METRIC_ID = re.compile(r"^[a-z][a-z0-9_]*$")
 _DESIGN_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
-_STAGE_DIRECTORIES = {
-    ECCStepName.SYNTHESIS: "Synthesis_yosys",
-    ECCStepName.PRE_FLOORPLAN: "preFloorplan_ecc",
-    ECCStepName.MACRO_PLACEMENT: "macroPlacement_dreamplace",
-    ECCStepName.POST_FLOORPLAN: "postFloorplan_ecc",
-    ECCStepName.PREPLACE: "preplace_sizer",
-    ECCStepName.PLACEMENT: "place_dreamplace",
-    ECCStepName.DIFF_SIZING: "diff_sizing_dreamplace",
-    ECCStepName.CTS: "CTS_ecc",
-    ECCStepName.LEGALIZATION: "legalization_dreamplace",
-    ECCStepName.TIMING_OPT: "timing_optimization_sizer",
-    ECCStepName.ROUTING: "route_ecc",
-    ECCStepName.DRC: "drc_ecc",
-    ECCStepName.LVS: "lvs_ecc",
-    ECCStepName.FILLER: "filler_ecc",
-    ECCStepName.RCX: "RCX_ecc",
-    ECCStepName.STA: "sta_ecc",
-    ECCStepName.HARDEN: "Harden_ecc",
-}
+#: Placement feature maps the placement stage records under ``feature/``.
 _PLACE_STATE_EVIDENCE_FILES = {
-    "overflow_map": "place_dreamplace/feature/egr_congestion_map/place_egr_union_overflow.csv",
-    "egr_or_rudy_map": "place_dreamplace/feature/RUDY_map/place_rudy_union.csv",
-    "cell_density_map": "place_dreamplace/feature/density_map/place_allcell_density.csv",
-    "net_density_map": "place_dreamplace/feature/density_map/place_allnet_density.csv",
-    "pin_density_map": "place_dreamplace/feature/density_map/place_allcell_pin_density.csv",
-    "macro_density_map": "place_dreamplace/feature/density_map/place_macro_density.csv",
+    "overflow_map": ("feature", "egr_congestion_map/place_egr_union_overflow.csv"),
+    "egr_or_rudy_map": ("feature", "RUDY_map/place_rudy_union.csv"),
+    "cell_density_map": ("feature", "density_map/place_allcell_density.csv"),
+    "net_density_map": ("feature", "density_map/place_allnet_density.csv"),
+    "pin_density_map": ("feature", "density_map/place_allcell_pin_density.csv"),
+    "macro_density_map": ("feature", "density_map/place_macro_density.csv"),
 }
 _TERMINAL_METRICS = ROUTABILITY_OBJECTIVE_ORDER
-_CTS_FEATURE_FILE = "CTS_ecc/feature/CTS.step.json"
 _AREA_EVIDENCE_STEPS = (ECCStepName.SYNTHESIS, ECCStepName.POST_FLOORPLAN)
 _TERMINAL_FLOW_STEPS = (
     ECCStepName.PLACEMENT,
@@ -115,36 +97,44 @@ _TERMINAL_FLOW_STEPS = (
     ECCStepName.STA,
     ECCStepName.HARDEN,
 )
-_TERMINAL_QOR_FILES = tuple(
-    f"{_STAGE_DIRECTORIES[stage]}/analysis/qor_metrics.json"
-    for stage in _TERMINAL_FLOW_STEPS
-)
-_ALL_TERMINAL_QOR_FILES = tuple(
-    f"{_STAGE_DIRECTORIES[stage]}/analysis/qor_metrics.json"
-    for stage in (*_AREA_EVIDENCE_STEPS, *_TERMINAL_FLOW_STEPS)
-)
-_REQUIRED_TERMINAL_QOR_FILES = tuple(
-    f"{_STAGE_DIRECTORIES[stage]}/analysis/qor_metrics.json"
-    for stage in (
-        *_AREA_EVIDENCE_STEPS,
-        ECCStepName.ROUTING,
-        ECCStepName.DRC,
-        ECCStepName.LVS,
-        ECCStepName.RCX,
-        ECCStepName.STA,
-        ECCStepName.HARDEN,
+
+
+def _terminal_qor_files(layout: StepDirectoryLayout) -> tuple[str, ...]:
+    return tuple(layout.qor_ref(stage) for stage in _TERMINAL_FLOW_STEPS)
+
+
+def _all_terminal_qor_files(layout: StepDirectoryLayout) -> tuple[str, ...]:
+    return tuple(
+        layout.qor_ref(stage) for stage in (*_AREA_EVIDENCE_STEPS, *_TERMINAL_FLOW_STEPS)
     )
-)
-_TERMINAL_FILES = (
-    "home/flow.json",
-    *_REQUIRED_TERMINAL_QOR_FILES,
-    "drc_ecc/checklist.json",
-    "lvs_ecc/checklist.json",
-    "RCX_ecc/checklist.json",
-    "sta_ecc/checklist.json",
-    "sta_ecc/feature/sta.step.json",
-    "Harden_ecc/checklist.json",
-)
+
+
+def _required_terminal_qor_files(layout: StepDirectoryLayout) -> tuple[str, ...]:
+    return tuple(
+        layout.qor_ref(stage)
+        for stage in (
+            *_AREA_EVIDENCE_STEPS,
+            ECCStepName.ROUTING,
+            ECCStepName.DRC,
+            ECCStepName.LVS,
+            ECCStepName.RCX,
+            ECCStepName.STA,
+            ECCStepName.HARDEN,
+        )
+    )
+
+
+def _terminal_files(layout: StepDirectoryLayout) -> tuple[str, ...]:
+    return (
+        "home/flow.json",
+        *_required_terminal_qor_files(layout),
+        layout.checklist_ref(ECCStepName.DRC),
+        layout.checklist_ref(ECCStepName.LVS),
+        layout.checklist_ref(ECCStepName.RCX),
+        layout.checklist_ref(ECCStepName.STA),
+        layout.feature_step_ref(ECCStepName.STA),
+        layout.checklist_ref(ECCStepName.HARDEN),
+    )
 
 
 def build_stage_observation(
@@ -156,16 +146,17 @@ def build_stage_observation(
     """Build one checkpoint from a successful canonical stage only."""
     root = _workspace_root(workspace_root)
     canonical_stage = _canonical_stage(stage)
+    layout = StepDirectoryLayout.at(root)
     flow = _read_json(root, "home/flow.json")
     _require_successful_stage(flow, canonical_stage)
     parameters_ref, _parameters = read_workspace_parameters(root)
-    metrics_path = f"{_STAGE_DIRECTORIES[canonical_stage]}/analysis/qor_metrics.json"
+    metrics_path = layout.qor_ref(canonical_stage)
     metrics_payload = _read_json(root, metrics_path)
     metrics = _qor_metrics(metrics_payload)
-    hotspots_path = f"{_STAGE_DIRECTORIES[canonical_stage]}/analysis/qor_hotspots.json"
+    hotspots_path = layout.hotspots_ref(canonical_stage)
     state_evidence = (
         *_hotspot_state_evidence(root, hotspots_path),
-        *_place_map_state_evidence(root, canonical_stage),
+        *_place_map_state_evidence(root, layout, canonical_stage),
         *floorplan_mode_state_evidence(root, canonical_stage),
         *placement_convergence_state_evidence(root),
     )
@@ -238,7 +229,7 @@ def _hotspot_state_evidence(
 
 
 def _place_map_state_evidence(
-    root: Path, stage: ECCStepName
+    root: Path, layout: StepDirectoryLayout, stage: ECCStepName
 ) -> tuple[StageEvidenceFeature, ...]:
     if stage != ECCStepName.PLACEMENT:
         return ()
@@ -249,57 +240,64 @@ def _place_map_state_evidence(
             evidence_sha256=file_sha256(_workspace_path(root, relative_path)),
             evidence_ref=relative_path,
         )
-        for feature_id, relative_path in _PLACE_STATE_EVIDENCE_FILES.items()
-        if _is_file(root, relative_path)
+        for feature_id, parts in _PLACE_STATE_EVIDENCE_FILES.items()
+        if _is_file(root, (relative_path := layout.ref(stage, *parts)))
     )
 
 
 def build_terminal_observation(workspace_root: Path) -> TerminalObservation:
     """Build the fixed terminal optimization observation without running ECC."""
     root = _workspace_root(workspace_root)
-    files = {path: _read_json(root, path) for path in _TERMINAL_FILES}
+    layout = StepDirectoryLayout.at(root)
+    terminal_files = _terminal_files(layout)
+    files = {path: _read_json(root, path) for path in terminal_files}
     parameters_ref, parameters = read_workspace_parameters(root)
     flow = files["home/flow.json"]
     for stage in (*_AREA_EVIDENCE_STEPS, *_TERMINAL_FLOW_STEPS):
         _require_successful_stage(flow, stage)
-    qor_payloads = {path: files[path] for path in _REQUIRED_TERMINAL_QOR_FILES}
+    required_qor_files = _required_terminal_qor_files(layout)
+    qor_payloads = {path: files[path] for path in required_qor_files}
     metrics_by_path = {
         path: _qor_metrics(payload) for path, payload in qor_payloads.items()
     }
-    for path in _TERMINAL_QOR_FILES:
+    for path in _terminal_qor_files(layout):
         if path not in metrics_by_path and _is_file(root, path):
             payload = _read_json(root, path)
             qor_payloads[path] = payload
             metrics_by_path[path] = _qor_metrics(payload)
-    route_metrics = metrics_by_path["route_ecc/analysis/qor_metrics.json"]
+    route_metrics = metrics_by_path[layout.qor_ref(ECCStepName.ROUTING)]
     terminal_metrics = {
         metric: _required_metric(route_metrics, metric.value) for metric in _TERMINAL_METRICS
     }
-    sta_metrics = metrics_by_path["sta_ecc/analysis/qor_metrics.json"]
+    sta_metrics = metrics_by_path[layout.qor_ref(ECCStepName.STA)]
     timing_guardrail = {
         metric: _required_timing_metric(sta_metrics, metric.value)
         for metric in TIMING_GUARDRAIL_ORDER
     }
-    harden_metrics = metrics_by_path["Harden_ecc/analysis/qor_metrics.json"]
-    output_paths = harden_output_paths(parameters)
+    harden_metrics = metrics_by_path[layout.qor_ref(ECCStepName.HARDEN)]
+    output_paths = harden_output_paths(root, parameters)
     has_mpc = mpc_configured(parameters)
     complete_outputs = all(_is_nonempty_file(root, path) for path in output_paths)
     missing_artifacts = harden_metrics.get("harden_artifact_missing_count")
     harden_complete = complete_outputs and missing_artifacts == 0
+    cts_feature_ref = layout.feature_step_ref(ECCStepName.CTS)
     evaluation, corner_ids, corner_paths, evaluation_complete = _evaluation_metrics(
         root,
+        layout,
         metrics_by_path,
         qor_payloads,
-        files["sta_ecc/feature/sta.step.json"],
+        layout.step_facts_block(
+            ECCStepName.STA, files[layout.feature_step_ref(ECCStepName.STA)]
+        ),
         timing_guardrail,
-        _read_json(root, _CTS_FEATURE_FILE) if _is_file(root, _CTS_FEATURE_FILE) else None,
+        _read_json(root, cts_feature_ref) if _is_file(root, cts_feature_ref) else None,
         parameters,
     )
     geometry = read_terminal_geometry(root)
     manifest_paths = (
-        *_TERMINAL_FILES,
+        *terminal_files,
         parameters_ref,
-        *(path for path in metrics_by_path if path not in _REQUIRED_TERMINAL_QOR_FILES),
+        *(path for path in metrics_by_path if path not in required_qor_files),
         *corner_paths,
         *(geometry.evidence_refs if geometry is not None else ()),
         *(path for path in output_paths if _is_file(root, path)),
@@ -313,25 +311,33 @@ def build_terminal_observation(workspace_root: Path) -> TerminalObservation:
         evidence_valid=True,
         harden_artifacts_complete=harden_complete,
         signoff_gates=SignoffGates(
-            drc_clean=_checklist_gate(files["drc_ecc/checklist.json"], "quality.drc.clean"),
-            lvs_clean=_checklist_gate(files["lvs_ecc/checklist.json"], "quality.lvs.clean"),
+            drc_clean=_checklist_gate(
+                files[layout.checklist_ref(ECCStepName.DRC)], "quality.drc.clean"
+            ),
+            lvs_clean=_checklist_gate(
+                files[layout.checklist_ref(ECCStepName.LVS)], "quality.lvs.clean"
+            ),
             rcx_corner_coverage=_checklist_gate(
-                files["RCX_ecc/checklist.json"], "quality.rcx.corner_coverage"
+                files[layout.checklist_ref(ECCStepName.RCX)], "quality.rcx.corner_coverage"
             ),
             rcx_spef_parse_health=_checklist_gate(
-                files["RCX_ecc/checklist.json"], "quality.rcx.spef_parse_health"
+                files[layout.checklist_ref(ECCStepName.RCX)], "quality.rcx.spef_parse_health"
             ),
             sta_setup_closed=_checklist_gate(
-                files["sta_ecc/checklist.json"], "quality.sta.setup_closed"
+                files[layout.checklist_ref(ECCStepName.STA)], "quality.sta.setup_closed"
             ),
             sta_hold_closed=_checklist_gate(
-                files["sta_ecc/checklist.json"], "quality.sta.hold_closed"
+                files[layout.checklist_ref(ECCStepName.STA)], "quality.sta.hold_closed"
             ),
             mpc_minimum_area=_optional_mpc_gate(
-                files["Harden_ecc/checklist.json"], "quality.mpc.minimum_area", has_mpc
+                files[layout.checklist_ref(ECCStepName.HARDEN)],
+                "quality.mpc.minimum_area",
+                has_mpc,
             ),
             mpc_maximum_area=_optional_mpc_gate(
-                files["Harden_ecc/checklist.json"], "quality.mpc.maximum_area", has_mpc
+                files[layout.checklist_ref(ECCStepName.HARDEN)],
+                "quality.mpc.maximum_area",
+                has_mpc,
             ),
         ),
         metrics=terminal_metrics,
@@ -340,7 +346,7 @@ def build_terminal_observation(workspace_root: Path) -> TerminalObservation:
         evaluation_metrics_complete=evaluation_complete,
         sta_corner_ids=corner_ids,
         sta_corner_set_sha256=canonical_sha256({"corners": corner_ids}),
-        consistency_violations=consistency_violations(metrics_by_path),
+        consistency_violations=consistency_violations(layout, metrics_by_path),
     )
 
 
@@ -380,7 +386,7 @@ def build_candidate_terminal_observation(
     harden_refs = dict(
         zip(
             ("harden_gds", "harden_lef", "harden_lib"),
-            harden_output_paths(parameters),
+            harden_output_paths(candidate_root, parameters),
             strict=True,
         )
     )
@@ -419,23 +425,26 @@ def build_candidate_terminal_observation(
 
 def _evaluation_metrics(
     root: Path,
+    layout: StepDirectoryLayout,
     metrics_by_path: dict[str, dict[str, float]],
     qor_payloads: dict[str, dict[str, object]],
-    sta_step: dict[str, Any],
+    sta_facts: dict[str, Any],
     timing_guardrail: dict[str, float],
     cts_feature: dict[str, Any] | None,
     parameters: dict[str, Any],
 ) -> tuple[tuple[TerminalEvaluationMetric, ...], tuple[str, ...], tuple[str, ...], bool]:
     corner_metrics, ppa_metrics, corner_ids, corner_paths, complete = _sta_corner_metrics(
-        root, metrics_by_path["sta_ecc/analysis/qor_metrics.json"], sta_step
+        root, layout, metrics_by_path[layout.qor_ref(ECCStepName.STA)], sta_facts
     )
     routing_metrics, routing_complete = build_routing_diagnostics(
-        metrics_by_path["route_ecc/analysis/qor_metrics.json"]
+        layout, metrics_by_path[layout.qor_ref(ECCStepName.ROUTING)]
     )
-    area_metrics = build_area_metrics(metrics_by_path)
-    cost_metrics, cost_complete = build_cost_metrics(metrics_by_path, _TERMINAL_QOR_FILES)
+    area_metrics = build_area_metrics(layout, metrics_by_path)
+    cost_metrics, cost_complete = build_cost_metrics(
+        metrics_by_path, _terminal_qor_files(layout)
+    )
     length_metrics, length_complete = build_interconnect_length_metrics(
-        metrics_by_path, cts_feature
+        layout, metrics_by_path, cts_feature
     )
     typical_setup = next(
         (
@@ -461,6 +470,7 @@ def _evaluation_metrics(
         typical_frequency.value if typical_frequency is not None else None,
     )
     qphys_metrics = build_qphys_metrics(
+        layout,
         metrics_by_path,
         timing_guardrail,
         tuple(
@@ -478,16 +488,16 @@ def _evaluation_metrics(
         parameters.get("frequency_max"),
     )
     metrics = (
-        *build_eligibility_metrics(metrics_by_path),
+        *build_eligibility_metrics(layout, metrics_by_path),
         *routing_metrics,
-        *interconnect_inflation_metrics(metrics_by_path),
+        *interconnect_inflation_metrics(layout, metrics_by_path),
         *length_metrics,
         *cost_metrics,
         *area_metrics,
         *ppa_metrics,
         *corner_metrics,
         *qphys_metrics,
-        *build_gui_overall_qor_metric(qor_payloads, _ALL_TERMINAL_QOR_FILES),
+        *build_gui_overall_qor_metric(qor_payloads, _all_terminal_qor_files(layout)),
     )
     return (
         tuple(metrics),
@@ -498,7 +508,10 @@ def _evaluation_metrics(
 
 
 def _sta_corner_metrics(
-    root: Path, sta_metrics: dict[str, float], sta_step: dict[str, Any]
+    root: Path,
+    layout: StepDirectoryLayout,
+    sta_metrics: dict[str, float],
+    sta_facts: dict[str, Any],
 ) -> tuple[
     tuple[TerminalEvaluationMetric, ...],
     tuple[TerminalEvaluationMetric, ...],
@@ -506,9 +519,9 @@ def _sta_corner_metrics(
     tuple[str, ...],
     bool,
 ]:
-    rows, evidence_paths = _read_sta_corner_rows(root)
+    rows, evidence_paths = _read_sta_corner_rows(root, layout)
     discovered_ids = tuple(row["corner"] for row in rows)
-    corner_ids = _configured_sta_corner_ids(sta_step)
+    corner_ids = _configured_sta_corner_ids(sta_facts)
     expected = int(required_nonnegative_metric(sta_metrics, "sta_expected_corner_count"))
     if expected != len(corner_ids) or set(discovered_ids) != set(corner_ids):
         raise OptimizationObservationError(
@@ -524,9 +537,10 @@ def _sta_corner_metrics(
     return corner_metrics, ppa_metrics, corner_ids, evidence_paths, complete and ppa_complete
 
 
-def _configured_sta_corner_ids(sta_step: dict[str, Any]) -> tuple[str, ...]:
+def _configured_sta_corner_ids(sta_facts: dict[str, Any]) -> tuple[str, ...]:
+    """Corner ids from the STA step facts block (``feature/sta.step.json``)."""
     try:
-        corners = sta_step["sta"]["signoff_metrics"]["corners"]
+        corners = sta_facts["signoff_metrics"]["corners"]
         values = tuple(item["sta_corner"] for item in corners)
     except (KeyError, TypeError) as exc:
         raise OptimizationObservationError("terminal STA corner configuration is invalid") from exc
@@ -543,9 +557,9 @@ def _configured_sta_corner_ids(sta_step: dict[str, Any]) -> tuple[str, ...]:
 
 
 def _read_sta_corner_rows(
-    root: Path,
+    root: Path, layout: StepDirectoryLayout
 ) -> tuple[tuple[dict[str, Any], ...], tuple[str, ...]]:
-    feature_root = root / "sta_ecc/feature"
+    feature_root = root / layout.name(ECCStepName.STA) / "feature"
     if not feature_root.is_dir() or feature_root.is_symlink():
         return (), ()
     rows: list[dict[str, Any]] = []
@@ -557,12 +571,22 @@ def _read_sta_corner_rows(
             if not rc_dir.is_dir() or rc_dir.is_symlink():
                 continue
             corner = f"{process_dir.name}/{rc_dir.name}"
-            qor_ref = f"sta_ecc/feature/{corner}/qor_summary.json"
+            qor_ref = layout.ref(ECCStepName.STA, "feature", corner, "qor_summary.json")
             if not _is_file(root, qor_ref):
                 continue
-            power_ref = f"sta_ecc/feature/{corner}/power_summary.json"
+            power_ref = layout.ref(
+                ECCStepName.STA, "feature", corner, "power_summary.json"
+            )
             power = _read_json(root, power_ref) if _is_file(root, power_ref) else None
-            rows.append({"corner": corner, "qor": _read_json(root, qor_ref), "power": power})
+            rows.append(
+                {
+                    "corner": corner,
+                    "qor": _read_json(root, qor_ref),
+                    "power": power,
+                    "qor_ref": qor_ref,
+                    "power_ref": power_ref,
+                }
+            )
             paths.extend((qor_ref, power_ref) if power is not None else (qor_ref,))
     return tuple(rows), tuple(paths)
 
@@ -570,7 +594,7 @@ def _read_sta_corner_rows(
 def _corner_metric_records(row: dict[str, Any]) -> tuple[TerminalEvaluationMetric, ...]:
     corner = row["corner"]
     qor = row["qor"]
-    qor_ref = f"sta_ecc/feature/{corner}/qor_summary.json"
+    qor_ref = row["qor_ref"]
     records = [
         _corner_metric(qor, ("summary", "setup", "wns"), "sta_setup_wns", "ns", corner, qor_ref),
         _corner_metric(qor, ("summary", "setup", "tns"), "sta_setup_tns", "ns", corner, qor_ref),
@@ -603,7 +627,7 @@ def _corner_metric_records(row: dict[str, Any]) -> tuple[TerminalEvaluationMetri
     ]
     power = row["power"]
     if power is not None:
-        power_ref = f"sta_ecc/feature/{corner}/power_summary.json"
+        power_ref = row["power_ref"]
         for source_id, metric_id in (
             ("internal_uw", "sta_internal_power"),
             ("switching_uw", "sta_switching_power"),
@@ -631,7 +655,7 @@ def _ppa_metric_records(
     typical = next((row for row in rows if row["corner"] == "TYP_25/TYPICAL"), None)
     if typical is None or typical["power"] is None:
         return (), False
-    qor_ref = "sta_ecc/feature/TYP_25/TYPICAL/qor_summary.json"
+    qor_ref = typical["qor_ref"]
     records = [
         metric_record(
             "sta_standard_cell_area",

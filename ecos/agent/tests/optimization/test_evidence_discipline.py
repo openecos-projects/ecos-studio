@@ -17,12 +17,30 @@ from ecos_agent.optimization.evidence import (
     timing_engineering_state,
 )
 from ecos_agent.optimization.observations import build_terminal_observation
+from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 
 from tests.optimization.observation_support import (
     _metrics,
     _write_json,
     frozen_workspace,
 )
+
+
+#: The checks below are spelling-agnostic as long as the dictionary keys and
+#: the metric source refs agree; a layout over this directory resolves to the
+#: same pre-rename stems the fixtures use (vocabulary translation is pinned by
+#: tests/workspace/test_flow_layout.py).
+_LAYOUT = StepDirectoryLayout.at(Path(__file__).parent)
+
+
+def _violations(metrics_by_path: dict[str, dict[str, float]]) -> tuple[str, ...]:
+    return consistency_violations(_LAYOUT, metrics_by_path)
+
+
+def _inflation(
+    metrics_by_path: dict[str, dict[str, float]],
+) -> tuple:
+    return interconnect_inflation_metrics(_LAYOUT, metrics_by_path)
 
 
 def _metrics_by_path(**overrides: dict[str, float]) -> dict[str, dict[str, float]]:
@@ -51,10 +69,10 @@ def _metrics_by_path(**overrides: dict[str, float]) -> dict[str, dict[str, float
 
 class TestConsistencyViolations:
     def test_consistent_workspace_has_no_violations(self) -> None:
-        assert consistency_violations(_metrics_by_path()) == ()
+        assert _violations(_metrics_by_path()) == ()
 
     def test_c1_flags_wirelength_below_hpwl(self) -> None:
-        violations = consistency_violations(
+        violations = _violations(
             _metrics_by_path(
                 **{
                     "route_ecc/analysis/qor_metrics.json": {
@@ -66,7 +84,7 @@ class TestConsistencyViolations:
         assert violations == ("c1_route_wirelength_below_hpwl",)
 
     def test_c1_is_not_applicable_across_different_net_populations(self) -> None:
-        violations = consistency_violations(
+        violations = _violations(
             _metrics_by_path(
                 **{
                     "route_ecc/analysis/qor_metrics.json": {
@@ -79,7 +97,7 @@ class TestConsistencyViolations:
         assert violations == ()
 
     def test_c2_flags_slack_count_contradiction(self) -> None:
-        violations = consistency_violations(
+        violations = _violations(
             _metrics_by_path(
                 **{
                     "sta_ecc/analysis/qor_metrics.json": {
@@ -92,7 +110,7 @@ class TestConsistencyViolations:
         assert violations == ("c2_setup_slack_violation_contradiction",)
 
     def test_c2_accepts_negative_slack_with_matching_count(self) -> None:
-        violations = consistency_violations(
+        violations = _violations(
             _metrics_by_path(
                 **{
                     "sta_ecc/analysis/qor_metrics.json": {
@@ -105,7 +123,7 @@ class TestConsistencyViolations:
         assert violations == ()
 
     def test_c3_flags_vias_without_wirelength(self) -> None:
-        violations = consistency_violations(
+        violations = _violations(
             _metrics_by_path(
                 **{
                     "route_ecc/analysis/qor_metrics.json": {
@@ -119,7 +137,7 @@ class TestConsistencyViolations:
 
 class TestInterconnectInflation:
     def test_emits_place_route_total_with_exact_identity(self) -> None:
-        records = interconnect_inflation_metrics(_metrics_by_path())
+        records = _inflation(_metrics_by_path())
         values = {record.metric_id: record.value for record in records}
         assert set(values) == {
             "interconnect_inflation_place",
@@ -139,7 +157,7 @@ class TestInterconnectInflation:
     def test_missing_place_operands_suppress_the_ratios(self) -> None:
         metrics = _metrics_by_path()
         del metrics["place_dreamplace/analysis/qor_metrics.json"]
-        assert interconnect_inflation_metrics(metrics) == ()
+        assert _inflation(metrics) == ()
 
     def test_non_positive_denominator_suppresses_the_ratios(self) -> None:
         metrics = _metrics_by_path(
@@ -150,7 +168,7 @@ class TestInterconnectInflation:
                 }
             }
         )
-        assert interconnect_inflation_metrics(metrics) == ()
+        assert _inflation(metrics) == ()
 
 
 class TestClockPeriodAndStates:
@@ -235,7 +253,7 @@ class TestWorkspaceIntegration:
         self, frozen_workspace: Path
     ) -> None:
         _write_json(
-            frozen_workspace / "place_dreamplace/analysis/qor_metrics.json",
+            frozen_workspace / "06_placement_dreamplace/analysis/qor_metrics.json",
             _metrics(
                 ("place_lutrudy_utilization_max", 0.88),
                 ("place_total_wirelength", 123.0),
@@ -263,7 +281,7 @@ class TestWorkspaceIntegration:
         self, frozen_workspace: Path
     ) -> None:
         _write_json(
-            frozen_workspace / "place_dreamplace/analysis/qor_metrics.json",
+            frozen_workspace / "06_placement_dreamplace/analysis/qor_metrics.json",
             _metrics(
                 ("place_lutrudy_utilization_max", 0.88),
                 ("place_total_wirelength", 123.0),
@@ -285,13 +303,13 @@ class TestWorkspaceIntegration:
     def test_physical_failures_are_not_misread_as_evidence_gaps(
         self, frozen_workspace: Path
     ) -> None:
-        drc_path = frozen_workspace / "drc_ecc/analysis/qor_metrics.json"
+        drc_path = frozen_workspace / "15_drc_ecc/analysis/qor_metrics.json"
         payload = json.loads(drc_path.read_text(encoding="utf-8"))
         for item in payload["metrics"]:
             if item["id"] == "drc_count":
                 item["value"] = 9
         drc_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-        checklist = frozen_workspace / "drc_ecc/checklist.json"
+        checklist = frozen_workspace / "15_drc_ecc/checklist.json"
         checklist.write_text(
             json.dumps(
                 {

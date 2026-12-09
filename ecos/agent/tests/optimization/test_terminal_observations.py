@@ -5,12 +5,14 @@ import shutil
 from pathlib import Path
 
 import pytest
+from ecos_agent.ecc_contracts import persisted_step_name
 from ecos_agent.optimization.contracts import (
     ObjectiveMetric,
     OptimizationObjectiveProposal,
     PowerMetric,
     TimingMetric,
 )
+from ecos_agent.workspace.flow_layout import LegacyStepDirectoryWarning
 from ecos_agent.optimization.observations import (
     OptimizationObservationError,
     build_terminal_observation,
@@ -28,6 +30,7 @@ from tests.optimization.observation_support import (
     _checklist,
     _write_json,
     frozen_workspace,
+    legacy_workspace,
 )
 
 def test_terminal_observation_uses_fixed_signoff_sources_and_reads_lvs_rcx(
@@ -145,7 +148,7 @@ def test_terminal_observation_uses_fixed_signoff_sources_and_reads_lvs_rcx(
 def test_terminal_observation_maps_blocked_ecc_checklist_to_failed_gate(
     frozen_workspace: Path,
 ) -> None:
-    path = frozen_workspace / "lvs_ecc/checklist.json"
+    path = frozen_workspace / "14_lvs_ecc/checklist.json"
     payload = _checklist(("quality.lvs.clean", "failed"))
     payload["status"] = "blocked"
     _write_json(path, payload)
@@ -159,7 +162,7 @@ def test_terminal_observation_maps_blocked_ecc_checklist_to_failed_gate(
 def test_terminal_observation_fails_closed_without_numeric_eligibility(
     frozen_workspace: Path,
 ) -> None:
-    path = frozen_workspace / "lvs_ecc/analysis/qor_metrics.json"
+    path = frozen_workspace / "14_lvs_ecc/analysis/qor_metrics.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["metrics"] = [
         item for item in payload["metrics"] if item["id"] != "lvs_count"
@@ -175,7 +178,7 @@ def test_terminal_observation_fails_closed_without_numeric_eligibility(
 def test_terminal_observation_rejects_nonzero_numeric_eligibility(
     frozen_workspace: Path,
 ) -> None:
-    path = frozen_workspace / "drc_ecc/analysis/qor_metrics.json"
+    path = frozen_workspace / "15_drc_ecc/analysis/qor_metrics.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     next(item for item in payload["metrics"] if item["id"] == "drc_count")["value"] = 1
     _write_json(path, payload)
@@ -189,7 +192,7 @@ def test_terminal_observation_rejects_nonzero_numeric_eligibility(
 def test_terminal_observation_marks_missing_power_as_ineligible(
     frozen_workspace: Path,
 ) -> None:
-    power_path = frozen_workspace / "sta_ecc/feature/MAX_125/Cworst/power_summary.json"
+    power_path = frozen_workspace / "19_sta_ecc/feature/MAX_125/Cworst/power_summary.json"
     power_path.unlink()
 
     observation = build_terminal_observation(frozen_workspace)
@@ -205,7 +208,7 @@ def test_terminal_observation_marks_missing_power_as_ineligible(
 def test_terminal_observation_marks_missing_cost_as_ineligible(
     frozen_workspace: Path,
 ) -> None:
-    (frozen_workspace / "CTS_ecc/analysis/qor_metrics.json").unlink()
+    (frozen_workspace / "09_cts_ecc/analysis/qor_metrics.json").unlink()
 
     observation = build_terminal_observation(frozen_workspace)
 
@@ -221,7 +224,7 @@ def test_terminal_observation_marks_missing_cost_as_ineligible(
 
 def test_terminal_manifest_binds_corner_power_evidence(frozen_workspace: Path) -> None:
     before = build_terminal_observation(frozen_workspace)
-    power_path = frozen_workspace / "sta_ecc/feature/TYP_25/TYPICAL/power_summary.json"
+    power_path = frozen_workspace / "19_sta_ecc/feature/TYP_25/TYPICAL/power_summary.json"
     power = json.loads(power_path.read_text(encoding="utf-8"))
     power["dynamic_uw"] = 67.0
     _write_json(power_path, power)
@@ -233,7 +236,7 @@ def test_terminal_manifest_binds_corner_power_evidence(frozen_workspace: Path) -
 
 def test_timing_metric_can_be_the_primary_objective(frozen_workspace: Path) -> None:
     incumbent = build_terminal_observation(frozen_workspace)
-    path = frozen_workspace / "sta_ecc/analysis/qor_metrics.json"
+    path = frozen_workspace / "19_sta_ecc/analysis/qor_metrics.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     next(item for item in payload["metrics"] if item["id"] == "sta_setup_wns")[
         "value"
@@ -262,7 +265,7 @@ def test_timing_metric_can_be_the_primary_objective(frozen_workspace: Path) -> N
 
 def test_power_metric_can_be_the_primary_objective(frozen_workspace: Path) -> None:
     incumbent = build_terminal_observation(frozen_workspace)
-    path = frozen_workspace / "sta_ecc/feature/TYP_25/TYPICAL/power_summary.json"
+    path = frozen_workspace / "19_sta_ecc/feature/TYP_25/TYPICAL/power_summary.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["dynamic_uw"] = 60.0
     _write_json(path, payload)
@@ -290,7 +293,7 @@ def test_power_metric_can_be_the_primary_objective(frozen_workspace: Path) -> No
 def test_gui_overall_qor_score_can_be_the_primary_objective(
     frozen_workspace: Path,
 ) -> None:
-    path = frozen_workspace / "route_ecc/analysis/qor_metrics.json"
+    path = frozen_workspace / "12_routing_ecc/analysis/qor_metrics.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     for item in payload["metrics"]:
         item.update(
@@ -347,17 +350,17 @@ def test_gui_overall_qor_score_can_be_the_primary_objective(
     [
         (
             ObjectiveMetric.SYNTHESIS_CELL_AREA,
-            "Synthesis_yosys/analysis/qor_metrics.json",
+            "01_synthesis_yosys/analysis/qor_metrics.json",
             "synthesis_cell_area",
         ),
         (
             ObjectiveMetric.DIE_AREA,
-            "postFloorplan_ecc/analysis/qor_metrics.json",
+            "04_post_floorplan_ecc/analysis/qor_metrics.json",
             "die_area",
         ),
         (
             ObjectiveMetric.CORE_AREA,
-            "postFloorplan_ecc/analysis/qor_metrics.json",
+            "04_post_floorplan_ecc/analysis/qor_metrics.json",
             "core_area",
         ),
     ],
@@ -398,13 +401,13 @@ def test_sta_standard_cell_area_can_protect_the_primary_objective(
     frozen_workspace: Path,
 ) -> None:
     incumbent = build_terminal_observation(frozen_workspace)
-    route_path = frozen_workspace / "route_ecc/analysis/qor_metrics.json"
+    route_path = frozen_workspace / "12_routing_ecc/analysis/qor_metrics.json"
     route = json.loads(route_path.read_text(encoding="utf-8"))
     next(item for item in route["metrics"] if item["id"] == "route_wirelength")[
         "value"
     ] = 5000
     _write_json(route_path, route)
-    area_path = frozen_workspace / "sta_ecc/feature/TYP_25/TYPICAL/qor_summary.json"
+    area_path = frozen_workspace / "19_sta_ecc/feature/TYP_25/TYPICAL/qor_summary.json"
     area = json.loads(area_path.read_text(encoding="utf-8"))
     area["design_statistics"]["cella"] = 1200
     _write_json(area_path, area)
@@ -466,9 +469,9 @@ def test_missing_selected_area_metric_rejects_candidate(
 @pytest.mark.parametrize(
     ("relative_path", "metric_id"),
     [
-        ("Synthesis_yosys/analysis/qor_metrics.json", "synthesis_cell_area"),
-        ("postFloorplan_ecc/analysis/qor_metrics.json", "die_area"),
-        ("postFloorplan_ecc/analysis/qor_metrics.json", "core_area"),
+        ("01_synthesis_yosys/analysis/qor_metrics.json", "synthesis_cell_area"),
+        ("04_post_floorplan_ecc/analysis/qor_metrics.json", "die_area"),
+        ("04_post_floorplan_ecc/analysis/qor_metrics.json", "core_area"),
     ],
 )
 def test_terminal_observation_requires_area_evidence(
@@ -488,7 +491,7 @@ def test_terminal_observation_requires_area_evidence(
 def test_terminal_observation_requires_sta_standard_cell_area(
     frozen_workspace: Path,
 ) -> None:
-    path = frozen_workspace / "sta_ecc/feature/TYP_25/TYPICAL/qor_summary.json"
+    path = frozen_workspace / "19_sta_ecc/feature/TYP_25/TYPICAL/qor_summary.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     del payload["design_statistics"]["cella"]
     _write_json(path, payload)
@@ -534,7 +537,7 @@ def test_incumbent_selection_uses_sta_power_metrics(
 ) -> None:
     incumbent = build_terminal_observation(frozen_workspace)
     for power_path in frozen_workspace.glob(
-        f"sta_ecc/feature/{path_pattern}/power_summary.json"
+        f"19_sta_ecc/feature/{path_pattern}/power_summary.json"
     ):
         power = json.loads(power_path.read_text(encoding="utf-8"))
         power[source_id] = candidate_value
@@ -556,12 +559,12 @@ def test_terminal_observation_rejects_sta_corner_identity_mismatch(
     frozen_workspace: Path, case: str
 ) -> None:
     if case == "missing":
-        (frozen_workspace / "sta_ecc/feature/MAX_125/Cworst/qor_summary.json").unlink()
+        (frozen_workspace / "19_sta_ecc/feature/MAX_125/Cworst/qor_summary.json").unlink()
     elif case == "extra":
-        source = frozen_workspace / "sta_ecc/feature/MAX_125/Cworst"
-        shutil.copytree(source, frozen_workspace / "sta_ecc/feature/EXTRA/RCextra")
+        source = frozen_workspace / "19_sta_ecc/feature/MAX_125/Cworst"
+        shutil.copytree(source, frozen_workspace / "19_sta_ecc/feature/EXTRA/RCextra")
     else:
-        path = frozen_workspace / "sta_ecc/feature/sta.step.json"
+        path = frozen_workspace / "19_sta_ecc/feature/sta.step.json"
         payload = json.loads(path.read_text(encoding="utf-8"))
         payload["sta"]["signoff_metrics"]["corners"][0]["sta_corner"] = "OTHER/Cworst"
         _write_json(path, payload)
@@ -577,7 +580,7 @@ def test_terminal_observation_rejects_sta_corner_identity_mismatch(
 def test_terminal_observation_rejects_negative_corner_counts_and_frequency(
     frozen_workspace: Path, section: str, metric_id: str
 ) -> None:
-    path = frozen_workspace / "sta_ecc/feature/MAX_125/Cworst/qor_summary.json"
+    path = frozen_workspace / "19_sta_ecc/feature/MAX_125/Cworst/qor_summary.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["summary"][section][metric_id] = -1
     _write_json(path, payload)
@@ -590,7 +593,7 @@ def test_terminal_observation_rejects_negative_corner_counts_and_frequency(
 def test_terminal_observation_requires_each_timing_guardrail_metric(
     frozen_workspace: Path, metric_id: str
 ) -> None:
-    path = frozen_workspace / "sta_ecc/analysis/qor_metrics.json"
+    path = frozen_workspace / "19_sta_ecc/analysis/qor_metrics.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["metrics"] = [
         item for item in payload["metrics"] if item["id"] != metric_id
@@ -605,7 +608,7 @@ def test_terminal_observation_requires_each_timing_guardrail_metric(
 def test_terminal_observation_rejects_non_finite_timing_guardrail_metric(
     frozen_workspace: Path, invalid_value: float
 ) -> None:
-    path = frozen_workspace / "sta_ecc/analysis/qor_metrics.json"
+    path = frozen_workspace / "19_sta_ecc/analysis/qor_metrics.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     next(item for item in payload["metrics"] if item["id"] == "sta_setup_wns")[
         "value"
@@ -619,7 +622,7 @@ def test_terminal_observation_rejects_non_finite_timing_guardrail_metric(
 def test_terminal_observation_rejects_duplicate_timing_guardrail_metric(
     frozen_workspace: Path,
 ) -> None:
-    path = frozen_workspace / "sta_ecc/analysis/qor_metrics.json"
+    path = frozen_workspace / "19_sta_ecc/analysis/qor_metrics.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["metrics"].append({"id": "sta_setup_wns", "value": 0.2})
     _write_json(path, payload)
@@ -634,12 +637,16 @@ def test_terminal_observation_rejects_missing_or_failed_required_flow_stage(
 ) -> None:
     flow_path = frozen_workspace / "home/flow.json"
     flow = json.loads(flow_path.read_text(encoding="utf-8"))
-    flow["steps"] = [item for item in flow["steps"] if item["name"] != stage]
+    # The renamed ledger spells records with the persisted step name; the
+    # reader matches either spelling (pinned by tests/workspace/test_flow_layout).
+    spellings = {stage, persisted_step_name(stage)}
+    flow["steps"] = [item for item in flow["steps"] if item["name"] not in spellings]
     _write_json(flow_path, flow)
 
     with pytest.raises(OptimizationObservationError, match="canonical stage"):
         build_terminal_observation(frozen_workspace)
 
+    # A failed record under the RPC-era spelling is still the same stage.
     flow["steps"].append({"name": stage, "state": "Failed"})
     _write_json(flow_path, flow)
     with pytest.raises(OptimizationObservationError, match="not successful"):
@@ -653,7 +660,7 @@ def test_terminal_observation_keeps_configured_mpc_fail_closed(
     parameters = json.loads(parameters_path.read_text(encoding="utf-8"))
     parameters["MPC"] = {"core_template": {"minimum_area": 1, "maximum_area": 2}}
     _write_json(parameters_path, parameters)
-    checklist_path = frozen_workspace / "Harden_ecc/checklist.json"
+    checklist_path = frozen_workspace / "22_harden_ecc/checklist.json"
     _write_json(checklist_path, _checklist(("quality.mpc.minimum_area", "pass")))
 
     observation = build_terminal_observation(frozen_workspace)
@@ -691,9 +698,47 @@ maximum_area = 2
 def test_terminal_observation_keeps_evidence_but_marks_missing_harden_outputs_incomplete(
     frozen_workspace: Path,
 ) -> None:
-    (frozen_workspace / "Harden_ecc/output/tiny_Harden.lib").unlink()
+    (frozen_workspace / "22_harden_ecc/output/tiny_harden.lib").unlink()
 
     observation = build_terminal_observation(frozen_workspace)
 
     assert observation.evidence_valid is True
     assert observation.harden_artifacts_complete is False
+
+
+def test_legacy_workspace_replays_pre_rename_stems_byte_identically(
+    frozen_workspace: Path, legacy_workspace: Path
+) -> None:
+    """A pre-rename tree reads through its legacy stems; values never move.
+
+    Directory spellings are the only difference between the two eras: every
+    recorded value, gate and manifest hash operand content replays unchanged
+    (``runtime.py`` rebuilds ``_parent_manifest_sha256`` from these strings).
+    """
+    with pytest.warns(LegacyStepDirectoryWarning):
+        legacy = build_terminal_observation(legacy_workspace)
+    renamed = build_terminal_observation(frozen_workspace)
+
+    assert legacy.observation_id == renamed.observation_id
+    assert legacy.metrics == renamed.metrics
+    assert legacy.timing_guardrail == renamed.timing_guardrail
+    assert legacy.signoff_gates == renamed.signoff_gates
+    assert legacy.consistency_violations == renamed.consistency_violations
+    assert legacy.objective_metrics == renamed.objective_metrics
+    assert {
+        (item.metric_id, item.corner): item.value for item in legacy.evaluation_metrics
+    } == {
+        (item.metric_id, item.corner): item.value for item in renamed.evaluation_metrics
+    }
+
+    legacy_refs = {
+        ref for item in legacy.evaluation_metrics for ref in item.source_refs
+    }
+    renamed_refs = {
+        ref for item in renamed.evaluation_metrics for ref in item.source_refs
+    }
+    assert "place_dreamplace/analysis/qor_metrics.json" in legacy_refs
+    assert "CTS_ecc/feature/CTS.step.json" in legacy_refs
+    assert "sta_ecc/feature/TYP_25/TYPICAL/power_summary.json" in legacy_refs
+    assert "06_placement_dreamplace/analysis/qor_metrics.json" in renamed_refs
+    assert "09_cts_ecc/feature/cts.step.json" in renamed_refs

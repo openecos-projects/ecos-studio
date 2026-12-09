@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from ecos_agent.ecc_contracts import persisted_step_name
 from ecos_agent.hashing import (
     canonical_sha256,
     file_sha256,
@@ -26,7 +27,7 @@ def test_stage_observation_reads_only_the_fixed_stage_artifacts(
     frozen_workspace: Path,
 ) -> None:
     _write_json(
-        frozen_workspace / "place_dreamplace/analysis/qor_hotspots.json",
+        frozen_workspace / "06_placement_dreamplace/analysis/qor_hotspots.json",
         {
             "schema_version": 3,
             "analysis_revision": "quality-gates-v4",
@@ -71,7 +72,7 @@ def test_stage_observation_reads_only_the_fixed_stage_artifacts(
         "peak_memory_mb": 100.0,
     }
     artifact_sha256 = file_sha256(
-        frozen_workspace / "place_dreamplace/analysis/qor_hotspots.json"
+        frozen_workspace / "06_placement_dreamplace/analysis/qor_hotspots.json"
     )
     expected_hotspots = [
         {
@@ -96,11 +97,11 @@ def test_stage_observation_reads_only_the_fixed_stage_artifacts(
             "evidence_sha256": canonical_sha256(
                 {
                     "artifact_sha256": artifact_sha256,
-                    "evidence_ref": "place_dreamplace/analysis/qor_hotspots.json#/hotspots/0",
+                    "evidence_ref": "06_placement_dreamplace/analysis/qor_hotspots.json#/hotspots/0",
                     "hotspot": expected_hotspots[0],
                 }
             ),
-            "evidence_ref": "place_dreamplace/analysis/qor_hotspots.json#/hotspots/0",
+            "evidence_ref": "06_placement_dreamplace/analysis/qor_hotspots.json#/hotspots/0",
         },
         {
             "feature_id": "place_lutrudy_utilization_max_hotspot_1",
@@ -108,11 +109,11 @@ def test_stage_observation_reads_only_the_fixed_stage_artifacts(
             "evidence_sha256": canonical_sha256(
                 {
                     "artifact_sha256": artifact_sha256,
-                    "evidence_ref": "place_dreamplace/analysis/qor_hotspots.json#/hotspots/1",
+                    "evidence_ref": "06_placement_dreamplace/analysis/qor_hotspots.json#/hotspots/1",
                     "hotspot": expected_hotspots[1],
                 }
             ),
-            "evidence_ref": "place_dreamplace/analysis/qor_hotspots.json#/hotspots/1",
+            "evidence_ref": "06_placement_dreamplace/analysis/qor_hotspots.json#/hotspots/1",
         },
     ]
     assert observation.requested_knobs == ()
@@ -126,12 +127,12 @@ def test_stage_observation_publishes_hash_bound_place_map_availability(
     frozen_workspace: Path,
 ) -> None:
     evidence_files = {
-        "overflow_map": "place_dreamplace/feature/egr_congestion_map/place_egr_union_overflow.csv",
-        "egr_or_rudy_map": "place_dreamplace/feature/RUDY_map/place_rudy_union.csv",
-        "cell_density_map": "place_dreamplace/feature/density_map/place_allcell_density.csv",
-        "net_density_map": "place_dreamplace/feature/density_map/place_allnet_density.csv",
-        "pin_density_map": "place_dreamplace/feature/density_map/place_allcell_pin_density.csv",
-        "macro_density_map": "place_dreamplace/feature/density_map/place_macro_density.csv",
+        "overflow_map": "06_placement_dreamplace/feature/egr_congestion_map/place_egr_union_overflow.csv",
+        "egr_or_rudy_map": "06_placement_dreamplace/feature/RUDY_map/place_rudy_union.csv",
+        "cell_density_map": "06_placement_dreamplace/feature/density_map/place_allcell_density.csv",
+        "net_density_map": "06_placement_dreamplace/feature/density_map/place_allnet_density.csv",
+        "pin_density_map": "06_placement_dreamplace/feature/density_map/place_allcell_pin_density.csv",
+        "macro_density_map": "06_placement_dreamplace/feature/density_map/place_macro_density.csv",
     }
     for relative_path in evidence_files.values():
         path = frozen_workspace / relative_path
@@ -154,7 +155,13 @@ def test_stage_observation_rejects_incomplete_and_unsafe_workspace_evidence(
 ) -> None:
     flow_path = frozen_workspace / "home/flow.json"
     flow = json.loads(flow_path.read_text(encoding="utf-8"))
-    place_step = next(item for item in flow["steps"] if item["name"] == "place")
+    # The renamed ledger spells records with the persisted step name; the
+    # reader matches either spelling (pinned by tests/workspace/test_flow_layout).
+    place_step = next(
+        item
+        for item in flow["steps"]
+        if persisted_step_name(item["name"]) == persisted_step_name("place")
+    )
     place_step["state"] = "Running"
     _write_json(flow_path, flow)
 
@@ -165,7 +172,7 @@ def test_stage_observation_rejects_incomplete_and_unsafe_workspace_evidence(
     _write_json(flow_path, flow)
     external = tmp_path / "external.json"
     _write_json(external, _metrics(("place_lutrudy_utilization_max", 0.88)))
-    metrics_path = frozen_workspace / "place_dreamplace/analysis/qor_metrics.json"
+    metrics_path = frozen_workspace / "06_placement_dreamplace/analysis/qor_metrics.json"
     metrics_path.unlink()
     metrics_path.symlink_to(external)
 

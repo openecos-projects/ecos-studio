@@ -10,6 +10,7 @@ from ecos_agent.optimization.observations import (
     OptimizationObservationError,
     build_candidate_terminal_observation,
 )
+from ecos_agent.workspace.flow_layout import LegacyStepDirectoryWarning
 
 
 
@@ -17,6 +18,7 @@ from tests.optimization.observation_support import (
     _harden_manifest_artifacts,
     _write_json,
     frozen_workspace,
+    legacy_workspace,
 )
 
 def test_candidate_terminal_observation_verifies_child_manifest_and_parent_flow(
@@ -192,3 +194,39 @@ def test_candidate_terminal_observation_rejects_tampered_artifact_hash(
 
     with pytest.raises(OptimizationObservationError, match="artifact hash"):
         build_candidate_terminal_observation(frozen_workspace, evidence)
+
+
+def test_legacy_candidate_manifest_keeps_pre_rename_artifact_refs(
+    legacy_workspace: Path, tmp_path: Path
+) -> None:
+    """A pre-rename candidate replays: its manifest keeps the legacy stems."""
+    source_copy = tmp_path / "candidate-source"
+    shutil.copytree(legacy_workspace, source_copy)
+    candidate_root = legacy_workspace / ".agent/candidates/candidate-1"
+    shutil.copytree(source_copy, candidate_root)
+    manifest_ref = ".agent/candidates/candidate-1/analysis/candidate_workspace.v1.json"
+    manifest_path = legacy_workspace / manifest_ref
+    artifacts = _harden_manifest_artifacts(candidate_root, legacy=True)
+    _write_json(
+        manifest_path,
+        {
+            "schema": "ecc.workspace.candidate_workspace.v1",
+            "schema_version": 1,
+            "candidate_id": "candidate-1",
+            "candidate_root_ref": ".agent/candidates/candidate-1",
+            "parent_flow_sha256": file_sha256(legacy_workspace / "home/flow.json"),
+            "candidate_flow_sha256": file_sha256(candidate_root / "home/flow.json"),
+            "artifacts": artifacts,
+        },
+    )
+    evidence = CandidateExecutionEvidence(
+        candidate_root_ref=".agent/candidates/candidate-1",
+        candidate_manifest_ref=manifest_ref,
+        candidate_manifest_sha256=file_sha256(manifest_path),
+    )
+
+    with pytest.warns(LegacyStepDirectoryWarning):
+        observation = build_candidate_terminal_observation(legacy_workspace, evidence)
+
+    assert artifacts["harden_gds"]["ref"] == "Harden_ecc/output/tiny_Harden.gds"
+    assert observation.harden_artifacts_complete is True

@@ -16,6 +16,7 @@ from ecos_agent.workspace.parameters import (
     _read_json,
     read_workspace_parameters as _read_workspace_parameters,
 )
+from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 
 _DESIGN_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
 
@@ -27,12 +28,29 @@ def read_workspace_parameters(root: Path) -> tuple[str, dict[str, Any]]:
         raise OptimizationObservationError(str(exc)) from exc
 
 
-def harden_output_paths(parameters: dict[str, Any]) -> tuple[str, str, str]:
+def harden_output_paths(root: Path, parameters: dict[str, Any]) -> tuple[str, str, str]:
+    """The design's final-layout artifacts under the resolved Harden directory.
+
+    ECC writes ``<design>_harden.<ext>`` (``ecc/agent/workspace_api.py``);
+    workspaces from before the step-directory rename carry
+    ``<design>_Harden.<ext>``. The spelling actually on disk wins per
+    extension; without either, the current spelling is the expectation.
+    """
     design = parameters.get("design")
     if not isinstance(design, str) or not _DESIGN_ID.fullmatch(design):
         raise OptimizationObservationError("workspace design identifier is invalid")
-    prefix = f"Harden_ecc/output/{design}_Harden"
-    return (f"{prefix}.gds", f"{prefix}.lef", f"{prefix}.lib")
+    directory = StepDirectoryLayout.at(root).name(ECCStepName.HARDEN)
+
+    def _path(suffix: str) -> str:
+        current = f"{directory}/output/{design}_harden{suffix}"
+        legacy = f"{directory}/output/{design}_Harden{suffix}"
+        if (root / current).is_file():
+            return current
+        if (root / legacy).is_file():
+            return legacy
+        return current
+
+    return (_path(".gds"), _path(".lef"), _path(".lib"))
 
 
 def floorplan_mode_state_evidence(

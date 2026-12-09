@@ -20,6 +20,7 @@ import math
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from ecos_agent.ecc_contracts import ECCStepName
 from ecos_agent.optimization.metrics.contracts import (
     EvaluationMetricCategory,
     EvaluationMetricDirection,
@@ -27,6 +28,7 @@ from ecos_agent.optimization.metrics.contracts import (
     TerminalEvaluationMetric,
 )
 from ecos_agent.optimization.metrics.extraction import metric_record
+from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 
 if TYPE_CHECKING:
     from ecos_agent.optimization.contracts import ObjectiveMetric
@@ -84,9 +86,9 @@ PRESERVE_FORBIDDEN_NATURES = frozenset({MetricNature.DERIVED})
 def preserve_metric_is_forbidden(metric: "ObjectiveMetric") -> bool:
     return METRIC_NATURES[metric.value] in PRESERVE_FORBIDDEN_NATURES
 
-_PLACE_QOR = "place_dreamplace/analysis/qor_metrics.json"
-_ROUTE_QOR = "route_ecc/analysis/qor_metrics.json"
-_STA_QOR = "sta_ecc/analysis/qor_metrics.json"
+def _qor_ref(layout: StepDirectoryLayout, stage: ECCStepName) -> str:
+    """``analysis/qor_metrics.json`` of *stage*, resolved for one workspace."""
+    return layout.qor_ref(stage)
 
 #: Document defaults: tau_guardband = 0.05*Tclk, tau_over_provision =
 #: 0.20*Tclk, tau_timing_fail = 0.20*Tclk (section 7.2).
@@ -104,6 +106,7 @@ NVP_SEVERITY_REFERENCE = 10.0
 
 
 def consistency_violations(
+    layout: StepDirectoryLayout,
     metrics_by_path: Mapping[str, Mapping[str, float]],
 ) -> tuple[str, ...]:
     """Run the C1-C3 same-workspace sanity checks from section 10.4.
@@ -113,9 +116,9 @@ def consistency_violations(
     worse than another.  Checks with missing operands or unreconciled net
     populations evaluate to not-applicable, mirroring the document.
     """
-    place = metrics_by_path.get(_PLACE_QOR, {})
-    route = metrics_by_path.get(_ROUTE_QOR, {})
-    sta = metrics_by_path.get(_STA_QOR, {})
+    place = metrics_by_path.get(_qor_ref(layout, ECCStepName.PLACEMENT), {})
+    route = metrics_by_path.get(_qor_ref(layout, ECCStepName.ROUTING), {})
+    sta = metrics_by_path.get(_qor_ref(layout, ECCStepName.STA), {})
     violations: list[str] = []
     hpwl = place.get("place_hpwl")
     rwl = route.get("route_wirelength")
@@ -148,6 +151,7 @@ def consistency_violations(
 
 
 def interconnect_inflation_metrics(
+    layout: StepDirectoryLayout,
     metrics_by_path: Mapping[str, Mapping[str, float]],
 ) -> tuple[TerminalEvaluationMetric, ...]:
     """Emit I_place, I_route, and I_total from one workspace (section 4.2).
@@ -158,8 +162,10 @@ def interconnect_inflation_metrics(
     ``I_total == I_place * I_route`` holds exactly because every operand is
     read from the same stage payloads.
     """
-    place = metrics_by_path.get(_PLACE_QOR, {})
-    route = metrics_by_path.get(_ROUTE_QOR, {})
+    place_ref = _qor_ref(layout, ECCStepName.PLACEMENT)
+    route_ref = _qor_ref(layout, ECCStepName.ROUTING)
+    place = metrics_by_path.get(place_ref, {})
+    route = metrics_by_path.get(route_ref, {})
     hpwl = place.get("place_hpwl")
     grwl = place.get("place_grwl")
     rwl = route.get("route_wirelength")
@@ -167,7 +173,7 @@ def interconnect_inflation_metrics(
         return ()
     if hpwl <= 0 or grwl <= 0 or rwl < 0:
         return ()
-    sources = (_PLACE_QOR, _ROUTE_QOR)
+    sources = (place_ref, route_ref)
     records = (
         ("interconnect_inflation_place", grwl / hpwl),
         ("interconnect_inflation_route", rwl / grwl),

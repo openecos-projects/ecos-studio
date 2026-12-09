@@ -11,8 +11,8 @@ SHAPE = struct.Struct('<QIHBBH2xIQII4i')
 OWNER = struct.Struct('<BBH4xQIIIII4x')
 
 
-def write_snapshot(root: Path, *, die=(0, 0, 1000, 1000), core=(100, 100, 900, 900), dbu=1000):
-    directory = root / 'filler_ecc/output/geometry'
+def write_snapshot(root: Path, *, step_dir='filler_ecc', die=(0, 0, 1000, 1000), core=(100, 100, 900, 900), dbu=1000):
+    directory = root / step_dir / 'output' / 'geometry'
     directory.mkdir(parents=True, exist_ok=True)
     for name, kind, record, values in (
         ('shapes', 2, SHAPE, [SHAPE.pack(i + 1, 1, 0, 3, 1, 0, i, 0, 0, 0, *bbox) for i, bbox in enumerate((die, core))]),
@@ -79,7 +79,7 @@ def test_invalid_or_unsafe_evidence_rejected(tmp_path, mutation):
         read_terminal_geometry(tmp_path)
 
 
-from tests.optimization.observation_support import frozen_workspace
+from tests.optimization.observation_support import frozen_workspace, step_directory
 
 
 def test_terminal_binds_geometry_and_legacy_serialization(frozen_workspace):
@@ -87,11 +87,11 @@ def test_terminal_binds_geometry_and_legacy_serialization(frozen_workspace):
     from ecos_agent.optimization.observation_contracts import TerminalObservation
     legacy = build_terminal_observation(frozen_workspace)
     assert 'geometry' not in legacy.model_dump(mode='json')
-    write_snapshot(frozen_workspace)
+    write_snapshot(frozen_workspace, step_dir=step_directory('filler'))
     observation = build_terminal_observation(frozen_workspace)
     assert observation.geometry is not None
     assert observation.evidence_manifest_sha256 != legacy.evidence_manifest_sha256
     assert TerminalObservation.model_validate_json(observation.model_dump_json()) == observation
-    write_snapshot(frozen_workspace, core=(110, 100, 910, 900))
+    write_snapshot(frozen_workspace, step_dir=step_directory('filler'), core=(110, 100, 910, 900))
     changed = build_terminal_observation(frozen_workspace)
     assert observation.evidence_manifest_sha256 != changed.evidence_manifest_sha256

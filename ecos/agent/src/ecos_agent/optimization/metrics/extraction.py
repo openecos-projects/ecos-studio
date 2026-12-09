@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import math
 
+from ecos_agent.ecc_contracts import ECCStepName
 from ecos_agent.optimization.metrics.contracts import (
     EvaluationMetricCategory,
     EvaluationMetricDirection,
     EvaluationMetricRole,
     TerminalEvaluationMetric,
 )
+from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 
 _GUI_DIMENSION_WEIGHTS = {
     "timing": 0.35,
@@ -317,21 +319,22 @@ def _gui_round(value: float) -> float:
 
 
 def build_eligibility_metrics(
+    layout: StepDirectoryLayout,
     metrics_by_path: dict[str, dict[str, float]],
 ) -> tuple[TerminalEvaluationMetric, ...]:
     specifications = (
-        ("drc_ecc/analysis/qor_metrics.json", "drc_count"),
-        ("lvs_ecc/analysis/qor_metrics.json", "lvs_count"),
-        ("RCX_ecc/analysis/qor_metrics.json", "rcx_expected_corner_count"),
-        ("RCX_ecc/analysis/qor_metrics.json", "rcx_spef_file_count"),
-        ("RCX_ecc/analysis/qor_metrics.json", "rcx_missing_corner_count"),
-        ("RCX_ecc/analysis/qor_metrics.json", "rcx_spef_parse_failure_count"),
-        ("sta_ecc/analysis/qor_metrics.json", "sta_corner_count"),
-        ("sta_ecc/analysis/qor_metrics.json", "sta_expected_corner_count"),
-        ("sta_ecc/analysis/qor_metrics.json", "sta_missing_corner_count"),
-        ("sta_ecc/analysis/qor_metrics.json", "sta_setup_violation_count"),
-        ("sta_ecc/analysis/qor_metrics.json", "sta_hold_violation_count"),
-        ("Harden_ecc/analysis/qor_metrics.json", "harden_artifact_missing_count"),
+        (layout.qor_ref(ECCStepName.DRC), "drc_count"),
+        (layout.qor_ref(ECCStepName.LVS), "lvs_count"),
+        (layout.qor_ref(ECCStepName.RCX), "rcx_expected_corner_count"),
+        (layout.qor_ref(ECCStepName.RCX), "rcx_spef_file_count"),
+        (layout.qor_ref(ECCStepName.RCX), "rcx_missing_corner_count"),
+        (layout.qor_ref(ECCStepName.RCX), "rcx_spef_parse_failure_count"),
+        (layout.qor_ref(ECCStepName.STA), "sta_corner_count"),
+        (layout.qor_ref(ECCStepName.STA), "sta_expected_corner_count"),
+        (layout.qor_ref(ECCStepName.STA), "sta_missing_corner_count"),
+        (layout.qor_ref(ECCStepName.STA), "sta_setup_violation_count"),
+        (layout.qor_ref(ECCStepName.STA), "sta_hold_violation_count"),
+        (layout.qor_ref(ECCStepName.HARDEN), "harden_artifact_missing_count"),
     )
     return tuple(
         metric_record(
@@ -348,9 +351,10 @@ def build_eligibility_metrics(
 
 
 def build_routing_diagnostics(
+    layout: StepDirectoryLayout,
     route_metrics: dict[str, float],
 ) -> tuple[tuple[TerminalEvaluationMetric, ...], bool]:
-    source = "route_ecc/analysis/qor_metrics.json"
+    source = layout.qor_ref(ECCStepName.ROUTING)
     metric_ids = ("route_via_count", "route_dr_total_patch_count")
     records = tuple(
         metric_record(
@@ -371,6 +375,7 @@ def build_routing_diagnostics(
 
 
 def build_interconnect_length_metrics(
+    layout: StepDirectoryLayout,
     metrics_by_path: dict[str, dict[str, float]],
     cts_feature: dict[str, object] | None,
 ) -> tuple[tuple[TerminalEvaluationMetric, ...], bool]:
@@ -380,23 +385,25 @@ def build_interconnect_length_metrics(
     scored directly (section 6.3 canonical bundles score the inflation
     factors instead).
     """
-    place = metrics_by_path.get("place_dreamplace/analysis/qor_metrics.json", {})
-    cts = cts_feature.get("CTS", {}) if isinstance(cts_feature, dict) else {}
+    place_ref = layout.qor_ref(ECCStepName.PLACEMENT)
+    cts_ref = layout.feature_step_ref(ECCStepName.CTS)
+    place = metrics_by_path.get(place_ref, {})
+    cts = layout.step_facts_block(ECCStepName.CTS, cts_feature)
     specifications = (
         (
             "place_hpwl",
             optional_nonnegative_metric(place, "place_hpwl"),
-            "place_dreamplace/analysis/qor_metrics.json",
+            place_ref,
         ),
         (
             "place_grwl",
             optional_nonnegative_metric(place, "place_grwl"),
-            "place_dreamplace/analysis/qor_metrics.json",
+            place_ref,
         ),
         (
             "total_clock_wirelength",
             optional_nonnegative_metric(cts, "total_clock_wirelength"),
-            "CTS_ecc/feature/CTS.step.json",
+            cts_ref,
         ),
     )
     records = []
@@ -418,6 +425,7 @@ def build_interconnect_length_metrics(
 
 
 def build_qphys_metrics(
+    layout: StepDirectoryLayout,
     metrics_by_path: dict[str, dict[str, float]],
     timing_guardrail: dict[str, float],
     corner_setup_ws_ns: tuple[float, ...],
@@ -445,10 +453,10 @@ def build_qphys_metrics(
         timing_quality,
     )
 
-    place = metrics_by_path.get("place_dreamplace/analysis/qor_metrics.json", {})
-    route = metrics_by_path.get("route_ecc/analysis/qor_metrics.json", {})
-    sta = metrics_by_path.get("sta_ecc/analysis/qor_metrics.json", {})
-    harden = metrics_by_path.get("Harden_ecc/analysis/qor_metrics.json", {})
+    place = metrics_by_path.get(layout.qor_ref(ECCStepName.PLACEMENT), {})
+    route = metrics_by_path.get(layout.qor_ref(ECCStepName.ROUTING), {})
+    sta = metrics_by_path.get(layout.qor_ref(ECCStepName.STA), {})
+    harden = metrics_by_path.get(layout.qor_ref(ECCStepName.HARDEN), {})
     hpwl = place.get("place_hpwl")
     rwl = route.get("route_wirelength")
     inflation_total = (
@@ -465,7 +473,7 @@ def build_qphys_metrics(
         tclk_ns = timing_period_ns(frequency_max_mhz, None, None)
     setup_ws = timing_guardrail["sta_setup_wns"]
     hold_ws = timing_guardrail["sta_hold_wns"]
-    cts = cts_feature.get("CTS", {}) if isinstance(cts_feature, dict) else {}
+    cts = layout.step_facts_block(ECCStepName.CTS, cts_feature)
     max_buffer = cts.get("clock_path_max_buffer")
     min_buffer = cts.get("clock_path_min_buffer")
     imbalance = (
@@ -492,10 +500,10 @@ def build_qphys_metrics(
     }
     failed_gates = (
         _gate_count_failed(
-            metrics_by_path.get("drc_ecc/analysis/qor_metrics.json", {}), "drc_count"
+            metrics_by_path.get(layout.qor_ref(ECCStepName.DRC), {}), "drc_count"
         ),
         _gate_count_failed(
-            metrics_by_path.get("lvs_ecc/analysis/qor_metrics.json", {}), "lvs_count"
+            metrics_by_path.get(layout.qor_ref(ECCStepName.LVS), {}), "lvs_count"
         ),
         setup_ws < 0,
         hold_ws < 0,
@@ -508,13 +516,13 @@ def build_qphys_metrics(
         or sta.get("sta_hold_wns") is None
         or sta.get("sta_setup_violation_count") is None
         or sta.get("sta_hold_violation_count") is None
-        or metrics_by_path.get("drc_ecc/analysis/qor_metrics.json", {}).get("drc_count")
+        or metrics_by_path.get(layout.qor_ref(ECCStepName.DRC), {}).get("drc_count")
         is None
-        or metrics_by_path.get("lvs_ecc/analysis/qor_metrics.json", {}).get("lvs_count")
+        or metrics_by_path.get(layout.qor_ref(ECCStepName.LVS), {}).get("lvs_count")
         is None
-        or metrics_by_path.get(
-            "Harden_ecc/analysis/qor_metrics.json", {}
-        ).get("harden_artifact_missing_count")
+        or metrics_by_path.get(layout.qor_ref(ECCStepName.HARDEN), {}).get(
+            "harden_artifact_missing_count"
+        )
         is None
     )
     physical_failure = any(failed_gates)
@@ -524,9 +532,9 @@ def build_qphys_metrics(
         # score; an active physical failure still vetoes to exactly 0.0.
         summary = None
     sources = (
-        "place_dreamplace/analysis/qor_metrics.json",
-        "route_ecc/analysis/qor_metrics.json",
-        "sta_ecc/analysis/qor_metrics.json",
+        layout.qor_ref(ECCStepName.PLACEMENT),
+        layout.qor_ref(ECCStepName.ROUTING),
+        layout.qor_ref(ECCStepName.STA),
     )
     records = []
     for dimension, score in scores.items():
@@ -574,12 +582,13 @@ def _qphys_round(value: float) -> float:
 
 
 def build_area_metrics(
+    layout: StepDirectoryLayout,
     metrics_by_path: dict[str, dict[str, float]],
 ) -> tuple[TerminalEvaluationMetric, ...]:
     specifications = (
-        ("Synthesis_yosys/analysis/qor_metrics.json", "synthesis_cell_area"),
-        ("postFloorplan_ecc/analysis/qor_metrics.json", "die_area"),
-        ("postFloorplan_ecc/analysis/qor_metrics.json", "core_area"),
+        (layout.qor_ref(ECCStepName.SYNTHESIS), "synthesis_cell_area"),
+        (layout.qor_ref(ECCStepName.POST_FLOORPLAN), "die_area"),
+        (layout.qor_ref(ECCStepName.POST_FLOORPLAN), "core_area"),
     )
     return tuple(
         metric_record(
@@ -737,7 +746,7 @@ def _power_summary_metric(
         EvaluationMetricCategory.PPA,
         EvaluationMetricRole.REPORT,
         EvaluationMetricDirection.LOWER_IS_BETTER,
-        (f"sta_ecc/feature/{corner}/power_summary.json",),
+        (row["power_ref"],),
         corner,
     )
 
