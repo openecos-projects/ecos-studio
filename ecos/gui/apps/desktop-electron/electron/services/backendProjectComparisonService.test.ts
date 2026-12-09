@@ -948,15 +948,15 @@ describe('BackendProjectComparisonService', () => {
         (artifact: { reference: string }) => artifact.reference,
       ),
     ).toEqual([
-      'route_ecc/analysis/qor_metrics.json',
-      'route_ecc/analysis/qor_summary.json',
-      'route_ecc/analysis/qor_hotspots.json',
+      '12_routing_ecc/analysis/qor_metrics.json',
+      '12_routing_ecc/analysis/qor_summary.json',
+      '12_routing_ecc/analysis/qor_hotspots.json',
     ])
 
     readVerifiedArtifacts.mockResolvedValueOnce({
       ok: false,
       code: 'FINDINGS_READ_FAILED',
-      reference: 'route_ecc/analysis/qor_metrics.json',
+      reference: '12_routing_ecc/analysis/qor_metrics.json',
     })
     await expect(
       service.getStepFindings(11, {
@@ -975,7 +975,7 @@ describe('BackendProjectComparisonService', () => {
     readVerifiedArtifacts.mockResolvedValueOnce({
       ok: false,
       code: 'FINDINGS_READ_FAILED',
-      reference: 'route_ecc/analysis/qor_metrics.json',
+      reference: '12_routing_ecc/analysis/qor_metrics.json',
     })
     await expect(
       service.getStepFindings(11, {
@@ -986,7 +986,7 @@ describe('BackendProjectComparisonService', () => {
     ).resolves.toEqual({
       ok: false,
       code: 'FINDINGS_READ_FAILED',
-      detail: 'route_ecc/analysis/qor_metrics.json',
+      detail: '12_routing_ecc/analysis/qor_metrics.json',
     })
   })
 
@@ -1120,9 +1120,9 @@ describe('BackendProjectComparisonService', () => {
     const readVerifiedArtifacts = vi.fn().mockResolvedValue({
       ok: true,
       texts: {
-        'route_ecc/analysis/qor_metrics.json': metricsText,
-        'route_ecc/analysis/qor_summary.json': summaryText,
-        'route_ecc/analysis/qor_hotspots.json': hotspotsText,
+        '12_routing_ecc/analysis/qor_metrics.json': metricsText,
+        '12_routing_ecc/analysis/qor_summary.json': summaryText,
+        '12_routing_ecc/analysis/qor_hotspots.json': hotspotsText,
       },
     })
     const service = new BackendProjectComparisonService(
@@ -1183,7 +1183,7 @@ describe('BackendProjectComparisonService', () => {
       issues: [
         {
           code: 'ARTIFACT_REFERENCE_MISSING',
-          reference: 'route_ecc/analysis/qor_hotspots.json',
+          reference: '12_routing_ecc/analysis/qor_hotspots.json',
         },
       ],
     })
@@ -1215,7 +1215,7 @@ describe('BackendProjectComparisonService', () => {
         artifactIssues: [
           {
             code: 'ARTIFACT_REFERENCE_MISSING',
-            reference: 'route_ecc/analysis/qor_hotspots.json',
+            reference: '12_routing_ecc/analysis/qor_hotspots.json',
           },
         ],
       },

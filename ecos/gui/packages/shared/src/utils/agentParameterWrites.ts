@@ -11,7 +11,7 @@ const STEP_CONFIG_FILE_BY_KNOB_PREFIX: Record<string, string> = {
   place: 'config/dreamplace_ecc.json',
   legalization: 'config/dreamplace_ecc.json',
   cts: 'config/cts_ecc.json',
-  route: 'config/route_ecc.json',
+  route: 'config/routing_ecc.json',
 }
 
 /**

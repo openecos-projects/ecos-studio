@@ -11,6 +11,7 @@ import {
   parseProjectManifestFlowStep,
   sameProjectManifestFlowStep,
 } from './flowStepRegistry.ts'
+import { ECC_PERSISTED_STEP_NAMES } from '../contracts/eccFlowSteps.ts'
 
 describe('flow step registry', () => {
   it('defines every canonical step exactly once, in canonical order', () => {
@@ -19,18 +20,18 @@ describe('flow step registry', () => {
 
   it('mirrors the default ECC post-route sequence', () => {
     const names = flowStepRegistry.flatMap((step) => step.eccNames)
-    expect(names.slice(names.indexOf('route'))).toEqual([
-      'route',
+    expect(names.slice(names.indexOf('routing'))).toEqual([
+      'routing',
       'filler',
       'lvs',
       'drc',
-      'antennaCheck',
-      'postRouteLec',
-      'RCX',
+      'antenna_check',
+      'post_route_lec',
+      'rcx',
       'sta',
-      'powerAnalysis',
+      'power_analysis',
       'emir',
-      'Harden',
+      'harden',
     ])
   })
 
@@ -107,22 +108,34 @@ describe('flow step registry', () => {
     expect(flowStepDefinition('LVS').metricScopes).toEqual(['final_lvs'])
     expect(flowStepDefinition('Harden').metricScopes).toEqual(['final_delivery'])
     expect(flowStepDefinition('Floor').eccNames).toEqual([
-      'preFloorplan',
-      'macroPlacement',
-      'postFloorplan',
+      'pre_floorplan',
+      'macro_placement',
+      'post_floorplan',
     ])
     expect(flowStepDefinition('Place')).toMatchObject({
-      eccNames: ['preplace', 'place', 'diff_sizing'],
-      qorProducerEccNames: ['place', 'preplace', 'diff_sizing'],
-      layoutEccNames: ['place'],
+      eccNames: ['preplace', 'placement', 'diff_sizing'],
+      qorProducerEccNames: ['placement', 'preplace', 'diff_sizing'],
+      layoutEccNames: ['placement'],
     })
     expect(flowStepDefinition('Floor').qorProducerEccNames).toEqual([
-      'postFloorplan',
-      'preFloorplan',
-      'macroPlacement',
+      'post_floorplan',
+      'pre_floorplan',
+      'macro_placement',
     ])
     expect(flowStepDefinition('LEC').tool).toBe('kepler_formal')
     expect(flowStepDefinition('Post-route LEC').tool).toBe('kepler_formal')
+  })
+
+  it('mirrors the shared golden persisted-name contract', () => {
+    // ECC_PERSISTED_STEP_NAMES is pinned to fixtures/persisted_step_names.json
+    // in eccFlowSteps.test.ts; every flow.json name the registry mirrors must
+    // be part of that vocabulary.
+    const persisted = new Set(Object.values(ECC_PERSISTED_STEP_NAMES))
+    for (const step of flowStepRegistry) {
+      for (const name of step.eccNames) {
+        expect(persisted.has(name as never)).toBe(true)
+      }
+    }
   })
 
   it("mirrors ECC's scored-step and report-only contracts", () => {
@@ -154,7 +167,18 @@ describe('parseProjectManifestFlowStep', () => {
     }
   })
 
-  it('resolves ECC persisted names', () => {
+  it('resolves ECC persisted names in either era spelling', () => {
+    // Current flow.json spellings.
+    expect(parseProjectManifestFlowStep('synthesis')).toBe('Synth')
+    expect(parseProjectManifestFlowStep('placement')).toBe('Place')
+    expect(parseProjectManifestFlowStep('cts')).toBe('CTS')
+    expect(parseProjectManifestFlowStep('routing')).toBe('Route')
+    expect(parseProjectManifestFlowStep('timing_optimization')).toBe('Timing Opt')
+    expect(parseProjectManifestFlowStep('antenna_check')).toBe('Antenna Check')
+    expect(parseProjectManifestFlowStep('power_analysis')).toBe('Power Analysis')
+    expect(parseProjectManifestFlowStep('post_route_lec')).toBe('Post-route LEC')
+    expect(parseProjectManifestFlowStep('harden')).toBe('Harden')
+    // Pre-rename spellings kept resolving (legacy ledgers and RPC stage ids).
     expect(parseProjectManifestFlowStep('Synthesis')).toBe('Synth')
     expect(parseProjectManifestFlowStep('legalization')).toBe('Legal')
     expect(parseProjectManifestFlowStep('Timing optimization')).toBe('Timing Opt')
@@ -164,6 +188,8 @@ describe('parseProjectManifestFlowStep', () => {
     expect(parseProjectManifestFlowStep('postRouteLec')).toBe('Post-route LEC')
     expect(parseProjectManifestFlowStep('preplace')).toBe('Place')
     expect(parseProjectManifestFlowStep('diff_sizing')).toBe('Place')
+    expect(parseProjectManifestFlowStep('place')).toBe('Place')
+    expect(parseProjectManifestFlowStep('route')).toBe('Route')
   })
 
   it('resolves display labels and legacy aliases', () => {

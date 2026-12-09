@@ -72,12 +72,14 @@ export enum StepEnum {
 /**
  * Steps that cannot start a flow: LEC compares the golden netlist against a
  * later one, so starting a workspace at it would let ECC self-compare the
- * origin netlist. Membership comes from the registry's flowStartDisabled flag.
+ * origin netlist. Membership comes from the registry's flowStartDisabled flag;
+ * every spelling the registry knows (persisted and pre-rename) is included
+ * because consumers match set membership exactly.
  */
 export const FLOW_START_DISABLED_STEPS: ReadonlySet<string> = new Set(
   flowStepRegistry
     .filter((step) => step.flowStartDisabled)
-    .flatMap((step) => step.eccNames),
+    .flatMap((step) => [...step.eccNames, ...step.aliases]),
 )
 
 /** 步骤元数据配置 */

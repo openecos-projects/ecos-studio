@@ -1,106 +1,52 @@
-export const projectManagementWorkspaceStepAnalysisSpecs = [
-  {
-    step: 'Synth',
-    eccStepIds: ['Synthesis'],
-    metricsPath: 'Synthesis_yosys/analysis/qor_metrics.json',
-    summaryPath: 'Synthesis_yosys/analysis/qor_summary.json',
-    hotspotsPath: 'Synthesis_yosys/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'Floor',
-    eccStepIds: ['postFloorplan', 'preFloorplan', 'macroPlacement'],
-    metricsPath: 'postFloorplan_ecc/analysis/qor_metrics.json',
-    summaryPath: 'postFloorplan_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'postFloorplan_ecc/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'Place',
-    eccStepIds: ['place', 'preplace', 'diff_sizing'],
-    metricsPath: 'place_dreamplace/analysis/qor_metrics.json',
-    summaryPath: 'place_dreamplace/analysis/qor_summary.json',
-    hotspotsPath: 'place_dreamplace/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'CTS',
-    eccStepIds: ['CTS'],
-    metricsPath: 'CTS_ecc/analysis/qor_metrics.json',
-    summaryPath: 'CTS_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'CTS_ecc/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'Legal',
-    eccStepIds: ['legalization'],
-    metricsPath: 'legalization_dreamplace/analysis/qor_metrics.json',
-    summaryPath: 'legalization_dreamplace/analysis/qor_summary.json',
-    hotspotsPath: 'legalization_dreamplace/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'Timing Opt',
-    eccStepIds: ['Timing optimization'],
-    metricsPath: 'timing_optimization_sizer/analysis/qor_metrics.json',
-    summaryPath: 'timing_optimization_sizer/analysis/qor_summary.json',
-    hotspotsPath: 'timing_optimization_sizer/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'Route',
-    eccStepIds: ['route'],
-    metricsPath: 'route_ecc/analysis/qor_metrics.json',
-    summaryPath: 'route_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'route_ecc/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'Filler',
-    eccStepIds: ['filler'],
-    metricsPath: 'filler_ecc/analysis/qor_metrics.json',
-    summaryPath: 'filler_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'filler_ecc/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'LVS',
-    eccStepIds: ['lvs'],
-    metricsPath: 'lvs_ecc/analysis/qor_metrics.json',
-    summaryPath: 'lvs_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'lvs_ecc/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'DRC',
-    eccStepIds: ['drc'],
-    metricsPath: 'drc_ecc/analysis/qor_metrics.json',
-    summaryPath: 'drc_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'drc_ecc/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'RCX',
-    eccStepIds: ['RCX'],
-    metricsPath: 'RCX_ecc/analysis/qor_metrics.json',
-    summaryPath: 'RCX_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'RCX_ecc/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'STA',
-    eccStepIds: ['sta'],
-    metricsPath: 'sta_ecc/analysis/qor_metrics.json',
-    summaryPath: 'sta_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'sta_ecc/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'Power Analysis',
-    eccStepIds: ['powerAnalysis'],
-    metricsPath: 'powerAnalysis_ecc/analysis/qor_metrics.json',
-    summaryPath: 'powerAnalysis_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'powerAnalysis_ecc/analysis/qor_hotspots.json',
-  },
-  {
-    step: 'Harden',
-    eccStepIds: ['Harden'],
-    metricsPath: 'Harden_ecc/analysis/qor_metrics.json',
-    summaryPath: 'Harden_ecc/analysis/qor_summary.json',
-    hotspotsPath: 'Harden_ecc/analysis/qor_hotspots.json',
-  },
-] as const
+import {
+  eccStepAnalysisPaths,
+  eccStaTimingIssuesPath,
+} from '../contracts/eccStepDirectories.ts'
 
-export const projectManagementStaTimingIssuesPath =
-  'sta_ecc/analysis/sta_timing_issues.json'
+/**
+ * Backend (RTL-to-GDS) analysis-artifact locations for one canonical step.
+ *
+ * `metricsPath`/`summaryPath`/`hotspotsPath` are the canonical full-flow
+ * spellings of the primary ECC step's `analysis` trio (derived from the shared
+ * step-directory vocabulary). Consumers that already hold `home/flow.json`
+ * should resolve through `eccStepAnalysisPaths(step, flowSteps)` instead: the
+ * step directory a workspace records always wins.
+ */
+export interface ProjectManagementStepAnalysisSpec {
+  readonly step: string
+  /** ECC flow step ids that can publish this canonical step's artifacts. */
+  readonly eccStepIds: readonly string[]
+  readonly metricsPath: string
+  readonly summaryPath: string
+  readonly hotspotsPath: string
+}
+
+function stepAnalysisSpec(
+  step: string,
+  eccStepIds: readonly string[],
+): ProjectManagementStepAnalysisSpec {
+  return { step, eccStepIds, ...eccStepAnalysisPaths(eccStepIds[0]) }
+}
+
+export const projectManagementWorkspaceStepAnalysisSpecs: readonly ProjectManagementStepAnalysisSpec[] =
+  [
+    stepAnalysisSpec('Synth', ['Synthesis']),
+    stepAnalysisSpec('Floor', ['postFloorplan', 'preFloorplan', 'macroPlacement']),
+    stepAnalysisSpec('Place', ['place', 'preplace', 'diff_sizing']),
+    stepAnalysisSpec('CTS', ['CTS']),
+    stepAnalysisSpec('Legal', ['legalization']),
+    stepAnalysisSpec('Timing Opt', ['Timing optimization']),
+    stepAnalysisSpec('Route', ['route']),
+    stepAnalysisSpec('Filler', ['filler']),
+    stepAnalysisSpec('LVS', ['lvs']),
+    stepAnalysisSpec('DRC', ['drc']),
+    stepAnalysisSpec('RCX', ['RCX']),
+    stepAnalysisSpec('STA', ['sta']),
+    stepAnalysisSpec('Power Analysis', ['powerAnalysis']),
+    stepAnalysisSpec('Harden', ['Harden']),
+  ]
+
+export const projectManagementStaTimingIssuesPath = eccStaTimingIssuesPath()
 
 export const projectManagementWorkspaceSummaryPaths = [
   ...projectManagementWorkspaceStepAnalysisSpecs.flatMap((spec) => [

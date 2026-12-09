@@ -315,6 +315,50 @@ describe('useDesignReportExport', () => {
     )
   })
 
+  it('resolves fallback analysis paths through the flow ledger directories', async () => {
+    // A current-era ledger records step directories; the fallback must follow
+    // them (and the canonical spelling) instead of any hardcoded stem.
+    const workspacePath = '/projects/gcd/ws_001'
+    currentProject.value = {
+      path: workspacePath,
+      name: 'gcd_run',
+      designTool: 'frontend',
+    }
+    mockReadFlow.mockResolvedValue({
+      design: 'gcd',
+      steps: [
+        {
+          name: 'synthesis',
+          tool: 'yosys',
+          state: 'Success',
+          directory: '01_synthesis_yosys',
+        },
+        {
+          name: 'route',
+          tool: 'ecc',
+          state: 'Success',
+          directory: '04_routing_ecc',
+        },
+      ],
+    })
+    const composable = useDesignReportExport({ currentProject, showToast })
+
+    composable.openDesignReportExport()
+    await vi.waitFor(() => expect(composable.loading.value).toBe(false))
+
+    const requestedPaths = mockRequestProjectPathAccess.mock.calls.map(
+      ([path]) => path as string,
+    )
+    // The route spec follows the directory its ledger record records...
+    expect(requestedPaths).toContain(
+      `${workspacePath}/04_routing_ecc/analysis/qor_metrics.json`,
+    )
+    // ...and a step without a record falls back to the canonical spelling.
+    expect(requestedPaths).toContain(
+      `${workspacePath}/19_sta_ecc/analysis/sta_timing_issues.json`,
+    )
+  })
+
   it('does not read a path when project access is denied', async () => {
     currentProject.value = {
       path: '/projects/gcd/ws_001',

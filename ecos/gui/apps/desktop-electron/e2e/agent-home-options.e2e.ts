@@ -4,6 +4,11 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Page } from 'playwright-core'
+import {
+  ECC_PERSISTED_STEP_NAMES,
+  ECC_STEP_DIRECTORIES,
+  eccStepDirectoryCanonical,
+} from '@ecos-studio/shared'
 import { launchE2EApp, resolveOutDir } from './support/launch'
 import { waitToolchainReady } from './support/journey'
 
@@ -295,6 +300,38 @@ async function findQuickStartWorkspace(root: string): Promise<{
   return null
 }
 
+// Fixture spellings derive from the shared step-directory vocabulary (the
+// golden contract is ecos/agent/tests/optimization/fixtures/step_directories.json):
+// current ECC workspaces record each step's directory in home/flow.json and
+// name it after the canonical flow chain (`19_sta_ecc`).
+const FIXTURE_FLOW_STEPS = [
+  'Synthesis',
+  'preFloorplan',
+  'macroPlacement',
+  'postFloorplan',
+  'place',
+  'CTS',
+  'legalization',
+  'Timing optimization',
+  'route',
+  'drc',
+  'lvs',
+  'filler',
+  'RCX',
+  'sta',
+  'Harden',
+] as const
+
+const FIXTURE_CHECKER_STEPS = new Set(['lvs', 'drc', 'RCX', 'sta'])
+
+const fixtureStepDirectory = (stage: string): string => eccStepDirectoryCanonical(stage)
+
+const fixtureStepName = (stage: string): string =>
+  ECC_PERSISTED_STEP_NAMES[stage as keyof typeof ECC_PERSISTED_STEP_NAMES] ?? stage
+
+const fixtureStepRef = (stage: string, ...parts: string[]): string =>
+  [fixtureStepDirectory(stage), ...parts].join('/')
+
 async function createCompletedWorkspaceFixture(root: string): Promise<void> {
   const writeJson = async (relativePath: string, value: unknown) => {
     const path = join(root, relativePath)
@@ -311,23 +348,16 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
   })
 
   await writeJson('home/flow.json', {
-    steps: [
-      'Synthesis',
-      'preFloorplan',
-      'macroPlacement',
-      'postFloorplan',
-      'place',
-      'CTS',
-      'legalization',
-      'Timing optimization',
-      'route',
-      'drc',
-      'lvs',
-      'filler',
-      'RCX',
-      'sta',
-      'Harden',
-    ].map((name) => ({ name, state: 'Success' })),
+    steps: FIXTURE_FLOW_STEPS.map((stage) => ({
+      name: fixtureStepName(stage),
+      tool: ECC_STEP_DIRECTORIES[stage].tool,
+      category: FIXTURE_CHECKER_STEPS.has(stage) ? 'Checker' : 'PNR',
+      state: 'Success',
+      directory: fixtureStepDirectory(stage),
+      runtime: '',
+      'peak memory (mb)': 0,
+      info: {},
+    })),
   })
   await writeJson('home/parameters.json', {
     Design: 'tiny',
@@ -336,7 +366,7 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
     'Routability opt flag': 1,
   })
   await writeJson(
-    'Synthesis_yosys/analysis/qor_metrics.json',
+    fixtureStepRef('Synthesis', 'analysis', 'qor_metrics.json'),
     metrics(
       ['synthesis_cell_area', 1200],
       ['runtime_seconds', 0.5],
@@ -344,7 +374,7 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
     ),
   )
   await writeJson(
-    'postFloorplan_ecc/analysis/qor_metrics.json',
+    fixtureStepRef('postFloorplan', 'analysis', 'qor_metrics.json'),
     metrics(
       ['die_area', 3000],
       ['core_area', 2500],
@@ -353,7 +383,7 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
     ),
   )
   await writeJson(
-    'place_dreamplace/analysis/qor_metrics.json',
+    fixtureStepRef('place', 'analysis', 'qor_metrics.json'),
     metrics(
       ['place_hpwl', 4315],
       ['place_grwl', 3812],
@@ -367,27 +397,30 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
       ['peak_memory_mb', 100],
     ),
   )
-  await writeJson('CTS_ecc/feature/CTS.step.json', {
-    CTS: {
-      total_clock_wirelength: 950,
-      clock_path_max_buffer: 4,
-      clock_path_min_buffer: 4,
-    },
-  })
   await writeJson(
-    'CTS_ecc/analysis/qor_metrics.json',
+    fixtureStepRef('CTS', 'feature', `${fixtureStepName('CTS')}.step.json`),
+    {
+      [fixtureStepName('CTS')]: {
+        total_clock_wirelength: 950,
+        clock_path_max_buffer: 4,
+        clock_path_min_buffer: 4,
+      },
+    },
+  )
+  await writeJson(
+    fixtureStepRef('CTS', 'analysis', 'qor_metrics.json'),
     metrics(['runtime_seconds', 2], ['peak_memory_mb', 200]),
   )
   await writeJson(
-    'legalization_dreamplace/analysis/qor_metrics.json',
+    fixtureStepRef('legalization', 'analysis', 'qor_metrics.json'),
     metrics(['runtime_seconds', 3], ['peak_memory_mb', 0]),
   )
   await writeJson(
-    'timing_optimization_sizer/analysis/qor_metrics.json',
+    fixtureStepRef('Timing optimization', 'analysis', 'qor_metrics.json'),
     metrics(['runtime_seconds', 3.5], ['peak_memory_mb', 0]),
   )
   await writeJson(
-    'route_ecc/analysis/qor_metrics.json',
+    fixtureStepRef('route', 'analysis', 'qor_metrics.json'),
     metrics(
       ['route_dr_total_violation_count', 0],
       ['route_dr_total_wirelength', 9999],
@@ -400,19 +433,19 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
     ),
   )
   await writeJson(
-    'drc_ecc/analysis/qor_metrics.json',
+    fixtureStepRef('drc', 'analysis', 'qor_metrics.json'),
     metrics(['drc_count', 0], ['runtime_seconds', 5], ['peak_memory_mb', 100]),
   )
   await writeJson(
-    'lvs_ecc/analysis/qor_metrics.json',
+    fixtureStepRef('lvs', 'analysis', 'qor_metrics.json'),
     metrics(['lvs_count', 0], ['runtime_seconds', 6], ['peak_memory_mb', 150]),
   )
   await writeJson(
-    'filler_ecc/analysis/qor_metrics.json',
+    fixtureStepRef('filler', 'analysis', 'qor_metrics.json'),
     metrics(['runtime_seconds', 7], ['peak_memory_mb', 0]),
   )
   await writeJson(
-    'RCX_ecc/analysis/qor_metrics.json',
+    fixtureStepRef('RCX', 'analysis', 'qor_metrics.json'),
     metrics(
       ['rcx_expected_corner_count', 3],
       ['rcx_spef_file_count', 3],
@@ -423,7 +456,7 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
     ),
   )
   await writeJson(
-    'sta_ecc/analysis/qor_metrics.json',
+    fixtureStepRef('sta', 'analysis', 'qor_metrics.json'),
     metrics(
       ['sta_setup_violation_count', 0],
       ['sta_hold_violation_count', 0],
@@ -439,7 +472,7 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
     ),
   )
   await writeJson(
-    'Harden_ecc/analysis/qor_metrics.json',
+    fixtureStepRef('Harden', 'analysis', 'qor_metrics.json'),
     metrics(
       ['harden_artifact_missing_count', 0],
       ['runtime_seconds', 10],
@@ -456,15 +489,14 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
     corner,
     [setupWns, holdWns, frequency, dynamicUw, leakageUw],
   ] of Object.entries(corners)) {
-    const featureRoot = `sta_ecc/feature/${corner}`
-    await writeJson(`${featureRoot}/qor_summary.json`, {
+    await writeJson(fixtureStepRef('sta', 'feature', corner, 'qor_summary.json'), {
       summary: {
         setup: { wns: setupWns, tns: 0, nvp: 0, frequency_mhz: frequency },
         hold: { wns: holdWns, tns: 0, nvp: 0 },
       },
       design_statistics: { cella: 1140 },
     })
-    await writeJson(`${featureRoot}/power_summary.json`, {
+    await writeJson(fixtureStepRef('sta', 'feature', corner, 'power_summary.json'), {
       schema_version: 1,
       internal_uw: dynamicUw - 10,
       switching_uw: 10,
@@ -473,38 +505,52 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
     })
   }
   const configuredCorners = Object.keys(corners).sort()
-  await writeJson('sta_ecc/feature/sta.step.json', {
-    sta: {
-      expected_corner_count: configuredCorners.length,
-      loaded_corners: configuredCorners,
-      signoff_metrics: {
-        corners: configuredCorners.map((staCorner) => ({ sta_corner: staCorner })),
+  await writeJson(
+    fixtureStepRef('sta', 'feature', `${fixtureStepName('sta')}.step.json`),
+    {
+      [fixtureStepName('sta')]: {
+        expected_corner_count: configuredCorners.length,
+        loaded_corners: configuredCorners,
+        signoff_metrics: {
+          corners: configuredCorners.map((staCorner) => ({ sta_corner: staCorner })),
+        },
       },
     },
-  })
-  await writeJson('drc_ecc/checklist.json', checklist(['quality.drc.clean', 'pass']))
-  await writeJson('lvs_ecc/checklist.json', checklist(['quality.lvs.clean', 'pass']))
+  )
   await writeJson(
-    'filler_ecc/checklist.json',
+    fixtureStepRef('drc', 'checklist.json'),
+    checklist(['quality.drc.clean', 'pass']),
+  )
+  await writeJson(
+    fixtureStepRef('lvs', 'checklist.json'),
+    checklist(['quality.lvs.clean', 'pass']),
+  )
+  await writeJson(
+    fixtureStepRef('filler', 'checklist.json'),
     checklist(['quality.filler.complete', 'pass']),
   )
   await writeJson(
-    'RCX_ecc/checklist.json',
+    fixtureStepRef('RCX', 'checklist.json'),
     checklist(
       ['quality.rcx.corner_coverage', 'pass'],
       ['quality.rcx.spef_parse_health', 'pass'],
     ),
   )
   await writeJson(
-    'sta_ecc/checklist.json',
+    fixtureStepRef('sta', 'checklist.json'),
     checklist(['quality.sta.setup_closed', 'pass'], ['quality.sta.hold_closed', 'pass']),
   )
   await writeJson(
-    'Harden_ecc/checklist.json',
+    fixtureStepRef('Harden', 'checklist.json'),
     checklist(['quality.mpc.minimum_area', 'pass'], ['quality.mpc.maximum_area', 'pass']),
   )
   for (const suffix of ['gds', 'lef', 'lib']) {
-    const output = join(root, 'Harden_ecc', 'output', `tiny_Harden.${suffix}`)
+    const output = join(
+      root,
+      fixtureStepDirectory('Harden'),
+      'output',
+      `tiny_${fixtureStepName('Harden')}.${suffix}`,
+    )
     await mkdir(dirname(output), { recursive: true })
     await writeFile(output, suffix, 'utf8')
   }
@@ -512,7 +558,7 @@ async function createCompletedWorkspaceFixture(root: string): Promise<void> {
 }
 
 async function writeGeometrySnapshot(root: string): Promise<void> {
-  const geometryRoot = join(root, 'filler_ecc', 'output', 'geometry')
+  const geometryRoot = join(root, fixtureStepDirectory('filler'), 'output', 'geometry')
   const headerSize = 56
   const shapeRecordSize = 56
   const ownerRecordSize = 40

@@ -193,23 +193,51 @@ spellings through `normalizeFlowStepName`, and the Python agent translates at
 the ECC boundary (`ecc_contracts.persisted_step_name`) and reads `home/flow.json`
 under either spelling (`matches_flow_step_name`). Still to migrate:
 
-- Step-directory stems: the readers in
-  `agent/src/ecos_agent/optimization/observations.py`,
-  `optimization/parameter_config.py` and `optimization/geometry.py` address
-  step directories by their pre-rename stems (`Synthesis_yosys`, `sta_ecc`,
-  ...). They must resolve each step's directory through its `home/flow.json`
-  record instead (§2); today they work on trees that carry the old stems.
-- `gui/packages/shared/src/utils/projectManagementSummary.ts` path literals.
 - `gui/packages/shared/src/contracts/eccRuntime.ts`
   `EccRuntimeProtocolPayload.type` union lists `operation.changed`,
   `execution.progress`, `workspace.committed`, `artifact.changed`, which the
   runtime does not emit; §5 lists the emitted types.
-- e2e fixtures (`e2e/agent-home-options.e2e.ts`, agent test fixtures) build
-  pre-rename trees; they follow the readers.
 
-Migrated: the TS RPC clients now send ECC persisted names in `candidate.rerun`
-`targetStep`/`endStep`. The translation lives at the Electron wire boundary
-(`persistedStepName` in `gui/packages/shared/src/contracts/eccFlowSteps.ts`,
+Migrated (step-directory resolution): every step directory is now resolved
+through its `home/flow.json` record (§2, ECC `data/step/directories.py`
+semantics) instead of a hardcoded stem. The Python resolver is
+`agent/src/ecos_agent/workspace/flow_layout.py`
+(`resolve_step_directory` / `StepDirectoryLayout`, legacy pre-rename trees
+resolve through their recorded-era stems under `LegacyStepDirectoryWarning`);
+the TS mirror is `gui/packages/shared/src/contracts/eccStepDirectories.ts`
+(`resolveEccStepDirectory`). Both are pinned to the shared golden
+`agent/tests/optimization/fixtures/step_directories.json` and implement the
+same fallback order: recorded `directory` wins; a ledger without recorded
+directories (pre-rename tree) keeps the legacy stems; otherwise the canonical
+post-rename spelling. `feature/<step>.step.json` names and their facts block
+keys follow the ledger's step spelling in both eras
+(`StepDirectoryLayout.step_facts_block`). The old
+`projectManagementSummary.ts` path literals derive from the vocabulary now,
+`config/route_ecc.json` writes moved to ECC's migrated
+`config/routing_ecc.json`, and the fixture trees
+(`e2e/agent-home-options.e2e.ts`, `tests/optimization/observation_support.py`)
+build post-rename workspaces through one builder helper each; the same
+builder writes the legacy era for fallback replay tests.
+
+Migrated (RPC reruns): the TS RPC clients now send ECC persisted names in
+`candidate.rerun` `targetStep`/`endStep`. The translation lives at the Electron
+wire boundary (`persistedStepName` in `gui/packages/shared/src/contracts/eccFlowSteps.ts`,
 mirroring `ecc_contracts.persisted_step_name`) and is pinned to the shared
 golden `agent/tests/optimization/fixtures/persisted_step_names.json` by
 `eccFlowSteps.test.ts` and `test_ecc_contract_names.py`.
+
+Riders (step-stem cleanups tracked outside the resolver work):
+
+- `agent/src/ecos_agent/optimization/rerun.py::_stage_output` and
+  `gui/.../services/workspaceRerun.ts` still name stage outputs by stem.
+- `agent/src/ecos_agent/tools/ecc/provider_common.py` glob and
+  `gui/.../utils/designReportExtract.ts` `STAGE_CANONICAL_NAMES` match step
+  stems as aliases (both eras accepted; coverage is heuristic).
+- `gui/.../services/workspaceResourceService.ts` `workspaceStepDirectoryName`
+  computes fallback directory names instead of resolving the recorded one.
+- Cross-component geometry: the Agent reads
+  `<filler>/output/geometry` while ECC-FE publishes
+  `Floorplan_ecc/output/geometry`; the owner split must be settled before
+  either path moves.
+- `gui/.../views/TechLibraryView.vue` help text example cites a pre-rename
+  view-package path.

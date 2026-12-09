@@ -10,8 +10,10 @@
  * table — add or rename a step here (and in ECC `data/types.py` /
  * `tools/ecc/metrics.py`) instead of editing parallel tables.
  *
- * ECC persists its own step names (`Synthesis`, `legalization`, ...); the
+ * ECC persists its own step names (`synthesis`, `legalization`, ...); the
  * registry mirrors them in `eccNames` and consistency tests pin the mirror.
+ * Pre-rename spellings (`Synthesis`, `place`) stay reachable as aliases so
+ * both ledger eras resolve.
  */
 
 export const flowStepCanonicalIds = [
@@ -81,7 +83,7 @@ export interface FlowStepDefinition {
 export const flowStepRegistry: readonly FlowStepDefinition[] = [
   {
     id: 'Synth',
-    eccNames: ['Synthesis'],
+    eccNames: ['synthesis'],
     label: 'Synthesis',
     aliases: [],
     metricScopes: ['synthesis'],
@@ -103,12 +105,12 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   {
     id: 'Floor',
     // One canonical step spans the three persisted floorplan-phase steps.
-    eccNames: ['preFloorplan', 'macroPlacement', 'postFloorplan'],
+    eccNames: ['pre_floorplan', 'macro_placement', 'post_floorplan'],
     label: 'Floorplan',
     aliases: ['macro', 'macroplace'],
     metricScopes: ['prefloorplan', 'macroplacement', 'postfloorplan', 'floorplan'],
     metricIdPrefixes: [],
-    qorProducerEccNames: ['postFloorplan', 'preFloorplan', 'macroPlacement'],
+    qorProducerEccNames: ['post_floorplan', 'pre_floorplan', 'macro_placement'],
     qorScored: true,
     // preFloorplan/postFloorplan run on ecc; macroPlacement runs on dreamplace.
     tool: 'ecc',
@@ -116,20 +118,20 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Place',
-    eccNames: ['preplace', 'place', 'diff_sizing'],
+    eccNames: ['preplace', 'placement', 'diff_sizing'],
     label: 'Place',
-    aliases: ['placement'],
+    aliases: ['placement', 'place'],
     metricScopes: ['placement'],
     metricIdPrefixes: ['place'],
-    qorProducerEccNames: ['place', 'preplace', 'diff_sizing'],
+    qorProducerEccNames: ['placement', 'preplace', 'diff_sizing'],
     qorScored: true,
     tool: 'dreamplace',
     layout: true,
-    layoutEccNames: ['place'],
+    layoutEccNames: ['placement'],
   },
   {
     id: 'CTS',
-    eccNames: ['CTS'],
+    eccNames: ['cts'],
     label: 'CTS',
     aliases: [],
     metricScopes: ['cts'],
@@ -151,7 +153,7 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Timing Opt',
-    eccNames: ['Timing optimization'],
+    eccNames: ['timing_optimization'],
     label: 'Timing Optimization',
     aliases: [],
     metricScopes: ['timing_optimization'],
@@ -162,9 +164,9 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Route',
-    eccNames: ['route'],
+    eccNames: ['routing'],
     label: 'Route',
-    aliases: ['routing'],
+    aliases: ['routing', 'route'],
     metricScopes: ['final_route'],
     metricIdPrefixes: ['route'],
     tool: 'ecc',
@@ -208,7 +210,7 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Antenna Check',
-    eccNames: ['antennaCheck'],
+    eccNames: ['antenna_check'],
     label: 'Antenna Check',
     aliases: ['antenna', 'antenna check'],
     metricScopes: ['antennacheck'],
@@ -219,9 +221,9 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Post-route LEC',
-    eccNames: ['postRouteLec'],
+    eccNames: ['post_route_lec'],
     label: 'Post-route LEC',
-    aliases: ['postlec'],
+    aliases: ['postlec', 'postRouteLec'],
     metricScopes: ['postroutelec'],
     metricIdPrefixes: [],
     tool: 'kepler_formal',
@@ -232,7 +234,7 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'RCX',
-    eccNames: ['RCX'],
+    eccNames: ['rcx'],
     label: 'RCX',
     aliases: [],
     metricScopes: ['signoff_rcx'],
@@ -257,7 +259,7 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Power Analysis',
-    eccNames: ['powerAnalysis'],
+    eccNames: ['power_analysis'],
     label: 'Power Analysis',
     aliases: [],
     metricScopes: ['poweranalysis'],
@@ -277,7 +279,7 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Harden',
-    eccNames: ['Harden'],
+    eccNames: ['harden'],
     label: 'Harden',
     aliases: ['gds', 'signoff'],
     metricScopes: ['final_delivery'],
@@ -373,11 +375,11 @@ export function isLayoutFlowStep(value: string): boolean {
   if (!definition.layoutEccNames) return true
   if (
     definition.layoutEccNames.some(
-      (name) => name.toLowerCase() === value.trim().toLowerCase(),
+      (name) => eccFlowStepKey(name) === eccFlowStepKey(value),
     )
   )
     return true
   return !definition.eccNames.some(
-    (name) => name.toLowerCase() === value.trim().toLowerCase(),
+    (name) => eccFlowStepKey(name) === eccFlowStepKey(value),
   )
 }
