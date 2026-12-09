@@ -758,14 +758,61 @@ describe('EccWorkspaceRuntime', () => {
       params: {
         candidateId: 'candidate-1',
         contextSha256: `sha256:${'a'.repeat(64)}`,
-        endStep: 'Harden',
+        endStep: 'harden',
         executionScope: 'full_flow',
         expectedWorkspaceRevision: 1,
         idempotencyKey: 'episode-1.intervention-1',
         parameterCardSha256: `sha256:${'b'.repeat(64)}`,
         patch: [{ knob_id: 'place.target_density', value: 0.6 }],
         seed: 17,
-        targetStep: 'place',
+        targetStep: 'placement',
+        workspaceId: 'workspace-1',
+      },
+    })
+  })
+
+  it('sends already-persisted step names on candidate.rerun unchanged', async () => {
+    const { client, service } = createService()
+    client.responses.push(
+      { directory: '/work/demo', workspaceId: 'workspace-1' },
+      {
+        createdAt: 1,
+        currentStep: 'placement',
+        currentTool: 'dreamplace',
+        error: null,
+        kind: 'flow',
+        operationId: 'candidate-operation-1',
+        origin: 'agent',
+        rerun: true,
+        result: null,
+        state: 'queued',
+        step: 'placement',
+        updatedAt: 1,
+        workspaceId: 'workspace-1::candidate::candidate-1',
+      },
+    )
+    const workspace = await service.openWorkspace({ directory: '/work/demo' })
+
+    await expect(
+      service.candidateRerun({
+        candidateId: 'candidate-1',
+        contextSha256: `sha256:${'a'.repeat(64)}`,
+        endStep: 'harden',
+        executionScope: 'full_flow',
+        expectedWorkspaceRevision: 1,
+        idempotencyKey: 'episode-1.intervention-1',
+        parameterCardSha256: `sha256:${'b'.repeat(64)}`,
+        patch: [{ knob_id: 'place.target_density', value: 0.6 }],
+        seed: 17,
+        targetStep: 'placement',
+        workspaceHandle: workspace.workspaceHandle,
+      }),
+    ).resolves.toMatchObject({ operationId: 'candidate-operation-1', state: 'queued' })
+    expect(client.calls.at(-1)).toMatchObject({
+      method: 'candidate.rerun',
+      params: {
+        endStep: 'harden',
+        targetStep: 'placement',
         workspaceId: 'workspace-1',
       },
     })

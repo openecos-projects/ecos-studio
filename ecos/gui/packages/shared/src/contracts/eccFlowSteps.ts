@@ -60,3 +60,57 @@ export const ECC_DEFAULT_STEP_TOOLS: Record<EccFlowStep, string> = {
   emir: 'ecc',
   Harden: 'ecc',
 }
+
+/**
+ * The names ECC persists for these stage ids (`ecc/chipcompiler/data/types.py`),
+ * pinned by `ecos/agent/docs/ecc-agent-rpc.md`. ECC renamed its persisted step
+ * names in `feat(runtime)!: add step workers` (#380); the stage ids above are
+ * the spellings ECOS speaks internally, so every call that names a step to ECC
+ * goes through {@link persistedStepName} instead of comparing one spelling.
+ *
+ * Python counterpart: `ECC_PERSISTED_STEP_NAMES`
+ * (ecos/agent/src/ecos_agent/ecc_contracts.py) — keep entries and values
+ * identical. The golden contract both suites pin to is
+ * `ecos/agent/tests/optimization/fixtures/persisted_step_names.json`.
+ */
+export const ECC_PERSISTED_STEP_NAMES: Readonly<
+  Record<EccFlowStep | 'Floorplan', string>
+> = {
+  Synthesis: 'synthesis',
+  lec: 'lec',
+  preFloorplan: 'pre_floorplan',
+  macroPlacement: 'macro_placement',
+  postFloorplan: 'post_floorplan',
+  preplace: 'preplace',
+  place: 'placement',
+  diff_sizing: 'diff_sizing',
+  CTS: 'cts',
+  legalization: 'legalization',
+  'Timing optimization': 'timing_optimization',
+  route: 'routing',
+  filler: 'filler',
+  lvs: 'lvs',
+  drc: 'drc',
+  antennaCheck: 'antenna_check',
+  postRouteLec: 'post_route_lec',
+  RCX: 'rcx',
+  sta: 'sta',
+  powerAnalysis: 'power_analysis',
+  emir: 'emir',
+  Harden: 'harden',
+  // The shared floorplan configuration key: an RPC candidate target that is
+  // not a flow step.
+  Floorplan: 'floorplan',
+}
+
+/**
+ * The step name ECC persists for an RPC-level stage id.
+ *
+ * Unpinned names (`lec@synthesis`) pass through unchanged: they are already
+ * ECC names. Idempotent, so payloads that already carry persisted names (the
+ * Python agent adapter) are sent byte-identically. Mirrors Python's
+ * `persisted_step_name` in `ecos/agent/src/ecos_agent/ecc_contracts.py`.
+ */
+export function persistedStepName(stage: string): string {
+  return ECC_PERSISTED_STEP_NAMES[stage as EccFlowStep | 'Floorplan'] ?? stage
+}

@@ -40,7 +40,7 @@ class EccContentLengthRpcClient:
     """Launch the ECC Agent RPC executable with a fixed method allowlist.
 
     Transport and recovery semantics are shared with the Electron client
-    (`ecos/gui/apps/desktop-electron/electron/services/eccRpc/jsonRpcClient.ts`
+    (`ecos/gui/apps/desktop-electron/electron/services/frontendRpc/jsonRpcClient.ts`
     + `transport.ts`); the joint contract lives in `ecos/agent/docs/ecc-agent-rpc.md`.
     """
 
