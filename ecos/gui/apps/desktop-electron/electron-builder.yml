@@ -5,6 +5,9 @@ directories:
   output: release
 # Disable electron-builder's implicit CI/token publishing.
 publish: null
+# Use the static FUSE3-compatible AppImage runtime so modern distros do not need libfuse2.
+toolsets:
+  appimage: '1.0.3'
 files:
   - dist/**/*
   - package.json
