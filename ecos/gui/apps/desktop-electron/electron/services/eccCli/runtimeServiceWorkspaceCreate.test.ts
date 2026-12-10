@@ -41,6 +41,8 @@ function mockCli(handler: Handler) {
   const commands: string[][] = []
   vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args) => {
     if (args[0] === 'version') return { exitCode: 0, stderr: '', stdout: VERSION }
+    if (args.includes('--dry-run'))
+      throw new EccCliCommandError(2, 'No such option: --dry-run', '')
     commands.push([...args])
     const reply = await handler([...args])
     if (reply instanceof Error) throw reply
@@ -573,7 +575,7 @@ describe('ECC CLI Workspace creation validation', () => {
     expect(peak).toBe(1)
   })
 
-  it('rejects a derived Workspace and reports an unusable Project as unavailable', async () => {
+  it('reports legacy fork previews and unusable Projects as unavailable', async () => {
     const root = await existingProject()
     const empty = await mkdtemp(join(tmpdir(), 'ecos-create-validation-'))
     roots.push(empty)
@@ -586,7 +588,7 @@ describe('ECC CLI Workspace creation validation', () => {
       runtime.validateWorkspaceCreate(
         validation(root, { deriveFrom: { workspaceId: 'ws_0' } }),
       ),
-    ).rejects.toThrow('A derived Workspace cannot be checked before it is created.')
+    ).resolves.toMatchObject({ availability: 'unavailable' })
     await expect(runtime.validateWorkspaceCreate(validation(empty))).resolves.toEqual({
       availability: 'unavailable',
       issues: [],

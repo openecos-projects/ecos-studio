@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol } from 'electron'
+import { app, dialog, BrowserWindow, ipcMain, protocol } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { runAfterAppReady } from './appReady'
@@ -56,6 +56,7 @@ import {
 import { ProjectScopeService } from '../services/projectScopeService'
 import { ProjectReadGrantStore } from '../services/projectReadGrantStore'
 import { ProjectManifestService } from '../services/projectManifestService'
+import { WorkspaceDiagnosticsService } from '../services/eccCli/workspaceDiagnosticsService'
 import { ProjectDoctorService } from '../services/projectDoctorService'
 import { FrontendProjectManifestService } from '../services/frontendProjectManifestService'
 import {
@@ -117,6 +118,7 @@ let services: {
   projectWorkspaceImportService: ProjectWorkspaceImportService
   projectManifestService: ProjectManifestService
   quickStartResourceService: QuickStartResourceService
+  workspaceDiagnostics: WorkspaceDiagnosticsService
   projectDoctorService: ProjectDoctorService
   settingsStore: SettingsStore
   resourceManagerService: ResourceManagerService
@@ -472,6 +474,15 @@ function getDesktopServices() {
     projectWorkspaceImportService,
     projectManifestService,
     quickStartResourceService,
+    workspaceDiagnostics: new WorkspaceDiagnosticsService(
+      eccCliProcess,
+      (path) => workspaceService.authorizeProjectManagementReadRoot(path),
+      (defaultPath) =>
+        dialog.showSaveDialog({
+          defaultPath,
+          filters: [{ name: 'JSON', extensions: ['json'] }],
+        }),
+    ),
     projectDoctorService,
     pdkInventoryService,
     projectEccConfigService,
@@ -582,6 +593,7 @@ async function ensureDesktopBridgeReady(): Promise<void> {
       projectWorkspaceImportService: desktopServices.projectWorkspaceImportService,
       projectManifestService: desktopServices.projectManifestService,
       quickStartResourceService: desktopServices.quickStartResourceService,
+      workspaceDiagnostics: desktopServices.workspaceDiagnostics,
       projectDoctorService: desktopServices.projectDoctorService,
       resourceManagerService: desktopServices.resourceManagerService,
       pdkInventoryService: desktopServices.pdkInventoryService,

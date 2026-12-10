@@ -138,6 +138,7 @@ async function loadDesktopBridge() {
       finalizeProjectDirectoryReplacement(replacementId: string): Promise<unknown>
       retainProjectDirectoryReplacement(replacementId: string): Promise<unknown>
     }
+    diagnostics: import('@ecos-studio/shared').WorkspaceDiagnosticsApi
     workspaceCreationModel: {
       validate(request: unknown): Promise<unknown>
     }
@@ -357,6 +358,42 @@ describe('preload desktop bridge contract', () => {
       desktopApiIpcChannels.backendProjectComparisonCloseProject,
       request,
     )
+  })
+
+  it('forwards all diagnostic requests through the typed bridge', async () => {
+    const { diagnostics } = await loadDesktopBridge()
+    const projectPath = '/project'
+    const request = {
+      projectPath,
+      workspacePath: '/project/ws',
+      action: 'refresh_workspace',
+    }
+    for (const method of [
+      'previewWorkspaceRepair',
+      'applyWorkspaceRepair',
+      'exportDiagnosticBundle',
+    ] as const) {
+      await diagnostics[method](request)
+      expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+        desktopApiIpcChannels[method],
+        request,
+      )
+    }
+    await diagnostics.checkWorkspaceReadiness({
+      projectPath,
+      workspacePath: '/project/ws',
+      mode: 'deep',
+    })
+    await diagnostics.inspectProjectDoctor({ projectPath })
+    await diagnostics.repairProjectDoctor({ projectPath, action: 'fix' })
+    expect(ipcRenderer.invoke.mock.calls.slice(-3)).toEqual([
+      [
+        desktopApiIpcChannels.checkWorkspaceReadiness,
+        { projectPath, workspacePath: '/project/ws', mode: 'deep' },
+      ],
+      [desktopApiIpcChannels.inspectProjectDoctor, { projectPath }],
+      [desktopApiIpcChannels.repairProjectDoctor, { projectPath, action: 'fix' }],
+    ])
   })
 
   it('routes Workspace creation validation through its typed IPC channel', async () => {

@@ -20,8 +20,7 @@ export interface WorkspaceCreateValidationDependencies extends WorkspacePdkBindi
 }
 
 /**
- * Check a Workspace creation request before Create by running Create's ECC
- * commands on a temporary copy of the Project. The PDK binding is resolved
+ * Check a Workspace creation request before Create through ECC. The PDK binding is resolved
  * read-only and the Project root is not registered.
  */
 export async function validateWorkspaceCreate(
@@ -29,14 +28,13 @@ export async function validateWorkspaceCreate(
   value: unknown,
 ): Promise<EccWorkspaceCreateValidationResult> {
   const request = readValidationRequest(value)
-  if (request.deriveFrom) {
-    return unavailable('Derived Workspaces are checked when they are created.')
-  }
   if (resolve(request.projectRoot!) === resolve(request.targetDirectory)) {
     return unavailable(
       'A Workspace that is its own Project is checked when it is created.',
     )
   }
+  if (request.deriveFrom)
+    return dependencies.eccRuntimeService.validateWorkspaceCreate(request)
   let prepared: EccWorkspaceCreateRequest
   try {
     prepared = await previewWorkspaceCreateBinding(
@@ -70,6 +68,11 @@ function readValidationRequest(value: unknown): EccWorkspaceCreateValidationRequ
     !isAbsolute(value.projectRoot) ||
     !isRecord(value.workspaceBindings) ||
     !isRecord(value.workspaceSpec) ||
+    (value.deriveFrom !== undefined &&
+      (!isRecord(value.deriveFrom) ||
+        typeof value.deriveFrom.workspaceId !== 'string' ||
+        !/^[\w][\w.-]*$/.test(value.deriveFrom.workspaceId) ||
+        value.projectMode === 'create')) ||
     (value.projectId !== undefined && typeof value.projectId !== 'string') ||
     (value.projectMode !== undefined &&
       value.projectMode !== 'create' &&

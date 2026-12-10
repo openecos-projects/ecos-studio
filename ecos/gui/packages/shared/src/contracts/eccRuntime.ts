@@ -1,3 +1,4 @@
+import type { PersistedStepFailure, PersistedStepNotice } from './diagnostics.ts'
 import type { QorScoringEngine } from './qorReport.ts'
 import type {
   EccWorkspaceHandleRequest,
@@ -213,7 +214,9 @@ export interface EccRuntimeOperation {
   ongoingSteps?: string[]
   liveProgress?: { step: string; message: string; metrics: Record<string, number> }
   subflows?: Record<string, EccEngineeringSubflowStep[]>
-  error: { code: string; message: string; step?: string; hint?: string } | null
+  error:
+    | (Partial<PersistedStepFailure> & { code: string; message: string; step?: string })
+    | null
   flow?: { steps: EccRuntimeStepSnapshot[] }
   /**
    * Set when the flow did not succeed because a step's checklist gate blocked
@@ -390,6 +393,8 @@ export interface EccRuntimeOperationRequest extends EccWorkspaceHandleRequest {
 }
 
 export interface EccRuntimeStepSnapshot {
+  failure?: PersistedStepFailure
+  notices?: PersistedStepNotice[]
   name: string
   peakMemory: number
   runtime: string

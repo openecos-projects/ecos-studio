@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { it, expect } from 'vitest'
 import type { Page } from 'playwright-core'
+import { createMilestoneShots } from './support/screenshots'
 import { resolveOutDir } from './support/launch'
 import {
   importExternalPdk,
@@ -135,21 +136,23 @@ it('compares QoR, persists baseline and annotations, repairs and deletes an unre
     expect((await stat(join(fixture.root, 'rtl/gcd.v'))).isFile()).toBe(true)
 
     await tab('Overview')
-    await page
-      .locator(
-        '.project-workspace-tree.selected .project-tree-actions .row-action-menu-trigger',
-      )
-      .click()
-    await page.getByRole('button', { name: 'Check project', exact: true }).click()
-    const strip = page.locator('.consistency-strip')
-    await strip.getByText('1 unregistered workspace directory', { exact: true }).waitFor()
+    const health = page
+      .locator('.health')
+      .filter({ hasText: '1 project structure issue detected' })
+    await health.getByRole('button', { name: 'Inspect & Repair' }).click()
+    const preview = page.getByRole('dialog', { name: 'Project structure' })
+    await preview.getByText('unregistered-directory', { exact: true }).waitFor()
+    await createMilestoneShots(page, launched.outDir)('project-doctor-preview')
     expect(
       (await readManifest(fixture.root)).workspaces.some(
         (w) => w.workspace_id === 'ws_drift',
       ),
     ).toBe(false)
-    await strip.getByRole('button', { name: 'Repair' }).click()
-    await strip.waitFor({ state: 'hidden' })
+    await preview.getByRole('button', { name: 'Run ecc project doctor --fix' }).click()
+    await preview.getByText(/ws_drift.*registered/).waitFor()
+    await preview.getByRole('button', { name: 'Close', exact: true }).click()
+    await preview.waitFor({ state: 'hidden' })
+    await health.waitFor({ state: 'hidden' })
     await row('ws_drift').locator('.workspace-tree-row').click()
     await tab('Config')
     await page.getByRole('button', { name: 'Delete workspace', exact: true }).click()

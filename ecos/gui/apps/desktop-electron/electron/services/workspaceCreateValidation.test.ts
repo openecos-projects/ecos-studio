@@ -68,7 +68,7 @@ describe('Workspace creation validation request', () => {
     expect(services.eccRuntimeService.validateWorkspaceCreate).not.toHaveBeenCalled()
   })
 
-  it('does not run ECC for a derived Workspace or a Project-root target', async () => {
+  it('previews a fork and skips a Project-root target', async () => {
     const services = dependencies()
 
     await expect(
@@ -76,11 +76,9 @@ describe('Workspace creation validation request', () => {
         ...request,
         deriveFrom: { workspaceId: 'ws_0' },
       }),
-    ).resolves.toEqual({
-      availability: 'unavailable',
-      issues: [],
-      reason: 'Derived Workspaces are checked when they are created.',
-    })
+    ).resolves.toEqual(CHECKED)
+    expect(services.eccRuntimeService.validateWorkspaceCreate).toHaveBeenCalledOnce()
+    vi.clearAllMocks()
     await expect(
       validateWorkspaceCreate(services, {
         ...request,

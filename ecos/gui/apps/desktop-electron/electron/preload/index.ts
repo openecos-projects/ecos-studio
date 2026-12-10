@@ -117,6 +117,20 @@ const desktopApi: DesktopApi = {
     execute: (request) =>
       invokeDesktop(desktopApiIpcChannels.productCommandExecute, request),
   },
+  diagnostics: {
+    previewWorkspaceRepair: (input) =>
+      invokeDesktop(desktopApiIpcChannels.previewWorkspaceRepair, input),
+    applyWorkspaceRepair: (input) =>
+      invokeDesktop(desktopApiIpcChannels.applyWorkspaceRepair, input),
+    exportDiagnosticBundle: (input) =>
+      invokeDesktop(desktopApiIpcChannels.exportDiagnosticBundle, input),
+    checkWorkspaceReadiness: (input) =>
+      invokeDesktop(desktopApiIpcChannels.checkWorkspaceReadiness, input),
+    inspectProjectDoctor: (input) =>
+      invokeDesktop(desktopApiIpcChannels.inspectProjectDoctor, input),
+    repairProjectDoctor: (input) =>
+      invokeDesktop(desktopApiIpcChannels.repairProjectDoctor, input),
+  },
   workspaceCreationModel: {
     get: (request) =>
       invokeDesktop(desktopApiIpcChannels.workspaceCreationModelGet, request),

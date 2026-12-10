@@ -3,6 +3,7 @@ import { ref, computed, watchEffect } from 'vue'
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import { isStoppedOperation, type buildWorkspaceJourney } from './workspaceJourney'
 import type { FailureAction, FailureDiagnosis } from './failureDiagnosis'
+import WorkspaceReadinessCard from './WorkspaceReadinessCard.vue'
 import WorkspaceStoppedCard from './WorkspaceStoppedCard.vue'
 import JobFailureCard from './JobFailureCard.vue'
 import { useWorkbenchI18n } from './workbenchV2I18n'
@@ -11,6 +12,8 @@ const props = defineProps<{
   operation?: EccRuntimeOperation
   tail: string
   diagnosis?: FailureDiagnosis
+  readiness?: import('@ecos-studio/shared').WorkspaceCheckResult
+  checking?: 'fast' | 'deep'
   freshness?: { message: string; detail: string } | null
   stoppable: boolean
   busy?: boolean
@@ -41,11 +44,16 @@ const hint = computed(() => {
   return hpwl === undefined ? progress.message : `${progress.message} · HPWL ${hpwl}`
 })
 const emit = defineEmits<{
+  check: [mode: 'fast' | 'deep']
   logs: []
   stop: []
   resume: []
   restart: []
   'open-viewer': []
+  jump: [jump: import('./diagnosticActions').DiagnosticJump]
+  bundle: []
+  agent: []
+  analysis: []
   fix: [action: FailureAction]
   'open-source': [location: NonNullable<FailureDiagnosis['location']>]
 }>()
@@ -80,7 +88,10 @@ const { w, label } = useWorkbenchI18n()
     </div>
   </article>
   <article
-    v-else-if="journey.state === 'awaiting_manual_macros'"
+    v-else-if="
+      journey.state === 'awaiting_manual_macros' &&
+      diagnosis?.code !== 'macro.manual_placement_required'
+    "
     class="workbench-banner wb-macro-gate-banner"
     role="status"
   >
@@ -122,6 +133,10 @@ const { w, label } = useWorkbenchI18n()
     v-else-if="diagnosis"
     :diagnosis="diagnosis"
     @fix="emit('fix', $event)"
+    @jump="emit('jump', $event)"
+    @bundle="emit('bundle')"
+    @agent="emit('agent')"
+    @analysis="emit('analysis')"
     @open-source="emit('open-source', $event)"
   />
   <div
@@ -132,4 +147,12 @@ const { w, label } = useWorkbenchI18n()
   >
     <span class="workbench-banner-text">{{ freshness.message }}</span>
   </div>
+  <WorkspaceReadinessCard
+    v-if="journey.state !== 'running'"
+    :result="readiness"
+    :busy="checking"
+    :diagnosis="diagnosis"
+    @check="emit('check', $event)"
+    @jump="emit('jump', $event)"
+  />
 </template>

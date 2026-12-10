@@ -28,6 +28,7 @@ const props = defineProps<{
   workspaceHandle?: string
   revision?: number
   steps: JourneyStep[]
+  configKey?: string
   step?: string
   metrics: RecipeMetrics
   recipe?: RecipeId
@@ -269,6 +270,7 @@ function rememberSession(session: ReturnType<typeof createStepConfigSession>) {
   <WorkspaceStepConfigDialog
     ref="editor"
     inline
+    :config-key="configKey"
     :initial-step="selected"
     :initial-step-request="applyRequest"
     @select="emit('selectStep', $event)"

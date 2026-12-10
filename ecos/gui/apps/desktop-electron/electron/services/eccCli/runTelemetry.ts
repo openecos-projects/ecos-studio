@@ -1,7 +1,11 @@
 import { constants } from 'node:fs'
 import { open, readdir, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { WorkspaceStepDetail, EccRuntimeOperation } from '@ecos-studio/shared'
+import {
+  parsePersistedStepFailure,
+  type WorkspaceStepDetail,
+  type EccRuntimeOperation,
+} from '@ecos-studio/shared'
 
 type EccEngineeringSubflowStep = WorkspaceStepDetail['subflow']['steps'][number]
 interface Telemetry {
@@ -40,13 +44,18 @@ function consume(
     return
   const data = event.data
   if (event.event === 'step.finished' && event.level !== 'warning' && data.failure) {
-    const { code, kind, message, summary, hint } = data.failure
-    if (typeof (code ?? kind) === 'string' && typeof (message ?? summary) === 'string')
+    const raw = data.failure
+    const failure = parsePersistedStepFailure({
+      ...raw,
+      kind: raw.kind ?? raw.code,
+      message: raw.message ?? raw.summary,
+      summary: raw.summary ?? raw.message,
+    })
+    if (failure)
       result.failure ??= {
-        code: code ?? kind,
-        message: message ?? summary,
+        ...failure,
+        code: failure.code ?? failure.kind,
         step: event.step,
-        ...(typeof hint === 'string' ? { hint } : {}),
       }
   }
   if (!['stage.updated', 'step.progress', 'step.notice'].includes(event.event)) return

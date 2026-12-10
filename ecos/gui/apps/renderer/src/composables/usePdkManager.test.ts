@@ -122,6 +122,14 @@ const desktopBridge = {
   productCommands: {
     execute: async () => ({ accepted: false, operationId: '', state: '' }),
   },
+  diagnostics: {
+    previewWorkspaceRepair: vi.fn(),
+    applyWorkspaceRepair: vi.fn(),
+    exportDiagnosticBundle: vi.fn(),
+    checkWorkspaceReadiness: vi.fn(),
+    inspectProjectDoctor: vi.fn(),
+    repairProjectDoctor: vi.fn(),
+  },
   workspaceCreationModel: {
     get: async () => ({
       context: {},

@@ -67,8 +67,7 @@ export type EccWorkspaceCreateValidationRequest = Omit<
 >
 
 /**
- * Findings of running Create's ECC commands on a temporary copy of the
- * Project. Issue `path` names the ECC command that reported it (`init`,
+ * Findings from the native preview or a scratch rehearsal. Issue `path` names the ECC command that reported it (`init`,
  * `rtl import`, `project apply`, `workspace create`).
  */
 export interface EccWorkspaceCreateValidationResult extends Pick<
@@ -76,12 +75,14 @@ export interface EccWorkspaceCreateValidationResult extends Pick<
   'issues'
 > {
   /**
-   * `unavailable`: nothing was checked (derived Workspace, unresolved PDK or
+   * `unavailable`: nothing was checked (unsupported preview, unresolved PDK or
    * MPC selection, or ECC could not run); Create stays enabled.
    */
   availability: 'checked' | 'unavailable'
-  /** Steps of the Workspace the check created, from its flow.json. */
+  /** Steps reported by ECC in the preview or rehearsed flow ledger. */
   plan?: { steps: string[] }
+  /** Native preview used the saved configuration before wizard edits take effect. */
+  pendingProjectChanges?: boolean
   reason?: string
 }
 

@@ -1,3 +1,5 @@
+import { parse as parseToml } from 'smol-toml'
+import { plainRecords } from './plainRecords'
 import {
   cp,
   lstat,
@@ -11,6 +13,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { parseDryRunPayload } from '@ecos-studio/shared'
 import type {
   EccWorkspaceCreateValidationResult,
   ProjectManifest,
@@ -34,6 +37,7 @@ export interface WorkspaceCreateRehearsal {
   /** Canonical root of an existing Project, or the root a new Project gets. */
   projectRoot: string
   newProject: boolean
+  forkSourceId?: string
   hasScaffold?: boolean
   targetDirectory: string
   /** `targetDirectory` relative to the Project root; the same place in the copy. */
@@ -48,7 +52,7 @@ export interface WorkspaceCreateRehearsal {
 const COMMAND_TIMEOUT_MS = 120_000
 
 /**
- * Check a Workspace creation by running Create's own ECC commands on a
+ * Prefer ECC's read-only preview. For new projects or older ECC, run creation on a
  * temporary copy of the Project, then deleting the copy. The real Project is
  * only read. What the copy cannot show (an occupied target, a registered
  * name, a non-empty new Project root) is checked against the real Project.
@@ -59,6 +63,10 @@ export async function rehearseWorkspaceCreate(
 ): Promise<EccWorkspaceCreateValidationResult> {
   let scratchParent: string | null = null
   try {
+    if (!rehearsal.newProject) {
+      const native = await nativePreview(cli, rehearsal)
+      if (native) return native
+    }
     const manifest = rehearsal.newProject
       ? null
       : await readProjectManifest(rehearsal.projectRoot)
@@ -79,7 +87,12 @@ export async function rehearseWorkspaceCreate(
       ...(steps ? { plan: { steps } } : {}),
     })
     if (manifest) {
-      await copyProject(rehearsal.projectRoot, scratchRoot, manifest)
+      await copyProject(
+        rehearsal.projectRoot,
+        scratchRoot,
+        manifest,
+        rehearsal.forkSourceId,
+      )
       const links = await linksOutside(scratchRoot)
       if (links.length) {
         return {
@@ -116,6 +129,96 @@ export async function rehearseWorkspaceCreate(
   }
 }
 
+/** Undefined selects the legacy scratch rehearsal only for an unsupported create option. */
+async function nativePreview(
+  cli: RehearsalCli,
+  rehearsal: WorkspaceCreateRehearsal,
+): Promise<EccWorkspaceCreateValidationResult | undefined> {
+  const commands = await rehearsal.commands(rehearsal.projectRoot)
+  const command = commands.find(
+    ([group, op]) => group === 'workspace' && (op === 'create' || op === 'fork'),
+  )
+  if (!command) throw new Error('Missing workspace creation command.')
+  const args = [...command, '--dry-run', '--json']
+  let stdout: string
+  try {
+    stdout = (
+      await cli.run(args, { cwd: rehearsal.projectRoot, timeoutMs: COMMAND_TIMEOUT_MS })
+    ).stdout
+  } catch (error) {
+    if (!(error instanceof EccCliCommandError)) throw error
+    if (
+      error.exitCode === 2 &&
+      /No such option:\s*--dry-run\b/i.test(error.stderr + ' ' + error.stdout)
+    ) {
+      return
+    }
+    if (error.exitCode !== 1) throw error
+    stdout = error.stdout
+  }
+  const payload = parseDryRunPayload(JSON.parse(stdout))
+  if (
+    !payload ||
+    payload.operation !== 'workspace.' + command[1] ||
+    payload.project !== rehearsal.projectRoot ||
+    payload.workspace_id !== basename(rehearsal.targetDirectory) ||
+    payload.workspace_path !== resolve(rehearsal.projectRoot, rehearsal.targetPath)
+  )
+    throw new Error('Invalid ECC dry-run response.')
+  const blockers = payload.diagnostics.filter((d) => d.severity === 'blocker')
+  const pendingProjectChanges =
+    blockers.length > 0 &&
+    blockers.every((d) => d.code === 'config.invalid') &&
+    (await changesProjectInputs(commands, rehearsal.projectRoot))
+  return {
+    availability: pendingProjectChanges ? 'unavailable' : 'checked',
+    ...(pendingProjectChanges && {
+      pendingProjectChanges,
+      reason:
+        'ECC checked the saved project. Create will first apply pending project inputs and settings.',
+    }),
+    plan: { steps: payload.plan.steps },
+    issues: payload.diagnostics.map((d) =>
+      issue(
+        d.code,
+        commandName(command),
+        d.severity === 'blocker' ? 'error' : 'warning',
+        {
+          severity: d.severity,
+          reason: d.summary,
+          hint: d.hint,
+          step: d.cause_step,
+          actions: d.actions,
+        },
+      ),
+    ),
+  }
+}
+
+/** A native preview cannot see an earlier RTL import or a pending project apply. */
+async function changesProjectInputs(commands: string[][], root: string) {
+  if (commands.some(([group, op]) => group === 'rtl' && op === 'import')) return true
+  const apply = commands.find(([group, op]) => group === 'project' && op === 'apply')
+  if (!apply?.some((arg) => arg === '--set' || arg === '--unset')) return false
+  const config = parseToml(await readFile(join(root, 'ecc.toml'), 'utf8'))
+  return apply.some((flag, index) => {
+    if (flag !== '--set' && flag !== '--unset') return false
+    const field = apply[index + 1]!
+    const separator = field.indexOf('=')
+    const key = separator < 0 ? field : field.slice(0, separator)
+    const stored = key
+      .split('.')
+      .reduce<unknown>(
+        (table, part) =>
+          table && typeof table === 'object' ? Reflect.get(table, part) : undefined,
+        config,
+      )
+    if (flag === '--unset') return stored !== undefined
+    const serialized = Array.isArray(stored) ? JSON.stringify(stored) : String(stored)
+    return serialized !== field.slice(separator + 1)
+  })
+}
+
 async function targetIssues(
   rehearsal: WorkspaceCreateRehearsal,
   manifest: ProjectManifest | null,
@@ -145,7 +248,8 @@ async function targetIssues(
     const registeredPath = resolve(rehearsal.projectRoot, registered.workspace_path)
     // ECC refreshes a registered Workspace at its own path and refuses its ID
     // anywhere else.
-    return registeredPath === join(rehearsal.projectRoot, rehearsal.targetPath)
+    return !rehearsal.forkSourceId &&
+      registeredPath === join(rehearsal.projectRoot, rehearsal.targetPath)
       ? [
           issue('workspace_registered', 'workspace create', 'warning', {
             reason: `Workspace ${workspaceId} is already registered; Create would refresh it instead of making a new one`,
@@ -178,15 +282,28 @@ async function targetIssues(
 /**
  * Copy everything Create can read from the Project except its Workspaces and
  * ECC lock files (at any depth), and the Project root's hidden entries. The Manifest
- * keeps its design layer but points at the copy and declares no Workspace, so
- * ECC cannot reach a real Workspace from it. Links are copied as links;
+ * points at the copy. Forks retain only their source registration, rebased
+ * to the copy. Links are copied as links;
  * `linksOutside` then finds those that would lead ECC's writes out of the copy.
  */
 async function copyProject(
   root: string,
   scratchRoot: string,
   manifest: ProjectManifest,
+  forkSourceId?: string,
 ): Promise<void> {
+  const sourceEntry = manifest.workspaces.find(
+    (entry) => entry.workspace_id === forkSourceId,
+  )
+  const forkSource = sourceEntry && resolve(root, sourceEntry.workspace_path)
+  if (
+    forkSourceId &&
+    (!forkSource || forkSource === root || !isPathWithinRoot(forkSource, root))
+  ) {
+    throw new Error(
+      'The source workspace cannot be rehearsed inside a temporary project.',
+    )
+  }
   const workspaces = new Set(
     manifest.workspaces.map((entry) => resolve(root, entry.workspace_path)),
   )
@@ -195,7 +312,7 @@ async function copyProject(
     recursive: true,
     verbatimSymlinks: true,
     filter: async (source) => {
-      if (source === root) return true
+      if (source === root || source === forkSource) return true
       const name = basename(source)
       if (dirname(source) === root && (name === 'project.json' || name.startsWith('.'))) {
         return false
@@ -211,7 +328,18 @@ async function copyProject(
   const { runtime_processes: _processes, ...document } = raw
   await writeFile(
     join(scratchRoot, 'project.json'),
-    JSON.stringify({ ...document, root_path: scratchRoot, workspaces: [] }),
+    JSON.stringify({
+      ...document,
+      root_path: scratchRoot,
+      workspaces: forkSource
+        ? [
+            {
+              ...sourceEntry,
+              workspace_path: join(scratchRoot, relative(root, forkSource)),
+            },
+          ]
+        : [],
+    }),
   )
 }
 
@@ -336,28 +464,4 @@ function withRealPaths(value: Issue, scratchRoot: string, projectRoot: string): 
  */
 function commandName(args: string[]): string {
   return args[0] === 'init' ? 'init' : args.slice(0, 2).join(' ')
-}
-
-const PLAIN_FIELD = /([a-z][a-z0-9_]*)=("(?:[^"\\]|\\.)*"|\S*)/g
-const PLAIN_ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t' }
-
-/** The records of ECC `--plain` output, one per `key=value` line. */
-function plainRecords(stdout: string): EccRecord[] {
-  return stdout
-    .split('\n')
-    .filter((line) => /^[a-z][a-z0-9_]*=/.test(line))
-    .map((line) => {
-      const record: EccRecord = {}
-      for (const [, key, raw] of line.matchAll(PLAIN_FIELD)) {
-        record[key!] = raw!.startsWith('"')
-          ? raw!
-              .slice(1, -1)
-              .replace(
-                /\\(.)/g,
-                (_, escaped: string) => PLAIN_ESCAPES[escaped] ?? escaped,
-              )
-          : raw
-      }
-      return record
-    })
 }

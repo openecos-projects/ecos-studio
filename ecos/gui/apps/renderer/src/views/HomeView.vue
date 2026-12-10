@@ -48,6 +48,9 @@
           :operation="latest"
           :tail="logTail"
           :diagnosis="diagnosis"
+          :readiness="readiness"
+          :checking="checking"
+          @check="checkReadiness"
           :freshness="freshnessNotice"
           :stoppable="stoppable"
           :busy="busy || opening"
@@ -57,8 +60,22 @@
           @resume="action('resume')"
           @restart="check('restart')"
           @open-viewer="openMacroLayout()"
+          @jump="jump"
+          @agent="ask"
+          @bundle="bundle"
+          @analysis="
+            diagnosticAnalysis(diagnosis?.causeStep ?? diagnosis?.step ?? undefined)
+          "
           @fix="fix"
           @open-source="openSource"
+        />
+        <WorkspaceRepairDialog
+          v-if="repair && diagnosticContext"
+          :action="repair"
+          :context="diagnosticContext"
+          @close="repair = undefined"
+          @repaired="refreshRepair"
+          @open-workspace="openRepairedWorkspace"
         />
         <section
           v-if="specPanelOpen"
@@ -131,6 +148,8 @@
         >
           <WorkspaceFlowDashboard
             :operation="active"
+            :preflight-steps="preflightSteps"
+            :awaiting-macros="journey.awaitingMacros"
             inline-details
             minimal-toolbar
             :log="flowLogView"
@@ -246,6 +265,7 @@
             :steps="steps"
             :step="tab === 'params' ? stepId : undefined"
             :metrics="recipeMetrics"
+            :config-key="configKey"
             :recipe="recipe"
             :apply-request="applyRequest"
             :busy="busy || experimentPending"
@@ -367,8 +387,11 @@
 </template>
 
 <script setup lang="ts">
+import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
+import { parsePersistedStepFailure } from '@ecos-studio/shared'
+import { rootFailure } from '@/components/workbench-v2/flowDiagnostics'
 import { localizedStatus } from '@/i18n/statusLabel'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { inject, computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type {
   DesignSpecTargets,
@@ -399,6 +422,9 @@ import { workspaceResultFreshnessNotice } from '@/components/home/dashboardData'
 import { hasChipViewerEdits } from '@/components/step-config/useStagedStepConfigSave'
 import WorkspaceWorkbenchHeader from '@/components/workbench-v2/WorkspaceWorkbenchHeader.vue'
 import LayoutSelectionBar from '@/components/workbench-v2/LayoutSelectionBar.vue'
+import { useWorkspaceReadiness } from '@/components/workbench-v2/useWorkspaceReadiness'
+import WorkspaceRepairDialog from '@/components/workbench-v2/WorkspaceRepairDialog.vue'
+import { useDiagnosticActions } from '@/components/workbench-v2/useDiagnosticActions'
 import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
 import ClockOverrideDialog from '@/components/workbench-v2/ClockOverrideDialog.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
@@ -660,8 +686,13 @@ const {
   computed(() => freshness.value?.status),
   computed(() => false),
 )
+const overviewSteps = computed(() => sectionData(overview.value?.flow)?.steps ?? [])
+const persistedRoot = computed(() =>
+  rootFailure(overviewSteps.value, latest.value?.error?.step),
+)
 const manualMacroBlocked = computed(
   () =>
+    persistedRoot.value?.failure?.code === 'macro.manual_placement_required' ||
     findings.value.some(
       (finding) =>
         finding.id === 'manual.macro.placement.required' &&
@@ -679,7 +710,8 @@ const journey = computed(() =>
       preflightInputs.value.manualMacroGate || manualMacroBlocked.value,
     ),
     manualMacroBlocked: manualMacroBlocked.value,
-    failed: latest.value?.state === 'failed',
+    failed:
+      latest.value?.state === 'failed' || (!latest.value && Boolean(persistedRoot.value)),
   }),
 )
 watch(
@@ -760,6 +792,21 @@ const baselineWorkspacePath = computed(
 )
 const projectRoot = computed(
   () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
+)
+const {
+  result: readiness,
+  busy: checking,
+  check: checkReadiness,
+  steps: preflightSteps,
+} = useWorkspaceReadiness(
+  () => ({ projectPath: projectRoot.value, workspacePath: workspacePath.value }),
+  () =>
+    JSON.stringify([
+      workspaceSession.value.sessionId,
+      revision.value,
+      configuration.value,
+      freshness.value,
+    ]),
 )
 const {
   siblings,
@@ -866,7 +913,13 @@ const canRunStep = computed(() => {
 const diagnosis = computed(() => {
   if (journey.value.state !== 'failed' && !journey.value.awaitingMacros) return undefined
   const failure = latest.value?.state === 'failed' ? latest.value : undefined
+  const root = persistedRoot.value
+  const liveError = failure?.error
+  const eventFailure = parsePersistedStepFailure(liveError)
+  const persisted = root?.failure?.code ? root.failure : (eventFailure ?? root?.failure)
   const step =
+    persisted?.cause_step ||
+    root?.stepId ||
     failure?.error?.step ||
     failure?.flowBlock?.step ||
     failure?.currentStep ||
@@ -876,7 +929,10 @@ const diagnosis = computed(() => {
   return diagnoseFailure(
     {
       step,
-      code: failure?.error?.code,
+      persistedFailure: persisted,
+      code:
+        persisted?.code ??
+        (liveError?.code === 'flow_failed' ? undefined : liveError?.code),
       hint: failure?.error?.hint,
       message:
         failure?.error?.message ??
@@ -892,6 +948,7 @@ watch(
   (step) => {
     if (step) loadFailedLog(step)
   },
+  { immediate: true },
 )
 const freshnessNotice = computed(() =>
   workspaceResultFreshnessNotice(freshness.value, running.value),
@@ -1034,7 +1091,8 @@ function applyTiming() {
 function viewerError() {
   report(t('chipViewerLayoutUnavailable'))
 }
-function openMacroLayout(options?: { silent?: boolean }) {
+function openMacroLayout(options?: { silent?: boolean; macroEdit?: boolean }) {
+  if (options?.macroEdit) return openLayoutStep('macro_placement', options)
   const step =
     macroLayout.value?.step ??
     steps.value.find(({ id }) => stepToken(id) === 'prefloorplan')?.id ??
@@ -1181,9 +1239,48 @@ function fixIssue(issue: PreRunIssue) {
   }
   navigate(issue.targetTab)
 }
+const shell = inject(SHELL_ACTIONS_KEY, null)
+function diagnosticAnalysis(step?: string) {
+  return navigate('analysis', stepToken(step ?? '').includes('lvs') ? 'lvs' : 'drc', step)
+}
+const {
+  context: diagnosticContext,
+  repair,
+  configKey,
+  ask,
+  bundle,
+  jump,
+} = useDiagnosticActions({
+  project: projectRoot,
+  workspace: workspacePath,
+  id: studioWorkspaceId,
+  diagnosis,
+  params: (step) => navigate('params', undefined, step),
+  analysis: diagnosticAnalysis,
+  layout: (step) => openLayoutStep(step, { silent: true }),
+  macros: () => openMacroLayout({ macroEdit: true }),
+  createWorkspace: () => shell?.openNewBackendWizard(),
+  resources: () => router.push('/tools'),
+  doctor: () => shell?.openDoctor(),
+  design: () => fix('open_config'),
+  source: openSource,
+  report,
+})
+async function refreshRepair() {
+  await Promise.all([session.refresh(), checkReadiness('fast'), readPreflight()]).catch(
+    report,
+  )
+}
+async function openRepairedWorkspace(id: string) {
+  const original = workspacePath.value
+  await readPreflight()
+  if (original === workspacePath.value) await switchWorkspace(id)
+}
 function fix(hint: FailureAction) {
-  if (hint === 'resume') action('resume')
-  else if (hint === 'open_macros') void openMacroLayout()
+  if (hint === 'open_doctor') shell?.openDoctor()
+  else if (hint === 'open_checklist') navigate('analysis', 'checklist')
+  else if (hint === 'resume') action('resume')
+  else if (hint === 'open_macros') void openMacroLayout({ macroEdit: true })
   else if (hint === 'open_logs')
     navigate('logs', undefined, diagnosis.value?.step ?? undefined)
   else {

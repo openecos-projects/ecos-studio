@@ -26,6 +26,8 @@ function normalizeState(value: unknown, fallback: FlowStepState): FlowStepState 
     case 'failure':
     case 'error':
       return 'failed'
+    case 'blocked':
+      return 'blocked'
     case 'pending':
     case 'unstart':
     case 'unstarted':
@@ -65,6 +67,8 @@ export function projectRuntimeFlowSteps(
     const runtimeSeconds = parseRuntimeSeconds(step.runtime)
     return [
       {
+        ...(step.failure && { failure: step.failure }),
+        ...(step.notices && { notices: step.notices }),
         name: step.name,
         order,
         peakMemoryMb: step.peakMemory,

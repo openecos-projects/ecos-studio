@@ -49,13 +49,16 @@ export function useWorkbenchLayout(
   const opening = ref(false)
   async function openLayoutStep(
     step: string,
-    options?: { silent?: boolean },
+    options?: { silent?: boolean; macroEdit?: boolean },
   ): Promise<boolean> {
     if (!path.value || !step || opening.value) return false
     opening.value = true
     const status = beginChipViewerOpening(CHIP_VIEWER_LOADING_MESSAGE, step)
     try {
-      await getDesktopApi().chipViewer.open(buildChipViewerOpenRequest(path.value, step))
+      await getDesktopApi().chipViewer.open({
+        ...buildChipViewerOpenRequest(path.value, step),
+        ...(options?.macroEdit ? ({ mode: 'edit', editDomain: 'macro' } as const) : {}),
+      })
       status.complete()
       return true
     } catch (error) {
