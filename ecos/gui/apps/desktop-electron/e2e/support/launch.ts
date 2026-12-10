@@ -4,7 +4,8 @@ import {
   type Page,
 } from 'playwright-core'
 import { createRequire } from 'node:module'
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { onTestFinished } from 'vitest'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +17,7 @@ export const repoRoot = resolve(appDir, '../../../..')
 export async function resolveOutDir(scenario: string): Promise<string> {
   const base = process.env.ECOS_E2E_OUT
   const outDir = base
-    ? join(base, scenario)
+    ? resolve(base, scenario)
     : await mkdtemp(join(tmpdir(), `ecos-e2e-${scenario}-`))
   await mkdir(outDir, { recursive: true })
   return outDir
@@ -30,6 +31,8 @@ export interface E2EApp {
 }
 
 export interface E2ELaunchOptions {
+  /** Launch outside the source checkout with an explicitly selected native viewer. */
+  standaloneViewer?: boolean
   /** Mutate the child environment before launch (e.g. drop tool roots). */
   adjustEnv?: (env: Record<string, string>) => void
 }
@@ -78,11 +81,25 @@ export async function launchE2EApp(
   }
   options.adjustEnv?.(env)
 
+  let cwd = appDir
+  if (options.standaloneViewer) {
+    const viewer = env.ECOS_CHIP_VIEWER_BIN
+    if (!viewer) throw new Error('Standalone viewer launch requires ECOS_CHIP_VIEWER_BIN')
+    // In a checkout the unpackaged app always selects the Cargo wrapper.
+    // Outside it, the same built bundles resolve chip-viewer-native on PATH.
+    // These Linux native tests also allow TMPDIR to point into the checkout.
+    cwd = await mkdtemp('/tmp/ecos-viewer-app-')
+    onTestFinished(() => rm(cwd, { recursive: true, force: true }))
+    await copyFile(join(appDir, 'package.json'), join(cwd, 'package.json'))
+    await symlink(join(appDir, 'dist'), join(cwd, 'dist'))
+    await symlink(viewer, join(cwd, 'chip-viewer-native'))
+    env.PATH = cwd + ':' + env.PATH
+  }
   const require = createRequire(join(appDir, 'package.json'))
   const app = await electron.launch({
     executablePath: require('electron') as string,
     args: ['.'],
-    cwd: appDir,
+    cwd,
     env,
   })
   const page = await app.firstWindow()

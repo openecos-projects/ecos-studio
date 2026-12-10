@@ -18,7 +18,9 @@
     "smoke": "node scripts/smoke-electron.mjs",
     "e2e": "vitest run --config vitest.e2e.config.ts",
     "e2e:contracts": "vitest run --config vitest.e2e.config.ts e2e/ecc-cli-contracts.e2e.ts",
-    "e2e:p0": "vitest run --config vitest.e2e.config.ts e2e/ecc-cli-contracts.e2e.ts e2e/manual-macro-placement.e2e.ts e2e/chip-viewer-native-ipc.e2e.ts e2e/engineering-analysis-largedata.e2e.ts e2e/flow-controls-and-params.e2e.ts e2e/projects-hub.e2e.ts",
+    "e2e:gui-fast": "vitest run --config vitest.e2e.config.ts e2e/ecc-cli-contracts.e2e.ts e2e/engineering-analysis-largedata.e2e.ts e2e/flow-controls-and-params.e2e.ts e2e/projects-hub.e2e.ts e2e/workspace-dashboard-layout.e2e.ts e2e/repeated-workspace.e2e.ts e2e/studio-platform-workflows.e2e.ts",
+    "e2e:native-editing": "vitest run --config vitest.e2e.config.ts e2e/chip-viewer-native-ipc.e2e.ts e2e/manual-macro-placement.e2e.ts e2e/wire-pdn-editing.e2e.ts",
+    "e2e:p0": "vitest run --config vitest.e2e.config.ts e2e/ecc-cli-contracts.e2e.ts e2e/manual-macro-placement.e2e.ts e2e/chip-viewer-native-ipc.e2e.ts e2e/engineering-analysis-largedata.e2e.ts e2e/flow-controls-and-params.e2e.ts e2e/projects-hub.e2e.ts e2e/wire-pdn-editing.e2e.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
