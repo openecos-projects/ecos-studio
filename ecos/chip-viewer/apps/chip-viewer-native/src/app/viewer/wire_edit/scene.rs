@@ -139,7 +139,7 @@ impl LoadedViewer {
     }
 
     pub(super) fn wire_layer(&self, wire: &OverlayWire) -> Option<&LayerUiState> {
-        let category = match self.db.net_kind_for_name(&wire.net) {
+        let category = match self.db.editable_net_kind_for_name(&wire.net) {
             Some("ground") => DrawingCategory::PdnGround,
             Some("power") => DrawingCategory::PdnPower,
             Some("clock") => DrawingCategory::NetClock,

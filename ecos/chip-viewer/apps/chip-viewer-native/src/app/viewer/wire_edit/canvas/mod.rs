@@ -47,6 +47,8 @@ pub(crate) struct WireTools {
     secondary_selection: Vec<WirePick>,
     last_pick: Option<egui::Pos2>,
     drag: Option<Drag>,
+    last_vertex_click: Option<egui::Pos2>,
+    placement_drag: Option<(egui::Pos2, [i32; 2])>,
     hover: Option<[i32; 2]>,
 }
 
@@ -65,6 +67,12 @@ struct Drag {
     origin: [i32; 2],
     handle: Option<usize>,
     object: WireObject,
+}
+
+impl WireTools {
+    pub(crate) fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
 }
 
 impl Default for WireTools {
@@ -88,6 +96,8 @@ impl Default for WireTools {
             secondary_selection: Vec::new(),
             last_pick: None,
             drag: None,
+            last_vertex_click: None,
+            placement_drag: None,
             hover: None,
         }
     }

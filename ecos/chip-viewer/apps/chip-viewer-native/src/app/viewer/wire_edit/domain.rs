@@ -23,7 +23,7 @@ impl LoadedViewer {
         if self.edit_domain == EditDomain::Pdn && tools.filter != "Power" {
             tools.filter = "Power".into();
         }
-        let mut kind = self.db.net_kind_for_name(&tools.net);
+        let mut kind = self.db.editable_net_kind_for_name(&tools.net);
         if tools.net.is_empty() || kind.is_none_or(|kind| !net_matches(kind, &tools.filter)) {
             tools.net.clear();
             let known_empty = tools
@@ -36,7 +36,7 @@ impl LoadedViewer {
             if !known_empty {
                 if let Some(net) = self
                     .db
-                    .net_metadata()
+                    .editable_net_metadata()
                     .iter()
                     .find(|net| net_matches(&net.kind, &tools.filter))
                 {
