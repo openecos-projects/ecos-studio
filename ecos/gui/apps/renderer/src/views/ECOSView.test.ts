@@ -246,11 +246,11 @@ describe('ECOSView', () => {
     })
     const wrapper = mountHome()
     await flushPromises()
-    const [inspect, logs, layout] = wrapper.findAll('.dashboard-focus-actions button')
+    const [inspect, logs, analysis] = wrapper.findAll('.dashboard-focus-actions button')
     for (const [button, tab] of [
       [inspect, 'logs'],
       [logs, 'logs'],
-      [layout, 'layout'],
+      [analysis, 'analysis'],
     ] as const) {
       await button.trigger('click')
       await flushPromises()

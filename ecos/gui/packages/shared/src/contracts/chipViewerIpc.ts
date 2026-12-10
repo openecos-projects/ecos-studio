@@ -105,6 +105,11 @@ export interface ChipViewerSelectionEvent {
   bbox: ChipViewerBoundingBox | null
 }
 
+export interface ChipViewerResumeFlowEvent {
+  workspacePath: string
+  step: string
+}
+
 export interface ChipViewerHello {
   type: 'hello'
   protocol_version: 1
@@ -125,6 +130,7 @@ export type ChipViewerWireEvent =
   | ({ type: 'state_changed' } & ChipViewerWireState)
   | ({ type: 'selection_changed' } & ChipViewerWireSelection)
   | { type: 'command_ack'; request_id: string; ok: boolean; error: string | null }
+  | { type: 'resume_flow'; step?: string | null }
   | { type: 'closing' }
 
 export interface ChipViewerSnapshotPaths {

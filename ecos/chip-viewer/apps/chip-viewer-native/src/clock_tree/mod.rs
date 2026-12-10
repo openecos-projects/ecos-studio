@@ -357,12 +357,12 @@ fn layout_candidates_for_clock(
 fn layout_matches_from_candidates(
     per_clock: impl IntoIterator<Item = (usize, Vec<usize>)>,
 ) -> Vec<LayoutMatch> {
+    let mut seen = HashSet::new();
     let mut matches = Vec::new();
     for (clock, nodes) in per_clock {
         for node in nodes {
-            let matched = LayoutMatch { clock, node };
-            if !matches.contains(&matched) {
-                matches.push(matched);
+            if seen.insert((clock, node)) {
+                matches.push(LayoutMatch { clock, node });
             }
         }
     }

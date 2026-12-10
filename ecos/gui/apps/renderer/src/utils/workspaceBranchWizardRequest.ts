@@ -25,7 +25,7 @@ export function missingWorkspaceBranchArtifacts(
 }
 
 export function buildWorkspaceBranchWizardRequest(
-  project: Pick<ProjectManagementProject, 'id' | 'name' | 'path' | 'designName'>,
+  project: Pick<ProjectManagementProject, 'projectId' | 'name' | 'path' | 'designName'>,
   draft: WorkspaceBranchDraft,
   description?: string,
 ): WorkspaceWizardInitialConfig {
@@ -41,7 +41,7 @@ export function buildWorkspaceBranchWizardRequest(
       project_name: project.name,
       project_root: project.path,
       project_json_path: joinLocalPath(project.path, 'project.json'),
-      project_id: project.id,
+      project_id: project.projectId,
     },
     source_context: {
       projectName: project.name,

@@ -133,7 +133,7 @@ export function useStepForkAction() {
         return
       }
       const project = {
-        id: manifest.project_id,
+        projectId: manifest.project_id,
         name: manifest.name,
         designName: manifest.design_name,
         path: manifest.root_path,

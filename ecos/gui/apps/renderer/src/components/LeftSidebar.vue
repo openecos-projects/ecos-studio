@@ -95,7 +95,6 @@ const links = computed<Shortcut[]>(() => [
     label: label('Power', '功耗'),
     icon: 'ri-flashlight-line',
   },
-  { id: 'layout', tab: 'layout', label: w('layout'), icon: 'ri-cpu-line' },
   { id: 'signoff', tab: 'signoff', label: w('signoff'), icon: 'ri-shield-star-line' },
 ])
 function active(link: Shortcut) {

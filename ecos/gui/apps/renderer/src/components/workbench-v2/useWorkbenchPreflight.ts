@@ -74,6 +74,14 @@ export function useWorkbenchPreflight(
         text(values?.design_input_mode)
       const def = text(values?.origin_def) ?? base?.origin_def
       const netlist = text(values?.origin_verilog) ?? base?.origin_verilog
+      const nestedMacro =
+        values?.macro && typeof values.macro === 'object'
+          ? (values.macro as Record<string, unknown>)
+          : null
+      const modelMacro =
+        model?.parameters?.macro && typeof model.parameters.macro === 'object'
+          ? (model.parameters.macro as Record<string, unknown>)
+          : null
       inputs.value = {
         pdk:
           config.value?.pdk ||
@@ -115,8 +123,10 @@ export function useWorkbenchPreflight(
           Number(values?.frequency_max ?? values?.['design.frequency_mhz']),
         manualMacroGate:
           model?.parameters?.manual_macro_placement === true ||
+          modelMacro?.manual_placement === true ||
           values?.['macro.manual_placement'] === true ||
-          values?.manual_macro_placement === true,
+          values?.manual_macro_placement === true ||
+          nestedMacro?.manual_placement === true,
         sdcText,
       }
     } finally {

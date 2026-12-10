@@ -24,6 +24,14 @@ type ResourceBucketName = keyof WorkspaceStepResource['resources']
 type StepFileBuckets = WorkspaceStepResource['resources']
 
 const WORKSPACE_INDEX_JSON_MAX_BYTES = 4 * 1024 * 1024
+const WORKSPACE_INDEX_CACHE_TTL_MS = 500
+
+interface CachedIndexEntry {
+  root: string
+  flowStamp: string
+  expiresAt: number
+  result: IndexBuildResult
+}
 
 interface WorkspaceResourceServiceOptions {
   projectScopeProvider: Pick<
@@ -54,13 +62,63 @@ interface StepInfoBuildResult {
 
 export class WorkspaceResourceService {
   private readonly projectScopeProvider: WorkspaceResourceServiceOptions['projectScopeProvider']
+  private cachedIndex: CachedIndexEntry | null = null
+  private inFlightIndex: { root: string; promise: Promise<IndexBuildResult> } | null =
+    null
 
   constructor(options: WorkspaceResourceServiceOptions) {
     this.projectScopeProvider = options.projectScopeProvider
   }
 
+  private async flowStamp(root: string): Promise<string> {
+    const flowStat = await stat(join(root, 'home', 'flow.json')).catch(() => null)
+    const homeStat = await stat(join(root, 'home')).catch(() => null)
+    return [
+      flowStat ? `${flowStat.mtimeMs}:${flowStat.size}` : 'missing',
+      homeStat ? `${homeStat.mtimeMs}` : 'missing',
+    ].join('|')
+  }
+
+  private async getCachedBuildIndex(): Promise<IndexBuildResult> {
+    const root = await this.projectScopeProvider.getProjectRoot()
+    const now = Date.now()
+    const stamp = await this.flowStamp(root)
+    if (
+      this.cachedIndex &&
+      this.cachedIndex.root === root &&
+      this.cachedIndex.flowStamp === stamp &&
+      this.cachedIndex.expiresAt > now
+    ) {
+      return this.cachedIndex.result
+    }
+    if (this.inFlightIndex?.root === root) {
+      return await this.inFlightIndex.promise
+    }
+    const promise = this.buildIndex()
+      .then((result) => {
+        if (result.index.status === 'available') {
+          this.cachedIndex = {
+            root,
+            flowStamp: stamp,
+            expiresAt: Date.now() + WORKSPACE_INDEX_CACHE_TTL_MS,
+            result,
+          }
+        } else {
+          this.cachedIndex = null
+        }
+        return result
+      })
+      .finally(() => {
+        if (this.inFlightIndex?.promise === promise) {
+          this.inFlightIndex = null
+        }
+      })
+    this.inFlightIndex = { root, promise }
+    return await promise
+  }
+
   async getIndex(): Promise<WorkspaceResourceIndex> {
-    const { index } = await this.buildIndex()
+    const { index } = await this.getCachedBuildIndex()
     return index
   }
 

@@ -71,7 +71,11 @@ import type {
   ProjectManifestMutation,
   ProjectRuntimeProcessEntry,
 } from '@ecos-studio/shared'
-import { assertWorkspaceCreateMaxFanout, eccFlowStepKey } from '@ecos-studio/shared'
+import {
+  assertWorkspaceCreateMaxFanout,
+  eccCliFlowStepId,
+  eccFlowStepKey,
+} from '@ecos-studio/shared'
 import type { ProjectInitializer } from '../projectManifestService'
 import { electronLogger } from '../logger'
 import { isPathWithinRoot } from '../pathScope'
@@ -124,6 +128,7 @@ import {
 import {
   hasWorkspaceConfigurationTransaction,
   withWorkspaceConfigurationReadLock,
+  WorkspaceParameterAccess,
 } from './workspaceReadLock'
 
 export { assertEccCliPlatformSupported } from './cliProcess'
@@ -168,6 +173,7 @@ interface WorkspaceStepConfigurationRecovery {
 export class EccCliRuntimeService {
   private readonly cli: EccCliProcess
   private readonly sessions = new Map<string, WorkspaceSession>()
+  private readonly parameterAccess = new WorkspaceParameterAccess()
   private readonly handleByDirectory = new Map<string, string>()
   private readonly knownProjectRoots = new Set<string>()
   /**
@@ -1110,37 +1116,41 @@ export class EccCliRuntimeService {
   }): Promise<EccWorkspaceUpdateResult> {
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
-    await this.cli.run(
-      [
-        'macro',
-        'import',
-        '-',
-        '--project',
-        session.projectRoot,
-        '--workspace',
-        session.workspaceId,
-        '--expected-revision',
-        String(request.expectedWorkspaceRevision),
-        '--command-id',
-        request.commandId,
-        '--no-wait',
-        '--commit-step-output',
-      ],
-      { cwd: session.projectRoot, stdin: request.tcl },
-    )
-    await this.refreshSessionRevision(session)
-    return updateResult(session)
+    return await this.parameterAccess.run(session.directory, 'write', async () => {
+      await this.cli.run(
+        [
+          'macro',
+          'import',
+          '-',
+          '--project',
+          session.projectRoot,
+          '--workspace',
+          session.workspaceId,
+          '--expected-revision',
+          String(request.expectedWorkspaceRevision),
+          '--command-id',
+          request.commandId,
+          '--no-wait',
+          '--plain',
+        ],
+        { cwd: session.projectRoot, stdin: request.tcl },
+      )
+      await this.refreshSessionRevision(session)
+      return updateResult(session)
+    })
   }
 
   async readWorkspaceStepConfiguration(
     request: EccWorkspaceStepConfigurationReadRequest,
   ): Promise<EccWorkspaceStepConfigurationReadResult> {
     const session = this.requireSession(request.workspaceHandle)
-    return await this.readWorkspaceStepConfigurationFromCli(
-      session.projectRoot,
-      session.directory,
-      request.step,
-      session.workspaceId,
+    return await this.parameterAccess.run(session.directory, 'read', () =>
+      this.readWorkspaceStepConfigurationFromCli(
+        session.projectRoot,
+        session.directory,
+        request.step,
+        session.workspaceId,
+      ),
     )
   }
 
@@ -1155,11 +1165,13 @@ export class EccCliRuntimeService {
     if (!declared) {
       throw new Error('Project Manifest does not declare this Workspace.')
     }
-    return await this.readWorkspaceStepConfigurationFromCli(
-      project.projectRoot,
-      declared.directory,
-      step,
-      declared.entry.workspace_id,
+    return await this.parameterAccess.run(declared.directory, 'read', () =>
+      this.readWorkspaceStepConfigurationFromCli(
+        project.projectRoot,
+        declared.directory,
+        step,
+        declared.entry.workspace_id,
+      ),
     )
   }
 
@@ -2096,7 +2108,9 @@ export class EccCliRuntimeService {
         `${key}=${encodeCliValue(value)}`,
       ]),
     ]
-    return await this.runWorkspaceMutation(session, args)
+    return await this.parameterAccess.run(session.directory, 'write', () =>
+      this.runWorkspaceMutation(session, args),
+    )
   }
 
   private async runWorkspaceMutation(session: WorkspaceSession, args: string[]) {
@@ -2520,8 +2534,12 @@ function parseWorkspaceParameterRecords(output: string): {
 function workspaceFlowArgs(spec: Record<string, unknown>): string[] {
   const flow = isRecord(spec.flow) ? spec.flow : {}
   return [
-    ...(typeof flow.fromStepId === 'string' ? ['--from', flow.fromStepId] : []),
-    ...(typeof flow.throughStepId === 'string' ? ['--to', flow.throughStepId] : []),
+    ...(typeof flow.fromStepId === 'string'
+      ? ['--from', eccCliFlowStepId(flow.fromStepId)]
+      : []),
+    ...(typeof flow.throughStepId === 'string'
+      ? ['--to', eccCliFlowStepId(flow.throughStepId)]
+      : []),
   ]
 }
 
@@ -2533,9 +2551,10 @@ export function inputRolePaths(
 ): Map<string, string[]> {
   const spec = request.workspaceSpec
   const bindings = request.workspaceBindings
-  const inputBindings = requireRecord(bindings.inputs)
   const inputs = Array.isArray(spec.inputs) ? spec.inputs : []
   const byRole = new Map<string, string[]>()
+  if (bindings.inputs === undefined && inputs.length === 0) return byRole
+  const inputBindings = requireRecord(bindings.inputs)
   for (const value of inputs) {
     if (!isRecord(value)) continue
     const inputId = optionalString(value.inputId)
@@ -2781,10 +2800,7 @@ export function workspaceCreateCommands(
         workspaceId,
         '--project',
         projectRoot,
-        '--from',
-        flow.fromStepId,
-        '--to',
-        flow.throughStepId,
+        ...workspaceFlowArgs(request.workspaceSpec),
         '--command-id',
         request.commandId,
         '--no-wait',

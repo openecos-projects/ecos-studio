@@ -19,11 +19,13 @@ import StepDetailDrawer from '@/components/workbench-v2/StepDetailDrawer.vue'
 import type { DbTrendModel } from '@/components/flow-insights/flowInsightsData'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import HomeView from './HomeView.vue'
-import LayoutFloorplanHub from '@/components/workbench-v2/LayoutFloorplanHub.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
 import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
 import { studioMetaApi } from '@/api/studioMeta'
-import { readWorkspaceParametersResourceApi } from '@/api/workspaceResources'
+import {
+  getWorkspaceResourceIndexApi,
+  readWorkspaceParametersResourceApi,
+} from '@/api/workspaceResources'
 import { createEmptyStudioMeta } from '@ecos-studio/shared'
 import { consumeWorkspaceWizardRequest } from '@/utils/workspaceNavigation'
 
@@ -39,7 +41,15 @@ const running = ref(false)
 const manifest = ref<ProjectManifest | null>(null)
 const mutate = vi.fn()
 const readConstraint = vi.fn()
+const readProjectText = vi.fn()
 const chipViewerFocus = vi.fn()
+const chipViewerOpen = vi.fn()
+const chipViewerIsOpen = vi.fn()
+let viewerStateListener: ((event: Record<string, unknown>) => void) | undefined
+let viewerResumeFlowListener: ((event: Record<string, unknown>) => void) | undefined
+const shellCreateSession = vi.fn()
+const shellWrite = vi.fn()
+const shellKill = vi.fn()
 const showToast = vi.fn()
 const layoutThumbnails = ref<HomeLayoutThumbnail[]>([])
 const listSources = vi.fn()
@@ -70,8 +80,35 @@ const desktop = {
     listProjectEntries: async () => [],
   },
   projectManifest: { mutate },
-  workspace: { readOptionalProjectTextFile: readConstraint },
-  chipViewer: { focusTarget: chipViewerFocus },
+  workspace: {
+    readOptionalProjectTextFile: readConstraint,
+    readProjectTextFile: readProjectText,
+  },
+  chipViewer: {
+    focusTarget: chipViewerFocus,
+    open: chipViewerOpen,
+    isOpen: chipViewerIsOpen,
+    onStateChanged: (listener: (event: Record<string, unknown>) => void) => {
+      viewerStateListener = listener
+      return () => {
+        if (viewerStateListener === listener) viewerStateListener = undefined
+      }
+    },
+    onSelectionChanged: () => () => undefined,
+    onResumeFlow: (listener: (event: Record<string, unknown>) => void) => {
+      viewerResumeFlowListener = listener
+      return () => {
+        if (viewerResumeFlowListener === listener) viewerResumeFlowListener = undefined
+      }
+    },
+  },
+  shell: {
+    createSession: shellCreateSession,
+    write: shellWrite,
+    kill: shellKill,
+    onData: () => () => undefined,
+    onExit: () => () => undefined,
+  },
   studioSources: { listFiles: listSources, readFile: readSource, writeFile: writeSource },
   runtime: { workspace: { stepOutputs: async () => ({ sdc: null }) } },
 }
@@ -116,12 +153,12 @@ vi.mock('@/stores/backgroundOperationStore', () => ({
 }))
 vi.mock('@/composables/useFlowRunner', () => ({
   isFlowExecutionActiveForWorkspace: () => running.value,
-  useFlowRunner: () => ({ isRunning: ref(false), runFlow, runAllFlow }),
+  useFlowRunner: () => ({ isRunning: running, runFlow, runAllFlow }),
 }))
 vi.mock('@/api/workspaceResources', () => ({
   readWorkspaceParametersResourceApi: vi.fn(),
   getWorkspaceRuntimeSnapshotApi: async () => null,
-  getWorkspaceResourceIndexApi: async () => ({ flow: { steps: [] } }),
+  getWorkspaceResourceIndexApi: vi.fn(async () => ({ flow: { steps: [] } })),
 }))
 vi.mock('@/composables/useBackendFlowStages', () => ({
   useBackendFlowStages: () => ({
@@ -176,9 +213,26 @@ beforeEach(() => {
   runFlow.mockReset()
   runAllFlow.mockReset()
   vi.mocked(readWorkspaceParametersResourceApi).mockReset().mockResolvedValue(null)
+  vi.mocked(getWorkspaceResourceIndexApi)
+    .mockReset()
+    .mockResolvedValue({ root: workspacePath, flow: { steps: [] } } as never)
   mutate.mockReset()
   readConstraint.mockReset().mockResolvedValue(null)
+  readProjectText.mockReset().mockResolvedValue('')
   chipViewerFocus.mockReset().mockResolvedValue(undefined)
+  chipViewerOpen.mockReset().mockResolvedValue({
+    spawned: true,
+    geometryManifestPath: `${workspacePath}/preFloorplan/output/geometry/geometry.manifest`,
+    workspaceStepDirectory: `${workspacePath}/preFloorplan`,
+  })
+  chipViewerIsOpen.mockReset().mockResolvedValue({ open: false, workspacePath })
+  viewerStateListener = undefined
+  viewerResumeFlowListener = undefined
+  shellCreateSession
+    .mockReset()
+    .mockResolvedValue({ sessionId: 'term-1', shell: '/bin/bash' })
+  shellWrite.mockReset().mockResolvedValue(undefined)
+  shellKill.mockReset().mockResolvedValue(undefined)
   showToast.mockClear()
   layoutThumbnails.value = []
   listSources.mockReset().mockResolvedValue({ files: [], truncated: false })
@@ -349,53 +403,6 @@ it.each([
   },
 )
 
-it.each([
-  {
-    snapshots: ['preFloorplan', 'macroPlacement', 'route'],
-    step: 'macroPlacement',
-    sized: true,
-  },
-  { snapshots: ['preFloorplan', 'route'], step: 'preFloorplan', sized: true },
-  { snapshots: ['route'], step: 'route', sized: false },
-])(
-  'cross-probes a macro in $step from the floorplan inventory',
-  async ({ snapshots, step, sized }) => {
-    vi.stubGlobal('ecosDesktop', desktop)
-    layoutThumbnails.value = snapshots.map(layoutThumbnail)
-    readConstraint.mockImplementation(async (path: string) => {
-      if (path.endsWith('/post_floorplan.db.json')) {
-        return JSON.stringify({
-          'Design Layout': {
-            die_bounding_width: 100,
-            die_bounding_height: 100,
-            design_dbu: 1000,
-          },
-          Instances: { macros: { num: 1 } },
-        })
-      }
-      if (sized && path.endsWith('/macro_location.json'))
-        return JSON.stringify([{ name: 'soc/u_ram', x: 1, y: 2, width: 3, height: 4 }])
-      if (!sized && path.endsWith('/macro_location.tcl'))
-        return 'placeInstance soc/u_ram 1 2 R0'
-      return null
-    })
-    const { wrapper } = await render('?tab=layout')
-    try {
-      await wrapper.get('.geometry-card tbody button').trigger('click')
-      expect(chipViewerFocus).toHaveBeenCalledExactlyOnceWith({
-        workspacePath,
-        step,
-        kind: 'instance',
-        name: 'soc/u_ram',
-        bbox: sized ? [1000, 2000, 4000, 6000] : null,
-        raiseWindow: true,
-      })
-    } finally {
-      wrapper.unmount()
-    }
-  },
-)
-
 it('reports a rejected Chip Viewer focus request through the workbench toast', async () => {
   vi.stubGlobal('ecosDesktop', desktop)
   readConstraint.mockImplementation(async (path: string) =>
@@ -448,7 +455,7 @@ it('canonicalizes a legacy insight without losing workspace or step context', as
     expect(router.currentRoute.value.query).toEqual({
       keep: '1',
       tab: 'analysis',
-      analysisTab: 'drc',
+      analysisTab: 'lvs',
       step: 'drc',
     })
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
@@ -758,35 +765,255 @@ it('passes the project root and registered baseline workspace to Live Logs', asy
   }
 })
 
-it('passes the resolved baseline and handle to Layout and records successful macro saves', async () => {
-  const project = managedProject()
-  project.workspaces[1]!.workspace_path = './ws_0002'
+it('removes the Floorplan & Layout tab and falls back legacy ?tab=layout to Flow DAG', async () => {
+  const { wrapper } = await render('?tab=layout')
+  try {
+    const tabLabels = wrapper.findAll('.workspace-tabs button').map((btn) => btn.text())
+    expect(tabLabels).not.toContain('Floorplan & Layout')
+    expect(wrapper.get('.workspace-tabs button[aria-current="page"]').text()).toBe(
+      'Flow DAG',
+    )
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('auto-opens Chip Viewer once on running -> awaiting_manual_macros and not on historical paused workspaces', async () => {
+  vi.stubGlobal('ecosDesktop', desktop)
+  vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
+    ...gcdParameters,
+    manual_macro_placement: true,
+  })
+  projectedSteps.value = [
+    ...completedPreFloorplanSteps,
+    {
+      stepId: 'macro_placement',
+      name: 'Macro placement',
+      state: 'not-started',
+      order: 3,
+    },
+  ]
+  // Opening an already-paused historical workspace must NOT auto-open Chip Viewer.
+  const first = await render('?tab=flow')
+  try {
+    await flushPromises()
+    expect(chipViewerOpen).not.toHaveBeenCalled()
+  } finally {
+    first.wrapper.unmount()
+  }
+
+  // Active run -> pause transition opens Chip Viewer in edit mode exactly once.
+  running.value = true
+  const second = await render('?tab=flow')
+  try {
+    await flushPromises()
+    expect(chipViewerOpen).not.toHaveBeenCalled()
+    running.value = false
+    await flushPromises()
+    expect(chipViewerOpen).toHaveBeenCalledOnce()
+    expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
+      projectPath: workspacePath,
+      step: 'preFloorplan',
+      mode: 'edit',
+    })
+    expect(second.wrapper.getComponent(WorkspaceStatusBanners).text()).toContain(
+      'Chip Viewer opened in macro edit mode',
+    )
+  } finally {
+    second.wrapper.unmount()
+  }
+})
+
+it('skips auto-opening Chip Viewer when preFloorplan reports 0 hard macros', async () => {
+  vi.stubGlobal('ecosDesktop', desktop)
+  vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
+    ...gcdParameters,
+    manual_macro_placement: true,
+  })
+  vi.mocked(getWorkspaceResourceIndexApi).mockResolvedValue({
+    root: workspacePath,
+    flow: {
+      steps: [
+        {
+          name: 'preFloorplan',
+          resources: {
+            feature: {
+              db: {
+                exists: true,
+                path: `${workspacePath}/02_pre_floorplan_ecc/feature/pre_floorplan.db.json`,
+              },
+            },
+          },
+        },
+      ],
+    },
+  } as never)
+  readProjectText.mockResolvedValue(JSON.stringify({ Instances: { macros: { num: 0 } } }))
+  projectedSteps.value = [
+    ...completedPreFloorplanSteps,
+    {
+      stepId: 'macro_placement',
+      name: 'Macro placement',
+      state: 'not-started',
+      order: 3,
+    },
+  ]
+  running.value = true
+  const { wrapper } = await render('?tab=flow')
+  try {
+    running.value = false
+    await flushPromises()
+    expect(chipViewerOpen).not.toHaveBeenCalled()
+    expect(wrapper.getComponent(WorkspaceStatusBanners).text()).toContain(
+      'No hard macros detected',
+    )
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('keeps the guided banner actionable when auto-opening Chip Viewer fails', async () => {
+  vi.stubGlobal('ecosDesktop', desktop)
+  vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
+    ...gcdParameters,
+    manual_macro_placement: true,
+  })
+  chipViewerOpen.mockRejectedValueOnce(new Error('DISPLAY not set'))
+  projectedSteps.value = [
+    ...completedPreFloorplanSteps,
+    {
+      stepId: 'macro_placement',
+      name: 'Macro placement',
+      state: 'not-started',
+      order: 3,
+    },
+  ]
+  running.value = true
+  const { wrapper } = await render('?tab=flow')
+  try {
+    running.value = false
+    await flushPromises()
+    expect(chipViewerOpen).toHaveBeenCalledOnce()
+    expect(showToast).not.toHaveBeenCalled()
+    expect(wrapper.getComponent(WorkspaceStatusBanners).text()).toContain(
+      'Could not auto-open Chip Viewer',
+    )
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('waits for edit release and resumes flow when Chip Viewer emits resume_flow', async () => {
+  vi.stubGlobal('ecosDesktop', desktop)
   resolution.value = { projectRoot }
   vi.mocked(studioMetaApi.update).mockResolvedValue(createEmptyStudioMeta())
-  const { wrapper, router } = await render('?tab=layout')
+  const { wrapper } = await render('?tab=flow')
   try {
-    const hub = wrapper.getComponent(LayoutFloorplanHub)
-    expect(hub.props()).toMatchObject({
+    viewerStateListener?.({
       workspacePath,
-      workspaceHandle,
-      baselineWorkspacePath: projectRoot + '/ws_0002',
-      baselineLabel: 'ws_0002',
+      step: 'preFloorplan',
+      mode: 'edit',
+      theme: 'dark',
+      open: true,
+      editOpen: true,
+      saving: false,
+      busy: false,
+      dirty: false,
+      snapshotUpdating: false,
+      compareActive: false,
+      snapshotEpoch: 1,
     })
-    await router.replace({ query: { tab: 'flow' } })
-    await nextTick()
-    expect(hub.element.parentElement?.style.display).toBe('none')
-    refresh.mockClear()
-    hub.vm.$emit('saved-macros', 2)
     await flushPromises()
-    expect(refresh).toHaveBeenCalledOnce()
-    expect(studioMetaApi.update).toHaveBeenCalledWith(projectRoot, {
-      iterations: [
-        expect.objectContaining({
-          workspaceId: 'ws_0001',
-          sets: ['macro.placements'],
-          source: 'manual',
-        }),
-      ],
+    viewerResumeFlowListener?.({ workspacePath, step: 'preFloorplan' })
+    await flushPromises()
+    // Still waiting for edit session to close before starting --resume.
+    expect(shellCreateSession).not.toHaveBeenCalled()
+
+    viewerStateListener?.({
+      workspacePath,
+      step: 'preFloorplan',
+      mode: 'edit',
+      theme: 'dark',
+      open: false,
+      editOpen: false,
+      saving: false,
+      busy: false,
+      dirty: false,
+      snapshotUpdating: false,
+      compareActive: false,
+      snapshotEpoch: 1,
+    })
+    await flushPromises()
+    expect(refresh).toHaveBeenCalled()
+    expect(shellCreateSession).toHaveBeenCalledOnce()
+    expect(shellWrite).toHaveBeenCalledWith(
+      'term-1',
+      expect.stringContaining("'--resume'"),
+    )
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('detects nested params.toml macro.manual_placement and ECC Incomplete macro_placement gate, showing banner and auto-opening Chip Viewer', async () => {
+  vi.stubGlobal('ecosDesktop', desktop)
+  vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
+    ...gcdParameters,
+    macro: { manual_placement: true },
+  })
+  outcomes.push({
+    ...completedRun,
+    operationId: 'op-macro-incomplete',
+    state: 'interrupted',
+    currentStep: 'macro_placement',
+    flowBlock: {
+      step: 'macro_placement',
+      failedItems: ['manual.macro.placement.required'],
+    },
+  })
+  overview.value = {
+    identity: { workspaceName: 'ws_0001' } as never,
+    checklist: {
+      status: 'ready',
+      issues: [],
+      data: {
+        findings: [
+          {
+            id: 'manual.macro.placement.required',
+            step: 'macro_placement',
+            category: 'gate',
+            state: 'failed',
+            blocked: true,
+            title: 'Manual macro placement',
+            summary: 'macro.manual_placement is enabled',
+          },
+        ],
+      },
+    },
+  }
+  projectedSteps.value = [
+    ...completedPreFloorplanSteps,
+    {
+      stepId: 'macro_placement',
+      name: 'Macro placement',
+      state: 'failed',
+      order: 3,
+    },
+  ]
+
+  running.value = true
+  const { wrapper } = await render('?tab=flow')
+  try {
+    running.value = false
+    await flushPromises()
+    const banners = wrapper.getComponent(WorkspaceStatusBanners)
+    expect(banners.text()).toContain('Awaiting manual macro placement')
+    expect(banners.text()).not.toContain('Run stopped')
+    expect(chipViewerOpen).toHaveBeenCalledOnce()
+    expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
+      projectPath: workspacePath,
+      step: 'preFloorplan',
+      mode: 'edit',
     })
   } finally {
     wrapper.unmount()

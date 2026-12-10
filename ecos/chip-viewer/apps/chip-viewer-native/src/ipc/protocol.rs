@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::UiTheme;
 
-const CAPABILITIES: [&str; 12] = [
+const CAPABILITIES: [&str; 13] = [
     "edit_ipc",
     "switch_step",
     "set_overlay",
@@ -17,6 +17,7 @@ const CAPABILITIES: [&str; 12] = [
     "compare_manifest",
     "selection_events",
     "state_events",
+    "resume_flow",
 ];
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -81,6 +82,10 @@ pub(crate) enum ViewerEvent {
         request_id: String,
         ok: bool,
         error: Option<String>,
+    },
+    ResumeFlow {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<String>,
     },
     Closing,
 }
@@ -230,6 +235,17 @@ mod tests {
         assert_eq!(
             to_value(ViewerEvent::ack("req".into(), Ok(()))).unwrap(),
             json!({"type":"command_ack","request_id":"req","ok":true,"error":null})
+        );
+        assert_eq!(
+            to_value(ViewerEvent::ResumeFlow {
+                step: Some("preFloorplan".into()),
+            })
+            .unwrap(),
+            json!({"type":"resume_flow","step":"preFloorplan"})
+        );
+        assert_eq!(
+            to_value(ViewerEvent::ResumeFlow { step: None }).unwrap(),
+            json!({"type":"resume_flow"})
         );
         assert_eq!(
             to_value(ViewerEvent::Closing).unwrap(),

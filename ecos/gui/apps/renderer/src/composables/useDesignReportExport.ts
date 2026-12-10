@@ -319,6 +319,7 @@ export function useDesignReportExport({
               : null
 
           // 4.1 Check analysis metrics
+          const hasResourceIndex = resources !== null
           if (resources?.analysis?.metrics?.exists) {
             const m = await readWorkspaceJson(resources.analysis.metrics.path)
             if (m) {
@@ -331,7 +332,7 @@ export function useDesignReportExport({
                 ...m,
               }
             }
-          } else {
+          } else if (!hasResourceIndex) {
             const m = await readWorkspaceJson(`${stepDir}/analysis/qor_metrics.json`)
             if (m) {
               stepMetrics[stepName] = {
@@ -358,7 +359,7 @@ export function useDesignReportExport({
                 ...s,
               }
             }
-          } else {
+          } else if (!hasResourceIndex) {
             const s = await readWorkspaceJson(`${stepDir}/analysis/qor_summary.json`)
             if (s) {
               stepSummaries[stepName] = {
@@ -385,7 +386,7 @@ export function useDesignReportExport({
                 ...db,
               }
             }
-          } else {
+          } else if (!hasResourceIndex) {
             const dbCandidates = [
               `${stepDir}/feature/${stepName}.db.json`,
               `${stepDir}/feature/db.json`,
@@ -422,7 +423,7 @@ export function useDesignReportExport({
                 ...stat,
               }
             }
-          } else {
+          } else if (!hasResourceIndex && canonical === 'Synth') {
             const stat =
               (await readWorkspaceJson(`${stepDir}/feature/Synthesis_stat.json`)) ||
               (await readWorkspaceJson(`${stepDir}/report/Synthesis_stat.json`))
@@ -442,7 +443,7 @@ export function useDesignReportExport({
           let stepJson: Record<string, unknown> | null = null
           if (resources?.feature?.step?.exists) {
             stepJson = await readWorkspaceJson(resources.feature.step.path)
-          } else {
+          } else if (!hasResourceIndex) {
             stepJson =
               (await readWorkspaceJson(`${stepDir}/feature/${stepName}.step.json`)) ||
               (await readWorkspaceJson(
@@ -475,7 +476,7 @@ export function useDesignReportExport({
                 }
               }
             }
-          } else if (canonical === 'DRC') {
+          } else if (!hasResourceIndex && canonical === 'DRC') {
             const drcCsv = await readWorkspaceText(`${stepDir}/analysis/drc_statis.csv`)
             if (drcCsv) {
               const parsedDrc = parseDrcStatisCsv(drcCsv)
@@ -490,101 +491,109 @@ export function useDesignReportExport({
             }
           }
 
-          // 4.7 Scan for power.rpt and qor_summary.rpt at step level
-          const directPowerRpt =
-            (await readWorkspaceText(`${stepDir}/data/sta/power_reporter/power.rpt`)) ||
-            (await readWorkspaceText(`${stepDir}/report/post_synthesis/power.rpt`))
-          if (directPowerRpt) {
-            const parsed = parsePowerRpt(directPowerRpt)
-            stepMetrics[stepName] = {
-              ...(stepMetrics[stepName] as Record<string, unknown>),
-              ...parsed,
+          // 4.7 Scan for power.rpt and qor_summary.rpt only on STA / Synth / PowerAnalysis steps
+          const isTimingOrPowerStep =
+            canonical === 'STA' || canonical === 'Synth' || canonical === 'PowerAnalysis'
+          if (isTimingOrPowerStep) {
+            const directPowerRpt =
+              (await readWorkspaceText(`${stepDir}/data/sta/power_reporter/power.rpt`)) ||
+              (await readWorkspaceText(`${stepDir}/report/post_synthesis/power.rpt`))
+            if (directPowerRpt) {
+              const parsed = parsePowerRpt(directPowerRpt)
+              stepMetrics[stepName] = {
+                ...(stepMetrics[stepName] as Record<string, unknown>),
+                ...parsed,
+              }
+              stepMetrics[canonical] = {
+                ...(stepMetrics[canonical] as Record<string, unknown>),
+                ...parsed,
+              }
             }
-            stepMetrics[canonical] = {
-              ...(stepMetrics[canonical] as Record<string, unknown>),
-              ...parsed,
+
+            const directQorRpt =
+              (await readWorkspaceText(
+                `${stepDir}/data/sta/timing_reporter/qor_summary.rpt`,
+              )) ||
+              (await readWorkspaceText(
+                `${stepDir}/report/post_synthesis/qor_summary.rpt`,
+              ))
+            if (directQorRpt) {
+              const parsed = parseQorSummaryRpt(directQorRpt)
+              stepMetrics[stepName] = {
+                ...(stepMetrics[stepName] as Record<string, unknown>),
+                ...parsed,
+              }
+              stepMetrics[canonical] = {
+                ...(stepMetrics[canonical] as Record<string, unknown>),
+                ...parsed,
+              }
             }
           }
 
-          const directQorRpt =
-            (await readWorkspaceText(
-              `${stepDir}/data/sta/timing_reporter/qor_summary.rpt`,
-            )) ||
-            (await readWorkspaceText(`${stepDir}/report/post_synthesis/qor_summary.rpt`))
-          if (directQorRpt) {
-            const parsed = parseQorSummaryRpt(directQorRpt)
-            stepMetrics[stepName] = {
-              ...(stepMetrics[stepName] as Record<string, unknown>),
-              ...parsed,
-            }
-            stepMetrics[canonical] = {
-              ...(stepMetrics[canonical] as Record<string, unknown>),
-              ...parsed,
-            }
-          }
+          // 4.8 Scan for Multi-Corner reports only on STA / Synth steps
+          if (canonical === 'STA' || canonical === 'Synth') {
+            const cornersMap: Record<string, Record<string, unknown>> = {}
 
-          // 4.8 Scan for Multi-Corner reports (under feature/<corner>/ and report/<corner>/)
-          const cornersMap: Record<string, Record<string, unknown>> = {}
+            await Promise.all(
+              COMMON_CORNER_CANDIDATES.map(async (corner) => {
+                const qorJson = await readWorkspaceJson(
+                  `${stepDir}/feature/${corner}/qor_summary.json`,
+                )
+                const powerJson = await readWorkspaceJson(
+                  `${stepDir}/feature/${corner}/power_summary.json`,
+                )
+                const pathsJson = await readWorkspaceJson(
+                  `${stepDir}/feature/${corner}/timing_paths.json`,
+                )
+                const powerRptText = await readWorkspaceText(
+                  `${stepDir}/report/${corner}/power.rpt`,
+                )
+                const qorRptText = await readWorkspaceText(
+                  `${stepDir}/report/${corner}/qor_summary.rpt`,
+                )
 
-          await Promise.all(
-            COMMON_CORNER_CANDIDATES.map(async (corner) => {
-              const qorJson = await readWorkspaceJson(
-                `${stepDir}/feature/${corner}/qor_summary.json`,
-              )
-              const powerJson = await readWorkspaceJson(
-                `${stepDir}/feature/${corner}/power_summary.json`,
-              )
-              const pathsJson = await readWorkspaceJson(
-                `${stepDir}/feature/${corner}/timing_paths.json`,
-              )
-              const powerRptText = await readWorkspaceText(
-                `${stepDir}/report/${corner}/power.rpt`,
-              )
-              const qorRptText = await readWorkspaceText(
-                `${stepDir}/report/${corner}/qor_summary.rpt`,
-              )
+                let cornerData: Record<string, unknown> = {}
+                let hasCornerData = false
 
-              let cornerData: Record<string, unknown> = {}
-              let hasCornerData = false
+                if (qorJson) {
+                  cornerData = { ...cornerData, ...qorJson }
+                  hasCornerData = true
+                }
+                if (powerJson) {
+                  cornerData = { ...cornerData, ...powerJson }
+                  hasCornerData = true
+                }
+                if (pathsJson) {
+                  cornerData = { ...cornerData, ...pathsJson }
+                  hasCornerData = true
+                }
+                if (powerRptText) {
+                  const parsedPower = parsePowerRpt(powerRptText)
+                  cornerData = { ...cornerData, ...parsedPower }
+                  hasCornerData = true
+                }
+                if (qorRptText) {
+                  const parsedQor = parseQorSummaryRpt(qorRptText)
+                  cornerData = { ...cornerData, ...parsedQor }
+                  hasCornerData = true
+                }
 
-              if (qorJson) {
-                cornerData = { ...cornerData, ...qorJson }
-                hasCornerData = true
-              }
-              if (powerJson) {
-                cornerData = { ...cornerData, ...powerJson }
-                hasCornerData = true
-              }
-              if (pathsJson) {
-                cornerData = { ...cornerData, ...pathsJson }
-                hasCornerData = true
-              }
-              if (powerRptText) {
-                const parsedPower = parsePowerRpt(powerRptText)
-                cornerData = { ...cornerData, ...parsedPower }
-                hasCornerData = true
-              }
-              if (qorRptText) {
-                const parsedQor = parseQorSummaryRpt(qorRptText)
-                cornerData = { ...cornerData, ...parsedQor }
-                hasCornerData = true
-              }
+                if (hasCornerData) {
+                  cornersMap[corner] = cornerData
+                }
+              }),
+            )
 
-              if (hasCornerData) {
-                cornersMap[corner] = cornerData
+            if (Object.keys(cornersMap).length > 0) {
+              const targetKey = canonical === 'Synth' ? 'Synth' : 'STA'
+              const existing = (stepMetrics[targetKey] as Record<string, unknown>) || {}
+              stepMetrics[targetKey] = {
+                ...existing,
+                corners: {
+                  ...(existing.corners as Record<string, unknown>),
+                  ...cornersMap,
+                },
               }
-            }),
-          )
-
-          if (Object.keys(cornersMap).length > 0) {
-            const targetKey = canonical === 'Synth' ? 'Synth' : 'STA'
-            const existing = (stepMetrics[targetKey] as Record<string, unknown>) || {}
-            stepMetrics[targetKey] = {
-              ...existing,
-              corners: {
-                ...(existing.corners as Record<string, unknown>),
-                ...cornersMap,
-              },
             }
           }
         }),

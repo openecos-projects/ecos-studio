@@ -50,16 +50,21 @@ export function buildWorkspaceJourney(
     configured?: boolean
     running?: boolean
     manualMacros?: boolean
+    manualMacroBlocked?: boolean
     failed?: boolean
   } = {},
 ) {
   const macro = steps.find(({ id }) => stepToken(id) === 'macroplacement')
+  const preFloorplanSucceeded = steps.some(
+    ({ id, state }) => stepToken(id) === 'prefloorplan' && state === 'succeeded',
+  )
   const awaitingMacros =
-    options.manualMacros !== false &&
-    steps.some(
-      ({ id, state }) => stepToken(id) === 'prefloorplan' && state === 'succeeded',
-    ) &&
-    Boolean(macro && ['not-started', 'blocked'].includes(macro.state))
+    preFloorplanSucceeded &&
+    Boolean(macro) &&
+    (options.manualMacroBlocked === true
+      ? !done(macro!.state) && macro!.state !== 'running'
+      : options.manualMacros !== false &&
+        ['not-started', 'blocked'].includes(macro!.state))
   const current = steps.find(({ state }) => state === 'running')
   const failed = steps.find(({ state }) => state === 'failed')
   const stopped = steps.find(({ state }) => state === 'cancelled')

@@ -348,6 +348,25 @@ export function eccFlowStepKey(value: string): string {
   return key
 }
 
+// CLI range selectors retain word boundaries that comparison keys discard.
+const cliStepIds = new Map<string, string>()
+for (const { eccNames } of flowStepRegistry) {
+  for (const name of eccNames) {
+    const key = eccFlowStepKey(name)
+    const snakeCase = name
+      .replace(/([a-z])([A-Z])/g, '$1_$2')
+      .replace(/\s+/g, '_')
+      .toLowerCase()
+    // The comparison key also expands the legacy names place and route.
+    cliStepIds.set(key, key === normalizeFlowStepName(name) ? snakeCase : key)
+  }
+}
+
+/** Resolve known ECC step names while preserving runtime-specific selectors verbatim. */
+export function eccCliFlowStepId(value: string): string {
+  return cliStepIds.get(eccFlowStepKey(value)) ?? value
+}
+
 /** Normalized-name → canonical id index built from id, label, eccNames, aliases. */
 const FLOW_STEP_BY_NAME: ReadonlyMap<string, ProjectManifestFlowStep> = (() => {
   const map = new Map<string, ProjectManifestFlowStep>()

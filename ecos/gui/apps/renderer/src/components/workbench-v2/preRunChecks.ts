@@ -134,11 +134,11 @@ export function buildPreRunIssues(
     add(
       'macros',
       'warning',
-      'layout',
+      'params',
       'Manual macro placement',
       '手动宏单元布局',
-      'The flow pauses until macro positions are saved in Chip Viewer.',
-      '流程将暂停，直到在 Chip Viewer 中保存宏单元位置。',
+      'The flow pauses after preFloorplan and opens Chip Viewer to save macro positions.',
+      '流程将在 preFloorplan 后暂停，并自动打开 Chip Viewer 引导摆放宏单元。',
     )
   return issues
 }

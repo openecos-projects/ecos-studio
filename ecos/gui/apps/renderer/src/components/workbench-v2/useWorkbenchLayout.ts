@@ -1,6 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 import { getStepMetadata, StepEnum } from '@/api/type'
-import { joinLocalPath } from '@ecos-studio/shared'
+import { eccFlowStepKey, joinLocalPath } from '@ecos-studio/shared'
 import {
   getWorkspaceResourceIndexApi,
   resolveWorkspaceStepInfoApi,
@@ -11,15 +11,23 @@ import {
 } from '@/composables/useHomeSnapshots'
 import { chipViewerActions } from '@/composables/useChipViewerBridge'
 import { beginChipViewerOpening } from '@/composables/chipViewerOpeningStatus'
-import { readProjectTextFile, resolveProjectFilePath } from '@/utils/projectFiles'
+import {
+  readOptionalProjectTextFile,
+  readProjectTextFile,
+  resolveProjectFilePath,
+} from '@/utils/projectFiles'
 import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layoutThumbnail'
 import {
   buildChipViewerOpenRequest,
   chipViewerLoadingMessage,
 } from '@/components/drawingAreaChipViewer'
 import { getDesktopApi } from '@/platform/desktop'
-import { findCongestionBox, findDrcBox, findDrcDisplayRecord } from './layoutCrossProbe'
-import type { MacroFocusTarget } from './floorplanGeometry'
+import {
+  findCongestionBox,
+  findCongestionDisplayBox,
+  findDrcBox,
+  findDrcDisplayRecord,
+} from './layoutCrossProbe'
 import { stepToken } from './workspaceJourney'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 
@@ -39,24 +47,34 @@ export function useWorkbenchLayout(
       layouts.value.find((entry) => stepToken(entry.step) === 'prefloorplan'),
   )
   const opening = ref(false)
+  async function openLayoutStep(
+    step: string,
+    mode: 'view' | 'edit' = 'view',
+    options?: { silent?: boolean },
+  ): Promise<boolean> {
+    if (!path.value || !step || opening.value) return false
+    opening.value = true
+    const status = beginChipViewerOpening(chipViewerLoadingMessage(mode), step)
+    try {
+      await getDesktopApi().chipViewer.open(
+        buildChipViewerOpenRequest(path.value, step, mode),
+      )
+      status.complete()
+      return true
+    } catch (error) {
+      status.finish()
+      if (!options?.silent) report(error)
+      return false
+    } finally {
+      opening.value = false
+    }
+  }
   async function openLayout(
     thumbnail = latestLayout.value,
     mode: 'view' | 'edit' = 'view',
   ) {
-    if (!path.value || !thumbnail || opening.value) return
-    opening.value = true
-    const status = beginChipViewerOpening(chipViewerLoadingMessage(mode), thumbnail.step)
-    try {
-      await getDesktopApi().chipViewer.open(
-        buildChipViewerOpenRequest(path.value, thumbnail.step, mode),
-      )
-      status.complete()
-    } catch (error) {
-      status.finish()
-      report(error)
-    } finally {
-      opening.value = false
-    }
+    if (!thumbnail) return
+    await openLayoutStep(thumbnail.step, mode)
   }
   async function compare(thumbnail: HomeLayoutThumbnail, baselineStep: string) {
     if (!path.value || !baselineStep || baselineStep === thumbnail.step) return
@@ -113,7 +131,7 @@ export function useWorkbenchLayout(
         )
       await chipViewerActions.focusTarget({
         workspacePath,
-        step,
+        step: target.step,
         kind: 'bbox',
         bbox: target.bbox,
         overlay: map === 'lut_rudy' ? 'rudy' : map,
@@ -146,22 +164,24 @@ export function useWorkbenchLayout(
       if (path.value === workspacePath) report(error)
     }
   }
-  async function focusMacroInstance(target: MacroFocusTarget) {
+  async function detectPreFloorplanMacroCount(): Promise<number | null> {
     const workspacePath = path.value
-    if (!workspacePath) return
-    const step =
-      macroLayout.value?.step ?? latestLayout.value?.step ?? StepEnum.MACRO_PLACEMENT
+    if (!workspacePath) return null
     try {
-      await chipViewerActions.focusTarget({
-        workspacePath,
-        step,
-        kind: 'instance',
-        name: target.name,
-        bbox: target.bbox ?? null,
-        raiseWindow: true,
-      })
-    } catch (error) {
-      if (path.value === workspacePath) report(error)
+      const index = await getWorkspaceResourceIndexApi()
+      const pre = index.flow.steps.find(
+        (entry) => stepToken(entry.name) === 'prefloorplan',
+      )
+      const dbPath = pre?.resources.feature.db?.exists
+        ? pre.resources.feature.db.path
+        : undefined
+      if (!dbPath) return null
+      const raw = await readProjectTextFile(dbPath, { projectPath: workspacePath })
+      const parsed = JSON.parse(raw) as { Instances?: { macros?: { num?: unknown } } }
+      const count = Number(parsed?.Instances?.macros?.num)
+      return Number.isFinite(count) && count >= 0 ? count : null
+    } catch {
+      return null
     }
   }
   return {
@@ -170,11 +190,12 @@ export function useWorkbenchLayout(
     macroLayout,
     opening,
     openLayout,
+    openLayoutStep,
     compare,
     focusDrc,
     focusCongestion,
     focusClockNet,
-    focusMacroInstance,
+    detectPreFloorplanMacroCount,
   }
 }
 
@@ -214,11 +235,18 @@ async function findDrcViolation(
   return bbox ? { bbox } : undefined
 }
 
+function congestionStepKey(token: string) {
+  if (token === 'globalroute' || token === 'detailroute') return 'routing'
+  return eccFlowStepKey(token)
+}
+
 async function findCongestionPeak(step: string, map: string, direction: string) {
   const index = await getWorkspaceResourceIndexApi()
-  const resource = index.flow.steps.find(
-    (entry) => stepToken(entry.name) === stepToken(step),
-  )
+  const token = stepToken(step)
+  const key = congestionStepKey(token)
+  const resource =
+    index.flow.steps.find((entry) => stepToken(entry.name) === token) ??
+    index.flow.steps.find((entry) => eccFlowStepKey(stepToken(entry.name)) === key)
   if (!resource) return
   const normalizedDirection =
     ['horizontal', 'vertical', 'union'].find((item) => item === direction) ?? 'union'
@@ -236,10 +264,25 @@ async function findCongestionPeak(step: string, map: string, direction: string) 
   }
   if (!Object.prototype.hasOwnProperty.call(directories, map)) return
   const directory = joinLocalPath(resource.directory, `feature/${directories[map]}`)
-  const [values, layout] = await Promise.all([
-    readProjectTextFile(joinLocalPath(directory, `${resource.name}_${stems[map]}.csv`)),
-    readProjectTextFile(joinLocalPath(directory, 'layout.csv')),
-  ])
-  const bbox = findCongestionBox(values, layout)
-  return bbox ? { bbox, stem: `${resource.name}_${stems[map]}` } : undefined
+  // ECC grids can use the persisted step name or the short evaluation stage.
+  const shortStage = key === 'placement' ? 'place' : key === 'routing' ? 'route' : token
+  for (const prefix of new Set([resource.name, shortStage])) {
+    const stem = `${prefix}_${stems[map]}`
+    try {
+      const bytes = await getDesktopApi().workspace.readProjectBinaryFile(
+        joinLocalPath(directory, `${stem}.gdisplay`),
+      )
+      const bbox = findCongestionDisplayBox(bytes)
+      if (bbox) return { bbox, stem, step: resource.name }
+    } catch {
+      // Older workspaces only have a CSV grid and layout.csv.
+    }
+    const values = await readOptionalProjectTextFile(
+      joinLocalPath(directory, `${stem}.csv`),
+    )
+    if (values === null) continue
+    const layout = await readProjectTextFile(joinLocalPath(directory, 'layout.csv'))
+    const bbox = findCongestionBox(values, layout)
+    if (bbox) return { bbox, stem, step: resource.name }
+  }
 }

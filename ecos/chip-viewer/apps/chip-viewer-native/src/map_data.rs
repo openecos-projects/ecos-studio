@@ -136,7 +136,7 @@ impl MapCatalog {
             i.source
                 .path()
                 .file_name()
-                .is_some_and(|n| n == "total_power_w.csv")
+                .is_some_and(|n| n == "total_power_w.csv" || n == "total_power_w.gdisplay")
         })?;
         Some((item.clone(), category.layout_path.clone()))
     }
@@ -678,46 +678,67 @@ fn colormap_plasma(x: f32) -> (f32, f32, f32) {
 fn discover_category(root: &Path, id: &str, directory: &Path) -> Result<MapCategory, String> {
     let entries = fs::read_dir(directory)
         .map_err(|err| format!("failed to read map category {}: {err}", directory.display()))?;
-    let mut csv_paths = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
-                && path
-                    .file_name()
-                    .is_some_and(|name| !name.to_string_lossy().eq_ignore_ascii_case("layout.csv"))
-        })
-        .collect::<Vec<_>>();
-    csv_paths.sort_by_key(|path| {
-        path.file_name()
-            .map(|name| name.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default()
-    });
+    let mut gdisplay_by_stem: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut csv_by_stem: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        let Some(ext) = path.extension().and_then(|extension| extension.to_str()) else {
+            continue;
+        };
+        let Some(stem) = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_ascii_lowercase())
+        else {
+            continue;
+        };
+        if ext.eq_ignore_ascii_case("gdisplay") {
+            gdisplay_by_stem.insert(stem, path);
+        } else if ext.eq_ignore_ascii_case("csv")
+            && path
+                .file_name()
+                .is_some_and(|name| !name.to_string_lossy().eq_ignore_ascii_case("layout.csv"))
+        {
+            csv_by_stem.insert(stem, path);
+        }
+    }
 
     let layout_path = directory.join("layout.csv");
-    for path in csv_paths
-        .iter()
-        .chain(layout_path.exists().then_some(&layout_path))
-    {
+    let has_layout_csv = layout_path.exists();
+    if has_layout_csv {
+        crate::replay::data::within(root, &layout_path).map_err(|error| error.to_string())?;
+    }
+
+    let mut combined: BTreeMap<String, (PathBuf, bool)> = BTreeMap::new();
+    if has_layout_csv || gdisplay_by_stem.is_empty() {
+        for (stem, path) in csv_by_stem {
+            combined.insert(stem, (path, false));
+        }
+    }
+    for (stem, path) in gdisplay_by_stem {
+        combined.insert(stem, (path, true));
+    }
+
+    for (path, _) in combined.values() {
         crate::replay::data::within(root, path).map_err(|error| error.to_string())?;
     }
-    let items = csv_paths
-        .into_iter()
-        .filter_map(|csv_path| {
-            let stem = csv_path.file_stem()?.to_string_lossy().into_owned();
-            Some(MapItem {
-                label: if id == "power_map" {
-                    format!(
-                        "{} power [W]",
-                        humanize_identifier(stem.trim_end_matches("_power_w"))
-                    )
-                } else {
-                    humanize_identifier(&stem)
-                },
-                source: MapSource::Csv(csv_path),
-            })
+
+    let items = combined
+        .into_values()
+        .filter_map(|(path, is_gdisplay)| {
+            let stem = path.file_stem()?.to_string_lossy().into_owned();
+            let label = if id == "power_map" {
+                format!(
+                    "{} power [W]",
+                    humanize_identifier(stem.trim_end_matches("_power_w"))
+                )
+            } else {
+                humanize_identifier(&stem)
+            };
+            let source = if is_gdisplay {
+                MapSource::Geometry(path)
+            } else {
+                MapSource::Csv(path)
+            };
+            Some(MapItem { label, source })
         })
         .collect();
     Ok(MapCategory {
@@ -1267,6 +1288,28 @@ mod tests {
         assert_eq!(heatmap.value(peak.0, peak.1), Some(1.0));
         assert!(peak.0 == 2 || peak.0 == 4);
         assert!((2..=4).contains(&peak.1));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discovers_gdisplay_maps_without_layout_csv() {
+        let root = temp_directory("map-gdisplay-discovery");
+        let congestion = root.join("congestion_map");
+        fs::create_dir_all(&congestion).unwrap();
+        let display = congestion.join("egr_overflow_h.gdisplay");
+        fs::write(&display, b"placeholder").unwrap();
+        fs::write(congestion.join("egr_overflow_h.csv"), "1.0\n").unwrap();
+
+        let catalog = MapCatalog::discover_csv(&root).unwrap();
+        assert_eq!(catalog.categories.len(), 1);
+        assert_eq!(catalog.categories[0].id, "congestion_map");
+        assert!(catalog.categories[0].layout_path.is_none());
+        assert_eq!(catalog.categories[0].items.len(), 1);
+        assert!(matches!(
+            catalog.categories[0].items[0].source,
+            MapSource::Geometry(ref path) if path == &display
+        ));
 
         fs::remove_dir_all(root).unwrap();
     }

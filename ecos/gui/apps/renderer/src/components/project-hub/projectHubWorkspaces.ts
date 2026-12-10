@@ -1,10 +1,12 @@
 import {
+  eccCliFlowStepId,
   flowStepRegistry,
   joinLocalPath,
   type ProjectManifest,
 } from '@ecos-studio/shared'
 import { workspaceParameterKey } from '@/components/step-config/stepConfigSession'
 import { closeWorkspaceApi, createWorkspaceApi } from '@/api/workspace'
+import { registerCreatedWorkspace } from '@/composables/recentProjects'
 import { getDesktopApi } from '@/platform/desktop'
 import type {
   ProjectManagementProject,
@@ -77,28 +79,37 @@ export async function createProjectHubFork(
   const endNames =
     flowStepRegistry.find(({ id }) => id === source.endStep)?.eccNames ?? []
   const flowThrough = endNames[endNames.length - 1] ?? source.endStep
+  const targetDirectory = joinLocalPath(project.path, variant.id)
   const response = await createWorkspaceApi({
     designTool: 'backend',
     projectMode: 'select',
     projectRoot: project.path,
-    projectId: project.id,
+    projectId: project.projectId,
     projectName: project.name,
-    targetDirectory: joinLocalPath(project.path, variant.id),
+    targetDirectory,
     deriveFrom: { workspaceId: source.id },
-    workspaceBindings: {},
+    workspaceBindings: { inputs: {} },
     workspaceSpec: {
       schemaVersion: 1,
       design: {
         name: project.designName,
         topModule: project.topModule ?? project.designName,
       },
-      flow: { flowId: 'rtl2gds', fromStepId: flowFrom, throughStepId: flowThrough },
+      flow: {
+        flowId: 'rtl2gds',
+        fromStepId: eccCliFlowStepId(flowFrom),
+        throughStepId: eccCliFlowStepId(flowThrough),
+      },
       parameters,
       pdk: { mode: 'default', familyId: project.pdk ?? '' },
     },
   })
   try {
     if (response.data.creationId) {
+      await registerCreatedWorkspace(
+        response.data.directory || targetDirectory,
+        'backend',
+      )
       await getDesktopApi().productCommands.execute({
         command: 'workspace.completeCreation',
         payload: { creationId: response.data.creationId },

@@ -6,6 +6,7 @@ import type {
   ChipViewerCommand,
   ChipViewerOpenRequest,
   ChipViewerOpenResult,
+  ChipViewerResumeFlowEvent,
   ChipViewerSelectionEvent,
   ChipViewerSnapshotPaths,
   ChipViewerStateEvent,
@@ -42,6 +43,7 @@ export interface ViewerProcessOptions {
   isSaving(workspacePath: string): boolean
   onState(event: ChipViewerStateEvent): void
   onSelection(event: ChipViewerSelectionEvent): void
+  onResumeFlow?(event: ChipViewerResumeFlowEvent): void
 }
 
 function closedState(state: ChipViewerStateEvent): ChipViewerStateEvent {
@@ -202,6 +204,13 @@ export class ChipViewerProcessRegistry {
           cellKind: event.cell_kind,
         }
         this.publishSelection(session)
+      },
+      onResumeFlow: (event) => {
+        if (!state.open || mode !== 'edit') return
+        this.options.onResumeFlow?.({
+          workspacePath,
+          step: event.step ?? state.step,
+        })
       },
       onClosing: disconnected,
       onDisconnect: disconnected,

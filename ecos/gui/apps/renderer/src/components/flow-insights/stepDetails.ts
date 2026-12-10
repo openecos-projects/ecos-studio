@@ -1,4 +1,13 @@
-const HIDDEN_FIELDS = new Set(['run', 'constraints'])
+const HIDDEN_FIELDS = new Set([
+  'run',
+  'constraints',
+  'violation_count',
+  'violations_truncated',
+  'detail_artifact',
+  'placed_diodes_total',
+  'placed_diodes_truncated',
+])
+const SUMMARY_ARRAY_SECTIONS = new Set(['entity', 'connectivity'])
 const ACRONYMS = new Set([
   'def',
   'gds',
@@ -20,6 +29,7 @@ export interface StepDetailsColumn {
 export interface StepDetailsSection {
   id: string
   title: string
+  kind: 'summary' | 'records'
   columns: StepDetailsColumn[]
   rows: string[][]
   emptyLabel: string
@@ -28,6 +38,8 @@ export interface StepDetailsSection {
 export interface StepDetailsModel {
   sections: StepDetailsSection[]
   violationCount: number | null
+  truncated?: boolean
+  detailArtifact?: string | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -89,6 +101,7 @@ function columnsFor(records: Array<Record<string, string>>): StepDetailsColumn[]
 
 function recordsTable(
   id: string,
+  kind: 'summary' | 'records',
   records: Array<Record<string, string>>,
   emptyLabel: string,
 ): StepDetailsSection {
@@ -96,6 +109,7 @@ function recordsTable(
   return {
     id,
     title: titleize(id),
+    kind,
     columns,
     rows: records.map((record) => columns.map((column) => record[column.key] ?? '—')),
     emptyLabel,
@@ -104,10 +118,14 @@ function recordsTable(
 
 function sectionFor(id: string, value: unknown): StepDetailsSection {
   if (Array.isArray(value)) {
+    const kind: 'summary' | 'records' = SUMMARY_ARRAY_SECTIONS.has(id.toLowerCase())
+      ? 'summary'
+      : 'records'
     if (value.length === 0) {
       return {
         id,
         title: titleize(id),
+        kind,
         columns: [],
         rows: [],
         emptyLabel:
@@ -119,6 +137,7 @@ function sectionFor(id: string, value: unknown): StepDetailsSection {
     if (value.every(isRecord)) {
       return recordsTable(
         id,
+        kind,
         value.map((entry) => flattenRecord(entry)),
         'No records reported.',
       )
@@ -126,6 +145,7 @@ function sectionFor(id: string, value: unknown): StepDetailsSection {
     return {
       id,
       title: titleize(id),
+      kind,
       columns: [{ key: 'value', label: 'Value' }],
       rows: value.map((entry) => [displayValue(entry)]),
       emptyLabel: 'No records reported.',
@@ -137,6 +157,7 @@ function sectionFor(id: string, value: unknown): StepDetailsSection {
     return {
       id,
       title: titleize(id),
+      kind: 'summary',
       columns: [
         { key: 'field', label: 'Field' },
         { key: 'value', label: 'Value' },
@@ -149,6 +170,7 @@ function sectionFor(id: string, value: unknown): StepDetailsSection {
   return {
     id,
     title: titleize(id),
+    kind: 'summary',
     columns: [
       { key: 'field', label: 'Field' },
       { key: 'value', label: 'Value' },
@@ -159,9 +181,9 @@ function sectionFor(id: string, value: unknown): StepDetailsSection {
 }
 
 function violationCountFor(value: unknown): number | null {
-  if (Array.isArray(value)) return value.length
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
   if (!isRecord(value)) return null
-  for (const key of ['count', 'total', 'violation_count']) {
+  for (const key of ['violation_count', 'total', 'count']) {
     const candidate = value[key]
     if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0) {
       return candidate
@@ -177,7 +199,7 @@ export function parseStepDetails(value: unknown): StepDetailsModel | null {
     .filter(([key]) => !HIDDEN_FIELDS.has(key.toLowerCase()))
     .map(([key, entry]) => sectionFor(key, entry))
 
-  let violationCount = violationCountFor(value.violations)
+  let violationCount = violationCountFor(value) ?? violationCountFor(value.violations)
   if (violationCount === null) {
     for (const entry of Object.values(value)) {
       if (isRecord(entry)) {
@@ -187,5 +209,20 @@ export function parseStepDetails(value: unknown): StepDetailsModel | null {
     }
   }
 
-  return { sections, violationCount }
+  if (violationCount === null && Array.isArray(value.violations)) {
+    violationCount = value.violations.length
+  }
+
+  const truncated = Boolean(value.violations_truncated || value.placed_diodes_truncated)
+  const detailArtifact =
+    typeof value.detail_artifact === 'string' && value.detail_artifact.trim()
+      ? value.detail_artifact.trim()
+      : null
+
+  return {
+    sections,
+    violationCount,
+    ...(truncated ? { truncated: true } : {}),
+    ...(detailArtifact ? { detailArtifact } : {}),
+  }
 }

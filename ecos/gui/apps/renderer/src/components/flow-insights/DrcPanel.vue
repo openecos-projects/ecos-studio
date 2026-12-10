@@ -80,51 +80,138 @@
       <section class="drc-card" v-if="model.types.length">
         <header class="drc-subheader">
           <h3>{{ t('drcPanelViolationsByType') }}</h3>
+          <div class="drc-mode">
+            <input
+              v-model="ruleFilter"
+              type="search"
+              class="drc-search"
+              :placeholder="label('Filter rules…', '筛选规则…')"
+              :aria-label="label('Filter DRC rules', '筛选 DRC 规则')"
+            />
+            <div v-if="ruleTotalPages > 1" class="drc-pager">
+              <button
+                type="button"
+                class="drc-chip"
+                :disabled="rulePage <= 1"
+                @click="rulePage = Math.max(1, rulePage - 1)"
+              >
+                {{ label('Prev', '上一页') }}
+              </button>
+              <span class="drc-hint tabular-nums"
+                >{{ rulePage }} / {{ ruleTotalPages }}</span
+              >
+              <button
+                type="button"
+                class="drc-chip"
+                :disabled="rulePage >= ruleTotalPages"
+                @click="rulePage = Math.min(ruleTotalPages, rulePage + 1)"
+              >
+                {{ label('Next', '下一页') }}
+              </button>
+            </div>
+          </div>
         </header>
-        <ul class="drc-type-list">
-          <li
-            v-for="type in model.types"
-            :key="type.name"
-            :class="{
-              'is-active': selectedTypeName === type.name,
-              'layout-match':
-                selectedLayer && type.values[layerIndexOf(selectedLayer)] > 0,
-            }"
-            @click="toggleType(type.name)"
-          >
-            <strong class="drc-type-name" :title="type.name">{{
-              humanize(type.name)
-            }}</strong>
-            <span class="drc-type-bar" aria-hidden="true">
-              <span :style="{ width: `${typeShare(type.total)}%` }" />
-            </span>
-            <span class="drc-type-count">{{ type.total }}</span>
-            <span class="drc-type-share">{{ typeShare(type.total).toFixed(1) }}%</span>
-            <span class="drc-type-layer">{{
-              type.maxLayer ? t('drcPanelMainLayer', { layer: type.maxLayer }) : ''
-            }}</span>
-            <button
-              v-if="workspacePath && type.total > 0"
-              type="button"
-              class="drc-type-focus"
-              :title="t('chipViewerHighlight')"
-              :aria-label="t('chipViewerHighlight')"
-              @click.stop="void focusRule(type.name)"
-            >
-              <i class="ri-focus-3-line" aria-hidden="true" />
-            </button>
-            <button
-              v-if="!inline && type.total > 0"
-              type="button"
-              class="drc-type-focus"
-              :title="t('askAgent')"
-              :aria-label="t('askAgent')"
-              @click.stop="diagnoseRule(type)"
-            >
-              <i class="ri-sparkling-2-line" aria-hidden="true" />
-            </button>
-          </li>
-        </ul>
+        <div class="drc-split-pane">
+          <div class="drc-master-pane">
+            <ul class="drc-type-list">
+              <li
+                v-for="type in pagedTypes"
+                :key="type.name"
+                :class="{
+                  'is-active': selectedTypeName === type.name,
+                  'layout-match':
+                    selectedLayer && type.values[layerIndexOf(selectedLayer)] > 0,
+                }"
+                @click="toggleType(type.name)"
+              >
+                <strong class="drc-type-name" :title="type.name">{{
+                  humanize(type.name)
+                }}</strong>
+                <span class="drc-type-bar" aria-hidden="true">
+                  <span :style="{ width: `${typeShare(type.total)}%` }" />
+                </span>
+                <span class="drc-type-count">{{ type.total }}</span>
+                <span class="drc-type-share"
+                  >{{ typeShare(type.total).toFixed(1) }}%</span
+                >
+                <span class="drc-type-layer">{{
+                  type.maxLayer ? t('drcPanelMainLayer', { layer: type.maxLayer }) : ''
+                }}</span>
+                <button
+                  v-if="workspacePath && type.total > 0"
+                  type="button"
+                  class="drc-type-focus"
+                  :title="t('chipViewerHighlight')"
+                  :aria-label="t('chipViewerHighlight')"
+                  @click.stop="void focusRule(type.name)"
+                >
+                  <i class="ri-focus-3-line" aria-hidden="true" />
+                </button>
+                <button
+                  v-if="!inline && type.total > 0"
+                  type="button"
+                  class="drc-type-focus"
+                  :title="t('askAgent')"
+                  :aria-label="t('askAgent')"
+                  @click.stop="diagnoseRule(type)"
+                >
+                  <i class="ri-sparkling-2-line" aria-hidden="true" />
+                </button>
+              </li>
+            </ul>
+            <p v-if="!pagedTypes.length" class="drc-clean-baseline">
+              {{
+                label('No rules match the current filter.', '当前筛选条件下无匹配规则。')
+              }}
+            </p>
+          </div>
+          <aside v-if="inspectedType" class="drc-detail-pane">
+            <header class="drc-detail-header">
+              <div>
+                <strong>{{ humanize(inspectedType.name) }}</strong>
+                <p class="drc-detail-meta tabular-nums">
+                  {{ inspectedType.total }} {{ t('drcPanelViolations') }} ·
+                  {{ typeShare(inspectedType.total).toFixed(1) }}%
+                </p>
+              </div>
+              <button
+                v-if="workspacePath && inspectedType.total > 0"
+                type="button"
+                class="drc-chip is-active"
+                @click="
+                  void focusRule(inspectedType.name, inspectedType.maxLayer || undefined)
+                "
+              >
+                {{ label('Locate in Chip Viewer', '在 Chip Viewer 中定位') }}
+              </button>
+            </header>
+            <ul class="drc-detail-layers">
+              <li
+                v-for="item in inspectedTypeLayers"
+                :key="item.layer"
+                class="drc-detail-layer-row"
+              >
+                <span class="drc-detail-layer-name">{{ item.layer }}</span>
+                <span class="drc-type-bar" aria-hidden="true">
+                  <span
+                    :style="{
+                      width: `${inspectedType.total ? (item.count / inspectedType.total) * 100 : 0}%`,
+                    }"
+                  />
+                </span>
+                <strong class="tabular-nums">{{ item.count }}</strong>
+                <button
+                  v-if="workspacePath"
+                  type="button"
+                  class="drc-chip"
+                  @click="void focusRule(inspectedType.name, item.layer)"
+                >
+                  {{ label('Locate', '定位') }}
+                </button>
+              </li>
+            </ul>
+          </aside>
+        </div>
       </section>
 
       <section v-if="!inline" class="drc-card">
@@ -185,11 +272,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { StepEnum, getStepMetadata } from '@/api/type'
 import { chipViewerActions } from '@/composables/useChipViewerBridge'
 import { useAskAgent } from '@/composables/useAskAgent'
 import { useI18n } from '@/i18n'
+import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
 import FlowTrendChart from './FlowTrendChart.vue'
 import type { FlowTrendSeries } from './FlowTrendChart.vue'
 import type { DrcLayerTypeMatrix, DrcRelatedMetrics } from './flowInsightsData'
@@ -204,6 +292,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const { label } = useWorkbenchI18n()
 const emit = defineEmits<{ 'chip-viewer-error': [] }>()
 
 const { askAgent } = useAskAgent()
@@ -247,6 +336,49 @@ async function focusRule(name: string, layer?: string): Promise<void> {
 const nonZeroOnly = ref(false)
 const selectedTypeName = ref<string | null>(null)
 const chartMode = ref<'bar' | 'pie'>('bar')
+const ruleFilter = ref('')
+const rulePage = ref(1)
+const RULE_PAGE_SIZE = 25
+
+watch(ruleFilter, () => {
+  rulePage.value = 1
+})
+
+const filteredTypes = computed(() => {
+  const types = props.model?.types ?? []
+  const needle = ruleFilter.value.trim().toLowerCase()
+  if (!needle) return types
+  return types.filter(
+    (type) =>
+      type.name.toLowerCase().includes(needle) ||
+      humanize(type.name).toLowerCase().includes(needle) ||
+      (type.maxLayer ?? '').toLowerCase().includes(needle),
+  )
+})
+const ruleTotalPages = computed(() =>
+  Math.max(1, Math.ceil(filteredTypes.value.length / RULE_PAGE_SIZE)),
+)
+const pagedTypes = computed(() => {
+  const clamped = Math.min(Math.max(1, rulePage.value), ruleTotalPages.value)
+  const start = (clamped - 1) * RULE_PAGE_SIZE
+  return filteredTypes.value.slice(start, start + RULE_PAGE_SIZE)
+})
+const inspectedType = computed(() => {
+  if (selectedTypeName.value) {
+    const match = props.model?.types.find((type) => type.name === selectedTypeName.value)
+    if (match) return match
+  }
+  return pagedTypes.value[0] ?? null
+})
+const inspectedTypeLayers = computed(() => {
+  const type = inspectedType.value
+  const layers = props.model?.layerColumns ?? []
+  if (!type) return []
+  return layers
+    .map((layer, index) => ({ layer, count: type.values[index] ?? 0 }))
+    .filter((entry) => entry.count > 0)
+    .sort((a, b) => b.count - a.count)
+})
 
 const related = computed(() => props.related ?? buildDrcRelatedMetrics({}))
 const drcCount = computed(() => related.value.drcCount ?? props.model?.totalCount ?? null)
@@ -358,6 +490,95 @@ function humanize(value: string): string {
   padding: 4px 8px;
   color: var(--accent-color);
   border-radius: 4px;
+}
+
+.drc-search {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 11px;
+  min-width: 150px;
+  padding: 3px 8px;
+}
+
+.drc-pager {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.drc-split-pane {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(240px, 0.9fr);
+}
+
+.drc-master-pane {
+  max-height: 420px;
+  min-width: 0;
+  overflow: auto;
+}
+
+.drc-detail-pane {
+  background: color-mix(in srgb, var(--bg-secondary) 40%, transparent);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 420px;
+  min-width: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.drc-detail-header {
+  align-items: flex-start;
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+
+.drc-detail-header strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.drc-detail-meta {
+  color: var(--text-secondary);
+  font-size: 11px;
+  margin: 2px 0 0;
+}
+
+.drc-detail-layers {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.drc-detail-layer-row {
+  align-items: center;
+  display: grid;
+  font-size: 11px;
+  gap: 8px;
+  grid-template-columns: minmax(56px, auto) 1fr auto auto;
+}
+
+.drc-detail-layer-name {
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+}
+
+@media (max-width: 820px) {
+  .drc-split-pane {
+    grid-template-columns: 1fr;
+  }
 }
 
 .insight-module {

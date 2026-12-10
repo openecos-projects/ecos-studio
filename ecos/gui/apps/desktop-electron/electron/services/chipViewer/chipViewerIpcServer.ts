@@ -18,6 +18,7 @@ export interface ViewerCallbacks {
   onHello(event: ChipViewerHello): void
   onStateChanged(event: ChipViewerWireState): void
   onSelectionChanged(event: ChipViewerWireSelection): void
+  onResumeFlow?(event: { step?: string | null }): void
   onClosing(): void
   onDisconnect(): void
 }
@@ -329,6 +330,12 @@ export class ChipViewerIpcServer {
                     : 'Chip Viewer rejected the command.',
                 ),
           )
+        return true
+      case 'resume_flow':
+        if (event.step !== undefined && !nullableString(event.step)) return false
+        this.callbacks.onResumeFlow?.({
+          step: (event.step as string | null | undefined) ?? null,
+        })
         return true
       case 'closing':
         this.closingReported = true

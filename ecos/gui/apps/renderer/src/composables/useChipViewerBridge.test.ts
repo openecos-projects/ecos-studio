@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   isOpen: vi.fn(),
   onStateChanged: vi.fn(),
   onSelectionChanged: vi.fn(),
+  onResumeFlow: vi.fn(),
   focusTarget: vi.fn(),
   setTheme: vi.fn(),
   notifySnapshotUpdating: vi.fn(),
@@ -51,13 +52,13 @@ const selection: ChipViewerSelectionEvent = {
   bbox: [1, 2, 3, 4],
 }
 
-function mountBridge(step?: string) {
+function mountBridge(step?: string, options?: Parameters<typeof useChipViewerBridge>[2]) {
   const path = ref(state.workspacePath)
   let bridge!: ReturnType<typeof useChipViewerBridge>
   const wrapper = mount(
     defineComponent({
       setup() {
-        bridge = useChipViewerBridge(path, step)
+        bridge = useChipViewerBridge(path, step, options)
         return () => null
       },
     }),
@@ -68,11 +69,13 @@ function mountBridge(step?: string) {
 describe('useChipViewerBridge', () => {
   const disposeState = vi.fn()
   const disposeSelection = vi.fn()
+  const disposeResumeFlow = vi.fn()
 
   beforeEach(() => {
     vi.resetAllMocks()
     api.onStateChanged.mockReturnValue(disposeState)
     api.onSelectionChanged.mockReturnValue(disposeSelection)
+    api.onResumeFlow.mockReturnValue(disposeResumeFlow)
     api.isOpen.mockResolvedValue({ open: true, state, selection })
   })
 
@@ -189,5 +192,21 @@ describe('useChipViewerBridge', () => {
       baselineStep: 'Place',
     })
     wrapper.unmount()
+  })
+
+  it('forwards workspace-scoped resume_flow events and unsubscribes cleanly', async () => {
+    const onResumeFlow = vi.fn()
+    const { wrapper } = mountBridge(undefined, { onResumeFlow })
+    await flushPromises()
+    const publishResume = api.onResumeFlow.mock.calls[0][0]
+    publishResume({ workspacePath: '/work/other', step: 'preFloorplan' })
+    expect(onResumeFlow).not.toHaveBeenCalled()
+    publishResume({ workspacePath: state.workspacePath, step: 'preFloorplan' })
+    expect(onResumeFlow).toHaveBeenCalledExactlyOnceWith({
+      workspacePath: state.workspacePath,
+      step: 'preFloorplan',
+    })
+    wrapper.unmount()
+    expect(disposeResumeFlow).toHaveBeenCalledTimes(1)
   })
 })

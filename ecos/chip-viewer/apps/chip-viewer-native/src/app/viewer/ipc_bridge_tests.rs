@@ -1417,3 +1417,46 @@ fn negotiated_edit_reply_and_disconnect_file_replay() {
     drop(app);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn save_and_resume_flow_emits_resume_flow_event() {
+    let (dir, mut viewer) = super::super::render_tests::stacked_rect_viewer();
+    viewer.edit_enabled = true;
+    let manifest = dir.join("staged.json");
+    fs::write(
+        &manifest,
+        r#"{"schema":1,"dieArea":{"lx":0,"ly":0,"hx":500,"hy":500},"macros":[{"name":"ram","widthDbu":40,"heightDbu":20}]}"#,
+    )
+    .unwrap();
+    let mut staging = MacroStagingState::load(&manifest, &viewer.db).unwrap();
+    staging.core_rect = Some(Rect32 {
+        lx: 0,
+        ly: 0,
+        hx: 500,
+        hy: 500,
+    });
+    // Place macro inside core so macro_save_blocker passes.
+    staging.staged[0].rect = Rect32 {
+        lx: 10,
+        ly: 10,
+        hx: 50,
+        hy: 30,
+    };
+    staging.set_status("ram", PlacementStatus::Fixed);
+    viewer.macro_staging = Some(staging);
+    viewer.session_dirty = false;
+
+    let mut app = open(dir.join("geometry.manifest"));
+    let (client, _commands, outgoing) = Client::test_channels();
+    app.ipc = Some(Box::new(IpcBridge::new(client, ViewerMode::Edit)));
+    app.state = ViewerState::Loaded(viewer);
+    loaded_viewer(&mut app).request_save_and_resume_flow();
+    app.publish_studio_events();
+    let messages = receive_until(&outgoing, |v| matches!(v, ViewerEvent::ResumeFlow { .. }));
+    assert!(matches!(
+        messages.last(),
+        Some(ViewerEvent::ResumeFlow { .. })
+    ));
+    drop(app);
+    fs::remove_dir_all(dir).unwrap();
+}

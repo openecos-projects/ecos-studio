@@ -41,7 +41,6 @@ const workbenchCommands = [
     'trends',
   ],
   ['params', 'shellTabParameters', 'ri-settings-3-line', 'parameters ppa recipes'],
-  ['layout', 'shellTabLayout', 'ri-layout-grid-line', 'floorplan layout viewer'],
   ['iterations', 'shellTabIterations', 'ri-history-line', 'iterations snapshots runs'],
   ['signoff', 'shellTabSignoff', 'ri-verified-badge-line', 'signoff center'],
 ] as const satisfies readonly (readonly [

@@ -42,14 +42,24 @@ function defWithComponents(components: string): string {
 }
 
 describe('isMacroPlacementStep', () => {
-  it('matches both macro placement edit steps regardless of case and spacing', () => {
-    expect(isMacroPlacementStep('preFloorplan')).toBe(true)
-    expect(isMacroPlacementStep(' prefloorplan ')).toBe(true)
-    expect(isMacroPlacementStep('macroPlacement')).toBe(true)
-    expect(isMacroPlacementStep(' MACROPLACEMENT ')).toBe(true)
-    expect(isMacroPlacementStep('Macro Placement')).toBe(true)
-    expect(isMacroPlacementStep('PRE_FLOORPLAN')).toBe(false)
-    expect(isMacroPlacementStep('postFloorplan')).toBe(false)
+  it.each([
+    'pre_floorplan',
+    'macro_placement',
+    'pre-floorplan',
+    'macro-placement',
+    'Pre Floorplan',
+    'Macro Placement',
+    'preFloorplan',
+    'macroPlacement',
+    ' prefloorplan ',
+    ' MACROPLACEMENT ',
+    'PRE_FLOORPLAN',
+  ])('accepts macro edit step "%s"', (step) => {
+    expect(isMacroPlacementStep(step)).toBe(true)
+  })
+
+  it.each(['placement', 'routing', 'postFloorplan'])('rejects step "%s"', (step) => {
+    expect(isMacroPlacementStep(step)).toBe(false)
   })
 })
 

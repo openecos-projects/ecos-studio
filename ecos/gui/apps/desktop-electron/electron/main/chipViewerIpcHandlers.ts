@@ -16,6 +16,7 @@ export type ChipViewerCommands = Omit<
   | 'replaySettings'
   | 'onStateChanged'
   | 'onSelectionChanged'
+  | 'onResumeFlow'
   | 'setTheme'
   | 'canCompareProjectLayouts'
 > & {

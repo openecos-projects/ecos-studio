@@ -409,6 +409,8 @@ function registerHandlers(
       onSelectionChanged: undefined as
         | ((event: ChipViewerSelectionEvent) => void)
         | undefined,
+      onResumeFlow:
+        undefined as DesktopBridgeServices['chipViewerService']['onResumeFlow'],
       isLayoutEditActive: vi.fn<(workspacePath: string) => boolean>(),
       isWorkspaceMutationBusy: vi.fn<(workspaceHandle: string) => boolean>(),
       beginWorkspaceRun: vi.fn<
@@ -3733,9 +3735,12 @@ describe('registerIpc', () => {
     }
     services.chipViewerService.onStateChanged?.(state)
     services.chipViewerService.onSelectionChanged?.(selection)
+    const resumeFlow = { workspacePath: state.workspacePath, step: 'preFloorplan' }
+    services.chipViewerService.onResumeFlow?.(resumeFlow)
     expect(send.mock.calls).toEqual([
       [desktopApiEventChannels.chipViewerStateChanged, state],
       [desktopApiEventChannels.chipViewerSelectionChanged, selection],
+      [desktopApiEventChannels.chipViewerResumeFlow, resumeFlow],
     ])
     expect(sendB).not.toHaveBeenCalled()
     expect(deadSend).not.toHaveBeenCalled()

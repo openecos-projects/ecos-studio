@@ -79,6 +79,7 @@ export function buildFrontendProjectManagementProject(
   return {
     ...base,
     id: manifest.root_path,
+    projectId: manifest.project_id,
     projectType: 'frontend',
     name: manifest.name,
     designName: manifest.design_name,

@@ -13,6 +13,8 @@ const props = defineProps<{
   diagnosis?: FailureDiagnosis
   freshness?: { message: string; detail: string } | null
   stoppable: boolean
+  busy?: boolean
+  macroNotice?: string | null
 }>()
 const now = ref(Date.now())
 const observedStart = ref(now.value)
@@ -43,10 +45,11 @@ const emit = defineEmits<{
   stop: []
   resume: []
   restart: []
+  'edit-macros': []
   fix: [action: FailureAction]
   'open-source': [location: NonNullable<FailureDiagnosis['location']>]
 }>()
-const { w } = useWorkbenchI18n()
+const { w, label } = useWorkbenchI18n()
 </script>
 <template>
   <article v-if="journey.state === 'running'" class="workbench-banner" role="status">
@@ -73,6 +76,32 @@ const { w } = useWorkbenchI18n()
       <button class="wb-button" @click="emit('logs')">{{ w('logsShort') }}</button>
       <button class="wb-button" :disabled="!stoppable" @click="emit('stop')">
         {{ w('stop') }}
+      </button>
+    </div>
+  </article>
+  <article
+    v-else-if="journey.state === 'awaiting_manual_macros'"
+    class="workbench-banner wb-macro-gate-banner"
+    role="status"
+  >
+    <strong class="workbench-banner-text wb-warn">
+      {{ w('awaiting_manual_macros') }}
+    </strong>
+    <span class="workbench-banner-tail wb-muted">
+      {{
+        macroNotice ||
+        label(
+          'Arrange macros in Chip Viewer (live macro_location.tcl preview included), then Save & Resume Flow.',
+          '在 Chip Viewer 中摆放宏单元（支持实时同步预览 macro_location.tcl），完成后点击「Save & Resume Flow」即可继续流程。',
+        )
+      }}
+    </span>
+    <div class="workbench-banner-actions">
+      <button class="wb-button wb-primary" :disabled="busy" @click="emit('edit-macros')">
+        {{ w('editMacros') }}
+      </button>
+      <button class="wb-button" :disabled="busy" @click="emit('resume')">
+        {{ w('resume') }}
       </button>
     </div>
   </article>

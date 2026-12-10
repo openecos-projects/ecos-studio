@@ -232,7 +232,7 @@ impl ChipViewerApp {
     pub(in crate::app) fn publish_studio_events(&mut self) {
         if let Some(mut bridge) = self.ipc.take() {
             self.publish_studio_state(&mut bridge);
-            if let ViewerState::Loaded(viewer) = &self.state {
+            if let ViewerState::Loaded(viewer) = &mut self.state {
                 let version = (viewer.snapshot_epoch, viewer.selected);
                 if bridge.selection_version != Some(version) {
                     let selection = viewer.studio_selection();
@@ -245,8 +245,22 @@ impl ChipViewerApp {
                         bridge.last_selection = selection;
                     }
                 }
+                if viewer.pending_resume_flow {
+                    let step = viewer.step_catalog.current().map(|s| s.step.clone());
+                    if bridge.client.send(ViewerEvent::ResumeFlow { step }) {
+                        viewer.pending_resume_flow = false;
+                        viewer.close_after_resume_flow = true;
+                        viewer.last_edit_result = Some("Resume requested in ECOS Studio".into());
+                    }
+                }
             }
             self.ipc = Some(bridge);
+        } else if let ViewerState::Loaded(viewer) = &mut self.state {
+            if viewer.pending_resume_flow {
+                viewer.pending_resume_flow = false;
+                viewer.last_edit_result =
+                    Some("ECOS Studio IPC unavailable — resume flow from ECOS Studio".into());
+            }
         }
     }
 

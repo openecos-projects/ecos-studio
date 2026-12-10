@@ -19,6 +19,7 @@ import {
   type ChipViewerNotifyUpdatingRequest,
   type ChipViewerOpenRequest,
   type ChipViewerReloadSnapshotRequest,
+  type ChipViewerResumeFlowEvent,
   type ChipViewerSelectionEvent,
   type ChipViewerStateEvent,
   type ChipViewerTheme,
@@ -613,6 +614,7 @@ export class ChipViewerService {
   private readonly nativeViewers: ChipViewerSessions
   onStateChanged?: (event: ChipViewerStateEvent) => void
   onSelectionChanged?: (event: ChipViewerSelectionEvent) => void
+  onResumeFlow?: (event: ChipViewerResumeFlowEvent) => void
   private readonly openViewerCounts = new Map<string, number>()
   private readonly replayLoadingSessions = new Map<string, ReplayViewerSession>()
   private disposed = false
@@ -663,6 +665,7 @@ export class ChipViewerService {
       isSaving: (path) => this.savingProjectPaths.has(path),
       onState: (event) => this.onStateChanged?.(event),
       onSelection: (event) => this.onSelectionChanged?.(event),
+      onResumeFlow: (event) => this.onResumeFlow?.(event),
       sameManifest: (first, second) => this.snapshotResolver.sameManifest(first, second),
       resolveSnapshot: async (path, step, fixedScope) => {
         const inputs = await this.snapshotResolver.resolveSaved(

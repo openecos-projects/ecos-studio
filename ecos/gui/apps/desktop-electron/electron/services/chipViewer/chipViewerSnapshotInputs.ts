@@ -39,7 +39,9 @@ async function hasStepMapData(directory: string): Promise<boolean> {
   return entries.some((entry) =>
     entry.isDirectory()
       ? entry.name.toLowerCase().endsWith('_map')
-      : entry.isFile() && ['ir_drop.json', 'layout.csv'].includes(entry.name),
+      : entry.isFile() &&
+        (['ir_drop.json', 'layout.csv', 'layout.glayout'].includes(entry.name) ||
+          entry.name.toLowerCase().endsWith('.gdisplay')),
   )
 }
 
@@ -322,19 +324,34 @@ export class ChipViewerSnapshotResolver {
         }
       }
     }
+    let manifestHasDisplayAssets = false
+    if (viewManifest && this.options.fileExists(viewManifest)) {
+      const manifestRaw = await this.options.readTextFile(viewManifest).catch(() => '')
+      if (manifestRaw) {
+        const parsedManifest = parseGeometryManifestText(manifestRaw)
+        for (const key of parsedManifest.keys()) {
+          if (key.startsWith('display.')) {
+            manifestHasDisplayAssets = true
+            break
+          }
+        }
+      }
+    }
+
     const isAntennaStep = isAntennaWorkspaceStep(step, stepLabel, workspaceStepDirectory)
-    const antennaDataPath = isAntennaStep
-      ? ([
-          readStringInfo(layoutInfo, 'antenna'),
-          join(mapRootPath, 'antenna_check.step.json'),
-          join(mapRootPath, 'antennaCheck.step.json'),
-        ].find(
-          (candidate) =>
-            candidate &&
-            isPathWithinRoot(candidate, projectPath) &&
-            this.options.fileExists(candidate),
-        ) ?? undefined)
-      : undefined
+    const antennaDataPath =
+      isAntennaStep && !manifestHasDisplayAssets
+        ? ([
+            readStringInfo(layoutInfo, 'antenna'),
+            join(mapRootPath, 'antenna_check.step.json'),
+            join(mapRootPath, 'antennaCheck.step.json'),
+          ].find(
+            (candidate) =>
+              candidate &&
+              isPathWithinRoot(candidate, projectPath) &&
+              this.options.fileExists(candidate),
+          ) ?? undefined)
+        : undefined
     const antennaStatisPath = join(
       workspaceStepDirectory,
       'analysis',
@@ -355,9 +372,13 @@ export class ChipViewerSnapshotResolver {
       drcStatisPath:
         isDrcStep && this.options.fileExists(drcStatisPath) ? drcStatisPath : undefined,
       lvsDataPath:
-        isLvsStep && this.options.fileExists(lvsDataPath) ? lvsDataPath : undefined,
+        isLvsStep && !manifestHasDisplayAssets && this.options.fileExists(lvsDataPath)
+          ? lvsDataPath
+          : undefined,
       staFeatureDirPath:
-        isStaStep && this.options.fileExists(staFeatureDirPath)
+        isStaStep &&
+        !manifestHasDisplayAssets &&
+        this.options.fileExists(staFeatureDirPath)
           ? staFeatureDirPath
           : undefined,
     }

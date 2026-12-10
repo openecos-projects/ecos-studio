@@ -230,6 +230,7 @@ export interface ProjectDashboardSummary {
 
 export interface ProjectManagementProject {
   id: string
+  projectId?: string
   projectType: ProjectManifestType
   name: string
   designName: string
@@ -398,6 +399,7 @@ export function buildProjectManagementProject(
 
   return {
     id: path,
+    projectId: manifest?.project_id,
     projectType: manifest?.project_type ?? project?.projectType ?? 'backend',
     name,
     designName,

@@ -387,7 +387,7 @@ describe('ECC CLI workspace command planning', () => {
         '--from',
         'diff_sizing',
         '--to',
-        'Harden',
+        'harden',
         '--command-id',
         'command-1',
         '--no-wait',
@@ -807,14 +807,84 @@ describe.skipIf(process.platform !== 'linux')(
         .spyOn(EccCliProcess.prototype, 'run')
         .mockImplementation(listParameters)
       return {
+        listParameters,
         parameterFile,
         paths: workspaceLockPaths(directory),
         projectRoot,
         publishRevision,
         read,
         run,
+        service,
       }
     }
+
+    it('saves the next recipe step while the previous revision is being read back', async () => {
+      const {
+        listParameters,
+        parameterFile,
+        paths,
+        publishRevision,
+        read,
+        run,
+        service,
+      } = await createWorkspace()
+      let releaseRead!: () => void
+      const readGate = new Promise<void>((resolve) => {
+        releaseRead = resolve
+      })
+      run.mockImplementationOnce(async () => {
+        await readGate
+        return await listParameters()
+      })
+      run.mockImplementationOnce(async (args) => {
+        expect(args).toContain('--no-wait')
+        expect(
+          args.slice(
+            args.indexOf('--expected-revision'),
+            args.indexOf('--expected-revision') + 2,
+          ),
+        ).toEqual(['--expected-revision', '11'])
+        expect(args.slice(-4)).toEqual([
+          '--step',
+          'placement',
+          '--set',
+          'place.target_density=0.55',
+        ])
+        await promisify(execFile)('flock', [
+          '--exclusive',
+          '--nonblock',
+          paths.workspaceLock,
+          '/bin/true',
+        ])
+        await writeFile(parameterFile, '0.55')
+        await publishRevision(12)
+        return { exitCode: 0, stderr: '', stdout: 'status=applied workspace_revision=12' }
+      })
+
+      const reading = read()
+      try {
+        await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+        const saving = service.updateWorkspaceStepConfiguration({
+          workspaceHandle: 'handle-1',
+          commandId: 'placement-recipe',
+          expectedWorkspaceRevision: 11,
+          stepId: 'placement',
+          parameters: { 'place.target_density': 0.55 },
+        })
+        const refreshed = read()
+        const callsWhileReadLocked = run.mock.calls.length
+        releaseRead()
+        await expect(Promise.all([reading, saving, refreshed])).resolves.toMatchObject([
+          { workspaceRevision: 11, parameters: [{ value: 0.5 }] },
+          { workspaceRevision: 12 },
+          { workspaceRevision: 12, parameters: [{ value: 0.55 }] },
+        ])
+        expect(callsWhileReadLocked).toBe(1)
+      } finally {
+        releaseRead()
+        await reading
+      }
+    })
 
     it('waits for a paused writer to publish the revision for its persisted parameter', async () => {
       const { parameterFile, paths, projectRoot, publishRevision, read, run } =
@@ -1350,7 +1420,7 @@ describe('ECC CLI Workspace configuration boundary', () => {
     )
   })
 
-  it('commits published macro placement output during viewer Tcl import', async () => {
+  it('imports viewer macro placements without requiring a previously published macro_placement step output', async () => {
     const service = serviceWithSession()
     const run = vi.spyOn(EccCliProcess.prototype, 'run').mockResolvedValue({
       exitCode: 0,
@@ -1380,7 +1450,7 @@ describe('ECC CLI Workspace configuration boundary', () => {
         '--command-id',
         'viewer-save-1',
         '--no-wait',
-        '--commit-step-output',
+        '--plain',
       ],
       {
         cwd: '/projects/demo',

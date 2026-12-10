@@ -10,6 +10,7 @@ import type {
   DesktopFileDialogOptions,
   DesktopRtlSourceDialogOptions,
   ChipViewerOpenRequest,
+  ChipViewerResumeFlowEvent,
   ChipViewerSelectionEvent,
   ChipViewerStateEvent,
   DesktopMenuEventId,
@@ -434,6 +435,11 @@ const desktopApi: DesktopApi = {
       subscribeToDesktopEvent(
         desktopApiEventChannels.chipViewerSelectionChanged,
         (_event, payload) => listener(payload as ChipViewerSelectionEvent),
+      ),
+    onResumeFlow: (listener) =>
+      subscribeToDesktopEvent(
+        desktopApiEventChannels.chipViewerResumeFlow,
+        (_event, payload) => listener(payload as ChipViewerResumeFlowEvent),
       ),
   },
   workspaceResources: {

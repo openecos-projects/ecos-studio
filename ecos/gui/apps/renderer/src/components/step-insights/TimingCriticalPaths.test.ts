@@ -90,23 +90,57 @@ describe('TimingCriticalPaths', () => {
     expect(wrapper.text()).toContain('DFF_X1')
   })
 
-  it('keeps path stages collapsed and exposes endpoints, group and arrival times', async () => {
+  it('renders a split-pane master list and only mounts stages for the selected path', async () => {
     const setup = {
       ...path('MAX_125/RCworst:path-1', 'setup', 7.457),
       startPoint: 'u0/Q',
       endPoint: 'u1/D',
       pathGroup: 'clk',
     }
+    const second = {
+      ...path('MAX_125/RCworst:path-2', 'setup', 5.125),
+      startPoint: 'u2/Q',
+      endPoint: 'u3/D',
+      pathGroup: 'bus',
+      stages: [{ pin: 'u2/Q', cell: 'INV_X4', arrivalNs: 0.2, delayNs: 0.2 }],
+      stageCount: 1,
+    }
     const wrapper = mount(TimingCriticalPaths, {
-      props: { criticalPaths: { setup: [setup], hold: [] } },
+      props: { criticalPaths: { setup: [setup, second], hold: [] } },
     })
-    expect(wrapper.find('details').attributes('open')).toBeUndefined()
-    expect(wrapper.find('summary').text()).toContain('u0/Q → u1/D')
-    expect(wrapper.find('summary').text()).toContain('Group: clk')
-    expect(wrapper.find('table').text()).toContain('Arrival (ns)')
-    expect(wrapper.find('table').text()).toContain('1.100 ns')
-    await wrapper.find('summary').trigger('click')
+    const rows = wrapper.findAll('.timing-path-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('u0/Q → u1/D')
+    expect(rows[0].text()).toContain('Group: clk')
+    expect(wrapper.findAll('table.timing-path-stages')).toHaveLength(1)
+    expect(wrapper.find('table.timing-path-stages').text()).toContain('Arrival (ns)')
+    expect(wrapper.find('table.timing-path-stages').text()).toContain('1.100 ns')
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+
+    await rows[1].trigger('click')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.find('table.timing-path-stages').text()).toContain('INV_X4')
+    wrapper.unmount()
+  })
+
+  it('paginates large path lists instead of rendering every row at once', async () => {
+    const setup = Array.from({ length: 40 }, (_, index) =>
+      path(`MAX_125/RCworst:path-${index}`, 'setup', -0.5 + index * 0.01),
+    )
+    const wrapper = mount(TimingCriticalPaths, {
+      props: { criticalPaths: { setup, hold: [] } },
+    })
+    expect(wrapper.findAll('.timing-path-row')).toHaveLength(25)
+    expect(wrapper.find('.timing-pager-info').text()).toBe('1 / 2')
+    const nextButton = wrapper
+      .findAll('.timing-pager button')
+      .find(
+        (button) => button.text().includes('Next') || button.text().includes('下一页'),
+      )
+    await nextButton!.trigger('click')
+    expect(wrapper.findAll('.timing-path-row')).toHaveLength(15)
+    expect(wrapper.find('.timing-pager-info').text()).toBe('2 / 2')
+    wrapper.unmount()
   })
 })
 

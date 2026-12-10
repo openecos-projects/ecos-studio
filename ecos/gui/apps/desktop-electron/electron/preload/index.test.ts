@@ -276,6 +276,7 @@ describe('preload desktop bridge contract', () => {
     for (const [subscribe, channel] of [
       [chipViewer.onStateChanged, desktopApiEventChannels.chipViewerStateChanged],
       [chipViewer.onSelectionChanged, desktopApiEventChannels.chipViewerSelectionChanged],
+      [chipViewer.onResumeFlow!, desktopApiEventChannels.chipViewerResumeFlow],
     ] as const) {
       const listener = vi.fn()
       const unsubscribe = subscribe(listener)

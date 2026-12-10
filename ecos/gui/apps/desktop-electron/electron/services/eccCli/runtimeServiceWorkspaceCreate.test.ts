@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EccCliCommandError, EccCliProcess } from './cliProcess'
-import { EccCliRuntimeService } from './runtimeService'
+import { EccCliRuntimeService, workspaceCreateCommands } from './runtimeService'
 import { scaffoldDesignTemplate } from '../studioSourcesService'
 
 const roots: string[] = []
@@ -100,6 +100,27 @@ function request(
   }
 }
 
+it.each(['create', 'derive'])(
+  'passes canonical flow selectors to workspace %s',
+  (mode) => {
+    const root = '/project'
+    const input = request(root)
+    input.workspaceSpec.flow = { fromStepId: 'preFloorplan', throughStepId: 'Harden' }
+    if (mode === 'derive') input.deriveFrom = { workspaceId: 'ws_active' }
+    const command = workspaceCreateCommands(input, root).find(
+      ([group]) => group === 'workspace',
+    )!
+    expect(command[1]).toBe(mode)
+    const start = command.indexOf('--from')
+    expect(command.slice(start, start + 4)).toEqual([
+      '--from',
+      'pre_floorplan',
+      '--to',
+      'harden',
+    ])
+  },
+)
+
 function validation(root: string, overrides: Partial<EccWorkspaceCreateRequest> = {}) {
   const { commandId: _commandId, ...value } = request(root, overrides)
   return value
@@ -170,6 +191,38 @@ function service() {
 }
 
 describe('ECC CLI Workspace creation validation', () => {
+  it('derives a Workspace with inherited inputs and only a PDK binding', async () => {
+    const root = await existingProject()
+    const input = request(root, {
+      deriveFrom: { workspaceId: 'ws_active' },
+      workspaceBindings: { pdk: { root: '/pdks/ics55' } },
+    })
+    delete input.workspaceSpec.inputs
+    const commands = mockCli(() => '')
+    const runtime = service()
+
+    await runtime.createWorkspace(input)
+
+    expect(commands[0]?.slice(0, 4)).toEqual(['workspace', 'derive', 'ws_active', 'ws_1'])
+    expect(runtime.openWorkspace).toHaveBeenCalledWith({
+      directory: input.targetDirectory,
+    })
+  })
+
+  it('rejects a derived Workspace with declared inputs and no input bindings', async () => {
+    const root = await existingProject()
+    const input = request(root, {
+      deriveFrom: { workspaceId: 'ws_active' },
+      workspaceBindings: { pdk: { root: '/pdks/ics55' } },
+    })
+    const commands = mockCli(() => '')
+
+    await expect(service().createWorkspace(input)).rejects.toThrow(
+      'Required object is missing.',
+    )
+    expect(commands).toEqual([])
+  })
+
   it('runs the commands Create runs on a copy of the Project', async () => {
     const root = await existingProject()
     await writeFile(

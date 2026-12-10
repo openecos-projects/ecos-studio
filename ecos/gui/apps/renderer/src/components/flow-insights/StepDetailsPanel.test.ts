@@ -71,4 +71,56 @@ describe('StepDetailsPanel', () => {
     })
     expect(empty.text()).toContain('LVS analysis has not produced a result')
   })
+
+  it('uses the nested antenna total before falling back to the preview length', () => {
+    const violations = Array.from({ length: 100 }, (_, index) => ({
+      net: `net_${index}`,
+    }))
+    expect(
+      parseStepDetails({
+        antenna_check: { violation_count: 1000 },
+        violations,
+        violations_truncated: true,
+      })?.violationCount,
+    ).toBe(1000)
+    expect(parseStepDetails({ violations })?.violationCount).toBe(100)
+  })
+
+  it('paginates violation records in a split pane and displays truncation metadata', async () => {
+    const violations = Array.from({ length: 35 }, (_, idx) => ({
+      type: 'RoutingShort',
+      net: `net_${idx}`,
+      total_shape_count: idx + 1,
+    }))
+    const summary = parseStepDetails({
+      violation_count: 109,
+      violations_truncated: true,
+      detail_artifact: '../data/lvs/lvs_reporter/ilvs.json',
+      non_routing_supply_summary: { total: 657576 },
+      violations,
+    })
+    const wrapper = mount(StepDetailsPanel, {
+      props: {
+        title: 'LVS',
+        kind: 'lvs',
+        source: 'Layout versus schematic',
+        summary,
+      },
+    })
+
+    expect(wrapper.get('.step-details-violation-count strong').text()).toBe('109')
+    expect(wrapper.text()).toContain('../data/lvs/lvs_reporter/ilvs.json')
+    expect(wrapper.findAll('.step-details-master-row')).toHaveLength(25)
+    expect(wrapper.get('.step-details-detail-pane').text()).toContain('net_0')
+
+    await wrapper.findAll('.step-details-master-row')[1].trigger('click')
+    expect(wrapper.get('.step-details-detail-pane').text()).toContain('net_1')
+
+    const nextButton = wrapper
+      .findAll('.step-details-pager-btn')
+      .find((btn) => btn.text().includes('Next') || btn.text().includes('下一页'))
+    await nextButton!.trigger('click')
+    expect(wrapper.findAll('.step-details-master-row')).toHaveLength(10)
+    wrapper.unmount()
+  })
 })

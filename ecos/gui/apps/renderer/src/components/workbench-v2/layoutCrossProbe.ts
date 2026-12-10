@@ -141,6 +141,38 @@ function decodeDrcFields(bytes: Uint8Array, decoder: TextDecoder) {
   }
 }
 
+export function findCongestionDisplayBox(
+  bytes: Uint8Array,
+): ChipViewerBoundingBox | undefined {
+  const decoder = new TextDecoder()
+  if (bytes.length < 40 || decoder.decode(bytes.subarray(0, 8)) !== 'ECOSDSP1') return
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (
+    view.getUint32(8, true) !== 1 ||
+    view.getUint32(12, true) !== 1 ||
+    view.getUint32(20, true) !== 32
+  )
+    return
+  const start = 40 + view.getUint32(16, true)
+  const count = Number(view.getBigUint64(24, true))
+  if (!Number.isSafeInteger(count) || start + count * 32 > bytes.length) return
+  let maximum = -Infinity
+  let result: ChipViewerBoundingBox | undefined
+  for (let i = 0; i < count; i++) {
+    const offset = start + i * 32
+    const lx = view.getInt32(offset + 8, true)
+    const ly = view.getInt32(offset + 12, true)
+    const ux = view.getInt32(offset + 16, true)
+    const uy = view.getInt32(offset + 20, true)
+    const value = view.getFloat64(offset + 24, true)
+    if (Number.isFinite(value) && value > maximum && lx <= ux && ly <= uy) {
+      maximum = value
+      result = [lx, ly, ux, uy]
+    }
+  }
+  return result
+}
+
 export function findCongestionBox(
   values: string,
   layout: string,
