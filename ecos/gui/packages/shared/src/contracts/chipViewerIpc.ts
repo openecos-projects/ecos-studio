@@ -1,4 +1,5 @@
 export type ChipViewerTheme = 'dark' | 'light'
+export type ChipViewerEditDomain = 'none' | 'macro' | 'pdn' | 'routing'
 export type ChipViewerIpcMode = 'view' | 'edit'
 export type ChipViewerFocusTargetKind =
   | 'bbox'
@@ -50,6 +51,8 @@ export interface ChipViewerThemeRequest {
 }
 
 export interface ChipViewerWireState {
+  edit_domain?: ChipViewerEditDomain
+  editDomain?: ChipViewerEditDomain
   step?: string | null
   manifest_path?: string | null
   mode: ChipViewerIpcMode
@@ -75,6 +78,7 @@ export interface ChipViewerWireSelection {
 }
 
 export interface ChipViewerStateEvent {
+  editDomain?: ChipViewerEditDomain
   workspacePath: string
   step: string
   open: boolean
@@ -157,6 +161,7 @@ export type ChipViewerCommand =
     }
   | {
       type: 'switch_step'
+      edit_domain?: ChipViewerEditDomain
       step: string
       manifest_path: string
       sidecars?: ChipViewerSnapshotPaths

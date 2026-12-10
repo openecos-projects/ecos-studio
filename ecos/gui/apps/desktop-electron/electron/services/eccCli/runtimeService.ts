@@ -1,3 +1,4 @@
+import { runLayoutEdit, verificationReceipt } from './layoutEdits'
 import { RunTelemetryTail } from './runTelemetry'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -23,6 +24,12 @@ import {
   resolve,
 } from 'node:path'
 import type {
+  EccLayoutEditApplyRequest,
+  EccLayoutEditApplyResult,
+  EccLayoutEditVerifyRequest,
+  EccLayoutEditVerifyResult,
+  EccLayoutEditResetRequest,
+  EccLayoutEditResetResult,
   EccBackgroundOperationLogResult,
   EccBackgroundOperationProjection,
   EccEngineeringSnapshot,
@@ -1107,6 +1114,100 @@ export class EccCliRuntimeService {
       request.unsetParameters,
     )
     return updateResult(session, committedRevision)
+  }
+
+  async verifyLayoutWireEdits(
+    request: EccLayoutEditVerifyRequest,
+  ): Promise<EccLayoutEditVerifyResult> {
+    const session = this.requireSession(request.workspaceHandle)
+    return this.parameterAccess.run(session.directory, 'read', async () =>
+      verificationReceipt(
+        await runLayoutEdit(this.cli, session, request.step, 'verify', request.patch),
+      ),
+    )
+  }
+
+  async applyLayoutWireEdits(
+    request: EccLayoutEditApplyRequest,
+  ): Promise<EccLayoutEditApplyResult> {
+    const session = this.requireSession(request.workspaceHandle)
+    this.assertProjectWritable(session.projectRoot)
+    return this.parameterAccess.run(session.directory, 'write', async () => {
+      const receipt = await runLayoutEdit(
+        this.cli,
+        session,
+        request.step,
+        'apply',
+        request.patch,
+        request,
+      )
+      const verified = verificationReceipt(receipt)
+      if (!verified.ok) return { ...verified, ok: false as const }
+      const count = receipt.applied_count
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)
+        throw new Error('Invalid ECC applied count.')
+      return {
+        ...verified,
+        ok: true as const,
+        ...(await this.adoptLayoutEditReceipt(session, receipt)),
+        applied_count: count,
+      }
+    })
+  }
+
+  async resetLayoutWireEdits(
+    request: EccLayoutEditResetRequest,
+  ): Promise<EccLayoutEditResetResult> {
+    const session = this.requireSession(request.workspaceHandle)
+    this.assertProjectWritable(session.projectRoot)
+    return this.parameterAccess.run(session.directory, 'write', async () => {
+      const receipt = await runLayoutEdit(
+        this.cli,
+        session,
+        request.step,
+        'reset',
+        undefined,
+        request,
+      )
+      return this.adoptLayoutEditReceipt(session, receipt)
+    })
+  }
+
+  private async adoptLayoutEditReceipt(
+    session: WorkspaceSession,
+    receipt: Record<string, unknown>,
+  ): Promise<EccLayoutEditResetResult> {
+    if (
+      typeof receipt.geometry_manifest_path !== 'string' ||
+      !receipt.geometry_manifest_path.trim() ||
+      receipt.ok === false
+    )
+      throw new Error('ECC did not confirm a published layout snapshot.')
+    if (
+      !isAbsolute(receipt.geometry_manifest_path) ||
+      basename(receipt.geometry_manifest_path) !== 'geometry.manifest'
+    ) {
+      throw new Error('ECC returned an invalid layout geometry manifest path.')
+    }
+    const [geometryManifest, workspaceRoot] = await Promise.all([
+      realpath(receipt.geometry_manifest_path),
+      realpath(session.directory),
+    ])
+    if (!isPathWithinRoot(geometryManifest, workspaceRoot))
+      throw new Error('ECC layout geometry manifest is outside the workspace.')
+    const revision = receipt.workspace_revision
+    if (revision === undefined) await this.refreshSessionRevision(session)
+    else if (
+      typeof revision === 'number' &&
+      Number.isSafeInteger(revision) &&
+      revision >= 0
+    )
+      session.workspaceRevision = Math.max(session.workspaceRevision, revision)
+    else throw new Error('Invalid workspace revision in ECC layout edit receipt.')
+    return {
+      geometry_manifest_path: geometryManifest,
+      workspace_revision: revision ?? session.workspaceRevision,
+    }
   }
 
   async importMacroPlacements(request: {

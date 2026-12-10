@@ -1,4 +1,5 @@
 import { basename } from 'node:path'
+import { eccFlowStepKey } from '@ecos-studio/shared'
 import type {
   ChipViewerCompareLayoutRequest,
   ChipViewerFocusTargetRequest,
@@ -17,6 +18,8 @@ import {
   type ViewerSession,
 } from './chipViewerProcessRegistry'
 
+import { resolveChipViewerEditDomain } from './chipViewerEditDomain'
+
 const SNAPSHOT_TIMEOUT_MS = 60_000
 
 interface Snapshot {
@@ -28,6 +31,12 @@ interface SessionOptions extends Omit<
   ViewerProcessOptions,
   'onRegistered' | 'onConnected'
 > {
+  isEditActive(workspacePath: string): boolean
+  onSnapshotReloaded?(
+    workspacePath: string,
+    step: string,
+    editCommandDirectory?: string,
+  ): Promise<void>
   sameManifest(first: string, second: string): Promise<boolean>
   resolveSnapshot(
     workspacePath: string,
@@ -88,9 +97,8 @@ export class ChipViewerSessions {
   ): Promise<ChipViewerOpenResult> {
     const { projectPath, step, compareManifest, compareStep } = request
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
-    if (mode === 'edit' && (compareManifest !== undefined || compareStep !== undefined)) {
-      throw new Error('Layout comparison requires a read-only Chip Viewer.')
-    }
+    if (compareManifest !== undefined || compareStep !== undefined)
+      this.assertCanChangeLayout(projectPath)
     const baseline =
       compareManifest !== undefined || compareStep !== undefined
         ? await this.options.resolveBaseline(projectPath, compareStep, compareManifest)
@@ -103,7 +111,7 @@ export class ChipViewerSessions {
     if (!session) return this.options.launch(request, mode, baseline)
 
     await this.processes.waitForConnection(session)
-    if (mode === 'view') await this.switchSnapshot(session, step, baseline)
+    if (mode === 'view' || baseline) await this.switchSnapshot(session, step, baseline)
     await this.raise(session, request.theme)
     return { ...session.result, spawned: false }
   }
@@ -151,9 +159,12 @@ export class ChipViewerSessions {
   }
 
   async notifySnapshotUpdating(request: ChipViewerNotifyUpdatingRequest): Promise<void> {
-    const session = this.processes.find(request.workspacePath, 'view')
-    if (!session?.server.connected) return
-    await this.notify(session, request)
+    await Promise.all(
+      this.processes
+        .forWorkspace(request.workspacePath)
+        .filter((session) => session.server.connected)
+        .map((session) => this.notify(session, request)),
+    )
   }
 
   private async notify(session: ViewerSession, request: ChipViewerNotifyUpdatingRequest) {
@@ -172,16 +183,39 @@ export class ChipViewerSessions {
   }
 
   async reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void> {
-    const session = this.processes.find(request.workspacePath, 'view')
-    if (session?.server.connected) {
-      const step = request.step ?? session.state.step
-      if (step === session.state.step) await this.reload(session, step)
-      else await this.switchSnapshot(session, step)
+    this.assertCanChangeLayout(request.workspacePath)
+    const sessions = this.processes
+      .forWorkspace(request.workspacePath)
+      .filter((session) => session.server.connected)
+    const { step } = request
+    if (!step) {
+      await Promise.all(
+        sessions.map((session) => this.reload(session, session.state.step)),
+      )
+      return
     }
+    const match = sessions.find(
+      (session) => eccFlowStepKey(session.state.step) === eccFlowStepKey(step),
+    )
+    if (match) await this.reload(match, match.state.step)
+    else {
+      const session = sessions.find((entry) => entry.state.mode === 'view') ?? sessions[0]
+      if (session) await this.switchSnapshot(session, step)
+    }
+  }
+
+  private assertCanChangeLayout(workspacePath: string): void {
+    if (this.options.isEditActive(workspacePath))
+      throw new Error('Save or discard Chip Viewer edits before changing layouts.')
+  }
+
+  private modeForStep(step: string): ChipViewerIpcMode {
+    return resolveChipViewerEditDomain(step, 'view') === 'none' ? 'view' : 'edit'
   }
 
   async compareLayout(request: ChipViewerCompareLayoutRequest): Promise<void> {
     const { workspacePath, step, baselineStep, baselineManifest } = request
+    this.assertCanChangeLayout(workspacePath)
     const baseline = await this.options.resolveBaseline(
       workspacePath,
       baselineStep,
@@ -196,11 +230,21 @@ export class ChipViewerSessions {
     baseline: string,
     fixedScope = false,
   ): Promise<void> {
-    const session = this.processes.find(workspacePath, 'view')
+    this.assertCanChangeLayout(workspacePath)
+    const mode = fixedScope ? 'view' : this.modeForStep(step)
+    const session = this.processes.find(
+      workspacePath,
+      mode,
+      mode === 'edit' ? step : undefined,
+    )
     if (!session) {
       await this.options.launch(
-        { projectPath: workspacePath, step },
-        'view',
+        {
+          projectPath: workspacePath,
+          step,
+          editDomain: fixedScope ? 'none' : resolveChipViewerEditDomain(step, mode),
+        },
+        mode,
         baseline,
         fixedScope,
       )
@@ -253,7 +297,7 @@ export class ChipViewerSessions {
   private joinActiveRun(session: ViewerSession): void {
     const { workspacePath } = session
     const active = this.activeRuns.get(workspacePath)
-    if (session.state.mode !== 'view' || !active) return
+    if (!active) return
     if (session.server.connected) {
       if (active.viewers.get(session)) return
       this.pendingRefreshes.delete(session)
@@ -319,14 +363,30 @@ export class ChipViewerSessions {
   }
 
   private async ensureView(workspacePath: string, step: string): Promise<ViewerSession> {
-    const existing = this.processes.find(workspacePath, 'view')
+    const mode = this.modeForStep(step)
+    const existing = this.processes.find(
+      workspacePath,
+      mode,
+      mode === 'edit' ? step : undefined,
+    )
     if (existing) {
       await this.processes.waitForConnection(existing)
       await this.switchSnapshot(existing, step)
       return existing
     }
-    await this.options.launch({ projectPath: workspacePath, step }, 'view')
-    const launched = this.processes.find(workspacePath, 'view')
+    await this.options.launch(
+      {
+        projectPath: workspacePath,
+        step,
+        editDomain: resolveChipViewerEditDomain(step, mode),
+      },
+      mode,
+    )
+    const launched = this.processes.find(
+      workspacePath,
+      mode,
+      mode === 'edit' ? step : undefined,
+    )
     if (!launched)
       throw new Error('Chip Viewer exited before it could receive the target.')
     await this.processes.waitForConnection(launched)
@@ -352,10 +412,15 @@ export class ChipViewerSessions {
         session.selection = undefined
         session.switchingStep = { step, previousEpoch: session.state.snapshotEpoch }
       }
+      const launchStep = eccFlowStepKey(step) === eccFlowStepKey(session.launchStep)
+      const domain =
+        session.state.mode === 'edit' ? resolveChipViewerEditDomain(step, 'edit') : 'none'
+      const editDomain = domain === 'macro' && !launchStep ? 'none' : domain
       const command: import('@ecos-studio/shared').ChipViewerCommand =
         changedStep && session.capabilities?.includes('switch_step') && paths.manifest
           ? {
               type: 'switch_step',
+              ...(session.state.mode === 'edit' ? { edit_domain: editDomain } : {}),
               step: basename(snapshot.result.workspaceStepDirectory),
               manifest_path: paths.manifest,
               sidecars: paths,
@@ -382,8 +447,22 @@ export class ChipViewerSessions {
         this.processes.publishClosed(session.state)
       }
       session.state.step = step
-      session.result = snapshot.result
+      session.result = {
+        ...snapshot.result,
+        ...(session.state.mode === 'edit' && {
+          editCommandDirectory: session.launchResult.editCommandDirectory,
+          editResultDirectory: session.launchResult.editResultDirectory,
+          ...(launchStep && { macroStaging: session.launchResult.macroStaging }),
+        }),
+      }
+      if (changedStep) session.state.editDomain = editDomain
       session.needsSnapshotResolution = false
+      if (session.state.mode === 'edit')
+        await this.options.onSnapshotReloaded?.(
+          session.workspacePath,
+          step,
+          session.launchResult.editCommandDirectory,
+        )
     } catch (error) {
       if (fixedScope || session.state.snapshotUpdating) {
         await session.server
@@ -409,6 +488,8 @@ export class ChipViewerSessions {
     baseline?: string,
     fixedScope = false,
   ): Promise<void> {
+    if (step !== session.state.step || baseline)
+      this.assertCanChangeLayout(session.workspacePath)
     const snapshot =
       step !== session.state.step || session.needsSnapshotResolution
         ? await this.options.resolveSnapshot(session.workspacePath, step, fixedScope)

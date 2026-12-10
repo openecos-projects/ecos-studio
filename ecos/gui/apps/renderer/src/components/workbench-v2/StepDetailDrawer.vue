@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { checklistProbe } from '../layoutProbe'
+import ManualLayoutEdits from './ManualLayoutEdits.vue'
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, onBeforeUnmount, onMounted, ref, toRef, useId, watch } from 'vue'
@@ -22,10 +23,7 @@ import {
 } from '@/components/workspace-dashboard/checklistEvidenceFormat'
 import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDashboardData'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
-import {
-  isMacroPlacementLayoutStep,
-  isUsableLayoutThumbnail,
-} from '@/components/workspace-dashboard/layoutThumbnail'
+import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layoutThumbnail'
 import {
   buildStepReportsTree,
   reportRelativePath,
@@ -42,7 +40,9 @@ const props = defineProps<{
   previous?: string
   next?: string
   busy: boolean
-  macroEditorBusy: boolean
+  workspaceHandle?: string
+  workspaceRevision?: number
+  resetBusy?: boolean
   forkable: boolean
   log: FlowLogViewProps
   compareSteps?: HomeLayoutThumbnail[]
@@ -54,7 +54,6 @@ const emit = defineEmits<{
   fork: []
   params: []
   viewer: []
-  'edit-macros': []
   compare: [baselineStep: string]
   logs: []
   analysis: []
@@ -290,16 +289,7 @@ async function copy(value: string) {
               {{ w(action) }}
             </button>
             <button
-              v-if="layout && isMacroPlacementLayoutStep(step.id)"
-              type="button"
-              class="wb-button wb-primary"
-              :disabled="macroEditorBusy"
-              @click="selectAction(() => emit('edit-macros'))"
-            >
-              {{ w('editMacros') }}
-            </button>
-            <button
-              v-if="layout && !step.thumbnail?.url"
+              v-if="layout"
               type="button"
               class="wb-button"
               @click="selectAction(() => emit('viewer'))"
@@ -358,6 +348,13 @@ async function copy(value: string) {
         </span>
       </div>
     </header>
+    <ManualLayoutEdits
+      :key="step.id + workspaceHandle"
+      :step="step.id"
+      :workspace-handle="workspaceHandle"
+      :revision="workspaceRevision"
+      :busy="resetBusy"
+    />
     <div>
       <button type="button" class="analysis-link" @click="emit('analysis')">
         {{ w('analysis') }} <i class="ri-arrow-right-up-line" aria-hidden="true" />

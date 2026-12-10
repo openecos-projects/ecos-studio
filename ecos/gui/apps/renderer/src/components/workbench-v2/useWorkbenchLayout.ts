@@ -19,7 +19,7 @@ import {
 import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layoutThumbnail'
 import {
   buildChipViewerOpenRequest,
-  chipViewerLoadingMessage,
+  CHIP_VIEWER_LOADING_MESSAGE,
 } from '@/components/drawingAreaChipViewer'
 import { getDesktopApi } from '@/platform/desktop'
 import {
@@ -49,16 +49,13 @@ export function useWorkbenchLayout(
   const opening = ref(false)
   async function openLayoutStep(
     step: string,
-    mode: 'view' | 'edit' = 'view',
     options?: { silent?: boolean },
   ): Promise<boolean> {
     if (!path.value || !step || opening.value) return false
     opening.value = true
-    const status = beginChipViewerOpening(chipViewerLoadingMessage(mode), step)
+    const status = beginChipViewerOpening(CHIP_VIEWER_LOADING_MESSAGE, step)
     try {
-      await getDesktopApi().chipViewer.open(
-        buildChipViewerOpenRequest(path.value, step, mode),
-      )
+      await getDesktopApi().chipViewer.open(buildChipViewerOpenRequest(path.value, step))
       status.complete()
       return true
     } catch (error) {
@@ -69,12 +66,9 @@ export function useWorkbenchLayout(
       opening.value = false
     }
   }
-  async function openLayout(
-    thumbnail = latestLayout.value,
-    mode: 'view' | 'edit' = 'view',
-  ) {
+  async function openLayout(thumbnail = latestLayout.value) {
     if (!thumbnail) return
-    await openLayoutStep(thumbnail.step, mode)
+    await openLayoutStep(thumbnail.step)
   }
   async function compare(thumbnail: HomeLayoutThumbnail, baselineStep: string) {
     if (!path.value || !baselineStep || baselineStep === thumbnail.step) return

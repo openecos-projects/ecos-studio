@@ -43,6 +43,7 @@ const viewerState = {
   type: 'state_changed',
   mode: 'view',
   theme: 'light',
+  edit_domain: 'none',
   dirty: false,
   busy: false,
   snapshot_updating: false,
@@ -111,11 +112,12 @@ describe('Chip Viewer IPC framing and authentication', () => {
   it.each([
     '{"type":"selection_changed","shape_id":9007199254740993,"layer_id":null,"layer_name":null,"instance_name":null,"net_name":null,"pin_name":null,"bbox":null}',
     '{"type":"selection_changed","shape_id":9007199254740991.1,"layer_id":null,"layer_name":null,"instance_name":null,"net_name":null,"pin_name":null,"bbox":null}',
+    JSON.stringify({ ...viewerState, edit_domain: 'unknown' }),
     JSON.stringify(viewerState).replace(
       '"snapshot_epoch":1',
       '"snapshot_epoch":9007199254740993',
     ),
-  ])('rejects unsafe or noninteger raw wire tokens %s', async (payload) => {
+  ])('rejects invalid wire state or selection %s', async (payload) => {
     const { ipc, events, client } = memoryFixture()
     const socket = client()
     const ended = once(socket, 'end')
@@ -255,6 +257,24 @@ it('binds live TCP to an ephemeral IPv4 loopback port and exchanges a command', 
   })
   socket.write(frame({ ...viewerHello(ipc.token), mode: 'edit' }))
   await expect(ipc.ready).resolves.toBe(true)
+  for (const action of ['save', 'verify', 'discard'] as const) {
+    const command_id = 'wire-' + action + '-1'
+    const request = {
+      command_id,
+      action,
+      edit_kind: 'wire',
+      patch: { schema_version: 1, units: 'dbu', ops: [] },
+    }
+    const event = { type: 'edit_control', request }
+    socket.write(frame(event))
+    await vi.waitFor(() => expect(events.onEdit).toHaveBeenCalledWith(event))
+    await expect(
+      ipc.sendCommand({
+        type: 'edit_control_result',
+        result: { command_id, action, accepted: true },
+      }),
+    ).resolves.toBeUndefined()
+  }
   for (const [event, reply] of [
     [
       { type: 'edit_command', command: { command_id: 8 } },

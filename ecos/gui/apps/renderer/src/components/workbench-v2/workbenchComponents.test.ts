@@ -157,18 +157,20 @@ it('shows guided manual macro placement banner with edit and resume actions even
       tail: '',
       stoppable: false,
       busy: false,
-      macroNotice: 'Chip Viewer opened in macro edit mode.',
+      macroNotice: 'Chip Viewer opened. Place macros, then select Save & Resume Flow.',
     },
   })
   try {
     expect(wrapper.text()).toContain('Awaiting manual macro placement')
     expect(wrapper.text()).not.toContain('Run stopped')
-    expect(wrapper.text()).toContain('Chip Viewer opened in macro edit mode.')
+    expect(wrapper.text()).toContain(
+      'Chip Viewer opened. Place macros, then select Save & Resume Flow.',
+    )
     const buttons = wrapper.findAll('.workbench-banner-actions button')
     expect(buttons).toHaveLength(2)
     await buttons[0]!.trigger('click')
     await buttons[1]!.trigger('click')
-    expect(wrapper.emitted('edit-macros')).toEqual([[]])
+    expect(wrapper.emitted('open-viewer')).toEqual([[]])
     expect(wrapper.emitted('resume')).toEqual([[]])
   } finally {
     wrapper.unmount()
@@ -664,7 +666,6 @@ function renderStepDrawer(
       previous: 'preplace',
       next: 'CTS',
       busy: false,
-      macroEditorBusy: false,
       forkable: false,
       ...extraProps,
       log: {
@@ -914,7 +915,7 @@ it('offers step-to-step layout comparison in StepDetailDrawer when multiple layo
     expect(wrapper.find('.inspector-actions').exists()).toBe(false)
     await trigger.trigger('click')
     const menu = wrapper.get('.inspector-actions')
-    expect(menu.text()).not.toContain('Open Chip Viewer')
+    expect(menu.text()).toContain('Open Chip Viewer')
     expect(menu.get('summary').text()).toBe('Compare vs Baseline')
     await menu.get('summary').trigger('click')
     await menu.get('details button').trigger('click')
@@ -925,7 +926,7 @@ it('offers step-to-step layout comparison in StepDetailDrawer when multiple layo
   }
 })
 
-it('shows Edit Macros button in StepDetailDrawer for pre_floorplan and macro_placement steps', async () => {
+it('opens the unified viewer for a macro placement source', async () => {
   const { wrapper } = renderStepDrawer({
     id: 'macro_placement',
     path: 'macroPlacement',
@@ -946,10 +947,10 @@ it('shows Edit Macros button in StepDetailDrawer for pre_floorplan and macro_pla
     await wrapper.get('button[aria-label="Step actions"]').trigger('click')
     const editBtn = wrapper
       .findAll('.inspector-actions button')
-      .find((btn) => btn.text() === 'Launch Native Chip Viewer · Edit Macros')
-    expect(editBtn).toBeDefined()
-    await editBtn!.trigger('click')
-    expect(wrapper.emitted('edit-macros')).toEqual([[]])
+      .filter((btn) => btn.text() === 'Open Chip Viewer')
+    expect(editBtn).toHaveLength(1)
+    await editBtn[0]!.trigger('click')
+    expect(wrapper.emitted('viewer')).toEqual([[]])
   } finally {
     wrapper.unmount()
   }

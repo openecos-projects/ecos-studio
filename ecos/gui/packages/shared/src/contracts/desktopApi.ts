@@ -1,5 +1,6 @@
 import type {
   ChipViewerCompareLayoutRequest,
+  ChipViewerEditDomain,
   ChipViewerFocusTargetRequest,
   ChipViewerNotifyUpdatingRequest,
   ChipViewerReloadSnapshotRequest,
@@ -41,6 +42,8 @@ import type {
   ResourceUpdatesDetectedEvent,
 } from './resources.ts'
 import type {
+  EccLayoutEditResetRequest,
+  EccLayoutEditResetResult,
   EccRuntimeApi,
   EccWorkspaceStepConfigurationReadResult,
 } from './eccRuntime.ts'
@@ -271,6 +274,7 @@ export type DesktopProjectManagementWorkspaceImportResult =
     }
 
 export interface ChipViewerOpenRequest {
+  editDomain?: ChipViewerEditDomain
   projectPath: string
   step: string
   mode?: 'view' | 'edit' | 'replay'
@@ -411,6 +415,12 @@ export interface DesktopApi {
     ): Promise<PickedRtlSources | null>
   }
   workspace: {
+    resetLayoutEdits(
+      request: EccLayoutEditResetRequest,
+    ): Promise<EccLayoutEditResetResult>
+    readLayoutEditSummary(
+      request: Pick<EccLayoutEditResetRequest, 'workspaceHandle' | 'step'>,
+    ): Promise<{ count: number; tcl: string } | null>
     isProjectDirectory(path: string): Promise<boolean>
     openOrFocus(path: string): Promise<WorkspaceOpenOrFocusResult>
     prepareFlowAgentRerun?(

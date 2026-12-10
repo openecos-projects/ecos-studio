@@ -52,8 +52,12 @@ export function resolvePdkRoot() {
 export function resolveChipViewerBinary() {
   return firstFile(
     [
+      ...(process.env.ECOS_CHIP_VIEWER_BIN ? [process.env.ECOS_CHIP_VIEWER_BIN] : []),
+      join(
+        process.env.CARGO_TARGET_DIR ?? join(repoRoot, 'ecos/chip-viewer/target'),
+        'release/chip-viewer-native',
+      ),
       join(appDir, 'resources/binaries/chip-viewer-native'),
-      join(repoRoot, 'ecos/chip-viewer/target/release/chip-viewer-native'),
     ],
     true,
     'Build chip-viewer-native in release mode',

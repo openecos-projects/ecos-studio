@@ -381,6 +381,7 @@ function createIpcViewerFixture(
     mode: 'edit' | 'view' = 'view',
     deferReloadAcknowledgement = false,
     editIpc = false,
+    capabilities: string[] = [],
   ) {
     const socket =
       network === 'live TCP' ? connectTcp(port, '127.0.0.1') : transport.connect()
@@ -416,6 +417,7 @@ function createIpcViewerFixture(
       })
     })
     const hello = viewerHello(token)
+    hello.capabilities.push(...capabilities)
     if (editIpc) hello.capabilities.push('edit_ipc')
     send({ ...hello, mode })
     send(state)
@@ -434,6 +436,278 @@ function createIpcViewerFixture(
 }
 
 describe('ChipViewerService', () => {
+  it.each([
+    ['post_floorplan', 'pdn'],
+    ['routing', 'routing'],
+    ['filler', 'routing'],
+  ] as const)('opens %s directly from geometry for %s editing', async (step, domain) => {
+    const readBinaryFile = vi.fn(async () => Buffer.alloc(0))
+    const readTextFile = vi.fn(async (_path: string) => geometryManifest())
+    const fixture = createIpcViewerFixture({
+      readTextFile,
+      readBinaryFile,
+      includeDefaultDefPath: false,
+      stepInfoResult: {
+        step,
+        id: 'layout',
+        info: { geometryManifest: GEOMETRY_MANIFEST },
+        missing: [],
+        message: [],
+        response: 'available',
+      },
+    })
+    try {
+      const result = await fixture.service.open({
+        projectPath: PROJECT_ROOT,
+        step,
+        mode: 'view',
+      })
+      expect(result.geometryManifestPath).toBe(GEOMETRY_MANIFEST)
+      const argv = vi.mocked(fixture.spawnProcess).mock.calls[0]![1] ?? []
+      for (const [flag, value] of [
+        ['--mode', 'edit'],
+        ['--edit-domain', domain],
+        ['--edit-command-dir', result.editCommandDirectory],
+        ['--edit-result-dir', result.editResultDirectory],
+        ['--ipc-port', '12345'],
+      ] as const) {
+        expect(argv).toContain(flag)
+        expect(argv[argv.indexOf(flag) + 1]).toBe(value)
+      }
+      expect(argv).not.toContain('--macro-staging-file')
+      expect(fixture.layoutEditRuntime.layoutEditBegin).not.toHaveBeenCalled()
+      expect(readBinaryFile).not.toHaveBeenCalled()
+      expect(readTextFile.mock.calls.some(([path]) => /\.def(?:\.gz)?$/.test(path))).toBe(
+        false,
+      )
+      expect(fixture.service.isLayoutEditActive(PROJECT_ROOT)).toBe(false)
+    } finally {
+      await fixture.close()
+    }
+  })
+
+  it('verifies, commits and discards wire controls against the open workspace revision', async () => {
+    const step = 'routing'
+    const diagnostics = [
+      { severity: 'warning', code: 'local_short', message: 'Near adjacent wire' },
+    ]
+    const summary = {
+      wires_added: 1,
+      wires_moved: 0,
+      wires_removed: 0,
+      wires_resized: 0,
+      vias_added: 0,
+      vias_removed: 0,
+      vias_moved: 0,
+      status_changed: 0,
+    }
+    const verified = { ok: true, diagnostics, summary }
+    const saved = {
+      ...verified,
+      geometry_manifest_path: GEOMETRY_MANIFEST,
+      workspace_revision: 8,
+      applied_count: 1,
+    }
+    const verifyLayoutWireEdits = vi.fn().mockResolvedValue(verified)
+    let completeSave!: (result: typeof saved) => void
+    const applyLayoutWireEdits = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            completeSave = resolve
+          }),
+      )
+      .mockResolvedValue({ ...saved, workspace_revision: 9 })
+    const onWorkspaceRevisionChanged = vi.fn()
+    const patch = {
+      schema_version: 1,
+      units: 'dbu',
+      step,
+      ops: [
+        {
+          op: 'add_wire',
+          net: 'clk',
+          domain: 'net',
+          layer: 'M1',
+          points: [
+            [0, 0],
+            [2000, 0],
+          ],
+        },
+      ],
+    }
+    const fixture = createIpcViewerFixture({
+      files: {
+        [join(
+          EDIT_COMMAND_DIR,
+          EDIT_BRIDGE_ID,
+          EDIT_BRIDGE_ID,
+          'control-save-wire-save-1.json',
+        )]: JSON.stringify({
+          action: 'save',
+          command_id: 'wire-save-1',
+          edit_kind: 'wire',
+          patch,
+        }),
+      },
+      layoutEditRuntime: {
+        applyLayoutWireEdits,
+        verifyLayoutWireEdits,
+        openWorkspace: vi.fn().mockResolvedValue({
+          directory: PROJECT_ROOT,
+          workspaceHandle: 'wire-workspace',
+          workspaceRevision: 7,
+        }),
+      },
+      onWorkspaceRevisionChanged,
+    })
+    const resultFor = (id: string) =>
+      fixture.commands.find(
+        (command) =>
+          command.type === 'edit_control_result' && command.result.command_id === id,
+      )
+    try {
+      await fixture.service.open({ projectPath: PROJECT_ROOT, step })
+      const { send, state } = fixture.connect('edit', false, true)
+      send({ ...state, dirty: true })
+      const control = (action: string, id: string) =>
+        send({
+          type: 'edit_control',
+          request: {
+            action,
+            command_id: id,
+            edit_kind: 'wire',
+            ...(action === 'discard' ? {} : { patch }),
+          },
+        })
+      control('verify', 'wire-verify-1')
+      await vi.waitFor(() =>
+        expect(resultFor('wire-verify-1')).toMatchObject({
+          result: { accepted: true, diagnostics, summary },
+        }),
+      )
+      expect(verifyLayoutWireEdits).toHaveBeenCalledWith({
+        workspaceHandle: 'wire-workspace',
+        step,
+        patch,
+      })
+      expect(onWorkspaceRevisionChanged).not.toHaveBeenCalled()
+
+      control('save', 'wire-save-1')
+      await vi.waitFor(() => expect(applyLayoutWireEdits).toHaveBeenCalledOnce())
+      expect(fixture.service.isLayoutEditActive(PROJECT_ROOT)).toBe(true)
+      expect(applyLayoutWireEdits).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceHandle: 'wire-workspace',
+          step,
+          patch,
+          expectedWorkspaceRevision: 7,
+        }),
+      )
+      completeSave(saved)
+      await vi.waitFor(() =>
+        expect(resultFor('wire-save-1')).toMatchObject({
+          result: {
+            action: 'save',
+            accepted: true,
+            dirty: false,
+            diagnostics,
+            summary,
+            geometry_manifest_path: GEOMETRY_MANIFEST,
+            workspace_revision: 8,
+          },
+        }),
+      )
+      expect(onWorkspaceRevisionChanged).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceHandle: 'wire-workspace',
+          workspaceRevision: 8,
+        }),
+      )
+      expect(fixture.service.isLayoutEditActive(PROJECT_ROOT)).toBe(false)
+
+      fixture.watchDirectory.mock.calls[0]![1]('control-save-wire-save-1.json')
+      await vi.waitFor(() =>
+        expect(fixture.writeTextFile.mock.calls).toEqual(
+          expect.arrayContaining([
+            [
+              expect.stringContaining('/control-result-save-wire-save-1.json.tmp'),
+              expect.stringContaining('"workspace_revision": 8'),
+            ],
+          ]),
+        ),
+      )
+      expect(applyLayoutWireEdits).toHaveBeenCalledOnce()
+
+      send({ ...state, dirty: true })
+      await vi.waitFor(() =>
+        expect(fixture.service.isLayoutEditActive(PROJECT_ROOT)).toBe(true),
+      )
+      control('discard', 'wire-discard-1')
+      await vi.waitFor(() =>
+        expect(resultFor('wire-discard-1')).toMatchObject({
+          result: { accepted: true, dirty: false },
+        }),
+      )
+      expect(fixture.service.isLayoutEditActive(PROJECT_ROOT)).toBe(false)
+      expect(onWorkspaceRevisionChanged).toHaveBeenCalledTimes(1)
+      control('save', 'wire-save-2')
+      await vi.waitFor(() =>
+        expect(resultFor('wire-save-2')).toMatchObject({ result: { accepted: true } }),
+      )
+      expect(applyLayoutWireEdits).toHaveBeenLastCalledWith(
+        expect.objectContaining({ expectedWorkspaceRevision: 8 }),
+      )
+    } finally {
+      await fixture.close()
+    }
+  })
+
+  it('allows comparison and step switching only after editable snapshots are clean', async () => {
+    const baseline = GEOMETRY_MANIFEST.replace('geometry.manifest', 'baseline.manifest')
+    const fixture = createIpcViewerFixture({ files: { [baseline]: geometryManifest() } })
+    const target = {
+      workspacePath: PROJECT_ROOT,
+      step: 'routing',
+      baselineManifest: baseline,
+    }
+    try {
+      await fixture.service.open({ projectPath: PROJECT_ROOT, step: target.step })
+      const { send, state } = fixture.connect('edit', false, false, ['switch_step'])
+      await fixture.service.compareLayout(target)
+      expect(fixture.commands).toContainEqual(
+        expect.objectContaining({ type: 'set_compare_manifest', manifest: baseline }),
+      )
+      send({ ...state, dirty: true })
+      await vi.waitFor(() =>
+        expect(fixture.service.isLayoutEditActive(PROJECT_ROOT)).toBe(true),
+      )
+      await expect(fixture.service.compareLayout(target)).rejects.toThrow(/save|discard/i)
+      const switchTarget = { workspacePath: PROJECT_ROOT, step: 'placement' }
+      await expect(fixture.service.reloadSnapshot(switchTarget)).rejects.toThrow(
+        /save|discard/i,
+      )
+      await expect(
+        executeChipViewerProtectedRun(
+          fixture.service,
+          { workspacePath: PROJECT_ROOT, workspaceHandle: 'workspace-handle-1' },
+          vi.fn(),
+        ),
+      ).rejects.toMatchObject({ code: 'CHIP_VIEWER_EDIT_ACTIVE' })
+      send({ ...state, dirty: false })
+      await vi.waitFor(() =>
+        expect(fixture.service.isLayoutEditActive(PROJECT_ROOT)).toBe(false),
+      )
+      await fixture.service.reloadSnapshot(switchTarget)
+      expect(fixture.commands).toContainEqual(
+        expect.objectContaining({ type: 'switch_step' }),
+      )
+    } finally {
+      await fixture.close()
+    }
+  })
+
   it.each(['memory', 'live TCP'] as const)(
     'returns edit, save and discard results over %s without bridge files',
     async (network) => {
@@ -454,7 +728,7 @@ describe('ChipViewerService', () => {
         await fixture.service.open({
           mode: 'edit',
           projectPath: PROJECT_ROOT,
-          step: STEP_NAME,
+          step: 'pre_floorplan',
         })
         const { send } = fixture.connect('edit', false, true)
         await vi.waitFor(() =>
@@ -558,7 +832,11 @@ describe('ChipViewerService', () => {
     const { service, spawnProcess, connect, child } = fixture
     const states = vi.fn()
     service.onStateChanged = states
-    const request = { projectPath: PROJECT_ROOT, step: STEP_NAME, mode: 'edit' } as const
+    const request = {
+      projectPath: PROJECT_ROOT,
+      step: 'pre_floorplan',
+      mode: 'edit',
+    } as const
     try {
       await service.open(request)
       const { socket, send, state } = connect('edit')
@@ -628,7 +906,11 @@ describe('ChipViewerService', () => {
     })
     vi.mocked(layoutEditRuntime.layoutEditSave!).mockReturnValueOnce(save)
     try {
-      await service.open({ projectPath: PROJECT_ROOT, step: STEP_NAME, mode: 'edit' })
+      await service.open({
+        projectPath: PROJECT_ROOT,
+        step: 'pre_floorplan',
+        mode: 'edit',
+      })
       watchDirectory.mock.calls[0][1](filename)
       await vi.waitFor(() =>
         expect(layoutEditRuntime.layoutEditSave).toHaveBeenCalledOnce(),
@@ -666,7 +948,7 @@ describe('ChipViewerService', () => {
     const filename = 'control-save-44.json'
     const request = {
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
       mode: 'edit',
       includeWorkspaceState: true,
     } as const
@@ -732,7 +1014,7 @@ describe('ChipViewerService', () => {
       try {
         const request = {
           projectPath: PROJECT_ROOT,
-          step: STEP_NAME,
+          step: 'post_floorplan',
           mode: 'view',
         } as const
         if (opened === 'before') await service.open(request)
@@ -741,7 +1023,9 @@ describe('ChipViewerService', () => {
           () => undefined,
         )
         if (opened === 'after') await service.open(request)
-        const native = connect()
+        const argv = vi.mocked(fixture.spawnProcess).mock.calls[0]![1] ?? []
+        expect(argv.includes('--readonly-while-running')).toBe(opened === 'after')
+        const native = connect('edit')
         await vi.waitFor(() => expect(native.state.snapshot_updating).toBe(true))
         await finish()
         expect(native.state.snapshot_updating).toBe(false)
@@ -792,14 +1076,16 @@ describe('ChipViewerService', () => {
   )
 
   it('still delivers the catch-up reload for step A if a queued switch to step B is rejected', async () => {
-    const nextManifest = GEOMETRY_MANIFEST.replace('Floorplan', 'Route')
+    const nextManifest = GEOMETRY_MANIFEST.replace('Floorplan', 'Placement')
     const binaries = devChipViewerPaths()
     const fixture = createIpcViewerFixture({
       existingPaths: [
         binaries.cargoManifest,
         binaries.viewer,
         GEOMETRY_MANIFEST,
-        ...DEFAULT_MANIFEST_FILE_PATHS.map((path) => path.replace('Floorplan', 'Route')),
+        ...DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
+          path.replace('Floorplan', 'Placement'),
+        ),
       ],
       files: { [nextManifest]: geometryManifest() },
     })
@@ -810,7 +1096,7 @@ describe('ChipViewerService', () => {
       response: 'available',
       missing: [],
       message: [],
-      info: { geometryManifest: step === 'Route' ? nextManifest : GEOMETRY_MANIFEST },
+      info: { geometryManifest: step === 'Placement' ? nextManifest : GEOMETRY_MANIFEST },
     }))
     const waitForHello = vi.spyOn(
       ChipViewerProcessRegistry.prototype,
@@ -827,7 +1113,7 @@ describe('ChipViewerService', () => {
 
       const switchToB = service.open({
         projectPath: PROJECT_ROOT,
-        step: 'Route',
+        step: 'Placement',
         mode: 'view',
       })
       // Observe the rejection immediately if cleanup closes the pending command.
@@ -844,9 +1130,9 @@ describe('ChipViewerService', () => {
         type: 'command_ack',
         request_id: commands[0].request_id,
         ok: false,
-        error: 'Route snapshot rejected',
+        error: 'Placement snapshot rejected',
       })
-      await expect(switchToB).rejects.toThrow('Route snapshot rejected')
+      await expect(switchToB).rejects.toThrow('Placement snapshot rejected')
 
       await vi.waitFor(() => expect(commands).toHaveLength(2))
       expect(commands[1]).toMatchObject({
@@ -916,7 +1202,7 @@ describe('ChipViewerService', () => {
         expect(native.state.snapshot_updating).toBe(true)
         await expect(
           service.open({ projectPath: PROJECT_ROOT, step: STEP_NAME, mode: 'edit' }),
-        ).rejects.toThrow('workspace run to finish')
+        ).resolves.toMatchObject({ spawned: false })
 
         // The window's resource provider now points at B. The run must use A's
         // explicit root even if native reload preparation cannot complete.
@@ -957,6 +1243,7 @@ describe('ChipViewerService', () => {
         ).toHaveBeenCalledExactlyOnceWith({ id: 'layout', step: STEP_NAME }, PROJECT_ROOT)
         expect(commands).toEqual([
           expect.objectContaining({ type: 'notify_snapshot_updating' }),
+          expect.objectContaining({ type: 'raise_window' }),
           expect.objectContaining(
             refreshError
               ? { type: 'clear_snapshot_updating' }
@@ -1005,7 +1292,7 @@ describe('ChipViewerService', () => {
       ).rejects.toThrow('different layout')
       expect(fixture.spawnProcess).not.toHaveBeenCalled()
       await fixture.service.open(request)
-      fixture.connect()
+      fixture.connect('edit')
       await expect(
         fixture.service.compareLayout({
           workspacePath: workspace,
@@ -1038,9 +1325,9 @@ describe('ChipViewerService', () => {
 
   it('uses hello for startup and reuses the viewer for refresh, compare, and cross-probing', async () => {
     const binaries = devChipViewerPaths()
-    const nextManifest = GEOMETRY_MANIFEST.replace('Floorplan', 'Route')
+    const nextManifest = GEOMETRY_MANIFEST.replace('Floorplan', 'Placement')
     const nextFiles = DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
-      path.replace('Floorplan', 'Route'),
+      path.replace('Floorplan', 'Placement'),
     )
     const child = createSpawnedViewerProcess()
     const send = vi.fn<(event: unknown) => void>()
@@ -1091,7 +1378,7 @@ describe('ChipViewerService', () => {
       response: 'available',
       missing: [],
       message: [],
-      info: { geometryManifest: step === 'Route' ? nextManifest : GEOMETRY_MANIFEST },
+      info: { geometryManifest: step === 'Placement' ? nextManifest : GEOMETRY_MANIFEST },
     }))
     const states = vi.fn()
     const selections = vi.fn()
@@ -1114,7 +1401,9 @@ describe('ChipViewerService', () => {
       expect(argv).not.toContain(transport!.ipc.token)
       expect(env.ECOS_CHIP_VIEWER_IPC_TOKEN).toBe(transport!.ipc.token)
       await expect(service.open(request)).resolves.toMatchObject({ spawned: false })
-      await expect(service.open({ ...request, step: 'Route' })).resolves.toMatchObject({
+      await expect(
+        service.open({ ...request, step: 'Placement' }),
+      ).resolves.toMatchObject({
         spawned: false,
         geometryManifestPath: nextManifest,
       })
@@ -1149,10 +1438,10 @@ describe('ChipViewerService', () => {
           open: true,
         }),
       )
-      expect(await service.isOpen({ ...request, step: 'Route' })).toMatchObject({
+      expect(await service.isOpen({ ...request, step: 'Placement' })).toMatchObject({
         open: false,
       })
-      send({ ...state, step: 'Route', manifest_path: nextManifest })
+      send({ ...state, step: 'Placement', manifest_path: nextManifest })
       send({
         type: 'selection_changed',
         shape_id: 1,
@@ -1169,7 +1458,7 @@ describe('ChipViewerService', () => {
       await vi.waitFor(() =>
         expect(selections).toHaveBeenCalledWith(
           expect.objectContaining({
-            step: 'Route',
+            step: 'Placement',
             mode: 'view',
             netName: 'clk',
             ownerType: 'NetWireSegment',
@@ -1178,13 +1467,13 @@ describe('ChipViewerService', () => {
       )
       await service.focusTarget({
         workspacePath,
-        step: 'Route',
+        step: 'Placement',
         kind: 'net',
         name: 'clk',
       })
       await service.focusTarget({
         workspacePath,
-        step: 'Route',
+        step: 'Placement',
         kind: 'bbox',
         overlay: 'density',
         bbox: [0, 0, 30, 40],
@@ -1193,11 +1482,11 @@ describe('ChipViewerService', () => {
         { type: 'set_overlay', kind: 'density', enabled: true },
         { type: 'focus_target', bbox: [0, 0, 30, 40] },
       ])
-      await service.notifySnapshotUpdating({ workspacePath, step: 'Route' })
+      await service.notifySnapshotUpdating({ workspacePath, step: 'Placement' })
       await service.reloadSnapshot({ workspacePath })
       await service.compareLayout({
         workspacePath,
-        step: 'Route',
+        step: 'Placement',
         baselineStep: STEP_NAME,
       })
       await service.setTheme('dark')
@@ -1219,7 +1508,7 @@ describe('ChipViewerService', () => {
       )
       child.emit('exit', 0, null)
       expect(states).toHaveBeenLastCalledWith(
-        expect.objectContaining({ open: false, step: 'Route' }),
+        expect.objectContaining({ open: false, step: 'Placement' }),
       )
     } finally {
       child.emit('exit', 0, null)
@@ -1228,14 +1517,16 @@ describe('ChipViewerService', () => {
   })
 
   it('discards selections from the previous snapshot epoch during a step switch', async () => {
-    const nextManifest = GEOMETRY_MANIFEST.replace('Floorplan', 'Route')
+    const nextManifest = GEOMETRY_MANIFEST.replace('Floorplan', 'Placement')
     const binaries = devChipViewerPaths()
     const fixture = createIpcViewerFixture({
       existingPaths: [
         binaries.cargoManifest,
         binaries.viewer,
         GEOMETRY_MANIFEST,
-        ...DEFAULT_MANIFEST_FILE_PATHS.map((path) => path.replace('Floorplan', 'Route')),
+        ...DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
+          path.replace('Floorplan', 'Placement'),
+        ),
       ],
       files: { [nextManifest]: geometryManifest() },
     })
@@ -1246,7 +1537,7 @@ describe('ChipViewerService', () => {
       response: 'available',
       missing: [],
       message: [],
-      info: { geometryManifest: step === 'Route' ? nextManifest : GEOMETRY_MANIFEST },
+      info: { geometryManifest: step === 'Placement' ? nextManifest : GEOMETRY_MANIFEST },
     }))
     const selections = vi.fn()
     service.onSelectionChanged = selections
@@ -1270,7 +1561,7 @@ describe('ChipViewerService', () => {
         ),
       )
       selections.mockClear()
-      const switching = service.open({ projectPath: PROJECT_ROOT, step: 'Route' })
+      const switching = service.open({ projectPath: PROJECT_ROOT, step: 'Placement' })
       // Observe the rejection immediately if cleanup closes the pending command.
       void switching.catch(() => undefined)
       await vi.waitFor(() => expect(commands[0]?.type).toBe('reload_snapshot'))
@@ -1287,7 +1578,7 @@ describe('ChipViewerService', () => {
       await expect(
         service.isOpen({
           projectPath: PROJECT_ROOT,
-          step: 'Route',
+          step: 'Placement',
           includeWorkspaceState: true,
         }),
       ).resolves.toMatchObject({ selection: undefined })
@@ -1295,7 +1586,7 @@ describe('ChipViewerService', () => {
       native.send({ ...selection, net_name: 'new-net' })
       await vi.waitFor(() =>
         expect(selections).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({ step: 'Route', netName: 'new-net' }),
+          expect.objectContaining({ step: 'Placement', netName: 'new-net' }),
         ),
       )
     } finally {
@@ -1337,7 +1628,7 @@ describe('ChipViewerService', () => {
     expect(spawnProcess).toHaveBeenCalledTimes(1)
   })
 
-  it('rejects a concurrent open of the same step in a different mode', async () => {
+  it('coalesces concurrent view and edit opens on the same editable step', async () => {
     const devBinaries = devChipViewerPaths()
     const { service, workspaceResourceService } = createService({
       existingPaths: [devBinaries.cargoManifest, devBinaries.viewer, GEOMETRY_MANIFEST],
@@ -1353,25 +1644,24 @@ describe('ChipViewerService', () => {
     const firstOpen = service.open({
       mode: 'view',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'macro_placement',
     })
 
-    await expect(
-      service.open({
-        mode: 'edit',
-        projectPath: PROJECT_ROOT,
-        step: STEP_NAME,
-      }),
-    ).rejects.toThrow('Chip Viewer is already opening this step in view mode.')
+    const secondOpen = service.open({
+      mode: 'edit',
+      projectPath: PROJECT_ROOT,
+      step: 'macro_placement',
+    })
+    await vi.waitFor(() => expect(resolveStepInfo).toBeDefined())
     resolveStepInfo?.({
       id: 'layout',
       info: { db: DB_PATH, def: DEF_PATH, gds: GDS_PATH, image: IMAGE_PATH },
       message: [],
       missing: [],
       response: 'available',
-      step: STEP_NAME,
+      step: 'macro_placement',
     })
-    await firstOpen
+    expect(await firstOpen).toEqual(await secondOpen)
   })
 
   it('does not launch or report success when the development Rust build fails', async () => {
@@ -1422,10 +1712,10 @@ describe('ChipViewerService', () => {
       service.open({
         mode: 'edit',
         projectPath: PROJECT_ROOT,
-        step: STEP_NAME,
+        step: 'pre_floorplan',
       }),
     ).rejects.toThrow(
-      `No saved layout data is available for ${STEP_NAME}: geometry manifest is missing. Run this step again to generate layout data before opening Chip Viewer.`,
+      `No saved layout data is available for pre_floorplan: geometry manifest is missing. Run this step again to generate layout data before opening Chip Viewer.`,
     )
     expect(execFile).not.toHaveBeenCalled()
     expect(spawnProcess).not.toHaveBeenCalled()
@@ -1465,7 +1755,7 @@ describe('ChipViewerService', () => {
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
 
     expect(spawnProcess).toHaveBeenCalledWith(
@@ -1524,7 +1814,7 @@ describe('ChipViewerService', () => {
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
     spawnedProcess.emit('exit', 0, null)
 
@@ -1539,15 +1829,15 @@ describe('ChipViewerService', () => {
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: 'Timing optimization',
+      step: 'macro_placement',
     })
 
     expect(layoutEditBegin).toHaveBeenNthCalledWith(1, {
-      step: STEP_NAME,
+      step: 'pre_floorplan',
       workspaceHandle: 'workspace-handle-1',
     })
     expect(layoutEditBegin).toHaveBeenNthCalledWith(2, {
-      step: 'Timing optimization',
+      step: 'macro_placement',
       workspaceHandle: 'workspace-handle-1',
     })
   })
@@ -1664,11 +1954,9 @@ describe('ChipViewerService', () => {
 
       await service.open({ projectPath: PROJECT_ROOT, step })
 
-      expect(spawnProcess).toHaveBeenCalledWith(
-        devBinaries.viewer,
-        ['--manifest', manifest, '--mode', 'view', ...IPC_LAUNCH_ARGS],
-        expect.any(Object),
-      )
+      const args = vi.mocked(spawnProcess).mock.calls[0]![1]
+      expect(args).not.toContain('--antenna-data')
+      expect(args).not.toContain('--antenna-statis')
     },
   )
 
@@ -2093,7 +2381,7 @@ describe('ChipViewerService', () => {
       await service.open({
         mode: 'edit',
         projectPath: PROJECT_ROOT,
-        step: STEP_NAME,
+        step: 'pre_floorplan',
       })
       throw new Error('expected viewer startup to fail')
     } catch (error) {
@@ -2172,7 +2460,11 @@ describe('ChipViewerService', () => {
       spawnProcess,
     })
     try {
-      await service.open({ projectPath: PROJECT_ROOT, step: STEP_NAME, mode: 'edit' })
+      await service.open({
+        projectPath: PROJECT_ROOT,
+        step: 'pre_floorplan',
+        mode: 'edit',
+      })
       await service.open({ projectPath: PROJECT_ROOT, step: 'replay', mode: 'replay' })
       const args = spawnProcess.mock.calls[1]![1]
       const progressPath = args[args.indexOf('--replay-progress-file') + 1]!
@@ -2333,51 +2625,38 @@ describe('ChipViewerService', () => {
     )
   })
 
-  it('opens a Workspace DEF snapshot read-only from its geometry manifest', async () => {
-    const devBinaries = devChipViewerPaths()
-    const { execFile, service, spawnProcess } = createService({
-      existingPaths: [
-        devBinaries.cargoManifest,
-        devBinaries.viewer,
-        DEF_VIEW_MANIFEST,
-        ...DEF_VIEW_MANIFEST_FILE_PATHS,
-      ],
-      files: { [DEF_VIEW_MANIFEST]: geometryManifest() },
-    })
+  it.each(['edit', 'view'] as const)(
+    'opens a Workspace DEF snapshot read-only for %s requests',
+    async (mode) => {
+      const devBinaries = devChipViewerPaths()
+      const { execFile, service, spawnProcess } = createService({
+        existingPaths: [
+          devBinaries.cargoManifest,
+          devBinaries.viewer,
+          DEF_VIEW_MANIFEST,
+          ...DEF_VIEW_MANIFEST_FILE_PATHS,
+        ],
+        files: { [DEF_VIEW_MANIFEST]: geometryManifest() },
+      })
 
-    await service.open({
-      mode: 'view',
-      projectPath: PROJECT_ROOT,
-      step: 'defview',
-    })
-
-    expect(execFile).not.toHaveBeenCalledWith(
-      devBinaries.ecc,
-      expect.anything(),
-      expect.any(Object),
-    )
-    expect(spawnProcess).toHaveBeenCalledWith(
-      devBinaries.viewer,
-      ['--manifest', DEF_VIEW_MANIFEST, '--mode', 'view', ...IPC_LAUNCH_ARGS],
-      expect.any(Object),
-    )
-  })
-
-  it('rejects edit mode for a Workspace DEF snapshot', async () => {
-    const devBinaries = devChipViewerPaths()
-    const { service, spawnProcess } = createService({
-      existingPaths: [devBinaries.cargoManifest, devBinaries.viewer],
-    })
-
-    await expect(
-      service.open({
-        mode: 'edit',
+      await service.open({
+        mode,
         projectPath: PROJECT_ROOT,
         step: 'defview',
-      }),
-    ).rejects.toThrow('DEF View is read-only and cannot be opened in edit mode.')
-    expect(spawnProcess).not.toHaveBeenCalled()
-  })
+      })
+
+      expect(execFile).not.toHaveBeenCalledWith(
+        devBinaries.ecc,
+        expect.anything(),
+        expect.any(Object),
+      )
+      expect(spawnProcess).toHaveBeenCalledWith(
+        devBinaries.viewer,
+        ['--manifest', DEF_VIEW_MANIFEST, '--mode', 'view', ...IPC_LAUNCH_ARGS],
+        expect.any(Object),
+      )
+    },
+  )
 
   it('rejects a saved geometry manifest with an unsupported schema', async () => {
     const devBinaries = devChipViewerPaths()
@@ -2471,7 +2750,7 @@ describe('ChipViewerService', () => {
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
     const editListener = watchDirectory.mock.calls[0]?.[1]
     expect(editListener).toBeDefined()
@@ -2534,7 +2813,7 @@ describe('ChipViewerService', () => {
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
     const editListener = watchDirectory.mock.calls[0]?.[1]
 
@@ -2602,7 +2881,7 @@ describe('ChipViewerService', () => {
       await service.open({
         mode: 'edit',
         projectPath: PROJECT_ROOT,
-        step: STEP_NAME,
+        step: 'pre_floorplan',
       })
       expect(envProvider).toHaveBeenCalledOnce()
       expect(spawnProcess).toHaveBeenCalledWith(
@@ -2664,7 +2943,7 @@ describe('ChipViewerService', () => {
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
     const editListener = watchDirectory.mock.calls[0]?.[1]
 
@@ -2745,7 +3024,7 @@ describe('ChipViewerService', () => {
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
     const editListener = watchDirectory.mock.calls[0]?.[1]
 
@@ -2757,7 +3036,7 @@ describe('ChipViewerService', () => {
         workspaceHandle: 'workspace-handle-1',
       })
       expect(layoutEditRuntime.layoutEditBegin).toHaveBeenLastCalledWith({
-        step: STEP_NAME,
+        step: 'pre_floorplan',
         workspaceHandle: 'workspace-handle-1',
       })
       expect(writeTextFile).toHaveBeenCalledWith(
@@ -2817,13 +3096,13 @@ describe('ChipViewerService', () => {
     const first = await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
     spawnedProcess.emit('exit', 0, null)
     const second = await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
 
     expect(first.editCommandDirectory).toBe(EDIT_SESSION_COMMAND_DIR)
@@ -2846,7 +3125,7 @@ describe('ChipViewerService', () => {
       return service.open({
         mode: 'edit',
         projectPath: PROJECT_ROOT,
-        step: STEP_NAME,
+        step: 'pre_floorplan',
       })
     }
 
@@ -2884,7 +3163,7 @@ describe('ChipViewerService', () => {
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
     const editListener = watchDirectory.mock.calls[0]?.[1]
 
@@ -2927,36 +3206,41 @@ describe('ChipViewerService', () => {
     expect(spawnProcess).not.toHaveBeenCalled()
   })
 
-  it('opens geometry-only harden output in view mode and requires DEF for editing', async () => {
-    const binaries = devChipViewerPaths()
-    const { service, spawnProcess } = createService({
-      existingPaths: [binaries.cargoManifest, binaries.viewer, GEOMETRY_MANIFEST],
-      includeDefaultDefPath: false,
-      stepInfoResult: {
-        id: 'layout',
-        step: 'harden',
-        info: {
-          geometryManifest: GEOMETRY_MANIFEST,
-          def: DEF_PATH,
-          image: IMAGE_PATH,
-          db: DB_PATH,
-          gds: GDS_PATH,
+  it.each(['edit', 'view'] as const)(
+    'opens geometry-only harden output read-only for %s requests',
+    async (mode) => {
+      const binaries = devChipViewerPaths()
+      const { service, spawnProcess } = createService({
+        existingPaths: [binaries.cargoManifest, binaries.viewer, GEOMETRY_MANIFEST],
+        includeDefaultDefPath: false,
+        stepInfoResult: {
+          id: 'layout',
+          step: 'harden',
+          info: {
+            geometryManifest: GEOMETRY_MANIFEST,
+            def: DEF_PATH,
+            image: IMAGE_PATH,
+            db: DB_PATH,
+            gds: GDS_PATH,
+          },
+          missing: [],
+          message: [],
+          response: 'available',
         },
-        missing: [],
-        message: [],
-        response: 'available',
-      },
-    })
-    const request = { projectPath: PROJECT_ROOT, step: 'harden' }
-    await expect(service.open({ ...request, mode: 'view' })).resolves.toMatchObject({
-      geometryManifestPath: GEOMETRY_MANIFEST,
-      workspaceStepDirectory: STEP_DIRECTORY,
-    })
-    await expect(service.open({ ...request, mode: 'edit' })).rejects.toThrow(
-      'DEF does not exist',
-    )
-    expect(spawnProcess).toHaveBeenCalledTimes(1)
-  })
+      })
+      const request = { projectPath: PROJECT_ROOT, step: 'harden' }
+      await expect(service.open({ ...request, mode })).resolves.toMatchObject({
+        geometryManifestPath: GEOMETRY_MANIFEST,
+        workspaceStepDirectory: STEP_DIRECTORY,
+      })
+      expect(spawnProcess).toHaveBeenCalledWith(
+        binaries.viewer,
+        expect.arrayContaining(['--mode', 'view']),
+        expect.any(Object),
+      )
+      expect(spawnProcess).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('rejects a missing workspace DEF before opening the viewer', async () => {
     const devBinaries = devChipViewerPaths()
@@ -3020,7 +3304,9 @@ describe('ChipViewerService', () => {
         env,
         existingPaths: [ecc, viewer, toolsDir, '/tools/ecc', GEOMETRY_MANIFEST],
       })
-      await expect(service.open({ ...request, mode: 'edit' })).rejects.toThrow(
+      await expect(
+        service.open({ ...request, step: 'macro_placement', mode: 'edit' }),
+      ).rejects.toThrow(
         `Incomplete packaged ECC runtime. Missing: ${join(toolsDir, 'lib')}`,
       )
       expect(spawnProcess).not.toHaveBeenCalled()
@@ -3036,11 +3322,15 @@ describe('ChipViewerService', () => {
         envProvider,
         existingPaths: [viewer, '/tools/ecc', GEOMETRY_MANIFEST],
       })
-      await expect(service.open({ ...request, mode: 'edit' })).rejects.toThrow(
+      await expect(
+        service.open({ ...request, step: 'macro_placement', mode: 'edit' }),
+      ).rejects.toThrow(
         `Missing: ${ecc}. ecc was not found on PATH. Install ECC with Resource Manager.`,
       )
       expect(spawnProcess).not.toHaveBeenCalled()
-      await expect(service.open({ ...request, mode: 'edit' })).resolves.toMatchObject({
+      await expect(
+        service.open({ ...request, step: 'macro_placement', mode: 'edit' }),
+      ).resolves.toMatchObject({
         spawned: true,
       })
     })
@@ -3832,7 +4122,7 @@ describe('ChipViewerService', () => {
     })
   })
 
-  it('omits the macro location export flag for non-macro edit sessions', async () => {
+  it('omits the macro location export flag when macro staging data is unavailable', async () => {
     const devBinaries = devChipViewerPaths()
     const commandPath = join(EDIT_SESSION_COMMAND_DIR, 'control-save-11.json')
     const { layoutEditRuntime, service, watchDirectory } = createService({
@@ -3852,7 +4142,7 @@ describe('ChipViewerService', () => {
     await service.open({
       mode: 'edit',
       projectPath: PROJECT_ROOT,
-      step: STEP_NAME,
+      step: 'pre_floorplan',
     })
     const controlListener = watchDirectory.mock.calls[0]?.[1]
 

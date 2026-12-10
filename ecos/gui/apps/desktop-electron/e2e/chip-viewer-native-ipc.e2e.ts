@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { constants } from 'node:fs'
-import { access, mkdir } from 'node:fs/promises'
+import { access, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import { expect, it } from 'vitest'
@@ -12,13 +12,14 @@ import { ChipViewerIpcServer } from '../electron/services/chipViewer/chipViewerI
 import { executeChipViewerProtectedRun } from '../electron/services/chipViewer/chipViewerRunExecution'
 import {
   activateNativeResume,
+  publishViewerCommand,
   closeNativeWindow,
   startViewerAccessibility,
   macroViewerFixture,
 } from './support/macroViewerFixture'
 
 for (const mode of ['view', 'edit'] as const) {
-  it(`loads the real geometry and completes the native ${mode} session over authenticated IPC`, async () => {
+  it(`loads the real geometry and completes the unified native session requested as ${mode} over authenticated IPC`, async () => {
     const fixture = await macroViewerFixture('native-ipc-' + mode)
     const { workspaceDir, binaries, step, outDir } = fixture
     let child: ChildProcess | undefined
@@ -86,7 +87,7 @@ for (const mode of ['view', 'edit'] as const) {
         .poll(() => state?.snapshot_epoch, { timeout: 20000 })
         .toBeGreaterThan(0)
       expect(hello).toMatchObject({
-        mode,
+        mode: 'edit',
         pid: child!.pid,
         protocol_version: 1,
         capabilities: expect.arrayContaining(['resume_flow', 'compare_manifest']),
@@ -123,8 +124,47 @@ for (const mode of ['view', 'edit'] as const) {
             { workspacePath: workspaceDir, workspaceHandle: fixture.workspaceHandle },
             async () => true,
           )
-        expect(viewer.isLayoutEditActive(workspaceDir)).toBe(true)
+        expect(viewer.isLayoutEditActive(workspaceDir)).toBe(false)
+        await expect(probe()).resolves.toBe(true)
+        await viewer.focusTarget({
+          workspacePath: workspaceDir,
+          step,
+          kind: 'instance',
+          name: 'u_sram_0',
+          raiseWindow: false,
+        })
+        const selection = () =>
+          viewer
+            .isOpen({ projectPath: workspaceDir, step, includeWorkspaceState: true })
+            .then((status) => status.selection)
+        await expect
+          .poll(selection)
+          .toMatchObject({ instanceName: 'u_sram_0', shapeId: expect.any(Number) })
+        const shapeId = (await selection())!.shapeId!
+        const commands = opened.editCommandDirectory!
+        const results = opened.editResultDirectory!
+        await publishViewerCommand(commands, 'command-1.json', {
+          command_id: 1,
+          expected_version: 0,
+          shape_id: shapeId,
+          op: 'move_shape',
+          instance_name: 'u_sram_0',
+          orient: 'R0',
+          placement_status: 'fixed',
+          requested_bbox: { lx: 5000, ly: 18000, hx: 9000, hy: 26000 },
+        })
+        await expect
+          .poll(
+            async () =>
+              JSON.parse(await readFile(join(results, 'result-1.json'), 'utf8')).status,
+          )
+          .toBe('accepted')
         await expect(probe()).rejects.toMatchObject({ code: 'CHIP_VIEWER_EDIT_ACTIVE' })
+        await publishViewerCommand(commands, 'control-discard-2.json', {
+          action: 'discard',
+          command_id: 2,
+        })
+        await expect.poll(() => viewer.isLayoutEditActive(workspaceDir)).toBe(false)
         await activateNativeResume(child!.pid!, env)
         await expect
           .poll(() => resumes)

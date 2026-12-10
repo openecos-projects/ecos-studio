@@ -257,22 +257,6 @@
             <div class="header-actions">
               <span v-if="data.hasGeometry" class="dashboard-muted">Geometry ready</span>
               <button
-                v-if="macroPlacementAvailable"
-                type="button"
-                class="dashboard-icon-button"
-                :disabled="!chipViewerAvailable || chipViewerEditBusy"
-                title="Place Macros"
-                aria-label="Place Macros"
-                @click="void openChipViewer('edit')"
-              >
-                <i
-                  :class="
-                    chipViewerEditBusy ? 'ri-loader-4-line spin' : 'ri-drag-move-2-line'
-                  "
-                  aria-hidden="true"
-                />
-              </button>
-              <button
                 type="button"
                 class="dashboard-icon-button"
                 :disabled="!chipViewerAvailable || chipViewerBusy"
@@ -1147,7 +1131,7 @@ import { getDesktopApi } from '@/platform/desktop'
 import {
   buildChipViewerOpenRequest,
   canOpenChipViewer,
-  chipViewerLoadingMessage,
+  CHIP_VIEWER_LOADING_MESSAGE,
 } from './drawingAreaChipViewer'
 import { beginChipViewerOpening } from '@/composables/chipViewerOpeningStatus'
 import StatusPieChart from './home/StatusPieChart.vue'
@@ -1219,7 +1203,6 @@ const {
   stepConfigPathResolved,
 } = useStepConfigInfo()
 const chipViewerBusy = ref(false)
-const chipViewerEditBusy = ref(false)
 const dataChartIndex = ref(0)
 const showChecklistDetails = ref(false)
 const showQorDetails = ref(false)
@@ -1239,20 +1222,10 @@ const chipViewerStep = computed(() =>
 const chipViewerAvailable = computed(() =>
   canOpenChipViewer({
     chipViewerBusy: chipViewerBusy.value,
-    chipViewerEditBusy: chipViewerEditBusy.value,
     isDesktopRuntime: true,
     projectPath: currentProject.value?.path,
     step: chipViewerStep.value,
   }),
-)
-// Manual macro placement can start from either the unplaced preFloorplan
-// result or the placed macroPlacement result.
-const macroPlacementAvailable = computed(
-  () =>
-    (chipViewerStep.value === StepEnum.PRE_FLOORPLAN ||
-      chipViewerStep.value === StepEnum.MACRO_PLACEMENT) &&
-    data.value?.hasGeometry === true &&
-    chipViewerAvailable.value,
 )
 const currentFlowStage = computed(() => {
   const step = (data.value?.step ?? currentStep.value).trim().toLowerCase()
@@ -1526,22 +1499,21 @@ function onSnapshotAction(actionId: string): void {
   if (actionId === 'drc') openDataSummary()
 }
 
-async function openChipViewer(mode: 'view' | 'edit' = 'view'): Promise<void> {
+async function openChipViewer(): Promise<void> {
   const projectPath = currentProject.value?.path
   const step = chipViewerStep.value
   if (!projectPath || !step || !chipViewerAvailable.value) return
 
-  const busy = mode === 'edit' ? chipViewerEditBusy : chipViewerBusy
-  const openingStatus = beginChipViewerOpening(chipViewerLoadingMessage(mode), step)
+  const openingStatus = beginChipViewerOpening(CHIP_VIEWER_LOADING_MESSAGE, step)
   let started = false
-  busy.value = true
+  chipViewerBusy.value = true
   try {
     const result = await getDesktopApi().chipViewer.open(
-      buildChipViewerOpenRequest(projectPath, step, mode),
+      buildChipViewerOpenRequest(projectPath, step),
     )
     openingStatus.complete()
     started = true
-    if (mode === 'edit' && result.macroStaging && !result.macroStaging.enabled) {
+    if (result?.macroStaging && !result.macroStaging.enabled) {
       showToast({
         severity: 'warn',
         summary: 'Macro placement staging unavailable',
@@ -1561,7 +1533,7 @@ async function openChipViewer(mode: 'view' | 'edit' = 'view'): Promise<void> {
     })
   } finally {
     if (!started) openingStatus.finish()
-    busy.value = false
+    chipViewerBusy.value = false
   }
 }
 

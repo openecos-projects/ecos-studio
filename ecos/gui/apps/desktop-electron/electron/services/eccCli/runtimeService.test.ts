@@ -1420,6 +1420,169 @@ describe('ECC CLI Workspace configuration boundary', () => {
     )
   })
 
+  it('passes wire patches on stdin, verifies without mutation, and adopts committed revisions', async () => {
+    const service = serviceWithSession()
+    const directory = await mkdtemp(join(tmpdir(), 'ecc-wire-edit-'))
+    temporaryDirectories.push(directory)
+    ;(service as any).sessions.get('handle-1').directory = directory
+    const manifest = join(directory, 'geometry.manifest')
+    await writeFile(manifest, '')
+    const result = {
+      applied_count: 1,
+      diagnostics: [],
+      summary: { wires_added: 1 },
+      geometry_manifest_path: manifest,
+      workspace_revision: 5,
+    }
+    const run = vi
+      .spyOn(EccCliProcess.prototype, 'run')
+      .mockResolvedValue({ exitCode: 0, stderr: '', stdout: JSON.stringify([result]) })
+    const scope = { workspaceHandle: 'handle-1', step: 'routing' }
+    const patch = {
+      schema_version: 1,
+      units: 'dbu',
+      ops: [
+        {
+          op: 'add_wire',
+          domain: 'net',
+          net: 'clk',
+          layer: 'M1',
+          points: [
+            [10, 20],
+            [30, 20],
+          ],
+        },
+      ],
+    } satisfies import('@ecos-studio/shared').EccLayoutEditPatch
+    const mutation = { ...scope, expectedWorkspaceRevision: 4, commandId: 'wire-1' }
+    const args = [
+      '--project',
+      '/projects/demo',
+      '--workspace',
+      'ws_1',
+      '--step',
+      'routing',
+    ]
+    const options = { cwd: '/projects/demo', stdin: JSON.stringify(patch) }
+    await expect(
+      service.verifyLayoutWireEdits({ ...scope, patch }),
+    ).resolves.toMatchObject({ ok: true, summary: { wires_added: 1 } })
+    expect(run).toHaveBeenLastCalledWith(
+      ['edit', 'verify', '-', ...args, '--json'],
+      options,
+    )
+    expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(4)
+    await expect(
+      service.applyLayoutWireEdits({ ...mutation, patch }),
+    ).resolves.toMatchObject(result)
+    expect(run).toHaveBeenLastCalledWith(
+      [
+        'edit',
+        'apply',
+        '-',
+        ...args,
+        '--commit-step-output',
+        '--expected-revision',
+        '4',
+        '--command-id',
+        'wire-1',
+        '--no-wait',
+        '--json',
+      ],
+      options,
+    )
+    expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(5)
+    run.mockResolvedValueOnce({
+      exitCode: 0,
+      stderr: '',
+      stdout: JSON.stringify({ ...result, workspace_revision: 6 }),
+    })
+    await expect(
+      service.resetLayoutWireEdits({
+        ...mutation,
+        expectedWorkspaceRevision: 5,
+        commandId: 'reset-1',
+      }),
+    ).resolves.toMatchObject({ workspace_revision: 6 })
+    expect(run).toHaveBeenLastCalledWith(
+      [
+        'edit',
+        'reset',
+        ...args,
+        '--expected-revision',
+        '5',
+        '--command-id',
+        'reset-1',
+        '--no-wait',
+        '--json',
+      ],
+      { cwd: '/projects/demo' },
+    )
+    expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(6)
+  })
+
+  it('preserves structured verification failures from ECC', async () => {
+    const service = serviceWithSession()
+    const result = {
+      kind: 'error',
+      ok: false,
+      diagnostics: [
+        { severity: 'error', code: 'target_not_found', message: 'Unknown target' },
+      ],
+      summary: {},
+    }
+    vi.spyOn(EccCliProcess.prototype, 'run').mockRejectedValue(
+      new EccCliCommandError(1, '', JSON.stringify([result])),
+    )
+    const request = {
+      workspaceHandle: 'handle-1',
+      step: 'routing',
+      patch: { schema_version: 1 as const, units: 'dbu' as const, ops: [] },
+    }
+    await expect(service.verifyLayoutWireEdits(request)).resolves.toMatchObject({
+      ok: false,
+      diagnostics: result.diagnostics,
+    })
+    await expect(
+      service.applyLayoutWireEdits({
+        ...request,
+        commandId: 'bad',
+        expectedWorkspaceRevision: 4,
+      }),
+    ).resolves.toMatchObject({ ok: false, diagnostics: result.diagnostics })
+    expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(4)
+  })
+
+  it.each([20, 21, 2])(
+    'preserves ECC edit failure %s and the previous revision',
+    async (code) => {
+      const service = serviceWithSession()
+      const label =
+        code === 20 ? 'workspace_busy' : code === 21 ? 'revision_conflict' : 'invalid'
+      const error = new EccCliCommandError(
+        code,
+        'loader warning',
+        JSON.stringify([{ kind: 'error', error: label, reason: 'layout edit failed' }]),
+      )
+      expect(error).toMatchObject({
+        code: label,
+        exitCode: code,
+        message: label + ': layout edit failed',
+      })
+      vi.spyOn(EccCliProcess.prototype, 'run').mockRejectedValue(error)
+      await expect(
+        service.applyLayoutWireEdits({
+          workspaceHandle: 'handle-1',
+          step: 'routing',
+          patch: { schema_version: 1, units: 'dbu', ops: [] },
+          expectedWorkspaceRevision: 4,
+          commandId: 'wire-1',
+        }),
+      ).rejects.toBe(error)
+      expect((service as any).sessions.get('handle-1').workspaceRevision).toBe(4)
+    },
+  )
+
   it('imports viewer macro placements without requiring a previously published macro_placement step output', async () => {
     const service = serviceWithSession()
     const run = vi.spyOn(EccCliProcess.prototype, 'run').mockResolvedValue({

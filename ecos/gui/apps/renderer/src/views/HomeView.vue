@@ -56,7 +56,7 @@
           @stop="stop()"
           @resume="action('resume')"
           @restart="check('restart')"
-          @edit-macros="openMacroPlacementEditor()"
+          @open-viewer="openMacroLayout()"
           @fix="fix"
           @open-source="openSource"
         />
@@ -138,7 +138,7 @@
             :selected-step-id="selectedNode?.id"
             @details="selectStep($event.id)"
             @configure="navigate('params', undefined, $event.id)"
-            @layout="requestLayout"
+            @layout="openLayout"
             @fork="forkFromStep"
             @signoff="navigate('signoff')"
           />
@@ -150,7 +150,9 @@
               :previous="nodes[selectedIndex - 1]?.id"
               :next="nodes[selectedIndex + 1]?.id"
               :busy="busy || !canRunStep"
-              :macro-editor-busy="workspaceBusy || opening"
+              :workspace-handle="workspaceSession.workspaceId"
+              :workspace-revision="revision"
+              :reset-busy="busy"
               :forkable="
                 selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
               "
@@ -162,7 +164,6 @@
               @fork="forkSelected"
               @params="navigate('params', undefined, selectedNode.id)"
               @viewer="openSelectedLayout"
-              @edit-macros="openMacroPlacementEditor()"
               @compare="compareSelectedLayout"
               @logs="navigate('logs', undefined, selectedNode.id)"
               @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
@@ -384,14 +385,16 @@ import { useFlowRunner } from '@/composables/useFlowRunner'
 import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
 import { nextForkTargets, useStepForkAction } from '@/composables/useStepForkAction'
 import { requestHomeRunArtifactReset } from '@/composables/homeRunArtifacts'
-import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { useI18n } from '@/i18n'
 import { readProjectTextFile } from '@/utils/projectFiles'
 import WorkspaceWorkbench from '@/components/workbench/WorkspaceWorkbench.vue'
 import DesignFilesManageDialog from '@/components/DesignFilesManageDialog.vue'
 import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFlowDashboard.vue'
 import { dashboardFlowSteps } from '@/components/workspace-dashboard/flowDashboardData'
-import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layoutThumbnail'
+import {
+  isMacroPlacementLayoutStep,
+  isUsableLayoutThumbnail,
+} from '@/components/workspace-dashboard/layoutThumbnail'
 import { workspaceResultFreshnessNotice } from '@/components/home/dashboardData'
 import { hasChipViewerEdits } from '@/components/step-config/useStagedStepConfigSave'
 import WorkspaceWorkbenchHeader from '@/components/workbench-v2/WorkspaceWorkbenchHeader.vue'
@@ -503,8 +506,8 @@ const { comparison, flowInsights, telemetry, recipeMetrics, specMetrics, gates }
   useWorkbenchOverview(overview)
 const { isRunning, runFlow, runAllFlow } = useFlowRunner()
 const viewer = useChipViewerBridge(workspacePath, undefined, {
-  onResumeFlow: () => {
-    void handleViewerResumeFlow()
+  onResumeFlow: (event) => {
+    void handleViewerResumeFlow(event.step)
   },
 })
 const selection = viewer.selection
@@ -712,13 +715,13 @@ watch(
         )
         return
       }
-      const opened = await openMacroPlacementEditor({ silent: true })
+      const opened = await openMacroLayout({ silent: true })
       if (workspacePath.value !== path || workspaceSession.value.sessionId !== sessionId)
         return
       macroAutoLaunchNotice.value = opened
         ? label(
-            'Chip Viewer opened in macro edit mode. Arrange macros and click Save & Resume Flow.',
-            '已自动打开 Chip Viewer 宏单元编辑模式。摆放完成后点击「Save & Resume Flow」即可继续流程。',
+            'Chip Viewer opened. Arrange macros and click Save & Resume Flow.',
+            '已自动打开 Chip Viewer。摆放完成后点击「Save & Resume Flow」即可继续流程。',
           )
         : label(
             'Could not auto-open Chip Viewer. Use the button below to launch or resume manually.',
@@ -1031,12 +1034,12 @@ function applyTiming() {
 function viewerError() {
   report(t('chipViewerLayoutUnavailable'))
 }
-function openMacroPlacementEditor(options?: { silent?: boolean }) {
+function openMacroLayout(options?: { silent?: boolean }) {
   const step =
     macroLayout.value?.step ??
     steps.value.find(({ id }) => stepToken(id) === 'prefloorplan')?.id ??
     StepEnum.PRE_FLOORPLAN
-  return openLayoutStep(step, 'edit', options)
+  return openLayoutStep(step, options)
 }
 function compareSelectedLayout(baselineStep: string) {
   const thumbnail = selectedNode.value?.thumbnail
@@ -1046,18 +1049,7 @@ function openSelectedLayout() {
   const step = selectedNode.value
   if (isUsableLayoutThumbnail(step?.thumbnail)) void openLayout(step.thumbnail)
   else if (isUsableLayoutThumbnail(step?.macroPlacementSource))
-    void openLayout(
-      step.macroPlacementSource,
-      journey.value.awaitingMacros ? 'edit' : 'view',
-    )
-}
-function requestLayout(thumbnail: HomeLayoutThumbnail) {
-  if (
-    journey.value.awaitingMacros &&
-    stepToken(thumbnail.step) === stepToken(macroLayout.value?.step ?? 'prefloorplan')
-  )
-    void openLayout(thumbnail, 'edit')
-  else void openLayout(thumbnail)
+    void openLayout(step.macroPlacementSource)
 }
 function waitForChipViewerEditRelease(timeoutMs = 5000): Promise<boolean> {
   if (!hasChipViewerEdits(viewer)) return Promise.resolve(true)
@@ -1078,7 +1070,7 @@ function waitForChipViewerEditRelease(timeoutMs = 5000): Promise<boolean> {
     )
   })
 }
-async function handleViewerResumeFlow() {
+async function handleViewerResumeFlow(step: string) {
   const targetPath = workspacePath.value
   const targetSessionId = workspaceSession.value.sessionId
   if (!targetPath) return
@@ -1088,7 +1080,8 @@ async function handleViewerResumeFlow() {
     workspaceSession.value.sessionId !== targetSessionId
   )
     return
-  recordParameterSave(['macro.placements'], 'manual')
+  if (isMacroPlacementLayoutStep(step))
+    recordParameterSave(['macro.placements'], 'manual')
   await Promise.allSettled([session.refresh(), readPreflight(), refresh()])
   if (
     !released ||
@@ -1190,7 +1183,7 @@ function fixIssue(issue: PreRunIssue) {
 }
 function fix(hint: FailureAction) {
   if (hint === 'resume') action('resume')
-  else if (hint === 'open_macros') void openMacroPlacementEditor()
+  else if (hint === 'open_macros') void openMacroLayout()
   else if (hint === 'open_logs')
     navigate('logs', undefined, diagnosis.value?.step ?? undefined)
   else {

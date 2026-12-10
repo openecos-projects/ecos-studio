@@ -282,13 +282,7 @@ async function executeRun(rerun: boolean, target = runTarget.value): Promise<voi
 }
 
 function canRunWithViewer(): boolean {
-  if (
-    !viewer.editOpen.value &&
-    !(viewer.open.value && viewer.mode.value === 'edit') &&
-    !viewer.dirty.value &&
-    !viewer.saving.value
-  )
-    return true
+  if (!viewer.dirty.value && !viewer.saving.value) return true
 
   showToast({
     severity: 'warn',

@@ -317,6 +317,7 @@ function registerHandlers(
       readWorkspaceConfiguration: vi.fn().mockResolvedValue({}),
       refreshConfig: vi.fn(),
       releaseWorkspace: vi.fn().mockResolvedValue({ ok: true }),
+      resetLayoutWireEdits: vi.fn(),
       retryFinalSnapshot: vi.fn(),
       resetFlow: vi.fn(),
       runFlow: vi.fn(),
@@ -3670,7 +3671,14 @@ describe('registerIpc', () => {
       step: 'Route',
       theme: 'light',
       compareStep: 'Place',
+      mode: 'edit',
     }
+    await expect(
+      invoke(desktopApiIpcChannels.chipViewerOpen, { ...open, mode: 'replay' }),
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      invoke(desktopApiIpcChannels.chipViewerOpen, { ...open, editDomain: 'unknown' }),
+    ).resolves.toMatchObject({ ok: false })
     await invoke(desktopApiIpcChannels.chipViewerOpen, open)
     expect(api.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(open))
   })
@@ -3974,6 +3982,61 @@ describe('registerIpc', () => {
       step: 'route',
       id: 'layout',
     })
+  })
+
+  it('scopes layout edit history and reset to the owner and publishes the resulting revision', async () => {
+    const { handlers, services } = registerHandlers()
+    const sender = Object.assign(new EventEmitter(), {
+      id: 14,
+      isDestroyed: () => false,
+      send: vi.fn(),
+    })
+    const event = { sender }
+    const scope = { workspaceHandle: 'handle-1', step: 'routing' }
+    const mutation = { ...scope, commandId: 'reset-1', expectedWorkspaceRevision: 4 }
+    services.eccRuntimeService.openWorkspace.mockResolvedValue({
+      directory: '/work/demo',
+      workspaceHandle: 'handle-1',
+    })
+    await openBackendWorkspace(handlers, event, { directory: '/work/demo' })
+    const read = handlers.get(desktopApiIpcChannels.workspaceReadLayoutEditSummary)!
+    const reset = handlers.get(desktopApiIpcChannels.workspaceResetLayoutEdits)!
+    await expect(read({ sender: { id: 17 } }, scope)).resolves.toMatchObject({
+      ok: false,
+    })
+    await expect(read(event, { ...scope, step: '../routing' })).resolves.toMatchObject({
+      ok: false,
+    })
+    await expect(reset({ sender: { id: 17 } }, mutation)).resolves.toMatchObject({
+      ok: false,
+    })
+    expect(services.eccRuntimeService.resetLayoutWireEdits).not.toHaveBeenCalled()
+    services.workspaceService.readOptionalProjectTextFile
+      .mockResolvedValueOnce('{"ops":[{},{}]}')
+      .mockResolvedValueOnce('ecc edit')
+    await expect(read(event, scope)).resolves.toEqual({ count: 2, tcl: 'ecc edit' })
+    expect(services.workspaceService.readOptionalProjectTextFile).toHaveBeenCalledWith(
+      '/work/demo/config/edit_routing.json',
+    )
+    services.eccRuntimeService.resetLayoutWireEdits.mockResolvedValue({
+      workspace_revision: 5,
+      geometry_manifest_path: 'manifest',
+    })
+    await expect(reset(event, mutation)).resolves.toMatchObject({ ok: false })
+    services.getAuthorizedWorkspaceRoot.mockReturnValue('/work/demo')
+    services.chipViewerService.isLayoutEditActive.mockReturnValueOnce(true)
+    await expect(reset(event, mutation)).resolves.toMatchObject({ ok: false })
+    expect(services.eccRuntimeService.resetLayoutWireEdits).not.toHaveBeenCalled()
+    await expect(reset(event, mutation)).resolves.toMatchObject({ workspace_revision: 5 })
+    expect(sender.send).toHaveBeenCalledWith(
+      desktopApiEventChannels.designRuntimeEvent,
+      expect.objectContaining({
+        event: expect.objectContaining({
+          type: 'workspace.committed',
+          workspaceRevision: 5,
+        }),
+      }),
+    )
   })
 
   it('reads Backend Step Options from the owned ECC Workspace Session', async () => {

@@ -213,7 +213,7 @@ describe('workspace flow diagram', () => {
 
     const macroCard = wrapper.get('[data-step="macroPlacement"]')
     const layoutButton = macroCard.get('button.step-layout')
-    expect(layoutButton.text()).toContain('Place macros')
+    expect(layoutButton.text()).toContain('Open Chip Viewer')
 
     await layoutButton.trigger('click')
     expect(wrapper.emitted('layout')).toEqual([[source]])

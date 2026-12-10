@@ -7,8 +7,8 @@ import type {
   EccFlowRunResult,
   EccFlowRunStepRequest,
   EccFlowRunStepResult,
-  EccLayoutEditApplyRequest,
-  EccLayoutEditApplyResult,
+  EccMacroLayoutEditApplyRequest,
+  EccMacroLayoutEditApplyResult,
   EccLayoutEditBeginRequest,
   EccLayoutEditBeginResult,
   EccLayoutEditDiscardRequest,
@@ -483,7 +483,9 @@ export class EccRpcRuntimeService {
     return this.runtimeForHandle(request.workspaceHandle).layoutEditBegin(request)
   }
 
-  layoutEditApply(request: EccLayoutEditApplyRequest): Promise<EccLayoutEditApplyResult> {
+  layoutEditApply(
+    request: EccMacroLayoutEditApplyRequest,
+  ): Promise<EccMacroLayoutEditApplyResult> {
     return this.runtimeForHandle(request.workspaceHandle).layoutEditApply(request)
   }
 

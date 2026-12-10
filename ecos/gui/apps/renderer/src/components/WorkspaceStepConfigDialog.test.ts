@@ -97,14 +97,14 @@ vi.mock('@/composables/useFlowRunner', () => ({
 vi.mock('@/composables/useChipViewerBridge', () => ({
   useChipViewerBridge: () => ({
     whenHydrated: async () => {},
-    editOpen: {
+    dirty: {
       get value() {
         return testState.viewerBusy
       },
     },
-    open: ref(false),
-    mode: ref(undefined),
-    dirty: ref(false),
+    open: ref(true),
+    mode: ref('edit'),
+    editOpen: ref(true),
     saving: ref(false),
   }),
 }))

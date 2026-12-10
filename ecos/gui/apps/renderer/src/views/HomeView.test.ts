@@ -808,7 +808,7 @@ it('auto-opens Chip Viewer once on running -> awaiting_manual_macros and not on 
     first.wrapper.unmount()
   }
 
-  // Active run -> pause transition opens Chip Viewer in edit mode exactly once.
+  // Active run -> pause transition opens Chip Viewer exactly once.
   running.value = true
   const second = await render('?tab=flow')
   try {
@@ -820,10 +820,10 @@ it('auto-opens Chip Viewer once on running -> awaiting_manual_macros and not on 
     expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
       projectPath: workspacePath,
       step: 'preFloorplan',
-      mode: 'edit',
+      mode: 'view',
     })
     expect(second.wrapper.getComponent(WorkspaceStatusBanners).text()).toContain(
-      'Chip Viewer opened in macro edit mode',
+      'Chip Viewer opened',
     )
   } finally {
     second.wrapper.unmount()
@@ -909,66 +909,69 @@ it('keeps the guided banner actionable when auto-opening Chip Viewer fails', asy
   }
 })
 
-it('waits for edit release and resumes flow when Chip Viewer emits resume_flow', async () => {
-  vi.stubGlobal('ecosDesktop', desktop)
-  resolution.value = { projectRoot }
-  vi.mocked(studioMetaApi.update).mockResolvedValue(createEmptyStudioMeta())
-  const { wrapper } = await render('?tab=flow')
-  try {
-    viewerStateListener?.({
-      workspacePath,
-      step: 'preFloorplan',
-      mode: 'edit',
-      theme: 'dark',
-      open: true,
-      editOpen: true,
-      saving: false,
-      busy: false,
-      dirty: false,
-      snapshotUpdating: false,
-      compareActive: false,
-      snapshotEpoch: 1,
-    })
-    await flushPromises()
-    viewerResumeFlowListener?.({ workspacePath, step: 'preFloorplan' })
-    await flushPromises()
-    // Still waiting for edit session to close before starting --resume.
-    expect(runAllFlow).not.toHaveBeenCalled()
-    refresh.mockImplementationOnce(async () => {
-      overview.value = {
-        identity: { workspaceName: 'Demo' },
-        ...overview.value,
-        revision: {
-          status: 'ready',
-          issues: [],
-          data: { workspaceId: workspaceHandle, workspaceRevision: 8 },
-        },
-      }
-    })
+it.each(['macro_placement', 'post_floorplan', 'routing', 'filler'])(
+  'resumes downstream flow for %s once the viewer saves',
+  async (step) => {
+    vi.stubGlobal('ecosDesktop', desktop)
+    resolution.value = { projectRoot }
+    vi.mocked(studioMetaApi.update).mockResolvedValue(createEmptyStudioMeta())
+    const { wrapper } = await render('?tab=flow')
+    try {
+      viewerStateListener?.({
+        workspacePath,
+        step,
+        mode: 'edit',
+        theme: 'dark',
+        open: true,
+        editOpen: true,
+        saving: false,
+        busy: false,
+        dirty: true,
+        snapshotUpdating: false,
+        compareActive: false,
+        snapshotEpoch: 1,
+      })
+      await flushPromises()
+      viewerResumeFlowListener?.({ workspacePath, step })
+      await flushPromises()
+      // Still waiting for the save before starting --resume.
+      expect(runAllFlow).not.toHaveBeenCalled()
+      refresh.mockImplementationOnce(async () => {
+        overview.value = {
+          identity: { workspaceName: 'Demo' },
+          ...overview.value,
+          revision: {
+            status: 'ready',
+            issues: [],
+            data: { workspaceId: workspaceHandle, workspaceRevision: 8 },
+          },
+        }
+      })
 
-    viewerStateListener?.({
-      workspacePath,
-      step: 'preFloorplan',
-      mode: 'edit',
-      theme: 'dark',
-      open: false,
-      editOpen: false,
-      saving: false,
-      busy: false,
-      dirty: false,
-      snapshotUpdating: false,
-      compareActive: false,
-      snapshotEpoch: 1,
-    })
-    await flushPromises()
-    expect(refresh).toHaveBeenCalled()
-    expect(runAllFlow).toHaveBeenCalledExactlyOnceWith({ resume: true })
-    expect(workspaceSession.value.workspaceRevision).toBe(8)
-    expect(shellCreateSession).not.toHaveBeenCalled()
-  } finally {
-    wrapper.unmount()
-  }
-})
+      viewerStateListener?.({
+        workspacePath,
+        step,
+        mode: 'edit',
+        theme: 'dark',
+        open: true,
+        editOpen: true,
+        saving: false,
+        busy: false,
+        dirty: false,
+        snapshotUpdating: false,
+        compareActive: false,
+        snapshotEpoch: 1,
+      })
+      await flushPromises()
+      expect(refresh).toHaveBeenCalled()
+      expect(runAllFlow).toHaveBeenCalledExactlyOnceWith({ resume: true })
+      expect(workspaceSession.value.workspaceRevision).toBe(8)
+      expect(shellCreateSession).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)
 
 it('detects nested params.toml macro.manual_placement and ECC Incomplete macro_placement gate, showing banner and auto-opening Chip Viewer', async () => {
   vi.stubGlobal('ecosDesktop', desktop)
@@ -1028,7 +1031,7 @@ it('detects nested params.toml macro.manual_placement and ECC Incomplete macro_p
     expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
       projectPath: workspacePath,
       step: 'preFloorplan',
-      mode: 'edit',
+      mode: 'view',
     })
   } finally {
     wrapper.unmount()

@@ -58,12 +58,41 @@ export class EccCliCommandError extends Error {
     // ECC writes structured command failures to stdout. Prefer that over
     // loader noise on stderr (for example the conda libtinfo version warning)
     // so callers surface the actual failure instead of only the warning.
+    const jsonError = jsonCommandError(stdoutText)
     const message =
+      jsonError?.message ||
       (eccErrorCode(stdoutText) ? stdoutText : stderrText || stdoutText) ||
       `ECC CLI exited with status ${exitCode}`
     super(message)
     this.name = 'EccCliCommandError'
-    this.code = eccErrorCode(message)
+    this.code = jsonError?.code ?? eccErrorCode(message)
+  }
+}
+
+function jsonCommandError(stdout: string): { code: string; message: string } | undefined {
+  if (!stdout.startsWith('[') && !stdout.startsWith('{')) return
+  try {
+    const parsed: unknown = JSON.parse(stdout)
+    const record: unknown = Array.isArray(parsed)
+      ? parsed.find((r) => r?.kind === 'error')
+      : parsed
+    if (
+      record &&
+      typeof record === 'object' &&
+      'kind' in record &&
+      record.kind === 'error' &&
+      'error' in record &&
+      typeof record.error === 'string'
+    ) {
+      const reason =
+        'reason' in record && typeof record.reason === 'string' ? record.reason : ''
+      return {
+        code: record.error,
+        message: reason ? record.error + ': ' + reason : record.error,
+      }
+    }
+  } catch {
+    // A truncated JSON record still has a useful raw stderr/stdout fallback.
   }
 }
 

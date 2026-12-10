@@ -1,3 +1,11 @@
+import { resolveChipViewerEditDomain } from './chipViewer/chipViewerEditDomain'
+import {
+  handleWireControl,
+  parseNativeSessionControlCommand,
+  type NativeSessionControlCommand,
+  type WireEditRuntime,
+} from './chipViewer/chipViewerWireEdits'
+import { eccFlowStepKey } from '@ecos-studio/shared'
 import type { ViewerEditHandler } from './chipViewer/chipViewerProcessRegistry'
 import {
   execFile as execFileCallback,
@@ -25,8 +33,8 @@ import {
   type ChipViewerTheme,
   type ChipViewerOpenResult,
   type ChipViewerOpenStatus,
-  type EccLayoutEditApplyRequest,
-  type EccLayoutEditApplyResult,
+  type EccMacroLayoutEditApplyRequest,
+  type EccMacroLayoutEditApplyResult,
   type EccLayoutEditBeginRequest,
   type EccLayoutEditBeginResult,
   type EccLayoutEditDiscardRequest,
@@ -40,7 +48,6 @@ import {
 } from '@ecos-studio/shared'
 import {
   buildMacroStagingManifest,
-  isMacroPlacementStep,
   readDefComponents,
   type DefComponents,
   type MacroStagingManifest,
@@ -124,7 +131,7 @@ interface LayoutImageRuntime {
   env: NodeJS.ProcessEnv
 }
 
-interface LayoutEditRuntime {
+interface LayoutEditRuntime extends WireEditRuntime {
   importMacroPlacements?(request: {
     commandId: string
     expectedWorkspaceRevision: number
@@ -135,7 +142,9 @@ interface LayoutEditRuntime {
   workspaceSession?(
     workspaceHandle: string,
   ): EccWorkspaceOpenResult | Promise<EccWorkspaceOpenResult>
-  layoutEditApply?(request: EccLayoutEditApplyRequest): Promise<EccLayoutEditApplyResult>
+  layoutEditApply?(
+    request: EccMacroLayoutEditApplyRequest,
+  ): Promise<EccMacroLayoutEditApplyResult>
   layoutEditBegin?(request: EccLayoutEditBeginRequest): Promise<EccLayoutEditBeginResult>
   layoutEditDiscard?(
     request: EccLayoutEditDiscardRequest,
@@ -158,6 +167,7 @@ interface LocalMacroPlacement {
 
 interface LayoutEditContext {
   bridgeId: string
+  editCommandDirectory?: string
   dirty: boolean
   editSessionId: string
   geometryManifestPath: string
@@ -198,11 +208,6 @@ interface NativeGeometryEditCommand {
     ly: number
   }
   shape_id: number
-}
-
-interface NativeSessionControlCommand {
-  action: 'discard' | 'save'
-  command_id: number
 }
 
 export interface ChipViewerServiceOptions {
@@ -416,22 +421,6 @@ function parseNativeGeometryEditCommand(raw: string): NativeGeometryEditCommand 
       ly: requireInteger(parsed.requested_bbox.ly, 'requested_bbox.ly'),
     },
     shape_id: requireInteger(parsed.shape_id, 'shape_id'),
-  }
-}
-
-function parseNativeSessionControlCommand(raw: string): NativeSessionControlCommand {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new Error('native session control command is not valid JSON')
-  }
-  if (!isRecord(parsed) || (parsed.action !== 'save' && parsed.action !== 'discard')) {
-    throw new Error('native session control command has an invalid action')
-  }
-  return {
-    action: parsed.action,
-    command_id: requireInteger(parsed.command_id, 'command_id'),
   }
 }
 
@@ -662,10 +651,21 @@ export class ChipViewerService {
     this.onWorkspaceRevisionChanged = options.onWorkspaceRevisionChanged
     this.nativeViewers = new ChipViewerSessions({
       createServer: options.createViewerIpcServer,
+      isEditActive: (path) => this.isLayoutEditActive(path),
       isSaving: (path) => this.savingProjectPaths.has(path),
       onState: (event) => this.onStateChanged?.(event),
       onSelection: (event) => this.onSelectionChanged?.(event),
       onResumeFlow: (event) => this.onResumeFlow?.(event),
+      onSnapshotReloaded: async (_workspacePath, _step, editCommandDirectory) => {
+        if (!editCommandDirectory) return
+        const context = this.layoutEditContexts.get(editCommandDirectory)
+        if (!context || context.dirty) return
+        const session = await this.layoutEditRuntime?.workspaceSession?.(
+          context.workspaceHandle,
+        )
+        if (typeof session?.workspaceRevision === 'number')
+          context.workspaceRevision = session.workspaceRevision
+      },
       sameManifest: (first, second) => this.snapshotResolver.sameManifest(first, second),
       resolveSnapshot: async (path, step, fixedScope) => {
         const inputs = await this.snapshotResolver.resolveSaved(
@@ -700,7 +700,10 @@ export class ChipViewerService {
   async open(request: ChipViewerOpenRequest): Promise<ChipViewerOpenResult> {
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
     const projectPath = resolve(request.projectPath)
-    const mode = normalizeChipViewerMode(request.mode)
+    const requestedMode = normalizeChipViewerMode(request.mode)
+    const editDomain = resolveChipViewerEditDomain(request.step, requestedMode)
+    const mode =
+      requestedMode === 'replay' ? 'replay' : editDomain === 'none' ? 'view' : 'edit'
     const step = mode === 'replay' ? 'replay' : request.step
     const key = this.viewerKey(projectPath, step)
     const opening = this.openingViewers.get(key)
@@ -729,7 +732,7 @@ export class ChipViewerService {
       mode === 'replay'
         ? this.openOnce(step, projectPath, mode, request)
         : this.nativeViewers.run(projectPath, () =>
-            this.nativeViewers.open({ ...request, projectPath }, mode),
+            this.nativeViewers.open({ ...request, projectPath, editDomain }, mode),
           )
     this.openingViewers.set(key, { mode, request, promise })
     void promise.then(
@@ -804,19 +807,12 @@ export class ChipViewerService {
         spawned: true,
       }
     }
-    if (mode === 'edit' && this.nativeViewers.isRunning(projectPath)) {
-      throw new Error(
-        'Wait for the workspace run to finish before opening Chip Viewer in edit mode.',
-      )
-    }
     const defView = isDefViewStep(step)
-    if (defView && mode === 'edit') {
-      throw new Error('DEF View is read-only and cannot be opened in edit mode.')
-    }
+    const editDomain = mode === 'view' ? 'none' : resolveChipViewerEditDomain(step, mode)
     const snapshotInputs = await this.snapshotResolver.resolveSaved(
       projectPath,
       step,
-      mode,
+      'view',
       fixedScope,
     )
     if (
@@ -839,12 +835,13 @@ export class ChipViewerService {
     let macroStagingWarning: string | undefined
     let viewerSnapshotInputs = snapshotInputs
     if (mode === 'edit') {
-      const eccPath = this.resolveBinary('ecc', env, repoRoot)
       layoutEdit = await this.beginLayoutEdit(
         projectPath,
         step,
         snapshotInputs.manifestPath,
       )
+      // Only the legacy placement RPC invokes layout-image directly.
+      const eccPath = layoutEdit.legacyRpc ? this.resolveBinary('ecc', env, repoRoot) : ''
       viewerManifestPath = layoutEdit.geometryManifestPath
       viewerSnapshotInputs = {
         ...snapshotInputs,
@@ -881,11 +878,12 @@ export class ChipViewerService {
       await this.ensureDirectory(viewerSnapshotInputs.editResultDirectory)
       editCommandDirectory = viewerSnapshotInputs.editCommandDirectory
       editResultDirectory = viewerSnapshotInputs.editResultDirectory
-      if (isMacroPlacementStep(step)) {
+      if (editDomain === 'macro') {
         const staging = await this.prepareMacroStaging(viewerSnapshotInputs, layoutEdit)
         if ('path' in staging) macroStagingPath = staging.path
         else macroStagingWarning = staging.warning
       }
+      layoutEdit.editCommandDirectory = editCommandDirectory
       this.startEditCommandBridge({ eccPath, env }, viewerSnapshotInputs, layoutEdit)
       handleEdit = this.editIpcHandler({ eccPath, env }, viewerSnapshotInputs, layoutEdit)
     }
@@ -910,7 +908,11 @@ export class ChipViewerService {
       viewerArgs.push('--lvs-data', snapshotInputs.lvsDataPath)
     }
     if (mode === 'edit') {
+      if (this.nativeViewers.isRunning(projectPath))
+        viewerArgs.push('--readonly-while-running')
       viewerArgs.push(
+        '--edit-domain',
+        editDomain,
         '--edit-command-dir',
         viewerSnapshotInputs.editCommandDirectory,
         '--edit-result-dir',
@@ -928,7 +930,7 @@ export class ChipViewerService {
       editCommandDirectory,
       editResultDirectory,
       geometryManifestPath: viewerManifestPath,
-      ...(mode === 'edit' && isMacroPlacementStep(step)
+      ...(mode === 'edit' && editDomain === 'macro'
         ? {
             macroStaging: macroStagingPath
               ? { enabled: true }
@@ -946,7 +948,7 @@ export class ChipViewerService {
     let ipc: Awaited<ReturnType<ChipViewerSessions['processes']['start']>> | undefined
     try {
       ipc = await this.nativeViewers.processes.start(
-        { ...request, projectPath, step },
+        { ...request, projectPath, step, editDomain },
         mode,
         result,
         snapshotPaths(snapshotInputs),
@@ -1104,9 +1106,10 @@ export class ChipViewerService {
   isLayoutEditActive(workspacePath: string): boolean {
     const root = resolve(workspacePath)
     return (
-      this.nativeViewers.processes.hasEditProcess(root) ||
-      [...this.openingViewers].some(
-        ([key, entry]) => entry.mode === 'edit' && key.startsWith(`${root}\u0000`),
+      this.savingProjectPaths.has(root) ||
+      this.nativeViewers.processes.hasDirtyProcess(root) ||
+      [...this.layoutEditContexts.values()].some(
+        (context) => context.projectPath === root && context.dirty,
       )
     )
   }
@@ -1288,7 +1291,7 @@ export class ChipViewerService {
       directory: projectPath,
     })
     const legacyBegin = this.layoutEditRuntime.layoutEditBegin
-    if (legacyBegin) {
+    if (legacyBegin && resolveChipViewerEditDomain(step) === 'macro') {
       const editSession = await legacyBegin({
         step,
         workspaceHandle: workspace.workspaceHandle,
@@ -1320,9 +1323,6 @@ export class ChipViewerService {
     }
     if (!Number.isInteger(workspace.workspaceRevision)) {
       throw new Error('ECC Workspace did not return a revision')
-    }
-    if (!isMacroPlacementStep(step)) {
-      throw new Error('CLI-backed layout editing is available for macro placement only')
     }
     const bridgeId = this.bridgeIdFactory(this.nextEditBridgeId++)
     return {
@@ -1502,7 +1502,11 @@ export class ChipViewerService {
     const watcher = this.watchDirectory(
       snapshotInputs.editCommandDirectory,
       (fileName) => {
-        void this.handleEditCommandFile(runtime, snapshotInputs, fileName)
+        void this.handleEditCommandFile(runtime, snapshotInputs, fileName).catch(
+          (error) => {
+            console.warn('Chip Viewer edit file could not be processed', error)
+          },
+        )
       },
     )
     this.editBridgeWatchers.set(snapshotInputs.editCommandDirectory, watcher)
@@ -1554,7 +1558,8 @@ export class ChipViewerService {
 
     const commandPath = join(snapshotInputs.editCommandDirectory, fileName)
     const editMatch = /^command-([0-9]+)\.json$/.exec(fileName)
-    const controlMatch = /^control-(save|discard)-([0-9]+)\.json$/.exec(fileName)
+    const controlMatch =
+      /^control-(save|verify|discard)-([A-Za-z0-9_-]{1,128})\.json$/.exec(fileName)
     if (!editMatch && !controlMatch) {
       return
     }
@@ -1584,16 +1589,15 @@ export class ChipViewerService {
         // The socket may have closed after Studio started a long save. Acknowledge
         // the fallback request so the viewer keeps waiting for its original result.
         if (controlMatch && progressPath) {
-          const action = controlMatch[1] === 'save' ? 'save' : 'discard'
-          await this.writeSessionActionProgress(
-            progressPath,
-            { action, command_id: Number(controlMatch[2]) },
-            {
-              phase: action === 'save' ? 'saving' : 'discarding',
-              percent: 0,
-              message: 'Waiting for the original edit request to finish',
-            },
+          const original = parseNativeSessionControlCommand(
+            await this.readTextFile(commandPath),
           )
+          const action = original.action
+          await this.writeSessionActionProgress(progressPath, original, {
+            phase: action === 'save' ? 'saving' : 'discarding',
+            percent: 0,
+            message: 'Waiting for the original edit request to finish',
+          })
         }
         result = await replay
       } else {
@@ -1605,7 +1609,7 @@ export class ChipViewerService {
               raw,
               progressPath,
               layoutEdit,
-              controlMatch?.[1] === 'save' ? 'save' : 'discard',
+              controlMatch![1] as NativeSessionControlCommand['action'],
               snapshotInputs,
             )
       }
@@ -1639,6 +1643,20 @@ export class ChipViewerService {
     layoutEdit: LayoutEditContext,
   ): Promise<Record<string, unknown>> {
     try {
+      if (
+        layoutEdit.editCommandDirectory &&
+        !this.nativeViewers.processes.isEditSnapshotCurrent(
+          layoutEdit.projectPath,
+          layoutEdit.step,
+          layoutEdit.editCommandDirectory,
+        )
+      )
+        throw new Error('Open this step in Chip Viewer before editing its snapshot.')
+      if (
+        this.nativeViewers.isRunning(layoutEdit.projectPath) ||
+        resolveChipViewerEditDomain(layoutEdit.step) !== 'macro'
+      )
+        throw new Error('Macro editing is unavailable for this snapshot.')
       const command = parseNativeGeometryEditCommand(raw)
       if (command.op !== 'move_shape') {
         throw new Error('only instance move is supported by the layout edit session')
@@ -1830,6 +1848,93 @@ export class ChipViewerService {
         throw new Error('ECC layout edit runtime is not configured')
       }
 
+      if (
+        command.action !== 'discard' &&
+        this.nativeViewers.isRunning(layoutEdit.projectPath)
+      ) {
+        throw new Error(
+          'Flow running. Layout edits are read-only until the run finishes.',
+        )
+      }
+      if (command.edit_kind === 'wire') {
+        const target =
+          layoutEdit.editCommandDirectory &&
+          this.nativeViewers.processes.currentEditTarget(
+            layoutEdit.projectPath,
+            layoutEdit.editCommandDirectory,
+          )
+        if (!target)
+          throw new Error('The viewer snapshot changed. Reopen the step before editing.')
+        const context = {
+          ...layoutEdit,
+          step: target.step,
+          geometryManifestPath: target.manifest,
+        }
+        if (
+          eccFlowStepKey(context.step) !== eccFlowStepKey(layoutEdit.step) ||
+          target.manifest !== layoutEdit.geometryManifestPath
+        ) {
+          const saved = await this.snapshotResolver.resolveSaved(
+            layoutEdit.projectPath,
+            context.step,
+            'view',
+            true,
+          )
+          if (
+            !(await this.snapshotResolver.sameManifest(
+              saved.manifestPath,
+              target.manifest,
+            ))
+          )
+            throw new Error('The displayed geometry does not match this workspace step.')
+        }
+        if (progressPath)
+          await this.writeSessionActionProgress(progressPath, command, {
+            message: 'Processing wire edits',
+            percent: 10,
+            phase:
+              command.action === 'save'
+                ? 'saving'
+                : command.action === 'verify'
+                  ? 'verifying_artifacts'
+                  : 'discarding',
+          })
+        const result = await handleWireControl(
+          command,
+          context,
+          this.layoutEditRuntime,
+          () => {
+            layoutEdit.workspaceRevision = context.workspaceRevision
+            this.notifyWorkspaceRevisionChanged(layoutEdit)
+          },
+        )
+        if (
+          result.accepted &&
+          result.dirty === false &&
+          layoutEdit.editCommandDirectory
+        ) {
+          this.nativeViewers.processes.clearWireDirty(
+            layoutEdit.projectPath,
+            layoutEdit.editCommandDirectory,
+          )
+        }
+        return result
+      }
+      if (
+        layoutEdit.editCommandDirectory &&
+        !this.nativeViewers.processes.isEditSnapshotCurrent(
+          layoutEdit.projectPath,
+          layoutEdit.step,
+          layoutEdit.editCommandDirectory,
+        )
+      )
+        throw new Error('Open this step in Chip Viewer before editing its snapshot.')
+      if (
+        resolveChipViewerEditDomain(layoutEdit.step) !== 'macro' ||
+        command.action === 'verify'
+      ) {
+        throw new Error('This session cannot process a macro edit request.')
+      }
       let geometryManifestPath = layoutEdit.geometryManifestPath
       let message: string
       if (command.action === 'save') {
@@ -1966,6 +2071,7 @@ export class ChipViewerService {
         })
       }
 
+      layoutEdit.dirty = false
       return {
         accepted: true,
         action: command.action,
@@ -2098,7 +2204,7 @@ export class ChipViewerService {
     action: NativeSessionControlCommand['action'],
     error: unknown,
   ): Record<string, unknown> {
-    let commandId = 0
+    let commandId: number | string = 0
     try {
       commandId = parseNativeSessionControlCommand(raw).command_id
     } catch {

@@ -31,7 +31,7 @@ const { w } = useWorkbenchI18n()
         class="wb-button"
         @click="emit('layout')"
       >
-        {{ w('editMacros') }}
+        {{ w('viewer') }}
       </button>
       <button
         v-else-if="journey.state === 'failed' || journey.state === 'running'"

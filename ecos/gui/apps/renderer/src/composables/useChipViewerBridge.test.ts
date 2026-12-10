@@ -115,6 +115,19 @@ describe('useChipViewerBridge', () => {
     expect(disposeSelection).toHaveBeenCalledTimes(2)
   })
 
+  it('protects a dirty layout when another open editor publishes a clean state', async () => {
+    const { bridge, wrapper } = mountBridge()
+    await flushPromises()
+    const publish = api.onStateChanged.mock.calls[0][0]
+    publish({ ...state, mode: 'edit', step: 'routing', dirty: false })
+    publish({ ...state, mode: 'edit', step: 'filler', dirty: true })
+    publish({ ...state, mode: 'edit', step: 'routing', dirty: false })
+    expect(bridge.dirty.value).toBe(true)
+    publish({ ...state, mode: 'edit', step: 'filler', dirty: false })
+    expect(bridge.dirty.value).toBe(false)
+    wrapper.unmount()
+  })
+
   it('keeps view selections separate from an open editor on another step', async () => {
     const { bridge, wrapper } = mountBridge('place')
     await flushPromises()

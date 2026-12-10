@@ -174,6 +174,8 @@ const desktopBridge = {
     saveFile: async () => null,
   },
   workspace: {
+    readLayoutEditSummary: async () => null,
+    resetLayoutEdits: async () => ({ workspace_revision: 1, geometry_manifest_path: '' }),
     openOrFocus: async () => ({ action: 'proceed' as const }),
     bindWindow: async (path: string) => path,
     unbindWindow: async () => undefined,

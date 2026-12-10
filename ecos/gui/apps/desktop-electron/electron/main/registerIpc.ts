@@ -1,3 +1,4 @@
+import { assertLayoutWireStep } from '../services/eccCli/layoutEdits'
 import {
   registerChipViewerCommands,
   type ChipViewerCommands,
@@ -40,6 +41,8 @@ import {
   type DesignRuntimeWorkspaceStepOutputsRequest,
   type DesignTool,
   type DesktopDirectoryDialogOptions,
+  type EccLayoutEditResetRequest,
+  type EccLayoutEditResetResult,
   type EccFlowRunRequest,
   type EccFlowRunStepRequest,
   type EccBackgroundOperationProjection,
@@ -221,6 +224,7 @@ const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.projectManifestMutate,
   desktopApiIpcChannels.workspaceExecuteFlowAgentRerun,
   desktopApiIpcChannels.workspaceWriteProjectTextFile,
+  desktopApiIpcChannels.workspaceResetLayoutEdits,
   desktopApiIpcChannels.workspaceImportMacroLocationFile,
   desktopApiIpcChannels.workspaceDiscardFailedWorkspaceCreate,
   desktopApiIpcChannels.workspaceDeleteEngineeringSnapshot,
@@ -613,6 +617,9 @@ export interface DesktopBridgeServices {
     releaseWorkspace(
       request: EccWorkspaceHandleRequest,
     ): Promise<{ ok: boolean; retained?: boolean }>
+    resetLayoutWireEdits(
+      request: EccLayoutEditResetRequest,
+    ): Promise<EccLayoutEditResetResult>
     retryFinalSnapshot(request: EccWorkspaceHandleRequest): Promise<boolean>
     resetFlow(request: EccWorkspaceHandleRequest): Promise<unknown>
     runFlow(request: EccFlowRunRequest): Promise<unknown>
@@ -1595,17 +1602,20 @@ export function registerIpc(
   // synthetic workspace.committed event so the window refreshes the revision
   // it sends with the next step run (ECC rejects stale expected revisions
   // with revision_conflict) and invalidates its workspace caches.
-  services.chipViewerService.onWorkspaceRevisionChanged = (notification) => {
+  const publishLayoutRevision = (
+    notification: ChipViewerWorkspaceRevisionNotification,
+    action: 'save' | 'reset' = 'save',
+  ) => {
     deliverRuntimeEvent('backend', {
       type: 'runtime.protocol',
       workspaceHandle: notification.workspaceHandle,
       workspaceDirectory: notification.projectPath,
       event: {
         type: 'workspace.committed',
-        eventId: `layout-edit-save:${notification.workspaceHandle}:${notification.workspaceRevision}:${randomUUID()}`,
-        operationId: `layout-edit-save:${notification.workspaceHandle}`,
+        eventId: `layout-edit-${action}:${notification.workspaceHandle}:${notification.workspaceRevision}:${randomUUID()}`,
+        operationId: `layout-edit-${action}:${notification.workspaceHandle}`,
         origin: 'gui',
-        payload: { source: 'layout.edit.save' },
+        payload: { source: `layout.edit.${action}` },
         sequence: 0,
         timestamp: Date.now(),
         workspaceId: notification.workspaceHandle,
@@ -1613,6 +1623,8 @@ export function registerIpc(
       },
     })
   }
+
+  services.chipViewerService.onWorkspaceRevisionChanged = publishLayoutRevision
 
   services.agentRuntimeService?.onEvent((payload) => {
     if (!payload.providerId || !payload.sessionId) return
@@ -3394,6 +3406,66 @@ export function registerIpc(
       : await services.eccRuntimeService.workspaceInfo(
           runtimeRequest as unknown as EccWorkspaceInfoRequest,
         )
+  })
+
+  function ownedEditScope(event: IpcMainInvokeEvent, request: unknown) {
+    if (!isRecord(request) || typeof request.workspaceHandle !== 'string')
+      throw new Error('Invalid layout edit request.')
+    assertLayoutWireStep(request.step)
+    const sub = workspaceHandleSubscriptions.get(request.workspaceHandle)
+    const directory = sub?.directories.values().next().value
+    if (!sub || sub.sender !== event.sender || sub.designTool !== 'backend' || !directory)
+      throw new Error('Layout edits require an owned backend Workspace Session.')
+    return { workspaceHandle: request.workspaceHandle, step: request.step, directory }
+  }
+
+  handle(desktopApiIpcChannels.workspaceReadLayoutEditSummary, async (event, request) => {
+    const { directory, step } = ownedEditScope(event, request)
+    const base = join(directory, 'config', `edit_${step}`)
+    const json = await services.workspaceService.readOptionalProjectTextFile(
+      base + '.json',
+    )
+    if (json === null) return null
+    const patch: unknown = JSON.parse(json)
+    if (!isRecord(patch) || !Array.isArray(patch.ops))
+      throw new Error('Invalid saved layout edit history.')
+    const tcl = await services.workspaceService.readOptionalProjectTextFile(base + '.tcl')
+    return { count: patch.ops.length, tcl: tcl ?? '' }
+  })
+
+  handle(desktopApiIpcChannels.workspaceResetLayoutEdits, async (event, request) => {
+    const { directory, workspaceHandle, step } = ownedEditScope(event, request)
+    if (directory !== services.getAuthorizedWorkspaceRoot(event.sender.id))
+      throw new Error('Layout reset requires the active workspace.')
+    if (
+      !isRecord(request) ||
+      typeof request.commandId !== 'string' ||
+      !request.commandId.trim() ||
+      typeof request.expectedWorkspaceRevision !== 'number' ||
+      !Number.isSafeInteger(request.expectedWorkspaceRevision) ||
+      request.expectedWorkspaceRevision < 0
+    )
+      throw new Error('Invalid layout reset request.')
+    const mutation = {
+      workspaceHandle,
+      step,
+      commandId: request.commandId,
+      expectedWorkspaceRevision: request.expectedWorkspaceRevision,
+    }
+    const result = await executeChipViewerProtectedRun(
+      services.chipViewerService,
+      { workspaceHandle, workspacePath: directory, step },
+      () => services.eccRuntimeService.resetLayoutWireEdits(mutation),
+    )
+    publishLayoutRevision(
+      {
+        workspaceHandle,
+        projectPath: directory,
+        workspaceRevision: result.workspace_revision,
+      },
+      'reset',
+    )
+    return result
   })
 
   handle(
