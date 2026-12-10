@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 
 import pytest
 
@@ -171,15 +172,17 @@ def test_robustness_prefers_measured_skew_and_physical_spreads() -> None:
     ) == pytest.approx(30 + 15 + 0.25 * 50 * 0.5)
 
 
-def test_terminal_scores_trace_drv_and_optional_rcx_evidence() -> None:
+def test_terminal_scores_trace_drv_and_optional_rcx_evidence(tmp_path: Path) -> None:
     from ecos_agent.optimization.metrics.extraction import build_qphys_metrics
+    from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 
+    layout = StepDirectoryLayout.at(tmp_path)
     sta = {"sta_max_transition_violation_count": 2.0}
     rcx = {"rcx_worst_coupling_capacitance_ff": 6.0}
     rcx_path = "RCX_ecc/analysis/qor_metrics.json"
     metrics = {"sta_ecc/analysis/qor_metrics.json": sta, rcx_path: rcx}
     slack = {"sta_setup_wns": -1.0, "sta_setup_tns": -20.0, "sta_hold_wns": 0.1}
-    records = build_qphys_metrics(metrics, slack, (), (), None, 10, None)
+    records = build_qphys_metrics(layout, metrics, slack, (), (), None, 10, None)
     scores = {record.metric_id: record.value for record in records}
     expected_timing = timing_quality(
         -1, 10, setup_tns_ns=-20, hold_ws_ns=0.1, drv_violation_count=2
@@ -187,7 +190,7 @@ def test_terminal_scores_trace_drv_and_optional_rcx_evidence() -> None:
     assert scores["qor_timing_quality"] == pytest.approx(expected_timing, abs=0.001)
     assert "qor_robustness_quality" not in scores
     rcx["rcx_worst_total_capacitance_ff"] = 10.0
-    records = build_qphys_metrics(metrics, slack, (), (), None, 10, None)
+    records = build_qphys_metrics(layout, metrics, slack, (), (), None, 10, None)
     robustness = next(r for r in records if r.metric_id == "qor_robustness_quality")
     assert robustness.value == pytest.approx(50)
     assert rcx_path in robustness.source_refs
