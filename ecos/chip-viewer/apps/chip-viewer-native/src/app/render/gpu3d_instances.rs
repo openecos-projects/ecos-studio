@@ -66,6 +66,7 @@ impl BuildInput {
             &|| false,
             &mut result,
         );
+        viewer.append_wire_overlay_3d(&mut result);
         // Overlay styling has already applied current object/layer visibility.
         for i in &mut result {
             i._pad = [128, 32];
@@ -447,7 +448,8 @@ impl BuildInput {
     ) -> Option<(LayerStyle, ShapeGeometry, chip_display::LayerRole, f32, f32)> {
         let owner = self.db.owner_for_shape(shape);
         let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-        if !is_renderable_shape(shape)
+        if self.special_paths.suppressed(&self.db, shape)
+            || !is_renderable_shape(shape)
             || matches!(
                 owner_type,
                 Some(

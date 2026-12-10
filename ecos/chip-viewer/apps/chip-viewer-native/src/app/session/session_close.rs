@@ -29,7 +29,7 @@ pub(super) fn session_action_recovery_actions(
 impl LoadedViewer {
     /// Returns true when a close event still needs the unsaved-edit dialog.
     pub(super) fn should_intercept_unsaved_close(&self) -> bool {
-        self.session_dirty && !self.close_without_session_action
+        self.has_unsaved_edits() && !self.close_without_session_action
     }
 
     /// Abandons the pending host request but keeps the local edits untouched.

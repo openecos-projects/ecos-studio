@@ -992,7 +992,8 @@ fn viewer_installs_analysis_after_geometry_loads() {
     fs::write(&report, r#"{"drc":{"number":0,"distribution":{}}}"#).unwrap();
     let mut app = ChipViewerApp::open(
         dir.join("geometry.manifest"),
-        "view".into(),
+        crate::EditDomain::None,
+        false,
         None,
         None,
         false,
@@ -3678,14 +3679,14 @@ fn stopping_a_session_action_wait_restores_the_close_dialog() {
     let (dir, mut loaded) = close_test_loaded_viewer("stop-session-action-wait");
     loaded.pending_session_action = Some(PendingSessionAction {
         action: SessionActionKind::Discard,
-        command_id: 41,
+        command_id: SessionCommandId::Macro(41),
         queued_at: Instant::now(),
         progress_path: Some(dir.join("control-progress-discard-41.json")),
         result_path: Some(dir.join("control-result-discard-41.json")),
     });
     loaded.session_action_progress = Some(SessionActionProgress::new(
         SessionActionKind::Discard,
-        41,
+        SessionCommandId::Macro(41),
         SessionActionProgressPhase::Queued,
         0,
         "Waiting for ECOS Studio",
@@ -3715,14 +3716,14 @@ fn closing_without_session_action_bypasses_an_unavailable_host() {
     let (dir, mut loaded) = close_test_loaded_viewer("close-without-session-action");
     loaded.pending_session_action = Some(PendingSessionAction {
         action: SessionActionKind::Discard,
-        command_id: 42,
+        command_id: SessionCommandId::Macro(42),
         queued_at: Instant::now(),
         progress_path: Some(dir.join("control-progress-discard-42.json")),
         result_path: Some(dir.join("control-result-discard-42.json")),
     });
     loaded.session_action_progress = Some(SessionActionProgress::new(
         SessionActionKind::Discard,
-        42,
+        SessionCommandId::Macro(42),
         SessionActionProgressPhase::Failed,
         100,
         "ECOS Studio did not respond",
@@ -4341,7 +4342,9 @@ fn session_action_command_is_written_atomically_with_action_and_id() {
     let path = directory.join("control-save-42.json");
     let command = SessionActionCommand {
         action: SessionActionKind::Save,
-        command_id: 42,
+        command_id: SessionCommandId::Macro(42),
+        edit_kind: None,
+        patch: None,
     };
 
     write_bridge_json(&path, &command).unwrap();
@@ -4708,7 +4711,10 @@ fn session_action_result_message_includes_status_and_diagnostic() {
     let result = SessionActionResult {
         action: SessionActionKind::Discard,
         accepted: false,
-        command_id: 17,
+        command_id: SessionCommandId::Macro(17),
+        diagnostics: Vec::new(),
+        summary: None,
+        workspace_revision: None,
         geometry_manifest_path: None,
         message: Some("source changed".to_string()),
     };
@@ -4802,7 +4808,7 @@ fn session_action_progress_deserializes_the_cross_process_save_protocol() {
     .unwrap();
 
     assert_eq!(progress.action, SessionActionKind::Save);
-    assert_eq!(progress.command_id, 42);
+    assert_eq!(progress.command_id, SessionCommandId::Macro(42));
     assert_eq!(
         progress.phase,
         SessionActionProgressPhase::VerifyingArtifacts
@@ -4820,7 +4826,7 @@ fn missing_session_action_progress_times_out_instead_of_waiting_forever() {
     assert!(matches!(
         read_session_action_progress(
             SessionActionKind::Save,
-            57,
+            &SessionCommandId::Macro(57),
             &progress_path,
             Duration::from_secs(14),
         ),
@@ -4829,7 +4835,7 @@ fn missing_session_action_progress_times_out_instead_of_waiting_forever() {
     assert!(matches!(
         read_session_action_progress(
             SessionActionKind::Save,
-            57,
+            &SessionCommandId::Macro(57),
             &progress_path,
             Duration::from_secs(15),
         ),
@@ -4855,7 +4861,7 @@ fn matching_session_action_progress_is_polled_before_the_timeout() {
 
     let poll = read_session_action_progress(
         SessionActionKind::Save,
-        57,
+        &SessionCommandId::Macro(57),
         &progress_path,
         Duration::from_secs(30),
     );

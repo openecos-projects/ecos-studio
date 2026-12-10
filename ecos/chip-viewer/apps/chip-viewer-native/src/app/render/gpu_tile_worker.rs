@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 struct TileRequest {
     key: crate::canvas_gpu::GpuBufferKey,
+    special_paths: Arc<SpecialInstancePaths>,
     bbox: Rect32,
     layer_ids: Vec<LayerId>,
     layers: LayerRenderIndex,
@@ -14,6 +15,7 @@ struct TileRequest {
 type TileResponse = (crate::canvas_gpu::GpuBufferKey, Arc<GpuTileData>);
 
 pub(super) struct GpuTileWorker {
+    special_paths: Arc<SpecialInstancePaths>,
     requests: SyncSender<TileRequest>,
     responses: Receiver<TileResponse>,
     pending: HashSet<crate::canvas_gpu::GpuBufferKey>,
@@ -86,7 +88,9 @@ impl GpuTileWorker {
                                 break 'layers;
                             }
                             let shape = &db.snapshot().shapes()[record];
-                            if special_paths.suppressed(&db, shape) || !is_renderable_shape(shape) {
+                            if request.special_paths.suppressed(&db, shape)
+                                || !is_renderable_shape(shape)
+                            {
                                 continue;
                             }
                             let owner = db.owner_for_shape(shape);
@@ -102,6 +106,7 @@ impl GpuTileWorker {
                                 continue;
                             };
                             let style = request.layers.shape_style(
+                                shape.flags,
                                 *base_style,
                                 owner,
                                 owner_type,
@@ -175,6 +180,7 @@ impl GpuTileWorker {
             });
         }
         Self {
+            special_paths,
             requests,
             responses,
             pending: HashSet::new(),
@@ -183,6 +189,10 @@ impl GpuTileWorker {
             active_tiles,
             cancelled,
         }
+    }
+
+    pub(super) fn set_shape_filter(&mut self, paths: Arc<SpecialInstancePaths>) {
+        self.special_paths = paths;
     }
 
     pub(super) fn set_view_state(&mut self, epoch: u64, layers: u64) {
@@ -225,6 +235,7 @@ impl GpuTileWorker {
             return Ok(());
         }
         let request = TileRequest {
+            special_paths: self.special_paths.clone(),
             key,
             bbox,
             layer_ids: gpu_layers::GpuLayerVisibility::query_ids(layer_ui),

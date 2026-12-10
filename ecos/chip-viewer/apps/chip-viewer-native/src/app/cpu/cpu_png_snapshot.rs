@@ -175,3 +175,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "wire_panel_snapshot.rs"]
+mod wire_panel_snapshot;

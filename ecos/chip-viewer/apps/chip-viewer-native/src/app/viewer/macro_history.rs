@@ -17,6 +17,7 @@ struct HistoryReplay {
 impl LoadedViewer {
     pub(super) fn macro_edit_idle(&self) -> bool {
         self.edit_enabled
+            && !self.readonly_while_running
             && self.draft.is_none()
             && self.macro_interaction.is_none()
             && self.pending_edit.is_none()

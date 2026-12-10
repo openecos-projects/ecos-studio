@@ -6,7 +6,8 @@ use serde_json::json;
 fn open(manifest: PathBuf) -> ChipViewerApp {
     ChipViewerApp::open(
         manifest,
-        "view".into(),
+        crate::EditDomain::None,
+        false,
         None,
         None,
         false,

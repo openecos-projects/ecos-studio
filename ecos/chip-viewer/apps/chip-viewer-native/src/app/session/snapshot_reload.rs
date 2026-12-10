@@ -42,7 +42,11 @@ impl PendingReload {
 /// swapped in; success and failure outcomes both run on the UI thread once
 /// the background open resolves.
 pub(super) enum ReloadCompletion {
-    SwitchStep(String, Box<analysis_loader::SnapshotSidecars>),
+    SwitchStep(
+        String,
+        Box<analysis_loader::SnapshotSidecars>,
+        crate::EditDomain,
+    ),
     Refresh(Box<analysis_loader::SnapshotSidecars>),
     /// Report the outcome through `last_edit_result` (toolbar / external
     /// file-watch refresh).
@@ -60,7 +64,7 @@ pub(super) enum ReloadCompletion {
     SessionAction {
         result: SessionActionResult,
         expected_action: SessionActionKind,
-        expected_command_id: u64,
+        expected_command_id: SessionCommandId,
         close_after: bool,
         resume_flow_after: bool,
     },
@@ -134,7 +138,7 @@ impl ReloadCompletion {
                     message,
                 ));
                 ReloadOutcome {
-                    close_window: close_after,
+                    close_window: close_after && !resume_flow_after,
                     ..Default::default()
                 }
             }
@@ -143,7 +147,7 @@ impl ReloadCompletion {
 
     fn apply_failure(self, viewer: &mut LoadedViewer, err: String) -> ReloadOutcome {
         match self {
-            ReloadCompletion::SwitchStep(name, _) => {
+            ReloadCompletion::SwitchStep(name, _, _) => {
                 viewer.step_switch_failed(format!("Could not load {name}: {err}"));
                 return ReloadOutcome {
                     refresh: Some(Err(err)),
@@ -231,8 +235,26 @@ impl LoadedViewer {
                         staging.restore_saved();
                     }
                 }
-                if let ReloadCompletion::SwitchStep(name, paths) = &mut completion {
+                if let ReloadCompletion::SwitchStep(name, paths, domain) = &mut completion {
+                    self.macro_staging = None;
+                    self.macro_history = Default::default();
+                    self.manifest_macro_mode = false;
+                    self.wires = Default::default();
+                    self.wire_tools = Default::default();
+                    self.wire_diagnostics.clear();
                     self.replace_step(prepared, name, std::mem::take(paths.as_mut()));
+                    self.configure_domain(*domain);
+                    if *domain == crate::EditDomain::Macro {
+                        let staging = self
+                            .launch_macro_staging
+                            .as_ref()
+                            .filter(|(manifest, _)| manifest == &self.db.snapshot().manifest().path)
+                            .and_then(|(_, file)| MacroStagingState::load(file, &self.db));
+                        self.manifest_macro_mode = staging.is_some();
+                        self.macro_staging =
+                            staging.or_else(|| MacroStagingState::snapshot_inventory(&self.db));
+                        self.left_dock_tab = Some(LeftDockTab::Macros);
+                    }
                 } else {
                     self.replace_db(prepared);
                 }

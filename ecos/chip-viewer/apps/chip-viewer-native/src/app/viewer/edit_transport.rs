@@ -58,6 +58,7 @@ impl EditTransport {
         let (_, event) = self.pending.as_ref().ok_or("No pending IPC edit")?;
         if control != matches!(event, ViewerEvent::EditControl { .. })
             || payload(event)["command_id"] != result["command_id"]
+            || (control && payload(event)["action"] != result["action"])
         {
             return Err("Mismatched edit response".into());
         }

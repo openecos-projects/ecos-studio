@@ -1,4 +1,7 @@
 mod app;
+mod edit_domain;
+mod wires;
+use edit_domain::EditDomain;
 #[path = "render/camera3d.rs"]
 mod camera3d;
 #[path = "render/canvas_gpu.rs"]
@@ -80,6 +83,12 @@ struct Args {
 
     #[arg(long, default_value = "view", value_parser = ["view", "edit", "replay"])]
     mode: String,
+
+    #[arg(long, value_enum)]
+    edit_domain: Option<EditDomain>,
+
+    #[arg(long)]
+    readonly_while_running: bool,
 
     /// App-owned startup status file for the unified Studio loading dialog.
     #[arg(long)]
@@ -594,7 +603,7 @@ fn main() -> Result<()> {
 
     let ipc_token_for_fallback = ipc_token.clone();
     let manifest = args.manifest.clone();
-    let mode = args.mode.clone();
+    let edit_domain = EditDomain::launch(&args.mode, args.edit_domain);
     let edit_command_dir = args.edit_command_dir.clone();
     let edit_result_dir = args.edit_result_dir.clone();
     let edit_dirty = args.edit_dirty;
@@ -633,7 +642,8 @@ fn main() -> Result<()> {
             Ok(Box::new(
                 ChipViewerApp::open(
                     manifest,
-                    mode,
+                    edit_domain,
+                    args.readonly_while_running,
                     edit_command_dir,
                     edit_result_dir,
                     edit_dirty,

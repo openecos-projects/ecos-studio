@@ -2,6 +2,7 @@ mod docks;
 pub(super) mod ipc_bridge;
 mod layers;
 mod objects;
+mod session_actions;
 mod step_switcher;
 use docks::dock_heading;
 pub(super) use objects::ObjectSolo;
@@ -34,8 +35,12 @@ pub(super) use screenshot::Screenshot;
 pub(super) use violation_browser::ViolationBrowsers;
 
 mod direction_cube;
+mod picking;
 #[cfg(test)]
 mod render_tests;
+mod wire_edit;
+
+pub(super) use wire_edit::WireTools;
 
 use super::*;
 
@@ -118,6 +123,8 @@ impl LoadedViewer {
             })
         });
         let manifest_macro_mode = macro_staging.is_some();
+        let launch_macro_staging =
+            macro_staging_path.map(|staging| (db.snapshot().manifest().path.clone(), staging));
         let macro_staging = macro_staging.or_else(|| {
             if edit_enabled {
                 MacroStagingState::snapshot_inventory(&db)
@@ -168,9 +175,19 @@ impl LoadedViewer {
             layers,
             hide_empty_layers: false,
             edit_enabled,
+            edit_domain: if edit_enabled {
+                crate::EditDomain::Macro
+            } else {
+                crate::EditDomain::None
+            },
+            readonly_while_running: false,
+            wires: Default::default(),
+            wire_tools: Default::default(),
+            wire_diagnostics: Vec::new(),
             edit_command_dir,
             edit_result_dir,
             manifest_macro_mode,
+            launch_macro_staging,
             macro_staging,
             macro_history: Default::default(),
             macro_review: Default::default(),
@@ -190,6 +207,7 @@ impl LoadedViewer {
             highlighted: BTreeSet::new(),
             clock_tree_overlay: clock_tree::ClockTreeOverlay::default(),
             selected: None,
+            pick_pixel: None,
             pending_focus: None,
             macro_interaction: None,
             draft: None,
@@ -279,6 +297,7 @@ impl LoadedViewer {
             layers_collapsed: false,
             objects_collapsed: false,
             cursor_readout: String::new(),
+            wire_scene_revision: 0,
             geometry_epoch: 1,
             visibility_rules_cache: VisibilityRulesCache::default(),
             gpu_canvas,
@@ -872,6 +891,24 @@ impl LoadedViewer {
         let owner_name = owner.and_then(|owner| self.db.owner_name(owner));
         let owner_local_name = owner.and_then(|owner| self.db.owner_local_name(owner));
         self.selection_coordinates(ui, shape);
+        if owner.is_some_and(|owner| {
+            matches!(
+                OwnerType::from_raw(owner.owner_type),
+                Some(OwnerType::SpecialWireSegment | OwnerType::NetWireSegment | OwnerType::Via)
+            )
+        }) {
+            let status = chipgeom_format::RouteStatus::from_flags(shape.flags);
+            if status == chipgeom_format::RouteStatus::Fixed {
+                ui.strong("Route status  FIXED");
+            } else {
+                info_panel_label(ui, format!("Route status  {status:?}"));
+            }
+            let kind = chipgeom_format::SpecialShapeKind::from_flags(shape.flags);
+            info_panel_label(ui, format!("Special shape  {kind:?}"));
+            if chipgeom_format::is_manual_edit(shape.flags) {
+                ui.colored_label(ecos_accent(), "Manual edit");
+            }
+        }
         if let Some(owner) = owner.filter(|owner| owner.owner_type == OwnerType::InstanceBBox as u8)
         {
             let kind =
@@ -1106,6 +1143,7 @@ impl LoadedViewer {
             self.navigation_frame(ui, world, canvas);
         }
         let camera_before_keys = (self.zoom, self.pan);
+        self.wire_shortcuts(ui);
         self.handle_canvas_keyboard_shortcuts(ui, world, canvas);
         if self.view_mode == ViewMode::TwoD
             && canvas.is_positive()
@@ -1115,6 +1153,7 @@ impl LoadedViewer {
         }
 
         if self.view_mode == ViewMode::ThreeD {
+            self.sync_wire_suppression();
             self.canvas_3d(
                 ui,
                 &response,
@@ -1171,7 +1210,12 @@ impl LoadedViewer {
             .collect();
         let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
         let box_dragging = self.box_zoom(ui, &response, world, canvas, pointer_over_heatmap);
+        let wire_move = self.edit_domain.is_wire()
+            && self.wire_can_mutate()
+            && self.wire_tools.tool == wire_edit::WireTool::Move
+            && response.drag_started_by(egui::PointerButton::Primary);
         if response.drag_started()
+            && !wire_move
             && drag_started_in_canvas
             && !pointer_over_heatmap
             && !box_dragging
@@ -1203,6 +1247,8 @@ impl LoadedViewer {
                     });
                     macro_mode.or_else(|| {
                         let edit_started = self.edit_enabled
+                            && !self.readonly_while_running
+                            && self.pending_reload.is_none()
                             && edit_start_pos.is_some_and(|pos| {
                                 self.begin_edit_drag_at_pointer(pos, world, canvas)
                             });
@@ -1294,6 +1340,15 @@ impl LoadedViewer {
         };
         let viewport = screen_to_world_rect(canvas, world, canvas, self.zoom, self.pan);
         let pixels_per_point = ui.ctx().pixels_per_point();
+        self.wire_pointer(
+            ui,
+            &response,
+            world,
+            canvas,
+            &query_layer_ids,
+            pointer_over_layout,
+        );
+        self.sync_wire_suppression();
         let use_view_tiles =
             self.should_use_view_tiles(viewport, world, canvas, pixels_per_point, camera_activity);
         // This also participates in SceneKey compatibility, so it must not
@@ -1322,8 +1377,16 @@ impl LoadedViewer {
         {
             self.ruler_tool.finish();
         }
-        let analysis_double_clicked =
-            !self.ruler_tool.enabled && response.double_clicked_by(egui::PointerButton::Primary);
+        let analysis_double_clicked = !self.ruler_tool.enabled
+            && matches!(self.analysis_tab, AnalysisTab::Antenna | AnalysisTab::Drc)
+            && !self.edit_domain.is_wire()
+            && response.double_clicked_by(egui::PointerButton::Primary);
+        let cycle = pointer_over_layout
+            && !ui.ctx().wants_keyboard_input()
+            && !self.ruler_tool.enabled
+            && self.macro_staging.is_none()
+            && !self.edit_domain.is_wire()
+            && ui.input(|i| i.key_pressed(egui::Key::Tab));
         if analysis_double_clicked && pointer_over_layout {
             if self.analysis_tab == AnalysisTab::Antenna {
                 self.selected_antenna = response
@@ -1337,7 +1400,8 @@ impl LoadedViewer {
                 self.selected_antenna = None;
             }
         }
-        if response.clicked_by(egui::PointerButton::Primary)
+        if (response.clicked_by(egui::PointerButton::Primary) || cycle)
+            && (!self.edit_domain.is_wire() || self.ruler_tool.enabled)
             && !analysis_double_clicked
             && pointer_over_layout
         {
@@ -1357,14 +1421,17 @@ impl LoadedViewer {
                     )
                 });
                 if !handled {
-                    self.selected = response
-                        .interact_pointer_pos()
-                        .and_then(|pos| self.pick_shape_at(pos, world, canvas, &query_layer_ids));
+                    self.selected = response.interact_pointer_pos().and_then(|pos| {
+                        self.pick_shape_at(pos, world, canvas, &query_layer_ids, pixels_per_point)
+                    });
                 }
             } else {
                 self.selected = response
                     .interact_pointer_pos()
-                    .and_then(|pos| self.pick_shape_at(pos, world, canvas, &query_layer_ids));
+                    .or_else(|| response.hover_pos())
+                    .and_then(|pos| {
+                        self.pick_shape_at(pos, world, canvas, &query_layer_ids, pixels_per_point)
+                    });
             }
         }
         if self.pan_drag.mode() == Some(CanvasDragMode::MacroMarquee) {
@@ -2005,7 +2072,7 @@ impl LoadedViewer {
             let Some(shape) = self.db.find_shape(*shape_id) else {
                 continue;
             };
-            if !is_renderable_shape(shape) {
+            if self.wires.suppressed_shapes.contains(shape_id) || !is_renderable_shape(shape) {
                 continue;
             }
             if !self.highlighted.contains(shape_id) && !self.shape_is_visible(shape) {
@@ -2090,6 +2157,8 @@ impl LoadedViewer {
                 egui::StrokeKind::Inside,
             );
         }
+        self.paint_wire_overlays(&painter, world, canvas);
+        self.wire_preview(&painter, world, canvas);
         self.paint_macro_staging(&painter, world, canvas);
         self.paint_macro_interaction(&painter, world, canvas);
         self.paint_macro_review(&painter, world, canvas);
@@ -2662,8 +2731,9 @@ impl LoadedViewer {
         };
 
         // Overview slabs replace shapes once the camera is far enough out.
-        let overview_lod = crate::canvas_gpu3d::use_overview_slabs(current_camera, world)
-            .then(|| crate::canvas_gpu3d::overview_lod_level(current_camera, world));
+        let overview_lod = (self.wires.suppressed_shapes.is_empty()
+            && crate::canvas_gpu3d::use_overview_slabs(current_camera, world))
+        .then(|| crate::canvas_gpu3d::overview_lod_level(current_camera, world));
         let pixels_per_point = ui.ctx().pixels_per_point();
 
         let scene = self.gpu_3d_scene(ui.ctx(), world, stable_viewport, overview_lod);
@@ -3349,7 +3419,7 @@ impl LoadedViewer {
         pixels_per_point: f32,
         camera_activity: gpu_overview::CameraActivity,
     ) -> bool {
-        if !self.object_visibility.allows_view_tiles() {
+        if !self.wires.suppressed_shapes.is_empty() || !self.object_visibility.allows_view_tiles() {
             self.view_tiles_latch.reset();
             return false;
         }
@@ -3530,6 +3600,9 @@ impl LoadedViewer {
     }
 
     fn commit_draft(&mut self) {
+        if self.readonly_while_running || self.pending_reload.is_some() {
+            return;
+        }
         let Some(draft) = self.draft.take() else {
             return;
         };
@@ -3814,6 +3887,8 @@ impl LoadedViewer {
             }
             self.sync_primary_macro_selection(preferred_shape);
             if !self.edit_enabled
+                || self.readonly_while_running
+                || self.pending_reload.is_some()
                 || !can_start_edit_command(
                     self.draft.is_some(),
                     self.pending_edit.is_some(),
@@ -4231,289 +4306,6 @@ impl LoadedViewer {
         self.pending_edit = None;
     }
 
-    pub(super) fn request_session_action(&mut self, action: SessionActionKind, close_after: bool) {
-        self.request_session_action_with_options(action, close_after, false);
-    }
-
-    pub(super) fn request_save_and_resume_flow(&mut self) {
-        if let Some(blocker) = macro_save_blocker(self.macro_staging.as_ref()) {
-            self.last_edit_result = Some(blocker);
-            return;
-        }
-        if self.pending_edit.is_some()
-            || self.draft.is_some()
-            || self.pending_session_action.is_some()
-            || self.macro_queue_busy()
-        {
-            self.last_edit_result = Some("wait for the current edit to finish".to_string());
-            return;
-        }
-        if self.session_dirty {
-            self.request_session_action_with_options(SessionActionKind::Save, true, true);
-        } else {
-            self.pending_resume_flow = true;
-            self.last_edit_result = Some("Resuming flow in ECOS Studio...".to_string());
-        }
-    }
-
-    fn request_session_action_with_options(
-        &mut self,
-        action: SessionActionKind,
-        close_after: bool,
-        resume_flow_after: bool,
-    ) {
-        if !self.session_dirty {
-            self.last_edit_result = Some("there are no uncommitted layout edits".to_string());
-            return;
-        }
-        if matches!(action, SessionActionKind::Save) {
-            if let Some(blocker) = macro_save_blocker(self.macro_staging.as_ref()) {
-                self.last_edit_result = Some(blocker);
-                return;
-            }
-        }
-        if self.pending_edit.is_some()
-            || self.draft.is_some()
-            || self.pending_session_action.is_some()
-            || self.macro_queue_busy()
-        {
-            self.last_edit_result = Some("wait for the current edit to finish".to_string());
-            return;
-        }
-        if !self.edit_bridge_available() {
-            self.last_edit_result = Some("No layout edit bridge is available".into());
-            return;
-        }
-
-        let command = SessionActionCommand {
-            command_id: self.allocate_command_id(),
-            action,
-        };
-        let command_path = self.edit_command_dir.as_ref().map(|dir| {
-            dir.join(format!(
-                "control-{}-{}.json",
-                action.label(),
-                command.command_id
-            ))
-        });
-        let result_path = self.edit_result_dir.as_ref().map(|dir| {
-            dir.join(format!(
-                "control-result-{}-{}.json",
-                action.label(),
-                command.command_id
-            ))
-        });
-        let progress_path = self.edit_result_dir.as_ref().map(|dir| {
-            dir.join(format!(
-                "control-progress-{}-{}.json",
-                action.label(),
-                command.command_id
-            ))
-        });
-
-        match self
-            .edit_transport
-            .send_control(command_path.as_deref(), &command)
-        {
-            Ok(()) => {
-                self.pending_session_action = Some(PendingSessionAction {
-                    action,
-                    command_id: command.command_id,
-                    queued_at: Instant::now(),
-                    progress_path,
-                    result_path,
-                });
-                self.session_action_progress = Some(SessionActionProgress::new(
-                    action,
-                    command.command_id,
-                    SessionActionProgressPhase::Queued,
-                    0,
-                    format!(
-                        "Waiting for ECOS Studio to accept the {} request",
-                        action.label()
-                    ),
-                ));
-                self.close_after_session_action = close_after;
-                self.resume_flow_after_session_action =
-                    resume_flow_after && matches!(action, SessionActionKind::Save);
-                self.last_edit_result = Some(format!("{} pending", action.label()));
-            }
-            Err(err) => {
-                let message = format!("failed to request {}: {err}", action.label());
-                self.session_action_progress = Some(SessionActionProgress::new(
-                    action,
-                    command.command_id,
-                    SessionActionProgressPhase::Failed,
-                    100,
-                    message.clone(),
-                ));
-                self.last_edit_result = Some(message);
-            }
-        }
-    }
-
-    pub(super) fn poll_session_action_progress(&mut self) {
-        let Some(pending) = self.pending_session_action.as_ref() else {
-            return;
-        };
-        if self.edit_transport.pending.is_some() {
-            return;
-        }
-        let expected_action = pending.action;
-        let expected_command_id = pending.command_id;
-        let Some(progress_path) = pending.progress_path.as_deref() else {
-            return;
-        };
-        let poll = read_session_action_progress(
-            expected_action,
-            expected_command_id,
-            progress_path,
-            pending.queued_at.elapsed(),
-        );
-        match poll {
-            SessionActionProgressPoll::Waiting => {}
-            SessionActionProgressPoll::Updated(progress) => {
-                self.session_action_progress = Some(progress);
-            }
-            SessionActionProgressPoll::TimedOut => {
-                let message = format!(
-                    "Timed out waiting for ECOS Studio to accept the {} request. Keep ECOS Studio running and reopen layout editing before retrying. If ECOS Studio is closed, close this window without saving.",
-                    expected_action.label()
-                );
-                self.last_edit_result = Some(message.clone());
-                self.session_action_progress = Some(SessionActionProgress::new(
-                    expected_action,
-                    expected_command_id,
-                    SessionActionProgressPhase::Failed,
-                    100,
-                    message,
-                ));
-                self.pending_session_action = None;
-                self.close_after_session_action = false;
-                self.resume_flow_after_session_action = false;
-            }
-        }
-    }
-
-    /// Returns true when a successful Save or Discard was requested by the
-    /// close confirmation and the native window may now exit.
-    pub(super) fn poll_session_action_result(&mut self) -> bool {
-        if self.pending_reload.is_some() {
-            // A reload started by an earlier result is still in flight.
-            return false;
-        }
-        let Some(pending) = &self.pending_session_action else {
-            return false;
-        };
-        let expected_action = pending.action;
-        let expected_command_id = pending.command_id;
-        let result = if self.edit_transport.pending.is_some() {
-            let Some(reply) = self.edit_transport.control_result.take() else {
-                return false;
-            };
-            self.edit_transport.pending = None;
-            Some(reply)
-        } else {
-            let Some(path) = pending.result_path.as_deref() else {
-                return false;
-            };
-            if !path.exists() {
-                return false;
-            }
-            fs::read_to_string(path)
-                .ok()
-                .and_then(|text| serde_json::from_str::<SessionActionResult>(&text).ok())
-        };
-        let result = match result {
-            Some(result)
-                if result.action == expected_action && result.command_id == expected_command_id =>
-            {
-                result
-            }
-            Some(_) => {
-                let message = "received a mismatched session action result".to_string();
-                self.last_edit_result = Some(message.clone());
-                self.session_action_progress = Some(SessionActionProgress::new(
-                    expected_action,
-                    expected_command_id,
-                    SessionActionProgressPhase::Failed,
-                    100,
-                    message,
-                ));
-                self.pending_session_action = None;
-                self.close_after_session_action = false;
-                self.resume_flow_after_session_action = false;
-                return false;
-            }
-            None => {
-                let message = "failed to read session action result".to_string();
-                self.last_edit_result = Some(message.clone());
-                self.session_action_progress = Some(SessionActionProgress::new(
-                    expected_action,
-                    expected_command_id,
-                    SessionActionProgressPhase::Failed,
-                    100,
-                    message,
-                ));
-                self.pending_session_action = None;
-                self.close_after_session_action = false;
-                self.resume_flow_after_session_action = false;
-                return false;
-            }
-        };
-
-        let close_after = self.close_after_session_action;
-        let resume_flow_after = self.resume_flow_after_session_action;
-        self.close_after_session_action = false;
-        self.resume_flow_after_session_action = false;
-        self.pending_session_action = None;
-        if !result.accepted {
-            let message = session_action_result_message(&result);
-            self.last_edit_result = Some(message.clone());
-            self.session_action_progress = Some(SessionActionProgress::new(
-                expected_action,
-                expected_command_id,
-                SessionActionProgressPhase::Failed,
-                100,
-                message,
-            ));
-            return false;
-        }
-
-        self.session_action_progress = Some(SessionActionProgress::new(
-            expected_action,
-            expected_command_id,
-            SessionActionProgressPhase::ReloadingGeometry,
-            95,
-            "Reloading published geometry",
-        ));
-        let completion = ReloadCompletion::SessionAction {
-            result: result.clone(),
-            expected_action,
-            expected_command_id,
-            close_after,
-            resume_flow_after,
-        };
-        match self.reload_snapshot_at(result.geometry_manifest_path.as_deref(), completion) {
-            Ok(()) => false,
-            Err(err) => {
-                let message = format!(
-                    "{} completed but geometry reload failed: {err}",
-                    result.action.label()
-                );
-                self.last_edit_result = Some(message.clone());
-                self.session_action_progress = Some(SessionActionProgress::new(
-                    expected_action,
-                    expected_command_id,
-                    SessionActionProgressPhase::Failed,
-                    100,
-                    message,
-                ));
-                false
-            }
-        }
-    }
-
     pub(super) fn show_shortcuts_overlay(&mut self, ctx: &egui::Context) {
         self.coordinate_dialog(ctx);
         if !self.shortcuts_overlay_visible {
@@ -4631,7 +4423,8 @@ impl LoadedViewer {
     }
 
     pub(super) fn poll_external_snapshot_refresh(&mut self) {
-        if self.pending_edit.is_some()
+        if (self.edit_domain.is_wire() && self.has_unsaved_edits())
+            || self.pending_edit.is_some()
             || self.pending_session_action.is_some()
             || self.pending_reload.is_some()
             || self.draft.is_some()
@@ -4718,6 +4511,7 @@ impl LoadedViewer {
         let index_db = Arc::clone(&db);
         thread::spawn(move || index_db.prewarm_render_indexes());
         self.special_paths = special_paths;
+        self.wire_scene_revision = u64::MAX;
         if let Some(staging) = &mut self.macro_staging {
             let paths = Arc::make_mut(&mut self.special_paths);
             // CLI Save can update macro parameters while keeping the source snapshot.
@@ -5072,38 +4866,6 @@ impl LoadedViewer {
                 .find_shape(shape_id)
                 .is_some_and(|shape| self.shape_is_visible(shape))
         });
-    }
-
-    fn pick_shape_at(
-        &self,
-        pos: egui::Pos2,
-        world: Rect32,
-        canvas: egui::Rect,
-        query_layer_ids: &[LayerId],
-    ) -> Option<ShapeId> {
-        let hit = screen_to_world_rect(
-            egui::Rect::from_min_max(pos, pos),
-            world,
-            canvas,
-            self.zoom,
-            self.pan,
-        );
-        let point = chipgeom_format::Point32 {
-            x: hit.lx,
-            y: hit.ly,
-        };
-        if self.edit_enabled {
-            let tolerance = edit_pick_tolerance_dbu(world, canvas, self.zoom);
-            if let Some(shape_id) = self.pick_editable_instance_bbox_at(point, tolerance) {
-                return Some(shape_id);
-            }
-        }
-        self.db
-            .pick_top_shape_where(query_layer_ids, point, |shape| {
-                !self.special_paths.suppressed(&self.db, shape)
-                    && self.shape_is_visible(shape)
-                    && self.shape_is_drawn_at_current_zoom(shape)
-            })
     }
 
     fn pick_editable_instance_bbox_at(

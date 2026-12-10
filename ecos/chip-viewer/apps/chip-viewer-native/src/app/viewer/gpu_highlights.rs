@@ -29,6 +29,9 @@ impl LoadedViewer {
                 .highlighted
                 .iter()
                 .filter_map(|&id| {
+                    if self.wires.suppressed_shapes.contains(&id) {
+                        return None;
+                    }
                     let shape = self
                         .db
                         .find_shape(id)

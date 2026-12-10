@@ -22,7 +22,7 @@ fn gpu_pixels_preserve_patterns_and_cull_layers_at_large_coordinates() {
             fill_rgba: pack_rgba_u32([40, 160, 230, 180]),
             frame_rgba: pack_rgba_u32([230, 170, 30, 220]),
             pattern_bits: pattern as u32 | (31 << 18) | (127 << 24),
-            line_width_px: 1.0,
+            width: 1.0,
         })
         .collect();
     shapes.push(GpuShapeInstance {
@@ -30,14 +30,21 @@ fn gpu_pixels_preserve_patterns_and_cull_layers_at_large_coordinates() {
         fill_rgba: pack_rgba_u32([40, 160, 230, 180]),
         frame_rgba: pack_rgba_u32([230, 170, 30, 220]),
         pattern_bits: 8 | (31 << 18) | (127 << 24),
-        line_width_px: 1.0,
+        width: 1.0,
     });
     shapes.push(GpuShapeInstance {
         rect_dbu: [620, 8, 621, 16],
         fill_rgba: pack_rgba_u32([40, 160, 230, 180]),
         frame_rgba: 0,
         pattern_bits: 1 | (3 << 18) | (32 << 24),
-        line_width_px: 0.0,
+        width: 0.0,
+    });
+    shapes.push(GpuShapeInstance {
+        rect_dbu: [4, 16, 4, 32],
+        fill_rgba: u32::MAX,
+        frame_rgba: u32::MAX,
+        pattern_bits: 1 | (1 << 16) | (31 << 18) | (127 << 24),
+        width: 4.0,
     });
     for shape in &mut shapes {
         shape.rect_dbu = shape.rect_dbu.map(|coord| coord + ORIGIN);
@@ -61,13 +68,13 @@ fn gpu_pixels_preserve_patterns_and_cull_layers_at_large_coordinates() {
             },
         ],
     });
-    let render = |interacting, layer_visibility_mask, visibility_mask| {
+    let render = |interacting, layer_visibility_mask, visibility_mask, scale_px_per_dbu| {
         let uniform = CanvasUniform {
             layer_visibility_mask,
             world_center_dbu_i: [ORIGIN; 2],
             world_center_dbu_frac: [0.25; 2],
             canvas_center_px: [0.0, 64.0],
-            scale_px_per_dbu: 1.0,
+            scale_px_per_dbu,
             pixels_per_point: 1.0,
             pattern_min_size_px: PATTERN_MIN_SIZE_PX,
             min_shape_screen_size: MIN_SHAPE_SCREEN_SIZE,
@@ -146,17 +153,22 @@ fn gpu_pixels_preserve_patterns_and_cull_layers_at_large_coordinates() {
         pixels
     };
     let all_layers = [u32::MAX; 4];
-    let stationary = render(0.0, all_layers, u32::MAX);
-    let interacting = render(1.0, all_layers, u32::MAX);
+    let stationary = render(0.0, all_layers, u32::MAX, 1.0);
+    let interacting = render(1.0, all_layers, u32::MAX, 1.0);
     assert!(stationary.iter().any(|byte| *byte != 0));
     let small_grid_pixel = (52 * 640 + 604) * 4;
     assert!(stationary[small_grid_pixel + 3] > 0);
     let alpha = |pixels: &[u8], x: usize, y: usize| pixels[(y * 640 + x) * 4 + 3];
+    assert!(alpha(&stationary, 2, 40) > 0);
+    assert_eq!(alpha(&stationary, 1, 40), 0);
+    let zoomed = render(0.0, all_layers, u32::MAX, 2.0);
+    assert!(alpha(&zoomed, 4, 16) > 0);
+    assert_eq!(alpha(&zoomed, 2, 16), 0);
     assert!(alpha(&stationary, 619, 52) > 0);
     assert!(alpha(&stationary, 620, 52) > 0);
     assert_eq!(alpha(&stationary, 618, 52), 0);
-    let hidden_layer = render(0.0, [u32::MAX, 0, u32::MAX, u32::MAX], u32::MAX);
-    let hidden_category = render(0.0, all_layers, u32::MAX & !(1 << 3));
+    let hidden_layer = render(0.0, [u32::MAX, 0, u32::MAX, u32::MAX], u32::MAX, 1.0);
+    let hidden_category = render(0.0, all_layers, !(1 << 3), 1.0);
     assert_eq!(hidden_layer, hidden_category);
     assert_eq!(alpha(&hidden_layer, 620, 52), 0);
     assert!(hidden_layer[small_grid_pixel + 3] > 0);
@@ -229,7 +241,7 @@ fn shader_validates_and_matches_rust_buffer_layout() {
                 offset_of!(GpuShapeInstance, fill_rgba),
                 offset_of!(GpuShapeInstance, frame_rgba),
                 offset_of!(GpuShapeInstance, pattern_bits),
-                offset_of!(GpuShapeInstance, line_width_px),
+                offset_of!(GpuShapeInstance, width),
             ]
         )
     );
@@ -257,4 +269,20 @@ fn integer_relative_dbu_matches_f64_near_large_view_centers() {
         let relative = coord as f32 - center as f32;
         assert_eq!(relative, (f64::from(coord) - f64::from(center)) as f32);
     }
+}
+
+#[test]
+fn line_instances_retain_physical_width_for_camera_zoom() {
+    let line = chipgeom_format::LinePayload {
+        begin: chipgeom_format::Point32 { x: 200, y: 700 },
+        end: chipgeom_format::Point32 { x: 550, y: 700 },
+        width: 80,
+        flags: 0,
+    };
+    let style = chip_display::LayerStyle::default_for_layer(1, chip_display::ColorTheme::Foundry);
+    let packed = pack_gpu_instance(chip_view_db::ShapeGeometry::Line(line), style, 0, false, 0);
+    assert_eq!(
+        (packed.rect_dbu, packed.width),
+        ([200, 700, 550, 700], 80.0)
+    );
 }

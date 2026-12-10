@@ -6,6 +6,9 @@ impl LoadedViewer {
         moves: Vec<PlannedMacroMove>,
         message: Option<String>,
     ) {
+        if self.readonly_while_running || self.pending_reload.is_some() {
+            return;
+        }
         if let Some(reason) = self.macro_moves_validation_error(&moves) {
             if let Some(staging) = self.macro_staging.as_mut() {
                 staging.message = Some(reason);
@@ -107,7 +110,8 @@ impl LoadedViewer {
     /// idle. Versions are resolved fresh from the reloaded snapshot for
     /// every command.
     pub(super) fn pump_macro_queue(&mut self) {
-        if self.draft.is_some()
+        if self.readonly_while_running
+            || self.draft.is_some()
             || self.pending_edit.is_some()
             || self.pending_session_action.is_some()
             || !self.edit_bridge_available()

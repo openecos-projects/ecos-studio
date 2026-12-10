@@ -50,6 +50,8 @@ pub(crate) struct State {
     pub manifest_path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_domain: Option<String>,
     pub mode: ViewerMode,
     pub theme: UiTheme,
     pub dirty: bool,
@@ -168,6 +170,8 @@ pub(crate) enum StudioCommand {
     SwitchStep {
         step: String,
         manifest_path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit_domain: Option<crate::EditDomain>,
         #[serde(default)]
         sidecars: SnapshotPaths,
     },
@@ -216,6 +220,7 @@ mod tests {
         );
         assert_eq!(
             to_value(ViewerEvent::StateChanged(State {
+                edit_domain: None,
                 step: None,
                 manifest_path: None,
                 mode: ViewerMode::Edit,
@@ -316,6 +321,7 @@ mod tests {
                 StudioCommand::SwitchStep {
                     step: "route".into(),
                     manifest_path: "manifest".into(),
+                    edit_domain: None,
                     sidecars: SnapshotPaths::default(),
                 },
             ),
