@@ -26,6 +26,8 @@ export interface ViewerSession {
   status: 'launching' | 'connected' | 'disconnected'
   state: ChipViewerStateEvent
   result: ChipViewerOpenResult
+  launchResult: ChipViewerOpenResult
+  launchStep: string
   compareManifest?: string
   needsSnapshotResolution?: boolean
   selection?: ChipViewerSelectionEvent
@@ -82,6 +84,7 @@ export class ChipViewerProcessRegistry {
     const state: ChipViewerStateEvent = {
       workspacePath,
       step: request.step,
+      editDomain: request.editDomain,
       mode,
       open: false,
       theme: request.theme ?? this.theme,
@@ -138,11 +141,7 @@ export class ChipViewerProcessRegistry {
       onStateChanged: (event) => {
         if (!state.open || event.mode !== mode) return
         const reportedStep = event.step ?? state.step
-        if (
-          mode === 'view' &&
-          !session.switchingStep &&
-          isWorkspaceStepDirectory(reportedStep)
-        ) {
+        if (!session.switchingStep && isWorkspaceStepDirectory(reportedStep)) {
           const manifest = event.manifest_path
           const directory = manifest ? dirname(dirname(dirname(manifest))) : undefined
           const validPath =
@@ -169,11 +168,16 @@ export class ChipViewerProcessRegistry {
                 ...session.result,
                 geometryManifestPath: manifest,
                 workspaceStepDirectory: directory,
+                macroStaging:
+                  manifest === session.launchResult.geometryManifestPath
+                    ? session.launchResult.macroStaging
+                    : undefined,
               }
             session.selection = undefined
           }
         }
         Object.assign(state, {
+          editDomain: event.edit_domain ?? event.editDomain ?? state.editDomain,
           theme: event.theme,
           dirty: event.dirty,
           busy: event.busy,
@@ -222,6 +226,8 @@ export class ChipViewerProcessRegistry {
       workspacePath,
       result,
       compareManifest,
+      launchResult: result,
+      launchStep: request.step,
       desiredTheme: state.theme,
       sidecars: new ViewerSidecars(paths),
       stateListeners: new Set(),
@@ -267,6 +273,49 @@ export class ChipViewerProcessRegistry {
     )
   }
 
+  clearWireDirty(workspacePath: string, commandDirectory: string): void {
+    const session = this.forWorkspace(workspacePath).find(
+      (entry) => entry.launchResult.editCommandDirectory === commandDirectory,
+    )
+    if (session?.state.dirty) {
+      session.state.dirty = false
+      if (session.state.open) this.publish(session.state)
+    }
+  }
+
+  currentEditTarget(
+    workspacePath: string,
+    editCommandDirectory: string,
+  ): { step: string; manifest: string } | undefined {
+    const session = this.forWorkspace(workspacePath).find(
+      (entry) => entry.launchResult.editCommandDirectory === editCommandDirectory,
+    )
+    if (!session || session.switchingStep || session.needsSnapshotResolution)
+      return undefined
+    return { step: session.state.step, manifest: session.result.geometryManifestPath }
+  }
+
+  isEditSnapshotCurrent(
+    workspacePath: string,
+    step: string,
+    editCommandDirectory: string,
+  ): boolean {
+    const session = this.forWorkspace(workspacePath).find(
+      (entry) => entry.launchResult.editCommandDirectory === editCommandDirectory,
+    )
+    return (
+      !session ||
+      (!session.switchingStep &&
+        !session.needsSnapshotResolution &&
+        eccFlowStepKey(session.state.step) === eccFlowStepKey(step) &&
+        session.result.geometryManifestPath === session.launchResult.geometryManifestPath)
+    )
+  }
+
+  hasDirtyProcess(workspacePath: string): boolean {
+    return this.forWorkspace(workspacePath).some((session) => session.state.dirty)
+  }
+
   hasEditProcess(workspacePath: string): boolean {
     return [...this.sessions].some(
       (session) =>
@@ -280,6 +329,7 @@ export class ChipViewerProcessRegistry {
         step === undefined || eccFlowStepKey(session.state.step) === eccFlowStepKey(step),
     )
     const session =
+      sessions.find((session) => session.state.open && session.state.dirty) ??
       sessions.find((session) => session.state.open && session.state.mode === 'edit') ??
       sessions.find((session) => session.state.open) ??
       sessions.find((session) => session.state.mode === 'edit')
@@ -323,6 +373,12 @@ export class ChipViewerProcessRegistry {
     return this.forWorkspace(workspacePath).find(
       (session) =>
         session.state.mode === mode &&
+        (mode !== 'edit' ||
+          session.state.editDomain === 'pdn' ||
+          session.state.editDomain === 'routing' ||
+          (eccFlowStepKey(session.launchStep) === eccFlowStepKey(session.state.step) &&
+            session.launchResult.geometryManifestPath ===
+              session.result.geometryManifestPath)) &&
         (step === undefined ||
           eccFlowStepKey(session.state.step) === eccFlowStepKey(step)),
     )

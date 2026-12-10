@@ -25,14 +25,14 @@ function thumbnail(
 
 describe('layout thumbnail actions', () => {
   it.each(['preFloorplan', 'macroPlacement', 'Macro Placement'])(
-    'opens macro-placement choices from %s',
+    'identifies %s as a macro placement step',
     (step) => {
       expect(isMacroPlacementLayoutStep(step)).toBe(true)
     },
   )
 
   it.each(['postFloorplan', 'place', 'route'])(
-    'keeps %s read-only from the flow diagram',
+    'excludes %s from the macro placement steps',
     (step) => {
       expect(isMacroPlacementLayoutStep(step)).toBe(false)
     },

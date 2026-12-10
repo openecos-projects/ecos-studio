@@ -7,7 +7,6 @@ import { describe, expect, it, vi } from 'vitest'
 const testState = vi.hoisted(() => ({
   pickFiles: vi.fn(),
   open: vi.fn(),
-  running: false,
   importMacroLocationFile: vi.fn(),
   readOptionalProjectTextFile: vi.fn(),
 }))
@@ -18,10 +17,6 @@ vi.mock('@/platform/desktop', () => ({
     dialog: { pickFiles: testState.pickFiles },
     workspace: { importMacroLocationFile: testState.importMacroLocationFile },
   }),
-}))
-
-vi.mock('@/composables/useFlowRunner', () => ({
-  isFlowExecutionActiveForWorkspace: () => testState.running,
 }))
 
 vi.mock('@/utils/projectFiles', () => ({
@@ -78,32 +73,29 @@ describe('MacroLocationFilePanel', () => {
     expect(testState.importMacroLocationFile).toHaveBeenCalledWith('/tmp/custom.tcl')
     expect(wrapper.find('textarea').element.value).toBe('placeInstance NEW 3 4 R90\n')
   })
-  it('opens preFloorplan in edit mode, handles errors, and blocks active flows', async () => {
+  it('opens the unified preFloorplan viewer and handles errors', async () => {
     testState.readOptionalProjectTextFile.mockResolvedValue(null)
     testState.open.mockReset().mockRejectedValueOnce(new Error('viewer unavailable'))
     const wrapper = mount(MacroLocationFilePanel)
     await flushPromises()
     const action = wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Open in Chip Viewer')!
+      .find((button) => button.text() === 'Open Chip Viewer')!
     await action.trigger('click')
     await flushPromises()
     expect(testState.open).toHaveBeenCalledWith(
       expect.objectContaining({
         projectPath: '/work/gcd/ws_0001',
         step: 'preFloorplan',
-        mode: 'edit',
+        mode: 'view',
       }),
     )
     expect(wrapper.get('[role="alert"]').text()).toContain('viewer unavailable')
     await wrapper.setProps({ disabled: true })
-    expect(action.attributes('disabled')).toBeDefined()
-    testState.running = true
-    await wrapper.setProps({ disabled: false })
-    expect(action.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('.macro-location-update').attributes('disabled')).toBeDefined()
+    expect(action.attributes('disabled')).toBeUndefined()
     await action.trigger('click')
-    expect(testState.open).toHaveBeenCalledTimes(1)
-    testState.running = false
+    expect(testState.open).toHaveBeenCalledTimes(2)
   })
   it('surfaces a degraded macro staging warning returned by Chip Viewer', async () => {
     testState.readOptionalProjectTextFile.mockResolvedValue(null)
@@ -117,7 +109,7 @@ describe('MacroLocationFilePanel', () => {
     await flushPromises()
     await wrapper
       .findAll('button')
-      .find((button) => button.text() === 'Open in Chip Viewer')!
+      .find((button) => button.text() === 'Open Chip Viewer')!
       .trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="status"]').text()).toContain('Move-only mode is active')

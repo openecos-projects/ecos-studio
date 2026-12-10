@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   buildChipViewerOpenRequest,
   canOpenChipViewer,
-  chipViewerLoadingMessage,
   shouldShowChipViewer,
 } from './drawingAreaChipViewer'
 
@@ -39,11 +38,10 @@ describe('drawing area chip viewer launch logic', () => {
     ).toBe(false)
   })
 
-  it('blocks either chip viewer launch while view or edit launch is already busy', () => {
+  it('blocks a duplicate launch while the viewer opens', () => {
     expect(
       canOpenChipViewer({
         chipViewerBusy: false,
-        chipViewerEditBusy: false,
         isDesktopRuntime: true,
         projectPath: '/work/gcd',
         step: 'route',
@@ -53,16 +51,6 @@ describe('drawing area chip viewer launch logic', () => {
     expect(
       canOpenChipViewer({
         chipViewerBusy: true,
-        chipViewerEditBusy: false,
-        isDesktopRuntime: true,
-        projectPath: '/work/gcd',
-        step: 'route',
-      }),
-    ).toBe(false)
-    expect(
-      canOpenChipViewer({
-        chipViewerBusy: false,
-        chipViewerEditBusy: true,
         isDesktopRuntime: true,
         projectPath: '/work/gcd',
         step: 'route',
@@ -70,26 +58,21 @@ describe('drawing area chip viewer launch logic', () => {
     ).toBe(false)
   })
 
-  it('builds desktop open requests with the selected mode and current workspace step', () => {
-    expect(buildChipViewerOpenRequest('/work/gcd', 'Floorplan', 'view')).toEqual({
+  it('builds desktop open requests for the unified viewer and current workspace step', () => {
+    expect(buildChipViewerOpenRequest('/work/gcd', 'Floorplan')).toEqual({
       mode: 'view',
       projectPath: '/work/gcd',
       step: 'Floorplan',
     })
-    expect(buildChipViewerOpenRequest('/work/gcd', 'route', 'edit')).toEqual({
-      mode: 'edit',
+    expect(buildChipViewerOpenRequest('/work/gcd', 'route')).toEqual({
+      mode: 'view',
       projectPath: '/work/gcd',
       step: 'route',
     })
-    expect(buildChipViewerOpenRequest('/work/gcd', 'Macro Placement', 'edit')).toEqual({
-      mode: 'edit',
+    expect(buildChipViewerOpenRequest('/work/gcd', 'Macro Placement')).toEqual({
+      mode: 'view',
       projectPath: '/work/gcd',
       step: 'macroPlacement',
     })
-  })
-
-  it('uses different loading copy for read-only and edit launches', () => {
-    expect(chipViewerLoadingMessage('view')).toBe('Opening saved Chip Viewer layout...')
-    expect(chipViewerLoadingMessage('edit')).toBe('Opening editable saved layout...')
   })
 })

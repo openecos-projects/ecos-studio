@@ -45,7 +45,7 @@ const emit = defineEmits<{
   stop: []
   resume: []
   restart: []
-  'edit-macros': []
+  'open-viewer': []
   fix: [action: FailureAction]
   'open-source': [location: NonNullable<FailureDiagnosis['location']>]
 }>()
@@ -91,14 +91,14 @@ const { w, label } = useWorkbenchI18n()
       {{
         macroNotice ||
         label(
-          'Arrange macros in Chip Viewer (live macro_location.tcl preview included), then Save & Resume Flow.',
-          '在 Chip Viewer 中摆放宏单元（支持实时同步预览 macro_location.tcl），完成后点击「Save & Resume Flow」即可继续流程。',
+          'Open Chip Viewer to place macros, then select Save & Resume Flow.',
+          '打开 Chip Viewer 摆放宏单元，完成后点击「Save & Resume Flow」继续流程。',
         )
       }}
     </span>
     <div class="workbench-banner-actions">
-      <button class="wb-button wb-primary" :disabled="busy" @click="emit('edit-macros')">
-        {{ w('editMacros') }}
+      <button class="wb-button wb-primary" :disabled="busy" @click="emit('open-viewer')">
+        {{ w('viewer') }}
       </button>
       <button class="wb-button" :disabled="busy" @click="emit('resume')">
         {{ w('resume') }}

@@ -321,6 +321,7 @@ export async function setupBackendWorkspace(
 export async function runFlow(
   page: Page,
   ws: WorkspaceJourney,
+  toStep?: string,
 ): Promise<EccRuntimeOperation> {
   const operation = (await page.evaluate(
     (request) => window.ecosDesktop.productCommands.execute(request),
@@ -331,6 +332,7 @@ export async function runFlow(
         expectedWorkspaceRevision: ws.workspaceRevision,
         idempotencyKey: randomUUID(),
         rerun: false,
+        ...(toStep ? { toStep } : {}),
       },
     },
   )) as EccRuntimeOperation

@@ -162,7 +162,9 @@ export function useChipViewerBridge(
     open: computed(() => state.value?.open === true),
     mode: computed(() => state.value?.mode),
     busy: computed(() => state.value?.busy === true),
-    dirty: computed(() => state.value?.open === true && state.value?.dirty === true),
+    dirty: computed(() =>
+      [...states.values()].some((event) => event.open && event.dirty),
+    ),
     updating: computed(() => state.value?.snapshotUpdating === true),
     whenHydrated: () => hydration,
     ...chipViewerActions,

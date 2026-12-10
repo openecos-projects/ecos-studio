@@ -142,6 +142,11 @@ export function registerChipViewerCommands(
     const { mode } = input
     if (mode !== undefined && mode !== 'view' && mode !== 'edit' && mode !== 'replay')
       invalid()
+    if (
+      input.editDomain !== undefined &&
+      !['none', 'macro', 'pdn', 'routing'].some((domain) => domain === input.editDomain)
+    )
+      invalid()
     const step = stepName(input.step)
     const theme = input.theme === undefined ? undefined : themeName(input.theme)
     const compareStep =
@@ -150,7 +155,7 @@ export function registerChipViewerCommands(
     const includeWorkspaceState = optionalBoolean(input.includeWorkspaceState)
     if (
       (compareStep && compareManifest) ||
-      ((compareStep || compareManifest) && (mode === 'edit' || mode === 'replay'))
+      ((compareStep || compareManifest) && mode === 'replay')
     )
       invalid()
     const projectPath = await authorizedRoot(input.projectPath)

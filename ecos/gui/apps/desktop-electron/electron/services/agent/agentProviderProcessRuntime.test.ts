@@ -57,9 +57,13 @@ function readProtocolRequest(
 }
 
 describe('AgentProviderProcessRuntime', () => {
-  it.each(['edit', 'view'] as const)(
-    'runs Agent host workspace.run through Chip Viewer protection with a %s viewer',
-    async (mode) => {
+  it.each([
+    ['edit', true],
+    ['edit', false],
+    ['view', false],
+  ] as const)(
+    'runs Agent host workspace.run through Chip Viewer protection with a %s viewer (dirty %s)',
+    async (mode, dirty) => {
       const workspacePath = '/project'
       const workspaceHandle = 'handle-1'
       const step = 'Floorplan'
@@ -77,6 +81,7 @@ describe('AgentProviderProcessRuntime', () => {
           return transport.ipc
         },
         isSaving: () => false,
+        isEditActive: (path): boolean => sessions.processes.hasDirtyProcess(path),
         onState: vi.fn(),
         onSelection: vi.fn(),
         sameManifest: vi.fn(),
@@ -109,7 +114,7 @@ describe('AgentProviderProcessRuntime', () => {
           runWorkspaceFlow: (request) =>
             startChipViewerProtectedFlow(
               {
-                isLayoutEditActive: (path) => sessions.processes.hasEditProcess(path),
+                isLayoutEditActive: (path) => sessions.processes.hasDirtyProcess(path),
                 isWorkspaceMutationBusy: () => false,
                 beginWorkspaceRun: (target, guard) => sessions.beginRun(target, guard),
               },
@@ -133,6 +138,8 @@ describe('AgentProviderProcessRuntime', () => {
           mode,
           result,
           paths,
+          undefined,
+          dirty,
         )
         const socket = transport.connect()
         const send = (event: unknown) => socket.write(JSON.stringify(event) + '\n')
@@ -171,7 +178,7 @@ describe('AgentProviderProcessRuntime', () => {
           expect(raw).toBeDefined()
           return JSON.parse(String(raw))
         })
-        if (mode === 'edit') {
+        if (dirty) {
           expect(reply).toMatchObject({
             id: 'host-run',
             error: { code: 'CHIP_VIEWER_EDIT_ACTIVE' },

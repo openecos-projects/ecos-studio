@@ -128,6 +128,8 @@ async function loadDesktopBridge() {
       repairConsistency(projectRoot: string): Promise<unknown>
     }
     workspace: {
+      resetLayoutEdits(request: unknown): Promise<unknown>
+      readLayoutEditSummary(request: unknown): Promise<unknown>
       openWaveformExternal(path: string): Promise<void>
       readProjectTextFile(path: string): Promise<unknown>
       listProjectDirectory(path: string): Promise<unknown>
@@ -143,6 +145,23 @@ async function loadDesktopBridge() {
 }
 
 describe('preload desktop bridge contract', () => {
+  it('forwards manual layout history and reset to workspace IPC', async () => {
+    const api = await loadDesktopBridge()
+    const scope = { workspaceHandle: 'handle-1', step: 'routing' }
+    ipcRenderer.invoke.mockResolvedValue(null)
+    await api.workspace.readLayoutEditSummary(scope)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.workspaceReadLayoutEditSummary,
+      scope,
+    )
+    const reset = { ...scope, commandId: 'reset', expectedWorkspaceRevision: 3 }
+    await api.workspace.resetLayoutEdits(reset)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.workspaceResetLayoutEdits,
+      reset,
+    )
+  })
+
   it('resolves a dropped file through Electron webUtils', async () => {
     expect((await loadDesktopBridge()).getPathForFile(new File([], 'top.v'))).toBe(
       '/rtl/top.v',

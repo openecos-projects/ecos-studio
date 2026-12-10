@@ -43,7 +43,7 @@ it('syncs the initial, toggled, and selected theme and includes it on launch', (
     [{ theme: 'dark' }],
     [{ theme: 'light' }],
   ])
-  expect(buildChipViewerOpenRequest('/work/demo', 'route', 'view')).toMatchObject({
+  expect(buildChipViewerOpenRequest('/work/demo', 'route')).toMatchObject({
     theme: 'light',
   })
 })

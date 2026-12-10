@@ -6,8 +6,8 @@ import type {
   EccFlowRunResult,
   EccFlowRunStepRequest,
   EccFlowRunStepResult,
-  EccLayoutEditApplyRequest,
-  EccLayoutEditApplyResult,
+  EccMacroLayoutEditApplyRequest,
+  EccMacroLayoutEditApplyResult,
   EccLayoutEditBeginRequest,
   EccLayoutEditBeginResult,
   EccLayoutEditDiscardRequest,
@@ -524,7 +524,9 @@ export class EccWorkspaceRuntime {
     return this.commands.layoutEditBegin(request)
   }
 
-  layoutEditApply(request: EccLayoutEditApplyRequest): Promise<EccLayoutEditApplyResult> {
+  layoutEditApply(
+    request: EccMacroLayoutEditApplyRequest,
+  ): Promise<EccMacroLayoutEditApplyResult> {
     return this.commands.layoutEditApply(request)
   }
 

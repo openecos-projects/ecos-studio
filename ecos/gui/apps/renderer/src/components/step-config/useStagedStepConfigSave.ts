@@ -28,13 +28,10 @@ import {
   sortEditedSteps,
 } from './stepInvalidationPreview'
 
-export function hasChipViewerEdits(viewer: ReturnType<typeof useChipViewerBridge>) {
-  return (
-    viewer.editOpen.value ||
-    (viewer.open.value && viewer.mode.value === 'edit') ||
-    viewer.dirty.value ||
-    viewer.saving.value
-  )
+export function hasChipViewerEdits(
+  viewer: Pick<ReturnType<typeof useChipViewerBridge>, 'dirty' | 'saving'>,
+) {
+  return Boolean(viewer.dirty.value || viewer.saving.value)
 }
 
 export function useStagedStepConfigSave(

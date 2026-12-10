@@ -8,6 +8,114 @@ import type {
 
 export type * from './eccWorkspace.ts'
 
+type Point = [number, number]
+type Box = [number, number, number, number]
+type RouteStatus = 'fixed' | 'routed' | 'cover'
+type NetUse = 'power' | 'ground' | 'signal' | 'clock'
+interface LayoutTarget {
+  shape_id?: number
+  net?: string
+  layer?: string
+  bbox?: Box
+}
+type Translation = { dx: number; dy: number }
+type LayoutOperation = { domain: 'pdn' | 'net' } & (
+  | {
+      op: 'add_wire'
+      net: string
+      layer: string
+      points: Point[]
+      net_use?: NetUse
+      width?: number
+      shape?:
+        | 'stripe'
+        | 'ring'
+        | 'followpin'
+        | 'blockwire'
+        | 'corewire'
+        | 'iowire'
+        | 'padring'
+        | 'blockring'
+        | 'fillwire'
+      status?: RouteStatus
+    }
+  | ({ op: 'move_wire'; target: LayoutTarget } & (
+      | Translation
+      | { new_points: [Point, Point] }
+    ))
+  | {
+      op: 'resize_wire'
+      target: LayoutTarget
+      new_bbox?: Box
+      new_points?: [Point, Point]
+      new_width?: number
+    }
+  | { op: 'remove_wire' | 'remove_via'; target: LayoutTarget }
+  | ({
+      op: 'add_via'
+      net: string
+      at: Point
+      net_use?: NetUse
+      rows?: number
+      cols?: number
+      status?: RouteStatus
+    } & ({ via_master: string } | { from_layer: string; to_layer: string }))
+  | ({ op: 'move_via'; target: LayoutTarget } & (Translation | { at: Point }))
+  | { op: 'set_status'; target: LayoutTarget; status: RouteStatus }
+)
+
+export interface EccLayoutEditPatch {
+  schema_version: 1
+  step?: string
+  units: 'dbu' | 'um'
+  dbu_per_micron?: number
+  ops: LayoutOperation[]
+}
+export interface EccLayoutEditDiagnostic {
+  severity: 'warning' | 'error'
+  code: string
+  message: string
+  layer?: string
+  net?: string
+  other_net?: string
+  bbox?: Box
+}
+export type EccLayoutEditSummary = Partial<
+  Record<
+    | 'wires_added'
+    | 'wires_moved'
+    | 'wires_resized'
+    | 'wires_removed'
+    | 'vias_added'
+    | 'vias_moved'
+    | 'vias_removed'
+    | 'status_changed',
+    number
+  >
+>
+export interface EccLayoutEditVerifyRequest extends EccWorkspaceHandleRequest {
+  step: string
+  patch: EccLayoutEditPatch
+}
+export interface EccLayoutEditResetRequest extends EccWorkspaceMutationRequest {
+  commandId: string
+  step: string
+}
+export interface EccLayoutEditApplyRequest extends EccLayoutEditResetRequest {
+  patch: EccLayoutEditPatch
+}
+export interface EccLayoutEditVerifyResult {
+  ok: boolean
+  diagnostics: EccLayoutEditDiagnostic[]
+  summary: EccLayoutEditSummary
+}
+export interface EccLayoutEditResetResult {
+  workspace_revision: number
+  geometry_manifest_path: string
+}
+export type EccLayoutEditApplyResult = EccLayoutEditVerifyResult &
+  (({ ok: true; applied_count: number } & EccLayoutEditResetResult) | { ok: false })
+
 export interface EccLayoutEditBeginRequest extends EccWorkspaceHandleRequest {
   expectedSourceFingerprint?: string
   step: string
@@ -22,14 +130,14 @@ export interface EccLayoutEditBeginResult {
   sourceFingerprint: string
 }
 
-export interface EccLayoutEditApplyRequest extends EccWorkspaceHandleRequest {
+export interface EccMacroLayoutEditApplyRequest extends EccWorkspaceHandleRequest {
   baseRevision: number
   commandId: string
   editSessionId: string
   operation: Record<string, unknown>
 }
 
-export interface EccLayoutEditApplyResult {
+export interface EccMacroLayoutEditApplyResult {
   dirty: boolean
   editSessionId: string
   geometryDelta: Record<string, unknown>

@@ -41,6 +41,15 @@ describe('desktop IPC channel constants', () => {
     )
   })
 
+  it('exposes reset and saved edit history as workspace commands', () => {
+    expect(desktopApiIpcChannels.workspaceResetLayoutEdits).toBe(
+      'workspace:reset-layout-edits',
+    )
+    expect(desktopApiIpcChannels.workspaceReadLayoutEditSummary).toBe(
+      'workspace:read-layout-edit-summary',
+    )
+  })
+
   it('defines a chip viewer launch channel', () => {
     expect(desktopApiIpcChannels.chipViewerOpen).toBe('chip-viewer:open')
   })

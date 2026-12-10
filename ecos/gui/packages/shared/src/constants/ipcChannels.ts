@@ -75,6 +75,8 @@ export const desktopApiIpcChannels = {
   workspaceAuthorizeWaveform: 'workspace:authorize-waveform',
   workspaceOpenWaveformExternal: 'workspace:open-waveform-external',
   workspaceReadProjectTextFile: 'workspace:read-project-text-file',
+  workspaceResetLayoutEdits: 'workspace:reset-layout-edits',
+  workspaceReadLayoutEditSummary: 'workspace:read-layout-edit-summary',
   workspaceReadOptionalProjectTextFile: 'workspace:read-optional-project-text-file',
   workspaceReadProjectTextFileTail: 'workspace:read-project-text-file-tail',
   workspaceReadOptionalProjectTextFileTail:

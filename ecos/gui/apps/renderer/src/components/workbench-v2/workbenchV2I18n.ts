@@ -124,14 +124,6 @@ const messages = {
   recommended: ['Recommended', '推荐'],
   fill: ['Fill Draft', '填入草稿'],
   experiment: ['Fork Experiment', '派生实验工作区'],
-  editMacros: [
-    'Launch Native Chip Viewer · Edit Macros',
-    '打开原生 Chip Viewer · 编辑宏单元',
-  ],
-  viewLayout: [
-    'Launch Native Chip Viewer · View Layout',
-    '打开原生 Chip Viewer · 查看版图',
-  ],
   compare: ['Compare vs Baseline', '与基线对比'],
   attention: ['Attention only', '仅需关注'],
   pending: ['Pending', '待处理'],

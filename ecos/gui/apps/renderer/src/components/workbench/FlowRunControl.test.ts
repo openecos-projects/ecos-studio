@@ -435,7 +435,7 @@ describe('FlowRunControl', () => {
     wrapper.unmount()
   })
 
-  it('allows Run immediately after a dirty editor exits and its save ends', async () => {
+  it('allows Run immediately after an open editor completes its save', async () => {
     const wrapper = mount(FlowRunControl, {
       props: { step: 'RCX' },
       global: { stubs: { Dialog: true } },
@@ -446,7 +446,13 @@ describe('FlowRunControl', () => {
     await button.trigger('click')
     await flushPromises()
     expect(runStep).not.toHaveBeenCalled()
-    const closed = { ...viewerState, mode: 'edit', open: false, dirty: false }
+    const closed = {
+      ...viewerState,
+      mode: 'edit',
+      open: true,
+      editOpen: true,
+      dirty: false,
+    }
     publish({ ...closed, saving: true })
     await nextTick()
     expect(button.attributes('disabled')).toBeDefined()
@@ -459,36 +465,37 @@ describe('FlowRunControl', () => {
     wrapper.unmount()
   })
 
-  it.each([
-    { mode: 'edit', editOpen: true },
-    { mode: 'edit', open: false, editOpen: true },
-    { dirty: true },
-    { saving: true },
-  ])('protects layout edits after a viewer state change %j', async (protection) => {
-    const wrapper = mount(FlowRunControl, {
-      props: { step: 'RCX', status: 'succeeded' },
-      global: {
-        stubs: {
-          Dialog: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
+  it.each([{ dirty: true }, { saving: true }])(
+    'protects layout edits after a viewer state change %j',
+    async (protection) => {
+      const wrapper = mount(FlowRunControl, {
+        props: { step: 'RCX', status: 'succeeded' },
+        global: {
+          stubs: {
+            Dialog: {
+              props: ['visible'],
+              template: '<div v-if="visible"><slot /></div>',
+            },
+          },
         },
-      },
-    })
-    await wrapper.get('button.flow-run-start-button').trigger('click')
-    onStateChanged.mock.calls[0][0]({ ...viewerState, ...protection })
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Run again')!
-      .trigger('click')
-    await flushPromises()
-    expect(runStep).not.toHaveBeenCalled()
-    expect(notifySnapshotUpdating).not.toHaveBeenCalled()
-    if (!('saving' in protection)) {
-      expect(showToast).toHaveBeenCalledWith(
-        expect.objectContaining({ summary: 'Close Chip Viewer First' }),
-      )
-    }
-    wrapper.unmount()
-  })
+      })
+      await wrapper.get('button.flow-run-start-button').trigger('click')
+      onStateChanged.mock.calls[0][0]({ ...viewerState, ...protection })
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Run again')!
+        .trigger('click')
+      await flushPromises()
+      expect(runStep).not.toHaveBeenCalled()
+      expect(notifySnapshotUpdating).not.toHaveBeenCalled()
+      if (!('saving' in protection)) {
+        expect(showToast).toHaveBeenCalledWith(
+          expect.objectContaining({ summary: 'Unsaved Layout Edits' }),
+        )
+      }
+      wrapper.unmount()
+    },
+  )
 
   it('guards the Parent run control without presenting it as running', () => {
     episodeForParent.mockReturnValue({ episodeId: 'episode-1', state: 'running' })

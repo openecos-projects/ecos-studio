@@ -249,11 +249,11 @@ describe('StepDashboard committed Snapshot rendering', () => {
         },
       })
 
-      const placeMacrosButton = wrapper.get('[aria-label="Place Macros"]')
-      await placeMacrosButton.trigger('click')
+      const viewerButton = wrapper.get('[aria-label="Open Chip Viewer"]')
+      await viewerButton.trigger('click')
 
       expect(testState.chipViewerOpen).toHaveBeenCalledWith({
-        mode: 'edit',
+        mode: 'view',
         projectPath: '/project/ws-a',
         step,
       })
@@ -307,7 +307,7 @@ describe('StepDashboard committed Snapshot rendering', () => {
       },
     })
 
-    await wrapper.get('[aria-label="Place Macros"]').trigger('click')
+    await wrapper.get('[aria-label="Open Chip Viewer"]').trigger('click')
 
     expect(testState.showToast).toHaveBeenCalledWith({
       severity: 'warn',

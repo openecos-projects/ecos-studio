@@ -16,7 +16,7 @@
           @click="openViewer"
         >
           <i class="ri-drag-move-2-line" aria-hidden="true" />
-          {{ t('stepConfigOpenViewer') }}
+          {{ t('chipViewerOpen') }}
         </button>
         <button
           type="button"
@@ -66,7 +66,6 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from '@/i18n'
 import { buildChipViewerOpenRequest } from '@/components/drawingAreaChipViewer'
-import { isFlowExecutionActiveForWorkspace } from '@/composables/useFlowRunner'
 import Textarea from 'primevue/textarea'
 import { getDesktopApi } from '@/platform/desktop'
 import { useWorkspaceLifecycle } from '@/composables/useWorkspaceLifecycle'
@@ -74,7 +73,7 @@ import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 
 const MACRO_LOCATION_PATH = 'config/macro_location.tcl'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     disabled?: boolean
   }>(),
@@ -90,13 +89,7 @@ watch(workspaceLifecycle.currentSessionId, () => {
 })
 const canOpenViewer = computed(() => {
   const session = workspaceLifecycle.session.value
-  return (
-    !props.disabled &&
-    !opening.value &&
-    session.state === 'active' &&
-    !!session.projectRoot &&
-    !isFlowExecutionActiveForWorkspace(session.projectRoot)
-  )
+  return !opening.value && session.state === 'active' && !!session.projectRoot
 })
 
 async function openViewer(): Promise<void> {
@@ -107,7 +100,7 @@ async function openViewer(): Promise<void> {
   opening.value = true
   try {
     const result = await getDesktopApi().chipViewer.open(
-      buildChipViewerOpenRequest(projectRoot, 'preFloorplan', 'edit'),
+      buildChipViewerOpenRequest(projectRoot, 'preFloorplan'),
     )
     if (
       workspaceLifecycle.isCurrentSession(sessionId) &&

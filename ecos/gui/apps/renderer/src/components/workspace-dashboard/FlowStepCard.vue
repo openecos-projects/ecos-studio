@@ -151,12 +151,8 @@
         :src="ownLayout.url"
         :alt="t('flowStepLayoutImage', { step: step.label })"
       />
-      <span v-else-if="ownLayout"
-        ><i class="ri-cpu-line" aria-hidden="true" /> {{ t('flowStepOpenLayout') }}</span
-      >
-      <span v-else-if="macroPlacementSourceAvailable"
-        ><i class="ri-drag-move-2-line" aria-hidden="true" />
-        {{ t('flowStepPlaceMacros') }}</span
+      <span v-else-if="layoutAvailable"
+        ><i class="ri-cpu-line" aria-hidden="true" /> {{ t('chipViewerOpen') }}</span
       >
       <span v-else
         ><i class="ri-image-2-line" aria-hidden="true" />

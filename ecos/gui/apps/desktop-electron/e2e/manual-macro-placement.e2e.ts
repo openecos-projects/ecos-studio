@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { basename, join } from 'node:path'
 import { homedir } from 'node:os'
-import { mkdir, readFile, readdir, readlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { viewerPids, terminateViewers } from './support/nativeViewerProcesses'
 import { parse } from 'smol-toml'
 import { launchE2EApp, type E2EApp } from './support/launch'
 import {
@@ -18,44 +19,6 @@ import {
   publishViewerCommand,
   type MacroFixture,
 } from './support/macroViewerFixture'
-
-async function viewerPids(fixture: MacroFixture) {
-  const pids: number[] = []
-  for (const entry of await readdir('/proc')) {
-    if (!/^\d+$/.test(entry)) continue
-    const proc = join('/proc', entry)
-    const argv = (await readFile(join(proc, 'cmdline'), 'utf8').catch(() => '')).split(
-      '\0',
-    )
-    if (
-      !argv.some(
-        (arg) =>
-          arg === fixture.manifestPath ||
-          arg === fixture.workspaceDir ||
-          arg.startsWith(fixture.workspaceDir + '/'),
-      )
-    )
-      continue
-    const executable = await readlink(join(proc, 'exe')).catch(() => '')
-    if (
-      basename(executable) === 'chip-viewer-native' ||
-      argv.some((arg) => basename(arg) === 'chip-viewer-native-wrapper.sh')
-    )
-      pids.push(Number(entry))
-  }
-  return pids
-}
-
-async function terminateViewers(fixture: MacroFixture) {
-  for (const pid of await viewerPids(fixture)) {
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-    }
-  }
-  await expect.poll(() => viewerPids(fixture)).toEqual([])
-}
 
 async function runToGate(app: Pick<E2EApp, 'page'>, fixture: MacroFixture) {
   const session = await app.page.evaluate(async (directory) => {
@@ -146,19 +109,19 @@ os.execv(binary, [binary, *sys.argv[1:]])
     try {
       // The native viewer inherits Electron's stdio and can keep close() waiting.
       try {
-        await terminateViewers(fixture)
+        await terminateViewers(fixture.workspaceDir)
       } finally {
         await app?.close()
       }
     } finally {
-      await terminateViewers(fixture)
+      await terminateViewers(fixture.workspaceDir)
       await accessibility?.close()
       await fixture.cleanup()
     }
   }
 }
 
-it('prioritizes manual placement over an interrupted run and offers Edit Macros for both steps', async () => {
+it('prioritizes manual placement over an interrupted run and offers one Open Chip Viewer action for both steps', async () => {
   await withWorkbench('manual-macro-blocked', 2, async (fixture, { page }) => {
     await runToGate({ page }, fixture)
     const waiting = 'Awaiting manual macro placement'
@@ -187,15 +150,17 @@ it('prioritizes manual placement over an interrupted run and offers Edit Macros 
       await card.click()
       const drawer = page.locator('.step-inspector-drawer')
       await drawer.getByRole('button', { name: 'Step actions' }).click()
-      const edit = drawer.locator('button.wb-primary').filter({ hasText: /Edit Macros/i })
+      const edit = drawer.getByRole('button', { name: 'Open Chip Viewer', exact: true })
+      expect(await drawer.getByRole('button', { name: /Edit Macros/i }).count()).toBe(0)
       await edit.waitFor()
       await expect.poll(() => edit.isEnabled(), { timeout: 30000 }).toBe(true)
+      expect(await edit.count()).toBe(1)
+      await edit.click()
       await drawer.getByRole('button', { name: 'Close', exact: true }).click()
     }
     const request = {
       projectPath: fixture.workspaceDir,
       step: fixture.step,
-      mode: 'edit' as const,
       includeWorkspaceState: true,
     }
     const viewerStatus = () =>
@@ -209,10 +174,12 @@ it('prioritizes manual placement over an interrupted run and offers Edit Macros 
     await expect
       .poll(viewerStatus, { timeout: 30000 })
       .toMatchObject({ open: true, state: { mode: 'edit' } })
-    const pids = await viewerPids(fixture)
+    const pids = await viewerPids(fixture.workspaceDir)
     expect(pids).toHaveLength(1)
     await vi.waitFor(() => closeNativeWindow(pids[0]!), { timeout: 10000 })
-    await expect.poll(() => viewerPids(fixture), { timeout: 10000 }).toEqual([])
+    await expect
+      .poll(() => viewerPids(fixture.workspaceDir), { timeout: 10000 })
+      .toEqual([])
     await expect.poll(viewerStatus).toMatchObject({ open: false })
   })
 })
@@ -227,7 +194,7 @@ it('saves both staged placements through ECC and resumes from the released works
           (
             window.ecosDesktop as unknown as import('@ecos-studio/shared').DesktopApi
           ).chipViewer.open(request),
-        { projectPath: fixture.workspaceDir, step: fixture.step, mode: 'edit' as const },
+        { projectPath: fixture.workspaceDir, step: fixture.step },
       )
       expect(opened.macroStaging).toMatchObject({ enabled: true })
       const results = opened.editResultDirectory!
@@ -318,10 +285,10 @@ it('saves both staged placements through ECC and resumes from the released works
         expect(tcl.split('\n')).toContain(
           `placeInstance ${p.instance} ${p.x} ${p.y} ${p.orientation}`,
         )
-      const [pid] = await viewerPids(fixture)
+      const [pid] = await viewerPids(fixture.workspaceDir)
       expect(pid).toBeDefined()
       await activateNativeResume(pid!, viewerEnv)
-      await expect.poll(() => viewerPids(fixture)).toEqual([])
+      await expect.poll(() => viewerPids(fixture.workspaceDir)).toEqual([])
       await expect
         .poll(
           async () =>
@@ -369,11 +336,10 @@ it('opens a gated zero-macro workspace without launching an edit window', async 
       {
         projectPath: fixture.workspaceDir,
         step: fixture.step,
-        mode: 'edit' as const,
         includeWorkspaceState: true,
       },
     )
     expect(status.open).toBe(false)
-    expect(await viewerPids(fixture)).toEqual([])
+    expect(await viewerPids(fixture.workspaceDir)).toEqual([])
   })
 })

@@ -46,15 +46,18 @@ export async function executeChipViewerProtectedRun<T>(
   const finish = await viewer.beginWorkspaceRun(
     { workspacePath, step: target.step },
     () => {
-      if (viewer.isLayoutEditActive(workspacePath)) {
-        throw Object.assign(new Error('Close Chip Viewer First'), {
-          code: 'CHIP_VIEWER_EDIT_ACTIVE',
-        })
-      }
       if (viewer.isWorkspaceMutationBusy(target.workspaceHandle)) {
         throw Object.assign(new Error('Chip Viewer is saving layout edits.'), {
           code: 'WORKSPACE_MUTATION_BUSY',
         })
+      }
+      if (viewer.isLayoutEditActive(workspacePath)) {
+        throw Object.assign(
+          new Error('Save or discard Chip Viewer edits before running the flow.'),
+          {
+            code: 'CHIP_VIEWER_EDIT_ACTIVE',
+          },
+        )
       }
     },
   )

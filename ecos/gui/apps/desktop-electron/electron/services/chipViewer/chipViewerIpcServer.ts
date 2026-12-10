@@ -58,6 +58,14 @@ function validState(
 ): value is Record<string, unknown> & ChipViewerWireState {
   return (
     (value.mode === 'view' || value.mode === 'edit') &&
+    [value.edit_domain, value.editDomain].every(
+      (domain) =>
+        domain === undefined ||
+        domain === 'none' ||
+        domain === 'macro' ||
+        domain === 'pdn' ||
+        domain === 'routing',
+    ) &&
     (value.theme === 'dark' || value.theme === 'light') &&
     [value.step, value.manifest_path].every(
       (v) => v === undefined || nullableString(v),
@@ -290,11 +298,21 @@ export class ChipViewerIpcServer {
         )
           return false
         const record = payload as Record<string, unknown>
-        if (!safeUnsignedInteger(record.command_id)) return false
+        const wireControl = event.type === 'edit_control' && record.edit_kind === 'wire'
+        if (
+          !safeUnsignedInteger(record.command_id) &&
+          !(
+            wireControl &&
+            typeof record.command_id === 'string' &&
+            /^[a-zA-Z0-9_-]{1,128}$/.test(record.command_id)
+          )
+        )
+          return false
         if (
           event.type === 'edit_control' &&
           record.action !== 'save' &&
-          record.action !== 'discard'
+          record.action !== 'discard' &&
+          !(wireControl && record.action === 'verify')
         )
           return false
         this.callbacks.onEdit(

@@ -105,7 +105,7 @@ describe('flow step cards', () => {
     const wrapper = mount(FlowStepCard, { props: { step: checker } })
     const button = wrapper.get('button.step-layout')
     expect(button.attributes('disabled')).toBeUndefined()
-    expect(button.text()).toContain('Open layout')
+    expect(button.text()).toContain('Open Chip Viewer')
     expect(button.find('img').exists()).toBe(false)
     await button.trigger('click')
     expect(wrapper.emitted('layout')).toEqual([[checker]])
@@ -135,7 +135,7 @@ describe('flow step cards', () => {
 
     const layoutButton = wrapper.get('button.step-layout')
     expect(layoutButton.attributes('disabled')).toBeUndefined()
-    expect(layoutButton.text()).toContain('Place macros')
+    expect(layoutButton.text()).toContain('Open Chip Viewer')
     expect(layoutButton.attributes('title')).toBe(
       'Open the preFloorplan layout to place macros',
     )

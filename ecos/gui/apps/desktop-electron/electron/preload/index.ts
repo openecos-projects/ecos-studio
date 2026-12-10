@@ -316,6 +316,10 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.dialogPickRtlSources, options),
   },
   workspace: {
+    resetLayoutEdits: (request) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceResetLayoutEdits, request),
+    readLayoutEditSummary: (request) =>
+      invokeDesktop(desktopApiIpcChannels.workspaceReadLayoutEditSummary, request),
     isProjectDirectory: (path) =>
       invokeDesktop(desktopApiIpcChannels.workspaceIsProjectDirectory, path),
     openOrFocus: (path) =>
