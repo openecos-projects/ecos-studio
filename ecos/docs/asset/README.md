@@ -1,19 +1,25 @@
 # Documentation images
 
+The redesign screenshots in the User Guide were captured from the Electron
+desktop build at `ba38ec47` with an isolated profile. `home-light.png` shows
+the first-launch dashboard and `backend-wizard.png` shows the three-step
+wizard. `project-management.png`, `backend-workbench.png`, and
+`step-actions.png` show a newly created GCD workspace before its first run.
+
+## Earlier captures
+
 The original desktop screenshots were captured on 2026-10-19 from ECOS Studio
 0.1.0-alpha.9 (GUI source at `18ab2e9c`, identical to `80c46cde`), using
 isolated application settings and the GCD RTL design. The project, MPC, Agent,
-and workspace images added or refreshed on 2026-11-03 use the current desktop
+and workspace images added or refreshed on 2026-11-03 use the then-current desktop
 flows and the same isolated-profile rule. They show the real UI; execution and
 checklist states have not been changed for the images.
 
-- `overview-light.png` and `overview-dark.png`: the same current backend
+- `overview-light.png` and `overview-dark.png`: the same backend
   workspace in both themes, with Agent hidden and the Flow zoom set to 55% so
   the full mainline and post-route branches fit. Harden succeeded; EMIR is
   incomplete because its process technology file is unset. The checklist
   retains the advisory warnings.
-- `home-light.png` and `project-management.png`: application entry points and
-  project management.
 - `new-project-dialog.png`: the current New Project dialog, including the
   required backend Import RTL section.
 - `managed-mpc-dialog.png`: Select Managed MPC, showing an installed template,
@@ -25,9 +31,9 @@ checklist states have not been changed for the images.
   local ICS55 PDK registration. Development runtime status is expected in
   these source-build captures; installed release builds show their own state.
 - `step-checklist.png`, `step-reports.png`, `step-log.png`,
-  `timing-analysis.png`, and `flow-configuration.png`: the current result and
+  `timing-analysis.png`, and `flow-configuration.png`: the earlier result and
   parameter dialogs. Dialog captures exclude the surrounding desktop.
-- `workspace-agent.png`: the same current workspace with Agent open and its
+- `workspace-agent.png`: the same workspace with Agent open and its
   operation dock expanded, showing rerun, continue, create-workspace, and
   bounded-optimization choices beside the Flow dashboard. The setup card is
   closed and no credentials appear in the capture.
