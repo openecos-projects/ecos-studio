@@ -67,6 +67,32 @@ describe('executeProductCommand Workspace creation', () => {
     expect(cleanupOptimizationEpisode).toHaveBeenCalledWith(payload)
   })
 
+  it.each([
+    [{ rerun: 1 }, 'rerun'],
+    [{ resume: 'true' }, 'resume'],
+    [{ fromStep: '  ' }, 'fromStep'],
+    [{ toStep: false }, 'toStep'],
+    [{ resume: true, rerun: true }, 'resume and rerun'],
+    [{ resume: true, fromStep: 'place' }, 'resume and fromStep'],
+    [{ rerun: true, fromStep: 'place' }, 'rerun cannot include'],
+    [{ rerun: true, toStep: 'place' }, 'rerun cannot include'],
+  ] as const)('rejects invalid flow selectors %j', async (selectors, message) => {
+    await expect(
+      executeProductCommand(
+        {
+          command: 'workspace.run',
+          payload: {
+            workspaceHandle: 'handle',
+            expectedWorkspaceRevision: 1,
+            idempotencyKey: 'test',
+            ...selectors,
+          },
+        },
+        {} as never,
+      ),
+    ).rejects.toThrow(message)
+  })
+
   it('rejects a guarded Parent Flow start before invoking the Runtime', async () => {
     const startFlowOperation = vi.fn()
     const error = Object.assign(new Error('Optimization is running in the background.'), {

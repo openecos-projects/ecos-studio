@@ -1,5 +1,10 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
-import type { DesignRuntimeEvent, EccRuntimeStepSnapshot } from '@ecos-studio/shared'
+import {
+  normalizeLocalPath,
+  type DesignRuntimeEvent,
+  type EccBackgroundOperation,
+  type EccRuntimeStepSnapshot,
+} from '@ecos-studio/shared'
 import { getWorkspaceResourceIndexApi } from '@/api/workspaceResources'
 import {
   backendRuntimeEventKind,
@@ -160,6 +165,22 @@ function sameSegment(segment: FlowLogSegment, stepName: string, tool: string): b
   )
 }
 
+function restartLogSegment(
+  previous: FlowLogSegment,
+  next: FlowLogSegment,
+  startedAtMs?: number | null,
+): void {
+  const key = segmentKey(previous)
+  deleteContent(key)
+  flowLogCursorByKey.delete(key)
+  fullContentLoads.delete(key)
+  next.contentComplete = false
+  next.contentLoading = false
+  next.lastReadOffsetBytes = 0
+  next.truncated = false
+  next.startedAtMs = startedAtMs ?? Date.now()
+}
+
 function upsertRuntimeSegment(input: {
   stepName: string
   tool: string
@@ -198,15 +219,10 @@ function upsertRuntimeSegment(input: {
   } else if (input.live && typeof next.startedAtMs !== 'number') {
     next.startedAtMs = Date.now()
   }
-  const segments = flowLogSegmentsState.value.map((segment, candidateIndex) =>
-    candidateIndex === index
-      ? next
-      : input.live && segment.live
-        ? { ...segment, live: false }
-        : segment,
-  )
-  if (index < 0) segments.push(next)
-  flowLogSegmentsState.value = segments
+  if (previous && !previous.live && input.live)
+    restartLogSegment(previous, next, input.startedAtMs)
+  if (index < 0) flowLogSegmentsState.value.push(next)
+  else flowLogSegmentsState.value[index] = next
   return next
 }
 
@@ -253,8 +269,26 @@ export function useBackendFlowLogs() {
   const handledEventIds = new Set<string>()
   const handledEventObjects = new WeakSet<object>()
 
-  const currentWorkspaceFlowExecutionActive = computed(() =>
-    isFlowExecutionActiveForWorkspace(currentProject.value?.path),
+  function matchesWorkspace(operation: EccBackgroundOperation): boolean {
+    return Boolean(
+      (operation.workspaceHandle &&
+        operation.workspaceHandle === workspaceSession.value.workspaceId) ||
+      (currentProject.value?.path &&
+        normalizeLocalPath(operation.workspaceDirectory) ===
+          normalizeLocalPath(currentProject.value.path)),
+    )
+  }
+
+  const activeOperation = computed(() =>
+    backgroundOperations.operations.find(
+      (operation) =>
+        matchesWorkspace(operation) && ['running', 'queued'].includes(operation.state),
+    ),
+  )
+  const currentWorkspaceFlowExecutionActive = computed(
+    () =>
+      isFlowExecutionActiveForWorkspace(currentProject.value?.path) ||
+      Boolean(activeOperation.value),
   )
 
   function shouldProcess(event: DesignRuntimeEvent): boolean {
@@ -431,20 +465,33 @@ export function useBackendFlowLogs() {
       const existing = new Map(
         flowLogSegmentsState.value.map((segment) => [segmentKey(segment), segment]),
       )
+      // The resource index provides log paths and may still describe the previous run.
+      const operationSteps = new Map(
+        activeOperation.value?.flow?.steps.map((step) => [
+          segmentKey({ stepName: step.name, tool: step.tool }),
+          step,
+        ]),
+      )
       const next = index.flow.steps.flatMap((step) => {
         if (isObsoleteBackendFlowStep(step.name)) return []
-        if (['unstart'].includes(step.state.trim().toLowerCase())) return []
+        const operationStep = operationSteps.get(
+          segmentKey({ stepName: step.name, tool: step.tool }),
+        )
+        const state = operationStep?.state ?? step.state
+        if (state.trim().toLowerCase() === 'unstart') return []
         const logPath = step.resources.log.file?.path
         const base: FlowLogSegment = {
-          failed: isFailedState(step.state),
+          live: state.trim().toLowerCase() === 'ongoing',
+          failed: isFailedState(state),
           missing: !logPath,
           peakMemoryMb:
+            operationStep?.peakMemory ??
             step.peakMemoryMb ??
             (typeof step.info['peak memory (mb)'] === 'number'
               ? step.info['peak memory (mb)']
               : null),
-          runtime: step.runtime,
-          state: step.state,
+          runtime: operationStep?.runtime ?? step.runtime,
+          state,
           stepName: step.name,
           tool: step.tool,
           ...(logPath ? { logPath } : {}),
@@ -454,9 +501,9 @@ export function useBackendFlowLogs() {
         const merged = {
           ...prior,
           ...base,
-          live: step.state.trim().toLowerCase() === 'ongoing',
           logPath,
         }
+        if (!prior.live && merged.live) restartLogSegment(prior, merged)
         if (!merged.live) delete merged.startedAtMs
         return [merged]
       })
@@ -497,9 +544,10 @@ export function useBackendFlowLogs() {
     const inFlight = fullContentLoads.get(key)
     if (inFlight) return await inFlight
 
-    const load = (async () => {
+    const isCurrentLoad = (): boolean => fullContentLoads.get(key) === load
+    const load: Promise<boolean> = (async () => {
       const logPath = await resolveProjectPathAccess(segment!.logPath!)
-      if (!logPath) return false
+      if (!logPath || !isCurrentLoad()) return false
       const mark = (partial: Partial<FlowLogSegment>): void => {
         const index = flowLogSegmentsState.value.findIndex((candidate) =>
           sameSegment(candidate, requested.stepName, requested.tool),
@@ -514,6 +562,7 @@ export function useBackendFlowLogs() {
       mark({ contentLoading: true })
       try {
         const tail = await readOptionalProjectTextFileTail(logPath, MAX_FILE_LOG_CHARS)
+        if (!isCurrentLoad()) return false
         if (!tail) {
           mark({ contentLoading: false, missing: true })
           return false
@@ -529,11 +578,14 @@ export function useBackendFlowLogs() {
         })
         return true
       } catch (error) {
+        if (!isCurrentLoad()) return false
         flowLogErrorState.value = error instanceof Error ? error.message : String(error)
         mark({ contentLoading: false })
         return false
       }
-    })().finally(() => fullContentLoads.delete(key))
+    })().finally(() => {
+      if (fullContentLoads.get(key) === load) fullContentLoads.delete(key)
+    })
     fullContentLoads.set(key, load)
     return await load
   }
@@ -544,9 +596,10 @@ export function useBackendFlowLogs() {
   ): Promise<boolean> {
     const inFlight = fullContentLoads.get(key)
     if (inFlight) return await inFlight
-    const load = (async () => {
+    const isCurrentLoad = (): boolean => fullContentLoads.get(key) === load
+    const load: Promise<boolean> = (async () => {
       const logPath = await resolveProjectPathAccess(requested.logPath!)
-      if (!logPath) return false
+      if (!logPath || !isCurrentLoad()) return false
       const mark = (partial: Partial<FlowLogSegment>): void => {
         const index = flowLogSegmentsState.value.findIndex((candidate) =>
           sameSegment(candidate, requested.stepName, requested.tool),
@@ -565,6 +618,7 @@ export function useBackendFlowLogs() {
           offset,
           LIVE_LOG_CHUNK_BYTES,
         )
+        if (!isCurrentLoad()) return false
         if (!chunk) {
           mark({ missing: true })
           return false
@@ -577,6 +631,7 @@ export function useBackendFlowLogs() {
             offset,
             LIVE_LOG_CHUNK_BYTES,
           )
+          if (!isCurrentLoad()) return false
           if (!chunk) {
             mark({ missing: true })
             return false
@@ -593,10 +648,13 @@ export function useBackendFlowLogs() {
         flowLogErrorState.value = null
         return true
       } catch (error) {
+        if (!isCurrentLoad()) return false
         flowLogErrorState.value = error instanceof Error ? error.message : String(error)
         return false
       }
-    })().finally(() => fullContentLoads.delete(key))
+    })().finally(() => {
+      if (fullContentLoads.get(key) === load) fullContentLoads.delete(key)
+    })
     fullContentLoads.set(key, load)
     return await load
   }
@@ -620,10 +678,7 @@ export function useBackendFlowLogs() {
     immediate: true,
   })
   watch(
-    () =>
-      backgroundOperations.operations.find(
-        (operation) => operation.workspaceHandle === workspaceSession.value.workspaceId,
-      )?.flow?.steps,
+    () => activeOperation.value?.flow?.steps,
     (steps, previousSteps) => {
       if (steps) consumeOperationFlow(steps)
       else if (previousSteps && currentProject.value?.path) void refreshFlowLogs()

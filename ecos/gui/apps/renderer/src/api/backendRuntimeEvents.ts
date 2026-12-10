@@ -109,6 +109,7 @@ export function connectBackendRuntimeEventSession(
     if (rerun) sink.onRerunPrepared(rerun)
     const kind = backendRuntimeEventKind(event)
     if (
+      (event.type === 'operation.progress' && payload.stepCommitted === true) ||
       kind === 'operation.rerun_prepared' ||
       kind === 'workspace.committed' ||
       (flowLifecycle && terminalState)

@@ -77,26 +77,27 @@ async function saveDraft(
 }
 
 // Exercise the renderer and preload, stopping each execution request at Electron main.
-// A rejected shell write makes the workbench dispose the POSIX shell it just opened.
-async function verifyStepDispatch(
-  app: ElectronApplication,
-  page: Page,
-  directory: string,
-) {
+async function verifyStepDispatch(app: ElectronApplication, page: Page) {
   const drawer = page.locator('.step-inspector-drawer')
   const selected = await page
     .locator('.flow-step-card.is-selected')
     .getAttribute('data-step')
   expect(selected).toBeTruthy()
-  for (const [label, selector] of [
-    ['Run Step (--only)', null],
-    ['Run From Here (--from)', '--from'],
-    ['Run To Here (--to)', '--to'],
-    ['Force Rerun (--force)', '--force'],
+  for (const [label, command, payload] of [
+    [
+      'Run Step (--only)',
+      'workspace.runStep',
+      { step: selected, rerun: false, resetDependents: false },
+    ],
+    ['Run From Here (--from)', 'workspace.run', { fromStep: selected, rerun: false }],
+    ['Run To Here (--to)', 'workspace.run', { toStep: selected, rerun: false }],
+    [
+      'Force Rerun (--force)',
+      'workspace.runStep',
+      { step: selected, rerun: true, resetDependents: false },
+    ],
   ] as const) {
-    const channel = selector
-      ? desktopApiIpcChannels.shellWrite
-      : desktopApiIpcChannels.productCommandExecute
+    const channel = desktopApiIpcChannels.productCommandExecute
     const received = await app.evaluateHandle(({ BrowserWindow }, channel) => {
       const window = BrowserWindow.getAllWindows().find((w) =>
         w.webContents.getURL().includes('#/workspace/'),
@@ -115,20 +116,15 @@ async function verifyStepDispatch(
         .poll(() => received.evaluate((value) => value.args !== null), { timeout: 15000 })
         .toBe(true)
       const args = await received.evaluate((value) => value.args!)
-      if (selector) {
-        const flags =
-          selector === '--force'
-            ? `'--only' '${selected}' '--force'`
-            : `'${selector}' '${selected}'`
-        expect(args[1]).toBe(
-          `exec ecc 'run' '--workspace' '${directory.replaceAll("'", "'\\''")}' ${flags}\r`,
-        )
-      } else {
-        expect(args[0]).toMatchObject({
-          command: 'workspace.runStep',
-          payload: { step: selected, workspaceHandle: expect.any(String) },
-        })
-      }
+      expect(args[0]).toEqual({
+        command,
+        payload: {
+          ...payload,
+          workspaceHandle: expect.any(String),
+          expectedWorkspaceRevision: expect.any(Number),
+          idempotencyKey: expect.any(String),
+        },
+      })
     } finally {
       await received.dispose()
     }
@@ -171,7 +167,7 @@ it('persists edits and recipes, inspects the clock, dispatches step controls and
     expect(
       await drawer.getByRole('button', { name: 'Compare vs Baseline' }).isEnabled(),
     ).toBe(true)
-    await verifyStepDispatch(launched.app, page, ws.workspaceDir)
+    await verifyStepDispatch(launched.app, page)
     await drawer.getByRole('button', { name: 'Close', exact: true }).click()
 
     await page.getByTitle('Inspect clock & SDC timing constraint').click()

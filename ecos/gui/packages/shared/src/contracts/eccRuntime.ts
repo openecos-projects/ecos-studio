@@ -205,6 +205,12 @@ export interface EccBackgroundOperationLogResult {
 export interface EccRuntimeStartFlowRequest extends EccWorkspaceMutationRequest {
   idempotencyKey: string
   rerun?: boolean
+  /** Continue from the first non-succeeded step (`ecc run --resume`). */
+  resume?: boolean
+  /** Inclusive start step (`ecc run --from <step>`). */
+  fromStep?: string
+  /** Inclusive end step (`ecc run --to <step>`). */
+  toStep?: string
   /** Bypasses the pre-run stale-resource guard after explicit user confirmation. */
   allowStaleResources?: boolean
 }

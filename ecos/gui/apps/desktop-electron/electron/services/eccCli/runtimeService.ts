@@ -148,6 +148,7 @@ interface WorkspaceSession {
 }
 
 interface TrackedOperation {
+  settledSteps: Map<string, string>
   telemetry?: RunTelemetryTail
   operation: EccRuntimeOperation
   projectRoot: string
@@ -1775,11 +1776,26 @@ export class EccCliRuntimeService {
             (request as EccRuntimeStartStepRequest).step,
           )
         : ''
-    const rerunArgs = request.rerun
-      ? kind === 'step'
-        ? ['--force']
-        : ['--from', await firstFlowStep(session)]
-      : []
+    let selector: string[]
+    if (kind === 'step') {
+      selector = ['--only', step, ...(request.rerun ? ['--force'] : [])]
+    } else {
+      const flowRequest = request as EccRuntimeStartFlowRequest
+      const from =
+        flowRequest.fromStep &&
+        (await resolveRunStep(session.directory, flowRequest.fromStep))
+      const to =
+        flowRequest.toStep &&
+        (await resolveRunStep(session.directory, flowRequest.toStep))
+      if (flowRequest.rerun) selector = ['--from', await firstFlowStep(session)]
+      else if (from) selector = ['--from', from, ...(to ? ['--to', to] : [])]
+      else if (flowRequest.resume || to)
+        selector = ['--resume', ...(to ? ['--to', to] : [])]
+      else selector = []
+    }
+    const settledSteps = settledStepSignatures(
+      await readWorkspaceFlow(session.directory).catch(() => undefined),
+    )
     if (this.isWorkspaceRuntimeActive(session.directory)) {
       throw codedError('Workspace already has an active ECC run.', 'WORKSPACE_BUSY')
     }
@@ -1800,8 +1816,7 @@ export class EccCliRuntimeService {
       operationLogPath(runId),
       '--command-id',
       request.idempotencyKey,
-      ...(kind === 'step' ? ['--only', step] : []),
-      ...rerunArgs,
+      ...selector,
     ]
     const operation = operationSnapshot(
       session,
@@ -1811,6 +1826,7 @@ export class EccCliRuntimeService {
       Boolean(request.rerun),
     )
     const tracked: TrackedOperation = {
+      settledSteps,
       operation,
       projectRoot: session.projectRoot,
       registrationPending: true,
@@ -1823,10 +1839,15 @@ export class EccCliRuntimeService {
     }
     this.operations.set(runId, tracked)
     let childExited: { code: number | null; signal: NodeJS.Signals | null } | null = null
-    const child = await this.cli.spawnDetached(args, {
-      cwd: session.projectRoot,
-      logFile: join(session.directory, operationLogPath(runId)),
-    })
+    const child = await this.cli
+      .spawnDetached(args, {
+        cwd: session.projectRoot,
+        logFile: join(session.directory, operationLogPath(runId)),
+      })
+      .catch((error: unknown) => {
+        this.operations.delete(runId)
+        throw error
+      })
     child.once('exit', (code, signal) => {
       childExited = { code, signal }
       tracked.registrationPending = false
@@ -1900,7 +1921,12 @@ export class EccCliRuntimeService {
         .catch(() => undefined)
       return
     }
+    const settledSteps = settledStepSignatures(
+      await readWorkspaceFlow(session.directory).catch(() => undefined),
+    )
+    if (this.operations.has(entry.run_id)) return
     const tracked: TrackedOperation = {
+      settledSteps,
       operation: operationSnapshot(session, entry.run_id, 'flow', '', false),
       projectRoot: session.projectRoot,
       registrationPending: false,
@@ -2012,6 +2038,25 @@ export class EccCliRuntimeService {
       return
     }
     const current = manifest.runtime_processes?.[tracked.session.workspaceId]
+    const committedSteps: string[] = []
+    if (current?.run_id === tracked.operation.operationId) {
+      const settled = settledStepSignatures(flow)
+      for (const step of flow.steps) {
+        const key = step.name.toLowerCase()
+        if (settled.has(key) && settled.get(key) !== tracked.settledSteps.get(key))
+          committedSteps.push(step.name)
+      }
+      if (committedSteps.length) {
+        const isCurrent = () =>
+          refreshSequence === tracked.refreshSequence &&
+          !isTerminal(tracked.operation.state)
+        await this.refreshSessionRevision(tracked.session, isCurrent).catch(
+          () => undefined,
+        )
+        if (!isCurrent()) return
+      }
+      tracked.settledSteps = settled
+    }
     const activeSteps = flow.steps.filter((step) => step.state === 'Ongoing')
     const ongoingSteps = activeSteps.map((s) => s.name)
     const ongoing = activeSteps[0]
@@ -2044,9 +2089,9 @@ export class EccCliRuntimeService {
     if (current?.run_id === tracked.operation.operationId) {
       const registrationChanged = tracked.registrationPending
       tracked.registrationPending = false
-      if (!projectionChanged && !registrationChanged) return
+      if (!projectionChanged && !registrationChanged && !committedSteps.length) return
       this.invalidate()
-      this.emitOperationEvent(tracked, 'operation.progress')
+      this.emitOperationEvent(tracked, 'operation.progress', committedSteps)
       return
     }
     if (tracked.registrationPending) return
@@ -2169,12 +2214,15 @@ export class EccCliRuntimeService {
     return receiptRevision
   }
 
-  private async refreshSessionRevision(session: WorkspaceSession) {
+  private async refreshSessionRevision(
+    session: WorkspaceSession,
+    isCurrent = () => true,
+  ) {
     const snapshot = await readPersistedEngineeringSnapshot(
       session.directory,
       session.workspaceId,
     )
-    session.workspaceRevision = snapshot.workspaceRevision
+    if (isCurrent()) session.workspaceRevision = snapshot.workspaceRevision
   }
 
   private assertProjectWritable(projectRoot: string): void {
@@ -2264,6 +2312,7 @@ export class EccCliRuntimeService {
       | 'operation.completed'
       | 'operation.cancelled'
       | 'operation.failed',
+    committedSteps: string[] = [],
   ): void {
     const base = {
       method: tracked.operation.kind === 'step' ? 'flow.run_step' : 'flow.run',
@@ -2276,6 +2325,13 @@ export class EccCliRuntimeService {
         ...base,
         data: {
           state: tracked.operation.state,
+          ...(committedSteps.length
+            ? {
+                stepCommitted: true,
+                committedSteps,
+                workspaceRevision: tracked.session.workspaceRevision,
+              }
+            : {}),
           ongoingSteps: tracked.operation.ongoingSteps,
           liveProgress: tracked.operation.liveProgress,
           subflows: tracked.operation.subflows,
@@ -2984,6 +3040,19 @@ function parameterArgs(value: unknown, omitKey?: string): string[] {
 function encodeCliValue(value: unknown): string {
   if (typeof value === 'string') return value
   return JSON.stringify(value)
+}
+
+function settledStepSignatures(flow?: PersistedFlow): Map<string, string> {
+  const settled = new Map<string, string>()
+  for (const step of flow?.steps ?? []) {
+    if (step.state !== 'Unstart' && step.state !== 'Ongoing') {
+      settled.set(
+        step.name.toLowerCase(),
+        `${step.state}|${step.runtime}|${step.peakMemory}`,
+      )
+    }
+  }
+  return settled
 }
 
 async function firstFlowStep(session: WorkspaceSession): Promise<string> {

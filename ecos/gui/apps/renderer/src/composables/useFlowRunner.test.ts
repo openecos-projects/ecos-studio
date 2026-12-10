@@ -142,6 +142,25 @@ describe('useFlowRunner desktop and design-tool routing', () => {
     })
   })
 
+  it.each([{ resume: true }, { fromStep: 'place', toStep: 'route' }, { toStep: 'drc' }])(
+    'forwards managed selectors %j',
+    async (options) => {
+      currentProject.value = { path: '/work/demo' }
+      startFlowOperationApi.mockResolvedValue({
+        operationId: 'selected',
+        state: 'queued',
+      })
+      await useFlowRunner().runAllFlow(options)
+      expect(startFlowOperationApi).toHaveBeenCalledExactlyOnceWith({
+        expectedWorkspaceRevision: 1,
+        idempotencyKey: expect.any(String),
+        rerun: false,
+        workspaceHandle: 'workspace-demo',
+        ...options,
+      })
+    },
+  )
+
   it('starts backend flows through the main runtime operation tracker', async () => {
     currentProject.value = { path: '/work/demo' }
     startFlowOperationApi.mockResolvedValue({

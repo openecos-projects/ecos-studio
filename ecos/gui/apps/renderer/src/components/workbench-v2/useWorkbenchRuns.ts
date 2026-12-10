@@ -26,15 +26,9 @@ export function buildCliRunCommand(path: string, selector: CliFlowSelector): str
 
 export function useWorkbenchRuns(path: Readonly<Ref<string | undefined>>) {
   const store = useBackgroundOperationStore()
-  const {
-    workspaceSession,
-    backendRuntimeEvents,
-    showToast,
-    invalidateWorkspaceResources,
-  } = useWorkspace()
+  const { workspaceSession, backendRuntimeEvents, showToast } = useWorkspace()
   const { label } = useWorkbenchI18n()
   const recent = ref<EccRuntimeOperation[]>([])
-  const cliBusy = ref(false)
   const canceling = ref(false)
   const selectedRun = ref<EccRuntimeOperation>()
   const historyLog = ref('')
@@ -168,75 +162,16 @@ export function useWorkbenchRuns(path: Readonly<Ref<string | undefined>>) {
       canceling.value = false
     }
   }
-  async function executeCli(selector: CliFlowSelector) {
-    const directory = path.value
-    if (!directory || cliBusy.value || active.value) return
-    const sessionId = workspaceSession.value.sessionId
-    const stillCurrent = () =>
-      directory === path.value && sessionId === workspaceSession.value.sessionId
-    cliBusy.value = true
-    try {
-      const command = buildCliRunCommand(directory, selector)
-      const shell = getDesktopApi().shell
-      const session = await shell.createSession({
-        cols: 100,
-        rows: 24,
-        cwd: directory,
-        workspaceRun: true,
-      })
-      if (
-        !stillCurrent() ||
-        !/(?:^|[/\\])(?:bash|zsh|sh|dash|ksh)$/.test(session.shell)
-      ) {
-        await shell.kill(session.sessionId)
-        if (stillCurrent())
-          throw new Error(
-            label('Range runs require a POSIX shell.', '区间运行需要 POSIX Shell。'),
-          )
-        return
-      }
-      const code = await new Promise<number>((resolve, reject) => {
-        const unsubscribe = shell.onExit((event) => {
-          if (event.sessionId !== session.sessionId) return
-          unsubscribe()
-          resolve(event.exitCode)
-        })
-        void shell.write(session.sessionId, command + '\r').catch((error: unknown) => {
-          unsubscribe()
-          void shell.kill(session.sessionId).catch(() => undefined)
-          reject(error)
-        })
-      })
-      if (stillCurrent()) {
-        invalidateWorkspaceResources('all', { sessionId })
-        if (code !== 0)
-          report(
-            label(
-              `ECC exited with status ${code}. Check the run history and logs.`,
-              `ECC 退出状态为 ${code}。请检查运行历史与日志。`,
-            ),
-          )
-      }
-    } catch (error) {
-      if (stillCurrent()) report(error)
-    } finally {
-      cliBusy.value = false
-      void refresh()
-      void store.refresh?.()
-    }
-  }
   return {
     active,
     latest,
     runs,
-    cliBusy,
     stoppable,
     selectedRun,
     historyLog,
     logLoading,
     refresh,
     stop,
-    executeCli,
     log,
     clearLog,
     report,

@@ -287,6 +287,20 @@ function readProductCommandRequest(value: unknown): ProductCommandRequest {
       }
       break
     case 'workspace.run':
+      for (const key of ['rerun', 'resume']) {
+        if (payload[key] !== undefined && typeof payload[key] !== 'boolean') {
+          throw new Error(`workspace.run ${key} must be a boolean`)
+        }
+      }
+      for (const key of ['fromStep', 'toStep']) {
+        if (payload[key] !== undefined) requireString(payload, key)
+      }
+      if (payload.resume && payload.rerun)
+        throw new Error('resume and rerun are mutually exclusive')
+      if (payload.resume && payload.fromStep)
+        throw new Error('resume and fromStep are mutually exclusive')
+      if (payload.rerun && (payload.fromStep || payload.toStep))
+        throw new Error('rerun cannot include fromStep or toStep')
       requireString(payload, 'workspaceHandle')
       requireString(payload, 'idempotencyKey')
       validateRevision(payload.expectedWorkspaceRevision)
