@@ -56,19 +56,9 @@
             <i class="ri-drag-move-2-line" aria-hidden="true" />
             <span>{{ t('flowStepPlaceMacros') }}</span>
           </template>
-          <span
-            v-else-if="sameFlowStepName(step.id, 'Synthesis')"
-            class="step-visual-semantic"
-          >
-            <i class="ri-git-branch-line" aria-hidden="true" />
-            <span>{{ label('RTL → Netlist', 'RTL → 网表') }}</span>
-          </span>
-          <span
-            v-else-if="sameFlowStepName(step.id, 'Preplace')"
-            class="step-visual-semantic"
-          >
-            <i class="ri-grid-line" aria-hidden="true" />
-            <span>{{ label('Floorplan Prep', '布图规划准备') }}</span>
+          <span v-else-if="semanticVisual" class="step-visual-semantic">
+            <i :class="semanticVisual.icon" aria-hidden="true" />
+            <span>{{ semanticVisual.text }}</span>
           </span>
           <i v-else class="step-visual-placeholder ri-cpu-line" aria-hidden="true" />
         </div>
@@ -273,6 +263,23 @@ defineEmits<{
   configure: [step: DashboardFlowStep]
   fork: [step: DashboardFlowStep]
 }>()
+
+const semanticVisual = computed(() => {
+  if (sameFlowStepName(props.step.id, 'Synthesis'))
+    return { icon: 'ri-git-branch-line', text: label('RTL → Netlist', 'RTL → 网表') }
+  if (sameFlowStepName(props.step.id, 'Preplace'))
+    return { icon: 'ri-speed-up-line', text: label('Pre-Place Opt', '布局前优化') }
+  if (sameFlowStepName(props.step.id, 'lec'))
+    return { icon: 'ri-equal-line', text: label('Logic Equiv.', '逻辑等价性') }
+  if (sameFlowStepName(props.step.id, 'EMIR'))
+    return { icon: 'ri-flashlight-line', text: label('IR / EM', '压降 / 电迁移') }
+  if (
+    sameFlowStepName(props.step.id, 'Harden') ||
+    sameFlowStepName(props.step.id, 'Signoff')
+  )
+    return { icon: 'ri-shield-check-line', text: label('GDS / Signoff', 'GDS / 签核') }
+  return null
+})
 
 const running = computed(() => props.step.status === 'running')
 const stageHint = computed(() =>
