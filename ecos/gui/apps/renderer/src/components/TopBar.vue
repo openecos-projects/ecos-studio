@@ -72,29 +72,9 @@
       >
         <i class="ri-sparkling-2-line text-base" aria-hidden="true"></i>
       </button>
-      <button
-        type="button"
-        class="window-btn"
-        :class="{ active: userGuideOpen }"
-        :title="t('topBarUserGuide')"
-        :aria-label="t('topBarUserGuide')"
-        :aria-pressed="userGuideOpen"
-        @click="handleUserGuideClick"
-      >
-        <i class="ri-book-open-line text-base" aria-hidden="true"></i>
-      </button>
       <BackgroundTasksButton ref="backgroundTasks" />
       <ShutdownStatusButton />
       <NotificationCenter />
-      <button
-        type="button"
-        @click="toggleTheme"
-        class="window-btn theme-btn"
-        :title="themeToggleLabel"
-        :aria-label="themeToggleLabel"
-      >
-        <i :class="isDark ? 'ri-sun-line' : 'ri-moon-line'" class="text-base"></i>
-      </button>
       <ThemePaletteButton />
       <template v-if="desktopApi">
         <!-- 最小化 -->
@@ -177,17 +157,14 @@
 import type { AppMenuAction } from '@ecos-studio/shared'
 import { appMenuActionIds } from '@ecos-studio/shared'
 import { ref, onMounted, onUnmounted, computed, toRef } from 'vue'
-import { storeToRefs } from 'pinia'
 import { useI18n } from '@/i18n'
 import ThemePaletteButton from './ThemePaletteButton.vue'
-import { useThemeStore } from '@/stores/themeStore'
 import {
   isAgentSlotAvailable,
   isAgentSlotOpen,
   toggleAgentSlot,
 } from '@/shell/agentSlotBridge'
 import { commandPaletteShortcut } from '@/shell/shellActions'
-import { useUserGuideStore } from '@/stores/userGuideStore'
 import { useRoute } from 'vue-router'
 import { getDesktopApi } from '@/platform/desktop'
 import NotificationCenter from '@/components/NotificationCenter.vue'
@@ -239,14 +216,7 @@ const workspaceTitle = useWorkspaceTitle({
 })
 const titleLabel = computed(() => (isWorkspaceRoute.value ? workspaceTitle.value : ''))
 
-const themeStore = useThemeStore()
-const userGuide = useUserGuideStore()
-const { open: userGuideOpen } = storeToRefs(userGuide)
-const isDark = computed(() => themeStore.themeName === 'dark')
 const { t } = useI18n()
-const themeToggleLabel = computed(() =>
-  t(isDark.value ? 'themeSwitchToLight' : 'themeSwitchToDark'),
-)
 const chatButtonActive = computed(isAgentSlotOpen)
 const paletteShortcut = commandPaletteShortcut(navigator.platform)
 const backgroundTasks = ref<InstanceType<typeof BackgroundTasksButton> | null>(null)
@@ -256,9 +226,6 @@ const shortcutModifier = isMac ? '⌘' : 'Ctrl+'
 const shiftedShortcutModifier = isMac ? '⇧⌘' : 'Ctrl+Shift+'
 const desktopApi = getDesktopApi()
 const canOpenStepConfig = computed(() => Boolean(props.backendWorkspace))
-const toggleTheme = () => {
-  themeStore.toggleTheme()
-}
 
 function handleAgentChatClick(): void {
   activeMenu.value = null
@@ -268,11 +235,6 @@ function handleAgentChatClick(): void {
 function openCommandPalette(): void {
   activeMenu.value = null
   emit('open-command-palette')
-}
-
-function handleUserGuideClick(): void {
-  activeMenu.value = null
-  userGuide.togglePanel()
 }
 
 const editMenu = computed<Menu>(() => ({
@@ -387,7 +349,7 @@ const menus = computed<Menu[]>(() => [
     action: 'help',
     children: [
       {
-        label: t('topBarDocumentation'),
+        label: t('topBarUserGuide'),
         icon: 'ri-book-open-line',
         event: appMenuActionIds.documentation,
       },
@@ -738,10 +700,6 @@ const handleClose = async () => {
 .window-btn.active {
   background: var(--bg-secondary);
   color: var(--accent-color);
-}
-
-.theme-btn {
-  width: 40px;
 }
 
 .window-btn-close {

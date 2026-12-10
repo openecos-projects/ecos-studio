@@ -138,3 +138,14 @@ describe('quick start resources', () => {
     )
   })
 })
+
+describe('Help menu user guide', () => {
+  it('activates the in-app UserGuidePanel from the Help menu action', () => {
+    expect(source).toContain('const userGuide = useUserGuideStore()')
+    const start = source.indexOf('const openDocumentation =')
+    const end = source.indexOf('async function setZoomFactor', start)
+    const handlerSource = source.slice(start, end)
+    expect(handlerSource).toContain('userGuide.openPanel()')
+    expect(handlerSource).not.toContain('openExternal')
+  })
+})

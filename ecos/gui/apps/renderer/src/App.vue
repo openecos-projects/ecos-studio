@@ -286,6 +286,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useThemeStore } from '@/stores/themeStore'
 import { useAgentShellStore } from '@/stores/agentShellStore'
 import { usePluginStore } from '@/stores/pluginStore'
+import { useUserGuideStore } from '@/stores/userGuideStore'
 import { useAppMenuActions } from '@/composables/useAppMenuActions'
 import { useAppWindowClose } from '@/composables/useAppWindowClose'
 import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
@@ -299,11 +300,7 @@ import {
 import { usePdkManager } from '@/composables/usePdkManager'
 import { useVersion } from '@/composables/useVersion'
 import { defViewWorkspaceIssue, launchDefView } from '@/composables/useDefViewLaunch'
-import {
-  getOptionalDesktopApi,
-  hasDesktopApi,
-  waitForDesktopApi,
-} from '@/platform/desktop'
+import { getOptionalDesktopApi, waitForDesktopApi } from '@/platform/desktop'
 
 import TopBar from '@/components/TopBar.vue'
 import EnvironmentDoctorDialog from '@/components/EnvironmentDoctorDialog.vue'
@@ -383,6 +380,7 @@ const router = useRouter()
 const themeStore = useThemeStore()
 const agentShell = useAgentShellStore()
 const pluginStore = usePluginStore()
+const userGuide = useUserGuideStore()
 const route = useRoute()
 const isWelcome = computed(() => route.path === '/')
 const isWorkspaceRoute = computed(() => isActiveWorkspaceRoute(route.path))
@@ -517,8 +515,6 @@ watch(
   },
 )
 
-const documentationUrl =
-  'https://github.com/openecos-projects/ecos-studio/blob/main/ecos/docs/user-guide.md'
 // ---- 新建工程向导 ----
 const showNewProjectWizard = ref(false)
 const showStepConfigDialog = ref(false)
@@ -980,24 +976,8 @@ function normalizeLocalPath(path: string): string {
   return normalized.length > 1 ? normalized.replace(/\/+$/g, '') : normalized
 }
 
-const openDocumentation = async () => {
-  try {
-    if (desktopApi.value ?? hasDesktopApi()) {
-      const api = desktopApi.value ?? (await waitForDesktopApi())
-      desktopApi.value = api
-      await api.system.openExternal(documentationUrl)
-    } else {
-      window.open(documentationUrl, '_blank', 'noopener,noreferrer')
-    }
-  } catch (error) {
-    console.error('Failed to open documentation:', error)
-    showToast({
-      severity: 'error',
-      summary: 'Error',
-      detail: `Failed to open documentation because of ${error instanceof Error ? error.message : String(error)}`,
-      life: 15000,
-    })
-  }
+const openDocumentation = () => {
+  userGuide.openPanel()
 }
 
 async function setZoomFactor(nextFactor: number): Promise<void> {

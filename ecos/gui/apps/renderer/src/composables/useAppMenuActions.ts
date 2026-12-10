@@ -4,7 +4,7 @@ import { useMenuEvents } from './useMenuEvents'
 interface AppMenuActionDependencies {
   createWindow?(): Promise<void> | void
   navigateToWorkspace(): void
-  openDocumentation(): Promise<void>
+  openDocumentation(): Promise<void> | void
   openProject(): Promise<boolean | undefined>
   exportSignoffPackage?(): void | Promise<void>
   exportDesignSummary?(): void | Promise<void>
