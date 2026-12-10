@@ -100,3 +100,26 @@ it.each([
     })
   },
 )
+
+it('uses an explicit through step when forking a bounded workspace', async () => {
+  const manifest = createProjectManifestDraft({
+    rootPath: '/project',
+    name: 'gcd',
+    designName: 'gcd',
+  })
+  await createProjectHubFork(
+    buildProjectManagementProject(null, manifest),
+    { id: 'source', endStep: 'Harden' } as ProjectWorkspace,
+    'placement',
+    { id: 'bounded', sets: [] },
+    'drc',
+  )
+  expect(createWorkspaceApi).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      targetDirectory: '/project/bounded',
+      workspaceSpec: expect.objectContaining({
+        flow: { flowId: 'rtl2gds', fromStepId: 'placement', throughStepId: 'drc' },
+      }),
+    }),
+  )
+})

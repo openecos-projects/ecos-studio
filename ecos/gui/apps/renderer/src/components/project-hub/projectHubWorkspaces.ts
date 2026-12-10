@@ -63,6 +63,7 @@ export async function createProjectHubFork(
   source: ProjectWorkspace,
   fromStep: string,
   variant: SweepVariant,
+  toStep?: string,
 ): Promise<void> {
   const parameters = Object.fromEntries(
     variant.sets.map((set) => {
@@ -98,7 +99,7 @@ export async function createProjectHubFork(
       flow: {
         flowId: 'rtl2gds',
         fromStepId: eccCliFlowStepId(flowFrom),
-        throughStepId: eccCliFlowStepId(flowThrough),
+        throughStepId: eccCliFlowStepId(toStep || flowThrough),
       },
       parameters,
       pdk: { mode: 'default', familyId: project.pdk ?? '' },

@@ -4,6 +4,7 @@ import { it, expect } from 'vitest'
 import type { Page } from 'playwright-core'
 import { resolveOutDir } from './support/launch'
 import {
+  importExternalPdk,
   openProjectHub,
   registerWorkspaceInApp,
   registerWorkspaceRoot,
@@ -54,6 +55,7 @@ it('compares QoR, persists baseline and annotations, repairs and deletes an unre
     const { page } = launched
     page.setDefaultTimeout(30000)
     await waitToolchainReady(page)
+    await importExternalPdk(page, fixture.pdkRoot)
     const ws = fixture.workspaces.ws_baseline
     await registerWorkspaceRoot(page, ws.workspaceDir)
     await page.evaluate(
@@ -164,6 +166,43 @@ it('compares QoR, persists baseline and annotations, repairs and deletes an unre
     await expect(stat(join(fixture.root, 'ws_drift'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
+
+    const menuTrigger = row('ws_baseline').locator('.row-action-menu-trigger')
+    await menuTrigger.click()
+    const menu = row('ws_baseline').locator('.row-action-menu')
+    for (const section of ['Execution', 'Branch & Compare', 'Maintenance & Signoff'])
+      await menu.getByText(section, { exact: true }).waitFor()
+    for (const name of [
+      'Refresh Config',
+      'Reset Flow',
+      'Export Signoff',
+      'Archive workspace',
+    ])
+      await menu.getByRole('button', { name, exact: true }).waitFor()
+    await menu.getByRole('button', { name: 'Run Range / Step…' }).click()
+    const run = page.getByRole('dialog', { name: 'Run Range / Step…' })
+    await run.getByLabel('To step').selectOption('drc')
+    expect(await run.locator('code').innerText()).toBe(
+      'ecc run --workspace ws_baseline --resume --to drc',
+    )
+    await run.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await menuTrigger.click()
+    await menu.getByRole('button', { name: 'Fork Workspace…' }).click()
+    const fork = page.getByRole('dialog', { name: 'Fork Workspace…' })
+    const target = 'ws_bounded'
+    await fork.getByLabel('New workspace ID').fill(target)
+    await fork.getByLabel('From step').selectOption('synthesis')
+    await fork.getByLabel('To step').selectOption('drc')
+    expect(await fork.locator('code').innerText()).toBe(
+      'ecc workspace fork ws_baseline ws_bounded --from synthesis --to drc',
+    )
+    await fork.getByRole('button', { name: 'Fork', exact: true }).click()
+    await row(target).waitFor()
+    const forkFlow = JSON.parse(
+      await readFile(join(fixture.root, target, 'home/flow.json'), 'utf8'),
+    ) as { steps: Array<{ name: string }> }
+    expect(forkFlow.steps[0]?.name.toLowerCase()).toBe('synthesis')
+    expect(forkFlow.steps[forkFlow.steps.length - 1]?.name.toLowerCase()).toBe('drc')
   } finally {
     await launched.close()
   }

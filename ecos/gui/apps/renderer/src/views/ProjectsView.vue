@@ -524,6 +524,7 @@
                               )
                             "
                             class="row-action-menu"
+                            :style="{ maxHeight: workspaceMenuMaxHeight }"
                             :class="{
                               'row-action-menu--above':
                                 rowActionMenuPlacement === 'above',
@@ -533,6 +534,37 @@
                               t('projectsViewMoreActionsForName', { name: workspace.id })
                             "
                           >
+                            <template v-if="selectedProject.projectType === 'backend'">
+                              <span class="row-action-menu-section">{{
+                                hubT('execution')
+                              }}</span>
+                              <button
+                                v-for="action in workspaceMenu.execution(workspace)"
+                                :key="action"
+                                class="row-action-menu-item"
+                                type="button"
+                                :disabled="workspaceMenu.disabled(workspace, action)"
+                                @click="workspaceMenu.dispatch(workspace, action)"
+                              >
+                                {{ hubT(action) }}
+                              </button>
+                              <div class="row-action-menu-divider" />
+                              <span class="row-action-menu-section">{{
+                                hubT('branchCompare')
+                              }}</span>
+                              <button
+                                class="row-action-menu-item"
+                                type="button"
+                                :disabled="
+                                  workspaceMenu.disabled(workspace, 'forkWorkspace')
+                                "
+                                @click="
+                                  workspaceMenu.dispatch(workspace, 'forkWorkspace')
+                                "
+                              >
+                                {{ hubT('forkWorkspace') }}
+                              </button>
+                            </template>
                             <button
                               v-if="selectedProject.projectType === 'backend'"
                               type="button"
@@ -556,16 +588,38 @@
                               "
                               type="button"
                               class="row-action-menu-item"
-                              @click="hub.compare(workspace.id, selectedWorkspaceId)"
+                              @click="compareWorkspaceWithSelected(workspace.id)"
                             >
                               <i class="ri-git-commit-line" aria-hidden="true"></i>
                               <span>{{ t('projectsViewCompareWithSelected') }}</span>
                             </button>
+                            <template v-if="selectedProject.projectType === 'backend'">
+                              <div class="row-action-menu-divider" />
+                              <span class="row-action-menu-section">{{
+                                hubT('maintenance')
+                              }}</span>
+                              <button
+                                v-for="action in [
+                                  'refreshConfig',
+                                  'resetFlow',
+                                  'exportSignoff',
+                                  'archiveWorkspace',
+                                ] as const"
+                                :key="action"
+                                type="button"
+                                class="row-action-menu-item"
+                                :disabled="workspaceMenu.disabled(workspace, action)"
+                                @click="workspaceMenu.dispatch(workspace, action)"
+                              >
+                                {{ hubT(action) }}
+                              </button>
+                            </template>
                             <button
                               type="button"
                               class="row-action-menu-item danger"
                               :disabled="
                                 selectedProjectMutationsDisabled ||
+                                workspaceMenu.locked(workspace) ||
                                 hub.isPinned(selectedProject.path, workspace.id)
                               "
                               :title="
@@ -973,6 +1027,23 @@
       </div>
     </section>
 
+    <WorkspaceRunDialog
+      v-if="workspaceMenu.dialog?.kind === 'runRange' && workspaceMenu.workspace"
+      :workspace-id="workspaceMenu.workspace.id"
+      :steps="workspaceMenu.steps"
+      :disabled="workspaceMenu.disabled(workspaceMenu.workspace, 'runRange')"
+      @close="workspaceMenu.dialog = undefined"
+      @run="workspaceMenu.dispatch(workspaceMenu.workspace, 'runRange', $event)"
+    />
+    <WorkspaceForkDialog
+      v-if="workspaceMenu.dialog?.kind === 'forkWorkspace' && workspaceMenu.workspace"
+      :workspace-id="workspaceMenu.workspace.id"
+      :steps="workspaceMenu.steps"
+      :occupied-ids="selectedProject.workspaces.map(({ id }) => id)"
+      :disabled="workspaceMenu.disabled(workspaceMenu.workspace, 'forkWorkspace')"
+      @close="workspaceMenu.dialog = undefined"
+      @fork="workspaceMenu.dispatch(workspaceMenu.workspace, 'forkWorkspace', $event)"
+    />
     <ParameterSweepModal
       v-if="hub.sweepOpen"
       :workspaces="hub.sweepSources"
@@ -1443,7 +1514,11 @@
           <button
             type="button"
             class="secondary-button danger"
-            :disabled="selectedProjectMutationsDisabled"
+            :disabled="
+              selectedProjectMutationsDisabled ||
+              !pendingDeleteWorkspace ||
+              workspaceMenu.locked(pendingDeleteWorkspace)
+            "
             @click="confirmDeleteWorkspace"
           >
             <i class="ri-delete-bin-line" aria-hidden="true"></i>
@@ -1521,6 +1596,9 @@ import DesignSpecCard from '@/components/project-hub/DesignSpecCard.vue'
 import WorkspaceAnnotationEditor from '@/components/project-hub/WorkspaceAnnotationEditor.vue'
 import WorkspaceLineageTree from '@/components/project-hub/WorkspaceLineageTree.vue'
 import WorkspaceComparePanel from '@/components/project-hub/WorkspaceComparePanel.vue'
+import WorkspaceForkDialog from '@/components/project-hub/WorkspaceForkDialog.vue'
+import WorkspaceRunDialog from '@/components/project-hub/WorkspaceRunDialog.vue'
+import { useWorkspaceMenuActions } from '@/components/project-hub/useWorkspaceMenuActions'
 import ParameterSweepModal from '@/components/project-hub/ParameterSweepModal.vue'
 import { useSweepQueueStore } from '@/stores/sweepQueueStore'
 import SweepBatchBoard from '@/components/project-hub/SweepBatchBoard.vue'
@@ -1663,6 +1741,7 @@ const workspacePopoverAbove = ref(false)
 let workspaceStepOutputRequestQueue = Promise.resolve()
 const projectActionMenuId = ref<string | null>(null)
 const workspaceActionMenuTarget = ref<WorkspaceTarget | null>(null)
+const workspaceMenuMaxHeight = ref<string>()
 const rowActionMenuPlacement = ref<'above' | 'below'>('below')
 const pendingDeleteWorkspaceTarget = ref<WorkspaceTarget | null>(null)
 const keepWorkspaceDataOnDelete = ref(true)
@@ -1978,6 +2057,18 @@ const visibleWorkspaceFlows = useVisibleWorkspaceFlows(() => {
     projects: workspaceIds.length ? [{ projectRoot: project.path, workspaceIds }] : [],
   }
 })
+const workspaceMenu = reactive(
+  useWorkspaceMenuActions({
+    project: () => selectedProject.value,
+    flow: (id) => visibleWorkspaceFlows.value[selectedProject.value.path]?.[id],
+    disabled: () => selectedProjectMutationsDisabled.value,
+    pinned: (id) => hub.isPinned(selectedProject.value.path, id),
+    close: closeRowActionMenus,
+    refresh: refreshProjectManifests,
+    success: (summary) => showToast({ severity: 'success', summary }),
+    error: reportHubError,
+  }),
+)
 const currentWorkspacePath = () => currentProject?.value?.path
 const unregisterSweepRefresh = useSweepQueueStore().onBatchComplete(async (root) => {
   if (root === selectedProject.value.path) await refreshProjectManifests()
@@ -2624,6 +2715,7 @@ function retryWorkspaceStepOutputs() {
 }
 
 async function toggleWorkspaceFlowPopover(projectId: string, workspaceId: string) {
+  closeRowActionMenus()
   const wasOpen = workspaceTargetMatches(
     popoverWorkspaceTarget.value,
     projectId,
@@ -2632,7 +2724,6 @@ async function toggleWorkspaceFlowPopover(projectId: string, workspaceId: string
   await selectWorkspace(projectId, workspaceId)
   if (selectedProjectId.value !== projectId) return
   branchDraft.value = null
-  closeRowActionMenus()
   popoverWorkspaceTarget.value = wasOpen ? null : { projectId, workspaceId }
   if (popoverWorkspaceTarget.value) {
     void loadWorkspaceStepOutputs(projectId, workspaceId, true)
@@ -2715,6 +2806,11 @@ function toggleWorkspaceActionMenu(
       ])
 }
 
+function compareWorkspaceWithSelected(workspaceId: string) {
+  closeRowActionMenus()
+  hub.compare(workspaceId, selectedWorkspaceId.value)
+}
+
 function closeRowActionMenus() {
   projectActionMenuId.value = null
   workspaceActionMenuTarget.value = null
@@ -2740,7 +2836,17 @@ function rowActionMenuPlacementFor(
   )
   const below = bottomBoundary - triggerRect.bottom
   const above = triggerRect.top - topBoundary
-  return below < 112 && above > below ? 'above' : 'below'
+  const workspace = Boolean(workspaceActionMenuTarget.value)
+  const placement =
+    below < (workspace ? Math.min(420, window.innerHeight * 0.6) : 112) && above > below
+      ? 'above'
+      : 'below'
+  if (workspace)
+    workspaceMenuMaxHeight.value =
+      'min(420px, 60vh, ' +
+      Math.max(0, (placement === 'above' ? above : below) - 8) +
+      'px)'
+  return placement
 }
 
 function modalElement(modal: ModalId): HTMLElement | null {
@@ -3296,6 +3402,13 @@ async function deleteWorkspace(
 ): Promise<boolean> {
   const project = target ? workspaceTargetProject(target) : null
   if (!target || !project?.path) return false
+  const workspace = project.workspaces.find((w) => w.id === target.workspaceId)
+  if (
+    !workspace ||
+    workspaceMenu.locked(workspace) ||
+    selectedProjectMutationsDisabled.value
+  )
+    return false
   if (hub.isPinned(project.path, target.workspaceId)) {
     deleteWorkspaceError.value = hubT('unlock')
     return false
