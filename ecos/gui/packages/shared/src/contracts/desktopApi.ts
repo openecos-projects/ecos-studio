@@ -1,3 +1,4 @@
+import type { WorkspaceDiagnosticsApi } from './diagnostics.ts'
 import type {
   ChipViewerCompareLayoutRequest,
   ChipViewerEditDomain,
@@ -353,6 +354,7 @@ export interface DesktopApi {
     cleanupQuickStartProject?(projectRoot: string, attemptToken: string): Promise<boolean>
   }
   productCommands: ProductCommandApi
+  diagnostics: WorkspaceDiagnosticsApi
   workspaceCreationModel: WorkspaceCreationModelApi
   window: {
     minimize(): Promise<void>

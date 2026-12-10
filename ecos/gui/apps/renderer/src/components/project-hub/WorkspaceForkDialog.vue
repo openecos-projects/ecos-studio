@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { getOptionalDesktopApi } from '@/platform/desktop'
+import type { EccWorkspaceCreateValidationResult } from '@ecos-studio/shared'
+import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import { useProjectHubI18n } from './projectHubI18n'
 import { buildProjectHubCliPreview, type ForkOptions } from './workspaceCliActions'
 import type { StepChoice } from './workspaceStepChoices'
 const props = defineProps<{
+  projectPath?: string
   workspaceId: string
   steps: StepChoice[]
   occupiedIds: string[]
@@ -42,6 +45,48 @@ const valid = computed(() => {
     (!to.value || ids.indexOf(to.value) >= ids.indexOf(from.value))
   )
 })
+const preview = ref<EccWorkspaceCreateValidationResult>()
+const checking = ref(false)
+watch(
+  [valid, options, () => props.projectPath, () => props.workspaceId],
+  (_, __, cleanup) => {
+    preview.value = undefined
+    const projectRoot = props.projectPath
+    checking.value = Boolean(projectRoot && valid.value)
+    if (!projectRoot || !valid.value) return
+    let current = true
+    const timer = setTimeout(async () => {
+      try {
+        const result = await getOptionalDesktopApi()?.workspaceCreationModel.validate({
+          projectRoot,
+          projectMode: 'select',
+          targetDirectory: projectRoot + '/' + target.value,
+          workspaceBindings: {},
+          workspaceSpec: {
+            flow: { fromStepId: from.value, throughStepId: to.value || undefined },
+          },
+          deriveFrom: { workspaceId: props.workspaceId },
+        })
+        if (current) preview.value = result
+      } catch {
+        if (current) preview.value = undefined
+      } finally {
+        if (current) checking.value = false
+      }
+    }, 250)
+    cleanup(() => {
+      current = false
+      clearTimeout(timer)
+    })
+  },
+  { immediate: true },
+)
+const canSubmit = computed(
+  () =>
+    valid.value &&
+    !checking.value &&
+    !preview.value?.issues.some((issue) => issue.severity === 'error'),
+)
 </script>
 <template>
   <Dialog
@@ -53,7 +98,7 @@ const valid = computed(() => {
   >
     <form
       class="hub-form hub-sweep-form"
-      @submit.prevent="valid && !disabled && emit('fork', options)"
+      @submit.prevent="canSubmit && !disabled && emit('fork', options)"
     >
       <label class="hub-span">
         <span>{{ t('newId') }}</span>
@@ -74,9 +119,12 @@ const valid = computed(() => {
         </select>
       </label>
       <code class="hub-span">{{ buildProjectHubCliPreview(workspaceId, options) }}</code>
+      <p v-for="(issue, i) in preview?.issues" :key="i" role="status" class="hub-span">
+        {{ issue.details.reason || issue.code }}
+      </p>
       <footer class="hub-row hub-span">
         <button type="button" @click="emit('close')">{{ t('cancel') }}</button>
-        <button :disabled="disabled || !valid">{{ t('fork') }}</button>
+        <button :disabled="disabled || !canSubmit">{{ t('fork') }}</button>
       </footer>
     </form>
   </Dialog>

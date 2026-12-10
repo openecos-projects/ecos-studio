@@ -50,6 +50,17 @@ describe('desktop IPC channel constants', () => {
     )
   })
 
+  it('defines readiness and project doctor channels', () => {
+    expect(desktopApiIpcChannels).toMatchObject({
+      previewWorkspaceRepair: 'workspace:preview-repair',
+      applyWorkspaceRepair: 'workspace:apply-repair',
+      exportDiagnosticBundle: 'diagnostics:export-bundle',
+      checkWorkspaceReadiness: 'workspace:check-readiness',
+      inspectProjectDoctor: 'project:inspect-doctor',
+      repairProjectDoctor: 'project:repair-doctor',
+    })
+  })
+
   it('defines a chip viewer launch channel', () => {
     expect(desktopApiIpcChannels.chipViewerOpen).toBe('chip-viewer:open')
   })

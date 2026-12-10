@@ -210,38 +210,58 @@ function manifestForWorkspaces(workspaceIds: string[], baselineId: string) {
 }
 
 describe('BackendWorkspaceService', () => {
-  it('overlays the live flow state over the last engineering snapshot', () => {
-    const snapshot = engineeringSnapshot()
-    snapshot.flow = {
-      steps: [
-        {
-          name: 'Synthesis',
-          state: 'Success',
-          runtime: '0:0:1',
-          'peak memory (mb)': 1,
-          tool: 'yosys',
-          info: {},
-        },
-      ],
-    }
-    const persisted = persistedSnapshotResult(snapshot)
-    const flow = flowSection(persisted, {
-      steps: [
-        {
-          name: 'Synthesis',
-          state: 'Ongoing',
-          runtime: '',
-          peakMemory: 2,
-          tool: 'yosys',
-        },
-      ],
-    })
+  it.each([
+    ['Ongoing', 'running'],
+    ['Blocked', 'blocked'],
+  ])(
+    'overlays live %s state and diagnostics over the last engineering snapshot',
+    (liveState, expectedState) => {
+      const snapshot = engineeringSnapshot()
+      snapshot.flow = {
+        steps: [
+          {
+            name: 'Synthesis',
+            state: 'Success',
+            runtime: '0:0:1',
+            'peak memory (mb)': 1,
+            tool: 'yosys',
+            info: {},
+          },
+        ],
+      }
+      const persisted = persistedSnapshotResult(snapshot)
+      const failure = { kind: 'gate_blocked', summary: 'Blocked', message: 'Check gate' }
+      const notices = [{ code: 'setting', message: 'Ignored setting' }]
+      const flow = flowSection(persisted, {
+        steps: [
+          {
+            name: 'Synthesis',
+            state: liveState,
+            runtime: '',
+            peakMemory: 2,
+            failure,
+            notices,
+            tool: 'yosys',
+          },
+        ],
+      })
 
-    expect(flow).toMatchObject({
-      status: 'ready',
-      data: { steps: [{ name: 'Synthesis', state: 'running', peakMemoryMb: 2 }] },
-    })
-  })
+      expect(flow).toMatchObject({
+        status: 'ready',
+        data: {
+          steps: [
+            {
+              name: 'Synthesis',
+              state: expectedState,
+              peakMemoryMb: 2,
+              failure,
+              notices,
+            },
+          ],
+        },
+      })
+    },
+  )
 
   it('invalidates the previous Context when its window scope is cleared', async () => {
     const service = new BackendWorkspaceService({

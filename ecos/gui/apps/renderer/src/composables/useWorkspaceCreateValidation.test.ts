@@ -148,7 +148,18 @@ describe('useWorkspaceCreateValidation', () => {
     expect(validation.state.value).toBe('failed')
     expect(validation.blocksCreate.value).toBe(false)
 
-    validate.mockResolvedValueOnce({ availability: 'unavailable', issues: [] })
+    validate.mockResolvedValueOnce({
+      availability: 'unavailable',
+      pendingProjectChanges: true,
+      issues: [
+        {
+          code: 'config.invalid',
+          path: 'workspace create',
+          severity: 'error',
+          details: { reason: 'Missing saved RTL' },
+        },
+      ],
+    })
     source.value = config('/projects/demo/ws_2')
     await nextTick()
     await vi.advanceTimersByTimeAsync(100)

@@ -766,3 +766,9 @@ export {
   type DesignTemplateFile,
   type DesignTemplateId,
 } from './utils/designTemplates.ts'
+export * from './contracts/diagnostics.ts'
+export {
+  isWorkspaceRepairAction,
+  validRepairWorkspaceId,
+  isJsonValue,
+} from './contracts/workspaceRepair.ts'

@@ -955,3 +955,70 @@ it('opens the unified viewer for a macro placement source', async () => {
     wrapper.unmount()
   }
 })
+
+it('shows actionable structured context and routes the primary ECC action', async () => {
+  const diagnosis = diagnoseFailure({
+    persistedFailure: {
+      kind: 'gate_blocked',
+      code: 'macro.manual_placement_required',
+      summary: 'Gate',
+      message: 'Gate',
+      substage: 'check',
+      blocked_steps: ['placement'],
+      actions: [
+        {
+          id: 'open_macro_editor',
+          label_key: 'diagnostic.action.open_macro_editor',
+          tier: 'guided',
+          label_fallback: 'Place',
+          ui_target: 'chip_viewer.macro_placement',
+          cli_command: 'ecc chipview --step macro_placement',
+        },
+      ],
+    },
+  })
+  const wrapper = mount(JobFailureCard, { props: { diagnosis } })
+  expect(wrapper.text()).toContain('Confirmed')
+  expect(wrapper.text()).toContain('macro_placement')
+  expect(wrapper.text()).toContain('Affected steps · placement')
+  expect(wrapper.text()).toContain('Copy CLI command')
+  await wrapper.get('button.wb-primary').trigger('click')
+  expect(wrapper.emitted('fix')).toEqual([['open_macros']])
+  wrapper.unmount()
+})
+
+it('exposes the fork preview, bundle export and agent handoff independently', async () => {
+  const diagnosis = diagnoseFailure({ message: 'Placement failed', step: 'placement' })
+  const action = {
+    id: 'fork_candidate',
+    tier: 'decision' as const,
+    label_key: 'diagnostic.action.fork_candidate',
+    label_fallback: 'Fork candidate',
+    ui_target: 'agent',
+    prefer_fork: true,
+    params: { from_step: 'placement' },
+  }
+  const wrapper = mount(JobFailureCard, {
+    props: { diagnosis: { ...diagnosis, confidence: 'confirmed', actions: [action] } },
+  })
+  try {
+    await wrapper.get('button.wb-primary').trigger('click')
+    expect(wrapper.emitted('jump')?.[0]?.[0]).toMatchObject({ step: 'placement', action })
+    for (const [label, event] of [
+      ['Export Bundle', 'bundle'],
+      ['Ask Agent', 'agent'],
+    ] as const) {
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === label)!
+        .trigger('click')
+      expect(wrapper.emitted(event)).toHaveLength(1)
+    }
+    await wrapper.setProps({
+      diagnosis: { ...diagnosis, confidence: 'confirmed', actions: [] },
+    })
+    expect(wrapper.text()).not.toContain('Ask Agent')
+  } finally {
+    wrapper.unmount()
+  }
+})

@@ -22,7 +22,11 @@
       data-testid="workspace-create-check-unavailable"
     >
       <i class="ri-information-line mr-1" aria-hidden="true"></i>
-      {{ createCheck.reason || t('eccChecksOnCreate') }}
+      {{
+        createCheck.pendingProjectChanges
+          ? t('createCheckPendingInputs')
+          : createCheck.reason || t('eccChecksOnCreate')
+      }}
     </p>
     <template v-else-if="createCheck">
       <ul v-if="createErrors.length" class="space-y-2">

@@ -169,6 +169,7 @@ import {
 import { useStagedStepConfigSave } from './step-config/useStagedStepConfigSave'
 
 const props = defineProps<{
+  configKey?: string
   initialStep?: StepEnum
   initialStepRequest?: number
   inline?: boolean
@@ -220,6 +221,13 @@ const pendingCount = computed(() =>
 const selectedStep = ref<StepEnum>()
 const unavailableStep = ref<StepEnum>()
 const globalQuery = ref('')
+watch(
+  () => props.configKey,
+  (key) => {
+    globalQuery.value = key ?? ''
+  },
+  { immediate: true },
+)
 const requestedKnob = ref<{ id: string }>()
 let discardPending = false
 

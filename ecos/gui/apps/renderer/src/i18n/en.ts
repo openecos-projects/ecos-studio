@@ -1156,10 +1156,10 @@ export default {
   manualMacro: 'Manual macro placement',
   eccCreateCheck: 'ECC pre-creation check',
   noCreateIssues: 'ECC found no problems with this Workspace.',
-  createCheckDescription:
-    "Checked by running Create's ECC commands on a temporary copy of the Project; the Project itself was not changed.",
-  createCheckRunning:
-    "Running Create's ECC commands on a temporary copy of the Project...",
+  createCheckPendingInputs:
+    'ECC checked the saved project. Create will first apply your pending inputs and settings.',
+  createCheckDescription: 'ECC previews workspace creation without changing the project.',
+  createCheckRunning: 'Checking the workspace creation plan with ECC...',
   createCheckFailed:
     'ECC could not check this Workspace now. Create still runs every ECC check.',
   back: 'Back',

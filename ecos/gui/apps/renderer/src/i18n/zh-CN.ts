@@ -1102,8 +1102,10 @@ export default {
   manualMacro: '手动布局宏单元',
   eccCreateCheck: 'ECC 创建前检查',
   noCreateIssues: 'ECC 未发现此工作区有问题。',
-  createCheckDescription: '在项目的临时副本上运行 ECC 创建命令完成检查，原项目未被修改。',
-  createCheckRunning: '正在项目的临时副本上运行 ECC 创建命令…',
+  createCheckPendingInputs:
+    'ECC 检查的是已保存的项目。创建工作区时会先应用待保存的输入和设置。',
+  createCheckDescription: 'ECC 预检工作区创建计划，原项目保持不变。',
+  createCheckRunning: '正在使用 ECC 检查工作区创建计划…',
   createCheckFailed: 'ECC 当前无法检查此工作区。创建时仍会运行所有 ECC 检查。',
   back: '返回',
   continue: '继续',

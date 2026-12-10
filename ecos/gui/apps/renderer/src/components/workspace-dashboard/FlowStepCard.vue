@@ -5,10 +5,11 @@
     :class="{ 'is-selected': selected }"
     :data-step="step.id"
     :data-status="step.status"
+    :data-diagnostic="diagnostic?.state"
     :data-check-state="step.checkState"
     role="button"
     tabindex="0"
-    :aria-label="`${step.label} · ${statusLabel(step.status)}`"
+    :aria-label="`${step.label} · ${badgeLabel || statusLabel(step.status)}`"
     :aria-pressed="Boolean(selected)"
     @click="$emit('details', step)"
     @keydown.enter.prevent="$emit('details', step)"
@@ -17,8 +18,16 @@
     <header :title="step.label">
       <span>{{ step.label }}</span>
       <span class="step-header-icons">
+        <span
+          v-if="step.notices?.length"
+          class="check-warning"
+          tabindex="0"
+          :aria-label="noticeText"
+          :title="noticeText"
+          >●</span
+        >
         <i
-          v-if="showCheckIndicator"
+          v-if="showCheckIndicator && (!diagnostic || diagnostic.state === 'preflight')"
           class="step-check-indicator step-check-dot"
           :class="
             step.checkState === 'blocked'
@@ -28,9 +37,25 @@
           :title="t('flowStepChecklistState', { state: checkStateLabel })"
           aria-hidden="true"
         />
+        <i
+          v-if="
+            diagnostic?.state === 'preflight' &&
+            step.status !== 'failed' &&
+            step.checkState !== 'blocked'
+          "
+          class="ri-circle-fill check-warning preflight-dot"
+          :title="badgeLabel"
+          aria-hidden="true"
+        />
         <span v-if="running" class="step-running-badge" aria-hidden="true">
           <i class="step-radar-dot" />{{ t('flowStepRunningBadge') }}
         </span>
+        <i
+          v-else-if="diagnostic && diagnostic.state !== 'preflight'"
+          :class="badgeIcon"
+          :title="badgeLabel"
+          aria-hidden="true"
+        />
         <i
           v-else
           :class="[statusIcon(step.status), `is-${step.status}`]"
@@ -223,6 +248,7 @@
 </template>
 
 <script setup lang="ts">
+import type { FlowDiagnosticBadge } from '../workbench-v2/flowDiagnostics'
 import { computed } from 'vue'
 import { sameFlowStepName } from '@/api/type'
 import { isForkableFlowStep } from '@/composables/useStepForkAction'
@@ -240,6 +266,7 @@ const props = defineProps<{
   step: DashboardFlowStep
   hasNextStep?: boolean
   inlineDetails?: boolean
+  diagnostic?: FlowDiagnosticBadge
   selected?: boolean
   configurable?: boolean
   liveElapsed?: string
@@ -260,6 +287,27 @@ defineEmits<{
   fork: [step: DashboardFlowStep]
 }>()
 
+const noticeText = computed(() =>
+  props.step.notices?.map((item) => item.message).join('\n'),
+)
+const badgeIcon = computed(
+  () =>
+    ({
+      preflight: '',
+      waiting: 'ri-time-line check-warning',
+      blocked: 'ri-lock-line is-queued',
+      failed: 'ri-close-circle-fill is-failed',
+    })[props.diagnostic!.state],
+)
+const badgeLabel = computed(() => {
+  if (props.diagnostic?.state === 'preflight')
+    return label('Workspace readiness finding', '工作区就绪检查提示')
+  if (props.diagnostic?.state === 'waiting')
+    return label('Waiting for manual placement', '等待手动摆放')
+  if (props.diagnostic?.state === 'blocked')
+    return label('Blocked by ', '阻塞来源：') + props.diagnostic.cause
+  return props.diagnostic ? statusLabel('failed') : ''
+})
 const semanticVisual = computed(() => {
   if (sameFlowStepName(props.step.id, 'Synthesis'))
     return { icon: 'ri-git-branch-line', text: label('RTL → Netlist', 'RTL → 网表') }
@@ -325,6 +373,9 @@ const layoutTitle = computed(() => {
 </script>
 
 <style scoped>
+.preflight-dot {
+  font-size: 7px;
+}
 .flow-step-card {
   display: flex;
   flex-direction: column;
@@ -805,5 +856,20 @@ footer button {
 .is-skipped,
 .check-unavailable {
   color: var(--text-secondary);
+}
+.flow-step-card--compact[data-diagnostic='blocked'] {
+  --compact-border: var(--border-color);
+  --runtime-tone: var(--text-secondary);
+  --step-tone: var(--text-secondary);
+}
+.flow-step-card--compact[data-diagnostic='waiting'] {
+  --compact-border: var(--warning-color);
+  --runtime-tone: var(--warning-color);
+  --step-tone: var(--warning-color);
+}
+.flow-step-card--compact[data-diagnostic='failed'] {
+  --compact-border: var(--error-color);
+  --runtime-tone: var(--error-color);
+  --step-tone: var(--error-color);
 }
 </style>

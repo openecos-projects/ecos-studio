@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { runLayoutEdit, verificationReceipt } from './layoutEdits'
 import { RunTelemetryTail } from './runTelemetry'
 import { execFile } from 'node:child_process'
@@ -484,16 +485,12 @@ export class EccCliRuntimeService {
   }
 
   /**
-   * Check `createWorkspace` by running its ECC commands on a temporary copy
-   * of the Project (or a temporary new Project), without changing anything.
+   * Preview creation with ECC or rehearse in scratch for a new project or older runtime.
    */
   async validateWorkspaceCreate(
     request: EccWorkspaceCreateValidationRequest,
   ): Promise<EccWorkspaceCreateValidationResult> {
     assertWorkspaceCreateMaxFanout(request.workspaceSpec.parameters)
-    if (request.deriveFrom) {
-      throw new Error('A derived Workspace cannot be checked before it is created.')
-    }
     if (!request.projectRoot?.trim()) {
       throw new Error('Workspace creation requires an existing Project root.')
     }
@@ -544,6 +541,7 @@ export class EccCliRuntimeService {
     }
     const check = this.createChecks.then(() =>
       rehearseWorkspaceCreate(this.cli, {
+        forkSourceId: request.deriveFrom?.workspaceId,
         newProject,
         hasScaffold,
         projectRoot,
@@ -554,6 +552,19 @@ export class EccCliRuntimeService {
             ...createRequest,
             projectRoot: scratchRoot,
             targetDirectory: join(scratchRoot, targetPath),
+          }
+          if (scratchRequest.deriveFrom) {
+            return [
+              [
+                'workspace',
+                'fork',
+                scratchRequest.deriveFrom.workspaceId,
+                basename(scratchRequest.targetDirectory),
+                '--project',
+                scratchRoot,
+                ...workspaceFlowArgs(scratchRequest.workspaceSpec),
+              ],
+            ]
           }
           const init = projectInitArgs(scratchRequest, scratchRoot)
           const rtlImport = workspaceCreateRtlImport(scratchRequest, scratchRoot)
@@ -572,7 +583,7 @@ export class EccCliRuntimeService {
         },
       }),
     )
-    // One check at a time: each one copies the Project.
+    // Serialize previews so legacy scratch rehearsals cannot pile up.
     this.createChecks = check.catch(() => undefined)
     return await check
   }
@@ -2540,7 +2551,9 @@ export function operationFlowMatches(
       step.tool === candidate.tool &&
       step.state === candidate.state &&
       step.runtime === candidate.runtime &&
-      step.peakMemory === candidate.peakMemory
+      step.peakMemory === candidate.peakMemory &&
+      isDeepStrictEqual(step.failure, candidate.failure) &&
+      isDeepStrictEqual(step.notices, candidate.notices)
     )
   })
 }

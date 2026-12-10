@@ -314,6 +314,8 @@ export function normalizeFlowState(value: string): FlowStepState {
     case 'failure':
     case 'error':
       return 'failed'
+    case 'blocked':
+      return 'blocked'
     case 'pending':
     case 'unstart':
     case 'unstarted':

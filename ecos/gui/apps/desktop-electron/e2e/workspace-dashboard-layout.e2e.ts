@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { launchE2EApp, repoRoot, resolveOutDir, type E2EApp } from './support/launch'
@@ -76,6 +77,7 @@ function insideViewport(
 
 describe('workspace dashboard layout', () => {
   let launched: E2EApp | undefined
+  let workspaceDir: string
   let shot: ReturnType<typeof createMilestoneShots>
 
   beforeAll(async () => {
@@ -83,10 +85,11 @@ describe('workspace dashboard layout', () => {
     const design = await prepareGcdProject(join(outDir, 'work'))
     launched = await launchE2EApp(outDir)
     shot = createMilestoneShots(launched.page, outDir)
-    await setupBackendWorkspace(launched.page, {
+    const workspace = await setupBackendWorkspace(launched.page, {
       ...design,
       pdkRoot: process.env.ECOS_E2E_PDK_ROOT ?? join(repoRoot, 'pdk/icsprout55-pdk'),
     })
+    workspaceDir = workspace.workspaceDir
     await launched.page.locator('.flow-step-card').first().waitFor({ state: 'attached' })
   }, 180_000)
 
@@ -253,5 +256,55 @@ describe('workspace dashboard layout', () => {
     expect(
       await page.getByRole('slider', { name: 'Flow diagram zoom' }).inputValue(),
     ).toBe('1')
+  })
+  it('restores the root failure, downstream badges and notices from a CLI ledger', async () => {
+    const path = join(workspaceDir, 'home', 'flow.json')
+    const original = await readFile(path, 'utf8')
+    const flow = JSON.parse(original)
+    const [root, dependent] = flow.steps
+    const summary = 'Synthesis worker received SIGKILL'
+    root.state = 'Incomplete'
+    root.failure = {
+      kind: 'tool_crash',
+      code: 'step.killed',
+      confidence: 'likely',
+      summary,
+      message: summary,
+    }
+    root.notices = [
+      {
+        code: 'resource.parallelism',
+        level: 'warning',
+        message: 'Parallelism was limited',
+      },
+    ]
+    dependent.failure = {
+      kind: 'gate_blocked',
+      code: 'checklist.prerequisite_blocked',
+      cause_step: root.name,
+      summary: 'Blocked',
+      message: 'Blocked',
+    }
+    const page = launched!.page
+    try {
+      await writeFile(path, JSON.stringify(flow))
+      await page.reload()
+      await page.getByText(summary, { exact: true }).waitFor()
+      await page
+        .getByText(`Affected steps · ${dependent.name}`, { exact: true })
+        .waitFor()
+      const card = page.locator(`.flow-step-card[data-step="${root.name}"]`)
+      expect(await card.getAttribute('data-status')).toBe('failed')
+      expect(await card.getByTitle('Parallelism was limited').count()).toBe(1)
+      expect(
+        await page
+          .locator(`.flow-step-card[data-step="${dependent.name}"]`)
+          .getAttribute('aria-label'),
+      ).toContain('Blocked by ' + root.name)
+      await resize(1280, 800)
+      await shot('persisted-failure')
+    } finally {
+      await writeFile(path, original)
+    }
   })
 })

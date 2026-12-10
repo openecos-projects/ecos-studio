@@ -21,6 +21,21 @@ async function writeFlow(value: unknown): Promise<string> {
 }
 
 describe('readWorkspaceFlow', () => {
+  it('reads failures and notices from the flow ledger', async () => {
+    const failure = {
+      kind: 'input_error',
+      code: 'step.input_missing',
+      summary: 'Missing file',
+      message: 'No RTL',
+      facts: { file: 'rtl.v' },
+    }
+    const notices = [{ code: 'ignored', message: 'Ignored parameter', level: 'warning' }]
+    const root = await writeFlow({
+      schema_version: 1,
+      steps: [{ name: 'synthesis', state: 'Failed', failure, notices }],
+    })
+    expect((await readWorkspaceFlow(root)).steps[0]).toMatchObject({ failure, notices })
+  })
   it('retains indexed directories from the current ledger', async () => {
     const root = await writeFlow({
       schema_version: 3,

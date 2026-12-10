@@ -145,6 +145,14 @@ function registerHandlers(
     projectManifestService: {
       mutate: vi.fn(),
     },
+    workspaceDiagnostics: {
+      previewWorkspaceRepair: vi.fn(),
+      applyWorkspaceRepair: vi.fn(),
+      exportDiagnosticBundle: vi.fn(),
+      checkWorkspaceReadiness: vi.fn(),
+      inspectProjectDoctor: vi.fn(),
+      repairProjectDoctor: vi.fn(),
+    },
     projectDoctorService: {
       check: vi.fn(),
       repair: vi.fn(),
@@ -733,6 +741,65 @@ describe('registerIpc', () => {
       compare(event, { ...pair, workspacePath: join(root, 'a') }),
     ).resolves.toMatchObject({ ok: false })
     expect(api.compareProjectLayouts).toHaveBeenCalledTimes(1)
+  })
+
+  it('validates diagnostic IPC and gates repair during shutdown', async () => {
+    const { handlers, services } = registerHandlers()
+    const event = { sender: { id: 7 } },
+      projectPath = '/project'
+    const invoke = (key: keyof typeof services.workspaceDiagnostics, input: unknown) =>
+      handlers.get(desktopApiIpcChannels[key])!(event, input)
+    const request = {
+      projectPath,
+      workspacePath: '/project/ws',
+      action: 'refresh_workspace',
+    }
+    for (const method of ['previewWorkspaceRepair', 'exportDiagnosticBundle'] as const) {
+      await invoke(method, request)
+      expect(services.workspaceDiagnostics[method]).toHaveBeenCalledOnce()
+    }
+    await expect(
+      invoke('applyWorkspaceRepair', { ...request, targetWorkspace: '../other' }),
+    ).resolves.toMatchObject({ ok: false })
+    expect(services.workspaceDiagnostics.applyWorkspaceRepair).not.toHaveBeenCalled()
+    services.workspaceDiagnostics.applyWorkspaceRepair.mockResolvedValue({
+      availability: 'available',
+      status: 'applied',
+    })
+    await invoke('applyWorkspaceRepair', request)
+    expect(services.workspaceDiagnostics.applyWorkspaceRepair).toHaveBeenCalledOnce()
+    await invoke('checkWorkspaceReadiness', {
+      projectPath,
+      workspacePath: '/project/ws',
+      mode: 'deep',
+    })
+    expect(services.workspaceDiagnostics.checkWorkspaceReadiness).toHaveBeenCalledOnce()
+    await expect(
+      invoke('checkWorkspaceReadiness', {
+        projectPath,
+        workspacePath: 'ws',
+        mode: 'other',
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Invalid workspace check request.' },
+    })
+    await invoke('inspectProjectDoctor', { projectPath })
+    expect(services.workspaceDiagnostics.inspectProjectDoctor).toHaveBeenCalledWith({
+      projectPath,
+    })
+    await expect(
+      invoke('repairProjectDoctor', { projectPath, action: 'other' }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Invalid project repair request.' },
+    })
+    await invoke('repairProjectDoctor', { projectPath, action: 'reconcile' })
+    services.shutdownCoordinator.isMutationBlocked.mockReturnValue(true)
+    await expect(
+      invoke('repairProjectDoctor', { projectPath, action: 'fix' }),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'SHUTDOWN_IN_PROGRESS' } })
+    expect(services.workspaceDiagnostics.repairProjectDoctor).toHaveBeenCalledTimes(1)
   })
 
   it('validates Workspace creation without binding the PDK or registering the root', async () => {

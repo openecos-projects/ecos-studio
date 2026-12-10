@@ -1,5 +1,9 @@
 import { relative, resolve } from 'node:path'
 import {
+  parsePersistedStepFailure,
+  parsePersistedStepNotices,
+  type PersistedStepFailure,
+  type PersistedStepNotice,
   isAdvisoryChecklistStep,
   isObsoleteFlowStepName,
   normalizeFlowState,
@@ -135,6 +139,8 @@ export function flowSection(
     steps: ReadonlyArray<{
       name: string
       state: string
+      failure?: PersistedStepFailure
+      notices?: PersistedStepNotice[]
       runtime?: string
       peakMemory?: number
       tool?: string
@@ -165,6 +171,12 @@ export function flowSection(
         if (!step || typeof step.name !== 'string') return []
         if (isObsoleteFlowStepName(step.name)) return []
         const liveStep = liveSteps.get(step.name)
+        const failure = liveStep
+          ? liveStep.failure
+          : parsePersistedStepFailure(step.failure)
+        const notices = liveStep
+          ? liveStep.notices
+          : parsePersistedStepNotices(step.notices)
         const toolId = liveStep?.tool ?? (typeof step.tool === 'string' ? step.tool : '')
         const runtimeSeconds = parseRuntimeSeconds(
           String(liveStep?.runtime ?? step.runtime ?? ''),
@@ -190,6 +202,8 @@ export function flowSection(
             : rawChecklistStatus
         return [
           {
+            ...(failure && { failure }),
+            ...(notices?.length && { notices }),
             stepId: step.name,
             order,
             name: step.name,

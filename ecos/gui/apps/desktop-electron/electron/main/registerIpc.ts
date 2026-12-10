@@ -1,3 +1,4 @@
+import { diagnosticInput, repairInput } from '../services/eccCli/workspaceRepairInput'
 import { assertLayoutWireStep } from '../services/eccCli/layoutEdits'
 import {
   registerChipViewerCommands,
@@ -217,6 +218,8 @@ function isShutdownBlockedProductCommand(value: unknown): boolean {
 }
 
 const acceptedWorkChannels = new Set<string>([
+  desktopApiIpcChannels.applyWorkspaceRepair,
+  desktopApiIpcChannels.repairProjectDoctor,
   desktopApiIpcChannels.productCommandExecute,
   desktopApiIpcChannels.studioMetaUpdate,
   desktopApiIpcChannels.studioSourcesWriteFile,
@@ -330,6 +333,7 @@ export interface DesktopBridgeServices {
       initialize?: ProjectInitializer,
     ): Promise<ProjectManifestMutationResult>
   }
+  workspaceDiagnostics: import('@ecos-studio/shared').WorkspaceDiagnosticsApi
   projectDoctorService?: {
     check(projectRoot: string): Promise<ProjectDoctorCheckResult>
     repair(projectRoot: string): Promise<ProjectDoctorRepairResult>
@@ -2499,6 +2503,65 @@ export function registerIpc(
       }
     },
   )
+
+  handle(desktopApiIpcChannels.previewWorkspaceRepair, (_event, input) =>
+    services.workspaceDiagnostics.previewWorkspaceRepair(repairInput(input)),
+  )
+  handle(desktopApiIpcChannels.applyWorkspaceRepair, async (event, input) => {
+    requireBackendMutationAllowed(event)
+    const request = repairInput(input)
+    const result = await services.workspaceDiagnostics.applyWorkspaceRepair(request)
+    if (
+      result.availability === 'available' &&
+      ['applied', 'already_applied'].includes(result.status)
+    ) {
+      invalidateBackendWorkspaceForSender(event.sender)
+      services.backendProjectComparisonService.invalidateProject(request.projectPath)
+    }
+    return result
+  })
+  handle(desktopApiIpcChannels.exportDiagnosticBundle, (_event, input) =>
+    services.workspaceDiagnostics.exportDiagnosticBundle(diagnosticInput(input)),
+  )
+  handle(desktopApiIpcChannels.checkWorkspaceReadiness, (_event, input) => {
+    if (
+      !isRecord(input) ||
+      typeof input.projectPath !== 'string' ||
+      typeof input.workspacePath !== 'string' ||
+      (input.workspaceId !== undefined && typeof input.workspaceId !== 'string') ||
+      (input.mode !== undefined && input.mode !== 'fast' && input.mode !== 'deep')
+    )
+      throw new Error('Invalid workspace check request.')
+    return services.workspaceDiagnostics.checkWorkspaceReadiness({
+      projectPath: input.projectPath,
+      workspacePath: input.workspacePath,
+      workspaceId: input.workspaceId,
+      mode: input.mode,
+    })
+  })
+  handle(desktopApiIpcChannels.inspectProjectDoctor, (_event, input) => {
+    if (!isRecord(input) || typeof input.projectPath !== 'string')
+      throw new Error('Invalid project doctor request.')
+    return services.workspaceDiagnostics.inspectProjectDoctor({
+      projectPath: input.projectPath,
+    })
+  })
+  handle(desktopApiIpcChannels.repairProjectDoctor, async (event, input) => {
+    if (
+      !isRecord(input) ||
+      typeof input.projectPath !== 'string' ||
+      (input.action !== 'fix' && input.action !== 'reconcile')
+    )
+      throw new Error('Invalid project repair request.')
+    requireBackendMutationAllowed(event)
+    const result = await services.workspaceDiagnostics.repairProjectDoctor({
+      projectPath: input.projectPath,
+      action: input.action,
+    })
+    invalidateBackendWorkspaceForSender(event.sender)
+    services.backendProjectComparisonService.invalidateProject(input.projectPath)
+    return result
+  })
 
   handle(
     desktopApiIpcChannels.projectManagementCheckConsistency,

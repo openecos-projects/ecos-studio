@@ -1,3 +1,4 @@
+import type { PersistedStepFailure, PersistedStepNotice } from './diagnostics.ts'
 import type { DesktopEventUnsubscribe } from './desktopEvents.ts'
 import type {
   EccEngineeringMetric,
@@ -62,6 +63,8 @@ export type FlowStepState =
   | 'unknown'
 
 export interface FlowStepSummary {
+  failure?: PersistedStepFailure
+  notices?: PersistedStepNotice[]
   stepId: string
   order: number
   name: string

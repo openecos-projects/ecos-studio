@@ -125,6 +125,7 @@
               v-for="node in positionedSteps"
               :key="node.step.id"
               :step="node.step"
+              :diagnostic="badges.get(node.step.id)"
               v-bind="liveTelemetry.get(node.step.id)"
               :inline-details="inlineDetails"
               :selected="node.step.id === selectedStepId"
@@ -286,10 +287,13 @@ import StepLogDialog from './StepLogDialog.vue'
 import FlowSignoffCard from './FlowSignoffCard.vue'
 import { useFlowDiagramPan } from './useFlowDiagramPan'
 import { FLOW_ZOOM, useCenteredFlowViewport } from './useCenteredFlowViewport'
+import { flowDiagnosticBadges } from '../workbench-v2/flowDiagnostics'
 import { flowGraphLayout } from './flowGraphLayout'
 
 const props = withDefaults(
   defineProps<{
+    preflightSteps?: string[]
+    awaitingMacros?: boolean
     operation?: EccRuntimeOperation
     liveLogOpen?: boolean
     log: FlowLogViewProps
@@ -365,16 +369,21 @@ const completedSteps = computed(
     ),
 )
 const issues = computed(() =>
-  steps.value.filter(
-    (step) =>
+  steps.value.filter((step) => {
+    const diagnostic = badges.value.get(step.id)
+    if (diagnostic) return diagnostic.state !== 'blocked'
+    return (
       step.status === 'failed' ||
       step.status === 'warning' ||
       step.checkState === 'warning' ||
-      step.checkState === 'blocked',
-  ),
+      step.checkState === 'blocked' ||
+      Boolean(step.notices?.length)
+    )
+  }),
 )
 const failedCount = computed(
-  () => issues.value.filter((step) => step.status === 'failed').length,
+  () =>
+    issues.value.filter((step) => badges.value.get(step.id)?.state === 'failed').length,
 )
 const issueLabel = computed(() => {
   const count = issues.value.length - failedCount.value
@@ -420,6 +429,14 @@ const liveTelemetry = useRunningStepTelemetry(
 )
 const topology = computed(() =>
   withSignoffMilestone(buildFlowTopology(steps.value), steps.value),
+)
+const badges = computed(() =>
+  flowDiagnosticBadges(
+    projectedSteps.value,
+    topology.value.edges,
+    !!props.awaitingMacros,
+    props.preflightSteps,
+  ),
 )
 const nextForkSteps = computed(() => nextForkTargets(steps.value))
 const layout = computed(() => flowGraphLayout(topology.value, props.inlineDetails))

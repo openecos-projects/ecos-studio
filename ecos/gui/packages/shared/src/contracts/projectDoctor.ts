@@ -19,10 +19,17 @@ export type ProjectDoctorFixAction =
   | 'failed'
 
 export interface ProjectDoctorFinding {
-  check: 'invalid-workspace' | 'missing-directory' | 'unregistered-directory'
+  check:
+    | 'invalid-workspace'
+    | 'missing-directory'
+    | 'unregistered-directory'
+    | 'refresh-staging'
   status: 'fail'
   workspace_id: string
   workspace: string
+  remediation?: string
+  fix?: ProjectDoctorFixAction
+  fix_detail?: string
   detail: string
 }
 

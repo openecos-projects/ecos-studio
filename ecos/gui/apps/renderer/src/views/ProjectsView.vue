@@ -173,12 +173,6 @@
                     </div>
                   </div>
                 </div>
-
-                <ProjectConsistencyRepairStrip
-                  v-if="inconsistentProjectRoots.has(project.source.path)"
-                  :project-root="project.source.path"
-                  @repaired="handleProjectConsistencyRepaired"
-                />
               </article>
 
               <div v-if="projectCards.length === 0" class="empty-state">
@@ -231,6 +225,16 @@
 
         <main class="manager-table-panel">
           <template v-if="selectedProject.path">
+            <ProjectDoctorHealth
+              v-if="
+                doctorRoot === selectedProject.path &&
+                selectedProject.projectType === 'backend'
+              "
+              :key="doctorVersion"
+              :project-path="selectedProject.path"
+              :disabled="selectedProjectMutationsDisabled"
+              @repaired="handleProjectConsistencyRepaired"
+            />
             <header class="hub-project-title">
               <div class="hub-project-identity">
                 <div class="hub-row">
@@ -866,19 +870,6 @@
                     :frequency-mhz="hub.projectFrequency"
                     @open-sources="hub.tab = 'sources'"
                   />
-                  <div v-if="selectedProject.projectType === 'backend'" class="hub-row">
-                    <button
-                      type="button"
-                      @click="checkProjectRegistration(selectedProject.path)"
-                    >
-                      {{ hubT('checkProject') }}
-                    </button>
-                  </div>
-                  <ProjectConsistencyRepairStrip
-                    v-if="inconsistentProjectRoots.has(selectedProject.path)"
-                    :project-root="selectedProject.path"
-                    @repaired="handleProjectConsistencyRepaired"
-                  />
                 </section>
                 <PhysicalConstraintsCard
                   v-if="
@@ -1036,6 +1027,7 @@
       @run="workspaceMenu.dispatch(workspaceMenu.workspace, 'runRange', $event)"
     />
     <WorkspaceForkDialog
+      :project-path="selectedProject.path"
       v-if="workspaceMenu.dialog?.kind === 'forkWorkspace' && workspaceMenu.workspace"
       :workspace-id="workspaceMenu.workspace.id"
       :steps="workspaceMenu.steps"
@@ -1620,7 +1612,7 @@ import ProjectComparisonRefreshStatus from './project-management/ProjectComparis
 import ProjectExecutionStatus from './project-management/ProjectExecutionStatus.vue'
 import ProjectResultStatus from './project-management/ProjectResultStatus.vue'
 import ProjectBackgroundOperationPanel from './project-management/ProjectBackgroundOperationPanel.vue'
-import ProjectConsistencyRepairStrip from './project-management/ProjectConsistencyRepairStrip.vue'
+import ProjectDoctorHealth from '@/components/project-hub/ProjectDoctorHealth.vue'
 import MpcTemplatePreview from '@/components/MpcTemplatePreview.vue'
 import RtlImportStep from '@/components/RtlImportStep.vue'
 import { exclusiveDesignFilesReady } from '@/components/topModuleConfirmation'
@@ -1670,7 +1662,6 @@ import {
   useBackgroundOperationStore,
 } from '@/stores/backgroundOperationStore'
 import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
-import { useProjectConsistencyStore } from '@/stores/projectConsistencyStore'
 import {
   createProjectManifestMpcSnapshot,
   parseMpcSpecDesigns,
@@ -1710,15 +1701,8 @@ const { openProject, showToast, currentProject } = useWorkspace()
 const projectComparisonSession = useBackendProjectComparisonSession()
 const backgroundOperations = useBackgroundOperationStore()
 const optimizationEpisodes = useOptimizationEpisodeStore()
-const projectConsistency = useProjectConsistencyStore()
-const inconsistentProjectRoots = computed(
-  () =>
-    new Set(
-      Object.entries(projectConsistency.reports)
-        .filter(([, report]) => report.findings.length > 0)
-        .map(([root]) => root),
-    ),
-)
+const doctorRoot = ref('')
+const doctorVersion = ref(0)
 const mutationsDisabled = computed(() =>
   isShutdownInProgress(backgroundOperations.shutdownStatus.state),
 )
@@ -3156,22 +3140,9 @@ async function refreshProjectManifestsNow() {
 
 async function checkProjectRegistration(projectRoot: string) {
   closeRowActionMenus()
-  try {
-    await projectConsistency.check(projectRoot)
-    showToast({
-      severity: 'info',
-      summary: t('projectsViewProjectChecked'),
-      detail: t('projectsViewTheProjectConsistencyReportHasBeenRefreshed'),
-      life: 3000,
-    })
-  } catch (error) {
-    showToast({
-      severity: 'warn',
-      summary: t('projectsViewProjectCheckFailed'),
-      detail: error instanceof Error ? error.message : String(error),
-      life: 5000,
-    })
-  }
+  const project = projectCards.value.find((card) => card.model.path === projectRoot)
+  if (project) await selectProject(project.model.id)
+  doctorVersion.value++
 }
 
 async function handleProjectConsistencyRepaired(projectRoot: string) {
@@ -3226,6 +3197,7 @@ async function loadSelectedProjectWorkspaceData() {
     ) {
       return
     }
+    doctorRoot.value = project.path
     const comparison = projectComparisonSession.projection.data
     if (
       comparison &&

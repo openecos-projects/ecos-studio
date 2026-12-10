@@ -79,7 +79,7 @@ describeReal('ECC CLI runtime real integration', () => {
     }
   }, 120_000)
 
-  it('checks Workspace creation on a copy without changing the Project', async () => {
+  it('checks Workspace creation without changing the Project', async () => {
     const wrapper = requiredPath('ECOS_REAL_ECC_WRAPPER')
     const pdkRoot = requiredPath('ECOS_REAL_PDK_ROOT')
     const rtl = requiredPath('ECOS_REAL_RTL')
@@ -106,11 +106,23 @@ describeReal('ECC CLI runtime real integration', () => {
       const before = await treeContents(projectRoot)
 
       const result = await service.validateWorkspaceCreate(request)
-      expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([])
-      expect(result).toMatchObject({
-        availability: 'checked',
-        plan: { steps: ['synthesis'] },
-      })
+      // Older ECC rehearses the whole import/apply/create sequence. Native
+      // preview inspects the saved project, which does not yet declare RTL.
+      if (result.pendingProjectChanges) {
+        expect(result).toMatchObject({
+          availability: 'unavailable',
+          plan: { steps: ['synthesis'] },
+        })
+        expect(result.issues).toContainEqual(
+          expect.objectContaining({ code: 'config.invalid', severity: 'error' }),
+        )
+      } else {
+        expect(result.issues.filter((issue) => issue.severity === 'error')).toEqual([])
+        expect(result).toMatchObject({
+          availability: 'checked',
+          plan: { steps: ['synthesis'] },
+        })
+      }
 
       const invalid = await service.validateWorkspaceCreate({
         ...request,
@@ -120,12 +132,15 @@ describeReal('ECC CLI runtime real integration', () => {
         },
       })
       expect(invalid.issues).toContainEqual(
-        expect.objectContaining({
-          code: 'invalid_project_value',
-          path: 'project apply',
-          severity: 'error',
-        }),
+        expect.objectContaining({ severity: 'error' }),
       )
+      if (!result.pendingProjectChanges)
+        expect(invalid.issues).toContainEqual(
+          expect.objectContaining({
+            code: 'invalid_project_value',
+            path: 'project apply',
+          }),
+        )
 
       const missing = await service.validateWorkspaceCreate({
         ...request,
@@ -134,13 +149,19 @@ describeReal('ECC CLI runtime real integration', () => {
           inputs: { rtl: join(root, 'missing.v') },
         },
       })
-      expect(missing.issues).toContainEqual(
-        expect.objectContaining({
-          code: 'rtl_source_not_found',
-          path: 'rtl import',
-          severity: 'error',
-        }),
-      )
+      if (result.pendingProjectChanges)
+        expect(missing).toMatchObject({
+          availability: 'unavailable',
+          pendingProjectChanges: true,
+        })
+      else
+        expect(missing.issues).toContainEqual(
+          expect.objectContaining({
+            code: 'rtl_source_not_found',
+            path: 'rtl import',
+            severity: 'error',
+          }),
+        )
       expect(await treeContents(projectRoot)).toEqual(before)
 
       const newProjectRoot = join(root, 'new-project')

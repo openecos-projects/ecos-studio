@@ -74,13 +74,21 @@ function cli(
   reply: (args: readonly string[]) => string | Error | Promise<string | Error>,
 ) {
   const scratchRoots: string[] = []
-  const run = vi.fn(async (args: readonly string[]) => {
+  const legacy = vi.fn(async (args: readonly string[]) => {
     scratchRoots.push(args[args.indexOf('--project') + 1]!)
     const value = await reply(args)
     if (value instanceof Error) throw value
     return { exitCode: 0, stderr: '', stdout: value }
   })
-  return { run, scratchRoots }
+  return {
+    legacy,
+    run: (args: readonly string[]) => {
+      if (args.includes('--dry-run'))
+        throw new EccCliCommandError(2, 'No such option: --dry-run', '')
+      return legacy(args)
+    },
+    scratchRoots,
+  }
 }
 
 async function scratchRemoved(scratchRoot: string): Promise<boolean> {
@@ -143,7 +151,7 @@ describe('Workspace creation rehearsal', () => {
         severity: 'error',
       },
     ])
-    expect(fake.run).toHaveBeenCalledTimes(1)
+    expect(fake.legacy).toHaveBeenCalledTimes(1)
   })
 
   it('is unavailable and removes the copy when ECC cannot run', async () => {
@@ -182,7 +190,7 @@ describe('Workspace creation rehearsal', () => {
       reason:
         'ECC could write through links that leave the Project or are broken (ecc.toml, inc, rtl/broken.v, rtl/ip), so the check did not run.',
     })
-    expect(fake.run).not.toHaveBeenCalled()
+    expect(fake.legacy).not.toHaveBeenCalled()
     expect(await readFile(join(root, 'config', 'design.toml'), 'utf8')).toBe('[design]\n')
   })
 
@@ -203,7 +211,7 @@ describe('Workspace creation rehearsal', () => {
     const result = await rehearseWorkspaceCreate(fake, rehearsal(root))
 
     expect(result).toEqual({ availability: 'checked', issues: [] })
-    expect(fake.run).toHaveBeenCalledTimes(2)
+    expect(fake.legacy).toHaveBeenCalledTimes(2)
     expect(copiedLink).toBe('gcd.v')
   })
 
@@ -257,7 +265,7 @@ describe('Workspace creation rehearsal', () => {
       if (tmp === undefined) delete process.env.TMPDIR
       else process.env.TMPDIR = tmp
     }
-    expect(fake.run).not.toHaveBeenCalled()
+    expect(fake.legacy).not.toHaveBeenCalled()
   })
 
   it('reports a new Project root it cannot read as unavailable, not as non-empty', async () => {
@@ -280,7 +288,7 @@ describe('Workspace creation rehearsal', () => {
       issues: [],
       reason: expect.stringContaining('ENOTDIR'),
     })
-    expect(fake.run).not.toHaveBeenCalled()
+    expect(fake.legacy).not.toHaveBeenCalled()
   })
 
   it('blocks an occupied target without running ECC', async () => {
@@ -302,7 +310,7 @@ describe('Workspace creation rehearsal', () => {
         },
       ],
     })
-    expect(fake.run).not.toHaveBeenCalled()
+    expect(fake.legacy).not.toHaveBeenCalled()
   })
 
   it('warns that a registered name at the target refreshes that Workspace', async () => {
@@ -340,7 +348,7 @@ describe('Workspace creation rehearsal', () => {
         },
       ],
     })
-    expect(fake.run).toHaveBeenCalledTimes(2)
+    expect(fake.legacy).toHaveBeenCalledTimes(2)
   })
 
   it('blocks a registered name declared at another path without running ECC', async () => {
@@ -363,7 +371,7 @@ describe('Workspace creation rehearsal', () => {
         },
       ],
     })
-    expect(fake.run).not.toHaveBeenCalled()
+    expect(fake.legacy).not.toHaveBeenCalled()
   })
 
   it('blocks a new Project in a non-empty directory without running ECC', async () => {
@@ -390,6 +398,154 @@ describe('Workspace creation rehearsal', () => {
         severity: 'error',
       },
     ])
-    expect(fake.run).not.toHaveBeenCalled()
+    expect(fake.legacy).not.toHaveBeenCalled()
   })
+})
+
+it.each([true, false])(
+  'runs native dry-run with ready=%s without touching the project',
+  async (ready) => {
+    const root = await project()
+    await symlink('/outside', join(root, 'external'))
+    const diagnostic = {
+      schema_version: 1,
+      id: 'a',
+      scope: 'workspace',
+      kind: 'pdk',
+      code: 'pdk.map',
+      confidence: 'confirmed',
+      severity: 'blocker',
+      summary: 'Missing map',
+      fingerprint: 'a',
+      cause_step: 'filler',
+      hint: 'Select map',
+      actions: [],
+    }
+    const payload = {
+      schema_version: 1,
+      dry_run: true,
+      operation: 'workspace.create',
+      ready,
+      project: root,
+      workspace_id: 'ws_1',
+      workspace_path: join(root, 'ws_1'),
+      plan: { steps: ['filler'], kept_steps: [], rerun_steps: [] },
+      diagnostics: ready ? [] : [diagnostic],
+    }
+    const run = vi.fn(async () => {
+      const stdout = JSON.stringify(payload)
+      if (!ready) throw new EccCliCommandError(1, '', stdout)
+      return { exitCode: 0, stdout, stderr: '' }
+    })
+    const result = await rehearseWorkspaceCreate({ run }, rehearsal(root))
+    expect(run).toHaveBeenCalledExactlyOnceWith(
+      [
+        'workspace',
+        'create',
+        'ws_1',
+        '--project',
+        root,
+        '--no-wait',
+        '--dry-run',
+        '--json',
+      ],
+      expect.objectContaining({ cwd: root }),
+    )
+    expect(result).toMatchObject({
+      availability: 'checked',
+      plan: { steps: ['filler'] },
+      issues: ready
+        ? []
+        : [
+            {
+              severity: 'error',
+              code: 'pdk.map',
+              details: {
+                reason: 'Missing map',
+                step: 'filler',
+                hint: 'Select map',
+                actions: [],
+              },
+            },
+          ],
+    })
+  },
+)
+it('does not fall back for malformed JSON or unrelated usage errors', async () => {
+  const root = await project()
+  for (const value of ['[]', new EccCliCommandError(2, 'No such option: --from', '')]) {
+    const run = vi.fn(async () => {
+      if (value instanceof Error) throw value
+      return { exitCode: 0, stdout: value, stderr: '' }
+    })
+    expect((await rehearseWorkspaceCreate({ run }, rehearsal(root))).availability).toBe(
+      'unavailable',
+    )
+    expect(run).toHaveBeenCalledOnce()
+  }
+})
+it('previews a fork with the source and requested range', async () => {
+  const root = await project()
+  const args = [
+    'workspace',
+    'fork',
+    'source',
+    'ws_1',
+    '--project',
+    root,
+    '--from',
+    'floorplan',
+  ]
+  const run = vi.fn(async () => ({
+    exitCode: 0,
+    stderr: '',
+    stdout: JSON.stringify({
+      schema_version: 1,
+      dry_run: true,
+      ready: true,
+      operation: 'workspace.fork',
+      project: root,
+      workspace_id: 'ws_1',
+      workspace_path: join(root, 'ws_1'),
+      plan: {
+        steps: ['synthesis', 'floorplan'],
+        kept_steps: ['synthesis'],
+        rerun_steps: ['floorplan'],
+      },
+      diagnostics: [],
+    }),
+  }))
+  expect(
+    await rehearseWorkspaceCreate({ run }, rehearsal(root, { commands: () => [args] })),
+  ).toMatchObject({
+    availability: 'checked',
+    plan: { steps: ['synthesis', 'floorplan'] },
+  })
+  expect(run.mock.calls).toHaveLength(1)
+  expect(run).toHaveBeenCalledWith([...args, '--dry-run', '--json'], expect.anything())
+})
+
+it('rehearses older forks against a scratch source registration and removes the copy', async () => {
+  const root = await project([{ workspace_id: 'base', workspace_path: 'base' }])
+  await mkdir(join(root, 'base', 'home'), { recursive: true })
+  await writeFile(join(root, 'base', 'home', 'flow.json'), '{}')
+  const fake = cli(async (args) => {
+    const scratch = args[args.indexOf('--project') + 1]!
+    expect(scratch).not.toBe(root)
+    expect(
+      JSON.parse(await readFile(join(scratch, 'project.json'), 'utf8')).workspaces,
+    ).toMatchObject([{ workspace_id: 'base', workspace_path: join(scratch, 'base') }])
+    expect(await readFile(join(scratch, 'base', 'home', 'flow.json'), 'utf8')).toBe('{}')
+    return ''
+  })
+  const result = await rehearseWorkspaceCreate(
+    fake,
+    rehearsal(root, {
+      forkSourceId: 'base',
+      commands: (path) => [['workspace', 'fork', 'base', 'ws_1', '--project', path]],
+    }),
+  )
+  expect(result).toEqual({ availability: 'checked', issues: [] })
+  expect(fake.legacy).toHaveBeenCalledOnce()
+  expect(await scratchRemoved(fake.scratchRoots[0]!)).toBe(true)
 })

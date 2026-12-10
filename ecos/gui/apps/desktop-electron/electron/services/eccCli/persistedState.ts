@@ -2,6 +2,9 @@ import { constants } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import {
+  parsePersistedStepFailure,
+  parsePersistedStepNotices,
+  type EccRuntimeStepSnapshot,
   projectManifestForPresentation,
   type EccProjectManifest,
   type ProjectManifest,
@@ -16,7 +19,10 @@ const SUPPORTED_FLOW_SCHEMA_VERSIONS = new Set<number>([1, 3])
 const ENOENT_RETRY_ATTEMPTS = 2
 const ENOENT_RETRY_DELAY_MS = 75
 
-export interface PersistedFlowStep {
+export interface PersistedFlowStep extends Pick<
+  EccRuntimeStepSnapshot,
+  'failure' | 'notices'
+> {
   directory?: string
   checklistBlocked?: boolean
   checklistFailedItems?: string[]
@@ -117,7 +123,11 @@ export async function readWorkspaceFlowFile(path: string): Promise<PersistedFlow
           )
           .slice(0, 64)
       : []
+    const failure = parsePersistedStepFailure(value.failure)
+    const notices = parsePersistedStepNotices(value.notices)
     return {
+      ...(failure && { failure }),
+      ...(notices.length && { notices }),
       ...(typeof value.directory === 'string' ? { directory: value.directory } : {}),
       ...(checklistBlocked
         ? {

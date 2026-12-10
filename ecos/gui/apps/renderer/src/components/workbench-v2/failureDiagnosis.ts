@@ -1,9 +1,15 @@
+import type {
+  DiagnosticConfidence,
+  PersistedStepFailure,
+  RemediationAction,
+} from '@ecos-studio/shared'
 import { extractLogSourceLinks, type LogSourceLocation } from './logSourceLinks'
 
 export type FailureCategory =
   | 'flow_gate'
   | 'design_data'
   | 'oom'
+  | 'killed'
   | 'timeout'
   | 'tool_error'
   | 'unknown'
@@ -13,7 +19,19 @@ export type FailureAction =
   | 'open_logs'
   | 'open_config'
   | 'resume'
+  | 'open_doctor'
+  | 'open_checklist'
 export interface FailureDiagnosis {
+  confidence: DiagnosticConfidence
+  inferredFromLog: boolean
+  code?: string
+  substage?: string
+  causeStep?: string
+  blockedSteps?: string[]
+  affectedSteps?: string[]
+  recoveryStartStep?: string
+  facts?: Record<string, unknown>
+  actions: RemediationAction[]
   category: FailureCategory
   step: string | null
   summary: string
@@ -25,8 +43,134 @@ export interface FailureDiagnosis {
 }
 export const relevantErrorLine =
   /\b(error|fatal|failed|failure|exception|killed|timeout|out of memory)\b/i
+type Label = (en: string, zh: string) => string
+
+export const actionLabels = {
+  open_doctor: 'doctor',
+  open_checklist: 'checklist',
+  open_macros: 'viewer',
+  open_params: 'params',
+  open_logs: 'logs',
+  open_config: 'sources',
+  resume: 'resume',
+} as const
+
+function structuredCategory(code?: string, kind?: string): FailureCategory {
+  if (code === 'macro.manual_placement_required') return 'flow_gate'
+  if (code === 'resource.oom_killed' || code === 'resource.out_of_memory') return 'oom'
+  if (code === 'step.killed') return 'killed'
+  if (
+    code?.startsWith('synthesis.') ||
+    code?.startsWith('timing.') ||
+    code === 'step.input_missing' ||
+    kind === 'input_error'
+  )
+    return 'design_data'
+  if (
+    kind === 'tool_error' ||
+    kind === 'tool_crash' ||
+    kind === 'missing_tool' ||
+    code === 'tool.not_found'
+  )
+    return 'tool_error'
+  if (kind === 'gate_blocked' || code === 'checklist.prerequisite_blocked')
+    return 'flow_gate'
+  if (code === 'timeout' || kind === 'timeout') return 'timeout'
+  return 'unknown'
+}
+
+function logCategory(text: string, location?: LogSourceLocation): FailureCategory {
+  if (
+    /flow.gate|checklist.*block|manual macro|macro placement.*(?:pending|required)/i.test(
+      text,
+    )
+  )
+    return 'flow_gate'
+  if (/out of memory|bad_alloc|MemoryError|oom[-_ ]kill/i.test(text)) return 'oom'
+  if (/\bSIGKILL\b|(?:code|status)\s*[:=]?\s*137\b/i.test(text)) return 'killed'
+  if (/time[_ -]?out|timed out|deadline exceeded/i.test(text)) return 'timeout'
+  if (
+    location ||
+    /(?:rtl|sdc|verilog|constraint|top module|filelist|clock).*(?:error|invalid|missing|not found)|syntax error/i.test(
+      text,
+    )
+  )
+    return 'design_data'
+  if (/\btool\b|exit[_ ](?:code|status)|subprocess|fatal/i.test(text)) return 'tool_error'
+  return 'unknown'
+}
+
+function guidance(
+  category: FailureCategory,
+  macro: boolean,
+  label: Label,
+): [FailureAction, string] {
+  if (macro)
+    return [
+      'open_macros',
+      label(
+        'Save macro positions in Chip Viewer, then resume.',
+        '在 Chip Viewer 中保存宏单元位置，然后继续运行。',
+      ),
+    ]
+  switch (category) {
+    case 'oom':
+      return [
+        'open_params',
+        label(
+          'Reduce step concurrency or peak memory demand, then retry.',
+          '降低步骤并行度或峰值内存占用后重试。',
+        ),
+      ]
+    case 'killed':
+      return [
+        'resume',
+        label(
+          'SIGKILL can come from the OOM killer, an external stop, or a time limit. Check memory and parallelism before retrying.',
+          'SIGKILL 可能来自内存不足、外部终止或运行时限。请检查内存和并行度后重试。',
+        ),
+      ]
+    case 'design_data':
+      return [
+        'open_config',
+        label(
+          'Correct the reported design input or constraint before rerunning.',
+          '修正报告中的设计输入或时序约束后重跑。',
+        ),
+      ]
+    case 'timeout':
+      return [
+        'resume',
+        label(
+          'Review the last active step and retry a shorter range.',
+          '检查最后运行的步骤，并尝试缩短运行范围。',
+        ),
+      ]
+    default:
+      return [
+        'open_logs',
+        label(
+          'Inspect the failing step and its full log.',
+          '请检查失败步骤及其完整日志。',
+        ),
+      ]
+  }
+}
+
+function coordinates(file: unknown, line: unknown) {
+  if (
+    typeof file === 'string' &&
+    file.trim() &&
+    typeof line === 'number' &&
+    Number.isSafeInteger(line) &&
+    line > 0
+  )
+    return { file, line }
+}
+
 export function diagnoseFailure(
   input: {
+    persistedFailure?: PersistedStepFailure | null
     step?: string
     message?: string
     hint?: string
@@ -45,84 +189,66 @@ export function diagnoseFailure(
       (line) => relevantErrorLine.test(line) || extractLogSourceLinks(line).length > 0,
     )
     .slice(-6)
-  const evidence = [
-    input.code,
-    input.message,
-    ...(errors.length ? errors : lines.slice(-6)),
-  ]
-    .filter(Boolean)
-    .join('\n')
+  const failure = input.persistedFailure
+  const code = failure?.code ?? input.code
+  const message = failure?.message ?? input.message
+  const excerpt = errors.length ? errors : lines.slice(-6)
+  const text = [message, input.logs].filter(Boolean).join('\n')
   const location =
-    extractLogSourceLinks(input.message ?? '')[0] ??
-    errors
-      .filter((line) => relevantErrorLine.test(line))
+    coordinates(failure?.facts?.file, failure?.facts?.line) ??
+    failure?.evidence
+      ?.map(
+        (item) =>
+          extractLogSourceLinks(item.text ?? '')[0] ?? coordinates(item.path, item.line),
+      )
+      .find(Boolean) ??
+    extractLogSourceLinks(message ?? '')[0] ??
+    [...errors]
       .reverse()
+      .filter((line) => relevantErrorLine.test(line))
       .map((line) => extractLogSourceLinks(line)[0])
       .find(Boolean) ??
-    extractLogSourceLinks(evidence)[0]
-  let category: FailureCategory = 'unknown'
-  let actionHint: FailureAction = 'open_logs'
-  let suggestion = label(
-    'Inspect the failing step and its full log.',
-    '请检查失败步骤及其完整日志。',
-  )
-  if (
-    input.flowGate ||
-    /flow.gate|checklist.*block|manual macro|macro placement.*(?:pending|required)/i.test(
-      evidence,
-    )
-  ) {
-    category = 'flow_gate'
-    if (/macro/i.test(`${input.step} ${evidence}`)) {
-      actionHint = 'open_macros'
-      suggestion = label(
-        'Save macro positions in Chip Viewer, then resume.',
-        '在 Chip Viewer 中保存宏单元位置，然后继续运行。',
-      )
-    }
-  } else if (
-    /\boom\b|oom[_-]|out of memory|bad_alloc|memory limit|(?:code|status)\s*137/i.test(
-      evidence,
-    )
-  ) {
-    category = 'oom'
-    actionHint = 'open_params'
-    suggestion = label(
-      'Reduce step concurrency or peak memory demand, then retry.',
-      '降低步骤并行度或峰值内存占用后重试。',
-    )
-  } else if (/time[_ -]?out|timed out|deadline exceeded/i.test(evidence)) {
-    category = 'timeout'
-    actionHint = 'resume'
-    suggestion = label(
-      'Review the last active step and retry a shorter range.',
-      '检查最后运行的步骤，并尝试缩短运行范围。',
-    )
-  } else if (
-    location ||
-    /(?:rtl|sdc|verilog|constraint|top module|filelist|clock).*(?:error|invalid|missing|not found)|syntax error/i.test(
-      evidence,
-    )
-  ) {
-    category = 'design_data'
-    actionHint = 'open_config'
-    suggestion = label(
-      'Correct the reported design input or constraint before rerunning.',
-      '修正报告中的设计输入或时序约束后重跑。',
-    )
-  } else if (/\btool\b|exit[_ ](?:code|status)|subprocess|fatal/i.test(evidence))
-    category = 'tool_error'
+    extractLogSourceLinks(text)[0]
+  const structured = Boolean(code || failure?.kind || failure?.actions?.length)
+  const category = structured
+    ? structuredCategory(code, failure?.kind)
+    : input.flowGate
+      ? 'flow_gate'
+      : logCategory(text, location)
+  const macro =
+    code === 'macro.manual_placement_required' ||
+    (!structured && category === 'flow_gate' && /macro/i.test(input.step + text))
+  const [actionHint, suggestion] = guidance(category, macro, label)
+  const defaultConfidence: DiagnosticConfidence = structured
+    ? category === 'killed'
+      ? 'likely'
+      : category === 'unknown'
+        ? 'unknown'
+        : 'confirmed'
+    : category === 'killed' || category === 'unknown'
+      ? 'unknown'
+      : 'likely'
+  const confidence =
+    code === 'macro.manual_placement_required'
+      ? 'confirmed'
+      : (failure?.confidence ?? defaultConfidence)
   const summary =
-    input.message?.trim() ||
-    errors[errors.length - 1] ||
-    label('The run failed without a diagnostic message.', '运行失败，未提供诊断信息。')
+    macro && structured
+      ? label('Manual macro placement is required.', '需要手动摆放宏单元。')
+      : failure?.summary ||
+        message?.trim() ||
+        excerpt[excerpt.length - 1] ||
+        label(
+          'The run failed without a diagnostic message.',
+          '运行失败，未提供诊断信息。',
+        )
   const identity = [
     category,
     input.step,
-    input.code,
+    code,
     location?.file,
     location?.line,
-    errors[errors.length - 1] ?? input.message,
+    errors[errors.length - 1] ?? summary,
   ]
     .join('|')
     .replace(/^\[?\d{4}-\d\d-\d\d[^|]*?\s/gm, '')
@@ -133,9 +259,36 @@ export function diagnoseFailure(
     category,
     step: input.step || null,
     summary,
-    excerpt: errors.length ? errors : lines.slice(-6),
+    excerpt,
+    confidence,
+    inferredFromLog: !structured && !input.flowGate && Boolean(text),
+    code,
+    causeStep: macro ? 'macro_placement' : (failure?.cause_step ?? input.step),
+    affectedSteps: failure?.affected_steps,
+    blockedSteps: failure?.blocked_steps,
+    recoveryStartStep: failure?.recovery_start_step,
+    substage: failure?.substage,
+    facts: failure?.facts,
+    actions: failure?.actions?.length
+      ? failure.actions
+      : [
+          {
+            id: actionHint,
+            tier: 'guided',
+            label_key: actionHint,
+            label_fallback: suggestion,
+            ui_target: actionHint,
+          },
+        ],
     location: location ?? null,
-    suggestions: [input.hint?.trim() || suggestion],
+    suggestions: macro
+      ? [suggestion]
+      : [
+          ...new Set([
+            ...(category === 'killed' ? [suggestion] : []),
+            failure?.hint || input.hint?.trim() || suggestion,
+          ]),
+        ],
     actionHint,
     fingerprint: (hash >>> 0).toString(16).padStart(8, '0').slice(0, 7),
   }
@@ -144,7 +297,10 @@ export function diagnoseFailure(
 export function formatDiagnosisReport(diagnosis: FailureDiagnosis): string {
   return [
     `#${diagnosis.fingerprint} · ${diagnosis.category}`,
-    diagnosis.step,
+    diagnosis.code,
+    diagnosis.confidence,
+    diagnosis.causeStep ?? diagnosis.step,
+    diagnosis.substage,
     diagnosis.summary,
     diagnosis.location && `${diagnosis.location.file}:${diagnosis.location.line}`,
     ...diagnosis.excerpt,

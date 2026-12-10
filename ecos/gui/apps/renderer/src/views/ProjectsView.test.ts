@@ -119,18 +119,6 @@ vi.mock('@/utils/projectManagementRead', () => ({
       },
   ),
 }))
-vi.mock('@/utils/projectConsistency', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/utils/projectConsistency')>()),
-  checkProjectConsistency: vi.fn(async () => ({
-    doctor: 'project' as const,
-    status: 'ok' as const,
-    projectRoot: null,
-    checked: 0,
-    inconsistent: 0,
-    findings: [],
-  })),
-  repairProjectConsistency: vi.fn(),
-}))
 vi.mock('@/stores/backendProjectComparisonSession', () => ({
   useBackendProjectComparisonSession: () => ({
     dispose: vi.fn(),
@@ -213,13 +201,11 @@ import ProjectsView from './ProjectsView.vue'
 import projectsViewSource from './ProjectsView.vue?raw'
 import RtlImportStep from '@/components/RtlImportStep.vue'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
-import { useProjectConsistencyStore } from '@/stores/projectConsistencyStore'
 import { loadProjectHistory, rememberProjectHistoryEntry } from '@/utils/projectHistory'
 import {
   importProjectManagementWorkspace,
   readProjectManagementManifest,
 } from '@/utils/projectManagementRead'
-import { checkProjectConsistency } from '@/utils/projectConsistency'
 import { readFrontendProjectWorkspaceData } from './project-management/frontendProjectWorkspaceData'
 import {
   consumeWorkspaceWizardRequest,
@@ -297,15 +283,6 @@ describe('ProjectsView background lifecycle integration', () => {
       ),
     )
     vi.mocked(readFrontendProjectWorkspaceData).mockClear()
-    vi.mocked(checkProjectConsistency).mockReset()
-    vi.mocked(checkProjectConsistency).mockResolvedValue({
-      doctor: 'project',
-      status: 'ok',
-      projectRoot: null,
-      checked: 0,
-      inconsistent: 0,
-      findings: [],
-    })
     testState.mutateProjectManifest.mockReset()
     testState.mutateProjectManifest.mockResolvedValue(null)
     testState.listResourcesApi.mockReset()
@@ -1715,57 +1692,14 @@ describe('ProjectsView background lifecycle integration', () => {
   })
 
   describe('project consistency repair', () => {
-    const inconsistentReport = {
-      doctor: 'project' as const,
-      status: 'failed' as const,
-      projectRoot: '/projects/demo',
-      checked: 2,
-      inconsistent: 1,
-      findings: [
-        {
-          check: 'missing-directory' as const,
-          status: 'fail' as const,
-          workspace_id: 'ws_0002',
-          workspace: '/projects/demo/ws_0002',
-          detail: 'workspace directory does not exist',
-        },
-      ],
-    }
-
-    it('checks a backend project explicitly without scanning hidden workspaces on load', async () => {
-      vi.mocked(checkProjectConsistency).mockResolvedValue(inconsistentReport)
-
+    it('refreshes the selected project after the health dialog repairs it', async () => {
       const wrapper = shallowMount(ProjectsView)
       await flushPromises()
-
-      expect(checkProjectConsistency).not.toHaveBeenCalled()
-      await wrapper.get('button[aria-label="More actions for demo"]').trigger('click')
-      await wrapper
-        .findAll('.row-action-menu-item')
-        .find((item) => item.text() === 'Check project')!
-        .trigger('click')
-      await flushPromises()
-
-      expect(checkProjectConsistency).toHaveBeenCalledWith('/projects/demo')
-      expect(useProjectConsistencyStore().inconsistentProjects).toHaveLength(1)
-      expect(
-        wrapper.findComponent({ name: 'ProjectConsistencyRepairStrip' }).exists(),
-      ).toBe(true)
-    })
-
-    it('refreshes the displayed project data after a repair', async () => {
-      vi.mocked(checkProjectConsistency).mockResolvedValue(inconsistentReport)
-      const wrapper = shallowMount(ProjectsView)
-      await flushPromises()
-      await useProjectConsistencyStore().check('/projects/demo')
-      await flushPromises()
+      const health = wrapper.getComponent({ name: 'ProjectDoctorHealth' })
+      expect(health.props('projectPath')).toBe('/projects/demo')
       vi.mocked(readProjectManagementManifest).mockClear()
-
-      wrapper
-        .findComponent({ name: 'ProjectConsistencyRepairStrip' })
-        .vm.$emit('repaired', '/projects/demo')
+      health.vm.$emit('repaired', '/projects/demo')
       await flushPromises()
-
       expect(readProjectManagementManifest).toHaveBeenCalledWith('/projects/demo')
     })
 
@@ -1780,21 +1714,9 @@ describe('ProjectsView background lifecycle integration', () => {
         },
       ])
 
-      shallowMount(ProjectsView)
+      const wrapper = shallowMount(ProjectsView)
       await flushPromises()
-
-      expect(checkProjectConsistency).not.toHaveBeenCalled()
-    })
-
-    it('stays silent when the runtime does not support the consistency check', async () => {
-      vi.mocked(checkProjectConsistency).mockRejectedValue(
-        new Error('unknown method: project.doctor.check'),
-      )
-
-      shallowMount(ProjectsView)
-      await flushPromises()
-
-      expect(useProjectConsistencyStore().inconsistentProjects).toHaveLength(0)
+      expect(wrapper.findComponent({ name: 'ProjectDoctorHealth' }).exists()).toBe(false)
     })
   })
 
