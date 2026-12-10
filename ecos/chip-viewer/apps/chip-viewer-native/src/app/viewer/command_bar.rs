@@ -188,17 +188,11 @@ impl LoadedViewer {
         }
     }
     pub(in crate::app) fn context_bar(&mut self, ctx: &egui::Context) {
-        if self.view_mode == ViewMode::TwoD
-            && !self.ruler_tool.controls_visible()
-            && !self.edit_domain.is_wire()
-        {
+        if self.view_mode == ViewMode::TwoD && !self.ruler_tool.controls_visible() {
             return;
         }
         egui::TopBottomPanel::top("chip_viewer_context_bar").show(ctx, |ui| {
             if self.view_mode == ViewMode::TwoD {
-                if self.edit_domain.is_wire() {
-                    self.wire_controls(ui);
-                }
                 if self.ruler_tool.controls_visible() {
                     self.ruler_tool.controls(ui);
                 }
