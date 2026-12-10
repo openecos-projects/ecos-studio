@@ -186,7 +186,7 @@ export function registerApplicationMenu(options: ApplicationMenuOptions = {}): v
     {
       label: 'Help',
       submenu: [
-        createMenuAction('Documentation', appMenuActionIds.documentation),
+        createMenuAction('User Guide', appMenuActionIds.documentation),
         { type: 'separator' },
         createMenuAction('About', appMenuActionIds.about),
       ],

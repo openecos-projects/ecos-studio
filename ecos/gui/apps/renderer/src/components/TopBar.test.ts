@@ -43,12 +43,6 @@ vi.mock('@/stores/agentShellStore', async () => {
   }
   return { useAgentShellStore: () => agentStore }
 })
-vi.mock('@/stores/userGuideStore', async () => {
-  const { ref } = await import('vue')
-  return {
-    useUserGuideStore: () => ({ open: ref(false), togglePanel: vi.fn() }),
-  }
-})
 vi.mock('@/platform/desktop', () => ({
   getDesktopApi: () => testState.desktopApi,
 }))
@@ -336,11 +330,11 @@ describe('TopBar theme palette', () => {
     useI18n().setLocale('en')
   })
 
-  it('keeps the mode toggle clickable and tolerates a partial theme store', async () => {
+  it('omits standalone theme mode and user guide toolbar buttons while keeping the palette popover', async () => {
     const wrapper = mount(TopBar, { attachTo: document.body })
     try {
-      await wrapper.get('.theme-btn').trigger('click')
-      expect(testState.toggleTheme).toHaveBeenCalledOnce()
+      expect(wrapper.find('.theme-btn').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="User Guide"]').exists()).toBe(false)
 
       await wrapper.get('.theme-palette-btn').trigger('click')
       const cards =
@@ -350,6 +344,37 @@ describe('TopBar theme palette', () => {
       expect(cards[0]?.getAttribute('aria-pressed')).toBe('true')
       cards[3]?.click()
       expect(document.body.querySelector('.theme-palette-popover')).not.toBeNull()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('activates User Guide from the Help menu in English and Chinese', async () => {
+    const wrapper = mount(TopBar)
+    try {
+      const helpMenu = wrapper
+        .findAll('button.menu-btn')
+        .find((item) => item.text() === 'Help')
+      expect(helpMenu).toBeDefined()
+      await helpMenu!.trigger('click')
+
+      const items = wrapper.findAll('button.dropdown-item')
+      expect(items.some((item) => item.text().includes('Documentation'))).toBe(false)
+      const userGuideItem = items.find((item) => item.text().includes('User Guide'))
+      expect(userGuideItem).toBeDefined()
+      await userGuideItem!.trigger('click')
+      expect(wrapper.emitted('menu-action')).toEqual([[appMenuActionIds.documentation]])
+
+      useI18n().setLocale('zh-CN')
+      await nextTick()
+      const zhHelpMenu = wrapper
+        .findAll('button.menu-btn')
+        .find((item) => item.text() === '帮助')
+      await zhHelpMenu!.trigger('click')
+      const zhUserGuideItem = wrapper
+        .findAll('button.dropdown-item')
+        .find((item) => item.text().includes('用户指南'))
+      expect(zhUserGuideItem).toBeDefined()
     } finally {
       wrapper.unmount()
     }
