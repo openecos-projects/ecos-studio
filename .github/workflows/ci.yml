@@ -282,7 +282,10 @@ jobs:
           needs.changes.outputs.e2e == 'true' ||
           needs.changes.outputs.ci == 'true')
       }}
-    runs-on: ubuntu-latest
+    # Pinned like every other Linux job: ubuntu-latest now resolves to the
+    # ubuntu-26.04 image, where apt cannot reach the Ubuntu archive and
+    # "Install Linux GUI Dependencies" cannot resolve its packages.
+    runs-on: ubuntu-22.04
     env:
       ECOS_E2E_CONCURRENCY_START_AFTER_STEP: sta
       MALLOC_ARENA_MAX: '2'
