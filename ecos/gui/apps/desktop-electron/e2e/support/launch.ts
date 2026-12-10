@@ -111,7 +111,11 @@ export async function launchE2EApp(
           new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 5_000)),
         ])
       }
-      await closed
+      // A descendant can still hold Playwright’s stdio open after Electron exits.
+      await Promise.race([
+        closed,
+        new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 5_000)),
+      ])
     },
   }
 }

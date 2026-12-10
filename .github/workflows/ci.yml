@@ -404,6 +404,15 @@ jobs:
           free -b | tee "$ECOS_E2E_OUT/runner-memory.txt"
           nproc | tee "$ECOS_E2E_OUT/runner-cpu-count.txt"
 
+      - name: Check Electron contracts against the packaged ECC CLI
+        if: ${{ matrix.journey == 'cli-flow' }}
+        working-directory: ecos/gui
+        env:
+          UV_NO_SYNC: '1'
+        run: >-
+          pnpm --filter @ecos-studio/desktop-electron exec vitest run
+          --config vitest.e2e.config.ts e2e/ecc-cli-contracts.e2e.ts
+
       - name: Run GCD Product Journeys
         working-directory: ecos/gui
         env:
