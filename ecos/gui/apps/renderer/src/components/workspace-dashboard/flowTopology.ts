@@ -42,8 +42,15 @@ const floorplan = [
   'macroPlacement',
   'postFloorplan',
 ]
-const placement = ['preplace', 'place', 'diffOpt', 'cts']
-const routing = ['legalize', 'sizer', 'route', 'filler']
+const placement = ['preplace', 'place', 'diffOpt', 'diff_sizing', 'cts']
+const routing = [
+  'legalization',
+  'legalize',
+  'sizer',
+  'Timing optimization',
+  'route',
+  'filler',
+]
 const implementation = [...placement, ...routing]
 const laneTitles = {
   floorplan: 'flowLaneFloorplan',

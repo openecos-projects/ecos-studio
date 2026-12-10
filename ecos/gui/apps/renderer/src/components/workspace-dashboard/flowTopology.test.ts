@@ -134,6 +134,29 @@ describe('workspace flow topology', () => {
     expect(topology.edges).toContainEqual({ from: 'filler', to: 'sta' })
   })
 
+  it.each(['legalization', 'Timing optimization'])(
+    'groups partial flows ending at %s',
+    (routing) => {
+      const ids = ['custom1', 'custom2', 'diff_sizing', 'cts', routing]
+      expect(
+        buildFlowTopology(ids.map((id) => ({ id }))).lanes.map((lane) => lane.id),
+      ).toEqual(['placement', 'routing'])
+    },
+  )
+
+  it('recognizes diff_sizing as the start of implementation', () => {
+    const ids = [
+      'Synthesis',
+      'preFloorplan',
+      'macroPlacement',
+      'postFloorplan',
+      'diff_sizing',
+    ]
+    expect(
+      buildFlowTopology(ids.map((id) => ({ id }))).lanes.map((lane) => lane.id),
+    ).toEqual(['floorplan', 'implementation'])
+  })
+
   it('omits an empty floorplan lane in a backend-entry flow', () => {
     const flow = buildFlowTopology(
       ['route', 'filler', 'drc', 'RCX', 'sta', 'Harden'].map((id) => ({ id })),

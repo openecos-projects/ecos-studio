@@ -381,7 +381,11 @@ describe('compact workspace flow cards', () => {
 
   it.each([
     ['Synthesis', 'RTL → Netlist', 'ri-git-branch-line'],
-    ['preplace', 'Floorplan Prep', 'ri-grid-line'],
+    ['Preplace', 'Pre-Place Opt', 'ri-speed-up-line'],
+    ['lec', 'Logic Equiv.', 'ri-equal-line'],
+    ['EMIR', 'IR / EM', 'ri-flashlight-line'],
+    ['Harden', 'GDS / Signoff', 'ri-shield-check-line'],
+    ['Signoff', 'GDS / Signoff', 'ri-shield-check-line'],
   ])('shows a semantic preview for %s', (id, text, icon) => {
     const wrapper = mount(FlowStepCard, {
       props: { step: { ...flowStep('queued'), id, label: id }, inlineDetails: true },
@@ -392,6 +396,16 @@ describe('compact workspace flow cards', () => {
     expect(wrapper.get('header').text()).toBe(id)
     wrapper.unmount()
   })
+
+  it.each(['preFloorplan', 'place', 'route', 'postRouteLec'])(
+    'keeps the layout placeholder for %s',
+    (id) => {
+      const wrapper = mount(FlowStepCard, {
+        props: { step: { ...flowStep('queued'), id }, inlineDetails: true },
+      })
+      expect(wrapper.find('.step-visual-placeholder').exists()).toBe(true)
+    },
+  )
 
   it('fills the bottom runtime bar proportionately when telemetry exists', async () => {
     const wrapper = mount(FlowStepCard, {
