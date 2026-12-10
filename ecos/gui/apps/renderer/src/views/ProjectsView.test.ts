@@ -331,6 +331,126 @@ describe('ProjectsView background lifecycle integration', () => {
     )
   })
 
+  it('dispatches managed workspace commands and confirms destructive actions against the menu target', async () => {
+    const id = 'ws_0001'
+    const path = '/projects/demo/' + id
+    testState.openSourcesWorkspace.mockResolvedValue({
+      workspaceHandle: 'target',
+      workspaceRevision: 3,
+    })
+    testState.execute.mockResolvedValue({ workspaceRevision: 4, accepted: true })
+    const wrapper = shallowMount(ProjectsView)
+    await flushPromises()
+    const open = () =>
+      wrapper.get('button[aria-label="More actions for ws_0001"]').trigger('click')
+    const item = (name: string) =>
+      wrapper
+        .get('.row-action-menu')
+        .findAll('button')
+        .find((b) => b.text() === name)!
+    await open()
+    expect(wrapper.findAll('.row-action-menu-section').map((h) => h.text())).toEqual([
+      'Execution',
+      'Branch & Compare',
+      'Maintenance & Signoff',
+    ])
+    await item('Run Range / Step…').trigger('click')
+    expect(wrapper.find('.row-action-menu').exists()).toBe(false)
+    wrapper
+      .getComponent({ name: 'WorkspaceRunDialog' })
+      .vm.$emit('run', { resume: true, toStep: 'drc' })
+    await flushPromises()
+    expect(testState.execute).toHaveBeenCalledWith({
+      command: 'workspace.run',
+      payload: expect.objectContaining({
+        workspaceHandle: 'target',
+        resume: true,
+        toStep: 'drc',
+      }),
+    })
+    await open()
+    await item('Fork Workspace…').trigger('click')
+    const fork = wrapper.getComponent({ name: 'WorkspaceForkDialog' })
+    expect(fork.attributes('workspaceid')).toBe(id)
+    fork.vm.$emit('close')
+    const confirm = useConfirmDialog()
+    for (const name of ['Reset Flow', 'Archive workspace']) {
+      await open()
+      await item(name).trigger('click')
+      expect(confirm.active.value?.options.message).toContain(id)
+      confirm.settle(confirm.active.value!, true)
+      await flushPromises()
+    }
+    expect(testState.execute).toHaveBeenCalledWith({
+      command: 'workspace.reset',
+      payload: { workspaceHandle: 'target', expectedWorkspaceRevision: 3 },
+    })
+    expect(testState.mutateProjectManifest).toHaveBeenCalledWith('/projects/demo', {
+      type: 'archive-workspace',
+      workspaceId: id,
+    })
+    const store = useBackgroundOperationStore()
+    store.operations.push({
+      workspaceDirectory: path,
+      workspaceHandle: 'target',
+      operationId: 'running-op',
+      state: 'running',
+    } as (typeof store.operations)[number])
+    await open()
+    for (const name of [
+      'Run Flow',
+      'Run Range / Step…',
+      'Reset Flow',
+      'Refresh Config',
+      'Archive workspace',
+      'Delete workspace',
+    ])
+      expect(item(name).attributes('disabled')).toBeDefined()
+    expect(item('Fork Workspace…').attributes('disabled')).toBeUndefined()
+    await item('Stop Flow').trigger('click')
+    await flushPromises()
+    expect(testState.execute).toHaveBeenCalledWith({
+      command: 'workspace.cancel',
+      payload: { workspaceHandle: 'target', operationId: 'running-op' },
+    })
+    wrapper.unmount()
+  })
+
+  it.each([
+    [
+      { synthesis: 'success', drc: 'unstart' },
+      'Resume Flow (--resume)',
+      { resume: true },
+    ],
+    [{ synthesis: 'success', drc: 'warning' }, 'Restart Flow', { rerun: true }],
+  ] as const)(
+    'runs the correct managed flow action for persisted progress %j',
+    async (steps, label, options) => {
+      testState.watchWorkspaceFlows.mockResolvedValue({
+        '/projects/demo': { ws_0001: { steps, running: false } },
+      })
+      testState.openSourcesWorkspace.mockResolvedValue({
+        workspaceHandle: 'target',
+        workspaceRevision: 3,
+      })
+      testState.execute.mockResolvedValue({ workspaceRevision: 4 })
+      const wrapper = shallowMount(ProjectsView)
+      await flushPromises()
+      await wrapper.get('button[aria-label="More actions for ws_0001"]').trigger('click')
+      await wrapper
+        .get('.row-action-menu')
+        .findAll('button')
+        .find((b) => b.text() === label)!
+        .trigger('click')
+      await flushPromises()
+      expect(testState.execute).toHaveBeenCalledWith({
+        command: 'workspace.run',
+        payload: expect.objectContaining({ workspaceHandle: 'target', ...options }),
+      })
+      wrapper.unmount()
+    },
+  )
+
   it('opens row action menus upward when the trigger is near the list bottom', async () => {
     const wrapper = shallowMount(ProjectsView)
     await flushPromises()
@@ -360,9 +480,7 @@ describe('ProjectsView background lifecycle integration', () => {
     )
     workspaceBounds.mockReturnValue({ top: 140, bottom: 710 } as DOMRect)
     await workspaceTrigger.trigger('click')
-    expect(wrapper.get('.row-action-menu').classes()).not.toContain(
-      'row-action-menu--above',
-    )
+    expect(wrapper.get('.row-action-menu').classes()).toContain('row-action-menu--above')
 
     await workspaceTrigger.trigger('click')
     workspaceBounds.mockReturnValue({ top: 140, bottom: 570 } as DOMRect)
@@ -838,7 +956,17 @@ describe('ProjectsView background lifecycle integration', () => {
     await workspaces.get('button[aria-label="More actions for ws_0001"]').trigger('click')
     expect(
       workspaces.findAll('.row-action-menu-item').map((item) => item.text()),
-    ).toEqual(['Create from output', 'Delete workspace'])
+    ).toEqual([
+      'Run Flow',
+      'Run Range / Step…',
+      'Fork Workspace…',
+      'Create from output',
+      'Refresh Config',
+      'Reset Flow',
+      'Export Signoff',
+      'Archive workspace',
+      'Delete workspace',
+    ])
 
     await sidebar.findAll('.project-tree-row')[1]!.trigger('click')
     await flushPromises()
