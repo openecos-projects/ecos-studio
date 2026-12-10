@@ -39,6 +39,8 @@ pub(crate) struct WireTools {
     pub cols: u32,
     pub snap_track: bool,
     pub filter: String,
+    // Avoid rescanning every net each frame when this scope has no matches.
+    pub(super) empty_net_scope: Option<(u64, String)>,
     pub selected: Option<WirePick>,
     pub points: Vec<[i32; 2]>,
     via_cache: std::cell::RefCell<ViaPartsCache>,
@@ -79,6 +81,7 @@ impl Default for WireTools {
             cols: 1,
             snap_track: true,
             filter: "All".into(),
+            empty_net_scope: None,
             selected: None,
             points: Vec::new(),
             via_cache: Default::default(),

@@ -1,7 +1,75 @@
 use crate::app::viewer::*;
 use crate::EditDomain;
 
+pub(super) fn metal(layer: &LayerUiState) -> bool {
+    layer.layer_type.eq_ignore_ascii_case("routing")
+}
+
+pub(super) fn power(kind: &str) -> bool {
+    matches!(kind, "power" | "ground")
+}
+
+pub(super) fn net_matches(kind: &str, filter: &str) -> bool {
+    match filter {
+        "Power" => power(kind),
+        "Signal" => !power(kind),
+        _ => true,
+    }
+}
+
 impl LoadedViewer {
+    pub(super) fn ensure_wire_tool_defaults(&mut self) {
+        let tools = &mut self.wire_tools;
+        if self.edit_domain == EditDomain::Pdn && tools.filter != "Power" {
+            tools.filter = "Power".into();
+        }
+        let mut kind = self.db.net_kind_for_name(&tools.net);
+        if tools.net.is_empty() || kind.is_none_or(|kind| !net_matches(kind, &tools.filter)) {
+            tools.net.clear();
+            let known_empty = tools
+                .empty_net_scope
+                .as_ref()
+                .is_some_and(|(epoch, filter)| {
+                    *epoch == self.snapshot_epoch && *filter == tools.filter
+                });
+            kind = None;
+            if !known_empty {
+                if let Some(net) = self
+                    .db
+                    .net_metadata()
+                    .iter()
+                    .find(|net| net_matches(&net.kind, &tools.filter))
+                {
+                    tools.net.clone_from(&net.name);
+                    kind = Some(net.kind.as_str());
+                } else {
+                    tools.empty_net_scope = Some((self.snapshot_epoch, tools.filter.clone()));
+                }
+            }
+        }
+        if tools.layer.is_empty() {
+            if let Some(layer) = self.layers.iter().find(|l| metal(l)) {
+                tools.layer.clone_from(&layer.name);
+                tools.width = layer.width.max(1);
+            }
+        }
+        let layer = self.layers.iter().find(|l| l.name == tools.layer);
+        if tools.via_master.is_empty()
+            && (tools.to_layer.is_empty() || tools.to_layer == tools.layer)
+        {
+            tools.to_layer = self
+                .layers
+                .iter()
+                .filter(|l| metal(l) && l.name != tools.layer)
+                .min_by_key(|l| layer.map_or(0, |a| a.order.abs_diff(l.order)))
+                .map(|l| l.name.clone())
+                .unwrap_or_default();
+        }
+        if !kind.is_some_and(power) {
+            tools.width = layer.map_or(1, |l| l.width.max(1));
+        }
+    }
+
     pub(in crate::app) fn configure_domain(&mut self, domain: EditDomain) {
         self.edit_domain = domain;
         self.edit_enabled = domain == EditDomain::Macro;
@@ -10,6 +78,7 @@ impl LoadedViewer {
             self.manifest_macro_mode = false;
         }
         if domain.is_wire() {
+            self.ensure_wire_tool_defaults();
             self.left_dock_tab = Some(LeftDockTab::WireEdit);
             self.switching_analysis = false;
             set_layer_visibility(&mut self.layers, true);

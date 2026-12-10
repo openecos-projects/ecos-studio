@@ -156,8 +156,11 @@ impl LoadedViewer {
     }
 
     pub(in crate::app) fn wire_shortcuts(&mut self, ui: &egui::Ui) {
-        if !self.edit_domain.is_wire()
-            || self.view_mode != ViewMode::TwoD
+        if !self.edit_domain.is_wire() {
+            return;
+        }
+        self.ensure_wire_tool_defaults();
+        if self.view_mode != ViewMode::TwoD
             || navigation::text_input_focused(ui.ctx())
             || self.close_confirmation_visible
             || self.go_to_is_open()

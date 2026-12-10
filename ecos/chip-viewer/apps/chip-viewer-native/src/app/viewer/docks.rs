@@ -159,6 +159,27 @@ impl LoadedViewer {
                     },
                     ecos_warning(),
                 );
+            } else if self.edit_domain.is_wire() {
+                let domain = if self.edit_domain == crate::EditDomain::Pdn {
+                    "PDN"
+                } else {
+                    "WIRE"
+                };
+                if self.session_dirty {
+                    status_pill(ui, &format!("{domain} • Unsaved"), ecos_warning());
+                } else {
+                    status_pill(ui, domain, ecos_accent());
+                }
+                use wire_edit::WireTool;
+                let tool = match self.wire_tools.tool {
+                    WireTool::Select => None,
+                    WireTool::Draw => Some("Draw Wire"),
+                    WireTool::Via => Some("Insert Via"),
+                    WireTool::Move => Some("Move / Stretch"),
+                };
+                if let Some(tool) = tool {
+                    status_pill(ui, tool, ecos_text_secondary());
+                }
             }
             self.solo_badge(ui, false);
             self.object_solo_badge(ui, false);
