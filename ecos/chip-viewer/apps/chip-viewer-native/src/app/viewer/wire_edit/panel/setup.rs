@@ -42,7 +42,10 @@ impl LoadedViewer {
                 field(ui, "Net");
                 net_picker(ui, &self.db, &mut tools.net, &tools.filter);
                 ui.end_row();
-                let power_net = self.db.net_kind_for_name(&tools.net).is_some_and(power);
+                let power_net = self
+                    .db
+                    .editable_net_kind_for_name(&tools.net)
+                    .is_some_and(power);
                 let minimum = self
                     .layers
                     .iter()

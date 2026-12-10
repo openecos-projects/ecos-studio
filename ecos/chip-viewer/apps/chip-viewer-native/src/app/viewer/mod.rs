@@ -45,6 +45,10 @@ pub(super) use wire_edit::WireTools;
 use super::*;
 
 impl LoadedViewer {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Keep the existing viewer construction API shared by startup and reload"
+    )]
     pub(super) fn new(
         color_theme: chip_display::ColorTheme,
         db: impl Into<PreparedViewer>,
@@ -1210,12 +1214,11 @@ impl LoadedViewer {
             .collect();
         let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
         let box_dragging = self.box_zoom(ui, &response, world, canvas, pointer_over_heatmap);
-        let wire_move = self.edit_domain.is_wire()
+        let wire_primary_tool = self.edit_domain.is_wire()
             && self.wire_can_mutate()
-            && self.wire_tools.tool == wire_edit::WireTool::Move
+            && self.wire_tools.tool != wire_edit::WireTool::Select
             && response.drag_started_by(egui::PointerButton::Primary);
         if response.drag_started()
-            && !wire_move
             && drag_started_in_canvas
             && !pointer_over_heatmap
             && !box_dragging
@@ -1228,7 +1231,7 @@ impl LoadedViewer {
             {
                 Some(CanvasDragMode::Pan)
             } else if response.drag_started_by(egui::PointerButton::Primary) {
-                if self.ruler_tool.enabled {
+                if self.ruler_tool.enabled || wire_primary_tool {
                     None
                 } else {
                     let edit_start_pos = ui
@@ -1340,14 +1343,16 @@ impl LoadedViewer {
         };
         let viewport = screen_to_world_rect(canvas, world, canvas, self.zoom, self.pan);
         let pixels_per_point = ui.ctx().pixels_per_point();
-        self.wire_pointer(
-            ui,
-            &response,
-            world,
-            canvas,
-            &query_layer_ids,
-            pointer_over_layout,
-        );
+        if !box_dragging {
+            self.wire_pointer(
+                ui,
+                &response,
+                world,
+                canvas,
+                &query_layer_ids,
+                pointer_over_layout,
+            );
+        }
         self.sync_wire_suppression();
         let use_view_tiles =
             self.should_use_view_tiles(viewport, world, canvas, pixels_per_point, camera_activity);
@@ -1440,14 +1445,21 @@ impl LoadedViewer {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if self.ruler_tool.enabled && pointer_over_layout {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-        } else {
-            if let Some(cursor_icon) = canvas_cursor_icon(
-                pointer_over_layout,
-                self.pan_drag.mode() == Some(CanvasDragMode::Pan)
-                    && (response.drag_started() || response.dragged()),
-            ) {
-                ui.ctx().set_cursor_icon(cursor_icon);
-            }
+        } else if self.edit_domain.is_wire()
+            && pointer_over_layout
+            && self.pan_drag.mode() != Some(CanvasDragMode::Pan)
+        {
+            ui.ctx().set_cursor_icon(wire_tool_cursor_icon(
+                self.wire_tools.tool,
+                self.wire_tools.is_dragging(),
+                self.wire_can_mutate(),
+            ));
+        } else if let Some(cursor_icon) = canvas_cursor_icon(
+            pointer_over_layout,
+            self.pan_drag.mode() == Some(CanvasDragMode::Pan)
+                && (response.drag_started() || response.dragged()),
+        ) {
+            ui.ctx().set_cursor_icon(cursor_icon);
         }
         let mut drawn = 0usize;
         let view_lod = self.view_lod_level(world, canvas, pixels_per_point);
@@ -2538,6 +2550,10 @@ impl LoadedViewer {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The 3D pass consumes the canvas and hit-test results from the shared frame"
+    )]
     fn canvas_3d(
         &mut self,
         ui: &mut egui::Ui,
@@ -3049,22 +3065,18 @@ impl LoadedViewer {
                 }
                 self.pan_drag.reset();
             }
-            if ui.input(|input| {
-                input.key_pressed(egui::Key::Num1) || input.key_pressed(egui::Key::T)
-            }) {
-                if self.view_mode == ViewMode::ThreeD {
+            if self.view_mode == ViewMode::ThreeD {
+                if ui.input(|input| {
+                    input.key_pressed(egui::Key::Num1) || input.key_pressed(egui::Key::T)
+                }) {
                     self.camera_ctrl_3d.set_top();
                 }
-            }
-            if ui.input(|input| {
-                input.key_pressed(egui::Key::Num2) || input.key_pressed(egui::Key::I)
-            }) {
-                if self.view_mode == ViewMode::ThreeD {
+                if ui.input(|input| {
+                    input.key_pressed(egui::Key::Num2) || input.key_pressed(egui::Key::I)
+                }) {
                     self.camera_ctrl_3d.set_iso();
                 }
-            }
-            if ui.input(|input| input.key_pressed(egui::Key::Num3)) {
-                if self.view_mode == ViewMode::ThreeD {
+                if ui.input(|input| input.key_pressed(egui::Key::Num3)) {
                     self.camera_ctrl_3d.set_front();
                 }
             }
@@ -3076,11 +3088,9 @@ impl LoadedViewer {
             {
                 self.show_3d_grid = !self.show_3d_grid;
             }
-            if ui.input(|input| input.key_pressed(egui::Key::H)) {
-                if self.active_heatmap.is_some() {
-                    self.active_heatmap = None;
-                    self.selected_map_bbox = None;
-                }
+            if self.active_heatmap.is_some() && ui.input(|input| input.key_pressed(egui::Key::H)) {
+                self.active_heatmap = None;
+                self.selected_map_bbox = None;
             }
             if let Some(step) = match_browser::Step::shortcut(ui, egui::Key::F3) {
                 self.step_query_match(step);
@@ -3239,10 +3249,10 @@ impl LoadedViewer {
                 self.ruler_tool.toggle();
                 self.pan_drag.reset();
             }
-            if ui.input(|input| input.key_pressed(egui::Key::Space)) {
-                if self.analysis_tab == AnalysisTab::Map || self.active_heatmap.is_some() {
-                    self.toggle_previous_map_item();
-                }
+            if (self.analysis_tab == AnalysisTab::Map || self.active_heatmap.is_some())
+                && ui.input(|input| input.key_pressed(egui::Key::Space))
+            {
+                self.toggle_previous_map_item();
             }
             if ui.input(|input| {
                 input.key_pressed(egui::Key::Questionmark) || input.key_pressed(egui::Key::F1)
@@ -5136,6 +5146,23 @@ impl LoadedViewer {
                             });
                     });
             });
+    }
+}
+
+fn wire_tool_cursor_icon(
+    tool: wire_edit::WireTool,
+    dragging: bool,
+    can_mutate: bool,
+) -> egui::CursorIcon {
+    use wire_edit::WireTool;
+    if !can_mutate {
+        return egui::CursorIcon::Default;
+    }
+    match tool {
+        WireTool::Select => egui::CursorIcon::Default,
+        WireTool::Draw | WireTool::Via => egui::CursorIcon::Crosshair,
+        WireTool::Move if dragging => egui::CursorIcon::Grabbing,
+        WireTool::Move => egui::CursorIcon::Move,
     }
 }
 

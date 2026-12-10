@@ -235,7 +235,7 @@ pub(super) fn net_picker(
             }
             let needle = search.to_lowercase();
             for net in db
-                .net_metadata()
+                .editable_net_metadata()
                 .iter()
                 .filter(|net| {
                     net_matches(&net.kind, filter)

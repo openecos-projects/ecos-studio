@@ -47,8 +47,11 @@ impl LoadedViewer {
             match (t.tool, hover) {
                 (WireTool::Via, Some(p)) => self.via_at(p).map(WireObject::Via),
                 (WireTool::Move, Some(p)) => t.drag.as_ref().map(|d| d.updated(p)),
-                (WireTool::Draw, _) if !t.points.is_empty() => {
+                (WireTool::Draw, _) if !t.points.is_empty() || t.placement_drag.is_some() => {
                     let mut points = t.points.clone();
+                    if points.is_empty() {
+                        points.extend(t.placement_drag.map(|(_, p)| p));
+                    }
                     if let Some(p) = hover {
                         orthogonal_push(&mut points, p, self.active_vertical());
                     }
@@ -63,7 +66,17 @@ impl LoadedViewer {
         if let Some(object) = preview.or_else(|| self.wire_selected_object()) {
             match object {
                 WireObject::Via(v) if is_preview => {
-                    self.paint_wire_via_preview(&v, painter, world, canvas)
+                    self.paint_wire_via_preview(&v, painter, world, canvas);
+                    let [lx, ly, hx, hy] = v.bbox();
+                    let rect = egui::Rect::from_two_pos(screen([lx, ly]), screen([hx, hy]));
+                    if t.tool == WireTool::Via && rect.width().min(rect.height()) < 8.0 {
+                        painter.rect_stroke(
+                            egui::Rect::from_center_size(screen(v.at), egui::Vec2::splat(8.0)),
+                            0.,
+                            egui::Stroke::new(1.5, ecos_accent()),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                 }
                 WireObject::Via(v) => {
                     let [lx, ly, hx, hy] = v.bbox();
@@ -114,6 +127,12 @@ impl LoadedViewer {
                         }
                     }
                     if t.tool == WireTool::Draw && is_preview {
+                        if w.points.len() >= 2 {
+                            painter.add(egui::Shape::line(
+                                w.points.iter().copied().map(screen).collect(),
+                                egui::Stroke::new(2., ecos_accent()),
+                            ));
+                        }
                         let length: u64 = w
                             .points
                             .windows(2)
@@ -131,20 +150,53 @@ impl LoadedViewer {
                                 .max(1),
                         );
                         if let Some(p) = w.points.last() {
-                            painter.text(
-                                screen(*p) + egui::vec2(10., -8.),
-                                egui::Align2::LEFT_BOTTOM,
+                            let galley = painter.layout_no_wrap(
                                 format!(
-                                    "L {:.3} µm   W {:.3} µm",
+                                    "L {:.3} µm  W {:.3} µm  (Enter / Right-click to finish)",
                                     length as f64 / scale,
                                     f64::from(w.width) / scale
                                 ),
                                 egui::FontId::monospace(12.),
                                 egui::Color32::WHITE,
                             );
+                            let padding = egui::vec2(5., 3.);
+                            let size = galley.size() + padding * 2.;
+                            let corner = screen(*p) + egui::vec2(10., -8. - size.y);
+                            let corner = corner.min(canvas.max - size).max(canvas.min);
+                            painter.rect_filled(
+                                egui::Rect::from_min_size(corner, size),
+                                4.,
+                                egui::Color32::from_rgba_unmultiplied(20, 20, 24, 210),
+                            );
+                            painter.galley(corner + padding, galley, egui::Color32::WHITE);
                         }
                     }
                 }
+            }
+        }
+        if self.wire_can_mutate() && matches!(t.tool, WireTool::Draw | WireTool::Via) {
+            if t.tool == WireTool::Draw {
+                for &p in &t.points {
+                    painter.circle(
+                        screen(p),
+                        4.,
+                        ecos_accent(),
+                        egui::Stroke::new(1.5, egui::Color32::WHITE),
+                    );
+                }
+            }
+            if let Some(p) = hover {
+                let center = screen(p);
+                let color = if t.net.is_empty() {
+                    ecos_warning()
+                } else {
+                    ecos_accent()
+                };
+                let stroke = egui::Stroke::new(1., color);
+                for delta in [egui::vec2(7., 0.), egui::vec2(0., 7.)] {
+                    painter.line_segment([center - delta, center + delta], stroke);
+                }
+                painter.circle_stroke(center, 3., stroke);
             }
         }
     }

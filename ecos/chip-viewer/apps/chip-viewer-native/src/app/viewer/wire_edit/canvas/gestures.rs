@@ -47,7 +47,7 @@ impl Drag {
 
 impl LoadedViewer {
     fn add_domain(&self) -> Option<&'static str> {
-        let kind = self.db.net_kind_for_name(&self.wire_tools.net)?;
+        let kind = self.db.editable_net_kind_for_name(&self.wire_tools.net)?;
         if matches!(kind, "power" | "ground") {
             Some("pdn")
         } else if self.edit_domain != crate::EditDomain::Pdn {
@@ -245,9 +245,11 @@ impl LoadedViewer {
         over: bool,
     ) {
         if !self.edit_domain.is_wire() || self.ruler_tool.enabled {
+            self.wire_tools.placement_drag = None;
+            self.wire_tools.hover = None;
             return;
         }
-        let pos = ui.input(|i| i.pointer.interact_pos());
+        let pos = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
         let slop = (6.0
             / (world_to_screen_scale(world, canvas, self.zoom) * ui.ctx().pixels_per_point()))
         .ceil()
@@ -276,10 +278,51 @@ impl LoadedViewer {
                 self.wire_pick(pos, world, canvas, layers, slop, true);
             }
         }
-        if over && r.clicked_by(egui::PointerButton::Primary) {
+        let primary = egui::PointerButton::Primary;
+        if tool != WireTool::Select
+            && over
+            && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_click())
+        {
+            ui.ctx().request_repaint();
+        }
+
+        // egui clears press_origin on release. Keep both coordinate systems for
+        // the rubber band, screen-space click tolerance, and snapped first vertex.
+        let mut drag_start = None;
+        let mut place_on_release = false;
+        if matches!(tool, WireTool::Draw | WireTool::Via) && r.dragged_by(primary) {
+            if self.wire_tools.placement_drag.is_none() {
+                self.wire_tools.placement_drag = ui
+                    .input(|i| i.pointer.press_origin())
+                    .filter(|p| canvas.contains(*p))
+                    .map(|p| (p, snap(self, p)));
+            }
+        } else if let Some(((origin, start), end)) = self
+            .wire_tools
+            .placement_drag
+            .take()
+            .zip(pos)
+            .filter(|_| r.drag_stopped_by(primary))
+        {
+            let twitch = origin.distance(end) < 6.0;
+            place_on_release = tool == WireTool::Draw || (tool == WireTool::Via && twitch);
+            if !twitch && self.wire_tools.points.is_empty() {
+                drag_start = Some(start);
+            }
+        }
+        if tool == WireTool::Draw
+            && over
+            && (r.double_clicked_by(primary) || r.triple_clicked_by(primary))
+            && self
+                .wire_tools
+                .last_vertex_click
+                .zip(pos)
+                .is_some_and(|(a, b)| a.distance(b) < 6.0)
+            && self.wire_tools.points.len() >= 2
+        {
+            self.finish_wire();
+        } else if (over && r.clicked_by(primary)) || place_on_release {
             if let Some(pos) = pos {
-                let raw = screen_to_world_point(pos, world, canvas, self.zoom, self.pan);
-                let at = self.wire_tools.hover.unwrap_or([raw.x, raw.y]);
                 match tool {
                     WireTool::Select | WireTool::Move => {
                         let previous = self.wire_tools.selected;
@@ -300,14 +343,20 @@ impl LoadedViewer {
                     }
                     WireTool::Draw => {
                         if self.add_domain().is_some() && !self.wire_tools.layer.is_empty() {
+                            let at = self.wire_tools.hover.unwrap_or_else(|| snap(self, pos));
                             let vertical = self.active_vertical();
+                            if let Some(start) = drag_start {
+                                self.wire_tools.points.push(start);
+                            }
                             orthogonal_push(&mut self.wire_tools.points, at, vertical);
+                            self.wire_tools.last_vertex_click = (!place_on_release).then_some(pos);
                         } else {
                             self.last_edit_result =
                                 Some("Choose a target net and routing layer".into());
                         }
                     }
                     WireTool::Via => {
+                        let at = self.wire_tools.hover.unwrap_or_else(|| snap(self, pos));
                         if let Some(v) = self.via_at(at) {
                             self.wire_tools.secondary_selection.clear();
                             let id = self.wires.add_via(v);

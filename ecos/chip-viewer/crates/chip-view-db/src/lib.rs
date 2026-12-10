@@ -18,6 +18,7 @@ use chipgeom_reader::{GeometrySnapshot, LayerMetadata};
 use regex::Regex;
 use rstar::{RTree, RTreeObject, AABB};
 
+mod editable_nets;
 mod picking;
 mod unrouted_guides;
 pub use unrouted_guides::UnroutedNetGuide;
@@ -48,6 +49,7 @@ pub struct ChipViewDb {
     endpoint_shapes: OnceLock<EndpointShapes>,
     name_index: OnceLock<OwnerNameIndex>,
     instance_name_records: OnceLock<Vec<usize>>,
+    editable_nets: OnceLock<Vec<NetMetadata>>,
     net_guides: OnceLock<Vec<UnroutedNetGuide>>,
     net_index: OnceLock<NetMetadataIndex>,
     shape_index: ShapeIdIndex,
@@ -1905,6 +1907,7 @@ impl ChipViewDb {
             endpoint_shapes: OnceLock::new(),
             name_index: OnceLock::new(),
             instance_name_records: OnceLock::new(),
+            editable_nets: OnceLock::new(),
             net_guides: OnceLock::new(),
             net_index: OnceLock::new(),
             shape_index,
@@ -2516,6 +2519,10 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn write_open_fixture() -> PathBuf {
+        write_open_fixture_with_names(&[(OwnerType::NetWireSegment, "netA")])
+    }
+
+    fn write_open_fixture_with_names(names: &[(OwnerType, &str)]) -> PathBuf {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -2563,19 +2570,28 @@ mod tests {
         };
         let shapes = [shape, deleted_shape];
         let owners = [owner, deleted_owner];
-        let owner_name = b"netA";
-        let name_record = GeometryNameRecord {
-            owner_type: OwnerType::NetWireSegment as u8,
-            owner_id: 7,
-            name_size: owner_name.len() as u32,
-            ..GeometryNameRecord::default()
-        };
+        let mut payload = Vec::new();
+        let records: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, (kind, name))| {
+                let record = GeometryNameRecord {
+                    owner_type: *kind as u8,
+                    owner_id: 7 + i as u64,
+                    name_offset: payload.len() as u64,
+                    name_size: name.len() as u32,
+                    ..Default::default()
+                };
+                payload.extend_from_slice(name.as_bytes());
+                record
+            })
+            .collect();
         let meta = GeometryMetaRecord {
             shape_count: shapes.len() as u64,
             owner_count: owners.len() as u64,
             next_shape_id: 3,
-            name_record_count: 1,
-            name_payload_size: owner_name.len() as u64,
+            name_record_count: records.len() as u64,
+            name_payload_size: payload.len() as u64,
             ..GeometryMetaRecord::default()
         };
         let write_file = |name: &str, kind: GeometryFileKind, record_size: u32, bytes: &[u8]| {
@@ -2616,12 +2632,12 @@ mod tests {
             bytemuck::cast_slice(&owners),
         );
         write_file("geometry.payload.bin", GeometryFileKind::Payload, 1, &[]);
-        write_file("geometry.names.bin", GeometryFileKind::Names, 1, owner_name);
+        write_file("geometry.names.bin", GeometryFileKind::Names, 1, &payload);
         write_file(
             "geometry.name_index.bin",
             GeometryFileKind::NameIndex,
             size_of::<GeometryNameRecord>() as u32,
-            bytemuck::bytes_of(&name_record),
+            bytemuck::cast_slice(&records),
         );
         write_file(
             "geometry.sidmap.bin",
@@ -2673,6 +2689,41 @@ mod tests {
             },
             ..ShapeRecord::default()
         }
+    }
+
+    #[test]
+    fn editable_net_metadata_synthesizes_special_nets_from_owner_names() {
+        let special = OwnerType::SpecialWireSegment;
+        let manifest = write_open_fixture_with_names(&[
+            (special, "VSS"),
+            (special, "VDD"),
+            (special, "VSS"),
+            (special, "sig"),
+            (OwnerType::Die, "die"),
+        ]);
+        let dir = manifest.parent().unwrap();
+        writeln!(
+            File::options().append(true).open(&manifest).unwrap(),
+            "nets=geometry.nets.txt"
+        )
+        .unwrap();
+        std::fs::write(dir.join("geometry.nets.txt"), "name\tkind\nsig\tsignal\n").unwrap();
+        let db = ChipViewDb::open(&manifest).unwrap();
+        assert_eq!(db.net_metadata().len(), 1);
+        assert_eq!(db.net_kind_for_name("VDD"), None);
+        let expected = [("sig", "signal"), ("VDD", "power"), ("VSS", "ground")];
+        assert_eq!(
+            db.editable_net_metadata()
+                .iter()
+                .map(|n| (n.name.as_str(), n.kind.as_str()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for (name, kind) in expected {
+            assert_eq!(db.editable_net_kind_for_name(name), Some(kind));
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
