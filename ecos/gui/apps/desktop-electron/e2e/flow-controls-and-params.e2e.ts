@@ -111,6 +111,7 @@ async function verifyStepDispatch(app: ElectronApplication, page: Page) {
       return captured
     }, channel)
     try {
+      await drawer.getByRole('button', { name: 'Step actions' }).click()
       await drawer.getByRole('button', { name: label, exact: true }).click()
       await expect
         .poll(() => received.evaluate((value) => value.args !== null), { timeout: 15000 })
@@ -161,12 +162,13 @@ it('persists edits and recipes, inspects the clock, dispatches step controls and
       .locator('.flow-step-card[data-status=succeeded]')
       .filter({ has: page.locator('header[title="Pre Floorplan"]') })
       .click()
-    const baseline = drawer.getByRole('combobox', { name: 'Layout baseline step' })
-    await baseline.waitFor()
-    expect(await baseline.inputValue()).toMatch(/macro_?placement/i)
-    expect(
-      await drawer.getByRole('button', { name: 'Compare vs Baseline' }).isEnabled(),
-    ).toBe(true)
+    const actions = drawer.getByRole('button', { name: 'Step actions' })
+    await page.screenshot({ path: join(launched.outDir, 'step-actions-closed.png') })
+    await actions.click()
+    await page.screenshot({ path: join(launched.outDir, 'step-actions-open.png') })
+    await drawer.locator('summary').filter({ hasText: 'Compare vs Baseline' }).click()
+    await drawer.getByRole('button', { name: /macro_?placement Layout/i }).waitFor()
+    await actions.click()
     await verifyStepDispatch(launched.app, page)
     await drawer.getByRole('button', { name: 'Close', exact: true }).click()
 

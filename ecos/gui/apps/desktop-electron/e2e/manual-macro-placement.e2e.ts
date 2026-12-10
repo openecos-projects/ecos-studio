@@ -186,9 +186,10 @@ it('prioritizes manual placement over an interrupted run and offers Edit Macros 
       expect(await card.getAttribute('data-status')).toBe(status)
       await card.click()
       const drawer = page.locator('.step-inspector-drawer')
+      await drawer.getByRole('button', { name: 'Step actions' }).click()
       const edit = drawer.locator('button.wb-primary').filter({ hasText: /Edit Macros/i })
       await edit.waitFor()
-      expect(await edit.isEnabled()).toBe(true)
+      await expect.poll(() => edit.isEnabled(), { timeout: 30000 }).toBe(true)
       await drawer.getByRole('button', { name: 'Close', exact: true }).click()
     }
     const request = {

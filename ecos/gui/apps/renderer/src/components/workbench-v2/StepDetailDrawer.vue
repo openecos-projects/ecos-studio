@@ -2,7 +2,7 @@
 import { checklistProbe } from '../layoutProbe'
 import LayoutInspectButton from '@/components/LayoutInspectButton.vue'
 import { localizedStatus } from '@/i18n/statusLabel'
-import { computed, onMounted, ref, toRef, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, toRef, useId, watch } from 'vue'
 import type { FlowLogViewProps } from '@/composables/useBackendFlowLogs'
 import {
   checklistEvidenceLabel,
@@ -42,6 +42,7 @@ const props = defineProps<{
   previous?: string
   next?: string
   busy: boolean
+  macroEditorBusy: boolean
   forkable: boolean
   log: FlowLogViewProps
   compareSteps?: HomeLayoutThumbnail[]
@@ -135,7 +136,20 @@ const layout = computed(
     isUsableLayoutThumbnail(props.step.thumbnail) ||
     isUsableLayoutThumbnail(props.step.macroPlacementSource),
 )
-const compareBaseline = ref('')
+const actionsOpen = ref(false)
+const actionsRoot = ref<HTMLElement>()
+const actionsTrigger = ref<HTMLButtonElement>()
+function dismissOutside(event: Event) {
+  if (!actionsRoot.value?.contains(event.target as Node)) actionsOpen.value = false
+}
+function selectAction(action: () => void) {
+  closeActions()
+  action()
+}
+function closeActions() {
+  actionsOpen.value = false
+  actionsTrigger.value?.focus()
+}
 const compareOptions = computed(() => {
   const current = props.step.thumbnail
   if (!isUsableLayoutThumbnail(current)) return []
@@ -143,12 +157,6 @@ const compareOptions = computed(() => {
     (item) => isUsableLayoutThumbnail(item) && item.step !== current.step,
   )
 })
-const selectedBaselineStep = computed(
-  () =>
-    compareOptions.value.find((item) => item.step === compareBaseline.value)?.step ??
-    compareOptions.value[0]?.step ??
-    '',
-)
 watch(
   segment,
   (entry) => {
@@ -159,6 +167,7 @@ watch(
 watch(
   () => props.step.id,
   () => {
+    actionsOpen.value = false
     query.value = ''
     errorsOnly.value = false
     reportQuery.value = ''
@@ -166,12 +175,28 @@ watch(
     expandedFindingId.value = null
   },
 )
-onMounted(() => root.value?.focus())
+onMounted(() => {
+  root.value?.focus()
+  document.addEventListener('pointerdown', dismissOutside)
+  document.addEventListener('focusin', dismissOutside)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', dismissOutside)
+  document.removeEventListener('focusin', dismissOutside)
+})
 function select(id?: string) {
   if (id) emit('select', id)
 }
 function keys(event: KeyboardEvent) {
   if (event.defaultPrevented) return
+  if (actionsOpen.value) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeActions()
+    }
+    return
+  }
   if (event.key === 'Escape') {
     if (
       document.querySelector('dialog[open], [role="dialog"]:not(.p-popover), .p-dialog')
@@ -241,6 +266,76 @@ async function copy(value: string) {
         >
           <i class="ri-arrow-right-s-line" aria-hidden="true" />
         </button>
+        <div ref="actionsRoot" class="workbench-more">
+          <button
+            ref="actionsTrigger"
+            type="button"
+            class="wb-button icon-button"
+            :aria-label="label('Step actions', '步骤操作')"
+            :title="label('Step actions', '步骤操作')"
+            :aria-expanded="actionsOpen"
+            @click="actionsOpen = !actionsOpen"
+          >
+            <i class="ri-more-line" aria-hidden="true" />
+          </button>
+          <div v-if="actionsOpen" class="wb-stack surface-popover inspector-actions">
+            <button
+              v-for="action in ['runOnly', 'runFrom', 'runTo', 'force'] as const"
+              :key="action"
+              type="button"
+              class="wb-button"
+              :disabled="busy"
+              @click="selectAction(() => emit('run', action))"
+            >
+              {{ w(action) }}
+            </button>
+            <button
+              v-if="layout && isMacroPlacementLayoutStep(step.id)"
+              type="button"
+              class="wb-button wb-primary"
+              :disabled="macroEditorBusy"
+              @click="selectAction(() => emit('edit-macros'))"
+            >
+              {{ w('editMacros') }}
+            </button>
+            <button
+              v-if="layout && !step.thumbnail?.url"
+              type="button"
+              class="wb-button"
+              @click="selectAction(() => emit('viewer'))"
+            >
+              {{ w('viewer') }}
+            </button>
+            <details v-if="compareOptions.length">
+              <summary class="wb-button">{{ w('compare') }}</summary>
+              <button
+                v-for="option in compareOptions"
+                :key="option.id"
+                type="button"
+                class="wb-button"
+                @click="selectAction(() => emit('compare', option.step))"
+              >
+                {{ option.label }}
+              </button>
+            </details>
+            <button
+              type="button"
+              class="wb-button"
+              @click="selectAction(() => emit('params'))"
+            >
+              {{ w('configure') }}
+            </button>
+            <button
+              v-if="forkable"
+              type="button"
+              class="wb-button"
+              :disabled="busy"
+              @click="selectAction(() => emit('fork'))"
+            >
+              {{ w('forkStep') }}
+            </button>
+          </div>
+        </div>
         <button
           type="button"
           class="wb-button icon-button"
@@ -263,61 +358,7 @@ async function copy(value: string) {
         </span>
       </div>
     </header>
-    <div class="wb-row inspector-actions">
-      <button
-        v-for="action in ['runOnly', 'runFrom', 'runTo', 'force'] as const"
-        :key="action"
-        type="button"
-        class="wb-button"
-        :disabled="busy"
-        @click="emit('run', action)"
-      >
-        {{ w(action) }}
-      </button>
-      <button
-        v-if="layout && isMacroPlacementLayoutStep(step.id)"
-        type="button"
-        class="wb-button wb-primary"
-        :disabled="busy"
-        @click="emit('edit-macros')"
-      >
-        {{ w('editMacros') }}
-      </button>
-      <button v-if="layout" type="button" class="wb-button" @click="emit('viewer')">
-        {{ w('viewer') }}
-      </button>
-      <template v-if="compareOptions.length">
-        <select
-          :value="selectedBaselineStep"
-          class="wb-input"
-          :aria-label="label('Layout baseline step', '版图基线步骤')"
-          @change="compareBaseline = ($event.target as HTMLSelectElement).value"
-        >
-          <option v-for="option in compareOptions" :key="option.id" :value="option.step">
-            {{ option.label }}
-          </option>
-        </select>
-        <button
-          type="button"
-          class="wb-button"
-          :disabled="!selectedBaselineStep"
-          @click="selectedBaselineStep && emit('compare', selectedBaselineStep)"
-        >
-          {{ w('compare') }}
-        </button>
-      </template>
-      <button type="button" class="wb-button" @click="emit('params')">
-        {{ w('configure') }}
-      </button>
-      <button
-        v-if="forkable"
-        type="button"
-        class="wb-button"
-        :disabled="busy"
-        @click="emit('fork')"
-      >
-        {{ w('forkStep') }}
-      </button>
+    <div>
       <button type="button" class="analysis-link" @click="emit('analysis')">
         {{ w('analysis') }} <i class="ri-arrow-right-up-line" aria-hidden="true" />
       </button>
@@ -613,7 +654,19 @@ async function copy(value: string) {
   color: var(--accent-ink);
 }
 .inspector-actions {
-  gap: 4px;
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+.inspector-actions details > button {
+  display: block;
+  width: 100%;
+  padding-inline-start: 18px;
+  border-color: transparent;
+  background: transparent;
+  text-align: start;
+}
+.inspector-actions summary {
+  cursor: pointer;
 }
 .analysis-link {
   border: 0;

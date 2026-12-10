@@ -150,6 +150,7 @@
               :previous="nodes[selectedIndex - 1]?.id"
               :next="nodes[selectedIndex + 1]?.id"
               :busy="busy || !canRunStep"
+              :macro-editor-busy="workspaceBusy || opening"
               :forkable="
                 selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
               "
@@ -633,11 +634,10 @@ const {
 const running = computed(() =>
   Boolean(active.value || isRunning.value || currentWorkspaceFlowExecutionActive.value),
 )
-const busy = computed(
+const workspaceBusy = computed(
   () =>
     running.value ||
     actionPending.value ||
-    hasChipViewerEdits(viewer) ||
     Boolean(
       optimization.episodeForParent(
         workspaceSession.value.workspaceId,
@@ -645,6 +645,7 @@ const busy = computed(
       ),
     ),
 )
+const busy = computed(() => workspaceBusy.value || hasChipViewerEdits(viewer))
 const {
   checks,
   manifest,
