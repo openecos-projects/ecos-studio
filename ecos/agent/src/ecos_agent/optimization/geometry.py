@@ -15,10 +15,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from ecos_agent.ecc_contracts import ECCStepName
 from ecos_agent.hashing import canonical_sha256, file_sha256
 from ecos_agent.optimization.metrics.contracts import safe_relative_ref
 
-_MANIFEST = 'filler_ecc/output/geometry/geometry.manifest'
 _HEADER = struct.Struct('<QIIHHIQQQQ')
 _SHAPE = struct.Struct('<QIHBBH2xIQII4i')
 _OWNER_SIZE = 40
@@ -78,11 +78,15 @@ def read_terminal_geometry(workspace_root: Path) -> GeometrySnapshot | None:
     """Missing legacy snapshots return None; present unsafe/invalid evidence fails."""
     # Reuse the shared workspace boundary (one IO guard for every reader).
     from ecos_agent.optimization.workspace_boundary import _is_file, _safe_file, _workspace_root
+    from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 
     root = _workspace_root(workspace_root)
-    if not _is_file(root, _MANIFEST):
+    manifest_ref = StepDirectoryLayout.at(root).ref(
+        ECCStepName.FILLER, "output", "geometry", "geometry.manifest"
+    )
+    if not _is_file(root, manifest_ref):
         return None
-    manifest_path = _safe_file(root, _MANIFEST)
+    manifest_path = _safe_file(root, manifest_ref)
     if manifest_path.stat().st_size > 65536:
         raise ValueError('geometry manifest is too large')
     entries: dict[str, str] = {}
@@ -96,13 +100,13 @@ def read_terminal_geometry(workspace_root: Path) -> GeometrySnapshot | None:
     for key in ('dbu_per_micron', 'shape_count', 'owner_count'):
         if not re.fullmatch(r'[1-9][0-9]*', entries.get(key, '')):
             raise ValueError('geometry manifest counts or units are invalid')
-    refs = [_MANIFEST]
+    refs = [manifest_ref]
     paths = []
     for key in ('shapes', 'owners'):
         relative = entries.get(key, '')
         if not safe_relative_ref(relative):
             raise ValueError('geometry binary reference is unsafe')
-        ref = f'{Path(_MANIFEST).parent.as_posix()}/{relative}'
+        ref = f'{Path(manifest_ref).parent.as_posix()}/{relative}'
         paths.append(_safe_file(root, ref))
         refs.append(ref)
     bounds = {}

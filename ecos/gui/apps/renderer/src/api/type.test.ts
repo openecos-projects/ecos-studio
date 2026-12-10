@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { flowStepRegistry } from '@ecos-studio/shared'
+import { eccFlowStepKey, flowStepRegistry } from '@ecos-studio/shared'
 import {
   FLOW_START_DISABLED_STEPS,
   StepEnum,
@@ -82,7 +82,11 @@ describe('step metadata ↔ flow step registry consistency', () => {
   it('covers every persisted ECC step name with metadata', () => {
     for (const step of flowStepRegistry) {
       for (const eccName of step.eccNames) {
-        expect(getStepMetadata(eccName)).toMatchObject({ path: eccName })
+        const metadata = getStepMetadata(eccName)
+        expect(metadata).toBeDefined()
+        // Metadata routes on the pre-rename path spelling; both spellings
+        // must resolve to the same step (the step-directory rename in ECC).
+        expect(eccFlowStepKey(metadata!.path)).toBe(eccFlowStepKey(eccName))
       }
     }
   })
@@ -98,16 +102,22 @@ describe('step metadata ↔ flow step registry consistency', () => {
       StepEnum.SIGNOFF,
       StepEnum.ABSTRACT_LEF,
     ])
+    // StepEnum holds the pre-rename spellings and eccNames the persisted ones;
+    // matching accepts both.
     const registryNames = new Set(
-      flowStepRegistry.flatMap((step) => step.eccNames.map((name) => name.toLowerCase())),
+      flowStepRegistry.flatMap((step) =>
+        step.eccNames.map((name) => eccFlowStepKey(name)),
+      ),
     )
     for (const value of Object.values(StepEnum)) {
       if (excluded.has(value)) continue
-      expect(registryNames.has(value.toLowerCase())).toBe(true)
+      expect(registryNames.has(eccFlowStepKey(value))).toBe(true)
     }
   })
 
   it('derives flow-start-disabled steps from the registry', () => {
-    expect([...FLOW_START_DISABLED_STEPS].sort()).toEqual(['lec', 'postRouteLec'].sort())
+    expect([...FLOW_START_DISABLED_STEPS].sort()).toEqual(
+      ['lec', 'post_route_lec', 'postlec', 'postRouteLec'].sort(),
+    )
   })
 })

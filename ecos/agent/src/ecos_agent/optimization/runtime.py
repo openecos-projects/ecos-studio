@@ -21,6 +21,7 @@ from pydantic import (
 
 from ecos_agent.ecc_contracts import ECCStepName
 from ecos_agent.hashing import canonical_sha256, file_sha256
+from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 from ecos_agent.optimization.contracts import (
     BudgetSnapshot,
     EpisodeBudget,
@@ -488,7 +489,9 @@ def _parent_manifest_sha256(workspace: Path, terminal: TerminalObservation) -> s
         (
             "home/flow.json",
             parameters_ref,
-            "place_dreamplace/analysis/qor_metrics.json",
+            # Resolved like every reader: a legacy workspace still resolves to
+            # the pre-rename stem this checkpoint always hashed.
+            StepDirectoryLayout.at(workspace).qor_ref(ECCStepName.PLACEMENT),
         ),
     )
     return canonical_sha256(

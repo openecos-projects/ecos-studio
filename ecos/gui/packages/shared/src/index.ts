@@ -214,6 +214,20 @@ export {
   persistedStepName,
   type EccFlowStep,
 } from './contracts/eccFlowSteps.ts'
+export {
+  ECC_STEP_DIRECTORIES,
+  ECC_STEP_FLOW_INDEX,
+  eccStaTimingIssuesPath,
+  eccStepAnalysisPaths,
+  eccStepDirectoryBase,
+  eccStepDirectoryCanonical,
+  eccStepLegacyDirectory,
+  resolveEccStepDirectory,
+} from './contracts/eccStepDirectories.ts'
+export type {
+  EccFlowStepDirectoryRecord,
+  EccStepDirectoryRow,
+} from './contracts/eccStepDirectories.ts'
 export type {
   QorReportDimension,
   QorReportDimensionKey,
@@ -597,6 +611,7 @@ export {
 export type {
   ProjectAnalysisArtifactKind,
   ProjectAnalysisArtifactPolicy,
+  ProjectManagementStepAnalysisSpec,
 } from './utils/projectManagementSummary.ts'
 export { stepAnalysisAvailability } from './utils/projectAnalysisAvailability.ts'
 export { validateMpcSpec } from './utils/mpcSpec.ts'

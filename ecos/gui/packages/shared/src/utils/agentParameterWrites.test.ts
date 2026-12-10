@@ -80,6 +80,25 @@ describe('parameterWritesMatchPatch', () => {
     ).toBe(false)
   })
 
+  it('sends route step-config writes to ECC’s routing config', () => {
+    // ECC migrated workspace config filenames (route_ecc.json is gone; the
+    // routing step config is config/routing_ecc.json).
+    expect(
+      parameterWritesMatchPatch(
+        [{ knob_id: 'route.dr_max_iterations', value: 1 }],
+        [
+          {
+            file: 'config/routing_ecc.json',
+            json_path: ['dr_max_iterations'],
+            knob_id: 'route.dr_max_iterations',
+            surface: 'step_config',
+            value: 1,
+          },
+        ],
+      ),
+    ).toBe(true)
+  })
+
   it('accepts routability_opt_flag as the workspace-config leaf for place.routability_opt', () => {
     expect(
       parameterWritesMatchPatch(

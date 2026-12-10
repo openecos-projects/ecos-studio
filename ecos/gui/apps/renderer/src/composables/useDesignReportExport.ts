@@ -1,6 +1,8 @@
 import { computed, onUnmounted, reactive, ref, watch, type Ref } from 'vue'
 import {
   canonicalizeStageName,
+  eccStaTimingIssuesPath,
+  eccStepAnalysisPaths,
   extractDesignReportData,
   generateDesignReport,
   joinLocalPath,
@@ -10,6 +12,7 @@ import {
   type DesignReportData,
   type DesignReportExportOptions,
   type DesignReportFormat,
+  type EccFlowStepDirectoryRecord,
   type WorkspaceResourceIndex,
 } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
@@ -587,19 +590,25 @@ export function useDesignReportExport({
         }),
       )
 
-      // 5. Fallback standard predefined analysis specs
+      // 5. Fallback standard predefined analysis specs. Step directories come
+      // from the workspace's own flow records (falling back to the canonical
+      // spelling); they are never hardcoded stems.
+      const flowSteps = Array.isArray(flow?.steps)
+        ? (flow!.steps as readonly EccFlowStepDirectoryRecord[])
+        : undefined
       await Promise.all(
         projectManagementWorkspaceStepAnalysisSpecs.map(async (spec) => {
+          const paths = eccStepAnalysisPaths(spec.eccStepIds[0], flowSteps)
           if (!stepMetrics[spec.step]) {
-            const m = await readWorkspaceJson(spec.metricsPath)
+            const m = await readWorkspaceJson(paths.metricsPath)
             if (m) stepMetrics[spec.step] = m
           }
           if (!stepSummaries[spec.step]) {
-            const s = await readWorkspaceJson(spec.summaryPath)
+            const s = await readWorkspaceJson(paths.summaryPath)
             if (s) stepSummaries[spec.step] = s
           }
           if (!stepHotspots[spec.step]) {
-            const h = await readWorkspaceJson(spec.hotspotsPath)
+            const h = await readWorkspaceJson(paths.hotspotsPath)
             if (h) stepHotspots[spec.step] = h
           }
         }),
@@ -610,7 +619,7 @@ export function useDesignReportExport({
         (artifact) => artifact.kind === 'sta_timing_issues',
       )?.reference
       const staTimingIssues = await readWorkspaceJson(
-        staTimingReference ?? 'sta_ecc/analysis/sta_timing_issues.json',
+        staTimingReference ?? eccStaTimingIssuesPath(flowSteps),
       )
 
       if (unmounted || generation !== loadGeneration) return

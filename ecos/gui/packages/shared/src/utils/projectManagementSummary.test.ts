@@ -47,27 +47,27 @@ describe('projectManagementWorkspaceSummaryPaths', () => {
       projectManagementWorkspaceStepAnalysisSpecs.find((spec) => spec.step === 'LVS'),
     ).toMatchObject({
       eccStepIds: ['lvs'],
-      metricsPath: 'lvs_ecc/analysis/qor_metrics.json',
-      summaryPath: 'lvs_ecc/analysis/qor_summary.json',
+      metricsPath: '14_lvs_ecc/analysis/qor_metrics.json',
+      summaryPath: '14_lvs_ecc/analysis/qor_summary.json',
     })
     expect(
       projectManagementWorkspaceStepAnalysisSpecs.find((spec) => spec.step === 'Floor'),
     ).toMatchObject({
       eccStepIds: ['postFloorplan', 'preFloorplan', 'macroPlacement'],
-      metricsPath: 'postFloorplan_ecc/analysis/qor_metrics.json',
+      metricsPath: '04_post_floorplan_ecc/analysis/qor_metrics.json',
     })
     expect(
       projectManagementWorkspaceStepAnalysisSpecs.find((spec) => spec.step === 'Place'),
     ).toMatchObject({
       eccStepIds: ['place', 'preplace', 'diff_sizing'],
-      metricsPath: 'place_dreamplace/analysis/qor_metrics.json',
+      metricsPath: '06_placement_dreamplace/analysis/qor_metrics.json',
     })
     expect(
       projectManagementWorkspaceStepAnalysisSpecs.find(
         (spec) => spec.step === 'Timing Opt',
       ),
     ).toMatchObject({
-      metricsPath: 'timing_optimization_sizer/analysis/qor_metrics.json',
+      metricsPath: '11_timing_optimization_sizer/analysis/qor_metrics.json',
     })
     expect(projectManagementWorkspaceSummaryPaths).not.toContain('home/flow.json')
     expect(projectManagementWorkspaceSummaryPaths).not.toContain('config/cts_ecc.json')

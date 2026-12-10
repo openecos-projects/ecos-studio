@@ -2,6 +2,7 @@ import {
   eccFlowStepKey,
   parseProjectManifestFlowStep,
   projectAnalysisArtifactPolicy,
+  projectManagementStaTimingIssuesPath,
   projectManagementWorkspaceStepAnalysisSpecs,
   type BackendProjectStepFindings,
   type BackendProjectStepFindingsResult,
@@ -310,7 +311,7 @@ function specPath(
   if (kind === 'qor_metrics') return spec.metricsPath
   if (kind === 'qor_summary') return spec.summaryPath
   if (kind === 'qor_hotspots') return spec.hotspotsPath
-  return 'sta_ecc/analysis/sta_timing_issues.json'
+  return projectManagementStaTimingIssuesPath
 }
 
 function rehydrateDetails(
