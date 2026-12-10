@@ -22,6 +22,7 @@ import type { ProjectInitializer } from '../services/projectManifestService'
 import {
   desktopApiEventChannels,
   desktopApiIpcChannels,
+  type ChipViewerResumeFlowEvent,
   type ChipViewerSelectionEvent,
   type ChipViewerStateEvent,
   type DesktopProjectDirectoryEntry,
@@ -487,6 +488,7 @@ export interface DesktopBridgeServices {
     ChipViewerRunProtection & {
       onStateChanged?: (event: ChipViewerStateEvent) => void
       onSelectionChanged?: (event: ChipViewerSelectionEvent) => void
+      onResumeFlow?: (event: ChipViewerResumeFlowEvent) => void
       onWorkspaceRevisionChanged?: (
         notification: ChipViewerWorkspaceRevisionNotification,
       ) => void
@@ -2904,7 +2906,7 @@ export function registerIpc(
   )
   const sendViewerEvent = (
     channel: string,
-    event: ChipViewerStateEvent | ChipViewerSelectionEvent,
+    event: ChipViewerStateEvent | ChipViewerSelectionEvent | ChipViewerResumeFlowEvent,
   ) => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (window.isDestroyed() || window.webContents.isDestroyed()) continue
@@ -2918,6 +2920,8 @@ export function registerIpc(
     sendViewerEvent(desktopApiEventChannels.chipViewerStateChanged, event)
   services.chipViewerService.onSelectionChanged = (event) =>
     sendViewerEvent(desktopApiEventChannels.chipViewerSelectionChanged, event)
+  services.chipViewerService.onResumeFlow = (event) =>
+    sendViewerEvent(desktopApiEventChannels.chipViewerResumeFlow, event)
 
   handle(desktopApiIpcChannels.workspaceResourcesGetIndex, async () => {
     return await services.workspaceResourceService.getIndex()

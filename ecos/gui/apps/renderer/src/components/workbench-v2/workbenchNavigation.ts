@@ -5,7 +5,6 @@ export const workbenchTabs = [
   'logs',
   'analysis',
   'params',
-  'layout',
   'iterations',
   'signoff',
 ] as const
@@ -13,6 +12,8 @@ export const analysisTabs = [
   'qor',
   'timing',
   'drc',
+  'lvs',
+  'antenna',
   'power',
   'checklist',
   'trends',
@@ -21,7 +22,7 @@ export type WorkbenchTab = (typeof workbenchTabs)[number]
 export type AnalysisTab = (typeof analysisTabs)[number]
 export function analysisTabFor(value: unknown): AnalysisTab {
   if (value === 'emir') return 'power'
-  if (value === 'lvs' || value === 'antenna') return 'drc'
+  if (value === 'antenna_check' || value === 'antennaCheck') return 'antenna'
   if (value === 'resources' || value === 'db-trends') return 'trends'
   return analysisTabs.find((tab) => tab === value) ?? 'qor'
 }

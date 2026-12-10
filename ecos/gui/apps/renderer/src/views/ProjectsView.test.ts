@@ -191,6 +191,7 @@ vi.mock('@/platform/desktop', () => ({
           }
         : undefined,
     },
+    settings: { set: vi.fn().mockResolvedValue(undefined) },
     productCommands: { execute: testState.execute },
     runtime: {
       workspace: {
@@ -479,7 +480,10 @@ describe('ProjectsView background lifecycle integration', () => {
       designTool: 'frontend',
       directory: `${projectRoot}/ws_0002`,
       parameters: { design: 'core' },
-      project_context: { project_root: projectRoot },
+      project_context: {
+        project_root: projectRoot,
+        project_id: manifest.project_id,
+      },
     })
   })
 
@@ -1179,7 +1183,7 @@ describe('ProjectsView background lifecycle integration', () => {
           projectRoot: '/projects/demo',
           targetDirectory: '/projects/demo/merged',
           workspaceSpec: expect.objectContaining({
-            flow: { flowId: 'rtl2gds', fromStepId: 'Synthesis', throughStepId: 'CTS' },
+            flow: { flowId: 'rtl2gds', fromStepId: 'synthesis', throughStepId: 'cts' },
             parameters: {
               'placement:place.target_density': 0.72,
               'cts.skew_bound': 0.09,
@@ -1492,7 +1496,11 @@ describe('ProjectsView background lifecycle integration', () => {
       await flushPromises()
       expect(consumeWorkspaceWizardRequest()?.initialConfig).toMatchObject({
         directory: '/projects/demo/ws_0002',
-        project_context: { mode: 'select', project_root: '/projects/demo' },
+        project_context: {
+          mode: 'select',
+          project_root: '/projects/demo',
+          project_id: 'project-/projects/demo',
+        },
       })
       route.query = {
         ...route.query,

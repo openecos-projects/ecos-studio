@@ -9,6 +9,31 @@ const LOCK_PROCESS_GRACE_MS = 1_000
 export const SHARED_FLOCK_HOLDER_COMMAND =
   "printf 'locked\\n'; IFS= read -r line && [ \"$line\" = 'release' ] && printf 'released\\n'"
 
+type ParameterAccess = 'read' | 'write'
+
+// ECC parameter writes use --no-wait. Keep our own shared readers from
+// colliding with those writes while leaving external lock contention to ECC.
+export class WorkspaceParameterAccess {
+  private readonly pending = new Map<string, Map<Promise<unknown>, ParameterAccess>>()
+
+  async run<T>(directory: string, mode: ParameterAccess, operation: () => Promise<T>) {
+    const pending =
+      this.pending.get(directory) ?? new Map<Promise<unknown>, ParameterAccess>()
+    this.pending.set(directory, pending)
+    const blockers = [...pending].filter(
+      ([, prior]) => mode === 'write' || prior === 'write',
+    )
+    const result = Promise.allSettled(blockers.map(([task]) => task)).then(operation)
+    pending.set(result, mode)
+    try {
+      return await result
+    } finally {
+      pending.delete(result)
+      if (!pending.size) this.pending.delete(directory)
+    }
+  }
+}
+
 export function workspaceLockPaths(resolvedWorkspaceDir: string) {
   const parent = dirname(resolvedWorkspaceDir)
   const name = basename(resolvedWorkspaceDir)

@@ -114,6 +114,7 @@ impl LoadedViewer {
             self.pending_edit = None;
             self.pending_session_action = None;
             self.close_after_session_action = false;
+            self.resume_flow_after_session_action = false;
             self.abort_macro_queue(message.clone());
             self.last_edit_result = Some(message);
         }

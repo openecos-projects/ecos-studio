@@ -286,6 +286,40 @@ impl MacroStagingState {
         self.status_by_name.clone_from(&self.saved.statuses);
     }
 
+    /// Returns true when the macro's live rectangle or orientation differs from
+    /// the last saved (or initially loaded) state.
+    pub(crate) fn is_macro_modified(
+        &self,
+        db: &ChipViewDb,
+        name: &str,
+        rect: Rect32,
+        orient: MacroOrientation,
+    ) -> bool {
+        if let Some(saved) = self.saved.staged.iter().find(|entry| entry.name == name) {
+            return saved.rect != rect || saved.orient != orient;
+        }
+        if let Some(saved_edit) = self.saved.placed_edits.get(name) {
+            let saved_orient = self
+                .saved
+                .orientations
+                .get(name)
+                .copied()
+                .unwrap_or(saved_edit.snapshot_orient);
+            return saved_edit.rect != rect || saved_orient != orient;
+        }
+        let saved_orient = self
+            .saved
+            .orientations
+            .get(name)
+            .copied()
+            .unwrap_or(MacroOrientation::R0);
+        if saved_orient != orient {
+            return true;
+        }
+        self.placed_shape(db, name)
+            .is_some_and(|shape| shape.bbox != rect)
+    }
+
     pub(crate) fn placed_shape<'a>(
         &self,
         db: &'a ChipViewDb,

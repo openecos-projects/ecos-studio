@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { flushPromises, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import ToastService from 'primevue/toastservice'
 import { expect, it, vi } from 'vitest'
@@ -18,7 +18,7 @@ import WorkspaceWorkbenchHeader from './WorkspaceWorkbenchHeader.vue'
 import LayoutSelectionBar from './LayoutSelectionBar.vue'
 import WorkspaceStatusBanners from './WorkspaceStatusBanners.vue'
 import JobFailureCard from './JobFailureCard.vue'
-import LayoutFloorplanHub from './LayoutFloorplanHub.vue'
+import EngineeringAnalysisHub from './EngineeringAnalysisHub.vue'
 import PpaRecipeBar from './PpaRecipeBar.vue'
 import WorkbenchRunHistory from './WorkbenchRunHistory.vue'
 import StepDetailDrawer from './StepDetailDrawer.vue'
@@ -86,34 +86,21 @@ it('keeps recipes collapsed until requested and reopens them for another timing 
   }
 })
 
-it('shows long thumbnail labels in tooltips and renders congestion rows only when available', async () => {
+it('renders congestion hotspots in Engineering Analysis QoR and emits locate events', async () => {
   const step = 'timing_optimization'
-  const wrapper = mount(LayoutFloorplanHub, {
-    props: {
-      thumbnails: [
-        {
-          id: step,
-          step,
-          label: 'Timing Optimization',
-          kind: 'layout',
-          availability: 'available',
-          hasGeometry: true,
-          reason: null,
-          url: null,
-        },
-      ],
-      waiting: false,
-      busy: false,
-      projectBaseline: false,
-      metrics: { overflow: 0 },
-    },
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { render: () => null } }],
   })
-  try {
-    expect(wrapper.get(`.thumb [title="${step}"]`).text()).toBe(step)
-    expect(wrapper.text()).toContain('No congestion hotspots reported.')
-    expect(wrapper.find('table').exists()).toBe(false)
-
-    await wrapper.setProps({
+  const wrapper = mount(EngineeringAnalysisHub, {
+    global: {
+      plugins: [createPinia(), router, ToastService],
+    },
+    props: {
+      tab: 'qor',
+      comparison: null,
+      findings: [],
+      steps: [],
       insights: {
         trends: [],
         composition: [],
@@ -130,9 +117,10 @@ it('shows long thumbnail labels in tooltips and renders congestion rows only whe
           },
         ],
       },
-    })
-    expect(wrapper.get('thead th').text()).toBe('Step')
-    expect(wrapper.text()).not.toContain('No congestion hotspots reported.')
+    },
+  })
+  try {
+    expect(wrapper.get('caption').text()).toBe('Congestion')
     await wrapper.get('tbody button').trigger('click')
     expect(wrapper.emitted('congestion')).toEqual([[step, 'egr', 'union']])
   } finally {
@@ -140,331 +128,50 @@ it('shows long thumbnail labels in tooltips and renders congestion rows only whe
   }
 })
 
-const floorplanDb = (width: number, macros = 0) =>
-  JSON.stringify({
-    'Design Layout': {
-      die_bounding_width: width,
-      die_bounding_height: 50,
-      die_area: width * 50,
-      core_bounding_width: width - 20,
-      core_bounding_height: 40,
-      core_usage: 0.35,
-      design_dbu: 1000,
-    },
-    'Design Statis': {
-      num_instances: 20,
-      num_iopins: 4,
-      num_nets: 12,
-      num_layers_routing: 7,
-      num_pdn: 2,
-    },
-    Instances: { macros: { num: macros } },
-  })
-
-function mountFloorplan() {
-  return mount(LayoutFloorplanHub, {
-    props: {
-      workspacePath: '/workspace',
-      thumbnails: [],
-      waiting: false,
-      busy: false,
-      projectBaseline: false,
-      metrics: {},
-    },
-  })
-}
-
-it('uses the post-floorplan report and draws proportional, actionable macro footprints', async () => {
-  const readOptionalProjectTextFile = vi.fn(async (path: string) => {
-    if (path.endsWith('post_floorplan.db.json')) return floorplanDb(100, 2)
-    if (path.endsWith('macro_location.json'))
-      return JSON.stringify([
-        { name: 'ram0', x: 20, y: 10, width: 30, height: 15, orient: 'MY' },
-        { name: 'ram1', x: 90, y: 30, orient: 'N' },
-      ])
-    return null
-  })
-  vi.stubGlobal('ecosDesktop', { workspace: { readOptionalProjectTextFile } })
-  const wrapper = mountFloorplan()
-  try {
-    await flushPromises()
-    expect(readOptionalProjectTextFile.mock.calls.map(([path]) => path)).toEqual([
-      '/workspace/04_post_floorplan_ecc/feature/post_floorplan.db.json',
-      '/workspace/config/macro_location.tcl',
-      '/workspace/config/macro_location.json',
-    ])
-    expect(wrapper.get('.geometry-kpis').text()).toContain('100 × 50 µm')
-    expect(wrapper.get('.geometry-kpis').text()).toContain('35%')
-    expect(wrapper.get('.geometry-kpis').text()).toContain('20 / 4 / 12')
-    const die = wrapper.get('.die-outline')
-    const core = wrapper.get('.core-outline')
-    expect(Number(die.attributes('width')) / Number(die.attributes('height'))).toBe(2)
-    expect(Number(core.attributes('width')) / Number(die.attributes('width'))).toBe(0.8)
-    const rect = wrapper.get('.macro-mark rect')
-    expect(Number(rect.attributes('width')) / Number(die.attributes('width'))).toBe(0.3)
-    expect(Number(rect.attributes('y'))).toBeCloseTo(
-      Number(die.attributes('y')) + Number(die.attributes('height')) / 2,
-    )
-    expect(wrapper.get('tbody').text()).toContain('ram020 / 10MYLocate in Chip Viewer')
-    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
-    await wrapper.setProps({
-      thumbnails: [
-        {
-          id: 'place',
-          step: 'place',
-          label: 'Place',
-          kind: 'layout',
-          availability: 'available',
-          hasGeometry: true,
-          reason: null,
-          url: null,
-        },
-      ],
-    })
-    await wrapper.findAll('.macro-mark')[0].trigger('keydown', { key: 'Enter' })
-    await wrapper.findAll('tbody button')[1].trigger('click')
-    expect(wrapper.emitted('locate-macro')).toEqual([
-      [{ name: 'ram0', bbox: [20000, 10000, 50000, 25000] }],
-      [{ name: 'ram1' }],
-    ])
-
-    await wrapper.setProps({ busy: true })
-    expect(wrapper.get('tbody button').attributes('disabled')).toBeDefined()
-    await wrapper.get('.macro-mark').trigger('click')
-    expect(wrapper.emitted('locate-macro')).toHaveLength(2)
-  } finally {
-    wrapper.unmount()
-    vi.unstubAllGlobals()
-  }
-})
-
-it('falls back to pre-floorplan, then refreshes to an indexed post-floorplan report', async () => {
-  const indexed = '/workspace/custom-post/feature/postFloorplan.db.json'
-  const getIndex = vi
-    .fn()
-    .mockRejectedValueOnce(new Error('index unavailable'))
-    .mockResolvedValue({
-      root: '/workspace',
-      flow: {
-        steps: [
-          {
-            name: 'postFloorplan',
-            resources: { feature: { db: { exists: true, path: indexed } } },
-          },
-        ],
-      },
-    })
-  const readOptionalProjectTextFile = vi.fn(async (path: string) => {
-    if (path.includes('04_post')) return '{incomplete'
-    if (path.endsWith('pre_floorplan.db.json')) return floorplanDb(80)
-    return path === indexed ? floorplanDb(100) : null
-  })
-  vi.stubGlobal('ecosDesktop', {
-    workspace: { readOptionalProjectTextFile },
-    workspaceResources: { getIndex },
-  })
-  const wrapper = mountFloorplan()
-  try {
-    await flushPromises()
-    expect(wrapper.get('.geometry-kpis').text()).toContain('80 × 50 µm')
-    expect(wrapper.get('.geometry-note').text()).toBe('0 macros · standard-cell design')
-    expect(wrapper.find('table').exists()).toBe(false)
-    await wrapper.setProps({ floorplanState: 'postFloorplan:succeeded' })
-    await flushPromises()
-    expect(wrapper.get('.geometry-kpis').text()).toContain('100 × 50 µm')
-    expect(readOptionalProjectTextFile).toHaveBeenCalledWith(indexed)
-  } finally {
-    wrapper.unmount()
-    vi.unstubAllGlobals()
-  }
-})
-
-it('keeps the geometry note quiet and drops late reads after switching workspaces', async () => {
-  let finish!: (text: string) => void
-  const readOptionalProjectTextFile = vi.fn((path: string) =>
-    path.startsWith('/workspace/')
-      ? new Promise<string>((resolve) => {
-          finish = resolve
-        })
-      : Promise.resolve(null),
-  )
-  vi.stubGlobal('ecosDesktop', { workspace: { readOptionalProjectTextFile } })
-  const wrapper = mountFloorplan()
-  try {
-    expect(wrapper.get('.geometry-note').text()).toBe(
-      'Geometry will appear after floorplanning.',
-    )
-    await wrapper.setProps({ workspacePath: '/other' })
-    finish(floorplanDb(100))
-    await flushPromises()
-    expect(wrapper.find('.geometry-kpis').exists()).toBe(false)
-    expect(wrapper.get('.geometry-note').text()).toBe(
-      'Geometry will appear after floorplanning.',
-    )
-  } finally {
-    wrapper.unmount()
-    vi.unstubAllGlobals()
-  }
-})
-
-it('compares against the baseline pre-floorplan report and overlays its die to scale', async () => {
-  const readOptionalProjectTextFile = vi.fn(async (path: string) => {
-    if (path.includes('/baseline/') && path.includes('04_post'))
-      throw new Error('missing')
-    if (path.startsWith('/baseline/') && path.endsWith('pre_floorplan.db.json'))
-      return floorplanDb(80, 1)
-        .replace('0.35', '0.33')
-        .replace('"num_instances":20', '"num_instances":18')
-    return path.endsWith('post_floorplan.db.json') && path.startsWith('/workspace/')
-      ? floorplanDb(100, 2)
-      : null
-  })
-  vi.stubGlobal('ecosDesktop', { workspace: { readOptionalProjectTextFile } })
-  const wrapper = mountFloorplan()
-  try {
-    await wrapper.setProps({
-      baselineWorkspacePath: '/baseline/./',
-      baselineLabel: 'control',
-    })
-    await flushPromises()
-    expect(wrapper.get('.baseline-pill').text()).toBe('vs control')
-    expect(wrapper.get('[data-metric="die-area"]').text()).toMatch(
-      /Die Area \+1.?000 µm² \(\+25%\)/,
-    )
-    expect(wrapper.get('[data-metric="core-util"]').text()).toBe('Core Util +2 pp')
-    expect(wrapper.get('[data-metric="instances"]').text()).toBe('Instances +2')
-    expect(wrapper.get('[data-metric="macros"]').text()).toBe('+1')
-    const die = wrapper.get('.die-outline')
-    const baseline = wrapper.get('.baseline-die-outline')
-    expect(baseline.get('title').text()).toBe('Baseline Die outline')
-    expect(Number(baseline.attributes('width')) / Number(die.attributes('width'))).toBe(
-      0.8,
-    )
-
-    readOptionalProjectTextFile.mockClear()
-    await wrapper.setProps({ baselineWorkspacePath: '/workspace/reports/..' })
-    await flushPromises()
-    expect(wrapper.find('.baseline-pill').exists()).toBe(false)
-    expect(wrapper.find('.baseline-die-outline').exists()).toBe(false)
-    expect(readOptionalProjectTextFile).not.toHaveBeenCalled()
-  } finally {
-    wrapper.unmount()
-    vi.unstubAllGlobals()
-  }
-})
-
-it('hydrates the macro editor, previews live edits, and saves through the workspace command', async () => {
-  const stepConfiguration = vi.fn().mockResolvedValue({
-    status: 'available',
-    parameters: [
-      {
-        param: 'macro.placements',
-        value: [{ instance: 'ram', x: 2, y: 3, orientation: 'MY' }],
-      },
+it('shows guided manual macro placement banner with edit and resume actions even when operation is interrupted', async () => {
+  const journey = buildWorkspaceJourney(
+    [
+      { id: 'preFloorplan', state: 'succeeded' },
+      { id: 'macroPlacement', state: 'failed' },
     ],
-  })
-  const execute = vi.fn().mockResolvedValue({ workspaceRevision: 10 })
-  const readOptionalProjectTextFile = vi.fn(async (path: string) => {
-    if (path.endsWith('post_floorplan.db.json')) return floorplanDb(100, 1)
-    if (path.endsWith('macro_location.json')) {
-      return JSON.stringify([
-        { name: 'ram', x: 1, y: 1, width: 10, height: 5, orient: 'R0' },
-      ])
-    }
-    return null
-  })
-  vi.stubGlobal('ecosDesktop', {
-    workspace: { readOptionalProjectTextFile },
-    runtime: { workspace: { stepConfiguration } },
-    productCommands: { execute },
-  })
-  const wrapper = mountFloorplan()
-  try {
-    await wrapper.setProps({ workspaceHandle: 'handle', revision: 9, busy: true })
-    await flushPromises()
-    expect(stepConfiguration).toHaveBeenCalledWith({
-      workspaceHandle: 'handle',
-      step: 'macro_placement',
-      designTool: 'backend',
-    })
-    expect(wrapper.get('.macro-toggle').attributes('disabled')).toBeDefined()
-    await wrapper.setProps({ busy: false })
-    expect(wrapper.get('.macro-toggle').text()).toBe('Edit Macros')
-    await wrapper.get('.macro-toggle').trigger('click')
-    expect(wrapper.get('.macro-preview').text()).toBe('placeInstance ram 2 3 MY')
-    const rect = () => wrapper.get('.macro-mark rect')
-    const initialX = Number(rect().attributes('x'))
-    const initialY = Number(rect().attributes('y'))
-    await wrapper.get('input[aria-label="X (µm) · 1"]').setValue('12.5')
-    await wrapper.get('input[aria-label="Y (µm) · 1"]').setValue('6')
-    await wrapper.get('select[aria-label="Orientation 1"]').setValue('R90')
-    expect(Number(rect().attributes('x'))).toBeGreaterThan(initialX)
-    expect(Number(rect().attributes('y'))).toBeLessThan(initialY)
-    expect(wrapper.get('.macro-preview').text()).toBe('placeInstance ram 12.5 6 R90')
-
-    await wrapper
-      .findAll('.macro-editor button')
-      .find((button) => button.text() === 'Add Macro')!
-      .trigger('click')
-    expect(
-      wrapper.get('.macro-editor button[type="submit"]').attributes('disabled'),
-    ).toBeDefined()
-    expect(wrapper.get('.macro-messages').text()).toContain(
-      'Row 2 requires an instance name.',
-    )
-    await wrapper.get('[aria-label="Remove 2"]').trigger('click')
-    await wrapper.get('.macro-editor').trigger('submit')
-    await flushPromises()
-    expect(execute).toHaveBeenCalledExactlyOnceWith({
-      command: 'workspace.updateStepConfiguration',
-      payload: {
-        commandId: expect.any(String),
-        workspaceHandle: 'handle',
-        expectedWorkspaceRevision: 9,
-        stepId: 'macro_placement',
-        parameters: {
-          'macro.placements': [{ instance: 'ram', x: 12.5, y: 6, orientation: 'R90' }],
-        },
+    { configured: true, manualMacros: true, manualMacroBlocked: true },
+  )
+  const wrapper = mount(WorkspaceStatusBanners, {
+    props: {
+      journey,
+      operation: {
+        operationId: 'op-macro',
+        workspaceId: 'ws_0001',
+        kind: 'flow',
+        origin: 'gui',
+        state: 'interrupted',
+        createdAt: 1,
+        updatedAt: 2,
+        currentStep: 'macro_placement',
+        currentTool: 'dreamplace',
+        error: null,
+        result: null,
+        rerun: false,
+        step: '',
       },
-    })
-    expect(wrapper.emitted('saved-macros')).toEqual([[1]])
-    expect(wrapper.find('.macro-editor').exists()).toBe(false)
-    expect(wrapper.get('tbody').text()).toContain('12.5 / 6')
-  } finally {
-    wrapper.unmount()
-    vi.unstubAllGlobals()
-  }
-})
-
-it('keeps a macro draft and displays a revision conflict after a failed save', async () => {
-  const execute = vi.fn().mockRejectedValue(new Error('Workspace revision conflict'))
-  vi.stubGlobal('ecosDesktop', {
-    workspace: { readOptionalProjectTextFile: async () => floorplanDb(100) },
-    productCommands: { execute },
+      tail: '',
+      stoppable: false,
+      busy: false,
+      macroNotice: 'Chip Viewer opened in macro edit mode.',
+    },
   })
-  const wrapper = mountFloorplan()
   try {
-    await wrapper.setProps({ workspaceHandle: 'handle', revision: 1 })
-    await flushPromises()
-    await wrapper.get('.macro-toggle').trigger('click')
-    await wrapper.get('.macro-editor button[type="button"]').trigger('click')
-    await wrapper.get('input[aria-label="Instance 1"]').setValue('ram')
-    await wrapper.get('input[aria-label="X (µm) · 1"]').setValue('110')
-    await wrapper.get('input[aria-label="Y (µm) · 1"]').setValue('0')
-    expect(wrapper.get('.macro-messages').text()).toContain('outside the die bounds')
-    expect(
-      wrapper.get('.macro-editor button[type="submit"]').attributes('disabled'),
-    ).toBeUndefined()
-    await wrapper.get('.macro-editor').trigger('submit')
-    await flushPromises()
-    expect(wrapper.get('.macro-editor [role="alert"]').text()).toBe(
-      'Workspace revision conflict',
-    )
-    expect(wrapper.get('.macro-preview').text()).toBe('placeInstance ram 110 0 R0')
-    expect(wrapper.emitted('saved-macros')).toBeUndefined()
+    expect(wrapper.text()).toContain('Awaiting manual macro placement')
+    expect(wrapper.text()).not.toContain('Run stopped')
+    expect(wrapper.text()).toContain('Chip Viewer opened in macro edit mode.')
+    const buttons = wrapper.findAll('.workbench-banner-actions button')
+    expect(buttons).toHaveLength(2)
+    await buttons[0]!.trigger('click')
+    await buttons[1]!.trigger('click')
+    expect(wrapper.emitted('edit-macros')).toEqual([[]])
+    expect(wrapper.emitted('resume')).toEqual([[]])
   } finally {
     wrapper.unmount()
-    vi.unstubAllGlobals()
   }
 })
 
@@ -929,7 +636,10 @@ it('quotes every CLI argument and rejects terminal control characters', () => {
   )
 })
 
-function renderStepDrawer(overrides: Partial<DashboardFlowStep> = {}) {
+function renderStepDrawer(
+  overrides: Partial<DashboardFlowStep> = {},
+  extraProps: Record<string, unknown> = {},
+) {
   const ensureContent = vi.fn(async () => true)
   const router = createRouter({
     history: createMemoryHistory(),
@@ -955,6 +665,7 @@ function renderStepDrawer(overrides: Partial<DashboardFlowStep> = {}) {
       next: 'CTS',
       busy: false,
       forkable: false,
+      ...extraProps,
       log: {
         activeStepName: 'place',
         error: null,
@@ -1141,32 +852,82 @@ it('keeps the layout thumbnail visible with checklist findings and expandable ev
   }
 })
 
-it('loads legacy pre-floorplan geometry and disables macro location until a layout exists', async () => {
-  vi.stubGlobal('ecosDesktop', {
-    workspace: {
-      readOptionalProjectTextFile: async (path: string) => {
-        if (path === '/workspace/preFloorplan_ecc/feature/preFloorplan.db.json')
-          return floorplanDb(80, 1)
-        if (path.endsWith('/config/macro_location.json'))
-          return JSON.stringify([{ name: 'ram', x: 10, y: 10, orient: 'N' }])
-        return null
+it('offers step-to-step layout comparison in StepDetailDrawer when multiple layouts exist', async () => {
+  const { wrapper } = renderStepDrawer(
+    {
+      thumbnail: {
+        id: 'route-layout',
+        step: 'route',
+        label: 'Route',
+        kind: 'layout',
+        url: 'blob:route',
+        hasGeometry: true,
+        availability: 'available',
+        reason: null,
       },
     },
-  })
-  const wrapper = mountFloorplan()
+    {
+      compareSteps: [
+        {
+          id: 'place-layout',
+          step: 'place',
+          label: 'Place',
+          kind: 'layout',
+          url: 'blob:place',
+          hasGeometry: true,
+          availability: 'available',
+          reason: null,
+        },
+        {
+          id: 'route-layout',
+          step: 'route',
+          label: 'Route',
+          kind: 'layout',
+          url: 'blob:route',
+          hasGeometry: true,
+          availability: 'available',
+          reason: null,
+        },
+      ],
+    },
+  )
   try {
-    await flushPromises()
-    expect(wrapper.get('.geometry-kpis').text()).toContain('80 × 50 µm')
-    expect(wrapper.get('tbody').text()).toContain('ram')
-    expect(wrapper.get('tbody button').attributes('disabled')).toBeDefined()
-    const mark = wrapper.get('.macro-mark')
-    expect(mark.attributes('aria-disabled')).toBe('true')
-    expect(mark.attributes('tabindex')).toBe('-1')
-    await mark.trigger('click')
-    await mark.trigger('keydown', { key: 'Enter' })
-    expect(wrapper.emitted('locate-macro')).toBeUndefined()
+    const compareBtn = wrapper
+      .findAll('.inspector-actions button')
+      .find((btn) => btn.text() === 'Compare vs Baseline')
+    expect(compareBtn).toBeDefined()
+    await compareBtn!.trigger('click')
+    expect(wrapper.emitted('compare')).toEqual([['place']])
   } finally {
     wrapper.unmount()
-    vi.unstubAllGlobals()
+  }
+})
+
+it('shows Edit Macros button in StepDetailDrawer for pre_floorplan and macro_placement steps', async () => {
+  const { wrapper } = renderStepDrawer({
+    id: 'macro_placement',
+    path: 'macroPlacement',
+    label: 'Macro Placement',
+    status: 'failed',
+    macroPlacementSource: {
+      id: 'pre-floorplan-layout',
+      step: 'pre_floorplan',
+      label: 'Pre-floorplan',
+      kind: 'layout',
+      url: null,
+      hasGeometry: true,
+      availability: 'available',
+      reason: null,
+    },
+  })
+  try {
+    const editBtn = wrapper
+      .findAll('.inspector-actions button')
+      .find((btn) => btn.text() === 'Launch Native Chip Viewer · Edit Macros')
+    expect(editBtn).toBeDefined()
+    await editBtn!.trigger('click')
+    expect(wrapper.emitted('edit-macros')).toEqual([[]])
+  } finally {
+    wrapper.unmount()
   }
 })

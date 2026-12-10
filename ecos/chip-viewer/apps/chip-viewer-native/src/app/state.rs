@@ -207,6 +207,9 @@ struct LoadedViewer {
     session_dirty: bool,
     close_confirmation_visible: bool,
     close_after_session_action: bool,
+    resume_flow_after_session_action: bool,
+    pending_resume_flow: bool,
+    close_after_resume_flow: bool,
     /// Set after the user explicitly chooses to close without Save/Discard.
     /// This bypasses the unsaved-edit interception on the following close
     /// event, so an unavailable host cannot trap the native window.

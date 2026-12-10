@@ -261,6 +261,44 @@ describe('prepareWorkspaceCreateBinding', () => {
     })
   })
 
+  it('resolves the ECC manifest PDK family through inventory only for derived workspaces', async () => {
+    const { dependencies } = createDependencies()
+    dependencies.projectManagementReadService.readManifest.mockResolvedValue({
+      base_design: { pdk: 'ics55', pdk_root: '/original/pdks/ics55' },
+    })
+    dependencies.pdkInventoryService.resolveBinding.mockResolvedValue({})
+    const request = {
+      commandId: 'create-1',
+      projectId: 'proj_demo',
+      projectRoot: '/projects/demo',
+      targetDirectory: '/projects/demo/ws_fork',
+      workspaceBindings: {},
+      workspaceSpec: {},
+    }
+
+    await expect(prepareWorkspaceCreateBinding(dependencies, request)).rejects.toThrow(
+      'PDK Requirement is required for backend workspace creation',
+    )
+    const prepared = await prepareWorkspaceCreateBinding(dependencies, {
+      ...request,
+      deriveFrom: { workspaceId: 'ws_active' },
+    })
+
+    const bindingRequest = {
+      projectId: request.projectId,
+      projectRoot: request.projectRoot,
+      requirement: { familyId: 'ics55', version: null, manualConfig: null },
+    }
+    expect(dependencies.pdkInventoryService.resolveBinding).toHaveBeenCalledWith(
+      bindingRequest,
+    )
+    expect(dependencies.pdkInventoryService.validateWorkspace).toHaveBeenCalledWith(
+      bindingRequest,
+    )
+    expect(prepared.workspaceBindings.pdk).toEqual({ root: '/pdks/ics55' })
+    expect(prepared.workspaceSpec.pdk).toEqual({ familyId: 'ics55' })
+  })
+
   it('rebinds the explicitly selected Installation instead of reusing a stale Binding', async () => {
     const { dependencies } = createDependencies()
     dependencies.pdkInventoryService.resolveBinding.mockResolvedValue({

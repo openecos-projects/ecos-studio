@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, mount } from '@vue/test-utils'
+import { computed } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDoctorCheckResult } from '@ecos-studio/shared'
@@ -88,41 +89,57 @@ describe('ProjectConsistencyRepairStrip', () => {
     expect(wrapper.findAll('button')).toHaveLength(1)
   })
 
-  it('repairs, re-checks, hides, and emits repaired', async () => {
-    const store = useProjectConsistencyStore()
-    store.reports = { '/projects/demo': failedReport() }
-    api.repairProjectConsistency.mockResolvedValue({
-      doctor: 'project',
-      status: 'fixed',
-      projectRoot: '/projects/demo',
-      checked: 3,
-      inconsistent: 2,
-      fixed: 2,
-      findings: [
-        { ...failedReport().findings[0]!, fix: 'registered' },
-        { ...failedReport().findings[1]!, fix: 'removed' },
-      ],
-    })
-    api.checkProjectConsistency.mockResolvedValue({
-      doctor: 'project',
-      status: 'ok',
-      projectRoot: '/projects/demo',
-      checked: 2,
-      inconsistent: 0,
-      findings: [],
-    })
-    const wrapper = mount(ProjectConsistencyRepairStrip, {
-      props: { projectRoot: '/projects/demo' },
-    })
+  it.each(['fixed', 'failed'] as const)(
+    'notifies the parent before the re-check unmounts the strip (repair status %s)',
+    async (status) => {
+      const root = '/projects/demo'
+      const onRepaired = vi.fn()
+      const store = useProjectConsistencyStore()
+      store.reports = { [root]: failedReport() }
+      api.repairProjectConsistency.mockResolvedValue({
+        doctor: 'project',
+        status,
+        projectRoot: root,
+        checked: 1,
+        inconsistent: 1,
+        fixed: status === 'fixed' ? 1 : 0,
+        findings: [
+          {
+            ...failedReport().findings[0]!,
+            fix: status === 'fixed' ? 'registered' : 'failed',
+          },
+        ],
+      })
+      api.checkProjectConsistency.mockResolvedValue(
+        failedReport({ status: 'ok', inconsistent: 0, findings: [] }),
+      )
+      const wrapper = mount({
+        components: { ProjectConsistencyRepairStrip },
+        setup() {
+          const inconsistentProjectRoots = computed(
+            () => new Set(Object.keys(store.reports)),
+          )
+          return { root, inconsistentProjectRoots, onRepaired }
+        },
+        template: `<ProjectConsistencyRepairStrip v-if="inconsistentProjectRoots.has(root)"
+        :project-root="root" @repaired="onRepaired" />`,
+      })
 
-    await wrapper.get('button').trigger('click')
-    await flushPromises()
+      await wrapper.get('button').trigger('click')
+      await flushPromises()
 
-    expect(api.repairProjectConsistency).toHaveBeenCalledWith('/projects/demo')
-    expect(api.checkProjectConsistency).toHaveBeenCalledWith('/projects/demo')
-    expect(wrapper.emitted('repaired')).toEqual([['/projects/demo']])
-    expect(wrapper.find('.consistency-strip').exists()).toBe(false)
-  })
+      expect(api.repairProjectConsistency).toHaveBeenCalledWith(root)
+      expect(api.checkProjectConsistency).toHaveBeenCalledWith(root)
+      expect(wrapper.findComponent(ProjectConsistencyRepairStrip).exists()).toBe(false)
+      expect(onRepaired.mock.calls).toEqual([[root]])
+      if (status === 'failed') {
+        expect(useNotificationStore().notifications.value[0]).toMatchObject({
+          severity: 'error',
+          title: 'Project consistency repair incomplete',
+        })
+      }
+    },
+  )
 
   it('keeps the strip and notifies when the repair reports failures', async () => {
     const store = useProjectConsistencyStore()

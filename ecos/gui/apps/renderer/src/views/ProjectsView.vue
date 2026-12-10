@@ -1446,7 +1446,7 @@
             :disabled="selectedProjectMutationsDisabled"
             @click="confirmDeleteWorkspace"
           >
-            <i class="ri-delete-bin-line"></i>
+            <i class="ri-delete-bin-line" aria-hidden="true"></i>
             <span>{{
               deleteWorkspaceError ? t('projectsViewRetryDelete') : t('delete')
             }}</span>
@@ -1497,7 +1497,7 @@
             :disabled="selectedProjectMutationsDisabled"
             @click="confirmDeleteProject"
           >
-            <i class="ri-subtract-line"></i>
+            <i class="ri-subtract-line" aria-hidden="true"></i>
             <span>{{ t('stepConfigRemoveItem') }}</span>
           </button>
         </footer>
@@ -3244,7 +3244,7 @@ async function createWorkspaceForProject(
         project_name: project.name,
         project_root: project.path,
         project_json_path: joinProjectPath(project.path, 'project.json'),
-        project_id: project.id,
+        project_id: project.projectId,
       },
     },
   })

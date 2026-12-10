@@ -109,6 +109,39 @@ impl LoadedViewer {
             {
                 self.request_session_action(SessionActionKind::Discard, false);
             }
+            if self.macro_staging.is_some() {
+                let save_blocker = macro_save_blocker(self.macro_staging.as_ref());
+                let can_resume = can_manage_session
+                    && save_blocker.is_none()
+                    && (!self.session_dirty || self.edit_bridge_available());
+                let label = if self.session_dirty {
+                    "Save & Resume"
+                } else {
+                    "Resume Flow"
+                };
+                if ui
+                    .add_enabled(
+                        can_resume,
+                        egui::Button::new(egui::RichText::new(label).size(13.0).strong().color(
+                            if can_resume {
+                                ecos_accent()
+                            } else {
+                                ecos_text_secondary()
+                            },
+                        ))
+                        .min_size(egui::vec2(36.0, 26.0)),
+                    )
+                    .on_hover_text("Save macro_location.tcl and resume the paused ECOS Studio flow")
+                    .on_disabled_hover_text(
+                        save_blocker
+                            .as_deref()
+                            .unwrap_or("Wait for the current edit to finish"),
+                    )
+                    .clicked()
+                {
+                    self.request_save_and_resume_flow();
+                }
+            }
 
             let status = if self.pending_session_action.is_some() {
                 "Pending"

@@ -12,7 +12,7 @@ import {
   type LegendComponentOption,
   type TooltipComponentOption,
 } from 'echarts/components'
-import { SVGRenderer } from 'echarts/renderers'
+import { CanvasRenderer } from 'echarts/renderers'
 import { canonicalizeStageName, resolveContainedLocalPath } from '@ecos-studio/shared'
 import {
   flowInsightsSeriesPalette,
@@ -29,7 +29,7 @@ use([
   GridComponent,
   LegendComponent,
   TooltipComponent,
-  SVGRenderer,
+  CanvasRenderer,
 ])
 type ChartOption = ComposeOption<
   | BarSeriesOption

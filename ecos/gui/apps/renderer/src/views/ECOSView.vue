@@ -212,7 +212,7 @@ function navigate(path: string): void {
             :live-snapshot="liveSnapshot"
             @open-workspace="openFocusWorkspace"
             @open-logs="openWorkspace($event, { tab: 'logs' })"
-            @open-layout="openWorkspace($event, { tab: 'layout' })"
+            @open-analysis="openWorkspace($event, { tab: 'analysis' })"
             @open-project="openProjectHub"
           />
           <DashboardActivityPanel

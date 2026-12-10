@@ -13,6 +13,7 @@ import type {
   ChipViewerFocusTargetRequest,
   ChipViewerNotifyUpdatingRequest,
   ChipViewerReloadSnapshotRequest,
+  ChipViewerResumeFlowEvent,
   ChipViewerSelectionEvent,
   ChipViewerStateEvent,
   ChipViewerTheme,
@@ -43,6 +44,7 @@ function sessionKey(event: ChipViewerStateEvent | ChipViewerSelectionEvent): str
 export function useChipViewerBridge(
   workspacePath: MaybeRefOrGetter<string | undefined | null>,
   displayedStep?: MaybeRefOrGetter<string>,
+  options?: { onResumeFlow?: (event: ChipViewerResumeFlowEvent) => void },
 ) {
   const states = shallowReactive(new Map<string, ChipViewerStateEvent>())
   const selections = shallowReactive(new Map<string, ChipViewerSelectionEvent>())
@@ -107,6 +109,10 @@ export function useChipViewerBridge(
             selections.set(key, event)
           }
         })
+        const unsubscribeResumeFlow = api.onResumeFlow?.((event) => {
+          if (!active || event.workspacePath !== canonicalPath) return
+          options?.onResumeFlow?.(event)
+        })
         hydration = api
           .isOpen?.({
             projectPath: path,
@@ -138,6 +144,7 @@ export function useChipViewerBridge(
           active = false
           unsubscribeState?.()
           unsubscribeSelection?.()
+          unsubscribeResumeFlow?.()
         })
       },
       { immediate: true },

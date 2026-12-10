@@ -55,12 +55,14 @@ pub(super) enum ReloadCompletion {
         result: GeometryEditResult,
         message: String,
     },
-    /// Finish a save/discard session action and optionally close the window.
+    /// Finish a save/discard session action and optionally close the window or
+    /// signal ECOS Studio to resume the flow.
     SessionAction {
         result: SessionActionResult,
         expected_action: SessionActionKind,
         expected_command_id: u64,
         close_after: bool,
+        resume_flow_after: bool,
     },
 }
 
@@ -109,10 +111,14 @@ impl ReloadCompletion {
                 expected_action,
                 expected_command_id,
                 close_after,
+                resume_flow_after,
             } => {
                 if expected_action == SessionActionKind::Save {
                     if let Some(staging) = viewer.macro_staging.as_mut() {
                         staging.remember_saved();
+                    }
+                    if resume_flow_after {
+                        viewer.pending_resume_flow = true;
                     }
                 }
                 viewer.session_dirty = false;

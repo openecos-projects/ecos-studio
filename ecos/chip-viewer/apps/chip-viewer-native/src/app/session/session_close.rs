@@ -40,6 +40,7 @@ impl LoadedViewer {
         self.pending_session_action = None;
         self.session_action_progress = None;
         self.close_after_session_action = false;
+        self.resume_flow_after_session_action = false;
         self.close_confirmation_visible = true;
         self.last_edit_result = Some(
             "Stopped waiting for ECOS Studio. Save is unavailable while it is closed.".to_string(),
@@ -59,6 +60,8 @@ impl LoadedViewer {
         self.session_action_progress = None;
         self.close_confirmation_visible = false;
         self.close_after_session_action = false;
+        self.resume_flow_after_session_action = false;
+        self.pending_resume_flow = false;
         self.close_without_session_action = true;
     }
 

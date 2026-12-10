@@ -246,16 +246,17 @@ impl eframe::App for ChipViewerApp {
             loaded.show_session_action_progress(ctx);
             loaded.show_shortcuts_overlay(ctx);
         }
-        if close_after_session_action {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if let ViewerState::Loaded(loaded) = &self.state {
-            if loaded.close_without_session_action {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
         if let ViewerState::Loaded(loaded) = &mut self.state {
             loaded.previous_ui_update_ms = update_started.elapsed().as_secs_f32() * 1000.0;
         }
         self.publish_studio_events();
+        if close_after_session_action {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if let ViewerState::Loaded(loaded) = &mut self.state {
+            if loaded.close_without_session_action || loaded.close_after_resume_flow {
+                loaded.close_after_resume_flow = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
     }
 }

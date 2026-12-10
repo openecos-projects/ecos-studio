@@ -143,6 +143,10 @@ pub(super) struct TimingPanelState {
     selected_stage: Option<usize>,
     overlay_mode: TimingOverlayMode,
     geometry: Option<TimingPathGeometry>,
+    cached_groups_corner: Option<String>,
+    cached_corner_groups: Vec<String>,
+    cached_visible_key: Option<(String, String, Option<String>, TimingViewFilter, bool)>,
+    cached_visible_paths: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -181,6 +185,10 @@ impl TimingPanelState {
             selected_stage: None,
             overlay_mode: TimingOverlayMode::Both,
             geometry: None,
+            cached_groups_corner: None,
+            cached_corner_groups: Vec::new(),
+            cached_visible_key: None,
+            cached_visible_paths: Vec::new(),
         };
         state.ensure_selection(db);
         state
@@ -332,21 +340,26 @@ impl TimingPanelState {
         if next_corner != self.corner {
             self.group = None;
         }
-        let groups: BTreeSet<_> = self
-            .analysis
-            .paths
-            .iter()
-            .filter(|p| p.corner == next_corner)
-            .map(|p| &p.path_group)
-            .collect();
-        if groups.len() > 1 {
+        if self.cached_groups_corner.as_deref() != Some(next_corner.as_str()) {
+            self.cached_corner_groups = self
+                .analysis
+                .paths
+                .iter()
+                .filter(|p| p.corner == next_corner)
+                .map(|p| p.path_group.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            self.cached_groups_corner = Some(next_corner.clone());
+        }
+        if self.cached_corner_groups.len() > 1 {
             egui::ComboBox::from_id_salt("path-group")
                 .selected_text(self.group.as_deref().unwrap_or("All path groups"))
                 .show_ui(ui, |ui| {
                     changed |= ui
                         .selectable_value(&mut self.group, None, "All path groups")
                         .changed();
-                    for group in groups {
+                    for group in &self.cached_corner_groups {
                         changed |= ui
                             .selectable_value(&mut self.group, Some(group.clone()), group)
                             .changed();
@@ -361,12 +374,24 @@ impl TimingPanelState {
             self.corner = next_corner;
             self.filter = next_filter;
             self.violations_only = next_violations_only;
+            self.cached_visible_key = None;
             self.ensure_selection(db);
         }
 
         let mut requested_path = None;
-        let visible_paths = self.visible_path_indices();
+        let cache_key = (
+            self.corner.clone(),
+            self.query.clone(),
+            self.group.clone(),
+            self.filter,
+            self.violations_only,
+        );
+        if self.cached_visible_key.as_ref() != Some(&cache_key) {
+            self.cached_visible_paths = self.visible_path_indices();
+            self.cached_visible_key = Some(cache_key);
+        }
         ui.horizontal(|ui| {
+            let visible_paths = &self.cached_visible_paths;
             if let Some(step) = super::viewer::Step::buttons(ui, !visible_paths.is_empty()) {
                 let cursor = visible_paths
                     .iter()
@@ -376,7 +401,7 @@ impl TimingPanelState {
                     .map(|i| visible_paths[i]);
             }
         });
-        if visible_paths.is_empty() {
+        if self.cached_visible_paths.is_empty() {
             ui.add_space(8.0);
             ui.label(
                 egui::RichText::new("No timing paths for this corner/filter")
@@ -384,11 +409,13 @@ impl TimingPanelState {
                     .color(ecos_text_secondary()),
             );
         } else {
+            let row_height = 82.0;
+            let count = self.cached_visible_paths.len();
             egui::ScrollArea::vertical()
                 .id_salt("chip_viewer_timing_path_scroll")
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for path_index in visible_paths {
+                .show_rows(ui, row_height, count, |ui, range| {
+                    for &path_index in &self.cached_visible_paths[range] {
                         if timing_path_card(
                             ui,
                             &self.analysis.paths[path_index],

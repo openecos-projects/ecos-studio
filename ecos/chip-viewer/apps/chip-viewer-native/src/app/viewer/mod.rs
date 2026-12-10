@@ -203,6 +203,9 @@ impl LoadedViewer {
             session_dirty: initial_session_dirty,
             close_confirmation_visible: false,
             close_after_session_action: false,
+            resume_flow_after_session_action: false,
+            pending_resume_flow: false,
+            close_after_resume_flow: false,
             close_without_session_action: false,
             snapshot_signature,
             next_snapshot_refresh_check: Instant::now() + SNAPSHOT_REFRESH_CHECK_INTERVAL,
@@ -3893,11 +3896,19 @@ impl LoadedViewer {
     }
 
     pub(super) fn macro_toolbar(&mut self, ui: &mut egui::Ui) {
+        if self.edit_enabled && self.macro_staging.is_some() {
+            self.macro_guidance_banner(ui);
+        }
         if self.edit_enabled {
             egui::CollapsingHeader::new("Macro Inventory")
                 .default_open(true)
                 .show(ui, |ui| self.show_macro_browser(ui));
             self.direct_geometry_editor(ui);
+        }
+        if self.macro_staging.is_some() {
+            egui::CollapsingHeader::new("macro_location.tcl (Live)")
+                .default_open(true)
+                .show(ui, |ui| self.show_macro_tcl_preview(ui));
         }
         self.macro_history_controls(ui);
         self.macro_review_status(ui);
@@ -4221,6 +4232,36 @@ impl LoadedViewer {
     }
 
     pub(super) fn request_session_action(&mut self, action: SessionActionKind, close_after: bool) {
+        self.request_session_action_with_options(action, close_after, false);
+    }
+
+    pub(super) fn request_save_and_resume_flow(&mut self) {
+        if let Some(blocker) = macro_save_blocker(self.macro_staging.as_ref()) {
+            self.last_edit_result = Some(blocker);
+            return;
+        }
+        if self.pending_edit.is_some()
+            || self.draft.is_some()
+            || self.pending_session_action.is_some()
+            || self.macro_queue_busy()
+        {
+            self.last_edit_result = Some("wait for the current edit to finish".to_string());
+            return;
+        }
+        if self.session_dirty {
+            self.request_session_action_with_options(SessionActionKind::Save, true, true);
+        } else {
+            self.pending_resume_flow = true;
+            self.last_edit_result = Some("Resuming flow in ECOS Studio...".to_string());
+        }
+    }
+
+    fn request_session_action_with_options(
+        &mut self,
+        action: SessionActionKind,
+        close_after: bool,
+        resume_flow_after: bool,
+    ) {
         if !self.session_dirty {
             self.last_edit_result = Some("there are no uncommitted layout edits".to_string());
             return;
@@ -4293,6 +4334,8 @@ impl LoadedViewer {
                     ),
                 ));
                 self.close_after_session_action = close_after;
+                self.resume_flow_after_session_action =
+                    resume_flow_after && matches!(action, SessionActionKind::Save);
                 self.last_edit_result = Some(format!("{} pending", action.label()));
             }
             Err(err) => {
@@ -4347,6 +4390,7 @@ impl LoadedViewer {
                 ));
                 self.pending_session_action = None;
                 self.close_after_session_action = false;
+                self.resume_flow_after_session_action = false;
             }
         }
     }
@@ -4398,6 +4442,7 @@ impl LoadedViewer {
                 ));
                 self.pending_session_action = None;
                 self.close_after_session_action = false;
+                self.resume_flow_after_session_action = false;
                 return false;
             }
             None => {
@@ -4412,12 +4457,15 @@ impl LoadedViewer {
                 ));
                 self.pending_session_action = None;
                 self.close_after_session_action = false;
+                self.resume_flow_after_session_action = false;
                 return false;
             }
         };
 
         let close_after = self.close_after_session_action;
+        let resume_flow_after = self.resume_flow_after_session_action;
         self.close_after_session_action = false;
+        self.resume_flow_after_session_action = false;
         self.pending_session_action = None;
         if !result.accepted {
             let message = session_action_result_message(&result);
@@ -4444,6 +4492,7 @@ impl LoadedViewer {
             expected_action,
             expected_command_id,
             close_after,
+            resume_flow_after,
         };
         match self.reload_snapshot_at(result.geometry_manifest_path.as_deref(), completion) {
             Ok(()) => false,

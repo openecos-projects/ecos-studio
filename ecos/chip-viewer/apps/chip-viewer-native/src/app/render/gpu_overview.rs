@@ -31,6 +31,12 @@ pub(super) const VIEW_TILE_OVERVIEW_EXIT_ZOOM: f32 = 0.40;
 pub(super) const VIEW_TILE_MIN_SCREEN_PX: f32 = 8.0;
 const PIXEL_OVERVIEW_ENTER_SHAPES_PER_PIXEL: f64 = 1.0;
 const PIXEL_OVERVIEW_EXIT_SHAPES_PER_PIXEL: f64 = 0.5;
+const LARGE_FIT_OVERVIEW_MAX_BASE_TILE_PX: f64 = 3.0;
+const LARGE_FIT_OVERVIEW_EXIT_BASE_TILE_PX: f64 = 3.5;
+const LARGE_FIT_OVERVIEW_ENTER_SHAPES: f64 = 2_000_000.0;
+const LARGE_FIT_OVERVIEW_EXIT_SHAPES: f64 = 1_200_000.0;
+const LARGE_FIT_OVERVIEW_ENTER_SHAPES_PER_PIXEL: f64 = 2.0;
+const LARGE_FIT_OVERVIEW_EXIT_SHAPES_PER_PIXEL: f64 = 1.2;
 const TARGET_OVERVIEW_TILE_SCREEN_PX: f64 = 16.0;
 const MAX_TILE_REFERENCES_PER_SHAPE: u64 = 64;
 
@@ -71,13 +77,7 @@ fn overview_tile_rect(tile: &chipgeom_format::GeometryViewTileRecord, lod: u8) -
     }
 }
 
-fn estimated_visible_shapes_per_pixel(
-    shape_count: usize,
-    viewport: Rect32,
-    world: Rect32,
-    canvas: egui::Rect,
-    pixels_per_point: f32,
-) -> f64 {
+fn estimated_visible_shapes(shape_count: usize, viewport: Rect32, world: Rect32) -> f64 {
     let width =
         (i64::from(viewport.hx.min(world.hx)) - i64::from(viewport.lx.max(world.lx))).max(0) as f64;
     let height =
@@ -85,13 +85,23 @@ fn estimated_visible_shapes_per_pixel(
     let world_width = (i64::from(world.hx) - i64::from(world.lx)).max(1) as f64;
     let world_height = (i64::from(world.hy) - i64::from(world.ly)).max(1) as f64;
     let visible_fraction = (width * height / (world_width * world_height)).clamp(0.0, 1.0);
+    shape_count as f64 * visible_fraction
+}
+
+fn estimated_visible_shapes_per_pixel(
+    shape_count: usize,
+    viewport: Rect32,
+    world: Rect32,
+    canvas: egui::Rect,
+    pixels_per_point: f32,
+) -> f64 {
     let physical_pixels = f64::from(canvas.width().max(0.0))
         * f64::from(canvas.height().max(0.0))
         * f64::from(pixels_per_point.max(0.1)).powi(2);
     if physical_pixels == 0.0 {
         0.0
     } else {
-        shape_count as f64 * visible_fraction / physical_pixels
+        estimated_visible_shapes(shape_count, viewport, world) / physical_pixels
     }
 }
 
@@ -140,15 +150,21 @@ pub(super) fn should_use_view_tiles_for_state(
     }
     if zoom > VIEW_TILE_OVERVIEW_ENTER_ZOOM {
         // Counts alone cannot distinguish a sparse wire grid from a solid layer.
-        // Keep its geometry when even the finest summary cell spans multiple pixels.
-        return base_tile_screen_px(zoom, world, canvas, pixels_per_point) <= 1.0
-            && estimated_visible_shapes_per_pixel(
-                shape_count,
-                viewport,
-                world,
-                canvas,
-                pixels_per_point,
-            ) >= PIXEL_OVERVIEW_ENTER_SHAPES_PER_PIXEL;
+        // Keep exact geometry when tiles are wide on screen, but enter overview
+        // for both sub-pixel tiles and large SoC fit views (2M+ visible shapes, <=3px base tiles).
+        let tile_px = base_tile_screen_px(zoom, world, canvas, pixels_per_point);
+        let density = estimated_visible_shapes_per_pixel(
+            shape_count,
+            viewport,
+            world,
+            canvas,
+            pixels_per_point,
+        );
+        let visible_shapes = estimated_visible_shapes(shape_count, viewport, world);
+        return (tile_px <= 1.0 && density >= PIXEL_OVERVIEW_ENTER_SHAPES_PER_PIXEL)
+            || (tile_px <= LARGE_FIT_OVERVIEW_MAX_BASE_TILE_PX
+                && visible_shapes >= LARGE_FIT_OVERVIEW_ENTER_SHAPES
+                && density >= LARGE_FIT_OVERVIEW_ENTER_SHAPES_PER_PIXEL);
     }
     // Primary signal: lod-3 tiles resolve to visible pixels on this canvas.
     if lod3_tile_screen_px(zoom, world, canvas) >= VIEW_TILE_MIN_SCREEN_PX {
@@ -204,14 +220,19 @@ impl ViewTileOverviewLatch {
             if preconditions && camera_activity == CameraActivity::Interacting {
                 return true;
             }
-            let dense = base_tile_screen_px(zoom, world, canvas, pixels_per_point) <= 1.0
-                && estimated_visible_shapes_per_pixel(
-                    shape_count,
-                    viewport,
-                    world,
-                    canvas,
-                    pixels_per_point,
-                ) >= PIXEL_OVERVIEW_EXIT_SHAPES_PER_PIXEL;
+            let tile_px = base_tile_screen_px(zoom, world, canvas, pixels_per_point);
+            let density = estimated_visible_shapes_per_pixel(
+                shape_count,
+                viewport,
+                world,
+                canvas,
+                pixels_per_point,
+            );
+            let visible_shapes = estimated_visible_shapes(shape_count, viewport, world);
+            let dense = (tile_px <= 1.0 && density >= PIXEL_OVERVIEW_EXIT_SHAPES_PER_PIXEL)
+                || (tile_px <= LARGE_FIT_OVERVIEW_EXIT_BASE_TILE_PX
+                    && visible_shapes >= LARGE_FIT_OVERVIEW_EXIT_SHAPES
+                    && density >= LARGE_FIT_OVERVIEW_EXIT_SHAPES_PER_PIXEL);
             if !preconditions || (zoom > VIEW_TILE_OVERVIEW_EXIT_ZOOM && !dense) {
                 self.active = false;
             }
@@ -542,6 +563,30 @@ mod tests {
         assert!(!overview(1.0));
         assert!(overview(0.3));
         assert!(!overview(1.0));
+    }
+
+    #[test]
+    fn large_soc_fit_zoom_enters_pixel_overview_for_millions_of_shapes() {
+        let world = Rect32 {
+            lx: 0,
+            ly: 0,
+            hx: 2_000_000,
+            hy: 2_000_000,
+        };
+        let canvas = test_canvas();
+        // 10M shapes on a 2M-dbu die at fit zoom (base tile ~= 1.64px <= 3.0px)
+        assert!(should_use_view_tiles_for_state(
+            2048,
+            false,
+            false,
+            1.0,
+            10_000_000,
+            world,
+            world,
+            canvas,
+            1.0,
+            CameraActivity::Settled,
+        ));
     }
 
     #[test]

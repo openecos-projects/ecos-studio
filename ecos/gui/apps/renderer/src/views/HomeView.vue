@@ -50,10 +50,13 @@
           :diagnosis="diagnosis"
           :freshness="freshnessNotice"
           :stoppable="stoppable"
+          :busy="busy || opening"
+          :macro-notice="macroAutoLaunchNotice"
           @logs="navigate('logs')"
           @stop="stop()"
           @resume="action('resume')"
           @restart="check('restart')"
+          @edit-macros="openMacroPlacementEditor()"
           @fix="fix"
           @open-source="openSource"
         />
@@ -151,12 +154,15 @@
                 selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
               "
               :log="flowLogView"
+              :compare-steps="layouts"
               @close="navigate('flow')"
               @select="selectStep"
               @run="runStep"
               @fork="forkSelected"
               @params="navigate('params', undefined, selectedNode.id)"
               @viewer="openSelectedLayout"
+              @edit-macros="openMacroPlacementEditor()"
+              @compare="compareSelectedLayout"
               @logs="navigate('logs', undefined, selectedNode.id)"
               @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
             />
@@ -179,8 +185,13 @@
           @open-source="openSource"
           @log="log"
         />
-        <section v-else-if="tab === 'analysis'" class="workbench-body">
+        <section
+          v-if="analysisMounted"
+          v-show="tab === 'analysis'"
+          class="workbench-body"
+        >
           <EngineeringAnalysisHub
+            :active="tab === 'analysis'"
             :selection="selection"
             :tab="analysisTab"
             :workspace-path="workspacePath"
@@ -188,11 +199,13 @@
             :project-root="projectContext?.projectRoot ?? manifest?.root_path"
             :project-id="manifest?.project_id"
             :comparison="comparison"
+            :insights="flowInsights"
             :findings="findings"
             :steps="steps"
             @tab="navigate('analysis', $event)"
             @recipe="applyTiming"
             @drc="focusDrc"
+            @congestion="focusCongestion"
             @locate-clock="focusClockNet"
             @viewer-error="viewerError"
           />
@@ -246,34 +259,6 @@
             v-if="showConfiguration"
             v-model="showConfiguration"
             inline
-          />
-        </section>
-        <section v-if="layoutMounted" v-show="tab === 'layout'" class="workbench-body">
-          <LayoutFloorplanHub
-            :selection="selection"
-            :key="workspaceSession.sessionId"
-            :thumbnails="layouts"
-            :macro="macroLayout"
-            :workspace-path="workspacePath"
-            :workspace-handle="workspaceSession.workspaceId"
-            :baseline-workspace-path="resolvedBaselineWorkspacePath"
-            :baseline-label="baselineId"
-            :revision="revision"
-            :floorplan-state="floorplanState"
-            :waiting="journey.awaitingMacros"
-            :busy="busy || opening"
-            :project-baseline="Boolean(comparison?.baselineWorkspaceId)"
-            :insights="flowInsights"
-            :metrics="recipeMetrics"
-            @view="openLayout($event)"
-            @edit="openLayout($event, 'edit')"
-            @compare="compare"
-            @project-hub="openProjectHub"
-            @drc="focusDrc"
-            @congestion="focusCongestion"
-            @locate-macro="focusMacroInstance"
-            @saved-macros="onSavedMacros"
-            @resume="action('resume')"
           />
         </section>
         <section v-if="tab === 'iterations'" class="workbench-body wb-stack">
@@ -383,14 +368,13 @@
 import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { isAbsoluteLocalPath, resolveContainedLocalPath } from '@ecos-studio/shared'
 import type {
   DesignSpecTargets,
   EccRuntimeOperation,
   WorkspaceIterationSnapshot,
 } from '@ecos-studio/shared'
 import { resetFlowApi } from '@/api/flow'
-import { CMDEnum } from '@/api/type'
+import { CMDEnum, StepEnum } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
@@ -430,7 +414,6 @@ import StepDetailDrawer, {
 import PreRunPreflightDialog from '@/components/workbench-v2/PreRunPreflightDialog.vue'
 import RunRangeDialog from '@/components/workbench-v2/RunRangeDialog.vue'
 import EngineeringAnalysisHub from '@/components/workbench-v2/EngineeringAnalysisHub.vue'
-import LayoutFloorplanHub from '@/components/workbench-v2/LayoutFloorplanHub.vue'
 import WorkspaceDesignConfiguration from '@/components/workbench-v2/WorkspaceDesignConfiguration.vue'
 import WorkbenchParameters from '@/components/workbench-v2/WorkbenchParameters.vue'
 import InlineSignoffPanel from '@/components/workbench-v2/InlineSignoffPanel.vue'
@@ -518,7 +501,11 @@ const { forkFromStep } = useStepForkAction()
 const { comparison, flowInsights, telemetry, recipeMetrics, specMetrics, gates } =
   useWorkbenchOverview(overview)
 const { isRunning, runFlow, runAllFlow } = useFlowRunner()
-const viewer = useChipViewerBridge(workspacePath)
+const viewer = useChipViewerBridge(workspacePath, undefined, {
+  onResumeFlow: () => {
+    void handleViewerResumeFlow()
+  },
+})
 const selection = viewer.selection
 
 const optimization = useOptimizationEpisodeStore()
@@ -544,11 +531,12 @@ const {
   macroLayout,
   opening,
   openLayout,
+  openLayoutStep,
   compare,
   focusDrc,
   focusCongestion,
   focusClockNet,
-  focusMacroInstance,
+  detectPreFloorplanMacroCount,
 } = useWorkbenchLayout(workspacePath, report)
 const nodes = computed(() =>
   dashboardFlowSteps(projectedSteps?.value ?? [], findings.value, layouts.value),
@@ -559,14 +547,6 @@ const steps = computed(() =>
     state: step.state,
     label: step.name,
   })),
-)
-const floorplanState = computed(() =>
-  steps.value
-    .filter(({ id }) =>
-      ['prefloorplan', 'macroplacement', 'postfloorplan'].includes(stepToken(id)),
-    )
-    .map(({ id, state }) => `${id}:${state}`)
-    .join(','),
 )
 const forkTargets = computed(() => nextForkTargets(nodes.value))
 const tab = computed(() => workbenchTabFor(route.query))
@@ -584,8 +564,11 @@ const recipe = ref<RecipeId>()
 const applyRequest = ref(0)
 const snapshotToApply = ref<WorkspaceIterationSnapshot>()
 const specPanelOpen = ref(false)
+const analysisMounted = ref(false)
 const paramsMounted = ref(false)
-const layoutMounted = ref(false)
+const macroAutoLaunchNotice = ref<string | null>(null)
+let sawActiveRunForWorkspace = false
+const autoOpenedMacroKeys = new Set<string>()
 const showConfiguration = ref(false)
 const configurationEditor = ref<InstanceType<typeof WorkspaceDesignConfiguration>>()
 const source = ref<{ file: string; line: number; content: string }>()
@@ -606,14 +589,17 @@ const actionPending = ref(false)
 watch(
   tab,
   (value) => {
+    if (value === 'analysis') analysisMounted.value = true
     if (value === 'params') paramsMounted.value = true
-    if (value === 'layout') layoutMounted.value = true
   },
   { immediate: true },
 )
 watch([workspacePath, () => workspaceSession.value.sessionId], () => {
   specPanelOpen.value = false
-  layoutMounted.value = tab.value === 'layout'
+  analysisMounted.value = tab.value === 'analysis'
+  macroAutoLaunchNotice.value = null
+  sawActiveRunForWorkspace = false
+  autoOpenedMacroKeys.clear()
   dialog.value = null
   rangeOpen.value = false
   recipe.value = undefined
@@ -677,13 +663,76 @@ const {
   computed(() => freshness.value?.status),
   computed(() => false),
 )
+const manualMacroBlocked = computed(
+  () =>
+    findings.value.some(
+      (finding) =>
+        finding.id === 'manual.macro.placement.required' &&
+        (finding.blocked || finding.state === 'failed' || finding.state === 'fail'),
+    ) ||
+    Boolean(
+      latest.value?.flowBlock?.failedItems?.includes('manual.macro.placement.required'),
+    ),
+)
 const journey = computed(() =>
   buildWorkspaceJourney(steps.value, {
     configured: Boolean(configuration.value?.pdk && configuration.value.topModule),
     running: running.value,
-    manualMacros: Boolean(preflightInputs.value.manualMacroGate),
+    manualMacros: Boolean(
+      preflightInputs.value.manualMacroGate || manualMacroBlocked.value,
+    ),
+    manualMacroBlocked: manualMacroBlocked.value,
     failed: latest.value?.state === 'failed',
   }),
+)
+watch(
+  [running, () => journey.value.state],
+  ([isActive, state]) => {
+    if (isActive || state === 'running') {
+      sawActiveRunForWorkspace = true
+      return
+    }
+    if (state !== 'awaiting_manual_macros') {
+      macroAutoLaunchNotice.value = null
+      return
+    }
+    const path = workspacePath.value
+    const sessionId = workspaceSession.value.sessionId
+    if (!sawActiveRunForWorkspace || !path) return
+    const key = `${path}:${sessionId}:${latest.value?.operationId ?? revision.value ?? 0}`
+    if (autoOpenedMacroKeys.has(key)) return
+    autoOpenedMacroKeys.add(key)
+    sawActiveRunForWorkspace = false
+    void (async () => {
+      const macroCount = await detectPreFloorplanMacroCount()
+      if (
+        workspacePath.value !== path ||
+        workspaceSession.value.sessionId !== sessionId ||
+        journey.value.state !== 'awaiting_manual_macros'
+      )
+        return
+      if (macroCount === 0) {
+        macroAutoLaunchNotice.value = label(
+          'No hard macros detected in this design — you can resume the flow directly.',
+          '当前设计未检测到硬宏单元，可直接继续运行流程。',
+        )
+        return
+      }
+      const opened = await openMacroPlacementEditor({ silent: true })
+      if (workspacePath.value !== path || workspaceSession.value.sessionId !== sessionId)
+        return
+      macroAutoLaunchNotice.value = opened
+        ? label(
+            'Chip Viewer opened in macro edit mode. Arrange macros and click Save & Resume Flow.',
+            '已自动打开 Chip Viewer 宏单元编辑模式。摆放完成后点击「Save & Resume Flow」即可继续流程。',
+          )
+        : label(
+            'Could not auto-open Chip Viewer. Use the button below to launch or resume manually.',
+            '未能自动打开 Chip Viewer，请点击下方按钮手动打开或继续运行。',
+          )
+    })()
+  },
+  { immediate: true },
 )
 const studio = useWorkbenchStudioMeta({
   path: workspacePath,
@@ -715,16 +764,6 @@ const baselineWorkspacePath = computed(
 const projectRoot = computed(
   () => projectContext.value?.projectRoot ?? manifest.value?.root_path,
 )
-const resolvedBaselineWorkspacePath = computed(() => {
-  const path = baselineWorkspacePath.value?.trim()
-  if (!path || isAbsoluteLocalPath(path)) return path
-  if (!projectRoot.value) return undefined
-  try {
-    return resolveContainedLocalPath(projectRoot.value, path)
-  } catch {
-    return undefined
-  }
-})
 const {
   siblings,
   switching,
@@ -875,6 +914,7 @@ const resumable = computed(() => {
 })
 const headerStatus = computed(() => {
   if (journey.value.state === 'running') return 'running'
+  if (journey.value.state === 'awaiting_manual_macros') return undefined
   if (stopped.value) return 'stopped'
   if (journey.value.state === 'failed') return 'failed'
   if (freshness.value?.status === 'stale' || freshness.value?.status === 'mixed')
@@ -975,7 +1015,9 @@ function openRunLog(run: EccRuntimeOperation) {
 }
 function analysisForStep(id: string): AnalysisTab {
   const step = stepToken(id)
-  if (['lvs', 'drc', 'antennacheck', 'postroutelec'].includes(step)) return 'drc'
+  if (step === 'lvs') return 'lvs'
+  if (['antennacheck', 'antennarepair'].includes(step)) return 'antenna'
+  if (['drc', 'postroutelec'].includes(step)) return 'drc'
   if (['poweranalysis', 'rcx', 'emir'].includes(step)) return 'power'
   if (['sta', 'cts', 'diffsizing', 'timingoptimization'].includes(step)) return 'timing'
   return 'trends'
@@ -995,16 +1037,73 @@ function applyTiming() {
 function viewerError() {
   report(t('chipViewerLayoutUnavailable'))
 }
+function openMacroPlacementEditor(options?: { silent?: boolean }) {
+  const step =
+    macroLayout.value?.step ??
+    steps.value.find(({ id }) => stepToken(id) === 'prefloorplan')?.id ??
+    StepEnum.PRE_FLOORPLAN
+  return openLayoutStep(step, 'edit', options)
+}
+function compareSelectedLayout(baselineStep: string) {
+  const thumbnail = selectedNode.value?.thumbnail
+  if (isUsableLayoutThumbnail(thumbnail)) void compare(thumbnail, baselineStep)
+}
 function openSelectedLayout() {
   const step = selectedNode.value
   if (isUsableLayoutThumbnail(step?.thumbnail)) void openLayout(step.thumbnail)
   else if (isUsableLayoutThumbnail(step?.macroPlacementSource))
-    requestLayout(step.macroPlacementSource)
+    void openLayout(
+      step.macroPlacementSource,
+      journey.value.awaitingMacros ? 'edit' : 'view',
+    )
 }
 function requestLayout(thumbnail: HomeLayoutThumbnail) {
-  if (journey.value.awaitingMacros && thumbnail.step === macroLayout.value?.step)
-    navigate('layout')
+  if (
+    journey.value.awaitingMacros &&
+    stepToken(thumbnail.step) === stepToken(macroLayout.value?.step ?? 'prefloorplan')
+  )
+    void openLayout(thumbnail, 'edit')
   else void openLayout(thumbnail)
+}
+function waitForChipViewerEditRelease(timeoutMs = 5000): Promise<boolean> {
+  if (!hasChipViewerEdits(viewer)) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    let stop: (() => void) | undefined
+    const timer = setTimeout(() => {
+      stop?.()
+      resolve(!hasChipViewerEdits(viewer))
+    }, timeoutMs)
+    stop = watch(
+      () => hasChipViewerEdits(viewer),
+      (editing) => {
+        if (editing) return
+        clearTimeout(timer)
+        stop?.()
+        resolve(true)
+      },
+    )
+  })
+}
+async function handleViewerResumeFlow() {
+  const targetPath = workspacePath.value
+  const targetSessionId = workspaceSession.value.sessionId
+  if (!targetPath) return
+  const released = await waitForChipViewerEditRelease()
+  if (
+    workspacePath.value !== targetPath ||
+    workspaceSession.value.sessionId !== targetSessionId
+  )
+    return
+  recordParameterSave(['macro.placements'], 'manual')
+  await Promise.allSettled([session.refresh(), readPreflight(), refresh()])
+  if (
+    !released ||
+    busy.value ||
+    workspacePath.value !== targetPath ||
+    workspaceSession.value.sessionId !== targetSessionId
+  )
+    return
+  void executeCli(['--resume'])
 }
 async function check(mode: 'run' | 'restart' | 'inspect') {
   if ((busy.value && mode !== 'inspect') || actionPending.value) return
@@ -1090,7 +1189,7 @@ function fixIssue(issue: PreRunIssue) {
 }
 function fix(hint: FailureAction) {
   if (hint === 'resume') action('resume')
-  else if (hint === 'open_macros') navigate('layout')
+  else if (hint === 'open_macros') void openMacroPlacementEditor()
   else if (hint === 'open_logs')
     navigate('logs', undefined, diagnosis.value?.step ?? undefined)
   else {
@@ -1290,10 +1389,6 @@ function recordParameterSave(
     restore: label('Applied snapshot', '已应用快照'),
   }
   void studio.recordIteration(sets, source, title[source])
-}
-function onSavedMacros() {
-  recordParameterSave(['macro.placements'], 'manual')
-  action('refresh')
 }
 function applySnapshot(snapshot: WorkspaceIterationSnapshot) {
   if (busy.value || experimentPending.value) return

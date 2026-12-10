@@ -158,7 +158,8 @@ impl Outbound {
             ViewerEvent::EditCommand { .. }
             | ViewerEvent::EditControl { .. }
             | ViewerEvent::Hello { .. }
-            | ViewerEvent::CommandAck { .. } => {
+            | ViewerEvent::CommandAck { .. }
+            | ViewerEvent::ResumeFlow { .. } => {
                 if state.control.len() == CONTROL_CAPACITY {
                     log::warn!("Studio IPC control queue is full; closing the connection");
                     state.abort();

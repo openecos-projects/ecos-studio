@@ -17,6 +17,7 @@ function callbacks() {
     onEdit: vi.fn(),
     onStateChanged: vi.fn(),
     onSelectionChanged: vi.fn(),
+    onResumeFlow: vi.fn(),
     onClosing: vi.fn(),
     onDisconnect: vi.fn(),
   }
@@ -96,6 +97,12 @@ describe('Chip Viewer IPC framing and authentication', () => {
     const rejected = once(unsolicited, 'end')
     unsolicited.resume()
     await rejected
+    socket.write(frame({ type: 'resume_flow', step: 'preFloorplan' }))
+    await vi.waitFor(() =>
+      expect(events.onResumeFlow).toHaveBeenCalledExactlyOnceWith({
+        step: 'preFloorplan',
+      }),
+    )
     socket.write(frame({ type: 'closing' }))
     await vi.waitFor(() => expect(events.onDisconnect).toHaveBeenCalledTimes(1))
     expect(events.onClosing).toHaveBeenCalledTimes(1)

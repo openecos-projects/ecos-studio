@@ -41,6 +41,10 @@ impl MacroReview {
             .is_some_and(|e| e.issues.contains(name))
     }
 
+    pub(super) fn issue_count(&self) -> usize {
+        self.evaluation.as_ref().map_or(0, |e| e.issues.len())
+    }
+
     fn poll_nets(&mut self, selection: &BTreeSet<String>) -> bool {
         let mut nets_updated = false;
         if let Some((requested, rx)) = &self.pending_nets {

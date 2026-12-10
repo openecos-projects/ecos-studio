@@ -3,6 +3,7 @@ import type {
   ChipViewerFocusTargetRequest,
   ChipViewerNotifyUpdatingRequest,
   ChipViewerReloadSnapshotRequest,
+  ChipViewerResumeFlowEvent,
   ChipViewerSelectionEvent,
   ChipViewerStateEvent,
   ChipViewerTheme,
@@ -473,6 +474,7 @@ export interface DesktopApi {
     compareLayout(request: ChipViewerCompareLayoutRequest): Promise<void>
     onStateChanged(listener: (event: ChipViewerStateEvent) => void): () => void
     onSelectionChanged(listener: (event: ChipViewerSelectionEvent) => void): () => void
+    onResumeFlow?(listener: (event: ChipViewerResumeFlowEvent) => void): () => void
   }
   workspaceResources: {
     getIndex(): Promise<WorkspaceResourceIndex>

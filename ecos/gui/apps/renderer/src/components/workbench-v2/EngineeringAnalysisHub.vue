@@ -4,7 +4,11 @@ import { useI18n } from '@/i18n'
 import { localizedStatus } from '@/i18n/statusLabel'
 import { layoutSelectionKey } from '../layoutProbe'
 import { provide, computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { ChecklistFinding, EccQorSnapshotExtension } from '@ecos-studio/shared'
+import type {
+  ChecklistFinding,
+  EccQorSnapshotExtension,
+  WorkspaceFlowInsightsSummary,
+} from '@ecos-studio/shared'
 import type { BackendWorkspaceQorComparison } from '@/composables/useBackendWorkspaceQor'
 import { useFlowInsights } from '@/composables/useFlowInsights'
 import { usePowerSummary } from '@/composables/usePowerSummary'
@@ -35,6 +39,7 @@ import { exportCsv } from './workbenchExport'
 
 const { t } = useI18n()
 const props = defineProps<{
+  active?: boolean
   tab: AnalysisTab
   selection?: import('@ecos-studio/shared').ChipViewerSelectionEvent
   workspacePath?: string
@@ -42,6 +47,7 @@ const props = defineProps<{
   projectRoot?: string
   projectId?: string
   comparison: BackendWorkspaceQorComparison | null
+  insights?: WorkspaceFlowInsightsSummary
   findings: ChecklistFinding[]
   steps: JourneyStep[]
 }>()
@@ -53,6 +59,7 @@ const emit = defineEmits<{
   tab: [tab: AnalysisTab]
   recipe: []
   drc: [rule: string, layer: string]
+  congestion: [step: string, map: string, direction: string]
   'locate-clock': [name: string]
   viewerError: []
 }>()
@@ -70,13 +77,22 @@ const {
   stepResources,
   loading,
 } = useFlowInsights()
-const { summary: power, loading: powerLoading, error: powerError } = usePowerSummary()
-const { summary: lvs, loading: lvsLoading, error: lvsError } = useLvsSummary()
+const isHubActive = computed(() => props.active ?? true)
+const {
+  summary: power,
+  loading: powerLoading,
+  error: powerError,
+} = usePowerSummary(() => isHubActive.value && props.tab === 'power')
+const {
+  summary: lvs,
+  loading: lvsLoading,
+  error: lvsError,
+} = useLvsSummary(() => isHubActive.value && props.tab === 'lvs')
 const {
   summary: antenna,
   loading: antennaLoading,
   error: antennaError,
-} = useAntennaSummary()
+} = useAntennaSummary(() => isHubActive.value && props.tab === 'antenna')
 const worstPath = computed(() => {
   const paths = staCriticalPaths.value
   return (
@@ -100,6 +116,7 @@ const emirMetrics = useWorkbenchStepMetrics(() =>
     : undefined,
 )
 const metrics = computed(() => props.comparison?.metrics ?? [])
+const congestionRows = computed(() => props.insights?.congestion ?? [])
 const project = useBackendProjectComparisonSession()
 let ownsProjection = false
 watch(
@@ -244,6 +261,43 @@ function trendsCsv() {
           </tbody>
         </table>
       </div>
+      <div v-if="congestionRows.length" class="wb-table-wrap">
+        <table class="wb-table tabular-nums">
+          <caption>
+            {{
+              w('congestion')
+            }}
+          </caption>
+          <thead>
+            <tr>
+              <th>{{ w('stepCol') }}</th>
+              <th>{{ w('metric') }}</th>
+              <th>{{ label('Maximum', '最大值') }}</th>
+              <th>{{ w('total') }}</th>
+              <th>{{ w('locate') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="row in congestionRows"
+              :key="`${row.stepId}:${row.mapKind}:${row.direction}`"
+            >
+              <td>{{ row.stepId }}</td>
+              <td>{{ row.mapKind }} {{ row.direction }}</td>
+              <td>{{ row.max ?? '—' }}</td>
+              <td>{{ row.total ?? '—' }}</td>
+              <td>
+                <button
+                  class="wb-button"
+                  @click="emit('congestion', row.stepId, row.mapKind, row.direction)"
+                >
+                  {{ w('locate') }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
     <template v-else-if="tab === 'timing'">
       <div class="wb-row">
@@ -289,6 +343,8 @@ function trendsCsv() {
         :workspace-path="workspacePath"
         @chip-viewer-error="emit('viewerError')"
       />
+    </template>
+    <template v-else-if="tab === 'lvs'">
       <StepDetailsPanel
         title="LVS"
         kind="lvs"
@@ -299,6 +355,8 @@ function trendsCsv() {
         :loading="lvsLoading"
         :error="lvsError"
       />
+    </template>
+    <template v-else-if="tab === 'antenna'">
       <StepDetailsPanel
         kind="antenna"
         :workspace-path="workspacePath"

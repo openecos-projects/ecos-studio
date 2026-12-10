@@ -16,7 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'open-workspace': [project: Project]
   'open-logs': [project: Project]
-  'open-layout': [project: Project]
+  'open-analysis': [project: Project]
   'open-project': [projectRoot: string]
 }>()
 const { t, locale } = useI18n()
@@ -194,10 +194,10 @@ const kpis = computed(() => {
         class="dashboard-button"
         type="button"
         :disabled="busy"
-        @click="emit('open-layout', resume.project)"
+        @click="emit('open-analysis', resume.project)"
       >
-        <i class="ri-layout-grid-line" aria-hidden="true" />
-        {{ zh ? '版图' : 'Layout' }}
+        <i class="ri-bar-chart-grouped-line" aria-hidden="true" />
+        {{ zh ? '工程分析' : 'Analysis' }}
       </button>
       <button
         v-if="projectRoot"

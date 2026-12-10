@@ -166,7 +166,7 @@ it('indexes every workbench destination only for a backend workspace', () => {
       tab: 'analysis',
       analysis,
     })),
-    ...['params', 'layout', 'iterations', 'signoff'].map((tab) => ({
+    ...['params', 'iterations', 'signoff'].map((tab) => ({
       id: 'workbench',
       tab,
     })),

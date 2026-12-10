@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest'
-import { findCongestionBox, findDrcBox, findDrcDisplayRecord } from './layoutCrossProbe'
+import {
+  findCongestionBox,
+  findCongestionDisplayBox,
+  findDrcBox,
+  findDrcDisplayRecord,
+} from './layoutCrossProbe'
 
 it('locates the requested DRC rule and layer in the legacy distribution', () => {
   const box = { llx: 80, lly: 50, urx: 20, ury: 70 }
@@ -18,6 +23,38 @@ it('uses the saved coordinate mapping for the maximum finite congestion tile', (
     'pixel_row,pixel_col,grid_x,grid_y,lx,ly,ux,uy\n0,2,1,1,30,30,40,40\n1,1,0,0,10,10,20,20'
   expect(findCongestionBox(values, layout)).toEqual([10, 10, 20, 20])
   expect(findCongestionBox(values, 'x,y')).toBeUndefined()
+})
+
+it('locates the peak finite congestion tile directly from a binary ECOSDSP1 cell display', () => {
+  const encoder = new TextEncoder()
+  const metadata = encoder.encode(JSON.stringify({ kind: 'map', key: 'egr:union' }))
+  const start = 40 + metadata.length
+  const cells = [
+    { row: 0, col: 0, lx: 10, ly: 20, ux: 30, uy: 40, value: 1.5 },
+    { row: 0, col: 1, lx: 30, ly: 20, ux: 50, uy: 40, value: Number.NaN },
+    { row: 1, col: 0, lx: 100, ly: 200, ux: 120, uy: 220, value: 9.25 },
+  ]
+  const bytes = new Uint8Array(start + cells.length * 32)
+  bytes.set(encoder.encode('ECOSDSP1'))
+  bytes.set(metadata, 40)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(8, 1, true)
+  view.setUint32(12, 1, true)
+  view.setUint32(16, metadata.length, true)
+  view.setUint32(20, 32, true)
+  view.setBigUint64(24, BigInt(cells.length), true)
+  cells.forEach((cell, idx) => {
+    const offset = start + idx * 32
+    view.setUint32(offset, cell.row, true)
+    view.setUint32(offset + 4, cell.col, true)
+    view.setInt32(offset + 8, cell.lx, true)
+    view.setInt32(offset + 12, cell.ly, true)
+    view.setInt32(offset + 16, cell.ux, true)
+    view.setInt32(offset + 20, cell.uy, true)
+    view.setFloat64(offset + 24, cell.value, true)
+  })
+  expect(findCongestionDisplayBox(bytes)).toEqual([100, 200, 120, 220])
+  expect(findCongestionDisplayBox(bytes.subarray(0, bytes.length - 4))).toBeUndefined()
 })
 
 it('locates a packed DRC record by exact rule and layer', () => {

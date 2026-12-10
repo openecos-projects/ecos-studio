@@ -21,7 +21,11 @@ import {
   parseChecklistEvidence,
 } from '@/components/workspace-dashboard/checklistEvidenceFormat'
 import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDashboardData'
-import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layoutThumbnail'
+import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
+import {
+  isMacroPlacementLayoutStep,
+  isUsableLayoutThumbnail,
+} from '@/components/workspace-dashboard/layoutThumbnail'
 import {
   buildStepReportsTree,
   reportRelativePath,
@@ -40,6 +44,7 @@ const props = defineProps<{
   busy: boolean
   forkable: boolean
   log: FlowLogViewProps
+  compareSteps?: HomeLayoutThumbnail[]
 }>()
 const emit = defineEmits<{
   close: []
@@ -48,6 +53,8 @@ const emit = defineEmits<{
   fork: []
   params: []
   viewer: []
+  'edit-macros': []
+  compare: [baselineStep: string]
   logs: []
   analysis: []
 }>()
@@ -127,6 +134,20 @@ const layout = computed(
   () =>
     isUsableLayoutThumbnail(props.step.thumbnail) ||
     isUsableLayoutThumbnail(props.step.macroPlacementSource),
+)
+const compareBaseline = ref('')
+const compareOptions = computed(() => {
+  const current = props.step.thumbnail
+  if (!isUsableLayoutThumbnail(current)) return []
+  return (props.compareSteps ?? []).filter(
+    (item) => isUsableLayoutThumbnail(item) && item.step !== current.step,
+  )
+})
+const selectedBaselineStep = computed(
+  () =>
+    compareOptions.value.find((item) => item.step === compareBaseline.value)?.step ??
+    compareOptions.value[0]?.step ??
+    '',
 )
 watch(
   segment,
@@ -253,9 +274,38 @@ async function copy(value: string) {
       >
         {{ w(action) }}
       </button>
+      <button
+        v-if="layout && isMacroPlacementLayoutStep(step.id)"
+        type="button"
+        class="wb-button wb-primary"
+        :disabled="busy"
+        @click="emit('edit-macros')"
+      >
+        {{ w('editMacros') }}
+      </button>
       <button v-if="layout" type="button" class="wb-button" @click="emit('viewer')">
         {{ w('viewer') }}
       </button>
+      <template v-if="compareOptions.length">
+        <select
+          :value="selectedBaselineStep"
+          class="wb-input"
+          :aria-label="label('Layout baseline step', '版图基线步骤')"
+          @change="compareBaseline = ($event.target as HTMLSelectElement).value"
+        >
+          <option v-for="option in compareOptions" :key="option.id" :value="option.step">
+            {{ option.label }}
+          </option>
+        </select>
+        <button
+          type="button"
+          class="wb-button"
+          :disabled="!selectedBaselineStep"
+          @click="selectedBaselineStep && emit('compare', selectedBaselineStep)"
+        >
+          {{ w('compare') }}
+        </button>
+      </template>
       <button type="button" class="wb-button" @click="emit('params')">
         {{ w('configure') }}
       </button>

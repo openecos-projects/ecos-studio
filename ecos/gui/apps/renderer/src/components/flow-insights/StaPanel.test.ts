@@ -102,7 +102,7 @@ describe('StaPanel', () => {
       'value',
       corner,
     )
-    expect(wrapper.find('summary').text()).toContain('u0/Q → u1/D')
+    expect(wrapper.find('.timing-path-card').text()).toContain('u0/Q → u1/D')
     expect(wrapper.get('.timing-source-legend').text()).toContain(
       'Blue markers identify Worst-row sources',
     )

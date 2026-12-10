@@ -116,11 +116,11 @@ describe('DashboardResumeHero', () => {
       wrapper.findAll('button').find((item) => item.text() === label)!
     await button('Inspect Failure').trigger('click')
     await button('Logs').trigger('click')
-    await button('Layout').trigger('click')
+    await button('Analysis').trigger('click')
     await button('Project Hub').trigger('click')
     expect(wrapper.emitted('open-workspace')).toEqual([[failed]])
     expect(wrapper.emitted('open-logs')).toEqual([[failed]])
-    expect(wrapper.emitted('open-layout')).toEqual([[failed]])
+    expect(wrapper.emitted('open-analysis')).toEqual([[failed]])
     expect(wrapper.emitted('open-project')).toEqual([['/projects/chip']])
   })
 

@@ -91,6 +91,7 @@ interface DirectoryReplacementJournalRecord {
 
 const UTF8_MAX_BYTES_PER_CODE_UNIT = 4
 const MAX_MACRO_LOCATION_BYTES = 4 * 1024 * 1024
+const MAX_PROJECT_TEXT_FILE_BYTES = 16 * 1024 * 1024
 const MACRO_LOCATION_TARGET = 'config/macro_location.tcl'
 const WORKSPACE_RUNTIME_MUTATION_BLOCKED_MESSAGE =
   'Cannot save workspace configuration while the workspace flow is running. Wait for it to finish before editing parameters or step config.'
@@ -412,6 +413,12 @@ export class WorkspaceService {
 
   async readProjectTextFile(path: string): Promise<string> {
     const canonicalPath = await this.projectScopeProvider.requestProjectPathAccess(path)
+    const fileStats = await stat(canonicalPath)
+    if (fileStats.size > MAX_PROJECT_TEXT_FILE_BYTES) {
+      throw new Error(
+        `Project text file exceeds ${MAX_PROJECT_TEXT_FILE_BYTES} bytes (${fileStats.size} bytes): ${basename(canonicalPath)}`,
+      )
+    }
     return await readFile(canonicalPath, 'utf8')
   }
 

@@ -6,6 +6,71 @@ pub(in crate::app) struct MacroBrowser {
     query: String,
     filter: Filter,
     geometry: Option<GeometryDraft>,
+    tcl_copied_at: Option<Instant>,
+}
+
+/// One macro row reflected in the live `macro_location.tcl` preview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MacroTclEntry {
+    pub(crate) name: String,
+    pub(crate) target: MacroTarget,
+    pub(crate) bbox: Rect32,
+    pub(crate) orient: MacroOrientation,
+    pub(crate) unplaced: bool,
+    pub(crate) overlap: bool,
+    pub(crate) modified: bool,
+}
+
+/// Formats a DBU coordinate in microns cleanly (up to 6 decimals, no trailing
+/// zeros), matching ECC `render_macro_location_tcl` and `saveMacroTCL`.
+pub(crate) fn format_tcl_micron(dbu: i32, dbu_per_micron: u32) -> String {
+    let scale = f64::from(dbu_per_micron.max(1));
+    let mut formatted = format!("{:.6}", f64::from(dbu) / scale);
+    if formatted.contains('.') {
+        while formatted.ends_with('0') {
+            formatted.pop();
+        }
+        if formatted.ends_with('.') {
+            formatted.pop();
+        }
+    }
+    if formatted == "-0" {
+        "0".to_string()
+    } else {
+        formatted
+    }
+}
+
+impl MacroTclEntry {
+    pub(crate) fn place_command(&self, dbu_per_micron: u32) -> String {
+        format!(
+            "placeInstance {} {} {} {}",
+            self.name,
+            format_tcl_micron(self.bbox.lx, dbu_per_micron),
+            format_tcl_micron(self.bbox.ly, dbu_per_micron),
+            self.orient.as_str()
+        )
+    }
+
+    pub(crate) fn status_command(&self) -> String {
+        format!(
+            "setInstancePlacementStatus -status fixed -name {}",
+            self.name
+        )
+    }
+}
+
+/// Renders the exact `macro_location.tcl` text for all currently placed macros.
+pub(crate) fn render_macro_location_tcl(entries: &[MacroTclEntry], dbu_per_micron: u32) -> String {
+    let mut lines = vec![
+        "# Auto-generated macro location file".to_string(),
+        String::new(),
+    ];
+    for entry in entries.iter().filter(|entry| !entry.unplaced) {
+        lines.push(entry.place_command(dbu_per_micron));
+        lines.push(entry.status_command());
+    }
+    lines.join("\n") + "\n"
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -388,6 +453,348 @@ impl LoadedViewer {
             _ => {}
         }
     }
+
+    pub(super) fn live_macro_tcl_entries(&self) -> Vec<MacroTclEntry> {
+        let Some(staging) = &self.macro_staging else {
+            return Vec::new();
+        };
+        let mut by_name: BTreeMap<String, MacroTclEntry> = BTreeMap::new();
+        let insert_placed =
+            |map: &mut BTreeMap<String, MacroTclEntry>, name: &str, bbox: Rect32| {
+                if map.contains_key(name) {
+                    return;
+                }
+                let orient = staging.orient_of(name);
+                let unplaced = staging.status_of(name) == PlacementStatus::Unplaced;
+                let overlap = self.macro_review.issue(name);
+                let modified = staging.is_macro_modified(&self.db, name, bbox, orient);
+                map.insert(
+                    name.to_owned(),
+                    MacroTclEntry {
+                        name: name.to_owned(),
+                        target: MacroTarget::Placed(name.to_owned()),
+                        bbox,
+                        orient,
+                        unplaced,
+                        overlap,
+                        modified,
+                    },
+                );
+            };
+        for (name, id) in &self.macro_review.placed_shape_ids {
+            if let Some(bbox) = staging
+                .placed_edits
+                .get(name)
+                .map(|e| e.rect)
+                .or_else(|| self.db.find_shape(*id).map(|s| s.bbox))
+            {
+                insert_placed(&mut by_name, name, bbox);
+            }
+        }
+        for (name, id) in staging.placed_shape_ids.borrow().iter() {
+            if let Some(bbox) = staging
+                .placed_edits
+                .get(name)
+                .map(|e| e.rect)
+                .or_else(|| self.db.find_shape(*id).map(|s| s.bbox))
+            {
+                insert_placed(&mut by_name, name, bbox);
+            }
+        }
+        for (name, edit) in &staging.placed_edits {
+            insert_placed(&mut by_name, name, edit.rect);
+        }
+        for entry in &staging.staged {
+            let unplaced = staging.status_of(&entry.name) == PlacementStatus::Unplaced
+                || staging
+                    .core_rect
+                    .is_none_or(|core| !rect_fits_inside(entry.rect, core));
+            let overlap = self.macro_review.issue(&entry.name);
+            let modified =
+                staging.is_macro_modified(&self.db, &entry.name, entry.rect, entry.orient);
+            by_name.insert(
+                entry.name.clone(),
+                MacroTclEntry {
+                    name: entry.name.clone(),
+                    target: MacroTarget::Staged(entry.name.clone()),
+                    bbox: entry.rect,
+                    orient: entry.orient,
+                    unplaced,
+                    overlap,
+                    modified,
+                },
+            );
+        }
+        // Reflect active interactive drag/preview poses in real time.
+        let mut apply_preview = |name: &str, rect: Rect32, orient: MacroOrientation| {
+            if let Some(entry) = by_name.get_mut(name) {
+                entry.bbox = rect;
+                entry.orient = orient;
+                entry.unplaced = staging
+                    .core_rect
+                    .is_none_or(|core| !rect_fits_inside(rect, core));
+                entry.modified = staging.is_macro_modified(&self.db, name, rect, orient);
+            }
+        };
+        match self.macro_interaction.as_ref() {
+            Some(MacroCanvasInteraction::GroupDrag(drag)) => {
+                for item in drag.preview() {
+                    apply_preview(&item.name, item.rect, item.orient);
+                }
+            }
+            Some(MacroCanvasInteraction::Marquee(_)) | None => {
+                if let Some((draft, name, orient)) = self
+                    .draft
+                    .as_ref()
+                    .and_then(|draft| Some((draft, draft.instance_name.as_ref()?, draft.orient?)))
+                {
+                    apply_preview(name, draft.requested_bbox, orient);
+                }
+            }
+        }
+        by_name.into_values().collect()
+    }
+
+    pub(super) fn macro_guidance_banner(&mut self, ui: &mut egui::Ui) {
+        let entries = self.live_macro_tcl_entries();
+        let total = entries.len();
+        let unplaced = entries.iter().filter(|e| e.unplaced).count();
+        let placed = total.saturating_sub(unplaced);
+        let overlaps = self.macro_review.issue_count();
+        let save_blocker = macro_save_blocker(self.macro_staging.as_ref());
+        let action_pending = self.pending_session_action.is_some();
+        let can_manage_session =
+            self.pending_edit.is_none() && self.draft.is_none() && !action_pending;
+        let ready = unplaced == 0 && overlaps == 0 && save_blocker.is_none();
+
+        let accent = if unplaced > 0 {
+            ecos_warning()
+        } else if overlaps > 0 {
+            egui::Color32::LIGHT_RED
+        } else {
+            ecos_accent()
+        };
+
+        egui::Frame::new()
+            .fill(accent.gamma_multiply(0.10))
+            .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.55)))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong("Manual Macro Placement");
+                    if self.session_dirty {
+                        ui.colored_label(ecos_warning(), "Unsaved");
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.small(format!("Placed {placed}/{total}"));
+                    if unplaced > 0 {
+                        ui.colored_label(egui::Color32::GOLD, format!("{unplaced} unplaced"));
+                    }
+                    if overlaps > 0 {
+                        ui.colored_label(egui::Color32::LIGHT_RED, format!("{overlaps} overlaps"));
+                    }
+                });
+                let hint = if total == 0 {
+                    "No hard macros detected in this snapshot."
+                } else if unplaced > 0 {
+                    "Drag unplaced macros into the core area or set coordinates, then Save & Resume Flow."
+                } else if overlaps > 0 {
+                    "Resolve overlapping macros or keepout halos before resuming."
+                } else if self.session_dirty {
+                    "All macros placed. Save & Resume Flow writes macro_location.tcl and continues."
+                } else {
+                    "All macros placed and saved. Resume Flow when ready."
+                };
+                ui.add(
+                    egui::Label::new(egui::RichText::new(hint).small().color(ecos_text_secondary()))
+                        .wrap(),
+                );
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let can_save = can_manage_session
+                        && self.session_dirty
+                        && save_blocker.is_none()
+                        && self.edit_bridge_available();
+                    if ui
+                        .add_enabled(can_save, egui::Button::new("Save").small())
+                        .on_hover_text("Write macro_location.tcl and keep editing")
+                        .on_disabled_hover_text(
+                            save_blocker
+                                .as_deref()
+                                .unwrap_or("No unsaved layout edits"),
+                        )
+                        .clicked()
+                    {
+                        self.request_session_action(SessionActionKind::Save, false);
+                    }
+                    let can_resume = can_manage_session
+                        && save_blocker.is_none()
+                        && (!self.session_dirty || self.edit_bridge_available());
+                    let resume_label = if self.session_dirty {
+                        "Save & Resume Flow"
+                    } else {
+                        "Resume Flow"
+                    };
+                    if ui
+                        .add_enabled(
+                            can_resume,
+                            egui::Button::new(
+                                egui::RichText::new(resume_label)
+                                    .small()
+                                    .strong()
+                                    .color(if can_resume && ready {
+                                        ecos_accent()
+                                    } else {
+                                        ecos_text_primary()
+                                    }),
+                            )
+                            .small(),
+                        )
+                        .on_hover_text(
+                            "Save macro_location.tcl and immediately resume ECOS Studio flow",
+                        )
+                        .on_disabled_hover_text(
+                            save_blocker
+                                .as_deref()
+                                .unwrap_or("Wait for the current edit to finish"),
+                        )
+                        .clicked()
+                    {
+                        self.request_save_and_resume_flow();
+                    }
+                });
+            });
+        ui.add_space(4.0);
+    }
+
+    pub(super) fn show_macro_tcl_preview(&mut self, ui: &mut egui::Ui) {
+        let entries = self.live_macro_tcl_entries();
+        let dbu = self
+            .db
+            .snapshot()
+            .manifest()
+            .dbu_per_micron
+            .unwrap_or(1)
+            .max(1);
+        let placed_count = entries.iter().filter(|e| !e.unplaced).count();
+        let modified_count = entries.iter().filter(|e| e.modified && !e.unplaced).count();
+        let tcl_text = render_macro_location_tcl(&entries, dbu);
+        let copied_recently = self
+            .macro_browser
+            .tcl_copied_at
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(1500));
+
+        ui.horizontal_wrapped(|ui| {
+            ui.small(format!("{placed_count}/{} placed", entries.len()));
+            if modified_count > 0 {
+                ui.colored_label(
+                    ecos_accent(),
+                    egui::RichText::new(format!("{modified_count} modified")).small(),
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if copied_recently {
+                    "Copied"
+                } else {
+                    "Copy Tcl"
+                };
+                if ui
+                    .small_button(label)
+                    .on_hover_text("Copy live macro_location.tcl commands to clipboard")
+                    .clicked()
+                {
+                    ui.ctx().copy_text(tcl_text.clone());
+                    self.macro_browser.tcl_copied_at = Some(Instant::now());
+                }
+            });
+        });
+
+        let mut clicked_target: Option<MacroTarget> = None;
+        egui::Frame::new()
+            .fill(ui.visuals().extreme_bg_color)
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(6, 4))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("macro_tcl_live_preview")
+                    .max_height(175.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("# Auto-generated macro location file")
+                                .monospace()
+                                .small()
+                                .color(ecos_text_secondary()),
+                        );
+                        if entries.is_empty() {
+                            ui.label(
+                                egui::RichText::new("# (no hard macros)")
+                                    .monospace()
+                                    .small()
+                                    .color(ecos_text_secondary()),
+                            );
+                            return;
+                        }
+                        let selected_set = self.macro_staging.as_ref().map(|s| &s.selection);
+                        for entry in &entries {
+                            let is_selected =
+                                selected_set.is_some_and(|sel| sel.contains(&entry.target));
+                            let place_line = if entry.unplaced {
+                                format!("# unplaced: {} (outside core)", entry.name)
+                            } else {
+                                entry.place_command(dbu)
+                            };
+                            let color = if entry.unplaced {
+                                egui::Color32::GOLD.gamma_multiply(0.8)
+                            } else if entry.overlap {
+                                egui::Color32::LIGHT_RED
+                            } else if entry.modified {
+                                ecos_accent()
+                            } else {
+                                ecos_text_primary()
+                            };
+                            let resp = ui
+                                .selectable_label(
+                                    is_selected,
+                                    egui::RichText::new(&place_line)
+                                        .monospace()
+                                        .small()
+                                        .color(color),
+                                )
+                                .on_hover_text(format!("Click to select & zoom to {}", entry.name));
+                            if resp.clicked() {
+                                clicked_target = Some(entry.target.clone());
+                            }
+                            if !entry.unplaced {
+                                ui.label(
+                                    egui::RichText::new(entry.status_command())
+                                        .monospace()
+                                        .small()
+                                        .color(ecos_text_secondary()),
+                                );
+                            }
+                        }
+                    });
+            });
+
+        if let Some(target) = clicked_target {
+            if let Some(staging) = self.macro_staging.as_mut() {
+                apply_selection(&mut staging.selection, vec![target], SelectionMode::Replace);
+            }
+            self.sync_primary_macro_selection(None);
+            if let Some(bbox) = self.selected_macro_bounds() {
+                self.pending_focus = Some(PendingFocus {
+                    bbox,
+                    select_shape_id: self.selected,
+                    transition: FocusTransition::Animated,
+                });
+                ui.ctx().request_repaint();
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -607,6 +1014,86 @@ mod tests {
                 orient
             );
         }
+        drop(viewer);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn format_tcl_micron_strips_trailing_zeros_and_handles_negatives() {
+        assert_eq!(format_tcl_micron(0, 1000), "0");
+        assert_eq!(format_tcl_micron(10_000, 1000), "10");
+        assert_eq!(format_tcl_micron(12_500, 1000), "12.5");
+        assert_eq!(format_tcl_micron(12_345, 1000), "12.345");
+        assert_eq!(format_tcl_micron(-500, 1000), "-0.5");
+        assert_eq!(format_tcl_micron(1, 2000), "0.0005");
+    }
+
+    #[test]
+    fn live_macro_tcl_preview_reflects_staged_placed_and_drag_edits() {
+        let (dir, mut viewer) = super::super::render_tests::stacked_rect_viewer();
+        let manifest = dir.join("staged_tcl.json");
+        fs::write(
+            &manifest,
+            r#"{"schema":1,"dieArea":{"lx":0,"ly":0,"hx":500,"hy":500},"macros":[{"name":"u_ram0","widthDbu":40,"heightDbu":20},{"name":"u_ram1","widthDbu":40,"heightDbu":20}]}"#,
+        )
+        .unwrap();
+        viewer.edit_enabled = true;
+        let mut staging = MacroStagingState::load(&manifest, &viewer.db).unwrap();
+        staging.core_rect = Some(Rect32 {
+            lx: 0,
+            ly: 0,
+            hx: 500,
+            hy: 500,
+        });
+        staging.remember_saved();
+        // Move u_ram0 inside core; keep u_ram1 unplaced outside core.
+        staging.staged[0].rect = Rect32 {
+            lx: 100,
+            ly: 200,
+            hx: 140,
+            hy: 220,
+        };
+        staging.staged[0].orient = MacroOrientation::My;
+        staging.set_status("u_ram0", PlacementStatus::Fixed);
+        viewer.macro_staging = Some(staging);
+
+        let entries = viewer.live_macro_tcl_entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "u_ram0");
+        assert!(!entries[0].unplaced);
+        assert!(entries[0].modified);
+        assert_eq!(entries[1].name, "u_ram1");
+        assert!(entries[1].unplaced);
+
+        let tcl = render_macro_location_tcl(&entries, 100);
+        assert_eq!(
+            tcl,
+            "# Auto-generated macro location file\n\nplaceInstance u_ram0 1 2 MY\nsetInstancePlacementStatus -status fixed -name u_ram0\n"
+        );
+
+        // Simulate interactive drag preview for u_ram1 into core at (250, 150) R90.
+        viewer.draft = Some(EditDraft {
+            command_id: 1,
+            shape_id: 0,
+            expected_version: 0,
+            instance_name: Some("u_ram1".into()),
+            original_bbox: entries[1].bbox,
+            requested_bbox: Rect32 {
+                lx: 250,
+                ly: 150,
+                hx: 270,
+                hy: 190,
+            },
+            orient: Some(MacroOrientation::R90),
+            placement_status: Some("fixed".into()),
+        });
+        let live_entries = viewer.live_macro_tcl_entries();
+        assert!(!live_entries[1].unplaced);
+        assert!(live_entries[1].modified);
+        let live_tcl = render_macro_location_tcl(&live_entries, 100);
+        assert!(live_tcl.contains("placeInstance u_ram1 2.5 1.5 R90"));
+        assert!(live_tcl.contains("setInstancePlacementStatus -status fixed -name u_ram1"));
+
         drop(viewer);
         fs::remove_dir_all(dir).unwrap();
     }

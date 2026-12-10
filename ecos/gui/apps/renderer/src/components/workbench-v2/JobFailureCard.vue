@@ -52,7 +52,7 @@ async function copy() {
           w(
             (
               {
-                open_macros: 'layout',
+                open_macros: 'editMacros',
                 open_params: 'params',
                 open_logs: 'logs',
                 open_config: 'sources',

@@ -23,6 +23,9 @@ pub(super) struct LvsAnalysis {
     connectivity: Vec<LvsConnectivityAnomaly>,
     entities: Vec<LvsEntityAnomaly>,
     groups: Vec<LvsFaultGroup>,
+    distinct_types: Vec<String>,
+    cached_filter_key: Option<(String, Option<String>, usize)>,
+    cached_filtered_indices: Vec<usize>,
     load_error: Option<String>,
 }
 
@@ -81,17 +84,29 @@ impl LvsAnalysis {
                 .and_then(|text| parse_lvs_json_text(&text))
         };
         match parsed {
-            Ok(parsed) => Some(Self {
-                filter: String::new(),
-                type_filter: None,
-                data_path,
-                run_state: parsed.run_state,
-                summary_counts: parsed.summary_counts,
-                connectivity: parsed.connectivity,
-                entities: parsed.entities,
-                groups: parsed.groups,
-                load_error: None,
-            }),
+            Ok(parsed) => {
+                let distinct_types = parsed
+                    .groups
+                    .iter()
+                    .map(|g| g.violation_type.clone())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                Some(Self {
+                    filter: String::new(),
+                    type_filter: None,
+                    data_path,
+                    run_state: parsed.run_state,
+                    summary_counts: parsed.summary_counts,
+                    connectivity: parsed.connectivity,
+                    entities: parsed.entities,
+                    groups: parsed.groups,
+                    distinct_types,
+                    cached_filter_key: None,
+                    cached_filtered_indices: Vec::new(),
+                    load_error: None,
+                })
+            }
             Err(error) => Some(Self::failed(data_path, error)),
         }
     }
@@ -106,6 +121,9 @@ impl LvsAnalysis {
             connectivity: Vec::new(),
             entities: Vec::new(),
             groups: Vec::new(),
+            distinct_types: Vec::new(),
+            cached_filter_key: None,
+            cached_filtered_indices: Vec::new(),
             load_error: Some(load_error),
         }
     }
@@ -162,20 +180,32 @@ impl LvsAnalysis {
         bbox
     }
 
-    fn filtered_groups(&self) -> Vec<usize> {
-        let query = self.filter.trim().to_lowercase();
-        self.groups
-            .iter()
-            .enumerate()
-            .filter(|(_, g)| {
-                self.type_filter
-                    .as_ref()
-                    .is_none_or(|kind| kind == &g.violation_type)
-                    && (g.violation_type.to_lowercase().contains(&query)
-                        || g.net.to_lowercase().contains(&query))
-            })
-            .map(|(i, _)| i)
-            .collect()
+    fn ensure_filtered_groups(&mut self) -> &[usize] {
+        let key = (
+            self.filter.clone(),
+            self.type_filter.clone(),
+            self.groups.len(),
+        );
+        if self.cached_filter_key.as_ref() != Some(&key) {
+            let query = self.filter.trim().to_lowercase();
+            self.cached_filtered_indices.clear();
+            self.cached_filtered_indices.extend(
+                self.groups
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, g)| {
+                        self.type_filter
+                            .as_ref()
+                            .is_none_or(|kind| kind == &g.violation_type)
+                            && (query.is_empty()
+                                || g.violation_type.to_lowercase().contains(&query)
+                                || g.net.to_lowercase().contains(&query))
+                    })
+                    .map(|(i, _)| i),
+            );
+            self.cached_filter_key = Some(key);
+        }
+        &self.cached_filtered_indices
     }
 
     fn sidebar(
@@ -248,19 +278,15 @@ impl LvsAnalysis {
             super::filter_input(ui, &mut self.filter, "Filter type or net");
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.type_filter, None, "All");
-                for kind in self
-                    .groups
-                    .iter()
-                    .map(|g| &g.violation_type)
-                    .collect::<BTreeSet<_>>()
-                {
+                for kind in &self.distinct_types {
                     ui.selectable_value(&mut self.type_filter, Some(kind.clone()), kind);
                 }
             });
         }
-        let indices = self.filtered_groups();
+        self.ensure_filtered_groups();
         ui.horizontal(|ui| {
             if !self.groups.is_empty() {
+                let indices = &self.cached_filtered_indices;
                 if let Some(step) = super::viewer::Step::buttons(ui, !indices.is_empty()) {
                     let cursor = indices.iter().position(|i| Some(*i) == selected_group);
                     if let Some(i) = step.index(cursor, indices.len()) {
@@ -269,32 +295,32 @@ impl LvsAnalysis {
                 }
             }
         });
-        egui::ScrollArea::vertical()
-            .id_salt("chip_viewer_lvs_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if !self.connectivity.is_empty() {
-                    ui.add_space(8.0);
-                    section_heading(ui, "CONNECTIVITY");
-                    for anomaly in &self.connectivity {
-                        lvs_connectivity_card(ui, anomaly);
-                        ui.add_space(6.0);
-                    }
-                }
-
-                if !self.entities.is_empty() {
-                    ui.add_space(8.0);
-                    section_heading(ui, "ENTITY DIFFERENCES");
-                    for anomaly in &self.entities {
-                        lvs_entity_card(ui, anomaly);
-                        ui.add_space(6.0);
-                    }
-                }
-
-                if !self.groups.is_empty() {
-                    ui.add_space(8.0);
-                    section_heading(ui, "FAULT GROUPS");
-                    for group_index in indices {
+        if !self.connectivity.is_empty() {
+            ui.add_space(6.0);
+            section_heading(ui, "CONNECTIVITY");
+            for anomaly in &self.connectivity {
+                lvs_connectivity_card(ui, anomaly);
+                ui.add_space(4.0);
+            }
+        }
+        if !self.entities.is_empty() {
+            ui.add_space(6.0);
+            section_heading(ui, "ENTITY DIFFERENCES");
+            for anomaly in &self.entities {
+                lvs_entity_card(ui, anomaly);
+                ui.add_space(4.0);
+            }
+        }
+        if !self.groups.is_empty() {
+            ui.add_space(6.0);
+            section_heading(ui, "FAULT GROUPS");
+            let row_height = 114.0;
+            let count = self.cached_filtered_indices.len();
+            egui::ScrollArea::vertical()
+                .id_salt("chip_viewer_lvs_scroll")
+                .auto_shrink([false, false])
+                .show_rows(ui, row_height, count, |ui, range| {
+                    for &group_index in &self.cached_filtered_indices[range] {
                         let group = &self.groups[group_index];
                         if let Some(request) = lvs_fault_group_card(
                             ui,
@@ -306,8 +332,8 @@ impl LvsAnalysis {
                         }
                         ui.add_space(6.0);
                     }
-                }
-            });
+                });
+        }
         action
     }
 }
@@ -888,15 +914,18 @@ mod tests {
             connectivity: parsed.connectivity,
             entities: parsed.entities,
             groups: parsed.groups,
+            distinct_types: Vec::new(),
+            cached_filter_key: None,
+            cached_filtered_indices: Vec::new(),
             load_error: None,
         };
 
         analysis.filter = "vDd".into();
-        assert_eq!(analysis.filtered_groups(), [0]);
+        assert_eq!(analysis.ensure_filtered_groups(), [0]);
         analysis.type_filter = Some("PowerOpenVSS".into());
-        assert!(analysis.filtered_groups().is_empty());
+        assert!(analysis.ensure_filtered_groups().is_empty());
         analysis.filter.clear();
-        let filtered = analysis.filtered_groups();
+        let filtered = analysis.ensure_filtered_groups().to_vec();
         assert_eq!(filtered, [1]);
         assert_eq!(
             super::super::viewer::Step::Previous

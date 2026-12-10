@@ -641,6 +641,7 @@ export {
   flowStepLabel,
   flowStepRegistry,
   eccFlowStepKey,
+  eccCliFlowStepId,
   isLayoutFlowStep,
   isObsoleteFlowStepName,
   normalizeFlowState,

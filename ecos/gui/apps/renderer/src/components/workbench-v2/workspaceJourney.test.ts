@@ -38,6 +38,31 @@ describe('workspace journey', () => {
       buildWorkspaceJourney(steps, { configured: true, manualMacros: false }).state,
     ).toBe('ready_to_run')
     expect(buildWorkspaceJourney(steps, { running: true }).state).toBe('running')
+
+    const failedMacro = [
+      { id: 'pre_floorplan', state: 'succeeded' },
+      { id: 'macro_placement', state: 'failed' },
+    ]
+    expect(
+      buildWorkspaceJourney(failedMacro, {
+        configured: true,
+        manualMacros: true,
+        manualMacroBlocked: true,
+      }),
+    ).toMatchObject({
+      state: 'awaiting_manual_macros',
+      awaitingMacros: true,
+    })
+    expect(
+      buildWorkspaceJourney(failedMacro, {
+        configured: true,
+        manualMacros: false,
+        manualMacroBlocked: false,
+      }),
+    ).toMatchObject({
+      state: 'failed',
+      awaitingMacros: false,
+    })
   })
   it('distinguishes running, failed, finished, and unconfigured flows', () => {
     expect(buildWorkspaceJourney([]).stages[0]).toEqual({
