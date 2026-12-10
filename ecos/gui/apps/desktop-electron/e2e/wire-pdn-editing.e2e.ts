@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process'
 import { chmod, mkdtemp, readFile, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzipSync } from 'node:zlib'
@@ -16,7 +15,11 @@ import {
   startViewerAccessibility,
 } from './support/macroViewerFixture'
 import { terminateViewers, viewerPids } from './support/nativeViewerProcesses'
-import { resolveEccBinary, resolvePdkRoot } from './support/p0Fixtures'
+import {
+  resolveChipViewerBinary,
+  resolveEccBinary,
+  resolvePdkRoot,
+} from './support/p0Fixtures'
 
 type EditStep = 'post_floorplan' | 'routing'
 const flowTimeout = 75 * 60_000
@@ -76,6 +79,7 @@ it(
   'opens PDN and routing snapshots with an unreadable DEF, saves through ECC and resumes downstream',
   async () => {
     const ecc = resolveEccBinary()
+    const viewerBin = resolveChipViewerBinary()
     await promisify(execFile)(ecc, ['edit', 'apply', '--help'])
     const out = await mkdtemp(join(await resolveOutDir('wire-pdn-editing'), 'run-'))
     const design = await prepareDesign(out)
@@ -84,11 +88,11 @@ it(
     let workspaceDir: string | undefined
     try {
       launched = await launchE2EApp(out, {
+        standaloneViewer: true,
         adjustEnv(env) {
           env.DBUS_SESSION_BUS_ADDRESS = accessibility.address
           env.ECOS_ECC_BIN_DIR = dirname(ecc)
-          env.RUSTUP_HOME ??= join(homedir(), '.rustup')
-          env.CARGO_HOME ??= join(homedir(), '.cargo')
+          env.ECOS_CHIP_VIEWER_BIN = viewerBin
           env.ECOS_RENDER_MODE = 'software'
         },
       })
@@ -96,6 +100,8 @@ it(
       const ws = await setupBackendWorkspace(page, {
         ...design,
         pdkRoot: resolvePdkRoot(),
+        fromStepId: 'synthesis',
+        throughStepId: 'filler',
       })
       workspaceDir = ws.workspaceDir
       const operation = await runFlow(page, ws, 'preplace')

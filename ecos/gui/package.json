@@ -24,6 +24,8 @@
     "desktop:smoke": "pnpm --filter @ecos-studio/desktop-electron run smoke",
     "desktop:e2e": "pnpm --filter @ecos-studio/desktop-electron run e2e",
     "desktop:e2e:contracts": "pnpm --filter @ecos-studio/desktop-electron run e2e:contracts",
+    "desktop:e2e:gui-fast": "pnpm --filter @ecos-studio/desktop-electron run e2e:gui-fast",
+    "desktop:e2e:native-editing": "pnpm --filter @ecos-studio/desktop-electron run e2e:native-editing",
     "desktop:e2e:p0": "pnpm --filter @ecos-studio/desktop-electron run e2e:p0",
     "desktop:test": "pnpm --filter @ecos-studio/desktop-electron run test",
     "desktop:typecheck": "pnpm --filter @ecos-studio/desktop-electron run typecheck",

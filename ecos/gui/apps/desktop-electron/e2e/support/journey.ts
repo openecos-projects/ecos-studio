@@ -88,6 +88,8 @@ export async function createBackendProject(
 }
 
 export interface CreateWorkspaceInput {
+  fromStepId?: string
+  throughStepId?: string
   projectRoot: string
   projectId: string
   workspaceName?: string
@@ -135,7 +137,15 @@ export async function createDefaultWorkspace(
       inputMode: 'rtl',
       inputs: workspaceInputs.map(({ inputId, role }) => ({ inputId, role })),
       pdk: { familyId: 'ics55', mode: 'default' },
-      flow: { flowId: 'rtl2gds' },
+      flow: {
+        flowId: 'rtl2gds',
+        ...(input.fromStepId || input.throughStepId
+          ? {
+              fromStepId: input.fromStepId ?? 'synthesis',
+              ...(input.throughStepId ? { throughStepId: input.throughStepId } : {}),
+            }
+          : {}),
+      },
       parameters: {
         'design.frequency_mhz': input.frequencyMhz,
         ...input.parameters,

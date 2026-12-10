@@ -228,6 +228,7 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         github.event_name == 'schedule' ||
         (needs.changes.outputs.gui == 'true' ||
+          needs.changes.outputs.chip_viewer == 'true' ||
           needs.changes.outputs.version == 'true' ||
           needs.changes.outputs.e2e == 'true' ||
           needs.changes.outputs.ci == 'true')
@@ -278,6 +279,7 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         github.event_name == 'schedule' ||
         (needs.changes.outputs.gui == 'true' ||
+          needs.changes.outputs.chip_viewer == 'true' ||
           needs.changes.outputs.version == 'true' ||
           needs.changes.outputs.e2e == 'true' ||
           needs.changes.outputs.ci == 'true')
@@ -296,7 +298,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [rtl2gds, cli-flow, flow-concurrency]
+        journey: [rtl2gds, cli-flow, flow-concurrency, gui-p0, native-editing]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -310,7 +312,22 @@ jobs:
       - name: Install Linux GUI Dependencies
         uses: ./.github/actions/install-gui-linux-deps
         with:
-          extra-packages: xvfb jq
+          extra-packages: >-
+            ${{ matrix.journey == 'native-editing' &&
+                'xvfb jq at-spi2-core dbus python3-gi gir1.2-atspi-2.0 libx11-protocol-perl libgl1-mesa-dri' ||
+                'xvfb jq' }}
+
+      - name: Set Up Rust
+        if: ${{ matrix.journey == 'native-editing' }}
+        uses: ./.github/actions/setup-rust-cache
+        with:
+          workspaces: ecos/chip-viewer
+
+      - name: Build Native Chip Viewer
+        if: ${{ matrix.journey == 'native-editing' }}
+        run: |
+          cargo build --release --manifest-path ecos/chip-viewer/Cargo.toml -p chip-viewer-native
+          echo "ECOS_CHIP_VIEWER_BIN=$GITHUB_WORKSPACE/ecos/chip-viewer/target/release/chip-viewer-native" >> "$GITHUB_ENV"
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -404,23 +421,20 @@ jobs:
           free -b | tee "$ECOS_E2E_OUT/runner-memory.txt"
           nproc | tee "$ECOS_E2E_OUT/runner-cpu-count.txt"
 
-      - name: Check Electron contracts against the packaged ECC CLI
-        if: ${{ matrix.journey == 'cli-flow' }}
-        working-directory: ecos/gui
-        env:
-          UV_NO_SYNC: '1'
-        run: >-
-          pnpm --filter @ecos-studio/desktop-electron exec vitest run
-          --config vitest.e2e.config.ts e2e/ecc-cli-contracts.e2e.ts
-
       - name: Run GCD Product Journeys
         working-directory: ecos/gui
         env:
           ELECTRON_DISABLE_SANDBOX: '1'
           ECOS_ELECTRON_DISABLE_GPU: '1'
-        run: >-
-          xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron
-          exec vitest run --config vitest.e2e.config.ts ${{ matrix.journey }}
+          ECOS_E2E_WORKERS: ${{ matrix.journey == 'gui-p0' && '2' || '1' }}
+          UV_NO_SYNC: '1'
+        run: |
+          case "${{ matrix.journey }}" in
+            gui-p0) args=(run e2e:gui-fast) ;;
+            native-editing) args=(run e2e:native-editing) ;;
+            *) args=(exec vitest run --config vitest.e2e.config.ts "e2e/${{ matrix.journey }}.e2e.ts") ;;
+          esac
+          xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron "${args[@]}"
 
       - name: Run Packaged Reproducible CLI Smoke
         if: ${{ matrix.journey == 'rtl2gds' }}
@@ -448,6 +462,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' ||
          github.event_name == 'schedule' ||
          (needs.changes.outputs.gui == 'true' ||
+           needs.changes.outputs.chip_viewer == 'true' ||
            needs.changes.outputs.version == 'true' ||
            needs.changes.outputs.e2e == 'true' ||
            needs.changes.outputs.ci == 'true'))

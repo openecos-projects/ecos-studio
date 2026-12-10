@@ -1,6 +1,5 @@
 import { expect, it, vi } from 'vitest'
 import { basename, join } from 'node:path'
-import { homedir } from 'node:os'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { viewerPids, terminateViewers } from './support/nativeViewerProcesses'
 import { parse } from 'smol-toml'
@@ -81,13 +80,12 @@ os.execv(binary, [binary, *sys.argv[1:]])
       accessibility = await startViewerAccessibility(fixture.outDir)
     const viewerEnv = { ...process.env, DBUS_SESSION_BUS_ADDRESS: accessibility?.address }
     app = await launchE2EApp(fixture.outDir, {
+      standaloneViewer: true,
       adjustEnv(env) {
         if (accessibility) env.DBUS_SESSION_BUS_ADDRESS = accessibility.address
-        // The unpackaged app invokes the repository's Cargo build-only probe.
-        env.RUSTUP_HOME ??= join(homedir(), '.rustup')
-        env.CARGO_HOME ??= join(homedir(), '.cargo')
         env.ECOS_RENDER_MODE = 'software'
         env.ECOS_ECC_BIN_DIR = bin
+        env.ECOS_CHIP_VIEWER_BIN = fixture.binaries.viewer
         env.PATH = bin + ':' + env.PATH
       },
     })
