@@ -664,6 +664,7 @@ function renderStepDrawer(
       previous: 'preplace',
       next: 'CTS',
       busy: false,
+      macroEditorBusy: false,
       forkable: false,
       ...extraProps,
       log: {
@@ -703,6 +704,23 @@ it('keeps step details non-modal and supports keyboard navigation and log filter
     expect(wrapper.get('pre').text()).toBe('ERROR invalid density')
     await wrapper.get('aside').trigger('keydown', { key: 'Escape' })
     expect(wrapper.emitted('close')).toEqual([[]])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('dismisses step actions on Escape or step change and preserves the inspector', async () => {
+  const { wrapper } = renderStepDrawer({}, { busy: true, forkable: true })
+  try {
+    const trigger = wrapper.get('button[aria-label="Step actions"]')
+    await trigger.trigger('click')
+    expect(wrapper.get('.inspector-actions button').attributes('disabled')).toBeDefined()
+    await trigger.trigger('keydown', { key: 'Escape' })
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.emitted('close')).toBeUndefined()
+    await trigger.trigger('click')
+    await wrapper.setProps({ step: { ...wrapper.props('step'), id: 'sta' } })
+    expect(wrapper.find('.inspector-actions').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }
@@ -892,11 +910,15 @@ it('offers step-to-step layout comparison in StepDetailDrawer when multiple layo
     },
   )
   try {
-    const compareBtn = wrapper
-      .findAll('.inspector-actions button')
-      .find((btn) => btn.text() === 'Compare vs Baseline')
-    expect(compareBtn).toBeDefined()
-    await compareBtn!.trigger('click')
+    const trigger = wrapper.get('button[aria-label="Step actions"]')
+    expect(wrapper.find('.inspector-actions').exists()).toBe(false)
+    await trigger.trigger('click')
+    const menu = wrapper.get('.inspector-actions')
+    expect(menu.text()).not.toContain('Open Chip Viewer')
+    expect(menu.get('summary').text()).toBe('Compare vs Baseline')
+    await menu.get('summary').trigger('click')
+    await menu.get('details button').trigger('click')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
     expect(wrapper.emitted('compare')).toEqual([['place']])
   } finally {
     wrapper.unmount()
@@ -921,6 +943,7 @@ it('shows Edit Macros button in StepDetailDrawer for pre_floorplan and macro_pla
     },
   })
   try {
+    await wrapper.get('button[aria-label="Step actions"]').trigger('click')
     const editBtn = wrapper
       .findAll('.inspector-actions button')
       .find((btn) => btn.text() === 'Launch Native Chip Viewer · Edit Macros')

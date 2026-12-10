@@ -1566,6 +1566,7 @@ it('dispatches the four managed run actions for the selected persisted step', as
   const { wrapper } = await render('?tab=flow&step=synthesis')
   try {
     const drawer = wrapper.getComponent(StepDetailDrawer)
+    await drawer.get('button[aria-label="Step actions"]').trigger('click')
     await drawer
       .findAll('button')
       .find((button) => button.text() === 'Run Step (--only)')!
@@ -1576,6 +1577,7 @@ it('dispatches the four managed run actions for the selected persisted step', as
       'Run To Here (--to)',
       'Force Rerun (--force)',
     ]) {
+      await drawer.get('button[aria-label="Step actions"]').trigger('click')
       await drawer
         .findAll('button')
         .find((button) => button.text() === label)!
