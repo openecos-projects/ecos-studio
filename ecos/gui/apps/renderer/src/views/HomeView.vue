@@ -513,14 +513,12 @@ const {
   active,
   latest,
   runs,
-  cliBusy,
   stoppable,
   selectedRun,
   historyLog,
   logLoading,
   refresh,
   stop,
-  executeCli,
   log,
   clearLog,
   report,
@@ -633,12 +631,7 @@ const {
   loadFailedLog,
 } = useWorkbenchLogView(workspacePath, stepId)
 const running = computed(() =>
-  Boolean(
-    active.value ||
-    isRunning.value ||
-    currentWorkspaceFlowExecutionActive.value ||
-    cliBusy.value,
-  ),
+  Boolean(active.value || isRunning.value || currentWorkspaceFlowExecutionActive.value),
 )
 const busy = computed(
   () =>
@@ -1103,7 +1096,14 @@ async function handleViewerResumeFlow() {
     workspaceSession.value.sessionId !== targetSessionId
   )
     return
-  void executeCli(['--resume'])
+  const refreshed = revision.value
+  if (
+    typeof refreshed === 'number' &&
+    Number.isInteger(refreshed) &&
+    refreshed > (workspaceSession.value.workspaceRevision ?? -1)
+  )
+    workspaceSession.value.workspaceRevision = refreshed
+  void runAllFlow({ resume: true })
 }
 async function check(mode: 'run' | 'restart' | 'inspect') {
   if ((busy.value && mode !== 'inspect') || actionPending.value) return
@@ -1274,7 +1274,7 @@ function action(
 ) {
   if (id === 'run') void check('run')
   if (id === 'preflight') void check('inspect')
-  if (id === 'resume' && !busy.value) void executeCli(['--resume'])
+  if (id === 'resume' && !busy.value) void runAllFlow({ resume: true })
   if (id === 'range' && !busy.value) rangeOpen.value = true
   if (id === 'reset' && !busy.value) dialog.value = 'reset'
   if (id === 'fork' && !busy.value) void forkWorkspace()
@@ -1289,15 +1289,16 @@ function runStep(action: StepRunAction) {
   const step = selectedNode.value
   if (!step || busy.value || !canRunStep.value) return
   if (action === 'runOnly') void runFlow({ step: step.id })
-  else if (action === 'force') void executeCli(['--only', step.id, '--force'])
-  else void executeCli([action === 'runFrom' ? '--from' : '--to', step.id])
+  else if (action === 'force') void runFlow({ step: step.id, rerun: true })
+  else if (action === 'runFrom') void runAllFlow({ fromStep: step.id })
+  else if (action === 'runTo') void runAllFlow({ toStep: step.id })
 }
 function runRange(from: string, to: string) {
   rangeOpen.value = false
   if (busy.value) return
   const start = steps.value.findIndex(({ id }) => id === from)
   if (start < 0 || steps.value.findIndex(({ id }) => id === to) < start) return
-  void executeCli(['--from', from, '--to', to])
+  void runAllFlow({ fromStep: from, toStep: to })
 }
 function forkSelected() {
   const step = selectedNode.value

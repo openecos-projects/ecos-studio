@@ -39,7 +39,7 @@ vi.mock('@/stores/backgroundOperationStore', () => ({
 vi.mock('./useFlowRunner', () => ({
   clearFlowExecutionActiveForWorkspace: vi.fn(),
   flowExecutionActive: ref(true),
-  isFlowExecutionActiveForWorkspace: () => true,
+  isFlowExecutionActiveForWorkspace: () => false,
   markFlowExecutionActiveForWorkspace: vi.fn(),
 }))
 
@@ -236,6 +236,87 @@ describe('useBackendFlowLogs runtime updates', () => {
     expect(Object.values(home.flowLogContentByKey.value)).toContain('final synthesis log')
     scope.stop()
   })
+
+  it.each([false, true])(
+    'tails a rebound resumed step from zero (prior read pending: %s)',
+    async (pending) => {
+      testState.currentProject = ref({ path: '/workspace/demo/' })
+      testState.runtimeEvents = ref([])
+      const step = {
+        info: {},
+        name: 'place',
+        tool: 'dreamplace',
+        state: 'Incomplete',
+        resources: { log: { file: { path: '/workspace/demo/place.log' } } },
+      }
+      testState.getWorkspaceResourceIndexApi.mockImplementation(async () => ({
+        flow: { steps: [step] },
+      }))
+      testState.readOptionalProjectTextFileTail.mockResolvedValue({
+        content: 'prior run',
+        sizeBytes: 9,
+        truncated: true,
+      })
+      const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
+      const scope = effectScope()
+      try {
+        const home = scope.run(() => useBackendFlowLogs())!
+        await home.ensureFlowLogsLoaded()
+        let finishPriorRead: (() => void) | undefined
+        if (pending)
+          testState.readOptionalProjectTextFileTail.mockImplementationOnce(
+            () =>
+              new Promise((resolve) => {
+                finishPriorRead = () =>
+                  resolve({ content: 'late prior run', sizeBytes: 14, truncated: false })
+              }),
+          )
+        const priorRead = home.ensureFlowLogSegmentContentLoaded(
+          home.flowLogSegments.value[0]!,
+        )
+        await vi.waitFor(() =>
+          expect(testState.readOptionalProjectTextFileTail).toHaveBeenCalledOnce(),
+        )
+        if (!pending) {
+          await priorRead
+          expect(home.flowLogSegments.value[0]).toMatchObject({
+            contentComplete: true,
+            lastReadOffsetBytes: 9,
+          })
+        }
+        expect(home.currentWorkspaceFlowExecutionActive.value).toBe(false)
+        testState.operations!.value = [
+          { ...backgroundOperation(), workspaceHandle: 'prior-handle' },
+        ]
+        await vi.waitFor(() =>
+          expect(
+            home.flowLogSegments.value.find((s) => s.stepName === 'place'),
+          ).toMatchObject({
+            live: true,
+            contentComplete: false,
+            lastReadOffsetBytes: 0,
+            truncated: false,
+            startedAtMs: expect.any(Number),
+          }),
+        )
+        expect(home.currentWorkspaceFlowExecutionActive.value).toBe(true)
+        expect(Object.values(home.flowLogContentByKey.value)).toEqual([])
+        testState.readOptionalProjectTextFileChunk.mockResolvedValue({
+          content: 'new',
+          sizeBytes: 3,
+          nextOffsetBytes: 3,
+        })
+        await home.ensureFlowLogSegmentContentLoaded(
+          home.flowLogSegments.value.find((s) => s.stepName === 'place')!,
+        )
+        finishPriorRead?.()
+        expect(await priorRead).toBe(!pending)
+        expect(Object.values(home.flowLogContentByKey.value)).toEqual(['new'])
+      } finally {
+        scope.stop()
+      }
+    },
+  )
 
   it('projects CLI flow state and incrementally reads the active step log', async () => {
     testState.currentProject = ref({ path: '/workspace/demo' })

@@ -1199,6 +1199,7 @@ export function registerIpc(
   }
 
   const runtimeEventCommitsWorkspaceFacts = (payload: EccRuntimeEvent): boolean => {
+    if (payload.type === 'operation.progress') return payload.data?.stepCommitted === true
     if (
       payload.type === 'operation.completed' ||
       payload.type === 'operation.failed' ||

@@ -33,6 +33,11 @@ const workspacePath = '/projects/demo/ws_0001'
 const workspaceHandle = 'handle-demo'
 const projectRoot = '/projects/demo'
 const currentProject = ref({ path: workspacePath })
+const workspaceSession = ref({
+  sessionId: 'session-demo',
+  workspaceId: workspaceHandle,
+  workspaceRevision: 1,
+})
 const openProject = vi.fn()
 const refresh = vi.fn()
 const runFlow = vi.fn()
@@ -130,7 +135,7 @@ vi.mock('@/composables/useWorkspace', () => ({
     currentProject,
     openProject,
     showToast,
-    workspaceSession: ref({ sessionId: 'session-demo', workspaceId: workspaceHandle }),
+    workspaceSession,
   }),
 }))
 vi.mock('@/composables/useHomeSnapshots', async (importOriginal) => ({
@@ -211,6 +216,7 @@ beforeEach(() => {
   openProject.mockReset()
   refresh.mockReset()
   runFlow.mockReset()
+  workspaceSession.value.workspaceRevision = 1
   runAllFlow.mockReset()
   vi.mocked(readWorkspaceParametersResourceApi).mockReset().mockResolvedValue(null)
   vi.mocked(getWorkspaceResourceIndexApi)
@@ -927,7 +933,18 @@ it('waits for edit release and resumes flow when Chip Viewer emits resume_flow',
     viewerResumeFlowListener?.({ workspacePath, step: 'preFloorplan' })
     await flushPromises()
     // Still waiting for edit session to close before starting --resume.
-    expect(shellCreateSession).not.toHaveBeenCalled()
+    expect(runAllFlow).not.toHaveBeenCalled()
+    refresh.mockImplementationOnce(async () => {
+      overview.value = {
+        identity: { workspaceName: 'Demo' },
+        ...overview.value,
+        revision: {
+          status: 'ready',
+          issues: [],
+          data: { workspaceId: workspaceHandle, workspaceRevision: 8 },
+        },
+      }
+    })
 
     viewerStateListener?.({
       workspacePath,
@@ -945,11 +962,9 @@ it('waits for edit release and resumes flow when Chip Viewer emits resume_flow',
     })
     await flushPromises()
     expect(refresh).toHaveBeenCalled()
-    expect(shellCreateSession).toHaveBeenCalledOnce()
-    expect(shellWrite).toHaveBeenCalledWith(
-      'term-1',
-      expect.stringContaining("'--resume'"),
-    )
+    expect(runAllFlow).toHaveBeenCalledExactlyOnceWith({ resume: true })
+    expect(workspaceSession.value.workspaceRevision).toBe(8)
+    expect(shellCreateSession).not.toHaveBeenCalled()
   } finally {
     wrapper.unmount()
   }
@@ -1544,7 +1559,7 @@ it('opens Iterations when ECC omits an empty parameter patch', async () => {
   }
 })
 
-it('runs only the selected persisted synthesis step from the inspector', async () => {
+it('dispatches the four managed run actions for the selected persisted step', async () => {
   projectedSteps.value = [
     { stepId: 'synthesis', name: 'Synthesis', state: 'not-started', order: 1 },
   ]
@@ -1556,6 +1571,21 @@ it('runs only the selected persisted synthesis step from the inspector', async (
       .find((button) => button.text() === 'Run Step (--only)')!
       .trigger('click')
     expect(runFlow).toHaveBeenCalledExactlyOnceWith({ step: 'synthesis' })
+    for (const label of [
+      'Run From Here (--from)',
+      'Run To Here (--to)',
+      'Force Rerun (--force)',
+    ]) {
+      await drawer
+        .findAll('button')
+        .find((button) => button.text() === label)!
+        .trigger('click')
+    }
+    expect(runAllFlow.mock.calls).toEqual([
+      [{ fromStep: 'synthesis' }],
+      [{ toStep: 'synthesis' }],
+    ])
+    expect(runFlow).toHaveBeenLastCalledWith({ step: 'synthesis', rerun: true })
   } finally {
     wrapper.unmount()
   }

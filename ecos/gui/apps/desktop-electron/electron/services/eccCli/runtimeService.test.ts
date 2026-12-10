@@ -1977,6 +1977,76 @@ describe('ECC CLI run registration handshake', () => {
     },
   )
 
+  it.each([
+    [{ resume: true }, ['--resume']],
+    [
+      { fromStep: 'preFloorplan', toStep: 'route' },
+      ['--from', 'pre_floorplan', '--to', 'routing'],
+    ],
+    [{ toStep: 'drc' }, ['--resume', '--to', 'drc']],
+  ] as const)('launches managed flow with selectors %j', async (options, selector) => {
+    const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-selectors-'))
+    temporaryDirectories.push(projectRoot)
+    const directory = join(projectRoot, 'ws_1')
+    await mkdir(join(directory, 'home'), { recursive: true })
+    await writeFile(
+      join(directory, 'home', 'flow.json'),
+      JSON.stringify({
+        schema_version: 1,
+        steps: ['pre_floorplan', 'routing', 'drc'].map((name) => ({
+          name,
+          state: 'Unstart',
+        })),
+      }),
+    )
+    const service = new EccCliRuntimeService({
+      resolveLaunch: vi.fn(),
+      runtimeId: 'test-runtime',
+    })
+    vi.spyOn(service as any, 'ensureContract').mockResolvedValue(undefined)
+    service['sessions'].set('handle', {
+      directory,
+      projectRoot,
+      workspaceId: 'ws_1',
+      workspaceRevision: 1,
+      handle: 'handle',
+    })
+    const spawn = vi
+      .spyOn(EccCliProcess.prototype, 'spawnDetached')
+      .mockRejectedValue(new Error('captured launch'))
+    await expect(
+      service.startFlowOperation({
+        workspaceHandle: 'handle',
+        expectedWorkspaceRevision: 1,
+        idempotencyKey: 'test',
+        ...options,
+      }),
+    ).rejects.toThrow('captured launch')
+    expect(service.isWorkspaceRuntimeActive(directory)).toBe(false)
+    const args = spawn.mock.calls[0]![0]
+    const runId = args[args.indexOf('--run-id') + 1]
+    expect(runId).toBeTruthy()
+    expect(args).toEqual([
+      'run',
+      '--project',
+      projectRoot,
+      '--workspace',
+      'ws_1',
+      '--expected-revision',
+      '1',
+      '--no-wait',
+      '--run-id',
+      runId,
+      '--runtime-id',
+      'test-runtime',
+      '--log-file',
+      `log/${runId}.log`,
+      '--command-id',
+      'test',
+      ...selector,
+    ])
+  })
+
   it('accepts the registered ECC child when a launcher owns a different PID', () => {
     expect(registeredRunMatches(entry, 'run-1', 'runtime-1')).toBe(true)
   })
@@ -2109,6 +2179,8 @@ describe('ECC CLI live flow projection', () => {
       workspaceRevision: 1,
     }
 
+    const events = vi.fn()
+    service.onEvent(events)
     await (service as any).restoreRegisteredOperation(
       session,
       await readProjectManifest(projectRoot),
@@ -2131,6 +2203,33 @@ describe('ECC CLI live flow projection', () => {
     const tracked = (service as any).operations.get(runId)
     await tracked.watcher.close()
     tracked.watcher = null
+    expect(events).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'operation.progress',
+        data: expect.not.objectContaining({ stepCommitted: true }),
+      }),
+    )
+    events.mockClear()
+    await mkdir(join(workspaceDirectory, 'log'), { recursive: true })
+    await writeFile(
+      join(workspaceDirectory, 'log', runId + '.events.jsonl'),
+      JSON.stringify({
+        schema_version: 1,
+        run_id: runId,
+        event: 'stage.updated',
+        step: 'Synthesis',
+        message: 'mapping',
+        data: { name: 'map', state: 'Ongoing' },
+      }) + '\n',
+    )
+    await (service as any).refreshOperation(tracked)
+    expect(events).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: 'stage.updated' }),
+    )
+    expect(events).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ stepCommitted: true }) }),
+    )
+    events.mockClear()
     await writeFlow([
       {
         name: 'Synthesis',
@@ -2167,6 +2266,19 @@ describe('ECC CLI live flow projection', () => {
         },
       }),
     ])
+    expect(events).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: 'operation.progress',
+        data: expect.objectContaining({
+          stepCommitted: true,
+          committedSteps: ['Synthesis'],
+          workspaceRevision: expect.any(Number),
+        }),
+      }),
+    )
+    events.mockClear()
+    await (service as any).refreshOperation(tracked)
+    expect(events).not.toHaveBeenCalled()
     await service.shutdown()
   })
 

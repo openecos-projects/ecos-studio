@@ -5252,6 +5252,40 @@ describe('registerIpc', () => {
     ).toBeLessThan(send.mock.invocationCallOrder[0]!)
   })
 
+  it('invalidates workspace and comparison facts only on settled CLI progress', async () => {
+    const { handlers, services } = registerHandlers()
+    const sender = Object.assign(new EventEmitter(), {
+      id: 11,
+      isDestroyed: () => false,
+      send: vi.fn(),
+    })
+    services.eccRuntimeService.openWorkspace.mockResolvedValue({
+      directory: '/work/demo',
+      workspaceHandle: 'handle',
+    })
+    await openBackendWorkspace(handlers, { sender }, { directory: '/work/demo' })
+    const listener = services.eccRuntimeService.onEvent.mock.calls[0]?.[0]
+    const progress = {
+      type: 'operation.progress',
+      phase: 'running',
+      method: 'flow.run',
+      workspaceDirectory: '/work/demo',
+      workspaceHandle: 'handle',
+    } as const
+    listener?.(progress)
+    expect(services.backendWorkspaceService.invalidateWindow).not.toHaveBeenCalled()
+    expect(
+      services.backendProjectComparisonService.invalidateWorkspace,
+    ).not.toHaveBeenCalled()
+    listener?.({ ...progress, data: { stepCommitted: true, committedSteps: ['place'] } })
+    expect(
+      services.backendWorkspaceService.invalidateWindow,
+    ).toHaveBeenCalledExactlyOnceWith(11)
+    expect(
+      services.backendProjectComparisonService.invalidateWorkspace,
+    ).toHaveBeenCalledExactlyOnceWith('/work/demo')
+  })
+
   it('streams frontend subflow progress to its subscribed workspace window', async () => {
     const { handlers, services } = registerHandlers()
     const ownerSend = vi.fn()

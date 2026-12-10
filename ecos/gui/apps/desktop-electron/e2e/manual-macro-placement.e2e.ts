@@ -328,7 +328,9 @@ it('saves both staged placements through ECC and resumes from the released works
               (args) =>
                 args.includes('run') &&
                 args.includes('--resume') &&
-                args.includes(fixture.workspaceDir),
+                args.includes('--run-id') &&
+                (args.includes(fixture.workspaceDir) ||
+                  args.includes(basename(fixture.workspaceDir))),
             ),
           { timeout: 30000 },
         )
@@ -344,6 +346,9 @@ it('saves both staged placements through ECC and resumes from the released works
           { timeout: 60000 },
         )
         .toBe('Success')
+      await page
+        .locator('.flow-step-card[data-step="macro_placement"][data-status="succeeded"]')
+        .waitFor({ timeout: 30000 })
     },
   )
 })
