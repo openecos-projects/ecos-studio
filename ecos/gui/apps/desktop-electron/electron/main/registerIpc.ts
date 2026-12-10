@@ -1182,11 +1182,6 @@ export function registerIpc(
     }
     if (payload.type !== 'runtime.protocol') return false
     if (payload.event.type === 'workspace.committed') return true
-    if (payload.event.type === 'operation.changed') {
-      return ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(
-        String(payload.event.payload.state),
-      )
-    }
     return (
       payload.event.type === 'execution.progress' &&
       payload.event.payload.sourceType === 'operation.rerun_prepared'
@@ -1514,17 +1509,6 @@ export function registerIpc(
   const invalidateExecutionForRuntimeEvent = (payload: EccRuntimeEvent): void => {
     if (payload.type !== 'runtime.protocol') return
     const event = payload.event
-    if (event.type === 'operation.changed') {
-      if (
-        ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(
-          String(event.payload.state),
-        )
-      ) {
-        executionProgressSignatures.delete(event.operationId)
-      }
-      services.backendProjectComparisonService.invalidateExecution()
-      return
-    }
     if (event.type !== 'execution.progress') return
     if (event.payload.sourceType === 'operation.rerun_prepared') {
       services.backendProjectComparisonService.invalidateExecution()

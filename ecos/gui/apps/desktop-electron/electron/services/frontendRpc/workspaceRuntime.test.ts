@@ -13,7 +13,6 @@ import {
   type EccRpcRuntimeClient,
   type EccRpcRuntimeSidecar,
 } from './workspaceRuntime'
-import type { JsonRpcNotificationPayload } from './jsonRpcClient'
 
 interface RpcCall {
   method: string
@@ -105,13 +104,10 @@ function createService(
   const client = new FakeRpcClient()
   const events: EccRuntimeEvent[] = []
   let sidecarEvent: ((event: EccRuntimeEvent) => void) | null = null
-  let sidecarNotification: ((notification: JsonRpcNotificationPayload) => void) | null =
-    null
   const sidecar = new FakeSidecar(client)
   const service = new EccWorkspaceRuntime({
-    createSidecar: (onEvent, onNotification) => {
+    createSidecar: (onEvent) => {
       sidecarEvent = onEvent
-      sidecarNotification = onNotification
       return sidecar
     },
     directory,
@@ -124,8 +120,6 @@ function createService(
     service,
     sidecar,
     sidecarEvent: (event: EccRuntimeEvent) => sidecarEvent?.(event),
-    sidecarNotification: (notification: JsonRpcNotificationPayload) =>
-      sidecarNotification?.(notification),
   }
 }
 
@@ -647,34 +641,6 @@ describe('EccWorkspaceRuntime', () => {
     })
   })
 
-  it('maps protocol notifications to the matching GUI workspace handle', async () => {
-    const { client, events, service, sidecarNotification } = createService()
-    client.responses.push({ directory: '/work/demo', workspaceId: 'workspace-1' })
-    const workspace = await service.openWorkspace({ directory: '/work/demo' })
-
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:1',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: { sourceType: 'step.started', step: 'Synthesis', tool: 'yosys' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'execution.progress',
-        workspaceId: 'workspace-1',
-      },
-    })
-
-    expect(events).toContainEqual({
-      event: expect.objectContaining({ type: 'execution.progress' }),
-      type: 'runtime.protocol',
-      workspaceDirectory: '/work/demo',
-      workspaceHandle: workspace.workspaceHandle,
-    })
-  })
-
   it('starts GUI flow operations without waiting for the long-running result', async () => {
     const { client, service } = createService()
     client.responses.push(
@@ -1073,8 +1039,8 @@ describe('EccWorkspaceRuntime', () => {
     })
   })
 
-  it('resolves an operation waiter from its terminal protocol event', async () => {
-    const { client, service, sidecarNotification } = createService()
+  it('resolves an operation waiter from its terminal operation snapshot', async () => {
+    const { client, service } = createService()
     client.responses.push({ directory: '/work/demo', workspaceId: 'workspace-1' })
     const workspace = await service.openWorkspace({ directory: '/work/demo' })
     const completed = service.waitForOperation({
@@ -1082,26 +1048,20 @@ describe('EccWorkspaceRuntime', () => {
       workspaceHandle: workspace.workspaceHandle,
     })
 
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:2',
-        kind: 'step',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: {
-          result: { state: 'Success' },
-          sourceType: 'operation.completed',
-          state: 'succeeded',
-          step: 'place',
-          tool: 'dreamplace',
-        },
-        sequence: 2,
-        timestamp: 2,
-        type: 'operation.changed',
-        workspaceId: 'workspace-1',
-      },
+    service.trackOperationSnapshot({
+      createdAt: 1,
+      currentStep: 'place',
+      currentTool: 'dreamplace',
+      error: null,
+      kind: 'step',
+      operationId: 'operation-1',
+      origin: 'gui',
+      rerun: false,
+      result: { state: 'Success' },
+      state: 'succeeded',
+      step: 'place',
+      updatedAt: 2,
+      workspaceId: 'workspace-1',
     })
 
     await expect(completed).resolves.toMatchObject({
@@ -1112,7 +1072,7 @@ describe('EccWorkspaceRuntime', () => {
   })
 
   it('persists the terminal snapshot before releasing a successful flow sidecar', async () => {
-    const { client, service, sidecar, sidecarNotification } = createService()
+    const { client, service, sidecar } = createService()
     client.responses.push({ directory: '/work/demo', workspaceId: 'workspace-1' })
     const workspace = await service.openWorkspace({ directory: '/work/demo' })
     client.responses.push({
@@ -1123,24 +1083,20 @@ describe('EccWorkspaceRuntime', () => {
       parameters: {},
     })
 
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:2',
-        kind: 'flow',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: {
-          result: { rerun: false },
-          sourceType: 'operation.completed',
-          state: 'succeeded',
-        },
-        sequence: 2,
-        timestamp: 2,
-        type: 'operation.changed',
-        workspaceId: 'workspace-1',
-      },
+    service.trackOperationSnapshot({
+      createdAt: 1,
+      currentStep: '',
+      currentTool: '',
+      error: null,
+      kind: 'flow',
+      operationId: 'operation-1',
+      origin: 'gui',
+      rerun: false,
+      result: { rerun: false },
+      state: 'succeeded',
+      step: '',
+      updatedAt: 2,
+      workspaceId: 'workspace-1',
     })
 
     await vi.waitFor(() => {
@@ -1158,7 +1114,7 @@ describe('EccWorkspaceRuntime', () => {
   })
 
   it('waits for the terminal snapshot instead of returning an Ongoing cache to a remounted page', async () => {
-    const { client, service, sidecarNotification } = createService()
+    const { client, service } = createService()
     const finalSnapshot = deferred<{
       directory: string
       flow: {
@@ -1183,45 +1139,24 @@ describe('EccWorkspaceRuntime', () => {
     )
     const workspace = await service.openWorkspace({ directory: '/work/demo' })
 
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:1',
-        kind: 'flow',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: { sourceType: 'step.started', step: 'Harden', tool: 'ecc' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'execution.progress',
-        workspaceId: 'workspace-1',
-      },
-    })
     await expect(
       service.workspaceSnapshot({ workspaceHandle: workspace.workspaceHandle }),
     ).resolves.toMatchObject({ lastEventId: 'workspace-1:ongoing' })
 
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:2',
-        kind: 'flow',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: {
-          result: { state: 'Success' },
-          sourceType: 'operation.completed',
-          state: 'succeeded',
-          step: 'Harden',
-          tool: 'ecc',
-        },
-        sequence: 2,
-        timestamp: 2,
-        type: 'operation.changed',
-        workspaceId: 'workspace-1',
-      },
+    service.trackOperationSnapshot({
+      createdAt: 1,
+      currentStep: 'Harden',
+      currentTool: 'ecc',
+      error: null,
+      kind: 'flow',
+      operationId: 'operation-1',
+      origin: 'gui',
+      rerun: false,
+      result: { state: 'Success' },
+      state: 'succeeded',
+      step: 'Harden',
+      updatedAt: 2,
+      workspaceId: 'workspace-1',
     })
 
     const remountedPageSnapshot = service.workspaceSnapshot({
@@ -1254,7 +1189,7 @@ describe('EccWorkspaceRuntime', () => {
   })
 
   it('reads Step Configuration while terminal finalization is pending', async () => {
-    const { client, service, sidecarNotification } = createService()
+    const { client, service } = createService()
     const finalSnapshot = deferred<Record<string, unknown>>()
     client.responses.push({
       directory: '/work/demo',
@@ -1280,26 +1215,20 @@ describe('EccWorkspaceRuntime', () => {
       workspaceRevision: 4,
     })
 
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:2',
-        kind: 'flow',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: {
-          result: { state: 'Success' },
-          sourceType: 'operation.completed',
-          state: 'succeeded',
-          step: 'Legalization',
-          tool: 'dreamplace',
-        },
-        sequence: 2,
-        timestamp: 2,
-        type: 'operation.changed',
-        workspaceId: 'workspace-1',
-      },
+    service.trackOperationSnapshot({
+      createdAt: 1,
+      currentStep: 'Legalization',
+      currentTool: 'dreamplace',
+      error: null,
+      kind: 'flow',
+      operationId: 'operation-1',
+      origin: 'gui',
+      rerun: false,
+      result: { state: 'Success' },
+      state: 'succeeded',
+      step: 'Legalization',
+      updatedAt: 2,
+      workspaceId: 'workspace-1',
     })
 
     const configuration = service.readWorkspaceStepConfiguration({
@@ -1327,7 +1256,7 @@ describe('EccWorkspaceRuntime', () => {
   })
 
   it('finalizes a failed operation before releasing its sidecar', async () => {
-    const { client, service, sidecar, sidecarNotification } = createService('/work/demo')
+    const { client, service, sidecar } = createService('/work/demo')
     client.responses.push({ directory: '/work/demo', workspaceId: 'workspace-1' })
     await service.openWorkspace({ directory: '/work/demo' })
     client.responses.push({
@@ -1338,24 +1267,20 @@ describe('EccWorkspaceRuntime', () => {
       parameters: {},
     })
 
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:2',
-        kind: 'flow',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: {
-          error: { code: 'command_failed', message: 'failed' },
-          sourceType: 'operation.failed',
-          state: 'failed',
-        },
-        sequence: 2,
-        timestamp: 2,
-        type: 'operation.changed',
-        workspaceId: 'workspace-1',
-      },
+    service.trackOperationSnapshot({
+      createdAt: 1,
+      currentStep: '',
+      currentTool: '',
+      error: { code: 'command_failed', message: 'failed' },
+      kind: 'flow',
+      operationId: 'operation-1',
+      origin: 'gui',
+      rerun: false,
+      result: null,
+      state: 'failed',
+      step: '',
+      updatedAt: 2,
+      workspaceId: 'workspace-1',
     })
 
     await vi.waitFor(() => expect(sidecar.shutdownCount).toBe(1))
@@ -1706,7 +1631,7 @@ describe('EccWorkspaceRuntime', () => {
   })
 
   it('does not serve a cached active snapshot while recovering an interrupted operation', async () => {
-    const { client, service, sidecarEvent, sidecarNotification } = createService()
+    const { client, service, sidecarEvent } = createService()
     client.responses.push(
       { directory: '/work/demo', workspaceId: 'workspace-1' },
       {
@@ -1774,20 +1699,20 @@ describe('EccWorkspaceRuntime', () => {
     const workspace = await service.openWorkspace({ directory: '/work/demo' })
     await service.workspaceSnapshot({ workspaceHandle: workspace.workspaceHandle })
 
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:operation-route:1',
-        kind: 'flow',
-        operationId: 'operation-route',
-        origin: 'gui',
-        payload: { state: 'running', step: 'Route' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'workspace-1',
-      },
+    service.trackOperationSnapshot({
+      createdAt: 1,
+      currentStep: 'Route',
+      currentTool: 'openroad',
+      error: null,
+      kind: 'flow',
+      operationId: 'operation-route',
+      origin: 'gui',
+      rerun: false,
+      result: null,
+      state: 'running',
+      step: 'Route',
+      updatedAt: 1,
+      workspaceId: 'workspace-1',
     })
     sidecarEvent({ code: 1, reason: 'unexpected', signal: null, type: 'runtime.exited' })
 
@@ -1800,7 +1725,7 @@ describe('EccWorkspaceRuntime', () => {
   })
 
   it('waits for in-flight crash recovery before starting a new run', async () => {
-    const { client, service, sidecarEvent, sidecarNotification } = createService()
+    const { client, service, sidecarEvent } = createService()
     const recovery = deferred<{ recovered: unknown[] }>()
     client.responses.push(
       { directory: '/work/demo', workspaceId: 'workspace-1' },
@@ -1809,20 +1734,20 @@ describe('EccWorkspaceRuntime', () => {
       { createdAt: 2, operationId: 'operation-flow-2', state: 'queued' },
     )
     const workspace = await service.openWorkspace({ directory: '/work/demo' })
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:operation-route:1',
-        kind: 'flow',
-        operationId: 'operation-route',
-        origin: 'gui',
-        payload: { state: 'running', step: 'Route' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'workspace-1',
-      },
+    service.trackOperationSnapshot({
+      createdAt: 1,
+      currentStep: 'Route',
+      currentTool: 'openroad',
+      error: null,
+      kind: 'flow',
+      operationId: 'operation-route',
+      origin: 'gui',
+      rerun: false,
+      result: null,
+      state: 'running',
+      step: 'Route',
+      updatedAt: 1,
+      workspaceId: 'workspace-1',
     })
     sidecarEvent({ code: 1, reason: 'unexpected', signal: null, type: 'runtime.exited' })
     await vi.waitFor(() => {
@@ -1850,7 +1775,7 @@ describe('EccWorkspaceRuntime', () => {
   })
 
   it('rejects a new run while crash recovery is failed and proceeds after retry', async () => {
-    const { client, service, sidecarEvent, sidecarNotification } = createService()
+    const { client, service, sidecarEvent } = createService()
     client.responses.push(
       { directory: '/work/demo', workspaceId: 'workspace-1' },
       { directory: '/work/demo', workspaceId: 'workspace-2' },
@@ -1860,20 +1785,20 @@ describe('EccWorkspaceRuntime', () => {
       { createdAt: 2, operationId: 'operation-flow-2', state: 'queued' },
     )
     const workspace = await service.openWorkspace({ directory: '/work/demo' })
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'workspace-1:operation-route:1',
-        kind: 'flow',
-        operationId: 'operation-route',
-        origin: 'gui',
-        payload: { state: 'running', step: 'Route' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'workspace-1',
-      },
+    service.trackOperationSnapshot({
+      createdAt: 1,
+      currentStep: 'Route',
+      currentTool: 'openroad',
+      error: null,
+      kind: 'flow',
+      operationId: 'operation-route',
+      origin: 'gui',
+      rerun: false,
+      result: null,
+      state: 'running',
+      step: 'Route',
+      updatedAt: 1,
+      workspaceId: 'workspace-1',
     })
     sidecarEvent({ code: 1, reason: 'unexpected', signal: null, type: 'runtime.exited' })
     await vi.waitFor(() => {
@@ -1975,9 +1900,8 @@ describe('EccWorkspaceRuntime', () => {
     ).toHaveLength(2)
   })
 
-  it('restarts once and recovers only the interrupted protocol operation', async () => {
-    const { client, events, service, sidecar, sidecarEvent, sidecarNotification } =
-      createService()
+  it('restarts once and recovers only the interrupted operation', async () => {
+    const { client, events, service, sidecar, sidecarEvent } = createService()
     client.responses.push(
       { directory: '/work/demo', workspaceId: 'workspace-1' },
       {
@@ -2003,20 +1927,20 @@ describe('EccWorkspaceRuntime', () => {
       step: 'place',
       workspaceHandle: workspace.workspaceHandle,
     })
-    sidecarNotification({
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'runtime-1:operation-place:1',
-        kind: 'step',
-        operationId: 'operation-place',
-        origin: 'gui',
-        payload: { sourceType: 'operation.started', state: 'running' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'workspace-1',
-      },
+    service.trackOperationSnapshot({
+      createdAt: 1,
+      currentStep: 'place',
+      currentTool: 'dreamplace',
+      error: null,
+      kind: 'step',
+      operationId: 'operation-place',
+      origin: 'gui',
+      rerun: false,
+      result: null,
+      state: 'running',
+      step: 'place',
+      updatedAt: 1,
+      workspaceId: 'workspace-1',
     })
     const startsBeforeCrash = sidecar.startCount
 

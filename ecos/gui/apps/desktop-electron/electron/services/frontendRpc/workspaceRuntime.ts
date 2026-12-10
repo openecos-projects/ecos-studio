@@ -54,11 +54,7 @@ import { persistedStepName, validateEngineeringSnapshot } from '@ecos-studio/sha
 
 import { normalizeRuntimeError } from './errors'
 import { electronLogger } from '../logger'
-import type { JsonRpcNotificationPayload } from './jsonRpcClient'
-import {
-  RuntimeOperationTracker,
-  isRuntimeProtocolPayload,
-} from './runtimeOperationTracker'
+import { RuntimeOperationTracker } from './runtimeOperationTracker'
 import type {
   EccRpcRuntimeClient,
   EccRpcRuntimeSidecar,
@@ -84,10 +80,7 @@ export interface EccWorkspaceRuntimeOptions {
    * control runtime.
    */
   directory: string | null
-  createSidecar(
-    onEvent: (event: EccRuntimeEvent) => void,
-    onNotification: (notification: JsonRpcNotificationPayload) => void,
-  ): EccRpcRuntimeSidecar
+  createSidecar(onEvent: (event: EccRuntimeEvent) => void): EccRpcRuntimeSidecar
   onEvent?: (event: EccRuntimeEvent) => void
   managementRpc?: boolean
   lazyWorkspaceOpen?: boolean
@@ -139,10 +132,7 @@ export class EccWorkspaceRuntime {
   constructor(private readonly options: EccWorkspaceRuntimeOptions) {
     this.boundDirectory = options.directory
     this.sessions = options.sessions ?? new WorkspaceSessionRegistry()
-    this.sidecar = options.createSidecar(
-      (event) => this.handleSidecarEvent(event),
-      (notification) => this.handleNotification(notification),
-    )
+    this.sidecar = options.createSidecar((event) => this.handleSidecarEvent(event))
     this.sidecarLifecycle = new RuntimeSidecarLifecycle({
       captureFinalSnapshot: async (workspaceId) => {
         const client = this.client
@@ -1113,77 +1103,6 @@ export class EccWorkspaceRuntime {
       return
     }
     this.emit(event)
-  }
-
-  private handleNotification(notification: JsonRpcNotificationPayload): void {
-    if (
-      notification.method !== 'runtime.event' ||
-      !isRuntimeProtocolPayload(notification.params)
-    ) {
-      return
-    }
-    const protocolEvent = notification.params
-    const terminalAlreadyRecorded = this.operationTracker.hasTerminalOperation(
-      protocolEvent.operationId,
-    )
-    const session = this.sessions.findByEccWorkspaceId(protocolEvent.workspaceId)
-    const committedRevision = protocolEvent.payload.workspaceRevision
-    if (session && typeof committedRevision === 'number') {
-      if (committedRevision !== session.workspaceRevision) {
-        this.stepConfigurationCache.clear()
-      }
-      this.sessions.updateRevision(session.workspaceHandle, committedRevision)
-    }
-    const isTerminal = this.operationTracker.track(protocolEvent)
-    const operationState = protocolEvent.payload.state
-    if (
-      protocolEvent.type === 'operation.changed' &&
-      (operationState === 'failed' || operationState === 'interrupted') &&
-      isTerminal &&
-      !terminalAlreadyRecorded
-    ) {
-      const error = protocolEvent.payload.error
-      if (error && typeof error === 'object' && !Array.isArray(error)) {
-        const failure = error as Record<string, unknown>
-        const step = failure.step ?? protocolEvent.payload.step
-        const tool = failure.tool ?? protocolEvent.payload.tool
-        if (step || tool) {
-          electronLogger.error(
-            '[runtime] %s(%s) failed: %s; log=%s',
-            String(step ?? ''),
-            String(tool ?? ''),
-            String(failure.message ?? 'ECC tool failed.'),
-            String(failure.logFile ?? protocolEvent.payload.logFile ?? ''),
-          )
-        }
-      }
-    }
-    if (
-      protocolEvent.type === 'operation.changed' &&
-      ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(
-        String(operationState),
-      ) &&
-      isTerminal &&
-      !terminalAlreadyRecorded
-    ) {
-      // The prior cache may describe the final step as Ongoing. A fresh page
-      // must wait for the terminal ECC snapshot.
-      this.cachedSnapshot = null
-      this.sidecarLifecycle.finalizeOperation(protocolEvent.workspaceId)
-    }
-    this.emit({
-      event: protocolEvent,
-      type: 'runtime.protocol',
-      ...(session
-        ? {
-            workspaceDirectory: session.directory,
-            workspaceHandle: session.workspaceHandle,
-          }
-        : {}),
-      ...(this.boundDirectory && !session
-        ? { workspaceDirectory: this.boundDirectory }
-        : {}),
-    })
   }
 
   private runtimeDirectoryForHandle(workspaceHandle: string | undefined): string | null {

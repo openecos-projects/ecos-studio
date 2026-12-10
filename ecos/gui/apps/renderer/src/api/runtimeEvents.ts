@@ -214,19 +214,7 @@ function responseFromProtocolEvent(
   }
   const notifyType =
     typeBySource[sourceType] ??
-    (protocol.type === 'workspace.committed'
-      ? 'step_complete'
-      : protocol.type === 'operation.changed'
-        ? state === 'failed' || state === 'interrupted'
-          ? 'error'
-          : state === 'cancelled'
-            ? 'cancelled'
-            : state === 'succeeded'
-              ? protocol.kind === 'flow'
-                ? 'task_complete'
-                : 'step_complete'
-              : 'message'
-        : undefined)
+    (protocol.type === 'workspace.committed' ? 'step_complete' : undefined)
   if (!notifyType) return null
   return {
     cmd: 'notify',

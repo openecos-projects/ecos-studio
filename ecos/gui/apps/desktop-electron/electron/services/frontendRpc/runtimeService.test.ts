@@ -1,4 +1,4 @@
-import type { EccRuntimeEvent } from '@ecos-studio/shared'
+import type { EccRuntimeEvent, EccRuntimeOperation } from '@ecos-studio/shared'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +11,6 @@ import {
   type EccRpcRuntimeServiceOptions,
 } from './runtimeService'
 import { WorkspaceSessionNotFoundError } from './workspaceSessions'
-import type { JsonRpcNotificationPayload } from './jsonRpcClient'
 
 interface RpcCall {
   method: string
@@ -149,22 +148,17 @@ function createPool(
   const sidecars = new Map<string | null, FakeSidecar>()
   const clients = new Map<string | null, FakeRpcClient>()
   const sidecarEvents = new Map<string | null, (event: EccRuntimeEvent) => void>()
-  const sidecarNotifications = new Map<
-    string | null,
-    (notification: JsonRpcNotificationPayload) => void
-  >()
   let createCount = 0
 
   const service = new EccRpcRuntimeService({
     ...options,
-    createSidecar: (directory, onEvent, onNotification) => {
+    createSidecar: (directory, onEvent) => {
       createCount += 1
       const client = new FakeRpcClient(directory, `id-${directory ?? 'control'}`)
       const sidecar = new FakeSidecar(client, directory)
       clients.set(directory, client)
       sidecars.set(directory, sidecar)
       sidecarEvents.set(directory, onEvent)
-      sidecarNotifications.set(directory, onNotification)
       return sidecar
     },
     onEvent: (event) => events.push(event),
@@ -176,12 +170,6 @@ function createPool(
     service,
     sidecarEvent: (directory: string | null, event: EccRuntimeEvent) => {
       sidecarEvents.get(directory)?.(event)
-    },
-    sidecarNotification: (
-      directory: string | null,
-      notification: JsonRpcNotificationPayload,
-    ) => {
-      sidecarNotifications.get(directory)?.(notification)
     },
     sidecars,
     clientFor(directory: string | null): FakeRpcClient {
@@ -197,6 +185,38 @@ function createPool(
         throw new Error(`No sidecar for directory: ${directory}`)
       }
       return sidecar
+    },
+    /**
+     * Live driver for an operation appearing in the tracker: the operation
+     * record returned by `operation.start_flow` is snapshotted by the service.
+     */
+    async startOperation(
+      directory: string,
+      workspaceHandle: string,
+      operation: Partial<EccRuntimeOperation> &
+        Pick<EccRuntimeOperation, 'operationId' | 'workspaceId'>,
+    ): Promise<void> {
+      const client = this.clientFor(directory)
+      client.responses.push({
+        createdAt: 1,
+        currentStep: 'Route',
+        currentTool: 'openroad',
+        error: null,
+        kind: 'flow',
+        origin: 'gui',
+        rerun: false,
+        result: null,
+        state: 'running',
+        step: 'Route',
+        updatedAt: 1,
+        workspaceRevision: 1,
+        ...operation,
+      })
+      await service.startFlowOperation({
+        expectedWorkspaceRevision: 1,
+        idempotencyKey: operation.operationId,
+        workspaceHandle,
+      })
     },
   }
 }
@@ -290,21 +310,22 @@ describe('EccRpcRuntimeService pool', () => {
         idempotencyKey: 'quick-start',
         workspaceHandle: workspace.workspaceHandle,
       })
-      pool.sidecarNotification(directory, {
-        jsonrpc: '2.0',
-        method: 'runtime.event',
-        params: {
-          eventId: 'quick-start-terminal',
-          kind: 'flow',
-          operationId: 'quick-start-operation',
-          origin: 'gui',
-          payload: { state: 'succeeded' },
-          sequence: 2,
-          timestamp: 1700000001,
-          type: 'operation.changed',
-          workspaceId: `id-${directory}`,
-        },
+      pool.clientFor(directory).responses.push({
+        createdAt: 1,
+        currentStep: 'Harden',
+        currentTool: 'ecc',
+        error: null,
+        kind: 'flow',
+        operationId: 'quick-start-operation',
+        origin: 'gui',
+        rerun: false,
+        result: null,
+        state: 'succeeded',
+        step: '',
+        updatedAt: 1700000001,
+        workspaceId: `id-${directory}`,
       })
+      await pool.service.reconcileOperationProjection()
       const receiptPath = join(directory, 'quick_start_run.json')
       await writeFile(
         receiptPath,
@@ -774,20 +795,9 @@ describe('EccRpcRuntimeService pool', () => {
     const pool = createPool()
     const workspace = await pool.service.openWorkspace({ directory: '/work/demo' })
     const sidecar = pool.sidecarFor('/work/demo')
-    pool.sidecarNotification('/work/demo', {
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'id-/work/demo:1',
-        kind: 'flow',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: { sourceType: 'operation.started', state: 'running' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'id-/work/demo',
-      },
+    await pool.startOperation('/work/demo', workspace.workspaceHandle, {
+      operationId: 'operation-1',
+      workspaceId: 'id-/work/demo',
     })
     const reopened = await pool.service.openWorkspace({ directory: '/work/demo' })
     expect(reopened.workspaceHandle).toBe(workspace.workspaceHandle)
@@ -808,20 +818,10 @@ describe('EccRpcRuntimeService pool', () => {
   it('retains an active Runtime when its Renderer lease is released', async () => {
     const pool = createPool()
     const workspace = await pool.service.openWorkspace({ directory: '/work/demo' })
-    pool.sidecarNotification('/work/demo', {
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'active-1',
-        kind: 'flow',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: { state: 'running', step: 'Route' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'id-/work/demo',
-      },
+    await pool.startOperation('/work/demo', workspace.workspaceHandle, {
+      operationId: 'operation-1',
+      step: 'Route',
+      workspaceId: 'id-/work/demo',
     })
 
     await expect(
@@ -841,45 +841,38 @@ describe('EccRpcRuntimeService pool', () => {
     const workspace = await pool.service.openWorkspace({ directory: '/work/demo' })
     const released = vi.fn()
     pool.service.onWorkspaceReleased(released)
-    pool.sidecarNotification('/work/demo', {
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'active-release',
-        kind: 'flow',
-        operationId: 'operation-release',
-        origin: 'gui',
-        payload: { state: 'running', step: 'Route' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'id-/work/demo',
-      },
+    await pool.startOperation('/work/demo', workspace.workspaceHandle, {
+      operationId: 'operation-release',
+      step: 'Route',
+      workspaceId: 'id-/work/demo',
     })
     await pool.service.releaseWorkspace({ workspaceHandle: workspace.workspaceHandle })
-    pool.clientFor('/work/demo').responses.push({
-      directory: '/work/demo',
-      flow: { steps: [] },
-      lastEventId: 'terminal-release',
-      operations: [],
-      parameters: {},
-    })
-
-    pool.sidecarNotification('/work/demo', {
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'terminal-release',
+    pool.clientFor('/work/demo').responses.push(
+      {
+        createdAt: 1,
+        currentStep: 'Route',
+        currentTool: 'openroad',
+        error: null,
         kind: 'flow',
         operationId: 'operation-release',
         origin: 'gui',
-        payload: { state: 'succeeded', step: 'Route' },
-        sequence: 2,
-        timestamp: 2,
-        type: 'operation.changed',
+        rerun: false,
+        result: null,
+        state: 'succeeded',
+        step: 'Route',
+        updatedAt: 2,
         workspaceId: 'id-/work/demo',
       },
-    })
+      {
+        directory: '/work/demo',
+        flow: { steps: [] },
+        lastEventId: 'terminal-release',
+        operations: [],
+        parameters: {},
+      },
+    )
+
+    await pool.service.reconcileOperationProjection()
 
     await vi.waitFor(() =>
       expect(released).toHaveBeenCalledWith(workspace.workspaceHandle),
@@ -919,20 +912,9 @@ describe('EccRpcRuntimeService pool', () => {
     const pool = createPool()
     const first = await pool.service.openWorkspace({ directory: '/work/a' })
     const second = await pool.service.openWorkspace({ directory: '/work/b' })
-    pool.sidecarNotification('/work/b', {
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'active-b',
-        kind: 'flow',
-        operationId: 'operation-b',
-        origin: 'gui',
-        payload: { state: 'running', step: 'Route' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'id-/work/b',
-      },
+    await pool.startOperation('/work/b', second.workspaceHandle, {
+      operationId: 'operation-b',
+      workspaceId: 'id-/work/b',
     })
 
     await expect(
@@ -959,23 +941,17 @@ describe('EccRpcRuntimeService pool', () => {
 
   it('aggregates active operations owned by every workspace runtime', async () => {
     const pool = createPool()
-    await pool.service.openWorkspace({ directory: '/work/a' })
-    await pool.service.openWorkspace({ directory: '/work/b' })
+    const handles = new Map<string, string>()
+    for (const directory of ['/work/a', '/work/b']) {
+      const workspace = await pool.service.openWorkspace({ directory })
+      handles.set(directory, workspace.workspaceHandle)
+    }
     for (const [index, directory] of ['/work/a', '/work/b'].entries()) {
-      pool.sidecarNotification(directory, {
-        jsonrpc: '2.0',
-        method: 'runtime.event',
-        params: {
-          eventId: `event-${index}`,
-          kind: 'step',
-          operationId: `operation-${index}`,
-          origin: 'gui',
-          payload: { state: 'queued', step: 'Route', workspaceRevision: 1 },
-          sequence: 1,
-          timestamp: index,
-          type: 'operation.changed',
-          workspaceId: `id-${directory}`,
-        },
+      await pool.startOperation(directory, handles.get(directory)!, {
+        kind: 'step',
+        operationId: `operation-${index}`,
+        state: 'queued',
+        workspaceId: `id-${directory}`,
       })
     }
 
@@ -994,28 +970,20 @@ describe('EccRpcRuntimeService pool', () => {
     })
 
     for (const [index, directory] of ['/work/a', '/work/b'].entries()) {
-      pool.sidecarNotification(directory, {
-        jsonrpc: '2.0',
-        method: 'runtime.event',
-        params: {
-          eventId: `projection-${index}`,
+      await pool.startOperation(
+        directory,
+        (index === 0 ? workspaceA : workspaceB).workspaceHandle,
+        {
+          currentStep: index === 0 ? 'R'.repeat(500) : 'Route',
+          error:
+            index === 0 ? { code: 'C'.repeat(200), message: 'M'.repeat(1_000) } : null,
           kind: 'flow',
           operationId: `operation-${index}`,
-          origin: 'gui',
-          payload: {
-            error:
-              index === 0 ? { code: 'C'.repeat(200), message: 'M'.repeat(1_000) } : null,
-            result: { artifact: 'x'.repeat(10_000) },
-            state: 'running',
-            step: index === 0 ? 'R'.repeat(500) : 'Route',
-            workspaceRevision: 3,
-          },
-          sequence: 1,
-          timestamp: index + 1,
-          type: 'operation.changed',
+          result: { artifact: 'x'.repeat(10_000) },
           workspaceId: `id-${directory}`,
+          workspaceRevision: 3,
         },
-      })
+      )
     }
 
     expect(pool.service.operationProjection()).toEqual({
@@ -1084,21 +1052,10 @@ describe('EccRpcRuntimeService pool', () => {
 
   it('repairs a missed terminal notification through operation.status', async () => {
     const pool = createPool()
-    await pool.service.openWorkspace({ directory: '/work/demo' })
-    pool.sidecarNotification('/work/demo', {
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'running-before-reconcile',
-        kind: 'flow',
-        operationId: 'operation-reconcile',
-        origin: 'gui',
-        payload: { state: 'running', step: 'Route' },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'id-/work/demo',
-      },
+    const workspace = await pool.service.openWorkspace({ directory: '/work/demo' })
+    await pool.startOperation('/work/demo', workspace.workspaceHandle, {
+      operationId: 'operation-reconcile',
+      workspaceId: 'id-/work/demo',
     })
     pool.clientFor('/work/demo').responses.push(
       {
@@ -1140,21 +1097,27 @@ describe('EccRpcRuntimeService pool', () => {
   it('automatically retries a failed final snapshot when its Session is reopened', async () => {
     const pool = createPool()
     const workspace = await pool.service.openWorkspace({ directory: '/work/demo' })
-    pool.sidecarNotification('/work/demo', {
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'terminal-failed',
-        kind: 'flow',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: { state: 'failed', step: 'Route', workspaceRevision: 4 },
-        sequence: 2,
-        timestamp: 20,
-        type: 'operation.changed',
-        workspaceId: 'id-/work/demo',
-      },
+    await pool.startOperation('/work/demo', workspace.workspaceHandle, {
+      operationId: 'operation-1',
+      workspaceId: 'id-/work/demo',
     })
+    pool.clientFor('/work/demo').responses.push({
+      createdAt: 1,
+      currentStep: 'Route',
+      currentTool: 'openroad',
+      error: null,
+      kind: 'flow',
+      operationId: 'operation-1',
+      origin: 'gui',
+      rerun: false,
+      result: null,
+      state: 'failed',
+      step: 'Route',
+      updatedAt: 20,
+      workspaceId: 'id-/work/demo',
+      workspaceRevision: 4,
+    })
+    await pool.service.reconcileOperationProjection()
 
     await vi.waitFor(() =>
       expect(pool.service.operationProjection().finalizations).toEqual([
@@ -1260,23 +1223,17 @@ describe('EccRpcRuntimeService pool', () => {
   it('projects an interrupted outcome and its recovery state without touching a sibling workspace', async () => {
     const pool = createPool()
     const workspaceA = await pool.service.openWorkspace({ directory: '/work/a' })
-    await pool.service.openWorkspace({ directory: '/work/b' })
+    const workspaceB = await pool.service.openWorkspace({ directory: '/work/b' })
     for (const directory of ['/work/a', '/work/b']) {
-      pool.sidecarNotification(directory, {
-        jsonrpc: '2.0',
-        method: 'runtime.event',
-        params: {
-          eventId: `run-${directory}`,
-          kind: 'flow',
+      await pool.startOperation(
+        directory,
+        directory === '/work/a' ? workspaceA.workspaceHandle : workspaceB.workspaceHandle,
+        {
           operationId: `operation-${directory === '/work/a' ? 'a' : 'b'}`,
-          origin: 'gui',
-          payload: { state: 'running', step: 'Route', workspaceRevision: 1 },
-          sequence: 1,
-          timestamp: 1,
-          type: 'operation.changed',
+          step: 'Route',
           workspaceId: `id-${directory}`,
         },
-      })
+      )
     }
 
     let finishRecovery!: (value: unknown) => void
@@ -1347,20 +1304,10 @@ describe('EccRpcRuntimeService pool', () => {
   it('keeps a failed recovery visible until a later Workspace snapshot retries it', async () => {
     const pool = createPool()
     const workspaceA = await pool.service.openWorkspace({ directory: '/work/a' })
-    pool.sidecarNotification('/work/a', {
-      jsonrpc: '2.0',
-      method: 'runtime.event',
-      params: {
-        eventId: 'run-a',
-        kind: 'flow',
-        operationId: 'operation-a',
-        origin: 'gui',
-        payload: { state: 'running', step: 'Route', workspaceRevision: 1 },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'id-/work/a',
-      },
+    await pool.startOperation('/work/a', workspaceA.workspaceHandle, {
+      operationId: 'operation-a',
+      step: 'Route',
+      workspaceId: 'id-/work/a',
     })
     pool.clientFor('/work/a').responses.push(new Error('temporary recovery failure'))
     pool.sidecarEvent('/work/a', {

@@ -857,6 +857,16 @@ export type EccPersistedEngineeringSnapshot = Omit<
   artifacts: EccEngineeringAnalysisArtifactRef[]
 }
 
+/**
+ * Envelope of a `runtime.protocol` event.
+ *
+ * `type` lists exactly the event kinds that occur on this envelope in ECOS
+ * Studio. Both are synthesized inside Electron (`frontendRpcRuntime.ts` maps
+ * the legacy ECC-FE progress stream onto them; `registerIpc.ts` republishes
+ * layout-edit saves as `workspace.committed`) — the sidecar never pushes this
+ * envelope. The wire-side `runtime.event` vocabulary is the raw set listed in
+ * `ecos/agent/docs/ecc-agent-rpc.md` §5.
+ */
 export interface EccRuntimeProtocolPayload {
   eventId: string
   kind?: EccRuntimeOperationKind
@@ -867,15 +877,41 @@ export interface EccRuntimeProtocolPayload {
   runtimeInstanceId?: string
   sequence: number
   timestamp: number
-  type:
-    | 'operation.changed'
-    | 'execution.progress'
-    | 'workspace.committed'
-    | 'artifact.changed'
+  type: 'execution.progress' | 'workspace.committed'
   workspaceRevision?: number
   workspaceId: string
   rerun?: boolean
 }
+
+/**
+ * The envelope kinds listed on {@link EccRuntimeProtocolPayload}, as a tuple.
+ *
+ * Compile-time pin: both `Exclude` directions below must collapse to `never`,
+ * so this tuple and the `type` union cannot drift apart. When the wire-side
+ * vocabulary in `ecos/agent/docs/ecc-agent-rpc.md` §5 gains a kind, decide
+ * here whether ECOS Studio synthesizes it on this envelope and update both.
+ */
+export const ECC_RUNTIME_PROTOCOL_EVENT_TYPES = [
+  'execution.progress',
+  'workspace.committed',
+] as const satisfies readonly EccRuntimeProtocolPayload['type'][]
+
+type AssertTrue<T extends true> = T
+
+export type EccRuntimeProtocolEventTypesAreExhaustive = AssertTrue<
+  [
+    Exclude<
+      EccRuntimeProtocolPayload['type'],
+      (typeof ECC_RUNTIME_PROTOCOL_EVENT_TYPES)[number]
+    >,
+    Exclude<
+      (typeof ECC_RUNTIME_PROTOCOL_EVENT_TYPES)[number],
+      EccRuntimeProtocolPayload['type']
+    >,
+  ] extends [never, never]
+    ? true
+    : false
+>
 
 export interface EccRuntimeProtocolEvent {
   event: EccRuntimeProtocolPayload
