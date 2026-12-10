@@ -211,6 +211,12 @@ pub struct NetMetadata {
     pub kind: String,
 }
 
+impl NetMetadata {
+    pub fn is_pdn(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("power") || self.kind.eq_ignore_ascii_case("ground")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 pub struct BusMetadata {
     pub name: String,
@@ -1790,7 +1796,7 @@ mod tests {
             &nets_path,
             "name\tkind\n\
              clk\tclock\n\
-             data\tunknown\n",
+             data\tunknown\nVDD\tpower\nanalog_return\tground\n",
         )
         .unwrap();
         let buses_path = snapshot_dir.join("geometry.buses.txt");
@@ -1965,7 +1971,24 @@ mod tests {
                     name: "data".to_string(),
                     kind: "unknown".to_string(),
                 },
+                NetMetadata {
+                    name: "VDD".into(),
+                    kind: "power".into()
+                },
+                NetMetadata {
+                    name: "analog_return".into(),
+                    kind: "ground".into()
+                },
             ]
+        );
+        assert_eq!(
+            snapshot
+                .net_metadata()
+                .iter()
+                .filter(|net| net.is_pdn())
+                .map(|net| net.name.as_str())
+                .collect::<Vec<_>>(),
+            ["VDD", "analog_return"]
         );
         assert_eq!(
             snapshot.bus_metadata(),

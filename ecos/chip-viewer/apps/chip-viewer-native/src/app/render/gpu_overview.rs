@@ -289,7 +289,7 @@ fn overview_tile_instance(
         fill_rgba: crate::canvas_gpu::pack_rgba_u32(overview_tile_rgba(style, tile.shape_count)),
         frame_rgba: 0,
         pattern_bits,
-        line_width_px: 0.0,
+        width: 0.0,
     }
 }
 

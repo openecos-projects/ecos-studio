@@ -50,11 +50,19 @@ impl ChipViewerApp {
     ) -> Self {
         if let Some(port) = port {
             let mode = match &self.state {
-                ViewerState::Loading(loading) if loading.edit_enabled => ViewerMode::Edit,
+                ViewerState::Loading(loading) if loading.edit_domain != crate::EditDomain::None => {
+                    ViewerMode::Edit
+                }
                 _ => ViewerMode::View,
             };
             let ctx = ctx.clone();
-            let hello = ViewerEvent::hello(token.unwrap_or_default(), mode, self.ui_theme);
+            let mut hello = ViewerEvent::hello(token.unwrap_or_default(), mode, self.ui_theme);
+            if matches!(&self.state, ViewerState::Loading(loading) if loading.edit_domain.is_wire())
+            {
+                if let ViewerEvent::Hello { capabilities, .. } = &mut hello {
+                    capabilities.push("wire_edit_ipc".into());
+                }
+            }
             if let Some(client) =
                 Client::start(port, hello, Arc::new(move || ctx.request_repaint()))
             {
@@ -102,7 +110,7 @@ impl ChipViewerApp {
     ) {
         let result = match action {
             StudioCommand::EnableEditIpc => match &mut self.state {
-                ViewerState::Loaded(v) if v.edit_enabled => {
+                ViewerState::Loaded(v) if v.edit_enabled || v.edit_domain.is_wire() => {
                     v.edit_transport.sender = Some(bridge.client.sender());
                     Ok(())
                 }
@@ -119,10 +127,12 @@ impl ChipViewerApp {
             StudioCommand::SwitchStep {
                 step,
                 manifest_path,
+                edit_domain,
                 sidecars,
             } => match &mut self.state {
                 ViewerState::Loaded(v) => {
-                    match v.request_studio_step(&step, &manifest_path, sidecars.into()) {
+                    match v.request_studio_step(&step, &manifest_path, sidecars.into(), edit_domain)
+                    {
                         Ok(()) => {
                             bridge.reload_request = request_id;
                             return;
@@ -146,6 +156,9 @@ impl ChipViewerApp {
                 Ok(())
             }
             StudioCommand::NotifySnapshotUpdating { step, message } => {
+                if let ViewerState::Loaded(viewer) = &mut self.state {
+                    viewer.readonly_while_running = true;
+                }
                 bridge.updating = Some(
                     message
                         .filter(|message| !message.trim().is_empty())
@@ -160,6 +173,9 @@ impl ChipViewerApp {
             }
             StudioCommand::ClearSnapshotUpdating => {
                 bridge.updating = None;
+                if let ViewerState::Loaded(viewer) = &mut self.state {
+                    viewer.readonly_while_running = false;
+                }
                 Ok(())
             }
             StudioCommand::RaiseWindow => {
@@ -168,6 +184,9 @@ impl ChipViewerApp {
             }
             StudioCommand::ReloadSnapshot(paths) => {
                 bridge.updating = None;
+                if let ViewerState::Loaded(viewer) = &mut self.state {
+                    viewer.readonly_while_running = false;
+                }
                 match &mut self.state {
                     ViewerState::Loaded(viewer) => {
                         match viewer.reload_from_studio(paths, bridge.mode) {
@@ -184,6 +203,9 @@ impl ChipViewerApp {
                 }
             }
             StudioCommand::SetCompareManifest { manifest } => match &mut self.state {
+                ViewerState::Loaded(viewer) if viewer.has_unsaved_edits() => {
+                    Err("Save or Discard your layout edits before comparing snapshots".into())
+                }
                 ViewerState::Loaded(viewer) => match viewer.layout_diff.set_manifest(manifest, ctx)
                 {
                     Ok(ComparisonUpdate::Loading) => {
@@ -273,7 +295,8 @@ impl ChipViewerApp {
             manifest_path: Some(viewer.db.snapshot().manifest().path.clone()),
             mode: bridge.mode,
             theme: self.ui_theme,
-            dirty: viewer.session_dirty || viewer.draft.is_some(),
+            edit_domain: Some(viewer.edit_domain.name().into()),
+            dirty: viewer.has_unsaved_edits(),
             busy: viewer.pending_reload.is_some()
                 || viewer.pending_edit.is_some()
                 || viewer.pending_session_action.is_some()
@@ -282,7 +305,7 @@ impl ChipViewerApp {
                 || viewer.timing_loading.is_some()
                 || viewer.map_loading.is_some()
                 || viewer.search_worker.is_pending(),
-            snapshot_updating: bridge.updating.is_some(),
+            snapshot_updating: viewer.readonly_while_running,
             compare_active: viewer.layout_diff.active(),
             snapshot_epoch: viewer.snapshot_epoch,
         };
@@ -294,9 +317,12 @@ impl ChipViewerApp {
     }
 
     pub(in crate::app) fn snapshot_updating_message(&self) -> Option<&str> {
+        let running =
+            matches!(&self.state, ViewerState::Loaded(viewer) if viewer.readonly_while_running);
         self.ipc
             .as_ref()
             .and_then(|bridge| bridge.updating.as_deref())
+            .or(running.then_some("Flow running (read-only)"))
     }
 
     pub(in crate::app) fn studio_updating_banner(&self, ui: &mut egui::Ui) {
@@ -308,7 +334,7 @@ impl ChipViewerApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.add(egui::Label::new(message).truncate())
+                        ui.add(egui::Label::new("Flow running (read-only)").truncate())
                             .on_hover_text(message);
                     });
                 });
@@ -534,6 +560,9 @@ impl LoadedViewer {
             || self.draft.is_some()
         {
             return Err("A snapshot reload or layout edit is already in progress".into());
+        }
+        if self.edit_domain.is_wire() && self.has_unsaved_edits() {
+            return Err("Save or Discard wire edits before reloading the snapshot".into());
         }
         self.reload_snapshot_from(&manifest, ReloadCompletion::Refresh(Box::new(paths.into())))
     }

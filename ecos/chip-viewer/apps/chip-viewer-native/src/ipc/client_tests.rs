@@ -135,6 +135,7 @@ fn terminal_ack_precedes_and_does_not_drop_latest_telemetry() {
     let (client, _, outgoing) = Client::test_channels();
     let status = |epoch| {
         ViewerEvent::StateChanged(State {
+            edit_domain: None,
             step: None,
             manifest_path: None,
             mode: ViewerMode::View,

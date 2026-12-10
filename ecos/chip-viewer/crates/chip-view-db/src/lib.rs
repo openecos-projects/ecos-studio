@@ -18,6 +18,7 @@ use chipgeom_reader::{GeometrySnapshot, LayerMetadata};
 use regex::Regex;
 use rstar::{RTree, RTreeObject, AABB};
 
+mod picking;
 mod unrouted_guides;
 pub use unrouted_guides::UnroutedNetGuide;
 
@@ -2403,8 +2404,7 @@ impl ChipViewDb {
     }
 
     pub fn pick_top_shape(&self, layer_ids: &[u16], point: Point32) -> Option<ShapeId> {
-        self.layer_index
-            .pick_top_shape(self.snapshot.shapes(), layer_ids, point)
+        self.pick_top_shape_where(layer_ids, point, |_| true)
     }
 
     /// Picks the last matching shape in snapshot record order at the given point.
@@ -2414,8 +2414,9 @@ impl ChipViewDb {
         point: Point32,
         predicate: impl FnMut(&ShapeRecord) -> bool,
     ) -> Option<ShapeId> {
-        self.layer_index
-            .pick_top_shape_where(self.snapshot.shapes(), layer_ids, point, predicate)
+        self.pick_shapes_where(layer_ids, point, 0.0, predicate)
+            .first()
+            .copied()
     }
 
     /// Iterate live shapes in snapshot order without constructing a spatial query.
@@ -2711,6 +2712,19 @@ mod tests {
 
         drop(db);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn pick_aperture_queries_neighboring_geometry_and_filters_visibility() {
+        let manifest = write_open_fixture();
+        let db = ChipViewDb::open(&manifest).unwrap();
+        let point = Point32 { x: 16, y: 5 };
+        assert!(db.pick_top_shape(&[1], point).is_none());
+        assert_eq!(db.pick_shapes_where(&[1, 1], point, 6.0, |_| true), [1]);
+        assert!(db.pick_shapes_where(&[1], point, 5.9, |_| true).is_empty());
+        assert!(db.pick_shapes_where(&[1], point, 6.0, |_| false).is_empty());
+        drop(db);
+        std::fs::remove_dir_all(manifest.parent().unwrap()).unwrap();
     }
 
     #[test]

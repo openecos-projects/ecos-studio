@@ -357,10 +357,9 @@ impl LoadedViewer {
         step: &str,
         manifest: &Path,
         sidecars: analysis_loader::SnapshotSidecars,
+        edit_domain: Option<crate::EditDomain>,
     ) -> Result<(), String> {
-        if self.edit_enabled || self.pending_reload.is_some() {
-            return Err("Step switch unavailable during editing or reload".into());
-        }
+        self.navigation_guard()?;
         let entry = self
             .step_catalog
             .steps
@@ -369,13 +368,30 @@ impl LoadedViewer {
             .ok_or("Step is outside the workspace catalog")?;
         self.reload_snapshot_from(
             manifest,
-            ReloadCompletion::SwitchStep(entry.dir_name.clone(), Box::new(sidecars)),
+            ReloadCompletion::SwitchStep(
+                entry.dir_name.clone(),
+                Box::new(sidecars),
+                self.domain_for_step(entry, edit_domain),
+            ),
         )
     }
 
+    fn domain_for_step(
+        &self,
+        entry: &WorkspaceStepEntry,
+        supplied: Option<crate::EditDomain>,
+    ) -> crate::EditDomain {
+        supplied.unwrap_or_else(|| {
+            if self.edit_domain == crate::EditDomain::None && !self.edit_bridge_available() {
+                crate::EditDomain::None
+            } else {
+                crate::EditDomain::for_step(&entry.step)
+            }
+        })
+    }
+
     fn switch_to_step(&mut self, entry: &WorkspaceStepEntry) {
-        if self.edit_enabled
-            || self.pending_reload.is_some()
+        if self.navigation_guard().is_err()
             || self
                 .step_catalog
                 .current()
@@ -385,7 +401,11 @@ impl LoadedViewer {
         }
         if let Err(err) = self.reload_snapshot_from(
             &entry.manifest_path,
-            ReloadCompletion::SwitchStep(entry.dir_name.clone(), Default::default()),
+            ReloadCompletion::SwitchStep(
+                entry.dir_name.clone(),
+                Default::default(),
+                self.domain_for_step(entry, None),
+            ),
         ) {
             self.step_catalog.error = Some(err);
         }
@@ -400,9 +420,9 @@ impl LoadedViewer {
             return;
         }
         let busy = self.pending_reload.is_some();
-        let enabled = !self.edit_enabled && !busy;
-        let disabled = if self.edit_enabled {
-            "Step switching is disabled during an edit session"
+        let enabled = self.navigation_guard().is_ok();
+        let disabled = if self.has_unsaved_edits() {
+            "Save or Discard edits before switching steps"
         } else {
             "Loading geometry snapshot"
         };

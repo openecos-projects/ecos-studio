@@ -152,7 +152,8 @@ include!("app/state.rs");
 impl ChipViewerApp {
     pub fn open(
         manifest: PathBuf,
-        mode: String,
+        edit_domain: crate::EditDomain,
+        readonly_while_running: bool,
         edit_command_dir: Option<PathBuf>,
         edit_result_dir: Option<PathBuf>,
         initial_session_dirty: bool,
@@ -167,7 +168,7 @@ impl ChipViewerApp {
         target_format: wgpu::TextureFormat,
         render_mode: crate::RenderMode,
     ) -> Self {
-        let edit_enabled = mode == "edit";
+        let edit_enabled = edit_domain == crate::EditDomain::Macro;
         let (sender, receiver) = mpsc::channel();
         let load_manifest = manifest.clone();
         thread::spawn(move || {
@@ -196,7 +197,8 @@ impl ChipViewerApp {
                 manifest,
                 started_at: Instant::now(),
                 receiver,
-                edit_enabled,
+                edit_domain,
+                readonly_while_running,
                 initial_session_dirty,
                 edit_command_dir,
                 edit_result_dir,
@@ -286,11 +288,15 @@ impl ChipViewerApp {
                     let mut loaded = LoadedViewer::new(
                         chip_display::ColorTheme::Vivid,
                         prepared,
-                        loading.edit_enabled,
-                        loading.initial_session_dirty,
+                        loading.edit_domain == crate::EditDomain::Macro,
+                        loading.initial_session_dirty
+                            && loading.edit_domain == crate::EditDomain::Macro,
                         loading.edit_command_dir.clone(),
                         loading.edit_result_dir.clone(),
-                        loading.macro_staging_path.clone(),
+                        loading
+                            .macro_staging_path
+                            .clone()
+                            .filter(|_| loading.edit_domain == crate::EditDomain::Macro),
                         analysis_loader::AnalysisPaths {
                             drc_data: loading.drc_data_path.take(),
                             drc_stats: loading.drc_statis_path.take(),
@@ -304,6 +310,8 @@ impl ChipViewerApp {
                         loading.target_format,
                         loading.render_mode,
                     );
+                    loaded.configure_domain(loading.edit_domain);
+                    loaded.readonly_while_running = loading.readonly_while_running;
                     loaded.configure_timing_feature_dir(loading.sta_feature_dir.take());
                     Some(ViewerState::Loaded(loaded))
                 }

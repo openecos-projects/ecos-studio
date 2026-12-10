@@ -44,15 +44,27 @@ impl LoadedViewer {
         let active = self
             .left_dock_tab
             .filter(|tab| match tab {
+                LeftDockTab::WireEdit => self.edit_domain.is_wire(),
                 LeftDockTab::Macros => macros,
                 LeftDockTab::Analysis => analysis,
                 _ => true,
             })
-            .unwrap_or_else(|| LeftDockTab::initial(macros, analysis));
+            .unwrap_or_else(|| {
+                if self.edit_domain.is_wire() {
+                    LeftDockTab::WireEdit
+                } else {
+                    LeftDockTab::initial(macros, analysis)
+                }
+            });
         let mut tab = active;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (candidate, label, available) in [
+                (
+                    LeftDockTab::WireEdit,
+                    "Wire & PG",
+                    self.edit_domain.is_wire(),
+                ),
                 (LeftDockTab::Macros, "Macros", macros),
                 (LeftDockTab::Analysis, "Analysis", analysis),
                 (LeftDockTab::Query, "Query", true),
@@ -75,8 +87,15 @@ impl LoadedViewer {
         });
         ui.separator();
         match tab {
+            LeftDockTab::WireEdit => {
+                egui::ScrollArea::vertical()
+                    .id_salt("wire_edit")
+                    .show(ui, |ui| self.wire_panel(ui));
+            }
             LeftDockTab::Query => self.query_panel(ui),
-            LeftDockTab::Macros => self.macro_toolbar(ui),
+            LeftDockTab::Macros => {
+                ui.add_enabled_ui(!self.readonly_while_running, |ui| self.macro_toolbar(ui));
+            }
             LeftDockTab::Analysis => {
                 egui::ScrollArea::vertical()
                     .id_salt("analysis_workspace")

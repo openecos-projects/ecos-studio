@@ -482,7 +482,8 @@ fn workstation_panels_fit_both_desktop_sizes_and_themes() {
             enable_gpu_state(&mut viewer);
             let mut app = ChipViewerApp::open(
                 dir.join("geometry.manifest"),
-                "edit".into(),
+                crate::EditDomain::Macro,
+                false,
                 None,
                 None,
                 false,

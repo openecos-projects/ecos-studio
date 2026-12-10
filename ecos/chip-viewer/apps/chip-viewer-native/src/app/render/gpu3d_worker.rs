@@ -171,7 +171,11 @@ impl Drop for Gpu3dWorker {
 impl LoadedViewer {
     pub(super) fn gpu_3d_overlay(&mut self) -> Option<Instances> {
         use std::hash::{Hash, Hasher};
-        if self.selected.is_none() && self.highlighted.is_empty() {
+        if self.selected.is_none()
+            && self.highlighted.is_empty()
+            && self.wires.overlay_wires.is_empty()
+            && self.wires.overlay_vias.is_empty()
+        {
             self.gpu_3d_worker.overlay = None;
             return None;
         }
@@ -179,6 +183,7 @@ impl LoadedViewer {
         self.gpu_3d_content_key(None).hash(&mut key);
         layers_visibility_hash(&self.layers).hash(&mut key);
         self.object_visibility.gpu_visibility_mask().hash(&mut key);
+        self.wires.revision().hash(&mut key);
         self.selected.hash(&mut key);
         self.highlighted.hash(&mut key);
         if let Some(h) = self.clock_tree_overlay.highlight() {

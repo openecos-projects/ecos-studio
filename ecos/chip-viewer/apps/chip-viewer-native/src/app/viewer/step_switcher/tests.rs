@@ -114,7 +114,7 @@ fn checklist_priority_and_capabilities() {
 }
 
 #[test]
-fn switch_commits_analysis_configuration_only_on_success_and_guards_edit_mode() {
+fn switch_commits_analysis_configuration_only_on_success_and_guards_dirty_edits() {
     let (root, mut viewer) = close_test_loaded_viewer("switch_steps");
     let path = manifest(&root, "13_drc_ecc");
     let catalog = StepCatalog::discover(&path);
@@ -123,9 +123,10 @@ fn switch_commits_analysis_configuration_only_on_success_and_guards_edit_mode() 
     viewer.analysis_paths.overrides.drc_data = true;
     viewer.analysis_paths.drc_data = Some(root.join("old.json"));
     viewer.explicit_timing_feature = Some((root.clone(), timing::TimingSource::Directory));
+    viewer.session_dirty = true;
     viewer.switch_to_step(entry);
     assert!(viewer.pending_reload.is_none());
-    viewer.edit_enabled = false;
+    viewer.session_dirty = false;
     let wait = |viewer: &mut LoadedViewer| {
         let deadline = Instant::now() + Duration::from_secs(15);
         while viewer.pending_reload.is_some() {
@@ -227,5 +228,37 @@ fn step_handoff_preserves_matching_cameras_and_reselects_the_analysis_dock() {
         assert!(viewer.drc_overlay.is_none());
         assert_eq!(viewer.left_dock_tab, Some(LeftDockTab::Query));
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn clean_step_switch_applies_supplied_edit_domain_after_reload() {
+    let (root, mut viewer) = close_test_loaded_viewer("switch-wire-domain");
+    let path = manifest(&root, "10_routing_ecc");
+    write_empty_snapshot(path.parent().unwrap(), false);
+    viewer.step_catalog = StepCatalog::discover(&path);
+    let switch = |viewer: &mut LoadedViewer| {
+        viewer.request_studio_step(
+            "routing",
+            &path,
+            Default::default(),
+            Some(crate::EditDomain::Routing),
+        )
+    };
+    assert!(switch(&mut viewer).unwrap_err().contains("Save or Discard"));
+    viewer.session_dirty = false;
+    switch(&mut viewer).unwrap();
+    assert_eq!(viewer.edit_domain, crate::EditDomain::Macro);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while viewer.pending_reload.is_some() {
+        viewer.poll_reload();
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(viewer.edit_domain, crate::EditDomain::Routing);
+    assert!(viewer.macro_staging.is_none());
+    assert_eq!(viewer.left_dock_tab, Some(LeftDockTab::WireEdit));
+    assert!(viewer.navigation_guard().is_ok());
+    drop(viewer);
     fs::remove_dir_all(root).unwrap();
 }

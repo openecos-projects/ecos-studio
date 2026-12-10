@@ -33,7 +33,7 @@ pub(super) enum SessionActionProgressPoll {
 
 pub(super) fn read_session_action_progress(
     action: SessionActionKind,
-    command_id: u64,
+    command_id: &SessionCommandId,
     progress_path: &Path,
     elapsed: Duration,
 ) -> SessionActionProgressPoll {
@@ -41,7 +41,9 @@ pub(super) fn read_session_action_progress(
         .ok()
         .and_then(|content| serde_json::from_str::<SessionActionProgress>(&content).ok());
     if let Some(progress) = progress {
-        if progress.action == action && progress.command_id == command_id && progress.percent <= 100
+        if progress.action == action
+            && &progress.command_id == command_id
+            && progress.percent <= 100
         {
             return SessionActionProgressPoll::Updated(progress);
         }
@@ -66,6 +68,11 @@ pub(super) fn session_action_progress_title(
         (SessionActionKind::Discard, SessionActionProgressPhase::Completed) => "Edits discarded",
         (SessionActionKind::Save, SessionActionProgressPhase::Failed) => "Save failed",
         (SessionActionKind::Discard, SessionActionProgressPhase::Failed) => "Discard failed",
+        (SessionActionKind::Verify, SessionActionProgressPhase::Completed) => {
+            "Verification completed"
+        }
+        (SessionActionKind::Verify, SessionActionProgressPhase::Failed) => "Verification failed",
+        (SessionActionKind::Verify, _) => "Verifying layout",
         (SessionActionKind::Save, _) => "Saving layout",
         (SessionActionKind::Discard, _) => "Discarding layout edits",
     }

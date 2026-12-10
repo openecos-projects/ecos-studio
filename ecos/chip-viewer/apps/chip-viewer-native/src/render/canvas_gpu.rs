@@ -70,7 +70,8 @@ pub struct GpuShapeInstance {
     pub fill_rgba: u32,
     pub frame_rgba: u32,
     pub pattern_bits: u32,
-    pub line_width_px: f32,
+    /// Physical DBU diameter for lines and pixel frame width for rectangles.
+    pub width: f32,
 }
 
 pub const GPU_TILE_SIZE_DBU: i32 = 600_000;
@@ -190,7 +191,7 @@ struct GpuShapeInstance {
     fill_rgba: u32,
     frame_rgba: u32,
     pattern_bits: u32,
-    line_width_px: f32,
+    width: f32,
 };
 
 @group(0) @binding(0) var<uniform> u_canvas: CanvasUniform;
@@ -272,6 +273,7 @@ fn vs_main(
     let unit_pos = quad_positions[vertex_index];
     let shape_type = (inst.pattern_bits >> 16u) & 0x3u;
 
+    var width_px = inst.width;
     var screen_min: vec2<f32>;
     var screen_max: vec2<f32>;
     var line_p1_px = vec2<f32>(0.0);
@@ -290,7 +292,8 @@ fn vs_main(
         let p1_screen = screen_position(inst.rect_dbu.xy);
         let p2_screen = screen_position(inst.rect_dbu.zw);
 
-        let w = max(inst.line_width_px, u_canvas.min_shape_screen_size) * 0.5;
+        width_px = max(inst.width * u_canvas.scale_px_per_dbu, 1.0);
+        let w = width_px * 0.5;
         screen_min = min(p1_screen, p2_screen) - vec2<f32>(w);
         screen_max = max(p1_screen, p2_screen) + vec2<f32>(w);
 
@@ -338,7 +341,7 @@ fn vs_main(
     out.fill_premul = fill_premul;
     out.frame_premul = frame_premul;
     out.shape_and_pattern = inst.pattern_bits & 0x3FFFFu;
-    out.line_width_px = inst.line_width_px;
+    out.line_width_px = width_px;
     out.line_p1_px = line_p1_px;
     out.line_p2_px = line_p2_px;
     return out;
@@ -433,16 +436,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     if rect_px.x >= u_canvas.min_shape_screen_size || rect_px.y >= u_canvas.min_shape_screen_size {
-        let stroke_w = max(in.line_width_px, 1.0);
+        let stroke_w = select(max(in.line_width_px, 1.0), 1.0, shape_type == 1u);
         var dist_to_edge = 0.0;
         if shape_type == 0u { // Rect
             dist_to_edge = min(min(pixel_pos.x, rect_px.x - pixel_pos.x), min(pixel_pos.y, rect_px.y - pixel_pos.y));
         } else if shape_type == 1u { // Line
             let pa = pixel_pos - in.line_p1_px;
             let ba = in.line_p2_px - in.line_p1_px;
-            let h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+            let h = clamp(dot(pa, ba) / max(dot(ba, ba), 1.0e-12), 0.0, 1.0);
             let d = length(pa - ba * h);
-            let radius = max(in.line_width_px, u_canvas.min_shape_screen_size) * 0.5;
+            let radius = in.line_width_px * 0.5;
             dist_to_edge = radius - d;
 
             if dist_to_edge < 0.0 {
@@ -1082,7 +1085,10 @@ pub fn pack_gpu_instance(
         fill_rgba: pack_rgba_u32(fill_rgba),
         frame_rgba: pack_rgba_u32(frame_rgba),
         pattern_bits,
-        line_width_px: style.line_width_px as f32,
+        width: match geometry {
+            chip_view_db::ShapeGeometry::Line(line) => line.width.unsigned_abs() as f32,
+            _ => f32::from(style.line_width_px),
+        },
     }
 }
 

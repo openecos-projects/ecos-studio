@@ -89,7 +89,8 @@ struct LoadingViewer {
     manifest: PathBuf,
     started_at: Instant,
     receiver: Receiver<Result<PreparedViewer, String>>,
-    edit_enabled: bool,
+    edit_domain: crate::EditDomain,
+    readonly_while_running: bool,
     initial_session_dirty: bool,
     edit_command_dir: Option<PathBuf>,
     edit_result_dir: Option<PathBuf>,
@@ -174,10 +175,17 @@ struct LoadedViewer {
     unrouted_net_guides: UnroutedGuides,
     layers: Vec<LayerUiState>,
     hide_empty_layers: bool,
+    // Legacy macro placement controls use this capability.
     edit_enabled: bool,
+    edit_domain: crate::EditDomain,
+    readonly_while_running: bool,
+    wires: crate::wires::WireEditState,
+    wire_tools: viewer::WireTools,
+    wire_diagnostics: Vec<serde_json::Value>,
     edit_command_dir: Option<PathBuf>,
     edit_result_dir: Option<PathBuf>,
     manifest_macro_mode: bool,
+    launch_macro_staging: Option<(PathBuf, PathBuf)>,
     macro_staging: Option<MacroStagingState>,
     macro_history: crate::macro_history::MacroHistory,
     macro_review: viewer::macro_review::MacroReview,
@@ -196,6 +204,7 @@ struct LoadedViewer {
     highlighted: BTreeSet<ShapeId>,
     clock_tree_overlay: clock_tree::ClockTreeOverlay,
     selected: Option<ShapeId>,
+    pick_pixel: Option<[i32; 2]>,
     pending_focus: Option<PendingFocus>,
     macro_interaction: Option<MacroCanvasInteraction>,
     draft: Option<EditDraft>,
@@ -289,6 +298,7 @@ struct LoadedViewer {
     layers_collapsed: bool,
     objects_collapsed: bool,
     cursor_readout: String,
+    wire_scene_revision: u64,
     geometry_epoch: u64,
     visibility_rules_cache: VisibilityRulesCache,
     pub gpu_canvas: Option<crate::canvas_gpu::GpuCanvasState>,
@@ -432,7 +442,7 @@ fn build_heatmap_instances(
             pattern_bits: 1
                 | (u32::from(crate::canvas_gpu::UNMASKED_LAYER_SLOT) << 24)
                 | (u32::from(crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY) << 18),
-            line_width_px: 0.0,
+            width: 0.0,
         });
     }
     std::sync::Arc::new(instances)
@@ -544,6 +554,7 @@ struct ViewerEditCommand<'a> {
 #[serde(rename_all = "snake_case")]
 enum SessionActionKind {
     Save,
+    Verify,
     Discard,
 }
 
@@ -551,22 +562,47 @@ impl SessionActionKind {
     fn label(self) -> &'static str {
         match self {
             SessionActionKind::Save => "save",
+            SessionActionKind::Verify => "verify",
             SessionActionKind::Discard => "discard",
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum SessionCommandId {
+    Macro(u64),
+    Wire(String),
+}
+
+impl std::fmt::Display for SessionCommandId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Macro(id) => id.fmt(formatter),
+            Self::Wire(id) => formatter.write_str(id),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct SessionActionCommand {
-    command_id: u64,
+    command_id: SessionCommandId,
     action: SessionActionKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edit_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    patch: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct SessionActionResult {
-    command_id: u64,
+    command_id: SessionCommandId,
     action: SessionActionKind,
     accepted: bool,
+    #[serde(default)]
+    diagnostics: Vec<serde_json::Value>,
+    summary: Option<serde_json::Value>,
+    workspace_revision: Option<u64>,
     #[serde(default)]
     geometry_manifest_path: Option<String>,
     #[serde(default)]
@@ -614,7 +650,7 @@ impl SessionActionProgressPhase {
 
 #[derive(Clone, Debug, Deserialize)]
 struct SessionActionProgress {
-    command_id: u64,
+    command_id: SessionCommandId,
     action: SessionActionKind,
     phase: SessionActionProgressPhase,
     percent: u8,
@@ -624,7 +660,7 @@ struct SessionActionProgress {
 impl SessionActionProgress {
     fn new(
         action: SessionActionKind,
-        command_id: u64,
+        command_id: SessionCommandId,
         phase: SessionActionProgressPhase,
         percent: u8,
         message: impl Into<String>,
@@ -645,7 +681,7 @@ impl SessionActionProgress {
 
 struct PendingSessionAction {
     action: SessionActionKind,
-    command_id: u64,
+    command_id: SessionCommandId,
     queued_at: Instant,
     progress_path: Option<PathBuf>,
     result_path: Option<PathBuf>,
@@ -728,6 +764,7 @@ enum QueryInputMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LeftDockTab {
+    WireEdit,
     Macros,
     Analysis,
     Query,
@@ -1150,7 +1187,14 @@ fn drawing_category_for_owner_with_context(
             db.owner_name(owner)
                 .and_then(|net_name| db.net_kind_for_name(net_name)),
         ),
-        OwnerType::SpecialWireSegment => pdn_category_for_name(db.owner_name(owner)),
+        OwnerType::SpecialWireSegment => {
+            let name = db.owner_name(owner);
+            match name.and_then(|name| db.net_kind_for_name(name)) {
+                Some(kind) if kind.eq_ignore_ascii_case("ground") => DrawingCategory::PdnGround,
+                Some(kind) if kind.eq_ignore_ascii_case("power") => DrawingCategory::PdnPower,
+                _ => pdn_category_for_name(name),
+            }
+        }
         OwnerType::Via => DrawingCategory::Vias,
         OwnerType::PinPortShape | OwnerType::IoPinPortShape => DrawingCategory::IoPins,
         OwnerType::Row => DrawingCategory::Placement,
@@ -1323,6 +1367,7 @@ impl LayerRenderIndex {
 
     fn shape_style(
         &self,
+        flags: u16,
         mut style: LayerStyle,
         owner: Option<&OwnerRef>,
         owner_type: Option<OwnerType>,
@@ -1339,7 +1384,26 @@ impl LayerRenderIndex {
                 );
             }
         }
-        style_for_shape(style, owner, category)
+        let mut style = style_for_shape(style, owner, category);
+        if flags != 0
+            && matches!(
+                owner_type,
+                Some(OwnerType::SpecialWireSegment | OwnerType::NetWireSegment | OwnerType::Via)
+            )
+        {
+            if chipgeom_format::RouteStatus::from_flags(flags)
+                == chipgeom_format::RouteStatus::Fixed
+            {
+                style.line_width_px = style.line_width_px.max(3);
+                style.frame_alpha = 255;
+                style.frame_rgba = [245, 236, 187, 255];
+            }
+            if chipgeom_format::is_manual_edit(flags) {
+                style.frame_rgba = [79, 236, 220, 255];
+                style.frame_alpha = 255;
+            }
+        }
+        style
     }
 
     fn gpu_slot(&self, layer_id: LayerId) -> u8 {
@@ -1409,7 +1473,7 @@ fn visible_style_for_shape_fast<'a>(
     } else {
         layer_index.get_style(layer_id)?
     };
-    Some(layer_index.shape_style(*base_style, owner, owner_type, owner_category))
+    Some(layer_index.shape_style(shape.flags, *base_style, owner, owner_type, owner_category))
 }
 
 impl SearchMode {

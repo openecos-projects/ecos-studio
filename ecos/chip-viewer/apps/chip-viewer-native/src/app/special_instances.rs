@@ -6,6 +6,7 @@ use std::collections::HashMap;
 pub(super) struct SpecialInstancePaths {
     by_path: Arc<HashMap<u32, (CellKind, Rect32)>>,
     suppressed: BTreeSet<ShapeId>,
+    pub(super) wire_shapes: BTreeSet<ShapeId>,
     suppressed_paths: BTreeSet<u32>,
 }
 
@@ -21,18 +22,19 @@ impl SpecialInstancePaths {
     }
 
     pub(super) fn suppressed(&self, db: &ChipViewDb, shape: &ShapeRecord) -> bool {
-        !self.suppressed.is_empty()
-            && (self.suppressed.contains(&shape.id)
-                || db.owner_for_shape(shape).is_some_and(|owner| {
-                    matches!(
-                        OwnerType::from_raw(owner.owner_type),
-                        Some(
-                            OwnerType::InstancePinPortShape
-                                | OwnerType::Obs
-                                | OwnerType::InstanceHalo
-                        )
-                    ) && self.suppressed_paths.contains(&owner.path0)
-                }))
+        self.wire_shapes.contains(&shape.id)
+            || !self.suppressed.is_empty()
+                && (self.suppressed.contains(&shape.id)
+                    || db.owner_for_shape(shape).is_some_and(|owner| {
+                        matches!(
+                            OwnerType::from_raw(owner.owner_type),
+                            Some(
+                                OwnerType::InstancePinPortShape
+                                    | OwnerType::Obs
+                                    | OwnerType::InstanceHalo
+                            )
+                        ) && self.suppressed_paths.contains(&owner.path0)
+                    }))
     }
 
     pub(super) fn get(&self, path: u32) -> Option<(CellKind, Rect32)> {

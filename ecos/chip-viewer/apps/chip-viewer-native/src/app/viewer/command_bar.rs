@@ -60,8 +60,10 @@ impl LoadedViewer {
                 ui.selectable_value(&mut self.coordinate_unit, unit, unit.label());
             });
         }
-        let can_reload =
-            self.pending_edit.is_none() && self.draft.is_none() && self.pending_reload.is_none();
+        let can_reload = self.pending_edit.is_none()
+            && self.draft.is_none()
+            && self.pending_reload.is_none()
+            && !(self.edit_domain.is_wire() && self.session_dirty);
         if ui
             .add_enabled(can_reload, egui::Button::new("↻"))
             .on_hover_text("Reload geometry snapshot")
@@ -81,11 +83,13 @@ impl LoadedViewer {
         }
         self.screenshot_button(ui);
         self.screenshot.status_ui(ui);
-        if self.edit_enabled {
+        if self.edit_enabled && !self.edit_domain.is_wire() {
             ui.separator();
             let action_pending = self.pending_session_action.is_some();
-            let can_manage_session =
-                self.pending_edit.is_none() && self.draft.is_none() && !action_pending;
+            let can_manage_session = !self.readonly_while_running
+                && self.pending_edit.is_none()
+                && self.draft.is_none()
+                && !action_pending;
             if ui
                 .add_enabled(
                     can_manage_session && self.session_dirty,
@@ -184,12 +188,20 @@ impl LoadedViewer {
         }
     }
     pub(in crate::app) fn context_bar(&mut self, ctx: &egui::Context) {
-        if self.view_mode == ViewMode::TwoD && !self.ruler_tool.controls_visible() {
+        if self.view_mode == ViewMode::TwoD
+            && !self.ruler_tool.controls_visible()
+            && !self.edit_domain.is_wire()
+        {
             return;
         }
         egui::TopBottomPanel::top("chip_viewer_context_bar").show(ctx, |ui| {
             if self.view_mode == ViewMode::TwoD {
-                self.ruler_tool.controls(ui);
+                if self.edit_domain.is_wire() {
+                    self.wire_controls(ui);
+                }
+                if self.ruler_tool.controls_visible() {
+                    self.ruler_tool.controls(ui);
+                }
                 return;
             }
             ui.horizontal_wrapped(|ui| self.scene_controls(ui));
