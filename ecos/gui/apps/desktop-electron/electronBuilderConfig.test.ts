@@ -9,4 +9,10 @@ describe('electron-builder config', () => {
     expect(config).toMatch(/target:\n\s+- AppImage/)
     expect(config).toMatch(/\n\s+- deb\b/)
   })
+
+  it('pins the static FUSE3-compatible AppImage toolset runtime', () => {
+    const config = readFileSync(resolve(process.cwd(), 'electron-builder.yml'), 'utf8')
+
+    expect(config).toMatch(/toolsets:\n\s+appimage:\s*['"]1\.0\.3['"]/)
+  })
 })

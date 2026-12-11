@@ -49,7 +49,7 @@ chmod +x <latest-release-file>.AppImage
 ./<latest-release-file>.AppImage
 ```
 
-**Note:** The AppImage runtime requires FUSE 2 (`libfuse.so.2`). Most distributions ship it by default, but FUSE-3-only systems (e.g. Ubuntu 24.04) do not. Either install it — `sudo apt install libfuse2` on Debian/Ubuntu — or bypass FUSE by running `./<latest-release-file>.AppImage --appimage-extract-and-run`. See [#173](https://github.com/openecos-projects/ecos-studio/issues/173) for details.
+**Note:** The AppImage uses the static FUSE 3 runtime and runs on modern distributions such as Ubuntu 24.04 without installing `libfuse2`. In environments where FUSE is unavailable (such as unprivileged containers), bypass FUSE by running `./<latest-release-file>.AppImage --appimage-extract-and-run`.
 
 ## Quick Start (For Developers)
 
