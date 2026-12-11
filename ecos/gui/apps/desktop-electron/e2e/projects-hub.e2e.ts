@@ -1,7 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { it, expect } from 'vitest'
-import type { Page } from 'playwright-core'
 import { createMilestoneShots } from './support/screenshots'
 import { resolveOutDir } from './support/launch'
 import {
@@ -13,43 +12,7 @@ import {
 } from './support/journey'
 import { readManifest, seedProjectsHubFixture } from './support/flowProjectsFixture'
 
-async function assertComparison(page: Page, reversed: boolean) {
-  const a = reversed ? 'ws_opt1' : 'ws_baseline'
-  const b = reversed ? 'ws_baseline' : 'ws_opt1'
-  for (const [label, expected] of [
-    ['Workspace A', a],
-    ['Workspace B', b],
-  ] as const) {
-    const select = page
-      .locator('label.hub-field')
-      .filter({ has: page.getByText(label, { exact: true }) })
-      .locator('select')
-    await expect.poll(() => select.inputValue(), { timeout: 30000 }).toBe(expected)
-  }
-  for (const [label, base, opt, unit] of [
-    ['Setup WNS', -2, -1, ' ns'],
-    ['Die area', 12000, 11000, ' µm²'],
-    ['Total power', 5, 4, ' mW'],
-    ['DRC violations', 3, 1, ''],
-  ] as const) {
-    const left = reversed ? opt : base
-    const right = reversed ? base : opt
-    const delta = right - left
-    const cells = page
-      .getByRole('row')
-      .filter({ has: page.getByRole('rowheader', { name: label, exact: true }) })
-      .getByRole('cell')
-    await expect
-      .poll(() => cells.nth(0).innerText(), { timeout: 30000 })
-      .toBe(left + unit)
-    expect(await cells.nth(1).innerText()).toBe(right + unit)
-    expect(await cells.nth(2).locator('span').innerText()).toBe(
-      (delta > 0 ? '+' : '') + delta + unit,
-    )
-  }
-}
-
-it('compares QoR, persists baseline and annotations, repairs and deletes an unregistered workspace', async () => {
+it('displays top QoR overview and unified workspace metrics, compares params, persists spec & baseline, repairs and deletes workspaces', async () => {
   const fixture = await seedProjectsHubFixture(await resolveOutDir('projects-hub'))
   const launched = await fixture.launch()
   try {
@@ -71,66 +34,68 @@ it('compares QoR, persists baseline and annotations, repairs and deletes an unre
     const tab = (name: string) =>
       page.locator('.hub-tabs').getByRole('button', { name, exact: true }).click()
     const row = (id: string) =>
-      page.locator('.workspace-tree-item').filter({
+      page.locator('tr.workspace-tree-row-shell').filter({
         has: page.getByRole('button', { name: 'Open workspace ' + id, exact: true }),
       })
+
+    // Top QoR overview (score chart + radar) and no legacy Flow Analysis
+    await page.locator('.hub-qor-overview .qor-score-panel').waitFor()
+    await page.locator('.hub-qor-overview .qor-radar-panel').waitFor()
+    expect(await page.locator('.hub-flow-analysis').count()).toBe(0)
+
     await row('ws_baseline').locator('.workspace-baseline-icon').waitFor()
-    await tab('Compare')
-    await assertComparison(page, false)
-    await tab('Overview')
-    await row('ws_opt1').locator('.workspace-tree-row').click()
-    const analysis = page.locator('.hub-flow-analysis')
-    if ((await analysis.getAttribute('open')) === null)
-      await analysis.locator('summary').first().click()
-    await page.getByRole('tab', { name: 'Dashboard', exact: true }).click()
+    // Metrics are merged directly into the Workspaces table
     for (const [workspaceId, tns] of [
       ['ws_baseline', -18],
       ['ws_opt1', -8],
     ] as const) {
-      await analysis
-        .locator(`.is-metric[title^="${workspaceId} Setup TNS: ${tns} ("]`)
+      await row(workspaceId)
+        .locator(`.ws-col-metric[title^="${workspaceId} · Setup TNS: ${tns} "]`)
         .waitFor()
     }
-    await page.getByRole('button', { name: 'Set baseline', exact: true }).click()
+
+    // Check 2 workspaces to inspect parameter diff popup
+    await row('ws_baseline').locator('input.ws-compare-checkbox').check()
+    await row('ws_opt1').locator('input.ws-compare-checkbox').check()
+    await page.getByRole('button', { name: 'Compare Params', exact: true }).click()
+    const paramDiff = page.getByRole('dialog', { name: 'Parameter Differences' })
+    await paramDiff.waitFor()
+    await paramDiff.getByRole('button', { name: 'Close', exact: true }).click()
+    await paramDiff.waitFor({ state: 'hidden' })
+
+    // Set ws_opt1 as baseline via the workspace row action menu
+    await row('ws_opt1').locator('.row-action-menu-trigger').click()
     await page
-      .locator('.dash-baseline-confirm')
-      .getByText('Make ws_opt1 the baseline?')
-      .waitFor()
-    await page
-      .locator('.dash-baseline-confirm')
-      .getByRole('button', { name: 'Confirm' })
+      .locator('.project-workspaces-panel .row-action-menu')
+      .getByRole('button', { name: 'Set as Baseline', exact: true })
       .click()
     await row('ws_opt1').locator('.workspace-baseline-icon').waitFor()
     await expect
       .poll(async () => (await readManifest(fixture.root)).qor_baseline?.workspace_id)
       .toBe('ws_opt1')
-    await tab('Compare')
-    await assertComparison(page, true)
 
-    await tab('Config')
-    const annotations = page.getByRole('region', { name: 'Workspace annotations' })
-    const note = 'Retain this lower-power candidate.'
-    const annotation = async () =>
-      JSON.parse(await readFile(join(fixture.root, '.ecos/studio_meta.json'), 'utf8'))
-        .workspaceAnnotations.ws_opt1
-    await annotations.getByRole('button', { name: 'Pin & lock workspace' }).click()
-    await annotations.getByRole('button', { name: 'Pinned / locked' }).waitFor()
-    await annotations.locator('textarea').fill(note)
-    await annotations.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect.poll(annotation).toMatchObject({ pinned: true, note })
+    // Spec & Config tab edits project-level Design Spec
+    await tab('Spec & Config')
+    const specHeading = page.getByRole('heading', { name: 'Design Spec', exact: true })
+    await specHeading.waitFor()
+    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    const note = 'Target signoff spec for gcd.'
+    await page.locator('textarea').fill(note)
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect
+      .poll(
+        async () =>
+          JSON.parse(await readFile(join(fixture.root, '.ecos/studio_meta.json'), 'utf8'))
+            .specTargets?.notes,
+      )
+      .toBe(note)
+
     await page.reload()
     await tab('Overview')
     await row('ws_opt1').locator('.workspace-baseline-icon').waitFor()
-    await row('ws_opt1').locator('.workspace-tree-row').click()
-    await tab('Config')
-    await expect.poll(() => annotations.locator('textarea').inputValue()).toBe(note)
-    expect(
-      await annotations
-        .getByRole('button', { name: 'Pinned / locked' })
-        .getAttribute('aria-pressed'),
-    ).toBe('true')
-    await tab('Compare')
-    await assertComparison(page, true)
+    await tab('Spec & Config')
+    await page.getByText(note, { exact: true }).waitFor()
+
     await tab('Sources')
     await page.locator('.source-item[title="rtl/gcd.v"]').waitFor()
     expect((await stat(join(fixture.root, 'rtl/gcd.v'))).isFile()).toBe(true)
@@ -153,15 +118,18 @@ it('compares QoR, persists baseline and annotations, repairs and deletes an unre
     await preview.getByRole('button', { name: 'Close', exact: true }).click()
     await preview.waitFor({ state: 'hidden' })
     await health.waitFor({ state: 'hidden' })
-    await row('ws_drift').locator('.workspace-tree-row').click()
-    await tab('Config')
-    await page.getByRole('button', { name: 'Delete workspace', exact: true }).click()
+
+    // Delete ws_drift via its row action menu
+    await row('ws_drift').locator('.row-action-menu-trigger').click()
+    await page
+      .locator('.project-workspaces-panel .row-action-menu')
+      .getByRole('button', { name: 'Delete workspace', exact: true })
+      .click()
     const confirm = page.getByRole('dialog')
     await confirm.getByText(/Remove ws_drift/i).waitFor()
     await confirm.getByRole('checkbox').uncheck()
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await confirm.waitFor({ state: 'hidden' })
-    await tab('Overview')
     await row('ws_drift').waitFor({ state: 'detached' })
     expect(
       (await readManifest(fixture.root)).workspaces.map((w) => w.workspace_id).sort(),
@@ -172,10 +140,11 @@ it('compares QoR, persists baseline and annotations, repairs and deletes an unre
 
     const menuTrigger = row('ws_baseline').locator('.row-action-menu-trigger')
     await menuTrigger.click()
-    const menu = row('ws_baseline').locator('.row-action-menu')
+    const menu = page.locator('.project-workspaces-panel .row-action-menu')
     for (const section of ['Execution', 'Branch & Compare', 'Maintenance & Signoff'])
       await menu.getByText(section, { exact: true }).waitFor()
     for (const name of [
+      'Set as Baseline',
       'Refresh Config',
       'Reset Flow',
       'Export Signoff',

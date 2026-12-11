@@ -14,7 +14,7 @@ import { listProjectManagementEntries } from '@/utils/projectManagementRead'
 import type { ProjectManagementProject } from '@/utils/projectManagement'
 import { extractSpecMetricsFromComparison } from './specContract'
 import { buildWorkspaceLineage } from './workspaceLineage'
-import { comparisonWorkspaces, paretoWorkspaceIds } from './workspaceCompare'
+import { comparisonWorkspaces } from './workspaceCompare'
 import {
   createProjectHubFork,
   frequencySetting,
@@ -22,9 +22,8 @@ import {
   sweepWorkspaceStatus,
   workspaceParameters,
 } from './projectHubWorkspaces'
-import type { SensitivityWorkspace } from './parameterSensitivity'
-import { createProjectSweep } from './projectSweep'
-import { earliestAffectedStep, uniqueWorkspaceId, type SweepPlan } from './sweepPlanner'
+import { readWorkspaceDiskParameters } from './workspaceParamsToml'
+import { earliestAffectedStep, uniqueWorkspaceId } from './sweepPlanner'
 
 export function useProjectHub(options: {
   project: Ref<ProjectManagementProject>
@@ -36,8 +35,9 @@ export function useProjectHub(options: {
 }) {
   const { project, manifest, comparison, refresh, reportError } = options
   const tab = ref<ProjectHubTab>('overview')
-  const pair = ref<{ a: string; b: string }>()
+  const paramDiffPair = ref<{ a: string; b: string } | null>(null)
   const byRoot = shallowRef<Record<string, ProjectStudioMeta>>({})
+  const diskParamsByPath = shallowRef<Record<string, Record<string, unknown>>>({})
   const metadataFailed = ref(false)
   const ready = computed(() => Boolean(byRoot.value[project.value.path]))
   const currentMeta = computed(
@@ -45,9 +45,7 @@ export function useProjectHub(options: {
   )
   const saving = ref(false)
   const busy = ref(false)
-  const sweepOpen = ref(false)
-  const sweepError = ref('')
-  const occupiedIds = ref<string[]>([])
+
   const qor = computed(
     () =>
       new Map(
@@ -62,71 +60,38 @@ export function useProjectHub(options: {
         : null),
   )
   const workspaces = computed(() => project.value.workspaces)
-  const sweepSources = computed(() =>
-    workspaces.value.filter(({ status }) => status !== 'archived'),
-  )
-  const defaultA = computed(
-    () =>
-      workspaces.value.find(({ id }) => id === baselineId.value)?.id ??
-      workspaces.value[0]?.id ??
-      '',
-  )
-  const effectiveA = computed(() => pair.value?.a ?? defaultA.value)
-  const effectiveB = computed(
-    () =>
-      pair.value?.b ?? workspaces.value.find(({ id }) => id !== defaultA.value)?.id ?? '',
-  )
   const projectFrequency = computed(() => frequencySetting(manifest.value?.base_design))
-  const compareWorkspaces = computed(() =>
-    workspaces.value.map((workspace) => {
-      const parameters = workspaceParameters(manifest.value, workspace.id)
-      return {
-        id: workspace.id,
-        workspacePath: workspace.workspacePath,
-        parameters,
-        frequencyMhz:
-          parseFrequency(
-            parameters['design.frequency_mhz'] ?? parameters.frequency_max,
-          ) ?? projectFrequency.value,
-        layoutSteps: workspace.steps
-          .filter(({ status }) => ['success', 'reused', 'warning'].includes(status))
-          .map(({ step }) => step),
-      }
-    }),
-  )
-  const metricsById = computed(
+
+  const parametersById = computed(
     () =>
       new Map(
-        compareWorkspaces.value.map(({ id, frequencyMhz }) => [
-          id,
-          extractSpecMetricsFromComparison(qor.value.get(id), frequencyMhz),
+        workspaces.value.map((workspace) => [
+          workspace.id,
+          {
+            ...diskParamsByPath.value[workspace.workspacePath],
+            ...workspaceParameters(manifest.value, workspace.id),
+          },
         ]),
       ),
   )
-  const analysisWorkspaces = computed<SensitivityWorkspace[]>(() =>
-    compareWorkspaces.value.map(({ id, parameters }) => {
-      const metrics = metricsById.value.get(id)
-      return {
-        id,
-        workspaceParameters: parameters,
-        fmaxMhz: metrics?.frequencyMhz,
-        dieAreaUm2: metrics?.dieAreaUm2,
-        totalPowerMw: metrics?.powerMw,
-        drcCount: metrics?.drcCount,
-        setupWnsNs: metrics?.setupWnsNs,
-        qorScore: qor.value.get(id)?.overallScore,
-        isBaseline: id === baselineId.value,
-      }
-    }),
+
+  const metricsById = computed(
+    () =>
+      new Map(
+        workspaces.value.map((workspace) => {
+          const parameters = parametersById.value.get(workspace.id) ?? {}
+          const frequencyMhz =
+            parseFrequency(
+              parameters['design.frequency_mhz'] ?? parameters.frequency_max,
+            ) ?? projectFrequency.value
+          return [
+            workspace.id,
+            extractSpecMetricsFromComparison(qor.value.get(workspace.id), frequencyMhz),
+          ]
+        }),
+      ),
   )
-  const sweepWorkspaces = computed(() =>
-    workspaces.value.map((workspace) => ({
-      id: workspace.id,
-      workspacePath: workspace.workspacePath,
-      status: sweepWorkspaceStatus(workspace),
-      qorScore: qor.value.get(workspace.id)?.overallScore,
-    })),
-  )
+
   const lineage = computed(() =>
     buildWorkspaceLineage(
       workspaces.value.map((workspace) => {
@@ -156,24 +121,6 @@ export function useProjectHub(options: {
       currentMeta.value.workspaceAnnotations,
     ),
   )
-  const paretoIds = computed(() =>
-    paretoWorkspaceIds(
-      sweepWorkspaces.value.flatMap(({ id, status }) => {
-        const metrics = metricsById.value.get(id)
-        return metrics && status === 'succeeded' ? [{ id, metrics }] : []
-      }),
-    ),
-  )
-  const protectedIds = computed(
-    () =>
-      new Set([
-        baselineId.value ?? '',
-        ...Object.entries(currentMeta.value.workspaceAnnotations)
-          .filter(([, item]) => item.pinned)
-          .map(([id]) => id),
-        ...paretoIds.value,
-      ]),
-  )
 
   function cache(root: string, meta: ProjectStudioMeta) {
     byRoot.value = { ...byRoot.value, [root]: meta }
@@ -190,9 +137,44 @@ export function useProjectHub(options: {
   }
 
   watch(
+    [() => project.value.path, paramDiffPair],
+    async ([root, pair], _previous, onCleanup) => {
+      if (!root || !pair) return
+      let active = true
+      onCleanup(() => {
+        active = false
+      })
+      const targets = [pair.a, pair.b]
+        .map((id) => workspaces.value.find((workspace) => workspace.id === id))
+        .filter((workspace): workspace is NonNullable<typeof workspace> =>
+          Boolean(workspace?.workspacePath),
+        )
+      if (!targets.length) return
+      const loaded = await Promise.all(
+        targets.map(async (workspace) => ({
+          path: workspace.workspacePath,
+          params: await readWorkspaceDiskParameters(workspace.workspacePath),
+        })),
+      )
+      if (!active || project.value.path !== root) return
+      const next = { ...diskParamsByPath.value }
+      let changed = false
+      for (const item of loaded) {
+        if (item.params) {
+          next[item.path] = item.params
+          changed = true
+        }
+      }
+      if (changed) diskParamsByPath.value = next
+    },
+    { immediate: true },
+  )
+
+  watch(
     () => project.value.path,
     async (root) => {
-      sweepOpen.value = false
+      paramDiffPair.value = null
+      diskParamsByPath.value = {}
       metadataFailed.value = false
       if (!root) return
       try {
@@ -212,7 +194,10 @@ export function useProjectHub(options: {
         !incoming.projectRoot ||
         normalizeLocalPath(incoming.projectRoot) === normalizeLocalPath(root)
       tab.value = matches ? incoming.tab : 'overview'
-      pair.value = matches ? incoming.pair : undefined
+      paramDiffPair.value =
+        matches && incoming.pair && incoming.pair.a !== incoming.pair.b
+          ? incoming.pair
+          : null
     },
     { immediate: true },
   )
@@ -234,65 +219,33 @@ export function useProjectHub(options: {
     return byRoot.value[root]?.workspaceAnnotations[workspaceId]?.pinned === true
   }
 
-  function compare(a: string, b: string) {
-    pair.value = { a, b }
-    tab.value = 'compare'
+  function workspaceTags(root: string, workspaceId: string): readonly string[] {
+    return byRoot.value[root]?.workspaceAnnotations[workspaceId]?.tags ?? []
   }
 
-  async function openSweep() {
-    const root = project.value.path
-    try {
-      const entries = await listProjectManagementEntries(root)
-      if (root !== project.value.path) return
-      occupiedIds.value = [
-        ...entries,
-        ...workspaces.value.map(({ id }) => id),
-        ...currentMeta.value.sweepBatches.flatMap(({ workspaceIds }) => workspaceIds),
-      ]
-      sweepError.value = ''
-      sweepOpen.value = true
-    } catch (error) {
-      reportError(error)
-    }
+  function parametersFor(workspaceId: string): Record<string, unknown> {
+    return parametersById.value.get(workspaceId) ?? {}
   }
 
-  async function createSweep(plan: SweepPlan) {
-    const current = project.value
-    const source = sweepSources.value.find(({ id }) => id === plan.sourceWorkspaceId)
-    if (!source || busy.value) return
-    const root = current.path
-    busy.value = true
-    sweepError.value = ''
-    try {
-      const { failures } = await createProjectSweep(
-        current,
-        source,
-        plan,
-        async (patch) => {
-          cache(root, await studioMetaApi.update(root, patch))
-        },
-      )
-      if (root === project.value.path) {
-        sweepOpen.value = false
-        tab.value = 'overview'
-      }
-      if (failures.length) reportError(new Error(failures.join('\n')))
-    } catch (error) {
-      reportError(error)
-    } finally {
-      try {
-        await refresh()
-      } catch (error) {
-        reportError(error)
-      } finally {
-        busy.value = false
-      }
-    }
+  function openParamDiff(a: string, b: string) {
+    if (!a || !b || a === b) return
+    paramDiffPair.value = { a, b }
+  }
+
+  function swapParamDiff() {
+    if (!paramDiffPair.value) return
+    paramDiffPair.value = { a: paramDiffPair.value.b, b: paramDiffPair.value.a }
+  }
+
+  function closeParamDiff() {
+    paramDiffPair.value = null
   }
 
   async function fork(id: string, sets: string[] = []) {
     const current = project.value
-    const source = sweepSources.value.find((workspace) => workspace.id === id)
+    const source = workspaces.value.find(
+      (workspace) => workspace.id === id && workspace.status !== 'archived',
+    )
     if (!source || busy.value) return
     busy.value = true
     try {
@@ -328,6 +281,7 @@ export function useProjectHub(options: {
           }),
         )
       }
+      paramDiffPair.value = null
     } catch (error) {
       reportError(error)
     } finally {
@@ -343,6 +297,9 @@ export function useProjectHub(options: {
 
   return {
     tab,
+    qor,
+    baselineId,
+    paramDiffPair,
     metadataFailed,
     ready,
     currentMeta,
@@ -352,23 +309,14 @@ export function useProjectHub(options: {
     loadMeta,
     save,
     isPinned,
-    compare,
-    effectiveA,
-    effectiveB,
-    compareWorkspaces,
+    workspaceTags,
+    parametersFor,
+    openParamDiff,
+    swapParamDiff,
+    closeParamDiff,
     metricsById,
-    analysisWorkspaces,
     lineage,
-    paretoIds,
-    protectedIds,
     projectFrequency,
-    sweepOpen,
-    sweepError,
-    occupiedIds,
-    sweepSources,
-    sweepWorkspaces,
-    openSweep,
-    createSweep,
     fork,
   }
 }

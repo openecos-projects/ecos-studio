@@ -49,7 +49,6 @@ const emit = defineEmits<{
   tune: []
   compare: []
   setBaseline: []
-  projectConfig: []
   switchWorkspace: [id: string]
   navigate: [tab: WorkbenchTab, analysis?: AnalysisTab]
   toggleSpec: []
@@ -182,13 +181,6 @@ function switchWorkspace(event: Event, selectedId?: string) {
               @click="selectMenuAction(() => emit('setBaseline'))"
             >
               {{ w('setBaseline') }}
-            </button>
-            <button
-              v-if="projectAvailable"
-              class="wb-button"
-              @click="selectMenuAction(() => emit('projectConfig'))"
-            >
-              {{ label('Edit Project Config', '编辑项目配置') }}
             </button>
             <button
               v-for="action in ['preflight', 'refresh', 'reset'] as const"

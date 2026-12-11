@@ -222,6 +222,37 @@
   gap: 1rem;
 }
 
+.hub-qor-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(280px, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.hub-qor-overview .qor-score-panel {
+  min-height: 296px;
+}
+
+.hub-qor-overview .qor-score-heading {
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.hub-qor-overview .qor-score-header small {
+  font-size: 12px;
+}
+
+.hub-qor-overview .qor-chart-viewport {
+  min-height: 205px;
+  height: 205px;
+}
+
+@media (max-width: 960px) {
+  .hub-qor-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .hub-radar {
   height: 16rem;
 }

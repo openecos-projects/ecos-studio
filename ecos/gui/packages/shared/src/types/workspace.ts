@@ -1,6 +1,7 @@
 import type { ProjectManifestMpc, ProjectManifestType } from '../utils/projectManifest'
 import type { PdkRequirement } from '../contracts/pdkInventory'
 import type { FrontendDesignKind } from '../utils/frontendDesign'
+import type { DesignSpecTargets } from '../contracts/studioMeta'
 
 export type WorkspaceStatus =
   | 'success'
@@ -110,6 +111,8 @@ export interface WorkspaceConfig {
     project_json_path: string
     project_id?: string
   }
+  /** Optional project-level Design Spec targets configured when creating a new project. */
+  project_spec_targets?: DesignSpecTargets | null
   source_context?: {
     projectName?: string
     projectRoot?: string

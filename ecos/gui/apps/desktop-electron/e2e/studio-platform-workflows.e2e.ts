@@ -172,18 +172,10 @@ async function verifyProjectHub(
     .getByRole('heading', { name: projectName, exact: true })
     .waitFor()
   const tabs = page.locator('.hub-tabs').getByRole('button')
-  expect(await tabs.allTextContents()).toEqual([
-    'Overview',
-    'Compare',
-    'Sources',
-    'Config',
-  ])
+  expect(await tabs.allTextContents()).toEqual(['Overview', 'Sources', 'Spec & Config'])
   await expect
     .poll(() => tabs.getByText('Overview', { exact: true }).getAttribute('aria-pressed'))
     .toBe('true')
-  const compare = tabs.getByText('Compare', { exact: true })
-  await compare.click()
-  await expect.poll(() => compare.getAttribute('aria-pressed')).toBe('true')
   await tabs.getByText('Sources', { exact: true }).click()
   const editor = page.locator('.monaco-editor .view-lines')
   await editor.waitFor()
@@ -193,8 +185,11 @@ async function verifyProjectHub(
     .getByRole('button', { name: 'HDL Check: 1 modules · Clean', exact: true })
     .waitFor()
   await page.getByText('No diagnostics in scanned files.', { exact: true }).waitFor()
-  await tabs.getByText('Config', { exact: true }).click()
-  await page.getByRole('region', { name: 'Physical Constraints', exact: true }).waitFor()
+  await tabs.getByText('Spec & Config', { exact: true }).click()
+  await page
+    .getByRole('heading', { name: 'Project Configuration', exact: true })
+    .waitFor()
+  await page.getByRole('heading', { name: 'Design Spec', exact: true }).waitFor()
 }
 
 it('covers appearance, project templates, project import, and command navigation', async () => {
