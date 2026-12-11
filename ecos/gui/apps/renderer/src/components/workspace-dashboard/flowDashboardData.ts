@@ -20,6 +20,7 @@ export type StepCheckState = 'passed' | 'blocked' | 'warning' | 'unavailable'
 
 export interface DashboardFlowStep extends FlowStatusNode {
   notices?: FlowStepSummary['notices']
+  failure?: FlowStepSummary['failure']
   path: string
   checklist: ChecklistFinding[]
   checkState: StepCheckState
@@ -57,6 +58,7 @@ export function dashboardFlowSteps(
       const metadata = getStepMetadata(step.stepId)
       return {
         notices: step.notices?.filter((notice) => notice.level !== 'info'),
+        failure: step.failure,
         id: step.stepId,
         path: metadata?.path ?? step.stepId,
         label: metadata?.label ?? step.name,

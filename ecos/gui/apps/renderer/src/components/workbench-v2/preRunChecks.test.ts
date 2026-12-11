@@ -53,4 +53,30 @@ describe('preflight', () => {
     ])
     expect(issues[0]?.message).toContain('SDC -period')
   })
+  it('warns on high core utilization and target density below core utilization', () => {
+    const issues = buildPreRunIssues({
+      pdk: 'ics55',
+      topModule: 'gcd',
+      rtlSources: ['gcd.v'],
+      dieAreaMode: 'utilization_margin',
+      coreUtil: 0.8,
+      targetDensity: 0.2,
+    })
+    expect(issues.map(({ id, severity }) => [id, severity])).toEqual([
+      ['high_utilization', 'warning'],
+      ['low_target_density', 'warning'],
+    ])
+    expect(issues[0]?.message).toContain('99%')
+    expect(issues[1]?.message).toContain('0.2')
+    expect(
+      buildPreRunIssues({
+        pdk: 'ics55',
+        topModule: 'gcd',
+        rtlSources: ['gcd.v'],
+        dieAreaMode: 'utilization_margin',
+        coreUtil: 0.55,
+        targetDensity: 0.65,
+      }),
+    ).toEqual([])
+  })
 })

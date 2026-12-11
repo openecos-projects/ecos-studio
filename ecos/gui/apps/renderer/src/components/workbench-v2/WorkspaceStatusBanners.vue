@@ -55,6 +55,7 @@ const emit = defineEmits<{
   agent: []
   analysis: []
   fix: [action: FailureAction]
+  'inspect-step': [step: string]
   'open-source': [location: NonNullable<FailureDiagnosis['location']>]
 }>()
 const { w, label } = useWorkbenchI18n()
@@ -137,6 +138,7 @@ const { w, label } = useWorkbenchI18n()
     @bundle="emit('bundle')"
     @agent="emit('agent')"
     @analysis="emit('analysis')"
+    @inspect-step="emit('inspect-step', $event)"
     @open-source="emit('open-source', $event)"
   />
   <div

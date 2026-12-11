@@ -29,7 +29,21 @@ import {
   reportRelativePath,
 } from '@/components/workspace-dashboard/stepReportsTree'
 import { useWorkbenchI18n } from './workbenchV2I18n'
-import { relevantErrorLine } from './failureDiagnosis'
+import {
+  relevantErrorLine,
+  type FailureAction,
+  type FailureDiagnosis,
+} from './failureDiagnosis'
+import type { DiagnosticJump } from './diagnosticActions'
+import type {
+  DiagnosticRecord,
+  RemediationAction,
+  WorkspaceDiagnosticInput,
+} from '@ecos-studio/shared'
+import StepDiagnosticPanel, {
+  type BlockedStepCause,
+  type RepairAndRunPayload,
+} from './StepDiagnosticPanel.vue'
 import { useWorkbenchStepMetrics } from './useWorkbenchStepMetrics'
 import { copyText } from './workbenchExport'
 
@@ -46,6 +60,12 @@ const props = defineProps<{
   forkable: boolean
   log: FlowLogViewProps
   compareSteps?: HomeLayoutThumbnail[]
+  diagnosis?: FailureDiagnosis
+  blockedBy?: BlockedStepCause
+  readinessDiagnostics?: DiagnosticRecord[]
+  repairContext?: WorkspaceDiagnosticInput
+  workspaceParams?: Record<string, unknown>
+  existingWorkspaceIds?: string[]
 }>()
 const emit = defineEmits<{
   close: []
@@ -57,6 +77,13 @@ const emit = defineEmits<{
   compare: [baselineStep: string]
   logs: []
   analysis: []
+  repairedAndRun: [payload: RepairAndRunPayload]
+  previewRepair: [action: RemediationAction]
+  jump: [jump: DiagnosticJump]
+  fix: [action: FailureAction]
+  openSource: [location: NonNullable<FailureDiagnosis['location']>]
+  agent: []
+  bundle: []
 }>()
 const { w, label } = useWorkbenchI18n()
 const { t } = useI18n()
@@ -348,6 +375,27 @@ async function copy(value: string) {
         </span>
       </div>
     </header>
+    <StepDiagnosticPanel
+      :step="step"
+      :diagnosis="diagnosis"
+      :blocked-by="blockedBy"
+      :readiness-diagnostics="readinessDiagnostics"
+      :repair-context="repairContext"
+      :workspace-params="workspaceParams"
+      :existing-workspace-ids="existingWorkspaceIds"
+      :busy="busy"
+      @select-step="select"
+      @repaired-and-run="emit('repairedAndRun', $event)"
+      @preview-repair="emit('previewRepair', $event)"
+      @force-rerun="emit('run', 'force')"
+      @jump="emit('jump', $event)"
+      @fix="emit('fix', $event)"
+      @open-source="emit('openSource', $event)"
+      @agent="emit('agent')"
+      @bundle="emit('bundle')"
+      @params="emit('params')"
+      @analysis="emit('analysis')"
+    />
     <ManualLayoutEdits
       :key="step.id + workspaceHandle"
       :step="step.id"
@@ -361,6 +409,7 @@ async function copy(value: string) {
       </button>
     </div>
     <section
+      v-if="step.thumbnail?.url || metrics.length || (!diagnosis && !blockedBy)"
       class="step-snapshot wb-divider"
       :aria-label="label('Current step snapshot', '当前步骤快照')"
     >
@@ -606,7 +655,7 @@ async function copy(value: string) {
   flex-direction: column;
   height: 100%;
   overflow: auto;
-  gap: 9px;
+  gap: 7px;
   border: 0;
   border-radius: 0;
   color: var(--text-primary);
@@ -614,8 +663,8 @@ async function copy(value: string) {
 }
 .inspector-header {
   display: grid;
-  gap: 6px;
-  padding-block-end: 8px;
+  gap: 5px;
+  padding-block-end: 6px;
 }
 .inspector-title {
   flex-wrap: nowrap;

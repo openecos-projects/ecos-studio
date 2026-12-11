@@ -4,9 +4,11 @@ import type {
   RemediationAction,
 } from '@ecos-studio/shared'
 import { extractLogSourceLinks, type LogSourceLocation } from './logSourceLinks'
+import { localizeDiagnostic, type DiagnosticFactChip } from './diagnosticCopy'
 
 export type FailureCategory =
   | 'flow_gate'
+  | 'physical_capacity'
   | 'design_data'
   | 'oom'
   | 'killed'
@@ -31,6 +33,8 @@ export interface FailureDiagnosis {
   affectedSteps?: string[]
   recoveryStartStep?: string
   facts?: Record<string, unknown>
+  factsChips?: DiagnosticFactChip[]
+  rawSummary?: string
   actions: RemediationAction[]
   category: FailureCategory
   step: string | null
@@ -59,6 +63,13 @@ function structuredCategory(code?: string, kind?: string): FailureCategory {
   if (code === 'macro.manual_placement_required') return 'flow_gate'
   if (code === 'resource.oom_killed' || code === 'resource.out_of_memory') return 'oom'
   if (code === 'step.killed') return 'killed'
+  if (
+    code === 'placement.area_or_density_infeasible' ||
+    code === 'floorplan.geometry_invalid' ||
+    code === 'legalization.overlap_or_fixed_conflict' ||
+    code === 'routing.congestion_or_unrouted'
+  )
+    return 'physical_capacity'
   if (
     code?.startsWith('synthesis.') ||
     code?.startsWith('timing.') ||
@@ -128,6 +139,14 @@ function guidance(
         label(
           'SIGKILL can come from the OOM killer, an external stop, or a time limit. Check memory and parallelism before retrying.',
           'SIGKILL 可能来自内存不足、外部终止或运行时限。请检查内存和并行度后重试。',
+        ),
+      ]
+    case 'physical_capacity':
+      return [
+        'open_params',
+        label(
+          'Lower floorplan.core_util or enlarge die area, then rerun from Pre Floorplan.',
+          '降低核心利用率 (floorplan.core_util) 或增大芯片面积，并从 Pre Floorplan 重跑。',
         ),
       ]
     case 'design_data':
@@ -232,11 +251,30 @@ export function diagnoseFailure(
     code === 'macro.manual_placement_required'
       ? 'confirmed'
       : (failure?.confidence ?? defaultConfidence)
+  const resolvedActions = failure?.actions?.length
+    ? failure.actions
+    : [
+        {
+          id: actionHint,
+          tier: 'guided' as const,
+          label_key: actionHint,
+          label_fallback: suggestion,
+          ui_target: actionHint,
+        },
+      ]
+  const localized = localizeDiagnostic(
+    code,
+    failure?.facts,
+    resolvedActions,
+    failure?.recovery_start_step,
+    label,
+  )
+  const rawSummary = (failure?.summary || message?.trim() || '').trim() || undefined
   const summary =
     macro && structured
       ? label('Manual macro placement is required.', '需要手动摆放宏单元。')
-      : failure?.summary ||
-        message?.trim() ||
+      : localized.summary ||
+        rawSummary ||
         excerpt[excerpt.length - 1] ||
         label(
           'The run failed without a diagnostic message.',
@@ -248,7 +286,7 @@ export function diagnoseFailure(
     code,
     location?.file,
     location?.line,
-    errors[errors.length - 1] ?? summary,
+    errors[errors.length - 1] ?? rawSummary ?? summary,
   ]
     .join('|')
     .replace(/^\[?\d{4}-\d\d-\d\d[^|]*?\s/gm, '')
@@ -259,6 +297,7 @@ export function diagnoseFailure(
     category,
     step: input.step || null,
     summary,
+    rawSummary: rawSummary && rawSummary !== summary ? rawSummary : undefined,
     excerpt,
     confidence,
     inferredFromLog: !structured && !input.flowGate && Boolean(text),
@@ -269,24 +308,15 @@ export function diagnoseFailure(
     recoveryStartStep: failure?.recovery_start_step,
     substage: failure?.substage,
     facts: failure?.facts,
-    actions: failure?.actions?.length
-      ? failure.actions
-      : [
-          {
-            id: actionHint,
-            tier: 'guided',
-            label_key: actionHint,
-            label_fallback: suggestion,
-            ui_target: actionHint,
-          },
-        ],
+    factsChips: localized.chips.length ? localized.chips : undefined,
+    actions: resolvedActions,
     location: location ?? null,
     suggestions: macro
       ? [suggestion]
       : [
           ...new Set([
             ...(category === 'killed' ? [suggestion] : []),
-            failure?.hint || input.hint?.trim() || suggestion,
+            localized.suggestion || failure?.hint || input.hint?.trim() || suggestion,
           ]),
         ],
     actionHint,

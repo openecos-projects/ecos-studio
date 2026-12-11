@@ -67,15 +67,18 @@
             diagnosticAnalysis(diagnosis?.causeStep ?? diagnosis?.step ?? undefined)
           "
           @fix="fix"
+          @inspect-step="inspectDiagnosticStep"
           @open-source="openSource"
         />
         <WorkspaceRepairDialog
           v-if="repair && diagnosticContext"
           :action="repair"
           :context="diagnosticContext"
+          :existing-workspace-ids="existingWorkspaceIds"
           @close="repair = undefined"
           @repaired="refreshRepair"
           @open-workspace="openRepairedWorkspace"
+          @repaired-and-run="applyRepairAndRun"
         />
         <section
           v-if="specPanelOpen"
@@ -177,6 +180,12 @@
               "
               :log="flowLogView"
               :compare-steps="layouts"
+              :diagnosis="selectedStepDiagnosis"
+              :blocked-by="selectedStepBlockedBy"
+              :readiness-diagnostics="selectedStepReadinessDiagnostics"
+              :repair-context="diagnosticContext"
+              :workspace-params="workspaceParams"
+              :existing-workspace-ids="existingWorkspaceIds"
               @close="navigate('flow')"
               @select="selectStep"
               @run="runStep"
@@ -186,6 +195,13 @@
               @compare="compareSelectedLayout"
               @logs="navigate('logs', undefined, selectedNode.id)"
               @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
+              @repaired-and-run="applyRepairAndRun"
+              @preview-repair="openCustomizedRepair"
+              @jump="jump"
+              @fix="fix"
+              @open-source="openSource"
+              @agent="ask"
+              @bundle="bundle"
             />
           </Transition>
         </section>
@@ -388,8 +404,14 @@
 
 <script setup lang="ts">
 import { SHELL_ACTIONS_KEY } from '@/shell/shellActions'
-import { parsePersistedStepFailure } from '@ecos-studio/shared'
-import { rootFailure } from '@/components/workbench-v2/flowDiagnostics'
+import { parsePersistedStepFailure, type RemediationAction } from '@ecos-studio/shared'
+import {
+  flowDiagnosticBadges,
+  rootFailure,
+} from '@/components/workbench-v2/flowDiagnostics'
+import { stepShortLabel } from '@/components/workbench-v2/diagnosticCopy'
+import type { RepairAndRunPayload } from '@/components/workbench-v2/StepDiagnosticPanel.vue'
+import { buildFlowTopology } from '@/components/workspace-dashboard/flowTopology'
 import { localizedStatus } from '@/i18n/statusLabel'
 import { inject, computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -399,7 +421,7 @@ import type {
   WorkspaceIterationSnapshot,
 } from '@ecos-studio/shared'
 import { resetFlowApi } from '@/api/flow'
-import { CMDEnum, StepEnum } from '@/api/type'
+import { CMDEnum, StepEnum, sameFlowStepName } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useOptimizationEpisodeStore } from '@/stores/optimizationEpisodeStore'
@@ -679,6 +701,7 @@ const {
   checks,
   manifest,
   inputs: preflightInputs,
+  workspaceParams,
   read: readPreflight,
 } = useWorkbenchPreflight(
   workspacePath,
@@ -950,6 +973,86 @@ watch(
   },
   { immediate: true },
 )
+const existingWorkspaceIds = computed(
+  () => manifest.value?.workspaces.map((item) => item.workspace_id) ?? [],
+)
+const flowBadges = computed(() =>
+  flowDiagnosticBadges(
+    projectedSteps?.value ?? [],
+    buildFlowTopology(nodes.value).edges,
+    journey.value.awaitingMacros,
+    preflightSteps.value,
+  ),
+)
+const selectedStepDiagnosis = computed(() => {
+  const node = selectedNode.value
+  if (!node) return undefined
+  const workspaceDiag = diagnosis.value
+  if (
+    workspaceDiag &&
+    sameFlowStepName(node.id, workspaceDiag.causeStep ?? workspaceDiag.step ?? '')
+  ) {
+    return workspaceDiag
+  }
+  if (node.failure) {
+    const cause = node.failure.cause_step
+    if (cause && !sameFlowStepName(cause, node.id)) return undefined
+    return diagnoseFailure(
+      {
+        step: node.id,
+        persistedFailure: node.failure,
+        logs: logText(node.id),
+      },
+      label,
+    )
+  }
+  if (node.status === 'failed') {
+    return diagnoseFailure(
+      {
+        step: node.id,
+        logs: logText(node.id),
+      },
+      label,
+    )
+  }
+  return undefined
+})
+const selectedStepBlockedBy = computed(() => {
+  const node = selectedNode.value
+  if (!node || selectedStepDiagnosis.value) return undefined
+  const badge = flowBadges.value.get(node.id)
+  if (badge?.state !== 'blocked') return undefined
+  const causeNode = nodes.value.find((candidate) =>
+    sameFlowStepName(candidate.id, badge.cause),
+  )
+  const causeStepId = causeNode?.id ?? badge.cause
+  const causeLabel = causeNode?.label ?? stepShortLabel(causeStepId)
+  const rootDiag =
+    diagnosis.value &&
+    sameFlowStepName(causeStepId, diagnosis.value.causeStep ?? diagnosis.value.step ?? '')
+      ? diagnosis.value
+      : causeNode?.failure
+        ? diagnoseFailure(
+            {
+              step: causeStepId,
+              persistedFailure: causeNode.failure,
+            },
+            label,
+          )
+        : undefined
+  return { stepId: causeStepId, label: causeLabel, diagnosis: rootDiag }
+})
+const selectedStepReadinessDiagnostics = computed(() => {
+  const node = selectedNode.value
+  if (!node || !readiness.value || readiness.value.availability !== 'checked') return []
+  return readiness.value.diagnostics.filter(
+    (item) =>
+      ['blocker', 'warning'].includes(item.severity) &&
+      item.cause_step &&
+      sameFlowStepName(item.cause_step, node.id) &&
+      item.code !== selectedStepDiagnosis.value?.code,
+  )
+})
 const freshnessNotice = computed(() =>
   workspaceResultFreshnessNotice(freshness.value, running.value),
 )
@@ -1057,7 +1160,11 @@ onUnmounted(() => {
   document.removeEventListener('keydown', dismissDrawerOnEscape)
 })
 function selectStep(step: string) {
-  navigate('flow', undefined, step)
+  const matched = nodes.value.find((node) => sameFlowStepName(node.id, step))
+  navigate('flow', undefined, matched?.id ?? step)
+}
+function inspectDiagnosticStep(step: string) {
+  selectStep(step)
 }
 function selectLogStep(step: string) {
   clearLog()
@@ -1275,6 +1382,50 @@ async function openRepairedWorkspace(id: string) {
   const original = workspacePath.value
   await readPreflight()
   if (original === workspacePath.value) await switchWorkspace(id)
+}
+function openCustomizedRepair(action: RemediationAction) {
+  if (!diagnosticContext.value) return
+  repair.value = action
+}
+async function applyRepairAndRun(payload: RepairAndRunPayload) {
+  repair.value = undefined
+  const originalPath = workspacePath.value
+  if (payload.workspaceId) {
+    await readPreflight()
+    if (originalPath !== workspacePath.value) return
+    await switchWorkspace(payload.workspaceId)
+    const activeName =
+      studioWorkspaceId.value ?? workspacePath.value?.split(/[/\\]/).pop()
+    if (activeName !== payload.workspaceId) return
+    await Promise.allSettled([session.refresh(), refresh()])
+    await nextTick()
+  } else {
+    await Promise.allSettled([
+      session.refresh(),
+      checkReadiness('fast'),
+      readPreflight(),
+      refresh(),
+    ])
+    await nextTick()
+    if (originalPath !== workspacePath.value) return
+    const refreshed = revision.value
+    if (
+      typeof refreshed === 'number' &&
+      Number.isInteger(refreshed) &&
+      refreshed > (workspaceSession.value.workspaceRevision ?? -1)
+    ) {
+      workspaceSession.value.workspaceRevision = refreshed
+    }
+  }
+  if (busy.value) return
+  if (selectedNode.value) void navigate('flow')
+  if (payload.actionId === 'rerun_step' && payload.rerunFromStep) {
+    await runFlow({ step: payload.rerunFromStep, rerun: true })
+  } else if (payload.rerunFromStep) {
+    await runAllFlow({ fromStep: payload.rerunFromStep })
+  } else {
+    await runAllFlow({ resume: true })
+  }
 }
 function fix(hint: FailureAction) {
   if (hint === 'open_doctor') shell?.openDoctor()
