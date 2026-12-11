@@ -22,6 +22,9 @@ export interface PreRunConfiguration {
   sdcText?: string | null
   freshness?: string
   manualMacroGate?: boolean
+  dieAreaMode?: 'width_height' | 'utilization_margin'
+  coreUtil?: number | null
+  targetDensity?: number | null
 }
 
 // An SDC can contain generated/secondary clocks. Compare matching primary
@@ -140,5 +143,46 @@ export function buildPreRunIssues(
       'The flow pauses after preFloorplan and opens Chip Viewer to save macro positions.',
       '流程将在 preFloorplan 后暂停，并自动打开 Chip Viewer 引导摆放宏单元。',
     )
+  const coreUtil =
+    typeof config.coreUtil === 'number' && Number.isFinite(config.coreUtil)
+      ? config.coreUtil
+      : undefined
+  const targetDensity =
+    typeof config.targetDensity === 'number' && Number.isFinite(config.targetDensity)
+      ? config.targetDensity
+      : undefined
+  if (
+    config.dieAreaMode !== 'width_height' &&
+    coreUtil !== undefined &&
+    coreUtil >= 0.75
+  ) {
+    const pct = Math.round(coreUtil * 100)
+    add(
+      'high_utilization',
+      'warning',
+      'params',
+      'High core utilization',
+      '核心利用率偏高',
+      `Core utilization is set to ${coreUtil} (${pct}%). CTS and timing optimization typically add 15–30% cell area and may exceed the 99% legalization limit. Recommended: 0.45–0.65.`,
+      `当前核心利用率为 ${coreUtil}（${pct}%）。CTS 时钟树综合与 Sizer 时序优化通常会额外增加 15%–30% 单元面积，极易超过 99% 上限导致合法化失败，建议调整为 0.45–0.65。`,
+    )
+  }
+  if (
+    coreUtil !== undefined &&
+    coreUtil > 0 &&
+    targetDensity !== undefined &&
+    targetDensity > 0 &&
+    targetDensity < coreUtil
+  ) {
+    add(
+      'low_target_density',
+      'warning',
+      'params',
+      'Target density below core utilization',
+      '布局目标密度低于核心利用率',
+      `place.target_density (${targetDensity}) is lower than floorplan.core_util (${coreUtil}); DreamPlace will ignore it and place at the actual utilization.`,
+      `布局目标密度 place.target_density（${targetDensity}）低于核心利用率（${coreUtil}），DreamPlace 将忽略该设置并按实际利用率布局。`,
+    )
+  }
   return issues
 }

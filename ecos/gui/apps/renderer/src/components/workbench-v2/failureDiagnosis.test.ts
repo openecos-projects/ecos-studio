@@ -160,3 +160,41 @@ it.each([
       .confidence,
   ).toBe('unknown')
 })
+
+it('classifies utilization overflow as physical_capacity with localized copy and facts', () => {
+  const persistedFailure = {
+    code: 'placement.area_or_density_infeasible',
+    kind: 'input_error',
+    confidence: 'confirmed' as const,
+    summary:
+      'timing_optimization(sizer) worker reported failure: RuntimeError: utilization 111.82% is larger than the 99.00% limit.',
+    message: 'RuntimeError: utilization 111.82% is larger than the 99.00% limit.',
+    recovery_start_step: 'pre_floorplan',
+    facts: { utilization_pct: 111.82, limit_pct: 99.0 },
+    actions: [
+      {
+        id: 'fork_candidate',
+        tier: 'guided' as const,
+        label_key: 'diagnostic.action.fork_candidate',
+        label_fallback: 'Fork',
+        params: { from_step: 'pre_floorplan', params: { 'floorplan.core_util': 0.6 } },
+        rerun_from_step: 'pre_floorplan',
+        prefer_fork: true,
+      },
+    ],
+  }
+  const en = diagnoseFailure({ step: 'timing_optimization', persistedFailure })
+  expect(en.category).toBe('physical_capacity')
+  expect(en.summary).toContain('111.82%')
+  expect(en.rawSummary).toContain('RuntimeError')
+  expect(en.suggestions[0]).toContain('0.6')
+  expect(en.factsChips?.map((c) => c.value)).toContain('111.82%')
+
+  const zh = diagnoseFailure(
+    { step: 'timing_optimization', persistedFailure },
+    (_enText, zhText) => zhText,
+  )
+  expect(zh.category).toBe('physical_capacity')
+  expect(zh.summary).toContain('标准单元面积超出核心容量上限')
+  expect(zh.suggestions[0]).toContain('0.6')
+})

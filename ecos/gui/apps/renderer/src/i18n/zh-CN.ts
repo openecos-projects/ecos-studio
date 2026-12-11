@@ -995,7 +995,8 @@ export default {
   dieWidth: '宽度（µm）',
   dieHeight: '高度（µm）',
   invalidDieDimensions: '请输入大于零的芯片宽度和高度。',
-  highUtilization: '核心利用率超过 70% 可能增加布局和布线难度。',
+  highUtilization:
+    '核心利用率超过 70% 会压缩 CTS 时钟树综合与 Sizer 时序优化的空间（通常会额外增加 15%–30% 单元面积），极易超过 99% 上限导致合法化失败，建议设为 0.45–0.65。',
   lowUtilization: '核心利用率低于 10% 可能使芯片面积过大。',
   advancedPdk: '高级 PDK 文件覆盖',
   advancedDesignFiles: '设计文件与时序约束（SDC）',

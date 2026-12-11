@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { eccFlowStepKey, type WorkspaceCheckResult } from '@ecos-studio/shared'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import { readinessJumps, jumpLabel, type DiagnosticJump } from './diagnosticActions'
+import { localizeReadinessSummary } from './diagnosticCopy'
 import type { FailureDiagnosis } from './failureDiagnosis'
 const props = defineProps<{
   result?: WorkspaceCheckResult
@@ -37,6 +38,14 @@ const semantic = computed(() =>
       )
     : [],
 )
+function itemSummary(item: NonNullable<WorkspaceCheckResult['checks']>[number]) {
+  const diag = props.result?.diagnostics.find(
+    (d) =>
+      (d.code === item.id || d.id === item.id) &&
+      (!item.step || !d.cause_step || d.cause_step === item.step),
+  )
+  return localizeReadinessSummary(diag?.code ?? item.id, item.summary, diag?.facts, label)
+}
 </script>
 <template>
   <article
@@ -62,7 +71,9 @@ const semantic = computed(() =>
     >
     <ul>
       <li v-for="(item, i) in issues" :key="i">
-        <span class="check-summary" :title="item.summary">{{ item.summary }}</span>
+        <span class="check-summary" :title="itemSummary(item)">{{
+          itemSummary(item)
+        }}</span>
         <code v-if="item.step">{{ item.step }}</code>
         <button
           v-for="jump in readinessJumps(item, result.diagnostics)"

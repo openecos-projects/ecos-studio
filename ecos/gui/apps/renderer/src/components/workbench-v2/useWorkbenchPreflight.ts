@@ -19,6 +19,15 @@ function text(value: unknown): string | undefined {
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.flatMap((item) => text(item) ?? []) : []
 }
+function numeric(value: unknown): number | undefined {
+  const parsed = typeof value === 'string' && value.trim() ? Number(value) : value
+  return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : undefined
+}
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
 
 export function useWorkbenchPreflight(
   path: Readonly<Ref<string | undefined>>,
@@ -30,6 +39,7 @@ export function useWorkbenchPreflight(
   const { label } = useWorkbenchI18n()
   const manifest = ref<Awaited<ReturnType<typeof discoverProjectForWorkspace>>>(null)
   const inputs = ref<PreRunConfiguration>({})
+  const workspaceParams = ref<Record<string, unknown>>({})
   const loading = ref(false)
   let generation = 0
   async function read() {
@@ -82,6 +92,47 @@ export function useWorkbenchPreflight(
         model?.parameters?.macro && typeof model.parameters.macro === 'object'
           ? (model.parameters.macro as Record<string, unknown>)
           : null
+      const specParams = record(spec?.parameters)
+      const nestedCore = record(values?.core)
+      const nestedStepParams = record(values?.step_params)
+      const placementStepParams = record(nestedStepParams.placement)
+      const coreUtil =
+        model?.parameters?.utilization ??
+        numeric(specParams['floorplan.core_util']) ??
+        numeric(values?.['floorplan.core_util']) ??
+        numeric(nestedCore.utilization) ??
+        numeric(nestedCore.utilitization)
+      const targetDensity =
+        model?.parameters?.target_density ??
+        numeric(specParams['placement:place.target_density']) ??
+        numeric(specParams['place.target_density']) ??
+        numeric(placementStepParams['place.target_density']) ??
+        numeric(values?.['place.target_density'])
+      const parallelCorners =
+        model?.parameters?.sta_max_parallel_corners ??
+        numeric(specParams['sta.max_parallel_corners'])
+      const maxFanout =
+        model?.parameters?.max_fanout ?? numeric(specParams['cts.max_fanout'])
+      const frequencyMhz =
+        config.value?.frequencyMaxMhz ??
+        model?.parameters?.frequency_max ??
+        numeric(specParams['design.frequency_mhz']) ??
+        numeric(values?.frequency_max ?? values?.['design.frequency_mhz'])
+      workspaceParams.value = {
+        ...specParams,
+        ...(coreUtil !== undefined ? { 'floorplan.core_util': coreUtil } : {}),
+        ...(targetDensity !== undefined
+          ? {
+              'place.target_density': targetDensity,
+              'placement:place.target_density': targetDensity,
+            }
+          : {}),
+        ...(parallelCorners !== undefined
+          ? { 'sta.max_parallel_corners': parallelCorners }
+          : {}),
+        ...(maxFanout !== undefined ? { 'cts.max_fanout': maxFanout } : {}),
+        ...(frequencyMhz !== undefined ? { 'design.frequency_mhz': frequencyMhz } : {}),
+      }
       inputs.value = {
         pdk:
           config.value?.pdk ||
@@ -127,6 +178,14 @@ export function useWorkbenchPreflight(
           values?.['macro.manual_placement'] === true ||
           values?.manual_macro_placement === true ||
           nestedMacro?.manual_placement === true,
+        dieAreaMode:
+          model?.parameters?.die_area_mode === 'width_height'
+            ? 'width_height'
+            : model?.parameters?.die_area_mode
+              ? 'utilization_margin'
+              : undefined,
+        coreUtil,
+        targetDensity,
         sdcText,
       }
     } finally {
@@ -138,6 +197,7 @@ export function useWorkbenchPreflight(
     () => {
       manifest.value = null
       inputs.value = {}
+      workspaceParams.value = {}
       loading.value = false
       void read()
     },
@@ -157,5 +217,5 @@ export function useWorkbenchPreflight(
       label,
     ),
   )
-  return { checks, loading, manifest, read, inputs }
+  return { checks, loading, manifest, read, inputs, workspaceParams }
 }

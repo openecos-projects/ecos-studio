@@ -143,6 +143,7 @@ const messages = {
   leakage: ['Leakage', '漏电功耗'],
   total: ['Total', '合计'],
   flow_gate: ['Flow gate', '流程门禁'],
+  physical_capacity: ['Physical capacity', '物理容量超限'],
   design_data: ['Design data', '设计输入'],
   doctor: ['Environment Doctor', '环境诊断'],
   confirmed: ['Confirmed', '已确认'],

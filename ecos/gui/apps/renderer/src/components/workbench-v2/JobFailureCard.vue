@@ -18,6 +18,7 @@ const emit = defineEmits<{
   agent: []
   analysis: []
   fix: [action: FailureAction]
+  'inspect-step': [step: string]
   'open-source': [location: NonNullable<FailureDiagnosis['location']>]
 }>()
 const { w, label, openSourceLabel } = useWorkbenchI18n()
@@ -137,6 +138,15 @@ async function copy(text: string) {
       <span v-if="diagnosis.substage" class="wb-pill">{{ diagnosis.substage }}</span>
     </div>
     <p>{{ diagnosis.summary }}</p>
+    <div v-if="diagnosis.factsChips?.length" class="wb-row">
+      <span
+        v-for="chip in diagnosis.factsChips"
+        :key="chip.label"
+        class="wb-pill tabular-nums"
+      >
+        <span class="wb-muted">{{ chip.label }}</span> · {{ chip.value }}
+      </span>
+    </div>
     <p v-if="impacted.length" class="wb-muted">
       {{ label('Affected steps', '受影响步骤') }} · {{ impacted.join(', ') }}
     </p>
@@ -150,6 +160,13 @@ async function copy(text: string) {
       </button>
       <button class="wb-button wb-primary" @click="activate(primary)">
         {{ actionLabel(primary) }}
+      </button>
+      <button
+        v-if="diagnosis.causeStep || diagnosis.step"
+        class="wb-button"
+        @click="emit('inspect-step', (diagnosis.causeStep || diagnosis.step)!)"
+      >
+        {{ label('Open Step & Configure', '打开步骤详情与配置') }}
       </button>
       <button
         v-for="a in diagnosis.actions

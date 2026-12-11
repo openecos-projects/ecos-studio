@@ -1044,7 +1044,7 @@ export default {
   dieHeight: 'Height (µm)',
   invalidDieDimensions: 'Enter positive die width and height.',
   highUtilization:
-    'Core utilization above 70% can make placement and routing more difficult.',
+    'Core utilization above 70% leaves little headroom for CTS and timing optimization (which typically add 15–30% cell area) and may exceed the 99% legalization limit. Recommended: 0.45–0.65.',
   lowUtilization: 'Core utilization below 10% can produce an unnecessarily large die.',
   advancedPdk: 'Advanced PDK file overrides',
   advancedDesignFiles: 'Design files and timing constraints (SDC)',
