@@ -11,7 +11,9 @@ import {
   eccStepDirectoryBase,
   eccStepDirectoryCanonical,
   eccStepLegacyDirectory,
+  isEccFlowStepName,
   resolveEccStepDirectory,
+  resolveEccStepName,
 } from './eccStepDirectories'
 
 // The golden contract generated from the Python owner
@@ -113,6 +115,22 @@ describe('resolveEccStepDirectory', () => {
     expect(resolveEccStepDirectory('sta', legacyFlow)).toBe('sta_ecc')
   })
 
+  it('dates a directoryless ledger by the matched record spelling', () => {
+    // A record naming the step in the persisted spelling belongs to a
+    // post-rename tree; one using the RPC-era spelling predates the rename.
+    expect(resolveEccStepDirectory('place', [{ name: 'placement' }])).toBe(
+      'placement_dreamplace',
+    )
+    expect(resolveEccStepDirectory('Harden', [{ name: 'harden' }])).toBe('harden_ecc')
+    expect(resolveEccStepDirectory('Harden', [{ name: 'Harden' }])).toBe('Harden_ecc')
+    expect(resolveEccStepDirectory('antennaCheck', [{ name: 'antenna_check' }])).toBe(
+      'antenna_check_ecc',
+    )
+    expect(resolveEccStepDirectory('antennaCheck', [{ name: 'antennaCheck' }])).toBe(
+      'antennaCheck_ecc',
+    )
+  })
+
   it('uses the canonical spelling for a directoryless request', () => {
     expect(resolveEccStepDirectory('route')).toBe('12_routing_ecc')
     expect(resolveEccStepDirectory('route', [])).toBe('12_routing_ecc')
@@ -126,6 +144,68 @@ describe('resolveEccStepDirectory', () => {
         { name: 'lec@cts', directory: '10_lec@cts_kepler_formal' },
       ]),
     ).toBe('19_sta_ecc')
+  })
+})
+
+describe('isEccFlowStepName', () => {
+  it('recognizes catalog steps under either spelling', () => {
+    expect(isEccFlowStepName('place')).toBe(true)
+    expect(isEccFlowStepName('placement')).toBe(true)
+    expect(isEccFlowStepName('Timing optimization')).toBe(true)
+    expect(isEccFlowStepName('timing_optimization')).toBe(true)
+    expect(isEccFlowStepName('diff_opt')).toBe(true)
+  })
+
+  it('rejects names outside the pinned catalog', () => {
+    expect(isEccFlowStepName('Floorplan')).toBe(false)
+    expect(isEccFlowStepName('lec@cts')).toBe(false)
+    expect(isEccFlowStepName('custom_future_step')).toBe(false)
+    expect(isEccFlowStepName('')).toBe(false)
+  })
+})
+
+describe('resolveEccStepName', () => {
+  // Mirrors StepDirectoryLayout.step_name in the Python owner: the spelling
+  // the ledger persists for per-step file names (feature/cts.step.json,
+  // output/<design>_harden.gds), era-aware.
+  it('returns the name the flow record records, in either spelling', () => {
+    expect(
+      resolveEccStepName('Harden', [{ name: 'harden', directory: '22_harden_ecc' }]),
+    ).toBe('harden')
+    expect(resolveEccStepName('Harden', [{ name: 'Harden' }])).toBe('Harden')
+    expect(resolveEccStepName('placement', [{ name: 'place' }])).toBe('place')
+    expect(resolveEccStepName('place', [{ name: 'placement', state: 'Success' }])).toBe(
+      'placement',
+    )
+  })
+
+  it('keeps the RPC-era spelling for ledgers without recorded directories', () => {
+    const legacyFlow = [
+      { name: 'Synthesis', state: 'Success' },
+      { name: 'place', state: 'Success' },
+    ]
+    expect(resolveEccStepName('Harden', legacyFlow)).toBe('Harden')
+    expect(resolveEccStepName('place', legacyFlow)).toBe('place')
+  })
+
+  it('uses the persisted spelling once the ledger records directories', () => {
+    expect(
+      resolveEccStepName('Harden', [
+        { name: 'place', directory: '06_placement_dreamplace' },
+        { name: 'sta', state: 'Success' },
+      ]),
+    ).toBe('harden')
+  })
+
+  it('passes unknown steps and empty ledgers through', () => {
+    expect(resolveEccStepName('Harden')).toBe('Harden')
+    expect(resolveEccStepName('Harden', [])).toBe('Harden')
+    expect(resolveEccStepName('lec@cts', [{ name: 'lec@cts' }])).toBe('lec@cts')
+    expect(
+      resolveEccStepName('lec@cts', [
+        { name: 'place', directory: '06_placement_dreamplace' },
+      ]),
+    ).toBe('lec@cts')
   })
 })
 

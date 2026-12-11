@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ECC_FLOW_STEPS,
   ECC_PERSISTED_STEP_NAMES,
+  flowStepNameMatches,
   persistedStepName,
 } from './eccFlowSteps'
 
@@ -62,5 +63,29 @@ describe('persistedStepName', () => {
       const once = persistedStepName(spelling)
       expect(persistedStepName(once)).toBe(once)
     }
+  })
+})
+
+describe('flowStepNameMatches', () => {
+  // Mirrors Python's `matches_flow_step_name`
+  // (ecos/agent/src/ecos_agent/ecc_contracts.py): a flow record names its
+  // stage in the spelling of the ledger's era, the agent API speaks the
+  // RPC-era stage id.
+  it('matches a flow record name to its stage under either spelling', () => {
+    expect(flowStepNameMatches('place', 'place')).toBe(true)
+    expect(flowStepNameMatches('placement', 'place')).toBe(true)
+    expect(flowStepNameMatches('harden', 'Harden')).toBe(true)
+    expect(flowStepNameMatches('Harden', 'Harden')).toBe(true)
+    expect(flowStepNameMatches('post_route_lec', 'postRouteLec')).toBe(true)
+    expect(flowStepNameMatches('timing_optimization', 'Timing optimization')).toBe(true)
+    expect(flowStepNameMatches('routing', 'route')).toBe(true)
+  })
+
+  it('does not conflate neighboring stages or non-strings', () => {
+    expect(flowStepNameMatches('preplace', 'place')).toBe(false)
+    expect(flowStepNameMatches('place', 'preplace')).toBe(false)
+    expect(flowStepNameMatches('placement', 'route')).toBe(false)
+    expect(flowStepNameMatches(undefined, 'place')).toBe(false)
+    expect(flowStepNameMatches(7, 'place')).toBe(false)
   })
 })

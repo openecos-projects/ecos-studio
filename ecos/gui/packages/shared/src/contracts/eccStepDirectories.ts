@@ -201,6 +201,15 @@ function directoryRow(step: string): { stage: string; row: EccStepDirectoryRow }
   return found
 }
 
+/**
+ * Whether *step* names a step of the shared ECC catalog, under either
+ * spelling. Steps outside it (`Floorplan`, `lec@synthesis`, dynamic ids) have
+ * no pinned directory vocabulary; callers keep their own fallback for them.
+ */
+export function isEccFlowStepName(step: string): boolean {
+  return ROW_BY_NAME.has(normalizeName(step))
+}
+
 /** The unindexed step-directory stem (`placement_dreamplace`). */
 export function eccStepDirectoryBase(step: string): string {
   return directoryRow(step).row.base
@@ -234,7 +243,7 @@ function recordedDirectory(
 function recordMatchesRow(
   record: EccFlowStepDirectoryRecord,
   stage: string,
-  row: EccStepDirectoryRow,
+  row: { readonly persisted: string },
 ): boolean {
   const name = normalizeName(record.name)
   return (
@@ -249,8 +258,11 @@ function recordMatchesRow(
  * (`ecos_agent.workspace.flow_layout.resolve_step_directory`):
  *
  * 1. the `directory` the step's `home/flow.json` record records wins;
- * 2. a ledger that predates recorded directories keeps the pre-rename stems
- *    (`place_dreamplace`) — its trees were built before the rename;
+ * 2. a record that predates the rename (`place`) keeps the pre-rename stems
+ *    (`place_dreamplace`) and one that names the step in the persisted
+ *    spelling (`placement`) keeps the unindexed post-rename stem
+ *    (`placement_dreamplace`) — the static stand-in for the Python owner's
+ *    presence-aware fallback over these same stems;
  * 3. otherwise the canonical post-rename spelling.
  */
 export function resolveEccStepDirectory(
@@ -262,9 +274,39 @@ export function resolveEccStepDirectory(
   const recorded = recordedDirectory(record)
   if (recorded) return recorded
   if (flowSteps?.length && !flowSteps.some((item) => recordedDirectory(item))) {
-    return row.legacy[0] ?? row.base
+    const persistedSpelling =
+      typeof record?.name === 'string' && record.name === row.persisted
+    return persistedSpelling ? row.base : (row.legacy[0] ?? row.base)
   }
   return eccStepDirectoryCanonical(step)
+}
+
+/**
+ * The step name the ledger persists for a step (`cts`), mirroring the Python
+ * owner's `StepDirectoryLayout.step_name`: ECC names per-step files after it
+ * (`feature/cts.step.json`, `output/<design>_harden.gds`), and a pre-rename
+ * tree kept the RPC-era spelling in those names (`CTS.step.json`,
+ * `<design>_Harden.gds`).
+ */
+export function resolveEccStepName(
+  step: string,
+  flowSteps?: readonly EccFlowStepDirectoryRecord[] | null,
+): string {
+  const found = ROW_BY_NAME.get(normalizeName(step))
+  const stage = found?.stage ?? step
+  const persisted = found?.row.persisted ?? step
+  const records = flowSteps ?? []
+  for (let index = records.length - 1; index >= 0; index -= 1) {
+    const record = records[index]
+    if (record && recordMatchesRow(record, stage, found?.row ?? { persisted })) {
+      return typeof record.name === 'string' && record.name !== ''
+        ? record.name
+        : persisted
+    }
+  }
+  if (records.length && records.some((record) => recordedDirectory(record)))
+    return persisted
+  return step
 }
 
 /** The `analysis` artifact trio of one step under its resolved directory. */

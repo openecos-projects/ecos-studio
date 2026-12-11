@@ -624,3 +624,145 @@ def test_rerun_allocates_a_numbered_target_when_the_default_exists(tmp_path: Pat
 
     assert contract.target_workspace == str(tmp_path / "gcd_rerun_place_0001")
     assert contract.rerun_id == "gcd_rerun_place_0001"
+
+
+def test_rerun_resolves_post_rename_stage_outputs_through_the_ledger(tmp_path: Path) -> None:
+    """A post-rename ledger names steps and directories its own way.
+
+    The stages the agent API offers stay RPC-era ids (`place`), while the
+    evidence paths follow the ledger: the recorded `directory` wins
+    (`06_placement_dreamplace`) and file stems carry the persisted step name
+    (`gcd_placement.def.gz`, `gcd_post_route_lec_result.json`).
+    """
+    workspace = tmp_path / "gcd"
+    home = workspace / "home"
+    home.mkdir(parents=True)
+    (home / "flow.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "steps": [
+                    {
+                        "name": "synthesis",
+                        "tool": "yosys",
+                        "state": "Success",
+                        "directory": "01_synthesis_yosys",
+                        "category": "PNR",
+                    },
+                    {
+                        "name": "placement",
+                        "tool": "dreamplace",
+                        "state": "Success",
+                        "directory": "06_placement_dreamplace",
+                        "category": "PNR",
+                    },
+                    {
+                        "name": "timing_optimization",
+                        "tool": "sizer",
+                        "state": "Success",
+                        "directory": "08_timing_optimization_sizer",
+                        "category": "PNR",
+                    },
+                    {
+                        "name": "post_route_lec",
+                        "tool": "kepler_formal",
+                        "state": "Success",
+                        "directory": "17_post_route_lec_kepler_formal",
+                        "category": "CHECKER",
+                    },
+                    {
+                        "name": "harden",
+                        "tool": "ecc",
+                        "state": "Unstart",
+                        "directory": "22_harden_ecc",
+                        "category": "PNR",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    for relative in (
+        "01_synthesis_yosys/output/gcd_synthesis.v.gz",
+        "06_placement_dreamplace/output/gcd_placement.def.gz",
+        "08_timing_optimization_sizer/output/gcd_timing_optimization.def.gz",
+        "17_post_route_lec_kepler_formal/output/gcd_post_route_lec_result.json",
+    ):
+        output = workspace / relative
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"artifact")
+
+    resolver = GuiWorkspaceRerunResolver(tmp_path)
+    discovery = resolver.discover_workspace(workspace, "gcd")
+
+    assert discovery.allowed_stages == (
+        "Synthesis",
+        "place",
+        "Timing optimization",
+        "postRouteLec",
+    )
+    assert discovery.source.end_step == ECCStepName.HARDEN
+    assert discovery.source.stage_artifact_ref == {
+        "Synthesis": "01_synthesis_yosys/output/gcd_synthesis.v.gz",
+        "place": "06_placement_dreamplace/output/gcd_placement.def.gz",
+        "Timing optimization": "08_timing_optimization_sizer/output/gcd_timing_optimization.def.gz",
+        "postRouteLec": "17_post_route_lec_kepler_formal/output/gcd_post_route_lec_result.json",
+    }
+
+    contract = resolver.freeze(discovery.source, "place", [], "single_step")
+    assert contract.target_step == ECCStepName.PLACEMENT
+    assert contract.end_step == ECCStepName.PLACEMENT
+    assert contract.source_stage_artifact == "06_placement_dreamplace/output/gcd_placement.def.gz"
+
+    full_flow = resolver.freeze(discovery.source, "postRouteLec", [], "full_flow")
+    assert full_flow.target_step == ECCStepName.POST_ROUTE_LEC
+    assert full_flow.end_step == ECCStepName.HARDEN
+    assert full_flow.source_stage_artifact == (
+        "17_post_route_lec_kepler_formal/output/gcd_post_route_lec_result.json"
+    )
+
+
+def test_rerun_surfaces_post_rename_stages_in_the_stage_choice(tmp_path: Path) -> None:
+    workspace = tmp_path / "gcd"
+    home = workspace / "home"
+    home.mkdir(parents=True)
+    (home / "flow.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "steps": [
+                    {
+                        "name": "placement",
+                        "tool": "dreamplace",
+                        "state": "Success",
+                        "directory": "06_placement_dreamplace",
+                        "category": "PNR",
+                    },
+                    {
+                        "name": "harden",
+                        "tool": "ecc",
+                        "state": "Unstart",
+                        "directory": "22_harden_ecc",
+                        "category": "PNR",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = workspace / "06_placement_dreamplace" / "output"
+    output.mkdir(parents=True)
+    (output / "gcd_placement.def.gz").write_bytes(b"def")
+    events: list[dict[str, object]] = []
+    provider = EcosAgentProvider(emit=events.append)
+
+    session_id = provider.start_session(
+        {"directory": str(workspace), "mode": "workspace"}
+    )["sessionId"]
+    _send(provider, session_id, "1")
+    _send(provider, session_id, "1")
+
+    assert provider.sessions[session_id].phase == "rerun_stage"
+    stage_choice = _last_event(events, "interaction")["interaction"]
+    assert stage_choice["title"] == "Start stage"
+    assert [option["label"] for option in stage_choice["options"]] == ["place"]
