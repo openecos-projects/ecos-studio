@@ -13,7 +13,13 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import type { DesktopAgentWorkspaceRerunContract } from '@ecos-studio/shared'
+import {
+  flowStepNameMatches,
+  isEccFlowStepName,
+  resolveEccStepDirectory,
+  resolveEccStepName,
+  type DesktopAgentWorkspaceRerunContract,
+} from '@ecos-studio/shared'
 import { isPathWithinRoot, isRelativePathOutsideRoot } from './pathScope'
 import {
   executeWorkspaceRerunDomain,
@@ -95,6 +101,21 @@ function rerunStageDirectoryName(stepName: string, tool: string): string {
   return tool.toLowerCase() === 'sizer'
     ? `${sizerStepStem(stepName)}_sizer`
     : `${stepName}_${tool}`
+}
+
+/**
+ * The stage directory that holds a step's outputs: the `directory` the
+ * workspace's own flow ledger records, or the stem of the ledger's naming era
+ * when it records none. `rerunStageDirectoryName` stays for steps outside the
+ * shared ECC catalog (legacy fill-in `Floorplan`, dynamic step ids).
+ */
+function rerunStageOutputDirectory(
+  step: { name: string; tool: string },
+  flowSteps: readonly WorkspaceFlowStep[],
+): string {
+  return isEccFlowStepName(step.name)
+    ? resolveEccStepDirectory(step.name, flowSteps)
+    : rerunStageDirectoryName(step.name, step.tool)
 }
 
 /** Step slug for rerun target directories and ids; spaces are not path-safe. */
@@ -294,12 +315,12 @@ async function verifyWorkspaceRerunContract(
   }
   const parsedFlow = parseWorkspaceFlow(flowText)
   const flowStepNames = parsedFlow.steps.map((step) => step.name)
-  if (!flowStepNames.includes(contract.target_step)) {
+  if (findFlowStepIndex(parsedFlow.steps, contract.target_step) < 0) {
     throw new Error('Workspace rerun contract is invalid.')
   }
   if (contract.execution_scope === 'full_flow') {
     const terminus = rerunFlowTerminus(flowStepNames)
-    if (contract.end_step !== terminus) {
+    if (!terminus || !flowStepNameMatches(terminus, contract.end_step)) {
       throw new Error(
         `Workspace rerun full-flow end step must be the flow terminus (${terminus}).`,
       )
@@ -311,9 +332,13 @@ async function verifyWorkspaceRerunContract(
   if (!targetTool) {
     throw new Error('Workspace rerun target step is not completed in the source flow.')
   }
+  // The artifact's directory and file stem follow the source ledger (its
+  // recorded `directory`, its persisted step name), not the contract's
+  // RPC-era stage spelling.
+  const stageStepName = resolveEccStepName(contract.target_step, parsedFlow.steps)
   const stageFileStem =
-    targetTool === 'sizer' ? sizerStepStem(contract.target_step) : contract.target_step
-  const stageOutputPrefix = `${rerunStageDirectoryName(contract.target_step, targetTool)}/output/${contract.design_id}_${stageFileStem}`
+    targetTool === 'sizer' ? sizerStepStem(stageStepName) : stageStepName
+  const stageOutputPrefix = `${rerunStageOutputDirectory({ name: contract.target_step, tool: targetTool }, parsedFlow.steps)}/output/${contract.design_id}_${stageFileStem}`
   const isStageArtifact = STAGE_OUTPUT_SUFFIXES.some(
     (suffix) => contract.source_stage_artifact === `${stageOutputPrefix}${suffix}`,
   )
@@ -509,11 +534,18 @@ function isSafeParameterString(value: string): boolean {
   )
 }
 
+/** Index of *stage*'s flow record, matching either era's spelling. */
+function findFlowStepIndex(steps: readonly WorkspaceFlowStep[], stage: string): number {
+  return steps.findIndex((step) => flowStepNameMatches(step.name, stage))
+}
+
 function completedStepTool(
   steps: WorkspaceFlowStep[],
   targetStep: string,
 ): string | null {
-  const step = steps.find((item) => item.name === targetStep && item.state === 'Success')
+  const step = steps.find(
+    (item) => flowStepNameMatches(item.name, targetStep) && item.state === 'Success',
+  )
   return step && /^[A-Za-z0-9_-]+$/.test(step.tool) ? step.tool : null
 }
 
@@ -535,7 +567,7 @@ async function prepareWorkspaceRerunFlow(
   )
   const flow = parseWorkspaceFlow(await readFile(flowPath, 'utf8'))
   const flowStepNames = flow.steps.map((step) => step.name)
-  const targetIndex = flowStepNames.indexOf(targetStep)
+  const targetIndex = findFlowStepIndex(flow.steps, targetStep)
   if (targetIndex < 0) {
     throw new Error('Workspace rerun flow range is invalid.')
   }
@@ -574,12 +606,12 @@ async function prepareWorkspaceRerunFlow(
 
   // Always wipe from the start stage through the end of the prepared flow so
   // single-step reruns do not leave stale dependent outputs from later stages.
-  const wipeStart = orderedSteps.findIndex((step) => step.name === targetStep)
+  const wipeStart = findFlowStepIndex(orderedSteps, targetStep)
   if (wipeStart < 0) {
     throw new Error('Workspace rerun flow range is invalid.')
   }
   for (const step of orderedSteps.slice(wipeStart)) {
-    await emptyWorkspaceStepDirectory(workspace, step)
+    await emptyWorkspaceStepDirectory(workspace, step, orderedSteps)
     step.state = 'Unstart'
     step.runtime = ''
   }
@@ -609,7 +641,7 @@ async function prepareWorkspaceRerunMetadata(options: {
   )
   const flow = parseWorkspaceFlow(await readFile(flowPath, 'utf8'))
   const flowStepNames = flow.steps.map((step) => step.name)
-  const targetIndex = flowStepNames.indexOf(options.targetStep)
+  const targetIndex = findFlowStepIndex(flow.steps, options.targetStep)
   if (targetIndex < 0) {
     throw new Error('Workspace rerun metadata prune target is invalid.')
   }
@@ -913,8 +945,9 @@ async function pruneWorkspaceRerunChecklistJson(
 async function emptyWorkspaceStepDirectory(
   workspace: string,
   step: WorkspaceFlowStep,
+  flowSteps: readonly WorkspaceFlowStep[],
 ): Promise<void> {
-  const stageDirectory = join(workspace, rerunStageDirectoryName(step.name, step.tool))
+  const stageDirectory = join(workspace, rerunStageOutputDirectory(step, flowSteps))
   try {
     const stats = await lstat(stageDirectory)
     if (stats.isSymbolicLink() || !stats.isDirectory()) {
@@ -934,15 +967,44 @@ async function emptyWorkspaceStepDirectory(
   await mkdir(stageDirectory)
 }
 
-interface WorkspaceFlowStep {
+/**
+ * A `home/flow.json` step record as ECOS Studio parses it. Declared as a type
+ * alias, not an interface: the shared record view (`EccFlowStepDirectoryRecord`)
+ * takes richer record shapes through its index signature, which only aliased
+ * object types satisfy structurally.
+ */
+type WorkspaceFlowStep = {
   name: string
   tool: string
   state: string
   runtime?: string
+  /**
+   * The step directory the flow ledger records (`06_placement_dreamplace`).
+   * Carried through verbatim so prepared rerun targets stay loadable by ECC,
+   * which requires `directory` and `category` on every record.
+   */
+  directory?: string
+  /** The step category the flow ledger records (`PNR`, `CHECKER`). */
+  category?: string
 }
 
 function isSafeFlowStepName(name: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9 _-]{0,127}$/.test(name)
+}
+
+/**
+ * Ledger-recorded step directories are single directory names
+ * (`06_placement_dreamplace`); tolerate path-shaped values but never ones
+ * with traversal segments.
+ */
+function isSafeFlowStepDirectory(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 256 &&
+    !value.includes('\0') &&
+    !value.split(/[\\/]/).some((segment) => segment === '.' || segment === '..')
+  )
 }
 
 function parseWorkspaceFlow(flowText: string): {
@@ -968,11 +1030,27 @@ function parseWorkspaceFlow(flowText: string): {
           tool?: unknown
           state?: unknown
           runtime?: unknown
+          directory?: unknown
+          category?: unknown
         }
         if (typeof record.name !== 'string' || !isSafeFlowStepName(record.name)) {
           throw new Error('step is invalid')
         }
         if (typeof record.state !== 'string') {
+          throw new Error('step is invalid')
+        }
+        if (
+          record.directory !== undefined &&
+          !isSafeFlowStepDirectory(record.directory)
+        ) {
+          throw new Error('step is invalid')
+        }
+        if (
+          record.category !== undefined &&
+          (typeof record.category !== 'string' ||
+            record.category.length === 0 ||
+            record.category.length > 64)
+        ) {
           throw new Error('step is invalid')
         }
         const step: WorkspaceFlowStep = {
@@ -984,6 +1062,8 @@ function parseWorkspaceFlow(flowText: string): {
           state: record.state,
         }
         if (typeof record.runtime === 'string') step.runtime = record.runtime
+        if (typeof record.directory === 'string') step.directory = record.directory
+        if (typeof record.category === 'string') step.category = record.category
         return step
       })
     if (new Set(steps.map((step) => step.name)).size !== steps.length) {

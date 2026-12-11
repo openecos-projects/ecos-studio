@@ -10,8 +10,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ecos_agent.ecc_contracts import ECCParameterPatch, ECCParameterPatchItem, ECCStepName
+from ecos_agent.ecc_contracts import (
+    ECCParameterPatch,
+    ECCParameterPatchItem,
+    ECCStepName,
+    matches_flow_step_name,
+)
 from ecos_agent.hashing import file_sha256
+from ecos_agent.workspace.flow_layout import StepDirectoryLayout
 from ecos_agent.workspace.knob_registry import (
     BOOLEAN_KNOBS,
     KnobTarget,
@@ -31,8 +37,26 @@ _RERUN_SCOPES = ("single_step", "full_flow")
 # Last entry of ECCStepName is the catalog terminus (today Harden; grows with the enum).
 _CATALOG_END_STEP = list(ECCStepName)[-1]
 _STAGE_OUTPUT_SUFFIXES = (".def.gz", ".v.gz", ".gds")
+# Engines that own LEC steps; mirrored by the Electron-side LEC_STEP_TOOLS
+# (workspaceRerun.ts). ECC names the post-rename engine `kepler_formal`.
+_LEC_TOOLS = frozenset({"yosys_lec", "kepler_formal", "lec_dual"})
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_-]+$")
 BOOLEAN_RERUN_KNOBS = BOOLEAN_KNOBS
+
+
+def _flow_step_key(name: object) -> str | None:
+    """The rerun stage id a flow record name denotes, under either spelling.
+
+    ``home/flow.json`` names steps with the RPC-era id in pre-rename ledgers
+    (``place``) and with the persisted ECC name afterwards (``placement``);
+    the agent API speaks the RPC-era ids (see `ecc_contracts.matches_flow_step_name`).
+    """
+    if not isinstance(name, str):
+        return None
+    for key in _STEP_NAMES:
+        if matches_flow_step_name(name, key):
+            return key
+    return None
 
 
 @dataclass(frozen=True)
@@ -266,14 +290,16 @@ class GuiWorkspaceRerunResolver:
 
     def _completed_steps(self, flow: dict[str, object], design_id: str, source: Path) -> dict[str, Path]:
         stages: dict[str, Path] = {}
+        layout = StepDirectoryLayout.at(source)
         for record in flow["steps"]:
             if not isinstance(record, dict) or record.get("state") != "Success":
                 continue
-            step, tool = record.get("name"), record.get("tool")
-            if not isinstance(step, str) or step not in _STEP_NAMES or not isinstance(tool, str):
+            step = _flow_step_key(record.get("name"))
+            tool = record.get("tool")
+            if step is None or not isinstance(tool, str):
                 continue
             try:
-                stages[step] = self._stage_output(source, design_id, step, tool)
+                stages[step] = self._stage_output(layout, design_id, step, tool)
             except ValueError:
                 continue
         return stages
@@ -284,24 +310,30 @@ class GuiWorkspaceRerunResolver:
         for record in reversed(flow["steps"]):
             if not isinstance(record, dict):
                 continue
-            step = record.get("name")
-            if isinstance(step, str) and step in _STEP_NAMES:
+            step = _flow_step_key(record.get("name"))
+            if step is not None:
                 return _STEP_NAMES[step]
         raise ValueError("workspace flow has no supported end step")
 
     @staticmethod
-    def _stage_output(source: Path, design_id: str, step: str, tool: str) -> Path:
+    def _stage_output(layout: StepDirectoryLayout, design_id: str, step: str, tool: str) -> Path:
         if not _TOOL_NAME.fullmatch(tool):
             raise ValueError(f"completed stage {step} has an invalid tool")
-        # Sizer publishes underscored lowercase directory and file stems.
-        stem = "_".join(step.split()).lower() if tool == "sizer" else step
-        stage_dir = f"{stem}_sizer" if tool == "sizer" else f"{step}_{tool}"
-        output_dir = source / stage_dir / "output"
+        source = layout.root
+        # The stage directory follows the ledger (the recorded `directory`
+        # wins; see flow_layout.StepDirectoryLayout), and the file stem
+        # follows the step name the ledger persists
+        # (`output/<design>_harden.gds`; a pre-rename tree kept
+        # `<design>_Harden.gds`). Sizer publishes underscored lowercase
+        # directory and file stems.
+        name = layout.step_name(step)
+        stem = "_".join(name.split()).lower() if tool == "sizer" else name
+        output_dir = source / layout.name(step) / "output"
         try:
             output_dir.resolve().relative_to(source)
         except ValueError as exc:
             raise ValueError(f"completed stage {step} output escapes workspace") from exc
-        if tool == "yosys_lec":
+        if tool in _LEC_TOOLS:
             # LEC stages publish an equivalence result JSON instead of layout outputs.
             result = output_dir / f"{design_id}_{stem}_result.json"
             if result.is_file() and not result.is_symlink():

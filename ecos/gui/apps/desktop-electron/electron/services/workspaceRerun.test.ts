@@ -799,3 +799,167 @@ describe('prepareWorkspaceRerun', () => {
     await expect(prepareWorkspaceRerun(contract)).rejects.toThrow('outside')
   })
 })
+
+/**
+ * A workspace written by an ECC past `feat(runtime)!: add step workers`
+ * (#380): the ledger names steps with the persisted spellings and records an
+ * indexed `directory` plus a `category` on every record.
+ */
+async function writePostRenameSourceWorkspace(): Promise<{
+  artifact: Buffer
+  flow: string
+  root: string
+  source: string
+}> {
+  const root = await mkdtemp(join(tmpdir(), 'ecos-workspace-rerun-post-rename-'))
+  temporaryRoots.push(root)
+  const source = join(root, 'gcd')
+  const flow = JSON.stringify({
+    schema_version: 3,
+    steps: [
+      {
+        name: 'placement',
+        tool: 'dreamplace',
+        state: 'Success',
+        directory: '06_placement_dreamplace',
+        category: 'PNR',
+      },
+      {
+        name: 'cts',
+        tool: 'ecc',
+        state: 'Success',
+        directory: '08_cts_ecc',
+        category: 'PNR',
+      },
+      {
+        name: 'harden',
+        tool: 'ecc',
+        state: 'Unstart',
+        directory: '22_harden_ecc',
+        category: 'PNR',
+      },
+    ],
+  })
+  const artifact = Buffer.from('placement-def')
+  await mkdir(join(source, 'home'), { recursive: true })
+  await mkdir(join(source, '06_placement_dreamplace', 'output'), { recursive: true })
+  await mkdir(join(source, '08_cts_ecc', 'output'), { recursive: true })
+  await writeFile(join(source, 'home', 'flow.json'), flow)
+  await writeFile(join(source, 'home', 'parameters.json'), '{"Target density":0.45}\n')
+  await writeFile(
+    join(source, '06_placement_dreamplace', 'output', 'gcd_placement.def.gz'),
+    artifact,
+  )
+  await writeFile(join(source, '08_cts_ecc', 'output', 'gcd_cts.def.gz'), 'stale')
+  return { artifact, flow, root, source }
+}
+
+function postRenameContract(options: {
+  source: string
+  flow: string
+  artifact: Buffer
+}): DesktopAgentWorkspaceRerunContract {
+  return {
+    design_id: 'gcd',
+    end_step: 'place',
+    execution_scope: 'single_step',
+    parameter_patch: [{ knob_id: 'place.target_density', value: 0.55 }],
+    requires_gui_review: true,
+    rerun_id: 'gcd_rerun_place',
+    schema_version: 'flow-agent.workspace_rerun_contract.v1',
+    source_stage_artifact: '06_placement_dreamplace/output/gcd_placement.def.gz',
+    source_flow_json_sha256: sha256(options.flow),
+    source_stage_artifact_sha256: sha256(options.artifact),
+    source_workspace: options.source,
+    target_step: 'place',
+    target_workspace: `${options.source}_rerun_place`,
+    step_configurations: [],
+    workspace_parameters: { target_density: 0.55 },
+  }
+}
+
+describe('prepareWorkspaceRerun on a post-rename ledger', () => {
+  it('resolves the stage artifact through the recorded directory and persisted stem', async () => {
+    const { artifact, flow, source } = await writePostRenameSourceWorkspace()
+    const contract = postRenameContract({ source, flow, artifact })
+
+    await expect(prepareWorkspaceRerun(contract)).resolves.toEqual({
+      directory: contract.target_workspace,
+    })
+
+    // The recorded directories are wiped; the pre-rename stems are not read.
+    await expect(
+      readdir(join(contract.target_workspace, '06_placement_dreamplace')),
+    ).resolves.toEqual([])
+    await expect(readdir(join(contract.target_workspace, '08_cts_ecc'))).resolves.toEqual(
+      [],
+    )
+  })
+
+  it('keeps directory and category on the prepared flow records', async () => {
+    const { artifact, flow, source } = await writePostRenameSourceWorkspace()
+    const contract = postRenameContract({ source, flow, artifact })
+
+    await prepareWorkspaceRerun(contract)
+
+    const targetFlow = JSON.parse(
+      await readFile(join(contract.target_workspace, 'home', 'flow.json'), 'utf8'),
+    ) as { schema_version?: number; steps: Array<Record<string, unknown>> }
+    expect(targetFlow.schema_version).toBe(3)
+    expect(targetFlow.steps).toEqual([
+      {
+        name: 'placement',
+        state: 'Unstart',
+        tool: 'dreamplace',
+        runtime: '',
+        directory: '06_placement_dreamplace',
+        category: 'PNR',
+      },
+      {
+        name: 'cts',
+        state: 'Unstart',
+        tool: 'ecc',
+        runtime: '',
+        directory: '08_cts_ecc',
+        category: 'PNR',
+      },
+      {
+        name: 'harden',
+        state: 'Unstart',
+        tool: 'ecc',
+        runtime: '',
+        directory: '22_harden_ecc',
+        category: 'PNR',
+      },
+    ])
+  })
+
+  it('accepts the catalog end step against the persisted flow terminus', async () => {
+    const { artifact, flow, source } = await writePostRenameSourceWorkspace()
+    const contract = {
+      ...postRenameContract({ source, flow, artifact }),
+      execution_scope: 'full_flow' as const,
+      end_step: 'Harden' as const,
+      parameter_patch: [],
+      workspace_parameters: {},
+    }
+
+    await expect(prepareWorkspaceRerun(contract)).resolves.toEqual({
+      directory: contract.target_workspace,
+    })
+  })
+
+  it('rejects the pre-rename stem for the same completed stage', async () => {
+    const { artifact, flow, source } = await writePostRenameSourceWorkspace()
+    const contract = postRenameContract({ source, flow, artifact })
+    contract.source_stage_artifact = 'place_dreamplace/output/gcd_place.def.gz'
+    contract.source_stage_artifact_sha256 = sha256('stale')
+
+    await expect(prepareWorkspaceRerun(contract)).rejects.toThrow(
+      'does not match the completed stage',
+    )
+    await expect(
+      readFile(join(contract.target_workspace, 'home', 'flow.json'), 'utf8'),
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
