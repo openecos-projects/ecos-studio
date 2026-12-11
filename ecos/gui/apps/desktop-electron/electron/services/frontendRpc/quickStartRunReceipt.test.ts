@@ -1,10 +1,10 @@
-import type { EccRuntimeEvent } from '@ecos-studio/shared'
+import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { reconcileQuickStartRunReceipt } from './quickStartRunReceipt'
+import { reconcileQuickStartOperationReceipt } from './quickStartRunReceipt'
 
 async function withWorkspace<T>(run: (workspace: string) => Promise<T>): Promise<T> {
   const workspace = await mkdtemp(join(tmpdir(), 'ecos-quick-start-receipt-'))
@@ -35,159 +35,137 @@ async function readReceipt(workspace: string) {
   return JSON.parse(await readFile(join(workspace, 'quick_start_run.json'), 'utf8'))
 }
 
-describe('reconcileQuickStartRunReceipt', () => {
-  it('serializes duplicate terminal events without replacing the first terminal receipt', async () => {
+function operation(overrides: Partial<EccRuntimeOperation> = {}): EccRuntimeOperation {
+  return {
+    createdAt: 1700000000,
+    currentStep: 'Harden',
+    currentTool: 'ecc',
+    error: null,
+    kind: 'flow',
+    operationId: 'op-1',
+    origin: 'gui',
+    rerun: false,
+    result: null,
+    state: 'succeeded',
+    step: 'Harden',
+    updatedAt: 1700000000,
+    workspaceId: 'ws_0001',
+    ...overrides,
+  }
+}
+
+describe('reconcileQuickStartOperationReceipt', () => {
+  it('serializes duplicate terminal receipts without replacing the first terminal state', async () => {
     await withWorkspace(async (workspace) => {
       await writeReceipt(workspace)
-      const event: EccRuntimeEvent = {
-        method: 'flow.run',
-        operationId: 'op-1',
-        type: 'operation.completed',
-        workspaceDirectory: workspace,
-      }
 
       await expect(
         Promise.all([
-          reconcileQuickStartRunReceipt(event, { now: () => new Date(0) }),
-          reconcileQuickStartRunReceipt(event, { now: () => new Date(1000) }),
+          reconcileQuickStartOperationReceipt(operation(), workspace),
+          reconcileQuickStartOperationReceipt(
+            operation({ updatedAt: 1700000001 }),
+            workspace,
+          ),
         ]),
       ).resolves.toEqual([true, false])
       await expect(readReceipt(workspace)).resolves.toMatchObject({
-        completed_at: '1970-01-01T00:00:00.000Z',
+        completed_at: '2023-11-14T22:13:20.000Z',
         keep: 'me',
         status: 'flow_completed',
       })
     })
   })
 
-  it('marks a matching protocol completion as flow_completed', async () => {
+  it('marks a matching terminal operation as flow_completed', async () => {
     await withWorkspace(async (workspace) => {
       await writeReceipt(workspace)
 
-      const changed = await reconcileQuickStartRunReceipt({
-        event: {
-          eventId: 'evt-1',
-          kind: 'flow',
-          operationId: 'op-1',
-          origin: 'gui',
-          payload: { state: 'succeeded' },
-          sequence: 1,
-          timestamp: 1700000000,
-          type: 'operation.changed',
-          workspaceId: 'ws_0001',
-        },
-        type: 'runtime.protocol',
-        workspaceDirectory: workspace,
-      })
-
+      await expect(
+        reconcileQuickStartOperationReceipt(operation(), workspace),
+      ).resolves.toBe(true)
       await expect(readReceipt(workspace)).resolves.toMatchObject({
         completed_at: '2023-11-14T22:13:20.000Z',
         flow: { operation_id: 'op-1', plan: { end_step: 'Harden' } },
         keep: 'me',
         status: 'flow_completed',
       })
-      expect(changed).toBe(true)
     })
   })
 
-  it('marks a matching protocol failure as flow_failed with the ECC error message', async () => {
+  it('marks a matching failed operation as flow_failed with the ECC error message', async () => {
     await withWorkspace(async (workspace) => {
       await writeReceipt(workspace)
 
-      const changed = await reconcileQuickStartRunReceipt({
-        event: {
-          eventId: 'evt-2',
-          kind: 'flow',
-          operationId: 'op-1',
-          origin: 'gui',
-          payload: { error: { message: 'Sizer failed' }, state: 'failed' },
-          sequence: 2,
-          timestamp: 1700000001,
-          type: 'operation.changed',
-          workspaceId: 'ws_0001',
-        },
-        type: 'runtime.protocol',
-        workspaceDirectory: workspace,
-      })
-
+      await expect(
+        reconcileQuickStartOperationReceipt(
+          operation({
+            error: { code: 'command_failed', message: 'Sizer failed' },
+            state: 'failed',
+            updatedAt: 1700000001,
+          }),
+          workspace,
+        ),
+      ).resolves.toBe(true)
       await expect(readReceipt(workspace)).resolves.toMatchObject({
         error: 'Sizer failed',
         failed_at: '2023-11-14T22:13:21.000Z',
         status: 'flow_failed',
       })
-      expect(changed).toBe(true)
     })
   })
 
-  it('marks a matching legacy direct completion as flow_completed', async () => {
+  it('marks a matching cancelled operation as flow_failed with the cancellation message', async () => {
     await withWorkspace(async (workspace) => {
       await writeReceipt(workspace)
 
-      const event: EccRuntimeEvent = {
-        executionScope: 'full_flow',
-        method: 'flow.run',
-        operationId: 'op-1',
-        type: 'operation.completed',
-        workspaceDirectory: workspace,
-      }
-
       await expect(
-        reconcileQuickStartRunReceipt(event, { now: () => new Date(0) }),
+        reconcileQuickStartOperationReceipt(
+          operation({ state: 'cancelled', updatedAt: 1700000001 }),
+          workspace,
+        ),
       ).resolves.toBe(true)
       await expect(readReceipt(workspace)).resolves.toMatchObject({
-        completed_at: '1970-01-01T00:00:00.000Z',
-        status: 'flow_completed',
+        error: 'ECC operation cancelled.',
+        failed_at: '2023-11-14T22:13:21.000Z',
+        status: 'flow_failed',
       })
     })
   })
 
-  it('leaves mismatched or non-running receipts unchanged', async () => {
+  it('leaves mismatched or non-terminal operations unchanged', async () => {
     await withWorkspace(async (workspace) => {
       await writeReceipt(workspace, 'op-other')
       const before = await readFile(join(workspace, 'quick_start_run.json'), 'utf8')
 
-      const changed = await reconcileQuickStartRunReceipt({
-        event: {
-          eventId: 'evt-3',
-          kind: 'flow',
-          operationId: 'op-1',
-          origin: 'gui',
-          payload: { state: 'succeeded' },
-          sequence: 3,
-          timestamp: 1700000002,
-          type: 'operation.changed',
-          workspaceId: 'ws_0001',
-        },
-        type: 'runtime.protocol',
-        workspaceDirectory: workspace,
-      })
-
+      await expect(
+        reconcileQuickStartOperationReceipt(operation(), workspace),
+      ).resolves.toBe(false)
       await expect(
         readFile(join(workspace, 'quick_start_run.json'), 'utf8'),
       ).resolves.toBe(before)
-      expect(changed).toBe(false)
+
+      await writeReceipt(workspace)
+      await expect(
+        reconcileQuickStartOperationReceipt(operation({ state: 'running' }), workspace),
+      ).resolves.toBe(false)
+      await expect(
+        reconcileQuickStartOperationReceipt(operation({ kind: 'step' }), workspace),
+      ).resolves.toBe(false)
+      await expect(readReceipt(workspace)).resolves.toMatchObject({
+        status: 'flow_running',
+      })
     })
   })
 
   it('ignores missing or invalid receipts without throwing', async () => {
     await withWorkspace(async (workspace) => {
       await expect(
-        reconcileQuickStartRunReceipt({
-          method: 'flow.run',
-          operationId: 'op-1',
-          type: 'operation.cancelled',
-          workspaceDirectory: workspace,
-        }),
+        reconcileQuickStartOperationReceipt(operation(), workspace),
       ).resolves.toBe(false)
 
       await writeFile(join(workspace, 'quick_start_run.json'), '{bad json')
       await expect(
-        reconcileQuickStartRunReceipt({
-          method: 'flow.run',
-          operationId: 'op-1',
-          type: 'operation.cancelled',
-          workspaceDirectory: workspace,
-        }),
+        reconcileQuickStartOperationReceipt(operation(), workspace),
       ).resolves.toBe(false)
     })
   })

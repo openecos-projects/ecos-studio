@@ -118,18 +118,10 @@ export function projectBackendFlowSteps(
       event.type === 'runtime.protocol' && typeof data.sourceType === 'string'
         ? data.sourceType
         : event.type
-    const operationState = typeof data.state === 'string' ? data.state : ''
-    const cancelled =
-      protocolType === 'operation.cancelled' ||
-      (event.type === 'runtime.protocol' &&
-        event.event.type === 'operation.changed' &&
-        operationState === 'cancelled')
+    const cancelled = protocolType === 'operation.cancelled'
     const terminalFailure =
       protocolType === 'operation.failed' ||
       cancelled ||
-      (event.type === 'runtime.protocol' &&
-        event.event.type === 'operation.changed' &&
-        (operationState === 'failed' || operationState === 'interrupted')) ||
       (event.type === 'runtime.exited' && event.reason === 'unexpected')
     if (terminalFailure) {
       for (const step of steps) {

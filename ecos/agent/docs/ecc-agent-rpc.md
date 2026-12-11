@@ -160,10 +160,19 @@ Envelope (emitted by `ecc/agent/operations.py`):
 Event types emitted by the runtime: `operation.queued`, `operation.started`,
 `operation.completed`, `operation.failed`, `operation.cancelled`,
 `operation.cancel_requested`, `step.started`, `step.completed`,
-`operation.rerun_prepared`.
+`step.diagnostic`, `step.log`, `subflow.stage`, `operation.rerun_prepared`.
 
 - `step.started` / `step.completed` carry `{"step", "tool", "state"}` with ECC
   state spellings (`Ongoing`, `Success`, `Incomplete`, `Skipped`, ...).
+- `step.diagnostic` carries `{"step", "tool", "diagnostic",
+  "snapshotRevision", "eventRevision", "operationRevision",
+  "workspaceRevision"}` and records a failing tool's structured error into the
+  operation snapshot (`operation.error`, `tool_failed`).
+- `step.log` carries `{"chunk", "cursor", "step", "tool"}` — one bounded tail
+  chunk of the active step log. `cursor` is the byte offset after the chunk and
+  restarts at 0 when a rerun truncates the log.
+- `subflow.stage` carries `{"step", "tool", "subflowStep", "state", "runtime",
+  "peakMemory"}` — the saved state of one inner-flow (subflow) step.
 - `operation.rerun_prepared` carries `{"affectedSteps", "scope", "targetStep",
   "workspaceRevision"}` and is the idempotent GUI reset boundary before a
   rerun.
@@ -191,12 +200,16 @@ ECC renamed its persisted step names and directory stems in
 `feat(runtime)!: add step workers (#380)` (2026-11-19). The GUI tolerates both
 spellings through `normalizeFlowStepName`, and the Python agent translates at
 the ECC boundary (`ecc_contracts.persisted_step_name`) and reads `home/flow.json`
-under either spelling (`matches_flow_step_name`). Still to migrate:
+under either spelling (`matches_flow_step_name`).
 
-- `gui/packages/shared/src/contracts/eccRuntime.ts`
-  `EccRuntimeProtocolPayload.type` union lists `operation.changed`,
-  `execution.progress`, `workspace.committed`, `artifact.changed`, which the
-  runtime does not emit; §5 lists the emitted types.
+Migrated (runtime contract): the
+`gui/packages/shared/src/contracts/eccRuntime.ts`
+`EccRuntimeProtocolPayload.type` union no longer lists `operation.changed` /
+`artifact.changed` — kinds the runtime does not emit. The union now names
+exactly the two kinds ECOS Studio synthesizes inside Electron
+(`execution.progress`, `workspace.committed`) and is pinned to that list by
+`ECC_RUNTIME_PROTOCOL_EVENT_TYPES` (compile-time, both directions). The
+wire-side `runtime.event` vocabulary is the emitted set in §5.
 
 Migrated (step-directory resolution): every step directory is now resolved
 through its `home/flow.json` record (§2, ECC `data/step/directories.py`

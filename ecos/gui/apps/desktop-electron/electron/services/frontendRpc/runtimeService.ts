@@ -64,7 +64,6 @@ import {
   type EccRpcRuntimeClient,
   type EccRpcRuntimeSidecar,
 } from './workspaceRuntime'
-import type { JsonRpcNotificationPayload } from './jsonRpcClient'
 import type { RuntimeShutdownResult } from './runtimeClient'
 import { RuntimeOperationProjection } from './runtimeOperationProjection'
 import { mapStepConfigurationReadResult } from './stepConfigurationResult'
@@ -79,7 +78,6 @@ export interface EccRpcRuntimeServiceOptions {
   createSidecar(
     directory: string | null,
     onEvent: (event: EccRuntimeEvent) => void,
-    onNotification: (notification: JsonRpcNotificationPayload) => void,
   ): EccRpcRuntimeSidecar
   onEvent?: (event: EccRuntimeEvent) => void
   lazyWorkspaceOpen?: boolean
@@ -667,8 +665,7 @@ export class EccRpcRuntimeService {
     let runtime = this.runtimes.get(key)
     if (!runtime) {
       runtime = new EccWorkspaceRuntime({
-        createSidecar: (onEvent, onNotification) =>
-          this.options.createSidecar(key, onEvent, onNotification),
+        createSidecar: (onEvent) => this.options.createSidecar(key, onEvent),
         directory: key,
         lazyWorkspaceOpen: this.options.lazyWorkspaceOpen,
         managementRpc: this.options.managementRpc,
@@ -706,8 +703,7 @@ export class EccRpcRuntimeService {
   private getOrCreateControlRuntime(): EccWorkspaceRuntime {
     if (!this.controlRuntime) {
       this.controlRuntime = new EccWorkspaceRuntime({
-        createSidecar: (onEvent, onNotification) =>
-          this.options.createSidecar(null, onEvent, onNotification),
+        createSidecar: (onEvent) => this.options.createSidecar(null, onEvent),
         directory: null,
         managementRpc: this.options.managementRpc,
         onEvent: (event) => this.emit(event),

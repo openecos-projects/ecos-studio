@@ -111,7 +111,6 @@ export function connectBackendRuntimeEventSession(
     if (
       kind === 'operation.rerun_prepared' ||
       kind === 'workspace.committed' ||
-      kind === 'artifact.changed' ||
       (flowLifecycle && terminalState)
     ) {
       sink.onInvalidate(backendRuntimeEventStep(event))
@@ -155,9 +154,6 @@ export function backendRuntimeEventKind(event: DesignRuntimeEvent): string {
   const payload = backendRuntimeEventPayload(event)
   if (event.type === 'runtime.protocol') {
     if (typeof payload.sourceType === 'string') return payload.sourceType
-    if (event.event.type === 'operation.changed' && typeof payload.state === 'string') {
-      return `operation.${payload.state}`
-    }
     return event.event.type
   }
   if (event.type === 'operation.progress' && event.step) {

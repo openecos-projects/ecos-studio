@@ -4419,30 +4419,9 @@ describe('registerIpc', () => {
     expect(getAllWindows).not.toHaveBeenCalled()
   })
 
-  it('invalidates every Project execution snapshot for Runtime operation changes', () => {
+  it('invalidates Project execution snapshots for a rerun preparation', () => {
     const { services } = registerHandlers()
     const listener = services.eccRuntimeService.onEvent.mock.calls[0]?.[0]
-
-    listener?.({
-      event: {
-        eventId: 'event-1',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: { state: 'queued', workspaceRevision: 1 },
-        sequence: 1,
-        timestamp: 1,
-        type: 'operation.changed',
-        workspaceId: 'engineering-1',
-      },
-      type: 'runtime.protocol',
-    })
-
-    expect(
-      services.backendProjectComparisonService.invalidateExecution,
-    ).toHaveBeenCalledOnce()
-    expect(
-      services.backendProjectComparisonService.invalidateWorkspace,
-    ).not.toHaveBeenCalled()
 
     listener?.({
       event: {
@@ -4464,29 +4443,7 @@ describe('registerIpc', () => {
 
     expect(
       services.backendProjectComparisonService.invalidateExecution,
-    ).toHaveBeenCalledTimes(2)
-    expect(
-      services.backendProjectComparisonService.invalidateWorkspace,
-    ).toHaveBeenCalledWith('/work/demo')
-
-    listener?.({
-      event: {
-        eventId: 'event-2',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: { state: 'succeeded', workspaceRevision: 2 },
-        sequence: 3,
-        timestamp: 3,
-        type: 'operation.changed',
-        workspaceId: 'engineering-1',
-      },
-      type: 'runtime.protocol',
-      workspaceDirectory: '/work/demo',
-    })
-
-    expect(
-      services.backendProjectComparisonService.invalidateExecution,
-    ).toHaveBeenCalledTimes(3)
+    ).toHaveBeenCalledOnce()
     expect(
       services.backendProjectComparisonService.invalidateWorkspace,
     ).toHaveBeenCalledWith('/work/demo')
@@ -4541,28 +4498,10 @@ describe('registerIpc', () => {
       services.backendProjectComparisonService.invalidateExecution,
     ).toHaveBeenCalledTimes(2)
 
-    listener?.({
-      event: {
-        eventId: 'event-terminal',
-        operationId: 'operation-1',
-        origin: 'gui',
-        payload: { state: 'succeeded', workspaceRevision: 2 },
-        sequence: 4,
-        timestamp: 4,
-        type: 'operation.changed',
-        workspaceId: 'engineering-1',
-      },
-      type: 'runtime.protocol',
-      workspaceDirectory: '/work/demo',
-    })
+    listener?.(stepProgress('operation-2', 'Floorplan', 4))
     expect(
       services.backendProjectComparisonService.invalidateExecution,
     ).toHaveBeenCalledTimes(3)
-
-    listener?.(stepProgress('operation-1', 'Floorplan', 5))
-    expect(
-      services.backendProjectComparisonService.invalidateExecution,
-    ).toHaveBeenCalledTimes(4)
   })
 
   it('does not invalidate Project execution snapshots for progress events without a step', () => {

@@ -74,19 +74,12 @@ describe('backend Flow projection', () => {
     const projected = projectBackendFlowSteps(committed, [
       runtimeEvent('step.started', { step: 'Place' }),
       {
+        code: 'interrupted',
         designTool: 'backend',
-        event: {
-          eventId: 'event-interrupted',
-          kind: 'flow',
-          operationId: 'operation-1',
-          origin: 'gui',
-          payload: { state: 'interrupted', step: 'Place' },
-          sequence: 2,
-          timestamp: 2,
-          type: 'operation.changed',
-          workspaceId: 'engineering-workspace',
-        },
-        type: 'runtime.protocol',
+        message: 'ECC sidecar exited before the operation completed.',
+        method: 'flow.run',
+        operationId: 'operation-1',
+        type: 'operation.failed',
         workspaceHandle: 'workspace-handle',
       },
     ])
