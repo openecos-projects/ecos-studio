@@ -1,6 +1,6 @@
 import type { LocationQuery } from 'vue-router'
 
-export type ProjectHubTab = 'overview' | 'compare' | 'sources' | 'config'
+export type ProjectHubTab = 'overview' | 'sources' | 'config'
 
 export function readProjectHubRoute(query: LocationQuery) {
   function read(key: string) {
@@ -19,8 +19,6 @@ export function readProjectHubRoute(query: LocationQuery) {
     tab = 'sources'
   } else if (hubTab === 'config' || hubTab === 'details') {
     tab = 'config'
-  } else if (hubTab === 'compare' || (hubTab === 'analysis' && pair && !sweepBatch)) {
-    tab = 'compare'
   }
   const file = query.file
   const initialFile = (Array.isArray(file) ? file[0] : file) || undefined

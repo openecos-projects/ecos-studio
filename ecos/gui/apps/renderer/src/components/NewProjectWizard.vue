@@ -325,6 +325,11 @@
                       :error="templateError"
                       @use-template="useDesignTemplate"
                     />
+                    <ProjectSpecDraftSection
+                      v-model="projectSpecDraft"
+                      :default-frequency-mhz="wizardDefaultSpecFrequencyMhz"
+                      :disabled="templateBusy"
+                    />
                   </div>
 
                   <div
@@ -1798,6 +1803,7 @@ import {
   CTS_MAX_FANOUT_RANGE,
   isCtsMaxFanout,
   projectIdFromName,
+  type DesignSpecTargets,
   type DesktopFileDialogOptions,
   type EccPdkOverrides,
   type PdkDetectedFiles,
@@ -1806,6 +1812,8 @@ import {
   type ProjectManifestMpc,
 } from '@ecos-studio/shared'
 import PdkResourcePickerDialog from './PdkResourcePickerDialog.vue'
+import ProjectSpecDraftSection from './project-hub/ProjectSpecDraftSection.vue'
+import { normalizeDesignSpecDraft } from './project-hub/projectSpecDraft'
 import WizardCreateCheck from './wizard/WizardCreateCheck.vue'
 import DesignTemplatePicker from './wizard/DesignTemplatePicker.vue'
 import WizardFlowScopeStep from './wizard/WizardFlowScopeStep.vue'
@@ -2259,8 +2267,13 @@ const pdkWizardSteps = computed<PdkWizardStep[]>(() => [
 const projectContext = ref<ProjectContext>(
   createInitialProjectContext(props.initialConfig),
 )
+const projectSpecDraft = ref<DesignSpecTargets | null>(null)
 
 const config = ref<WorkspaceConfig>(createInitialConfig(props.initialConfig))
+const wizardDefaultSpecFrequencyMhz = computed(() => {
+  const raw = Number(config.value.parameters.frequency_max)
+  return Number.isFinite(raw) && raw > 0 ? raw : 100
+})
 const stepSubprocess = ref(
   props.initialConfig?.flow_config?.step_subprocess ??
     props.initialConfig?.source_config?.flow_config?.step_subprocess ??
@@ -4792,8 +4805,13 @@ watch(
 function createConfig(): WorkspaceConfig {
   const ids = new Map(discoveredFlowStepIds.value?.map((id) => [wizardStepName(id), id]))
   const stepId = (name: string) => ids.get(name) ?? name
+  const projectSpecTargets =
+    projectContext.value.mode === 'create' && !standaloneWorkspace.value
+      ? normalizeDesignSpecDraft(projectSpecDraft.value)
+      : null
   return {
     ...config.value,
+    ...(projectSpecTargets ? { project_spec_targets: projectSpecTargets } : {}),
     ...(startsFromSynthesis.value
       ? {}
       : {

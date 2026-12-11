@@ -6,349 +6,367 @@
     agent-only
   >
     <template #left>
-      <main
-        class="home-dashboard workbench-v2 wafer-grid-surface"
-        :class="{ 'workspace-flow-dashboard': tab === 'flow' }"
-        :aria-label="w('workspace')"
-      >
-        <WorkspaceWorkbenchHeader
-          :name="name"
-          :pdk="configuration?.pdk"
-          :frequency="clockFrequency"
-          :workspaces="siblings"
-          :workspace-id="studioWorkspaceId"
-          :switching="switching"
-          @switch-workspace="switchWorkspace"
-          :items="telemetry"
-          :status="headerStatus"
-          :busy="busy"
-          :resumable="resumable"
-          :range-available="journey.total > 0"
-          :score="score"
-          :spec-panel-open="specPanelOpen"
-          @toggle-spec="specPanelOpen = !specPanelOpen"
-          :viewer-available="Boolean(latestLayout)"
-          @action="action"
-          @navigate="navigate"
-          :project-available="Boolean(projectContext)"
-          :baseline-available="
-            Boolean(projectContext && baselineId && baselineId !== studioWorkspaceId)
-          "
-          @tune="clockOpen = true"
-          :is-baseline="isBaseline"
-          :can-set-baseline="canSetBaseline"
-          :setting-baseline="settingBaseline"
-          @set-baseline="setBaseline"
-          @compare="compareInProjectHub"
-          @project-config="openProjectConfig()"
-        />
-        <LayoutSelectionBar :selection="selection" />
-        <WorkspaceStatusBanners
-          :journey="journey"
-          :operation="latest"
-          :tail="logTail"
-          :diagnosis="diagnosis"
-          :readiness="readiness"
-          :checking="checking"
-          @check="checkReadiness"
-          :freshness="freshnessNotice"
-          :stoppable="stoppable"
-          :busy="busy || opening"
-          :macro-notice="macroAutoLaunchNotice"
-          @logs="navigate('logs')"
-          @stop="stop()"
-          @resume="action('resume')"
-          @restart="check('restart')"
-          @open-viewer="openMacroLayout()"
-          @jump="jump"
-          @agent="ask"
-          @bundle="bundle"
-          @analysis="
-            diagnosticAnalysis(diagnosis?.causeStep ?? diagnosis?.step ?? undefined)
-          "
-          @fix="fix"
-          @inspect-step="inspectDiagnosticStep"
-          @open-source="openSource"
-        />
-        <WorkspaceRepairDialog
-          v-if="repair && diagnosticContext"
-          :action="repair"
-          :context="diagnosticContext"
-          :existing-workspace-ids="existingWorkspaceIds"
-          @close="repair = undefined"
-          @repaired="refreshRepair"
-          @open-workspace="openRepairedWorkspace"
-          @repaired-and-run="applyRepairAndRun"
-        />
-        <section
-          v-if="specPanelOpen"
-          id="workspace-spec-panel"
-          class="workspace-spec-panel wb-stack"
-          :aria-label="w('specNotes')"
+      <div class="workbench-v2-shell">
+        <main
+          class="home-dashboard workbench-v2 wafer-grid-surface"
+          :class="{ 'workspace-flow-dashboard': tab === 'flow' }"
+          :aria-label="w('workspace')"
         >
-          <header class="workspace-spec-panel-bar">
-            <strong>{{ w('specNotes') }}</strong>
-            <button
-              class="wb-button spec-panel-close"
-              type="button"
-              @click="specPanelOpen = false"
-            >
-              {{ w('close') }}
-            </button>
-          </header>
-          <template v-if="studioMetadata">
-            <DesignSpecCard
-              :key="workspacePath"
-              compact
-              show-actions
-              :targets="studioMetadata.specTargets"
-              :metrics="specMetrics"
-              :frequency-mhz="configuration?.frequencyMaxMhz"
-              :disabled="savingAnnotation"
-              @navigate-action="navigateSpecAction"
-              @save="saveSpec"
-            />
-            <WorkspaceAnnotationEditor
-              v-if="studioWorkspaceId"
-              :key="studioWorkspaceId"
-              compact
-              :annotation="annotation"
-              :disabled="savingAnnotation"
-              @save="studio.saveAnnotation"
-            />
-          </template>
-          <p v-else class="wb-muted">{{ w('specNotesUnavailable') }}</p>
-        </section>
-        <div v-if="sweepCompletion" class="wb-row wb-card workspace-notice" role="status">
-          <span>{{
-            sweepCreatedLabel(sweepCompletion.created, sweepCompletion.total)
-          }}</span>
-          <RouterLink
-            :to="
-              projectHubLocation({
-                hubTab: 'analysis',
-                sweepBatch: sweepCompletion.batchId,
-              })
+          <WorkspaceWorkbenchHeader
+            :name="name"
+            :pdk="configuration?.pdk"
+            :frequency="clockFrequency"
+            :workspaces="siblings"
+            :workspace-id="studioWorkspaceId"
+            :switching="switching"
+            @switch-workspace="switchWorkspace"
+            :items="telemetry"
+            :status="headerStatus"
+            :busy="busy"
+            :resumable="resumable"
+            :range-available="journey.total > 0"
+            :score="score"
+            :spec-panel-open="specPanelOpen"
+            @toggle-spec="specPanelOpen = !specPanelOpen"
+            :viewer-available="Boolean(latestLayout)"
+            @action="action"
+            @navigate="navigate"
+            :project-available="Boolean(projectContext)"
+            :baseline-available="
+              Boolean(projectContext && baselineId && baselineId !== studioWorkspaceId)
             "
-          >
-            {{ label('View Sweep Batch', '查看扫描批次') }}
-          </RouterLink>
-        </div>
-        <nav class="workspace-tabs" :aria-label="w('workspace')">
-          <button
-            v-for="id in workbenchTabs"
-            :key="id"
-            :aria-current="tab === id ? 'page' : undefined"
-            @click="navigate(id)"
-          >
-            {{ w(id) }}
-          </button>
-        </nav>
-        <section
-          v-if="tab === 'flow'"
-          class="workbench-body flow-body"
-          :aria-label="w('flow')"
-        >
-          <WorkspaceFlowDashboard
-            :operation="active"
-            :preflight-steps="preflightSteps"
-            :awaiting-macros="journey.awaitingMacros"
-            inline-details
-            minimal-toolbar
-            :log="flowLogView"
-            :snapshots="layouts"
-            :selected-step-id="selectedNode?.id"
-            @details="selectStep($event.id)"
-            @configure="navigate('params', undefined, $event.id)"
-            @layout="openLayout"
-            @fork="forkFromStep"
-            @signoff="navigate('signoff')"
+            @tune="clockOpen = true"
+            :is-baseline="isBaseline"
+            :can-set-baseline="canSetBaseline"
+            :setting-baseline="settingBaseline"
+            @set-baseline="setBaseline"
+            @compare="compareInProjectHub"
           />
-          <Transition name="step-drawer-slide">
-            <StepDetailDrawer
-              :workspace-path="workspacePath"
-              v-if="selectedNode"
-              :step="selectedNode"
-              :previous="nodes[selectedIndex - 1]?.id"
-              :next="nodes[selectedIndex + 1]?.id"
-              :busy="busy || !canRunStep"
-              :workspace-handle="workspaceSession.workspaceId"
-              :workspace-revision="revision"
-              :reset-busy="busy"
-              :forkable="
-                selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
-              "
-              :log="flowLogView"
-              :compare-steps="layouts"
-              :diagnosis="selectedStepDiagnosis"
-              :blocked-by="selectedStepBlockedBy"
-              :readiness-diagnostics="selectedStepReadinessDiagnostics"
-              :repair-context="diagnosticContext"
-              :workspace-params="workspaceParams"
-              :existing-workspace-ids="existingWorkspaceIds"
-              @close="navigate('flow')"
-              @select="selectStep"
-              @run="runStep"
-              @fork="forkSelected"
-              @params="navigate('params', undefined, selectedNode.id)"
-              @viewer="openSelectedLayout"
-              @compare="compareSelectedLayout"
-              @logs="navigate('logs', undefined, selectedNode.id)"
-              @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
-              @repaired-and-run="applyRepairAndRun"
-              @preview-repair="openCustomizedRepair"
-              @jump="jump"
-              @fix="fix"
-              @open-source="openSource"
-              @agent="ask"
-              @bundle="bundle"
-            />
-          </Transition>
-        </section>
-        <WorkbenchLogsTab
-          v-else-if="tab === 'logs'"
-          :step="stepId"
-          :steps="logSteps"
-          :flow-steps="steps.map(({ label }) => label)"
-          :log-view="flowLogView"
-          :project-root="projectRoot"
-          :baseline-workspace-id="baselineId"
-          :baseline-workspace-path="baselineWorkspacePath"
-          :selected-run="selectedRun"
-          :history-log="historyLog"
-          :log-loading="logLoading"
-          :runs="runs"
-          @select-step="selectLogStep"
-          @open-source="openSource"
-          @log="log"
-        />
-        <section
-          v-if="analysisMounted"
-          v-show="tab === 'analysis'"
-          class="workbench-body"
-        >
-          <EngineeringAnalysisHub
-            :active="tab === 'analysis'"
-            :selection="selection"
-            :tab="analysisTab"
-            :workspace-path="workspacePath"
+          <LayoutSelectionBar :selection="selection" />
+          <WorkspaceStatusBanners
+            :journey="journey"
+            :operation="latest"
+            :tail="logTail"
+            :diagnosis="diagnosis"
+            :readiness="readiness"
+            :checking="checking"
+            @check="checkReadiness"
+            :freshness="freshnessNotice"
+            :stoppable="stoppable"
             :busy="busy || opening"
-            :project-root="projectContext?.projectRoot ?? manifest?.root_path"
-            :project-id="manifest?.project_id"
-            :comparison="comparison"
-            :insights="flowInsights"
-            :findings="findings"
-            :steps="steps"
-            @tab="navigate('analysis', $event)"
-            @recipe="applyTiming"
-            @drc="focusDrc"
-            @congestion="focusCongestion"
-            @locate-clock="focusClockNet"
-            @viewer-error="viewerError"
+            :macro-notice="macroAutoLaunchNotice"
+            @logs="navigate('logs')"
+            @stop="stop()"
+            @resume="action('resume')"
+            @restart="check('restart')"
+            @open-viewer="openMacroLayout()"
+            @jump="jump"
+            @agent="ask"
+            @bundle="bundle"
+            @analysis="
+              diagnosticAnalysis(diagnosis?.causeStep ?? diagnosis?.step ?? undefined)
+            "
+            @fix="fix"
+            @inspect-step="inspectDiagnosticStep"
+            @open-source="openSource"
           />
-        </section>
-        <section
-          v-if="paramsMounted"
-          v-show="tab === 'params'"
-          class="workbench-body wb-stack"
-          :aria-label="w('params')"
-        >
-          <div v-if="source" class="tech-card wb-card wb-stack">
-            <div class="wb-row">
-              <strong class="font-mono-tech">{{ source.file }}:{{ source.line }}</strong
-              ><button class="wb-button" @click="source = undefined">
-                {{ w('close') }}
+          <WorkspaceRepairDialog
+            v-if="repair && diagnosticContext"
+            :action="repair"
+            :context="diagnosticContext"
+            :existing-workspace-ids="existingWorkspaceIds"
+            @close="repair = undefined"
+            @repaired="refreshRepair"
+            @open-workspace="openRepairedWorkspace"
+            @repaired-and-run="applyRepairAndRun"
+          />
+          <div
+            v-if="sweepCompletion"
+            class="wb-row wb-card workspace-notice"
+            role="status"
+          >
+            <span>{{
+              sweepCreatedLabel(sweepCompletion.created, sweepCompletion.total)
+            }}</span>
+            <RouterLink
+              :to="
+                projectHubLocation({
+                  hubTab: 'analysis',
+                  sweepBatch: sweepCompletion.batchId,
+                })
+              "
+            >
+              {{ label('View Sweep Batch', '查看扫描批次') }}
+            </RouterLink>
+          </div>
+          <nav class="workspace-tabs" :aria-label="w('workspace')">
+            <button
+              v-for="id in workbenchTabs"
+              :key="id"
+              :aria-current="tab === id ? 'page' : undefined"
+              @click="navigate(id)"
+            >
+              {{ w(id) }}
+            </button>
+          </nav>
+          <section
+            v-if="tab === 'flow'"
+            class="workbench-body flow-body"
+            :aria-label="w('flow')"
+          >
+            <WorkspaceFlowDashboard
+              :operation="active"
+              :preflight-steps="preflightSteps"
+              :awaiting-macros="journey.awaitingMacros"
+              inline-details
+              minimal-toolbar
+              :log="flowLogView"
+              :snapshots="layouts"
+              :selected-step-id="selectedNode?.id"
+              @details="selectStep($event.id)"
+              @configure="navigate('params', undefined, $event.id)"
+              @layout="openLayout"
+              @fork="forkFromStep"
+              @signoff="navigate('signoff')"
+            />
+            <Transition name="step-drawer-slide">
+              <StepDetailDrawer
+                :workspace-path="workspacePath"
+                v-if="selectedNode"
+                :step="selectedNode"
+                :previous="nodes[selectedIndex - 1]?.id"
+                :next="nodes[selectedIndex + 1]?.id"
+                :busy="busy || !canRunStep"
+                :workspace-handle="workspaceSession.workspaceId"
+                :workspace-revision="revision"
+                :reset-busy="busy"
+                :forkable="
+                  selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
+                "
+                :log="flowLogView"
+                :compare-steps="layouts"
+                :diagnosis="selectedStepDiagnosis"
+                :blocked-by="selectedStepBlockedBy"
+                :readiness-diagnostics="selectedStepReadinessDiagnostics"
+                :repair-context="diagnosticContext"
+                :workspace-params="workspaceParams"
+                :existing-workspace-ids="existingWorkspaceIds"
+                @close="navigate('flow')"
+                @select="selectStep"
+                @run="runStep"
+                @fork="forkSelected"
+                @params="navigate('params', undefined, selectedNode.id)"
+                @viewer="openSelectedLayout"
+                @compare="compareSelectedLayout"
+                @logs="navigate('logs', undefined, selectedNode.id)"
+                @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
+                @repaired-and-run="applyRepairAndRun"
+                @preview-repair="openCustomizedRepair"
+                @jump="jump"
+                @fix="fix"
+                @open-source="openSource"
+                @agent="ask"
+                @bundle="bundle"
+              />
+            </Transition>
+          </section>
+          <WorkbenchLogsTab
+            v-else-if="tab === 'logs'"
+            :step="stepId"
+            :steps="logSteps"
+            :flow-steps="steps.map(({ label }) => label)"
+            :log-view="flowLogView"
+            :project-root="projectRoot"
+            :baseline-workspace-id="baselineId"
+            :baseline-workspace-path="baselineWorkspacePath"
+            :selected-run="selectedRun"
+            :history-log="historyLog"
+            :log-loading="logLoading"
+            :runs="runs"
+            @select-step="selectLogStep"
+            @open-source="openSource"
+            @log="log"
+          />
+          <section
+            v-if="analysisMounted"
+            v-show="tab === 'analysis'"
+            class="workbench-body"
+          >
+            <EngineeringAnalysisHub
+              :active="tab === 'analysis'"
+              :selection="selection"
+              :tab="analysisTab"
+              :workspace-path="workspacePath"
+              :busy="busy || opening"
+              :project-root="projectContext?.projectRoot ?? manifest?.root_path"
+              :project-id="manifest?.project_id"
+              :comparison="comparison"
+              :insights="flowInsights"
+              :findings="findings"
+              :steps="steps"
+              @tab="navigate('analysis', $event)"
+              @recipe="applyTiming"
+              @drc="focusDrc"
+              @congestion="focusCongestion"
+              @locate-clock="focusClockNet"
+              @viewer-error="viewerError"
+            />
+          </section>
+          <section
+            v-if="paramsMounted"
+            v-show="tab === 'params'"
+            class="workbench-body wb-stack"
+            :aria-label="w('params')"
+          >
+            <div v-if="source" class="tech-card wb-card wb-stack">
+              <div class="wb-row">
+                <strong class="font-mono-tech">{{ source.file }}:{{ source.line }}</strong
+                ><button class="wb-button" @click="source = undefined">
+                  {{ w('close') }}
+                </button>
+              </div>
+              <pre class="wb-log font-mono-tech">{{ source.content }}</pre>
+            </div>
+            <WorkspaceDesignConfiguration
+              v-if="showConfiguration"
+              ref="configurationEditor"
+              :configuration="configuration"
+              :inputs="preflightInputs"
+              :revision="revision"
+              :disabled="busy"
+              @saved="action('refresh')"
+              @close="showConfiguration = false"
+            />
+            <WorkbenchParameters
+              :key="workspaceSession.sessionId"
+              :snapshot="snapshotToApply"
+              :sweep-available="Boolean(projectContext)"
+              :workspace-handle="workspaceSession.workspaceId"
+              :revision="revision"
+              :steps="steps"
+              :step="tab === 'params' ? stepId : undefined"
+              :metrics="recipeMetrics"
+              :config-key="configKey"
+              :recipe="recipe"
+              :apply-request="applyRequest"
+              :busy="busy || experimentPending"
+              @saved="recordParameterSave"
+              @snapshot-handled="snapshotToApply = undefined"
+              @sweep="experiments.openSweep"
+              @select="recipe = $event"
+              @fork="forkRecipe"
+              @select-step="navigate('params', undefined, $event)"
+              @configuration="showConfiguration = !showConfiguration"
+            />
+            <DesignFilesManageDialog
+              v-if="showConfiguration"
+              v-model="showConfiguration"
+              inline
+            />
+          </section>
+          <section v-if="tab === 'iterations'" class="workbench-body wb-stack">
+            <div class="wb-row tech-card wb-card">
+              <span v-if="revision !== undefined" class="wb-pill font-mono-tech"
+                >{{ w('revision') }} r{{ revision }}</span
+              >
+              <button class="wb-button" :disabled="busy" @click="forkWorkspace()">
+                {{ w('fork') }}
+              </button>
+              <button class="wb-button" @click="openProjectHub()">
+                {{ w('projectHub') }}
               </button>
             </div>
-            <pre class="wb-log font-mono-tech">{{ source.content }}</pre>
-          </div>
-          <WorkspaceDesignConfiguration
-            v-if="showConfiguration"
-            ref="configurationEditor"
-            :configuration="configuration"
-            :inputs="preflightInputs"
-            :revision="revision"
-            :disabled="busy"
-            @saved="action('refresh')"
-            @close="showConfiguration = false"
-          />
-          <WorkbenchParameters
-            :key="workspaceSession.sessionId"
-            :snapshot="snapshotToApply"
-            :sweep-available="Boolean(projectContext)"
-            :workspace-handle="workspaceSession.workspaceId"
-            :revision="revision"
-            :steps="steps"
-            :step="tab === 'params' ? stepId : undefined"
-            :metrics="recipeMetrics"
-            :config-key="configKey"
-            :recipe="recipe"
-            :apply-request="applyRequest"
-            :busy="busy || experimentPending"
-            @saved="recordParameterSave"
-            @snapshot-handled="snapshotToApply = undefined"
-            @sweep="experiments.openSweep"
-            @select="recipe = $event"
-            @fork="forkRecipe"
-            @select-step="navigate('params', undefined, $event)"
-            @configuration="showConfiguration = !showConfiguration"
-          />
-          <DesignFilesManageDialog
-            v-if="showConfiguration"
-            v-model="showConfiguration"
-            inline
-          />
-        </section>
-        <section v-if="tab === 'iterations'" class="workbench-body wb-stack">
-          <div class="wb-row tech-card wb-card">
-            <span v-if="revision !== undefined" class="wb-pill font-mono-tech"
-              >{{ w('revision') }} r{{ revision }}</span
-            >
-            <button class="wb-button" :disabled="busy" @click="forkWorkspace()">
-              {{ w('fork') }}
-            </button>
-            <button class="wb-button" @click="openProjectHub()">
-              {{ w('projectHub') }}
-            </button>
-          </div>
-          <WorkbenchRunHistory
-            :runs="runs"
-            :snapshots="snapshots"
-            :disabled="busy || experimentPending"
-            @log="openRunLog"
-            @apply-snapshot="applySnapshot"
-            @fork-snapshot="forkSnapshot"
-          />
-          <section v-if="iterations.length" class="tech-card wb-card wb-stack">
-            <h3>{{ w('params') }}</h3>
-            <details v-for="item in iterations" :key="item.workspace_id">
-              <summary>
-                {{ item.name }} · {{ localizedStatus(item.status) }} ·
-                {{ iterationTimestamp(item.updated_at) }}
-              </summary>
-              <dl class="wb-row">
-                <div
-                  v-for="[param, value] in parameterRows(item.parameter_patch ?? {})"
-                  :key="param"
-                  class="wb-pill"
-                >
-                  <dt>{{ param }}</dt>
-                  <dd class="font-mono-tech">
-                    {{ value }}
-                  </dd>
-                </div>
-              </dl>
-            </details>
+            <WorkbenchRunHistory
+              :runs="runs"
+              :snapshots="snapshots"
+              :disabled="busy || experimentPending"
+              @log="openRunLog"
+              @apply-snapshot="applySnapshot"
+              @fork-snapshot="forkSnapshot"
+            />
+            <section v-if="iterations.length" class="tech-card wb-card wb-stack">
+              <h3>{{ w('params') }}</h3>
+              <details v-for="item in iterations" :key="item.workspace_id">
+                <summary>
+                  {{ item.name }} · {{ localizedStatus(item.status) }} ·
+                  {{ iterationTimestamp(item.updated_at) }}
+                </summary>
+                <dl class="wb-row">
+                  <div
+                    v-for="[param, value] in parameterRows(item.parameter_patch ?? {})"
+                    :key="param"
+                    class="wb-pill"
+                  >
+                    <dt>{{ param }}</dt>
+                    <dd class="font-mono-tech">
+                      {{ value }}
+                    </dd>
+                  </div>
+                </dl>
+              </details>
+            </section>
           </section>
-        </section>
-        <section v-if="tab === 'signoff'" class="workbench-body">
-          <InlineSignoffPanel
-            :gates="gates"
-            :running="busy"
-            @analysis="navigate('analysis', $event)"
-          />
-        </section>
-      </main>
+          <section v-if="tab === 'signoff'" class="workbench-body">
+            <InlineSignoffPanel
+              :gates="gates"
+              :running="busy"
+              @analysis="navigate('analysis', $event)"
+            />
+          </section>
+        </main>
+        <Transition name="step-drawer-slide">
+          <aside
+            v-if="specPanelOpen"
+            id="workspace-spec-panel"
+            ref="specDrawerRef"
+            class="workspace-spec-drawer"
+            role="dialog"
+            tabindex="-1"
+            :aria-label="w('specNotes')"
+          >
+            <header class="workspace-spec-panel-bar">
+              <strong>{{ w('specNotes') }}</strong>
+              <div class="wb-row">
+                <button
+                  v-if="projectContext"
+                  class="wb-button"
+                  type="button"
+                  @click="openProjectSpecConfig"
+                >
+                  {{ label('Edit in Spec & Config', '前往规格与配置编辑') }}
+                </button>
+                <button
+                  class="wb-button spec-panel-close"
+                  type="button"
+                  @click="specPanelOpen = false"
+                >
+                  {{ w('close') }}
+                </button>
+              </div>
+            </header>
+            <template v-if="studioMetadata">
+              <DesignSpecCard
+                :key="workspacePath"
+                readonly
+                show-actions
+                :targets="studioMetadata.specTargets"
+                :metrics="specMetrics"
+                :frequency-mhz="configuration?.frequencyMaxMhz"
+                @navigate-action="navigateSpecAction"
+              />
+              <WorkspaceAnnotationEditor
+                v-if="studioWorkspaceId"
+                :key="studioWorkspaceId"
+                compact
+                :annotation="annotation"
+                :disabled="savingAnnotation"
+                @save="studio.saveAnnotation"
+              />
+            </template>
+            <p v-else class="wb-muted">{{ w('specNotesUnavailable') }}</p>
+          </aside>
+        </Transition>
+      </div>
     </template>
   </WorkspaceWorkbench>
   <ClockOverrideDialog
@@ -415,11 +433,7 @@ import { buildFlowTopology } from '@/components/workspace-dashboard/flowTopology
 import { localizedStatus } from '@/i18n/statusLabel'
 import { inject, computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type {
-  DesignSpecTargets,
-  EccRuntimeOperation,
-  WorkspaceIterationSnapshot,
-} from '@ecos-studio/shared'
+import type { EccRuntimeOperation, WorkspaceIterationSnapshot } from '@ecos-studio/shared'
 import { resetFlowApi } from '@/api/flow'
 import { CMDEnum, StepEnum, sameFlowStepName } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
@@ -614,6 +628,45 @@ const recipe = ref<RecipeId>()
 const applyRequest = ref(0)
 const snapshotToApply = ref<WorkspaceIterationSnapshot>()
 const specPanelOpen = ref(false)
+const specDrawerRef = ref<HTMLElement | null>(null)
+
+function isInsideSpecDrawerOrToggle(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  if (specDrawerRef.value?.contains(target)) return true
+  if (target.closest('.workbench-spec-toggle')) return true
+  if (target.closest('[aria-controls="workspace-spec-panel"]')) return true
+  return false
+}
+
+watch(specPanelOpen, (open, _previous, onCleanup) => {
+  if (!open) return
+  void nextTick(() => {
+    specDrawerRef.value?.focus({ preventScroll: true })
+  })
+  const handleOutsidePointerDown = (event: PointerEvent) => {
+    if (!isInsideSpecDrawerOrToggle(event.target)) {
+      specPanelOpen.value = false
+    }
+  }
+  const handleOutsideFocusIn = (event: FocusEvent) => {
+    if (!isInsideSpecDrawerOrToggle(event.target)) {
+      specPanelOpen.value = false
+    }
+  }
+  const handleEscape = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      specPanelOpen.value = false
+    }
+  }
+  document.addEventListener('pointerdown', handleOutsidePointerDown, true)
+  document.addEventListener('focusin', handleOutsideFocusIn, true)
+  document.addEventListener('keydown', handleEscape, true)
+  onCleanup(() => {
+    document.removeEventListener('pointerdown', handleOutsidePointerDown, true)
+    document.removeEventListener('focusin', handleOutsideFocusIn, true)
+    document.removeEventListener('keydown', handleEscape, true)
+  })
+})
 const analysisMounted = ref(false)
 const paramsMounted = ref(false)
 const macroAutoLaunchNotice = ref<string | null>(null)
@@ -1588,8 +1641,7 @@ function openProjectSource(file: string, line?: number) {
 function compareInProjectHub() {
   if (!baselineId.value || !studioWorkspaceId.value) return
   openProjectHub({
-    hubTab: 'analysis',
-    analysisView: 'compare',
+    hubTab: 'overview',
     compareA: baselineId.value,
     compareB: studioWorkspaceId.value,
   })
@@ -1599,7 +1651,12 @@ function openProjectConfig(sources = false) {
     sources ? { hubTab: 'config', configView: 'sources' } : { hubTab: 'config' },
   )
 }
+function openProjectSpecConfig() {
+  specPanelOpen.value = false
+  openProjectConfig()
+}
 function navigateSpecAction(action: SpecActionKind) {
+  specPanelOpen.value = false
   if (action === 'clock_tune') tuneClock()
   else if (action === 'area_tune') {
     recipe.value = 'area'
@@ -1611,15 +1668,6 @@ function navigateSpecAction(action: SpecActionKind) {
         action
       ],
     )
-  }
-}
-async function saveSpec(specTargets: DesignSpecTargets) {
-  const root = projectContext.value?.projectRoot
-  if (!root) return
-  try {
-    await studio.update(root, { specTargets })
-  } catch (error) {
-    report(error)
   }
 }
 function recordParameterSave(
@@ -1645,6 +1693,12 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
 </script>
 
 <style scoped>
+.workbench-v2-shell {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
 .workbench-v2 {
   display: flex;
   flex-direction: column;
@@ -1664,11 +1718,24 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
 }
-.workspace-spec-panel {
-  flex: 0 0 auto;
-  gap: 6px;
-  padding: 6px 0;
+.workspace-spec-drawer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(460px, 90%);
+  padding: 12px 14px;
+  overflow: auto;
+  background: var(--bg-primary);
+  border-inline-start: 1px solid var(--border-color);
+  box-shadow: var(--shadow-popover, -8px 0 24px rgba(0, 0, 0, 0.18));
+  outline: none;
 }
 .workbench-body {
   flex: 1 0 auto;

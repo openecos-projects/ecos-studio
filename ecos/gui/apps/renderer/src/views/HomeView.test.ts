@@ -659,8 +659,10 @@ it.each([
     try {
       expect(wrapper.find('#workspace-spec-panel').exists()).toBe(false)
       await wrapper.get('.workbench-spec-toggle').trigger('click')
-      expect(wrapper.get('.spec-target').text()).toBe('Area ≤ 20000 µm²')
-      expect(wrapper.get('.spec-dot').attributes('aria-label')).toBe(status)
+      const specTable = wrapper.get('#workspace-spec-panel .hub-table')
+      expect(specTable.text()).toContain('Die area')
+      expect(specTable.text()).toContain('≤ 20000 µm²')
+      expect(specTable.text()).toContain(status)
       expect(wrapper.text()).toContain(`Die Area / Util${shownArea} / 40.0%`)
     } finally {
       wrapper.unmount()
@@ -1164,12 +1166,17 @@ it('jumps directly to Timing from a completed run with a setup spec gap', async 
     expect(spec.text()).toBe('Spec 0/1')
     expect(spec.classes()).toContain('wb-warn')
     await spec.trigger('click')
-    await wrapper.get('#workspace-spec-panel .spec-action').trigger('click')
+    await wrapper
+      .get('#workspace-spec-panel')
+      .findAll('button')
+      .find((item) => item.text() === 'Inspect timing')!
+      .trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({
       tab: 'analysis',
       analysisTab: 'timing',
     })
+    expect(wrapper.find('#workspace-spec-panel').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }
@@ -1230,7 +1237,7 @@ it.each(['failure', 'live log'] as const)(
   },
 )
 
-it('opens a failing spec criterion inline and compares the managed workspace with its baseline', async () => {
+it('opens the read-only spec drawer on the right, auto-retracts on outside interaction, and opens parameter comparison vs baseline', async () => {
   resolution.value = { projectRoot: '/projects/demo' }
   overview.value = {
     identity: {
@@ -1252,21 +1259,22 @@ it('opens a failing spec criterion inline and compares the managed workspace wit
     expect(more.text()).not.toContain('Spec & Notes')
     await wrapper.get('.workbench-spec-toggle').trigger('click')
     expect(wrapper.get('.workbench-spec-toggle').attributes('aria-expanded')).toBe('true')
-    const spec = wrapper.get('.spec-summary')
-    expect(spec.get('.spec-target').text()).toBe('Setup ≥ 0 ns')
-    expect(spec.get('.spec-metric').text()).toContain('(-0.2 ns)')
-    expect(wrapper.find('.hub-table').exists()).toBe(false)
-    await spec
-      .findAll('button')
-      .find((button) => button.text() === 'Expand')!
-      .trigger('click')
-    expect(wrapper.get('.hub-table').text()).toContain('Setup WNS')
+    const drawer = wrapper.get('aside#workspace-spec-panel.workspace-spec-drawer')
+    expect(drawer.get('.hub-table').text()).toContain('Setup WNS')
+    expect(drawer.text()).toContain('-0.2 ns')
+    expect(
+      drawer.findAll('.spec-controls button').map((button) => button.text()),
+    ).toEqual([])
+    expect(drawer.find('.hub-form').exists()).toBe(false)
+
+    // Moving focus/pointer outside the drawer automatically retracts it
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('#workspace-spec-panel').exists()).toBe(false)
+
+    await wrapper.get('.workbench-spec-toggle').trigger('click')
     await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Collapse')!
-      .trigger('click')
-    expect(wrapper.find('.hub-table').exists()).toBe(false)
-    await wrapper
+      .get('#workspace-spec-panel')
       .findAll('button')
       .find((item) => item.text() === 'Inspect timing')!
       .trigger('click')
@@ -1275,7 +1283,6 @@ it('opens a failing spec criterion inline and compares the managed workspace wit
       tab: 'analysis',
       analysisTab: 'timing',
     })
-    await wrapper.get('.workbench-spec-toggle').trigger('click')
     expect(wrapper.find('#workspace-spec-panel').exists()).toBe(false)
     more.element.setAttribute('open', '')
     await more
@@ -1290,8 +1297,7 @@ it('opens a failing spec criterion inline and compares the managed workspace wit
         workspaceId: 'ws_0001',
         compareA: 'baseline',
         compareB: 'ws_0001',
-        hubTab: 'analysis',
-        analysisView: 'compare',
+        hubTab: 'overview',
         returnWs: 'ws_0001',
         returnWsPath: workspacePath,
       },
@@ -1379,28 +1385,28 @@ it('keeps workspace annotation edits in a draft until Save', async () => {
   }
 })
 
-it('saves spec targets from the on-demand panel', async () => {
+it('keeps design spec read-only in the workspace drawer and routes editing to Project Spec & Config', async () => {
   managedProject()
-  vi.mocked(studioMetaApi.update).mockImplementation(async (_, patch) => ({
-    ...createEmptyStudioMeta(),
-    ...patch,
-  }))
-  const { wrapper } = await render()
+  const { wrapper, router } = await render()
   try {
-    await openSpecFromMore(wrapper)
-    await wrapper
-      .get('.spec-summary')
+    const drawer = await openSpecFromMore(wrapper)
+    expect(
+      drawer.findAll('.spec-controls button').map((button) => button.text()),
+    ).toEqual([])
+    expect(drawer.find('.hub-form').exists()).toBe(false)
+    await drawer
       .findAll('button')
-      .find((button) => button.text() === 'Edit')!
+      .find((button) => button.text() === 'Edit in Spec & Config')!
       .trigger('click')
-    const form = wrapper.get('#workspace-spec-panel .hub-form')
-    await form.get('input[type="number"]').setValue('125')
-    await form.trigger('submit')
     await flushPromises()
-    expect(studioMetaApi.update).toHaveBeenCalledWith(projectRoot, {
-      specTargets: { targetFrequencyMhz: 125 },
+    expect(studioMetaApi.update).not.toHaveBeenCalled()
+    expect(router.currentRoute.value).toMatchObject({
+      path: '/workspace/projects',
+      query: expect.objectContaining({
+        projectRoot,
+        hubTab: 'config',
+      }),
     })
-    expect(wrapper.get('.workbench-spec-toggle').text()).toBe('Spec 0/1')
   } finally {
     wrapper.unmount()
   }

@@ -14,6 +14,7 @@ const props = defineProps<{
   metrics: SpecActualMetrics
   frequencyMhz?: number | null
   disabled?: boolean
+  readonly?: boolean
   compact?: boolean
   hideSummaryMetrics?: boolean
   showActions?: boolean
@@ -27,7 +28,8 @@ const editing = ref(false)
 const expanded = ref(false)
 const draft = ref<DesignSpecTargets>({})
 const score = computed(() => evaluateDesignSpec(props.targets, props.metrics))
-const summarized = computed(() => props.compact && !editing.value && !expanded.value)
+const isEditing = computed(() => !props.readonly && editing.value)
+const summarized = computed(() => props.compact && !isEditing.value && !expanded.value)
 const shortLabels = {
   frequency: 'fmax',
   setup: 'setupShort',
@@ -44,8 +46,15 @@ watch(
   },
   { immediate: true },
 )
+watch(
+  () => props.readonly,
+  (readonly) => {
+    if (readonly) editing.value = false
+  },
+)
 
 function enableRecommended() {
+  if (props.readonly) return
   emit('save', {
     targetFrequencyMhz: props.targets?.targetFrequencyMhz ?? props.frequencyMhz ?? 100,
     minSetupWnsNs: 0,
@@ -65,6 +74,7 @@ function cancel() {
 }
 
 function save() {
+  if (props.readonly) return
   emit('save', { ...draft.value })
   editing.value = false
 }
@@ -108,7 +118,7 @@ function save() {
       </div>
       <div class="hub-row spec-controls">
         <button
-          v-if="compact && !editing"
+          v-if="compact && !isEditing"
           type="button"
           :aria-expanded="expanded"
           @click="expanded = !expanded"
@@ -116,7 +126,7 @@ function save() {
           {{ t(expanded ? 'collapse' : 'expand') }}
         </button>
         <button
-          v-if="!editing"
+          v-if="!readonly && !isEditing"
           type="button"
           :disabled="disabled"
           @click="editing = true"
@@ -124,7 +134,7 @@ function save() {
           {{ t('edit') }}
         </button>
         <button
-          v-if="!editing && !summarized"
+          v-if="!readonly && !isEditing && !summarized"
           type="button"
           :disabled="disabled"
           @click="enableRecommended"
@@ -133,7 +143,7 @@ function save() {
         </button>
       </div>
     </header>
-    <form v-if="editing" class="hub-form" @submit.prevent="save">
+    <form v-if="isEditing" class="hub-form" @submit.prevent="save">
       <label v-for="criterion in specCriteria" :key="criterion.id">
         <span>{{ t(criterion.id) }} {{ criterion.unit }}</span>
         <input
@@ -197,7 +207,7 @@ function save() {
         </tbody>
       </table>
     </div>
-    <p v-if="!editing && !summarized && targets?.notes" class="hub-note">
+    <p v-if="!isEditing && !summarized && targets?.notes" class="hub-note">
       {{ targets.notes }}
     </p>
   </section>

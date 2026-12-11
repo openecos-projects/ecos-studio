@@ -3889,4 +3889,45 @@ describe('workspace wizard project type routing', () => {
     expect(wrapper.text()).toContain('preFloorplan')
     wrapper.unmount()
   })
+
+  it('exposes optional Design Spec in Create Project mode and includes it in the created config', async () => {
+    const wrapper = mount(NewProjectWizard, {
+      global: {
+        stubs: {
+          DesignFileTransfer: true,
+          PdkResourcePickerDialog: true,
+          ...primevueStubs,
+        },
+      },
+    })
+    await flushPromises()
+
+    // Hidden in Select Project mode
+    expect(wrapper.find('[data-project-spec-draft]').exists()).toBe(false)
+
+    // Switch to Create Project mode
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Create Project')!
+      .trigger('click')
+    await flushPromises()
+
+    const specSection = wrapper.get('[data-project-spec-draft]')
+    await specSection
+      .findAll('button')
+      .find((b) => b.text() === 'Enable Recommended Signoff Spec')!
+      .trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as {
+      createConfig(): { project_spec_targets?: unknown }
+    }
+    expect(vm.createConfig().project_spec_targets).toEqual({
+      targetFrequencyMhz: 50,
+      minSetupWnsNs: 0,
+      minHoldWnsNs: 0,
+      maxDrcCount: 0,
+    })
+    wrapper.unmount()
+  })
 })

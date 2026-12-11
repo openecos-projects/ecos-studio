@@ -212,17 +212,22 @@ import {
   useWorkspaceWizardRequest,
 } from '@/utils/workspaceNavigation'
 import {
-  createEmptyStudioMeta,
   type EccWorkspaceStepOutputsResult,
   type ProjectStudioMeta,
 } from '@ecos-studio/shared'
-import { useSweepQueueStore } from '@/stores/sweepQueueStore'
-import SweepBatchBoard from '@/components/project-hub/SweepBatchBoard.vue'
-import WorkspaceComparePanel from '@/components/project-hub/WorkspaceComparePanel.vue'
-import PpaParetoChart from '@/components/project-hub/PpaParetoChart.vue'
-import ParameterSensitivityCard from '@/components/project-hub/ParameterSensitivityCard.vue'
-import PhysicalConstraintsCard from '@/components/project-hub/PhysicalConstraintsCard.vue'
-import { useI18n } from '@/i18n'
+import ProjectWorkspacesTable from '@/components/project-hub/ProjectWorkspacesTable.vue'
+import WorkspaceParameterDiffDialog from '@/components/project-hub/WorkspaceParameterDiffDialog.vue'
+
+function mountHub(extraStubs: Record<string, unknown> = {}) {
+  return shallowMount(ProjectsView, {
+    global: {
+      stubs: {
+        ProjectWorkspacesTable: false,
+        ...extraStubs,
+      },
+    },
+  })
+}
 
 const projectsViewStyles = readFileSync(
   resolve(process.cwd(), 'src/views/project-management/projectsView.css'),
@@ -316,7 +321,7 @@ describe('ProjectsView background lifecycle integration', () => {
       workspaceRevision: 3,
     })
     testState.execute.mockResolvedValue({ workspaceRevision: 4, accepted: true })
-    const wrapper = shallowMount(ProjectsView)
+    const wrapper = mountHub()
     await flushPromises()
     const open = () =>
       wrapper.get('button[aria-label="More actions for ws_0001"]').trigger('click')
@@ -411,7 +416,7 @@ describe('ProjectsView background lifecycle integration', () => {
         workspaceRevision: 3,
       })
       testState.execute.mockResolvedValue({ workspaceRevision: 4 })
-      const wrapper = shallowMount(ProjectsView)
+      const wrapper = mountHub()
       await flushPromises()
       await wrapper.get('button[aria-label="More actions for ws_0001"]').trigger('click')
       await wrapper
@@ -428,8 +433,8 @@ describe('ProjectsView background lifecycle integration', () => {
     },
   )
 
-  it('opens row action menus upward when the trigger is near the list bottom', async () => {
-    const wrapper = shallowMount(ProjectsView)
+  it('opens row action menus upward when the trigger is near the viewport bottom', async () => {
+    const wrapper = mountHub()
     await flushPromises()
 
     const projectTrigger = wrapper.get('button[aria-label="More actions for demo"]')
@@ -447,36 +452,44 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(wrapper.find('.row-action-menu').classes()).toContain('row-action-menu--above')
 
     const workspaceTrigger = wrapper.get('button[aria-label="More actions for ws_0001"]')
-    vi.spyOn(workspaceTrigger.element, 'getBoundingClientRect').mockReturnValue({
-      top: 530,
-      bottom: 558,
-    } as DOMRect)
-    const workspaceBounds = vi.spyOn(
-      wrapper.get('.hub-content').element,
-      'getBoundingClientRect',
-    )
-    workspaceBounds.mockReturnValue({ top: 140, bottom: 710 } as DOMRect)
-    await workspaceTrigger.trigger('click')
-    expect(wrapper.get('.row-action-menu').classes()).toContain('row-action-menu--above')
-
-    await workspaceTrigger.trigger('click')
-    workspaceBounds.mockReturnValue({ top: 140, bottom: 570 } as DOMRect)
-    await workspaceTrigger.trigger('click')
-    expect(wrapper.get('.row-action-menu').classes()).toContain('row-action-menu--above')
-
-    await workspaceTrigger.trigger('click')
-    workspaceBounds.mockReturnValue({ top: 0, bottom: 0 } as DOMRect)
-    await workspaceTrigger.trigger('click')
-    expect(wrapper.get('.row-action-menu').classes()).toContain('row-action-menu--above')
+    const originalInnerHeight = window.innerHeight
+    Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true })
+    try {
+      vi.spyOn(workspaceTrigger.element, 'getBoundingClientRect').mockReturnValue({
+        top: 530,
+        bottom: 558,
+        right: 980,
+      } as DOMRect)
+      await workspaceTrigger.trigger('click')
+      expect(wrapper.get('.row-action-menu').classes()).toContain(
+        'row-action-menu--above',
+      )
+    } finally {
+      Object.defineProperty(window, 'innerHeight', {
+        value: originalInnerHeight,
+        configurable: true,
+      })
+    }
     wrapper.unmount()
   })
 
-  it('persists signoff targets and applies Studio locks to workspace actions', async () => {
+  it('persists signoff targets in Spec & Config and enforces Studio pin locks in workspace actions', async () => {
     const { studioMetaApi } = await import('@/api/studioMeta')
-    const wrapper = shallowMount(ProjectsView)
+    await studioMetaApi.update(testState.project.path, {
+      workspaceAnnotations: {
+        ws_0001: { tags: ['signoff'], note: 'Candidate', pinned: true },
+      },
+    })
+    const wrapper = mountHub()
     try {
       await flushPromises()
+      expect(wrapper.find('design-spec-card-stub').exists()).toBe(false)
+      const configTab = wrapper
+        .findAll('.hub-tabs button')
+        .find((button) => button.text() === 'Spec & Config')
+      await configTab?.trigger('click')
       expect(wrapper.find('design-spec-card-stub').exists()).toBe(true)
+      expect(wrapper.find('workspace-annotation-editor-stub').exists()).toBe(false)
       wrapper
         .getComponent({ name: 'DesignSpecCard' })
         .vm.$emit('save', { maxDrcCount: 0 })
@@ -485,32 +498,17 @@ describe('ProjectsView background lifecycle integration', () => {
         maxDrcCount: 0,
       })
 
+      await wrapper.findAll('.hub-tabs button')[0]!.trigger('click')
       await wrapper.get('button[aria-label="More actions for ws_0001"]').trigger('click')
-      const configTab = wrapper
-        .findAll('.hub-tabs button')
-        .find((button) => button.text() === 'Config')
-      await configTab?.trigger('click')
-      expect(wrapper.find('workspace-annotation-editor-stub').exists()).toBe(true)
-      wrapper.getComponent({ name: 'WorkspaceAnnotationEditor' }).vm.$emit('save', {
-        tags: ['signoff'],
-        note: 'Candidate',
-        pinned: true,
-      })
-      await flushPromises()
-      const archive = wrapper
+      const menu = wrapper.get('.row-action-menu')
+      const archive = menu
         .findAll('button')
         .find((button) => button.text() === 'Archive workspace')
       expect(archive?.attributes('disabled')).toBeDefined()
-      const deletes = wrapper
+      const del = menu
         .findAll('button')
-        .filter((button) => button.text() === 'Delete workspace')
-      expect(deletes.length).toBeGreaterThan(0)
-      expect(deletes.every((button) => button.attributes('disabled') !== undefined)).toBe(
-        true,
-      )
-      expect(
-        wrapper.getComponent({ name: 'WorkspaceAnnotationEditor' }).props('annotation'),
-      ).toEqual({ tags: ['signoff'], note: 'Candidate', pinned: true })
+        .find((button) => button.text() === 'Delete workspace')
+      expect(del?.attributes('disabled')).toBeDefined()
     } finally {
       await studioMetaApi.update(testState.project.path, {
         specTargets: null,
@@ -561,7 +559,7 @@ describe('ProjectsView background lifecycle integration', () => {
     ])
     testState.projectManifestOverride = manifest
 
-    const wrapper = shallowMount(ProjectsView)
+    const wrapper = mountHub()
     await flushPromises()
 
     expect(wrapper.text()).toContain('Frontend')
@@ -663,7 +661,7 @@ describe('ProjectsView background lifecycle integration', () => {
         status: 'ready',
       }
     })
-    const wrapper = shallowMount(ProjectsView)
+    const wrapper = mountHub()
     await flushPromises()
     await wrapper.get('button.project-tree-row').trigger('click')
     await flushPromises()
@@ -766,7 +764,7 @@ describe('ProjectsView background lifecycle integration', () => {
       },
     )
 
-    const wrapper = shallowMount(ProjectsView)
+    const wrapper = mountHub()
     await flushPromises()
     await wrapper.get('button[aria-label="Open workspace ws_0001"]').trigger('click')
     await flushPromises()
@@ -835,7 +833,7 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(wrapper.find('.project-list-preview-toggle').exists()).toBe(false)
   })
 
-  it('loads Flow files only for visible workspace rows on Overview', async () => {
+  it('loads Flow files only while Overview is active and stops on tab switch or unmount', async () => {
     const manifest = await readProjectManagementManifest('/projects/demo')
     if (!manifest) throw new Error('Missing test manifest')
     testState.projectManifestOverride = {
@@ -850,30 +848,19 @@ describe('ProjectsView background lifecycle integration', () => {
         }
       }),
     }
-    const wrapper = shallowMount(ProjectsView)
+    const wrapper = mountHub()
     await flushPromises()
     const request = () => testState.watchWorkspaceFlows.mock.lastCall![0]
     expect(request().projects).toHaveLength(1)
-    expect(request().projects[0].workspaceIds).toHaveLength(20)
-    expect(request().projects[0].workspaceIds).not.toContain('ws_0021')
-
-    await wrapper.get('.workspace-list-preview-toggle').trigger('click')
-    await flushPromises()
     expect(request().projects[0].workspaceIds).toHaveLength(21)
 
-    const [overview, compare] = wrapper.findAll('.hub-tabs button')
-    await compare!.trigger('click')
+    const [overview, sources] = wrapper.findAll('.hub-tabs button')
+    await sources!.trigger('click')
     await flushPromises()
     expect(request()).toEqual({ projects: [] })
     await overview!.trigger('click')
     await flushPromises()
     expect(request().projects[0].workspaceIds).toHaveLength(21)
-
-    const search = wrapper.get('input[aria-label="Search projects or workspaces"]')
-    await search.setValue('ws_0021')
-    await flushPromises()
-    expect(wrapper.get('.project-list').text()).toContain('demo')
-    expect(request().projects[0].workspaceIds).toEqual(['ws_0021'])
 
     await wrapper
       .get('input[aria-label="Search projects or workspaces"]')
@@ -889,7 +876,7 @@ describe('ProjectsView background lifecycle integration', () => {
       historyProject(1),
       historyProject(2),
     ])
-    const wrapper = shallowMount(ProjectsView)
+    const wrapper = mountHub()
     await flushPromises()
 
     const sidebar = wrapper.get('.manager-sidebar')
@@ -920,6 +907,7 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(
       header.find('button[aria-label="Import workspace into project-1"]').exists(),
     ).toBe(true)
+    expect(header.text()).not.toContain('Parameter Sweep')
 
     const request = () => testState.watchWorkspaceFlows.mock.lastCall![0]
     expect(request().projects).toEqual([
@@ -929,7 +917,6 @@ describe('ProjectsView background lifecycle integration', () => {
     const open = workspaces.get('button[aria-label="Open workspace ws_0001"]')
     expect(open.attributes('title')).toBe('Open workspace ws_0001')
     expect(open.text()).toBe('Open')
-    expect(wrapper.findComponent({ name: 'WorkspaceLineageTree' }).exists()).toBe(false)
     await workspaces.get('button[aria-label="More actions for ws_0001"]').trigger('click')
     expect(
       workspaces.findAll('.row-action-menu-item').map((item) => item.text()),
@@ -938,6 +925,7 @@ describe('ProjectsView background lifecycle integration', () => {
       'Run Range / Step…',
       'Fork Workspace…',
       'Create from output',
+      'Set as Baseline',
       'Refresh Config',
       'Reset Flow',
       'Export Signoff',
@@ -1049,6 +1037,50 @@ describe('ProjectsView background lifecycle integration', () => {
       expect(wrapper.find('.new-project-dialog').exists()).toBe(false)
     })
 
+    it('saves optional initial Design Spec targets when configured during project creation', async () => {
+      const { createProjectManifestDraft } = await import('@ecos-studio/shared')
+      const { studioMetaApi } = await import('@/api/studioMeta')
+      testState.mutateProjectManifest.mockResolvedValue(
+        createProjectManifestDraft({
+          rootPath: '/projects/demo',
+          name: 'demo',
+          designName: 'gcd',
+          projectType: 'backend',
+        }),
+      )
+      const wrapper = mountHub({ ProjectSpecDraftSection: false })
+      try {
+        await flushPromises()
+        await openNewProjectDialog(wrapper)
+        selectDialogRtl(wrapper, ['/projects/demo/rtl/gcd.v'])
+        await wrapper.get('.new-project-dialog .path-picker button').trigger('click')
+        await flushPromises()
+
+        const specSection = wrapper.get('[data-project-spec-draft]')
+        await specSection
+          .findAll('button')
+          .find((b) => b.text() === 'Enable Recommended Signoff Spec')!
+          .trigger('click')
+        await specSection.get('input[name="project-spec-frequency"]').setValue('150')
+
+        await wrapper
+          .get('.new-project-dialog footer button.primary-button')
+          .trigger('click')
+        await flushPromises()
+
+        expect((await studioMetaApi.read('/projects/demo')).specTargets).toEqual({
+          targetFrequencyMhz: 150,
+          minSetupWnsNs: 0,
+          minHoldWnsNs: 0,
+          maxDrcCount: 0,
+        })
+        expect(wrapper.find('.new-project-dialog').exists()).toBe(false)
+      } finally {
+        await studioMetaApi.update('/projects/demo', { specTargets: null })
+        wrapper.unmount()
+      }
+    })
+
     it('imports the user RTL when a managed MPC is selected', async () => {
       const { createProjectManifestDraft } = await import('@ecos-studio/shared')
       testState.mutateProjectManifest.mockResolvedValue(
@@ -1146,11 +1178,15 @@ describe('ProjectsView background lifecycle integration', () => {
     )
   })
 
-  it('selects distinct workspaces when switching to compare without a linked pair', async () => {
+  it('renders 3 tabs, top QoR overview row, unified workspaces table, and pure project Spec & Config tab', async () => {
     const manifest = await readProjectManagementManifest('/projects/demo')
     if (!manifest) throw new Error('Missing test manifest')
     testState.projectManifestOverride = {
       ...manifest,
+      base_design: {
+        ...manifest.base_design,
+        parameters: { 'floorplan.core_util': 0.5, 'place.density': 0.6 },
+      },
       workspaces: [
         ...manifest.workspaces,
         {
@@ -1158,384 +1194,181 @@ describe('ProjectsView background lifecycle integration', () => {
           workspace_id: 'ws_0002',
           name: 'ws_0002',
           workspace_path: '/projects/demo/ws_0002',
+          source_workspace_id: 'ws_0001',
+          branch_from: { source_workspace_id: 'ws_0001', source_step: 'Synth' },
+          parameter_patch: { 'floorplan.core_util': 0.65 },
         },
       ],
     }
-    const wrapper = shallowMount(ProjectsView)
+    const wrapper = mountHub({ WorkspaceParameterDiffDialog: false })
     try {
       await flushPromises()
       const tabs = wrapper.findAll('.hub-tabs button')
       expect(tabs.map((button) => button.text())).toEqual([
         'Overview',
-        'Compare',
         'Sources',
-        'Config',
+        'Spec & Config',
       ])
-      expect(wrapper.getComponent({ name: 'DesignSpecCard' }).props('compact')).toBe(true)
-      expect(wrapper.findComponent({ name: 'ProjectReadinessStrip' }).exists()).toBe(
+      expect(wrapper.find('.hub-flow-analysis').exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'ProjectQorScoreChart' }).exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'ProjectQorRadarCard' }).exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'DesignSpecCard' }).exists()).toBe(false)
+
+      const table = wrapper.getComponent(ProjectWorkspacesTable)
+      expect(table.text()).toContain('Lineage')
+      expect(table.text()).toContain('QoR')
+      expect(table.text()).toContain('Signoff')
+
+      // Check 2 workspaces to trigger parameter diff popup
+      const checkboxes = table.findAll('input.ws-compare-checkbox')
+      expect(checkboxes).toHaveLength(2)
+      const compareBtn = table.get('.workspaces-compare-btn')
+      expect((compareBtn.element as HTMLButtonElement).disabled).toBe(true)
+      await checkboxes[0]!.setValue(true)
+      await checkboxes[1]!.setValue(true)
+      expect((compareBtn.element as HTMLButtonElement).disabled).toBe(false)
+      await compareBtn.trigger('click')
+      await flushPromises()
+
+      const dialog = wrapper.getComponent(WorkspaceParameterDiffDialog)
+      expect(dialog.props()).toMatchObject({
+        visible: true,
+        workspaceA: 'ws_0001',
+        workspaceB: 'ws_0002',
+      })
+      dialog.vm.$emit('close')
+      await flushPromises()
+      expect(wrapper.findComponent(WorkspaceParameterDiffDialog).exists()).toBe(false)
+
+      // Set baseline from workspace action menu
+      testState.mutateProjectManifest.mockResolvedValueOnce({
+        ...testState.projectManifestOverride!,
+        qor_baseline: {
+          workspace_id: 'ws_0002',
+          reason: 'Selected from Dashboard QoR Overview',
+        },
+      })
+      await table.get('button[aria-label="More actions for ws_0002"]').trigger('click')
+      const setBaselineBtn = table
+        .findAll('.row-action-menu-item')
+        .find((item) => item.text() === 'Set as Baseline')
+      expect(setBaselineBtn).toBeDefined()
+      await setBaselineBtn!.trigger('click')
+      await flushPromises()
+      expect(testState.mutateProjectManifest).toHaveBeenCalledWith(
+        '/projects/demo',
+        expect.objectContaining({
+          type: 'select-qor-baseline',
+          workspaceId: 'ws_0002',
+        }),
+      )
+
+      // Spec & Config tab contains only Project Configuration + Design Spec
+      await tabs[2]!.trigger('click')
+      expect(wrapper.findComponent({ name: 'ProjectReadinessStrip' }).exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'DesignSpecCard' }).exists()).toBe(true)
+      expect(
+        wrapper.getComponent({ name: 'DesignSpecCard' }).props('compact'),
+      ).toBeFalsy()
+      expect(wrapper.findComponent({ name: 'WorkspaceAnnotationEditor' }).exists()).toBe(
         false,
       )
-      await tabs[1]!.trigger('click')
-      expect(
-        wrapper.getComponent({ name: 'WorkspaceComparePanel' }).props(),
-      ).toMatchObject({
-        a: 'ws_0001',
-        b: 'ws_0002',
-      })
-      expect(wrapper.findComponent({ name: 'DesignSpecCard' }).exists()).toBe(false)
-      await tabs[0]!.trigger('click')
-      const workspaces = wrapper.get('.project-workspaces-panel')
-      await workspaces
-        .get('button[aria-label="More actions for ws_0002"]')
-        .trigger('click')
-      const compareWithSelected = workspaces
-        .findAll('.row-action-menu-item')
-        .find((item) => item.text() === 'Compare with selected')
-      expect(compareWithSelected).toBeDefined()
-      await compareWithSelected!.trigger('click')
-      expect(
-        wrapper.getComponent({ name: 'WorkspaceComparePanel' }).props(),
-      ).toMatchObject({
-        a: 'ws_0002',
-        b: 'ws_0001',
-      })
-      await tabs[3]!.trigger('click')
-      expect(wrapper.findComponent({ name: 'ProjectReadinessStrip' }).exists()).toBe(true)
-      expect(wrapper.findComponent({ name: 'WorkspaceAnnotationEditor' }).exists()).toBe(
-        true,
-      )
+      expect(wrapper.text()).not.toContain('Physical Constraints')
+      expect(wrapper.text()).not.toContain('Workspace Details')
     } finally {
       wrapper.unmount()
     }
   })
 
-  it('validates, resets and forks only changed constraints from the Config tab', async () => {
+  it('forks a merged workspace from the parameter diff dialog using only selected differing parameters', async () => {
     const manifest = await readProjectManagementManifest('/projects/demo')
-    const baseline = manifest?.workspaces[0]
-    if (!baseline) throw new Error('Missing baseline workspace')
-    const source = {
-      ...baseline,
-      start_step: 'Floor',
-      end_step: 'CTS',
-      parameter_patch: { 'placement:place.target_density': 0.65 },
-    }
+    if (!manifest) throw new Error('Missing test manifest')
     testState.projectManifestOverride = {
       ...manifest,
-      project_type: 'backend',
       base_design: {
+        ...manifest.base_design,
         parameters: {
           'floorplan.core_util': 0.55,
-          'floorplan.aspect_ratio': 1.2,
-          'design.frequency_mhz': 100,
+          'cts.skew_bound': 0.1,
         },
       },
-      workspaces: [source],
+      workspaces: [
+        manifest.workspaces[0]!,
+        {
+          ...manifest.workspaces[0]!,
+          workspace_id: 'ws_0002',
+          name: 'ws_0002',
+          workspace_path: '/projects/demo/ws_0002',
+          parameter_patch: {
+            'floorplan.core_util': 0.68,
+            'cts.skew_bound': 0.08,
+          },
+        },
+      ],
     }
-    let finish!: (result: object) => void
-    testState.execute.mockReturnValueOnce(
-      new Promise((resolve) => {
-        finish = resolve
-      }),
-    )
-    testState.execute.mockResolvedValueOnce({})
+    testState.execute
+      .mockResolvedValueOnce({ creationId: 'merged-1', workspaceHandle: 'merged-handle' })
+      .mockResolvedValueOnce({})
     testState.closeSourcesWorkspace.mockResolvedValue({ ok: true })
-    const wrapper = shallowMount(ProjectsView, {
-      global: { stubs: { PhysicalConstraintsCard: false } },
-    })
+
+    const wrapper = mountHub()
     try {
       await flushPromises()
-      expect(wrapper.findComponent(PhysicalConstraintsCard).exists()).toBe(false)
-      await wrapper.get('.hub-tabs button:nth-child(4)').trigger('click')
-      const titles = wrapper.findAll('.hub-card h2').map((title) => title.text())
-      expect(titles.slice(0, 3)).toEqual([
-        'Project Configuration',
-        'Physical Constraints',
-        'Workspace Details',
-      ])
-      const card = wrapper.getComponent(PhysicalConstraintsCard)
-      const core = card.get<HTMLInputElement>('input[name="floorplan.core_util"]')
-      const density = card.get<HTMLInputElement>('input[name="place.target_density"]')
-      const submit = card.get<HTMLButtonElement>('[type="submit"]')
-      expect(submit.text()).toBe('Fork with Constraints')
-      expect(submit.element.disabled).toBe(true)
-      expect(core.element.value).toBe('0.55')
-      expect(density.element.value).toBe('0.65')
-      await core.setValue('0.99')
-      expect(core.attributes('aria-invalid')).toBe('true')
-      expect(card.text()).toContain('Enter a value from 0.05 to 0.95.')
-      useI18n().setLocale('zh-CN')
+      const table = wrapper.getComponent(ProjectWorkspacesTable)
+      const checkboxes = table.findAll('input.ws-compare-checkbox')
+      await checkboxes[0]!.setValue(true)
+      await checkboxes[1]!.setValue(true)
+      await table.get('.workspaces-compare-btn').trigger('click')
       await flushPromises()
-      expect(card.text()).toContain('请输入 0.05 到 0.95 之间的数值。')
-      useI18n().setLocale('en')
-      await card.get('form').trigger('submit')
-      expect(testState.execute).not.toHaveBeenCalled()
-      await card.get('.hub-constraint-actions [type="button"]').trigger('click')
-      expect(core.element.value).toBe('0.55')
-      expect(core.attributes('aria-invalid')).toBe('false')
-      await core.setValue('0.55')
-      await density.setValue('0.72')
-      await card.get('input[name="cts.skew_bound"]').setValue('0.09')
-      await card.get('input[name="design.frequency_mhz"]').setValue('125')
-      expect(submit.element.disabled).toBe(false)
-      await card.get('form').trigger('submit')
-      await vi.waitFor(() => expect(testState.execute).toHaveBeenCalledOnce())
-      expect(submit.element.disabled).toBe(true)
-      await card.get('form').trigger('submit')
-      expect(testState.execute).toHaveBeenCalledExactlyOnceWith({
+
+      const dialog = wrapper.getComponent({ name: 'WorkspaceParameterDiffDialog' })
+      dialog.vm.$emit('fork', 'ws_0001', ['floorplan.core_util=0.68'])
+      await vi.waitFor(() => expect(testState.execute).toHaveBeenCalledTimes(2))
+      expect(testState.execute).toHaveBeenNthCalledWith(1, {
         command: 'workspace.create',
         payload: expect.objectContaining({
           deriveFrom: { workspaceId: 'ws_0001' },
           projectRoot: '/projects/demo',
           targetDirectory: '/projects/demo/merged',
           workspaceSpec: expect.objectContaining({
-            flow: { flowId: 'rtl2gds', fromStepId: 'synthesis', throughStepId: 'cts' },
-            parameters: {
-              'placement:place.target_density': 0.72,
-              'cts.skew_bound': 0.09,
-              'design.frequency_mhz': 125,
-            },
+            parameters: { 'floorplan.core_util': 0.68 },
           }),
         }),
       })
-      finish({ creationId: 'fork-creation', workspaceHandle: 'fork-handle' })
-      await vi.waitFor(() =>
-        expect(testState.closeSourcesWorkspace).toHaveBeenCalledWith({
-          designTool: 'backend',
-          workspaceHandle: 'fork-handle',
-        }),
-      )
-      expect(testState.execute).toHaveBeenNthCalledWith(2, {
-        command: 'workspace.completeCreation',
-        payload: { creationId: 'fork-creation' },
-      })
-      expect(testState.mutateProjectManifest).not.toHaveBeenCalled()
-      expect(source.parameter_patch).toEqual({ 'placement:place.target_density': 0.65 })
-      expect(testState.showToast).not.toHaveBeenCalledWith(
-        expect.objectContaining({ severity: 'warn' }),
-      )
-    } finally {
-      useI18n().setLocale('en')
-      wrapper.unmount()
-    }
-  })
-
-  it('shows an SDC indicator in Config and opens Sources from it', async () => {
-    const manifest = await readProjectManagementManifest('/projects/demo')
-    if (!manifest) throw new Error('Missing test manifest')
-    testState.projectManifestOverride = {
-      ...manifest,
-      project_type: 'backend',
-      base_design: {
-        sdc: 'constraints/top.sdc',
-        parameters: { 'design.frequency_mhz': 100 },
-      },
-    }
-    const wrapper = shallowMount(ProjectsView, {
-      global: { stubs: { PhysicalConstraintsCard: false } },
-    })
-    try {
-      await flushPromises()
-      await wrapper.get('.hub-tabs button:nth-child(4)').trigger('click')
-      const card = wrapper.getComponent(PhysicalConstraintsCard)
-      expect(card.find('input[name="design.frequency_mhz"]').exists()).toBe(false)
-      const sdc = card.get('.hub-constraint-sdc')
-      expect(sdc.text()).toBe('Open SDC in Sources')
-      await sdc.trigger('click')
-      expect(wrapper.get('.hub-tabs button[aria-pressed="true"]').text()).toBe('Sources')
-      expect(wrapper.findComponent(PhysicalConstraintsCard).exists()).toBe(false)
-      expect(testState.execute).not.toHaveBeenCalled()
+      expect(
+        wrapper.findComponent({ name: 'WorkspaceParameterDiffDialog' }).exists(),
+      ).toBe(false)
     } finally {
       wrapper.unmount()
     }
   })
 
-  it('runs pending sweep variants from the batch toolbar and refreshes the project on completion', async () => {
-    testState.studioMeta = {
-      ...createEmptyStudioMeta(),
-      sweepBatches: [
-        {
-          id: 'density-run',
-          prefix: 'density',
-          fromStep: 'placement',
-          sourceWorkspaceId: 'base',
-          workspaceIds: ['ws_0001', 'absent'],
-          kind: 'parameter',
-          createdAt: '2026-12-05',
-        },
-      ],
-    }
-    testState.openSourcesWorkspace.mockResolvedValue({
-      directory: '/projects/demo/ws_0001',
-      workspaceHandle: 'sweep-handle',
-      workspaceRevision: 2,
-    })
-    testState.closeSourcesWorkspace.mockResolvedValue({ ok: true })
-    testState.execute.mockResolvedValue({ operationId: 'sweep-op', state: 'running' })
-    let finish!: (outcome: { state: string }) => void
-    testState.waitForSweepOperation.mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve
-      }),
-    )
-    const wrapper = shallowMount(ProjectsView, {
-      global: { stubs: { SweepBatchBoard: false } },
-    })
-    try {
-      await flushPromises()
-      const board = wrapper.getComponent(SweepBatchBoard)
-      const run = board.get('.hub-batch-toolbar button')
-      expect(run.text()).toBe('Run Pending (1)')
-      await board.get('[aria-label="Sweep concurrency"]').setValue('2')
-      expect(board.get<HTMLSelectElement>('select').element.value).toBe('2')
-      const previousLoads = testState.selectProject.mock.calls.length
-      await run.trigger('click')
-      await vi.waitFor(() =>
-        expect(testState.waitForSweepOperation).toHaveBeenCalledExactlyOnceWith({
-          workspaceHandle: 'sweep-handle',
-          operationId: 'sweep-op',
-        }),
-      )
-      expect(board.text()).toContain('Stop Queue')
-      expect(board.get('.hub-batch-variant [data-tone="running"]').text()).toBe('Running')
-      finish({ state: 'succeeded' })
-      await vi.waitFor(() =>
-        expect(testState.selectProject.mock.calls.length).toBeGreaterThan(previousLoads),
-      )
-      expect(board.get('.hub-batch-variant [data-tone="succeeded"]').text()).toBe('Done')
-      expect(board.get('[role="status"]').text()).toContain('Queue finished · 1 done')
-      expect(board.text()).not.toContain('Stop Queue')
-      expect(useSweepQueueStore().activeCount).toBe(0)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('keeps analytics collapsed, compares a chart selection and exports the selected pair', async () => {
-    const manifest = await readProjectManagementManifest('/projects/demo')
-    if (!manifest) throw new Error('Missing test manifest')
-    testState.projectManifestOverride = {
-      ...manifest,
-      base_design: { ...manifest.base_design, parameters: { 'place.density': 0.5 } },
-      workspaces: [
-        ...manifest.workspaces,
-        ...[2, 3].map((n) => ({
-          ...manifest.workspaces[0],
-          workspace_id: `ws_000${n}`,
-          name: `ws_000${n}`,
-          workspace_path: `/projects/demo/ws_000${n}`,
-          parameter_patch: { 'place.density': n * 0.3 },
-        })),
-      ],
-    }
-    testState.comparisonProjection = {
-      status: 'ready',
-      data: {
-        refresh: { automatic: 'available' },
-        workspaceSnapshots: { status: 'unavailable' },
-        trend: {
-          data: {
-            baselineWorkspaceId: 'ws_0001',
-            risks: [],
-            trendPoints: [],
-            regressions: [],
-            improvements: [],
-            timingClosure: { issues: [], coverage: [], triage: [] },
-            workspaces: [1, 2, 3].map((n) => ({
-              workspaceId: `ws_000${n}`,
-              overallScore: n * 25,
-              signoffReadiness: { status: 'unknown' },
-              records: [{ metricName: 'sta_setup_wns', value: n * 0.1 - 0.4 }],
-            })),
-          },
-        },
-      },
-    }
-    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:report')
-    const download = vi
-      .spyOn(HTMLAnchorElement.prototype, 'click')
-      .mockImplementation(() => undefined)
-    const wrapper = shallowMount(ProjectsView, {
-      global: {
-        stubs: {
-          WorkspaceComparePanel: false,
-          PpaParetoChart: false,
-          ParameterSensitivityCard: false,
-        },
-      },
-    })
-    try {
-      await flushPromises()
-      await wrapper.get('.hub-tabs button:nth-child(2)').trigger('click')
-      const panel = wrapper.getComponent(WorkspaceComparePanel)
-      expect(panel.props('projectName')).toBe('demo')
-      expect(panel.findComponent(PpaParetoChart).exists()).toBe(false)
-      const analysis = panel.get<HTMLDetailsElement>('details')
-      analysis.element.open = true
-      await analysis.trigger('toggle')
-      const chart = panel.getComponent(PpaParetoChart)
-      const sensitivity = panel.getComponent(ParameterSensitivityCard)
-      expect(chart.text()).toContain(
-        'At least two workspaces need metrics for both axes.',
-      )
-      expect(chart.props('workspaces')[0]).toMatchObject({ isBaseline: true })
-      expect(sensitivity.props('workspaces')[2]).toMatchObject({
-        id: 'ws_0003',
-        setupWnsNs: expect.closeTo(-0.1),
-        workspaceParameters: { 'place.density': expect.closeTo(0.9) },
-      })
-      expect(sensitivity.text()).toContain('Higher → better Setup WNS')
-      await sensitivity.get('select').setValue('fmaxMhz')
-      expect(sensitivity.find('meter').exists()).toBe(false)
-      await chart.get('select').setValue('qor-area')
-      chart.vm.$emit('select', 'ws_0003')
-      await flushPromises()
-      expect(panel.props()).toMatchObject({ a: 'ws_0001', b: 'ws_0003' })
-      const button = panel
-        .findAll('button')
-        .find((item) => item.text() === 'Export Markdown')
-      expect(button).toBeDefined()
-      await button!.trigger('click')
-      expect(download).toHaveBeenCalledOnce()
-      expect(download.mock.contexts[0]).toMatchObject({ download: 'demo-comparison.md' })
-      const blob = createUrl.mock.calls[0][0] as Blob
-      const report = await blob.text()
-      expect(report).toContain('**Workspace B** ws\\_0003')
-      expect(report).toContain('Pareto-optimal Workspaces (QoR Score vs Die Area)')
-      expect(report).toContain('| place.density | 0.5 |')
-      expect(panel.get('[role="status"]').text()).toContain('Markdown downloaded')
-    } finally {
-      wrapper.unmount()
-      createUrl.mockRestore()
-      download.mockRestore()
-    }
-  })
-
-  it('opens a linked comparison, reacts to config links, and returns to the originating workspace', async () => {
+  it('opens a linked parameter comparison on Overview, reacts to config links, and returns to the originating workspace', async () => {
     const route = reactive(testState.route)
     route.query = {
       projectRoot: '/projects/demo',
       workspaceId: 'ws_0001',
-      hubTab: 'analysis',
-      analysisView: 'compare',
+      hubTab: 'overview',
       compareA: 'ws_baseline',
       compareB: 'ws_0001',
       returnWs: 'ws_0001',
       returnWsPath: '/projects/demo/ws_0001',
     }
     testState.openProject.mockResolvedValue(true)
-    const wrapper = shallowMount(ProjectsView)
+    const wrapper = mountHub()
     await flushPromises()
     try {
-      const panel = wrapper.getComponent({ name: 'WorkspaceComparePanel' })
-      expect(panel.props()).toMatchObject({ a: 'ws_baseline', b: 'ws_0001' })
+      const dialog = wrapper.getComponent({ name: 'WorkspaceParameterDiffDialog' })
+      expect(dialog.props()).toMatchObject({
+        visible: true,
+        workspaceA: 'ws_baseline',
+        workspaceB: 'ws_0001',
+      })
       expect(wrapper.get('.hub-return-banner').text()).toContain(
         'Editing from Workspace ws_0001',
       )
       route.query = { ...route.query, hubTab: 'config', configView: 'sources' }
       await flushPromises()
-      expect(wrapper.findComponent({ name: 'WorkspaceComparePanel' }).exists()).toBe(
-        false,
-      )
       expect(
         wrapper
           .findAll('.hub-tabs [aria-pressed="true"]')
@@ -1571,7 +1404,7 @@ describe('ProjectsView background lifecycle integration', () => {
       file: 'rtl/top.v',
       line: '24',
     }
-    const wrapper = shallowMount(ProjectsView)
+    const wrapper = mountHub()
     try {
       await flushPromises()
       const sources = wrapper.getComponent({ name: 'ProjectSourcesPanel' })
@@ -1585,9 +1418,9 @@ describe('ProjectsView background lifecycle integration', () => {
       sources.vm.$emit('saved', 'rtl/top.v')
       await wrapper.vm.$nextTick()
       const tabs = wrapper.findAll('.hub-tabs button')
-      await tabs[3]!.trigger('click')
-      expect(tabs[3]!.attributes('aria-pressed')).toBe('true')
       await tabs[2]!.trigger('click')
+      expect(tabs[2]!.attributes('aria-pressed')).toBe('true')
+      await tabs[1]!.trigger('click')
       expect(wrapper.getComponent({ name: 'ProjectSourcesPanel' }).vm).toBe(sources.vm)
       const actions = wrapper.get('.source-dirty-banner').findAll('button')
       await actions[0]!.trigger('click')
@@ -1758,7 +1591,7 @@ describe('ProjectsView background lifecycle integration', () => {
     })
 
     async function openBranchPopover() {
-      const wrapper = shallowMount(ProjectsView)
+      const wrapper = mountHub()
       await flushPromises()
       await wrapper.get('button[aria-label="More actions for ws_0001"]').trigger('click')
       await wrapper.get('.workspace-flow-trigger').trigger('click')

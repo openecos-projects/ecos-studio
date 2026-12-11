@@ -66,7 +66,7 @@ describe('ProjectsView runtime mounting', () => {
     const wrapper = mount(ProjectsView, {
       global: {
         stubs: {
-          ProjectAnalysisPanel: { template: '<div data-test="analysis-panel" />' },
+          ProjectQorRadarCard: true,
           MpcTemplatePreview: true,
         },
       },

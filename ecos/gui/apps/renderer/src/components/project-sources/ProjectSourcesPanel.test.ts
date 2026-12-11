@@ -178,8 +178,9 @@ describe('ProjectSourcesPanel', () => {
     expect(mocks.writeFile).toHaveBeenCalledExactlyOnceWith(root, path, 'new')
     expect(wrapper.emitted('saved')).toEqual([[path]])
     expect(wrapper.text()).not.toContain('Modified')
-    await wrapper.get('.source-actions button:last-child').trigger('click')
-    expect(wrapper.emitted('open-diff')).toEqual([[]])
+    expect(
+      wrapper.findAll('.source-actions button').map((button) => button.text()),
+    ).toEqual(['Save (Ctrl+S)', 'Reload'])
     wrapper.unmount()
   })
 

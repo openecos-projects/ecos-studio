@@ -322,11 +322,11 @@ it('keeps primary commands and metric links in two compact rows', async () => {
       'Run Range',
       'Fork',
       'Compare vs Baseline',
-      'Edit Project Config',
       'Preflight Check',
       'Refresh',
       'Reset Flow',
     ])
+    expect(menu.text()).not.toContain('Edit Project Config')
     const baseline = () =>
       menu
         .findAll('.surface-popover button')

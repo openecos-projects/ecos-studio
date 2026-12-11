@@ -335,6 +335,7 @@ import {
   stepConfigDialogRequestCount,
 } from '@/composables/stepConfigDialogState'
 import WorkspaceStepConfigDialog from '@/components/WorkspaceStepConfigDialog.vue'
+import { studioMetaApi } from '@/api/studioMeta'
 import { getWorkspaceRuntimeSnapshotApi } from '@/api/workspaceResources'
 import { workspaceReconfigureInitialConfig } from '@/utils/workspaceReconfigure'
 import type { WorkspaceConfig } from '@/types'
@@ -880,6 +881,20 @@ async function syncProjectManagedWorkspace(
       })
     },
   })
+
+  if (projectContext.mode === 'create' && config.project_spec_targets) {
+    try {
+      await studioMetaApi.update(projectContext.projectRoot, {
+        specTargets: config.project_spec_targets,
+      })
+    } catch (error) {
+      showToast({
+        severity: 'warn',
+        summary: 'Design Spec Not Saved',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
 }
 
 async function openWorkspaceReconfigureWizard() {

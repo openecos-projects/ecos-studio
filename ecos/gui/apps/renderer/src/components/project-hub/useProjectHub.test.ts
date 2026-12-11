@@ -9,7 +9,7 @@ vi.mock('@/api/studioMeta', () => ({
   studioMetaApi: { read: vi.fn(async () => createEmptyStudioMeta()) },
 }))
 
-it('focuses the flat tab for the matched project and clears the pair on project changes', async () => {
+it('focuses the tab for the matched project and manages the parameter diff pair across project changes', async () => {
   const scope = effectScope()
   const makeProject = (path: string) =>
     buildProjectManagementProject({ id: path, path, name: path, lastOpened: new Date(0) })
@@ -31,17 +31,20 @@ it('focuses the flat tab for the matched project and clears the pair on project 
     }),
   )!
   try {
-    expect(hub.tab.value).toBe('compare')
-    expect([hub.effectiveA.value, hub.effectiveB.value]).toEqual(['ws_a', 'ws_b'])
+    expect(hub.tab.value).toBe('overview')
+    expect(hub.paramDiffPair.value).toEqual({ a: 'ws_a', b: 'ws_b' })
 
     project.value = makeProject('/design/uart')
     await nextTick()
     expect(hub.tab.value).toBe('overview')
-    expect([hub.effectiveA.value, hub.effectiveB.value]).toEqual(['', ''])
+    expect(hub.paramDiffPair.value).toBeNull()
 
-    hub.compare('ws_c', 'ws_d')
-    expect(hub.tab.value).toBe('compare')
-    expect([hub.effectiveA.value, hub.effectiveB.value]).toEqual(['ws_c', 'ws_d'])
+    hub.openParamDiff('ws_c', 'ws_d')
+    expect(hub.paramDiffPair.value).toEqual({ a: 'ws_c', b: 'ws_d' })
+    hub.swapParamDiff()
+    expect(hub.paramDiffPair.value).toEqual({ a: 'ws_d', b: 'ws_c' })
+    hub.closeParamDiff()
+    expect(hub.paramDiffPair.value).toBeNull()
 
     route.value = { projectRoot: '/design/uart', hubTab: 'config', configView: 'sources' }
     await nextTick()

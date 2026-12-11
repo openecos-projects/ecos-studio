@@ -11,7 +11,7 @@ import { createProjectHubFork } from './projectHubWorkspaces'
 import { workspaceStepChoices } from './workspaceStepChoices'
 import * as cli from './workspaceCliActions'
 
-type Action =
+export type WorkspaceMenuAction =
   | 'runFlow'
   | 'restartFlow'
   | 'resumeFlow'
@@ -22,6 +22,8 @@ type Action =
   | 'resetFlow'
   | 'exportSignoff'
   | 'archiveWorkspace'
+
+type Action = WorkspaceMenuAction
 
 export function useWorkspaceMenuActions(context: {
   project: () => ProjectManagementProject

@@ -314,15 +314,6 @@ async function save() {
           >
             {{ t('reload') }}
           </button>
-          <button
-            v-if="selectedWorkspacePath"
-            type="button"
-            :disabled="busy"
-            :title="selectedWorkspaceLabel"
-            @click="emit('open-diff')"
-          >
-            {{ t('compare') }}
-          </button>
         </div>
       </header>
       <HdlDiagnosticsPanel

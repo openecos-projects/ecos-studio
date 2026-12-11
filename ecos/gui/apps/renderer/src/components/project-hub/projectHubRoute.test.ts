@@ -4,7 +4,7 @@ import { readProjectHubRoute, type ProjectHubTab } from './projectHubRoute'
 
 describe('Project Hub deep links', () => {
   it.each([
-    [{ hubTab: 'analysis', compareA: 'a', compareB: 'b' }, 'compare'],
+    [{ hubTab: 'analysis', compareA: 'a', compareB: 'b' }, 'overview'],
     [{ hubTab: 'analysis', compareA: 'a' }, 'overview'],
     [{ hubTab: 'analysis', analysisView: 'compare' }, 'overview'],
     [
@@ -15,10 +15,25 @@ describe('Project Hub deep links', () => {
     [{ hubTab: 'config' }, 'config'],
     [{ hubTab: 'config', configView: 'sources' }, 'sources'],
     [{ hubTab: 'sources' }, 'sources'],
-    [{ hubTab: 'compare' }, 'compare'],
+    [{ hubTab: 'compare' }, 'overview'],
     [{ hubTab: 'overview' }, 'overview'],
   ] satisfies [LocationQuery, ProjectHubTab][])('maps %j to %s', (query, tab) => {
     expect(readProjectHubRoute(query).tab).toBe(tab)
+  })
+
+  it('preserves compareA and compareB pair for the parameter diff popup on overview', () => {
+    expect(
+      readProjectHubRoute({
+        projectRoot: '/projects/gcd',
+        hubTab: 'overview',
+        compareA: 'ws_base',
+        compareB: 'ws_opt',
+      }),
+    ).toMatchObject({
+      projectRoot: '/projects/gcd',
+      tab: 'overview',
+      pair: { a: 'ws_base', b: 'ws_opt' },
+    })
   })
 
   it('preserves the source location and return workspace from a legacy Config link', () => {
