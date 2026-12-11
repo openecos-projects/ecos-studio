@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import os
 from pathlib import Path
 import tarfile
 import tempfile
@@ -58,6 +59,31 @@ class KeplerExtractionTests(unittest.TestCase):
             hook = destination / "kepler-formal/lib/python3.10/sitecustomize.py"
             self.assertFalse(hook.exists())
             self.assertFalse(hook.is_symlink())
+
+    def test_nested_in_tree_link_is_preserved(self):
+        # The shape of the real bundle's config-dir libpython symlink: the
+        # target stays inside the destination when resolved against the
+        # link's directory, but escapes when wrongly resolved against the
+        # extraction root (CPython 3.10.12's data_filter).
+        with tempfile.TemporaryDirectory() as directory:
+            destination = self.extract_members(Path(directory), [
+                file_member("kepler-formal/bin/kepler-formal"),
+                link_member("kepler-formal/lib/python3.10/config-3.10-x86_64-linux-gnu/libpython3.10.so",
+                            "../../x86_64-linux-gnu/libpython3.10.so.1"),
+                link_member("kepler-formal/lib/python3.10/lib-dynload/alias.so", "../libpython3.10.so.1.0"),
+            ])
+            link = destination / "kepler-formal/lib/python3.10/config-3.10-x86_64-linux-gnu/libpython3.10.so"
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(os.readlink(link), "../../x86_64-linux-gnu/libpython3.10.so.1")
+            alias = destination / "kepler-formal/lib/python3.10/lib-dynload/alias.so"
+            self.assertTrue(alias.is_symlink())
+
+    def test_link_resolving_to_destination_root_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(tarfile.FilterError):
+                self.extract_members(Path(directory), [
+                    link_member("kepler-formal/escape", ".."),
+                ])
 
     def test_escaping_members_and_links_are_rejected(self):
         invalid = [
