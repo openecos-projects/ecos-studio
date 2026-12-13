@@ -97,11 +97,14 @@ fn ir_drop_rejects_untrusted_units_positions_layers_and_values() {
 #[test]
 fn ir_drop_reveal_is_seekable_and_projects_all_four_corners() {
     let map = IrDrop::from_view(&view()).unwrap();
+    let reveal = prepare_reveal(&map.all);
     let render = |progress| {
         let ctx = egui::Context::default();
         ctx.run(egui::RawInput::default(), |ctx| {
             paint(
                 &map.all,
+                &reveal,
+                None,
                 &ctx.layer_painter(egui::LayerId::background()),
                 |x, y| Some(Pos2::new((x + y) as f32, (y - x) as f32)),
                 progress,
@@ -126,6 +129,47 @@ fn ir_drop_reveal_is_seekable_and_projects_all_four_corners() {
 }
 
 #[test]
+fn ir_viewport_keeps_global_reveal_order_and_peak() {
+    let cell = |x, millivolts| IrRevealCell {
+        bounds: [x, 0, x + 4, 4],
+        millivolts,
+    };
+    let grid = build_ir_reveal(&[
+        cell(0, 5.0),
+        cell(10, f64::NAN),
+        cell(20, 1.0),
+        cell(30, 5.0),
+    ]);
+    let grid = grid.as_ref().unwrap();
+    let cropped = grid.query(&[20, 0, 40, 4], 0.25);
+    assert!(cropped.cells.is_empty());
+    assert!(!cropped.has_peak);
+
+    let half = grid.query(&[20, 0, 40, 4], 0.5);
+    assert_eq!(
+        half.cells
+            .iter()
+            .map(|cell| cell.bounds[0])
+            .collect::<Vec<_>>(),
+        [20]
+    );
+    assert!(!half.has_peak);
+
+    let full = grid.query(&[20, 0, 40, 4], 1.0);
+    assert_eq!(
+        full.cells
+            .iter()
+            .map(|cell| cell.bounds[0])
+            .collect::<Vec<_>>(),
+        [20, 30]
+    );
+    assert!(full.has_peak);
+    assert_eq!(full.peak.bounds[0], 30);
+    assert_eq!(full.peak.millivolts, 5.0);
+    assert!(!grid.query(&[0, 0, 4, 4], 1.0).has_peak);
+}
+
+#[test]
 fn ir_drop_colormap_brightness_increases() {
     let mut previous = 0.0;
     for i in 0..=100 {
@@ -137,14 +181,10 @@ fn ir_drop_colormap_brightness_increases() {
 }
 
 #[test]
-fn ir_drop_catalog_rejects_stale_snapshot_and_keeps_network_layer_choices() {
-    use sha2::{Digest, Sha256};
+fn ir_drop_catalog_keeps_network_layer_choices() {
     let root = std::env::temp_dir().join(format!("ecos-ir-catalog-{}", std::process::id()));
     std::fs::create_dir_all(root.join("ir")).unwrap();
-    let manifest = root.join("geometry.manifest");
-    std::fs::write(&manifest, "dbu_per_micron=1000\n").unwrap();
     let mut payload = json!({"schema":"ecos.emir.ir.v1","coordinate_unit":"dbu","dbu_per_micron":1000,
-    "geometry_manifest_sha256":format!("{:x}",Sha256::digest(std::fs::read(&manifest).unwrap())),
     "views":[{"label":"VSS","kind":"ir","basis":"final","unit":"V","items":[
         {"value":0.00001,"bboxes":[[2,3,2,3]],"details":{"layer":"MET1"}},
         {"value":0.00002,"bboxes":[[4,5,4,5]],"details":{"layer":"MET2"}}
@@ -163,14 +203,8 @@ fn ir_drop_catalog_rejects_stale_snapshot_and_keeps_network_layer_choices() {
     let items = &catalog.categories[0].items;
     assert_ne!(items[0].source.key(), items[1].source.key());
     for item in items {
-        assert_eq!(item.source.load(None, None).unwrap().max(), 0.02);
+        assert_eq!(item.source.load(None).unwrap().max(), 0.02);
     }
-    std::fs::write(&manifest, "dbu_per_micron=2000\n").unwrap();
-    assert!(load(path.parent().unwrap(), &path)
-        .unwrap_err()
-        .to_string()
-        .contains("mismatch"));
-    payload["geometry_manifest_sha256"] = serde_json::Value::Null;
     payload["coordinate_unit"] = json!("um");
     std::fs::write(&path, serde_json::to_vec(&payload).unwrap()).unwrap();
     assert!(load(path.parent().unwrap(), &path).is_err());

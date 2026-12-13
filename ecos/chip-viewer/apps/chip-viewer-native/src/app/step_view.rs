@@ -80,15 +80,40 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
     })
 }
 
+fn step_object_visibility(selected: &[DrawingCategory]) -> ObjectVisibility {
+    let mut objects = ObjectVisibility::default();
+    objects.set_all_visible(false);
+    for &category in selected {
+        objects.set_category_visible(category, true);
+    }
+    objects
+}
+
 impl StepView {
+    pub(super) fn prepare_native(
+        step: &str,
+        category_masks: BTreeMap<LayerId, u32>,
+    ) -> Option<Self> {
+        let step = normalize_step(step);
+        let selected = categories(&step)?;
+        let mask = selected
+            .iter()
+            .fold(0, |mask, category| mask | (1 << *category as u8));
+        Some(Self {
+            show_clock_tree: step == "cts",
+            objects: step_object_visibility(selected),
+            physical_layers: category_masks
+                .into_iter()
+                .filter_map(|(layer, categories)| (categories & mask != 0).then_some(layer))
+                .collect(),
+        })
+    }
+
+    #[cfg(any(test, feature = "legacy-comparison"))]
     pub(super) fn prepare(db: &ChipViewDb, step: &str) -> Option<Self> {
         let step = normalize_step(step);
         let selected = categories(&step)?;
-        let mut objects = ObjectVisibility::default();
-        objects.set_all_visible(false);
-        for &category in selected {
-            objects.set_category_visible(category, true);
-        }
+        let objects = step_object_visibility(selected);
         // Layout objects (rows, cell outlines, etc.) live on the implicit
         // layout layer. Enable physical layers only for matching geometry.
         let mut physical_layers = BTreeSet::new();

@@ -82,12 +82,12 @@ impl<'a> Collector<'a> {
     }
     pub(super) fn observe(
         &mut self,
-        geometry: chip_view_db::ShapeGeometry,
+        geometry: chip_model::ShapeGeometry,
         owner: Option<&'a OwnerRef>,
         name: Option<&'a str>,
         key: &SceneKey,
     ) {
-        let chip_view_db::ShapeGeometry::Rect(rect) = geometry else {
+        let chip_model::ShapeGeometry::Rect(rect) = geometry else {
             return;
         };
         let Some(owner) = owner else {
@@ -153,12 +153,12 @@ impl<'a> Collector<'a> {
 
     pub(super) fn observe_visible(
         &mut self,
-        geometry: chip_view_db::ShapeGeometry,
+        geometry: chip_model::ShapeGeometry,
         owner: Option<&'a OwnerRef>,
         db: &'a ChipViewDb,
         key: &SceneKey,
     ) {
-        let chip_view_db::ShapeGeometry::Rect(rect) = geometry else {
+        let chip_model::ShapeGeometry::Rect(rect) = geometry else {
             return;
         };
         let Some(owner) = owner else {
@@ -249,7 +249,7 @@ mod tests {
             for index in 0..300 {
                 let owner = &owners[index % owners.len()];
                 let name = [" shared/net ", "chip/port", " chip/pin ", "cell/"][index % 4];
-                let geometry = chip_view_db::ShapeGeometry::Rect(Rect32 {
+                let geometry = chip_model::ShapeGeometry::Rect(Rect32 {
                     lx: index as i32 % 31 * 11,
                     ly: index as i32 % 17 * 13,
                     hx: 400 + index as i32 % 19 * 7,
@@ -301,7 +301,7 @@ mod tests {
         let mut collector = Collector::default();
 
         collector.observe_visible(
-            chip_view_db::ShapeGeometry::Rect(Rect32 {
+            chip_model::ShapeGeometry::Rect(Rect32 {
                 lx: 100,
                 ly: 100,
                 hx: 102,

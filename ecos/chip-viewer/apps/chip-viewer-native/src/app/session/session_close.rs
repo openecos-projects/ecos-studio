@@ -34,13 +34,28 @@ impl LoadedViewer {
 
     /// Abandons the pending host request but keeps the local edits untouched.
     pub(super) fn stop_waiting_for_session_action(&mut self) {
+        let loading_sync = self
+            .pending_reload
+            .as_ref()
+            .is_some_and(PendingReload::is_workspace_sync);
+        let sync_pending = loading_sync
+            || self
+                .pending_session_action
+                .as_ref()
+                .is_some_and(|action| action.action == SessionActionKind::Sync);
+        if loading_sync {
+            self.pending_reload = None;
+        }
         self.pending_session_action = None;
         self.session_action_progress = None;
         self.close_after_session_action = false;
         self.close_confirmation_visible = true;
-        self.last_edit_result = Some(
-            "Stopped waiting for ECOS Studio. Save is unavailable while it is closed.".to_string(),
-        );
+        self.last_edit_result = Some(if sync_pending {
+            "Stopped waiting for workspace sync. The current layout and edits are retained."
+                .to_string()
+        } else {
+            "Stopped waiting for ECOS Studio. Save is unavailable while it is closed.".to_string()
+        });
     }
 
     /// Allows the next native close event to bypass the unavailable host.
@@ -57,7 +72,11 @@ impl LoadedViewer {
     }
 
     pub(super) fn show_close_confirmation(&mut self, ctx: &egui::Context) {
-        if !self.close_confirmation_visible || self.pending_session_action.is_some() {
+        if !self.close_confirmation_visible
+            || self.pending_session_action.is_some()
+            || self.pending_native_save.is_some()
+            || self.pending_reload.is_some()
+        {
             return;
         }
         let save_blocker = macro_save_blocker(self.macro_staging.as_ref());
@@ -152,14 +171,16 @@ impl LoadedViewer {
                         ui.spinner();
                         ui.label("This window updates until the operation finishes.");
                     });
-                    if recovery.can_stop_waiting {
+                    if recovery.can_stop_waiting && self.pending_native_save.is_none() {
                         ui.add_space(8.0);
                         ui.separator();
                         ui.add_space(4.0);
                         ui.label(
-                            egui::RichText::new(
-                                "ECOS Studio is not responding. Stop waiting if it was closed.",
-                            )
+                            egui::RichText::new(if progress.action == SessionActionKind::Sync {
+                                "Stop waiting to keep the current layout and edits."
+                            } else {
+                                "ECOS Studio is not responding. Stop waiting if it was closed."
+                            })
                             .small()
                             .color(ecos_warning()),
                         );

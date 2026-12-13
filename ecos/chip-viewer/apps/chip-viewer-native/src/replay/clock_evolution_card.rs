@@ -257,6 +257,7 @@ mod tests {
             sink_arrivals_ns: Vec::new(),
             flyline_overlay: None,
             attempt: String::new(),
+            publication: None,
         })
         .collect::<Vec<_>>();
         for stages in [&stages[..2], &stages[..]] {

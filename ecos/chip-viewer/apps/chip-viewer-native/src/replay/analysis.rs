@@ -1,22 +1,28 @@
 //! Resolve frozen reports once against the final scene, then paint bounded overlays.
 use crate::replay::data::Recording;
-use crate::replay::timing::{self, TimingPath};
+use crate::replay::timing::TimingPath;
+use chip_view_backend::{
+    replay_analysis::{report_focus, report_values},
+    replay_spatial::ReplayReportIndex,
+    ReplayAnalysisIndex,
+};
 use chipgeom_format::replay::Scene;
 use chipgeom_format::replay_analysis::{Analysis, Item};
 use egui::{Color32, Rect};
-use std::collections::BTreeMap;
 
 #[path = "analysis_overlay.rs"]
 mod overlay;
 
 #[derive(Default)]
 struct Geometry {
+    layer: Option<u16>,
     boxes: Vec<[i64; 4]>,
     points: Vec<Option<[i64; 2]>>,
     missing: usize,
     positions: Vec<[i64; 2]>,
     segments: Vec<[[i64; 2]; 2]>,
     timing: Option<TimingPath>,
+    focus: Option<[i64; 4]>,
 }
 
 fn reveal_progress(kind: &str, seconds: f64, elapsed: f64) -> f32 {
@@ -32,8 +38,10 @@ pub struct ReplayAnalysis {
     pub(super) drc: super::drc_review::DrcReview,
     data: Analysis,
     geometry: Vec<Vec<Geometry>>,
+    report_index: Vec<ReplayReportIndex>,
     power_peaks: Vec<Option<PowerPeak>>,
-    cap_ranges: Vec<Option<(f64, f64)>>,
+    em_layers: Option<chip_view_backend::replay_spatial::ReplayLayerCatalog>,
+    value_ranges: Vec<Option<(f64, f64)>>,
     rcx: crate::replay::rcx::RcxOverlay,
     ir: crate::replay::ir::IrOverlays,
     pub selected: Option<usize>,
@@ -56,7 +64,11 @@ impl ReplayAnalysis {
     }
 
     pub fn active_cap_range(&self) -> Option<(f64, f64)> {
-        self.cap_ranges.get(self.selected?).copied().flatten()
+        let selected = self.selected?;
+        if self.data.views.get(selected)?.kind != "rcx" {
+            return None;
+        }
+        self.value_ranges.get(selected).copied().flatten()
     }
 
     pub(super) fn active_cap_unit(&self) -> Option<&str> {
@@ -107,25 +119,41 @@ impl ReplayAnalysis {
                 } else {
                     Ok(Default::default())
                 };
-                timing::group_corners(&mut data);
+                chip_view_backend::timing_report::group_replay_timing(&mut data);
+                for view in data.views.iter_mut().filter(|view| view.kind == "timing") {
+                    view.summary["playback"] =
+                        "All setup/hold paths in this corner play together".into();
+                }
                 data.views.sort_by_key(|view| view.kind != "ir");
-                let (ir, error) = match crate::replay::ir::IrOverlays::load(&data, recording) {
-                    Ok(ir) => (ir, String::new()),
-                    Err(error) => (
-                        Default::default(),
-                        format!("IR heatmap unavailable: {error:#}"),
-                    ),
+                let ir = crate::replay::ir::IrOverlays::load(&data, recording);
+                let (drc, error) = match drc {
+                    Ok(drc) => (drc, String::new()),
+                    Err(e) => (Default::default(), format!("DRC layers unavailable: {e}")),
                 };
-                let cap_ranges = data.views.iter().map(super::rcx::cap_range).collect();
+                let (em_layers, error) = if data.views.iter().any(|view| view.kind == "em") {
+                    match recording.frozen_layout() {
+                        Ok(layout) => (
+                            layout.map(|layout| {
+                                super::layer_focus::layer_catalog(
+                                    layout
+                                        .layers
+                                        .iter()
+                                        .map(|(name, &(id, _, _))| (name.as_str(), id)),
+                                )
+                            }),
+                            error,
+                        ),
+                        Err(err) => (None, format!("{error} EM layers unavailable: {err:#}")),
+                    }
+                } else {
+                    (None, error)
+                };
                 Self {
                     data,
-                    cap_ranges,
+                    em_layers,
                     ir,
-                    error: match &drc {
-                        Ok(_) => error,
-                        Err(e) => format!("{error} DRC layers unavailable: {e}"),
-                    },
-                    drc: drc.unwrap_or_default(),
+                    error,
+                    drc,
                     ..Self::default()
                 }
             }
@@ -189,53 +217,7 @@ impl ReplayAnalysis {
         if !self.geometry.is_empty() || self.data.views.is_empty() {
             return;
         }
-        let mut instances = BTreeMap::new();
-        let mut nets: BTreeMap<&str, Vec<[i64; 4]>> = BTreeMap::new();
-        let mut pins = BTreeMap::new();
-        for (id, object) in scene.objects.iter() {
-            if object
-                .attributes
-                .get("placed")
-                .and_then(serde_json::Value::as_bool)
-                == Some(false)
-            {
-                continue;
-            }
-            match object.kind.as_str() {
-                "instance" | "macro" => {
-                    let name = if object.name.is_empty() {
-                        id.strip_prefix("inst:").unwrap_or(id)
-                    } else {
-                        &object.name
-                    };
-                    instances.insert(name, object.bbox);
-                    if let Some(values) = object
-                        .attributes
-                        .get("pins")
-                        .and_then(serde_json::Value::as_object)
-                    {
-                        for (pin, value) in values {
-                            if let (Some(x), Some(y)) =
-                                (value["position"][0].as_i64(), value["position"][1].as_i64())
-                            {
-                                pins.insert(format!("{name}/{pin}"), [x, y]);
-                            }
-                        }
-                    }
-                }
-                "pin" => {
-                    let b = object.bbox;
-                    pins.insert(
-                        object.name.clone(),
-                        [b[0].midpoint(b[2]), b[1].midpoint(b[3])],
-                    );
-                }
-                "wire" | "via" | "route_patch" | "pdn" => {
-                    nets.entry(&object.name).or_default().push(object.bbox);
-                }
-                _ => {}
-            }
-        }
+        let index = ReplayAnalysisIndex::build(&self.data, scene);
         self.geometry = self
             .data
             .views
@@ -247,12 +229,28 @@ impl ReplayAnalysis {
                         if matches!(view.kind.as_str(), "rcx" | "ir") {
                             Geometry::default()
                         } else {
-                            resolve(item, &instances, &nets, &pins)
+                            let mut geometry = resolve(item, index.as_ref());
+                            if view.kind == "em" {
+                                geometry.layer = resolve_em_layer(self.em_layers.as_ref(), item);
+                            }
+                            geometry
                         }
                     })
                     .collect()
             })
             .collect();
+        for (view_index, (view, geometry)) in self.data.views.iter().zip(&self.geometry).enumerate()
+        {
+            if view.kind == "drc" {
+                self.drc.set_items(
+                    view_index,
+                    view.items
+                        .iter()
+                        .zip(geometry)
+                        .map(|(item, location)| (item, location.boxes.as_slice())),
+                );
+            }
+        }
         // Legacy raw power reports have names but no positions. Resolve first,
         // then order the reveal spatially just like the geometry TSV format.
         for (view, geometry) in self.data.views.iter_mut().zip(&mut self.geometry) {
@@ -268,17 +266,37 @@ impl ReplayAnalysis {
                 }
             }
         }
-        self.power_peaks = self
+        self.report_index = self
+            .geometry
+            .iter()
+            .zip(&self.data.views)
+            .map(|(geometry, view)| {
+                if matches!(view.kind.as_str(), "drc" | "timing" | "ir" | "rcx") {
+                    return ReplayReportIndex::default();
+                }
+                ReplayReportIndex::new(
+                    geometry
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| Some((index, item.layer, item.focus?))),
+                )
+            })
+            .collect();
+        (self.value_ranges, self.power_peaks) = self
             .data
             .views
             .iter()
             .zip(&self.geometry)
             .map(|(view, geometry)| {
-                (view.kind == "power")
-                    .then(|| power_peak(&view.items, geometry))
-                    .flatten()
+                let Some((range, index)) = report_values(&view.items) else {
+                    return (None, None);
+                };
+                let peak = (view.kind == "power")
+                    .then(|| power_peak(index, range.1, geometry))
+                    .flatten();
+                (Some(range), peak)
             })
-            .collect();
+            .unzip();
     }
 
     pub fn clear(&mut self) {
@@ -350,17 +368,28 @@ impl ReplayAnalysis {
             let file = recording.final_geometry_path()?.ok_or_else(|| {
                 anyhow::anyhow!("No frozen routed snapshot; rerun STA with Replay enabled")
             })?;
-            let mut resolver =
-                crate::timing_route::Resolver::new(chip_view_db::ChipViewDb::open(file)?);
-            for (view, geometry) in self.data.views.iter().zip(&mut self.geometry) {
+            let mut resolver = recording.timing_resolver(&file)?;
+            for (index, (view, geometry)) in
+                self.data.views.iter().zip(&mut self.geometry).enumerate()
+            {
                 if view.kind != "timing" {
                     continue;
                 }
-                for (item, g) in view.items.iter().zip(geometry) {
+                for (item, g) in view.items.iter().zip(&mut *geometry) {
                     let path = TimingPath::resolve(item, &mut resolver);
                     g.missing = path.unresolved;
+                    g.focus = report_focus(g.focus.into_iter().chain(path.locate_bounds()));
                     g.timing = Some(path);
                 }
+                self.report_index[index] = ReplayReportIndex::new(
+                    geometry.iter().enumerate().flat_map(|(slot, resolved)| {
+                        resolved
+                            .timing
+                            .iter()
+                            .flat_map(TimingPath::layer_bounds)
+                            .map(move |(layer, bounds)| (slot, layer, bounds))
+                    }),
+                );
             }
             Ok(())
         })();
@@ -435,11 +464,12 @@ impl ReplayAnalysis {
                 "Completed analysis · recorded result"
             });
             if view.kind == "power" {
-                let maximum = view
-                    .items
-                    .iter()
-                    .filter_map(|i| i.value)
-                    .fold(0.0_f64, f64::max);
+                let maximum = self
+                    .value_ranges
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map_or(0.0, |(_, maximum)| maximum.max(0.0));
                 let (rect, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 8.0),
                     egui::Sense::hover(),
@@ -459,6 +489,14 @@ impl ReplayAnalysis {
                     );
                 }
                 ui.small(format!("0 — {maximum:.3e} W · power per instance"));
+                if let Some(unresolved) = view.summary["unresolved_instances"]
+                    .as_u64()
+                    .filter(|count| *count > 0)
+                {
+                    ui.small(format!(
+                        "{unresolved} reported instances unavailable on the map"
+                    ));
+                }
             }
             if view.kind == "timing" {
                 let seconds = match cinema {
@@ -563,7 +601,7 @@ impl ReplayAnalysis {
                             self.geometry
                                 .get(index)
                                 .and_then(|items| items.get(i))
-                                .and_then(bounds)
+                                .and_then(|geometry| geometry.focus)
                         });
                     }
                 }
@@ -591,98 +629,54 @@ struct PowerPeak {
     bbox: [i64; 4],
 }
 
-fn power_peak(items: &[Item], geometry: &[Geometry]) -> Option<PowerPeak> {
-    let (index, value) = items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| Some((index, item.value?)))
-        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+fn power_peak(index: usize, value: f64, geometry: &[Geometry]) -> Option<PowerPeak> {
     let bbox = *geometry.get(index)?.boxes.first()?;
     Some(PowerPeak { index, value, bbox })
 }
 
-fn resolve(
-    item: &Item,
-    instances: &BTreeMap<&str, [i64; 4]>,
-    nets: &BTreeMap<&str, Vec<[i64; 4]>>,
-    pins: &BTreeMap<String, [i64; 2]>,
-) -> Geometry {
+fn resolve(item: &Item, index: Option<&ReplayAnalysisIndex>) -> Geometry {
     let mut result = Geometry {
         boxes: item.bboxes.clone(),
         positions: item.positions.clone(),
         segments: item.segments.clone(),
         ..Geometry::default()
     };
-    if item.details["stages"].is_array() {
-        // Routed paths are prepared separately from the verified native snapshot.
-        return result;
+    if let Some(index) = index.filter(|_| !item.details["stages"].is_array()) {
+        let resolved = index.resolve(item);
+        result
+            .boxes
+            .extend(resolved.boxes.into_iter().map(|rect| rect.bounds));
+        result.points = resolved
+            .pins
+            .into_iter()
+            .map(|point| point.valid.then_some(point.xy))
+            .collect();
+        result.missing = resolved.missing;
     }
-    for name in &item.instances {
-        if let Some(b) = instances.get(name.as_str()) {
-            if item.bboxes.is_empty() {
-                result.boxes.push(*b);
-            }
-        } else {
-            result.missing += 1;
-        }
-    }
-    // Diagnostic rectangles already precisely identify the faulty shape. Do not
-    // replace a local violation with every shape on its named net.
-    if item.bboxes.is_empty() && item.positions.is_empty() && item.segments.is_empty() {
-        for name in &item.nets {
-            if let Some(boxes) = nets.get(name.as_str()) {
-                result.boxes.extend(boxes);
-            } else {
-                result.missing += 1;
-            }
-        }
-    }
-    for name in &item.pins {
-        if let Some(point) = timing::lookup_pin(name, pins) {
-            result.points.push(Some(point));
-        } else {
-            result.points.push(None);
-            result.missing += 1;
-        }
-    }
+    result.focus = report_focus(
+        result.boxes.iter().copied().chain(
+            result
+                .positions
+                .iter()
+                .chain(result.segments.iter().flatten())
+                .chain(result.points.iter().flatten())
+                .map(|&[x, y]| [x, y, x, y]),
+        ),
+    );
     result
 }
 
-fn bounds(geometry: &Geometry) -> Option<[i64; 4]> {
-    geometry
-        .boxes
-        .iter()
-        .copied()
-        .chain(geometry.positions.iter().map(|p| [p[0], p[1], p[0], p[1]]))
-        .chain(
-            geometry
-                .timing
-                .iter()
-                .flat_map(|t| t.points.iter().flatten())
-                .map(|p| [p[0], p[1], p[0], p[1]]),
-        )
-        .chain(
-            geometry
-                .segments
-                .iter()
-                .flatten()
-                .map(|p| [p[0], p[1], p[0], p[1]]),
-        )
-        .chain(
-            geometry
-                .points
-                .iter()
-                .flatten()
-                .map(|p| [p[0], p[1], p[0], p[1]]),
-        )
-        .reduce(|a, b| {
-            [
-                a[0].min(b[0]),
-                a[1].min(b[1]),
-                a[2].max(b[2]),
-                a[3].max(b[3]),
-            ]
-        })
+fn resolve_em_layer(
+    catalog: Option<&chip_view_backend::replay_spatial::ReplayLayerCatalog>,
+    item: &Item,
+) -> Option<u16> {
+    let catalog = catalog?.as_ref()?;
+    let field = item.details.get("layer")?;
+    let layer = match field.as_str() {
+        Some(name) => catalog.resolved_layer_id(name),
+        None => catalog.resolved_layer_id(&field.as_u64()?.to_string()),
+    };
+    u16::try_from(layer).ok()
 }
 
 #[cfg(test)]

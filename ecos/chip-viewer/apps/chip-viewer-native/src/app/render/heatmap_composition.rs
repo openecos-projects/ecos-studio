@@ -435,7 +435,11 @@ pub(in crate::app) fn check_composition(
             large.clone().count(),
             large
                 .take(10)
-                .map(|(index, actual, expected, _)| ((index % width, index / width), actual, expected))
+                .map(|(index, actual, expected, _)| (
+                    (index % width, index / width),
+                    actual,
+                    expected
+                ))
                 .collect::<Vec<_>>()
         );
     }

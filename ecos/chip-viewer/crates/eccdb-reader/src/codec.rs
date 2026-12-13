@@ -73,11 +73,6 @@ fn zstd(stored: &[u8], raw_size: usize) -> DecodeResult<Vec<AlignedBytes>> {
     if !decoder.get_ref().is_empty() {
         return Err("trailing bytes in zstd frame");
     }
-    if let Some(checksum) = decoder.decoder.get_checksum_from_data() {
-        if decoder.decoder.get_calculated_checksum() != Some(checksum) {
-            return Err("zstd frame checksum mismatch");
-        }
-    }
     Ok(decoded)
 }
 

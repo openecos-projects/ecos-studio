@@ -6,7 +6,6 @@ use eccdb_format::{
     BinaryCodec, BinaryDomainKind, BinaryV3ChunkEntry, BinaryV3ChunkType, BinaryV3FileHeader, MAGIC,
 };
 use memmap2::Mmap;
-use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
     codec::{self, AlignedBytes},
@@ -16,7 +15,6 @@ use crate::{
 
 #[derive(Debug, Default)]
 struct ChunkState {
-    crc_valid: OnceLock<bool>,
     decoded: OnceLock<std::result::Result<Vec<AlignedBytes>, &'static str>>,
 }
 
@@ -30,8 +28,7 @@ pub struct EccdbFile {
 }
 
 impl EccdbFile {
-    /// Maps a snapshot and validates its header and TOC. Payload integrity is
-    /// checked on first access or by an explicit call to [Self::verify_file_hash].
+    /// Maps a snapshot and validates the header and TOC structure.
     ///
     /// # Safety
     ///
@@ -58,11 +55,6 @@ impl EccdbFile {
                 major: header.format_major.into(),
                 minor: header.format_minor.into(),
             });
-        }
-        if crc32fast::hash(&mmap[..std::mem::offset_of!(BinaryV3FileHeader, header_crc32)])
-            != header.header_crc32
-        {
-            return Err(EccdbError::HeaderCrcMismatch);
         }
         if BinaryDomainKind::from_raw(header.domain_kind).is_none() {
             return Err(EccdbError::MalformedTable("domain kind"));
@@ -168,12 +160,6 @@ impl EccdbFile {
         let entry = &self.entries()[index];
         let state = &self.chunks[index];
         let stored = self.stored(entry);
-        if !state
-            .crc_valid
-            .get_or_init(|| crc32fast::hash(stored) == entry.crc32)
-        {
-            return Err(EccdbError::ChunkCrcMismatch(entry.chunk_type));
-        }
         let codec =
             BinaryCodec::from_raw(entry.codec).ok_or(EccdbError::UnsupportedCodec(entry.codec))?;
         if codec == BinaryCodec::None {
@@ -190,21 +176,6 @@ impl EccdbFile {
             Ok(words) => Ok(&bytemuck::cast_slice(words)[..raw_size]),
             Err(message) => Err(EccdbError::MalformedTable(message)),
         }
-    }
-
-    /// Hashes all stored payloads in TOC order, then the serialized TOC.
-    pub fn verify_file_hash(&self) -> Result<()> {
-        let mut hasher = Xxh3::new();
-        for entry in self.entries() {
-            hasher.update(self.stored(entry));
-        }
-        hasher.update(&self.mmap[self.header.toc_offset as usize..]);
-        let hash =
-            u128::from(self.header.self_hash_hi) << 64 | u128::from(self.header.self_hash_lo);
-        if hasher.digest128() != hash {
-            return Err(EccdbError::FileHashMismatch);
-        }
-        Ok(())
     }
 
     /// Matches both dependency fingerprints against the values in the header.

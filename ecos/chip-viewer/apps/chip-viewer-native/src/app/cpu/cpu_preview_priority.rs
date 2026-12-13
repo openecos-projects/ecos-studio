@@ -184,7 +184,7 @@ impl PriorityCache {
                 continue;
             }
             let bounds = pass
-                .project(chip_view_db::ShapeGeometry::Rect(record.bbox))
+                .project(chip_model::ShapeGeometry::Rect(record.bbox))
                 .bounds()
                 .intersect(request.key.canvas);
             if bounds.is_positive() {

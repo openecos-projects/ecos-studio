@@ -40,7 +40,7 @@ pub(super) trait SceneSink: chip_render::geometry2d::PaintSink {
     fn begin_shape(
         &mut self,
         _bbox: Rect32,
-        _geometry: chip_view_db::ShapeGeometry,
+        _geometry: chip_model::ShapeGeometry,
         _style: chip_display::LayerStyle,
     ) {
     }

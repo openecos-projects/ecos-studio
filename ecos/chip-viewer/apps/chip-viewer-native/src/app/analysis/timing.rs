@@ -1,7 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use chip_model::{OwnerType, Rect32, ShapeId};
+#[cfg(any(test, feature = "legacy-comparison"))]
+use chip_model::OwnerType;
+use chip_model::{EndpointPinGeometry, LinePayload, Point32, Rect32, ShapeGeometry, ShapeId};
+use chip_view_backend::{
+    timing_route::TimingRouteNode, BackendSession, QueryRect, TimingEndpoint, TimingEndpointRequest,
+};
+#[cfg(any(test, feature = "legacy-comparison"))]
 use chip_view_db::ChipViewDb;
 use eframe::egui;
 
@@ -15,7 +22,6 @@ use super::{
 
 const MAX_ROUTED_TIMING_SHAPES: usize = 20_000;
 const MAX_ROUTED_TIMING_SHAPES_PER_NET: usize = 4_096;
-const TIMING_ANCHOR_TOLERANCE_DBU: i32 = 2;
 const MAX_START_END_PREVIEW_CHARS: usize = 64;
 const TIMELINE_GRAPH_HEIGHT: f32 = 132.0;
 const TIMELINE_Y_AXIS_WIDTH: f32 = 58.0;
@@ -35,6 +41,7 @@ const HIGHLIGHTED_ROUTE_COLOR: egui::Color32 = egui::Color32::from_rgb(183, 148,
 const HIGHLIGHTED_CONNECTION_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 176, 72);
 const LAUNCH_CLOCK_COLOR: egui::Color32 = egui::Color32::from_rgb(56, 189, 248);
 const CAPTURE_CLOCK_COLOR: egui::Color32 = egui::Color32::from_rgb(244, 114, 182);
+#[cfg(any(test, feature = "legacy-comparison"))]
 const TIMING_NET_OWNER_TYPES: [OwnerType; 3] = [
     OwnerType::NetWireSegment,
     OwnerType::SpecialWireSegment,
@@ -122,21 +129,55 @@ struct TimingPathGeometry {
     untrimmed_net_count: usize,
     net_count: usize,
     truncated_routed_shapes: bool,
+    native_shapes: BTreeMap<ShapeId, Vec<(Rect32, ShapeGeometry)>>,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct TimingRouteShape {
     shape_id: ShapeId,
-    layer_id: u16,
+    layer_id: u64,
     bbox: Rect32,
     is_via: bool,
+    via_id: Option<u64>,
 }
 
+enum TimingSource {
+    #[cfg(any(test, feature = "legacy-comparison"))]
+    Legacy(Arc<ChipViewDb>),
+    Native {
+        session: Arc<BackendSession>,
+        report_source: PathBuf,
+        feature_source: Option<PathBuf>,
+        authority: Option<PathBuf>,
+    },
+}
+
+impl TimingSource {
+    fn report_source(&self) -> &Path {
+        match self {
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            Self::Legacy(db) => db.source_path(),
+            Self::Native { report_source, .. } => report_source,
+        }
+    }
+    fn native_session(&self) -> Option<&BackendSession> {
+        match self {
+            Self::Native { session, .. } => Some(session),
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            Self::Legacy(_) => None,
+        }
+    }
+}
+
+const TIMING_PATHS_PER_PAGE: usize = 50;
+
 pub(super) struct TimingPanelState {
+    source: TimingSource,
     analysis: TimingAnalysis,
     corner: String,
     filter: TimingViewFilter,
     violations_only: bool,
+    path_page: usize,
     selected_path: Option<usize>,
     selected_stage: Option<usize>,
     overlay_mode: TimingOverlayMode,
@@ -144,14 +185,27 @@ pub(super) struct TimingPanelState {
 }
 
 impl TimingPanelState {
-    pub(super) fn load(feature_dir: &Path, db: &ChipViewDb) -> Self {
-        let native = crate::geometry_maps::assets(db.source_path()).map(|assets| {
-            assets
-                .into_iter()
-                .filter(|(_, a)| a.metadata["kind"] == "timing")
-                .map(|(p, _)| p)
-                .collect::<Vec<_>>()
-        });
+    fn load(feature_dir: &Path, source: TimingSource) -> Self {
+        let display_source = match &source {
+            TimingSource::Native {
+                feature_source: Some(path),
+                ..
+            } => path,
+            _ => source.report_source(),
+        };
+        let authority = match &source {
+            TimingSource::Native { authority, .. } => authority.as_deref(),
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            TimingSource::Legacy(_) => None,
+        };
+        let native =
+            crate::geometry_maps::assets_with_authority(display_source, authority).map(|assets| {
+                assets
+                    .into_iter()
+                    .filter(|(_, asset)| asset.metadata["kind"] == "timing")
+                    .map(|(path, _)| path)
+                    .collect::<Vec<_>>()
+            });
         let analysis = match native {
             Ok(files) if !files.is_empty() => TimingAnalysis::load_files(feature_dir, files),
             Ok(_) => TimingAnalysis::load(feature_dir),
@@ -171,16 +225,18 @@ impl TimingPanelState {
             .or_else(|| analysis.corners.first().map(|corner| corner.name.clone()))
             .unwrap_or_default();
         let mut state = Self {
+            source,
             analysis,
             corner,
             filter: TimingViewFilter::All,
             violations_only: false,
+            path_page: 0,
             selected_path: None,
             selected_stage: None,
             overlay_mode: TimingOverlayMode::Both,
             geometry: None,
         };
-        state.ensure_selection(db);
+        state.ensure_selection();
         state
     }
 
@@ -196,7 +252,7 @@ impl TimingPanelState {
         self.geometry.as_ref().and_then(|geometry| geometry.bbox)
     }
 
-    pub(super) fn sidebar(&mut self, ui: &mut egui::Ui, db: &ChipViewDb) -> Option<Rect32> {
+    pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) -> Option<Rect32> {
         ui.add_space(6.0);
         section_heading(ui, "STA TIMING PATHS");
 
@@ -304,11 +360,18 @@ impl TimingPanelState {
             self.corner = next_corner;
             self.filter = next_filter;
             self.violations_only = next_violations_only;
-            self.ensure_selection(db);
+            self.ensure_selection();
         }
 
         let mut requested_path = None;
         let visible_paths = self.visible_path_indices();
+        let page_count = visible_paths.len().div_ceil(TIMING_PATHS_PER_PAGE);
+        if selection_changed {
+            self.path_page = self
+                .selected_path
+                .and_then(|selected| visible_paths.iter().position(|&index| index == selected))
+                .map_or(0, |position| position / TIMING_PATHS_PER_PAGE);
+        }
         if visible_paths.is_empty() {
             ui.add_space(8.0);
             ui.label(
@@ -317,11 +380,36 @@ impl TimingPanelState {
                     .color(ecos_text_secondary()),
             );
         } else {
+            if page_count > 1 {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(self.path_page > 0, egui::Button::new("Previous"))
+                        .clicked()
+                    {
+                        self.path_page -= 1;
+                    }
+                    ui.label(format!("{} / {page_count}", self.path_page + 1));
+                    if ui
+                        .add_enabled(self.path_page + 1 < page_count, egui::Button::new("Next"))
+                        .clicked()
+                    {
+                        self.path_page += 1;
+                    }
+                });
+            }
             egui::ScrollArea::vertical()
-                .id_salt("chip_viewer_timing_path_scroll")
+                .id_salt((
+                    "chip_viewer_timing_path_scroll",
+                    &self.corner,
+                    self.path_page,
+                ))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    for path_index in visible_paths {
+                    for path_index in visible_paths
+                        .into_iter()
+                        .skip(self.path_page * TIMING_PATHS_PER_PAGE)
+                        .take(TIMING_PATHS_PER_PAGE)
+                    {
                         if timing_path_card(
                             ui,
                             &self.analysis.paths[path_index],
@@ -340,7 +428,7 @@ impl TimingPanelState {
         }
 
         if let Some(path_index) = requested_path {
-            return self.select_path(path_index, db);
+            return self.select_path(path_index);
         }
         if selection_changed {
             return self.selected_bbox();
@@ -698,7 +786,6 @@ impl TimingPanelState {
 
     pub(super) fn paint(
         &self,
-        db: &ChipViewDb,
         painter: &egui::Painter,
         world: Rect32,
         viewport: Rect32,
@@ -723,48 +810,12 @@ impl TimingPanelState {
             TimingOverlayMode::Routed | TimingOverlayMode::Both
         ) {
             for shape_id in &geometry.wire_shape_ids {
-                let Some(shape) = db.find_shape(*shape_id) else {
-                    continue;
-                };
-                if !shape.bbox.intersects(viewport) {
-                    continue;
-                }
-                let shape_geometry = db.shape_geometry(shape);
-                let outer = egui::Stroke::new(
-                    2.2_f32,
-                    egui::Color32::from_rgba_unmultiplied(8, 12, 18, 210),
-                );
-                let inner = egui::Stroke::new(1.25_f32, color);
-                if paint_shape_overlay(
-                    painter,
-                    shape_geometry.clone(),
-                    world,
-                    canvas,
-                    zoom,
-                    pan,
-                    outer,
-                ) {
-                    drawn += 1;
-                }
-                paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, inner);
-            }
-            for (clock_path, clock_color) in [
-                (&geometry.launch_clock_path, LAUNCH_CLOCK_COLOR),
-                (&geometry.capture_clock_path, CAPTURE_CLOCK_COLOR),
-            ] {
-                for shape_id in &clock_path.wire_shape_ids {
-                    let Some(shape) = db.find_shape(*shape_id) else {
-                        continue;
-                    };
-                    if !shape.bbox.intersects(viewport) {
-                        continue;
-                    }
-                    let shape_geometry = db.shape_geometry(shape);
+                for shape_geometry in self.drawable_shapes(geometry, *shape_id, viewport) {
                     let outer = egui::Stroke::new(
-                        2.6_f32,
-                        egui::Color32::from_rgba_unmultiplied(8, 12, 18, 220),
+                        2.2_f32,
+                        egui::Color32::from_rgba_unmultiplied(8, 12, 18, 210),
                     );
-                    let inner = egui::Stroke::new(1.5_f32, clock_color);
+                    let inner = egui::Stroke::new(1.25_f32, color);
                     if paint_shape_overlay(
                         painter,
                         shape_geometry.clone(),
@@ -777,6 +828,40 @@ impl TimingPanelState {
                         drawn += 1;
                     }
                     paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, inner);
+                }
+            }
+            for (clock_path, clock_color) in [
+                (&geometry.launch_clock_path, LAUNCH_CLOCK_COLOR),
+                (&geometry.capture_clock_path, CAPTURE_CLOCK_COLOR),
+            ] {
+                for shape_id in &clock_path.wire_shape_ids {
+                    for shape_geometry in self.drawable_shapes(geometry, *shape_id, viewport) {
+                        let outer = egui::Stroke::new(
+                            2.6_f32,
+                            egui::Color32::from_rgba_unmultiplied(8, 12, 18, 220),
+                        );
+                        let inner = egui::Stroke::new(1.5_f32, clock_color);
+                        if paint_shape_overlay(
+                            painter,
+                            shape_geometry.clone(),
+                            world,
+                            canvas,
+                            zoom,
+                            pan,
+                            outer,
+                        ) {
+                            drawn += 1;
+                        }
+                        paint_shape_overlay(
+                            painter,
+                            shape_geometry,
+                            world,
+                            canvas,
+                            zoom,
+                            pan,
+                            inner,
+                        );
+                    }
                 }
             }
         }
@@ -831,32 +916,27 @@ impl TimingPanelState {
                     .and_then(|route_index| geometry.stages.get(route_index))
             {
                 for shape_id in &route_geometry.wire_shape_ids {
-                    let Some(shape) = db.find_shape(*shape_id) else {
-                        continue;
-                    };
-                    if !shape.bbox.intersects(viewport) {
-                        continue;
-                    }
-                    let shape_geometry = db.shape_geometry(shape);
-                    paint_shape_overlay(
-                        painter,
-                        shape_geometry.clone(),
-                        world,
-                        canvas,
-                        zoom,
-                        pan,
-                        egui::Stroke::new(5.0_f32, egui::Color32::from_black_alpha(230)),
-                    );
-                    if paint_shape_overlay(
-                        painter,
-                        shape_geometry,
-                        world,
-                        canvas,
-                        zoom,
-                        pan,
-                        egui::Stroke::new(2.6_f32, HIGHLIGHTED_ROUTE_COLOR),
-                    ) {
-                        drawn += 1;
+                    for shape_geometry in self.drawable_shapes(geometry, *shape_id, viewport) {
+                        paint_shape_overlay(
+                            painter,
+                            shape_geometry.clone(),
+                            world,
+                            canvas,
+                            zoom,
+                            pan,
+                            egui::Stroke::new(5.0_f32, egui::Color32::from_black_alpha(230)),
+                        );
+                        if paint_shape_overlay(
+                            painter,
+                            shape_geometry,
+                            world,
+                            canvas,
+                            zoom,
+                            pan,
+                            egui::Stroke::new(2.6_f32, HIGHLIGHTED_ROUTE_COLOR),
+                        ) {
+                            drawn += 1;
+                        }
                     }
                 }
             }
@@ -972,7 +1052,32 @@ impl TimingPanelState {
         drawn
     }
 
-    fn ensure_selection(&mut self, db: &ChipViewDb) {
+    fn drawable_shapes(
+        &self,
+        geometry: &TimingPathGeometry,
+        id: ShapeId,
+        viewport: Rect32,
+    ) -> Vec<ShapeGeometry> {
+        match &self.source {
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            TimingSource::Legacy(db) => db
+                .find_shape(id)
+                .filter(|shape| shape.bbox.intersects(viewport))
+                .map(|shape| db.shape_geometry(shape))
+                .into_iter()
+                .collect(),
+            TimingSource::Native { .. } => geometry
+                .native_shapes
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .filter(|(bounds, _)| bounds.intersects(viewport))
+                .map(|(_, shape)| shape.clone())
+                .collect(),
+        }
+    }
+
+    fn ensure_selection(&mut self) {
         let visible = self.visible_path_indices();
         if self
             .selected_path
@@ -984,15 +1089,15 @@ impl TimingPanelState {
         self.selected_stage = None;
         self.geometry = None;
         if let Some(path_index) = visible.first().copied() {
-            self.select_path(path_index, db);
+            self.select_path(path_index);
         }
     }
 
-    fn select_path(&mut self, path_index: usize, db: &ChipViewDb) -> Option<Rect32> {
+    fn select_path(&mut self, path_index: usize) -> Option<Rect32> {
         let path = self.analysis.paths.get(path_index)?;
         self.selected_path = Some(path_index);
         self.selected_stage = None;
-        self.geometry = Some(resolve_timing_path_geometry(db, path));
+        self.geometry = Some(resolve_timing_path_geometry(&self.source, path));
         self.selected_bbox()
     }
 
@@ -1013,21 +1118,44 @@ fn timing_may_take_focus(tab: super::AnalysisTab, user_selected: bool) -> bool {
 
 impl LoadedViewer {
     pub(super) fn refresh_timing(&mut self) {
-        if let Some(timing) = &self.timing {
-            let directory = timing.analysis.feature_dir.clone();
-            self.timing = None;
-            self.attach_timing_feature_dir(Some(directory));
-        }
+        self.timing = None;
+        self.timing_loading = None;
+        self.attach_timing_feature_dir(
+            self.timing_feature_dir.clone(),
+            self.timing_feature_manifest.clone(),
+        );
     }
 
-    pub(super) fn attach_timing_feature_dir(&mut self, feature_dir: Option<PathBuf>) {
+    pub(super) fn attach_timing_feature_dir(
+        &mut self,
+        feature_dir: Option<PathBuf>,
+        manifest: Option<PathBuf>,
+    ) {
         let Some(feature_dir) = feature_dir else {
             return;
         };
+        self.timing_feature_dir = Some(feature_dir.clone());
+        self.timing_feature_manifest = manifest.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
-        let db = std::sync::Arc::clone(&self.db);
+        let source = match &self.native_canvas {
+            Some(canvas) => TimingSource::Native {
+                session: canvas.session().clone(),
+                report_source: canvas.source().authority_path().clone(),
+                feature_source: self.timing_feature_manifest.clone(),
+                authority: canvas.source().binary_authority_path().cloned(),
+            },
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            None => {
+                let Some(db) = self.comparison_db().cloned() else {
+                    return;
+                };
+                TimingSource::Legacy(db)
+            }
+            #[cfg(not(any(test, feature = "legacy-comparison")))]
+            None => return,
+        };
         std::thread::spawn(move || {
-            let _ = sender.send(TimingPanelState::load(&feature_dir, &db));
+            let _ = sender.send(TimingPanelState::load(&feature_dir, source));
         });
         self.timing_loading = Some(receiver);
     }
@@ -1060,16 +1188,14 @@ impl LoadedViewer {
     }
 
     pub(super) fn timing_sidebar(&mut self, ui: &mut egui::Ui) {
-        let action = self
-            .timing
-            .as_mut()
-            .and_then(|timing| timing.sidebar(ui, &self.db));
+        let action = self.timing.as_mut().and_then(|timing| timing.sidebar(ui));
         if let Some(bbox) = action {
             self.pending_focus = Some(PendingFocus {
                 bbox: contextual_map_focus_bbox(bbox),
                 select_shape_id: None,
                 transition: FocusTransition::Animated,
             });
+            ui.ctx().request_repaint();
         }
     }
 
@@ -1091,7 +1217,333 @@ impl LoadedViewer {
     }
 }
 
-fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPathGeometry {
+#[derive(Default)]
+struct NativeTimingPin {
+    geometry: EndpointPinGeometry,
+    net: Option<String>,
+    ports: Vec<TimingRouteNode>,
+}
+
+fn native_timing_pin(result: TimingEndpoint) -> NativeTimingPin {
+    let pin_bbox = result
+        .shapes
+        .iter()
+        .map(|shape| rect32(&shape.bounds))
+        .reduce(|mut bounds, next| {
+            bounds.include(next);
+            bounds
+        });
+    NativeTimingPin {
+        geometry: EndpointPinGeometry {
+            pin_bbox,
+            instance_bbox: result
+                .has_instance_bounds
+                .then(|| rect32(&result.instance_bounds)),
+        },
+        net: (!result.net.is_empty()).then_some(result.net),
+        ports: result
+            .shapes
+            .iter()
+            .map(|shape| timing_port(rect32(&shape.bounds), shape.layer))
+            .collect(),
+    }
+}
+
+struct TimingGeometryQuery<'a> {
+    source: &'a TimingSource,
+    endpoints: BTreeMap<(String, String), NativeTimingPin>,
+    nodes: BTreeMap<ShapeId, Vec<TimingRouteShape>>,
+    nets: BTreeMap<String, Vec<ShapeId>>,
+    route_graphs: BTreeMap<
+        String,
+        (
+            Vec<TimingRouteShape>,
+            chip_view_backend::timing_route::TimingRouteGraph,
+        ),
+    >,
+    truncated_nets: BTreeSet<String>,
+    truncated: bool,
+}
+
+impl<'a> TimingGeometryQuery<'a> {
+    fn new(source: &'a TimingSource) -> Self {
+        Self {
+            source,
+            endpoints: BTreeMap::new(),
+            nodes: BTreeMap::new(),
+            nets: BTreeMap::new(),
+            route_graphs: BTreeMap::new(),
+            truncated_nets: BTreeSet::new(),
+            truncated: false,
+        }
+    }
+
+    fn populate_native_endpoints(&mut self, requests: &[(&str, &str)]) {
+        let Some(session) = self.source.native_session() else {
+            unreachable!()
+        };
+        let mut missing = BTreeSet::new();
+        for (instance, pin) in requests {
+            let key = (instance.trim().to_owned(), pin.trim().to_owned());
+            if !self.endpoints.contains_key(&key) {
+                missing.insert(key);
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+
+        let keys = missing.into_iter().collect::<Vec<_>>();
+        let batch = keys
+            .iter()
+            .map(|(instance, pin)| TimingEndpointRequest {
+                instance: instance.clone(),
+                pin: pin.clone(),
+            })
+            .collect::<Vec<_>>();
+        let results = session.timing_endpoints(&batch).unwrap_or_default();
+        for (key, result) in keys.into_iter().zip(results) {
+            self.endpoints.insert(key, native_timing_pin(result));
+        }
+    }
+
+    fn native_endpoint(&mut self, instance: &str, pin: &str) -> &NativeTimingPin {
+        self.populate_native_endpoints(&[(instance, pin)]);
+        self.endpoints
+            .get(&(instance.trim().to_owned(), pin.trim().to_owned()))
+            .expect("native timing endpoint request is cached")
+    }
+
+    fn resolve_endpoint_pins(&mut self, requests: &[(&str, &str)]) -> Vec<EndpointPinGeometry> {
+        match self.source {
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            TimingSource::Legacy(db) => db.resolve_endpoint_pins(requests),
+            TimingSource::Native { .. } => {
+                self.populate_native_endpoints(requests);
+                requests
+                    .iter()
+                    .map(|(instance, pin)| {
+                        self.endpoints
+                            .get(&(instance.trim().to_owned(), pin.trim().to_owned()))
+                            .map_or_else(EndpointPinGeometry::default, |value| value.geometry)
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    fn instance_connectivity(&self, instance: &str) -> Vec<(String, String)> {
+        match self.source {
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            TimingSource::Legacy(db) => db
+                .connectivity_for_instance(instance)
+                .into_iter()
+                .map(|e| (e.pin_name.clone(), e.net_name.clone()))
+                .collect(),
+            TimingSource::Native { session, .. } => session
+                .timing_instance_connectivity(instance)
+                .map(|result| {
+                    result
+                        .endpoints
+                        .into_iter()
+                        .map(|e| (e.pin_name, e.net_name))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+
+    fn net_name(&mut self, stage: &TimingStage) -> Option<String> {
+        let pin = stage.local_pin_name();
+        match self.source {
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            TimingSource::Legacy(db) => {
+                let endpoints = if stage.instance.trim().is_empty() {
+                    db.connectivity_for_pin(pin)
+                } else {
+                    db.connectivity_for_instance(&stage.instance)
+                };
+                endpoints
+                    .into_iter()
+                    .find(|e| timing_pin_matches(pin, &e.pin_name))
+                    .map(|e| e.net_name.clone())
+                    .filter(|name| !name.trim().is_empty())
+            }
+            TimingSource::Native { .. } => self.native_endpoint(&stage.instance, pin).net.clone(),
+        }
+    }
+
+    fn net_shapes(&mut self, net: &str) -> Vec<ShapeId> {
+        if let Some(ids) = self.nets.get(net) {
+            return ids.clone();
+        }
+        let ids = match self.source {
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            TimingSource::Legacy(db) => db
+                .query_owner_name_for_owner_types(net, &TIMING_NET_OWNER_TYPES)
+                .into_iter()
+                .take(MAX_ROUTED_TIMING_SHAPES_PER_NET)
+                .collect(),
+            TimingSource::Native { session, .. } => {
+                let mut seen = BTreeSet::new();
+                let mut ids = Vec::new();
+                if let Ok(geometry) =
+                    session.timing_net_geometry(net, MAX_ROUTED_TIMING_SHAPES_PER_NET)
+                {
+                    if geometry.truncated {
+                        self.truncated = true;
+                        self.truncated_nets.insert(net.to_owned());
+                    }
+                    for shape in geometry.shapes {
+                        let id = shape.entity_id;
+                        if seen.insert(id) {
+                            ids.push(id);
+                        }
+                        self.nodes.entry(id).or_default().push(TimingRouteShape {
+                            shape_id: id,
+                            layer_id: shape.layer,
+                            bbox: rect32(&shape.bounds),
+                            is_via: shape.via_id != u64::MAX,
+                            via_id: (shape.via_id != u64::MAX).then_some(shape.via_id),
+                        });
+                    }
+                }
+                ids
+            }
+        };
+        self.nets.insert(net.to_owned(), ids.clone());
+        ids
+    }
+
+    fn shape_bounds(&self, id: ShapeId) -> Option<Rect32> {
+        match self.source {
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            TimingSource::Legacy(db) => db.find_shape(id).map(|shape| shape.bbox),
+            TimingSource::Native { .. } => self
+                .nodes
+                .get(&id)?
+                .iter()
+                .map(|node| node.bbox)
+                .reduce(|mut a, b| {
+                    a.include(b);
+                    a
+                }),
+        }
+    }
+
+    fn route_nodes(&self, ids: &[ShapeId]) -> Vec<TimingRouteShape> {
+        match self.source {
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            TimingSource::Legacy(db) => ids
+                .iter()
+                .filter_map(|&id| {
+                    let shape = db.find_shape(id)?;
+                    let owner = db.owner_for_shape(shape)?;
+                    Some(TimingRouteShape {
+                        shape_id: id,
+                        layer_id: u64::from(shape.layer_id),
+                        bbox: shape.bbox,
+                        is_via: OwnerType::from_raw(owner.owner_type) == Some(OwnerType::Via),
+                        via_id: None,
+                    })
+                })
+                .collect(),
+            TimingSource::Native { .. } => ids
+                .iter()
+                .filter_map(|id| self.nodes.get(id))
+                .flatten()
+                .copied()
+                .collect(),
+        }
+    }
+
+    fn render_shapes(
+        &self,
+        geometry: &TimingPathGeometry,
+    ) -> BTreeMap<ShapeId, Vec<(Rect32, ShapeGeometry)>> {
+        let Some(session) = self.source.native_session() else {
+            return BTreeMap::new();
+        };
+        let ids = geometry
+            .wire_shape_ids
+            .iter()
+            .chain(&geometry.launch_clock_path.wire_shape_ids)
+            .chain(&geometry.capture_clock_path.wire_shape_ids)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if ids.is_empty() {
+            return BTreeMap::new();
+        }
+        let Ok(batch) = session.render_entities(&ids.into_iter().collect::<Vec<_>>()) else {
+            return BTreeMap::new();
+        };
+        let mut result = BTreeMap::<ShapeId, Vec<_>>::new();
+        for primitive in batch.primitives {
+            let first = primitive.first_vertex as usize;
+            let count = primitive.vertex_count as usize;
+            let Some(vertices) = batch.vertices.get(first..first + count) else {
+                continue;
+            };
+            let Some(first) = vertices.first() else {
+                continue;
+            };
+            let mut rect = Rect32 {
+                lx: first.x,
+                ly: first.y,
+                hx: first.x,
+                hy: first.y,
+            };
+            for vertex in vertices {
+                rect.lx = rect.lx.min(vertex.x);
+                rect.ly = rect.ly.min(vertex.y);
+                rect.hx = rect.hx.max(vertex.x);
+                rect.hy = rect.hy.max(vertex.y);
+            }
+            let shape = match (primitive.kind, vertices) {
+                (1, [a, b]) => ShapeGeometry::Line(LinePayload {
+                    begin: Point32 { x: a.x, y: a.y },
+                    end: Point32 { x: b.x, y: b.y },
+                    width: primitive.width,
+                    flags: primitive.flags,
+                }),
+                (2, _) => ShapeGeometry::Rect(rect),
+                (3, points) => ShapeGeometry::Polygon {
+                    bbox: rect,
+                    vertices: points
+                        .iter()
+                        .map(|point| Point32 {
+                            x: point.x,
+                            y: point.y,
+                        })
+                        .collect(),
+                },
+                _ => continue,
+            };
+            let bounds = if primitive.kind == 1 {
+                self.shape_bounds(primitive.entity_id).unwrap_or(rect)
+            } else {
+                rect
+            };
+            result
+                .entry(primitive.entity_id)
+                .or_default()
+                .push((bounds, shape));
+        }
+        result
+    }
+}
+
+fn rect32(bounds: &QueryRect) -> Rect32 {
+    Rect32 {
+        lx: bounds.ll_x,
+        ly: bounds.ll_y,
+        hx: bounds.ur_x,
+        hy: bounds.ur_y,
+    }
+}
+
+fn resolve_timing_path_geometry(source: &TimingSource, path: &TimingPath) -> TimingPathGeometry {
+    let mut db = TimingGeometryQuery::new(source);
     let requests = path
         .stages
         .iter()
@@ -1109,20 +1561,16 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
     for (stage_index, stage) in path.stages.iter().enumerate() {
         let endpoint = endpoints.get(stage_index).copied().unwrap_or_default();
         let mut anchor_bbox = endpoint.pin_bbox.or(endpoint.instance_bbox);
-        let net_name = timing_stage_net_name(db, stage);
+        let net_name = db.net_name(stage);
         if let Some(net_name) = &net_name {
             net_names.insert(net_name.clone());
-            let shape_ids = net_shapes.entry(net_name.clone()).or_insert_with(|| {
-                db.query_owner_name_for_owner_types(net_name, &TIMING_NET_OWNER_TYPES)
-                    .into_iter()
-                    .take(MAX_ROUTED_TIMING_SHAPES_PER_NET)
-                    .collect()
-            });
+            let shape_ids = net_shapes
+                .entry(net_name.clone())
+                .or_insert_with(|| db.net_shapes(net_name));
             if anchor_bbox.is_none() {
                 anchor_bbox = shape_ids
                     .first()
-                    .and_then(|shape_id| db.find_shape(*shape_id))
-                    .map(|shape| shape.bbox);
+                    .and_then(|shape_id| db.shape_bounds(*shape_id));
             }
         }
         if net_name.is_none() && timing_stage_has_routed_incoming_connection(stage) {
@@ -1153,9 +1601,15 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
         };
         let source_bbox = geometry.stages[stage_index - 1].anchor_bbox;
         let sink_bbox = geometry.stages[stage_index].anchor_bbox;
-        let trimmed = source_bbox
-            .zip(sink_bbox)
-            .and_then(|(source, sink)| trim_net_route_shapes(db, candidates, source, sink));
+        let trimmed = source_bbox.zip(sink_bbox).and_then(|(source, sink)| {
+            trim_net_route_shapes(
+                &mut db,
+                net_name,
+                candidates,
+                (&path.stages[stage_index - 1], source),
+                (stage, sink),
+            )
+        });
         let stage_shape_ids = match trimmed {
             Some(shape_ids) => shape_ids,
             None => {
@@ -1175,9 +1629,9 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            if let Some(shape) = db.find_shape(shape_id) {
-                expand_bbox(&mut geometry.bbox, shape.bbox);
-                expand_bbox(&mut stage_wire_bbox, shape.bbox);
+            if let Some(bounds) = db.shape_bounds(shape_id) {
+                expand_bbox(&mut geometry.bbox, bounds);
+                expand_bbox(&mut stage_wire_bbox, bounds);
             }
         }
         geometry.stages[stage_index].wire_shape_ids = stage_wire_shape_ids;
@@ -1185,7 +1639,7 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
     }
 
     let (launch_clock, launch_clock_path) = resolve_timing_clock_geometry(
-        db,
+        &mut db,
         &path.start_point,
         &path.launch_clock,
         geometry.stages.first().and_then(|stage| stage.anchor_bbox),
@@ -1195,7 +1649,7 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
         path.launch_clock_virtual,
     );
     let (capture_clock, capture_clock_path) = resolve_timing_clock_geometry(
-        db,
+        &mut db,
         &path.end_point,
         &path.capture_clock,
         geometry.stages.last().and_then(|stage| stage.anchor_bbox),
@@ -1222,11 +1676,13 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
         }
     }
     geometry.net_count = net_names.len();
+    geometry.truncated_routed_shapes |= db.truncated;
+    geometry.native_shapes = db.render_shapes(&geometry);
     geometry
 }
 
 fn resolve_timing_clock_geometry(
-    db: &ChipViewDb,
+    db: &mut TimingGeometryQuery,
     path_point: &str,
     clock_name: &str,
     fallback_bbox: Option<Rect32>,
@@ -1291,7 +1747,7 @@ fn virtual_timing_clock_geometry(
 }
 
 fn resolve_timing_clock_path_geometry(
-    db: &ChipViewDb,
+    db: &mut TimingGeometryQuery,
     stages: &[TimingStage],
 ) -> TimingClockPathGeometry {
     let requests = stages
@@ -1308,19 +1764,15 @@ fn resolve_timing_clock_path_geometry(
     for (stage_index, stage) in stages.iter().enumerate() {
         let endpoint = endpoints.get(stage_index).copied().unwrap_or_default();
         let mut anchor_bbox = endpoint.pin_bbox.or(endpoint.instance_bbox);
-        let net_name = timing_stage_net_name(db, stage);
+        let net_name = db.net_name(stage);
         if let Some(net_name) = &net_name {
-            let shape_ids = net_shapes.entry(net_name.clone()).or_insert_with(|| {
-                db.query_owner_name_for_owner_types(net_name, &TIMING_NET_OWNER_TYPES)
-                    .into_iter()
-                    .take(MAX_ROUTED_TIMING_SHAPES_PER_NET)
-                    .collect()
-            });
+            let shape_ids = net_shapes
+                .entry(net_name.clone())
+                .or_insert_with(|| db.net_shapes(net_name));
             if anchor_bbox.is_none() {
                 anchor_bbox = shape_ids
                     .first()
-                    .and_then(|shape_id| db.find_shape(*shape_id))
-                    .map(|shape| shape.bbox);
+                    .and_then(|shape_id| db.shape_bounds(*shape_id));
             }
         } else if stage_index > 0 {
             geometry.missing_net_count += 1;
@@ -1348,9 +1800,15 @@ fn resolve_timing_clock_path_geometry(
         };
         let source_bbox = geometry.stages[stage_index - 1].anchor_bbox;
         let sink_bbox = geometry.stages[stage_index].anchor_bbox;
-        let trimmed = source_bbox
-            .zip(sink_bbox)
-            .and_then(|(source, sink)| trim_net_route_shapes(db, candidates, source, sink));
+        let trimmed = source_bbox.zip(sink_bbox).and_then(|(source, sink)| {
+            trim_net_route_shapes(
+                db,
+                current_net,
+                candidates,
+                (&stages[stage_index - 1], source),
+                (&stages[stage_index], sink),
+            )
+        });
         let stage_shape_ids = match trimmed {
             Some(shape_ids) => shape_ids,
             None => {
@@ -1368,9 +1826,9 @@ fn resolve_timing_clock_path_geometry(
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            if let Some(shape) = db.find_shape(shape_id) {
-                expand_bbox(&mut geometry.bbox, shape.bbox);
-                expand_bbox(&mut stage_wire_bbox, shape.bbox);
+            if let Some(bounds) = db.shape_bounds(shape_id) {
+                expand_bbox(&mut geometry.bbox, bounds);
+                expand_bbox(&mut stage_wire_bbox, bounds);
             }
         }
         geometry.stages[stage_index].wire_shape_ids = stage_wire_shape_ids;
@@ -1379,9 +1837,10 @@ fn resolve_timing_clock_path_geometry(
     geometry
 }
 
-fn resolve_timing_pin_bbox(db: &ChipViewDb, pin_name: &str) -> Option<Rect32> {
+fn resolve_timing_pin_bbox(db: &mut TimingGeometryQuery, pin_name: &str) -> Option<Rect32> {
     let (instance_name, local_pin) = pin_name
         .rsplit_once(':')
+        .or_else(|| pin_name.rsplit_once('/'))
         .map_or(("", pin_name), |(instance, pin)| (instance, pin));
     db.resolve_endpoint_pins(&[(instance_name, local_pin)])
         .first()
@@ -1389,7 +1848,7 @@ fn resolve_timing_pin_bbox(db: &ChipViewDb, pin_name: &str) -> Option<Rect32> {
 }
 
 fn resolve_legacy_timing_clock_endpoint(
-    db: &ChipViewDb,
+    db: &mut TimingGeometryQuery,
     path_point: &str,
     clock_name: &str,
     fallback_bbox: Option<Rect32>,
@@ -1405,16 +1864,11 @@ fn resolve_legacy_timing_clock_endpoint(
     }
 
     let best_clock_pin = db
-        .connectivity_for_instance(instance_name)
+        .instance_connectivity(instance_name)
         .into_iter()
-        .filter_map(|endpoint| {
-            let score = timing_clock_pin_score(
-                &endpoint.pin_name,
-                &endpoint.net_name,
-                clock_name,
-                data_pin_name,
-            );
-            (score > 0).then_some((score, endpoint.pin_name.clone()))
+        .filter_map(|(pin, net)| {
+            let score = timing_clock_pin_score(&pin, &net, clock_name, data_pin_name);
+            (score > 0).then_some((score, pin))
         })
         .max_by(|left, right| left.0.cmp(&right.0).then_with(|| right.1.cmp(&left.1)));
 
@@ -1475,88 +1929,71 @@ fn timing_clock_pin_score(
 }
 
 fn trim_net_route_shapes(
-    db: &ChipViewDb,
+    db: &mut TimingGeometryQuery,
+    net: &str,
     shape_ids: &[ShapeId],
-    source_bbox: Rect32,
-    sink_bbox: Rect32,
+    source: (&TimingStage, Rect32),
+    sink: (&TimingStage, Rect32),
 ) -> Option<Vec<ShapeId>> {
-    let nodes = shape_ids
-        .iter()
-        .filter_map(|shape_id| {
-            let shape = db.find_shape(*shape_id)?;
-            let owner = db.owner_for_shape(shape)?;
-            let is_via = OwnerType::from_raw(owner.owner_type) == Some(OwnerType::Via);
-            Some(TimingRouteShape {
-                shape_id: *shape_id,
-                layer_id: shape.layer_id,
-                bbox: shape.bbox,
-                is_via,
-            })
-        })
-        .collect::<Vec<_>>();
-    if nodes.len() < 2 {
+    if db.truncated_nets.contains(net) {
         return None;
     }
-    let starts = timing_route_seed_indices(&nodes, source_bbox);
-    let sinks = timing_route_seed_indices(&nodes, sink_bbox);
-    if starts.is_empty() || sinks.is_empty() {
-        return None;
+    if !db.route_graphs.contains_key(net) {
+        let nodes = db.route_nodes(shape_ids);
+        if nodes.is_empty() {
+            return None;
+        }
+        let graph = make_timing_route_graph(&nodes);
+        db.route_graphs.insert(net.to_owned(), (nodes, graph));
     }
-    shortest_timing_route_shape_ids(&nodes, &starts, &sinks)
+    let mut source_fallback = vec![timing_port(source.1, u64::MAX)];
+    let mut sink_fallback = vec![timing_port(sink.1, u64::MAX)];
+    if db.source.native_session().is_some() {
+        for ((stage, _), ports) in [(source, &mut source_fallback), (sink, &mut sink_fallback)] {
+            let endpoint = db.native_endpoint(&stage.instance, stage.local_pin_name());
+            if endpoint.net.as_deref().is_some_and(|actual| actual != net) {
+                return None;
+            }
+            if !endpoint.ports.is_empty() {
+                ports.clear();
+                ports.extend(endpoint.ports.iter().map(|p| TimingRouteNode {
+                    bounds: p.bounds,
+                    layer: p.layer,
+                    via_id: p.via_id,
+                    legacy_via: p.legacy_via,
+                }));
+            }
+        }
+    }
+    let (nodes, graph) = db.route_graphs.get(net)?;
+    let branch = graph.chain_for_ports(&source_fallback, &sink_fallback);
+    (!branch.is_empty()).then(|| branch.into_iter().map(|i| nodes[i].shape_id).collect())
 }
 
-fn timing_route_seed_indices(nodes: &[TimingRouteShape], anchor: Rect32) -> Vec<usize> {
-    let anchor = Rect32 {
-        lx: anchor.lx.saturating_sub(TIMING_ANCHOR_TOLERANCE_DBU),
-        ly: anchor.ly.saturating_sub(TIMING_ANCHOR_TOLERANCE_DBU),
-        hx: anchor.hx.saturating_add(TIMING_ANCHOR_TOLERANCE_DBU),
-        hy: anchor.hy.saturating_add(TIMING_ANCHOR_TOLERANCE_DBU),
-    };
-    nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(index, node)| node.bbox.intersects(anchor).then_some(index))
-        .collect()
-}
-
-fn shortest_timing_route_shape_ids(
+fn make_timing_route_graph(
     nodes: &[TimingRouteShape],
-    starts: &[usize],
-    sinks: &[usize],
-) -> Option<Vec<ShapeId>> {
-    let sinks = sinks.iter().copied().collect::<BTreeSet<_>>();
-    crate::timing_route::connected_chain(
-        nodes.len(),
-        starts.iter().copied(),
-        |i| sinks.contains(&i),
-        |i| {
-            nodes.iter().enumerate().filter_map(move |(j, other)| {
-                (i != j && timing_route_shapes_connect(&nodes[i], other)).then_some(j)
+) -> chip_view_backend::timing_route::TimingRouteGraph {
+    use chip_view_backend::timing_route::{make_timing_route_graph, TimingRouteNode};
+    make_timing_route_graph(
+        nodes
+            .iter()
+            .map(|node| TimingRouteNode {
+                bounds: [node.bbox.lx, node.bbox.ly, node.bbox.hx, node.bbox.hy],
+                layer: node.layer_id,
+                via_id: node.via_id.unwrap_or(u64::MAX),
+                legacy_via: node.is_via && node.via_id.is_none(),
             })
-        },
+            .collect(),
     )
-    .map(|indices| indices.into_iter().map(|i| nodes[i].shape_id).collect())
 }
 
-fn timing_route_shapes_connect(left: &TimingRouteShape, right: &TimingRouteShape) -> bool {
-    if !left.bbox.intersects(right.bbox) {
-        return false;
+fn timing_port(bounds: Rect32, layer: u64) -> TimingRouteNode {
+    TimingRouteNode {
+        bounds: [bounds.lx, bounds.ly, bounds.hx, bounds.hy],
+        layer,
+        via_id: u64::MAX,
+        legacy_via: false,
     }
-    left.is_via || right.is_via || left.layer_id == right.layer_id
-}
-
-fn timing_stage_net_name(db: &ChipViewDb, stage: &TimingStage) -> Option<String> {
-    let local_pin = stage.local_pin_name();
-    let endpoints = if stage.instance.trim().is_empty() {
-        db.connectivity_for_pin(local_pin)
-    } else {
-        db.connectivity_for_instance(&stage.instance)
-    };
-    endpoints
-        .into_iter()
-        .find(|endpoint| timing_pin_matches(local_pin, &endpoint.pin_name))
-        .map(|endpoint| endpoint.net_name.clone())
-        .filter(|net_name| !net_name.trim().is_empty())
 }
 
 fn timing_stage_has_routed_incoming_connection(stage: &TimingStage) -> bool {
@@ -1609,6 +2046,7 @@ fn timing_stage_focus_bbox(
     Some(bbox)
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 fn timing_pin_matches(requested: &str, endpoint: &str) -> bool {
     let requested = requested.trim();
     let endpoint = endpoint.trim();
@@ -1797,7 +2235,7 @@ fn timing_clock_labels(
         timing_clock_endpoint_label(ui, color, &format!("{role} source"), label);
     }
     if let Some(label) = &endpoint.pin_label {
-        timing_clock_endpoint_label(ui, color, &format!("{role} endpoint"), label);
+        timing_clock_endpoint_label(ui, color, role, label);
     }
 }
 
@@ -1994,16 +2432,21 @@ mod tests {
 
     #[test]
     fn timing_panel_falls_back_to_the_tightest_path_when_native_display_is_invalid() {
-        use crate::app::tests::{temp_snapshot_dir, write_empty_snapshot};
-
-        let directory = temp_snapshot_dir("clean_timing_panel");
-        write_empty_snapshot(&directory, false);
-        let manifest_path = directory.join("geometry.manifest");
-        let mut manifest = std::fs::read_to_string(&manifest_path).unwrap();
-        manifest.push_str("\ndisplay.broken=broken.gdisplay\n");
-        std::fs::write(&manifest_path, manifest).unwrap();
+        let directory = crate::app::tests::temp_snapshot_dir("clean_timing_panel");
+        let archive = directory.join("design.edb");
+        std::fs::write(
+            &archive,
+            include_bytes!("../../../tests/fixtures/analysis/empty.edb"),
+        )
+        .unwrap();
+        let session =
+            Arc::new(BackendSession::open_replay_snapshot(archive.to_str().unwrap()).unwrap());
+        std::fs::write(
+            directory.join(chipgeom_reader::DISPLAY_MANIFEST),
+            "dbu_per_micron=1000\ndisplay.0000=broken.gdisplay\n",
+        )
+        .unwrap();
         std::fs::write(directory.join("broken.gdisplay"), b"broken").unwrap();
-        let db = ChipViewDb::open(directory.join("geometry.manifest")).unwrap();
         let path = |id: &str, slack| {
             serde_json::json!({
                 "path_id": id,
@@ -2029,8 +2472,16 @@ mod tests {
         )
         .unwrap();
 
-        let state = TimingPanelState::load(&directory, &db);
-        assert!(crate::geometry_maps::assets(&manifest_path).is_err());
+        assert!(crate::geometry_maps::assets_with_authority(&archive, Some(&archive)).is_err());
+        let state = TimingPanelState::load(
+            &directory,
+            TimingSource::Native {
+                session,
+                report_source: archive.clone(),
+                feature_source: None,
+                authority: Some(archive),
+            },
+        );
         assert!(state.has_paths());
         assert!(state.analysis.load_error.is_none());
         assert_eq!(state.analysis.corners.len(), 1);
@@ -2041,7 +2492,7 @@ mod tests {
             state.analysis.paths[state.selected_path.unwrap()].path_id,
             "tight"
         );
-        drop(db);
+        drop(state);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -2109,7 +2560,7 @@ mod tests {
 
     fn route_shape(
         shape_id: u64,
-        layer_id: u16,
+        layer_id: u64,
         lx: i32,
         ly: i32,
         hx: i32,
@@ -2120,7 +2571,94 @@ mod tests {
             layer_id,
             bbox: Rect32 { lx, ly, hx, hy },
             is_via: false,
+            via_id: None,
         }
+    }
+
+    fn shortest_timing_route_shape_ids(
+        nodes: &[TimingRouteShape],
+        starts: &[usize],
+        sinks: &[usize],
+    ) -> Option<Vec<ShapeId>> {
+        let chain = make_timing_route_graph(nodes).chain(starts, sinks);
+        (!chain.is_empty()).then(|| chain.into_iter().map(|i| nodes[i].shape_id).collect())
+    }
+
+    #[test]
+    fn native_timing_route_seeds_only_on_endpoint_port_layers() {
+        let dir = crate::app::tests::temp_snapshot_dir("timing-port-layer");
+        let def = dir.join("route.def");
+        std::fs::write(
+            &def,
+            r#"
+VERSION 5.8 ;
+DESIGN timing_ports ;
+UNITS DISTANCE MICRONS 1000 ;
+DIEAREA ( 0 0 ) ( 10000 10000 ) ;
+PINS 2 ;
+- IN + NET n + DIRECTION INPUT + USE SIGNAL
+  + LAYER M1 ( -50 -50 ) ( 50 50 ) + PLACED ( 1000 1000 ) N ;
+- OUT + NET n + DIRECTION OUTPUT + USE SIGNAL
+  + LAYER M1 ( -50 -50 ) ( 50 50 ) + PLACED ( 5000 1000 ) N ;
+END PINS
+NETS 1 ;
+- n ( PIN IN ) ( PIN OUT ) + USE SIGNAL
+  + ROUTED M2 ( 1000 1000 ) ( 5000 1000 )
+  NEW M1 ( 1000 1000 ) ( 1000 2500 ) ( 5000 2500 ) ( 5000 1000 ) ;
+END NETS
+END DESIGN
+"#,
+        )
+        .unwrap();
+        let lef = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/chip-view-backend/tests/fixtures/placed_pin.lef");
+        let session = Arc::new(
+            BackendSession::open_lef_def(
+                &[lef.to_str().unwrap().to_owned()],
+                def.to_str().unwrap(),
+            )
+            .unwrap(),
+        );
+        let m1 = session
+            .layer_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|l| l.name == "M1")
+            .unwrap()
+            .id;
+        let source = TimingSource::Native {
+            session,
+            report_source: def,
+            feature_source: None,
+            authority: None,
+        };
+        let mut query = TimingGeometryQuery::new(&source);
+        let endpoints = query.resolve_endpoint_pins(&[("", "IN"), ("", "OUT")]);
+        let ids = query.net_shapes("n");
+        let mut input = timing_stage("point");
+        input.pin = "IN".into();
+        input.instance.clear();
+        let mut output = input.clone();
+        output.pin = "OUT".into();
+        output.kind = "net_arc".into();
+        let trimmed = trim_net_route_shapes(
+            &mut query,
+            "n",
+            &ids,
+            (&input, endpoints[0].pin_bbox.unwrap()),
+            (&output, endpoints[1].pin_bbox.unwrap()),
+        )
+        .unwrap();
+        assert_eq!(
+            trimmed.len(),
+            3,
+            "only the three physically connected M1 segments"
+        );
+        assert!(query
+            .route_nodes(&trimmed)
+            .iter()
+            .all(|node| node.layer_id == m1));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

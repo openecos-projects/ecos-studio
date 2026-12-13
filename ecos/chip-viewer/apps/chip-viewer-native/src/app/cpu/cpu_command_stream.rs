@@ -12,11 +12,7 @@ pub(in crate::app::cpu_scene) enum PaintPacket {
 #[derive(Default)]
 struct Commands {
     paint: Vec<PaintCommand>,
-    records: Vec<(
-        Rect32,
-        chip_view_db::ShapeGeometry,
-        chip_display::LayerStyle,
-    )>,
+    records: Vec<(Rect32, chip_model::ShapeGeometry, chip_display::LayerStyle)>,
     capture: bool,
 }
 
@@ -30,7 +26,7 @@ impl SceneSink for Commands {
     fn begin_shape(
         &mut self,
         bbox: Rect32,
-        geometry: chip_view_db::ShapeGeometry,
+        geometry: chip_model::ShapeGeometry,
         style: chip_display::LayerStyle,
     ) {
         if self.capture {

@@ -1,7 +1,7 @@
 use super::*;
 use chip_display::LayerStyle;
+use chip_model::ShapeGeometry;
 use chip_render::geometry2d::GeometryPass;
-use chip_view_db::ShapeGeometry;
 
 #[derive(Default)]
 struct Commands(Vec<PaintCommand>);

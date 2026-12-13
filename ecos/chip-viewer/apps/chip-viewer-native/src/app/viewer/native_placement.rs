@@ -1,0 +1,284 @@
+use super::*;
+use chip_view_backend::{BackendSession, PlacementChange, QueryRect, StagedMacroSlot};
+
+struct NativeMacroMoves {
+    placements: Vec<PlacementChange>,
+    staged: Vec<StagedMacroSlot>,
+}
+
+impl LoadedViewer {
+    pub(super) fn start_native_save(
+        &mut self,
+        session: Arc<chip_view_backend::BackendSession>,
+        output: PathBuf,
+        close_after: bool,
+    ) {
+        let revision = session.revision();
+        let (sender, receiver) = mpsc::channel();
+        let message = format!("Saving {}", output.display());
+        let command_id = self.allocate_command_id();
+        let worker = thread::Builder::new()
+            .name("chip-viewer-native-save".into())
+            .spawn(move || {
+                let result = output
+                    .to_str()
+                    .ok_or_else(|| "snapshot output path must be UTF-8".to_string())
+                    .and_then(|path| {
+                        session
+                            .save_placement_snapshot(revision, path)
+                            .map_err(|error| error.to_string())
+                    })
+                    .map(|()| output);
+                let _ = sender.send(result);
+            });
+        match worker {
+            Ok(_) => {
+                self.pending_native_save = Some(receiver);
+                self.close_after_session_action = close_after;
+                self.session_action_progress = Some(SessionActionProgress::new(
+                    SessionActionKind::Save,
+                    command_id,
+                    SessionActionProgressPhase::Saving,
+                    15,
+                    message,
+                ));
+            }
+            Err(error) => {
+                self.last_edit_result = Some(format!("Cannot start snapshot save: {error}"))
+            }
+        }
+    }
+
+    pub(super) fn poll_native_save(&mut self) -> bool {
+        let Some(receiver) = &self.pending_native_save else {
+            return false;
+        };
+        let result = match receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("snapshot save stopped before completion".into())
+            }
+        };
+        self.pending_native_save = None;
+        let close_after = std::mem::take(&mut self.close_after_session_action);
+        let (phase, message) = match result {
+            Ok(output) => {
+                self.session_dirty = false;
+                self.close_confirmation_visible = false;
+                self.source_path = output.clone();
+                if let Some(canvas) = &mut self.native_canvas {
+                    canvas.use_saved_snapshot(output);
+                    self.snapshot_signature = snapshot_file_signature(canvas.source().paths());
+                }
+                (
+                    SessionActionProgressPhase::Completed,
+                    "Saved ECCDB snapshot".to_string(),
+                )
+            }
+            Err(error) => (
+                SessionActionProgressPhase::Failed,
+                format!("Snapshot save failed: {error}"),
+            ),
+        };
+        if let Some(progress) = &mut self.session_action_progress {
+            progress.phase = phase;
+            progress.percent = 100;
+            progress.message.clone_from(&message);
+        }
+        self.last_edit_result = Some(message);
+        close_after && phase == SessionActionProgressPhase::Completed
+    }
+
+    fn native_placement_changes(
+        &self,
+        session: &BackendSession,
+        moves: &[PlannedMacroMove],
+    ) -> Result<NativeMacroMoves, String> {
+        let mut batch = NativeMacroMoves {
+            placements: Vec::with_capacity(moves.len()),
+            staged: Vec::new(),
+        };
+        for item in moves {
+            let rect = item.rect;
+            let inside_core = self
+                .macro_staging
+                .as_ref()
+                .and_then(|staging| staging.core_rect)
+                .is_some_and(|core| rect_fits_inside(rect, core));
+            if item.staged && !inside_core && item.placement_status.is_none() {
+                batch.staged.push(crate::macro_staging::native_slot(
+                    &item.name,
+                    item.orient,
+                    rect,
+                ));
+                continue;
+            }
+            let Some(instance) = session
+                .placement_instance(&item.name)
+                .map_err(|error| error.to_string())?
+            else {
+                return Err(format!("instance {} is unavailable", item.name));
+            };
+            let status = match item.placement_status {
+                Some(PlacementStatus::Unplaced) => 0,
+                Some(PlacementStatus::Placed) => 1,
+                Some(PlacementStatus::Fixed) => 2,
+                None if instance.status == 0 => 1,
+                None => instance.status,
+            };
+            batch.placements.push(PlacementChange {
+                name: item.name.clone(),
+                orientation: item.orient.as_str().to_owned(),
+                status,
+                bounds: QueryRect {
+                    ll_x: rect.lx,
+                    ll_y: rect.ly,
+                    ur_x: rect.hx,
+                    ur_y: rect.hy,
+                },
+                status_only: item.placement_status.is_some()
+                    && !(instance.status == 0 && status != 0),
+            });
+        }
+        Ok(batch)
+    }
+
+    pub(in crate::app) fn validate_native_macro_preview(
+        &self,
+        session: &chip_view_backend::BackendSession,
+        revision: u64,
+        moves: &[PlannedMacroMove],
+    ) -> Result<(), String> {
+        let batch = self.native_placement_changes(session, moves)?;
+        session
+            .validate_macro_moves(revision, &batch.placements, &batch.staged)
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn apply_native_macro_moves(
+        &mut self,
+        moves: Vec<PlannedMacroMove>,
+        expected: Option<u64>,
+    ) {
+        if self.pending_session_action.is_some()
+            || self.pending_native_save.is_some()
+            || self.pending_reload.is_some()
+        {
+            self.last_edit_result = Some("wait for the current layout operation".into());
+            return;
+        }
+        let Some(canvas) = &self.native_canvas else {
+            return;
+        };
+        let session = canvas.session().clone();
+        let revision = session.revision();
+        let revision = expected.unwrap_or(revision);
+        let batch = match self.native_placement_changes(&session, &moves) {
+            Ok(batch) => batch,
+            Err(error) => {
+                self.last_edit_result = Some(error);
+                return;
+            }
+        };
+        canvas.cancel_exact_viewport();
+        match session.apply_macro_moves(revision, &batch.placements, &batch.staged) {
+            Ok(new_revision) => {
+                if let Some(staging) = self.macro_staging.as_mut() {
+                    staging.message = None;
+                }
+                if revision != new_revision {
+                    self.session_dirty = true;
+                    self.refresh_native_placement();
+                    self.last_edit_result = Some(format!(
+                        "Committed {} placement changes",
+                        batch.placements.len()
+                    ));
+                }
+            }
+            Err(error) => {
+                let message = format!("Placement rejected: {error}");
+                if let Some(staging) = self.macro_staging.as_mut() {
+                    staging.message = Some(message.clone());
+                }
+                self.last_edit_result = Some(message);
+            }
+        }
+    }
+
+    pub(in crate::app) fn step_native_placement_history(&mut self, redo: bool) {
+        if self.pending_session_action.is_some()
+            || self.pending_native_save.is_some()
+            || self.pending_reload.is_some()
+            || self.draft.is_some()
+        {
+            return;
+        }
+        let Some(canvas) = &self.native_canvas else {
+            return;
+        };
+        let session = canvas.session().clone();
+        let revision = session.revision();
+        canvas.cancel_exact_viewport();
+        match session.step_placement_history(revision, redo) {
+            Ok(next) if next != revision => {
+                self.session_dirty = true;
+                self.refresh_native_placement();
+                self.last_edit_result = Some(
+                    if redo {
+                        "Placement redone"
+                    } else {
+                        "Placement undone"
+                    }
+                    .into(),
+                );
+            }
+            Ok(_) => {}
+            Err(error) => self.last_edit_result = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn refresh_native_placement(&mut self) {
+        self.clear_route_preview();
+        let Some(canvas) = &mut self.native_canvas else {
+            return;
+        };
+        canvas.invalidate_after_edit();
+        let session = canvas.session().clone();
+        if self
+            .map_source_geometry_epoch
+            .is_some_and(|epoch| epoch != session.geometry_epoch())
+        {
+            self.invalidate_layout_reports();
+        }
+        let source = NativeMacroPlacement::new(session.clone());
+        if let Some(staging) = self.macro_staging.as_mut() {
+            staging.refresh_native_placements(&source);
+        }
+        self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
+        self.gpu_3d_instances_cache = None;
+        self.view_tiles_latch.reset();
+        self.drawing_category_counts = Arc::new(OnceLock::new());
+        self.unrouted_net_guides = Arc::new(OnceLock::new());
+        start_drawing_category_data(
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            self.comparison_db().cloned(),
+            self.drawing_category_counts.clone(),
+            self.unrouted_net_guides.clone(),
+            Some(session),
+        );
+        if self.clock_tree_overlay.clear() {
+            self.rebuild_highlights();
+        }
+        self.map_loading = None;
+        self.map_requests = None;
+        self.active_heatmap = None;
+        self.refresh_timing();
+        if self.query_input_mode == QueryInputMode::Search {
+            self.run_search_now(false);
+        } else {
+            self.cancel_search();
+        }
+        self.sync_primary_macro_selection(None);
+    }
+}

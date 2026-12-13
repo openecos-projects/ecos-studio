@@ -1,12 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use chip_view_backend::timing_report::{
+    load_timing_report, TimingFile, TimingOptionalNumber, TimingReportPath, TimingReportStage,
+};
 
 const MAX_TIMING_FILES: usize = 128;
-const MAX_TIMING_PATHS_PER_FILE: usize = 1024;
-const MAX_TIMING_STAGES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimingAnalysisType {
@@ -75,10 +75,6 @@ impl TimingPath {
     pub fn is_violation(&self) -> bool {
         self.slack_ns < 0.0
     }
-
-    pub fn display_id(&self) -> String {
-        format!("{}:{}", self.corner, self.path_id)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,36 +118,39 @@ impl TimingAnalysis {
             return analysis;
         }
 
-        let mut seen_path_ids = BTreeSet::new();
-        for path in files {
-            match read_timing_file(&path) {
-                Ok(paths) => {
-                    for timing_path in paths {
-                        let key = timing_path.display_id();
-                        if !seen_path_ids.insert(key) {
-                            analysis.load_errors.push(format!(
-                                "Skipped duplicate timing path id in {}",
-                                path.display()
-                            ));
-                            continue;
-                        }
-                        analysis.paths.push(timing_path);
-                    }
-                }
-                Err(error) => analysis
-                    .load_errors
-                    .push(format!("{}: {error}", path.display())),
+        let sources = files
+            .iter()
+            .map(|path| TimingFile {
+                path: path.as_os_str().as_encoded_bytes().to_vec(),
+                label: path.display().to_string(),
+            })
+            .collect::<Vec<_>>();
+        match load_timing_report(&sources) {
+            Ok(report) => {
+                analysis.load_errors = report.errors;
+                analysis.paths = report
+                    .paths
+                    .into_iter()
+                    .map(|path| {
+                        let source = files[path.source].clone();
+                        timing_path(path, source)
+                    })
+                    .collect();
+                analysis.corners = report
+                    .corners
+                    .into_iter()
+                    .map(|corner| TimingCorner {
+                        name: corner.name,
+                        path_count: corner.path_count,
+                        violation_count: corner.violation_count,
+                        setup_count: corner.setup_count,
+                        hold_count: corner.hold_count,
+                        worst_slack_ns: corner.worst_slack_ns,
+                    })
+                    .collect();
             }
+            Err(error) => analysis.load_errors.push(error.to_string()),
         }
-
-        analysis.paths.sort_by(|left, right| {
-            left.slack_ns
-                .total_cmp(&right.slack_ns)
-                .then_with(|| left.corner.cmp(&right.corner))
-                .then_with(|| left.analysis_type.label().cmp(right.analysis_type.label()))
-                .then_with(|| left.path_id.cmp(&right.path_id))
-        });
-        analysis.corners = summarize_corners(&analysis.paths);
         if analysis.paths.is_empty() && analysis.load_error.is_none() {
             analysis.load_error = Some(if analysis.load_errors.is_empty() {
                 "No timing paths in STA feature data".to_string()
@@ -175,32 +174,6 @@ impl TimingAnalysis {
             .map(|(index, _)| index)
             .collect()
     }
-}
-
-fn summarize_corners(paths: &[TimingPath]) -> Vec<TimingCorner> {
-    let mut corners = BTreeMap::<String, TimingCorner>::new();
-    for path in paths {
-        let corner = corners
-            .entry(path.corner.clone())
-            .or_insert_with(|| TimingCorner {
-                name: path.corner.clone(),
-                path_count: 0,
-                violation_count: 0,
-                setup_count: 0,
-                hold_count: 0,
-                worst_slack_ns: path.slack_ns,
-            });
-        corner.path_count += 1;
-        if path.is_violation() {
-            corner.violation_count += 1;
-        }
-        corner.worst_slack_ns = corner.worst_slack_ns.min(path.slack_ns);
-        match path.analysis_type {
-            TimingAnalysisType::Setup => corner.setup_count += 1,
-            TimingAnalysisType::Hold => corner.hold_count += 1,
-        }
-    }
-    corners.into_values().collect()
 }
 
 fn discover_timing_files(feature_dir: &Path) -> Vec<PathBuf> {
@@ -239,273 +212,84 @@ fn discover_timing_files(feature_dir: &Path) -> Vec<PathBuf> {
     files.into_iter().take(MAX_TIMING_FILES).collect()
 }
 
-fn read_timing_file(path: &Path) -> Result<Vec<TimingPath>, String> {
-    if path.extension().is_some_and(|e| e == "gdisplay") {
-        let asset =
-            chipgeom_reader::display::DisplayAsset::open(path).map_err(|e| e.to_string())?;
-        if asset.metadata["kind"] != "timing" || asset.count > MAX_TIMING_PATHS_PER_FILE {
-            return Err("Invalid timing display kind/count".into());
-        }
-        let corner = asset.metadata["corner"]
-            .as_str()
-            .ok_or("Missing timing corner")?;
-        let mut paths = Vec::new();
-        let mut ids = BTreeSet::new();
-        for i in 0..asset.count {
-            let raw: RawTimingPath = asset.record(i).map_err(|e| e.to_string())?;
-            let value = raw.into_timing_path(path, corner)?;
-            if !ids.insert(value.path_id.clone()) {
-                return Err("Duplicate timing path".into());
-            }
-            paths.push(value);
-        }
-        return Ok(paths);
-    }
-    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    parse_timing_file_text(path, &text)
+fn number(value: TimingOptionalNumber) -> Option<f64> {
+    value.present.then_some(value.value)
 }
 
-fn parse_timing_file_text(path: &Path, text: &str) -> Result<Vec<TimingPath>, String> {
-    let file: RawTimingFile =
-        serde_json::from_str(text).map_err(|error| format!("invalid JSON: {error}"))?;
-    if file.schema_version != 1 {
-        return Err(format!(
-            "unsupported timing schema_version {}",
-            file.schema_version
-        ));
-    }
-    if file.corner.trim().is_empty() {
-        return Err("timing corner is empty".to_string());
-    }
-    if file.paths.len() > MAX_TIMING_PATHS_PER_FILE {
-        return Err(format!(
-            "timing file contains {} paths (limit {MAX_TIMING_PATHS_PER_FILE})",
-            file.paths.len()
-        ));
-    }
-
-    let mut paths = Vec::new();
-    let mut path_ids = BTreeSet::new();
-    for raw_path in file.paths {
-        let path = raw_path.into_timing_path(path, &file.corner)?;
-        if !path_ids.insert(path.path_id.clone()) {
-            return Err(format!("duplicate path_id {}", path.path_id));
-        }
-        paths.push(path);
-    }
-    Ok(paths)
+fn pin(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
 }
 
-#[derive(Debug, Deserialize)]
-struct RawTimingFile {
-    schema_version: u32,
-    corner: String,
-    paths: Vec<RawTimingPath>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawTimingPath {
-    path_id: String,
-    analysis_type: String,
-    path_group: String,
-    start_point: String,
-    end_point: String,
-    #[serde(default)]
-    launch_clock: String,
-    #[serde(default)]
-    capture_clock: String,
-    #[serde(default)]
-    check_type: String,
-    slack_ns: f64,
-    #[serde(default)]
-    arrival_ns: Option<f64>,
-    #[serde(default)]
-    required_ns: Option<f64>,
-    #[serde(default)]
-    cppr_ns: Option<f64>,
-    #[serde(default)]
-    launch_clock_network_delay_ns: Option<f64>,
-    #[serde(default)]
-    capture_clock_network_delay_ns: Option<f64>,
-    #[serde(default)]
-    launch_clock_virtual: bool,
-    #[serde(default)]
-    launch_clock_source_pin: Option<String>,
-    #[serde(default)]
-    launch_clock_endpoint_pin: Option<String>,
-    #[serde(default)]
-    launch_clock_path: Option<Vec<RawTimingStage>>,
-    #[serde(default)]
-    capture_clock_virtual: bool,
-    #[serde(default)]
-    capture_clock_source_pin: Option<String>,
-    #[serde(default)]
-    capture_clock_endpoint_pin: Option<String>,
-    #[serde(default)]
-    capture_clock_path: Option<Vec<RawTimingStage>>,
-    stages: Vec<RawTimingStage>,
-}
-
-impl RawTimingPath {
-    fn into_timing_path(self, source_file: &Path, corner: &str) -> Result<TimingPath, String> {
-        let analysis_type = match self.analysis_type.as_str() {
-            "setup" => TimingAnalysisType::Setup,
-            "hold" => TimingAnalysisType::Hold,
-            other => return Err(format!("unsupported analysis_type {other:?}")),
-        };
-        if self.path_id.trim().is_empty()
-            || self.path_group.trim().is_empty()
-            || self.start_point.trim().is_empty()
-            || self.end_point.trim().is_empty()
-            || self.launch_clock.trim().is_empty()
-            || self.capture_clock.trim().is_empty()
-            || self.check_type.trim().is_empty()
-        {
-            return Err(format!("path {} has an empty required field", self.path_id));
-        }
-        for (label, value) in [
-            ("slack_ns", Some(self.slack_ns)),
-            ("arrival_ns", self.arrival_ns),
-            ("required_ns", self.required_ns),
-            ("cppr_ns", self.cppr_ns),
-            (
-                "launch_clock_network_delay_ns",
-                self.launch_clock_network_delay_ns,
-            ),
-            (
-                "capture_clock_network_delay_ns",
-                self.capture_clock_network_delay_ns,
-            ),
-        ] {
-            if value.is_some_and(|value| !value.is_finite()) {
-                return Err(format!("path {} has non-finite {label}", self.path_id));
-            }
-        }
-        if self.stages.len() > MAX_TIMING_STAGES
-            || self
-                .launch_clock_path
-                .as_ref()
-                .is_some_and(|path| path.len() > MAX_TIMING_STAGES)
-            || self
-                .capture_clock_path
-                .as_ref()
-                .is_some_and(|path| path.len() > MAX_TIMING_STAGES)
-        {
-            return Err(format!(
-                "path {} contains too many stages (limit {MAX_TIMING_STAGES})",
-                self.path_id
-            ));
-        }
-        let mut stages = Vec::with_capacity(self.stages.len());
-        for raw_stage in self.stages {
-            stages.push(raw_stage.into_timing_stage(&self.path_id)?);
-        }
-        let path_id = self.path_id.clone();
-        let launch_clock_path = self
-            .launch_clock_path
-            .map(|clock_path| {
-                clock_path
-                    .into_iter()
-                    .map(|stage| stage.into_timing_stage(&path_id))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()?;
-        let capture_clock_path = self
-            .capture_clock_path
-            .map(|clock_path| {
-                clock_path
-                    .into_iter()
-                    .map(|stage| stage.into_timing_stage(&path_id))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()?;
-        Ok(TimingPath {
-            path_id: self.path_id,
-            corner: corner.to_string(),
-            analysis_type,
-            path_group: self.path_group,
-            start_point: self.start_point,
-            end_point: self.end_point,
-            launch_clock: self.launch_clock,
-            capture_clock: self.capture_clock,
-            check_type: self.check_type,
-            slack_ns: self.slack_ns,
-            arrival_ns: self.arrival_ns,
-            required_ns: self.required_ns,
-            cppr_ns: self.cppr_ns,
-            launch_clock_network_delay_ns: self.launch_clock_network_delay_ns,
-            capture_clock_network_delay_ns: self.capture_clock_network_delay_ns,
-            launch_clock_virtual: self.launch_clock_virtual,
-            launch_clock_source_pin: self
-                .launch_clock_source_pin
-                .filter(|pin| !pin.trim().is_empty()),
-            launch_clock_endpoint_pin: self
-                .launch_clock_endpoint_pin
-                .filter(|pin| !pin.trim().is_empty()),
-            launch_clock_path,
-            capture_clock_virtual: self.capture_clock_virtual,
-            capture_clock_source_pin: self
-                .capture_clock_source_pin
-                .filter(|pin| !pin.trim().is_empty()),
-            capture_clock_endpoint_pin: self
-                .capture_clock_endpoint_pin
-                .filter(|pin| !pin.trim().is_empty()),
-            capture_clock_path,
-            stages,
-            source_file: source_file.to_path_buf(),
+fn timing_stages(stages: Vec<TimingReportStage>) -> Vec<TimingStage> {
+    stages
+        .into_iter()
+        .map(|stage| TimingStage {
+            kind: stage.kind,
+            pin: stage.pin,
+            instance: stage.instance,
+            cell: stage.cell,
+            delay_ns: number(stage.delay_ns),
+            arrival_ns: number(stage.arrival_ns),
+            transition: stage.transition,
         })
-    }
+        .collect()
 }
 
-#[derive(Debug, Deserialize)]
-struct RawTimingStage {
-    #[serde(default)]
-    kind: String,
-    pin: String,
-    #[serde(default)]
-    instance: String,
-    cell: String,
-    #[serde(default)]
-    incremental_delay_ns: Option<f64>,
-    #[serde(default)]
-    arrival_ns: Option<f64>,
-    #[serde(default)]
-    transition: String,
-}
-
-impl RawTimingStage {
-    fn into_timing_stage(self, path_id: &str) -> Result<TimingStage, String> {
-        let is_port = self.instance.trim().is_empty()
-            && (self.kind.eq_ignore_ascii_case("point")
-                || self.kind.eq_ignore_ascii_case("net_arc"));
-        if self.pin.trim().is_empty() || (!is_port && self.cell.trim().is_empty()) {
-            return Err(format!(
-                "path {path_id} has a stage with an empty pin or cell"
-            ));
-        }
-        for (label, value) in [
-            ("incremental_delay_ns", self.incremental_delay_ns),
-            ("arrival_ns", self.arrival_ns),
-        ] {
-            if value.is_some_and(|value| !value.is_finite()) {
-                return Err(format!("path {path_id} has non-finite stage {label}"));
-            }
-        }
-        Ok(TimingStage {
-            kind: self.kind,
-            pin: self.pin,
-            instance: self.instance,
-            cell: self.cell,
-            delay_ns: self.incremental_delay_ns,
-            arrival_ns: self.arrival_ns,
-            transition: self.transition,
-        })
+fn timing_path(path: TimingReportPath, source_file: PathBuf) -> TimingPath {
+    TimingPath {
+        path_id: path.path_id,
+        corner: path.corner,
+        analysis_type: if path.hold {
+            TimingAnalysisType::Hold
+        } else {
+            TimingAnalysisType::Setup
+        },
+        path_group: path.path_group,
+        start_point: path.start_point,
+        end_point: path.end_point,
+        launch_clock: path.launch_clock,
+        capture_clock: path.capture_clock,
+        check_type: path.check_type,
+        slack_ns: path.slack_ns,
+        arrival_ns: number(path.arrival_ns),
+        required_ns: number(path.required_ns),
+        cppr_ns: number(path.cppr_ns),
+        launch_clock_network_delay_ns: number(path.launch.network_delay_ns),
+        capture_clock_network_delay_ns: number(path.capture.network_delay_ns),
+        launch_clock_virtual: path.launch.virtual_clock,
+        launch_clock_source_pin: pin(path.launch.source_pin),
+        launch_clock_endpoint_pin: pin(path.launch.endpoint_pin),
+        launch_clock_path: path
+            .launch
+            .has_path
+            .then(|| timing_stages(path.launch.stages)),
+        capture_clock_virtual: path.capture.virtual_clock,
+        capture_clock_source_pin: pin(path.capture.source_pin),
+        capture_clock_endpoint_pin: pin(path.capture.endpoint_pin),
+        capture_clock_path: path
+            .capture
+            .has_path
+            .then(|| timing_stages(path.capture.stages)),
+        stages: timing_stages(path.stages),
+        source_file,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replay::data::tests::Fixture;
+
+    fn parse_timing_file_text(path: &Path, text: &str) -> Result<Vec<TimingPath>, String> {
+        let fixture = Fixture::new();
+        let path = fixture.0.join(path);
+        fs::write(&path, text).unwrap();
+        let analysis = TimingAnalysis::load_files(&fixture.0, vec![path]);
+        match analysis.load_error {
+            Some(error) => Err(error),
+            None => Ok(analysis.paths),
+        }
+    }
 
     fn timing_json(paths: &str) -> String {
         format!(
@@ -646,6 +430,45 @@ mod tests {
     }
 
     #[test]
+    fn replay_timing_display_keeps_type_order_and_raw_details() {
+        let fixture = Fixture::new();
+        let directory = fixture.0.join("attempts/a");
+        let source = directory.join("sta.gdisplay");
+        write_timing_display(
+            &source,
+            "fast",
+            &[
+                path_json("hold", "hold", -0.8),
+                path_json("setup-first", "setup", 0.3),
+                path_json("setup-second", "setup", -0.2),
+            ],
+        );
+        fs::write(
+            directory.join("geometry.manifest"),
+            "schema_version=1\nshape_count=0\nowner_count=0\npayload_size=0\nmeta=m\nshapes=s\nowners=o\npayload=p\nnames=n\nname_index=i\nsidmap=a\nview=v\ndisplay.sta=sta.gdisplay\n",
+        ).unwrap();
+        fixture.write(
+            "attempts/a/index.json",
+            serde_json::json!({
+                "schema":"ecos.replay.analysis.v2", "geometry_display":true, "views":[],
+            }),
+        );
+        let mut recording = fixture.open();
+        recording.manifest.analysis = Some("index.json".into());
+        recording.manifest.final_geometry = Some("geometry.manifest".into());
+        recording.manifest.step = "sta".into();
+        let replay = crate::replay::analysis_data::load(&recording).unwrap();
+        assert_eq!(replay.views.len(), 2);
+        let setup = &replay.views[0];
+        assert_eq!(setup.label, "fast · setup");
+        assert_eq!(setup.items[0].details["path_id"], "setup-first");
+        assert_eq!(setup.items[0].details["stages"][0]["pin"], "u0:Q");
+        assert_eq!(setup.items[1].details["path_id"], "setup-second");
+        assert_eq!(replay.views[1].label, "fast · hold");
+        assert_eq!(replay.views[1].items[0].value, Some(-0.8));
+    }
+
+    #[test]
     fn parser_reads_optional_clock_paths() {
         let json = timing_json(
             r#"{"path_id":"clock-path","analysis_type":"setup","path_group":"clk","start_point":"rom_data_1","end_point":"ff:D","launch_clock":"VCLK_clk","capture_clock":"CLK_clk","check_type":"setup","slack_ns":-0.25,"launch_clock_virtual":true,"launch_clock_path":[],"capture_clock_source_pin":"clk","capture_clock_endpoint_pin":"ff:CK","capture_clock_path":[{"kind":"point","pin":"clk","instance":"","cell":"","transition":"rise"},{"kind":"clock_arc","pin":"ff:CK","instance":"ff","cell":"DFF","transition":"rise"}],"stages":[{"kind":"net_arc","pin":"ff:D","instance":"ff","cell":"DFF","incremental_delay_ns":0.2,"arrival_ns":1.0,"transition":"rise"}]}"#,
@@ -705,31 +528,39 @@ mod tests {
 
     #[test]
     fn corners_are_summarized_from_kept_paths() {
-        let paths = vec![
-            parse_timing_file_text(
-                Path::new("a.json"),
-                &timing_json(&format!(
-                    "{},{}",
-                    path_json("setup-a", "setup", -0.4),
-                    path_json("hold-a", "hold", -0.1)
-                )),
-            )
-            .unwrap(),
-            parse_timing_file_text(
-                Path::new("b.json"),
-                &timing_json(&path_json("setup-b", "setup", -0.8)),
-            )
-            .unwrap(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-        let corners = summarize_corners(&paths);
-        assert_eq!(corners.len(), 1);
-        assert_eq!(corners[0].violation_count, 3);
-        assert_eq!(corners[0].setup_count, 2);
-        assert_eq!(corners[0].hold_count, 1);
-        assert_eq!(corners[0].worst_slack_ns, -0.8);
+        let fixture = Fixture::new();
+        let report = fixture.0.join("timing_paths.json");
+        let duplicate = fixture.0.join("duplicate.json");
+        let corrupt = fixture.0.join("corrupt.json");
+        fs::write(
+            &report,
+            timing_json(&format!(
+                "{},{},{}",
+                path_json("setup-a", "setup", -0.4),
+                path_json("hold-a", "hold", -0.1),
+                path_json("setup-b", "setup", -0.8)
+            )),
+        )
+        .unwrap();
+        fs::write(&duplicate, timing_json(&path_json("hold-a", "hold", -0.9))).unwrap();
+        fs::write(
+            &corrupt,
+            timing_json(&format!(
+                "{},{}",
+                path_json("valid-before-invalid", "setup", -1.0),
+                path_json("bad", "other", -0.1),
+            )),
+        )
+        .unwrap();
+        let analysis = TimingAnalysis::load_files(&fixture.0, vec![report, corrupt, duplicate]);
+        assert!(analysis.load_error.is_none());
+        assert_eq!(analysis.load_errors.len(), 2);
+        assert_eq!(analysis.paths.len(), 3);
+        assert_eq!(analysis.corners.len(), 1);
+        assert_eq!(analysis.corners[0].violation_count, 3);
+        assert_eq!(analysis.corners[0].setup_count, 2);
+        assert_eq!(analysis.corners[0].hold_count, 1);
+        assert_eq!(analysis.corners[0].worst_slack_ns, -0.8);
     }
 
     #[test]

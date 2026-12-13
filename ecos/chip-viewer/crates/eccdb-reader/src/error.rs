@@ -18,12 +18,6 @@ pub enum EccdbError {
     },
     #[error("unaligned Binary v3 offset {0:#x}")]
     UnalignedOffset(u64),
-    #[error("Binary v3 header CRC mismatch")]
-    HeaderCrcMismatch,
-    #[error("Binary v3 chunk {0:#x} CRC mismatch")]
-    ChunkCrcMismatch(u32),
-    #[error("Binary v3 file XXH3-128 mismatch")]
-    FileHashMismatch,
     #[error("missing Binary v3 chunk {0:#x}")]
     MissingChunk(u32),
     #[error(

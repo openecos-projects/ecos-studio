@@ -8,9 +8,12 @@
 //! The tri-state tree renderer is shared with the other grouped sidebar
 //! nodes (nets, PDN) so every group behaves identically.
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 use chip_model::OwnerRef;
+#[cfg(any(test, feature = "legacy-comparison"))]
 use chip_view_db::ChipViewDb;
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 use crate::macro_staging::is_block_master;
 
 /// Instance classes controlled under the "Instances" drawing-data node.
@@ -34,6 +37,7 @@ impl InstanceClass {
 /// Classifies an instance owner into macro / standard cell / filler. Filler
 /// naming heuristics win first; block masters mark macros; the rest are
 /// standard cells.
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(crate) fn classify_instance(db: &ChipViewDb, owner: &OwnerRef) -> InstanceClass {
     let inst_name = db.owner_name(owner);
     let local = db.owner_local_name(owner);

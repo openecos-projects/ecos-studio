@@ -66,41 +66,6 @@ fn open_and_absent_packs_skip_corrupt_netlist_and_instances() {
 }
 
 #[test]
-fn corrupt_netlist_errors_are_retained_for_metadata_queries() {
-    let source = bundle::bundle(BinaryCodec::Zlib);
-    let fixture = corrupt_chunks(&source, &[Chunk::DesignNetlistCsrPod]);
-    let db = crate::ChipViewDb::open(fixture.path()).unwrap();
-
-    // Infallible callers keep their fallback even when they read first.
-    assert!(db.net_metadata().is_empty());
-    assert!(db.connectivity_metadata().is_empty());
-    let expected = format!(
-        "chunk {:#x} CRC mismatch",
-        Chunk::DesignNetlistCsrPod as u32
-    );
-    for error in [
-        db.try_net_metadata().unwrap_err(),
-        db.try_connectivity_metadata().unwrap_err(),
-        db.try_bus_metadata().unwrap_err(),
-        db.try_bus_count().unwrap_err(),
-    ] {
-        assert!(error.to_string().contains(&expected), "{error}");
-    }
-}
-
-#[test]
-fn group_count_uses_floorplan_even_when_instances_are_corrupt() {
-    let source = bundle::bundle(BinaryCodec::Zlib);
-    let fixture = corrupt_chunks(&source, &[Chunk::DesignInstancesPod]);
-    let backend = EccdbBackend::open(fixture.path()).unwrap();
-    assert_eq!(backend.group_count(), 1);
-    assert!(backend.groups.get().is_none());
-    let expected = format!("chunk {:#x} CRC mismatch", Chunk::DesignInstancesPod as u32);
-    let error = backend.try_group_metadata().unwrap_err();
-    assert!(error.to_string().contains(&expected), "{error}");
-}
-
-#[test]
 fn bus_count_reads_only_the_typed_netlist() {
     let source = bundle::bundle(BinaryCodec::Zlib);
     let backend = EccdbBackend::open(source.path()).unwrap();
@@ -170,23 +135,4 @@ fn lightweight_reads_match_full_database_with_corrupt_geometry() {
     assert_eq!(tree.edges, expected.edges);
     assert_eq!(tree.timing, expected.timing);
     assert_eq!(tree.strings, expected.strings);
-}
-
-#[test]
-fn corrupt_drc_is_reported_by_the_fallible_reader() {
-    let source = bundle::bundle(BinaryCodec::Zlib);
-    let fixture = corrupt_chunks(&source, &[Chunk::PackDrcPod]);
-    let backend = EccdbBackend::open(fixture.path()).unwrap();
-    assert!(backend.has_embedded_drc());
-    assert!(backend.drc_sidecar_path().is_none());
-    assert!(backend.drc.get().is_none());
-    assert!(backend.drc_source().is_none());
-    let expected = format!("chunk {:#x} CRC mismatch", Chunk::PackDrcPod as u32);
-    let error = backend.try_drc_source().unwrap_err();
-    assert!(error.to_string().contains(&expected), "{error}");
-    let err = eccdb_metadata::read_drc_violations(fixture.path()).unwrap_err();
-    assert!(matches!(
-        err.downcast_ref::<eccdb_reader::EccdbError>(),
-        Some(eccdb_reader::EccdbError::ChunkCrcMismatch(kind)) if *kind == Chunk::PackDrcPod as u32
-    ));
 }

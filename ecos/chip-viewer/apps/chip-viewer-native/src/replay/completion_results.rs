@@ -4,7 +4,7 @@ use serde_json::Value;
 
 #[derive(Default)]
 pub(super) struct CompletionResults {
-    key: Option<(usize, String)>,
+    key: Option<(usize, chip_view_backend::replay_frames::ReplayPublication)>,
     pub metrics: Vec<Value>,
     receiver: Option<std::sync::mpsc::Receiver<Vec<Value>>>,
 }
@@ -26,7 +26,7 @@ impl ReplayApp {
             return;
         };
         let step_name = &self.catalog.steps[self.step].name;
-        let key = (self.step, record.manifest.attempt_id.clone());
+        let key = (self.step, record.publication);
         let state = &mut self.completion_results;
         let changed = state.key.as_ref() != Some(&key);
         state.key = Some(key);
@@ -43,13 +43,14 @@ impl ReplayApp {
                     path,
                     step_name,
                     &record.manifest.attempt_id,
+                    Some(record.publication),
                 )
             });
         }
         if let Some(receiver) = &state.receiver {
             match receiver.try_recv() {
                 Ok(metrics) => {
-                    if !metrics.is_empty() {
+                    if !metrics.is_empty() && record.check_current().is_ok() {
                         state.metrics = metrics;
                     }
                     state.receiver = None;

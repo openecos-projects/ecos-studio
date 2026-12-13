@@ -1,13 +1,11 @@
 //! Recorded clock stage comparison shared by the telemetry drawer and both canvases.
 use super::{
-    clock::{levels, ClockOverlay},
+    clock::ClockOverlay,
     data::{Catalog, Recording},
     ReplayApp,
 };
-use chipgeom_format::{
-    ClockNodeKind, ClockTreeStage, CLOCK_NODE_OWNER_VALID, CLOCK_NODE_SINK,
-    CLOCK_TIMING_ARRIVAL_VALID, CLOCK_TIMING_SLEW_VALID,
-};
+use chip_view_backend::clock_topology::{clock_route_depths, summarize_clock_stage};
+use chipgeom_format::ClockTreeStage;
 use chipgeom_reader::ClockTreeSnapshot;
 use egui::{Color32, Painter, Pos2};
 use std::{collections::BTreeSet, sync::mpsc, time::Duration};
@@ -82,60 +80,34 @@ pub(super) struct ClockStageSummary {
     pub sink_arrivals_ns: Vec<f64>,
     flyline_overlay: Option<ClockOverlay>,
     attempt: String,
+    publication: Option<chip_view_backend::replay_frames::ReplayPublication>,
 }
 
 impl ClockStageSummary {
     fn from_snapshot(tree: &ClockTreeSnapshot, step_index: usize, attempt: String) -> Option<Self> {
         let kind = ClockStageKind::from_snapshot(tree)?;
-        let mut sinks = BTreeSet::new();
-        let mut buffers = BTreeSet::new();
-        for node in &tree.nodes {
-            if node.flags & CLOCK_NODE_SINK != 0 || node.kind == ClockNodeKind::Sink as u8 {
-                sinks.insert(node.node_id);
-            }
-            if node.kind == ClockNodeKind::BufferOutput as u8 {
-                let name = tree.node_instance(node).filter(|name| !name.is_empty());
-                // Count physical buffer instances once when shared across clocks.
-                let owner = (node.flags & CLOCK_NODE_OWNER_VALID != 0).then_some(node.owner_index);
-                buffers.insert(match (name, owner) {
-                    (Some(name), _) => (Some(name), None, None),
-                    (None, Some(owner)) => (None, Some(owner), None),
-                    (None, None) => (None, None, Some(node.node_id)),
-                });
-            }
-        }
-        let mut sink_arrivals_ns = Vec::new();
-        let mut max_slew_ns: Option<f64> = None;
-        for record in &tree.timing {
-            if sinks.contains(&record.node_id)
-                && record.flags & CLOCK_TIMING_ARRIVAL_VALID != 0
-                && record.arrival_ns.is_finite()
-            {
-                sink_arrivals_ns.push(record.arrival_ns);
-            }
-            if record.flags & CLOCK_TIMING_SLEW_VALID != 0 && record.slew_ns.is_finite() {
-                max_slew_ns = Some(max_slew_ns.map_or(record.slew_ns, |v| v.max(record.slew_ns)));
-            }
-        }
-        let min_arrival_ns = sink_arrivals_ns.iter().copied().reduce(f64::min);
-        let max_arrival_ns = sink_arrivals_ns.iter().copied().reduce(f64::max);
+        let stats = summarize_clock_stage(tree);
+        let has_arrival = !stats.arrivals.is_empty();
         Some(Self {
             kind,
             step_index,
             label: kind.label(),
-            sinks: sinks.len(),
-            buffers: buffers.len(),
-            max_level: levels(tree).into_values().max().unwrap_or(0),
-            min_arrival_ns,
-            max_arrival_ns,
-            skew_ns: min_arrival_ns
-                .zip(max_arrival_ns)
-                .map(|(min, max)| max - min),
-            max_slew_ns,
-            sink_arrivals_ns,
+            sinks: stats.sinks,
+            buffers: stats.buffers,
+            max_level: clock_route_depths(tree)
+                .into_iter()
+                .map(|depth| depth.level)
+                .max()
+                .unwrap_or(0),
+            min_arrival_ns: has_arrival.then_some(stats.min_arrival_ns),
+            max_arrival_ns: has_arrival.then_some(stats.max_arrival_ns),
+            skew_ns: has_arrival.then_some(stats.skew_ns),
+            max_slew_ns: stats.has_slew.then_some(stats.max_slew_ns),
+            sink_arrivals_ns: stats.arrivals,
             flyline_overlay: (kind != ClockStageKind::PostRoute)
                 .then(|| ClockOverlay::from_flylines(tree)),
             attempt,
+            publication: None,
         })
     }
 }
@@ -239,10 +211,14 @@ impl ClockEvolution {
                 let Ok(Some(tree)) = record.clock_tree() else {
                     continue;
                 };
-                if let Some(summary) =
+                if record.check_current().is_err() {
+                    continue;
+                }
+                if let Some(mut summary) =
                     ClockStageSummary::from_snapshot(&tree, index, record.manifest.attempt_id)
                         .filter(|summary| kinds.insert(summary.kind))
                 {
+                    summary.publication = Some(record.publication);
                     stages.push(summary);
                 }
             }
@@ -276,9 +252,10 @@ impl ReplayApp {
         let valid = reached
             .iter()
             .take_while(|stage| {
-                self.plans
-                    .get(stage.step_index)
-                    .is_some_and(|plan| plan.attempt_id.as_deref() == Some(stage.attempt.as_str()))
+                self.plans.get(stage.step_index).is_some_and(|plan| {
+                    plan.attempt_id.as_deref() == Some(stage.attempt.as_str())
+                        && plan.publication == stage.publication
+                })
             })
             .count();
         &reached[..valid]
@@ -359,7 +336,10 @@ impl ReplayApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chipgeom_format::{ClockEdgeKind, ClockEdgeRecord, ClockNodeRecord, ClockTimingRecord};
+    use chipgeom_format::{
+        ClockEdgeKind, ClockEdgeRecord, ClockNodeKind, ClockNodeRecord, ClockTimingRecord,
+        CLOCK_TIMING_ARRIVAL_VALID, CLOCK_TIMING_SLEW_VALID,
+    };
 
     fn snapshot(stage: ClockTreeStage) -> ClockTreeSnapshot {
         let node = |id, kind| ClockNodeRecord {

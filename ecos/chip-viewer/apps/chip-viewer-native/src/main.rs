@@ -22,6 +22,7 @@ mod macro_staging;
 mod macro_toolbar;
 mod map_data;
 mod map_source;
+mod native_backend_view;
 #[path = "render/nav3d.rs"]
 mod nav3d;
 mod power_map;
@@ -30,6 +31,7 @@ mod timing;
 mod timing_route;
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use app::ChipViewerApp;
@@ -47,16 +49,65 @@ pub enum RenderMode {
 
 #[derive(Debug, Parser)]
 struct Args {
-    #[arg(long, required_unless_present_any = ["eccdb", "replay"])]
+    #[arg(long)]
     manifest: Option<PathBuf>,
 
-    /// Open a self-contained Binary v3 snapshot.
-    #[arg(long, required_unless_present_any = ["manifest", "replay"])]
+    /// Open an ECCDB v3 snapshot, a three-domain directory, or its design.edb.
+    #[arg(long, group = "authority")]
     eccdb: Option<PathBuf>,
 
+    /// Render a stage v3 thumbnail without opening a window.
+    #[arg(long, requires = "eccdb")]
+    write_thumbnail: Option<PathBuf>,
+
     /// Play an offline Replay catalog.
-    #[arg(long, conflicts_with_all = ["manifest", "eccdb"])]
+    #[arg(long, conflicts_with_all = ["manifest", "eccdb", "native_backend_probe"])]
     replay: Option<PathBuf>,
+
+    /// Attach a native ECCDB LEF/DEF session as the main app canvas scene source.
+    #[arg(long, requires = "native_canvas_lefs")]
+    native_canvas_def: Option<PathBuf>,
+
+    /// LEF inputs paired with --native-canvas-def.
+    #[arg(long = "native-canvas-lef", requires = "native_canvas_def")]
+    native_canvas_lefs: Vec<PathBuf>,
+
+    /// Attach native technology, library and design files to the main canvas.
+    #[arg(long, num_args = 3, value_names = ["TECH", "LIBRARY", "DESIGN"], group = "authority", conflicts_with_all = ["native_canvas_def", "replay", "native_backend_probe", "native_backend_view", "native_backend_lefdef_view", "native_backend_lefdef_probe"])]
+    native_canvas_binary: Option<Vec<PathBuf>>,
+
+    /// Attach declared Bus members to a native ECCDB design.
+    #[arg(long, conflicts_with = "native_canvas_def")]
+    native_bus_metadata: Option<PathBuf>,
+
+    /// Attach report and Bus sources declared by a workspace geometry manifest.
+    #[arg(long, requires = "authority")]
+    geometry_companion: Option<PathBuf>,
+
+    /// Compatibility flag. --eccdb already opens the snapshot through the native backend.
+    #[arg(long, requires = "eccdb", conflicts_with_all = ["native_canvas_def", "native_canvas_binary"])]
+    native_canvas_snapshot: bool,
+
+    #[cfg(feature = "legacy-comparison")]
+    /// Compare old Binary v3 rendering projection against native LEF/DEF for the same design.
+    #[arg(long, num_args = 3.., value_names = ["OLD_V3", "DEF", "LEF"], conflicts_with_all = ["manifest", "eccdb", "replay", "native_backend_probe", "native_backend_view", "native_backend_lefdef_view", "native_backend_lefdef_probe", "native_canvas_def"])]
+    native_canvas_parity: Option<Vec<PathBuf>>,
+
+    /// Open native ECCDB tech/library/design binaries and query one viewport without a window.
+    #[arg(long, num_args = 3, value_names = ["TECH", "LIBRARY", "DESIGN"], conflicts_with_all = ["manifest", "eccdb", "replay", "native_backend_view"])]
+    native_backend_probe: Option<Vec<PathBuf>>,
+
+    /// Open native ECCDB binaries and render their CXX geometry batch directly.
+    #[arg(long, num_args = 3, value_names = ["TECH", "LIBRARY", "DESIGN"], conflicts_with_all = ["manifest", "eccdb", "replay", "native_backend_probe"])]
+    native_backend_view: Option<Vec<PathBuf>>,
+
+    /// Import LEF/DEF with ECCDB's native parser and render the resulting batch.
+    #[arg(long, num_args = 2.., value_names = ["DEF", "LEF"], conflicts_with_all = ["manifest", "eccdb", "replay", "native_backend_probe", "native_backend_view"])]
+    native_backend_lefdef_view: Option<Vec<PathBuf>>,
+
+    /// Import LEF/DEF with ECCDB and emit native open/query timings without a window.
+    #[arg(long, num_args = 2.., value_names = ["DEF", "LEF"], conflicts_with_all = ["manifest", "eccdb", "replay", "native_backend_probe", "native_backend_view", "native_backend_lefdef_view"])]
+    native_backend_lefdef_probe: Option<Vec<PathBuf>>,
 
     #[arg(long, default_value = "view", value_parser = ["view", "edit", "replay"])]
     mode: String,
@@ -73,6 +124,10 @@ struct Args {
 
     #[arg(long)]
     edit_dirty: bool,
+
+    /// Save standalone layout edits to this ECCDB bundle.
+    #[arg(long, conflicts_with_all = ["manifest", "edit_command_dir", "edit_result_dir", "replay"])]
+    native_save_snapshot: Option<PathBuf>,
 
     /// Macro staging manifest published by the Electron bridge for
     /// macro-placement edit sessions.
@@ -484,6 +539,89 @@ fn env_flag_requested(value: Option<&str>) -> bool {
 fn main() -> Result<()> {
     let args = Args::parse();
 
+    if let Some(output) = &args.write_thumbnail {
+        let path = args.eccdb.as_ref().expect("clap requires --eccdb");
+        let session =
+            chip_view_backend::BackendSession::open_replay_snapshot(&path.to_string_lossy())?;
+        session.write_thumbnail(&output.to_string_lossy())?;
+        return Ok(());
+    }
+
+    #[cfg(feature = "legacy-comparison")]
+    if let Some(paths) = &args.native_canvas_parity {
+        let report = crate::app::native_canvas::compare_old_and_native(
+            &paths[0],
+            crate::app::native_canvas::NativeCanvasSource::LefDef {
+                def: paths[1].clone(),
+                lefs: paths[2..].to_vec(),
+            },
+        )?;
+        let matched = report.old_only_count == 0 && report.new_only_count == 0;
+        let category_counts_match =
+            report.old_projection_category_counts == report.new_projection_category_counts;
+        println!("{}", serde_json::to_string(&report)?);
+        anyhow::ensure!(
+            matched,
+            "old/new render projection mismatch: old-only={}, new-only={}",
+            report.old_only_count,
+            report.new_only_count
+        );
+        anyhow::ensure!(
+            category_counts_match,
+            "old/new projection category count mismatch"
+        );
+        anyhow::ensure!(
+            report.physical_layer_differences.is_empty(),
+            "old/new physical layer catalog mismatch"
+        );
+        return Ok(());
+    }
+
+    if let Some(paths) = &args.native_backend_probe {
+        let started = Instant::now();
+        let session = chip_view_backend::BackendSession::open_binary(
+            &paths[0].to_string_lossy(),
+            &paths[1].to_string_lossy(),
+            &paths[2].to_string_lossy(),
+        )?;
+        print_native_backend_report(session, started.elapsed());
+        return Ok(());
+    }
+
+    if let Some(paths) = &args.native_backend_lefdef_probe {
+        let started = Instant::now();
+        let lefs = paths[1..]
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let session =
+            chip_view_backend::BackendSession::open_lef_def(&lefs, &paths[0].to_string_lossy())?;
+        print_native_backend_report(session, started.elapsed());
+        return Ok(());
+    }
+
+    if let Some(paths) = &args.native_backend_view {
+        let viewer = native_backend_view::NativeBackendView::open(&paths[0], &paths[1], &paths[2])?;
+        eframe::run_native(
+            "Chip Viewer · Native ECCDB Backend",
+            eframe::NativeOptions::default(),
+            Box::new(move |_context| Ok(Box::new(viewer))),
+        )
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        return Ok(());
+    }
+
+    if let Some(paths) = &args.native_backend_lefdef_view {
+        let viewer = native_backend_view::NativeBackendView::open_lef_def(&paths[0], &paths[1..])?;
+        eframe::run_native(
+            "Chip Viewer · Native ECCDB LEF/DEF Backend",
+            eframe::NativeOptions::default(),
+            Box::new(move |_context| Ok(Box::new(viewer))),
+        )
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        return Ok(());
+    }
+
     let env = GraphicsEnvironment::detect();
     configure_linux_window_backend(&args, &env)?;
 
@@ -567,16 +705,12 @@ fn main() -> Result<()> {
         return finish_native(result, render_mode);
     }
 
-    let force_eccdb = args.eccdb.is_some();
-    let manifest = args
-        .eccdb
-        .clone()
-        .or(args.manifest.clone())
-        .expect("validated input path");
     let mode = args.mode.clone();
     let edit_command_dir = args.edit_command_dir.clone();
     let edit_result_dir = args.edit_result_dir.clone();
     let edit_dirty = args.edit_dirty;
+    let native_save_snapshot = args.native_save_snapshot;
+    let geometry_companion = args.geometry_companion;
     let macro_staging_file = args.macro_staging_file.clone();
     let drc_data = args.drc_data.clone();
     let drc_statis = args.drc_statis.clone();
@@ -585,11 +719,41 @@ fn main() -> Result<()> {
     let lvs_data = args.lvs_data.clone();
     let map_root = args.map_root.clone();
     let sta_feature_dir = args.sta_feature_dir.clone();
+    use crate::app::native_canvas::NativeCanvasSource;
+    let manifest_bus_metadata = args.native_bus_metadata.clone();
+    let explicit_eccdb = args.eccdb.is_some();
+    let native_canvas_source = if let Some(files) = args.native_canvas_binary {
+        Some(NativeCanvasSource::Binary {
+            files: files.try_into().expect("validated native domain paths"),
+            buses: args.native_bus_metadata,
+        })
+    } else if let Some(def) = args.native_canvas_def {
+        Some(NativeCanvasSource::LefDef {
+            def,
+            lefs: args.native_canvas_lefs,
+        })
+    } else {
+        None
+    };
+    let manifest = native_canvas_source
+        .as_ref()
+        .map(|source| source.primary_path().clone())
+        .or(args.eccdb)
+        .or(args.manifest)
+        .context("Chip Viewer requires a design source")?;
 
     let run_result = eframe::run_native(
         "Chip Viewer",
         native_options,
         Box::new(move |_cc| {
+            let painter = if _cc.wgpu_render_state.is_some() {
+                "wgpu"
+            } else if _cc.gl.is_some() {
+                "glow"
+            } else {
+                "unavailable"
+            };
+            eprintln!("ECOS eframe: initialized renderer = {painter}");
             let actual_render_mode = match render_mode {
                 RenderMode::Gpu => {
                     let has_wgpu = _cc.wgpu_render_state.as_ref().is_some_and(|rs| {
@@ -610,7 +774,7 @@ fn main() -> Result<()> {
 
             Ok(Box::new(ChipViewerApp::open(
                 manifest,
-                force_eccdb,
+                explicit_eccdb,
                 mode,
                 edit_command_dir,
                 edit_result_dir,
@@ -628,11 +792,46 @@ fn main() -> Result<()> {
                     .map(|s| s.target_format)
                     .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
                 actual_render_mode,
+                native_canvas_source,
+                native_save_snapshot,
+                manifest_bus_metadata,
+                geometry_companion,
             )))
         }),
     );
 
     finish_native(run_result, render_mode)
+}
+
+fn print_native_backend_report(
+    session: chip_view_backend::BackendSession,
+    open_time: std::time::Duration,
+) {
+    let summary = session.summary();
+    let rect = chip_view_backend::QueryRect {
+        ll_x: summary.ll_x,
+        ll_y: summary.ll_y,
+        ur_x: summary.ur_x,
+        ur_y: summary.ur_y,
+    };
+    let query_started = Instant::now();
+    let batch = session.query_refs(&rect, &[]);
+    let render = session.query_render(&rect, &[]);
+    let query_time = query_started.elapsed();
+    println!(
+        "{{\"has_bounds\":{},\"bounds\":[{},{},{},{}],\"geometry_epoch\":{},\"shape_refs\":{},\"render_primitives\":{},\"render_vertices\":{},\"open_ms\":{:.3},\"query_ms\":{:.3}}}",
+        summary.has_bounds,
+        summary.ll_x,
+        summary.ll_y,
+        summary.ur_x,
+        summary.ur_y,
+        batch.geometry_epoch,
+        batch.records.len(),
+        render.primitives.len(),
+        render.vertices.len(),
+        open_time.as_secs_f64() * 1000.0,
+        query_time.as_secs_f64() * 1000.0,
+    );
 }
 
 fn finish_native(run_result: eframe::Result<()>, render_mode: RenderMode) -> anyhow::Result<()> {

@@ -2,8 +2,9 @@
 use crate::map_data::{ColormapMode, HeatmapData};
 use egui::{Color32, Rect};
 
-pub fn legend_rect(canvas: Rect) -> Rect {
-    let size = egui::vec2(250.0_f32.min(canvas.width() - 24.0).max(100.0), 100.0);
+pub fn legend_rect(canvas: Rect, has_unresolved: bool) -> Rect {
+    let height = if has_unresolved { 118.0 } else { 100.0 };
+    let size = egui::vec2(250.0_f32.min(canvas.width() - 24.0).max(100.0), height);
     Rect::from_min_size(canvas.max - size - egui::vec2(12.0, 12.0), size)
 }
 
@@ -15,7 +16,8 @@ pub fn legend(
     colors: ColormapMode,
 ) -> bool {
     let mut close = false;
-    let rect = legend_rect(canvas);
+    let unresolved = data.unresolved_power_instances();
+    let rect = legend_rect(canvas, unresolved != 0);
     egui::Area::new(egui::Id::new("power_map_legend"))
         .order(egui::Order::Foreground)
         .fixed_pos(rect.min)
@@ -36,6 +38,11 @@ pub fn legend(
                         "{} instances · power per instance",
                         data.matched_instances()
                     ));
+                    if unresolved != 0 {
+                        ui.small(format!(
+                            "{unresolved} reported instances unavailable on the map"
+                        ));
+                    }
                     let (bar, _) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), 8.0),
                         egui::Sense::hover(),

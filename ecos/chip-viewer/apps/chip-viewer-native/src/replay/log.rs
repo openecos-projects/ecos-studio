@@ -4,7 +4,7 @@ use anyhow::{ensure, Result};
 use egui::Color32;
 use serde::Deserialize;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
@@ -59,7 +59,7 @@ fn check_cancelled(cancel: &AtomicBool) -> Result<()> {
 }
 
 pub struct ReplayLog {
-    receiver: Option<mpsc::Receiver<Result<Log, String>>>,
+    receiver: Option<mpsc::Receiver<Result<Option<Log>, String>>>,
     cancel: Option<CancelOnDrop>,
     data: Option<Log>,
     error: String,
@@ -105,7 +105,12 @@ impl Log {
 }
 
 impl ReplayLog {
-    pub fn open(workspace: &Path, manifest: &Path, attempt: &str) -> Self {
+    pub fn open(
+        workspace: &Path,
+        manifest: &Path,
+        attempt: &str,
+        publication: Option<chip_view_backend::replay_frames::ReplayPublication>,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let workspace = workspace.to_owned();
         let manifest = manifest.to_owned();
@@ -116,10 +121,8 @@ impl ReplayLog {
             let result = (|| {
                 check_cancelled(&worker_cancel)?;
                 let record = Recording::open(&workspace, &manifest)?;
-                ensure!(
-                    record.manifest.attempt_id == attempt,
-                    "Replay log attempt changed"
-                );
+                record.require_source(&attempt)?;
+                record.require_publication(publication)?;
                 let data = load(&workspace, &record, &worker_cancel)?;
                 check_cancelled(&worker_cancel)?;
                 record.check_current()?;
@@ -139,7 +142,7 @@ impl ReplayLog {
             match receiver.try_recv() {
                 Ok(result) => {
                     match result {
-                        Ok(log) => self.data = Some(log),
+                        Ok(log) => self.data = log,
                         Err(e) => self.error = e,
                     }
                     self.receiver = None;
@@ -297,7 +300,7 @@ impl ReplayLog {
         scrolling
     }
 }
-fn load(workspace: &Path, record: &Recording, cancel: &AtomicBool) -> Result<Log> {
+fn load(workspace: &Path, record: &Recording, cancel: &AtomicBool) -> Result<Option<Log>> {
     check_cancelled(cancel)?;
     if let Some(index) = &record.manifest.log_index {
         let index: Index = read(&record.asset(index)?)?;
@@ -316,15 +319,62 @@ fn load(workspace: &Path, record: &Recording, cancel: &AtomicBool) -> Result<Log
             log.note
                 .push_str(" Capture capped at 64 MiB; later output is omitted.");
         }
-        return Ok(log);
+        return Ok(Some(log));
     }
-    // Legacy data is explicitly browsable, never assigned invented timestamps.
-    let step = record
+
+    // A frozen log without an index still belongs to this attempt. Do not
+    // substitute a newer run's step log or invent timestamps for its lines.
+    let Some(source) = unindexed_log(workspace, record)? else {
+        return Ok(None);
+    };
+    let bytes = bounded_read(&source, None, cancel)?;
+    let mut log = parse(&bytes, &[], false, cancel)?;
+    log.note =
+        "Step log has no Replay timing index. Browse only; not synchronized to geometry.".into();
+    Ok(Some(log))
+}
+
+fn unindexed_log(workspace: &Path, record: &Recording) -> Result<Option<PathBuf>> {
+    let step = &record.manifest.step;
+    let mut frozen = Vec::new();
+    for name in record.manifest.files.keys() {
+        if let Some(file) = name
+            .strip_prefix("logs/")
+            .filter(|file| !file.contains('/'))
+        {
+            if let Some(stem) = file
+                .strip_suffix(".gz")
+                .unwrap_or(file)
+                .strip_suffix(".log")
+            {
+                if stem.eq_ignore_ascii_case(step) {
+                    return record.asset(name).map(Some);
+                }
+                frozen.push(name);
+            }
+        }
+    }
+    match frozen.as_slice() {
+        [only] => return record.asset(only).map(Some),
+        [] => {}
+        _ => anyhow::bail!("Multiple Replay logs without a primary step log"),
+    }
+    // Only standard workspace recordings can have an adjacent step log.
+    let Some(replay) = record
         .current_pointer()
-        .ancestors()
-        .nth(4)
-        .ok_or_else(|| anyhow::anyhow!("No legacy log directory"))?;
-    let directory = within(workspace, &step.join("log"))?;
+        .parent()
+        .filter(|p| p.ends_with("output/geometry/replay"))
+    else {
+        return Ok(None);
+    };
+    let Some(owner) = replay.ancestors().nth(3) else {
+        return Ok(None);
+    };
+    let directory = owner.join("log");
+    if !directory.try_exists()? {
+        return Ok(None);
+    }
+    let directory = within(workspace, &directory)?;
     let mut candidates = Vec::new();
     for entry in directory.read_dir()? {
         let path = entry?.path();
@@ -332,23 +382,17 @@ fn load(workspace: &Path, record: &Recording, cancel: &AtomicBool) -> Result<Log
             candidates.push(within(workspace, &path)?);
         }
     }
-    let primary = candidates.iter().find(|path| {
-        path.file_stem().is_some_and(|name| {
-            name.to_string_lossy()
-                .eq_ignore_ascii_case(&record.manifest.step)
-        })
-    });
-    let source = primary
-        .or_else(|| (candidates.len() == 1).then(|| &candidates[0]))
-        .ok_or_else(|| {
-            anyhow::anyhow!("No primary step log available for this legacy recording")
-        })?;
-    let bytes = bounded_read(source, None, cancel)?;
-    let mut log = parse(&bytes, &[], false, cancel)?;
-    log.note =
-        "Existing step log has no Replay timing index. Browse only; not synchronized to geometry."
-            .into();
-    Ok(log)
+    if let Some(primary) = candidates.iter().find(|path| {
+        path.file_stem()
+            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(step))
+    }) {
+        return Ok(Some(primary.clone()));
+    }
+    ensure!(
+        candidates.len() <= 1,
+        "No primary step log available for this recording"
+    );
+    Ok(candidates.pop())
 }
 fn bounded_read(path: &Path, encoding: Option<&str>, cancel: &AtomicBool) -> Result<Vec<u8>> {
     use std::io::Read;
@@ -357,15 +401,15 @@ fn bounded_read(path: &Path, encoding: Option<&str>, cancel: &AtomicBool) -> Res
         path.metadata()?.is_file(),
         "Replay log must be a regular file"
     );
+    if encoding == Some("gzip") || path.extension().is_some_and(|e| e == "gz") {
+        let bytes = chip_view_backend::replay_frames::read_replay_gzip_log(
+            path.as_os_str().as_encoded_bytes(),
+            cancel,
+        )?;
+        return Ok(bytes.as_slice().to_vec());
+    }
     let mut bytes = Vec::new();
-    let file = std::fs::File::open(path)?;
-    let reader: Box<dyn Read> =
-        if encoding == Some("gzip") || path.extension().is_some_and(|e| e == "gz") {
-            Box::new(flate2::read::GzDecoder::new(file))
-        } else {
-            Box::new(file)
-        };
-    let mut reader = reader.take(MAX_BYTES + 1);
+    let mut reader = std::fs::File::open(path)?.take(MAX_BYTES + 1);
     let mut buffer = [0; 64 * 1024];
     loop {
         check_cancelled(cancel)?;
@@ -523,7 +567,7 @@ mod tests {
         let fixture = crate::replay::data::tests::Fixture::new();
         let path = fixture.0.join("manifest.json");
         let manifest = fixture.0.join("attempts/a/manifest.json");
-        let log = ReplayLog::open(&fixture.0, &manifest, "a");
+        let log = ReplayLog::open(&fixture.0, &manifest, "a", None);
         let flag = Arc::clone(&log.cancel.as_ref().unwrap().0);
         drop(log);
         assert!(flag.load(Ordering::Relaxed));
@@ -539,7 +583,7 @@ mod tests {
     fn log_worker_rejects_an_unexpected_attempt() {
         let fixture = crate::replay::data::tests::Fixture::new();
         let manifest = fixture.0.join("attempts/a/manifest.json");
-        let log = ReplayLog::open(&fixture.0, &manifest, "b");
+        let log = ReplayLog::open(&fixture.0, &manifest, "b", None);
         let error = log
             .receiver
             .as_ref()
@@ -564,6 +608,10 @@ mod tests {
         );
         gzip.write_all(b"iteration 30\n").unwrap();
         gzip.finish().unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let trailer_crc = bytes.len() - 8;
+        bytes[trailer_crc] ^= 1;
+        std::fs::write(&path, bytes).unwrap();
         assert_eq!(
             bounded_read(&path, None, &AtomicBool::new(false)).unwrap(),
             b"iteration 30\n"
@@ -673,6 +721,44 @@ mod tests {
         assert!(validate(&observations, 3).is_err());
     }
     #[test]
+    fn missing_optional_log_is_empty_but_a_missing_index_is_an_error() {
+        let f = crate::replay::data::tests::Fixture::new();
+        let cancel = AtomicBool::new(false);
+        let mut recording = f.open();
+        assert!(load(&f.0, &recording, &cancel).unwrap().is_none());
+        recording.manifest.log_index = Some("logs/index.json".into());
+        assert!(load(&f.0, &recording, &cancel).is_err());
+    }
+
+    #[test]
+    fn unindexed_log_prefers_the_recorded_attempt_over_live_output() {
+        let f = crate::replay::data::tests::Fixture::new();
+        let replay = f.0.join("stage/output/geometry/replay");
+        std::fs::create_dir_all(replay.join("attempts/a/logs")).unwrap();
+        std::fs::copy(f.0.join("manifest.json"), replay.join("manifest.json")).unwrap();
+        let manifest = replay.join("attempts/a/manifest.json");
+        let mut contents: serde_json::Value = read(&f.0.join("attempts/a/manifest.json")).unwrap();
+        contents["step"] = serde_json::json!("cts");
+        let cancel = AtomicBool::new(false);
+        let read_log = || {
+            let recording = Recording::open(&f.0, &manifest).unwrap();
+            load(&f.0, &recording, &cancel)
+        };
+        std::fs::write(&manifest, contents.to_string()).unwrap();
+        assert!(read_log().unwrap().is_none());
+        std::fs::create_dir(f.0.join("stage/log")).unwrap();
+        std::fs::write(f.0.join("stage/log/cts.log"), b"live").unwrap();
+        assert_eq!(read_log().unwrap().unwrap().lines[0].text, "live");
+        contents["files"] = serde_json::json!({"logs/cts.log":{"size": 6}});
+        std::fs::write(&manifest, contents.to_string()).unwrap();
+        assert!(read_log().is_err());
+        std::fs::write(replay.join("attempts/a/logs/cts.log"), b"frozen").unwrap();
+        let log = read_log().unwrap().unwrap();
+        assert!(!log.synced);
+        assert_eq!(log.lines[0].text, "frozen");
+    }
+
+    #[test]
     fn reads_attempt_bound_log_and_rejects_escaping_assets() {
         let fixture = crate::replay::data::tests::Fixture::new();
         let manifest_path = fixture.0.join("attempts/a/manifest.json");
@@ -687,7 +773,9 @@ mod tests {
         .unwrap();
         fixture.write("attempts/a/logs/index.json",serde_json::json!({"schema":"ecos.replay.log.v1","path":"logs/step.log","time_basis":"observed_monotonic","observations":[{"elapsed_ns":12,"end_byte":13}]}));
         let record = fixture.open();
-        let log = load(&fixture.0, &record, &AtomicBool::new(false)).unwrap();
+        let log = load(&fixture.0, &record, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
         assert!(log.synced);
         assert_eq!(log.lines[0].text, "iteration 30");
         assert_eq!(log.lines[0].time, 12);

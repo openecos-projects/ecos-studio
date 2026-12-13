@@ -66,18 +66,29 @@ pub(super) fn session_action_progress_title(
         (SessionActionKind::Discard, SessionActionProgressPhase::Completed) => "Edits discarded",
         (SessionActionKind::Save, SessionActionProgressPhase::Failed) => "Save failed",
         (SessionActionKind::Discard, SessionActionProgressPhase::Failed) => "Discard failed",
+        (SessionActionKind::Sync, SessionActionProgressPhase::Completed) => {
+            "Workspace synchronized"
+        }
+        (SessionActionKind::Sync, SessionActionProgressPhase::Failed) => "Workspace sync failed",
         (SessionActionKind::Save, _) => "Saving layout",
         (SessionActionKind::Discard, _) => "Discarding layout edits",
+        (SessionActionKind::Sync, _) => "Synchronizing workspace",
     }
 }
 
 impl eframe::App for ChipViewerApp {
-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let ViewerState::Loaded(loaded) = &self.state {
-            if let Some(gl) = gl {
-                loaded.heatmap_composition.destroy(gl);
+            if let Some(canvas) = &loaded.native_canvas {
+                canvas.cancel_exact_viewport();
             }
-            loaded.cpu_scene_cache.destroy_glow();
+            #[cfg(any(test, feature = "legacy-comparison"))]
+            {
+                if let Some(gl) = _gl {
+                    loaded.heatmap_composition.destroy(gl);
+                }
+                loaded.cpu_scene_cache.destroy_glow();
+            }
         }
     }
 
@@ -91,7 +102,7 @@ impl eframe::App for ChipViewerApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.startup_focus_requested = true;
         }
-        self.poll_loading(_frame.wgpu_render_state());
+        self.poll_loading();
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         let mut close_after_session_action = false;
         if let ViewerState::Loaded(loaded) = &mut self.state {
@@ -123,6 +134,7 @@ impl eframe::App for ChipViewerApp {
             } else if let Some(interval) = edit_poll_repaint_interval(
                 loaded.pending_edit.is_some()
                     || loaded.pending_session_action.is_some()
+                    || loaded.pending_native_save.is_some()
                     || loaded.pending_reload.is_some(),
             ) {
                 ctx.request_repaint_after(interval);
@@ -179,6 +191,7 @@ impl eframe::App for ChipViewerApp {
             loaded.show_clock_tree_graph(ctx);
         }
         let central_panel = match &self.state {
+            #[cfg(any(test, feature = "legacy-comparison"))]
             ViewerState::Loaded(loaded) if loaded.glow_rendering => {
                 egui::CentralPanel::default().frame(loaded.cpu_scene_cache.central_frame(ctx))
             }

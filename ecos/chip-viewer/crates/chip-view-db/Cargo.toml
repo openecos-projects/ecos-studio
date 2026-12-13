@@ -16,6 +16,5 @@ rstar.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
-crc32fast.workspace = true
 flate2.workspace = true
 xxhash-rust.workspace = true

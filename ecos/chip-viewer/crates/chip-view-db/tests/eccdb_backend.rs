@@ -6,7 +6,7 @@ use chip_model::{
 use chip_view_db::{ChipViewBackend, ChipViewDb, EccdbBackend};
 use eccdb_format::{BinaryCodec, RenderDrawingCategory};
 
-#[path = "support/bundle.rs"]
+#[path = "../../eccdb-reader/tests/support/viewer_bundle.rs"]
 mod bundle;
 
 fn rect(lx: i32, ly: i32, hx: i32, hy: i32) -> Rect32 {
@@ -108,6 +108,21 @@ fn mapped_and_compressed_bundles_share_catalog_packs_and_queries() {
         assert_eq!(clock.nodes[0].x, 120);
         assert_eq!(clock.roots, [0]);
     }
+}
+
+#[test]
+fn binary_v3_rejects_invalid_pin_index_when_connectivity_is_read() {
+    let fixture = bundle::invalid_connectivity_bundle();
+    let db = ChipViewDb::open_eccdb(fixture.path()).expect("header and catalog should open");
+    let error = db
+        .try_connectivity_metadata()
+        .expect_err("invalid CSR must fail when connectivity is read");
+    assert!(
+        error
+            .to_string()
+            .contains("CSR pin index 1 is out of range"),
+        "{error:#}"
+    );
 }
 
 #[test]

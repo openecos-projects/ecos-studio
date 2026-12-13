@@ -2,7 +2,6 @@ use super::ReplayAnalysis;
 use crate::replay::data::{read, tests::Fixture, Recording};
 use chipgeom_format::*;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{fs, path::Path, sync::Arc};
 
 fn write_records<T: bytemuck::Pod>(dir: &Path, name: &str, kind: GeometryFileKind, records: &[T]) {
@@ -141,7 +140,7 @@ pub(in crate::replay) fn shared_recording(die: Rect32) -> (Fixture, std::path::P
         let data = fs::read(file.path()).unwrap();
         files.insert(
             file.file_name().into_string().unwrap(),
-            json!({"size":data.len(),"sha256":format!("{:x}",Sha256::digest(data))}),
+            json!({"size":data.len()}),
         );
     }
     let replay = dir.join("replay");
@@ -182,7 +181,7 @@ fn shared_3d_metadata_reads_large_off_origin_die_without_decoding_frames() {
         })
         .unwrap();
         assert_eq!(
-            (metadata.origin, metadata.divisor),
+            (metadata.projection.origin, metadata.projection.divisor),
             ([2_000_000, 3_000_000], 5.0)
         );
         assert_eq!(metadata.layers.keys().next().unwrap(), "M1");
@@ -190,6 +189,14 @@ fn shared_3d_metadata_reads_large_off_origin_die_without_decoding_frames() {
     fs::remove_file(attempt.join("frames/2.json")).unwrap();
     assert!(record.scene.objects.is_empty());
     load(&record);
+    let layout = record.frozen_layout().unwrap().unwrap();
+    let display = record.for_display();
+    assert!(Arc::ptr_eq(
+        &layout,
+        &display.frozen_layout().unwrap().unwrap()
+    ));
+    let routing = crate::replay::layer_focus::routing_layers(&record).unwrap();
+    assert_eq!(routing.first().map(|layer| layer.name.as_str()), Some("M1"));
     record.seek_frame(0).unwrap();
     load(&record);
 }
@@ -255,15 +262,18 @@ fn shared_static_frames_restore_one_native_scene_and_resolve_analysis() {
 
 #[test]
 fn shared_checkpoint_mutations_survive_empty_non_checkpoint_frames() {
-    let (_fixture, attempt, mut record) = shared_recording(Rect32 {
+    let (fixture, attempt, _) = shared_recording(Rect32 {
         lx: 1,
         ly: 2,
         hx: 7,
         hy: 8,
     });
-    record.manifest.frames[0].phase = "initial_working_state".into();
-    record.manifest.frames[1].phase = "after_legalization".into();
-    record.manifest.frames[2].checkpoint = false;
+    let path = attempt.join("manifest.json");
+    let mut manifest: Value = read(&path).unwrap();
+    manifest["frames"][0]["phase"] = json!("initial_working_state");
+    manifest["frames"][1]["phase"] = json!("after_legalization");
+    manifest["frames"][2]["checkpoint"] = json!(false);
+    fs::write(&path, manifest.to_string()).unwrap();
     fs::write(
         attempt.join("frames/1.json"),
         json!({
@@ -281,6 +291,7 @@ fn shared_checkpoint_mutations_survive_empty_non_checkpoint_frames() {
         .to_string(),
     )
     .unwrap();
+    let mut record = Recording::open(&fixture.0, &path).unwrap();
     record.seek_frame(2).unwrap();
     assert_eq!(record.scene.objects["inst:U1"].bbox, [11, 22, 17, 28]);
     assert!(!record.scene.objects.contains_key("core"));

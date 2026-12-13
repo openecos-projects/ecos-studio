@@ -49,7 +49,7 @@ pub struct RenderView<'a> {
 }
 
 impl EccdbFile {
-    /// First access verifies the render chunk CRC. Directory setup takes O(layers)
+    /// Directory setup takes O(layers)
     /// and does not decode or inspect individual shapes.
     pub fn render(&self) -> Result<RenderView<'_>> {
         let bytes = self.raw_chunk(BinaryV3ChunkType::RenderLayerShapesPod)?;

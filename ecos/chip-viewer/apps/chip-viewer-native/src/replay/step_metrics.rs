@@ -8,6 +8,7 @@ pub fn prepare(
     manifest: &Path,
     step: &str,
     attempt: &str,
+    publication: Option<chip_view_backend::replay_frames::ReplayPublication>,
 ) -> mpsc::Receiver<Vec<Value>> {
     let (sender, receiver) = mpsc::channel();
     let workspace = workspace.to_owned();
@@ -21,10 +22,8 @@ pub fn prepare(
                 "Invalid Replay step name"
             );
             let record = Recording::open(&workspace, &manifest)?;
-            anyhow::ensure!(
-                record.manifest.attempt_id == attempt,
-                "Replay attempt changed"
-            );
+            record.require_source(&attempt)?;
+            record.require_publication(publication)?;
             let mut metrics = record.manifest.result_metrics.clone();
             let legacy =
                 !record.manifest.results_frozen && record.manifest.result_feature_files.is_empty();
@@ -305,7 +304,7 @@ mod tests {
                 .unwrap();
         };
         let metrics = |step, attempt| {
-            prepare(&fixture.0, &fixture.0.join(manifest), step, attempt)
+            prepare(&fixture.0, &fixture.0.join(manifest), step, attempt, None)
                 .recv_timeout(Duration::from_secs(2))
                 .unwrap()
         };

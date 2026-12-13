@@ -4,9 +4,10 @@
 //! and discard the builder as soon as push returns false. Labels are separate.
 use super::{SceneKey, SceneRequest};
 use chip_display::LayerStyle;
+use chip_model::ShapeGeometry;
 use chip_model::{LayerId, Rect32};
 use chip_render::geometry2d::{GeometryPass, PaintCommand, PaintSink};
-use chip_view_db::{ChipViewDb, ShapeGeometry};
+use chip_view_db::ChipViewDb;
 use std::collections::BTreeSet;
 use std::mem::{size_of, size_of_val};
 use std::sync::{Arc, OnceLock, Weak};

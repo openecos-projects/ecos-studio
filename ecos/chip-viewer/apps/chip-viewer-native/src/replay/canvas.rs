@@ -59,28 +59,12 @@ impl ReplayApp {
         let viewport = transform.bounds();
         if response.clicked() && held_pan.is_none() {
             if let Some(pos) = response.interact_pointer_pos() {
-                let [x, y] = transform.pick(pos);
-                let hit = self
-                    .scene_index
-                    .visible([x, y, x, y])
-                    .filter(|(id, object)| {
-                        let b = self.motion.bounds(id, self.reveal.bounds(id, object));
-                        self.reveal.fraction(id) > 0.0
-                            && matches!(
-                                object.kind.as_str(),
-                                "instance" | "macro" | "wire" | "via" | "pin"
-                            )
-                            && x >= b[0]
-                            && x <= b[2]
-                            && y >= b[1]
-                            && y <= b[3]
-                    })
-                    .min_by_key(|(_, o)| {
-                        (o.bbox[2] as i128 - o.bbox[0] as i128)
-                            * (o.bbox[3] as i128 - o.bbox[1] as i128)
-                    });
+                let hit = self.scene_index.pick(transform.pick(pos), &|id, object| {
+                    (self.reveal.fraction(id) > 0.0)
+                        .then(|| self.motion.bounds(id, self.reveal.bounds(id, object)))
+                });
                 self.selected_objects.clear();
-                if let Some((id, _)) = hit {
+                if let Some(id) = hit {
                     self.selected_objects.insert(id.to_owned());
                 }
                 ui.ctx().request_repaint();
@@ -191,9 +175,7 @@ impl ReplayApp {
             crate::replay::batch::paint_object(
                 &mut moving,
                 &mut highlights,
-                &item.id,
-                &item.object,
-                item.accent,
+                item,
                 &self.motion,
                 &self.reveal,
                 &project,
@@ -203,12 +185,13 @@ impl ReplayApp {
         }
         painter.add(egui::Shape::mesh(moving));
         if !complete {
-            self.route_overlay.paint(&painter, &project);
+            self.route_overlay.paint(&painter, viewport, &project);
         }
         if self.show_result_overlays() {
-            self.maps.paint(&painter, project);
+            self.maps.paint(&painter, viewport, project);
             if drc_scan.is_none() {
-                self.analysis.paint(&painter, hud, project);
+                self.analysis
+                    .paint(&painter, hud, transform.padded_bounds(2.0), project);
             }
         }
         paint(
@@ -252,10 +235,12 @@ impl ReplayApp {
             self.paint_verification_sweep(&painter, die.bbox, |x, y| Some(project(x, y)));
         }
         if !complete {
-            self.route_overlay
-                .paint_violations(&painter, self.route_progress(), |_, x, y| {
-                    Some(project(x, y))
-                });
+            self.route_overlay.paint_violations_2d(
+                &painter,
+                self.route_progress(),
+                transform.padded_bounds(super::route::HOTSPOT_PAINT_MARGIN),
+                |_, x, y| Some(project(x, y)),
+            );
         }
         for (start, end, speed) in self.motion.trails(scene) {
             super::motion::paint_trail(
@@ -273,7 +258,8 @@ impl ReplayApp {
                     .drc
                     .paint_2d(&painter, transform, &self.scene_index, scan);
             }
-            self.analysis.paint(&painter, hud, project);
+            self.analysis
+                .paint(&painter, hud, transform.padded_bounds(2.0), project);
         }
         for id in &self.selected_objects {
             if let Some(obj) = scene.objects.get(id) {
@@ -315,7 +301,9 @@ mod benchmarks {
             .manifest
             .frames
             .windows(2)
-            .position(|frames| crate::replay::motion::compatible_frames(&frames[0], &frames[1]))
+            .position(|frames| {
+                chip_view_backend::replay_frames::compatible_motion_frames(&frames[0], &frames[1])
+            })
             .unwrap()
             + 1;
         record.seek_frame(target - 1).unwrap();

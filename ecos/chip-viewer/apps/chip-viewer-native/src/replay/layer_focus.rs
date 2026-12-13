@@ -1,7 +1,10 @@
 //! Display-only layer policy. All transitions are functions of the replay cursor.
 use super::{data::Recording, scene3d::Metadata, ReplayApp};
-use crate::canvas_gpu3d::{CanvasUniform3d, GpuShapeInstance3d};
+use crate::canvas_gpu3d::CanvasUniform3d;
+#[cfg(test)]
+use crate::canvas_gpu3d::GpuShapeInstance3d;
 use chip_display::LayerRole;
+use chip_view_backend::replay_spatial::{build_replay_layers, ReplayLayerCatalog, ReplayLayerName};
 use chipgeom_format::replay::Object;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,6 +23,7 @@ impl Default for Style {
     }
 }
 impl Style {
+    #[cfg(test)]
     pub fn coverage(self, class: u32, z: f32) -> f32 {
         self.classes[class.min(3) as usize]
             * if z < self.band[0] {
@@ -53,6 +57,7 @@ impl Transition {
         uniform.replay_band_to = self.to.band;
         uniform.replay_blend[0] = self.fraction;
     }
+    #[cfg(test)]
     pub fn coverage(self, instance: &GpuShapeInstance3d) -> f32 {
         let z = (instance.z0 + instance.z1) * 0.5;
         let a = self.from.coverage(instance._pad[1], z);
@@ -173,49 +178,61 @@ pub struct RoutingLayer {
     pub z1: f32,
 }
 
+pub(super) fn layer_catalog<'a>(
+    layers: impl IntoIterator<Item = (&'a str, u16)>,
+) -> ReplayLayerCatalog {
+    let names: Vec<_> = layers
+        .into_iter()
+        .map(|(name, id)| ReplayLayerName {
+            name: name.into(),
+            id,
+        })
+        .collect();
+    build_replay_layers(&names)
+}
+
 /// Small metadata only: no geometry duplication and no inference from layer names.
 pub fn routing_layers(record: &Recording) -> anyhow::Result<Vec<RoutingLayer>> {
-    let Some(path) = record.final_geometry_path()? else {
-        return Ok(Vec::new());
+    routing_catalog(record).map(|(layers, _)| layers)
+}
+
+pub(super) fn routing_catalog(
+    record: &Recording,
+) -> anyhow::Result<(Vec<RoutingLayer>, ReplayLayerCatalog)> {
+    let Some(layout) = record.frozen_layout()? else {
+        return Ok((Vec::new(), ReplayLayerCatalog::null()));
     };
-    let mut layers = if chip_view_db::ChipViewDb::is_eccdb_path(&path) {
-        chip_view_db::eccdb_metadata::read_layer_metadata(&path)?
-    } else {
-        let manifest = chipgeom_reader::read_manifest(&path)?;
-        let Some(layers) = manifest.layers else {
-            return Ok(Vec::new());
-        };
-        let verified = super::data::within(path.parent().unwrap(), &layers)?;
-        chipgeom_reader::read_layer_metadata(Some(&verified))?
-    };
-    layers.sort_by_key(|l| (l.order, l.layer_id));
-    let stack = chip_display::heuristic_layer_stack(layers.iter().map(|l| {
-        (
-            l.layer_id,
-            LayerRole::from_metadata(&l.name, &l.layer_type),
-            l.order,
-        )
-    }));
-    Ok(layers
+    let mut layers: Vec<_> = layout
+        .layers
+        .iter()
+        .map(|(name, &(id, role, order))| (id, name.clone(), role, order))
+        .collect();
+    let catalog = layer_catalog(layers.iter().map(|(id, name, _, _)| (name.as_str(), *id)));
+    layers.sort_by_key(|(id, _, _, order)| (*order, *id));
+    let stack = chip_display::heuristic_layer_stack(
+        layers.iter().map(|&(id, _, role, order)| (id, role, order)),
+    );
+    let routing = layers
         .into_iter()
-        .filter(|l| {
+        .filter(|(_, _, role, _)| {
             matches!(
-                LayerRole::from_metadata(&l.name, &l.layer_type),
+                role,
                 LayerRole::Metal { .. }
                     | LayerRole::TopMetal { .. }
                     | LayerRole::Routing
                     | LayerRole::Rdl
             )
         })
-        .filter_map(|l| {
-            stack.band(l.layer_id).map(|band| RoutingLayer {
-                id: l.layer_id,
-                name: l.name,
+        .filter_map(|(id, name, _, _)| {
+            stack.band(id).map(|band| RoutingLayer {
+                id,
+                name,
                 z0: band.z0 + 300.0,
                 z1: band.z1 + 300.0,
             })
         })
-        .collect())
+        .collect();
+    Ok((routing, catalog))
 }
 
 impl ReplayApp {

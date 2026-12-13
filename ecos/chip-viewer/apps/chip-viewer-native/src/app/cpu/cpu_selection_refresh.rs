@@ -184,7 +184,7 @@ fn collect_chunk(
             continue;
         }
         let geometry = request.db.shape_geometry(shape);
-        if !matches!(geometry, chip_view_db::ShapeGeometry::Rect(_)) {
+        if !matches!(geometry, chip_model::ShapeGeometry::Rect(_)) {
             continue;
         }
         let owner = request.db.owner_for_shape(shape);

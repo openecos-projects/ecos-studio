@@ -54,9 +54,7 @@ impl Animation {
             paint_object(
                 &mut geometry,
                 &mut highlights,
-                &item.id,
-                &item.object,
-                item.accent,
+                item,
                 &still,
                 &shown,
                 project,
@@ -152,6 +150,7 @@ mod tests {
         let objects = vec![AnimatedObject {
             id: "cell".into(),
             object: after.objects["cell"].clone(),
+            geometry: crate::replay::index::paint_geometry(&after.objects["cell"]),
             accent: Some(crate::replay::batch::CHANGED_ACCENT),
         }];
         let project = |x, y| Pos2::new(x as f32, y as f32);

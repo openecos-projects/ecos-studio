@@ -151,6 +151,10 @@ fn real_ir_standalone_screenshots() {
                 None,
                 format,
                 crate::RenderMode::Gpu,
+                None,
+                None,
+                None,
+                None,
             );
             Ok(Box::new(Probe {
                 app,

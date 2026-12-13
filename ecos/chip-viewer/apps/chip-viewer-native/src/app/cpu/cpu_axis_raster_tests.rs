@@ -330,5 +330,7 @@ fn axis_raster_feathered_strips_preserve_original_vertices_indices_and_gl_bytes(
         accepted > 10_000,
         "vacuous strip specialization: {accepted}"
     );
-    eprintln!("axis strips accepted {accepted} commands with identical original vertices, indices, and GL RGBA bytes");
+    eprintln!(
+        "axis strips accepted {accepted} commands with identical original vertices, indices, and GL RGBA bytes"
+    );
 }

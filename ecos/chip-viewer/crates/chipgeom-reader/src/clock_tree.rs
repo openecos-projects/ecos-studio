@@ -70,17 +70,6 @@ fn read_snapshot(manifest: &GeometryManifest, paths: &ClockTreePaths) -> Result<
         bail!("invalid clock-tree metadata record shape");
     }
     let meta = read_record::<ClockTreeMetaRecord>(&meta_payload, 0, "clock-tree metadata")?;
-    if meta.schema_version != CLOCK_TREE_SCHEMA_VERSION {
-        bail!(
-            "unsupported clock-tree schema version {}",
-            meta.schema_version
-        );
-    }
-    ClockTreeStage::from_raw(meta.stage).context("invalid clock-tree stage")?;
-    ClockTreeStatus::from_raw(meta.status).context("invalid clock-tree status")?;
-    ClockTreeAnalysisSource::from_raw(meta.analysis_source)
-        .context("invalid clock-tree analysis source")?;
-
     let clock_bytes = record_bytes::<ClockRecord>(meta.clock_count as usize)?;
     let root_bytes = (meta.root_count as usize)
         .checked_mul(size_of::<u32>())
@@ -227,8 +216,18 @@ fn string_ref<'a>(
     Ok(value)
 }
 
-fn validate(snapshot: &ClockTreeSnapshot, owner_count: u64) -> Result<()> {
+pub(super) fn validate(snapshot: &ClockTreeSnapshot, owner_count: u64) -> Result<()> {
     let meta = &snapshot.meta;
+    if meta.schema_version != CLOCK_TREE_SCHEMA_VERSION {
+        bail!(
+            "unsupported clock-tree schema version {}",
+            meta.schema_version
+        );
+    }
+    ClockTreeStage::from_raw(meta.stage).context("invalid clock-tree stage")?;
+    ClockTreeStatus::from_raw(meta.status).context("invalid clock-tree status")?;
+    ClockTreeAnalysisSource::from_raw(meta.analysis_source)
+        .context("invalid clock-tree analysis source")?;
     if meta.clock_count as usize != snapshot.clocks.len()
         || meta.node_count as usize != snapshot.nodes.len()
         || meta.edge_count as usize != snapshot.edges.len()

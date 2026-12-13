@@ -6,6 +6,7 @@ version.workspace = true
 
 [features]
 render-pixel-tests = []
+legacy-comparison = ["dep:chip-view-db"]
 
 [dependencies]
 chip-model = { path = "../../crates/chip-model" }
@@ -13,11 +14,11 @@ anyhow.workspace = true
 bytemuck.workspace = true
 chip-display = { path = "../../crates/chip-display" }
 chip-render = { path = "../../crates/chip-render" }
-chip-view-db = { path = "../../crates/chip-view-db" }
+chip-view-db = { path = "../../crates/chip-view-db", optional = true }
+chip-view-backend = { path = "../../crates/chip-view-backend" }
 chipgeom-reader = { path = "../../crates/chipgeom-reader" }
 chipgeom-format = { path = "../../crates/chipgeom-format" }
 clap.workspace = true
-csv.workspace = true
 eframe = { workspace = true, features = ["wgpu", "glow"] }
 egui.workspace = true
 egui-wgpu.workspace = true
@@ -29,16 +30,15 @@ regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wgpu.workspace = true
-sha2 = "0.10"
-flate2 = { version = "1.1.9", default-features = false, features = ["zlib-rs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 glutin = { version = "0.32.3", default-features = false, features = ["egl"] }
 
 [dev-dependencies]
+chip-view-db = { path = "../../crates/chip-view-db" }
+flate2 = { version = "1.1.9", default-features = false, features = ["zlib-rs"] }
 rmp-serde = "1.3"
 winit = "0.30"
-crc32fast.workspace = true
 eccdb-format.workspace = true
 eccdb-reader.workspace = true
 xxhash-rust.workspace = true

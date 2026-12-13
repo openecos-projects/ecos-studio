@@ -1,8 +1,7 @@
 //! Ordered 2D geometry and display policy, independent of a UI or raster backend.
 
 use chip_display::{FillPattern, LayerStyle};
-use chip_model::{Point32, Rect32};
-use chip_view_db::ShapeGeometry;
+use chip_model::{Point32, Rect32, ShapeGeometry};
 use emath::{pos2, vec2, Pos2, Rect, Vec2};
 
 #[path = "geometry2d_patterns.rs"]
@@ -170,7 +169,7 @@ impl GeometryPass {
     }
 }
 
-fn draw_rect(rect: Rect, canvas: Rect, style: &LayerStyle, sink: &mut impl PaintSink) -> usize {
+pub fn draw_rect(rect: Rect, canvas: Rect, style: &LayerStyle, sink: &mut impl PaintSink) -> usize {
     let visible = rect.intersect(canvas);
     if !visible.is_positive() {
         return 0;

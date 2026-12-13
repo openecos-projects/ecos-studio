@@ -1,9 +1,9 @@
 //! Display-time clips derived from real changes; never rewrites capture timestamps.
 use crate::replay::data::{Catalog, Recording};
 use crate::replay::maps::ReplayMaps;
-use crate::replay::motion::{compatible_frames, compatible_objects};
-use crate::replay::reveal::group;
 use anyhow::Result;
+use chip_view_backend::replay_frames::{compatible_motion_frames, compatible_motion_objects};
+use chip_view_backend::replay_reveal::group;
 use chipgeom_format::replay::{Delta, Frame, Scene};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver};
@@ -15,16 +15,7 @@ const FILLER_SECONDS: f64 = 4.0;
 // before using them in timeline arithmetic or accumulating multiple clips.
 const MAX_CLIP_SECONDS: f64 = 3600.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Hold,
-    Motion,
-    Reveal,
-    /// Consecutive filler rows share one reveal and one prepared mesh.
-    Filler {
-        first: usize,
-    },
-}
+pub use chip_view_backend::replay_frames::Kind;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
@@ -39,6 +30,7 @@ pub struct StepPlan {
     pub process_seconds: f64,
     pub seconds: f64,
     pub attempt_id: Option<String>,
+    pub(super) publication: Option<chip_view_backend::replay_frames::ReplayPublication>,
     pub error: String,
     pub(super) cinema: Option<super::cinema::Filter>,
     pub(super) alternate: Option<Box<Self>>,
@@ -54,6 +46,7 @@ impl StepPlan {
             process_seconds: 0.0,
             seconds: RESULT_SECONDS,
             attempt_id: None,
+            publication: None,
             error,
             cinema: None,
             alternate: None,
@@ -82,7 +75,9 @@ impl StepPlan {
                     "hold" => Kind::Hold,
                     "motion" => Kind::Motion,
                     // Older summaries predate motion during legalization and refinement.
-                    "reveal" if i > 0 && compatible_frames(&frames[i - 1], frame) => Kind::Motion,
+                    "reveal" if i > 0 && compatible_motion_frames(&frames[i - 1], frame) => {
+                        Kind::Motion
+                    }
                     "reveal" => Kind::Reveal,
                     "filler" => Kind::Filler { first: i },
                     _ => return None,
@@ -108,7 +103,7 @@ impl StepPlan {
             } else {
                 let delta = recording.scene_delta(i)?;
                 let clip = classify(&scene, &delta, frames, i);
-                scene.apply(delta).map_err(anyhow::Error::msg)?;
+                chip_view_backend::replay_frames::apply_delta(&mut scene, delta)?;
                 clip
             };
             // Older captures include RCX's helper events used to measure the
@@ -143,12 +138,9 @@ impl StepPlan {
             }
         }
         recording.check_current()?;
-        Ok(Self::assemble(
-            clips,
-            frames,
-            maps,
-            recording.manifest.attempt_id.clone(),
-        ))
+        let mut plan = Self::assemble(clips, frames, maps, recording.manifest.attempt_id.clone());
+        plan.publication = Some(recording.publication);
+        Ok(plan)
     }
 
     pub(super) fn assemble(
@@ -204,6 +196,7 @@ impl StepPlan {
             process_seconds: duration,
             seconds,
             attempt_id: Some(attempt),
+            publication: None,
             error: String::new(),
             cinema: None,
             alternate: None,
@@ -256,7 +249,7 @@ fn classify(scene: &Scene, delta: &Delta, frames: &[Frame], i: usize) -> (Kind, 
                 .objects
                 .keys()
                 .any(|id| !delta.upsert.contains_key(id)));
-    let placement_move = i > 0 && compatible_frames(&frames[i - 1], frame);
+    let placement_move = i > 0 && compatible_motion_frames(&frames[i - 1], frame);
     let mut motion = false;
     let mut groups = BTreeMap::new();
     let mut largest_move = 0.0_f64;
@@ -266,7 +259,9 @@ fn classify(scene: &Scene, delta: &Delta, frames: &[Frame], i: usize) -> (Kind, 
             continue;
         }
         motion |= placement_move
-            && old.is_some_and(|old| old.bbox != object.bbox && compatible_objects(old, object));
+            && old.is_some_and(|old| {
+                old.bbox != object.bbox && compatible_motion_objects(old, object)
+            });
         if let Some(old) = old {
             let dx = (i128::from(object.bbox[0]) - i128::from(old.bbox[0])) as f64;
             let dy = (i128::from(object.bbox[1]) - i128::from(old.bbox[1])) as f64;
@@ -278,7 +273,8 @@ fn classify(scene: &Scene, delta: &Delta, frames: &[Frame], i: usize) -> (Kind, 
     }
     for (id, [dx, dy]) in &delta.translate {
         if let Some(object) = scene.objects.get(id) {
-            motion |= placement_move && [*dx, *dy] != [0, 0] && compatible_objects(object, object);
+            motion |=
+                placement_move && [*dx, *dy] != [0, 0] && compatible_motion_objects(object, object);
             largest_move = largest_move.max((*dx as f64).hypot(*dy as f64));
             if let Some(key) = group(object) {
                 *groups.entry(key).or_insert(0usize) += 1;
@@ -355,6 +351,7 @@ pub fn prepare(catalog: &Catalog, progress: super::loading::Progress) -> Receive
                     plan.alternate = Some(Box::new(super::cinema::curate_step(
                         &recording, &plan, &maps, &views,
                     )));
+                    recording.check_current()?;
                     Ok(plan)
                 })();
                 result.unwrap_or_else(|error| StepPlan::unavailable(error.to_string()))

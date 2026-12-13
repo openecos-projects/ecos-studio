@@ -1,12 +1,11 @@
 //! Resolve a timing net arc against the same native geometry used by the STA viewer.
 //! No flylines: every XY stroke stays inside a selected wire/via rectangle.
-use chip_view_db::ChipViewDb;
-use chipgeom_format::{OwnerType, Rect32};
-use std::collections::{BTreeMap, VecDeque};
+use chip_view_backend::timing_route::{make_timing_route_graph, TimingRouteGraph, TimingRouteNode};
+use chipgeom_format::Rect32;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 const MAX_NET_SHAPES: usize = 4096;
-const NET_TYPES: [OwnerType; 2] = [OwnerType::NetWireSegment, OwnerType::Via];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -37,14 +36,16 @@ struct Shape {
     via: Option<ViaIdentity>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ViaIdentity {
-    Legacy(u64, u32, u32, u32),
-    Expanded(u64),
-}
-impl Shape {
-    fn connects(&self, other: &Self) -> bool {
-        intersects(self.bbox, other.bbox)
-            && (self.layer == other.layer || self.via.is_some() && self.via == other.via)
+struct ViaIdentity(u64);
+impl From<&Shape> for TimingRouteNode {
+    fn from(shape: &Shape) -> Self {
+        let bounds = shape.bbox;
+        Self {
+            bounds: [bounds.lx, bounds.ly, bounds.hx, bounds.hy],
+            layer: u64::from(shape.layer),
+            via_id: shape.via.map_or(u64::MAX, |via| via.0),
+            legacy_via: false,
+        }
     }
 }
 #[derive(Clone, Default)]
@@ -55,16 +56,29 @@ pub struct Pin {
     shapes: Vec<Shape>,
 }
 
+enum Layout {
+    Captured(Arc<chip_view_backend::LegacyReplaySession>),
+    Native(Arc<chip_view_backend::BackendSession>),
+}
+
 pub struct Resolver {
-    db: ChipViewDb,
+    layout: Layout,
     pins: BTreeMap<String, Pin>,
     nets: BTreeMap<String, Graph>,
     routes: BTreeMap<(String, String), Option<Arc<Route>>>,
 }
 impl Resolver {
-    pub fn new(db: ChipViewDb) -> Self {
+    pub fn captured(session: Arc<chip_view_backend::LegacyReplaySession>) -> Self {
+        Self::from_layout(Layout::Captured(session))
+    }
+
+    pub fn native(session: Arc<chip_view_backend::BackendSession>) -> Self {
+        Self::from_layout(Layout::Native(session))
+    }
+
+    fn from_layout(layout: Layout) -> Self {
         Self {
-            db,
+            layout,
             pins: BTreeMap::new(),
             nets: BTreeMap::new(),
             routes: BTreeMap::new(),
@@ -81,26 +95,51 @@ impl Resolver {
                 .and_then(|s| s.strip_prefix(':').or_else(|| s.strip_prefix('/')))
                 .unwrap_or(full)
         };
-        let endpoints = if instance.is_empty() {
-            self.db.connectivity_for_pin(local)
-        } else {
-            self.db.connectivity_for_instance(instance)
+        let (net, shapes) = match &self.layout {
+            Layout::Native(session) => session.timing_endpoint(instance, local).map_or_else(
+                |_| (None, Vec::new()),
+                |endpoint| {
+                    let shapes = endpoint
+                        .shapes
+                        .into_iter()
+                        .filter_map(|shape| {
+                            let bounds = shape.bounds;
+                            Some(Shape {
+                                bbox: Rect32 {
+                                    lx: bounds.ll_x,
+                                    ly: bounds.ll_y,
+                                    hx: bounds.ur_x,
+                                    hy: bounds.ur_y,
+                                },
+                                layer: shape.layer.try_into().ok()?,
+                                via: None,
+                            })
+                        })
+                        .collect();
+                    ((!endpoint.net.is_empty()).then_some(endpoint.net), shapes)
+                },
+            ),
+            Layout::Captured(session) => session.endpoint(instance, local).map_or_else(
+                |_| (None, Vec::new()),
+                |endpoint| {
+                    let shapes = endpoint
+                        .shapes
+                        .into_iter()
+                        .map(|shape| Shape {
+                            bbox: Rect32 {
+                                lx: shape.bounds[0],
+                                ly: shape.bounds[1],
+                                hx: shape.bounds[2],
+                                hy: shape.bounds[3],
+                            },
+                            layer: shape.layer,
+                            via: None,
+                        })
+                        .collect();
+                    ((!endpoint.net.is_empty()).then_some(endpoint.net), shapes)
+                },
+            ),
         };
-        let net = endpoints
-            .iter()
-            .find(|e| e.pin_name == local && e.instance_name == instance)
-            .map(|e| e.net_name.clone())
-            .filter(|s| !s.is_empty());
-        let shapes: Vec<_> = self
-            .db
-            .endpoint_pin_rects(instance, local)
-            .into_iter()
-            .map(|(layer, bbox)| Shape {
-                bbox,
-                layer,
-                via: None,
-            })
-            .collect();
         let bbox = shapes.iter().map(|s| s.bbox).reduce(|a, b| Rect32 {
             lx: a.lx.min(b.lx),
             ly: a.ly.min(b.ly),
@@ -130,188 +169,97 @@ impl Resolver {
     fn connect(&mut self, a: &Pin, b: &Pin) -> Option<Route> {
         let net = a.net.as_ref().filter(|net| Some(*net) == b.net.as_ref())?;
         if !self.nets.contains_key(net) {
-            let ids = self.db.query_owner_name_for_owner_types(net, &NET_TYPES);
-            // An incomplete candidate set must never masquerade as a real route.
-            if ids.len() > MAX_NET_SHAPES {
-                return None;
-            }
-            let shapes = ids
-                .iter()
-                .filter_map(|id| {
-                    let shape = self.db.find_shape(*id)?;
-                    let owner = self.db.owner_for_shape(shape)?;
-                    let via = (owner.owner_type == OwnerType::Via as u8).then(|| {
-                        self.db.expanded_via_source_id(shape).map_or(
-                            ViaIdentity::Legacy(
-                                owner.owner_id,
-                                owner.path0,
-                                owner.path1,
-                                owner.path2,
-                            ),
-                            ViaIdentity::Expanded,
-                        )
-                    });
-                    Some(Shape {
-                        bbox: shape.bbox,
-                        layer: shape.layer_id,
-                        via,
-                    })
-                })
-                .collect();
+            let shapes = match &self.layout {
+                Layout::Native(session) => {
+                    let geometry = session.timing_net_geometry(net, MAX_NET_SHAPES).ok()?;
+                    // Incomplete geometry cannot serve as a connectivity graph.
+                    if geometry.truncated {
+                        return None;
+                    }
+                    geometry
+                        .shapes
+                        .into_iter()
+                        .filter_map(|shape| {
+                            let bounds = shape.bounds;
+                            Some(Shape {
+                                bbox: Rect32 {
+                                    lx: bounds.ll_x,
+                                    ly: bounds.ll_y,
+                                    hx: bounds.ur_x,
+                                    hy: bounds.ur_y,
+                                },
+                                layer: shape.layer.try_into().ok()?,
+                                via: (shape.via_id != u64::MAX)
+                                    .then_some(ViaIdentity(shape.via_id)),
+                            })
+                        })
+                        .collect()
+                }
+                Layout::Captured(session) => {
+                    let geometry = session.net_geometry(net, MAX_NET_SHAPES).ok()?;
+                    if geometry.truncated {
+                        return None;
+                    }
+                    geometry
+                        .shapes
+                        .into_iter()
+                        .map(|shape| Shape {
+                            bbox: Rect32 {
+                                lx: shape.bounds[0],
+                                ly: shape.bounds[1],
+                                hx: shape.bounds[2],
+                                hy: shape.bounds[3],
+                            },
+                            layer: shape.layer,
+                            via: (shape.via_id != u64::MAX).then_some(ViaIdentity(shape.via_id)),
+                        })
+                        .collect()
+                }
+            };
             self.nets.insert(net.clone(), Graph::new(shapes));
         }
         self.nets.get(net)?.route(&a.shapes, &b.shapes)
     }
 }
 
-struct Graph {
-    shapes: Vec<Shape>,
-    edges: Vec<Vec<usize>>,
-}
+struct Graph(TimingRouteGraph);
+
 impl Graph {
     fn new(shapes: Vec<Shape>) -> Self {
-        let mut edges = vec![Vec::new(); shapes.len()];
-        // Sweep X to avoid comparing distant rectangles. Built once per visited net.
-        let mut order: Vec<_> = (0..shapes.len()).collect();
-        order.sort_by_key(|&i| shapes[i].bbox.lx);
-        for (offset, &a) in order.iter().enumerate() {
-            for &b in &order[offset + 1..] {
-                if shapes[b].bbox.lx > shapes[a].bbox.hx {
-                    break;
-                }
-                if shapes[a].connects(&shapes[b]) {
-                    edges[a].push(b);
-                    edges[b].push(a);
-                }
-            }
-        }
-        Self { shapes, edges }
+        Self(make_timing_route_graph(
+            shapes.iter().map(TimingRouteNode::from).collect(),
+        ))
     }
+
     fn route(&self, sources: &[Shape], sinks: &[Shape]) -> Option<Route> {
-        let anchors = |pins: &[Shape]| -> BTreeMap<usize, [i64; 2]> {
-            self.shapes
-                .iter()
-                .enumerate()
-                .filter_map(|(i, s)| {
-                    pins.iter()
-                        .find(|p| p.layer == s.layer && intersects(p.bbox, s.bbox))
-                        .map(|p| (i, center(overlap(p.bbox, s.bbox))))
-                })
-                .collect()
-        };
-        let starts = anchors(sources);
-        let ends = anchors(sinks);
-        let chain = connected_chain(
-            self.edges.len(),
-            starts.keys().copied(),
-            |i| ends.contains_key(&i),
-            |i| self.edges[i].iter().copied(),
-        )?;
-        let mut route = Route::default();
-        let mut point = *starts.get(chain.first()?)?;
-        for (i, &index) in chain.iter().enumerate() {
-            let shape = &self.shapes[index];
-            let next = chain.get(i + 1).map(|&j| &self.shapes[j]);
-            let exit = next.map_or_else(|| ends[&index], |s| center(overlap(shape.bbox, s.bbox)));
-            // Reconstruct the rectilinear spine within this exact metal shape.
-            let c = center(shape.bbox);
-            let bends = if i64::from(shape.bbox.hx) - i64::from(shape.bbox.lx)
-                >= i64::from(shape.bbox.hy) - i64::from(shape.bbox.ly)
-            {
-                [[point[0], c[1]], [exit[0], c[1]]]
-            } else {
-                [[c[0], point[1]], [c[0], exit[1]]]
-            };
-            let mut from = Point {
-                x: point[0],
-                y: point[1],
-                layer: shape.layer,
-            };
-            for xy in bends.into_iter().chain([exit]) {
-                let to = Point {
-                    x: xy[0],
-                    y: xy[1],
-                    layer: shape.layer,
-                };
-                debug_assert!(from.x == to.x || from.y == to.y);
-                debug_assert!([from, to].iter().all(|p| p.x >= i64::from(shape.bbox.lx)
-                    && p.x <= i64::from(shape.bbox.hx)
-                    && p.y >= i64::from(shape.bbox.ly)
-                    && p.y <= i64::from(shape.bbox.hy)));
-                push(&mut route, from, to);
-                from = to;
-            }
-            if let Some(next) = next {
-                push(
-                    &mut route,
-                    from,
-                    Point {
-                        layer: next.layer,
-                        ..from
-                    },
-                );
-            }
-            point = exit;
+        let source = sources
+            .iter()
+            .map(TimingRouteNode::from)
+            .collect::<Vec<_>>();
+        let sink = sinks.iter().map(TimingRouteNode::from).collect::<Vec<_>>();
+        let strokes = self.0.strokes(&source, &sink);
+        if strokes.is_empty() {
+            return None;
         }
-        (!route.strokes.is_empty()).then_some(route)
+        let point = |pt: chip_view_backend::timing_route::TimingRoutePoint| Point {
+            x: pt.x,
+            y: pt.y,
+            layer: pt.layer as u16,
+        };
+        let strokes = strokes
+            .into_iter()
+            .map(|stroke| Stroke {
+                a: point(stroke.start),
+                b: point(stroke.end),
+            })
+            .collect::<Vec<_>>();
+        Some(Route {
+            length: strokes.iter().map(Stroke::length).sum(),
+            strokes,
+        })
     }
 }
 
-/// Shared source-to-sink branch selection. No unrelated fanout is returned.
-pub fn connected_chain<N: IntoIterator<Item = usize>>(
-    count: usize,
-    starts: impl IntoIterator<Item = usize>,
-    is_sink: impl Fn(usize) -> bool,
-    neighbors: impl Fn(usize) -> N,
-) -> Option<Vec<usize>> {
-    let mut visited = vec![false; count];
-    let mut previous = vec![None; count];
-    let mut queue = VecDeque::new();
-    for i in starts {
-        if !visited[i] {
-            visited[i] = true;
-            queue.push_back(i);
-        }
-    }
-    while let Some(i) = queue.pop_front() {
-        if is_sink(i) {
-            let mut path = vec![i];
-            let mut at = i;
-            while let Some(p) = previous[at] {
-                path.push(p);
-                at = p;
-            }
-            path.reverse();
-            return Some(path);
-        }
-        for next in neighbors(i) {
-            if !visited[next] {
-                visited[next] = true;
-                previous[next] = Some(i);
-                queue.push_back(next);
-            }
-        }
-    }
-    None
-}
-fn push(route: &mut Route, a: Point, b: Point) {
-    if a != b {
-        let stroke = Stroke { a, b };
-        route.length += stroke.length();
-        route.strokes.push(stroke);
-    }
-}
-fn intersects(a: Rect32, b: Rect32) -> bool {
-    a.lx <= b.hx && a.hx >= b.lx && a.ly <= b.hy && a.hy >= b.ly
-}
-fn overlap(a: Rect32, b: Rect32) -> Rect32 {
-    Rect32 {
-        lx: a.lx.max(b.lx),
-        ly: a.ly.max(b.ly),
-        hx: a.hx.min(b.hx),
-        hy: a.hy.min(b.hy),
-    }
-}
 fn center(b: Rect32) -> [i64; 2] {
     [
         (i64::from(b.lx) + i64::from(b.hx)) / 2,
@@ -359,7 +307,7 @@ mod tests {
             .route(&[source.clone()], &[sink.clone()])
             .is_none());
         let mut lower = shape([8, 0, 12, 4], 1);
-        lower.via = Some(ViaIdentity::Legacy(7, 0, 0, 0));
+        lower.via = Some(ViaIdentity(7));
         let mut upper = shape([8, 0, 12, 4], 3);
         upper.via = lower.via;
         let graph = Graph::new(vec![
@@ -373,7 +321,7 @@ mod tests {
             .strokes
             .iter()
             .any(|s| s.a.layer != s.b.layer && s.a.x == s.b.x && s.a.y == s.b.y));
-        upper.via = Some(ViaIdentity::Legacy(8, 0, 0, 0));
+        upper.via = Some(ViaIdentity(8));
         assert!(Graph::new(vec![source.clone(), lower, upper, sink.clone()])
             .route(&[source], &[sink])
             .is_none());

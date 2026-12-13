@@ -2,6 +2,9 @@
 use super::{view3d::outline, ReplayApp};
 use egui::{Color32, Pos2};
 
+const MAP_BASE_HEIGHT: f32 = 225.0;
+const MAP_HEIGHT_RANGE: f32 = 165.0;
+
 impl ReplayApp {
     pub(super) fn overlays3d(
         &self,
@@ -9,6 +12,8 @@ impl ReplayApp {
         canvas: egui::Rect,
         hud: Option<egui::Rect>,
         project: &impl Fn(i64, i64, f32) -> Option<Pos2>,
+        viewport_on_plane: &mut impl FnMut(f32) -> Option<[i64; 4]>,
+        hotspot_viewport_on_plane: &mut impl FnMut(f32) -> Option<[i64; 4]>,
     ) {
         let (Some(record), Some(scene)) = (self.displayed_recording(), &self.view3d.scene) else {
             return;
@@ -81,22 +86,28 @@ impl ReplayApp {
             }
         }
         if !self.displayed_complete() {
-            self.route_overlay.visit_3d(|object, color, filled| {
-                let z = if object.kind == "route_region" {
-                    0.0
-                } else {
-                    meta.band(object).1
-                };
-                if filled {
-                    quad(painter, project, object.bbox, z, color);
-                } else {
-                    outline(painter, project, object.bbox, z, color, 1.0);
-                }
-            });
-            self.route_overlay
-                .paint_violations(painter, self.route_progress(), |object, x, y| {
-                    project(x, y, meta.band(object).1)
-                });
+            self.route_overlay.visit_3d(
+                viewport_on_plane(0.0),
+                |layer| viewport_on_plane(meta.layer_band(layer).1),
+                |object, color, filled| {
+                    let z = if object.kind == "route_region" {
+                        0.0
+                    } else {
+                        meta.band(object).1
+                    };
+                    if filled {
+                        quad(painter, project, object.bbox, z, color);
+                    } else {
+                        outline(painter, project, object.bbox, z, color, 1.0);
+                    }
+                },
+            );
+            self.route_overlay.paint_violations_3d(
+                painter,
+                self.route_progress(),
+                |layer| hotspot_viewport_on_plane(meta.layer_band(layer).1),
+                |object, x, y| project(x, y, meta.band(object).1),
+            );
         }
         if self.show_result_overlays() {
             if let Some(scan) = self.drc_scan_3d().filter(|scan| !scan.restoring) {
@@ -140,13 +151,24 @@ impl ReplayApp {
                 self.analysis.drc.paint_layer_strip(painter, canvas, scan);
             }
             let mut mesh = egui::Mesh::default();
-            for (b, value) in self.maps.morphed_cells() {
+            let map_viewport =
+                viewport_on_plane(225.0)
+                    .zip(viewport_on_plane(390.0))
+                    .map(|(low, high)| {
+                        [
+                            low[0].min(high[0]),
+                            low[1].min(high[1]),
+                            low[2].max(high[2]),
+                            low[3].max(high[3]),
+                        ]
+                    });
+            for (b, value) in self.maps.morphed_cells_in(map_viewport) {
                 let [r, g, blue, _] = crate::map_data::ColormapMode::Turbo.sample(value);
                 append_quad(
                     &mut mesh,
                     project,
                     [b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()],
-                    225.0 + value * 165.0,
+                    MAP_BASE_HEIGHT + value * MAP_HEIGHT_RANGE,
                     Color32::from_rgba_unmultiplied(r, g, blue, 195),
                 );
             }
@@ -159,12 +181,23 @@ impl ReplayApp {
                     .map_or(300.0, |band| band.z1 + 300.0);
                 project(x, y, z)
             });
-            self.analysis.paint_layers(painter, hud, |x, y, layer| {
-                let z = layer
-                    .and_then(|id| meta.stack.band(id))
-                    .map_or(240.0, |band| band.z1 + 300.0);
-                project(x, y, if layer.is_some() { z } else { 0.0 })
-            });
+            self.analysis.paint_layers(
+                painter,
+                hud,
+                |layer| match layer {
+                    None => viewport_on_plane(0.0),
+                    Some(layer) => meta
+                        .stack
+                        .band(layer)
+                        .and_then(|band| viewport_on_plane(band.z1 + 300.0)),
+                },
+                |x, y, layer| {
+                    let z = layer
+                        .and_then(|id| meta.stack.band(id))
+                        .map_or(240.0, |band| band.z1 + 300.0);
+                    project(x, y, if layer.is_some() { z } else { 0.0 })
+                },
+            );
             if let Some(die) = record.scene.objects.get("die") {
                 self.paint_verification_sweep(painter, die.bbox, |x, y| {
                     project(x, y, meta.height())

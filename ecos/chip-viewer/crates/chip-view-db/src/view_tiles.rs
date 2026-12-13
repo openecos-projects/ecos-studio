@@ -48,6 +48,7 @@ impl RTreeObject for ViewTileEntry {
 
 impl ViewTileIndex {
     pub fn from_tiles(tiles: &[GeometryViewTileRecord]) -> Self {
+        crate::trace_legacy_db("chip_view_db_index");
         let mut by_lod_layer = BTreeMap::<(u8, u16), ViewTileGroup>::new();
         for (index, tile) in tiles.iter().enumerate() {
             if tile.shape_count == 0 {

@@ -42,12 +42,6 @@ fn compare_codecs(directory: &Path, stem: &str) -> EccdbFile {
         assert_eq!(head.magic, MAGIC);
         assert_eq!((head.format_major, head.format_minor), (3, 0));
         assert_eq!(head.domain_kind, BinaryDomainKind::Bundle as u16);
-        assert_eq!(
-            head.header_crc32,
-            crc32fast::hash(&file.mapped_bytes()[..60])
-        );
-        assert_ne!((head.self_hash_lo, head.self_hash_hi), (0, 0));
-        file.verify_file_hash().unwrap();
         file.validate_dependencies(none.header().dep_tech_hash, none.header().dep_lib_hash)
             .unwrap();
         assert!(matches!(
@@ -65,7 +59,6 @@ fn compare_codecs(directory: &Path, stem: &str) -> EccdbFile {
             let start = entry.file_offset as usize;
             let end = start + entry.stored_bytes as usize;
             let stored = &file.mapped_bytes()[start..end];
-            assert_eq!(crc32fast::hash(stored), entry.crc32);
             let kind = Kind::from_raw(entry.chunk_type).unwrap();
             if kind.is_opaque() {
                 assert!(file.entry(kind).is_none());
@@ -437,7 +430,7 @@ fn cpp_ics55v2_gcd_render_timings() {
         values[values.len() / 2].as_secs_f64() * 1000.0
     };
     eprintln!(
-        "ICS55 v2 gcd MET2 (median of 11, fresh maps and trees, {} viewport hits): open {:.3} ms, render directory + CRC {:.3} ms, cold sample(4096) {:.3} ms, lazy tree + viewport {:.3} ms",
+        "ICS55 v2 gcd MET2 (median of 11, fresh maps and trees, {} viewport hits): open {:.3} ms, render directory {:.3} ms, cold sample(4096) {:.3} ms, lazy tree + viewport {:.3} ms",
         runs[0].4, median(|r| r.0), median(|r| r.1), median(|r| r.2), median(|r| r.3),
     );
 }

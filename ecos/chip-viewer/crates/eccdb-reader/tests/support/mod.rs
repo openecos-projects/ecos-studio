@@ -11,7 +11,6 @@ use bytemuck::{bytes_of, cast_slice, Pod, Zeroable};
 use eccdb_format::*;
 use eccdb_reader::EccdbFile;
 use flate2::{write::ZlibEncoder, Compression};
-use xxhash_rust::xxh3::Xxh3;
 
 pub const TECH_HASH: u64 = 123;
 pub const LIB_HASH: u64 = 456;
@@ -77,7 +76,6 @@ impl Chunk {
 pub fn file_bytes(chunks: &[Chunk], codec: BinaryCodec) -> Vec<u8> {
     let mut bytes = vec![0; size_of::<BinaryV3FileHeader>()];
     let mut entries = Vec::new();
-    let mut hasher = Xxh3::new();
     for chunk in chunks {
         let stored = match codec {
             BinaryCodec::None => chunk.bytes.clone(),
@@ -101,7 +99,6 @@ pub fn file_bytes(chunks: &[Chunk], codec: BinaryCodec) -> Vec<u8> {
         };
         let offset = bytes.len().next_multiple_of(8);
         bytes.resize(offset, 0);
-        hasher.update(&stored);
         bytes.extend_from_slice(&stored);
         entries.push(BinaryV3ChunkEntry {
             chunk_type: chunk.kind,
@@ -110,7 +107,7 @@ pub fn file_bytes(chunks: &[Chunk], codec: BinaryCodec) -> Vec<u8> {
             codec: codec as u8,
             flags: chunk.flags,
             record_stride: chunk.record_stride,
-            crc32: crc32fast::hash(&stored),
+            crc32: 0,
             file_offset: offset as u64,
             stored_bytes: stored.len() as u64,
             raw_bytes: chunk.bytes.len() as u64,
@@ -118,10 +115,8 @@ pub fn file_bytes(chunks: &[Chunk], codec: BinaryCodec) -> Vec<u8> {
     }
     let toc_offset = bytes.len().next_multiple_of(8);
     let toc = cast_slice(&entries);
-    hasher.update(toc);
     bytes.resize(toc_offset, 0);
     bytes.extend_from_slice(toc);
-    let hash = hasher.digest128();
     let head = BinaryV3FileHeader {
         magic: MAGIC,
         format_major: 3,
@@ -133,8 +128,8 @@ pub fn file_bytes(chunks: &[Chunk], codec: BinaryCodec) -> Vec<u8> {
             } else {
                 0
             },
-        self_hash_lo: hash as u64,
-        self_hash_hi: (hash >> 64) as u64,
+        self_hash_lo: 0,
+        self_hash_hi: 0,
         dep_tech_hash: TECH_HASH,
         dep_lib_hash: LIB_HASH,
         toc_offset: toc_offset as u64,
@@ -142,13 +137,7 @@ pub fn file_bytes(chunks: &[Chunk], codec: BinaryCodec) -> Vec<u8> {
         header_crc32: 0,
     };
     bytes[..size_of::<BinaryV3FileHeader>()].copy_from_slice(bytes_of(&head));
-    fix_header_crc(&mut bytes);
     bytes
-}
-
-pub fn fix_header_crc(bytes: &mut [u8]) {
-    let crc = crc32fast::hash(&bytes[..60]);
-    bytes[60..64].copy_from_slice(&crc.to_le_bytes());
 }
 
 pub fn toc_offset(bytes: &[u8]) -> usize {

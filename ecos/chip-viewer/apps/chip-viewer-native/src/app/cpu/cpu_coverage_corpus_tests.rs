@@ -100,7 +100,7 @@ fn coverage_real_design_command_domain_profile() {
                     | FillPattern::VerticalHatch
                     | FillPattern::Grid
             ) {
-                if let chip_view_db::ShapeGeometry::Rect(_) = db.shape_geometry(shape) {
+                if let chip_model::ShapeGeometry::Rect(_) = db.shape_geometry(shape) {
                     profile.pattern_style_shapes += 1;
                     let pattern = format!("{:?}", style.fill_pattern);
                     *profile

@@ -109,9 +109,18 @@ fn initial_progress_expired_budget_keeps_first_chunk_of_every_layer_in_exact_ord
         );
     }
     let cancelled = AtomicBool::new(false);
-    assert!(builder::build_initial_scene_with_budget(&request, &|| !cancelled.load(Ordering::Relaxed), &|| {
-        cancelled.store(true, Ordering::Relaxed); false
-    }).is_none(), "generation cancellation must discard partial geometry even after every layer prepared a chunk");
+    assert!(
+        builder::build_initial_scene_with_budget(
+            &request,
+            &|| !cancelled.load(Ordering::Relaxed),
+            &|| {
+                cancelled.store(true, Ordering::Relaxed);
+                false
+            }
+        )
+        .is_none(),
+        "generation cancellation must discard partial geometry even after every layer prepared a chunk"
+    );
 }
 
 #[test]

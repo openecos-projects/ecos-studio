@@ -116,6 +116,7 @@ impl MacroOrientation {
 
     /// Result of rotating the placed instance by 90 degrees counter
     /// clockwise around its origin: `R90 · self`.
+    #[cfg(test)]
     pub(crate) fn rotated_90(self) -> Self {
         match self {
             MacroOrientation::R0 => MacroOrientation::R90,
@@ -131,6 +132,7 @@ impl MacroOrientation {
 
     /// Result of mirroring the placed instance about its vertical center
     /// axis (MY applied in placed space): `MY · self`.
+    #[cfg(test)]
     pub(crate) fn mirrored_y(self) -> Self {
         match self {
             MacroOrientation::R0 => MacroOrientation::My,
@@ -146,6 +148,7 @@ impl MacroOrientation {
 
     /// Result of mirroring the placed instance about its horizontal center
     /// axis (MX applied in placed space): `MX · self`.
+    #[cfg(test)]
     pub(crate) fn mirrored_x(self) -> Self {
         match self {
             MacroOrientation::R0 => MacroOrientation::Mx,
@@ -219,6 +222,7 @@ impl MasterSymmetry {
 
     /// Whether a concrete DEF orientation belongs to the symmetry group
     /// declared by the master.
+    #[cfg(test)]
     pub(crate) fn allows_orientation(self, orient: MacroOrientation) -> bool {
         match orient {
             MacroOrientation::R0 => true,

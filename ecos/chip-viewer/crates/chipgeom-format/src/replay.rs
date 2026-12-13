@@ -66,10 +66,9 @@ fn clip_seconds_hint<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f6
 #[derive(Clone, Debug, Deserialize)]
 pub struct Fingerprint {
     pub size: u64,
-    pub sha256: String,
 }
 
-/// Same-step geometry reference. Every native side file is content-verified.
+/// Same-step geometry reference. Native side files are listed with their size.
 #[derive(Clone, Debug, Deserialize)]
 pub struct SharedGeometry {
     pub manifest: String,

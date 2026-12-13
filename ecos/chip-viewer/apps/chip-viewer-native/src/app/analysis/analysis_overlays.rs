@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 
 pub(super) use chip_model::DrcViolation;
 use chip_model::Rect32;
 
-use super::display_data;
+use chip_view_backend::{load_findings, FindingData, FindingRow};
+
+#[cfg(test)]
 use super::{json_i32, json_i64, json_string_vec, json_string_vec_or_single, json_usize};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,23 +17,11 @@ pub(super) struct DrcTypeState {
     pub(super) visible: bool,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct DrcTypeCounts {
     pub(super) total_count: usize,
     pub(super) layer_counts: BTreeMap<String, usize>,
-}
-
-pub(super) struct DrcViolationRTreeNode {
-    bbox: rstar::AABB<[i32; 2]>,
-    pub(super) index: usize,
-}
-
-impl rstar::RTreeObject for DrcViolationRTreeNode {
-    type Envelope = rstar::AABB<[i32; 2]>;
-
-    fn envelope(&self) -> Self::Envelope {
-        self.bbox
-    }
 }
 
 pub(super) struct DrcOverlay {
@@ -40,7 +29,7 @@ pub(super) struct DrcOverlay {
     pub(super) statis_path: Option<PathBuf>,
     pub(super) type_states: Vec<DrcTypeState>,
     pub(super) violations: Vec<DrcViolation>,
-    pub(super) rtree: rstar::RTree<DrcViolationRTreeNode>,
+    index: Option<chip_view_backend::FindingIndexHandle>,
     pub(super) load_error: Option<String>,
 }
 
@@ -63,23 +52,11 @@ pub(super) struct AntennaViolation {
     pub(super) insts: Vec<String>,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct AntennaTypeCounts {
     pub(super) total_count: usize,
     pub(super) layer_counts: BTreeMap<String, usize>,
-}
-
-pub(super) struct AntennaViolationRTreeNode {
-    bbox: rstar::AABB<[i32; 2]>,
-    pub(super) index: usize,
-}
-
-impl rstar::RTreeObject for AntennaViolationRTreeNode {
-    type Envelope = rstar::AABB<[i32; 2]>;
-
-    fn envelope(&self) -> Self::Envelope {
-        self.bbox
-    }
 }
 
 pub(super) struct AntennaOverlay {
@@ -87,80 +64,107 @@ pub(super) struct AntennaOverlay {
     pub(super) statis_path: Option<PathBuf>,
     pub(super) type_states: Vec<AntennaTypeState>,
     pub(super) violations: Vec<AntennaViolation>,
-    pub(super) rtree: rstar::RTree<AntennaViolationRTreeNode>,
+    index: Option<chip_view_backend::FindingIndexHandle>,
     pub(super) load_error: Option<String>,
 }
 
 impl DrcOverlay {
+    pub(super) fn invalidate_locations(&mut self) {
+        self.violations.clear();
+        self.index = None;
+    }
+
     pub(super) fn load(
         data_path: Option<PathBuf>,
+        companion_path: Option<PathBuf>,
         statis_path: Option<PathBuf>,
-        embedded: anyhow::Result<Option<&[DrcViolation]>>,
+        embedded: Option<&[DrcViolation]>,
     ) -> Option<Self> {
-        if data_path.is_none() && statis_path.is_none() && matches!(&embedded, Ok(None)) {
+        if data_path.is_none()
+            && companion_path.is_none()
+            && statis_path.is_none()
+            && embedded.is_none()
+        {
             return None;
         }
 
-        let mut load_error = None;
-        let mut violations = match embedded {
-            Ok(violations) => violations.unwrap_or_default().to_vec(),
-            Err(err) => {
-                load_error = Some(format!("{err:#}"));
-                Vec::new()
-            }
-        };
-        let mut counts = BTreeMap::new();
-
-        if let Some(path) = data_path.as_deref() {
-            match display_data::drc(path) {
-                Ok((json_violations, json_counts)) => {
-                    violations = json_violations;
-                    counts = json_counts;
-                }
-                Err(err) => {
-                    load_error = Some(format!("failed to load DRC data {}: {err}", path.display()));
-                }
-            }
-        }
-
-        if let Some(path) = statis_path.as_deref() {
-            match fs::read_to_string(path)
-                .map_err(|err| err.to_string())
-                .map(|text| parse_drc_statis_csv(&text))
-            {
-                Ok(csv_counts) => merge_drc_counts(&mut counts, csv_counts),
-                Err(err) => {
-                    let message =
-                        format!("failed to load DRC statistics {}: {err}", path.display());
-                    load_error = Some(match load_error {
-                        Some(existing) => format!("{existing}; {message}"),
-                        None => message,
-                    });
-                }
-            }
-        }
-
-        merge_drc_counts(&mut counts, drc_counts_from_violations(&violations));
-        let type_states = drc_type_states_from_counts(counts);
-
-        let rtree_nodes: Vec<_> = violations
+        let embedded = embedded
+            .unwrap_or_default()
             .iter()
-            .enumerate()
-            .map(|(i, v)| DrcViolationRTreeNode {
-                bbox: rstar::AABB::from_corners([v.bbox.lx, v.bbox.ly], [v.bbox.hx, v.bbox.hy]),
-                index: i,
+            .map(|item| FindingRow {
+                kind: item.drc_type.clone(),
+                layer: item.layer.clone(),
+                bounds: [item.bbox.lx, item.bbox.ly, item.bbox.hx, item.bbox.hy],
+                has_required_size: item.required_size.is_some(),
+                required_size: item.required_size.unwrap_or_default(),
+                nets: item.nets.clone(),
+                instances: item.insts.clone(),
             })
             .collect();
-        let rtree = rstar::RTree::bulk_load(rtree_nodes);
+        let (data, load_error) =
+            read_report(false, &data_path, &companion_path, &statis_path, embedded);
+        let (type_states, violations, index) = data.map_or_else(
+            || (Vec::new(), Vec::new(), None),
+            |data| {
+                (
+                    data.counts
+                        .into_iter()
+                        .map(|count| DrcTypeState {
+                            name: count.kind,
+                            total_count: count.total as usize,
+                            layer_counts: count
+                                .layers
+                                .into_iter()
+                                .map(|layer| (layer.layer, layer.count as usize))
+                                .collect(),
+                            visible: true,
+                        })
+                        .collect(),
+                    data.rows
+                        .into_iter()
+                        .enumerate()
+                        .map(|(id, row)| DrcViolation {
+                            id,
+                            drc_type: row.kind,
+                            layer: row.layer,
+                            bbox: finding_bounds(row.bounds),
+                            required_size: row.has_required_size.then_some(row.required_size),
+                            nets: row.nets,
+                            insts: row.instances,
+                        })
+                        .collect(),
+                    Some(data.index),
+                )
+            },
+        );
 
         Some(Self {
-            data_path,
+            data_path: data_path.or(companion_path),
             statis_path,
             type_states,
             violations,
-            rtree,
+            index,
             load_error,
         })
+    }
+
+    pub(super) fn intersecting(&self, bounds: Rect32) -> impl Iterator<Item = &DrcViolation> {
+        finding_indices(&self.index, bounds)
+            .into_iter()
+            .map(|index| &self.violations[index])
+    }
+
+    pub(super) fn visible_count(&self, hidden_layers: &[String]) -> usize {
+        let types = self
+            .type_states
+            .iter()
+            .filter(|state| state.visible)
+            .map(|state| state.name.clone())
+            .collect::<Vec<_>>();
+        self.index
+            .as_ref()
+            .and_then(|index| index.as_ref())
+            .map_or(0, |index| index.visible_count(&types, hidden_layers))
     }
 
     pub(super) fn total_count(&self) -> usize {
@@ -181,6 +185,7 @@ impl DrcOverlay {
     }
 }
 
+#[cfg(test)]
 pub(super) fn parse_drc_json_text(
     text: &str,
 ) -> Result<(Vec<DrcViolation>, BTreeMap<String, DrcTypeCounts>), String> {
@@ -227,6 +232,7 @@ pub(super) fn parse_drc_json_text(
     Ok((violations, counts))
 }
 
+#[cfg(test)]
 pub(super) fn parse_drc_violation(
     node: &serde_json::Value,
     id: usize,
@@ -253,6 +259,7 @@ pub(super) fn parse_drc_violation(
     })
 }
 
+#[cfg(test)]
 pub(super) fn parse_drc_statis_csv(text: &str) -> BTreeMap<String, DrcTypeCounts> {
     let mut lines = text.lines().filter(|line| !line.trim().is_empty());
     let Some(header_line) = lines.next() else {
@@ -296,120 +303,86 @@ pub(super) fn parse_drc_statis_csv(text: &str) -> BTreeMap<String, DrcTypeCounts
     counts
 }
 
+#[cfg(test)]
 fn split_simple_csv_line(line: &str) -> Vec<String> {
     line.split(',')
         .map(|field| field.trim().trim_matches('"').to_string())
         .collect()
 }
 
-fn merge_drc_counts(
-    target: &mut BTreeMap<String, DrcTypeCounts>,
-    source: BTreeMap<String, DrcTypeCounts>,
-) {
-    for (drc_type, source_counts) in source {
-        let target_counts = target.entry(drc_type).or_default();
-        if target_counts.total_count == 0 {
-            target_counts.total_count = source_counts.total_count;
-        }
-        for (layer, count) in source_counts.layer_counts {
-            target_counts.layer_counts.entry(layer).or_insert(count);
-        }
-    }
-}
-
-pub(super) fn drc_counts_from_violations(
-    violations: &[DrcViolation],
-) -> BTreeMap<String, DrcTypeCounts> {
-    let mut counts = BTreeMap::<String, DrcTypeCounts>::new();
-    for violation in violations {
-        let type_counts = counts.entry(violation.drc_type.clone()).or_default();
-        type_counts.total_count += 1;
-        *type_counts
-            .layer_counts
-            .entry(violation.layer.clone())
-            .or_insert(0) += 1;
-    }
-    counts
-}
-
-fn drc_type_states_from_counts(counts: BTreeMap<String, DrcTypeCounts>) -> Vec<DrcTypeState> {
-    counts
-        .into_iter()
-        .filter(|(_, counts)| counts.total_count > 0 || !counts.layer_counts.is_empty())
-        .map(|(name, counts)| DrcTypeState {
-            name,
-            total_count: counts.total_count,
-            layer_counts: counts.layer_counts,
-            visible: true,
-        })
-        .collect()
-}
-
 impl AntennaOverlay {
+    pub(super) fn invalidate_locations(&mut self) {
+        self.violations.clear();
+        self.index = None;
+    }
+
     pub(super) fn load(data_path: Option<PathBuf>, statis_path: Option<PathBuf>) -> Option<Self> {
         if data_path.is_none() && statis_path.is_none() {
             return None;
         }
 
-        let mut load_error = None;
-        let mut violations = Vec::new();
-        let mut counts = BTreeMap::new();
-
-        if let Some(path) = data_path.as_deref() {
-            match display_data::antenna(path) {
-                Ok((json_violations, json_counts)) => {
-                    violations = json_violations;
-                    counts = json_counts;
-                }
-                Err(err) => {
-                    load_error = Some(format!(
-                        "failed to load Antenna data {}: {err}",
-                        path.display()
-                    ));
-                }
-            }
-        }
-
-        if let Some(path) = statis_path.as_deref() {
-            match fs::read_to_string(path)
-                .map_err(|err| err.to_string())
-                .map(|text| parse_antenna_statis_csv(&text))
-            {
-                Ok(csv_counts) => merge_antenna_counts(&mut counts, csv_counts),
-                Err(err) => {
-                    let message = format!(
-                        "failed to load Antenna statistics {}: {err}",
-                        path.display()
-                    );
-                    load_error = Some(match load_error {
-                        Some(existing) => format!("{existing}; {message}"),
-                        None => message,
-                    });
-                }
-            }
-        }
-
-        merge_antenna_counts(&mut counts, antenna_counts_from_violations(&violations));
-        let type_states = antenna_type_states_from_counts(counts);
-
-        let rtree_nodes: Vec<_> = violations
-            .iter()
-            .enumerate()
-            .map(|(i, v)| AntennaViolationRTreeNode {
-                bbox: rstar::AABB::from_corners([v.bbox.lx, v.bbox.ly], [v.bbox.hx, v.bbox.hy]),
-                index: i,
-            })
-            .collect();
-        let rtree = rstar::RTree::bulk_load(rtree_nodes);
-
+        let (data, load_error) = read_report(true, &data_path, &None, &statis_path, Vec::new());
+        let (type_states, violations, index) = data.map_or_else(
+            || (Vec::new(), Vec::new(), None),
+            |data| {
+                (
+                    data.counts
+                        .into_iter()
+                        .map(|count| AntennaTypeState {
+                            name: count.kind,
+                            total_count: count.total as usize,
+                            layer_counts: count
+                                .layers
+                                .into_iter()
+                                .map(|layer| (layer.layer, layer.count as usize))
+                                .collect(),
+                            visible: true,
+                        })
+                        .collect(),
+                    data.rows
+                        .into_iter()
+                        .enumerate()
+                        .map(|(id, row)| AntennaViolation {
+                            id,
+                            antenna_type: row.kind,
+                            layer: row.layer,
+                            bbox: finding_bounds(row.bounds),
+                            required_size: row.has_required_size.then_some(row.required_size),
+                            nets: row.nets,
+                            insts: row.instances,
+                        })
+                        .collect(),
+                    Some(data.index),
+                )
+            },
+        );
         Some(Self {
             data_path,
             statis_path,
             type_states,
             violations,
-            rtree,
+            index,
             load_error,
         })
+    }
+
+    pub(super) fn intersecting(&self, bounds: Rect32) -> impl Iterator<Item = &AntennaViolation> {
+        finding_indices(&self.index, bounds)
+            .into_iter()
+            .map(|index| &self.violations[index])
+    }
+
+    pub(super) fn visible_count(&self, hidden_layers: &[String]) -> usize {
+        let types = self
+            .type_states
+            .iter()
+            .filter(|state| state.visible)
+            .map(|state| state.name.clone())
+            .collect::<Vec<_>>();
+        self.index
+            .as_ref()
+            .and_then(|index| index.as_ref())
+            .map_or(0, |index| index.visible_count(&types, hidden_layers))
     }
 
     pub(super) fn total_count(&self) -> usize {
@@ -430,6 +403,7 @@ impl AntennaOverlay {
     }
 }
 
+#[cfg(test)]
 pub(super) fn parse_antenna_json_text(
     text: &str,
 ) -> Result<(Vec<AntennaViolation>, BTreeMap<String, AntennaTypeCounts>), String> {
@@ -507,6 +481,7 @@ pub(super) fn parse_antenna_json_text(
     Ok((violations, counts))
 }
 
+#[cfg(test)]
 pub(super) fn parse_antenna_violation(
     node: &serde_json::Value,
     id: usize,
@@ -534,46 +509,7 @@ pub(super) fn parse_antenna_violation(
     })
 }
 
-fn parse_antenna_statis_csv(text: &str) -> BTreeMap<String, AntennaTypeCounts> {
-    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
-    let Some(header_line) = lines.next() else {
-        return BTreeMap::new();
-    };
-    let headers = split_simple_csv_line(header_line);
-    if headers.is_empty() {
-        return BTreeMap::new();
-    }
-
-    let mut counts = BTreeMap::new();
-    for line in lines {
-        let fields = split_simple_csv_line(line);
-        if fields.is_empty() {
-            continue;
-        }
-        let antenna_type = fields[0].trim();
-        if antenna_type.is_empty() || antenna_type.eq_ignore_ascii_case("total") {
-            continue;
-        }
-        let mut type_counts = AntennaTypeCounts::default();
-        for (index, header) in headers.iter().enumerate().skip(1) {
-            let value = fields
-                .get(index)
-                .and_then(|field| field.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if header.eq_ignore_ascii_case("total") {
-                type_counts.total_count = value;
-            } else if value > 0 {
-                type_counts.layer_counts.insert(header.clone(), value);
-            }
-        }
-        if type_counts.total_count == 0 {
-            type_counts.total_count = type_counts.layer_counts.values().sum();
-        }
-        counts.insert(antenna_type.to_string(), type_counts);
-    }
-    counts
-}
-
+#[cfg(test)]
 fn merge_antenna_counts(
     target: &mut BTreeMap<String, AntennaTypeCounts>,
     source: BTreeMap<String, AntennaTypeCounts>,
@@ -589,6 +525,7 @@ fn merge_antenna_counts(
     }
 }
 
+#[cfg(test)]
 pub(super) fn antenna_counts_from_violations(
     violations: &[AntennaViolation],
 ) -> BTreeMap<String, AntennaTypeCounts> {
@@ -604,17 +541,45 @@ pub(super) fn antenna_counts_from_violations(
     counts
 }
 
-fn antenna_type_states_from_counts(
-    counts: BTreeMap<String, AntennaTypeCounts>,
-) -> Vec<AntennaTypeState> {
-    counts
-        .into_iter()
-        .filter(|(_, counts)| counts.total_count > 0 || !counts.layer_counts.is_empty())
-        .map(|(name, counts)| AntennaTypeState {
-            name,
-            total_count: counts.total_count,
-            layer_counts: counts.layer_counts,
-            visible: true,
+fn read_report(
+    antenna: bool,
+    data: &Option<PathBuf>,
+    companion: &Option<PathBuf>,
+    stats: &Option<PathBuf>,
+    embedded: Vec<FindingRow>,
+) -> (Option<FindingData>, Option<String>) {
+    let path = |path: &Option<PathBuf>| {
+        path.as_deref()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    match load_findings(
+        antenna,
+        &path(data),
+        &path(companion),
+        &path(stats),
+        embedded,
+    ) {
+        Ok(mut result) => {
+            let error = (!result.error.is_empty()).then(|| std::mem::take(&mut result.error));
+            (Some(result), error)
+        }
+        Err(error) => (None, Some(error.to_string())),
+    }
+}
+
+fn finding_bounds([lx, ly, hx, hy]: [i32; 4]) -> Rect32 {
+    Rect32 { lx, ly, hx, hy }
+}
+
+fn finding_indices(
+    index: &Option<chip_view_backend::FindingIndexHandle>,
+    bounds: Rect32,
+) -> Vec<usize> {
+    index
+        .as_ref()
+        .and_then(|index| index.as_ref())
+        .map_or_else(Vec::new, |index| {
+            index.intersecting(&[bounds.lx, bounds.ly, bounds.hx, bounds.hy])
         })
-        .collect()
 }

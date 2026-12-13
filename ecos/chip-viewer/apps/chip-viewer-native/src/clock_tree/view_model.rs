@@ -1,4 +1,7 @@
-use std::collections::{HashMap, VecDeque};
+//! Adapt decoded clock records and backend topology into the graph panel's view model.
+use std::collections::HashMap;
+#[cfg(any(test, feature = "legacy-comparison"))]
+use std::collections::VecDeque;
 
 use anyhow::{ensure, Result};
 use chip_model::ClockTreeSnapshot;
@@ -29,6 +32,7 @@ impl ClockSubtreeStats {
         Some(self.latest?.0 - self.earliest?.0)
     }
 
+    #[cfg(any(test, feature = "legacy-comparison"))]
     fn merge(&mut self, child: &Self) {
         if child.sink_count > 0 {
             if self.sink_count == 0 {
@@ -123,16 +127,34 @@ pub struct ClockGraphIndex {
     pub edge_by_pair: HashMap<(usize, usize), usize>,
 }
 
+pub struct ClockTopology {
+    pub children: Vec<Vec<usize>>,
+    pub parents: Vec<Vec<usize>>,
+    pub depth: Vec<usize>,
+    pub stats: Vec<ClockSubtreeStats>,
+    pub summary: ClockSubtreeStats,
+    pub cyclic: bool,
+}
+
+type AnalyzeTopology = fn(&[ClockNode], &[ClockEdge], &[usize]) -> Result<ClockTopology>;
+
 impl ClockGraphIndex {
+    #[cfg(test)]
     pub fn build(snapshot: &ClockTreeSnapshot, clock_index: usize) -> Result<Self> {
         let timing_by_node = timing_index(snapshot);
-        Self::build_with_timing(snapshot, clock_index, &timing_by_node)
+        Self::build_with_timing(
+            snapshot,
+            clock_index,
+            &timing_by_node,
+            analyze_legacy_topology,
+        )
     }
 
     fn build_with_timing(
         snapshot: &ClockTreeSnapshot,
         clock_index: usize,
         timing_by_node: &HashMap<u32, Vec<usize>>,
+        analyze_topology: AnalyzeTopology,
     ) -> Result<Self> {
         let clock = snapshot
             .clocks
@@ -215,14 +237,10 @@ impl ClockGraphIndex {
         roots.sort_unstable();
         roots.dedup();
 
-        let mut children = vec![Vec::new(); nodes.len()];
-        let mut parents = vec![Vec::new(); nodes.len()];
         let mut edges_for_node = vec![Vec::new(); nodes.len()];
         let mut by_net: HashMap<String, Vec<usize>> = HashMap::new();
         let mut edge_by_pair = HashMap::new();
         for (edge_index, edge) in edges.iter().enumerate() {
-            children[edge.from].push(edge.to);
-            parents[edge.to].push(edge.from);
             edges_for_node[edge.from].push(edge_index);
             edges_for_node[edge.to].push(edge_index);
             edge_by_pair
@@ -235,11 +253,7 @@ impl ClockGraphIndex {
                     .extend([edge.from, edge.to]);
             }
         }
-        for entries in children
-            .iter_mut()
-            .chain(parents.iter_mut())
-            .chain(by_net.values_mut())
-        {
+        for entries in by_net.values_mut() {
             entries.sort_unstable();
             entries.dedup();
         }
@@ -256,65 +270,29 @@ impl ClockGraphIndex {
             }
         }
 
-        let (depth, order, cyclic) = topological_order(&children, &parents);
-        let mut diagnostics = Vec::new();
-        if cyclic {
-            diagnostics.push(
-                "Clock graph contains a cycle; subtree aggregates are unavailable".to_string(),
-            );
-        }
-        let shared = parents.iter().any(|parents| parents.len() > 1);
-        let mut issues = vec![Vec::new(); nodes.len()];
-        let mut stats = vec![ClockSubtreeStats::default(); nodes.len()];
-        let mut summary = ClockSubtreeStats {
-            exact: true,
-            ..Default::default()
+        let ClockTopology {
+            children,
+            parents,
+            depth,
+            stats,
+            summary,
+            cyclic,
+        } = analyze_topology(&nodes, &edges, &roots)?;
+        let diagnostics = if cyclic {
+            vec!["Clock graph contains a cycle; subtree aggregates are unavailable".to_owned()]
+        } else {
+            Vec::new()
         };
-        for (index, node) in nodes.iter().enumerate() {
-            if node.sink && node.arrival_ns.is_none() {
-                issues[index].push("Insertion timing unavailable".to_string());
-            }
-            let valid = node.sink && node.arrival_ns.is_some();
-            stats[index] = ClockSubtreeStats {
-                sink_count: usize::from(node.sink),
-                valid_sink_count: usize::from(valid),
-                earliest: node
-                    .arrival_ns
-                    .filter(|_| valid)
-                    .map(|value| (value, index)),
-                latest: node
-                    .arrival_ns
-                    .filter(|_| valid)
-                    .map(|value| (value, index)),
-                issue_count: issues[index].len(),
-                exact: !cyclic && !shared,
-                ..Default::default()
-            };
-            summary.merge(&stats[index]);
-        }
-        if !cyclic && !shared {
-            for &index in order.iter().rev() {
-                for &child in &children[index] {
-                    let child_stats = stats[child].clone();
-                    stats[index].merge(&child_stats);
+        let issues = nodes
+            .iter()
+            .map(|node| {
+                if node.sink && node.arrival_ns.is_none() {
+                    vec!["Insertion timing unavailable".to_owned()]
+                } else {
+                    Vec::new()
                 }
-                if nodes[index].kind == ClockNodeKind::BufferOutput && stats[index].sink_count > 0 {
-                    stats[index].min_buffers += 1;
-                    stats[index].max_buffers += 1;
-                }
-            }
-            summary.min_buffers = roots
-                .iter()
-                .filter(|&&root| stats[root].sink_count > 0)
-                .map(|&root| stats[root].min_buffers)
-                .min()
-                .unwrap_or(0);
-            summary.max_buffers = roots
-                .iter()
-                .map(|&root| stats[root].max_buffers)
-                .max()
-                .unwrap_or(0);
-        }
+            })
+            .collect();
         for (index, entries) in by_name.iter_mut().chain(by_instance.iter_mut()) {
             let _ = index;
             entries.sort_unstable();
@@ -386,10 +364,25 @@ pub struct ClockTreeView {
 }
 
 impl ClockTreeView {
+    #[cfg(any(test, feature = "legacy-comparison"))]
     pub fn build(snapshot: &ClockTreeSnapshot) -> Result<Self> {
+        Self::build_with_topology(snapshot, analyze_legacy_topology)
+    }
+
+    pub fn build_with_topology(
+        snapshot: &ClockTreeSnapshot,
+        analyze_topology: AnalyzeTopology,
+    ) -> Result<Self> {
         let timing_by_node = timing_index(snapshot);
         let clocks = (0..snapshot.clocks.len())
-            .map(|index| ClockGraphIndex::build_with_timing(snapshot, index, &timing_by_node))
+            .map(|index| {
+                ClockGraphIndex::build_with_timing(
+                    snapshot,
+                    index,
+                    &timing_by_node,
+                    analyze_topology,
+                )
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             meta: snapshot.meta,
@@ -510,6 +503,82 @@ fn timing_index(snapshot: &ClockTreeSnapshot) -> HashMap<u32, Vec<usize>> {
     by_node
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
+fn analyze_legacy_topology(
+    nodes: &[ClockNode],
+    edges: &[ClockEdge],
+    roots: &[usize],
+) -> Result<ClockTopology> {
+    let mut children = vec![Vec::new(); nodes.len()];
+    let mut parents = vec![Vec::new(); nodes.len()];
+    for edge in edges {
+        children[edge.from].push(edge.to);
+        parents[edge.to].push(edge.from);
+    }
+    for entries in children.iter_mut().chain(parents.iter_mut()) {
+        entries.sort_unstable();
+        entries.dedup();
+    }
+    let (depth, order, cyclic) = topological_order(&children, &parents);
+    let shared = parents.iter().any(|parents| parents.len() > 1);
+    let mut stats = vec![ClockSubtreeStats::default(); nodes.len()];
+    let mut summary = ClockSubtreeStats {
+        exact: true,
+        ..Default::default()
+    };
+    for (index, node) in nodes.iter().enumerate() {
+        let valid = node.sink && node.arrival_ns.is_some();
+        stats[index] = ClockSubtreeStats {
+            sink_count: usize::from(node.sink),
+            valid_sink_count: usize::from(valid),
+            earliest: node
+                .arrival_ns
+                .filter(|_| valid)
+                .map(|value| (value, index)),
+            latest: node
+                .arrival_ns
+                .filter(|_| valid)
+                .map(|value| (value, index)),
+            issue_count: usize::from(node.sink && !valid),
+            exact: !cyclic && !shared,
+            ..Default::default()
+        };
+        summary.merge(&stats[index]);
+    }
+    if !cyclic && !shared {
+        for &index in order.iter().rev() {
+            for &child in &children[index] {
+                let child_stats = stats[child].clone();
+                stats[index].merge(&child_stats);
+            }
+            if nodes[index].kind == ClockNodeKind::BufferOutput && stats[index].sink_count > 0 {
+                stats[index].min_buffers += 1;
+                stats[index].max_buffers += 1;
+            }
+        }
+        summary.min_buffers = roots
+            .iter()
+            .filter(|&&root| stats[root].sink_count > 0)
+            .map(|&root| stats[root].min_buffers)
+            .min()
+            .unwrap_or(0);
+        summary.max_buffers = roots
+            .iter()
+            .map(|&root| stats[root].max_buffers)
+            .max()
+            .unwrap_or(0);
+    }
+    Ok(ClockTopology {
+        children,
+        parents,
+        depth,
+        stats,
+        summary,
+        cyclic,
+    })
+}
+
+#[cfg(any(test, feature = "legacy-comparison"))]
 fn topological_order(
     children: &[Vec<usize>],
     parents: &[Vec<usize>],

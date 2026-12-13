@@ -1,5 +1,6 @@
 //! Retained static geometry and compact dynamic meshes for Replay's 2D canvas.
 use crate::replay::{index::SceneIndex, motion::Motion, reveal::Reveal};
+use chip_view_backend::replay_spatial::ReplayPaintGeometry;
 use chipgeom_format::replay::{Object, Scene};
 use egui::{Color32, Mesh, Pos2, Rect};
 use std::sync::Arc;
@@ -23,6 +24,7 @@ pub struct CanvasCache {
 pub struct AnimatedObject {
     pub id: String,
     pub object: Arc<Object>,
+    pub geometry: ReplayPaintGeometry,
     pub accent: Option<Color32>,
 }
 
@@ -45,16 +47,8 @@ impl CanvasCache {
         // Exact DBU geometry remains available when zoom/focus changes the key.
         let mut via_coverage = std::collections::HashMap::<(i32, i32), f32>::new();
         self.dynamic.clear();
-        for (id, object) in index.visible(viewport) {
-            if matches!(
-                object.kind.as_str(),
-                "route_congestion" | "route_violation" | "route_region"
-            ) {
-                continue;
-            }
-            if object.kind == "track_grid" && f32::from_bits(key.2) < 2.0 && !focused {
-                continue;
-            }
+        let show_tracks = f32::from_bits(key.2) >= 2.0 || focused;
+        index.visit_paint(viewport, show_tracks, |id, object, geometry| {
             let accent = (matches!(object.kind.as_str(), "instance" | "macro")
                 && scene.touched.contains(id))
             .then_some(key.5);
@@ -62,34 +56,35 @@ impl CanvasCache {
                 self.dynamic.push(AnimatedObject {
                     id: id.to_owned(),
                     object: object.clone(),
+                    geometry: *geometry,
                     accent,
                 });
             } else {
                 if object.kind == "via" {
-                    let [lx, ly, hx, hy] = object.bbox;
+                    let [lx, ly, hx, hy] = geometry.bbox;
                     let bounds = Rect::from_two_pos(project(lx, ly), project(hx, hy));
                     if bounds.width() < 1.0 && bounds.height() < 1.0 {
                         let center = bounds.center();
                         *via_coverage
                             .entry((center.x.floor() as i32, center.y.floor() as i32))
                             .or_default() += bounds.area();
-                        continue;
+                        return;
                     }
                 }
-                paint_object(
+                paint_geometry_in_view(
                     &mut base,
                     &mut highlights,
-                    id,
                     object,
+                    geometry,
+                    geometry.bbox,
                     accent,
-                    motion,
-                    reveal,
+                    1.0,
                     project,
                     scale,
                     key.0,
                 );
             }
-        }
+        });
         // Accumulate in constant time, then keep deterministic mesh order.
         let mut via_pixels: Vec<_> = via_coverage.into_iter().collect();
         via_pixels.sort_unstable_by_key(|(pixel, _)| *pixel);
@@ -141,28 +136,43 @@ impl CanvasCache {
 pub fn paint_object(
     mesh: &mut Mesh,
     highlights: &mut Mesh,
-    id: &str,
-    object: &Object,
-    accent: Option<Color32>,
+    item: &AnimatedObject,
     motion: &Motion,
     reveal: &Reveal,
     project: &impl Fn(i64, i64) -> Pos2,
     scale: f32,
     viewport: Rect,
 ) {
-    if object
-        .attributes
-        .get("placed")
-        .and_then(serde_json::Value::as_bool)
-        == Some(false)
-    {
-        return;
-    }
-    let fraction = reveal.fraction(id);
+    let fraction = reveal.fraction(&item.id);
     if fraction <= 0.0 {
         return;
     }
-    let [x1, y1, x2, y2] = motion.bounds(id, Reveal::bounds_at(object, fraction));
+    paint_geometry_in_view(
+        mesh,
+        highlights,
+        &item.object,
+        &item.geometry,
+        motion.bounds(&item.id, Reveal::bounds_at(&item.object, fraction)),
+        item.accent,
+        fraction,
+        project,
+        scale,
+        viewport,
+    );
+}
+
+fn paint_geometry_in_view(
+    mesh: &mut Mesh,
+    highlights: &mut Mesh,
+    object: &Object,
+    geometry: &ReplayPaintGeometry,
+    [x1, y1, x2, y2]: [i64; 4],
+    accent: Option<Color32>,
+    fraction: f32,
+    project: &impl Fn(i64, i64) -> Pos2,
+    scale: f32,
+    viewport: Rect,
+) {
     let bounds = Rect::from_two_pos(project(x1, y1), project(x2, y2));
     if !bounds.intersects(viewport) {
         return;
@@ -194,14 +204,49 @@ pub fn paint_object(
         outline(mesh, bounds, 1.5, color, fraction);
         return;
     }
-    if let Some(segment) = object.attributes.get("segment") {
-        let point = |key: &str| -> Option<Pos2> {
-            let values = segment.get(key)?.as_array()?;
-            Some(project(values.first()?.as_i64()?, values.get(1)?.as_i64()?))
+    if geometry.has_segment {
+        let [begin_x, begin_y, end_x, end_y] = geometry.segment;
+        let width = geometry.width * scale;
+        let display_width = width.max(0.7);
+        let color = if object.kind == "pdn" && width > 0.0 {
+            color.gamma_multiply(width / display_width)
+        } else {
+            color
         };
-        if let (Some(begin), Some(end)) = (point("begin"), point("end")) {
-            let width = segment["width"].as_f64().unwrap_or(0.0) as f32 * scale;
-            line(mesh, begin, end, width.max(0.7), color);
+        line(
+            mesh,
+            project(begin_x, begin_y),
+            project(end_x, end_y),
+            display_width,
+            color,
+        );
+        return;
+    }
+    if let Some(vertices) = object
+        .attributes
+        .get("polygon")
+        .and_then(|value| value.as_array())
+    {
+        let points = vertices
+            .iter()
+            .map(|point| {
+                let [x, y] = point.as_array()?.as_slice() else {
+                    return None;
+                };
+                Some(project(x.as_i64()?, y.as_i64()?))
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(points) = points {
+            crate::app::canvas_polygon::append_fill(mesh, points, color);
+            if let Some(accent) = accent {
+                outline(
+                    highlights,
+                    bounds,
+                    1.2,
+                    accent.gamma_multiply(fraction),
+                    1.0,
+                );
+            }
             return;
         }
     }
@@ -288,6 +333,46 @@ fn layer_color(layer: &str) -> Color32 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn subpixel_power_lines_preserve_signal_color_underneath() {
+        let pdn: Object = serde_json::from_value(json!({
+            "kind": "pdn",
+            "bbox": [0, 8, 100, 12],
+            "segment": {"begin": [0, 10], "end": [100, 10], "width": 4}
+        }))
+        .unwrap();
+        let geometry = ReplayPaintGeometry {
+            slot: 0,
+            bbox: pdn.bbox,
+            has_segment: true,
+            segment: [0, 10, 100, 10],
+            width: 4.0,
+        };
+        let viewport = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
+        let paint = |scale| {
+            let mut mesh = Mesh::default();
+            paint_geometry_in_view(
+                &mut mesh,
+                &mut Mesh::default(),
+                &pdn,
+                &geometry,
+                geometry.bbox,
+                None,
+                1.0,
+                &|x, y| Pos2::new(x as f32 * scale, y as f32 * scale),
+                scale,
+                viewport,
+            );
+            mesh
+        };
+        let color = Color32::from_rgb(177, 143, 88);
+        for (scale, expected) in [(0.0875, color.gamma_multiply(0.5)), (1.0, color)] {
+            let mesh = paint(scale);
+            assert_eq!(mesh.vertices.len(), 4);
+            assert!(mesh.vertices.iter().all(|vertex| vertex.color == expected));
+        }
+    }
 
     #[test]
     fn tiny_vias_accumulate_coverage_in_deterministic_pixel_order() {

@@ -38,7 +38,6 @@ mod query_window;
 mod search;
 mod shape_lookup;
 
-pub mod clock_tree;
 mod endpoint_shapes;
 use endpoint_shapes::EndpointShapes;
 
@@ -209,6 +208,23 @@ fn timed<T>(phase: impl FnOnce() -> T) -> (T, Duration) {
     (value, start.elapsed())
 }
 
+fn trace_legacy_db(event: &'static str) {
+    static TRACE_PATH: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
+    let Some(path) = TRACE_PATH.get_or_init(|| std::env::var_os("ECOS_LEGACY_CHIP_VIEW_DB_TRACE"))
+    else {
+        return;
+    };
+    use std::io::Write;
+    if let Ok(mut output) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let line = format!("{{\"event\":\"{event}\"}}\n");
+        let _ = output.write_all(line.as_bytes());
+    }
+}
+
 impl LayerShapeIndex {
     pub fn from_shapes(shapes: &[ShapeRecord]) -> Self {
         let workers = index_worker_count();
@@ -368,6 +384,7 @@ impl LayerShapeIndex {
     ) -> Option<&RTree<LayerSpatialEntry>> {
         let indices = self.by_layer.get(&layer_id)?;
         let tree = self.spatial_by_layer.get(&layer_id)?.get_or_init(|| {
+            trace_legacy_db("chip_view_db_index");
             let entries = indices
                 .iter()
                 .map(|index| LayerSpatialEntry {
@@ -535,6 +552,7 @@ fn extend_name_shapes(
 
 impl OwnerNameIndex {
     fn from_backend(backend: &dyn ChipViewBackend) -> Self {
+        trace_legacy_db("chip_view_db_index");
         let names = backend.owner_names();
         Self::from_names(names.iter())
     }
@@ -601,6 +619,7 @@ impl OwnerNameIndex {
     }
 
     fn build_owner_shapes(&self, shapes: &[ShapeRecord], owners: &[OwnerRef]) -> OwnerShapeLookup {
+        trace_legacy_db("chip_view_db_index");
         // Group alive shapes by owner key with a single sort instead of
         // growing one small Vec per owner through repeated map inserts.
         let mut owner_shape_pairs = Vec::with_capacity(shapes.len());
@@ -741,6 +760,7 @@ impl OwnerNameIndex {
 
 impl NetMetadataIndex {
     fn from_nets(nets: &[NetMetadata]) -> Self {
+        trace_legacy_db("chip_view_db_index");
         let mut kind_by_name = BTreeMap::<String, String>::new();
         for net in nets {
             if net.name.is_empty() {
@@ -771,6 +791,7 @@ impl NetMetadataIndex {
 
 impl ConnectivityIndex {
     fn from_endpoints(endpoints: &[ConnectivityMetadata]) -> Self {
+        trace_legacy_db("chip_view_db_index");
         // Each map is built independently: collect (name, endpoint_index)
         // pairs, sort, and group once. That replaces one String allocation
         // plus a BTreeMap descent per endpoint with a single allocation per
@@ -1184,7 +1205,7 @@ pub fn layer_summaries_from_shapes_and_metadata(
             summary.pitch_x = metadata.pitch_x;
             summary.pitch_y = metadata.pitch_y;
             summary.min_spacing = metadata.min_spacing;
-            summary.min_area = metadata.min_area;
+            summary.min_area = i64::from(metadata.min_area);
             summary.min_step = metadata.min_step;
             summary.cut_spacing = metadata.cut_spacing;
             summary.enclosure_below = metadata.enclosure_below.clone();
@@ -1233,7 +1254,7 @@ fn layer_catalog_from_counts(
             pitch_x: metadata.pitch_x,
             pitch_y: metadata.pitch_y,
             min_spacing: metadata.min_spacing,
-            min_area: metadata.min_area,
+            min_area: i64::from(metadata.min_area),
             min_step: metadata.min_step,
             cut_spacing: metadata.cut_spacing,
             enclosure_below: metadata.enclosure_below.clone(),
@@ -1843,6 +1864,7 @@ impl ChipViewDb {
         if Self::is_eccdb(path)? {
             return Self::open_eccdb_with_timings(path);
         }
+        trace_legacy_db("chip_view_db_open");
         let backend = Box::new(LegacyEcgeomBackend::open(path)?);
         Ok(Self::build(
             backend,
@@ -1863,6 +1885,8 @@ impl ChipViewDb {
         total_start: Instant,
         snapshot_open: Duration,
     ) -> (Self, OpenTimings) {
+        trace_legacy_db("chip_view_db_build");
+        trace_legacy_db("chip_view_db_index");
         let (optional, layer_index, shape_index) = std::thread::scope(|scope| {
             let connectivity = build_auxiliary_indexes.then(|| {
                 scope.spawn(|| {
@@ -2070,14 +2094,17 @@ impl ChipViewDb {
     }
 
     pub fn find_shape(&self, shape_id: ShapeId) -> Option<&ShapeRecord> {
+        trace_legacy_db("chip_view_db_query");
         self.shape_index.find(self.backend.shapes(), shape_id)
     }
 
     pub fn owner_for_shape(&self, shape: &ShapeRecord) -> Option<&OwnerRef> {
+        trace_legacy_db("chip_view_db_query");
         self.backend.owners().get(shape.owner_index as usize)
     }
 
     pub fn shape_geometry(&self, shape: &ShapeRecord) -> ShapeGeometry {
+        trace_legacy_db("chip_view_db_query");
         self.shape_geometry_view().geometry(shape)
     }
 
@@ -2246,6 +2273,7 @@ impl ChipViewDb {
     }
 
     pub fn query_bus_name(&self, name: &str) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.bus_by_name(name)
             .map(|bus| {
                 query_bus_shape_ids_from_parts(
@@ -2259,6 +2287,7 @@ impl ChipViewDb {
     }
 
     pub fn query_group_name(&self, name: &str) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.group_by_name(name)
             .map(|group| {
                 query_group_shape_ids_from_parts(
@@ -2272,6 +2301,7 @@ impl ChipViewDb {
     }
 
     pub fn query_pin_name(&self, pin_name: &str) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         let endpoints = self.connectivity_for_pin(pin_name);
         query_pin_shape_ids_from_endpoint_refs(
             self.backend.shapes(),
@@ -2283,6 +2313,7 @@ impl ChipViewDb {
     }
 
     pub fn query_endpoint_pin_name(&self, instance_name: &str, pin_name: &str) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.endpoint_shapes
             .get_or_init(|| {
                 EndpointShapes::new(
@@ -2351,16 +2382,19 @@ impl ChipViewDb {
     }
 
     pub fn query_layer_intersect(&self, layer_id: u16, bbox: Rect32) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.layer_index
             .query_layer_intersect(self.backend.shapes(), layer_id, bbox)
     }
 
     pub fn query_layers_intersect(&self, layer_ids: &[u16], bbox: Rect32) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.layer_index
             .query_layers_intersect(self.backend.shapes(), layer_ids, bbox)
     }
 
     pub fn query_layers_at_point(&self, layer_ids: &[u16], point: Point32) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.query_layers_intersect(layer_ids, point_bbox(point))
     }
 
@@ -2370,6 +2404,7 @@ impl ChipViewDb {
         point: Point32,
         radius: i32,
     ) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         let radius = radius.max(0);
         self.query_layers_intersect(
             layer_ids,
@@ -2388,11 +2423,13 @@ impl ChipViewDb {
         point: Point32,
         max_distance: Option<i32>,
     ) -> Option<NearestShape> {
+        trace_legacy_db("chip_view_db_query");
         self.layer_index
             .nearest_shape(self.backend.shapes(), layer_ids, point, max_distance)
     }
 
     pub fn query_layer_intersect_records(&self, layer_id: u16, bbox: Rect32) -> Vec<&ShapeRecord> {
+        trace_legacy_db("chip_view_db_query");
         let shapes = self.shape_records();
         self.layer_index
             .query_layer_intersect_indices(shapes, layer_id, bbox)
@@ -2441,21 +2478,25 @@ impl ChipViewDb {
         layer_id: u16,
         bbox: Rect32,
     ) -> Vec<&GeometryViewTileRecord> {
+        trace_legacy_db("chip_view_db_query");
         self.view_index()
             .query_tiles(self.backend.view_tile_records(), lod_level, layer_id, bbox)
     }
 
     pub fn query_owner_name(&self, name: &str) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.name_index()
             .query(self.backend.shapes(), self.backend.owners(), name)
     }
 
     pub fn query_owner_name_pattern(&self, pattern: &Regex) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.name_index()
             .query_pattern(self.backend.shapes(), self.backend.owners(), pattern)
     }
 
     pub fn query_owner_shapes(&self, owner_type: OwnerType, owner_id: u64) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.name_index().query_owner(
             self.backend.shapes(),
             self.backend.owners(),
@@ -2469,6 +2510,7 @@ impl ChipViewDb {
         name: &str,
         owner_types: &[OwnerType],
     ) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         let owner_type_values: Vec<u8> = owner_types
             .iter()
             .map(|owner_type| *owner_type as u8)
@@ -2488,6 +2530,7 @@ impl ChipViewDb {
         pattern: &Regex,
         owner_types: &[OwnerType],
     ) -> Vec<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         let owner_type_values: Vec<u8> = owner_types
             .iter()
             .map(|owner_type| *owner_type as u8)
@@ -2503,11 +2546,13 @@ impl ChipViewDb {
     }
 
     pub fn pick_top_rect(&self, layer_ids: &[u16], point: Point32) -> Option<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.layer_index
             .pick_top_rect(self.backend.shapes(), layer_ids, point)
     }
 
     pub fn pick_top_shape(&self, layer_ids: &[u16], point: Point32) -> Option<ShapeId> {
+        trace_legacy_db("chip_view_db_query");
         self.layer_index
             .pick_top_shape(self.backend.shapes(), layer_ids, point)
     }
@@ -2522,27 +2567,7 @@ impl ChipViewDb {
     }
 
     pub fn owner_type_label(owner_type: u8) -> &'static str {
-        match OwnerType::from_raw(owner_type) {
-            Some(OwnerType::Die) => "die",
-            Some(OwnerType::Core) => "core",
-            Some(OwnerType::Row) => "row",
-            Some(OwnerType::InstanceBBox) => "instance_bbox",
-            Some(OwnerType::InstanceHalo) => "instance_halo",
-            Some(OwnerType::NetWireSegment) => "net_wire_segment",
-            Some(OwnerType::SpecialWireSegment) => "special_wire_segment",
-            Some(OwnerType::Via) => "via",
-            Some(OwnerType::PinPortShape) => "pin_port_shape",
-            Some(OwnerType::InstancePinPortShape) => "instance_pin_port_shape",
-            Some(OwnerType::IoPinPortShape) => "io_pin_port_shape",
-            Some(OwnerType::Blockage) => "blockage",
-            Some(OwnerType::Fill) => "fill",
-            Some(OwnerType::Region) => "region",
-            Some(OwnerType::Slot) => "slot",
-            Some(OwnerType::TrackGrid) => "track_grid",
-            Some(OwnerType::GCellGrid) => "gcell_grid",
-            Some(OwnerType::Obs) => "obs",
-            _ => "other",
-        }
+        OwnerType::label_from_raw(owner_type)
     }
 }
 

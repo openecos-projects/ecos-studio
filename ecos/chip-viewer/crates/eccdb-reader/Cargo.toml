@@ -14,8 +14,9 @@ eccdb-format.workspace = true
 bytemuck.workspace = true
 memmap2.workspace = true
 thiserror.workspace = true
-crc32fast.workspace = true
 flate2.workspace = true
 rstar.workspace = true
-xxhash-rust.workspace = true
 ruzstd = { workspace = true, optional = true }
+
+[dev-dependencies]
+xxhash-rust.workspace = true

@@ -7,6 +7,7 @@ members = [
   "crates/chipgeom-format",
   "crates/chipgeom-reader",
   "crates/chip-view-db",
+  "crates/chip-view-backend",
   "crates/chip-display",
   "crates/chip-render",
   "apps/chipgeom-probe-cli",
@@ -20,10 +21,11 @@ version = "0.1.0"
 
 [workspace.dependencies]
 anyhow = "1.0"
-crc32fast = "1.5"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
-ruzstd = "0.9"
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+cxx = "1.0"
+cxx-build = "1.0"
 eccdb-format = { path = "crates/eccdb-format" }
 eccdb-reader = { path = "crates/eccdb-reader" }
 bytemuck = { version = "1.19", features = ["derive"] }

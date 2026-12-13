@@ -114,13 +114,11 @@ fn an_already_active_overlay_does_not_restore_opaque_layers_at_result_hold() {
 #[test]
 fn routing_labels_use_the_recorded_layer_band_regardless_of_kind_case() {
     let layer = (7, LayerRole::from_layer_name("MET2"), 0);
-    let metadata = Metadata {
-        layers: [("MET2".to_owned(), layer)].into(),
-        stack: chip_display::heuristic_layer_stack([layer]),
-        origin: [0, 0],
-        divisor: 1.0,
-        units: None,
-    };
+    let metadata = Metadata::from_layers(
+        [("MET2".to_owned(), layer)].into(),
+        chip_view_backend::replay_lod::replay_world_projection(&[0, 0, 1000, 1000]).unwrap(),
+        None,
+    );
     let band = metadata.stack.band(7).unwrap();
     let expected = Some([band.z0 + 300.0, band.z1 + 300.0]);
     for kind in ["Wire", "Via", "Guide", "route_patch", "PDN", "RoUtE"] {

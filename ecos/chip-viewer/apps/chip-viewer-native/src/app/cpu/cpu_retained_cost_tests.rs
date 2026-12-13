@@ -1,6 +1,6 @@
 use super::*;
 use chip_display::LayerStyle;
-use chip_view_db::ShapeGeometry;
+use chip_model::ShapeGeometry;
 use std::ops::Range;
 
 struct RetainedShape {

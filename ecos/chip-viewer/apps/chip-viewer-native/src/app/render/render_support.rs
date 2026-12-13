@@ -584,6 +584,10 @@ pub(super) fn overview_tile_color(style: LayerStyle, shape_count: u32) -> egui::
 
 pub(super) fn style_for_shape(style: LayerStyle, owner: Option<&OwnerRef>) -> LayerStyle {
     let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
+    style_for_owner_type(style, owner_type)
+}
+
+pub(super) fn style_for_owner_type(style: LayerStyle, owner_type: Option<OwnerType>) -> LayerStyle {
     let style = match owner_type {
         Some(OwnerType::Die | OwnerType::Core) => context_style(style, 170, 2),
         Some(OwnerType::Row) => context_style(style, 46, 1),
@@ -755,6 +759,8 @@ pub(super) fn context_style(
     style
 }
 
+#[cfg(test)]
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(super) fn layer_ui_states(
     db: &ChipViewDb,
     visibility: &BTreeMap<LayerId, bool>,
@@ -1184,6 +1190,7 @@ pub(super) fn record_render_stats(stats: &CanvasRenderStats) {
     }
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(super) fn shape_label_info(
     geometry: &ShapeGeometry,
     owner: Option<&OwnerRef>,
@@ -1832,6 +1839,7 @@ pub(super) fn paint_parameterized_grid_overlay(
     pan: egui::Vec2,
 ) -> usize {
     let mut drawn = 0usize;
+    let scale = world_to_screen_scale(world, canvas, zoom);
     for grid in grids {
         if !parameterized_grid_is_visible(grid, layers, visibility, zoom) {
             continue;
@@ -1840,6 +1848,11 @@ pub(super) fn paint_parameterized_grid_overlay(
             continue;
         };
         let stroke = parameterized_grid_stroke(grid, layers, owner_type);
+        // Repeated strokes blend over the entire canvas when the pitch is
+        // smaller than a stroke and its antialiasing fringe.
+        if grid.step as f64 * f64::from(scale) < f64::from(stroke.width + 1.0) {
+            continue;
+        }
         let Some(grid_viewport) = intersect_rect(viewport, grid_bounds) else {
             continue;
         };
@@ -1861,6 +1874,71 @@ pub(super) fn paint_parameterized_grid_overlay(
         }
     }
     drawn
+}
+
+pub(super) fn paint_native_grid_overlay(
+    painter: &egui::Painter,
+    scene: &native_canvas::NativeCanvasScene,
+    layers: &[LayerUiState],
+    visibility: ObjectVisibility,
+    viewport: Rect32,
+    world: Rect32,
+    canvas: egui::Rect,
+    zoom: f32,
+    pan: egui::Vec2,
+) -> usize {
+    let scale = world_to_screen_scale(world, canvas, zoom);
+    let mut ids = Vec::new();
+    let mut strokes = std::collections::HashMap::new();
+    for (id, grid) in scene.styled_grid_definitions() {
+        if !parameterized_grid_is_visible(grid, layers, visibility, zoom) {
+            continue;
+        }
+        let Some(owner_type) = grid_owner_type(grid) else {
+            continue;
+        };
+        let stroke = parameterized_grid_stroke(grid, layers, owner_type);
+        if grid.step as f64 * f64::from(scale) < f64::from(stroke.width + 1.0) {
+            continue;
+        }
+        ids.push(id);
+        strokes.insert(id, stroke);
+    }
+    if ids.is_empty() {
+        return 0;
+    }
+    let bounds = chip_view_backend::QueryRect {
+        ll_x: viewport.lx,
+        ll_y: viewport.ly,
+        ur_x: viewport.hx,
+        ur_y: viewport.hy,
+    };
+    match scene.session().query_grid_lines(&bounds, &ids) {
+        Ok(lines) => {
+            for line in &lines {
+                let begin = Point32 {
+                    x: line.x1,
+                    y: line.y1,
+                };
+                let end = Point32 {
+                    x: line.x2,
+                    y: line.y2,
+                };
+                painter.line_segment(
+                    [
+                        world_to_screen_point(begin, world, canvas, zoom, pan),
+                        world_to_screen_point(end, world, canvas, zoom, pan),
+                    ],
+                    strokes[&line.grid_id],
+                );
+            }
+            lines.len()
+        }
+        Err(error) => {
+            log::warn!("native grid viewport query failed: {error}");
+            0
+        }
+    }
 }
 
 /// Flylines collapse into visual noise below this on-screen span, so they
@@ -3131,6 +3209,7 @@ pub(super) fn tile_is_useful_overview(
     tile.shape_count > 0 && !crate::canvas_gpu3d::tile_is_full_die(tile.bbox, world)
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(super) fn select_overview_lod(
     db: &ChipViewDb,
     layer_ids: &[LayerId],
@@ -3155,6 +3234,7 @@ pub(super) fn select_overview_lod(
     )
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(super) fn overview_tiles_for_layer<'a>(
     db: &'a ChipViewDb,
     preferred_lod: u8,
@@ -3187,6 +3267,7 @@ pub(super) fn edit_poll_repaint_interval(has_pending_command: bool) -> Option<Du
     has_pending_command.then_some(Duration::from_millis(100))
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(super) fn snapshot_signature_for_db(db: &ChipViewDb) -> SnapshotFileSignature {
     snapshot_file_signature(db.watch_paths().iter().cloned())
 }
@@ -3206,9 +3287,16 @@ pub(super) fn snapshot_file_signature(
 }
 
 pub(super) fn snapshot_file_stamp(path: &Path) -> Option<SnapshotFileStamp> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
     fs::metadata(path).ok().map(|metadata| SnapshotFileStamp {
         modified: metadata.modified().ok(),
         len: metadata.len(),
+        #[cfg(unix)]
+        device: metadata.dev(),
+        #[cfg(unix)]
+        inode: metadata.ino(),
     })
 }
 
@@ -3369,29 +3457,21 @@ pub(super) fn semantic_metadata_lines(
     master_count: usize,
     via_count: usize,
     grid_count: usize,
-    netlist: Option<&NetlistDiagnosticCounts>,
+    connectivity_count: usize,
+    net_count: usize,
+    bus_count: usize,
     group_count: usize,
 ) -> Vec<String> {
-    let mut lines = vec![
+    vec![
         format!("sites: {site_count}"),
         format!("masters: {master_count}"),
         format!("via definitions: {via_count}"),
         format!("grid definitions: {grid_count}"),
-    ];
-    if let Some(NetlistDiagnosticCounts {
-        endpoints,
-        nets,
-        buses,
-    }) = netlist
-    {
-        lines.extend([
-            format!("connectivity endpoints: {endpoints}"),
-            format!("net definitions: {nets}"),
-            format!("buses: {buses}"),
-        ]);
-    }
-    lines.push(format!("groups: {group_count}"));
-    lines
+        format!("connectivity endpoints: {connectivity_count}"),
+        format!("net definitions: {net_count}"),
+        format!("buses: {bus_count}"),
+        format!("groups: {group_count}"),
+    ]
 }
 
 pub(super) fn cache_stats_line(label: &str, stats: RenderCacheStats) -> String {
@@ -3520,7 +3600,7 @@ pub(super) fn edit_capability_lines(
     if !instance_move_is_allowed(owner.owner_type) {
         return vec![format!(
             "edit: read-only, {} is not editable",
-            ChipViewDb::owner_type_label(owner.owner_type)
+            OwnerType::label_from_raw(owner.owner_type)
         )];
     }
 
@@ -3648,7 +3728,7 @@ pub(super) fn selection_detail_lines(
     if let Some(owner) = owner {
         lines.push(format!(
             "owner: {} {}",
-            ChipViewDb::owner_type_label(owner.owner_type),
+            OwnerType::label_from_raw(owner.owner_type),
             owner.owner_id
         ));
         lines.push(format!("owner flags: 0x{:04x}", owner.flags));
@@ -3683,6 +3763,58 @@ pub(super) fn owner_local_info_lines(local_info: &OwnerLocalInfo) -> Vec<String>
     }
     if let Some(site) = local_info.field("site") {
         lines.push(format!("site: {site}"));
+    }
+    lines
+}
+
+pub(super) fn native_via_detail_lines(detail: &chip_view_backend::EntityDetail) -> Vec<String> {
+    let mut lines = Vec::new();
+    let pair = |[x, y]: [i32; 2]| format!("{x},{y}");
+    for via in &detail.vias {
+        lines.push(format!("via: {}", via.name));
+        let source = if via.from_design {
+            "design"
+        } else {
+            "technology"
+        };
+        let via_type = if via.generated { "generated" } else { "fixed" };
+        lines.push(format!("via type: {source} {via_type}"));
+        if !via.layers.is_empty() {
+            lines.push(format!("via layers: {}", via.layers.join(" / ")));
+        }
+        if via.generated {
+            if !via.rule.is_empty() {
+                lines.push(format!("via rule: {}", via.rule));
+            }
+            lines.push(format!(
+                "via cut: size {} spacing {}",
+                pair(via.cut_size),
+                pair(via.cut_spacing)
+            ));
+            lines.push(format!(
+                "via enclosure: bottom {} top {}",
+                pair(via.bottom_enclosure),
+                pair(via.top_enclosure)
+            ));
+            lines.push(format!("via row/col: {},{}", via.rows, via.columns));
+        }
+        if via.is_default {
+            lines.push("via default: true".to_owned());
+        }
+        if !via.placement_orientation.is_empty() {
+            lines.push(format!("via orientation: {}", via.placement_orientation));
+        }
+        if via.placement_masks.iter().any(|&mask| mask != 0) {
+            let [top, cut, bottom] = via.placement_masks;
+            lines.push(format!("via masks (top/cut/bottom): {top}/{cut}/{bottom}"));
+        }
+        if via.array_rows > 0 && via.array_columns > 0 {
+            lines.push(format!(
+                "via placement rows/columns: {},{}",
+                via.array_rows, via.array_columns
+            ));
+            lines.push(format!("via placement step: {}", pair(via.array_step)));
+        }
     }
     lines
 }
@@ -3785,6 +3917,7 @@ pub(super) fn selection_connectivity_omitted_line(
     })
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(super) fn selection_connectivity_endpoints<'a>(
     db: &'a ChipViewDb,
     owner: Option<&OwnerRef>,
@@ -3912,13 +4045,9 @@ pub(super) fn focus_view_on_bbox(
     target: Rect32,
     canvas: egui::Rect,
 ) -> (f32, egui::Vec2) {
-    let world_width = (world.hx - world.lx).max(1) as f32;
-    let world_height = (world.hy - world.ly).max(1) as f32;
     let canvas_width = canvas.width().max(1.0);
     let canvas_height = canvas.height().max(1.0);
-    let base_scale = (canvas_width / world_width)
-        .min(canvas_height / world_height)
-        .max(0.001);
+    let base_scale = world_to_screen_scale(world, canvas, 1.0).max(f32::MIN_POSITIVE);
     let target_width = (target.hx - target.lx).max(1) as f32;
     let target_height = (target.hy - target.ly).max(1) as f32;
     let target_scale =
@@ -4143,7 +4272,8 @@ pub(super) fn layer_hover_text(layer: &LayerUiState) -> String {
     text
 }
 
-pub(super) fn append_positive_layer_rule(text: &mut String, label: &str, value: i32) {
+pub(super) fn append_positive_layer_rule(text: &mut String, label: &str, value: impl Into<i64>) {
+    let value = value.into();
     if value > 0 {
         text.push_str(&format!("\n{label}: {value}"));
     }
@@ -4154,13 +4284,16 @@ pub(super) enum CanvasDragMode {
     Pan,
     Edit,
     MacroMove,
+    RouteMove { source: u64, revision: u64 },
     MacroMarquee,
+    NativeMarquee,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PanDragState {
     mode: Option<CanvasDragMode>,
     accumulated_delta: egui::Vec2,
+    press_origin: Option<egui::Pos2>,
 }
 
 impl Default for PanDragState {
@@ -4168,14 +4301,27 @@ impl Default for PanDragState {
         Self {
             mode: None,
             accumulated_delta: egui::Vec2::ZERO,
+            press_origin: None,
         }
     }
 }
 
 impl PanDragState {
     pub(super) fn start(&mut self, mode: CanvasDragMode) {
+        self.press_origin = None;
         self.mode = Some(mode);
         self.accumulated_delta = egui::Vec2::ZERO;
+    }
+
+    pub(super) fn start_at(&mut self, mode: CanvasDragMode, origin: egui::Pos2) {
+        self.start(mode);
+        self.press_origin = Some(origin);
+    }
+
+    // Per-frame deltas omit motion below egui's initial drag threshold and
+    // the last motion if it arrives in the same frame as the release.
+    pub(super) fn displacement(&self, point: egui::Pos2) -> Option<egui::Vec2> {
+        Some(point - self.press_origin?)
     }
 
     pub(super) fn mode(&self) -> Option<CanvasDragMode> {
@@ -4193,6 +4339,7 @@ impl PanDragState {
 
     pub(super) fn reset(&mut self) {
         self.mode = None;
+        self.press_origin = None;
         self.accumulated_delta = egui::Vec2::ZERO;
     }
 }

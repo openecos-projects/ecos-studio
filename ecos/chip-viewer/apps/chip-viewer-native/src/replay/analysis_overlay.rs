@@ -1,6 +1,6 @@
 //! Paint the selected analysis in the flat or layer-aware projection.
 use super::ReplayAnalysis;
-use crate::replay::timing;
+use crate::replay::{drc_review::MarkerViewport, timing};
 use egui::{Color32, Pos2, Rect, Stroke};
 
 impl ReplayAnalysis {
@@ -8,25 +8,34 @@ impl ReplayAnalysis {
         &self,
         painter: &egui::Painter,
         hud: Option<Rect>,
+        viewport: [i64; 4],
         project: impl Fn(i64, i64) -> Pos2,
     ) {
-        self.paint_projected(painter, hud, true, |x, y, _| Some(project(x, y)));
+        self.paint_projected(painter, hud, MarkerViewport::Layout(viewport), |x, y, _| {
+            Some(project(x, y))
+        });
     }
 
     pub fn paint_layers(
         &self,
         painter: &egui::Painter,
         hud: Option<Rect>,
+        mut viewport_on_layer: impl FnMut(Option<u16>) -> Option<[i64; 4]>,
         project_layer: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
     ) {
-        self.paint_projected(painter, hud, false, project_layer);
+        self.paint_projected(
+            painter,
+            hud,
+            MarkerViewport::Planes(&mut viewport_on_layer),
+            project_layer,
+        );
     }
 
     fn paint_projected(
         &self,
         painter: &egui::Painter,
         hud: Option<Rect>,
-        show_unassigned: bool,
+        mut viewport: MarkerViewport<'_>,
         project_layer: impl Fn(i64, i64, Option<u16>) -> Option<Pos2>,
     ) {
         let project = |x, y| project_layer(x, y, None);
@@ -38,16 +47,23 @@ impl ReplayAnalysis {
             self.drc.paint_items(
                 painter,
                 &project_layer,
-                &view.items,
+                index,
                 self.progress,
                 self.item,
-                show_unassigned,
+                viewport,
             );
             return;
         }
         if view.kind == "ir" {
-            painter.rect_filled(painter.clip_rect(), 0.0, Color32::from_black_alpha(110));
-            self.ir.paint(painter, project, index, self.progress);
+            if self.ir.available(index) {
+                painter.rect_filled(painter.clip_rect(), 0.0, Color32::from_black_alpha(110));
+                let bounds = match viewport {
+                    MarkerViewport::Layout(bounds) => Some(bounds),
+                    MarkerViewport::Planes(bounds_for_layer) => bounds_for_layer(None),
+                };
+                self.ir
+                    .paint(painter, bounds, project, index, self.progress);
+            }
             return;
         }
         let Some(geometry) = self.geometry.get(index) else {
@@ -58,6 +74,10 @@ impl ReplayAnalysis {
                 painter,
                 project_layer,
                 index,
+                |layer| match &mut viewport {
+                    MarkerViewport::Layout(bounds) => Some(*bounds),
+                    MarkerViewport::Planes(bounds_for_layer) => bounds_for_layer(layer),
+                },
                 (&view.items, self.active_cap_range()),
                 self.progress,
                 self.item,
@@ -94,6 +114,17 @@ impl ReplayAnalysis {
                     path.paint_clock(painter, &project_layer, self.progress, &mut clocks);
                 }
             }
+            let visible = self.report_index.get(index).map(|index| {
+                index.visible(|layer| match &mut viewport {
+                    MarkerViewport::Layout(bounds) => Some(*bounds),
+                    MarkerViewport::Planes(bounds_for_layer) => bounds_for_layer(layer),
+                })
+            });
+            let in_view = |i| {
+                visible
+                    .as_ref()
+                    .is_none_or(|items| items.binary_search(&i).is_ok())
+            };
             let wave = timing::wave_order(&view.items, &critical);
             let clip = wave.iter().copied().enumerate();
             // Paint the critical strokes above the rest of the corner.
@@ -102,7 +133,7 @@ impl ReplayAnalysis {
                 .skip(critical.len())
                 .chain(clip.take(critical.len()))
             {
-                if let Some(path) = path(i) {
+                if let Some(path) = path(i).filter(|_| in_view(i)) {
                     path.paint(
                         painter,
                         &project_layer,
@@ -117,22 +148,35 @@ impl ReplayAnalysis {
                 }
             }
             for i in timing::slack_paths(&view.items, &critical) {
-                if let Some(path) = path(i) {
+                if let Some(path) = path(i).filter(|_| in_view(i)) {
                     path.paint_slack(painter, &project_layer, &view.items[i], &mut occupied);
                 }
             }
             return;
         }
-        let maximum = view
-            .items
-            .iter()
-            .filter_map(|item| item.value)
-            .fold(f64::EPSILON, f64::max);
+        let maximum = self
+            .value_ranges
+            .get(index)
+            .copied()
+            .flatten()
+            .map_or(f64::EPSILON, |(_, maximum)| maximum.max(f64::EPSILON));
         let mut power_mesh = egui::Mesh::default();
-        for (i, geometry) in geometry.iter().enumerate() {
-            if self.item.is_some_and(|selected| selected != i) {
+        let draw_items = self.item.map_or_else(
+            || {
+                self.report_index.get(index).map_or_else(
+                    || (0..geometry.len()).collect(),
+                    |index| match viewport {
+                        MarkerViewport::Layout(bounds) => index.visible(|_| Some(bounds)),
+                        MarkerViewport::Planes(bounds_for_layer) => index.visible(bounds_for_layer),
+                    },
+                )
+            },
+            |selected| vec![selected],
+        );
+        for i in draw_items {
+            let Some(geometry) = geometry.get(i) else {
                 continue;
-            }
+            };
             let fade = if view.kind == "power" && self.item.is_none() {
                 power_fade(self.progress, i, self.geometry[index].len())
             } else {
@@ -146,6 +190,7 @@ impl ReplayAnalysis {
             if fade <= 0.0 {
                 continue;
             }
+            let project = |x, y| project_layer(x, y, geometry.layer);
             let color = if view.items[i].value.is_none()
                 && matches!(view.kind.as_str(), "power" | "ir" | "em" | "rcx")
             {

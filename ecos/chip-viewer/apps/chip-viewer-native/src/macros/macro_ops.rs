@@ -1,9 +1,8 @@
 //! Planning and queueing of macro placement operations.
 //!
 //! Planners are pure functions over a snapshot of selected macro placements.
-//! Each operation is executed as a sequence of single-instance
-//! `place_instance` edit commands, one per macro, emitted by the queue pump
-//! in `app.rs` after every snapshot reload.
+//! Geometry plans come from the C++ backend. The queue also supports the
+//! comparison viewer's single-instance edit command protocol.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -11,6 +10,9 @@ use chip_model::Rect32;
 use serde::{Deserialize, Serialize};
 
 use crate::macro_orient::MacroOrientation;
+
+#[path = "native_macro_plan.rs"]
+pub(crate) mod native_macro_plan;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShiftDirection {
@@ -21,15 +23,6 @@ pub(crate) enum ShiftDirection {
 }
 
 impl ShiftDirection {
-    fn delta(self, distance: i64) -> (i64, i64) {
-        match self {
-            Self::Up => (0, distance),
-            Self::Down => (0, -distance),
-            Self::Left => (-distance, 0),
-            Self::Right => (distance, 0),
-        }
-    }
-
     fn label(self) -> &'static str {
         match self {
             Self::Up => "up",
@@ -71,6 +64,7 @@ pub(crate) enum AlignAxis {
     Y,
 }
 
+#[cfg(test)]
 impl AlignAxis {
     fn low(self, rect: Rect32) -> i32 {
         match self {
@@ -108,12 +102,6 @@ impl AlignAxis {
                 ..rect
             },
         }
-    }
-
-    fn with_center2(self, rect: Rect32, center2: i64) -> Rect32 {
-        let extent = self.extent(rect);
-        let low = (center2 - extent).div_euclid(2);
-        self.with_low(rect, clamp_i64_to_i32(low))
     }
 }
 
@@ -178,28 +166,6 @@ impl MacroTransform {
             Self::FlipVertical => "flip vertically",
         }
     }
-
-    fn apply(self, orient: MacroOrientation) -> MacroOrientation {
-        match self {
-            Self::RotateCounterClockwise => orient.rotated_90(),
-            Self::RotateClockwise => orient.rotated_90().rotated_90().rotated_90(),
-            Self::Rotate180 => orient.rotated_90().rotated_90(),
-            Self::FlipHorizontal => orient.mirrored_y(),
-            Self::FlipVertical => orient.mirrored_x(),
-        }
-    }
-
-    fn transform_center2(self, center2: (i64, i64), group_center2: (i64, i64)) -> (i64, i64) {
-        let dx = center2.0 - group_center2.0;
-        let dy = center2.1 - group_center2.1;
-        match self {
-            Self::RotateCounterClockwise => (group_center2.0 - dy, group_center2.1 + dx),
-            Self::RotateClockwise => (group_center2.0 + dy, group_center2.1 - dx),
-            Self::Rotate180 => (group_center2.0 - dx, group_center2.1 - dy),
-            Self::FlipHorizontal => (group_center2.0 - dx, group_center2.1 + dy),
-            Self::FlipVertical => (group_center2.0 + dx, group_center2.1 - dy),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,17 +177,6 @@ pub(crate) enum PackDirection {
 }
 
 impl PackDirection {
-    fn axis(self) -> AlignAxis {
-        match self {
-            Self::Left | Self::Right => AlignAxis::X,
-            Self::Bottom | Self::Top => AlignAxis::Y,
-        }
-    }
-
-    fn toward_high(self) -> bool {
-        matches!(self, Self::Right | Self::Top)
-    }
-
     fn label(self) -> &'static str {
         match self {
             Self::Left => "left",
@@ -439,10 +394,6 @@ impl MacroOp {
             }
         }
     }
-
-    fn changes_geometry(&self) -> bool {
-        !matches!(self, Self::SetPlacementStatus { .. })
-    }
 }
 
 fn target_label(target: BoundaryTarget) -> &'static str {
@@ -489,6 +440,7 @@ impl MacroOpPlan {
         }
     }
 
+    #[cfg(test)]
     fn skip_selection(&mut self, reason: impl Into<String>) {
         self.skipped.push(("selection".to_string(), reason.into()));
     }
@@ -512,80 +464,7 @@ pub(crate) fn plan_macro_op_with_snap(
     bounds: MacroOpBounds,
     snap: Option<GridSnap>,
 ) -> MacroOpPlan {
-    let mut plan = match op {
-        #[cfg(test)]
-        MacroOp::Rotate90 => transform_op(views, MacroTransform::RotateCounterClockwise, false),
-        MacroOp::CenterOnDie => center_on_die_op(views, bounds),
-        #[cfg(test)]
-        MacroOp::AlignLeft => align_op(
-            views,
-            bounds.core,
-            AlignAxis::X,
-            AlignEdge::Min,
-            AlignReference::SelectionBounds,
-        ),
-        MacroOp::Shift {
-            direction,
-            distance_dbu,
-            per_item,
-        } => shift_op(views, *direction, *distance_dbu, *per_item),
-        MacroOp::ShiftToBoundary {
-            edge,
-            target,
-            per_item,
-        } => shift_to_boundary_op(views, bounds, *edge, *target, *per_item),
-        MacroOp::SpaceToBoundary {
-            edge,
-            target,
-            gap_dbu,
-            per_item,
-        } => space_to_boundary_op(views, bounds, *edge, *target, *gap_dbu, *per_item),
-        MacroOp::SpaceFromCenter {
-            axis,
-            target,
-            gap_dbu,
-        } => space_from_center_op(views, bounds, *axis, *target, *gap_dbu),
-        #[cfg(test)]
-        MacroOp::SpaceBetween { axis, gap_dbu } => {
-            space_between_op(views, bounds.core, *axis, *gap_dbu)
-        }
-        MacroOp::Distribute { axis, gap_dbu } => {
-            distribute_op_new(views, bounds.core, *axis, *gap_dbu)
-        }
-        MacroOp::Align {
-            axis,
-            edge,
-            reference,
-        } => align_op(views, bounds.core, *axis, *edge, *reference),
-        MacroOp::AlignCorner {
-            corner,
-            gap_x_dbu,
-            gap_y_dbu,
-        } => align_corner_op(views, bounds.core, *corner, *gap_x_dbu, *gap_y_dbu),
-        MacroOp::Transform {
-            transform,
-            keep_relative,
-        } => transform_op(views, *transform, *keep_relative),
-        MacroOp::Swap => swap_op(views, bounds.core),
-        MacroOp::Pack { direction, gap_dbu } => pack_op(views, bounds.core, *direction, *gap_dbu),
-        MacroOp::Refine { gap_dbu } => refine_op(views, bounds.core, *gap_dbu),
-        MacroOp::Array {
-            rows,
-            columns,
-            gap_x_dbu,
-            gap_y_dbu,
-        } => array_op(views, bounds.core, *rows, *columns, *gap_x_dbu, *gap_y_dbu),
-        MacroOp::SetPlacementStatus { status } => set_status_op(views, *status),
-    };
-
-    if op.changes_geometry() {
-        if let Some(snap) = snap {
-            for planned in &mut plan.moves {
-                planned.rect = snap.snap_rect(planned.rect);
-            }
-        }
-    }
-    plan
+    native_macro_plan::plan(op, views, bounds, snap)
 }
 
 fn macro_move(
@@ -602,251 +481,6 @@ fn macro_move(
         staged: false,
         placement_status,
     }
-}
-
-fn center_on_die_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    bounds: MacroOpBounds,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    if views.is_empty() {
-        return plan;
-    }
-    let Some(die) = bounds.die else {
-        plan.skip_selection("DIE boundary is unavailable");
-        return plan;
-    };
-    let Some(core) = bounds.core else {
-        plan.skip_selection("core boundary is unavailable");
-        return plan;
-    };
-    let selection = selection_bounds(views).expect("non-empty");
-    let dx = center_delta(die.lx, die.hx, selection.lx, selection.hx);
-    let dy = center_delta(die.ly, die.hy, selection.ly, selection.hy);
-    let Some(translated) = translate_views(views, dx, dy) else {
-        plan.skip_selection("centered position exceeds the supported coordinate range");
-        return plan;
-    };
-    if translated
-        .iter()
-        .any(|(_, rect)| !crate::macro_staging::rect_fits_inside(*rect, core))
-    {
-        plan.skip_selection("centered selection does not fit inside the core");
-        return plan;
-    }
-    plan.moves = translated
-        .into_iter()
-        .map(|(view, rect)| macro_move(view, rect, None))
-        .collect();
-    plan
-}
-
-fn shift_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    direction: ShiftDirection,
-    distance_dbu: i64,
-    _per_item: bool,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    if views.is_empty() {
-        return plan;
-    }
-    let distance = distance_dbu.max(0);
-    let (dx, dy) = direction.delta(distance);
-    let Some(translated) = translate_views(views, dx, dy) else {
-        plan.skip_selection("shift exceeds the supported coordinate range");
-        return plan;
-    };
-    plan.moves = translated
-        .into_iter()
-        .map(|(view, rect)| macro_move(view, rect, None))
-        .collect();
-    plan
-}
-
-fn shift_to_boundary_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    bounds: MacroOpBounds,
-    edge: BoundaryEdge,
-    target: BoundaryTarget,
-    per_item: bool,
-) -> MacroOpPlan {
-    space_to_boundary_op(views, bounds, edge, target, 0, per_item)
-}
-
-fn space_to_boundary_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    bounds: MacroOpBounds,
-    edge: BoundaryEdge,
-    target: BoundaryTarget,
-    gap_dbu: i64,
-    per_item: bool,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    if views.is_empty() {
-        return plan;
-    }
-    let target_rect = match target {
-        BoundaryTarget::Core => bounds.core,
-        BoundaryTarget::Die => bounds.die,
-    };
-    let Some(target_rect) = target_rect else {
-        plan.skip_selection(format!("{} boundary is unavailable", target_label(target)));
-        return plan;
-    };
-    let gap = gap_dbu.max(0);
-    if per_item {
-        for view in views {
-            let (dx, dy) = boundary_delta(view.bbox, target_rect, edge, gap);
-            let Some(rect) = translate_rect(view.bbox, dx, dy) else {
-                plan.skipped.push((
-                    view.name.clone(),
-                    "boundary position exceeds the supported coordinate range".to_string(),
-                ));
-                continue;
-            };
-            plan.moves.push(macro_move(view, rect, None));
-        }
-        return plan;
-    }
-
-    let selection = selection_bounds(views).expect("non-empty");
-    if selection_is_too_large(selection, target_rect, edge, gap) {
-        plan.skip_selection("selection does not fit inside the requested boundary");
-        return plan;
-    }
-    let (dx, dy) = boundary_delta(selection, target_rect, edge, gap);
-    let Some(translated) = translate_views(views, dx, dy) else {
-        plan.skip_selection("boundary position exceeds the supported coordinate range");
-        return plan;
-    };
-    plan.moves = translated
-        .into_iter()
-        .map(|(view, rect)| macro_move(view, rect, None))
-        .collect();
-    plan
-}
-
-fn boundary_delta(rect: Rect32, target: Rect32, edge: BoundaryEdge, gap: i64) -> (i64, i64) {
-    match edge {
-        BoundaryEdge::Top => (
-            0,
-            i64::from(target.hy) - i64::from(gap) - i64::from(rect.hy),
-        ),
-        BoundaryEdge::Right => (
-            i64::from(target.hx) - i64::from(gap) - i64::from(rect.hx),
-            0,
-        ),
-        BoundaryEdge::Bottom => (0, i64::from(target.ly) + gap - i64::from(rect.ly)),
-        BoundaryEdge::Left => (i64::from(target.lx) + gap - i64::from(rect.lx), 0),
-    }
-}
-
-fn selection_is_too_large(rect: Rect32, target: Rect32, edge: BoundaryEdge, gap: i64) -> bool {
-    match edge {
-        BoundaryEdge::Top | BoundaryEdge::Bottom => {
-            i64::from(rect.hy - rect.ly) + gap * 2 > i64::from(target.hy - target.ly)
-        }
-        BoundaryEdge::Right | BoundaryEdge::Left => {
-            i64::from(rect.hx - rect.lx) + gap * 2 > i64::from(target.hx - target.lx)
-        }
-    }
-}
-
-fn align_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    core: Option<Rect32>,
-    axis: AlignAxis,
-    edge: AlignEdge,
-    reference: AlignReference,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    let placed = operable_views(views, core, &mut plan);
-    if placed.len() < 2 {
-        return plan;
-    }
-    let reference_rect = match reference {
-        AlignReference::FirstSelected => placed.first().expect("len checked").bbox,
-        AlignReference::SelectionBounds => selection_bounds_refs(&placed).expect("non-empty"),
-    };
-    for view in placed {
-        let rect = match edge {
-            AlignEdge::Min => axis.with_low(view.bbox, axis.low(reference_rect)),
-            AlignEdge::Max => axis.with_low(
-                view.bbox,
-                axis.high(reference_rect)
-                    .saturating_sub(axis.extent(view.bbox) as i32),
-            ),
-            AlignEdge::Center => axis.with_center2(view.bbox, axis.center2(reference_rect)),
-        };
-        if let Some(core) = core {
-            if !crate::macro_staging::rect_fits_inside(rect, core) {
-                plan.skipped.push((
-                    view.name.clone(),
-                    "aligned position leaves the core".to_string(),
-                ));
-                continue;
-            }
-        }
-        plan.moves.push(macro_move(view, rect, None));
-    }
-    plan
-}
-
-fn align_corner_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    core: Option<Rect32>,
-    corner: Corner,
-    gap_x_dbu: i64,
-    gap_y_dbu: i64,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    let placed = operable_views(views, core, &mut plan);
-    if placed.is_empty() {
-        return plan;
-    }
-    let Some(core) = core else {
-        plan.skip_selection("core boundary is unavailable");
-        return plan;
-    };
-    let selection = selection_bounds_refs(&placed).expect("non-empty");
-    let width = i64::from(selection.hx) - i64::from(selection.lx);
-    let height = i64::from(selection.hy) - i64::from(selection.ly);
-    let gap_x = gap_x_dbu.max(0);
-    let gap_y = gap_y_dbu.max(0);
-    if width + gap_x * 2 > i64::from(core.hx - core.lx)
-        || height + gap_y * 2 > i64::from(core.hy - core.ly)
-    {
-        plan.skip_selection("selection and corner spacing do not fit inside the core");
-        return plan;
-    }
-    let (dx, dy) = match corner {
-        Corner::TopLeft => (
-            i64::from(core.lx) + gap_x - i64::from(selection.lx),
-            i64::from(core.hy) - gap_y - i64::from(selection.hy),
-        ),
-        Corner::TopRight => (
-            i64::from(core.hx) - gap_x - i64::from(selection.hx),
-            i64::from(core.hy) - gap_y - i64::from(selection.hy),
-        ),
-        Corner::BottomLeft => (
-            i64::from(core.lx) + gap_x - i64::from(selection.lx),
-            i64::from(core.ly) + gap_y - i64::from(selection.ly),
-        ),
-        Corner::BottomRight => (
-            i64::from(core.hx) - gap_x - i64::from(selection.hx),
-            i64::from(core.ly) + gap_y - i64::from(selection.ly),
-        ),
-    };
-    let Some(translated) = translate_views(views, dx, dy) else {
-        plan.skip_selection("corner position exceeds the supported coordinate range");
-        return plan;
-    };
-    plan.moves = translated
-        .into_iter()
-        .map(|(view, rect)| macro_move(view, rect, None))
-        .collect();
-    plan
 }
 
 #[cfg(test)]
@@ -890,360 +524,12 @@ fn space_between_op(
     plan
 }
 
-fn space_from_center_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    bounds: MacroOpBounds,
-    axis: AlignAxis,
-    target: BoundaryTarget,
-    gap_dbu: i64,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    let target_rect = match target {
-        BoundaryTarget::Core => bounds.core,
-        BoundaryTarget::Die => bounds.die,
-    };
-    let Some(target_rect) = target_rect else {
-        plan.skip_selection(format!("{} boundary is unavailable", target_label(target)));
-        return plan;
-    };
-    let placed = operable_views(views, bounds.core, &mut plan);
-    if placed.len() != 2 || views.len() != 2 {
-        plan.skip_selection("space from center requires exactly two placed macros");
-        return plan;
-    }
-    let mut ordered = placed;
-    ordered.sort_by_key(|view| axis.center2(view.bbox));
-    let center2 = axis.center2(target_rect);
-    let gap2 = gap_dbu.max(0) * 2;
-    let low_extent = axis.extent(ordered[0].bbox);
-    let high_extent = axis.extent(ordered[1].bbox);
-    let low = axis.with_center2(ordered[0].bbox, center2 - gap2 - low_extent);
-    let high = axis.with_center2(ordered[1].bbox, center2 + gap2 + high_extent);
-    plan.moves.push(macro_move(ordered[0], low, None));
-    plan.moves.push(macro_move(ordered[1], high, None));
-    plan
-}
-
-fn distribute_op_new(
-    views: &[crate::macro_staging::MacroPlacementView],
-    core: Option<Rect32>,
-    axis: AlignAxis,
-    gap_dbu: Option<i64>,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    let placed = operable_views(views, core, &mut plan);
-    if placed.len() < 3 {
-        return plan;
-    }
-    let mut ordered = placed;
-    ordered.sort_by_key(|view| axis.low(view.bbox));
-    let span_start = axis.low(ordered[0].bbox);
-    let span_end = axis.high(ordered.last().expect("non-empty").bbox);
-    let extent_sum: i64 = ordered.iter().map(|view| axis.extent(view.bbox)).sum();
-    let gaps = ordered.len() as i64 - 1;
-    let free = i64::from(span_end) - i64::from(span_start) - extent_sum;
-    let gap = match gap_dbu {
-        Some(gap) => gap.max(0),
-        None if free < 0 => {
-            plan.skip_selection("macros overlap; distribution needs a positive span");
-            return plan;
-        }
-        None => free / gaps,
-    };
-    if gap_dbu.is_some() && i64::from(span_start) + extent_sum + gap * gaps > i64::from(span_end) {
-        // Fixed-gap spread may intentionally extend beyond the original span;
-        // only Core containment is a hard failure.
-    }
-    let mut cursor = i64::from(span_start);
-    for view in ordered {
-        let extent = axis.extent(view.bbox);
-        let rect = axis.with_low(view.bbox, clamp_i64_to_i32(cursor));
-        if let Some(core) = core {
-            if !crate::macro_staging::rect_fits_inside(rect, core) {
-                plan.skipped.push((
-                    view.name.clone(),
-                    "distributed position leaves the core".to_string(),
-                ));
-                cursor += extent + gap;
-                continue;
-            }
-        }
-        plan.moves.push(macro_move(view, rect, None));
-        cursor += extent + gap;
-    }
-    plan
-}
-
-fn transform_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    transform: MacroTransform,
-    keep_relative: bool,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    let group_center2 = selection_bounds(views).map(|bounds| {
-        (
-            i64::from(bounds.lx) + i64::from(bounds.hx),
-            i64::from(bounds.ly) + i64::from(bounds.hy),
-        )
-    });
-    for view in views {
-        let new_orient = transform.apply(view.orient);
-        if !view.symmetry.allows_orientation(new_orient) {
-            plan.skipped.push((
-                view.name.clone(),
-                format!("master symmetry forbids {}", transform.label()),
-            ));
-            continue;
-        }
-        let (master_w, master_h) = master_dimensions(view);
-        let (new_w, new_h) = new_orient.bbox_size(master_w, master_h);
-        let rect = if keep_relative && views.len() > 1 {
-            let group_center2 = group_center2.expect("non-empty");
-            let center2 = (
-                i64::from(view.bbox.lx) + i64::from(view.bbox.hx),
-                i64::from(view.bbox.ly) + i64::from(view.bbox.hy),
-            );
-            let transformed = transform.transform_center2(center2, group_center2);
-            rect_from_center2(transformed.0, transformed.1, new_w, new_h)
-        } else {
-            center_anchored_rect(view.bbox, new_w, new_h)
-        };
-        let mut moved = macro_move(view, rect, None);
-        moved.orient = new_orient;
-        plan.moves.push(moved);
-    }
-    plan
-}
-
-fn swap_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    core: Option<Rect32>,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    let placed = operable_views(views, core, &mut plan);
-    if placed.len() != 2 || views.len() != 2 {
-        plan.skip_selection("swap requires exactly two placed macros");
-        return plan;
-    }
-    let first = placed[0];
-    let second = placed[1];
-    let first_center = bbox_center2(first.bbox);
-    let second_center = bbox_center2(second.bbox);
-    let (first_w, first_h) = master_dimensions(first);
-    let (second_w, second_h) = master_dimensions(second);
-    let first_rect = rect_from_center2(second_center.0, second_center.1, first_w, first_h);
-    let second_rect = rect_from_center2(first_center.0, first_center.1, second_w, second_h);
-    plan.moves.push(macro_move(first, first_rect, None));
-    plan.moves.push(macro_move(second, second_rect, None));
-    plan
-}
-
-fn pack_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    core: Option<Rect32>,
-    direction: PackDirection,
-    gap_dbu: i64,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    let placed = operable_views(views, core, &mut plan);
-    if placed.len() < 2 {
-        return plan;
-    }
-    let axis = direction.axis();
-    let envelope = selection_bounds_refs(&placed).expect("non-empty");
-    let gap = gap_dbu.max(0);
-    let mut ordered = placed;
-    ordered.sort_by_key(|view| {
-        if direction.toward_high() {
-            -i64::from(axis.high(view.bbox))
-        } else {
-            i64::from(axis.low(view.bbox))
-        }
-    });
-    let mut cursor = if direction.toward_high() {
-        i64::from(axis.high(envelope))
-    } else {
-        i64::from(axis.low(envelope))
-    };
-    for view in ordered {
-        let extent = axis.extent(view.bbox);
-        let rect = if direction.toward_high() {
-            let high = cursor;
-            let low = high - extent;
-            cursor = low - gap;
-            axis.with_low(view.bbox, clamp_i64_to_i32(low))
-        } else {
-            let low = cursor;
-            cursor = low + extent + gap;
-            axis.with_low(view.bbox, clamp_i64_to_i32(low))
-        };
-        plan.moves.push(macro_move(view, rect, None));
-    }
-    plan
-}
-
-fn refine_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    core: Option<Rect32>,
-    gap_dbu: i64,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    let Some(core) = core else {
-        plan.skip_selection("core boundary is unavailable");
-        return plan;
-    };
-    let placed = operable_views(views, Some(core), &mut plan);
-    if placed.len() < 2 {
-        return plan;
-    }
-    let gap = gap_dbu.max(0);
-    let mut ordered = placed;
-    ordered.sort_by_key(|view| (view.bbox.ly, view.bbox.lx));
-    let mut resolved: Vec<Rect32> = Vec::new();
-    for view in ordered {
-        let mut base = if crate::macro_staging::rect_fits_inside(view.bbox, core) {
-            view.bbox
-        } else {
-            crate::macro_staging::clamp_rect_into(view.bbox, core)
-        };
-        if resolved
-            .iter()
-            .any(|other| rects_conflict(base, *other, gap))
-        {
-            let mut candidates = Vec::new();
-            for other in &resolved {
-                candidates.extend(candidate_positions(base, *other, gap));
-            }
-            candidates.push(base);
-            let original_center = bbox_center2(view.bbox);
-            let best = candidates
-                .into_iter()
-                .filter(|candidate| crate::macro_staging::rect_fits_inside(*candidate, core))
-                .filter(|candidate| {
-                    !resolved
-                        .iter()
-                        .any(|other| rects_conflict(*candidate, *other, gap))
-                })
-                .min_by_key(|candidate| center_distance_squared(*candidate, original_center));
-            let Some(best) = best else {
-                plan.skipped.push((
-                    view.name.clone(),
-                    "no legal position found during refinement".to_string(),
-                ));
-                continue;
-            };
-            base = best;
-        }
-        resolved.push(base);
-        plan.moves.push(macro_move(view, base, None));
-    }
-    plan
-}
-
-fn candidate_positions(rect: Rect32, obstacle: Rect32, gap: i64) -> [Rect32; 4] {
-    let width = i32::from(rect.hx.saturating_sub(rect.lx));
-    let height = i32::from(rect.hy.saturating_sub(rect.ly));
-    [
-        Rect32 {
-            lx: clamp_i64_to_i32(i64::from(obstacle.hx) + gap),
-            ly: rect.ly,
-            hx: clamp_i64_to_i32(i64::from(obstacle.hx) + gap + i64::from(width)),
-            hy: rect.hy,
-        },
-        Rect32 {
-            lx: clamp_i64_to_i32(i64::from(obstacle.lx) - gap - i64::from(width)),
-            ly: rect.ly,
-            hx: clamp_i64_to_i32(i64::from(obstacle.lx) - gap),
-            hy: rect.hy,
-        },
-        Rect32 {
-            lx: rect.lx,
-            ly: clamp_i64_to_i32(i64::from(obstacle.hy) + gap),
-            hx: rect.hx,
-            hy: clamp_i64_to_i32(i64::from(obstacle.hy) + gap + i64::from(height)),
-        },
-        Rect32 {
-            lx: rect.lx,
-            ly: clamp_i64_to_i32(i64::from(obstacle.ly) - gap - i64::from(height)),
-            hx: rect.hx,
-            hy: clamp_i64_to_i32(i64::from(obstacle.ly) - gap),
-        },
-    ]
-}
-
+#[cfg(test)]
 fn rects_conflict(first: Rect32, second: Rect32, gap: i64) -> bool {
     first.lx < second.hx.saturating_add(clamp_i64_to_i32(gap))
         && second.lx < first.hx.saturating_add(clamp_i64_to_i32(gap))
         && first.ly < second.hy.saturating_add(clamp_i64_to_i32(gap))
         && second.ly < first.hy.saturating_add(clamp_i64_to_i32(gap))
-}
-
-fn array_op(
-    views: &[crate::macro_staging::MacroPlacementView],
-    core: Option<Rect32>,
-    rows: usize,
-    columns: usize,
-    gap_x_dbu: i64,
-    gap_y_dbu: i64,
-) -> MacroOpPlan {
-    let mut plan = MacroOpPlan::empty();
-    if rows == 0 || columns == 0 {
-        plan.skip_selection("array rows and columns must be greater than zero");
-        return plan;
-    }
-    let capacity = rows.saturating_mul(columns);
-    let placed = operable_views(views, core, &mut plan);
-    if placed.len() < capacity {
-        plan.skip_selection(format!(
-            "array requires {capacity} selected macros; found {}",
-            placed.len()
-        ));
-        return plan;
-    }
-    if placed.len() > capacity {
-        for view in &placed[capacity..] {
-            plan.skipped.push((
-                view.name.clone(),
-                "not used because the array is already full".to_string(),
-            ));
-        }
-    }
-    let use_views = &placed[..capacity];
-    let envelope = selection_bounds_refs(use_views).expect("capacity checked");
-    let mut column_widths = vec![0i64; columns];
-    let mut row_heights = vec![0i64; rows];
-    for (index, view) in use_views.iter().enumerate() {
-        let row = index / columns;
-        let column = index % columns;
-        column_widths[column] = column_widths[column].max(AlignAxis::X.extent(view.bbox));
-        row_heights[row] = row_heights[row].max(AlignAxis::Y.extent(view.bbox));
-    }
-    let gap_x = gap_x_dbu.max(0);
-    let gap_y = gap_y_dbu.max(0);
-    let mut column_x = Vec::with_capacity(columns);
-    let mut x = i64::from(envelope.lx);
-    for width in &column_widths {
-        column_x.push(x);
-        x += width + gap_x;
-    }
-    let mut row_y = Vec::with_capacity(rows);
-    let mut y = i64::from(envelope.ly);
-    for height in &row_heights {
-        row_y.push(y);
-        y += height + gap_y;
-    }
-    for (index, view) in use_views.iter().enumerate() {
-        let row = index / columns;
-        let column = index % columns;
-        let rect = Rect32 {
-            lx: clamp_i64_to_i32(column_x[column]),
-            ly: clamp_i64_to_i32(row_y[row]),
-            hx: clamp_i64_to_i32(column_x[column] + AlignAxis::X.extent(view.bbox)),
-            hy: clamp_i64_to_i32(row_y[row] + AlignAxis::Y.extent(view.bbox)),
-        };
-        plan.moves.push(macro_move(view, rect, None));
-    }
-    plan
 }
 
 fn set_status_op(
@@ -1258,6 +544,7 @@ fn set_status_op(
     plan
 }
 
+#[cfg(test)]
 fn operable_views<'a>(
     views: &'a [crate::macro_staging::MacroPlacementView],
     core: Option<Rect32>,
@@ -1277,97 +564,6 @@ fn operable_views<'a>(
         }
     }
     operable
-}
-
-fn selection_bounds(views: &[crate::macro_staging::MacroPlacementView]) -> Option<Rect32> {
-    views
-        .iter()
-        .map(|view| view.bbox)
-        .reduce(|mut bounds, rect| {
-            bounds.include(rect);
-            bounds
-        })
-}
-
-fn selection_bounds_refs(views: &[&crate::macro_staging::MacroPlacementView]) -> Option<Rect32> {
-    views
-        .iter()
-        .map(|view| view.bbox)
-        .reduce(|mut bounds, rect| {
-            bounds.include(rect);
-            bounds
-        })
-}
-
-fn center_delta(target_low: i32, target_high: i32, source_low: i32, source_high: i32) -> i64 {
-    let target_sum = i64::from(target_low) + i64::from(target_high);
-    let source_sum = i64::from(source_low) + i64::from(source_high);
-    (target_sum - source_sum) / 2
-}
-
-fn translate_views(
-    views: &[crate::macro_staging::MacroPlacementView],
-    dx: i64,
-    dy: i64,
-) -> Option<Vec<(&crate::macro_staging::MacroPlacementView, Rect32)>> {
-    views
-        .iter()
-        .map(|view| translate_rect(view.bbox, dx, dy).map(|rect| (view, rect)))
-        .collect()
-}
-
-fn translate_rect(rect: Rect32, dx: i64, dy: i64) -> Option<Rect32> {
-    let coordinate = |value: i32, delta: i64| i32::try_from(i64::from(value) + delta).ok();
-    Some(Rect32 {
-        lx: coordinate(rect.lx, dx)?,
-        ly: coordinate(rect.ly, dy)?,
-        hx: coordinate(rect.hx, dx)?,
-        hy: coordinate(rect.hy, dy)?,
-    })
-}
-
-fn master_dimensions(view: &crate::macro_staging::MacroPlacementView) -> (i64, i64) {
-    let width = i64::from(view.bbox.hx) - i64::from(view.bbox.lx);
-    let height = i64::from(view.bbox.hy) - i64::from(view.bbox.ly);
-    if view.orient.swaps_bbox() {
-        (height, width)
-    } else {
-        (width, height)
-    }
-}
-
-fn center_anchored_rect(bbox: Rect32, width: i64, height: i64) -> Rect32 {
-    rect_from_center2(
-        i64::from(bbox.lx) + i64::from(bbox.hx),
-        i64::from(bbox.ly) + i64::from(bbox.hy),
-        width,
-        height,
-    )
-}
-
-fn rect_from_center2(center2_x: i64, center2_y: i64, width: i64, height: i64) -> Rect32 {
-    let lx = (center2_x - width).div_euclid(2);
-    let ly = (center2_y - height).div_euclid(2);
-    Rect32 {
-        lx: clamp_i64_to_i32(lx),
-        ly: clamp_i64_to_i32(ly),
-        hx: clamp_i64_to_i32(lx + width),
-        hy: clamp_i64_to_i32(ly + height),
-    }
-}
-
-fn bbox_center2(rect: Rect32) -> (i64, i64) {
-    (
-        i64::from(rect.lx) + i64::from(rect.hx),
-        i64::from(rect.ly) + i64::from(rect.hy),
-    )
-}
-
-fn center_distance_squared(rect: Rect32, original_center2: (i64, i64)) -> i128 {
-    let center = bbox_center2(rect);
-    let dx = i128::from(center.0 - original_center2.0);
-    let dy = i128::from(center.1 - original_center2.1);
-    dx * dx + dy * dy
 }
 
 fn clamp_i64_to_i32(value: i64) -> i32 {
@@ -1778,6 +974,75 @@ mod tests {
         );
         assert_eq!(plan.moves[0].rect, rect(110, 110, 130, 120));
         assert_eq!(plan.moves[1].rect, rect(-10, -10, 30, 20));
+    }
+
+    #[test]
+    fn native_macro_transforms_match_all_def_orientations_and_symmetries() {
+        for orient in MacroOrientation::ALL {
+            for (transform, expected) in [
+                (MacroTransform::RotateCounterClockwise, orient.rotated_90()),
+                (
+                    MacroTransform::RotateClockwise,
+                    orient.rotated_90().rotated_90().rotated_90(),
+                ),
+                (MacroTransform::Rotate180, orient.rotated_90().rotated_90()),
+                (MacroTransform::FlipHorizontal, orient.mirrored_y()),
+                (MacroTransform::FlipVertical, orient.mirrored_x()),
+            ] {
+                for flags in 0..8 {
+                    let mut selected = view("macro", rect(-8, -4, 9, 5), orient);
+                    selected.symmetry = MasterSymmetry {
+                        x: flags & 1 != 0,
+                        y: flags & 2 != 0,
+                        r90: flags & 4 != 0,
+                    };
+                    let allowed = selected.symmetry.allows_orientation(expected);
+                    let plan = plan_macro_op(
+                        &MacroOp::Transform {
+                            transform,
+                            keep_relative: false,
+                        },
+                        &[selected],
+                        MacroOpBounds::default(),
+                    );
+                    if allowed {
+                        assert!(plan.skipped.is_empty());
+                        assert_eq!(plan.moves[0].orient, expected);
+                        let (width, height) = expected.bbox_size(
+                            if orient.swaps_bbox() { 9 } else { 17 },
+                            if orient.swaps_bbox() { 17 } else { 9 },
+                        );
+                        let result = plan.moves[0].rect;
+                        assert_eq!(i64::from(result.hx - result.lx), width);
+                        assert_eq!(i64::from(result.hy - result.ly), height);
+                    } else {
+                        assert!(plan.moves.is_empty());
+                        assert_eq!(
+                            plan.skipped,
+                            [(
+                                "macro".into(),
+                                format!("master symmetry forbids {}", transform.label())
+                            )]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn swap_preserves_placed_dimensions_of_rotated_macros() {
+        let plan = plan_macro_op(
+            &MacroOp::Swap,
+            &[
+                view("a", rect(0, 0, 10, 20), MacroOrientation::R90),
+                view("b", rect(100, 100, 140, 130), MacroOrientation::R0),
+            ],
+            MacroOpBounds::default(),
+        );
+        assert_eq!(plan.moves[0].orient, MacroOrientation::R90);
+        assert_eq!(plan.moves[0].rect, rect(115, 105, 125, 125));
+        assert_eq!(plan.moves[1].rect, rect(-15, -5, 25, 25));
     }
 
     #[test]

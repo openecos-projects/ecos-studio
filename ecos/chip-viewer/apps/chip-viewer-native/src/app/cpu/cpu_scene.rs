@@ -158,6 +158,7 @@ pub(super) struct CpuSceneCache {
     progress: Arc<progress::ProgressMailbox>,
     history: history::CpuSceneHistory,
     inbox: Arc<WorkerInbox>,
+    worker_sender: Option<mpsc::Sender<(u64, Arc<CpuScene>)>>,
     responses: Receiver<(u64, Arc<CpuScene>)>,
     key: Option<SceneKey>,
     ready: Option<Arc<CpuScene>>,
@@ -186,12 +187,12 @@ impl Default for CpuSceneCache {
         });
         let progress = Arc::new(progress::ProgressMailbox::default());
         let (outgoing, responses) = mpsc::channel();
-        worker::spawn(Arc::clone(&inbox), Arc::clone(&progress), outgoing);
         Self {
             raster: Arc::default(),
             progress,
             history: history::CpuSceneHistory::default(),
             inbox,
+            worker_sender: Some(outgoing),
             responses,
             key: None,
             ready: None,
@@ -378,6 +379,9 @@ impl CpuSceneCache {
                 .then_some(request);
         }
         if self.pending.is_some() {
+            if let Some(sender) = self.worker_sender.take() {
+                worker::spawn(Arc::clone(&self.inbox), Arc::clone(&self.progress), sender);
+            }
             let generation = self.inbox.generation.load(Ordering::Relaxed);
             #[cfg(target_os = "linux")]
             if let Some(request) = self.pending.as_mut() {
@@ -756,7 +760,10 @@ impl LoadedViewer {
                 grid_bounds: self.grid_bounds.unwrap_or(world),
                 cache_overlays,
             },
-            db: Arc::clone(&self.db),
+            db: self
+                .comparison_db()
+                .expect("legacy CPU scene requires a snapshot")
+                .clone(),
             layer_ids,
             layers: self.visibility_rules_cache.layer_index.clone(),
             zoom_rules: self.visibility_rules_cache.zoom_rules.clone(),

@@ -11,21 +11,27 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
-use chip_model::{OwnerRef, OwnerType, Point32, Rect32, ShapeRecord};
+#[cfg(any(test, feature = "legacy-comparison"))]
+use chip_model::{OwnerRef, OwnerType, ShapeRecord};
+use chip_model::{Point32, Rect32};
+use chip_view_backend::macro_plan::{
+    macro_saved_rect, macro_staging_slots, stdcell_staging_rect, MacroStageSize,
+};
+use chip_view_backend::{
+    BackendSession, PlacementInstance, QueryRect, SavedMacroOrigin, StagedMacroSlot,
+};
+#[cfg(any(test, feature = "legacy-comparison"))]
 use chip_view_db::ChipViewDb;
 use serde::Deserialize;
 
+use crate::macro_ops::native_macro_plan::coordinates;
 use crate::macro_ops::{MacroOpQueue, PlacementStatus, PlannedMacroMove};
 use crate::macro_orient::{MacroOrientation, MasterSymmetry};
 
 /// Layout geometry lives on layer 0; see `LAYOUT_GEOMETRY_LAYER` in app.rs.
 const LAYOUT_GEOMETRY_LAYER: u16 = 0;
-
-/// Gap between staged macro slots, as a fraction of the largest macro.
-const STAGING_SLOT_GAP_FRACTION: i64 = 10;
-/// Maximum fraction of the die width/height the stdcell blob may occupy.
-const STDCELL_BLOB_MAX_FRACTION: i64 = 5;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +41,11 @@ struct MacroStagingManifestFile {
     #[serde(default)]
     die_area: Option<Rect32>,
     #[serde(default)]
+    dbu_per_micron: Option<u32>,
+    #[serde(default)]
     macros: Vec<MacroStagingEntryFile>,
+    #[serde(default)]
+    saved_macros_microns: Vec<SavedMacroMicronEntry>,
     #[serde(default)]
     stdcell_staging: Option<StdcellStagingFile>,
 }
@@ -65,6 +75,14 @@ struct MacroStagingEntryFile {
     placed: bool,
     #[serde(default)]
     saved_placement: Option<SavedMacroPlacementFile>,
+}
+
+#[derive(Deserialize)]
+struct SavedMacroMicronEntry {
+    instance: String,
+    orientation: String,
+    x: f64,
+    y: f64,
 }
 
 #[derive(Deserialize)]
@@ -208,6 +226,85 @@ pub(crate) struct MacroStagingState {
     pub stdcell_blob: Option<StdcellBlob>,
 }
 
+pub(crate) fn native_slot(name: &str, orient: MacroOrientation, rect: Rect32) -> StagedMacroSlot {
+    StagedMacroSlot {
+        name: name.into(),
+        orientation: orient.as_str().into(),
+        bounds: QueryRect {
+            ll_x: rect.lx,
+            ll_y: rect.ly,
+            ur_x: rect.hx,
+            ur_y: rect.hy,
+        },
+    }
+}
+
+pub(crate) struct NativeMacroPlacement {
+    session: Arc<BackendSession>,
+}
+
+impl NativeMacroPlacement {
+    pub(crate) fn new(session: Arc<BackendSession>) -> Self {
+        Self { session }
+    }
+
+    pub(crate) fn instance(&self, name: &str) -> Option<PlacementInstance> {
+        self.session
+            .placement_instance(name)
+            .map_err(|err| log::warn!("instance placement: {err}"))
+            .ok()
+            .flatten()
+    }
+
+    pub(crate) fn pick_macro(
+        &self,
+        point: Point32,
+        tolerance_dbu: i32,
+    ) -> Result<Option<(MacroTarget, Option<u64>)>, String> {
+        self.session
+            .pick_macro(point.x, point.y, tolerance_dbu)
+            .map(|hit| {
+                hit.map(|hit| {
+                    if hit.staged {
+                        (MacroTarget::Staged(hit.name), None)
+                    } else {
+                        (MacroTarget::Placed(hit.name), Some(hit.id))
+                    }
+                })
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn placed_instances(
+        &self,
+        bounds: Rect32,
+    ) -> Result<Vec<PlacementInstance>, String> {
+        self.session
+            .placement_instances_in(&QueryRect {
+                ll_x: bounds.lx,
+                ll_y: bounds.ly,
+                ur_x: bounds.hx,
+                ur_y: bounds.hy,
+            })
+            .map_err(|err| err.to_string())
+    }
+}
+
+pub(crate) fn placement_rect(bounds: &QueryRect) -> Rect32 {
+    Rect32 {
+        lx: bounds.ll_x,
+        ly: bounds.ll_y,
+        hx: bounds.ur_x,
+        hy: bounds.ur_y,
+    }
+}
+
+fn read_staging_manifest(path: &Path) -> Option<MacroStagingManifestFile> {
+    let content = std::fs::read_to_string(path).ok()?;
+    let manifest: MacroStagingManifestFile = serde_json::from_str(&content).ok()?;
+    (manifest.schema == 1).then_some(manifest)
+}
+
 /// Visual placeholder covering the unplaced standard-cell population.
 pub(crate) struct StdcellBlob {
     pub count: u64,
@@ -219,21 +316,27 @@ impl MacroStagingState {
     /// Loads the staging manifest published by the Electron bridge and
     /// reconciles it against the snapshot. Returns `None` when the file is
     /// unreadable or malformed; the viewer then stays in move-only mode.
+    #[cfg(any(test, feature = "legacy-comparison"))]
     pub(crate) fn load(path: &Path, db: &ChipViewDb) -> Option<Self> {
-        let content = std::fs::read_to_string(path).ok()?;
-        let manifest: MacroStagingManifestFile = serde_json::from_str(&content).ok()?;
-        if manifest.schema != 1 {
-            return None;
-        }
+        let manifest = read_staging_manifest(path)?;
+        let mut state = Self::from_manifest(manifest, die_rect(db), resolve_core_rect(db))?;
+        state.reconcile(db);
+        Some(state)
+    }
 
-        let die_rect = die_rect(db).or(manifest.die_area);
+    fn from_manifest(
+        manifest: MacroStagingManifestFile,
+        die: Option<Rect32>,
+        core: Option<Rect32>,
+    ) -> Option<Self> {
+        let die_rect = die.or(manifest.die_area);
         let mut state = MacroStagingState {
             staged: Vec::new(),
             selection: MacroSelection::default(),
             orient_by_name: BTreeMap::new(),
             status_by_name: BTreeMap::new(),
             die_rect,
-            core_rect: resolve_core_rect(db).or(die_rect),
+            core_rect: core.or(die_rect),
             queue: MacroOpQueue::default(),
             message: None,
             stdcell_blob: None,
@@ -294,7 +397,198 @@ impl MacroStagingState {
                     .insert(staged.name.clone(), PlacementStatus::Placed);
             }
         }
-        state.reconcile(db);
+        Some(state)
+    }
+
+    pub(crate) fn load_native(path: Option<&Path>, source: &NativeMacroPlacement) -> Option<Self> {
+        let mut message = None;
+        let mut manifest = path
+            .and_then(
+                |path| match chip_view_backend::read_macro_staging_manifest(path) {
+                    Ok(manifest) => Some(MacroStagingManifestFile {
+                        schema: manifest.schema,
+                        die_area: manifest
+                            .has_die_area
+                            .then(|| placement_rect(&manifest.die_area)),
+                        dbu_per_micron: manifest
+                            .has_dbu_per_micron
+                            .then_some(manifest.dbu_per_micron),
+                        macros: manifest
+                            .macros
+                            .into_iter()
+                            .map(|entry| MacroStagingEntryFile {
+                                name: entry.name,
+                                master: entry.master,
+                                width_dbu: entry.width_dbu,
+                                height_dbu: entry.height_dbu,
+                                orient: entry.has_orient.then_some(entry.orient),
+                                placed: entry.placed,
+                                saved_placement: entry.has_saved_placement.then_some(
+                                    SavedMacroPlacementFile {
+                                        x_dbu: entry.saved_x_dbu,
+                                        y_dbu: entry.saved_y_dbu,
+                                    },
+                                ),
+                            })
+                            .collect(),
+                        saved_macros_microns: manifest
+                            .saved_macros_microns
+                            .into_iter()
+                            .map(|entry| SavedMacroMicronEntry {
+                                instance: entry.instance,
+                                orientation: entry.orientation,
+                                x: entry.x,
+                                y: entry.y,
+                            })
+                            .collect(),
+                        stdcell_staging: manifest.has_stdcell_staging.then_some(
+                            StdcellStagingFile {
+                                count: manifest.stdcell_count,
+                                area_dbu: manifest.stdcell_area_dbu,
+                            },
+                        ),
+                    }),
+                    Err(error) => {
+                        message = Some(format!(
+                            "Cannot read macro staging manifest {}: {error}",
+                            path.display()
+                        ));
+                        None
+                    }
+                },
+            )
+            .unwrap_or(MacroStagingManifestFile {
+                schema: 1,
+                die_area: None,
+                dbu_per_micron: None,
+                macros: Vec::new(),
+                saved_macros_microns: Vec::new(),
+                stdcell_staging: None,
+            });
+        let workspace_macros: BTreeSet<_> = manifest
+            .saved_macros_microns
+            .iter()
+            .map(|entry| entry.instance.as_str())
+            .collect();
+        let mut saved: Vec<_> = manifest
+            .macros
+            .iter_mut()
+            .filter_map(|entry| {
+                let origin = entry.saved_placement.take()?;
+                if workspace_macros.contains(entry.name.as_str()) {
+                    return None;
+                }
+                Some(SavedMacroOrigin {
+                    name: entry.name.clone(),
+                    orientation: entry.orient.clone().unwrap_or_else(|| "R0".into()),
+                    x: f64::from(origin.x_dbu),
+                    y: f64::from(origin.y_dbu),
+                    in_microns: false,
+                })
+            })
+            .collect();
+        saved.extend(
+            manifest
+                .saved_macros_microns
+                .drain(..)
+                .map(|entry| SavedMacroOrigin {
+                    name: entry.instance,
+                    orientation: entry.orientation,
+                    x: entry.x,
+                    y: entry.y,
+                    in_microns: true,
+                }),
+        );
+        if !saved.is_empty() {
+            if let Err(error) = source
+                .session
+                .initialize_saved_macro_origins(&saved, manifest.dbu_per_micron.unwrap_or(0))
+            {
+                message = Some(format!("Saved macro placements rejected: {error}"));
+            }
+        }
+        let area = source.session.placement_area().ok()?;
+        let instances = source.session.placement_macros().ok()?;
+        let by_name: BTreeMap<_, _> = instances
+            .iter()
+            .map(|item| (item.name.as_str(), item))
+            .collect();
+        // The sidecar supplies display order and saved origins. Every macro's
+        // identity, canonical dimensions and placed status come from ECCDB.
+        let mut seen = BTreeSet::new();
+        manifest.macros.retain_mut(|entry| {
+            if !seen.insert(entry.name.clone()) {
+                return false;
+            }
+            let Some(instance) = by_name.get(entry.name.as_str()) else {
+                return false;
+            };
+            entry.master.clone_from(&instance.master);
+            entry.width_dbu = i64::from(instance.width);
+            entry.height_dbu = i64::from(instance.height);
+            entry.placed = instance.status != 0;
+            if entry.placed || entry.orient.is_none() {
+                entry.orient = Some(instance.orientation.clone());
+            }
+            true
+        });
+        let names: BTreeSet<_> = manifest
+            .macros
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+        manifest.macros.extend(
+            instances
+                .iter()
+                .filter(|entry| !names.contains(&entry.name))
+                .map(|entry| MacroStagingEntryFile {
+                    name: entry.name.clone(),
+                    master: entry.master.clone(),
+                    width_dbu: i64::from(entry.width),
+                    height_dbu: i64::from(entry.height),
+                    orient: Some(entry.orientation.clone()),
+                    placed: entry.status != 0,
+                    saved_placement: None,
+                }),
+        );
+        if manifest.stdcell_staging.is_none() {
+            let summary = source.session.unplaced_stdcell_staging();
+            manifest.stdcell_staging = Some(StdcellStagingFile {
+                count: summary.count,
+                area_dbu: summary.area_dbu,
+            });
+        }
+        let mut state = Self::from_manifest(
+            manifest,
+            area.has_die.then(|| placement_rect(&area.die)),
+            area.has_core.then(|| placement_rect(&area.core)),
+        )?;
+        state.message = message;
+        for entry in instances {
+            if entry.status == 0 {
+                continue;
+            }
+            state.set_status(
+                &entry.name,
+                if entry.status == 1 {
+                    PlacementStatus::Placed
+                } else {
+                    PlacementStatus::Fixed
+                },
+            );
+            if let Some(orientation) = MacroOrientation::from_str(&entry.orientation) {
+                state.orient_by_name.insert(entry.name, orientation);
+            }
+        }
+        state.reconcile_native(source);
+        let slots: Vec<_> = state
+            .staged
+            .iter()
+            .map(|entry| native_slot(&entry.name, entry.orient, entry.rect))
+            .collect();
+        if let Err(error) = source.session.initialize_macro_staging(&slots) {
+            state.message = Some(format!("Cannot initialize macro staging: {error}"));
+        }
         Some(state)
     }
 
@@ -303,29 +597,18 @@ impl MacroStagingState {
     /// sits at the die lower-left corner x and every bottom aligns with the
     /// die bottom y.
     pub(crate) fn layout_staged(&mut self, die: Rect32) {
-        if self.staged.is_empty() {
-            return;
-        }
-        let gap = self
+        let sizes: Vec<_> = self
             .staged
             .iter()
-            .map(|macro_entry| macro_entry.height.max(macro_entry.width))
-            .max()
-            .unwrap_or(1)
-            / STAGING_SLOT_GAP_FRACTION;
-        let mut slot_right = die.lx;
-        for macro_entry in &mut self.staged {
-            let (width, height) = macro_entry
-                .orient
-                .bbox_size(macro_entry.width, macro_entry.height);
-            let left = slot_right.saturating_sub(width as i32);
-            macro_entry.rect = Rect32 {
-                lx: left,
-                ly: die.ly,
-                hx: slot_right,
-                hy: die.ly.saturating_add(height as i32),
-            };
-            slot_right = left.saturating_sub(gap as i32);
+            .map(|entry| MacroStageSize {
+                width: entry.width,
+                height: entry.height,
+                quarter_turned: entry.orient.swaps_bbox(),
+            })
+            .collect();
+        let slots = macro_staging_slots(&coordinates(die), &sizes);
+        for (entry, slot) in self.staged.iter_mut().zip(slots) {
+            entry.rect = staged_rect(slot.rect);
         }
     }
 
@@ -338,21 +621,10 @@ impl MacroStagingState {
         if count == 0 {
             return;
         }
-        let die_width = (die.hx as i64 - die.lx as i64).max(1);
-        let die_height = (die.hy as i64 - die.ly as i64).max(1);
-        let max_side = (die_width.min(die_height) / STDCELL_BLOB_MAX_FRACTION).max(1);
-        let area_side = (area_dbu.max(1) as f64).sqrt().ceil() as i64;
-        let side = area_side.clamp(1, max_side);
-        let lx = die.hx as i64;
-        let ly = die.ly as i64;
+        let preview = stdcell_staging_rect(&coordinates(die), area_dbu);
         self.stdcell_blob = Some(StdcellBlob {
             count,
-            rect: Rect32 {
-                lx: lx as i32,
-                ly: ly as i32,
-                hx: (lx + side) as i32,
-                hy: (ly + side) as i32,
-            },
+            rect: staged_rect(preview.rect),
         });
     }
 
@@ -410,6 +682,7 @@ impl MacroStagingState {
 
     /// True when the instance name belongs to a block macro: staged here,
     /// placed with a tracked orientation, or backed by a block master.
+    #[cfg(any(test, feature = "legacy-comparison"))]
     pub(crate) fn is_macro_instance(&self, db: &ChipViewDb, name: &str) -> bool {
         if self
             .staged
@@ -464,18 +737,78 @@ impl MacroStagingState {
 
     /// Drops staged macros that now have a placed shape and prunes selection
     /// entries whose shapes disappeared. Called after every snapshot reload.
+    #[cfg(any(test, feature = "legacy-comparison"))]
     pub(crate) fn reconcile(&mut self, db: &ChipViewDb) {
+        self.reconcile_selection(|name| instance_shape(db, name).is_some());
+        self.die_rect = die_rect(db).or(self.die_rect);
+        self.core_rect = resolve_core_rect(db).or(self.die_rect);
+    }
+
+    pub(crate) fn reconcile_native(&mut self, source: &NativeMacroPlacement) {
+        self.reconcile_selection(|name| source.instance(name).is_some_and(|item| item.status != 0));
+        if let Ok(area) = source.session.placement_area() {
+            self.die_rect = area
+                .has_die
+                .then(|| placement_rect(&area.die))
+                .or(self.die_rect);
+            self.core_rect = area
+                .has_core
+                .then(|| placement_rect(&area.core))
+                .or(self.die_rect);
+        }
+    }
+
+    pub(crate) fn refresh_native_placements(&mut self, source: &NativeMacroPlacement) {
+        let Ok(instances) = source.session.placement_macros() else {
+            return;
+        };
+        let instances: BTreeMap<_, _> = instances
+            .iter()
+            .map(|item| (item.name.as_str(), item))
+            .collect();
+        for entry in instances.values() {
+            if let Some(orient) = MacroOrientation::from_str(&entry.orientation) {
+                self.orient_by_name.insert(entry.name.clone(), orient);
+            }
+            self.set_status(
+                &entry.name,
+                match entry.status {
+                    0 => PlacementStatus::Unplaced,
+                    1 => PlacementStatus::Placed,
+                    _ => PlacementStatus::Fixed,
+                },
+            );
+        }
+        self.staged = source
+            .session
+            .staged_macro_slots()
+            .into_iter()
+            .filter_map(|slot| {
+                let item = instances.get(slot.name.as_str())?;
+                Some(StagedMacro {
+                    name: slot.name,
+                    master: item.master.clone(),
+                    width: i64::from(item.width),
+                    height: i64::from(item.height),
+                    orient: MacroOrientation::from_str(&slot.orientation)?,
+                    rect: placement_rect(&slot.bounds),
+                })
+            })
+            .collect();
+        self.reconcile_native(source);
+    }
+
+    fn reconcile_selection(&mut self, mut placed: impl FnMut(&str) -> bool) {
         let selected_names: Vec<String> = self
             .selection
             .iter()
             .map(|target| target.name().to_owned())
             .collect();
-        self.staged
-            .retain(|macro_entry| instance_shape(db, &macro_entry.name).is_none());
+        self.staged.retain(|macro_entry| !placed(&macro_entry.name));
         let reconciled = selected_names
             .into_iter()
             .filter_map(|name| {
-                if instance_shape(db, &name).is_some() {
+                if placed(&name) {
                     Some(MacroTarget::Placed(name))
                 } else if self
                     .staged
@@ -489,12 +822,59 @@ impl MacroStagingState {
             })
             .collect::<Vec<_>>();
         self.selection.replace(reconciled);
-        self.die_rect = die_rect(db).or(self.die_rect);
-        self.core_rect = resolve_core_rect(db).or(self.die_rect);
     }
 
     /// Gathers the current placement views for every selected macro.
+    #[cfg(any(test, feature = "legacy-comparison"))]
     pub(crate) fn selected_placement_views(&self, db: &ChipViewDb) -> Vec<MacroPlacementView> {
+        self.placement_views(
+            |entry| master_symmetry(db, &entry.master),
+            |name| {
+                Some((
+                    instance_shape(db, name)?.bbox,
+                    self.orient_of(name),
+                    instance_symmetry(db, name),
+                ))
+            },
+        )
+    }
+
+    pub(crate) fn native_placement_views(
+        &self,
+        source: &NativeMacroPlacement,
+    ) -> Vec<MacroPlacementView> {
+        let symmetry = |flags: u8| {
+            if flags == 0 {
+                return MasterSymmetry::default();
+            }
+            MasterSymmetry {
+                x: flags & 1 != 0,
+                y: flags & 2 != 0,
+                r90: flags & 4 != 0,
+            }
+        };
+        self.placement_views(
+            |entry| {
+                source
+                    .instance(&entry.name)
+                    .map_or_else(MasterSymmetry::default, |item| symmetry(item.symmetry))
+            },
+            |name| {
+                let item = source.instance(name).filter(|item| item.status != 0)?;
+                Some((
+                    placement_rect(&item.bounds),
+                    MacroOrientation::from_str(&item.orientation)?,
+                    symmetry(item.symmetry),
+                ))
+            },
+        )
+    }
+
+    fn placement_views(
+        &self,
+        mut staged_symmetry: impl FnMut(&StagedMacro) -> MasterSymmetry,
+        mut placed: impl FnMut(&str) -> Option<(Rect32, MacroOrientation, MasterSymmetry)>,
+    ) -> Vec<MacroPlacementView> {
         let mut views = Vec::new();
         for target in &self.selection {
             match target {
@@ -510,19 +890,19 @@ impl MacroStagingState {
                         name: macro_entry.name.clone(),
                         orient: macro_entry.orient,
                         bbox: macro_entry.rect,
-                        symmetry: master_symmetry(db, &macro_entry.master),
+                        symmetry: staged_symmetry(macro_entry),
                         staged: true,
                     });
                 }
                 MacroTarget::Placed(name) => {
-                    let Some(shape) = instance_shape(db, name) else {
+                    let Some((bbox, orient, symmetry)) = placed(name) else {
                         continue;
                     };
                     views.push(MacroPlacementView {
                         name: name.to_owned(),
-                        orient: self.orient_of(name),
-                        bbox: shape.bbox,
-                        symmetry: instance_symmetry(db, name),
+                        orient,
+                        bbox,
+                        symmetry,
                         staged: false,
                     });
                 }
@@ -561,6 +941,7 @@ impl MacroStagingState {
             .collect()
     }
 
+    #[cfg(any(test, feature = "legacy-comparison"))]
     pub(crate) fn targets_intersecting(
         &self,
         db: &ChipViewDb,
@@ -578,6 +959,32 @@ impl MacroStagingState {
             }
         }
         targets
+    }
+
+    pub(crate) fn native_targets_intersecting(
+        source: &NativeMacroPlacement,
+        rect: Rect32,
+    ) -> Result<Vec<MacroTarget>, String> {
+        source
+            .session
+            .macros_in(&QueryRect {
+                ll_x: rect.lx,
+                ll_y: rect.ly,
+                ur_x: rect.hx,
+                ur_y: rect.hy,
+            })
+            .map(|hits| {
+                hits.into_iter()
+                    .map(|entry| {
+                        if entry.staged {
+                            MacroTarget::Staged(entry.name)
+                        } else {
+                            MacroTarget::Placed(entry.name)
+                        }
+                    })
+                    .collect()
+            })
+            .map_err(|error| error.to_string())
     }
 
     /// Applies orientation-only operations to macros that still live in the
@@ -627,20 +1034,15 @@ impl MacroStagingState {
 }
 
 fn saved_macro_rect(position: Point32, width: i64, height: i64) -> Option<Rect32> {
-    if width <= 0 || height <= 0 {
-        return None;
-    }
-    let hx = i64::from(position.x).checked_add(width)?;
-    let hy = i64::from(position.y).checked_add(height)?;
-    Some(Rect32 {
-        lx: position.x,
-        ly: position.y,
-        hx: i32::try_from(hx).ok()?,
-        hy: i32::try_from(hy).ok()?,
-    })
+    let saved = macro_saved_rect(position.x, position.y, width, height);
+    saved.present.then(|| staged_rect(saved.rect))
 }
 
-pub(crate) fn is_block_master(master: &chip_view_db::MasterMetadata) -> bool {
+fn staged_rect([lx, ly, hx, hy]: [i32; 4]) -> Rect32 {
+    Rect32 { lx, ly, hx, hy }
+}
+
+pub(crate) fn is_block_master(master: &chip_model::MasterMetadata) -> bool {
     master
         .master_type
         .trim()
@@ -648,12 +1050,14 @@ pub(crate) fn is_block_master(master: &chip_view_db::MasterMetadata) -> bool {
         .starts_with("BLOCK")
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 fn master_symmetry(db: &ChipViewDb, master: &str) -> MasterSymmetry {
     db.master_by_name(master)
         .map(|metadata| MasterSymmetry::parse(&metadata.symmetry))
         .unwrap_or_default()
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 fn instance_symmetry(db: &ChipViewDb, instance: &str) -> MasterSymmetry {
     instance_master_name(db, instance)
         .and_then(|master| {
@@ -665,6 +1069,7 @@ fn instance_symmetry(db: &ChipViewDb, instance: &str) -> MasterSymmetry {
 }
 
 /// Master name for a placed instance.
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(crate) fn instance_master_name(db: &ChipViewDb, instance: &str) -> Option<String> {
     let shape = instance_shape(db, instance)?;
     let owner = db.owner_for_shape(shape)?;
@@ -672,6 +1077,7 @@ pub(crate) fn instance_master_name(db: &ChipViewDb, instance: &str) -> Option<St
 }
 
 /// The placed `InstanceBBox` shape for an instance name, if any.
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(crate) fn instance_shape<'a>(db: &'a ChipViewDb, instance: &str) -> Option<&'a ShapeRecord> {
     db.query_owner_name(instance)
         .into_iter()
@@ -683,32 +1089,15 @@ pub(crate) fn instance_shape<'a>(db: &'a ChipViewDb, instance: &str) -> Option<&
         })
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(crate) fn shape_instance_name<'a>(db: &'a ChipViewDb, shape: &ShapeRecord) -> Option<&'a str> {
     db.owner_for_shape(shape)
         .and_then(|owner| db.owner_name(owner))
 }
 
-/// Names of placed instances whose bounding boxes strictly overlap `bbox`.
-pub(crate) fn instance_names_intersecting(
-    db: &ChipViewDb,
-    bbox: Rect32,
-    skip: &str,
-) -> Vec<String> {
-    db.query_layer_intersect_records(LAYOUT_GEOMETRY_LAYER, bbox)
-        .into_iter()
-        .filter(|shape| {
-            db.owner_for_shape(shape)
-                .is_some_and(|owner| owner_type_is(owner, OwnerType::InstanceBBox))
-        })
-        .filter(|shape| rects_overlap(shape.bbox, bbox))
-        .filter_map(|shape| shape_instance_name(db, shape))
-        .filter(|name| *name != skip)
-        .map(str::to_owned)
-        .collect()
-}
-
 /// Names of placed instances overlapping `bbox`, excluding every instance
 /// participating in the same planned batch.
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(crate) fn instance_names_intersecting_except(
     db: &ChipViewDb,
     bbox: Rect32,
@@ -727,20 +1116,24 @@ pub(crate) fn instance_names_intersecting_except(
         .collect()
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 fn owner_type_is(owner: &OwnerRef, expected: OwnerType) -> bool {
     OwnerType::from_raw(owner.owner_type) == Some(expected)
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 fn die_rect(db: &ChipViewDb) -> Option<Rect32> {
     boundary_rect(db, OwnerType::Die)
 }
 
 /// Core boundary used for placement constraints, falling back to the die
 /// when the snapshot has no explicit core shape.
+#[cfg(any(test, feature = "legacy-comparison"))]
 pub(crate) fn resolve_core_rect(db: &ChipViewDb) -> Option<Rect32> {
     boundary_rect(db, OwnerType::Core).or_else(|| boundary_rect(db, OwnerType::Die))
 }
 
+#[cfg(any(test, feature = "legacy-comparison"))]
 fn boundary_rect(db: &ChipViewDb, expected: OwnerType) -> Option<Rect32> {
     let query_bounds = db.stats().bbox.unwrap_or(Rect32 {
         lx: i32::MIN / 2,

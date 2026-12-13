@@ -23,7 +23,6 @@ fn standalone_reads_mapped_and_zlib_chunks_with_wider_tables() {
         let file = file.unwrap();
         assert_eq!(file.header().magic, MAGIC);
         assert_eq!(file.header().format_minor, 1);
-        file.verify_file_hash().unwrap();
         file.validate_dependencies(TECH_HASH, LIB_HASH).unwrap();
         assert!(file.entry(Kind::TechRulesOpaque).is_none());
         assert_eq!(file.entries().last().unwrap().chunk_type, 0x8888);
@@ -152,15 +151,7 @@ fn malformed_container_errors() {
     ));
 
     let mut bad = original.clone();
-    bad[60] ^= 1;
-    assert!(matches!(
-        open_bytes(&bad).1,
-        Err(EccdbError::HeaderCrcMismatch)
-    ));
-
-    let mut bad = original.clone();
     bad[48] ^= 1;
-    fix_header_crc(&mut bad);
     assert!(matches!(
         open_bytes(&bad).1,
         Err(EccdbError::UnalignedOffset(_))
@@ -197,21 +188,16 @@ fn malformed_container_errors() {
 }
 
 #[test]
-fn payload_checks_are_lazy_and_use_stored_bytes() {
+fn legacy_checksums_are_ignored_and_dependency_ids_are_validated() {
     for codec in [BinaryCodec::None, BinaryCodec::Zlib] {
         let mut bytes = file_bytes(&fixture(), codec);
-        bytes[64] ^= 1; // Symbol table payload.
+        let toc = toc_offset(&bytes);
+        bytes[16] ^= 1; // Legacy whole-file fingerprint.
+        bytes[60] ^= 1; // Legacy header CRC.
+        bytes[toc + 12] ^= 1; // Legacy symbol chunk CRC.
         let (_backing, file) = open_bytes(&bytes);
         let file = file.unwrap();
-        assert_eq!(file.tech_layers().unwrap().len(), 1);
-        assert!(matches!(
-            file.symbols(),
-            Err(EccdbError::ChunkCrcMismatch(1))
-        ));
-        assert!(matches!(
-            file.verify_file_hash(),
-            Err(EccdbError::FileHashMismatch)
-        ));
+        assert_eq!(file.symbols().unwrap().get(1).unwrap(), Some("top"));
         assert!(matches!(
             file.validate_dependencies(TECH_HASH + 1, LIB_HASH),
             Err(EccdbError::DependencyHashMismatch {
@@ -236,7 +222,6 @@ fn unknown_optional_skipped_and_unknown_required_rejected() {
     optional.kind = 0x10;
     let (_backing, file) = open_bytes(&file_bytes(&chunks, BinaryCodec::None));
     let file = file.unwrap();
-    file.verify_file_hash().unwrap();
     assert!(matches!(file.routing(), Err(EccdbError::MissingChunk(0xa))));
 
     for code in [0x10, 0x8888] {
@@ -263,9 +248,7 @@ fn invalid_table_count_and_codec_stream_are_rejected() {
     let mut bytes = file_bytes(&fixture(), BinaryCodec::Zlib);
     let toc = toc_offset(&bytes);
     let stored_size = u64::from_le_bytes(bytes[toc + 24..toc + 32].try_into().unwrap()) - 1;
-    let crc = crc32fast::hash(&bytes[64..64 + stored_size as usize]);
     bytes[toc + 24..toc + 32].copy_from_slice(&stored_size.to_le_bytes());
-    bytes[toc + 12..toc + 16].copy_from_slice(&crc.to_le_bytes());
     let (_backing, file) = open_bytes(&bytes);
     assert!(matches!(
         file.unwrap().symbols(),

@@ -1157,6 +1157,7 @@ fn cross_step_seek_retains_front_buffer_until_atomic_swap_and_clears_it_on_error
     let epoch = app.view3d.epoch;
     app.select(1, app.starts[1], false);
     assert!(app.pending.is_some() && app.is_step_transition_pending());
+    assert!(app.recording.is_none());
     app.finish_loading_for_test();
     assert!(app.pending.is_none() && app.is_step_transition_pending());
     assert_eq!(app.recording.as_ref().unwrap().scene.revision, Some(0));
@@ -1178,6 +1179,20 @@ fn cross_step_seek_retains_front_buffer_until_atomic_swap_and_clears_it_on_error
     assert_eq!(app.error, error);
     assert!(app.retained.is_none() && app.displayed_scene().is_none());
     assert!(app.logic.is_none() && app.view3d.scene.is_none());
+}
+
+#[test]
+fn cross_step_seek_drops_a_stage_whose_flow_is_running() {
+    let fixture = Fixture::new();
+    let mut app = navigation_app(&fixture);
+    fixture.write(
+        "home/flow.json",
+        json!({"steps":[{"name":"place","state":"Success"},{"name":"route","state":"Running"}]}),
+    );
+    app.select(1, app.starts[1], false);
+    app.finish_loading_for_test();
+    assert!(app.error.contains("Flow is running"));
+    assert!(app.displayed_scene().is_none());
 }
 
 #[test]

@@ -386,6 +386,7 @@ impl crate::ChipViewDb {
 
     /// Borrow all geometry records in backend order, including deleted records.
     pub fn shape_records(&self) -> &[ShapeRecord] {
+        crate::trace_legacy_db("chip_view_db_query");
         self.backend.shapes()
     }
 
@@ -400,11 +401,13 @@ impl crate::ChipViewDb {
 
     /// Borrow the geometry decoder once for a batch of records.
     pub fn shape_geometry_view(&self) -> ShapeGeometryView<'_> {
+        crate::trace_legacy_db("chip_view_db_query");
         self.backend.shape_geometry()
     }
 
     /// Borrow the owner table once for a batch of shape lookups.
     pub fn shape_owners(&self) -> chip_model::ShapeOwners<'_> {
+        crate::trace_legacy_db("chip_view_db_query");
         chip_model::ShapeOwners::new(self.backend.owners())
     }
 

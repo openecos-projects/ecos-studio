@@ -163,9 +163,18 @@ pub(in crate::app::cpu_scene) fn build_initial_scene_with_budget(
     scene.build_duration = started.elapsed();
     scene.pipeline_duration = scene.build_duration;
     if std::env::var_os("ECOS_RENDER_RASTER_TRACE").is_some() {
-        eprintln!("Initial GL seeds: layers={}, sampled={}, prepared={}, primitives={}, meshes={}, prepare_ms={:.3}",
-            layers.len(), sampled_count, layers.iter().map(|layer| layer.next + layer.tail.len()).sum::<usize>(),
-            scene.primitives, scene.meshes.len(), started.elapsed().as_secs_f64() * 1000.0);
+        eprintln!(
+            "Initial GL seeds: layers={}, sampled={}, prepared={}, primitives={}, meshes={}, prepare_ms={:.3}",
+            layers.len(),
+            sampled_count,
+            layers
+                .iter()
+                .map(|layer| layer.next + layer.tail.len())
+                .sum::<usize>(),
+            scene.primitives,
+            scene.meshes.len(),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
     }
     (scene.drawn > 0 && is_current()).then_some(scene)
 }
@@ -395,7 +404,10 @@ mod tests {
         let layer = request.layer_ids[0];
         let id = spatial[0][0];
         let mixed = mixed_ui_layers(&request, &|| true, Some(&[(layer, id), (layer, id)])).unwrap();
-        assert_eq!(mixed, spatial, "duplicate cache hits must neither change alpha multiplicity nor consume another layer's geometry");
+        assert_eq!(
+            mixed, spatial,
+            "duplicate cache hits must neither change alpha multiplicity nor consume another layer's geometry"
+        );
     }
 
     #[test]

@@ -10,7 +10,9 @@ mod compaction;
 
 #[path = "label_measurement.rs"]
 mod measurement;
-pub(in crate::app) use measurement::{FontMeasurement, LabelMeasurement};
+#[cfg(any(test, feature = "legacy-comparison"))]
+pub(in crate::app) use measurement::FontMeasurement;
+pub(in crate::app) use measurement::LabelMeasurement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum ShapeLabelKind {

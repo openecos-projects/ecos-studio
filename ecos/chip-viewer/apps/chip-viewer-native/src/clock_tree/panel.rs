@@ -179,7 +179,7 @@ impl ClockTreePanel {
     fn layout_match_picker(
         &mut self,
         ui: &mut egui::Ui,
-        view: &chip_view_db::clock_tree::ClockTreeView,
+        view: &crate::clock_tree::view_model::ClockTreeView,
     ) {
         if self.pending_layout_matches.is_empty() {
             if let Some(status) = &self.layout_sync_status {

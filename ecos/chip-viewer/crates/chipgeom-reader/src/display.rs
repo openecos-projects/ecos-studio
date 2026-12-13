@@ -97,6 +97,11 @@ impl DisplayAsset {
         })
     }
 
+    /// Original mapped contents for a decoder sharing this immutable asset.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
     pub fn cell(&self, index: usize) -> Result<DisplayCell> {
         ensure!(
             self.encoding == CELLS && index < self.count,

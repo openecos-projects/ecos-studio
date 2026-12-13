@@ -137,7 +137,7 @@ impl CanvasUniform3d {
 fn build_gpu_instances_3d(
     shapes: impl Iterator<
         Item = (
-            chip_view_db::ShapeGeometry,
+            chip_model::ShapeGeometry,
             chip_display::LayerStyle,
             f32,
             f32,
@@ -155,7 +155,7 @@ fn build_gpu_instances_3d(
 pub fn build_gpu_instances_3d_with_flags(
     shapes: impl Iterator<
         Item = (
-            chip_view_db::ShapeGeometry,
+            chip_model::ShapeGeometry,
             chip_display::LayerStyle,
             chip_display::LayerRole,
             chip_display::MaterialKind,
@@ -230,17 +230,17 @@ pub fn layer_style_rgba_3d(style: &chip_display::LayerStyle, _alpha: f32) -> [u8
     [rgb[0], rgb[1], rgb[2], 255]
 }
 
-fn geometry_to_instance(geometry: chip_view_db::ShapeGeometry) -> Option<([i32; 4], u32)> {
+fn geometry_to_instance(geometry: chip_model::ShapeGeometry) -> Option<([i32; 4], u32)> {
     match geometry {
-        chip_view_db::ShapeGeometry::Rect(rect)
-        | chip_view_db::ShapeGeometry::Polygon { bbox: rect, .. } => {
+        chip_model::ShapeGeometry::Rect(rect)
+        | chip_model::ShapeGeometry::Polygon { bbox: rect, .. } => {
             if rect.hx <= rect.lx || rect.hy <= rect.ly {
                 return None;
             }
             Some(([rect.lx, rect.ly, rect.hx, rect.hy], 0))
         }
-        chip_view_db::ShapeGeometry::Line(line) => Some((line_to_rect_dbu(line), 1)),
-        chip_view_db::ShapeGeometry::Point(point) => {
+        chip_model::ShapeGeometry::Line(line) => Some((line_to_rect_dbu(line), 1)),
+        chip_model::ShapeGeometry::Point(point) => {
             let half = 80;
             Some((
                 [
@@ -496,7 +496,7 @@ fn vs_main(
     let inst = s_instances[instance_index];
     let is_ground_grid = (inst.flags & 4u) != 0u;
 
-    if !is_ground_grid && u_scene.z_cut > 0.0 && inst.z0 > u_scene.z_cut {
+    if !is_ground_grid && inst.z0 > u_scene.z_cut {
         out.clip_position = vec4<f32>(0.0, 0.0, 0.0, 0.0);
         out.world_normal = vec3<f32>(0.0, 0.0, 1.0);
         out.world_position = vec3<f32>(0.0);
@@ -530,7 +530,9 @@ fn vs_main(
         max_xy = mix(inst.from_rect.zw, max_xy, f);
     }
     let z0 = inst.z0 * u_scene.z_scale;
-    let z1 = inst.z1 * u_scene.z_scale;
+    // Match the ray picker: a box crossing the cut plane still has a
+    // visible top face there, including when viewed directly from above.
+    let z1 = min(inst.z1, u_scene.z_cut) * u_scene.z_scale;
 
     var position = vec3<f32>(0.0);
     if face == 0u {
@@ -593,10 +595,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if coverage <= bayer[pixel.y * 4u + pixel.x] / 16.0 { discard; }
 
     if ((inst.flags & 4u) != 0u) {
-        discard;
-    }
-
-    if (in.world_position.z > u_scene.z_cut * u_scene.z_scale) {
         discard;
     }
 
@@ -1842,7 +1840,7 @@ mod tests {
     #[test]
     fn line_instances_use_axis_aligned_thickness() {
         let instances = build_gpu_instances_3d(std::iter::once((
-            chip_view_db::ShapeGeometry::Line(chip_model::LinePayload {
+            chip_model::ShapeGeometry::Line(chip_model::LinePayload {
                 begin: chip_model::Point32 { x: 0, y: 10 },
                 end: chip_model::Point32 { x: 100, y: 10 },
                 width: 8,

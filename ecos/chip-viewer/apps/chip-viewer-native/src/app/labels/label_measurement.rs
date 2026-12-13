@@ -141,8 +141,11 @@ mod tests {
                                 let available = egui::vec2(width, height);
                                 let expected =
                                     (full.x <= width && full.y <= height).then_some(full);
-                                assert_eq!(measurement.fit(text, size, available), expected,
-                                    "dpr={dpr}, monospace={monospace}, text={text:?}, size={size}, available={available:?}");
+                                assert_eq!(
+                                    measurement.fit(text, size, available),
+                                    expected,
+                                    "dpr={dpr}, monospace={monospace}, text={text:?}, size={size}, available={available:?}"
+                                );
                             }
                         }
                     }

@@ -1,7 +1,7 @@
 use super::*;
 use chip_display::LayerStyle;
+use chip_model::ShapeGeometry;
 use chip_render::geometry2d::{GeometryPass, PaintCommand, PaintSink};
-use chip_view_db::ShapeGeometry;
 
 const TILE: usize = 8;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
