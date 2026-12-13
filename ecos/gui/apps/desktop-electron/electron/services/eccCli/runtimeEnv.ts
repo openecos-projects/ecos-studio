@@ -218,8 +218,21 @@ function withoutInheritedSizerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return rest
 }
 
-function packagedChipViewerEnv(resourcesPath: string): NodeJS.ProcessEnv {
-  const viewerPath = join(resourcesPath, 'binaries', 'chip-viewer-native')
+function chipViewerEnvForCli(options: EccRuntimeEnvOptions): NodeJS.ProcessEnv {
+  const name =
+    options.platform === 'win32' ? 'chip-viewer-native.exe' : 'chip-viewer-native'
+  if (!options.isPackaged) {
+    if (options.env.ECOS_CHIP_VIEWER_BIN?.trim() || options.platform === 'win32')
+      return {}
+    const root = findRepoRootFromAppPath(options.appPath)
+    if (!root) return {}
+    const wrapper = join(root, 'ecos', 'scripts', 'chip-viewer-native-wrapper.sh')
+    const target =
+      options.env.CARGO_TARGET_DIR || join(root, 'ecos', 'chip-viewer', 'target')
+    if (!existsSync(wrapper) || !existsSync(join(target, 'release', name))) return {}
+    return { ECOS_CHIP_VIEWER_BIN: wrapper }
+  }
+  const viewerPath = join(resolvePackagedBinariesPath(options), name)
   return existsSync(viewerPath) ? { ECOS_CHIP_VIEWER_BIN: viewerPath } : {}
 }
 
@@ -351,7 +364,7 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
       resolvePackagedBinariesPath(options),
       options.platform,
     )
-    const chipViewerEnv = packagedChipViewerEnv(resourcesPath)
+    const chipViewerEnv = chipViewerEnvForCli(options)
 
     if (runtimeBin) {
       const nextPath = prependPath(baseEnv, runtimeBin, options.platform)
@@ -411,6 +424,7 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
     ...baseEnv,
     ...sizerEnv,
     ...libraryEnv,
+    ...chipViewerEnvForCli(options),
     [nextPath.key]: nextPath.value,
   }
 }
