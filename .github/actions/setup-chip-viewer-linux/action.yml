@@ -1,17 +1,9 @@
 name: Setup ChipViewer Linux Backend
-description: Prepare the native ECCDB source and build dependencies.
+description: Install build dependencies for the pinned native ECCDB.
 
 runs:
   using: composite
   steps:
-    - name: Checkout the pinned ECCDB source
-      shell: bash
-      run: |
-        git -C "$GITHUB_WORKSPACE" submodule update --init ecc
-        git -C "$GITHUB_WORKSPACE/ecc" submodule update --init chipcompiler/thirdparty/ecc-tools
-        echo "ECCDB_SOURCE_DIR=$GITHUB_WORKSPACE/ecc/chipcompiler/thirdparty/ecc-tools/src/database/eccdb" >> "$GITHUB_ENV"
-        echo "ECCDB_BUILD_DIR=$GITHUB_WORKSPACE/ecc/build/chip-viewer-eccdb" >> "$GITHUB_ENV"
-
     - name: Install ECCDB dependencies
       shell: bash
       run: |

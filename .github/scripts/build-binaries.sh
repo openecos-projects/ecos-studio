@@ -4,46 +4,9 @@ set -euo pipefail
 SCRIPT_FILE="$(dirname "${BASH_SOURCE[0]}")"
 REPO_ROOT="$(cd "$SCRIPT_FILE/../.." && pwd)"
 
-for native_path_variable in CARGO_TARGET_DIR ECCDB_SOURCE_DIR ECCDB_BUILD_DIR; do
-  native_path="${!native_path_variable:-}"
-  if [[ -n "$native_path" && "$native_path" != /* ]]; then
-    export "$native_path_variable=$PWD/$native_path"
-  fi
-done
-
 build_chip_viewer() {
-  local eccdb_source
-  if [[ -n "${ECCDB_SOURCE_DIR:-}" ]]; then
-    eccdb_source="$ECCDB_SOURCE_DIR"
-  elif [[ -f "$REPO_ROOT/../ecc-tools/src/database/eccdb/CMakeLists.txt" ]]; then
-    eccdb_source="$REPO_ROOT/../ecc-tools/src/database/eccdb"
-  else
-    eccdb_source="$REPO_ROOT/ecc/chipcompiler/thirdparty/ecc-tools/src/database/eccdb"
-  fi
-  local eccdb_build="${ECCDB_BUILD_DIR:-$REPO_ROOT/ecc/build/chip-viewer-eccdb}"
-  if [[ ! -f "$eccdb_source/CMakeLists.txt" ]]; then
-    printf 'ECCDB source not found at %s. Set ECCDB_SOURCE_DIR to the eccdb CMake source directory.\n' "$eccdb_source" >&2
-    return 1
-  fi
-  eccdb_source="$(cd "$eccdb_source" && pwd -P)"
-  printf 'ChipViewer ECCDB source %s\nChipViewer ECCDB build %s\n' "$eccdb_source" "$eccdb_build" >&2
-  cmake -S "$eccdb_source" -B "$eccdb_build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DBoost_NO_BOOST_CMAKE=ON \
-    -DECCDB_BUILD_TESTS=OFF \
-    -DECCDB_STANDALONE_LEF_DEF=ON \
-    -DECCDB_INSTALL_SDK=OFF
-  cmake --build "$eccdb_build" --target eccdb_core_shared --parallel "${BUILD_JOBS:-8}"
-  export ECCDB_SOURCE_DIR="$eccdb_source"
-  export ECCDB_BUILD_DIR="$eccdb_build"
-
-  cd "$REPO_ROOT/ecos/chip-viewer"
-
-  local cargo_config_args=()
-  if [[ -n "${ECCDB_RUST_CARGO_CONFIG:-}" ]]; then
-    cargo_config_args+=(--config "$ECCDB_RUST_CARGO_CONFIG")
-  fi
-  cargo build --release "${cargo_config_args[@]}" -p chip-viewer-native
+  source "$REPO_ROOT/ecos/scripts/chip-viewer-eccdb.sh"
+  bash "$REPO_ROOT/ecos/scripts/chip-viewer-native-wrapper.sh" --build-only
 }
 
 build_agent_provider() {

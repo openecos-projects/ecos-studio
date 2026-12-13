@@ -59,6 +59,7 @@ jobs:
               - 'ecos/gui/tailwind.config.ts'
             chip_viewer:
               - 'ecos/chip-viewer/**'
+              - 'ecos/scripts/chip-viewer-*.sh'
             build:
               - 'Makefile'
               - 'ecos/scripts/**'
@@ -205,17 +206,20 @@ jobs:
       - name: Check Rust Formatting
         run: cargo fmt --all -- --check
 
+      - name: Test the offline ECCDB checkout
+        run: bash ../scripts/test-chip-viewer-eccdb.sh
+
       - name: Build native ECCDB
         run: |
-          cmake -S "$ECCDB_SOURCE_DIR" -B "$ECCDB_BUILD_DIR" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DBoost_NO_BOOST_CMAKE=ON \
-            -DECCDB_BUILD_TESTS=OFF -DECCDB_STANDALONE_LEF_DEF=ON -DECCDB_INSTALL_SDK=OFF
-          cmake --build "$ECCDB_BUILD_DIR" --target eccdb_core_shared --parallel 2
+          source ../scripts/chip-viewer-eccdb.sh
+          BUILD_JOBS=2 build_viewer_eccdb
+          echo "ECCDB_SOURCE_DIR=$ECCDB_SOURCE_DIR" >> "$GITHUB_ENV"
+          echo "ECCDB_BUILD_DIR=$ECCDB_BUILD_DIR" >> "$GITHUB_ENV"
 
       - name: Run Rust Tests
         env:
           LD_LIBRARY_PATH: ${{ env.ECCDB_BUILD_DIR }}
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
   ecc-runtime:
     name: Wait for Pinned ECC Runtime

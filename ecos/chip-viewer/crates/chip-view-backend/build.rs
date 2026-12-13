@@ -79,37 +79,24 @@ fn main() {
     println!("cargo:rerun-if-env-changed=BOOST_INCLUDEDIR");
 
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let revision = include_str!("../../ecc-tools.rev").trim();
+    println!("cargo:rerun-if-changed=../../ecc-tools.rev");
+    let native = manifest_dir.join("../../target/native").join(revision);
     let eccdb_source = env::var_os("ECCDB_SOURCE_DIR")
         .map(PathBuf::from)
-        .or_else(|| {
-            manifest_dir
-                .join("../../../../../ecc-tools/src/database/eccdb")
-                .canonicalize()
-                .ok()
-        })
-        .or_else(|| {
-            manifest_dir
-                .join("../../../../ecc/chipcompiler/thirdparty/ecc-tools/src/database/eccdb")
-                .canonicalize()
-                .ok()
-        })
-        .expect("set ECCDB_SOURCE_DIR to the ecc-tools/src/database/eccdb directory");
+        .unwrap_or_else(|| native.join("source/src/database/eccdb"));
     let eccdb_build = env::var_os("ECCDB_BUILD_DIR")
         .map(PathBuf::from)
-        .or_else(|| {
-            eccdb_source
-                .parent()?
-                .parent()?
-                .parent()?
-                .join("build/eccdb-core")
-                .canonicalize()
-                .ok()
-        })
-        .expect("set ECCDB_BUILD_DIR to the ECCDB CMake build directory");
-    let library = eccdb_build.join("libeccdb_core.so");
+        .unwrap_or_else(|| native.join("build"));
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let library = eccdb_build.join(match os.as_str() {
+        "macos" => "libeccdb_core.dylib",
+        "windows" => "libeccdb_core.dll.a",
+        _ => "libeccdb_core.so",
+    });
     assert!(
         library.is_file(),
-        "ECCDB shared library not found at {}. Build eccdb_core first or set ECCDB_BUILD_DIR.",
+        "ECCDB shared library not found at {}. Run ecos/scripts/chip-viewer-native-wrapper.sh --build-only or set ECCDB_BUILD_DIR.",
         library.display()
     );
     println!("cargo:rerun-if-changed={}", library.display());
@@ -195,5 +182,7 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", eccdb_build.display());
     println!("cargo:rustc-link-lib=dylib=eccdb_core");
     println!("cargo:rustc-link-lib=dylib=z");
-    println!("cargo:rustc-link-arg=-Wl,-rpath,{}", eccdb_build.display());
+    if os != "windows" {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", eccdb_build.display());
+    }
 }
