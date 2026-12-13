@@ -1,0 +1,75 @@
+name: Package native ChipViewer
+description: Build and stage the viewer with its native ECCDB dependencies on macOS or Windows.
+
+runs:
+  using: composite
+  steps:
+    - name: Install macOS dependencies
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew install bison flex ninja boost xxhash zstd dylibbundler llvm
+        echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+        echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+
+    - name: Package macOS viewer
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        export BOOST_INCLUDEDIR="$(brew --prefix boost)/include"
+        export CMAKE_PREFIX_PATH="$(brew --prefix boost):$(brew --prefix xxhash):$(brew --prefix zstd)"
+        export CC="$(brew --prefix llvm)/bin/clang"
+        export CXX="$(brew --prefix llvm)/bin/clang++"
+        export MACOSX_DEPLOYMENT_TARGET=13.0
+        export CXXFLAGS="-nostdinc++ -isystem $(brew --prefix llvm)/include/c++/v1"
+        export LDFLAGS="-L$(brew --prefix llvm)/lib/c++"
+        export RUSTFLAGS="-Lnative=$(brew --prefix llvm)/lib/c++"
+        bash ecos/scripts/chip-viewer-native-wrapper.sh --build-only
+        source ecos/scripts/chip-viewer-eccdb.sh
+        dest="$PWD/ecos/gui/apps/desktop-electron/resources/binaries"
+        mkdir -p "$dest/eccdb"
+        cp ecos/chip-viewer/target/release/chip-viewer-native "$dest/"
+        dylibbundler -od -b -x "$dest/chip-viewer-native" -s "$ECCDB_BUILD_DIR" \
+          -d "$dest/eccdb/" -p '@executable_path/eccdb/'
+        for lib in "$dest"/eccdb/*.dylib; do codesign --force -s - "$lib"; done
+        codesign --force -s - "$dest/chip-viewer-native"
+        "$dest/chip-viewer-native" --help
+
+    - name: Install Rust GNU target
+      if: runner.os == 'Windows'
+      shell: bash
+      run: rustup target add x86_64-pc-windows-gnu
+
+    - name: Install Windows dependencies
+      if: runner.os == 'Windows'
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        path-type: inherit
+        install: >-
+          git bison flex mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-boost
+          mingw-w64-ucrt-x86_64-xxhash mingw-w64-ucrt-x86_64-zstd mingw-w64-ucrt-x86_64-zlib
+
+    - name: Package Windows viewer
+      if: runner.os == 'Windows'
+      shell: msys2 {0}
+      run: |
+        set -euo pipefail
+        # Use short absolute Windows paths for CMake, Cargo and generated CXX files.
+        export ECCDB_BUILD_DIR="$(cygpath -m "$RUNNER_TEMP")/cv-core"
+        export CARGO_TARGET_DIR="$(cygpath -m "$RUNNER_TEMP")/cv-target"
+        export CARGO_BUILD_TARGET=x86_64-pc-windows-gnu
+        export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=gcc
+        export CC_x86_64_pc_windows_gnu=gcc CXX_x86_64_pc_windows_gnu=g++
+        export CXXFLAGS_x86_64_pc_windows_gnu=-Wa,-mbig-obj
+        export CMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
+        export BOOST_INCLUDEDIR="$CMAKE_PREFIX_PATH/include"
+        export RUSTFLAGS="-Lnative=$CMAKE_PREFIX_PATH/lib"
+        bash ecos/scripts/chip-viewer-native-wrapper.sh --build-only
+        source ecos/scripts/chip-viewer-eccdb.sh
+        dest="$PWD/ecos/gui/apps/desktop-electron/resources/binaries"
+        bash ecos/scripts/stage-chip-viewer-windows.sh \
+          "$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/release/chip-viewer-native.exe" \
+          "$ECCDB_BUILD_DIR" /ucrt64/bin "$dest"
+        PATH="/usr/bin:/c/Windows/System32:/c/Windows" "$dest/chip-viewer-native.exe" --help

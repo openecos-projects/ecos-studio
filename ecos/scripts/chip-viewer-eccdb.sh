@@ -35,7 +35,9 @@ checkout_viewer_eccdb() {
       trap 'rm -rf "$scratch"' EXIT
       git init -q "$scratch"
       git -C "$scratch" fetch --no-tags --depth=1 "$repository" "$revision"
-      git -C "$scratch" -c core.autocrlf=false checkout -q --detach "$revision"
+      git -C "$scratch" config core.autocrlf false
+      git -C "$scratch" config core.longpaths true
+      git -C "$scratch" checkout -q --detach "$revision"
       mv "$scratch" "$checkout"
     )
   fi

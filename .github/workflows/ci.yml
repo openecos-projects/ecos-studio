@@ -562,6 +562,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -582,9 +584,8 @@ jobs:
           version: 0.11.12
           enable-cache: true
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
 
       - name: Build Agent
         run: ./.github/scripts/build-agent.sh
@@ -593,8 +594,6 @@ jobs:
         run: |
           mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
           mkdir -p ecos/gui/apps/desktop-electron/resources/agent
-          cp ecos/chip-viewer/target/release/chip-viewer-native \
-             ecos/gui/apps/desktop-electron/resources/binaries/
           cp ecos/agent/dist/ecos-agent \
              ecos/gui/apps/desktop-electron/resources/agent/
           cp ecos/agent/agent-provider.packaged.json \
@@ -643,6 +642,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -663,9 +664,8 @@ jobs:
           version: 0.11.12
           enable-cache: true
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
 
       - name: Build Agent
         shell: bash
@@ -676,8 +676,6 @@ jobs:
         run: |
           mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
           mkdir -p ecos/gui/apps/desktop-electron/resources/agent
-          cp ecos/chip-viewer/target/release/chip-viewer-native.exe \
-             ecos/gui/apps/desktop-electron/resources/binaries/
           cp ecos/agent/dist/ecos-agent.exe \
              ecos/gui/apps/desktop-electron/resources/agent/
           cp ecos/agent/agent-provider.packaged.json \
