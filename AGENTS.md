@@ -38,6 +38,13 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
 
 ## Validation And CI
 
+- For a multi-step migration plan, implement one numbered work item at a time.
+  Verify its focused tests and update the design, UML, use-case, and dated daily
+  records before starting the next item. Continue through the plan until its
+  acceptance criteria are met, while reporting concrete blockers.
+- For headless or Xvfb GUI work, exercise real input events and inspect captured
+  frames with image viewing, in addition to checking process exit status.
+
 - Treat `.github/workflows/ci.yml` as the source of truth for product CI jobs
   and `.github/workflows/pr-metadata.yml` for commit and PR-title checks.
   The `e2e-desktop-flow` job runs the product e2e suite

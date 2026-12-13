@@ -194,6 +194,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup native ECCDB
+        uses: ./.github/actions/setup-chip-viewer-linux
+
       - name: Set Up Rust
         uses: ./.github/actions/setup-rust-cache
         with:
@@ -202,7 +205,16 @@ jobs:
       - name: Check Rust Formatting
         run: cargo fmt --all -- --check
 
+      - name: Build native ECCDB
+        run: |
+          cmake -S "$ECCDB_SOURCE_DIR" -B "$ECCDB_BUILD_DIR" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBoost_NO_BOOST_CMAKE=ON \
+            -DECCDB_BUILD_TESTS=OFF -DECCDB_STANDALONE_LEF_DEF=ON -DECCDB_INSTALL_SDK=OFF
+          cmake --build "$ECCDB_BUILD_DIR" --target eccdb_core_shared --parallel 2
+
       - name: Run Rust Tests
+        env:
+          LD_LIBRARY_PATH: ${{ env.ECCDB_BUILD_DIR }}
         run: cargo test --workspace
 
   ecc-runtime:
@@ -468,7 +480,10 @@ jobs:
             libgflags-dev libgoogle-glog-dev libboost-all-dev libgtest-dev
             flex libeigen3-dev libunwind-dev libmetis-dev libgmp-dev bison
             libhwloc-dev libcurl4-openssl-dev libtbb-dev libxxhash-dev libzstd-dev
-            patchelf jq wget
+            patchelf squashfs-tools jq wget
+
+      - name: Setup native ECCDB
+        uses: ./.github/actions/setup-chip-viewer-linux
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -510,6 +525,9 @@ jobs:
 
           echo "Found AppImage artifact:"
           cat /tmp/ecos-appimage-files.txt
+          while IFS= read -r artifact; do
+            bash ecos/scripts/chip-viewer-appimage-smoke.sh --appimage "$artifact"
+          done < /tmp/ecos-appimage-files.txt
 
       - name: Upload CI AppImage Artifact
         uses: actions/upload-artifact@v4

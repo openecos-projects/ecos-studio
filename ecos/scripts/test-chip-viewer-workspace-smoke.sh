@@ -10,7 +10,7 @@ if [ ! -f "$SMOKE_SCRIPT" ]; then
 fi
 
 help_output="$(bash "$SMOKE_SCRIPT" --help)"
-for expected in "--workspace" "--step" "--out" "--bench-viewport" "--max-viewport-p95-ns" "--dry-run" "summary.jsonl" "chipgeom-probe"; do
+for expected in "--workspace" "--step" "--out" "--bench-viewport" "--max-viewport-p95-ns" "--max-peak-rss-bytes" "--dry-run" "summary.jsonl" "chipgeom-probe"; do
   if [[ "$help_output" != *"$expected"* ]]; then
     echo "missing help text: $expected" >&2
     exit 1
@@ -20,6 +20,10 @@ done
 workspace="$(mktemp -d)"
 trap 'rm -rf "$workspace"' EXIT
 mkdir -p "$workspace/place_dreamplace/output/geometry"
+mkdir -p "$workspace/place_dreamplace/output" "$workspace/12_filler_ecc/output" "$workspace/13_route_ecc/output"
+printf "ECCDB\003\000\000" > "$workspace/place_dreamplace/output/design.edb"
+printf "ECCDB\003\000\000" > "$workspace/12_filler_ecc/output/design.edb"
+printf "ECCDB\003\000\000" > "$workspace/13_route_ecc/output/design.edb"
 printf 'schema_version=1\n' > "$workspace/place_dreamplace/output/geometry/geometry.manifest"
 
 dry_run_output="$(
@@ -33,7 +37,7 @@ dry_run_output="$(
     --bbox 0 0 10 10 \
     --out /tmp/chip-viewer-workspace-smoke-test
 )"
-for expected in "cargo run -p chipgeom-probe" "place_dreamplace" "geometry.manifest" "--bench-viewport" "--layer 1" "--bbox 0 0 10 10" "--iterations 3" "summary.jsonl" "/tmp/chip-viewer-workspace-smoke-test"; do
+for expected in "cargo run -p chipgeom-probe -- --native" "place_dreamplace" "geometry.manifest" "--bench-viewport" "--layer 1" "--bbox 0 0 10 10" "--iterations 3" "summary.jsonl" "/tmp/chip-viewer-workspace-smoke-test"; do
   if [[ "$dry_run_output" != *"$expected"* ]]; then
     echo "missing dry-run command fragment: $expected" >&2
     exit 1
@@ -41,13 +45,16 @@ for expected in "cargo run -p chipgeom-probe" "place_dreamplace" "geometry.manif
 done
 
 mkdir -p "$workspace/12_filler_ecc/output/geometry"
+mkdir -p "$workspace/13_route_ecc/output"
 touch "$workspace/12_filler_ecc/output/design.edb"
 touch "$workspace/12_filler_ecc/output/geometry/geometry.manifest"
+touch "$workspace/13_route_ecc/output/design.edb"
+rm "$workspace/place_dreamplace/output/geometry/geometry.manifest"
 dry_run_output="$(bash "$SMOKE_SCRIPT" --workspace "$workspace" --dry-run)"
-if [[ "$dry_run_output" != *"--eccdb $workspace/12_filler_ecc/output/design.edb"* ||
-      "$dry_run_output" == *"--manifest $workspace/12_filler_ecc/"* ||
-      "$dry_run_output" != *"--manifest $workspace/place_dreamplace/"* ]]; then
-  echo "expected Binary v3 preference and legacy fallback: $dry_run_output" >&2
+if [[ "$dry_run_output" != *"--manifest $workspace/12_filler_ecc/output/geometry/geometry.manifest"* ||
+      "$dry_run_output" != *"--eccdb $workspace/13_route_ecc/output/design.edb"* ||
+      "$dry_run_output" != *"--eccdb $workspace/place_dreamplace/output/design.edb"* ]]; then
+  echo "expected standalone ECCDB and companion manifest selection: $dry_run_output" >&2
   exit 1
 fi
 

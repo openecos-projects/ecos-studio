@@ -57,7 +57,10 @@ jobs:
             libgflags-dev libgoogle-glog-dev libboost-all-dev libgtest-dev
             flex libeigen3-dev libunwind-dev libmetis-dev libgmp-dev bison
             libhwloc-dev libcurl4-openssl-dev libtbb-dev libxxhash-dev libzstd-dev
-            patchelf jq wget
+            patchelf squashfs-tools jq wget
+
+      - name: Setup native ECCDB
+        uses: ./.github/actions/setup-chip-viewer-linux
 
       - name: Setup Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -98,6 +101,9 @@ jobs:
 
           echo "Built AppImage artifact:"
           cat /tmp/ecos-release-files.txt
+          while IFS= read -r artifact; do
+            bash ecos/scripts/chip-viewer-appimage-smoke.sh --appimage "$artifact"
+          done < /tmp/ecos-release-files.txt
 
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v4
