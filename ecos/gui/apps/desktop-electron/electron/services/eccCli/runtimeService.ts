@@ -21,6 +21,7 @@ import {
   relative,
   resolve,
 } from 'node:path'
+import { findEccdbSnapshot } from '../eccdbSnapshotReader'
 import type {
   EccBackgroundOperationLogResult,
   EccBackgroundOperationProjection,
@@ -1011,6 +1012,7 @@ export class EccCliRuntimeService {
 
   async importMacroPlacements(request: {
     commandId: string
+    commitStepOutput: boolean
     expectedWorkspaceRevision: number
     tcl: string
     workspaceHandle: string
@@ -1031,7 +1033,7 @@ export class EccCliRuntimeService {
         '--command-id',
         request.commandId,
         '--no-wait',
-        '--commit-step-output',
+        ...(request.commitStepOutput ? ['--commit-step-output'] : []),
       ],
       { cwd: session.projectRoot, stdin: request.tcl },
     )
@@ -1240,17 +1242,14 @@ export class EccCliRuntimeService {
         { cwd: session.projectRoot },
       )
       const directory = join(session.directory, 'defview')
-      const bundlePath = join(directory, 'output', 'design.edb')
-      const bundle = await stat(bundlePath).catch(() => null)
-      const geometryManifestPath = bundle?.isFile()
-        ? bundlePath
-        : join(directory, 'output', 'geometry', 'geometry.manifest')
-      const manifest = bundle?.isFile()
-        ? bundle
-        : await stat(geometryManifestPath).catch(() => null)
-      if (!manifest?.isFile()) {
+      const outputDirectory = join(directory, 'output')
+      const geometryManifestPath = await findEccdbSnapshot(
+        outputDirectory,
+        session.directory,
+      )
+      if (!geometryManifestPath) {
         throw new Error(
-          `DEF View did not generate layout geometry: ${bundlePath} or ${geometryManifestPath}`,
+          `DEF View did not generate an authoritative ECCDB design in ${outputDirectory}.`,
         )
       }
       return {

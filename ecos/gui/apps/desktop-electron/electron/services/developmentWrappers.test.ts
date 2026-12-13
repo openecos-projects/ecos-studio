@@ -2,12 +2,19 @@ import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createEccRuntimeEnv } from './eccCli/runtimeEnv'
 import { ChipViewerService } from './chipViewerService'
+import { eccdbSnapshot } from './eccdbSnapshotFixture'
 
 describe('development wrappers', () => {
   it.skipIf(process.platform === 'win32')(
@@ -25,6 +32,11 @@ describe('development wrappers', () => {
         const bin = join(cwd, 'bin')
         await mkdir(bin)
         await mkdir(join(target, 'release'), { recursive: true })
+        await mkdir(join(cwd, 'eccdb-source'))
+        await writeFile(join(cwd, 'eccdb-source', 'CMakeLists.txt'), '')
+        await writeFile(join(bin, 'cmake'), '#!/usr/bin/env bash\nexit 0\n', {
+          mode: 0o700,
+        })
         await writeFile(
           join(bin, 'cargo'),
           '#!/usr/bin/env bash\nprintf "%s\\n" "$CARGO_TARGET_DIR"\n',
@@ -41,6 +53,8 @@ describe('development wrappers', () => {
           env: {
             ...process.env,
             CARGO_TARGET_DIR: 'relative target',
+            ECCDB_SOURCE_DIR: 'eccdb-source',
+            ECCDB_BUILD_DIR: 'eccdb-build',
             PATH: `${bin}:${process.env.PATH}`,
           },
         }
@@ -58,7 +72,9 @@ describe('development wrappers', () => {
   )
 
   it('uses wrapper scripts for ECC and the chip viewer in development', async () => {
-    const repoRoot = mkdtempSync(join(tmpdir(), 'ecos-studio-dev-wrappers-'))
+    const repoRoot = realpathSync(
+      mkdtempSync(join(tmpdir(), 'ecos-studio-dev-wrappers-')),
+    )
     const appPath = join(repoRoot, 'ecos', 'gui', 'apps', 'desktop-electron')
     const userDataPath = join(repoRoot, 'user-data')
     const scriptsPath = join(repoRoot, 'ecos', 'scripts')
@@ -112,38 +128,11 @@ describe('development wrappers', () => {
       launchOrder.push('spawn')
       return chipViewerChild
     })
-    const chipDefPath = '/project/Floorplan_ecc/output/gcd_Floorplan.def.gz'
-    const chipDbPath = '/project/Floorplan_ecc/output/gcd_Floorplan_db'
-    const chipGdsPath = '/project/Floorplan_ecc/output/gcd_Floorplan.gds'
-    const chipImagePath = '/project/Floorplan_ecc/output/gcd_Floorplan.png'
-    const chipManifestPath = '/project/Floorplan_ecc/output/geometry/geometry.manifest'
-    const chipGeometryEpochDir = '/project/Floorplan_ecc/output/geometry/epochs/1'
-    const chipGeometryFiles = [
-      `${chipGeometryEpochDir}/geometry.meta.bin`,
-      `${chipGeometryEpochDir}/geometry.shapes.bin`,
-      `${chipGeometryEpochDir}/geometry.owners.bin`,
-      `${chipGeometryEpochDir}/geometry.payload.bin`,
-      `${chipGeometryEpochDir}/geometry.names.bin`,
-      `${chipGeometryEpochDir}/geometry.name_index.bin`,
-      `${chipGeometryEpochDir}/geometry.sidmap.bin`,
-      `${chipGeometryEpochDir}/geometry.view.bin`,
-    ]
-    const chipGeometryManifest = [
-      'schema_version=1',
-      'active_epoch=1',
-      'shape_count=1',
-      'owner_count=1',
-      'payload_size=1',
-      'meta=epochs/1/geometry.meta.bin',
-      'shapes=epochs/1/geometry.shapes.bin',
-      'owners=epochs/1/geometry.owners.bin',
-      'payload=epochs/1/geometry.payload.bin',
-      'names=epochs/1/geometry.names.bin',
-      'name_index=epochs/1/geometry.name_index.bin',
-      'sidmap=epochs/1/geometry.sidmap.bin',
-      'view=epochs/1/geometry.view.bin',
-      '',
-    ].join('\n')
+    const projectPath = join(repoRoot, 'project')
+    const output = join(projectPath, 'Floorplan_ecc', 'output')
+    const design = join(output, 'design.edb')
+    await mkdir(output, { recursive: true })
+    await writeFile(design, eccdbSnapshot())
     const chipService = new ChipViewerService({
       appPath,
       closeLogFile: vi.fn(),
@@ -152,31 +141,16 @@ describe('development wrappers', () => {
         DISPLAY: ':99',
       },
       execFile: chipExecFile,
-      fileExists: (path) =>
-        [chipDefPath, chipManifestPath, ...chipGeometryFiles].includes(path) ||
-        existsSync(path),
       isPackaged: false,
       openLogFile: vi.fn(() => 11),
       platform: 'linux',
-      realPath: async (path) => path,
-      readTextFile: async (path) => {
-        if (path === chipManifestPath) {
-          return chipGeometryManifest
-        }
-        throw new Error(`unexpected read: ${path}`)
-      },
       spawnProcess: chipSpawnProcess,
       viewerLogDirectory: join(userDataPath, 'logs', 'chip-viewer'),
       viewerStartupCheckMs: 0,
       workspaceResourceService: {
         resolveStepInfo: async (request) => ({
           id: request.id,
-          info: {
-            db: chipDbPath,
-            def: chipDefPath,
-            gds: chipGdsPath,
-            image: chipImagePath,
-          },
+          info: { geometryManifest: design },
           message: [],
           missing: [],
           response: 'available',
@@ -185,10 +159,7 @@ describe('development wrappers', () => {
       },
     })
 
-    const opening = chipService.open({
-      projectPath: '/project',
-      step: 'Floorplan',
-    })
+    const opening = chipService.open({ projectPath, step: 'Floorplan' })
 
     await vi.waitFor(() => expect(chipExecFile).toHaveBeenCalledOnce(), { timeout: 100 })
     expect(chipExecFile).toHaveBeenCalledWith(chipViewerWrapperPath, ['--build-only'], {
@@ -202,7 +173,7 @@ describe('development wrappers', () => {
     expect(launchOrder).toEqual(['build', 'spawn'])
     expect(chipSpawnProcess).toHaveBeenCalledWith(
       chipViewerWrapperPath,
-      ['--manifest', chipManifestPath, '--mode', 'view'],
+      ['--eccdb', design, '--mode', 'view'],
       expect.objectContaining({
         detached: true,
         stdio: ['ignore', expect.any(Number), expect.any(Number)],

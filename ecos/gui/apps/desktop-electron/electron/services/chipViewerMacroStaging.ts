@@ -1,3 +1,4 @@
+import { eccFlowStepKey } from '@ecos-studio/shared'
 import { createGunzip } from 'node:zlib'
 import { Readable } from 'node:stream'
 
@@ -102,7 +103,7 @@ export interface StdcellStaging {
 export type ReadBinaryFile = (path: string) => Promise<Buffer>
 
 export function isMacroPlacementStep(step: string): boolean {
-  return MACRO_PLACEMENT_STEPS.includes(step.trim().toLowerCase().replace(/\s+/g, ''))
+  return MACRO_PLACEMENT_STEPS.includes(eccFlowStepKey(step))
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -69,13 +70,6 @@ const DEFAULT_MANIFEST_FILE_PATHS = [
   GEOMETRY_SIDMAP,
   GEOMETRY_VIEW,
 ]
-const DEF_VIEW_STEP_DIRECTORY = join(PROJECT_ROOT, 'defview')
-const DEF_VIEW_GEOMETRY_DIR = join(DEF_VIEW_STEP_DIRECTORY, 'output', 'geometry')
-const DEF_VIEW_MANIFEST = join(DEF_VIEW_GEOMETRY_DIR, 'geometry.manifest')
-const DEF_VIEW_MANIFEST_FILE_PATHS = DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
-  join(DEF_VIEW_GEOMETRY_DIR, 'epochs', '1', basename(path)),
-)
-
 function geometryManifest(overrides: Record<string, string> = {}) {
   const entries = [
     ['schema_version', '1'],
@@ -152,6 +146,7 @@ function createService(options: {
   includeDefaultDefPath?: boolean
   isPackaged?: boolean
   layoutEditRuntime?: NonNullable<ChipViewerServiceOptions['layoutEditRuntime']>
+  legacyComparison?: boolean
   onWorkspaceRevisionChanged?: ChipViewerServiceOptions['onWorkspaceRevisionChanged']
   openLogFile?: (path: string, flags: string) => number
   readBinaryFile?: ChipViewerServiceOptions['readBinaryFile']
@@ -286,6 +281,7 @@ function createService(options: {
       existingPaths.has(path) || (options.fileExists ? options.fileExists(path) : false),
     isPackaged: options.isPackaged ?? false,
     layoutEditRuntime,
+    legacyComparison: options.legacyComparison ?? true,
     onWorkspaceRevisionChanged: options.onWorkspaceRevisionChanged,
     openLogFile,
     platform: options.platform ?? 'linux',
@@ -1355,34 +1351,16 @@ describe('ChipViewerService', () => {
     )
   })
 
-  it('opens a Workspace DEF snapshot read-only from its geometry manifest', async () => {
+  it('reports that DEF View must be regenerated when the native design is missing', async () => {
     const devBinaries = devChipViewerPaths()
-    const { execFile, service, spawnProcess } = createService({
-      existingPaths: [
-        devBinaries.cargoManifest,
-        devBinaries.viewer,
-        DEF_VIEW_MANIFEST,
-        ...DEF_VIEW_MANIFEST_FILE_PATHS,
-      ],
-      files: { [DEF_VIEW_MANIFEST]: geometryManifest() },
+    const { service, spawnProcess } = createService({
+      existingPaths: [devBinaries.cargoManifest, devBinaries.viewer],
     })
 
-    await service.open({
-      mode: 'view',
-      projectPath: PROJECT_ROOT,
-      step: 'defview',
-    })
-
-    expect(execFile).not.toHaveBeenCalledWith(
-      devBinaries.ecc,
-      expect.anything(),
-      expect.any(Object),
-    )
-    expect(spawnProcess).toHaveBeenCalledWith(
-      devBinaries.viewer,
-      ['--manifest', DEF_VIEW_MANIFEST, '--mode', 'view'],
-      expect.any(Object),
-    )
+    await expect(
+      service.open({ mode: 'view', projectPath: PROJECT_ROOT, step: 'defview' }),
+    ).rejects.toThrow('No authoritative ECCDB design is available for DEF View')
+    expect(spawnProcess).not.toHaveBeenCalled()
   })
 
   it('rejects edit mode for a Workspace DEF snapshot', async () => {
@@ -2608,6 +2586,7 @@ describe('ChipViewerService', () => {
     await vi.waitFor(() => {
       expect(importMacroPlacements).toHaveBeenCalledWith({
         commandId: `${EDIT_BRIDGE_ID}:2`,
+        commitStepOutput: true,
         expectedWorkspaceRevision: 1,
         tcl: expect.stringContaining('placeInstance u_sram01 5 3 R0'),
         workspaceHandle: 'workspace-handle-1',
@@ -2648,6 +2627,7 @@ describe('ChipViewerService', () => {
     await vi.waitFor(() => {
       expect(importMacroPlacements).toHaveBeenNthCalledWith(2, {
         commandId: `${EDIT_BRIDGE_ID}:4`,
+        commitStepOutput: true,
         expectedWorkspaceRevision: 2,
         tcl: expect.stringContaining('placeInstance u_sram01 9 3 R0'),
         workspaceHandle: 'workspace-handle-1',
@@ -3242,6 +3222,10 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     step = 'preFloorplan',
     name = 'design.edb',
     declaredOnly = false,
+    importMacroPlacements?: NonNullable<
+      NonNullable<ChipViewerServiceOptions['layoutEditRuntime']>['importMacroPlacements']
+    >,
+    currentRevision?: () => number,
   ) {
     const projectPath = await realpath(
       await mkdtemp(join(tmpdir(), 'chip-viewer-eccdb-')),
@@ -3259,13 +3243,24 @@ describe('ChipViewerService Binary v3 snapshots', () => {
       fileExists: existsSync,
       includeDefaultDefPath: false,
       isPackaged: true,
+      legacyComparison: false,
       resourcesPath: '/resources',
       layoutEditRuntime: {
-        openWorkspace: async () => ({
+        importMacroPlacements,
+        ...(currentRevision
+          ? {
+              workspaceSession: async () => ({
+                directory: projectPath,
+                workspaceHandle: 'workspace-1',
+                workspaceRevision: currentRevision(),
+              }),
+            }
+          : {}),
+        openWorkspace: vi.fn(async () => ({
           directory: projectPath,
           workspaceHandle: 'workspace-1',
           workspaceRevision: 1,
-        }),
+        })),
       },
       readTextFile: (path) => readFile(path, 'utf8'),
       readBinaryFile: readFile,
@@ -3310,15 +3305,278 @@ describe('ChipViewerService Binary v3 snapshots', () => {
       expect(result.geometryManifestPath).toBe(snapshotPath)
       expect(spawnProcess).toHaveBeenCalledWith(
         viewer,
-        ['--eccdb', snapshotPath, '--mode', 'view'],
+        [
+          '--eccdb',
+          snapshotPath,
+          '--mode',
+          'view',
+          '--geometry-companion',
+          join(output, 'geometry', 'geometry.manifest'),
+        ],
         expect.any(Object),
       )
     },
   )
 
+  it('opens DEF View from the published ECCDB bundle', async () => {
+    const { projectPath, output, service, spawnProcess, viewer } = await prepareWorkspace(
+      eccdbSnapshot(),
+      'defview',
+      'layout.edb',
+    )
+    const defViewOutput = join(projectPath, 'defview', 'output')
+    await mkdir(defViewOutput, { recursive: true })
+    const bundle = join(defViewOutput, 'layout.edb')
+    await rename(join(output, 'layout.edb'), bundle)
+
+    await expect(service.open({ projectPath, step: 'defview' })).resolves.toMatchObject({
+      geometryManifestPath: bundle,
+      spawned: true,
+    })
+    expect(spawnProcess).toHaveBeenCalledWith(
+      viewer,
+      ['--eccdb', bundle, '--mode', 'view'],
+      expect.any(Object),
+    )
+  })
+
+  it.each(['view', 'edit'] as const)(
+    'rejects projection-only output before preparing a %s window',
+    async (mode) => {
+      const {
+        projectPath,
+        step,
+        snapshotPath,
+        output,
+        service,
+        spawnProcess,
+        execFile,
+        layoutEditRuntime,
+      } = await prepareWorkspace(eccdbSnapshot(), 'macroPlacement')
+      await rm(snapshotPath)
+      const geometry = join(output, 'geometry')
+      await mkdir(geometry)
+      await writeFile(join(geometry, 'geometry.manifest'), geometryManifest())
+
+      await expect(service.open({ projectPath, step, mode })).rejects.toThrow(
+        'has no authoritative ECCDB design',
+      )
+      expect(spawnProcess).not.toHaveBeenCalled()
+      expect(execFile).not.toHaveBeenCalled()
+      expect(layoutEditRuntime.openWorkspace).not.toHaveBeenCalled()
+    },
+  )
+
+  it('discovers a named native Design domain alongside Tech, Library, and Bus metadata', async () => {
+    const domain = (kind: number) => {
+      const header = Buffer.alloc(32)
+      header.write('IEDAEDB\0', 0, 'latin1')
+      header.writeUInt32LE(2, 8)
+      header.writeUInt32LE(header.length, 12)
+      header.writeUInt32LE(kind, 16)
+      header.writeUInt32LE([0, 13, 7, 23][kind]!, 20)
+      return header
+    }
+    let macroLocation: string
+    const importMacroPlacements = vi.fn(async () => {
+      await writeFile(macroLocation, 'placeInstance u_macro 3 2 R90\n')
+      return { directory: '', workspaceId: 'workspace-1', workspaceRevision: 2 }
+    })
+    const {
+      projectPath,
+      step,
+      output,
+      service,
+      snapshotPath,
+      spawnProcess,
+      viewer,
+      watchDirectory,
+      writeTextFile,
+      workspaceResourceService,
+    } = await prepareWorkspace(
+      domain(3),
+      'macroPlacement',
+      'layout.edb',
+      false,
+      importMacroPlacements,
+    )
+    const technology = join(output, 'tech.edb')
+    const library = join(output, 'library.edb')
+    const geometry = join(output, 'geometry')
+    const buses = join(geometry, 'geometry.buses.txt')
+    await mkdir(geometry)
+    await writeFile(join(geometry, 'geometry.manifest'), 'buses=geometry.buses.txt\n')
+    await writeFile(buses, '')
+    await writeFile(technology, domain(1))
+    await writeFile(library, domain(3))
+    await expect(service.open({ projectPath, step })).rejects.toThrow(
+      'Invalid ECCDB native domain file',
+    )
+    expect(spawnProcess).not.toHaveBeenCalled()
+
+    await writeFile(library, domain(2))
+    await expect(service.open({ projectPath, step })).resolves.toMatchObject({
+      geometryManifestPath: snapshotPath,
+      spawned: true,
+    })
+    expect(spawnProcess).toHaveBeenCalledWith(
+      viewer,
+      [
+        '--native-canvas-binary',
+        technology,
+        library,
+        snapshotPath,
+        '--mode',
+        'view',
+        '--geometry-companion',
+        join(geometry, 'geometry.manifest'),
+      ],
+      expect.any(Object),
+    )
+
+    const config = join(projectPath, 'config')
+    await mkdir(config, { recursive: true })
+    macroLocation = join(config, 'macro_location.tcl')
+    await writeFile(macroLocation, 'placeInstance u_macro 1.25 2 R90\n')
+    workspaceResourceService.resolveStepInfo.mockResolvedValueOnce({
+      id: 'layout',
+      info: { geometryManifest: join(geometry, 'geometry.manifest') },
+      message: [],
+      missing: [],
+      response: 'available',
+      step,
+    })
+    const edit = await service.open({ projectPath, step, mode: 'edit' })
+    expect(edit.macroStaging).toEqual({ enabled: true })
+    const savedOrigins = join(edit.editCommandDirectory!, 'saved-macro-origins.json')
+    expect(spawnProcess).toHaveBeenLastCalledWith(
+      viewer,
+      expect.arrayContaining(['--macro-staging-file', savedOrigins]),
+      expect.any(Object),
+    )
+    const savedOriginsJson = writeTextFile.mock.calls.find(
+      ([path]) => path === `${savedOrigins}.tmp`,
+    )?.[1]
+    expect(JSON.parse(savedOriginsJson ?? '{}')).toEqual({
+      schema: 1,
+      savedMacrosMicrons: [{ instance: 'u_macro', orientation: 'R90', x: 1.25, y: 2 }],
+    })
+    const command = 'control-save-6.json'
+    await mkdir(edit.editCommandDirectory!, { recursive: true })
+    await writeFile(
+      join(edit.editCommandDirectory!, command),
+      JSON.stringify({
+        action: 'save',
+        command_id: 6,
+        native_dbu_per_micron: 2000,
+        native_placements: [
+          { name: 'u_macro', x_dbu: 6000, y_dbu: 4000, orient: 'R90', status: 'fixed' },
+        ],
+      }),
+    )
+    watchDirectory.mock.calls[0]?.[1](command)
+    await vi.waitFor(() => {
+      expect(importMacroPlacements).toHaveBeenCalledWith({
+        commandId: expect.stringMatching(/:6$/),
+        commitStepOutput: true,
+        expectedWorkspaceRevision: 1,
+        tcl: expect.stringContaining('placeInstance u_macro 3 2 R90'),
+        workspaceHandle: 'workspace-1',
+      })
+      expect(writeTextFile).toHaveBeenCalledWith(
+        join(edit.editResultDirectory!, 'control-result-save-6.json.tmp'),
+        expect.stringContaining('"accepted": true'),
+      )
+      expect(writeTextFile).toHaveBeenCalledWith(
+        `${savedOrigins}.tmp`,
+        expect.stringContaining('"x":3'),
+      )
+    })
+  })
+
+  it('keeps saves bound to the last installed sync after a later offer fails to load', async () => {
+    let revision = 2
+    const importMacs = vi.fn(async (request: { expectedWorkspaceRevision: number }) => {
+      if (request.expectedWorkspaceRevision !== revision)
+        throw new Error('Workspace revision conflict')
+      return { directory: '', workspaceId: 'workspace-1', workspaceRevision: ++revision }
+    })
+    const { projectPath, step, service, snapshotPath, watchDirectory, writeTextFile } =
+      await prepareWorkspace(
+        eccdbSnapshot(),
+        'macroPlacement',
+        'design.edb',
+        true,
+        importMacs,
+        () => revision,
+      )
+    const config = join(projectPath, 'config')
+    await mkdir(config, { recursive: true })
+    await writeFile(join(config, 'macro_location.tcl'), 'placeInstance u_macro 1 2 R90\n')
+    const edit = await service.open({ projectPath, step, mode: 'edit' })
+    await mkdir(edit.editCommandDirectory!, { recursive: true })
+    const send = async (action: 'save' | 'sync', id: number, body: object = {}) => {
+      const command = `control-${action}-${id}.json`
+      const result = join(
+        edit.editResultDirectory!,
+        `control-result-${action}-${id}.json.tmp`,
+      )
+      await writeFile(
+        join(edit.editCommandDirectory!, command),
+        JSON.stringify({
+          action,
+          command_id: id,
+          ...body,
+        }),
+      )
+      watchDirectory.mock.calls[0]?.[1](command)
+      return vi.waitFor(() => {
+        const json = writeTextFile.mock.calls.find(([path]) => path === result)?.[1]
+        expect(json).toBeDefined()
+        return JSON.parse(json!)
+      })
+    }
+    const placements = {
+      native_dbu_per_micron: 1000,
+      native_placements: [
+        { name: 'u_macro', x_dbu: 2000, y_dbu: 2000, orient: 'R90', status: 'fixed' },
+      ],
+    }
+    expect(await send('save', 1, placements)).toMatchObject({ accepted: false })
+    const sync = await send('sync', 2)
+    expect(sync).toMatchObject({
+      accepted: true,
+      workspace_sync: { design_path: snapshotPath },
+    })
+    expect(writeTextFile).toHaveBeenCalledWith(
+      `${sync.workspace_sync.saved_origins_path}.tmp`,
+      expect.stringContaining('"x":1'),
+    )
+    expect(await send('save', 3, placements)).toMatchObject({ accepted: false })
+    // The Viewer offers no installation acknowledgement for the second Sync.
+    // Its next save still carries the first successfully loaded token.
+    expect(await send('sync', 4)).toMatchObject({ accepted: true })
+    expect(await send('save', 5, { ...placements, workspace_sync_id: 2 })).toMatchObject({
+      accepted: true,
+    })
+    expect(importMacs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedWorkspaceRevision: 2 }),
+    )
+    expect(await send('save', 6, { ...placements, workspace_sync_id: 4 })).toMatchObject({
+      accepted: false,
+    })
+    expect(await send('save', 7, placements)).toMatchObject({ accepted: false })
+    expect(await send('save', 8, { ...placements, workspace_sync_id: 2 })).toMatchObject({
+      accepted: true,
+    })
+    expect(importMacs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedWorkspaceRevision: 3 }),
+    )
+  })
+
   it.each([
     ['bad magic', 0, 'magic or version'],
-    ['header CRC', 60, 'header CRC32'],
+    ['bad TOC alignment', 48, 'TOC bounds or alignment'],
   ] as const)('rejects Binary v3 %s', async (_label, offset, message) => {
     const bytes = eccdbSnapshot()
     bytes[offset] ^= 1
@@ -3330,21 +3588,46 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     expect(spawnProcess).not.toHaveBeenCalled()
   })
 
-  it('rejects a truncated TOC and requires render data', async () => {
+  it('requires canonical geometry and accepts a bundle without viewer projection', async () => {
     const { projectPath, step, service, snapshotPath, spawnProcess } =
       await prepareWorkspace(eccdbSnapshot().subarray(0, -1))
     await expect(service.open({ projectPath, step })).rejects.toThrow('TOC bounds')
-    await writeFile(snapshotPath, eccdbSnapshot({ omit: 0x000c }))
-    await expect(service.open({ projectPath, step })).rejects.toThrow(
-      'RenderLayerShapesPod',
-    )
+    await writeFile(snapshotPath, eccdbSnapshot({ omit: 0x000b }))
+    await expect(service.open({ projectPath, step })).rejects.toThrow('DesignGeometryPod')
     expect(spawnProcess).not.toHaveBeenCalled()
+    await writeFile(snapshotPath, eccdbSnapshot({ omit: 0x000c }))
+    await expect(service.open({ projectPath, step })).resolves.toMatchObject({
+      spawned: true,
+    })
   })
 
-  it('accepts embedded DRC or passes the external DRC sidecar to the viewer', async () => {
-    const { projectPath, step, stepPath, service, snapshotPath, spawnProcess, viewer } =
-      await prepareWorkspace(eccdbSnapshot(), 'drc')
-    await expect(service.open({ projectPath, step })).rejects.toThrow('missing DRC data')
+  it('opens the DRC layout and passes available report inputs to the viewer', async () => {
+    const {
+      projectPath,
+      step,
+      stepPath,
+      output,
+      service,
+      snapshotPath,
+      spawnProcess,
+      viewer,
+    } = await prepareWorkspace(eccdbSnapshot(), 'drc')
+    await expect(service.open({ projectPath, step })).resolves.toMatchObject({
+      spawned: true,
+    })
+    expect(spawnProcess).toHaveBeenLastCalledWith(
+      viewer,
+      ['--eccdb', snapshotPath, '--mode', 'view'],
+      expect.objectContaining({
+        env: expect.objectContaining({ ECOS_CHIP_VIEWER_STEP: step }),
+      }),
+    )
+    const displayManifest = join(output, 'display.manifest')
+    await writeFile(displayManifest, 'display.0000=display/0000.gdisplay\n')
+    await expect(service.open({ projectPath, step })).resolves.toMatchObject({
+      spawned: true,
+    })
+    await rm(displayManifest)
     const sidecar = join(stepPath, 'feature', 'drc.step.json')
     await mkdir(join(stepPath, 'feature'))
     await writeFile(sidecar, JSON.stringify({ drc: { distribution: {} } }))
@@ -3354,8 +3637,22 @@ describe('ChipViewerService Binary v3 snapshots', () => {
       expect.arrayContaining(['--drc-data', sidecar]),
       expect.any(Object),
     )
-    await writeFile(snapshotPath, eccdbSnapshot({ drc: true }))
     await rm(sidecar)
+    const geometry = join(output, 'geometry')
+    const companion = join(geometry, 'geometry.manifest')
+    await mkdir(geometry)
+    await writeFile(companion, 'drc=violations.json\n')
+    await writeFile(join(geometry, 'violations.json'), JSON.stringify({ drc: {} }))
+    await service.open({ projectPath, step })
+    expect(spawnProcess).toHaveBeenLastCalledWith(
+      viewer,
+      ['--eccdb', snapshotPath, '--mode', 'view', '--geometry-companion', companion],
+      expect.any(Object),
+    )
+
+    await rm(geometry, { recursive: true })
+    await writeFile(sidecar, JSON.stringify({ drc: { distribution: {} } }))
+    await writeFile(snapshotPath, eccdbSnapshot({ drc: true }))
     await service.open({ projectPath, step })
     expect(spawnProcess).toHaveBeenLastCalledWith(
       viewer,
@@ -3369,33 +3666,19 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     { codec: 1, label: 'Zstd' },
     { codec: 2, label: 'Zlib' },
   ])(
-    'stages Binary v3 macros and standard-cell area from $label chunks without masters TSV or DEF',
+    'opens Binary v3 $label input without decoding placement in Studio',
     async ({ codec }) => {
       const { projectPath, step, service, snapshotPath, spawnProcess, writeTextFile } =
         await prepareWorkspace(eccdbSnapshot({ codec }))
       const result = await service.open({ mode: 'edit', projectPath, step })
       const staging = writeTextFile.mock.calls.find(([path]) =>
-        path.endsWith('macro-staging.json.tmp'),
+        path.endsWith('saved-macro-origins.json.tmp'),
       )
 
       expect(result.macroStaging).toEqual({ enabled: true })
       expect(JSON.parse(staging?.[1] ?? '{}')).toEqual({
         schema: 1,
-        dbuPerMicron: 1000,
-        dieArea: { lx: 0, ly: 0, hx: 52_000, hy: 53_000 },
-        macros: [
-          {
-            name: 'u_sram01',
-            master: 'SRAM_64x32',
-            widthDbu: 40_000,
-            heightDbu: 30_000,
-            orient: 'MY90',
-            placed: true,
-            xDbu: 1500,
-            yDbu: 2700,
-          },
-        ],
-        stdcellStaging: { count: 1, areaDbu: 120_000 },
+        savedMacrosMicrons: [],
       })
       expect(spawnProcess).toHaveBeenCalledWith(
         expect.any(String),
@@ -3405,59 +3688,19 @@ describe('ChipViewerService Binary v3 snapshots', () => {
     },
   )
 
-  it('falls back to an external DEF when the instance table uses an unsupported codec', async () => {
-    const { projectPath, step, service, defPath, writeTextFile } = await prepareWorkspace(
-      eccdbSnapshot({ codec: 3, codecFor: 0x0008 }),
-    )
-    await writeFile(
-      defPath,
-      [
-        'UNITS DISTANCE MICRONS 1000 ;',
-        'DIEAREA ( 0 0 ) ( 52000 53000 ) ;',
-        'COMPONENTS 1 ;',
-        '- u_sram01 SRAM_64x32 + FIXED ( 100 200 ) W ;',
-        'END COMPONENTS',
-      ].join('\n'),
-    )
-    const result = await service.open({ mode: 'edit', projectPath, step })
-    const staging = writeTextFile.mock.calls.find(([path]) =>
-      path.endsWith('macro-staging.json.tmp'),
-    )
-    expect(result.macroStaging).toEqual({ enabled: true })
-    expect(JSON.parse(staging?.[1] ?? '{}').macros[0]).toMatchObject({
-      xDbu: 100,
-      yDbu: 200,
-      orient: 'R90',
-    })
-  })
-
-  it('falls back to a schema-1 JSON export when the master table uses an unsupported codec', async () => {
-    const { projectPath, step, service, output, writeTextFile } = await prepareWorkspace(
-      eccdbSnapshot({ codec: 3, codecFor: 0x0005 }),
-    )
-    const manifest = {
-      schema: 1,
-      dbuPerMicron: 1000,
-      dieArea: { lx: 0, ly: 0, hx: 52_000, hy: 53_000 },
-      macros: [
-        {
-          name: 'u_sram01',
-          master: 'SRAM_64x32',
-          widthDbu: 40_000,
-          heightDbu: 30_000,
-          orient: 'R270',
-          placed: true,
-          xDbu: 300,
-          yDbu: 400,
-        },
-      ],
-    }
-    await writeFile(join(output, 'macro-staging.json'), JSON.stringify(manifest))
-    const result = await service.open({ mode: 'edit', projectPath, step })
-    const staging = writeTextFile.mock.calls.find(([path]) =>
-      path.endsWith('macro-staging.json.tmp'),
-    )
-    expect(result.macroStaging).toEqual({ enabled: true })
-    expect(JSON.parse(staging?.[1] ?? '{}')).toEqual(manifest)
-  })
+  it.each([
+    [0x0008, 'DesignInstancesPod'],
+    [0x0005, 'LibMastersPod'],
+  ] as const)(
+    'rejects an unsupported codec for canonical chunk %s',
+    async (chunk, label) => {
+      const { projectPath, step, service, spawnProcess } = await prepareWorkspace(
+        eccdbSnapshot({ codec: 3, codecFor: chunk }),
+      )
+      await expect(service.open({ mode: 'edit', projectPath, step })).rejects.toThrow(
+        label,
+      )
+      expect(spawnProcess).not.toHaveBeenCalled()
+    },
+  )
 })
