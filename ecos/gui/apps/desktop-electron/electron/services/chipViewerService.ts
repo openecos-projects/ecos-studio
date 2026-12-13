@@ -60,7 +60,7 @@ import {
 } from './eccdbSnapshotReader'
 
 const BUILD_HINT =
-  'Build them with: cd ecos/chip-viewer && cargo build --release -p chip-viewer-native; then build the ECC CLI package.'
+  'Run bash ecos/scripts/chip-viewer-native-wrapper.sh --build-only from the Studio repository root and install the ECC CLI package.'
 const GEOMETRY_SCHEMA_VERSION = 1
 const VIEWER_STARTUP_HEALTH_CHECK_MS = 800
 const DEF_VIEW_STEP = 'defview'
