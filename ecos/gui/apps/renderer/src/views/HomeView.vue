@@ -22,6 +22,18 @@
             @switch-workspace="switchWorkspace"
             :items="telemetry"
             :status="headerStatus"
+            :status-step="statusStepLabel"
+            :status-detail="statusDetail"
+            :journey="journey"
+            :operation="latest"
+            :tail="logTail"
+            :stoppable="stoppable"
+            :opening="opening"
+            :issues="issues"
+            @inspect-status="inspectStatus"
+            @diagnosis="statusPanel = 'failure'"
+            @readiness="statusPanel = 'readiness'"
+            @stop="stop()"
             :busy="busy"
             :resumable="resumable"
             :range-available="journey.total > 0"
@@ -42,63 +54,6 @@
             @set-baseline="setBaseline"
             @compare="compareInProjectHub"
           />
-          <LayoutSelectionBar :selection="selection" />
-          <WorkspaceStatusBanners
-            :journey="journey"
-            :operation="latest"
-            :tail="logTail"
-            :diagnosis="diagnosis"
-            :readiness="readiness"
-            :checking="checking"
-            @check="checkReadiness"
-            :freshness="freshnessNotice"
-            :stoppable="stoppable"
-            :busy="busy || opening"
-            :macro-notice="macroAutoLaunchNotice"
-            @logs="navigate('logs')"
-            @stop="stop()"
-            @resume="action('resume')"
-            @restart="check('restart')"
-            @open-viewer="openMacroLayout()"
-            @jump="jump"
-            @agent="ask"
-            @bundle="bundle"
-            @analysis="
-              diagnosticAnalysis(diagnosis?.causeStep ?? diagnosis?.step ?? undefined)
-            "
-            @fix="fix"
-            @inspect-step="inspectDiagnosticStep"
-            @open-source="openSource"
-          />
-          <WorkspaceRepairDialog
-            v-if="repair && diagnosticContext"
-            :action="repair"
-            :context="diagnosticContext"
-            :existing-workspace-ids="existingWorkspaceIds"
-            @close="repair = undefined"
-            @repaired="refreshRepair"
-            @open-workspace="openRepairedWorkspace"
-            @repaired-and-run="applyRepairAndRun"
-          />
-          <div
-            v-if="sweepCompletion"
-            class="wb-row wb-card workspace-notice"
-            role="status"
-          >
-            <span>{{
-              sweepCreatedLabel(sweepCompletion.created, sweepCompletion.total)
-            }}</span>
-            <RouterLink
-              :to="
-                projectHubLocation({
-                  hubTab: 'analysis',
-                  sweepBatch: sweepCompletion.batchId,
-                })
-              "
-            >
-              {{ label('View Sweep Batch', '查看扫描批次') }}
-            </RouterLink>
-          </div>
           <nav class="workspace-tabs" :aria-label="w('workspace')">
             <button
               v-for="id in workbenchTabs"
@@ -280,6 +235,33 @@
             />
           </section>
         </main>
+        <LayoutSelectionBar :selection="selection" />
+        <WorkspaceStatusDialogs
+          v-model="statusPanel"
+          :diagnosis="diagnosis"
+          :readiness="readiness"
+          :checking="checking"
+          @check="checkReadiness"
+          @jump="jump"
+          @agent="ask"
+          @bundle="bundle"
+          @analysis="
+            diagnosticAnalysis(diagnosis?.causeStep ?? diagnosis?.step ?? undefined)
+          "
+          @fix="fix"
+          @inspect-step="inspectDiagnosticStep"
+          @open-source="openSource"
+        />
+        <WorkspaceRepairDialog
+          v-if="repair && diagnosticContext"
+          :action="repair"
+          :context="diagnosticContext"
+          :existing-workspace-ids="existingWorkspaceIds"
+          @close="repair = undefined"
+          @repaired="refreshRepair"
+          @open-workspace="openRepairedWorkspace"
+          @repaired-and-run="applyRepairAndRun"
+        />
         <Transition name="step-drawer-slide">
           <aside
             v-if="specPanelOpen"
@@ -422,10 +404,13 @@ import { workspaceResultFreshnessNotice } from '@/components/home/dashboardData'
 import { hasChipViewerEdits } from '@/components/step-config/useStagedStepConfigSave'
 import WorkspaceWorkbenchHeader from '@/components/workbench-v2/WorkspaceWorkbenchHeader.vue'
 import LayoutSelectionBar from '@/components/workbench-v2/LayoutSelectionBar.vue'
-import { useWorkspaceReadiness } from '@/components/workbench-v2/useWorkspaceReadiness'
+import {
+  readinessIssues,
+  useWorkspaceReadiness,
+} from '@/components/workbench-v2/useWorkspaceReadiness'
 import WorkspaceRepairDialog from '@/components/workbench-v2/WorkspaceRepairDialog.vue'
 import { useDiagnosticActions } from '@/components/workbench-v2/useDiagnosticActions'
-import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
+import WorkspaceStatusDialogs from '@/components/workbench-v2/WorkspaceStatusDialogs.vue'
 import ClockOverrideDialog from '@/components/workbench-v2/ClockOverrideDialog.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
 import {
@@ -636,6 +621,7 @@ watch(specPanelOpen, (open, _previous, onCleanup) => {
 const analysisMounted = ref(false)
 const paramsMounted = ref(false)
 const macroAutoLaunchNotice = ref<string | null>(null)
+const statusPanel = ref<'failure' | 'readiness'>()
 let sawActiveRunForWorkspace = false
 const autoOpenedMacroKeys = new Set<string>()
 const showConfiguration = ref(false)
@@ -667,6 +653,7 @@ watch([workspacePath, () => workspaceSession.value.sessionId], () => {
   specPanelOpen.value = false
   analysisMounted.value = tab.value === 'analysis'
   macroAutoLaunchNotice.value = null
+  statusPanel.value = undefined
   sawActiveRunForWorkspace = false
   autoOpenedMacroKeys.clear()
   dialog.value = null
@@ -798,8 +785,8 @@ watch(
             '已自动打开 Chip Viewer。摆放完成后点击「Save & Resume Flow」即可继续流程。',
           )
         : label(
-            'Could not auto-open Chip Viewer. Use the button below to launch or resume manually.',
-            '未能自动打开 Chip Viewer，请点击下方按钮手动打开或继续运行。',
+            'Could not auto-open Chip Viewer. Click to launch manually.',
+            '未能自动打开 Chip Viewer，请点击手动打开。',
           )
     })()
   },
@@ -904,6 +891,17 @@ const {
   occupiedIds: occupiedSweepIds,
   sweepError,
 } = experiments
+watch(sweepCompletion, (completion) => {
+  if (!completion) return
+  showToast({
+    severity: completion.created === completion.total ? 'success' : 'warn',
+    summary: sweepCreatedLabel(completion.created, completion.total),
+    detail: label(
+      `Project Hub · Analysis · ${completion.batchId}`,
+      `项目中心 · 分析 · ${completion.batchId}`,
+    ),
+  })
+})
 const recipeSweep = computed(() => {
   const current = sweep.value
   if (!current || current === 'frequency') return undefined
@@ -1084,13 +1082,67 @@ const resumable = computed(() => {
 })
 const headerStatus = computed(() => {
   if (journey.value.state === 'running') return 'running'
-  if (journey.value.state === 'awaiting_manual_macros') return undefined
+  if (journey.value.awaitingMacros) return 'awaiting_manual_macros'
   if (stopped.value) return 'stopped'
   if (journey.value.state === 'failed') return 'failed'
   if (freshness.value?.status === 'stale' || freshness.value?.status === 'mixed')
     return 'stale'
   return undefined
 })
+const issues = computed(() => readinessIssues(readiness.value, diagnosis.value))
+watch([headerStatus, issues], ([status, currentIssues]) => {
+  if (
+    status === 'running' ||
+    (statusPanel.value === 'failure' && status !== 'failed') ||
+    (statusPanel.value === 'readiness' && !currentIssues.length)
+  )
+    statusPanel.value = undefined
+})
+const statusStep = computed(() =>
+  headerStatus.value === 'stopped'
+    ? journey.value.stopped?.id || latest.value?.currentStep || latest.value?.step
+    : diagnosis.value?.causeStep || diagnosis.value?.step,
+)
+const statusNode = computed(() =>
+  nodes.value.find((node) => sameFlowStepName(node.id, statusStep.value || '')),
+)
+const statusStepLabel = computed(
+  () => statusNode.value?.label || stepShortLabel(statusStep.value),
+)
+const statusDetail = computed(() => {
+  switch (headerStatus.value) {
+    case 'awaiting_manual_macros':
+      return (
+        macroAutoLaunchNotice.value ||
+        label(
+          'Open Chip Viewer to place macros, then select Save & Resume Flow.',
+          '打开 Chip Viewer 摆放宏单元，完成后点击「Save & Resume Flow」继续流程。',
+        )
+      )
+    case 'failed':
+      return [label('Inspect failure', '查看失败原因'), statusStepLabel.value]
+        .filter(Boolean)
+        .join(' · ')
+    case 'stopped':
+      return [
+        statusStepLabel.value,
+        latest.value?.error?.message,
+        statusNode.value ? label('Inspect step', '查看步骤') : w('logsShort'),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    case 'stale':
+      return freshnessNotice.value?.detail || w('refresh')
+    default:
+      return undefined
+  }
+})
+function inspectStatus() {
+  if (headerStatus.value === 'awaiting_manual_macros') void openMacroLayout()
+  else if (statusNode.value) inspectDiagnosticStep(statusNode.value.id)
+  else if (headerStatus.value === 'failed') statusPanel.value = 'failure'
+  else navigate('logs')
+}
 function navigate(next: WorkbenchTab, analysis?: AnalysisTab, step?: string) {
   if (next !== 'logs') clearLog()
   return router.push({
@@ -1565,7 +1617,7 @@ async function openSource(location: LogSourceLocation) {
 function action(
   id: 'run' | 'resume' | 'range' | 'fork' | 'viewer' | 'preflight' | 'refresh' | 'reset',
 ) {
-  if (id === 'run') void check('run')
+  if (id === 'run') void check(stopped.value ? 'restart' : 'run')
   if (id === 'preflight') void check('inspect')
   if (id === 'resume' && !busy.value) void runAllFlow({ resume: true })
   if (id === 'range' && !busy.value) rangeOpen.value = true
@@ -1701,10 +1753,6 @@ async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   padding: 0 8px 8px;
   color: var(--text-primary);
   font-size: 13px;
-}
-.workspace-notice {
-  background: var(--accent-soft);
-  border-inline-start: 3px solid var(--accent-color);
 }
 .workspace-spec-panel-bar {
   display: flex;

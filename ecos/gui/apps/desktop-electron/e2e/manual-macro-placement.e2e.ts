@@ -92,7 +92,10 @@ os.execv(binary, [binary, *sys.argv[1:]])
     await waitToolchainReady(app.page)
     await registerWorkspaceRoot(app.page, fixture.workspaceDir)
     await openWorkspaceInUi(app.page, fixture)
-    await app.page.locator('.wb-macro-gate-banner').waitFor({ timeout: 30000 })
+    await app.page
+      .locator('.workbench-header')
+      .getByRole('button', { name: 'Awaiting Macros' })
+      .waitFor({ timeout: 30000 })
     await test(
       fixture,
       app,
@@ -122,15 +125,8 @@ os.execv(binary, [binary, *sys.argv[1:]])
 it('prioritizes manual placement over an interrupted run and offers one Open Chip Viewer action for both steps', async () => {
   await withWorkbench('manual-macro-blocked', 2, async (fixture, { page }) => {
     await runToGate({ page }, fixture)
-    const waiting = 'Awaiting manual macro placement'
-    await page
-      .locator('.wb-macro-gate-banner')
-      .getByText(waiting, { exact: true })
-      .waitFor()
-    expect(
-      await page.getByRole('status').getByText('Run stopped', { exact: true }).count(),
-    ).toBe(0)
     const header = page.locator('.workbench-header')
+    await header.getByRole('button', { name: 'Awaiting Macros' }).waitFor()
     await header.getByRole('button', { name: 'Resume', exact: true }).waitFor()
     expect(
       await header
@@ -323,8 +319,8 @@ it('opens a gated zero-macro workspace without launching an edit window', async 
   await withWorkbench('manual-macro-empty', 0, async (fixture, { page }) => {
     await runToGate({ page }, fixture)
     await page
-      .locator('.wb-macro-gate-banner')
-      .getByText(/No hard macros detected/)
+      .locator('.workbench-header')
+      .getByTitle(/No hard macros detected/)
       .waitFor({ timeout: 30000 })
     const status = await page.evaluate(
       (request) =>

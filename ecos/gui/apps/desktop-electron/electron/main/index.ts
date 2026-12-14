@@ -345,6 +345,8 @@ function getDesktopServices() {
     projectScopeProvider: projectScopeService,
     replacementJournalDirectory: join(app.getPath('userData'), 'workspace-replacements'),
     runtimeMutationGuard: {
+      writeLegacyEccDb: (directory, content) =>
+        eccRuntimeService.writeLegacyEccDb(directory, content),
       isWorkspaceRuntimeActive: async (directory) =>
         eccRuntimeService.isWorkspaceRuntimeActive(directory) ||
         frontendRpcRuntimeService.isWorkspaceRuntimeActive(directory),

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { eccFlowStepKey, type WorkspaceCheckResult } from '@ecos-studio/shared'
+import type { WorkspaceCheckResult } from '@ecos-studio/shared'
+import { readinessIssues } from './useWorkspaceReadiness'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import { readinessJumps, jumpLabel, type DiagnosticJump } from './diagnosticActions'
 import { localizeReadinessSummary } from './diagnosticCopy'
@@ -15,21 +16,7 @@ const emit = defineEmits<{
   jump: [jump: DiagnosticJump]
 }>()
 const { label } = useWorkbenchI18n()
-const issues = computed(
-  () =>
-    props.result?.checks
-      .filter(
-        (c) =>
-          ['blocker', 'warning', 'notice'].includes(c.status) &&
-          !(
-            props.diagnosis?.code === c.id &&
-            eccFlowStepKey(props.diagnosis.causeStep ?? props.diagnosis.step ?? '') ===
-              eccFlowStepKey(c.step ?? '')
-          ),
-      )
-      .sort((a, b) => Number(b.status === 'blocker') - Number(a.status === 'blocker')) ??
-    [],
-)
+const issues = computed(() => readinessIssues(props.result, props.diagnosis))
 const blockers = computed(() => issues.value.filter((c) => c.status === 'blocker').length)
 const semantic = computed(() =>
   props.result?.mode === 'deep'
@@ -48,13 +35,7 @@ function itemSummary(item: NonNullable<WorkspaceCheckResult['checks']>[number]) 
 }
 </script>
 <template>
-  <article
-    v-if="
-      result?.availability === 'checked' && result.status !== 'ready' && issues.length
-    "
-    class="tech-card readiness"
-    role="status"
-  >
+  <article v-if="result && issues.length" class="tech-card readiness" role="status">
     <strong
       >{{
         blockers

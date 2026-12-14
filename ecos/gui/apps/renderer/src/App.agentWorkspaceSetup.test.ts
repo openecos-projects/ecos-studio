@@ -79,7 +79,8 @@ describe('agent workspace creation', () => {
   })
 
   it('hosts the flow-scoped step configuration editor in a top-level dialog', () => {
-    expect(source).toContain('@step-config="showStepConfigDialog = true"')
+    expect(source).not.toContain('@step-config=')
+    expect(source).toContain('watch(stepConfigDialogRequestCount,')
     expect(source).toContain(':visible="showStepConfigDialog"')
     expect(source).toContain('@update:visible="updateStepConfigDialogVisibility"')
     expect(source).toContain('<WorkspaceStepConfigDialog')
@@ -87,7 +88,7 @@ describe('agent workspace creation', () => {
     expect(source).not.toContain('<template #footer>')
   })
 
-  it('does not auto-open Edit/Config after agent workspace creation', () => {
+  it('does not auto-open step configuration after agent workspace creation', () => {
     const createStart = source.indexOf('async function createWorkspaceFromAgent')
     const createEnd = source.indexOf('provide(agentWorkspaceSetupKey', createStart)
     const createSource = source.slice(createStart, createEnd)

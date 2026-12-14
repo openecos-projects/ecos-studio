@@ -50,7 +50,7 @@ async function readLayout(page: Page) {
       }).length,
       overflowing: Array.from(
         document.querySelectorAll<HTMLElement>(
-          '.workbench-header, .workbench-command-bar, .workbench-command-actions, .workbench-metrics, .workbench-metric-items, .flow-kpi, .workbench-header .wb-pill, .workbench-banner',
+          '.workbench-header, .workbench-command-bar, .workbench-command-actions, .workbench-metrics, .workbench-metric-items, .flow-kpi, .workbench-header .wb-pill',
         ),
       )
         .filter(
@@ -257,6 +257,35 @@ describe('workspace dashboard layout', () => {
       await page.getByRole('slider', { name: 'Flow diagram zoom' }).inputValue(),
     ).toBe('1')
   })
+  it('opens resolved ECC DB inputs from Parameters & Recipes', async () => {
+    const page = launched!.page
+    await resize(1280, 800)
+    await page.locator('.workspace-tabs').getByText('Parameters & Recipes').click()
+    await page
+      .locator('.workspace-step-config-nav')
+      .getByText('ECC DB', { exact: true })
+      .click()
+    const threads = page.locator('.ecc-db input[name=thread_number]')
+    await threads.waitFor()
+    expect(await page.locator('.ecc-db dt').count()).toBe(7)
+    await shot('ecc-db')
+    const count = (await threads.inputValue()) === '8' ? '4' : '8'
+    await threads.fill(count)
+    await page.locator('.ecc-db button[type=submit]').click()
+    await expect
+      .poll(
+        async () => {
+          const text = await readFile(join(workspaceDir, 'config', 'db_ecc.json'), 'utf8')
+          return JSON.parse(text).INPUT.thread_number
+        },
+        { timeout: 30000 },
+      )
+      .toBe(Number(count))
+    await page.locator('.ecc-db .reload').click()
+    await expect.poll(() => threads.inputValue()).toBe(count)
+    await page.locator('.workspace-tabs').getByText('Flow DAG').click()
+  })
+
   it('restores the root failure, downstream badges and notices from a CLI ledger', async () => {
     const path = join(workspaceDir, 'home', 'flow.json')
     const original = await readFile(path, 'utf8')
@@ -289,10 +318,15 @@ describe('workspace dashboard layout', () => {
     try {
       await writeFile(path, JSON.stringify(flow))
       await page.reload()
-      await page.getByText(summary, { exact: true }).waitFor()
+      const header = page.locator('.workbench-header')
+      await header.getByRole('button', { name: /Run failed/ }).click()
+      await page.locator('.step-inspector-drawer').waitFor()
+      await page.locator('.step-diag-raw summary').click()
       await page
-        .getByText(`Affected steps · ${dependent.name}`, { exact: true })
+        .locator('.step-inspector-drawer')
+        .getByText(summary, { exact: true })
         .waitFor()
+      await page.locator('.workbench-header + .workspace-tabs').waitFor()
       const card = page.locator(`.flow-step-card[data-step="${root.name}"]`)
       expect(await card.getAttribute('data-status')).toBe('failed')
       expect(await card.getByTitle('Parallelism was limited').count()).toBe(1)
@@ -303,6 +337,17 @@ describe('workspace dashboard layout', () => {
       ).toContain('Blocked by ' + root.name)
       await resize(1280, 800)
       await shot('persisted-failure')
+      await header.locator('.workbench-more summary').click()
+      await header.getByRole('button', { name: 'Run diagnosis' }).click()
+      const diagnosis = page.getByRole('dialog', { name: 'Run diagnosis' })
+      await diagnosis
+        .getByText('The step process terminated unexpectedly with SIGKILL.', {
+          exact: true,
+        })
+        .waitFor()
+      await diagnosis
+        .getByText(`Affected steps · ${dependent.name}`, { exact: true })
+        .waitFor()
     } finally {
       await writeFile(path, original)
     }

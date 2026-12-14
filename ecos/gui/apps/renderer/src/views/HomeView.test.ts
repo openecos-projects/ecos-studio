@@ -24,7 +24,8 @@ import WorkbenchParameters from '@/components/workbench-v2/WorkbenchParameters.v
 import InlineSignoffPanel from '@/components/workbench-v2/InlineSignoffPanel.vue'
 import HomeView from './HomeView.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
-import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
+import WorkspaceWorkbenchHeader from '@/components/workbench-v2/WorkspaceWorkbenchHeader.vue'
+import JobFailureCard from '@/components/workbench-v2/JobFailureCard.vue'
 import { studioMetaApi } from '@/api/studioMeta'
 import {
   getWorkspaceResourceIndexApi,
@@ -83,6 +84,7 @@ const completedRun: EccBackgroundOperationOutcome = {
   step: '',
 }
 const desktop = {
+  diagnostics: { checkWorkspaceReadiness: vi.fn() },
   ecc: { runtime: { operationProjection: async () => ({ outcomes }) } },
   projectManagement: {
     discoverProject: async () => manifest.value,
@@ -215,6 +217,7 @@ beforeEach(() => {
   vi.unstubAllGlobals()
   manifest.value = null
   outcomes.length = 0
+  desktop.diagnostics.checkWorkspaceReadiness.mockReset()
   currentProject.value = { path: workspacePath }
   running.value = false
   openProject.mockReset()
@@ -307,6 +310,69 @@ function layoutThumbnail(step: string): HomeLayoutThumbnail {
     url: null,
   }
 }
+
+it('opens a matching failed step from the header without inserting a diagnosis above the flow', async () => {
+  projectedSteps.value = [{ stepId: 'rcx', name: 'RCX', state: 'failed', order: 1 }]
+  const { wrapper } = await render('?tab=flow')
+  try {
+    expect(wrapper.get('.workspace-tabs').element.previousElementSibling).toBe(
+      wrapper.get('.workbench-header').element,
+    )
+    expect(wrapper.findComponent(JobFailureCard).exists()).toBe(false)
+    expect(wrapper.get('.run-status').text()).toContain('Run failed · RCX')
+    await wrapper.get('.run-status').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(StepDetailDrawer).props('step').id).toBe('rcx')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('opens a workspace failure in a modal if the reported step is absent', async () => {
+  vi.stubGlobal('ecosDesktop', desktop)
+  outcomes.push({ ...completedRun, state: 'failed', currentStep: 'unknown' })
+  const { wrapper } = await render('?tab=flow')
+  try {
+    expect(wrapper.findComponent(JobFailureCard).exists()).toBe(false)
+    await wrapper.get('.run-status').trigger('click')
+    expect(wrapper.get('[role="dialog"]').text()).toContain('Run diagnosis')
+    expect(wrapper.findComponent(JobFailureCard).exists()).toBe(true)
+    expect(wrapper.findComponent(StepDetailDrawer).exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('keeps readiness in the header and allows deep checks from its modal', async () => {
+  managedProject()
+  const check = desktop.diagnostics.checkWorkspaceReadiness.mockResolvedValue({
+    availability: 'checked',
+    status: 'blocked',
+    diagnostics: [],
+    checks: [
+      { id: 'pdk', category: 'pdk', status: 'blocker', summary: 'Missing GDS layer map' },
+    ],
+  })
+  vi.useFakeTimers()
+  const { wrapper } = await render('?tab=flow')
+  try {
+    await vi.advanceTimersByTimeAsync(250)
+    expect(wrapper.get('.readiness-status').text()).toBe('1 blocker')
+    expect(wrapper.find('.readiness').exists()).toBe(false)
+    await wrapper.get('.readiness-status').trigger('click')
+    expect(wrapper.get('[role="dialog"] .readiness').text()).toContain(
+      'Missing GDS layer map',
+    )
+    await wrapper
+      .findAll('.readiness button')
+      .find((button) => button.text() === 'Deep Check')!
+      .trigger('click')
+    expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'deep' }))
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
 
 it('opens the inspector from a card, switches steps in place, and dismisses on outside click', async () => {
   projectedSteps.value = [
@@ -940,7 +1006,7 @@ it('auto-opens Chip Viewer once on running -> awaiting_manual_macros and not on 
       step: 'preFloorplan',
       mode: 'view',
     })
-    expect(second.wrapper.getComponent(WorkspaceStatusBanners).text()).toContain(
+    expect(second.wrapper.get('.run-status').attributes('title')).toContain(
       'Chip Viewer opened',
     )
   } finally {
@@ -988,7 +1054,7 @@ it('skips auto-opening Chip Viewer when preFloorplan reports 0 hard macros', asy
     running.value = false
     await flushPromises()
     expect(chipViewerOpen).not.toHaveBeenCalled()
-    expect(wrapper.getComponent(WorkspaceStatusBanners).text()).toContain(
+    expect(wrapper.get('.run-status').attributes('title')).toContain(
       'No hard macros detected',
     )
   } finally {
@@ -996,7 +1062,7 @@ it('skips auto-opening Chip Viewer when preFloorplan reports 0 hard macros', asy
   }
 })
 
-it('keeps the guided banner actionable when auto-opening Chip Viewer fails', async () => {
+it('keeps the macro action available when auto-opening Chip Viewer fails', async () => {
   vi.stubGlobal('ecosDesktop', desktop)
   vi.mocked(readWorkspaceParametersResourceApi).mockResolvedValue({
     ...gcdParameters,
@@ -1019,9 +1085,12 @@ it('keeps the guided banner actionable when auto-opening Chip Viewer fails', asy
     await flushPromises()
     expect(chipViewerOpen).toHaveBeenCalledOnce()
     expect(showToast).not.toHaveBeenCalled()
-    expect(wrapper.getComponent(WorkspaceStatusBanners).text()).toContain(
+    expect(wrapper.get('.run-status').attributes('title')).toContain(
       'Could not auto-open Chip Viewer',
     )
+    await wrapper.get('.run-status').trigger('click')
+    await flushPromises()
+    expect(chipViewerOpen).toHaveBeenCalledTimes(2)
   } finally {
     wrapper.unmount()
   }
@@ -1142,9 +1211,7 @@ it('detects nested params.toml macro.manual_placement and ECC Incomplete macro_p
   try {
     running.value = false
     await flushPromises()
-    const banners = wrapper.getComponent(WorkspaceStatusBanners)
-    expect(banners.text()).toContain('Awaiting manual macro placement')
-    expect(banners.text()).not.toContain('Run stopped')
+    expect(wrapper.get('.run-status').text()).toBe('Awaiting Macros')
     expect(chipViewerOpen).toHaveBeenCalledOnce()
     expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
       projectPath: workspacePath,
@@ -1211,12 +1278,12 @@ it.each(['not-started', 'blocked'] as const)(
     ]
     const { wrapper } = await render('?tab=flow')
     try {
-      const banners = wrapper.getComponent(WorkspaceStatusBanners)
-      expect(banners.props('journey')).toMatchObject({
+      const header = wrapper.getComponent(WorkspaceWorkbenchHeader)
+      expect(header.props('journey')).toMatchObject({
         state: 'awaiting_manual_macros',
         awaitingMacros: true,
       })
-      expect(banners.text()).toContain('Awaiting manual macro placement')
+      expect(header.text()).toContain('Awaiting Macros')
     } finally {
       wrapper.unmount()
     }
@@ -1324,6 +1391,11 @@ it.each(['failure', 'live log'] as const)(
           'ERROR line 42 of rtl/gcd.v',
         )
         expect(wrapper.get('.source-links').text()).not.toContain('design.sdc')
+      } else {
+        await wrapper
+          .findAll('.workbench-more button')
+          .find((button) => button.text() === 'Run diagnosis')!
+          .trigger('click')
       }
       await wrapper
         .findAll('button')
@@ -1537,7 +1609,11 @@ it('offers Resume for a stopped workspace loaded from disk', async () => {
         .findAll('.workbench-command-actions > button')
         .map((button) => button.text()),
     ).toEqual(['Run Full Flow', 'Resume'])
-    expect(wrapper.get('[role="status"]').text()).toContain('Run stopped')
+    expect(wrapper.get('.run-status').text()).toContain('Run stopped')
+    expect(wrapper.get('.run-status').attributes('title')).toContain('STA')
+    await wrapper.get('.run-status').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(StepDetailDrawer).props('step').id).toBe('sta')
   } finally {
     wrapper.unmount()
   }

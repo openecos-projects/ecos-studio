@@ -15,7 +15,6 @@ import RunRangeDialog from './RunRangeDialog.vue'
 import ClockOverrideDialog from './ClockOverrideDialog.vue'
 import WorkspaceWorkbenchHeader from './WorkspaceWorkbenchHeader.vue'
 import LayoutSelectionBar from './LayoutSelectionBar.vue'
-import WorkspaceStatusBanners from './WorkspaceStatusBanners.vue'
 import JobFailureCard from './JobFailureCard.vue'
 import WorkbenchParameters from './WorkbenchParameters.vue'
 import PpaRecipeBar from './PpaRecipeBar.vue'
@@ -33,6 +32,16 @@ const stubs = {
   },
 }
 const headerGlobal = { stubs: { ReplayControl: true } }
+const headerProps = {
+  name: 'gcd',
+  items: [],
+  busy: false,
+  rangeAvailable: true,
+  resumable: false,
+  viewerAvailable: false,
+  score: workbenchSpecScorecard(null, {}),
+  specPanelOpen: false,
+}
 
 it('dismisses one viewer selection and displays the next picked layout object', async () => {
   const selection = {
@@ -85,7 +94,7 @@ it('keeps recipes collapsed until requested and reopens them for another timing 
   }
 })
 
-it('shows guided manual macro placement banner with edit and resume actions even when operation is interrupted', async () => {
+it('shows manual macro placement and resume actions in the header even when interrupted', async () => {
   const journey = buildWorkspaceJourney(
     [
       { id: 'preFloorplan', state: 'succeeded' },
@@ -93,8 +102,12 @@ it('shows guided manual macro placement banner with edit and resume actions even
     ],
     { configured: true, manualMacros: true, manualMacroBlocked: true },
   )
-  const wrapper = mount(WorkspaceStatusBanners, {
+  const wrapper = mount(WorkspaceWorkbenchHeader, {
+    global: headerGlobal,
     props: {
+      ...headerProps,
+      status: 'awaiting_manual_macros',
+      resumable: true,
       journey,
       operation: {
         operationId: 'op-macro',
@@ -114,21 +127,19 @@ it('shows guided manual macro placement banner with edit and resume actions even
       tail: '',
       stoppable: false,
       busy: false,
-      macroNotice: 'Chip Viewer opened. Place macros, then select Save & Resume Flow.',
+      statusDetail: 'Chip Viewer opened. Place macros, then select Save & Resume Flow.',
     },
   })
   try {
-    expect(wrapper.text()).toContain('Awaiting manual macro placement')
+    expect(wrapper.text()).toContain('Awaiting Macros')
     expect(wrapper.text()).not.toContain('Run stopped')
-    expect(wrapper.text()).toContain(
+    expect(wrapper.get('.run-status').attributes('title')).toContain(
       'Chip Viewer opened. Place macros, then select Save & Resume Flow.',
     )
-    const buttons = wrapper.findAll('.workbench-banner-actions button')
-    expect(buttons).toHaveLength(2)
-    await buttons[0]!.trigger('click')
-    await buttons[1]!.trigger('click')
-    expect(wrapper.emitted('open-viewer')).toEqual([[]])
-    expect(wrapper.emitted('resume')).toEqual([[]])
+    await wrapper.get('.run-status').trigger('click')
+    await wrapper.findAll('.workbench-command-actions > button')[1]!.trigger('click')
+    expect(wrapper.emitted('inspectStatus')).toEqual([[]])
+    expect(wrapper.emitted('action')).toEqual([['resume']])
   } finally {
     wrapper.unmount()
   }
@@ -448,8 +459,10 @@ it('previews frequency and period in both directions and opens the detected cons
 })
 
 it('omits the completion banner for a succeeded operation', () => {
-  const wrapper = mount(WorkspaceStatusBanners, {
+  const wrapper = mount(WorkspaceWorkbenchHeader, {
+    global: headerGlobal,
     props: {
+      ...headerProps,
       journey: buildWorkspaceJourney([{ id: 'sta', state: 'succeeded' }]),
       tail: '',
       stoppable: false,
@@ -481,33 +494,36 @@ it('omits the completion banner for a succeeded operation', () => {
 })
 
 it('shows run progress, tail, and controls in one line before a stale warning', async () => {
-  const wrapper = mount(WorkspaceStatusBanners, {
+  const wrapper = mount(WorkspaceWorkbenchHeader, {
+    global: headerGlobal,
     props: {
+      ...headerProps,
+      status: 'running',
       journey: buildWorkspaceJourney([
         { id: 'synthesis', state: 'succeeded' },
         { id: 'sta', label: 'STA', state: 'running' },
       ]),
       tail: 'first line\nlast line\n',
       stoppable: true,
-      freshness: { message: 'Rerun the remaining steps.', detail: 'Outdated results' },
     },
   })
   try {
     const status = wrapper.get('[role="status"]')
-    expect(status.get('strong').text()).toMatch(/Running STA\s+· 1\/2/)
+    expect(status.text()).toMatch(/Running STA\s+· 1\/2/)
     expect(status.get('progress').attributes()).toMatchObject({ value: '1', max: '2' })
-    expect(status.get('.workbench-banner-tail').text()).toBe('last line')
-    const [logs, stop] = status.findAll('button')
+    expect(status.attributes('title')).toContain('last line')
+    const [logs, stop] = wrapper.findAll('.workbench-command-actions > button')
     expect([logs!.text(), stop!.text()]).toEqual(['Logs', 'Stop'])
     await logs!.trigger('click')
     await stop!.trigger('click')
-    expect(wrapper.emitted('logs')).toEqual([[]])
+    expect(wrapper.emitted('navigate')).toEqual([['logs']])
     expect(wrapper.emitted('stop')).toEqual([[]])
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-12-08T00:01:01Z'))
-      await wrapper.setProps({ journey: buildWorkspaceJourney([]) })
+      await wrapper.setProps({ status: undefined })
       await wrapper.setProps({
+        status: 'running',
         journey: buildWorkspaceJourney([{ id: 'lvs', state: 'running' }]),
         operation: {
           operationId: 'checks',
@@ -529,18 +545,22 @@ it('shows run progress, tail, and controls in one line before a stale warning', 
       })
       expect(wrapper.text()).toContain('drc, lvs')
       expect(wrapper.text()).toContain('01:01')
-      expect(wrapper.text()).toContain('iteration 5 · HPWL 42')
+      expect(wrapper.get('.run-progress').attributes('title')).toContain(
+        'iteration 5 · HPWL 42',
+      )
       vi.advanceTimersByTime(1000)
       await nextTick()
       expect(wrapper.text()).toContain('01:02')
-      await wrapper.setProps({ journey: buildWorkspaceJourney([]) })
+      await wrapper.setProps({ status: undefined })
       expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }
-    await wrapper.setProps({ journey: buildWorkspaceJourney([]) })
-    expect(wrapper.get('[role="status"]').text()).toBe('Rerun the remaining steps.')
-    expect(wrapper.get('[role="status"]').attributes('title')).toBe('Outdated results')
+    await wrapper.setProps({ status: 'stale', statusDetail: 'Outdated results' })
+    expect(wrapper.get('.run-status').text()).toBe('Stale results')
+    expect(wrapper.get('.run-status').attributes('title')).toBe('Outdated results')
+    await wrapper.get('.run-status').trigger('click')
+    expect(wrapper.emitted('action')).toEqual([['refresh']])
   } finally {
     wrapper.unmount()
   }

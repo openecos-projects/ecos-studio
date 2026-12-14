@@ -271,7 +271,7 @@ describe('TopBar signoff export menu', () => {
     wrapper.unmount()
   })
 
-  it('opens Step Configuration from the workspace Edit menu', async () => {
+  it('omits the duplicate Edit menu in backend workspaces', () => {
     const wrapper = mount(TopBar, {
       props: { hasWorkspace: true, backendWorkspace: true },
     })
@@ -279,16 +279,7 @@ describe('TopBar signoff export menu', () => {
     const editMenu = wrapper
       .findAll('button.menu-btn')
       .find((item) => item.text() === 'Edit')
-    expect(editMenu).toBeDefined()
-    await editMenu!.trigger('click')
-
-    const configItem = wrapper
-      .findAll('button.dropdown-item')
-      .find((item) => item.text().includes('Config'))
-    expect(configItem).toBeDefined()
-    expect((configItem!.element as HTMLButtonElement).disabled).toBe(false)
-    await configItem!.trigger('click')
-    expect(wrapper.emitted('step-config')).toEqual([[]])
+    expect(editMenu).toBeUndefined()
 
     wrapper.unmount()
   })

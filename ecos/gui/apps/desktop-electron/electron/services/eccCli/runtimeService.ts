@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { writeLegacyEccDbConfig } from './legacyEccDbConfig'
 import { runLayoutEdit, verificationReceipt } from './layoutEdits'
 import { RunTelemetryTail } from './runTelemetry'
 import { execFile } from 'node:child_process'
@@ -1097,6 +1098,23 @@ export class EccCliRuntimeService {
     }
     await this.registerArchivedBackup(session, path)
     return path
+  }
+
+  async writeLegacyEccDb(directory: string, content: string): Promise<void> {
+    const handle = this.handleByDirectory.get(normalizeWorkspacePath(directory))
+    const session = this.requireSession(handle ?? '')
+    const discovery = await this.describeWorkspaceSpec()
+    await this.parameterAccess.run(session.directory, 'write', () =>
+      writeLegacyEccDbConfig(session.directory, content, discovery, () => {
+        this.assertProjectWritable(session.projectRoot)
+        if (
+          this.sessions.get(session.handle) !== session ||
+          this.isWorkspaceRuntimeActive(session.directory)
+        ) {
+          throw new Error('Workspace is unavailable or running.')
+        }
+      }),
+    )
   }
 
   async updateWorkspaceConfiguration(

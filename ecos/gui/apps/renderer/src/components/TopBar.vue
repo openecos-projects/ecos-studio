@@ -173,13 +173,11 @@ import ShutdownStatusButton from '@/components/ShutdownStatusButton.vue'
 import { isActiveWorkspaceRoute } from '@/utils/workspaceNavigation'
 import { useWorkspaceTitle } from '@/composables/useWorkspaceTitle'
 // ---- 类型定义 ----
-type TopBarMenuAction = AppMenuAction | 'step-config'
-
 interface DropdownItem {
   label?: string
   icon?: string
   shortcut?: string
-  event?: TopBarMenuAction
+  event?: AppMenuAction
   separator?: boolean
   disabled?: boolean
   title?: string
@@ -206,7 +204,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'menu-action', action: AppMenuAction): void
-  (e: 'step-config'): void
   (e: 'open-command-palette'): void
 }>()
 
@@ -225,7 +222,6 @@ const isMac = /Mac/i.test(navigator.platform)
 const shortcutModifier = isMac ? '⌘' : 'Ctrl+'
 const shiftedShortcutModifier = isMac ? '⇧⌘' : 'Ctrl+Shift+'
 const desktopApi = getDesktopApi()
-const canOpenStepConfig = computed(() => Boolean(props.backendWorkspace))
 
 function handleAgentChatClick(): void {
   activeMenu.value = null
@@ -236,19 +232,6 @@ function openCommandPalette(): void {
   activeMenu.value = null
   emit('open-command-palette')
 }
-
-const editMenu = computed<Menu>(() => ({
-  label: t('topBarEdit'),
-  action: 'edit',
-  children: [
-    {
-      label: t('flowConfig'),
-      icon: 'ri-settings-3-line',
-      event: 'step-config',
-      disabled: !canOpenStepConfig.value,
-    },
-  ],
-}))
 
 // ---- 菜单配置 ----
 const menus = computed<Menu[]>(() => [
@@ -309,7 +292,6 @@ const menus = computed<Menu[]>(() => [
         : []),
     ],
   },
-  ...(props.backendWorkspace ? [editMenu.value] : []),
   {
     label: t('topBarView'),
     action: 'view',
@@ -386,9 +368,8 @@ const handleMenuHover = (action: string) => {
 }
 
 /** 下拉项点击 */
-const handleItemClick = (event?: TopBarMenuAction) => {
+const handleItemClick = (event?: AppMenuAction) => {
   activeMenu.value = null
-  if (event === 'step-config') return emit('step-config')
   if (event) emit('menu-action', event)
 }
 

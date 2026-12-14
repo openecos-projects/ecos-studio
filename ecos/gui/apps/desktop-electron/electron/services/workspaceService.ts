@@ -61,6 +61,7 @@ export interface WorkspaceServiceOptions {
 }
 
 export interface RuntimeMutationGuard {
+  writeLegacyEccDb?(directory: string, content: string): Promise<void>
   isWorkspaceRuntimeActive(projectRoot: string): boolean | Promise<boolean>
 }
 
@@ -531,6 +532,20 @@ export class WorkspaceService {
   async writeProjectTextFile(path: string, content: string): Promise<void> {
     const canonicalPath =
       await this.projectScopeProvider.requestWritableProjectPathAccess(path)
+    if (
+      basename(canonicalPath) === 'db_ecc.json' &&
+      basename(dirname(canonicalPath)) === 'config'
+    ) {
+      const root = await this.projectScopeProvider.getProjectRoot()
+      if (
+        !this.runtimeMutationGuard?.writeLegacyEccDb ||
+        canonicalPath !== join(root, 'config', 'db_ecc.json')
+      ) {
+        throw new Error(WORKSPACE_CONFIGURATION_WRITE_BLOCKED_MESSAGE)
+      }
+      await this.assertWorkspaceRuntimeIdle(canonicalPath)
+      return this.runtimeMutationGuard.writeLegacyEccDb(root, content)
+    }
     await this.assertCanWriteProjectTextFile(canonicalPath)
     await writeFile(canonicalPath, content, 'utf8')
   }

@@ -471,7 +471,7 @@ export default {
   topBarDEFLayout: 'DEF Layout',
   topBarGDSLayout: 'GDS Layout',
   topBarECOSAgent: 'ECOS Agent',
-  topBarEdit: 'Edit',
+  eccDbTitle: 'ECC DB',
   topBarExportDesignSummary: 'Export Design Summary',
   topBarExportSignoffPackage: 'Export Signoff Package',
   topBarHelp: 'Help',

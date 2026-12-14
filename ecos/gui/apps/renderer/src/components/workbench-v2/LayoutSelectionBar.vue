@@ -27,7 +27,7 @@ async function copy() {
 <template>
   <aside
     v-if="selection && selection.shapeId !== null && selection !== dismissed"
-    class="wb-row tech-card wb-card"
+    class="wb-row tech-card layout-selection"
     :aria-label="label('Layout selection', '版图选择')"
   >
     <strong>{{ selection.ownerType || label('Layout selection', '版图选择') }}</strong>
@@ -51,3 +51,22 @@ async function copy() {
     </button>
   </aside>
 </template>
+<style scoped>
+.layout-selection {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  max-width: min(640px, calc(100% - 32px));
+  padding: 6px 10px;
+  border-radius: 14px;
+  box-shadow: var(--shadow-popover);
+  background: var(--bg-secondary);
+  font-size: 12px;
+}
+.layout-selection :is(code, span) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+</style>

@@ -1,6 +1,28 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import type { WorkspaceCheckResult } from '@ecos-studio/shared'
+import { eccFlowStepKey, type WorkspaceCheckResult } from '@ecos-studio/shared'
+import type { FailureDiagnosis } from './failureDiagnosis'
 import { getOptionalDesktopApi } from '@/platform/desktop'
+
+export function readinessIssues(
+  result?: WorkspaceCheckResult,
+  diagnosis?: FailureDiagnosis,
+) {
+  if (result?.availability !== 'checked' || result.status === 'ready') return []
+  return result.checks
+    .filter(
+      (check) =>
+        ['blocker', 'warning', 'notice'].includes(check.status) &&
+        !(
+          diagnosis?.code === check.id &&
+          eccFlowStepKey(diagnosis.causeStep ?? diagnosis.step ?? '') ===
+            eccFlowStepKey(check.step ?? '')
+        ),
+    )
+    .sort(
+      (left, right) =>
+        Number(right.status === 'blocker') - Number(left.status === 'blocker'),
+    )
+}
 
 export function useWorkspaceReadiness(
   context: () => { projectPath?: string | null; workspacePath?: string },

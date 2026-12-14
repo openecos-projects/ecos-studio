@@ -80,7 +80,12 @@ vi.mock('@/composables/useBackendFlowStages', () => ({
 }))
 
 vi.mock('@/platform/desktop', () => ({
-  getDesktopApi: () => ({ workspaceCreationModel: { get: testState.getModel } }),
+  getDesktopApi: () => ({
+    workspaceCreationModel: { get: testState.getModel },
+    workspace: {
+      readOptionalProjectTextFile: async () => '{"INPUT":{"thread_number":4}}',
+    },
+  }),
 }))
 
 vi.mock('@/api/workspace', () => ({
@@ -237,12 +242,16 @@ describe('WorkspaceStepConfigDialog', () => {
           { id: 'cts.max_fanout', appliesTo: 'cts' },
           { id: 'route.top_layer', appliesTo: 'placement,routing' },
           { id: 'geometry.clock_tree', appliesTo: 'all' },
+          ...['db.thread_number', 'db.spef_path', 'db.vcd_path'].map((id) => ({
+            id,
+            applies: 'all',
+          })),
         ],
       },
     })
   })
 
-  it('shows only flow steps with catalog parameters', async () => {
+  it('lists ECC DB first without duplicating its parameters under Synthesis', async () => {
     const wrapper = mount(WorkspaceStepConfigDialog)
     await flushPromises()
 
@@ -250,6 +259,7 @@ describe('WorkspaceStepConfigDialog', () => {
     expect(
       wrapper.findAll('.workspace-step-config-list button').map((item) => item.text()),
     ).toEqual([
+      'ECC DBdb_ecc.json',
       'SynthesisYosys · 2 params',
       'FloorplanECC · 2 params',
       'PlaceDreamPlace · 2 params',
@@ -260,6 +270,38 @@ describe('WorkspaceStepConfigDialog', () => {
     expect(wrapper.text()).not.toContain('Legalization')
     expect(wrapper.text()).not.toContain('Macro Placement')
     expect(wrapper.text()).not.toContain('Post Floorplan')
+    wrapper.unmount()
+  })
+
+  it('finds the DB by name and input fields and keeps drafts when switching editors', async () => {
+    const wrapper = await mountDialog(StepEnum.ROUTING)
+    const search = wrapper.get('input[type="search"]')
+    for (const query of [
+      'ecc_db',
+      'db_ecc.json',
+      'thread_number',
+      'routing_layer_1st',
+      'tech_lef',
+      'lef_paths',
+      'lib_path',
+      'sdc_path',
+      'spef_path',
+      'vcd_path',
+    ]) {
+      await search.setValue(query)
+      expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('ECC DB')
+    }
+    await flushPromises()
+    await wrapper.get('[name="thread_number"]').setValue(8)
+    await search.setValue('')
+    await select(wrapper, 'Floorplan')
+    expect(wrapper.get('.step-config-root').isVisible()).toBe(true)
+    await select(wrapper, 'ECC DB')
+    expect(wrapper.get<HTMLInputElement>('[name="thread_number"]').element.value).toBe(
+      '8',
+    )
+    await wrapper.setProps({ initialStepRequest: 2 })
+    expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Route')
     wrapper.unmount()
   })
 
@@ -285,7 +327,7 @@ describe('WorkspaceStepConfigDialog', () => {
     )
     expect(wrapper.find('.step-config-root').exists()).toBe(false)
     expect(wrapper.find('button[aria-pressed="true"]').exists()).toBe(false)
-    await wrapper.get('.workspace-step-config-list button').trigger('click')
+    await select(wrapper, 'Synthesis')
     expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Synthesis')
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
     wrapper.unmount()
@@ -323,7 +365,7 @@ describe('WorkspaceStepConfigDialog', () => {
     })
     await flushPromises()
     expect(wrapper.get('[role="status"]').text()).toContain('Floorplan')
-    expect(wrapper.findAll('.workspace-step-config-list button')).toHaveLength(1)
+    expect(wrapper.findAll('.workspace-step-config-list button')).toHaveLength(2)
     expect(wrapper.find('.step-config-root').exists()).toBe(false)
     wrapper.unmount()
   })

@@ -25,7 +25,7 @@ import {
   type StagedParameterChange,
 } from '@/components/step-config/stepConfigSession'
 import { useI18n } from '@/i18n'
-import { isWorkspaceFlowSetupParameter } from '@/utils/stepConfigParameterVisibility'
+import { hasDedicatedWorkspaceEditor } from '@/utils/stepConfigParameterVisibility'
 
 const stepEnumValues = Object.values(StepEnum)
 const FLOW_RUNNING_SAVE_BLOCKED_MESSAGE =
@@ -267,7 +267,7 @@ export function useStepConfigInfo(
           (record) =>
             !isRecord(record) ||
             typeof record.param !== 'string' ||
-            !isWorkspaceFlowSetupParameter(record.param),
+            !hasDedicatedWorkspaceEditor(record.param),
         )
         const parameters = parameterValues(visibleParameters)
         if (parameters === null) {

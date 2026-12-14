@@ -500,6 +500,10 @@
                       {{ hub.projectFrequency ? `${hub.projectFrequency} MHz` : '—' }}
                     </dd>
                   </dl>
+                  <ProjectEccDbSummary
+                    v-if="selectedProject.projectType === 'backend'"
+                    :project-path="selectedProject.path"
+                  />
                   <ProjectReadinessStrip
                     :design="hubManifest?.base_design"
                     :count="selectedProject.workspaces.length"
@@ -1116,6 +1120,7 @@ import { useProjectSourcesI18n } from '@/components/project-sources/projectSourc
 import { useProjectSourceGuard } from '@/components/project-sources/useProjectSourceGuard'
 import { workspaceParameters } from '@/components/project-hub/projectHubWorkspaces'
 import ProjectReadinessStrip from '@/components/project-hub/ProjectReadinessStrip.vue'
+import ProjectEccDbSummary from '@/components/project-hub/ProjectEccDbSummary.vue'
 import { readProjectHubRoute } from '@/components/project-hub/projectHubRoute'
 import { useProjectHub } from '@/components/project-hub/useProjectHub'
 import { useProjectHubI18n } from '@/components/project-hub/projectHubI18n'

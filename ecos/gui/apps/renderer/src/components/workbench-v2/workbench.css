@@ -114,9 +114,7 @@
 .workbench-command-bar .identity,
 .workbench-command-actions,
 .workbench-metrics,
-.workbench-metric-items,
-.workbench-banner,
-.workbench-banner-actions {
+.workbench-metric-items {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -124,14 +122,13 @@
 }
 
 .workbench-command-bar {
-  flex-wrap: wrap;
   min-height: 42px;
   padding: 4px;
   border-bottom: 1px solid var(--border-color);
 }
 
 .workbench-command-bar .identity {
-  flex: 1 1 200px;
+  flex: 1 1 auto;
 }
 
 .workbench-command-bar h1 {
@@ -152,19 +149,30 @@
 
 .workbench-command-actions {
   margin-inline-start: auto;
-  flex-wrap: wrap;
+  flex-shrink: 0;
   justify-content: flex-end;
 }
 
-.workbench-header .wb-button,
-.workbench-banner .wb-button {
+.workbench-header .wb-button {
   white-space: nowrap;
   transition: none;
 }
 
 .workbench-header button.wb-pill {
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-height: 24px;
   padding: 2px 8px;
+}
+.workbench-header .wb-button.wb-bad {
+  color: var(--error-color);
+  border-color: color-mix(in srgb, var(--error-color) 40%, transparent);
+  background: color-mix(in srgb, var(--error-color) 8%, var(--bg-primary));
+}
+.workbench-header .wb-button.wb-warn {
+  color: var(--warning-color);
+  border-color: color-mix(in srgb, var(--warning-color) 40%, transparent);
+  background: color-mix(in srgb, var(--warning-color) 8%, var(--bg-primary));
 }
 
 .workbench-more {
@@ -239,42 +247,6 @@
 
 .workbench-spec-toggle.wb-muted {
   color: var(--text-secondary);
-}
-
-.workbench-banner {
-  flex: 0 0 auto;
-  min-height: 34px;
-  padding: 3px 8px;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
-  white-space: nowrap;
-}
-
-.workbench-banner progress {
-  flex: 0 1 100px;
-  min-width: 0;
-  height: 8px;
-  accent-color: var(--accent-color);
-}
-
-.workbench-banner-text,
-.workbench-banner-tail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.workbench-banner-tail {
-  font-size: 11px;
-}
-
-.workbench-banner-actions {
-  flex: none;
-  margin-inline-start: auto;
-}
-
-.workbench-banner .wb-button {
-  padding-block: 2px;
-  min-height: 25px;
 }
 
 .workspace-tabs {

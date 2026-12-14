@@ -61,8 +61,9 @@ export interface SharedFlockHandle {
   release(options?: { verifyHeld?: boolean }): Promise<void>
 }
 
-export async function acquireSharedFlock(
+async function acquireFlock(
   lockPath: string,
+  mode: 'shared' | 'exclusive',
   timeoutSeconds = DEFAULT_LOCK_TIMEOUT_SECONDS,
 ): Promise<SharedFlockHandle> {
   const child = spawn(
@@ -70,7 +71,7 @@ export async function acquireSharedFlock(
     [
       // Exec the holder in place so killing the child also releases the lock.
       '--no-fork',
-      '--shared',
+      `--${mode}`,
       '--timeout',
       String(timeoutSeconds),
       '--',
@@ -138,7 +139,9 @@ export async function acquireSharedFlock(
           return
         }
         reject(
-          new Error(`Could not acquire shared ECC Workspace lock ${lockPath}: ${detail}`),
+          new Error(
+            `Could not acquire ${mode} ECC Workspace lock ${lockPath}: ${detail}`,
+          ),
         )
       }
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
@@ -180,26 +183,38 @@ export async function acquireSharedFlock(
   return { pid: child.pid, release }
 }
 
-export async function withWorkspaceConfigurationReadLock<T>(
+export function withWorkspaceConfigurationReadLock<T>(
   workspaceDirectory: string,
   fn: (resolvedDirectory: string) => Promise<T>,
-  options?: {
-    timeoutSeconds?: number
-    onLocksAcquired?: (holders: {
-      workspaceLock: SharedFlockHandle
-      configurationLock: SharedFlockHandle
-    }) => void
-  },
+  options?: WorkspaceLockOptions,
+): Promise<T> {
+  return withWorkspaceConfigurationLock(workspaceDirectory, fn, 'shared', options)
+}
+
+interface WorkspaceLockOptions {
+  timeoutSeconds?: number
+  onLocksAcquired?: (holders: {
+    workspaceLock: SharedFlockHandle
+    configurationLock: SharedFlockHandle
+  }) => void
+}
+
+export async function withWorkspaceConfigurationLock<T>(
+  workspaceDirectory: string,
+  fn: (resolvedDirectory: string) => Promise<T>,
+  mode: 'shared' | 'exclusive',
+  options?: WorkspaceLockOptions,
 ): Promise<T> {
   assertEccCliPlatformSupported()
   const resolvedDir = await realpath(workspaceDirectory)
   const { workspaceLock, configurationLock } = workspaceLockPaths(resolvedDir)
   // Follow ECC's writer order. Configuration transactions may nest inside a Workspace lock.
-  const workspaceHandle = await acquireSharedFlock(workspaceLock, options?.timeoutSeconds)
+  const workspaceHandle = await acquireFlock(workspaceLock, mode, options?.timeoutSeconds)
   let verifyWorkspace = false
   try {
-    const configurationHandle = await acquireSharedFlock(
+    const configurationHandle = await acquireFlock(
       configurationLock,
+      mode,
       options?.timeoutSeconds,
     )
     let result!: T

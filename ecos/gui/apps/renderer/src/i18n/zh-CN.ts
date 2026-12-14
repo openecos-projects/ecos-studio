@@ -446,7 +446,7 @@ export default {
   topBarDEFLayout: 'DEF 版图',
   topBarGDSLayout: 'GDS 版图',
   topBarECOSAgent: 'ECOS 智能助手',
-  topBarEdit: '编辑',
+  eccDbTitle: 'ECC DB 数据库',
   topBarExportDesignSummary: '导出设计摘要',
   topBarExportSignoffPackage: '导出签核包',
   topBarHelp: '帮助',

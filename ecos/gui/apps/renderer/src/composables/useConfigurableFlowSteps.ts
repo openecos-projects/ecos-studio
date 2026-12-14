@@ -12,7 +12,7 @@ import {
 } from '@/api/type'
 import { runtimeConfigurationStep } from '@/components/step-config/stepConfigSession'
 import { getDesktopApi } from '@/platform/desktop'
-import { isWorkspaceFlowSetupParameter } from '@/utils/stepConfigParameterVisibility'
+import { hasDedicatedWorkspaceEditor } from '@/utils/stepConfigParameterVisibility'
 import { configurableFlowStep } from './stepConfigDialogState'
 import type { BackendFlowStage } from './useBackendFlowStages'
 
@@ -33,6 +33,7 @@ export function useConfigurableFlowSteps(stages: Readonly<Ref<BackendFlowStage[]
         ? stages.value.find(({ path }) => sameFlowStepName(path, runtimeStep))?.stepId
         : stage.stepId
       const entries = parameterCatalog.value.filter((entry) => {
+        if (hasDedicatedWorkspaceEditor(entry.id)) return false
         const target = entry.appliesTo ?? entry.applies
         return (
           typeof target === 'string' &&
@@ -62,8 +63,7 @@ export function useConfigurableFlowSteps(stages: Readonly<Ref<BackendFlowStage[]
     try {
       const model = await getDesktopApi().workspaceCreationModel.get()
       catalog.value = workspaceParameterCatalogEntries(model.discovery).filter(
-        (entry) =>
-          typeof entry.id === 'string' && !isWorkspaceFlowSetupParameter(entry.id),
+        (entry) => typeof entry.id === 'string',
       )
     } catch (cause) {
       catalogError.value = cause instanceof Error ? cause.message : String(cause)

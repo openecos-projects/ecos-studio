@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import type { EccRuntimeOperation, WorkspaceCheckResult } from '@ecos-studio/shared'
+import type { buildWorkspaceJourney } from './workspaceJourney'
+import WorkspaceRunProgress from './WorkspaceRunProgress.vue'
 import { useI18n } from '@/i18n'
 import ReplayControl from '@/components/workbench/ReplayControl.vue'
 import type { FlowKpi } from '@/components/workspace-dashboard/flowKpiData'
@@ -24,12 +27,20 @@ type HeaderAction =
   | 'refresh'
   | 'reset'
 
-defineProps<{
+const props = defineProps<{
   name: string
   pdk?: string
   frequency?: number | null
   items: TelemetryItem[]
-  status?: 'running' | 'failed' | 'stopped' | 'stale'
+  status?: 'running' | 'failed' | 'stopped' | 'stale' | 'awaiting_manual_macros'
+  statusStep?: string
+  statusDetail?: string
+  journey?: ReturnType<typeof buildWorkspaceJourney>
+  operation?: EccRuntimeOperation
+  tail?: string
+  stoppable?: boolean
+  opening?: boolean
+  issues?: WorkspaceCheckResult['checks']
   busy: boolean
   resumable: boolean
   rangeAvailable: boolean
@@ -47,6 +58,10 @@ defineProps<{
 }>()
 const emit = defineEmits<{
   action: [action: HeaderAction]
+  inspectStatus: []
+  diagnosis: []
+  readiness: []
+  stop: []
   tune: []
   compare: []
   setBaseline: []
@@ -58,6 +73,19 @@ const menu = ref<HTMLDetailsElement>()
 const menuTrigger = ref<HTMLElement>()
 const { t } = useI18n()
 const { w, label } = useWorkbenchI18n()
+const issueSummary = computed(() => {
+  const issues = props.issues ?? []
+  const blockers = issues.filter((issue) => issue.status === 'blocker').length
+  const warnings = issues.filter((issue) => issue.status === 'warning').length
+  if (blockers)
+    return label(`${blockers} blocker${blockers === 1 ? '' : 's'}`, `${blockers} 项阻塞`)
+  if (warnings)
+    return label(`${warnings} warning${warnings === 1 ? '' : 's'}`, `${warnings} 项警告`)
+  return label(
+    `${issues.length} notice${issues.length === 1 ? '' : 's'}`,
+    `${issues.length} 项提示`,
+  )
+})
 
 function closeMenu() {
   if (menu.value?.open) {
@@ -112,19 +140,51 @@ function switchWorkspace(event: Event, selectedId?: string) {
           <span v-if="frequency" :title="`${frequency} MHz`">{{ mhz(frequency) }}</span>
           <template v-else>{{ w('tuneClock') }}</template>
         </button>
-        <span
-          v-if="status"
-          class="wb-pill"
-          :class="{
-            'wb-bad': status === 'failed',
-            'wb-warn': status === 'stopped' || status === 'stale',
-          }"
+        <WorkspaceRunProgress
+          v-if="status === 'running' && journey"
+          :journey="journey"
+          :operation="operation"
+          :tail="tail"
+        />
+        <button
+          v-else-if="status && status !== 'running'"
+          class="wb-button wb-pill run-status"
+          :class="status === 'failed' ? 'wb-bad' : 'wb-warn'"
+          :title="statusDetail || w(status)"
+          :disabled="status === 'awaiting_manual_macros' && (busy || opening)"
+          @click="status === 'stale' ? emit('action', 'refresh') : emit('inspectStatus')"
         >
-          {{ w(status) }}
-        </span>
+          {{
+            status === 'awaiting_manual_macros'
+              ? label('Awaiting Macros', '等待宏布局')
+              : w(status)
+          }}<template v-if="status === 'failed' && statusStep">
+            · {{ statusStep }}</template
+          >
+        </button>
+        <button
+          v-if="issues?.length && status !== 'running'"
+          class="wb-button wb-pill readiness-status"
+          :class="
+            issues.some((issue) => issue.status === 'blocker') ? 'wb-bad' : 'wb-warn'
+          "
+          :title="w('preflight')"
+          @click="emit('readiness')"
+        >
+          {{ issueSummary }}
+        </button>
       </div>
       <div class="workbench-command-actions">
+        <template v-if="status === 'running'">
+          <button class="wb-button" @click="emit('navigate', 'logs')">
+            {{ w('logsShort') }}
+          </button>
+          <button class="wb-button wb-bad" :disabled="!stoppable" @click="emit('stop')">
+            {{ w('stop') }}
+          </button>
+        </template>
         <button
+          v-show="status !== 'running'"
           class="wb-button wb-primary flow-run-start-button"
           :aria-busy="status === 'running'"
           :disabled="busy"
@@ -151,6 +211,13 @@ function switchWorkspace(event: Event, selectedId?: string) {
         <details ref="menu" class="workbench-more" @keydown.esc.prevent.stop="closeMenu">
           <summary ref="menuTrigger" class="wb-button">{{ w('moreShort') }}</summary>
           <div class="wb-stack surface-popover">
+            <button
+              v-if="status === 'failed'"
+              class="wb-button"
+              @click="selectMenuAction(() => emit('diagnosis'))"
+            >
+              {{ label('Run diagnosis', '运行诊断') }}
+            </button>
             <button
               v-if="!resumable"
               class="wb-button"

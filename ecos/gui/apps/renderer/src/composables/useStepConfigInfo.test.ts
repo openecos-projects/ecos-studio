@@ -253,7 +253,7 @@ describe('useStepConfigInfo', () => {
     })
   })
 
-  it('hides workspace Flow Setup parameters from the Step configuration', async () => {
+  it('hides Flow Setup and ECC DB parameters from the step configuration', async () => {
     testState.route.path = '/workspace/Synthesis'
     testState.readWorkspaceStepConfigurationApi.mockResolvedValue({
       ...available(
@@ -278,6 +278,11 @@ describe('useStepConfigInfo', () => {
           type: 'bool',
           value: true,
         },
+        ...['db.thread_number', 'db.spef_path', 'db.vcd_path'].map((param) => ({
+          param,
+          applies: 'all',
+          value: 4,
+        })),
       ],
     })
 

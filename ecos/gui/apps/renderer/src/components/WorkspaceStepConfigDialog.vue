@@ -3,7 +3,7 @@
     <aside class="workspace-step-config-nav" :aria-label="t('stepConfigFlowSteps')">
       <header class="workspace-step-config-heading">
         <span>{{ t('stepConfigFlowSteps') }}</span>
-        <small>{{ configurableSteps.length }}</small>
+        <small>{{ configurableSteps.length + 1 }}</small>
       </header>
 
       <label class="p-2">
@@ -18,11 +18,33 @@
       <div v-if="loading" class="workspace-step-config-state">
         <i class="ri-loader-4-line animate-spin" aria-hidden="true" />
       </div>
-      <p v-else-if="error" class="workspace-step-config-state is-error">{{ error }}</p>
-      <p v-else-if="listedSteps.length === 0" class="workspace-step-config-state">
+      <p v-if="error" class="workspace-step-config-state is-error">{{ error }}</p>
+      <p
+        v-if="!loading && !dbMatches && listedSteps.length === 0"
+        class="workspace-step-config-state"
+      >
         {{ t(globalQuery.trim() ? 'stepConfigNoMatches' : 'stepConfigNoFlowSteps') }}
       </p>
-      <div v-else class="workspace-step-config-list">
+      <div v-else-if="!loading" class="workspace-step-config-list">
+        <button
+          v-if="dbMatches"
+          type="button"
+          :class="{ active: dbSelected }"
+          :aria-pressed="dbSelected"
+          @click="selectDb"
+        >
+          <i class="ri-database-2-line" aria-hidden="true" />
+          <span class="workspace-step-config-step"
+            ><span>{{ t('eccDbTitle') }}</span
+            ><small>db_ecc.json</small></span
+          >
+          <span
+            v-if="dbEditor?.dirty"
+            class="text-(--warning-color)"
+            :title="t('stepConfigDiscardChanges')"
+            >●</span
+          >
+        </button>
         <button
           v-for="item in listedSteps"
           :key="item.step"
@@ -72,7 +94,19 @@
     </aside>
 
     <section class="workspace-step-config-editor">
-      <slot name="toolbar" :session="session" :locked="locked || saving" />
+      <slot
+        name="toolbar"
+        :session="session"
+        :locked="locked || saving || dbEditor?.saving"
+      />
+      <EccDbConfigPanel
+        v-if="dbVisited"
+        v-show="dbSelected"
+        ref="dbEditor"
+        :catalog="parameterCatalog"
+        :disabled="locked || saving || !!catalogError"
+        @saved="emit('saved', $event)"
+      />
       <StepConfigPanel
         v-if="selectedStep"
         :key="selectedStep"
@@ -91,7 +125,7 @@
         @navigate-knob="navigateKnob"
       />
       <div
-        v-else-if="!loading && !error"
+        v-else-if="!dbSelected && !loading && !error"
         class="workspace-step-config-empty"
         role="status"
       >
@@ -129,7 +163,7 @@
           <button
             type="button"
             class="button button-primary"
-            :disabled="saving || locked"
+            :disabled="saving || locked || dbEditor?.saving"
             @click="requestSave"
           >
             {{ t('stepConfigSaveAll', { count: pendingCount }) }}
@@ -153,6 +187,7 @@
 import { computed, provide, ref, watch } from 'vue'
 import { getStepMetadata, type StepEnum } from '@/api/type'
 import StepConfigPanel from '@/components/StepConfigPanel.vue'
+import EccDbConfigPanel from './step-config/EccDbConfigPanel.vue'
 import { useBackendFlowStages } from '@/composables/useBackendFlowStages'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useI18n } from '@/i18n'
@@ -189,8 +224,13 @@ const {
   isLoading: flowLoading,
 } = useBackendFlowStages()
 const { requestConfirmation } = useConfirmDialog()
-const { configurableSteps, catalogLoading, catalogError, knobToParamIndex } =
-  useConfigurableFlowSteps(dynamicFlowStages)
+const {
+  configurableSteps,
+  catalogLoading,
+  catalogError,
+  knobToParamIndex,
+  parameterCatalog,
+} = useConfigurableFlowSteps(dynamicFlowStages)
 const loading = computed(() => flowLoading.value || catalogLoading.value)
 const error = computed(() => flowError.value ?? catalogError.value)
 
@@ -211,7 +251,7 @@ const {
   dynamicFlowStages,
   flowProjectionAvailable,
   () => {
-    if (!props.inline) emit('close')
+    if (!props.inline && !dbEditor.value?.dirty) emit('close')
   },
   props.inline ? (parameters) => emit('saved', parameters) : undefined,
 )
@@ -219,8 +259,18 @@ const pendingCount = computed(() =>
   [...pending.value.values()].reduce((total, changes) => total + changes.length, 0),
 )
 const selectedStep = ref<StepEnum>()
+const dbEditor = ref<InstanceType<typeof EccDbConfigPanel>>()
+const dbVisited = ref(false)
+const dbSelected = ref(false)
 const unavailableStep = ref<StepEnum>()
 const globalQuery = ref('')
+const dbMatches = computed(() =>
+  matchesParameterQuery(
+    'ecc_db',
+    globalQuery.value,
+    `${t('eccDbTitle')} db_ecc.json db.thread_number LayerSettings.routing_layer_1st route.bottom_layer tech_lef_path lef_paths lib_path sdc_path db.spef_path db.vcd_path def_path verilog_path output_dir_path`,
+  ),
+)
 watch(
   () => props.configKey,
   (key) => {
@@ -277,6 +327,7 @@ watch(
     const newRequest =
       initial !== previousInitial || request !== previousRequest || wasLoading
     if (initial && (newRequest || unavailableStep.value)) {
+      dbSelected.value = false
       if (target) selectStep(target)
       else {
         selectedStep.value = undefined
@@ -284,22 +335,37 @@ watch(
       }
       return
     }
-    if (steps.some((item) => item.step === selectedStep.value)) return
+    if (dbSelected.value || steps.some((item) => item.step === selectedStep.value)) return
     if (initial && !target && previousSteps?.some((item) => item.step === requested)) {
       selectedStep.value = undefined
       unavailableStep.value = initial
     } else {
       selectedStep.value = target ?? steps[0]?.step
+      if (!selectedStep.value && !initial) selectDb()
     }
   },
   { immediate: true },
 )
 
-watch([globalQuery, listedSteps], ([query, steps]) => {
-  if (!query.trim() || steps.some((item) => item.step === selectedStep.value)) return
+watch([globalQuery, listedSteps, loading], ([query, steps, isLoading]) => {
+  if (!query.trim() || isLoading) return
+  if (
+    dbMatches.value &&
+    (dbSelected.value || !steps.some((item) => item.step === selectedStep.value))
+  )
+    return selectDb()
+  if (steps.some((item) => item.step === selectedStep.value)) return
   const first = steps[0]
   if (first) selectStep(first.step)
 })
+
+function selectDb() {
+  dbVisited.value = true
+  dbSelected.value = true
+  selectedStep.value = undefined
+  unavailableStep.value = undefined
+  requestedKnob.value = undefined
+}
 
 function selectFromList(step: StepEnum, persistedStepId?: string) {
   selectStep(step)
@@ -307,6 +373,7 @@ function selectFromList(step: StepEnum, persistedStepId?: string) {
 }
 
 function selectStep(step: StepEnum) {
+  dbSelected.value = false
   selectedStep.value = step
   unavailableStep.value = undefined
   requestedKnob.value = undefined
@@ -326,8 +393,8 @@ function navigateKnob(id: string) {
 }
 
 async function confirmDiscardChanges(): Promise<boolean> {
-  if (saving.value || discardPending) return false
-  if (!pendingCount.value) return true
+  if (saving.value || dbEditor.value?.saving || discardPending) return false
+  if (!pendingCount.value && !dbEditor.value?.dirty) return true
   discardPending = true
   try {
     return await requestConfirmation({

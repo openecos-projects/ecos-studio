@@ -36,6 +36,7 @@ const testState = vi.hoisted(() => ({
   readMpcSpecApi: vi.fn(),
   selectProject: vi.fn(async (_projectRoot: string) => undefined),
   watchWorkspaceFlows: vi.fn(),
+  readProjectPdk: vi.fn(),
   pickDirectory: vi.fn(async (_options?: unknown) => '/projects/demo'),
   stepOutputs: vi.fn(
     async (_request: unknown): Promise<EccWorkspaceStepOutputsResult> => ({
@@ -157,6 +158,7 @@ vi.mock('@/api/plugin', () => ({
 }))
 vi.mock('@/platform/desktop', () => ({
   getOptionalDesktopApi: () => ({
+    projectEccConfig: { read: testState.readProjectPdk },
     projectManagement: {
       watchWorkspaceFlows: (request: unknown) => testState.watchWorkspaceFlows(request),
       onWorkspaceFlowsChanged: () => () => undefined,
@@ -272,6 +274,7 @@ describe('ProjectsView background lifecycle integration', () => {
     testState.selectProject.mockReset()
     testState.selectProject.mockImplementation(async () => undefined)
     testState.watchWorkspaceFlows.mockReset()
+    testState.readProjectPdk.mockReset()
     testState.watchWorkspaceFlows.mockImplementation(async (request) =>
       Object.fromEntries(
         request.projects.map(
@@ -1200,7 +1203,10 @@ describe('ProjectsView background lifecycle integration', () => {
         },
       ],
     }
-    const wrapper = mountHub({ WorkspaceParameterDiffDialog: false })
+    const wrapper = mountHub({
+      WorkspaceParameterDiffDialog: false,
+      ProjectEccDbSummary: false,
+    })
     try {
       await flushPromises()
       const tabs = wrapper.findAll('.hub-tabs button')
@@ -1264,7 +1270,26 @@ describe('ProjectsView background lifecycle integration', () => {
       )
 
       // Spec & Config tab contains only Project Configuration + Design Spec
+      testState.readProjectPdk.mockResolvedValue({
+        exists: true,
+        overrides: { tech: 'tech.lef', lefs: ['a.lef', 'b.lef'], libs: ['cells.lib'] },
+        externalPaths: ['/sram'],
+      })
       await tabs[2]!.trigger('click')
+      await flushPromises()
+      expect(testState.readProjectPdk).toHaveBeenCalledWith('/projects/demo')
+      const inputs = wrapper.get('details.pdk-inputs')
+      expect(inputs.attributes('open')).toBeUndefined()
+      expect(
+        inputs.findAll(':scope > details summary').map((item) => item.text()),
+      ).toEqual(['lefs (2)', 'libs (1)', 'external_paths (1)'])
+      expect(inputs.findAll('code').map((item) => item.text())).toEqual([
+        'tech.lef',
+        'a.lef',
+        'b.lef',
+        'cells.lib',
+        '/sram',
+      ])
       expect(wrapper.findComponent({ name: 'ProjectReadinessStrip' }).exists()).toBe(true)
       expect(wrapper.findComponent({ name: 'DesignSpecCard' }).exists()).toBe(true)
       expect(

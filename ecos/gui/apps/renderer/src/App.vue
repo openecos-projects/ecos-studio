@@ -14,7 +14,6 @@
         :workspace-update-disabled="workspaceFlowRunning"
         @open-command-palette="shellActions.openCommandPalette"
         @menu-action="handleMenuAction"
-        @step-config="showStepConfigDialog = true"
       />
       <!-- 页面内容 -->
       <div ref="appMain" class="app-main">
