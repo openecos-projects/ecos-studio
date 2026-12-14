@@ -249,9 +249,7 @@ struct LoadedViewer {
     selected: Option<ShapeId>,
     pending_focus: Option<PendingFocus>,
     macro_interaction: Option<MacroCanvasInteraction>,
-    draft: Option<EditDraft>,
     route_edit: viewer::route_edit::NativeRouteEdit,
-    pending_edit: Option<PendingEdit>,
     pending_session_action: Option<PendingSessionAction>,
     workspace_sync_id: Option<u64>,
     confirm_workspace_sync: bool,
@@ -509,47 +507,6 @@ impl ActiveHeatmap {
     }
 }
 
-struct EditDraft {
-    command_id: u64,
-    shape_id: ShapeId,
-    expected_version: u32,
-    instance_name: Option<String>,
-    original_bbox: Rect32,
-    requested_bbox: Rect32,
-    /// Explicit R-notation orientation for macro placements; `None` keeps
-    /// the preserve-orientation behavior of plain instance moves.
-    orient: Option<MacroOrientation>,
-    /// Explicit placement status for macro placements (e.g. "fixed").
-    placement_status: Option<String>,
-}
-
-struct PendingEdit {
-    result_path: PathBuf,
-    /// Set for a manual drag from the unplaced macro staging row. These
-    /// instances have no snapshot shape (shape_id 0), so the accepted result
-    /// must update the local staging rectangle explicitly.
-    staged_macro: Option<StagedMacroCommit>,
-}
-
-#[derive(Clone)]
-struct StagedMacroCommit {
-    name: String,
-    orient: MacroOrientation,
-    placement_status: Option<String>,
-}
-
-#[derive(Serialize)]
-struct ViewerEditCommand<'a> {
-    #[serde(flatten)]
-    command: &'a GeometryEditCommand,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    instance_name: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    orient: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    placement_status: Option<&'a str>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SessionActionKind {
@@ -736,13 +693,6 @@ struct SnapshotFileStamp {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct SnapshotFileSignature {
     files: BTreeMap<PathBuf, Option<SnapshotFileStamp>>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct EditResultAction {
-    reload_snapshot: bool,
-    selected_shape_id: Option<ShapeId>,
-    message: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1110,6 +1060,7 @@ impl ObjectVisibility {
             .is_none_or(|category| self.is_category_visible(category))
     }
 
+    #[cfg(test)]
     fn is_all_visible(self) -> bool {
         DrawingCategory::ALL
             .into_iter()

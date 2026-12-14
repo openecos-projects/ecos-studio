@@ -45,13 +45,7 @@ impl LoadedViewer {
                 "Choose an ECCDB output different from the LEF, DEF, or three-domain input".into(),
             );
         }
-        if self.pending_edit.is_some()
-            || self.draft.is_some()
-            || self.pending_session_action.is_some()
-            || self.pending_native_save.is_some()
-            || self.pending_reload.is_some()
-            || self.macro_queue_busy()
-        {
+        if self.layout_operation_pending() {
             return Err("Wait for the current edit to finish".into());
         }
         Ok(canvas.session().clone())

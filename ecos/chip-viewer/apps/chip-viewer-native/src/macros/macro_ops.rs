@@ -1,10 +1,4 @@
-//! Planning and queueing of macro placement operations.
-//!
-//! Planners are pure functions over a snapshot of selected macro placements.
-//! Geometry plans come from the C++ backend. The queue also supports the
-//! comparison viewer's single-instance edit command protocol.
-
-use std::collections::{BTreeSet, VecDeque};
+//! Macro placement plans computed by the C++ backend for the current selection.
 
 use chip_model::Rect32;
 use serde::{Deserialize, Serialize};
@@ -202,15 +196,6 @@ impl PlacementStatus {
             Self::Unplaced => "Unplaced",
         }
     }
-
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        match value {
-            "placed" => Some(Self::Placed),
-            "fixed" => Some(Self::Fixed),
-            "unplaced" => Some(Self::Unplaced),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,36 +204,6 @@ pub(crate) struct GridSnap {
     pub origin_y: i32,
     pub step_x: i64,
     pub step_y: i64,
-}
-
-impl GridSnap {
-    pub(crate) fn snap_rect(self, rect: Rect32) -> Rect32 {
-        let width = i64::from(rect.hx) - i64::from(rect.lx);
-        let height = i64::from(rect.hy) - i64::from(rect.ly);
-        let lx = snap_coordinate(self.origin_x, self.step_x, rect.lx);
-        let ly = snap_coordinate(self.origin_y, self.step_y, rect.ly);
-        Rect32 {
-            lx: clamp_i64_to_i32(lx),
-            ly: clamp_i64_to_i32(ly),
-            hx: clamp_i64_to_i32(lx + width),
-            hy: clamp_i64_to_i32(ly + height),
-        }
-    }
-}
-
-fn snap_coordinate(origin: i32, step: i64, value: i32) -> i64 {
-    if step <= 0 {
-        return i64::from(value);
-    }
-    let delta = i64::from(value) - i64::from(origin);
-    let quotient = delta.div_euclid(step);
-    let remainder = delta.rem_euclid(step);
-    let snapped = if remainder.saturating_mul(2) >= step {
-        quotient + 1
-    } else {
-        quotient
-    };
-    i64::from(origin) + snapped * step
 }
 
 pub(crate) enum MacroOp {
@@ -510,8 +465,7 @@ fn space_between_op(
         }
     }
     plan.moves.push(macro_move(second, rect, None));
-    // Keep the first item in the plan so queue progress and status handling
-    // still describe the complete two-instance operation.
+    // Preserve the reference macro in the two-instance spacing plan.
     plan.moves.insert(0, macro_move(first, first.bbox, None));
     plan
 }
@@ -558,12 +512,14 @@ fn operable_views<'a>(
     operable
 }
 
+#[cfg(test)]
 fn clamp_i64_to_i32(value: i64) -> i32 {
     value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// First pair of final placements that overlap. Plans are checked as a whole
 /// before any local staging mutation or edit command is emitted.
+#[cfg(test)]
 pub(crate) fn planned_move_overlap(
     moves: &[PlannedMacroMove],
 ) -> Option<(&PlannedMacroMove, &PlannedMacroMove)> {
@@ -577,69 +533,6 @@ pub(crate) fn planned_move_overlap(
         }
     }
     None
-}
-
-/// The command currently awaiting a bridge result, if any.
-pub(crate) struct ActiveMacroCommand {
-    pub command_id: u64,
-    pub name: String,
-    pub orient: MacroOrientation,
-    pub placement_status: Option<PlacementStatus>,
-}
-
-#[derive(Default)]
-pub(crate) struct MacroOpQueue {
-    pub pending: VecDeque<PlannedMacroMove>,
-    pub total: usize,
-    pub active: Option<ActiveMacroCommand>,
-    pub failure: Option<String>,
-    pub moving_names: BTreeSet<String>,
-}
-
-impl MacroOpQueue {
-    #[cfg(test)]
-    pub(crate) fn enqueue(&mut self, moves: Vec<PlannedMacroMove>) {
-        self.total = moves.len();
-        self.failure = None;
-        self.moving_names = moves.iter().map(|item| item.name.clone()).collect();
-        self.pending = moves.into();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn pop_head(&mut self) -> Option<PlannedMacroMove> {
-        self.pending.pop_front()
-    }
-
-    pub(crate) fn abort(&mut self, reason: impl Into<String>) {
-        self.pending.clear();
-        self.active = None;
-        self.moving_names.clear();
-        self.failure = Some(reason.into());
-    }
-
-    pub(crate) fn finish_if_idle(&mut self) {
-        if !self.is_busy() {
-            self.moving_names.clear();
-        }
-    }
-
-    pub(crate) fn is_busy(&self) -> bool {
-        self.active.is_some() || !self.pending.is_empty()
-    }
-
-    pub(crate) fn status(&self) -> String {
-        if let Some(failure) = &self.failure {
-            return format!("macro ops: {failure}");
-        }
-        if self.total == 0 {
-            return "macro ops: idle".to_string();
-        }
-        let applied = self.total - self.pending.len();
-        if !self.pending.is_empty() || self.active.is_some() {
-            return format!("macro ops: {applied} / {} applied", self.total);
-        }
-        format!("macro ops: {} applied", self.total)
-    }
 }
 
 #[cfg(test)]
@@ -1459,33 +1352,5 @@ mod tests {
             }),
         );
         assert_eq!(plan.moves[0].rect, rect(3, 14, 13, 24));
-    }
-
-    #[test]
-    fn queue_tracks_progress_and_failures() {
-        let mut queue = MacroOpQueue::default();
-        queue.enqueue(vec![PlannedMacroMove {
-            name: "u_a".to_string(),
-            orient: MacroOrientation::R0,
-            rect: rect(0, 0, 10, 10),
-            staged: false,
-            placement_status: None,
-        }]);
-        assert!(queue.is_busy());
-        assert!(queue.pop_head().is_some());
-        assert_eq!(queue.status(), "macro ops: 1 applied");
-        queue.abort("rejected");
-        assert!(!queue.is_busy());
-        assert_eq!(queue.status(), "macro ops: rejected");
-
-        queue.enqueue(vec![PlannedMacroMove {
-            name: "u_a".to_string(),
-            orient: MacroOrientation::R0,
-            rect: rect(10, 0, 20, 10),
-            staged: false,
-            placement_status: None,
-        }]);
-        assert!(queue.failure.is_none());
-        assert_eq!(queue.status(), "macro ops: 0 / 1 applied");
     }
 }

@@ -14,9 +14,8 @@ use chip_model::{
     ShapeRecord, ShapeState,
 };
 use chip_model::{
-    GeometryEditCommand, GeometryEditOp, GeometryEditResult, GeometryEditStatus, GridMetadata,
-    LayerId, LayerSummary, NearestShape, OwnerType, Point32, Rect32, ShapeGeometry, ShapeId,
-    SnapshotStats, UnroutedNetGuide,
+    GridMetadata, LayerId, LayerSummary, NearestShape, OwnerType, Point32, Rect32, ShapeGeometry,
+    ShapeId, SnapshotStats, UnroutedNetGuide,
 };
 #[cfg(test)]
 use chip_render::RenderCacheStats;
@@ -29,12 +28,13 @@ use crate::macro_interaction::{
     apply_selection, MacroCanvasInteraction, MacroGroupDrag, MacroMarquee, SelectionMode,
 };
 use crate::macro_ops::{
-    plan_macro_op_with_snap, planned_move_overlap, AlignAxis, AlignEdge, GridSnap, MacroOp,
-    MacroOpBounds, MacroTransform, PlacementStatus, PlannedMacroMove, ShiftDirection,
+    plan_macro_op_with_snap, AlignAxis, AlignEdge, GridSnap, MacroOp, MacroOpBounds,
+    MacroTransform, PlacementStatus, PlannedMacroMove, ShiftDirection,
 };
+#[cfg(test)]
 use crate::macro_orient::MacroOrientation;
 
-use crate::macro_staging::{clamp_rect_into, rect_fits_inside, MacroStagingState, MacroTarget};
+use crate::macro_staging::{rect_fits_inside, MacroStagingState, MacroTarget};
 use crate::map_data::{ColormapMode, HeatmapData, MapCatalog, MapItem};
 
 #[path = "app/analysis/analysis_loader.rs"]

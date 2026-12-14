@@ -144,9 +144,7 @@ impl LoadedViewer {
             selected: None,
             pending_focus: None,
             macro_interaction: None,
-            draft: None,
             route_edit: route_edit::NativeRouteEdit::default(),
-            pending_edit: None,
             pending_session_action: None,
             workspace_sync_id: None,
             confirm_workspace_sync: false,
@@ -754,10 +752,7 @@ impl LoadedViewer {
             section_heading(ui, "VIEW");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.edit_enabled {
-                    let action_pending =
-                        self.pending_session_action.is_some() || self.pending_native_save.is_some();
-                    let can_manage_session =
-                        self.pending_edit.is_none() && self.draft.is_none() && !action_pending;
+                    let can_manage_session = !self.layout_operation_pending();
                     let save = ui
                         .add_enabled(
                             can_manage_session && self.session_dirty,
@@ -845,9 +840,7 @@ impl LoadedViewer {
                     self.pan = egui::Vec2::ZERO;
                 }
             }
-            let can_reload = self.pending_edit.is_none()
-                && self.draft.is_none()
-                && self.pending_reload.is_none();
+            let can_reload = !self.layout_operation_pending() && !self.session_dirty;
             if ui
                 .add_enabled(can_reload, egui::Button::new("↻"))
                 .on_hover_text("Reload geometry snapshot")
@@ -1398,11 +1391,7 @@ impl LoadedViewer {
         section_heading(ui, "QUERY");
         self.query_input_ui(ui, (max_height - 22.0).max(112.0));
         if self.edit_enabled {
-            if self.native_canvas.is_none()
-                && (self.edit_command_dir.is_none() || self.edit_result_dir.is_none())
-            {
-                ui.colored_label(ecos_warning(), "edit channel is not configured");
-            } else if let Some(pending) = &self.pending_session_action {
+            if let Some(pending) = &self.pending_session_action {
                 ui.label(
                     egui::RichText::new(format!("{} pending", pending.action.label()))
                         .small()
@@ -2086,14 +2075,7 @@ impl LoadedViewer {
                                 )
                             })
                         })
-                        .or_else(|| {
-                            let edit_started = false;
-                            Some(if edit_started {
-                                CanvasDragMode::Edit
-                            } else {
-                                CanvasDragMode::Pan
-                            })
-                        })
+                        .or(Some(CanvasDragMode::Pan))
                 }
             } else {
                 None
@@ -2125,11 +2107,6 @@ impl LoadedViewer {
         if response.dragged() && !pointer_over_heatmap && self.pan_drag.mode().is_some() {
             let frame_delta = response.drag_delta();
             match self.pan_drag.mode() {
-                Some(CanvasDragMode::Edit) if self.draft.is_some() => {
-                    let total_delta = self.pan_drag.accumulate(frame_delta);
-                    self.update_edit_drag(total_delta, world, canvas);
-                    ui.ctx().request_repaint();
-                }
                 Some(CanvasDragMode::Pan) => {
                     self.pan = self.pan_drag.apply_pan_frame(self.pan, frame_delta);
                     ui.ctx().request_repaint();
@@ -2161,7 +2138,6 @@ impl LoadedViewer {
         }
         if response.drag_stopped() {
             match self.pan_drag.mode() {
-                Some(CanvasDragMode::Edit) if self.draft.is_some() => self.commit_draft(),
                 Some(CanvasDragMode::MacroMove)
                     if response.drag_stopped_by(egui::PointerButton::Primary)
                         && !pointer_over_heatmap =>
@@ -2208,15 +2184,8 @@ impl LoadedViewer {
         };
         let viewport = screen_to_world_rect(canvas, world, canvas, self.zoom, self.pan);
         let pixels_per_point = ui.ctx().pixels_per_point();
-        let use_view_tiles = (self.native_canvas.is_some()
-            || self.clock_tree_overlay.shape_ids().is_empty())
-            && self.should_use_view_tiles(
-                viewport,
-                world,
-                canvas,
-                pixels_per_point,
-                camera_activity,
-            );
+        let use_view_tiles =
+            self.should_use_view_tiles(viewport, world, canvas, pixels_per_point, camera_activity);
         let native_categories = self.visible_category_mask();
         let dense_native_view = self.native_canvas.as_ref().is_some_and(|scene| {
             scene.dense_viewport(viewport, &visible_layers, &native_categories)
@@ -2503,14 +2472,11 @@ impl LoadedViewer {
                 })
         };
 
-        {
-            drawn += paint_overlays(&painter);
-        }
+        drawn += paint_overlays(&painter);
         let label_resolve_started = collect_stats.then(Instant::now);
 
-        let waiting_for_labels = false;
-        let resolved_labels = if is_interacting || waiting_for_labels {
-            Arc::new(ResolvedLabels::default())
+        let resolved_labels = if is_interacting {
+            ResolvedLabels::default()
         } else {
             let ctx = ui.ctx().clone();
             let measure = move |text: &str, size| {
@@ -2525,8 +2491,7 @@ impl LoadedViewer {
                 })
             };
 
-            let from_cpu = None;
-            from_cpu.unwrap_or_else(|| Arc::new(self.label_collector.resolve(canvas, measure)))
+            self.label_collector.resolve(canvas, measure)
         };
         let label_resolve_duration =
             label_resolve_started.map_or(Duration::ZERO, |start| start.elapsed());
@@ -2647,21 +2612,6 @@ impl LoadedViewer {
             );
         }
 
-        if let Some(draft) = &self.draft {
-            let screen =
-                world_to_screen_rect(draft.requested_bbox, world, canvas, self.zoom, self.pan);
-            let stroke_color = if self.macro_draft_collider().is_some() {
-                egui::Color32::from_rgb(248, 113, 113)
-            } else {
-                ecos_accent()
-            };
-            painter.rect_stroke(
-                screen.expand(2.0),
-                0.0,
-                egui::Stroke::new(2.0_f32, stroke_color),
-                egui::StrokeKind::Inside,
-            );
-        }
         self.paint_route_preview(&painter, world, canvas);
         self.paint_macro_staging(&painter, world, canvas);
         self.paint_macro_interaction(&painter, world, canvas);
@@ -2735,20 +2685,10 @@ impl LoadedViewer {
                 visible_drc_count,
                 visible_antenna_count,
                 is_gpu: self.is_gpu_active(),
-
-                cpu_stats_after_paint: false,
-
-                cpu_scene_held: false,
-
                 geometry_drawn_shapes,
-
                 ..Default::default()
             };
-
-            let deferred = false;
-            if !deferred {
-                record_render_stats(&stats);
-            }
+            record_render_stats(&stats);
             if env_flag_requested(std::env::var(RENDER_STATS_ENV).ok().as_deref()) {
                 paint_render_stats_overlay(&painter, canvas, &stats);
             }
@@ -3208,7 +3148,7 @@ impl LoadedViewer {
             {
                 Some(CanvasDragMode::Pan)
             } else if response.drag_started_by(egui::PointerButton::Primary) {
-                Some(CanvasDragMode::Edit)
+                Some(CanvasDragMode::Orbit)
             } else {
                 None
             };
@@ -3220,7 +3160,7 @@ impl LoadedViewer {
         if response.dragged() && !pointer_over_heatmap {
             let delta = response.drag_delta();
             match self.pan_drag.mode() {
-                Some(CanvasDragMode::Edit) => {
+                Some(CanvasDragMode::Orbit) => {
                     self.camera_ctrl_3d.orbit(delta.x, delta.y, modifier_scale);
                     ui.ctx().request_repaint();
                 }
@@ -3292,7 +3232,7 @@ impl LoadedViewer {
         let overview_available = self
             .native_canvas
             .as_ref()
-            .map_or_else(|| false, NativeCanvasScene::overview_available);
+            .is_some_and(NativeCanvasScene::overview_available);
         let using_overview_tiles = self.is_gpu_active()
             && overview_available
             && crate::canvas_gpu3d::use_overview_slabs(current_camera, world);
@@ -3871,7 +3811,7 @@ impl LoadedViewer {
         let Some(staging) = self.macro_staging.as_ref() else {
             return;
         };
-        if staging.queue.is_busy() || staging.selection.is_empty() {
+        if self.layout_operation_pending() || staging.selection.is_empty() {
             return;
         }
         let multiple = staging.selected_placed_count() >= 2;
@@ -4425,32 +4365,24 @@ impl LoadedViewer {
         pixels_per_point: f32,
         _camera_activity: gpu_overview::CameraActivity,
     ) -> bool {
-        if self.native_canvas.is_none() && !self.object_visibility.is_all_visible() {
-            self.view_tiles_latch.reset();
+        let Some(scene) = &self.native_canvas else {
             return false;
-        }
-        let (available, shape_count, base_tile_size, lod_activity) = match &self.native_canvas {
-            Some(scene) => (
-                scene.overview_available(),
-                scene.projection_count(),
-                scene.overview_base_tile_size(),
-                gpu_overview::CameraActivity::Settled,
-            ),
-
-            None => return false,
         };
         self.view_tiles_latch.update(
-            available,
-            self.draft.is_some(),
+            scene.overview_available(),
+            matches!(
+                self.pan_drag.mode(),
+                Some(CanvasDragMode::MacroMove | CanvasDragMode::RouteMove { .. })
+            ),
             self.edit_enabled,
             self.zoom,
-            shape_count,
+            scene.projection_count(),
             viewport,
             world,
             canvas,
             pixels_per_point,
-            lod_activity,
-            base_tile_size,
+            gpu_overview::CameraActivity::Settled,
+            scene.overview_base_tile_size(),
         )
     }
 
@@ -4495,189 +4427,6 @@ impl LoadedViewer {
             self.focus_animation = None;
         } else {
             ctx.request_repaint();
-        }
-    }
-
-    fn update_edit_drag(&mut self, screen_delta: egui::Vec2, world: Rect32, canvas: egui::Rect) {
-        let snap = self.macro_grid_snap();
-        let core = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| staging.core_rect);
-        let Some(draft) = self.draft.as_mut() else {
-            return;
-        };
-        let (dx, dy) = screen_to_world_delta(screen_delta, world, canvas, self.zoom);
-        let mut requested = translate_rect(draft.original_bbox, dx, dy);
-        if draft.instance_name.is_some() {
-            if let Some(snap) = snap {
-                requested = snap.snap_rect(requested);
-            }
-        }
-        // Macro placements are confined to the core area once the draft
-        // enters it; the staging row itself stays unconstrained.
-        if let Some(core) = core {
-            if requested.intersects(core) {
-                requested = clamp_rect_into(requested, core);
-            }
-        }
-        draft.requested_bbox = requested;
-    }
-
-    fn commit_draft(&mut self) {
-        let Some(draft) = self.draft.take() else {
-            return;
-        };
-        if self.native_canvas.is_some() {
-            if let (Some(name), Some(orient)) = (draft.instance_name, draft.orient) {
-                self.apply_native_macro_moves(
-                    vec![PlannedMacroMove {
-                        name,
-                        orient,
-                        rect: draft.requested_bbox,
-                        staged: draft.shape_id == 0,
-                        placement_status: None,
-                    }],
-                    None,
-                );
-            }
-            return;
-        }
-        let Some(command_dir) = self.edit_command_dir.clone() else {
-            self.last_edit_result = Some("edit command directory is missing".to_string());
-            return;
-        };
-        let Some(result_dir) = self.edit_result_dir.clone() else {
-            self.last_edit_result = Some("edit result directory is missing".to_string());
-            return;
-        };
-
-        if !self.validate_macro_draft(&draft) {
-            return;
-        }
-
-        let command = GeometryEditCommand {
-            command_id: draft.command_id,
-            shape_id: draft.shape_id,
-            expected_version: draft.expected_version,
-            op: GeometryEditOp::MoveShape,
-            requested_bbox: draft.requested_bbox,
-        };
-        let command_path = command_dir.join(format!("command-{}.json", command.command_id));
-        let result_path = result_dir.join(format!("result-{}.json", command.command_id));
-
-        match write_edit_command(
-            &command_path,
-            &command,
-            draft.instance_name.as_deref(),
-            draft.orient.map(|orient| orient.as_str()),
-            draft.placement_status.as_deref(),
-        ) {
-            Ok(()) => {
-                let staged_macro = if draft.shape_id == 0 {
-                    draft
-                        .instance_name
-                        .clone()
-                        .zip(draft.orient)
-                        .map(|(name, orient)| StagedMacroCommit {
-                            name,
-                            orient,
-                            placement_status: draft.placement_status.clone(),
-                        })
-                } else {
-                    None
-                };
-                self.pending_edit = Some(PendingEdit {
-                    result_path,
-                    staged_macro,
-                });
-                self.last_edit_result = Some(format!("command {} pending", command.command_id));
-            }
-            Err(err) => {
-                self.last_edit_result = Some(format!("failed to write edit command: {err}"));
-            }
-        }
-    }
-
-    fn macro_queue_busy(&self) -> bool {
-        self.macro_staging
-            .as_ref()
-            .is_some_and(|staging| staging.queue.is_busy())
-    }
-
-    /// Enforces the macro placement constraints for a committed draft:
-    /// releases inside the staging row cancel the move, and positions
-    /// that overlap another placed instance are refused. Returns false when
-    /// the draft must not become an edit command.
-    fn validate_macro_draft(&mut self, draft: &EditDraft) -> bool {
-        let Some(staging) = self.macro_staging.as_ref() else {
-            return true;
-        };
-        let Some(name) = draft.instance_name.as_deref() else {
-            return true;
-        };
-
-        let Some(core) = staging.core_rect else {
-            self.last_edit_result = Some("macro move rejected: core area is unknown".to_string());
-            return false;
-        };
-        if !draft.requested_bbox.intersects(core) {
-            self.last_edit_result =
-                Some("macro move cancelled: released outside the core".to_string());
-            return false;
-        }
-        match self.macro_collision(draft.requested_bbox, &BTreeSet::from([name.to_owned()])) {
-            Ok(None) => {}
-            Ok(Some(first)) => {
-                self.last_edit_result = Some(format!("macro move rejected: overlaps {first}"));
-                return false;
-            }
-            Err(error) => {
-                self.last_edit_result = Some(format!("macro move rejected: {error}"));
-                return false;
-            }
-        }
-        true
-    }
-
-    /// First instance name overlapping the current macro draft, if any; used
-    /// to paint the draft outline red while the move would be refused.
-    fn macro_draft_collider(&self) -> Option<String> {
-        let staging = self.macro_staging.as_ref()?;
-        let draft = self.draft.as_ref()?;
-        let name = draft.instance_name.as_deref()?;
-
-        let core = staging.core_rect?;
-        if !draft.requested_bbox.intersects(core) {
-            return None;
-        }
-        self.macro_collision(draft.requested_bbox, &BTreeSet::from([name.to_owned()]))
-            .unwrap_or_else(Some)
-    }
-
-    fn macro_collision(
-        &self,
-        bbox: Rect32,
-        excluded: &BTreeSet<String>,
-    ) -> Result<Option<String>, String> {
-        if let Some(canvas) = &self.native_canvas {
-            let source = NativeMacroPlacement::new(canvas.session().clone());
-            return Ok(source
-                .placed_instances(bbox)?
-                .into_iter()
-                .find(|entry| {
-                    let bounds = placement_rect(&entry.bounds);
-                    !excluded.contains(&entry.name)
-                        && bbox.lx < bounds.hx
-                        && bbox.hx > bounds.lx
-                        && bbox.ly < bounds.hy
-                        && bbox.hy > bounds.ly
-                })
-                .map(|entry| entry.name));
-        }
-
-        {
-            Err("placement source is unavailable".into())
         }
     }
 
@@ -4769,14 +4518,7 @@ impl LoadedViewer {
                 }
             }
             self.sync_primary_macro_selection(preferred_shape);
-            if !self.edit_enabled
-                || !can_start_edit_command(
-                    self.draft.is_some(),
-                    self.pending_edit.is_some(),
-                    self.pending_session_action.is_some(),
-                )
-                || self.macro_queue_busy()
-            {
+            if !self.edit_enabled || self.layout_operation_pending() {
                 self.last_edit_result = Some("wait for the current edit to finish".to_string());
                 return Some(CanvasDragMode::Pan);
             }
@@ -4884,8 +4626,6 @@ impl LoadedViewer {
                     }
                 }
             }
-        } else {
-            self.apply_native_macro_moves(drag.planned_moves(), None);
         }
     }
 
@@ -4934,8 +4674,7 @@ impl LoadedViewer {
                     .message
                     .clone()
                     .or_else(|| self.last_edit_result.clone());
-                let warning = feedback.as_deref().is_some_and(macro_feedback_is_warning)
-                    || staging.queue.failure.is_some();
+                let warning = feedback.as_deref().is_some_and(macro_feedback_is_warning);
                 (feedback, warning)
             }
         };
@@ -4954,8 +4693,7 @@ impl LoadedViewer {
                 && staging.die_rect == staging.core_rect,
             core_available: staging.core_rect.is_some(),
             dbu_per_micron: self.canvas_dbu_per_micron().unwrap_or(1).max(1),
-            queue_busy: staging.queue.is_busy(),
-            queue_status: staging.queue.status(),
+            operation_pending: self.layout_operation_pending(),
             feedback,
             feedback_warning,
         };
@@ -4990,7 +4728,7 @@ impl LoadedViewer {
         let Some(staging) = self.macro_staging.as_ref() else {
             return;
         };
-        if staging.queue.is_busy() {
+        if self.layout_operation_pending() {
             return;
         }
         let views = self.macro_placement_views(staging);
@@ -5017,123 +4755,6 @@ impl LoadedViewer {
         if !skipped_summary.is_empty() {
             if let Some(staging) = &mut self.macro_staging {
                 staging.message.get_or_insert(skipped_summary);
-            }
-        }
-    }
-
-    fn macro_moves_validation_error(&self, moves: &[PlannedMacroMove]) -> Option<String> {
-        if let Some((first, second)) = planned_move_overlap(moves) {
-            return Some(format!(
-                "operation rejected: {} overlaps {} at the final positions",
-                first.name, second.name
-            ));
-        }
-        let core = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| staging.core_rect);
-        let moving_names = moves
-            .iter()
-            .map(|item| item.name.clone())
-            .collect::<BTreeSet<_>>();
-        for item in moves.iter().filter(|item| !item.staged) {
-            // A status-only operation does not move the instance and must not
-            // be rejected merely because a staged macro is still in its row.
-            if item.placement_status.is_some() {
-                continue;
-            }
-            let Some(core) = core else {
-                return Some("operation rejected: core area is unknown".to_string());
-            };
-            if !rect_fits_inside(item.rect, core) {
-                return Some(format!(
-                    "operation rejected: {} would leave the core area",
-                    item.name
-                ));
-            }
-            match self.macro_collision(item.rect, &moving_names) {
-                Ok(None) => {}
-                Ok(Some(collider)) => {
-                    return Some(format!(
-                        "operation rejected: {} overlaps {collider}",
-                        item.name
-                    ));
-                }
-                Err(error) => return Some(format!("operation rejected: {error}")),
-            }
-            if let Some(collider) = self.macro_staging.as_ref().and_then(|staging| {
-                staging
-                    .staged_names_intersecting_except(item.rect, &moving_names)
-                    .first()
-                    .cloned()
-            }) {
-                return Some(format!(
-                    "operation rejected: {} overlaps staged macro {collider}",
-                    item.name
-                ));
-            }
-        }
-        None
-    }
-
-    /// Reconciles macro staging after a snapshot reload and advances the
-    /// macro operation queue. Called from the edit result poller.
-    pub(super) fn finish_macro_edit_result(&mut self, result: &GeometryEditResult) {
-        let accepted = matches!(
-            result.status,
-            GeometryEditStatus::Accepted | GeometryEditStatus::AdjustedAccepted
-        );
-        let staged_macro = self
-            .pending_edit
-            .as_ref()
-            .and_then(|pending| pending.staged_macro.clone());
-
-        let Some(staging) = self.macro_staging.as_mut() else {
-            return;
-        };
-        if let Some(active) = staging.queue.active.take() {
-            if active.command_id == result.command_id {
-                if accepted {
-                    if let Some(status) = active.placement_status {
-                        staging.set_status(&active.name, status);
-                    }
-                    staging.orient_by_name.insert(active.name, active.orient);
-                } else {
-                    staging.queue.abort(format!(
-                        "placement of {} was rejected by the layout edit session",
-                        active.name
-                    ));
-                }
-            } else {
-                staging.queue.active = Some(active);
-            }
-        }
-        if accepted {
-            if let Some(staged_macro) = staged_macro {
-                staging.commit_staged_move(
-                    &staged_macro.name,
-                    staged_macro.orient,
-                    result.committed_bbox,
-                );
-                if let Some(status) = staged_macro
-                    .placement_status
-                    .as_deref()
-                    .and_then(PlacementStatus::parse)
-                {
-                    staging.set_status(&staged_macro.name, status);
-                }
-            }
-        }
-        if let Some(canvas) = &self.native_canvas {
-            staging.reconcile_native(&NativeMacroPlacement::new(canvas.session().clone()));
-        }
-        staging.queue.finish_if_idle();
-    }
-
-    fn abort_macro_queue(&mut self, reason: impl Into<String>) {
-        if let Some(staging) = self.macro_staging.as_mut() {
-            if staging.queue.is_busy() {
-                staging.queue.abort(reason);
             }
         }
     }
@@ -5242,9 +4863,7 @@ impl LoadedViewer {
                 );
             }
             Some(MacroCanvasInteraction::GroupDrag(drag)) => {
-                let invalid = !drag.valid()
-                    || (self.native_canvas.is_none()
-                        && self.macro_moves_validation_error(drag.preview()).is_some());
+                let invalid = !drag.valid();
                 let stroke = egui::Stroke::new(
                     2.0,
                     if invalid {
@@ -5263,81 +4882,10 @@ impl LoadedViewer {
         }
     }
 
-    pub(super) fn poll_edit_result(&mut self) {
-        if self.pending_reload.is_some() {
-            // An earlier edit result is still reloading its snapshot; wait for
-            // it instead of re-reading the same result file every frame.
-            return;
-        }
-        let Some(pending) = &self.pending_edit else {
-            return;
-        };
-        if !pending.result_path.exists() {
-            return;
-        }
-
-        let result = match fs::read_to_string(&pending.result_path)
-            .ok()
-            .and_then(|content| serde_json::from_str::<GeometryEditResult>(&content).ok())
-        {
-            Some(result) => result,
-            None => {
-                let message = "failed to read edit result".to_string();
-                self.last_edit_result = Some(message.clone());
-                self.pending_edit = None;
-                self.abort_macro_queue(message);
-                return;
-            }
-        };
-
-        if let Some(active) = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| staging.queue.active.as_ref())
-        {
-            if active.command_id != result.command_id {
-                let message = format!(
-                    "macro edit result command {} does not match active command {}",
-                    result.command_id, active.command_id
-                );
-                self.last_edit_result = Some(message.clone());
-                self.pending_edit = None;
-                self.abort_macro_queue(message);
-                return;
-            }
-        }
-
-        let action = edit_result_action(&result);
-        // Shape id 0 is the placeholder used for staged macro placements;
-        // it never identifies a real snapshot shape.
-        self.selected = action.selected_shape_id.filter(|shape_id| *shape_id != 0);
-        if action.reload_snapshot {
-            let completion = ReloadCompletion::EditResult {
-                result: result.clone(),
-                message: action.message,
-            };
-            match self.reload_snapshot_at(result.geometry_manifest_path.as_deref(), completion) {
-                Ok(()) => return,
-                Err(err) => {
-                    let message = format!("failed to reload geometry: {err}");
-                    self.last_edit_result = Some(message.clone());
-                    self.pending_edit = None;
-                    self.abort_macro_queue(message);
-                    return;
-                }
-            }
-        }
-        self.finish_macro_edit_result(&result);
-
-        if matches!(
-            result.status,
-            GeometryEditStatus::Accepted | GeometryEditStatus::AdjustedAccepted
-        ) {
-            self.session_dirty = true;
-        }
-
-        self.last_edit_result = Some(action.message);
-        self.pending_edit = None;
+    pub(super) fn layout_operation_pending(&self) -> bool {
+        self.pending_session_action.is_some()
+            || self.pending_native_save.is_some()
+            || self.pending_reload.is_some()
     }
 
     fn can_sync_workspace(&self) -> bool {
@@ -5362,13 +4910,7 @@ impl LoadedViewer {
                 return;
             }
         }
-        if self.pending_edit.is_some()
-            || self.draft.is_some()
-            || self.pending_session_action.is_some()
-            || self.pending_native_save.is_some()
-            || self.pending_reload.is_some()
-            || self.macro_queue_busy()
-        {
+        if self.layout_operation_pending() {
             self.last_edit_result = Some("wait for the current edit to finish".to_string());
             return;
         }
@@ -5839,12 +5381,7 @@ impl LoadedViewer {
     }
 
     pub(super) fn poll_external_snapshot_refresh(&mut self) {
-        if self.pending_edit.is_some()
-            || self.pending_session_action.is_some()
-            || self.pending_native_save.is_some()
-            || self.pending_reload.is_some()
-            || self.draft.is_some()
-        {
+        if self.layout_operation_pending() {
             return;
         }
 
@@ -5996,9 +5533,7 @@ impl LoadedViewer {
             self.cancel_search();
         }
 
-        {
-            self.selected = None;
-        }
+        self.selected = None;
         self.rebuild_layer_stack();
         self.view3d_fitted = false;
         self.snapshot_signature = snapshot_signature;

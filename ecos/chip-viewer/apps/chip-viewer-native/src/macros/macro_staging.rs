@@ -24,9 +24,9 @@ use chip_view_backend::{
 use serde::Deserialize;
 
 use crate::macro_ops::native_macro_plan::coordinates;
+use crate::macro_ops::PlacementStatus;
 #[cfg(test)]
 use crate::macro_ops::PlannedMacroMove;
-use crate::macro_ops::{MacroOpQueue, PlacementStatus};
 use crate::macro_orient::{MacroOrientation, MasterSymmetry};
 
 #[derive(Deserialize)]
@@ -216,7 +216,6 @@ pub(crate) struct MacroStagingState {
     pub status_by_name: BTreeMap<String, PlacementStatus>,
     pub die_rect: Option<Rect32>,
     pub core_rect: Option<Rect32>,
-    pub queue: MacroOpQueue,
     pub message: Option<String>,
     /// Aggregate placeholder for unplaced standard cells just outside the
     /// die, to the right of its bottom-right corner; purely visual, never
@@ -272,20 +271,6 @@ impl NativeMacroPlacement {
             })
             .map_err(|error| error.to_string())
     }
-
-    pub(crate) fn placed_instances(
-        &self,
-        bounds: Rect32,
-    ) -> Result<Vec<PlacementInstance>, String> {
-        self.session
-            .placement_instances_in(&QueryRect {
-                ll_x: bounds.lx,
-                ll_y: bounds.ly,
-                ur_x: bounds.hx,
-                ur_y: bounds.hy,
-            })
-            .map_err(|err| err.to_string())
-    }
 }
 
 pub(crate) fn placement_rect(bounds: &QueryRect) -> Rect32 {
@@ -318,7 +303,6 @@ impl MacroStagingState {
             status_by_name: BTreeMap::new(),
             die_rect,
             core_rect: core.or(die_rect),
-            queue: MacroOpQueue::default(),
             message: None,
             stdcell_blob: None,
         };
@@ -844,19 +828,6 @@ impl MacroStagingState {
             .count()
     }
 
-    pub(crate) fn staged_names_intersecting_except(
-        &self,
-        rect: Rect32,
-        skipped_names: &BTreeSet<String>,
-    ) -> Vec<String> {
-        self.staged
-            .iter()
-            .filter(|entry| !skipped_names.contains(&entry.name))
-            .filter(|entry| rects_overlap(entry.rect, rect))
-            .map(|entry| entry.name.clone())
-            .collect()
-    }
-
     pub(crate) fn native_targets_intersecting(
         source: &NativeMacroPlacement,
         rect: Rect32,
@@ -911,6 +882,7 @@ impl MacroStagingState {
     /// Applies an accepted manual drag from the unplaced staging row. Staged
     /// macros have no snapshot shape, so their preview rectangle is the only
     /// source of truth until Save publishes macro locations.
+    #[cfg(test)]
     pub(crate) fn commit_staged_move(
         &mut self,
         name: &str,
@@ -981,6 +953,7 @@ pub(crate) fn paint_stdcell_blob(painter: &egui::Painter, blob: &StdcellBlob, sc
 }
 
 /// Strict interior overlap; macros sharing only an edge do not conflict.
+#[cfg(test)]
 pub(crate) fn rects_overlap(a: Rect32, b: Rect32) -> bool {
     a.lx < b.hx && b.lx < a.hx && a.ly < b.hy && b.ly < a.hy
 }
@@ -991,6 +964,7 @@ pub(crate) fn rect_fits_inside(rect: Rect32, bounds: Rect32) -> bool {
 }
 
 /// Translates `rect` by the smallest amount that keeps it inside `bounds`.
+#[cfg(test)]
 pub(crate) fn clamp_rect_into(rect: Rect32, bounds: Rect32) -> Rect32 {
     let dx = if rect.hx > bounds.hx {
         bounds.hx - rect.hx
@@ -1181,7 +1155,6 @@ mod tests {
             status_by_name: BTreeMap::new(),
             die_rect: None,
             core_rect: None,
-            queue: MacroOpQueue::default(),
             message: None,
             stdcell_blob: None,
         }

@@ -145,11 +145,6 @@ pub(super) enum ReloadCompletion {
         success_message: String,
         failure_prefix: &'static str,
     },
-    /// Finish the pending layout edit whose result requested the reload.
-    EditResult {
-        result: GeometryEditResult,
-        message: String,
-    },
     /// Finish a save/discard session action and optionally close the window.
     SessionAction {
         result: SessionActionResult,
@@ -173,18 +168,6 @@ impl ReloadCompletion {
                 success_message, ..
             } => {
                 viewer.last_edit_result = Some(success_message);
-                false
-            }
-            ReloadCompletion::EditResult { result, message } => {
-                viewer.finish_macro_edit_result(&result);
-                if matches!(
-                    result.status,
-                    GeometryEditStatus::Accepted | GeometryEditStatus::AdjustedAccepted
-                ) {
-                    viewer.session_dirty = true;
-                }
-                viewer.last_edit_result = Some(message);
-                viewer.pending_edit = None;
                 false
             }
             ReloadCompletion::SessionAction {
@@ -217,10 +200,6 @@ impl ReloadCompletion {
         match self {
             ReloadCompletion::Notify { failure_prefix, .. } => {
                 viewer.last_edit_result = Some(format!("{failure_prefix}: {err}"));
-            }
-            ReloadCompletion::EditResult { .. } => {
-                viewer.last_edit_result = Some(format!("failed to reload geometry: {err}"));
-                viewer.pending_edit = None;
             }
             ReloadCompletion::SessionAction {
                 result,

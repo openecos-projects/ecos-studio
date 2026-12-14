@@ -110,7 +110,6 @@ impl eframe::App for ChipViewerApp {
             loaded.poll_analysis(ctx);
             loaded.poll_map(ctx);
             loaded.poll_timing(ctx);
-            loaded.poll_edit_result();
             loaded.poll_session_action_progress();
             close_after_session_action = loaded.poll_session_action_result();
             if loaded.poll_reload() {
@@ -124,12 +123,9 @@ impl eframe::App for ChipViewerApp {
             }
             if env_flag_requested(std::env::var(PERF_BENCHMARK_ENV).ok().as_deref()) {
                 ctx.request_repaint_after(Duration::from_millis(16));
-            } else if let Some(interval) = edit_poll_repaint_interval(
-                loaded.pending_edit.is_some()
-                    || loaded.pending_session_action.is_some()
-                    || loaded.pending_native_save.is_some()
-                    || loaded.pending_reload.is_some(),
-            ) {
+            } else if let Some(interval) =
+                edit_poll_repaint_interval(loaded.layout_operation_pending())
+            {
                 ctx.request_repaint_after(interval);
             } else {
                 ctx.request_repaint_after(SNAPSHOT_REFRESH_CHECK_INTERVAL);

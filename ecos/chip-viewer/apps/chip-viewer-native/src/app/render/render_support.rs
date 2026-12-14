@@ -2607,6 +2607,7 @@ pub(super) fn zoom_at_screen_pos(
     (new_zoom, new_pan)
 }
 
+#[cfg(test)]
 pub(super) fn translate_rect(rect: Rect32, dx: i32, dy: i32) -> Rect32 {
     Rect32 {
         lx: rect.lx.saturating_add(dx),
@@ -2614,14 +2615,6 @@ pub(super) fn translate_rect(rect: Rect32, dx: i32, dy: i32) -> Rect32 {
         hx: rect.hx.saturating_add(dx),
         hy: rect.hy.saturating_add(dy),
     }
-}
-
-pub(super) fn can_start_edit_command(
-    has_draft: bool,
-    has_pending_edit: bool,
-    has_pending_session_action: bool,
-) -> bool {
-    !has_draft && !has_pending_edit && !has_pending_session_action
 }
 
 pub(super) fn edit_poll_repaint_interval(has_pending_command: bool) -> Option<Duration> {
@@ -2661,87 +2654,6 @@ pub(super) fn snapshot_file_signature_changed(
     current: &SnapshotFileSignature,
 ) -> bool {
     previous != current
-}
-
-pub(super) fn edit_result_action(result: &GeometryEditResult) -> EditResultAction {
-    let (reload_snapshot, message) = match result.status {
-        GeometryEditStatus::Accepted => (true, accepted_edit_result_message(result)),
-        GeometryEditStatus::AdjustedAccepted => {
-            let staging_revision = result
-                .staging_revision
-                .map(|revision| format!(" staging revision {revision}"))
-                .unwrap_or_default();
-            (
-                true,
-                format!(
-                    "edit adjusted: shape {} version {} bbox {} {} {} {}{}",
-                    result.shape_id,
-                    result.new_version,
-                    result.committed_bbox.lx,
-                    result.committed_bbox.ly,
-                    result.committed_bbox.hx,
-                    result.committed_bbox.hy,
-                    staging_revision
-                ),
-            )
-        }
-        GeometryEditStatus::Rejected => (
-            false,
-            format!(
-                "edit rejected: shape {} restored to original geometry",
-                result.shape_id
-            ),
-        ),
-        GeometryEditStatus::Conflict => (
-            true,
-            format!(
-                "edit conflict: shape {} refreshed; retry the edit",
-                result.shape_id
-            ),
-        ),
-    };
-
-    EditResultAction {
-        reload_snapshot,
-        selected_shape_id: Some(result.shape_id),
-        message: append_edit_diagnostic(message, result),
-    }
-}
-
-pub(super) fn accepted_edit_result_message(result: &GeometryEditResult) -> String {
-    let source_version = result.source_version.unwrap_or(result.new_version);
-    if result.shape_id == 0 {
-        return match result.staging_revision {
-            Some(staging_revision) => format!(
-                "edit accepted: staged macro source version {} staging revision {}",
-                source_version, staging_revision
-            ),
-            None => format!("edit accepted: staged macro version {source_version}"),
-        };
-    }
-    match result.staging_revision {
-        Some(staging_revision) => format!(
-            "edit accepted: shape {} source version {} staging revision {}",
-            result.shape_id, source_version, staging_revision
-        ),
-        None => format!(
-            "edit accepted: shape {} version {}",
-            result.shape_id, result.new_version
-        ),
-    }
-}
-
-pub(super) fn append_edit_diagnostic(mut message: String, result: &GeometryEditResult) -> String {
-    let Some(diagnostic) = result.message.as_deref().map(str::trim) else {
-        return message;
-    };
-    if diagnostic.is_empty() {
-        return message;
-    }
-
-    message.push_str(": ");
-    message.push_str(diagnostic);
-    message
 }
 
 #[cfg(test)]
@@ -3227,35 +3139,23 @@ pub(super) fn append_positive_layer_rule(text: &mut String, label: &str, value: 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CanvasDragMode {
     Pan,
-    Edit,
+    Orbit,
     MacroMove,
     RouteMove { source: u64, revision: u64 },
     MacroMarquee,
     NativeMarquee,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct PanDragState {
     mode: Option<CanvasDragMode>,
-    accumulated_delta: egui::Vec2,
     press_origin: Option<egui::Pos2>,
-}
-
-impl Default for PanDragState {
-    fn default() -> Self {
-        Self {
-            mode: None,
-            accumulated_delta: egui::Vec2::ZERO,
-            press_origin: None,
-        }
-    }
 }
 
 impl PanDragState {
     pub(super) fn start(&mut self, mode: CanvasDragMode) {
         self.press_origin = None;
         self.mode = Some(mode);
-        self.accumulated_delta = egui::Vec2::ZERO;
     }
 
     pub(super) fn start_at(&mut self, mode: CanvasDragMode, origin: egui::Pos2) {
@@ -3277,38 +3177,10 @@ impl PanDragState {
         pan + frame_delta
     }
 
-    pub(super) fn accumulate(&mut self, frame_delta: egui::Vec2) -> egui::Vec2 {
-        self.accumulated_delta += frame_delta;
-        self.accumulated_delta
-    }
-
     pub(super) fn reset(&mut self) {
         self.mode = None;
         self.press_origin = None;
-        self.accumulated_delta = egui::Vec2::ZERO;
     }
-}
-
-pub(super) fn write_edit_command(
-    path: &Path,
-    command: &GeometryEditCommand,
-    instance_name: Option<&str>,
-    orient: Option<&str>,
-    placement_status: Option<&str>,
-) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let content = serde_json::to_vec_pretty(&ViewerEditCommand {
-        command,
-        instance_name,
-        orient,
-        placement_status,
-    })
-    .map_err(std::io::Error::other)?;
-    let temp_path = path.with_extension("json.tmp");
-    fs::write(&temp_path, content)?;
-    fs::rename(temp_path, path)
 }
 
 pub(super) fn write_session_action_command(

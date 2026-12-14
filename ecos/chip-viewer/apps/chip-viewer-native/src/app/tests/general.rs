@@ -2974,33 +2974,17 @@ fn pan_drag_applies_frame_delta() {
 }
 
 #[test]
-fn edit_drag_accumulates_frame_deltas() {
-    let mut drag = PanDragState::default();
-    drag.start(CanvasDragMode::Edit);
-
-    assert_eq!(
-        drag.accumulate(egui::vec2(10.0, 2.0)),
-        egui::vec2(10.0, 2.0)
-    );
-    assert_eq!(
-        drag.accumulate(egui::vec2(8.0, -3.0)),
-        egui::vec2(18.0, -1.0)
-    );
-}
-
-#[test]
 fn pan_drag_state_resets_between_gestures() {
     let mut drag = PanDragState::default();
-    drag.start(CanvasDragMode::Edit);
+    drag.start_at(CanvasDragMode::MacroMove, egui::pos2(4., 5.));
     assert_eq!(
-        drag.accumulate(egui::vec2(10.0, 0.0)),
-        egui::vec2(10.0, 0.0)
+        drag.displacement(egui::pos2(14., 7.)),
+        Some(egui::vec2(10., 2.))
     );
     drag.reset();
-
     assert_eq!(drag.mode(), None);
-    drag.start(CanvasDragMode::Edit);
-    assert_eq!(drag.accumulate(egui::vec2(4.0, 0.0)), egui::vec2(4.0, 0.0));
+    drag.start(CanvasDragMode::Orbit);
+    assert_eq!(drag.displacement(egui::pos2(14., 7.)), None);
 }
 
 #[test]
@@ -3010,14 +2994,6 @@ fn pending_edit_polling_requests_periodic_repaint() {
         Some(std::time::Duration::from_millis(100))
     );
     assert_eq!(edit_poll_repaint_interval(false), None);
-}
-
-#[test]
-fn pending_edit_or_session_action_blocks_a_new_edit_command() {
-    assert!(can_start_edit_command(false, false, false));
-    assert!(!can_start_edit_command(true, false, false));
-    assert!(!can_start_edit_command(false, true, false));
-    assert!(!can_start_edit_command(false, false, true));
 }
 
 #[test]
@@ -4060,112 +4036,6 @@ fn edit_capability_lines_report_supported_tools_and_read_only_reasons() {
     );
 }
 
-#[test]
-fn edit_result_action_reloads_for_accepted_adjusted_and_conflict() {
-    let accepted = edit_result_action(&edit_result(GeometryEditStatus::Accepted));
-    let adjusted = edit_result_action(&edit_result(GeometryEditStatus::AdjustedAccepted));
-    let conflict = edit_result_action(&edit_result(GeometryEditStatus::Conflict));
-
-    assert!(accepted.reload_snapshot);
-    assert!(adjusted.reload_snapshot);
-    assert!(conflict.reload_snapshot);
-    assert!(conflict.message.contains("retry"));
-    assert_eq!(conflict.selected_shape_id, Some(7));
-}
-
-#[test]
-fn edit_result_action_does_not_reload_for_rejected() {
-    let rejected = edit_result_action(&edit_result(GeometryEditStatus::Rejected));
-
-    assert!(!rejected.reload_snapshot);
-    assert!(rejected.message.contains("rejected"));
-    assert!(rejected.message.contains("restored"));
-    assert_eq!(rejected.selected_shape_id, Some(7));
-}
-
-#[test]
-fn edit_result_action_includes_diagnostic_message() {
-    let mut result = edit_result(GeometryEditStatus::Rejected);
-    result.message = Some("apply-edit failed".to_string());
-
-    let rejected = edit_result_action(&result);
-
-    assert!(rejected.message.contains("apply-edit failed"));
-}
-
-#[test]
-fn edit_result_action_distinguishes_source_version_from_staging_revision() {
-    let mut result = edit_result(GeometryEditStatus::Accepted);
-    result.source_version = Some(2);
-    result.staging_revision = Some(9);
-
-    let accepted = edit_result_action(&result);
-
-    assert_eq!(
-        accepted.message,
-        "edit accepted: shape 7 source version 2 staging revision 9"
-    );
-
-    result.shape_id = 0;
-    let staged = edit_result_action(&result);
-    assert_eq!(
-        staged.message,
-        "edit accepted: staged macro source version 2 staging revision 9"
-    );
-}
-
-#[test]
-fn geometry_edit_result_deserializes_staging_metadata() {
-    let result: GeometryEditResult = serde_json::from_str(
-        r#"{
-                "command_id": 11,
-                "shape_id": 7,
-                "new_version": 3,
-                "source_version": 3,
-                "staging_revision": 5,
-                "status": "accepted",
-                "committed_bbox": {"lx": 0, "ly": 0, "hx": 10, "hy": 10}
-            }"#,
-    )
-    .expect("geometry edit result with staging metadata");
-
-    assert_eq!(result.source_version, Some(3));
-    assert_eq!(result.staging_revision, Some(5));
-
-    let legacy: GeometryEditResult = serde_json::from_str(
-        r#"{
-                "command_id": 11,
-                "shape_id": 7,
-                "new_version": 3,
-                "status": "accepted",
-                "committed_bbox": {"lx": 0, "ly": 0, "hx": 10, "hy": 10}
-            }"#,
-    )
-    .expect("geometry edit result without staging metadata");
-
-    assert_eq!(legacy.source_version, None);
-    assert_eq!(legacy.staging_revision, None);
-}
-
-fn edit_result(status: GeometryEditStatus) -> GeometryEditResult {
-    GeometryEditResult {
-        command_id: 1,
-        shape_id: 7,
-        new_version: 3,
-        status,
-        committed_bbox: chip_model::Rect32 {
-            lx: 0,
-            ly: 0,
-            hx: 10,
-            hy: 10,
-        },
-        source_version: None,
-        staging_revision: None,
-        message: None,
-        geometry_manifest_path: None,
-    }
-}
-
 pub(super) fn layer_state(layer_id: LayerId, visible: bool) -> LayerUiState {
     LayerUiState {
         layer_id,
@@ -4280,52 +4150,6 @@ fn sidebar_keeps_query_section_at_the_original_bottom_height() {
 
     assert!((136.0..=180.0).contains(&heights.interaction));
     assert!(used_height <= 640.0);
-}
-
-#[test]
-fn viewer_edit_command_preserves_geometry_fields_and_instance_name() {
-    let directory = temp_snapshot_dir("viewer-edit-command");
-    let path = directory.join("command-42.json");
-    let command = GeometryEditCommand {
-        command_id: 42,
-        shape_id: 11,
-        expected_version: 3,
-        op: GeometryEditOp::MoveShape,
-        requested_bbox: Rect32 {
-            lx: 100,
-            ly: 200,
-            hx: 120,
-            hy: 240,
-        },
-    };
-
-    write_edit_command(&path, &command, Some("u_sram_0"), None, None).unwrap();
-
-    let content: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(content["command_id"], 42);
-    assert_eq!(content["shape_id"], 11);
-    assert_eq!(content["instance_name"], "u_sram_0");
-    assert_eq!(content["requested_bbox"]["lx"], 100);
-    // Legacy move commands stay byte-compatible: orientation and
-    // placement status are only serialized for macro placements.
-    assert!(content.get("orient").is_none());
-    assert!(content.get("placement_status").is_none());
-
-    let macro_path = directory.join("command-43.json");
-    write_edit_command(
-        &macro_path,
-        &command,
-        Some("u_sram_0"),
-        Some("R90"),
-        Some("fixed"),
-    )
-    .unwrap();
-    let macro_content: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&macro_path).unwrap()).unwrap();
-    assert_eq!(macro_content["orient"], "R90");
-    assert_eq!(macro_content["placement_status"], "fixed");
-    fs::remove_dir_all(directory).unwrap();
 }
 
 fn native_macro_staging_fixture(dir: &Path) -> NativeCanvasSource {
@@ -4950,7 +4774,7 @@ fn accepted_staged_macro_edit_updates_local_staging_rect() {
         None,
     );
     assert!(loaded.session_dirty, "{:?}", loaded.last_edit_result);
-    assert!(loaded.pending_edit.is_none());
+    assert!(!loaded.layout_operation_pending());
     let staging = loaded.macro_staging.as_ref().unwrap();
     assert_eq!(staging.status_of("U_FIRST"), PlacementStatus::Placed);
     assert_eq!(staging.orient_by_name["U_FIRST"], MacroOrientation::R90);
@@ -4990,7 +4814,6 @@ fn macro_save_blocker_rejects_only_macros_still_outside_the_core() {
         status_by_name: BTreeMap::new(),
         die_rect: None,
         core_rect: None,
-        queue: Default::default(),
         message: None,
         stdcell_blob: None,
     };

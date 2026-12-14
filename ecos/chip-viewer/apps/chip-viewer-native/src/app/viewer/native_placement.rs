@@ -161,10 +161,7 @@ impl LoadedViewer {
         moves: Vec<PlannedMacroMove>,
         expected: Option<u64>,
     ) {
-        if self.pending_session_action.is_some()
-            || self.pending_native_save.is_some()
-            || self.pending_reload.is_some()
-        {
+        if self.layout_operation_pending() {
             self.last_edit_result = Some("wait for the current layout operation".into());
             return;
         }
@@ -207,11 +204,7 @@ impl LoadedViewer {
     }
 
     pub(in crate::app) fn step_native_placement_history(&mut self, redo: bool) {
-        if self.pending_session_action.is_some()
-            || self.pending_native_save.is_some()
-            || self.pending_reload.is_some()
-            || self.draft.is_some()
-        {
+        if self.layout_operation_pending() {
             return;
         }
         let Some(canvas) = &self.native_canvas else {

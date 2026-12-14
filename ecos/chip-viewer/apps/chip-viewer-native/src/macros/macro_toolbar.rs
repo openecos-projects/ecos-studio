@@ -129,8 +129,7 @@ pub(crate) struct MacroToolbarState {
     pub die_target_available: bool,
     pub core_available: bool,
     pub dbu_per_micron: u32,
-    pub queue_busy: bool,
-    pub queue_status: String,
+    pub operation_pending: bool,
     pub feedback: Option<String>,
     pub feedback_warning: bool,
 }
@@ -260,9 +259,9 @@ pub(crate) fn show_macro_toolbar(
         preferences.placement_status = status;
     }
 
-    let has_selection = state.selected_count > 0 && !state.queue_busy;
-    let multiple = state.placed_selected_count >= 2 && !state.queue_busy;
-    let triple = state.placed_selected_count >= 3 && !state.queue_busy;
+    let has_selection = state.selected_count > 0 && !state.operation_pending;
+    let multiple = state.placed_selected_count >= 2 && !state.operation_pending;
+    let triple = state.placed_selected_count >= 3 && !state.operation_pending;
     let dbu_per_micron = state.dbu_per_micron.max(1);
 
     ui.set_width(ui.available_width());
@@ -618,7 +617,7 @@ fn space_tools(
     ui.add_space(6.0);
     let gap = microns_to_dbu(preferences.space_um, dbu_per_micron);
     let target_available = boundary_target_available(state, preferences.space_target);
-    let pair = state.placed_selected_count == 2 && !state.queue_busy;
+    let pair = state.placed_selected_count == 2 && !state.operation_pending;
     let boundary_requirement =
         "Select at least 1 macro and choose an available Core or DIE boundary.";
     for actions in SPACE_BOUNDARY_ACTIONS.chunks_exact(2) {
@@ -1039,7 +1038,7 @@ fn arrange_tools(
         ui,
         (
             IconSpec::with_tooltip(
-                state.selected_count == 2 && !state.queue_busy,
+                state.selected_count == 2 && !state.operation_pending,
                 ToolIcon::Swap,
                 "Swap instances",
                 "Exchange two selected macros (requires exactly 2 selected)",
@@ -1334,7 +1333,7 @@ fn toolbox_header(ui: &mut egui::Ui, state: &MacroToolbarState) {
 }
 
 fn toolbox_workflow_status(state: &MacroToolbarState) -> (String, egui::Color32) {
-    if state.queue_busy || toolbox_feedback_is_busy(state) {
+    if state.operation_pending || toolbox_feedback_is_busy(state) {
         return ("Applying".to_string(), crate::app::ecos_accent());
     }
     if state.feedback_warning {
@@ -1868,14 +1867,11 @@ fn toolbox_feedback(ui: &mut egui::Ui, state: &MacroToolbarState) {
     let primary = concise_toolbox_feedback(
         state.feedback.as_deref(),
         state.feedback_warning,
-        state.queue_busy,
-        &state.queue_status,
+        state.operation_pending,
     )
     .unwrap_or_else(|| "Toolbox ready".to_string());
-    let busy = state.queue_busy || primary == "Applying placement";
-    let has_details = state.feedback.is_some()
-        || !state.queue_status.is_empty()
-        || state.unplaced_stdcell_count > 0;
+    let busy = state.operation_pending || primary == "Applying placement";
+    let has_details = state.feedback.is_some() || state.unplaced_stdcell_count > 0;
     let idle = primary == "Toolbox ready";
     let color = if busy {
         crate::app::ecos_accent()
@@ -1926,7 +1922,7 @@ fn toolbox_feedback(ui: &mut egui::Ui, state: &MacroToolbarState) {
                             .frame(false),
                         );
                         if response
-                            .on_hover_text("Show queue, backend, and staging diagnostics")
+                            .on_hover_text("Show backend and staging diagnostics")
                             .clicked()
                         {
                             details_open = !details_open;
@@ -1953,11 +1949,6 @@ fn toolbox_feedback(ui: &mut egui::Ui, state: &MacroToolbarState) {
                 ui.add_space(5.0);
                 ui.separator();
                 ui.add_space(3.0);
-                ui.label(
-                    egui::RichText::new(format!("Queue: {}", state.queue_status))
-                        .size(10.5)
-                        .color(crate::app::ecos_text_secondary()),
-                );
                 if let Some(feedback) = &state.feedback {
                     ui.label(
                         egui::RichText::new(format!("Backend: {feedback}"))
@@ -1983,8 +1974,7 @@ fn toolbox_feedback(ui: &mut egui::Ui, state: &MacroToolbarState) {
 fn concise_toolbox_feedback(
     feedback: Option<&str>,
     feedback_warning: bool,
-    queue_busy: bool,
-    queue_status: &str,
+    operation_pending: bool,
 ) -> Option<String> {
     if feedback_warning {
         if let Some(feedback) = feedback {
@@ -2002,7 +1992,7 @@ fn concise_toolbox_feedback(
         }
         return Some("Operation failed".to_string());
     }
-    if queue_busy {
+    if operation_pending {
         return Some("Applying placement".to_string());
     }
     if let Some(feedback) = feedback {
@@ -2022,13 +2012,13 @@ fn concise_toolbox_feedback(
         if lower.contains("pending") {
             return Some("Applying placement".to_string());
         }
-        if lower.contains("applied") || lower.contains("accepted") {
+        if lower.starts_with("committed ")
+            || lower.contains("applied")
+            || lower.contains("accepted")
+        {
             return Some("Placement updated".to_string());
         }
         return Some(feedback.to_string());
-    }
-    if queue_status.to_ascii_lowercase().contains("applied") {
-        return Some("Placement updated".to_string());
     }
     None
 }
@@ -2037,8 +2027,7 @@ fn toolbox_feedback_is_busy(state: &MacroToolbarState) -> bool {
     concise_toolbox_feedback(
         state.feedback.as_deref(),
         state.feedback_warning,
-        state.queue_busy,
-        &state.queue_status,
+        state.operation_pending,
     )
     .is_some_and(|message| message == "Applying placement")
 }
@@ -2420,8 +2409,7 @@ mod tests {
             die_target_available: false,
             core_available: true,
             dbu_per_micron: 1000,
-            queue_busy: false,
-            queue_status: String::new(),
+            operation_pending: false,
             feedback: None,
             feedback_warning: false,
         };
@@ -2444,8 +2432,7 @@ mod tests {
             die_target_available: true,
             core_available: true,
             dbu_per_micron: 1000,
-            queue_busy: false,
-            queue_status: String::new(),
+            operation_pending: false,
             feedback: None,
             feedback_warning: false,
         };
@@ -2486,12 +2473,11 @@ mod tests {
                 ),
                 false,
                 false,
-                "macro ops: 1 applied",
             ),
             Some("Placement staged locally".to_string())
         );
         assert_eq!(
-            concise_toolbox_feedback(None, false, false, "macro ops: 1 applied"),
+            concise_toolbox_feedback(Some("Committed 1 placement changes"), false, false),
             Some("Placement updated".to_string())
         );
     }
@@ -2499,21 +2485,11 @@ mod tests {
     #[test]
     fn queued_feedback_is_short_enough_for_the_toolbox_header() {
         assert_eq!(
-            concise_toolbox_feedback(
-                Some("queued shift right by 22000 DBU"),
-                false,
-                false,
-                "macro ops: 1 applied",
-            ),
+            concise_toolbox_feedback(Some("queued shift right by 22000 DBU"), false, false,),
             Some("Applying placement".to_string())
         );
         assert_eq!(
-            concise_toolbox_feedback(
-                Some("queued shift right by 22000 DBU"),
-                true,
-                true,
-                "macro ops: 1 applied",
-            ),
+            concise_toolbox_feedback(Some("queued shift right by 22000 DBU"), true, true,),
             Some("Applying placement".to_string())
         );
         assert!(toolbox_feedback_is_busy(&MacroToolbarState {
@@ -2527,8 +2503,7 @@ mod tests {
             die_target_available: true,
             core_available: true,
             dbu_per_micron: 1000,
-            queue_busy: false,
-            queue_status: "macro ops: 1 applied".to_string(),
+            operation_pending: false,
             feedback: Some("queued rotate clockwise".to_string()),
             feedback_warning: true,
         }));
@@ -2541,7 +2516,6 @@ mod tests {
                 Some("operation rejected: toolbox/d overlaps toolbox/b"),
                 true,
                 false,
-                "macro ops: rejected",
             ),
             Some("operation rejected: toolbox/d overlaps toolbox/b".to_string())
         );
@@ -2556,7 +2530,6 @@ mod tests {
                 ),
                 true,
                 false,
-                "macro ops: rejected",
             ),
             Some("Rotation rejected: move macro inward first".to_string())
         );
@@ -2608,8 +2581,7 @@ mod tests {
                         die_target_available: true,
                         core_available: true,
                         dbu_per_micron: 1000,
-                        queue_busy: false,
-                        queue_status: "macro ops: idle".to_string(),
+                        operation_pending: false,
                         feedback: Some(
                             "selection: macros overlap; distribution needs a positive span across the selected macros"
                                 .to_string(),
@@ -2662,8 +2634,7 @@ mod tests {
                         die_target_available: true,
                         core_available: true,
                         dbu_per_micron: 1000,
-                        queue_busy: false,
-                        queue_status: String::new(),
+                        operation_pending: false,
                         feedback: None,
                         feedback_warning: false,
                     };
