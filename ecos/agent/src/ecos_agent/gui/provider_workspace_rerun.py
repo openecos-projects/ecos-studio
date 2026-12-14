@@ -121,7 +121,6 @@ from ecos_agent.workspace.rerun import (
     GuiWorkspaceRerunDiscovery,
     GuiWorkspaceRerunParameterProposal,
     GuiWorkspaceRerunResolver,
-    catalog_end_step,
 )
 from ecos_agent.gui.support import (
     CreateBootstrap,
@@ -300,7 +299,7 @@ class ProviderWorkspaceRerunMixin:
                 session,
                 "message",
                 rerun_no_parameters_prompt(
-                    session.language, catalog_end_step().value
+                    session.language, WorkspaceFlow(session).full_flow_end
                 ),
             )
             self._emit_phase_choice(session)
@@ -379,19 +378,21 @@ class ProviderWorkspaceRerunMixin:
         self._emit(
             session,
             "message",
-            rerun_scope_prompt(session.language, catalog_end_step().value),
+            rerun_scope_prompt(session.language, WorkspaceFlow(session).full_flow_end),
         )
         self._emit_phase_choice(session)
 
     def _select_rerun_scope(self, session: _Session, message: str) -> None:
-        resolver = WorkspaceFlow(session).resolver
-        scope = numbered_choice(message, ("single_step", "full_flow"))
+        flow = WorkspaceFlow(session)
+        resolver = flow.resolver
+        scopes = ("single_step", "full_flow") if flow.full_flow_end else ("single_step",)
+        scope = numbered_choice(message, scopes)
         if scope is None or session.rerun_discovery is None or session.rerun_stage is None:
             self._emit(session, "message", invalid_choice(session.language))
             self._emit(
                 session,
                 "message",
-                rerun_scope_prompt(session.language, catalog_end_step().value),
+                rerun_scope_prompt(session.language, flow.full_flow_end),
             )
             self._emit_phase_choice(session)
             return

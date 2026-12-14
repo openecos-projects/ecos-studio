@@ -49,7 +49,6 @@ from ecos_agent.gui.messages import (
 from ecos_agent.workspace.rerun import (
     GuiWorkspaceRerunContract,
     GuiWorkspaceRerunParameterProposal,
-    catalog_end_step,
 )
 from ecos_agent.gui.workspace_flow import WorkspaceFlow
 from ecos_agent.workspace.setup import (
@@ -491,7 +490,7 @@ def _prompt_for_phase(session: Any) -> str:
             ),
         ),
         "rerun_scope": rerun_scope_prompt(
-            session.language, catalog_end_step().value
+            session.language, WorkspaceFlow(session).full_flow_end
         ),
         "workspace_project_mode": project_mode_prompt(session.language),
         "workspace_project_root": project_root_prompt(

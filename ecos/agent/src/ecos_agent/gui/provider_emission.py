@@ -122,7 +122,6 @@ from ecos_agent.workspace.rerun import (
     GuiWorkspaceRerunDiscovery,
     GuiWorkspaceRerunParameterProposal,
     GuiWorkspaceRerunResolver,
-    catalog_end_step,
 )
 from ecos_agent.gui.support import (
     CreateBootstrap,
@@ -346,7 +345,7 @@ class ProviderEmissionMixin:
             choice = keep_parameters_choice(session.language, prompt_id)
         elif session.phase == "rerun_scope":
             choice = rerun_scope_choice(
-                session.language, prompt_id, catalog_end_step().value
+                session.language, prompt_id, WorkspaceFlow(session).full_flow_end
             )
         elif session.phase == "workspace_rtl":
             recommendation = _recommended_path(session, "rtl")

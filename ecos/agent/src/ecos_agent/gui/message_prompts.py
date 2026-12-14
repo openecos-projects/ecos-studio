@@ -403,32 +403,24 @@ def rerun_parameter_prompt(
     return "\n".join([title, *rows, prompt])
 
 
-def rerun_no_parameters_prompt(language: str, flow_end: str) -> str:
-    return _prompt(
-        language,
-        (
-            "该阶段当前没有可配置的重跑参数，将保持现有配置。"
-            f"请选择：只重跑该阶段后停止，或从该阶段继续跑到标准流程终点（{flow_end}）。"
-        ),
-        (
-            "This stage has no tunable rerun parameters; the current configuration will be kept. "
-            f"Choose: stop after this stage, or continue from it through the standard flow end ({flow_end})."
-        ),
-    )
+def rerun_no_parameters_prompt(language: str, flow_end: str | None) -> str:
+    return " ".join((
+        rerun_parameter_prompt(language, ()),
+        rerun_scope_prompt(language, flow_end),
+    ))
 
 
-def rerun_scope_prompt(language: str, flow_end: str) -> str:
+def rerun_scope_prompt(language: str, flow_end: str | None) -> str:
+    if flow_end is None:
+        return _prompt(
+            language,
+            "源流程在 Harden 之前结束，只能重跑所选阶段。",
+            "The source flow ends before Harden. You can rerun only the selected stage.",
+        )
     return _prompt(
         language,
-        (
-            "请选择执行范围：只重跑所选阶段后停止，"
-            f"或从所选阶段继续跑到标准流程终点（{flow_end}），而不是源 workspace 原先规划的终点。"
-        ),
-        (
-            "Choose the execution scope: stop after the selected stage, "
-            f"or continue from it through the standard flow end ({flow_end}) — "
-            "not the source workspace's original planned end."
-        ),
+        f"请选择只重跑所选阶段，或从所选阶段继续跑到标准流程终点（{flow_end}）。",
+        f"Choose whether to stop after this stage or continue to the standard flow end ({flow_end}).",
     )
 
 

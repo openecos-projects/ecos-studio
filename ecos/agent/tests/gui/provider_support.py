@@ -106,28 +106,35 @@ def write_workspace_inputs(root: Path) -> tuple[Path, Path, Path, Path]:
     return rtl, filelist, sdc, pdk
 
 
+def write_rerun_workspace(
+    workspace: Path, *completed: tuple[str, str], through_harden: bool = False
+) -> None:
+    home = workspace / "home"
+    home.mkdir(parents=True)
+    (home / "parameters.json").write_text('{"Design": "gcd"}', encoding="utf-8")
+    steps = []
+    for index, (name, tool) in enumerate(completed, 1):
+        directory = f"{index:02}_{name}_{tool}"
+        steps.append({
+            "name": name, "tool": tool, "state": "Success",
+            "directory": directory, "category": "PNR",
+        })
+        output = workspace / directory / "output"
+        output.mkdir(parents=True)
+        (output / f"gcd_{name}.def.gz").write_bytes(b"def")
+    if through_harden:
+        steps.append({
+            "name": "harden", "tool": "ecc", "state": "Unstart",
+            "directory": "22_harden_ecc", "category": "PNR",
+        })
+    (home / "flow.json").write_text(
+        json.dumps({"schema_version": 3, "steps": steps}), encoding="utf-8"
+    )
+
+
 def workspace_with_timing_opt_and_place(tmp_path: Path) -> Path:
     workspace = tmp_path / "gcd"
-    flow = workspace / "home" / "flow.json"
-    flow.parent.mkdir(parents=True)
-    flow.write_text(
-        json.dumps(
-            {
-                "steps": [
-                    {"name": "place", "tool": "dreamplace", "state": "Success"},
-                    {"name": "Timing optimization", "tool": "sizer", "state": "Success"},
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    for step, tool, artifact_step, suffix in (
-        ("place", "dreamplace", "place", ".def.gz"),
-        ("Timing optimization", "sizer", "timing_optimization", ".def.gz"),
-    ):
-        output = workspace / f"{artifact_step}_{tool}" / "output"
-        output.mkdir(parents=True)
-        (output / f"gcd_{artifact_step}{suffix}").write_bytes(b"def")
+    write_rerun_workspace(workspace, ("placement", "dreamplace"), ("timing_optimization", "sizer"))
     config = workspace / "config"
     config.mkdir()
     (config / "dreamplace_ecc.json").write_text(

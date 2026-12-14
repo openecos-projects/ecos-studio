@@ -33,7 +33,7 @@ PARAMETERS_FILE = "home/parameters.json"
 PARAMS_TOML_FILE = "home/params.toml"
 DREAMPLACE_FILE = "config/dreamplace_ecc.json"
 CTS_FILE = "config/cts_ecc.json"
-ROUTE_FILE = "config/route_ecc.json"
+ROUTE_FILE = "config/routing_ecc.json"
 
 WRITABLE_FILES = frozenset({PARAMETERS_FILE, DREAMPLACE_FILE, CTS_FILE, ROUTE_FILE})
 

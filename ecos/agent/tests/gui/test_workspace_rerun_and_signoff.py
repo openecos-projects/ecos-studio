@@ -10,21 +10,14 @@ from .provider_support import (
     proposal as _proposal,
     send_session_input as _send,
     workspace_with_timing_opt_and_place as _workspace_with_timing_opt_and_place,
+    write_rerun_workspace,
     write_workspace_inputs as _write_workspace_inputs,
 )
 
 
 def test_rerun_uses_the_open_gui_workspace_as_the_default_source(tmp_path: Path) -> None:
     workspace = tmp_path / "source-workspace"
-    flow = workspace / "home" / "flow.json"
-    flow.parent.mkdir(parents=True)
-    flow.write_text(
-        '{"steps": [{"name": "place", "tool": "dreamplace", "state": "Success"}]}',
-        encoding="utf-8",
-    )
-    output = workspace / "place_dreamplace" / "output"
-    output.mkdir(parents=True)
-    (output / "gcd_place.def.gz").write_bytes(b"def")
+    write_rerun_workspace(workspace, ("placement", "dreamplace"))
     events: list[dict[str, object]] = []
     provider = EcosAgentProvider(emit=events.append)
 
@@ -55,18 +48,7 @@ def test_rerun_uses_the_open_gui_workspace_as_the_default_source(tmp_path: Path)
 
 def test_rerun_skips_empty_parameter_table_for_timing_opt(tmp_path: Path) -> None:
     workspace = tmp_path / "source-workspace"
-    flow = workspace / "home" / "flow.json"
-    flow.parent.mkdir(parents=True)
-    flow.write_text(
-        '{"steps": [{"name": "Timing optimization", "tool": "sizer", "state": "Success"}]}',
-        encoding="utf-8",
-    )
-    output = workspace / "timing_optimization_sizer" / "output"
-    output.mkdir(parents=True)
-    (output / "gcd_timing_optimization.def.gz").write_bytes(b"def")
-    (workspace / "home" / "parameters.json").write_text(
-        '{"Design": "gcd"}', encoding="utf-8"
-    )
+    write_rerun_workspace(workspace, ("timing_optimization", "sizer"))
     events: list[dict[str, object]] = []
     provider = EcosAgentProvider(emit=events.append)
     session_id = provider.start_session(
@@ -95,15 +77,7 @@ def test_workspace_mode_rerun_uses_bound_directory_without_design_prompt(
     tmp_path: Path,
 ) -> None:
     workspace = tmp_path / "gcd"
-    flow = workspace / "home" / "flow.json"
-    flow.parent.mkdir(parents=True)
-    flow.write_text(
-        '{"steps": [{"name": "place", "tool": "dreamplace", "state": "Success"}]}',
-        encoding="utf-8",
-    )
-    output = workspace / "place_dreamplace" / "output"
-    output.mkdir(parents=True)
-    (output / "gcd_place.def.gz").write_bytes(b"def")
+    write_rerun_workspace(workspace, ("placement", "dreamplace"))
     events: list[dict[str, object]] = []
     provider = EcosAgentProvider(emit=events.append)
 
@@ -119,15 +93,7 @@ def test_workspace_mode_rerun_uses_bound_directory_without_design_prompt(
 
 def test_rerun_freezes_evidence_before_requesting_gui_execution(tmp_path: Path) -> None:
     workspace = tmp_path / "gcd"
-    flow = workspace / "home" / "flow.json"
-    flow.parent.mkdir(parents=True)
-    flow.write_text(
-        '{"steps": [{"name": "place", "tool": "dreamplace", "state": "Success"}]}',
-        encoding="utf-8",
-    )
-    output = workspace / "place_dreamplace" / "output"
-    output.mkdir(parents=True)
-    (output / "gcd_place.def.gz").write_bytes(b"def")
+    write_rerun_workspace(workspace, ("placement", "dreamplace"), through_harden=True)
     config = workspace / "config"
     config.mkdir()
     (config / "dreamplace_ecc.json").write_text(
@@ -616,7 +582,7 @@ def test_rerun_allocates_a_numbered_target_when_the_default_exists(tmp_path: Pat
         flow_json_sha256="0" * 64,
         end_step=ECCStepName.PLACEMENT,
         allowed_stages=("place",),
-        stage_artifact_ref={"place": "place_dreamplace/output/gcd_place.def.gz"},
+        stage_artifact_ref={"place": "01_placement_dreamplace/output/gcd_placement.def.gz"},
         stage_artifact_sha256={"place": "1" * 64},
     )
 
@@ -724,35 +690,7 @@ def test_rerun_resolves_post_rename_stage_outputs_through_the_ledger(tmp_path: P
 
 def test_rerun_surfaces_post_rename_stages_in_the_stage_choice(tmp_path: Path) -> None:
     workspace = tmp_path / "gcd"
-    home = workspace / "home"
-    home.mkdir(parents=True)
-    (home / "flow.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 3,
-                "steps": [
-                    {
-                        "name": "placement",
-                        "tool": "dreamplace",
-                        "state": "Success",
-                        "directory": "06_placement_dreamplace",
-                        "category": "PNR",
-                    },
-                    {
-                        "name": "harden",
-                        "tool": "ecc",
-                        "state": "Unstart",
-                        "directory": "22_harden_ecc",
-                        "category": "PNR",
-                    },
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    output = workspace / "06_placement_dreamplace" / "output"
-    output.mkdir(parents=True)
-    (output / "gcd_placement.def.gz").write_bytes(b"def")
+    write_rerun_workspace(workspace, ("placement", "dreamplace"), through_harden=True)
     events: list[dict[str, object]] = []
     provider = EcosAgentProvider(emit=events.append)
 
