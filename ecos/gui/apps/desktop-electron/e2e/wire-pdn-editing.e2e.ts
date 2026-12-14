@@ -142,10 +142,11 @@ it(
                 (window.ecosDesktop as unknown as DesktopApi).chipViewer.open(request),
               request,
             )
+            let openedState: { snapshotEpoch?: number } | undefined
             await expect
               .poll(
-                () =>
-                  page.evaluate(
+                async () => {
+                  const state = await page.evaluate(
                     async (request) =>
                       (
                         await (
@@ -153,18 +154,23 @@ it(
                         ).chipViewer.isOpen(request)
                       ).state,
                     request,
-                  ),
+                  )
+                  openedState = state as { snapshotEpoch?: number } | undefined
+                  return state
+                },
                 { timeout: 30000 },
               )
               .toMatchObject({
                 mode: 'edit',
                 editDomain: step === 'routing' ? 'routing' : 'pdn',
                 dirty: false,
+                busy: false,
+                snapshotUpdating: false,
                 snapshotEpoch: expect.toSatisfy(
                   (epoch) => typeof epoch === 'number' && epoch > 0,
                 ),
               })
-            return result
+            return { ...result, initialEpoch: openedState!.snapshotEpoch! }
           } finally {
             await chmod(defPath, mode)
           }
@@ -219,6 +225,31 @@ it(
           expect.arrayContaining(patch.ops.map((op) => expect.objectContaining(op))),
         )
         expect(await downstreamState()).not.toBe('Success')
+        // Wait for the viewer's external snapshot watcher to finish reloading
+        // the saved manifest; AccessKit reports disabled egui buttons as
+        // sensitive, so clicking Resume while pending_reload is active drops it.
+        await expect
+          .poll(
+            () =>
+              page.evaluate(
+                async (request) =>
+                  (
+                    await (window.ecosDesktop as unknown as DesktopApi).chipViewer.isOpen(
+                      request,
+                    )
+                  ).state,
+                request,
+              ),
+            { timeout: 30000 },
+          )
+          .toMatchObject({
+            busy: false,
+            dirty: false,
+            snapshotUpdating: false,
+            snapshotEpoch: expect.toSatisfy(
+              (epoch) => typeof epoch === 'number' && epoch > opened.initialEpoch,
+            ),
+          })
         const pids = await viewerPids(ws.workspaceDir)
         expect(pids).toHaveLength(1)
         await activateNativeResume(pids[0]!, {

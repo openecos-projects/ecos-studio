@@ -50,7 +50,7 @@ it('displays top QoR overview and unified workspace metrics, compares params, pe
       ['ws_opt1', -8],
     ] as const) {
       await row(workspaceId)
-        .locator(`.ws-col-metric[title^="${workspaceId} · Setup TNS: ${tns} "]`)
+        .locator(`.ws-col-metric[title="${workspaceId} · Setup TNS: ${tns}"]`)
         .waitFor()
     }
 
@@ -60,7 +60,7 @@ it('displays top QoR overview and unified workspace metrics, compares params, pe
     await page.getByRole('button', { name: 'Compare Params', exact: true }).click()
     const paramDiff = page.getByRole('dialog', { name: 'Parameter Differences' })
     await paramDiff.waitFor()
-    await paramDiff.getByRole('button', { name: 'Close', exact: true }).click()
+    await paramDiff.locator('button.param-diff-btn', { hasText: 'Close' }).click()
     await paramDiff.waitFor({ state: 'hidden' })
 
     // Set ws_opt1 as baseline via the workspace row action menu
@@ -80,7 +80,7 @@ it('displays top QoR overview and unified workspace metrics, compares params, pe
     await specHeading.waitFor()
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
     const note = 'Target signoff spec for gcd.'
-    await page.locator('textarea').fill(note)
+    await page.getByRole('textbox', { name: 'Notes' }).fill(note)
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect
       .poll(
