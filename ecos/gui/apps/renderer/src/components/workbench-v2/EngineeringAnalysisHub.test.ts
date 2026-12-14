@@ -1,72 +1,115 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
-import ToastService from 'primevue/toastservice'
-import { expect, it } from 'vitest'
-import { createMemoryHistory, createRouter } from 'vue-router'
-import type { BackendWorkspaceQorComparison } from '@/composables/useBackendWorkspaceQor'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, expect, it, vi } from 'vitest'
+import { nextTick, ref } from 'vue'
+import { useI18n } from '@/i18n'
+import { fixture, trendsFixture } from './analysis/analysisFixtures'
+import type { AnalysisTab } from './workbenchNavigation'
+import { exportCsv } from './workbenchExport'
 import EngineeringAnalysisHub from './EngineeringAnalysisHub.vue'
 
-it('shows unverified progress alongside the unrated QoR pill until ECC rates the run', async () => {
-  const comparison: BackendWorkspaceQorComparison = {
-    workspaceId: 'current',
-    workspaceName: 'Current',
-    available: true,
-    score: null,
-    scalarStatus: 'NOT_RATED',
-    baselineWorkspaceId: null,
-    baselineWorkspaceName: null,
-    baselineScore: null,
-    baselineScalarStatus: 'NOT_RATED',
-    isBaselineWorkspace: false,
-    metrics: [],
-    deltas: [],
-    qorSnapshotExtension: {
-      schemaVersion: 1,
-      scoringEngine: 'qor-v4',
-      status: 'available',
-      score: null,
-      scalarStatus: 'NOT_RATED',
-      interimScore: 84.5,
-      interimStatus: 'YELLOW',
-      profile: 'balanced',
-      qphys: {},
-      feasibility: { status: 'NOT_VERIFIED', gates: [] },
-      diagnoses: [],
-      artifactIds: [],
-      evidence: {
-        index: null,
-        state: 'NOT_VERIFIED',
-        integrity: null,
-        coverage: null,
-        consistency: null,
-      },
-      inflation: {
-        iPlace: null,
-        iRoute: null,
-        iTotal: null,
-        congestionSeverity: null,
-        compatibilityStatus: 'UNAVAILABLE',
-      },
-      power: { totalUw: null, budgetUw: null, sourceKind: null, corner: null },
+vi.mock('@/composables/useFlowInsights', () => ({
+  useFlowInsights: () => {
+    const trends = trendsFixture()
+    return {
+      dbTrends: ref(trends.dbTrends),
+      stepResources: ref(trends.stepResources),
+      instanceComposition: ref(trends.instanceComposition),
+    }
+  },
+}))
+vi.mock('./workbenchExport', async (original) => ({
+  ...(await original<typeof import('./workbenchExport')>()),
+  exportCsv: vi.fn(),
+}))
+enableAutoUnmount(afterEach)
+const { setLocale } = useI18n()
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+  setLocale('en')
+})
+function render(tab: AnalysisTab, snapshot: ReturnType<typeof fixture> | null = null) {
+  return mount(EngineeringAnalysisHub, {
+    props: {
+      tab,
+      snapshot,
+      error: null,
+      specMetrics: null,
+      comparison: null,
+      findings: [],
+      steps: [],
     },
+    global: { stubs: { FlowTrendChart: true } },
+  })
+}
+
+it('marks only measured statuses in both languages', async () => {
+  const snapshot = fixture()
+  snapshot.power.emir.available = false
+  snapshot.power.power.groups[0].percent = 20
+  const wrapper = render('overview', snapshot)
+  const tabs = wrapper.findAll('nav button')
+  expect(tabs.map((t) => t.text())).toEqual([
+    'Overview',
+    'Timing & Clock',
+    'Physical & Routing',
+    'Verification',
+    'Power & Integrity',
+    'Convergence & Compute',
+  ])
+  for (const [index, tone] of ['bad', 'bad', 'warn', 'bad', 'good'].entries()) {
+    expect(tabs[index].get('.status-dot').classes()).toContain('wb-' + tone)
   }
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/', component: { render: () => null } }],
-  })
-  const wrapper = mount(EngineeringAnalysisHub, {
-    props: { tab: 'qor', comparison, findings: [], steps: [] },
-    global: { plugins: [createPinia(), ToastService, router] },
-  })
-  expect(wrapper.get('strong.wb-pill').text()).toBe('Current · QoR —')
-  expect(wrapper.findAll('.wb-pill').map((pill) => pill.text())).toContain(
-    'Interim · 84.5 (unverified)',
-  )
-  await wrapper.setProps({
-    comparison: { ...comparison, score: 91, scalarStatus: 'GREEN' },
-  })
-  expect(wrapper.get('strong.wb-pill').text()).toBe('Current · QoR 91')
-  expect(wrapper.text()).not.toContain('unverified')
-  wrapper.unmount()
+  expect(tabs[5].find('.status-dot').exists()).toBe(false)
+  await tabs[3].trigger('click')
+  await wrapper.get('.ea-kpi').trigger('click')
+  expect(wrapper.emitted('tab')).toEqual([['verification'], ['timing']])
+  setLocale('zh-CN')
+  await nextTick()
+  expect(tabs.map((t) => t.text())).toEqual([
+    '收敛总览',
+    '时序与时钟',
+    '物理与布线',
+    '物理验证',
+    '功耗与完整性',
+    '收敛与算力',
+  ])
+})
+
+it('requests a retry after errors and forwards step actions', async () => {
+  const wrapper = render('timing')
+  await wrapper.setProps({ error: 'Report unavailable' })
+  expect(wrapper.get('[role=alert]').text()).toContain('Report unavailable')
+  await wrapper.get('[role=alert] button').trigger('click')
+  expect(wrapper.emitted('refresh')).toEqual([[]])
+  await wrapper.setProps({ snapshot: fixture(), error: null })
+  expect(wrapper.find('[role=alert]').exists()).toBe(false)
+  for (const text of ['Apply timing recipe', 'Open STA', 'Tune parameters']) {
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes(text))!
+      .trigger('click')
+  }
+  expect(wrapper.emitted('recipe')).toEqual([[]])
+  expect(wrapper.emitted('open-layout')).toEqual([['sta']])
+  expect(wrapper.emitted('open-params-step')).toEqual([['timingOptimization']])
+  await wrapper.setProps({ tab: 'physical', snapshot: null })
+  await wrapper
+    .findAll('button')
+    .find((b) => b.text().includes('Go to Flow'))!
+    .trigger('click')
+  expect(wrapper.emitted('go-flow')).toEqual([[]])
+})
+
+it('exports database and resource data without engineering reports', async () => {
+  const wrapper = render('convergence')
+  await wrapper
+    .findAll('button')
+    .find((b) => b.text() === 'Export CSV')!
+    .trigger('click')
+  expect(vi.mocked(exportCsv).mock.calls.map(([name]) => name)).toEqual([
+    'database-trends.csv',
+    'step-resources.csv',
+  ])
 })

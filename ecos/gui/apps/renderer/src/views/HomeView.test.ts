@@ -18,6 +18,10 @@ import WorkspaceFlowDashboard from '@/components/workspace-dashboard/WorkspaceFl
 import StepDetailDrawer from '@/components/workbench-v2/StepDetailDrawer.vue'
 import type { DbTrendModel } from '@/components/flow-insights/flowInsightsData'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
+import { fixture as analysisFixture } from '@/components/workbench-v2/analysis/analysisFixtures'
+import EngineeringAnalysisHub from '@/components/workbench-v2/EngineeringAnalysisHub.vue'
+import WorkbenchParameters from '@/components/workbench-v2/WorkbenchParameters.vue'
+import InlineSignoffPanel from '@/components/workbench-v2/InlineSignoffPanel.vue'
 import HomeView from './HomeView.vue'
 import WorkbenchLogsTab from '@/components/workbench-v2/WorkbenchLogsTab.vue'
 import WorkspaceStatusBanners from '@/components/workbench-v2/WorkspaceStatusBanners.vue'
@@ -375,58 +379,172 @@ it('keeps the inspector open for overlay interactions and closes on Escape elsew
   }
 })
 
-it.each([
-  { snapshots: ['CTS', 'route'], clock: 'CLK_clk', step: 'CTS', net: 'clk' },
-  { snapshots: ['CTS', 'route'], clock: 'aux', step: 'CTS', net: 'aux' },
-  { snapshots: ['route'], clock: 'CLK_clk', step: 'route', net: 'clk' },
-  { snapshots: [], clock: 'CLK_clk', step: 'CTS', net: 'clk' },
-])(
-  'cross-probes the $clock net in $step from the CTS table',
-  async ({ snapshots, clock, step, net }) => {
-    vi.stubGlobal('ecosDesktop', desktop)
-    layoutThumbnails.value = snapshots.map(layoutThumbnail)
-    readConstraint.mockImplementation(async (path: string) =>
-      path.endsWith('/cts.step.json')
-        ? JSON.stringify({ cts: { timing_quality: { clocks: [{ clock }] } } })
-        : null,
-    )
-    const { wrapper } = await render('?tab=analysis&analysisTab=timing')
-    try {
-      const row = wrapper.get('.cts-table tbody tr')
-      expect(row.get('th').text()).toBe(clock)
-      await row.get('button').trigger('click')
-      expect(chipViewerFocus).toHaveBeenCalledExactlyOnceWith({
-        workspacePath,
-        step,
-        kind: 'net',
-        name: net,
-        highlightNet: net,
-        raiseWindow: true,
-      })
-    } finally {
-      wrapper.unmount()
-    }
-  },
-)
-
-it('reports a rejected Chip Viewer focus request through the workbench toast', async () => {
+it('opens a requested layout or the latest snapshot and routes analysis actions', async () => {
   vi.stubGlobal('ecosDesktop', desktop)
-  readConstraint.mockImplementation(async (path: string) =>
-    path.endsWith('/cts.step.json')
-      ? JSON.stringify({ cts: { timing_quality: { clocks: [{ clock: 'CLK_clk' }] } } })
-      : null,
-  )
-  chipViewerFocus.mockRejectedValue(new Error('No matching target or fallback bounds'))
-  const { wrapper } = await render('?tab=analysis&analysisTab=timing')
+  layoutThumbnails.value = [layoutThumbnail('routing')]
+  const { wrapper, router } = await render('?tab=analysis&analysisTab=drc')
   try {
-    await wrapper.get('.cts-table tbody button').trigger('click')
+    const hub = wrapper.getComponent(EngineeringAnalysisHub)
+    expect(hub.props('tab')).toBe('verification')
+    hub.vm.$emit('open-layout', 'sta')
     await flushPromises()
-    expect(showToast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        severity: 'error',
-        detail: 'No matching target or fallback bounds',
-      }),
+    expect(chipViewerOpen).toHaveBeenCalledWith(expect.objectContaining({ step: 'sta' }))
+    hub.vm.$emit('open-layout')
+    await flushPromises()
+    expect(chipViewerOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ step: 'route' }),
     )
+    expect(chipViewerFocus).not.toHaveBeenCalled()
+    hub.vm.$emit('open-params-step', 'placement')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'params', step: 'placement' })
+    expect(hub.element.parentElement?.style.display).toBe('none')
+    await router.push('?tab=analysis&analysisTab=qor')
+    await flushPromises()
+    expect(hub.props('tab')).toBe('overview')
+    hub.vm.$emit('go-flow')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'flow' })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('loads timing for direct Signoff links and shares measured DRV failures with Analysis', async () => {
+  const { timing } = analysisFixture()
+  timing.drv.maxTransitionViolations = 439
+  timing.drv.maxCapacitanceViolations = 136
+  const readEngineeringAnalysis = vi.fn().mockResolvedValue({ workspacePath, timing })
+  vi.stubGlobal('ecosDesktop', {
+    ...desktop,
+    backendWorkspace: { readEngineeringAnalysis },
+  })
+  const { wrapper, router } = await render(
+    '?workspaceId=demo&tab=analysis&analysisTab=checklist&step=sta#detail',
+  )
+  try {
+    expect(router.currentRoute.value.query).toEqual({
+      workspaceId: 'demo',
+      tab: 'signoff',
+      step: 'sta',
+    })
+    expect(router.currentRoute.value.hash).toBe('#detail')
+    expect(readEngineeringAnalysis).toHaveBeenCalledExactlyOnceWith({
+      workspacePath,
+      domain: 'timing',
+    })
+    const drv = wrapper.findAll('.gate').find((el) => el.text().includes('DRV'))!
+    expect(drv.classes()).toContain('wb-bad')
+    expect(drv.get('strong').text()).toBe('Failed')
+    await drv.trigger('click')
+    await flushPromises()
+    expect(
+      wrapper.getComponent(EngineeringAnalysisHub).props('snapshot')?.timing?.drv,
+    ).toEqual(timing.drv)
+    expect(readEngineeringAnalysis).toHaveBeenCalledTimes(1)
+    await router.push('?keep=1&tab=iterations&step=cts')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({
+      keep: '1',
+      tab: 'params',
+      step: 'cts',
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('pauses hidden analysis reads and retries the active domain after a report error', async () => {
+  const readEngineeringAnalysis = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Report unavailable'))
+    .mockResolvedValue(analysisFixture())
+  vi.stubGlobal('ecosDesktop', {
+    ...desktop,
+    backendWorkspace: { readEngineeringAnalysis },
+  })
+  const { wrapper, router } = await render('?tab=analysis&analysisTab=convergence')
+  try {
+    await router.push('?tab=flow')
+    await flushPromises()
+    expect(readEngineeringAnalysis).not.toHaveBeenCalled()
+    await router.push('?tab=analysis&analysisTab=overview')
+    await flushPromises()
+    expect(readEngineeringAnalysis).toHaveBeenCalledExactlyOnceWith({
+      workspacePath,
+      domain: 'all',
+    })
+    const hub = wrapper.getComponent(EngineeringAnalysisHub)
+    expect(hub.get('[role=alert]').text()).toContain('Report unavailable')
+    await hub.get('[role=alert] button').trigger('click')
+    await flushPromises()
+    expect(readEngineeringAnalysis).toHaveBeenCalledTimes(2)
+    expect(hub.find('[role=alert]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('redirects checklist bookmarks to the signoff gates and audit', async () => {
+  vi.stubGlobal('ecosDesktop', desktop)
+  const findings = [
+    { id: 'qor.sta.drv_clean', step: 'sta', blocked: false, state: 'fail' },
+    { id: 'drv.advisory', step: 'sta', blocked: false, state: 'warning' },
+    { id: 'drc', step: 'drc', blocked: true, state: 'failed' },
+    { id: 'ir', step: 'emir', blocked: false, state: 'attention' },
+  ].map((item) => ({ ...item, category: 'quality', title: item.id, summary: '' }))
+  projectedSteps.value = [
+    {
+      stepId: 'post_route_lec',
+      order: 1,
+      name: 'LEC',
+      state: 'succeeded',
+      checklistStatus: 'passed',
+    },
+  ]
+  overview.value = {
+    identity: {
+      workspaceName: 'ws_0001',
+      displayPath: workspacePath,
+      workspaceId: 'ws_0001',
+    },
+    checklist: { status: 'ready', issues: [], data: { findings } },
+    flow: { status: 'ready', issues: [], data: { steps: projectedSteps.value } },
+  }
+  const { wrapper, router } = await render('?keep=1&insight=checklist')
+  try {
+    expect(router.currentRoute.value.query).toEqual({ keep: '1', tab: 'signoff' })
+    const panel = wrapper.getComponent(InlineSignoffPanel)
+    expect(panel.props()).toMatchObject({
+      workspacePath,
+      findings,
+      steps: [{ id: 'post_route_lec' }],
+    })
+    expect(
+      panel.props('gates').map((gate) => [gate.caption, gate.tab, gate.state]),
+    ).toEqual([
+      ['Timing', 'timing', '—'],
+      ['DRV', 'timing', 'failed'],
+      ['DRC', 'verification', 'failed'],
+      ['LVS', 'verification', '—'],
+      ['Antenna', 'verification', '—'],
+      ['LEC', 'verification', 'pass'],
+      ['EMIR', 'power', 'warning'],
+    ])
+    panel.vm.$emit('open-layout', 'drc')
+    await flushPromises()
+    expect(chipViewerOpen).toHaveBeenCalledWith(expect.objectContaining({ step: 'drc' }))
+    await panel.findAll('.gate')[5].trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({
+      keep: '1',
+      tab: 'analysis',
+      analysisTab: 'verification',
+    })
+    await router.push('?tab=analysis&analysisTab=checklist')
+    await flushPromises()
+    expect(router.currentRoute.value.query).toEqual({ tab: 'signoff' })
+    expect(wrapper.get('.workspace-tabs [aria-current]').text()).toBe('Signoff')
   } finally {
     wrapper.unmount()
   }
@@ -447,9 +565,7 @@ it.each(['Setup WNS', 'Hold WNS'])('opens inline Timing from %s', async (label) 
       analysisTab: 'timing',
     })
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-    expect(
-      wrapper.findAll('h3').some((item) => item.text() === 'STA Timing Analysis'),
-    ).toBe(true)
+    expect(wrapper.getComponent(EngineeringAnalysisHub).props('tab')).toBe('timing')
   } finally {
     wrapper.unmount()
   }
@@ -461,7 +577,7 @@ it('canonicalizes a legacy insight without losing workspace or step context', as
     expect(router.currentRoute.value.query).toEqual({
       keep: '1',
       tab: 'analysis',
-      analysisTab: 'lvs',
+      analysisTab: 'verification',
       step: 'drc',
     })
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
@@ -1548,21 +1664,39 @@ it.each(['before save', 'during save'])(
   },
 )
 
-it('opens Iterations when ECC omits an empty parameter patch', async () => {
-  const project = managedProject()
-  project.workspaces[0]!.parameter_patch = undefined as unknown as Record<string, unknown>
-  project.workspaces[1]!.parameter_patch = { 'place.target_density': 0.6 }
-  const { wrapper } = await render()
+it('retains five tabs and opens saved snapshots in Parameters for legacy iterations links', async () => {
+  resolution.value = { projectRoot }
+  const snapshot = {
+    id: 's',
+    workspaceId: 'ws_0001',
+    createdAt: '2026-12-05T00:00:00Z',
+    label: 'Tune',
+    sets: ['place.target_density=0.6'],
+  }
+  vi.mocked(studioMetaApi.read).mockResolvedValue({
+    ...createEmptyStudioMeta(),
+    iterations: [snapshot],
+  })
+  const { wrapper, router } = await render('?tab=iterations')
   try {
-    const tab = wrapper
-      .findAll('.workspace-tabs button')
-      .find((button) => button.text() === 'Iterations')!
-    await tab.trigger('click')
-    await flushPromises()
-    expect(tab.attributes('aria-current')).toBe('page')
-    expect(wrapper.get('.workbench-body details').text()).toContain(
-      'place.target_density',
+    expect(router.currentRoute.value.query).toEqual({ tab: 'params' })
+    expect(
+      wrapper.findAll('.workspace-tabs button').map((button) => button.text()),
+    ).toEqual([
+      'Flow DAG',
+      'Live Logs',
+      'Engineering Analysis',
+      'Parameters & Recipes',
+      'Signoff',
+    ])
+    expect(wrapper.get('.workspace-tabs [aria-current]').text()).toBe(
+      'Parameters & Recipes',
     )
+    const params = wrapper.getComponent(WorkbenchParameters)
+    expect(params.props('snapshots')).toEqual([snapshot])
+    params.vm.$emit('apply-snapshot', snapshot)
+    await flushPromises()
+    expect(params.props('snapshot')).toEqual(snapshot)
   } finally {
     wrapper.unmount()
   }

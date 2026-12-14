@@ -161,12 +161,14 @@ it('indexes every workbench destination only for a backend workspace', () => {
   ).toEqual([
     { id: 'workbench', tab: 'flow' },
     { id: 'workbench', tab: 'logs' },
-    ...['qor', 'timing', 'drc', 'power', 'checklist', 'trends'].map((analysis) => ({
-      id: 'workbench',
-      tab: 'analysis',
-      analysis,
-    })),
-    ...['params', 'iterations', 'signoff'].map((tab) => ({
+    ...['overview', 'timing', 'physical', 'verification', 'power', 'convergence'].map(
+      (analysis) => ({
+        id: 'workbench',
+        tab: 'analysis',
+        analysis,
+      }),
+    ),
+    ...['params', 'signoff'].map((tab) => ({
       id: 'workbench',
       tab,
     })),

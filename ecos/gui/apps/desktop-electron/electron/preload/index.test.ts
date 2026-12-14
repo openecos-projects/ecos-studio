@@ -56,6 +56,7 @@ async function loadDesktopBridge() {
       reviewOptions(): Promise<void>
     }
     backendWorkspace: {
+      readEngineeringAnalysis(request: unknown): Promise<unknown>
       getArtifact(request: unknown): Promise<unknown>
       getChecklistEvidence(request: unknown): Promise<unknown>
       getOverview(): Promise<unknown>
@@ -626,6 +627,14 @@ describe('preload desktop bridge contract', () => {
       }),
     ).resolves.toEqual(overview)
     await expect(bridge.backendWorkspace.refreshOverview()).resolves.toEqual(overview)
+    const analysis = { workspacePath: '/project/ws-a', domain: 'physical' }
+    await expect(
+      bridge.backendWorkspace.readEngineeringAnalysis(analysis),
+    ).resolves.toEqual(overview)
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+      desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis,
+      analysis,
+    )
 
     const listener = vi.fn()
     const unsubscribe = bridge.backendWorkspace.onInvalidated(listener)

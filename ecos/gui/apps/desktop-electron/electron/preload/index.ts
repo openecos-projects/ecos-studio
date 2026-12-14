@@ -232,6 +232,11 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.projectManifestMutate, request),
   },
   backendWorkspace: {
+    readEngineeringAnalysis: (request) =>
+      invokeDesktop(
+        desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis,
+        request,
+      ),
     getArtifact: (request) =>
       invokeDesktop(desktopApiIpcChannels.backendWorkspaceGetArtifact, request),
     getChecklistEvidence: (request) =>

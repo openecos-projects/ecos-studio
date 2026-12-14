@@ -11,14 +11,13 @@ import * as checklistEvidence from '@/composables/useChecklistEvidence'
 import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDashboardData'
 import ReplayControl from '@/components/workbench/ReplayControl.vue'
 import PreRunPreflightDialog from './PreRunPreflightDialog.vue'
-import RuleLayerMatrix from './RuleLayerMatrix.vue'
 import RunRangeDialog from './RunRangeDialog.vue'
 import ClockOverrideDialog from './ClockOverrideDialog.vue'
 import WorkspaceWorkbenchHeader from './WorkspaceWorkbenchHeader.vue'
 import LayoutSelectionBar from './LayoutSelectionBar.vue'
 import WorkspaceStatusBanners from './WorkspaceStatusBanners.vue'
 import JobFailureCard from './JobFailureCard.vue'
-import EngineeringAnalysisHub from './EngineeringAnalysisHub.vue'
+import WorkbenchParameters from './WorkbenchParameters.vue'
 import PpaRecipeBar from './PpaRecipeBar.vue'
 import WorkbenchRunHistory from './WorkbenchRunHistory.vue'
 import StepDetailDrawer from './StepDetailDrawer.vue'
@@ -86,48 +85,6 @@ it('keeps recipes collapsed until requested and reopens them for another timing 
   }
 })
 
-it('renders congestion hotspots in Engineering Analysis QoR and emits locate events', async () => {
-  const step = 'timing_optimization'
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/', component: { render: () => null } }],
-  })
-  const wrapper = mount(EngineeringAnalysisHub, {
-    global: {
-      plugins: [createPinia(), router, ToastService],
-    },
-    props: {
-      tab: 'qor',
-      comparison: null,
-      findings: [],
-      steps: [],
-      insights: {
-        trends: [],
-        composition: [],
-        drc: { totalCount: null, hotspots: [], reportedCount: 0, truncated: false },
-        sta: null,
-        congestion: [
-          {
-            stepId: step,
-            mapKind: 'egr',
-            direction: 'union',
-            max: 1,
-            total: 2,
-            hotspotCount: 1,
-          },
-        ],
-      },
-    },
-  })
-  try {
-    expect(wrapper.get('caption').text()).toBe('Congestion')
-    await wrapper.get('tbody button').trigger('click')
-    expect(wrapper.emitted('congestion')).toEqual([[step, 'egr', 'union']])
-  } finally {
-    wrapper.unmount()
-  }
-})
-
 it('shows guided manual macro placement banner with edit and resume actions even when operation is interrupted', async () => {
   const journey = buildWorkspaceJourney(
     [
@@ -177,27 +134,54 @@ it('shows guided manual macro placement banner with edit and resume actions even
   }
 })
 
-it('can hide empty run history while retaining snapshots and run rows', async () => {
+it('opens saved snapshots from Parameters and forwards both drawer actions', async () => {
+  const snapshot = {
+    id: 'snapshot',
+    workspaceId: 'gcd',
+    createdAt: '2026-12-05T00:00:00Z',
+    label: 'Placement tuning',
+    sets: ['place.target_density=0.7'],
+  }
+  const wrapper = mount(WorkbenchParameters, {
+    props: {
+      steps: [],
+      metrics: {},
+      busy: false,
+      applyRequest: 0,
+      snapshots: [snapshot],
+    },
+    global: {
+      stubs: {
+        WorkspaceStepConfigDialog: {
+          template: '<div><slot name="toolbar" :locked="false" /></div>',
+        },
+      },
+    },
+  })
+  try {
+    for (const action of ['apply', 'fork']) {
+      await wrapper.get('.snapshot-trigger').trigger('click')
+      const drawer = wrapper.get('dialog')
+      expect(drawer.text()).toContain('Placement tuning')
+      await drawer
+        .findAll('button')
+        .find((button) => button.text().toLowerCase() === action)!
+        .trigger('click')
+      expect(wrapper.emitted(action + '-snapshot')).toEqual([[snapshot]])
+      expect(wrapper.find('dialog').exists()).toBe(false)
+    }
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('can hide empty run history while retaining run rows', async () => {
   const wrapper = mount(WorkbenchRunHistory, { props: { runs: [] } })
   try {
     expect(wrapper.get('.wb-muted').text()).toBe('No results available.')
-    await wrapper.setProps({ hideWhenEmpty: true, snapshots: [] })
+    await wrapper.setProps({ hideWhenEmpty: true })
     expect(wrapper.find('section').exists()).toBe(false)
     await wrapper.setProps({
-      snapshots: [
-        {
-          id: 'snapshot',
-          workspaceId: 'gcd',
-          createdAt: '2026-12-05T00:00:00Z',
-          label: 'Placement tuning',
-          sets: ['place.target_density=0.7'],
-        },
-      ],
-    })
-    expect(wrapper.get('summary').text()).toContain('Placement tuning')
-
-    await wrapper.setProps({
-      snapshots: [],
       runs: [
         {
           operationId: 'run',
@@ -250,7 +234,14 @@ it('puts the sibling selector in the title row and shows baseline and lock marke
     expect(selector.get('[value="base"]').text()).toBe('base · Baseline run ★ [Locked]')
     await selector.setValue('base')
     expect(wrapper.emitted('switchWorkspace')).toEqual([['base']])
-    await wrapper.get('[title="Inspect clock & SDC timing constraint"]').trigger('click')
+    const clock = wrapper.get('[title="Inspect clock & SDC timing constraint"]')
+    expect(clock.text()).toBe('100 MHz')
+    await wrapper.setProps({ frequency: 72 })
+    expect(clock.text()).toBe('72 MHz')
+    await wrapper.setProps({ frequency: 72.00460829493088 })
+    expect(clock.text()).toBe('72.005 MHz')
+    expect(clock.get('span').attributes('title')).toBe('72.00460829493088 MHz')
+    await clock.trigger('click')
     expect(wrapper.emitted('tune')).toEqual([[]])
     setLocale('zh-CN')
     await nextTick()
@@ -290,6 +281,13 @@ it('keeps primary commands and metric links in two compact rows', async () => {
           tone: 'unrated',
           value: '1 mW',
           delta: { state: 'regression', value: 0.5 },
+        },
+        {
+          id: 'checklist',
+          label: 'flowKpiChecklist',
+          target: 'checklist',
+          tone: 'green',
+          value: '2/2',
         },
       ],
       busy: false,
@@ -339,11 +337,17 @@ it('keeps primary commands and metric links in two compact rows', async () => {
     await wrapper.setProps({ isBaseline: true })
     expect(baseline()).toBeUndefined()
 
-    const [setup, power] = wrapper.findAll('.flow-kpi')
+    const [setup, power, checklist] = wrapper.findAll('.flow-kpi')
     expect(setup!.text()).not.toContain('Δ')
     expect(power!.text()).toContain('Δ +0.5')
     await setup!.trigger('click')
-    expect(wrapper.emitted('navigate')).toEqual([['analysis', 'timing']])
+    await power!.trigger('click')
+    await checklist!.trigger('click')
+    expect(wrapper.emitted('navigate')).toEqual([
+      ['analysis', 'timing'],
+      ['analysis', 'power'],
+      ['signoff'],
+    ])
 
     const spec = wrapper.get('.workbench-metrics .workbench-spec-toggle')
     expect(spec.text()).toBe('Spec 1/1')
@@ -594,30 +598,6 @@ it('keeps the inclusive end step at or after the start step', async () => {
     await from.setValue('sta')
     await wrapper.get('.wb-primary').trigger('click')
     expect(wrapper.emitted('run')).toEqual([['sta', 'sta']])
-  } finally {
-    wrapper.unmount()
-  }
-})
-it('cross-probes the rule and layer for the clicked heatmap cell', async () => {
-  const wrapper = mount(RuleLayerMatrix, {
-    props: {
-      canLocate: true,
-      model: {
-        headers: [],
-        totalColumn: 'Total',
-        totalByLayer: [0, 4],
-        layerColumns: ['M10', 'M2'],
-        totalCount: 4,
-        types: [{ name: 'Spacing', maxLayer: 'M2', values: [0, 4], total: 4 }],
-      },
-    },
-  })
-  try {
-    await wrapper.get('button[aria-label="Spacing · M2 · 4"]').trigger('click')
-    expect(wrapper.emitted('locate')).toEqual([['Spacing', 'M2']])
-    expect(
-      wrapper.get('button[aria-label="Spacing · M10 · 0"]').attributes('disabled'),
-    ).toBeDefined()
   } finally {
     wrapper.unmount()
   }

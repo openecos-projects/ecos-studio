@@ -26,7 +26,7 @@ it('routes Metrics and stage shortcuts to inline workbench tabs', async () => {
       projectRoot: '/work/project',
       workspaceId: 'current',
       tab: 'analysis',
-      analysisTab: 'qor',
+      analysisTab: 'overview',
     })
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     await wrapper

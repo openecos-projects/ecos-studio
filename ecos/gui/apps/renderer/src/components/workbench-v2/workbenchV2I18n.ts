@@ -1,4 +1,14 @@
 import { useI18n } from '@/i18n'
+import type { AnalysisTab } from './workbenchNavigation'
+
+export const analysisTabLabels = {
+  overview: ['Overview', '收敛总览'],
+  timing: ['Timing & Clock', '时序与时钟'],
+  physical: ['Physical & Routing', '物理与布线'],
+  verification: ['Verification', '物理验证'],
+  power: ['Power & Integrity', '功耗与完整性'],
+  convergence: ['Convergence & Compute', '收敛与算力'],
+} as const satisfies Record<AnalysisTab, readonly [string, string]>
 
 const messages = {
   flow: ['Flow DAG', '流程图'],
@@ -9,14 +19,8 @@ const messages = {
   params: ['Parameters & Recipes', '参数与优化方案'],
   paramCol: ['Parameter', '参数'],
   layout: ['Floorplan & Layout', '布局规划与版图'],
-  iterations: ['Iterations', '迭代记录'],
   signoff: ['Signoff', '签核'],
-  qor: ['QoR Overview', 'QoR 概览'],
   timing: ['Timing', '时序'],
-  drc: ['DRC', 'DRC'],
-  lvs: ['LVS', 'LVS'],
-  antenna: ['Antenna', '天线效应'],
-  power: ['RCX · Power · EMIR', 'RCX · 功耗 · EMIR'],
   checklist: ['Checklist', '检查清单'],
   trends: ['Step & DB Trends', '步骤与数据库趋势'],
   configReady: ['Config Ready', '配置就绪'],
@@ -112,20 +116,16 @@ const messages = {
   noIssues: ['No preflight issues found.', '未发现运行前检查问题。'],
   from: ['From', '起始步骤'],
   to: ['To', '结束步骤'],
-  locate: ['Locate in Chip Viewer', '在 Chip Viewer 中定位'],
-  timingRecipe: ['Apply Timing Recipe', '应用时序方案'],
   recipe: ['PPA recipes', 'PPA 优化方案'],
   conservative: ['Conservative', '保守'],
   balanced: ['Balanced', '均衡'],
   aggressive: ['Aggressive', '激进'],
   congestion: ['Congestion', '拥塞'],
-  noCongestion: ['No congestion hotspots reported.', '当前未发现拥塞热点。'],
   area: ['Area', '面积'],
   recommended: ['Recommended', '推荐'],
   fill: ['Fill Draft', '填入草稿'],
   experiment: ['Fork Experiment', '派生实验工作区'],
   compare: ['Compare vs Baseline', '与基线对比'],
-  attention: ['Attention only', '仅需关注'],
   pending: ['Pending', '待处理'],
   active: ['Active', '活跃'],
   exportCsv: ['Export CSV', '导出 CSV'],
@@ -138,9 +138,6 @@ const messages = {
   baseline: ['Baseline', '基线'],
   current: ['Current', '当前'],
   metric: ['Metric', '指标'],
-  internal: ['Internal', '内部功耗'],
-  switching: ['Switching', '开关功耗'],
-  leakage: ['Leakage', '漏电功耗'],
   total: ['Total', '合计'],
   flow_gate: ['Flow gate', '流程门禁'],
   physical_capacity: ['Physical capacity', '物理容量超限'],
@@ -153,10 +150,6 @@ const messages = {
   timeout: ['Timeout', '超时'],
   tool_error: ['Tool error', '工具错误'],
   unknown: ['Unknown failure', '未知故障'],
-  cell: ['Cell', '单元'],
-  net: ['Net', '连线'],
-  rule: ['Rule', '规则'],
-  layer: ['Layer', '层'],
   duration: ['Duration', '耗时'],
   workspace: ['Workspace', '工作区'],
   runs: ['Run History', '运行历史'],
@@ -170,6 +163,8 @@ export function useWorkbenchI18n() {
   const label = (en: string, zh: string) => (locale.value === 'zh-CN' ? zh : en)
   return {
     label,
+    analysisTabLabel: (tab: AnalysisTab) =>
+      label(analysisTabLabels[tab][0], analysisTabLabels[tab][1]),
     w: (key: keyof typeof messages) => label(messages[key][0], messages[key][1]),
     openSourceLabel: (location: string) =>
       label(`Open ${location} in Sources`, `在源文件中打开 ${location}`),

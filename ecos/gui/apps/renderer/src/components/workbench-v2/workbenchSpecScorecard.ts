@@ -16,7 +16,7 @@ const labels = {
 export const specGapDestination = {
   clock_tune: { tab: 'params' },
   timing_tune: { tab: 'analysis', analysis: 'timing' },
-  drc_inspect: { tab: 'analysis', analysis: 'drc' },
+  drc_inspect: { tab: 'analysis', analysis: 'verification' },
   area_tune: { tab: 'params' },
   power_inspect: { tab: 'analysis', analysis: 'power' },
 } as const satisfies Record<

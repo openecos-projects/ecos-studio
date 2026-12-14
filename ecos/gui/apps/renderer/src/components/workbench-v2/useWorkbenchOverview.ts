@@ -1,6 +1,6 @@
 import { computed, type Ref } from 'vue'
 import {
-  checklistDisplayState,
+  type EngineeringTimingEnrichment,
   type ReadSection,
   type WorkspaceOverviewCore,
 } from '@ecos-studio/shared'
@@ -14,13 +14,16 @@ import {
 } from '@/components/workspace-dashboard/flowKpiData'
 import { checklistStatusSummary } from '@/components/home/dashboardData'
 import { positiveDieArea } from '@/components/project-hub/specContract'
-import { buildPowerBreakdown } from './engineeringAnalysisModels'
+import { isDrvCheck, signoffState } from './signoffChecks'
+import { drvTone } from './analysis/timingModel'
+import { stepToken } from './workspaceJourney'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import type { TelemetryItem } from './WorkspaceWorkbenchHeader.vue'
 import type { AnalysisTab } from './workbenchNavigation'
 
 export function useWorkbenchOverview(
   overview: Readonly<Ref<WorkspaceOverviewCore | null | undefined>>,
+  timingReport: Readonly<Ref<EngineeringTimingEnrichment | undefined>>,
 ) {
   const { label } = useWorkbenchI18n()
   const configuration = computed(() => sectionData(overview.value?.configuration))
@@ -32,12 +35,15 @@ export function useWorkbenchOverview(
   const { summary: power } = usePowerSummary()
   const { summary: lvs } = useLvsSummary()
   const { summary: antenna } = useAntennaSummary()
+  const totalPowerUw = computed(() => {
+    const summary = power.value
+    return summary && summary.internalUw + summary.switchingUw + summary.leakageUw
+  })
   const specMetrics = computed(() => {
     const frequency = configuration.value?.frequencyMaxMhz
     const setup = sta.value?.worstSetup?.wns
     const period =
       frequency && frequency > 0 && setup != null ? 1000 / frequency - setup : null
-    const powerUw = buildPowerBreakdown(power.value)?.totalUw
     return {
       frequencyMhz: period !== null && period > 0 ? 1000 / period : undefined,
       setupWnsNs: setup,
@@ -47,7 +53,7 @@ export function useWorkbenchOverview(
         resolveFlowDieArea(dbTrends.value, comparison.value) ??
         null,
       drcCount: drc.value?.totalCount,
-      powerMw: powerUw === undefined ? undefined : powerUw / 1000,
+      powerMw: totalPowerUw.value == null ? undefined : totalPowerUw.value / 1000,
     }
   })
   const recipeMetrics = computed(() => ({
@@ -78,7 +84,6 @@ export function useWorkbenchOverview(
       qor?.score != null && qor.baselineScore != null
         ? qor.score - qor.baselineScore
         : null
-    const powerUw = buildPowerBreakdown(power.value)?.totalUw
     const utilization = recipeMetrics.value.utilization
     const kpis = buildFlowKpis({
       qor,
@@ -126,48 +131,82 @@ export function useWorkbenchOverview(
       label: null,
       caption: label('Total Power', '总功耗'),
       target: 'power',
-      value: powerUw == null ? '—' : `${powerUw.toPrecision(4)} µW`,
+      value: totalPowerUw.value == null ? '—' : `${totalPowerUw.value.toPrecision(4)} µW`,
       tone: 'unrated',
       delta: metricDelta(/(?:^|_)(?:total_power|power_total|total_uw)(?:_uw)?$/i),
     })
     return items
   })
-  const verificationState = (count?: number | null) =>
-    count == null ? '—' : count > 0 ? 'failed' : 'pass'
-  const checklistStates = computed(() =>
-    findings.value.map(({ state, blocked }) => checklistDisplayState(state, blocked)),
-  )
-  const gates = computed<{ tab: AnalysisTab; caption?: string; state: string }[]>(() => [
-    {
-      tab: 'timing',
-      state:
-        sta.value?.worstSetup != null && sta.value?.worstHold != null
-          ? verificationState(
-              Number(sta.value.worstSetup.wns < 0 || sta.value.worstHold.wns < 0),
-            )
-          : '—',
-    },
-    { tab: 'drc', caption: 'DRC', state: verificationState(drc.value?.totalCount) },
-    { tab: 'drc', caption: 'LVS', state: verificationState(lvs.value?.violationCount) },
-    {
-      tab: 'drc',
-      caption: label('Antenna', '天线效应'),
-      state: verificationState(antenna.value?.violationCount),
-    },
-    {
-      tab: 'checklist',
-      state: checklistStates.value.includes('failed')
+  const gates = computed(() => {
+    const steps = sectionData(overview.value?.flow)?.steps ?? []
+    const rows: { tab: AnalysisTab; caption: string; state: string }[] = []
+    function gate(
+      tab: AnalysisTab,
+      caption: string,
+      pattern: RegExp,
+      measured?: 'pass' | 'failed' | 'warning' | null,
+      optional = false,
+    ) {
+      const matching = steps.filter(({ stepId }) => pattern.test(stepToken(stepId)))
+      const checks = findings.value.filter((finding) => {
+        if (isDrvCheck(finding)) return pattern.test('drv')
+        return (
+          pattern.test(stepToken(finding.step)) ||
+          pattern.test(stepToken(finding.category))
+        )
+      })
+      const states = checks.map(({ state, blocked }) => signoffState(state, blocked))
+      for (const step of matching) {
+        if (step.state === 'failed' || step.state === 'blocked') states.push('failed')
+        else if (step.state === 'warning') states.push('warning')
+        else if (step.checklistStatus) states.push(signoffState(step.checklistStatus))
+      }
+      if (measured) states.push(measured)
+      if (optional && !states.length && !matching.length) return
+      const state = states.includes('failed')
         ? 'failed'
-        : checklistStates.value.includes('warning')
+        : states.includes('warning')
           ? 'warning'
-          : checklistStates.value.length &&
-              checklistStates.value.every((state) => state === 'pass')
+          : states.includes('pass') && !states.includes('unavailable')
             ? 'pass'
-            : '—',
-    },
-  ])
+            : '—'
+      rows.push({ tab, caption, state })
+    }
+    function countState(count?: number | null) {
+      return count == null ? null : count > 0 ? 'failed' : 'pass'
+    }
+    const setup = sta.value?.worstSetup?.wns
+    const hold = sta.value?.worstHold?.wns
+    const timing =
+      (setup ?? 0) < 0 || (hold ?? 0) < 0
+        ? 'failed'
+        : setup != null && hold != null
+          ? 'pass'
+          : null
+    const drv = timingReport.value?.drv
+    const drvStates = {
+      bad: 'failed',
+      warn: 'warning',
+      good: 'pass',
+      neutral: null,
+    } as const
+    gate('timing', label('Timing', '时序'), /^(sta|timing)$/, timing)
+    gate('timing', 'DRV', /drv/, drv ? drvStates[drvTone(drv)] : null, true)
+    gate('verification', 'DRC', /^drc$/, countState(drc.value?.totalCount))
+    gate('verification', 'LVS', /^lvs$/, countState(lvs.value?.violationCount))
+    gate(
+      'verification',
+      label('Antenna', '天线效应'),
+      /^antenna(check)?$/,
+      countState(antenna.value?.violationCount),
+    )
+    gate('verification', 'LEC', /^(postroute)?lec$/, null, true)
+    gate('power', label('Power', '功耗'), /^power(analysis)?$/, null, true)
+    gate('power', 'EMIR', /^emir$/)
+    return rows
+  })
 
-  return { comparison, flowInsights, telemetry, recipeMetrics, specMetrics, gates }
+  return { comparison, telemetry, recipeMetrics, specMetrics, gates }
 }
 
 export function sectionData<T>(section: ReadSection<T> | undefined): T | undefined {

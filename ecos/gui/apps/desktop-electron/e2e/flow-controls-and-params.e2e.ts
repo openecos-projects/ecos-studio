@@ -233,16 +233,14 @@ it('persists edits and recipes, inspects the clock, dispatches step controls and
       .poll(() => parameters(ws.workspaceDir), { timeout: 30000 })
       .toEqual({ util: proposed, manual: true, density })
 
-    await page
-      .locator('.workspace-tabs')
-      .getByRole('button', { name: 'Iterations' })
-      .click()
+    await page.getByRole('button', { name: /^Snapshots/ }).click()
     const snapshot = page
-      .locator('details')
-      .filter({ has: page.locator('summary').filter({ hasText: /^PPA recipe\s*·/ }) })
-    await snapshot.locator('summary').click()
-    await snapshot.getByRole('button', { name: 'Fork from Snapshot' }).click()
-    // Iterations chooses "snapshot" (and a collision suffix) for the child.
+      .getByRole('dialog', { name: 'Parameter Snapshots' })
+      .getByRole('listitem')
+      .filter({ hasText: 'PPA recipe' })
+      .first()
+    await snapshot.getByRole('button', { name: 'Fork', exact: true }).click()
+    // Snapshot forks use "snapshot" (and a collision suffix) for the child.
     const child = 'snapshot'
     const errorToast = page
       .locator('.p-toast-message-error:visible')

@@ -361,6 +361,9 @@ export interface DesktopBridgeServices {
     onChanged(listener: (windowId: number) => void): () => void
   }
   backendWorkspaceService: {
+    readEngineeringAnalysis(
+      request: unknown,
+    ): Promise<import('@ecos-studio/shared').WorkspaceEngineeringAnalysisSnapshot>
     clearWindow(windowId: number): void
     getArtifact(
       request: import('@ecos-studio/shared').BackendWorkspaceArtifactRequest,
@@ -3002,6 +3005,13 @@ export function registerIpc(
   handle(desktopApiIpcChannels.workspaceResourcesGetIndex, async () => {
     return await services.workspaceResourceService.getIndex()
   })
+
+  handle(
+    desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis,
+    async (_event, request) => {
+      return await services.backendWorkspaceService.readEngineeringAnalysis(request)
+    },
+  )
 
   handle(desktopApiIpcChannels.backendWorkspaceGetOverview, async () => {
     return await services.backendWorkspaceService.getOverview()

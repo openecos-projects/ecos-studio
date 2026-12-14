@@ -59,6 +59,7 @@ export interface E2EBridge {
   }
   workspaceResources: Pick<DesktopApi['workspaceResources'], 'getIndex'>
   backendWorkspace: {
+    readEngineeringAnalysis: DesktopApi['backendWorkspace']['readEngineeringAnalysis']
     refreshOverview(): Promise<unknown>
   }
   ecc: {

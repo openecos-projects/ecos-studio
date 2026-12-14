@@ -1,3 +1,7 @@
+import {
+  readEngineeringAnalysis,
+  enrichLecResources,
+} from './engineering-analysis/engineeringAnalysisService'
 import { latestStages } from './eccCli/runTelemetry'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
@@ -167,6 +171,13 @@ export class BackendWorkspaceService {
   >()
 
   constructor(private readonly options: BackendWorkspaceServiceOptions) {}
+
+  async readEngineeringAnalysis(request: unknown) {
+    return readEngineeringAnalysis(
+      request,
+      await this.options.workspaceRootProvider.getProjectRoot(),
+    )
+  }
 
   async getOverview(): Promise<BackendWorkspaceOverviewResult> {
     const windowId = requireWindowScopeId()
@@ -626,6 +637,7 @@ export class BackendWorkspaceService {
     const resultProjection = snapshot?.ok ? projectWorkspaceResults(snapshot) : null
     const displaySnapshot = resultProjection?.snapshot ?? snapshot
     const flow = flowSection(snapshot, liveFlow ?? undefined)
+    await enrichLecResources(workspaceRoot, flow)
     const checklist = checklistSection(displaySnapshot, flow)
     const qor = await this.readQor(workspaceRoot, manifest, displaySnapshot)
     const readService = this.options.projectManagementReadService

@@ -1,3 +1,7 @@
+import type {
+  EngineeringAnalysisRequest,
+  WorkspaceEngineeringAnalysisSnapshot,
+} from './engineeringAnalysis.ts'
 import type { PersistedStepFailure, PersistedStepNotice } from './diagnostics.ts'
 import type { DesktopEventUnsubscribe } from './desktopEvents.ts'
 import type {
@@ -567,6 +571,9 @@ export interface BackendWorkspaceInvalidatedEvent {
 }
 
 export interface BackendWorkspaceApi {
+  readEngineeringAnalysis(
+    request: EngineeringAnalysisRequest,
+  ): Promise<WorkspaceEngineeringAnalysisSnapshot>
   getArtifact(
     request: BackendWorkspaceArtifactRequest,
   ): Promise<BackendWorkspaceArtifactResult>

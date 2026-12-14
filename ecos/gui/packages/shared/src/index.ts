@@ -98,6 +98,7 @@ export type {
   WorkspaceStepAnalysis,
   WorkspaceStepDetail,
 } from './contracts/backendWorkspace.ts'
+export type * from './contracts/engineeringAnalysis.ts'
 export type {
   BackendProjectComparison,
   BackendProjectComparisonApi,

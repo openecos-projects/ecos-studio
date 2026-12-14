@@ -337,6 +337,10 @@ export type WorkspaceOpenOrFocusResult =
 import type { StudioSourcesApi } from './studioSources.ts'
 import type { StudioStorageApi } from './studioStorage.ts'
 import type { StudioMetaApi } from './studioMeta.ts'
+export type {
+  EngineeringAnalysisRequest,
+  WorkspaceEngineeringAnalysisSnapshot,
+} from './engineeringAnalysis.ts'
 export type { StudioMetaApi } from './studioMeta.ts'
 
 export interface DesktopApi {

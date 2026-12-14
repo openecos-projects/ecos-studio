@@ -206,12 +206,12 @@ describe('shell controller', () => {
 it('routes palette tab and live step selections with the active workspace context', async () => {
   const { session, router, select, controller } = await mountController()
   currentProject.value = demo
-  select('workbench:drc')
+  select('workbench:verification')
   await flushPromises()
   const context = { projectRoot: '/design', projectName: 'Demo', workspaceId: 'gcd' }
   expect(router.currentRoute.value).toMatchObject({
     path: '/workspace/home',
-    query: { ...context, tab: 'analysis', analysisTab: 'drc' },
+    query: { ...context, tab: 'analysis', analysisTab: 'verification' },
   })
   expect(controller.commands.value.some(({ id }) => id === 'step:CTS')).toBe(false)
   session.projection = {

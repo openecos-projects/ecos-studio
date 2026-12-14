@@ -13,6 +13,7 @@ import {
   workspaceParameterKey,
 } from '@/components/step-config/stepConfigSession'
 import { toStepParameterMeta } from '@/components/step-config/stepConfigMetadata'
+import ParameterSnapshotDrawer from './ParameterSnapshotDrawer.vue'
 import PpaRecipeBar from './PpaRecipeBar.vue'
 import {
   buildPpaRecipes,
@@ -24,19 +25,23 @@ import {
 import { prepareSnapshot } from './workbenchSnapshots'
 import type { JourneyStep } from './workspaceJourney'
 import { useWorkbenchI18n } from './workbenchV2I18n'
-const props = defineProps<{
-  workspaceHandle?: string
-  revision?: number
-  steps: JourneyStep[]
-  configKey?: string
-  step?: string
-  metrics: RecipeMetrics
-  recipe?: RecipeId
-  applyRequest: number
-  busy: boolean
-  sweepAvailable?: boolean
-  snapshot?: WorkspaceIterationSnapshot
-}>()
+const props = withDefaults(
+  defineProps<{
+    workspaceHandle?: string
+    revision?: number
+    steps: JourneyStep[]
+    configKey?: string
+    step?: string
+    metrics: RecipeMetrics
+    recipe?: RecipeId
+    applyRequest: number
+    busy: boolean
+    sweepAvailable?: boolean
+    snapshot?: WorkspaceIterationSnapshot
+    snapshots?: WorkspaceIterationSnapshot[]
+  }>(),
+  { snapshots: () => [] },
+)
 const emit = defineEmits<{
   fork: [recipe: PpaRecipe]
   select: [recipe: RecipeId]
@@ -45,6 +50,8 @@ const emit = defineEmits<{
   sweep: [recipe: PpaRecipe]
   saved: [sets: string[], source: NonNullable<WorkspaceIterationSnapshot['source']>]
   snapshotHandled: []
+  'apply-snapshot': [snapshot: WorkspaceIterationSnapshot]
+  'fork-snapshot': [snapshot: WorkspaceIterationSnapshot]
 }>()
 const { label, w } = useWorkbenchI18n()
 const selected = computed(() =>
@@ -290,13 +297,25 @@ function rememberSession(session: ReturnType<typeof createStepConfigSession>) {
           @fork="emit('fork', $event)"
           @sweep="emit('sweep', $event)"
         />
-        <div class="wb-row">
+        <div class="wb-row parameter-toolbar">
           <button class="wb-button" @click="emit('configuration')">
             {{ w('sources') }}
           </button>
-          <p v-if="notice" role="status">{{ notice }}</p>
+          <ParameterSnapshotDrawer
+            :snapshots="snapshots"
+            :disabled="busy || locked || restoring"
+            @apply="emit('apply-snapshot', $event)"
+            @fork="emit('fork-snapshot', $event)"
+          />
         </div>
+        <p v-if="notice" role="status">{{ notice }}</p>
       </div>
     </template>
   </WorkspaceStepConfigDialog>
 </template>
+
+<style scoped>
+.parameter-toolbar {
+  justify-content: space-between;
+}
+</style>

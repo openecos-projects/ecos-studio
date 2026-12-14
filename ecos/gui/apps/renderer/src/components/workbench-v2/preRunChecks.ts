@@ -127,7 +127,7 @@ export function buildPreRunIssues(
     add(
       'stale',
       'warning',
-      'iterations',
+      'params',
       'Stale workspace results',
       '工作区结果已过期',
       'Changes to workspace inputs may require rerunning affected steps.',

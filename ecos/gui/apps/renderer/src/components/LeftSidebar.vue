@@ -63,14 +63,14 @@ const links = computed<Shortcut[]>(() => [
   {
     id: 'metrics',
     tab: 'analysis',
-    analysis: 'qor',
+    analysis: 'overview',
     label: label('Metrics', '指标'),
     icon: 'ri-speed-up-line',
   },
   {
     id: 'trends',
     tab: 'analysis',
-    analysis: 'trends',
+    analysis: 'convergence',
     label: w('trends'),
     icon: 'ri-bar-chart-grouped-line',
   },
@@ -82,10 +82,17 @@ const links = computed<Shortcut[]>(() => [
     icon: 'ri-time-line',
   },
   {
-    id: 'drc',
+    id: 'physical',
     tab: 'analysis',
-    analysis: 'drc',
-    label: 'DRC',
+    analysis: 'physical',
+    label: label('Physical', '物理'),
+    icon: 'ri-layout-grid-line',
+  },
+  {
+    id: 'verification',
+    tab: 'analysis',
+    analysis: 'verification',
+    label: label('Verification', '验证'),
     icon: 'ri-shield-check-line',
   },
   {

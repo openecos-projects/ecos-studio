@@ -4,6 +4,7 @@ import { useI18n } from '@/i18n'
 import ReplayControl from '@/components/workbench/ReplayControl.vue'
 import type { FlowKpi } from '@/components/workspace-dashboard/flowKpiData'
 import type { AnalysisTab, WorkbenchTab } from './workbenchNavigation'
+import { mhz } from './analysis/analysisFormat'
 import { analysisTabFor } from './workbenchNavigation'
 import type { WorkbenchSpecScorecard } from './workbenchSpecScorecard'
 import { useWorkbenchI18n } from './workbenchV2I18n'
@@ -108,7 +109,8 @@ function switchWorkspace(event: Event, selectedId?: string) {
           :title="w('inspectClock')"
           @click="emit('tune')"
         >
-          {{ frequency ? `${frequency} MHz` : w('tuneClock') }}
+          <span v-if="frequency" :title="`${frequency} MHz`">{{ mhz(frequency) }}</span>
+          <template v-else>{{ w('tuneClock') }}</template>
         </button>
         <span
           v-if="status"
@@ -210,7 +212,11 @@ function switchWorkspace(event: Event, selectedId?: string) {
           v-for="item in items"
           :key="item.id"
           class="wb-button flow-kpi"
-          @click="emit('navigate', 'analysis', analysisTabFor(item.target))"
+          @click="
+            item.target === 'checklist'
+              ? emit('navigate', 'signoff')
+              : emit('navigate', 'analysis', analysisTabFor(item.target))
+          "
         >
           <span class="wb-muted">{{ item.label ? t(item.label) : item.caption }}</span>
           <strong

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MarkdownIt from 'markdown-it'
+import type { ChecklistFinding } from '@ecos-studio/shared'
 import { localizedStatus } from '@/i18n/statusLabel'
 import { computed, nextTick, ref } from 'vue'
 import { useWorkspace } from '@/composables/useWorkspace'
@@ -6,11 +8,23 @@ import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
 import { useDesignReportExport } from '@/composables/useDesignReportExport'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import type { AnalysisTab } from './workbenchNavigation'
-const props = defineProps<{
-  gates: { tab: AnalysisTab; caption?: string; state: string }[]
-  running: boolean
+import type { JourneyStep } from './workspaceJourney'
+import SignoffChecklistTable from './SignoffChecklistTable.vue'
+
+const props = withDefaults(
+  defineProps<{
+    gates: { tab: AnalysisTab; caption?: string; state: string; detail?: string }[]
+    running: boolean
+    workspacePath?: string
+    findings?: ChecklistFinding[]
+    steps?: JourneyStep[]
+  }>(),
+  { findings: () => [], steps: () => [] },
+)
+const emit = defineEmits<{
+  analysis: [tab: AnalysisTab]
+  'open-layout': [step: string]
 }>()
-const emit = defineEmits<{ analysis: [tab: AnalysisTab] }>()
 const { currentProject, workspaceSession, showToast } = useWorkspace()
 const {
   signoffPackageReview: review,
@@ -28,14 +42,23 @@ const {
   loadWorkspaceReportData,
   saveCurrentReport,
 } = useDesignReportExport({ currentProject, workspaceSession, showToast })
-const { w, label } = useWorkbenchI18n()
+const { w, label, analysisTabLabel } = useWorkbenchI18n()
 selectedFormat.value = 'markdown'
+// Render report tables without loading external resources from workspace text.
+const markdown = new MarkdownIt({ html: false }).disable(['image', 'link', 'autolink'])
+const preview = computed(() => markdown.render(generatedContent.value))
 const printing = ref(false)
 const busy = computed(() => loading.value || props.running)
+function togglePreview(event: Event) {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (details.open && !busy.value && (!generatedContent.value || error.value)) {
+    void loadWorkspaceReportData()
+  }
+}
 async function exportReport(print: boolean) {
   if (busy.value) return
   await loadWorkspaceReportData()
-  if (!reportData.value || !generatedContent.value) return
+  if (busy.value || error.value || !reportData.value || !generatedContent.value) return
   if (!print) {
     await saveCurrentReport()
     return
@@ -48,103 +71,172 @@ async function exportReport(print: boolean) {
     printing.value = false
   }
 }
+
+function gateTone(state: string) {
+  switch (state.toLowerCase()) {
+    case 'pass':
+    case 'passed':
+    case 'success':
+    case 'succeeded':
+    case 'ready':
+      return 'wb-good'
+    case 'failed':
+    case 'fail':
+    case 'blocked':
+    case 'error':
+      return 'wb-bad'
+    case 'warning':
+    case 'warn':
+    case 'attention':
+      return 'wb-warn'
+    default:
+      return 'wb-muted'
+  }
+}
 </script>
 <template>
   <section class="wb-stack">
-    <div class="wb-row tech-card wb-card">
+    <div
+      v-if="gates.length"
+      class="gate-strip"
+      role="group"
+      :aria-label="label('Signoff gates', '签核门禁')"
+    >
       <button
         v-for="gate in gates"
-        :key="gate.caption ?? gate.tab"
-        class="wb-button"
+        :key="`${gate.tab}:${gate.caption ?? ''}`"
+        type="button"
+        class="gate tech-card"
+        :class="gateTone(gate.state)"
         @click="emit('analysis', gate.tab)"
       >
-        {{ gate.caption ?? w(gate.tab) }} ·
-        <strong
-          :class="{
-            'wb-good': gate.state === 'pass',
-            'wb-bad': gate.state === 'failed',
-            'wb-warn': gate.state === 'warning',
-          }"
-          >{{ localizedStatus(gate.state) }}</strong
-        >
+        <span class="gate-caption">{{ gate.caption ?? analysisTabLabel(gate.tab) }}</span>
+        <i class="ri-arrow-right-s-line" aria-hidden="true" />
+        <strong>{{ localizedStatus(gate.state) }}</strong>
+        <small v-if="gate.detail" class="wb-muted">{{ gate.detail }}</small>
       </button>
     </div>
-    <div class="wb-stack tech-card wb-card">
-      <div class="wb-row">
-        <button
-          class="wb-button wb-primary"
-          :disabled="running || review.loading"
-          @click="review.visible ? refreshSignoffPackageReview() : exportSignoffPackage()"
-        >
-          {{ w('review') }}
-        </button>
-        <button
-          v-if="review.visible"
-          class="wb-button"
-          :disabled="running || !canConfirmSignoffPackageExport || !review.result"
-          @click="confirmSignoffPackageExport()"
-        >
-          {{ w('exportPackage') }}
-        </button>
-      </div>
-      <p v-if="review.loading" role="status">
-        {{ label('Checking signoff artifacts…', '正在检查签核产物…') }}
-      </p>
-      <p v-else-if="review.error" class="wb-bad" role="alert">{{ review.error }}</p>
-      <template v-else-if="review.result">
-        <strong>{{ localizedStatus(review.result.status) }}</strong>
-        <ul>
-          <li v-for="group in review.result.groups" :key="group.id">
-            <strong>{{ group.label }}</strong> · {{ group.available }}/{{
-              group.expected
-            }}
-            · {{ group.summary }}
-          </li>
-        </ul>
-        <details
-          v-for="risk in review.result.risks"
-          :key="`${risk.severity}:${risk.title}`"
-        >
-          <summary>{{ risk.title }} · {{ localizedStatus(risk.severity) }}</summary>
-          <p>{{ risk.summary }}</p>
-          <ul>
-            <li
-              v-for="detail in risk.details"
-              :key="`${detail.label}:${detail.location}`"
-            >
-              {{ detail.label }} · {{ localizedStatus(detail.state) }} ·
-              {{ detail.reason }}
-              <ul v-if="detail.evidence.length">
-                <li
-                  v-for="item in detail.evidence"
-                  :key="`${item.kind}:${item.path}:${item.selector}`"
-                >
-                  <code>{{ item.path }} {{ item.selector }}</code>
-                </li>
-              </ul>
+
+    <SignoffChecklistTable
+      v-if="findings.length"
+      :key="workspacePath"
+      :workspace-path="workspacePath"
+      :findings="findings"
+      :steps="steps"
+      @open-layout="emit('open-layout', $event)"
+    />
+    <p v-else class="wb-card wb-muted" role="status">
+      {{ label('No checklist findings yet.', '暂无检查清单结果。') }}
+    </p>
+
+    <div class="delivery">
+      <section class="wb-stack tech-card wb-card">
+        <h3>
+          <i class="ri-archive-line" aria-hidden="true" />
+          {{ label('Signoff Package Review & Export', '签核包检查与导出') }}
+        </h3>
+        <div class="wb-row">
+          <button
+            type="button"
+            class="wb-button wb-primary"
+            :disabled="running || review.loading"
+            @click="
+              review.visible ? refreshSignoffPackageReview() : exportSignoffPackage()
+            "
+          >
+            {{ w('review') }}
+          </button>
+          <button
+            type="button"
+            class="wb-button"
+            :disabled="running || !canConfirmSignoffPackageExport || !review.result"
+            @click="confirmSignoffPackageExport()"
+          >
+            {{ w('exportPackage') }}
+          </button>
+        </div>
+        <p v-if="review.loading" role="status">
+          {{ label('Checking signoff artifacts…', '正在检查签核产物…') }}
+        </p>
+        <p v-else-if="review.error" class="wb-bad" role="alert">{{ review.error }}</p>
+        <template v-else-if="review.result">
+          <strong :class="gateTone(review.result.status)">{{
+            localizedStatus(review.result.status)
+          }}</strong>
+          <ul class="wb-stack">
+            <li v-for="group in review.result.groups" :key="group.id" class="artifact">
+              <strong>{{ group.label }}</strong>
+              <progress
+                :aria-label="group.label"
+                :max="group.expected || 1"
+                :value="group.available"
+              />
+              <span class="tabular-nums">{{ group.available }}/{{ group.expected }}</span>
+              <small class="wb-muted">{{ group.summary }}</small>
             </li>
           </ul>
+          <details
+            v-for="risk in review.result.risks"
+            :key="`${risk.severity}:${risk.title}`"
+          >
+            <summary>{{ risk.title }} · {{ localizedStatus(risk.severity) }}</summary>
+            <p>{{ risk.summary }}</p>
+            <ul>
+              <li
+                v-for="detail in risk.details"
+                :key="`${detail.label}:${detail.location}`"
+              >
+                {{ detail.label }} · {{ localizedStatus(detail.state) }} ·
+                {{ detail.reason }}
+                <ul v-if="detail.evidence.length">
+                  <li
+                    v-for="item in detail.evidence"
+                    :key="`${item.kind}:${item.path}:${item.selector}`"
+                  >
+                    <code>{{ item.path }} {{ item.selector }}</code>
+                  </li>
+                </ul>
+              </li>
+            </ul>
+          </details>
+        </template>
+      </section>
+      <section class="tech-card wb-card wb-stack">
+        <h3>
+          <i class="ri-file-chart-line" aria-hidden="true" />
+          {{ label('Design Report Export', '设计报告导出') }}
+        </h3>
+        <div class="wb-row">
+          <button
+            type="button"
+            class="wb-button"
+            :disabled="busy"
+            @click="exportReport(false)"
+          >
+            {{ w('markdown') }}
+          </button>
+          <button
+            type="button"
+            class="wb-button"
+            :disabled="busy"
+            @click="exportReport(true)"
+          >
+            {{ w('print') }}
+          </button>
+        </div>
+        <p v-if="loading" role="status">
+          {{ label('Generating design report…', '正在生成设计报告…') }}
+        </p>
+        <p v-else-if="error" class="wb-bad" role="alert">{{ error }}</p>
+        <details v-if="!running" @toggle="togglePreview">
+          <summary>{{ label('Report preview', '报告预览') }}</summary>
+          <div
+            v-if="generatedContent && !loading && !error"
+            class="report-preview"
+            v-html="preview"
+          />
         </details>
-      </template>
-    </div>
-    <div class="tech-card wb-card wb-stack">
-      <h3>{{ w('exportReport') }}</h3>
-      <div class="wb-row">
-        <button class="wb-button" :disabled="busy" @click="exportReport(false)">
-          {{ w('markdown') }}
-        </button>
-        <button class="wb-button" :disabled="busy" @click="exportReport(true)">
-          {{ w('print') }}
-        </button>
-      </div>
-      <p v-if="loading" role="status">
-        {{ label('Generating design report…', '正在生成设计报告…') }}
-      </p>
-      <p v-else-if="error" class="wb-bad" role="alert">{{ error }}</p>
-      <details v-if="generatedContent">
-        <summary>{{ label('Report preview', '报告预览') }}</summary>
-        <pre class="wb-log font-mono-tech">{{ generatedContent }}</pre>
-      </details>
+      </section>
     </div>
     <Teleport v-if="printing" to="body">
       <pre class="wb-print-report">{{ generatedContent }}</pre>
@@ -165,6 +257,131 @@ async function exportReport(print: boolean) {
     overflow-wrap: anywhere;
     color: var(--text-primary);
     font-size: 10pt;
+  }
+}
+</style>
+
+<style scoped>
+.gate-strip,
+.delivery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(104px, 100%), 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.gate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  align-items: center;
+  gap: 3px;
+  padding: 9px 10px;
+  text-align: start;
+  border-inline-start: 3px solid currentColor;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.gate-caption {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.gate strong,
+.gate small {
+  grid-column: 1 / -1;
+}
+.gate strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.gate strong::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.gate i {
+  color: var(--text-secondary);
+  opacity: 0.5;
+}
+.gate:is(:hover, :focus-visible) {
+  background: var(--accent-soft);
+  box-shadow: var(--shadow-popover);
+}
+.gate:is(:hover, :focus-visible) i {
+  opacity: 1;
+  color: var(--accent-ink);
+}
+.gate:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+.delivery {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.delivery section {
+  grid-template-columns: minmax(0, 1fr);
+}
+.delivery h3 i {
+  color: var(--accent-ink);
+  margin-inline-end: 4px;
+}
+.artifact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28% auto;
+  align-items: center;
+  gap: 2px 10px;
+}
+.artifact progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--accent-color);
+}
+.artifact small {
+  grid-column: 1 / -1;
+}
+details {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+summary {
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+details ul {
+  padding-inline-start: 18px;
+  list-style: disc;
+}
+.report-preview {
+  margin-top: 8px;
+  padding: 12px;
+  max-height: 340px;
+  overflow: auto;
+  background: var(--bg-primary);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.report-preview :deep(:is(h1, h2, h3, h4)) {
+  font-size: 1.1em;
+  font-weight: 650;
+  margin-block: 8px 4px;
+}
+.report-preview :deep(:is(th, td)) {
+  border: 1px solid var(--border-color);
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+.report-preview :deep(ul) {
+  list-style: disc;
+  padding-inline-start: 18px;
+}
+@media (max-width: 859px) {
+  .delivery {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

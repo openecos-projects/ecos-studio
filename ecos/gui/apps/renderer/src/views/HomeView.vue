@@ -193,23 +193,20 @@
             class="workbench-body"
           >
             <EngineeringAnalysisHub
-              :active="tab === 'analysis'"
-              :selection="selection"
               :tab="analysisTab"
-              :workspace-path="workspacePath"
-              :busy="busy || opening"
-              :project-root="projectContext?.projectRoot ?? manifest?.root_path"
-              :project-id="manifest?.project_id"
+              :snapshot="analysisSnapshot"
+              :loading="analysisLoading"
+              :error="analysisError"
               :comparison="comparison"
-              :insights="flowInsights"
+              :spec-metrics="specMetrics"
               :findings="findings"
               :steps="steps"
+              @refresh="refreshAnalysis"
               @tab="navigate('analysis', $event)"
               @recipe="applyTiming"
-              @drc="focusDrc"
-              @congestion="focusCongestion"
-              @locate-clock="focusClockNet"
-              @viewer-error="viewerError"
+              @open-params-step="navigate('params', undefined, $event)"
+              @open-layout="(step) => (step ? openLayoutStep(step) : openLayout())"
+              @go-flow="navigate('flow')"
             />
           </section>
           <section
@@ -240,6 +237,7 @@
             <WorkbenchParameters
               :key="workspaceSession.sessionId"
               :snapshot="snapshotToApply"
+              :snapshots="snapshots"
               :sweep-available="Boolean(projectContext)"
               :workspace-handle="workspaceSession.workspaceId"
               :revision="revision"
@@ -251,6 +249,8 @@
               :apply-request="applyRequest"
               :busy="busy || experimentPending"
               @saved="recordParameterSave"
+              @apply-snapshot="applySnapshot"
+              @fork-snapshot="forkSnapshot"
               @snapshot-handled="snapshotToApply = undefined"
               @sweep="experiments.openSweep"
               @select="recipe = $event"
@@ -264,52 +264,14 @@
               inline
             />
           </section>
-          <section v-if="tab === 'iterations'" class="workbench-body wb-stack">
-            <div class="wb-row tech-card wb-card">
-              <span v-if="revision !== undefined" class="wb-pill font-mono-tech"
-                >{{ w('revision') }} r{{ revision }}</span
-              >
-              <button class="wb-button" :disabled="busy" @click="forkWorkspace()">
-                {{ w('fork') }}
-              </button>
-              <button class="wb-button" @click="openProjectHub()">
-                {{ w('projectHub') }}
-              </button>
-            </div>
-            <WorkbenchRunHistory
-              :runs="runs"
-              :snapshots="snapshots"
-              :disabled="busy || experimentPending"
-              @log="openRunLog"
-              @apply-snapshot="applySnapshot"
-              @fork-snapshot="forkSnapshot"
-            />
-            <section v-if="iterations.length" class="tech-card wb-card wb-stack">
-              <h3>{{ w('params') }}</h3>
-              <details v-for="item in iterations" :key="item.workspace_id">
-                <summary>
-                  {{ item.name }} · {{ localizedStatus(item.status) }} ·
-                  {{ iterationTimestamp(item.updated_at) }}
-                </summary>
-                <dl class="wb-row">
-                  <div
-                    v-for="[param, value] in parameterRows(item.parameter_patch ?? {})"
-                    :key="param"
-                    class="wb-pill"
-                  >
-                    <dt>{{ param }}</dt>
-                    <dd class="font-mono-tech">
-                      {{ value }}
-                    </dd>
-                  </div>
-                </dl>
-              </details>
-            </section>
-          </section>
           <section v-if="tab === 'signoff'" class="workbench-body">
             <InlineSignoffPanel
               :gates="gates"
+              :workspace-path="workspacePath"
+              :findings="findings"
+              :steps="steps"
               :running="busy"
+              @open-layout="openLayoutStep($event)"
               @analysis="navigate('analysis', $event)"
             />
           </section>
@@ -430,10 +392,9 @@ import {
 import { stepShortLabel } from '@/components/workbench-v2/diagnosticCopy'
 import type { RepairAndRunPayload } from '@/components/workbench-v2/StepDiagnosticPanel.vue'
 import { buildFlowTopology } from '@/components/workspace-dashboard/flowTopology'
-import { localizedStatus } from '@/i18n/statusLabel'
 import { inject, computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { EccRuntimeOperation, WorkspaceIterationSnapshot } from '@ecos-studio/shared'
+import type { WorkspaceIterationSnapshot } from '@ecos-studio/shared'
 import { resetFlowApi } from '@/api/flow'
 import { CMDEnum, StepEnum, sameFlowStepName } from '@/api/type'
 import { useWorkspace } from '@/composables/useWorkspace'
@@ -444,7 +405,6 @@ import { useFlowRunner } from '@/composables/useFlowRunner'
 import { useChipViewerBridge } from '@/composables/useChipViewerBridge'
 import { nextForkTargets, useStepForkAction } from '@/composables/useStepForkAction'
 import { requestHomeRunArtifactReset } from '@/composables/homeRunArtifacts'
-import { useI18n } from '@/i18n'
 import { readProjectTextFile } from '@/utils/projectFiles'
 import WorkspaceWorkbench from '@/components/workbench/WorkspaceWorkbench.vue'
 import DesignFilesManageDialog from '@/components/DesignFilesManageDialog.vue'
@@ -473,23 +433,27 @@ import {
   projectSourcePath,
   type LogSourceLocation,
 } from '@/components/workbench-v2/logSourceLinks'
-import { workbenchSpecScorecard } from '@/components/workbench-v2/workbenchSpecScorecard'
+import {
+  specGapDestination,
+  workbenchSpecScorecard,
+} from '@/components/workbench-v2/workbenchSpecScorecard'
 import StepDetailDrawer, {
   type StepRunAction,
 } from '@/components/workbench-v2/StepDetailDrawer.vue'
 import PreRunPreflightDialog from '@/components/workbench-v2/PreRunPreflightDialog.vue'
 import RunRangeDialog from '@/components/workbench-v2/RunRangeDialog.vue'
+import { useEngineeringAnalysis } from '@/composables/useEngineeringAnalysis'
 import EngineeringAnalysisHub from '@/components/workbench-v2/EngineeringAnalysisHub.vue'
 import WorkspaceDesignConfiguration from '@/components/workbench-v2/WorkspaceDesignConfiguration.vue'
 import WorkbenchParameters from '@/components/workbench-v2/WorkbenchParameters.vue'
 import InlineSignoffPanel from '@/components/workbench-v2/InlineSignoffPanel.vue'
-import WorkbenchRunHistory from '@/components/workbench-v2/WorkbenchRunHistory.vue'
 import {
   buildWorkspaceJourney,
   isStoppedOperation,
   stepToken,
 } from '@/components/workbench-v2/workspaceJourney'
 import {
+  analysisForStep,
   analysisTabFor,
   workbenchQuery,
   workbenchTabFor,
@@ -524,22 +488,6 @@ import { workspaceParameterKey } from '@/components/step-config/stepConfigSessio
 import '@/components/workbench-v2/workbench.css'
 import '@/components/project-hub/projectHub.css'
 
-const { t, locale } = useI18n()
-function parameterRows(patch: object, prefix = ''): [string, string][] {
-  return Object.entries(patch).flatMap(([name, value]): [string, string][] => {
-    const key = prefix ? `${prefix}.${name}` : name
-    if (value !== null && typeof value === 'object') {
-      const children = parameterRows(value, key)
-      return children.length ? children : [[key, Array.isArray(value) ? '[]' : '{}']]
-    }
-    return [[key, String(value)]]
-  })
-}
-
-function iterationTimestamp(raw: string) {
-  const time = new Date(raw)
-  return Number.isNaN(time.getTime()) ? raw : time.toLocaleString(locale.value)
-}
 const { w, label, sweepCreatedLabel } = useWorkbenchI18n()
 const route = useRoute()
 const router = useRouter()
@@ -564,8 +512,23 @@ const name = computed(
 const { projectedSteps, isLoading: flowLoading } = useBackendFlowStages()
 const findings = computed(() => sectionData(overview.value?.checklist)?.findings ?? [])
 const { forkFromStep } = useStepForkAction()
-const { comparison, flowInsights, telemetry, recipeMetrics, specMetrics, gates } =
-  useWorkbenchOverview(overview)
+const tab = computed(() => workbenchTabFor(route.query))
+const analysisTab = computed(() =>
+  analysisTabFor(route.query.insight ?? route.query.analysisTab),
+)
+const {
+  snapshot: analysisSnapshot,
+  loading: analysisLoading,
+  error: analysisError,
+  refresh: refreshAnalysis,
+} = useEngineeringAnalysis(workspacePath, revision, () => {
+  if (tab.value === 'analysis') return analysisTab.value
+  return tab.value === 'signoff' ? 'timing' : null
+})
+const { comparison, telemetry, recipeMetrics, specMetrics, gates } = useWorkbenchOverview(
+  overview,
+  computed(() => analysisSnapshot.value?.timing),
+)
 const { isRunning, runFlow, runAllFlow } = useFlowRunner()
 const viewer = useChipViewerBridge(workspacePath, undefined, {
   onResumeFlow: (event) => {
@@ -597,9 +560,6 @@ const {
   openLayout,
   openLayoutStep,
   compare,
-  focusDrc,
-  focusCongestion,
-  focusClockNet,
   detectPreFloorplanMacroCount,
 } = useWorkbenchLayout(workspacePath, report)
 const nodes = computed(() =>
@@ -613,10 +573,6 @@ const steps = computed(() =>
   })),
 )
 const forkTargets = computed(() => nextForkTargets(nodes.value))
-const tab = computed(() => workbenchTabFor(route.query))
-const analysisTab = computed(() =>
-  analysisTabFor(route.query.insight ?? route.query.analysisTab),
-)
 const stepId = computed(() =>
   typeof route.query.step === 'string' ? route.query.step : undefined,
 )
@@ -712,13 +668,13 @@ watch([workspacePath, () => workspaceSession.value.sessionId], () => {
   source.value = undefined
 })
 watch(
-  () => route.query.insight,
-  (insight) => {
-    if (insight)
+  () => route.query,
+  (query) => {
+    if (query.insight || query.tab === 'iterations' || query.analysisTab === 'checklist')
       void router.replace({
         path: route.path,
-        query: workbenchQuery(route.query, 'analysis', {
-          analysis: analysisTabFor(insight),
+        query: workbenchQuery(query, tab.value, {
+          analysis: analysisTab.value,
           step: stepId.value,
         }),
         hash: route.hash,
@@ -951,12 +907,6 @@ const recipeSweep = computed(() => {
   }
 })
 
-const iterations = computed(
-  () =>
-    manifest.value?.workspaces.filter(
-      (item) => Object.keys(item.parameter_patch ?? {}).length,
-    ) ?? [],
-)
 const { forkWorkspace, forkRecipe } = useWorkbenchFork({
   nodes,
   forkTargets,
@@ -1223,19 +1173,6 @@ function selectLogStep(step: string) {
   clearLog()
   navigate('logs', undefined, step || undefined)
 }
-function openRunLog(run: EccRuntimeOperation) {
-  navigate('logs')
-  void log(run)
-}
-function analysisForStep(id: string): AnalysisTab {
-  const step = stepToken(id)
-  if (step === 'lvs') return 'lvs'
-  if (['antennacheck', 'antennarepair'].includes(step)) return 'antenna'
-  if (['drc', 'postroutelec'].includes(step)) return 'drc'
-  if (['poweranalysis', 'rcx', 'emir'].includes(step)) return 'power'
-  if (['sta', 'cts', 'diffsizing', 'timingoptimization'].includes(step)) return 'timing'
-  return 'trends'
-}
 async function tuneClock() {
   clockOpen.value = false
   showConfiguration.value = true
@@ -1247,9 +1184,6 @@ function applyTiming() {
   recipe.value = 'timing'
   applyRequest.value++
   navigate('params')
-}
-function viewerError() {
-  report(t('chipViewerLayoutUnavailable'))
 }
 function openMacroLayout(options?: { silent?: boolean; macroEdit?: boolean }) {
   if (options?.macroEdit) return openLayoutStep('macro_placement', options)
@@ -1401,7 +1335,7 @@ function fixIssue(issue: PreRunIssue) {
 }
 const shell = inject(SHELL_ACTIONS_KEY, null)
 function diagnosticAnalysis(step?: string) {
-  return navigate('analysis', stepToken(step ?? '').includes('lvs') ? 'lvs' : 'drc', step)
+  return navigate('analysis', step ? analysisForStep(step) : 'verification', step)
 }
 const {
   context: diagnosticContext,
@@ -1482,7 +1416,7 @@ async function applyRepairAndRun(payload: RepairAndRunPayload) {
 }
 function fix(hint: FailureAction) {
   if (hint === 'open_doctor') shell?.openDoctor()
-  else if (hint === 'open_checklist') navigate('analysis', 'checklist')
+  else if (hint === 'open_checklist') navigate('signoff')
   else if (hint === 'resume') action('resume')
   else if (hint === 'open_macros') void openMacroLayout({ macroEdit: true })
   else if (hint === 'open_logs')
@@ -1662,12 +1596,7 @@ function navigateSpecAction(action: SpecActionKind) {
     recipe.value = 'area'
     navigate('params', undefined, 'preFloorplan')
   } else {
-    navigate(
-      'analysis',
-      ({ timing_tune: 'timing', drc_inspect: 'drc', power_inspect: 'power' } as const)[
-        action
-      ],
-    )
+    navigate('analysis', specGapDestination[action].analysis)
   }
 }
 function recordParameterSave(

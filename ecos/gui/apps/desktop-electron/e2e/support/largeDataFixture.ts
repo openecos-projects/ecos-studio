@@ -297,7 +297,12 @@ async function populate(root: string) {
     ['pixel_row,pixel_col,lx,ly,ux,uy', ...cells].join('\n'),
   )
   await json(file('placement', 'feature/placement.map.json'), {
-    Congestion: { overflow: { max: { union: 12 }, total: { union: 20 } } },
+    Congestion: {
+      overflow: {
+        max: { horizontal: 12, vertical: 0, union: 12 },
+        total: { horizontal: 20, vertical: 0, union: 20 },
+      },
+    },
   })
   await feature('power_analysis', {
     power_summary: {

@@ -168,6 +168,7 @@ function registerHandlers(
       onChanged: vi.fn(),
     },
     backendWorkspaceService: {
+      readEngineeringAnalysis: vi.fn(),
       clearWindow: vi.fn(),
       getArtifact: vi.fn(),
       getChecklistEvidence: vi.fn(),
@@ -4390,6 +4391,22 @@ describe('registerIpc', () => {
       ok: false,
     })
     expect(services.eccRuntimeService.workspaceStepOutputs).not.toHaveBeenCalled()
+  })
+
+  it('delegates Engineering Analysis to the window-scoped backend', async () => {
+    const { handlers, services } = registerHandlers()
+    const request = { workspacePath: '/project/ws-a', domain: 'power' }
+    const snapshot = { workspacePath: request.workspacePath, power: {} }
+    services.backendWorkspaceService.readEngineeringAnalysis.mockResolvedValue(snapshot)
+    await expect(
+      handlers.get(desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis)?.(
+        { sender: { id: 41 } },
+        request,
+      ),
+    ).resolves.toEqual(snapshot)
+    expect(services.backendWorkspaceService.readEngineeringAnalysis).toHaveBeenCalledWith(
+      request,
+    )
   })
 
   it('delegates Backend Workspace queries to the scenario service', async () => {

@@ -52,6 +52,7 @@ export const desktopApiIpcChannels = {
   projectManagementRepairConsistency: 'project-management:repair-consistency',
   backendWorkspaceGetOverview: 'backend-workspace:get-overview',
   backendWorkspaceGetArtifact: 'backend-workspace:get-artifact',
+  backendWorkspaceReadEngineeringAnalysis: 'backend-workspace:read-engineering-analysis',
   backendWorkspaceGetChecklistEvidence: 'backend-workspace:get-checklist-evidence',
   backendWorkspaceGetStepDetail: 'backend-workspace:get-step-detail',
   backendWorkspaceRefreshOverview: 'backend-workspace:refresh-overview',

@@ -48,16 +48,6 @@ async function switchAndMeasure(
   expect(count).toBeLessThanOrEqual(250)
 }
 
-async function roundTripPage(pager: Locator, first: Locator) {
-  const original = await first.innerText()
-  await pager.getByRole('button', { name: 'Next', exact: true }).click()
-  await expect.poll(() => first.innerText()).not.toBe(original)
-  expect(await pager.innerText()).toMatch(/2\s*\//)
-  await pager.getByRole('button', { name: 'Prev', exact: true }).click()
-  await expect.poll(() => first.innerText()).toBe(original)
-  expect(await pager.innerText()).toMatch(/1\s*\//)
-}
-
 let outDir: string
 let ws: Awaited<ReturnType<typeof createLargeDataFixture>>
 beforeAll(async () => {
@@ -123,131 +113,85 @@ it('explores the completed large-data workspace through Engineering Analysis', a
     const hub = page.locator('section.wb-stack[aria-label="Engineering Analysis"]')
     const tabs = hub.getByRole('navigation')
     const tab = (name: string) => tabs.getByRole('button', { name, exact: true })
-    await tab('QoR Overview').waitFor()
-    expect(
-      await tabs
-        .getByRole('button')
-        .allTextContents()
-        .then((labels) => labels.map((label) => label.trim())),
-    ).toEqual([
-      'QoR Overview',
-      'Timing',
-      'DRC',
-      'LVS',
-      'Antenna',
-      'RCX · Power · EMIR',
-      'Checklist',
-      'Step & DB Trends',
+    expect(await nav.locator('button').allTextContents()).toEqual([
+      'Flow DAG',
+      'Live Logs',
+      'Engineering Analysis',
+      'Parameters & Recipes',
+      'Signoff',
     ])
-    await tab('QoR Overview').click()
-    for (const [label, value] of [
-      ['Setup WNS', '-0.100 ns'],
-      ['Setup TNS', '-2.550 ns'],
-      ['Core utilization', '0.640 ratio'],
-      ['Total power', '496 µW'],
-      ['DRC violations', '15000 count'],
-      ['LVS findings', '10000 count'],
-      ['Instance area', '4000 um2'],
+    await tab('Overview').waitFor()
+    expect(
+      (await tabs.getByRole('button').allTextContents()).map((label) => label.trim()),
+    ).toEqual([
+      'Overview',
+      'Timing & Clock',
+      'Physical & Routing',
+      'Verification',
+      'Power & Integrity',
+      'Convergence & Compute',
+    ])
+    await tab('Timing & Clock').locator('.status-dot.wb-bad').waitFor()
+    await tab('Verification').locator('.status-dot.wb-bad').waitFor()
+    expect(await hub.locator('.ea-queue').innerText()).toContain('Design rule closure')
+    expect(await hub.locator('.ea-kpi').count()).toBe(6)
+    for (const [width, height] of [
+      [1280, 800],
+      [1600, 900],
     ]) {
-      await hub
-        .getByRole('row')
-        .filter({ has: page.getByRole('rowheader', { name: label, exact: true }) })
-        .getByRole('cell', { name: value, exact: true })
-        .first()
-        .waitFor()
-    }
-    const congestion = hub.getByRole('table', { name: 'Congestion', exact: true })
-    const hotspot = congestion.getByRole('row').filter({ hasText: 'egr union' })
-    expect(await hotspot.innerText()).toMatch(/12\s+20/)
-    await hotspot.getByRole('button', { name: 'Locate' }).waitFor()
-
-    await switchAndMeasure(
-      page,
-      tab('Timing'),
-      hub.locator('.timing-path-endpoints').filter({ hasText: 'u_launch_' }).first(),
-      hub.locator('.timing-path-row'),
-    )
-    await hub.locator('.cts-table tbody tr').filter({ hasText: 'core_clk' }).waitFor()
-    expect(await hub.locator('.cts-table tbody').innerText()).toMatch(
-      /256.*0\.0250.*0\.4200/s,
-    )
-    expect(await hub.locator('.cts-kpis').innerText()).toContain('31 / 5')
-    const selector = hub.locator('.timing-corner-selector select')
-    const corners = await selector
-      .locator('option')
-      .evaluateAll((options) =>
-        options.map((o) => (o as HTMLOptionElement).value).filter(Boolean),
+      await app.evaluate(
+        ({ BrowserWindow }, size) => {
+          BrowserWindow.getAllWindows()[0].setSize(size.width, size.height)
+        },
+        { width, height },
       )
-    expect(corners).toHaveLength(20)
-    for (const corner of corners) {
-      await selector.selectOption(corner)
-      await hub.locator('.timing-path-row').filter({ hasText: corner }).first().waitFor()
-      await hub.getByRole('button', { name: 'All (250)', exact: true }).waitFor()
+      await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width)
+      expect(await tabs.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.screenshot({ path: join(outDir, 'overview-' + width + '.png') })
     }
 
-    const drcRows = hub.locator('.drc-type-list li')
-    await switchAndMeasure(
-      page,
-      tab('DRC'),
-      hub.locator('.drc-count').filter({ hasText: /^15000$/ }),
-      hub.locator('tbody tr, .drc-type-list li, .drc-detail-layers li'),
-    )
-    await roundTripPage(hub.locator('.drc-pager'), drcRows.first())
-    await drcRows.getByText('M2.W.3', { exact: true }).click()
-    await hub.locator('.drc-detail-header').getByText('M2.W.3', { exact: true }).waitFor()
-    await hub.getByRole('searchbox', { name: 'Filter DRC rules' }).fill('M2.W.3')
-    await expect.poll(() => drcRows.count()).toBe(1)
-    const inspector = hub.locator('.drc-detail-pane')
-    expect(await inspector.innerText()).toContain('M2.W.3')
-    expect(await inspector.locator('.drc-detail-layers').innerText()).toMatch(/M2\s+500/)
-    await inspector.getByRole('button', { name: 'Locate in Chip Viewer' }).click()
+    const paths = hub.locator('tr.ea-click').filter({ hasText: 'u_launch_' })
+    await switchAndMeasure(page, tab('Timing & Clock'), paths.first(), paths)
+    const corners = hub.locator('tr[aria-selected]')
+    expect(await corners.count()).toBe(20)
+    for (const corner of await corners.all()) {
+      await corner.getByRole('button').click()
+      expect(await corner.getAttribute('aria-selected')).toBe('true')
+      // The reader retains the worst 100 paths per corner, split evenly between setup and hold.
+      expect(await paths.count()).toBe(50)
+    }
+    await hub.getByRole('searchbox').fill('u_launch_12/')
+    await expect.poll(() => paths.count()).toBe(1)
+    await hub.getByRole('button', { name: 'CTS clock tree' }).click()
+    const clock = hub.getByRole('row').filter({ hasText: 'core_clk' })
+    expect(await clock.innerText()).toMatch(/256.*25 ps.*420 ps/s)
 
-    await page
-      .getByText(
-        'Check that the required layout and analysis data are available in this workspace.',
-        { exact: true },
-      )
-      .waitFor()
-    const records = hub.locator('.step-details-master-row')
-    await switchAndMeasure(
-      page,
-      tab('LVS'),
-      records.filter({ hasText: 'lvs_net_0' }),
-      hub.locator('tbody tr'),
-    )
-    expect(await hub.locator('.step-details-violation-count strong').innerText()).toBe(
-      '10000',
-    )
-    expect(await hub.locator('.step-details-summary-grid').innerText()).toMatch(
-      /Net Mismatch\s+2500/i,
-    )
-    await roundTripPage(hub.locator('.step-details-pager'), records.first())
-    const filter = hub.getByRole('searchbox', { name: 'Filter records' })
-    await filter.fill('device_mismatch')
-    await expect.poll(() => records.count()).toBe(25)
-    const selection = records.filter({ hasText: 'lvs_net_7' }).first()
-    await selection.locator('td').first().click()
-    const detail = hub.locator('.step-details-detail-pane')
-    expect(await detail.innerText()).toMatch(/device_mismatch/)
-    expect(await detail.innerText()).toContain('lvs_net_7')
-    await filter.fill('lvs_net_83')
-    await expect.poll(() => records.count()).toBe(1)
-    expect(await detail.innerText()).toContain('lvs_net_83')
+    await tab('Physical & Routing').click()
+    await hub.getByText('EGR overflow', { exact: true }).waitFor()
+    expect(await hub.locator('tbody').first().innerText()).toMatch(/12\s+.*20/s)
 
-    await tab('Antenna').click()
-    await records.filter({ hasText: 'antenna_net_0' }).waitFor()
-    expect(await hub.locator('.step-details-violation-count strong').innerText()).toBe(
-      '1000',
-    )
-    // The native antenna step exposes the total inside antenna_check and sends 100 preview rows.
-    await hub
-      .locator('.step-details-summary-grid tr')
-      .filter({ hasText: /Violation Count\s*1000/i })
-      .waitFor()
-    await tab('RCX · Power · EMIR').click()
-    await hub.getByRole('heading', { name: /496\.0 µW/ }).waitFor()
-    expect(await hub.locator('.power-bar span').count()).toBe(3)
-    await hub.getByText('Two floating supply terminals', { exact: true }).waitFor()
+    const cell = hub.getByRole('button', { name: 'M2.W.3 · M2', exact: true })
+    await switchAndMeasure(page, tab('Verification'), cell, hub.locator('tbody tr'))
+    expect(await cell.innerText()).toBe('500')
+    await cell.click()
+    expect(await cell.getAttribute('aria-pressed')).toBe('true')
+    const gates = hub.locator('button.ea-kpi')
+    expect(await gates.allInnerTexts()).toEqual([
+      expect.stringContaining('15,000'),
+      expect.stringContaining('10,000'),
+      expect.stringContaining('1,000'),
+      expect.any(String),
+    ])
+    const records = hub.locator('tbody tr').filter({ hasText: 'lvs_net_' })
+    await switchAndMeasure(page, gates.nth(1), records.first(), records)
+    expect(await hub.innerText()).toContain('net_mismatch · 2,500')
+    await gates.nth(2).click()
+    await hub.getByText('antenna_net_0', { exact: true }).waitFor()
+    expect(
+      await hub.locator('tbody tr').filter({ hasText: 'antenna_net_' }).count(),
+    ).toBe(100)
+    await tab('Power & Integrity').click()
+    expect(await hub.locator('.ea-kpi').first().innerText()).toContain('0.496 mW')
 
     // exportCsv creates a Blob download. Route Electron's native download destination into this run.
     const downloads = join(ws.projectRoot, '..', 'exports')
@@ -270,10 +214,22 @@ it('explores the completed large-data workspace through Engineering Analysis', a
         })
         .toContain(expected)
     }
-    await tab('Checklist').click()
-    const checklist = hub.locator('article').filter({ hasText: 'Design rule closure' })
-    await checklist.getByRole('button', { name: 'Evidence' }).click()
-    await checklist
+    await tab('Convergence & Compute').click()
+    const trend = hub.locator('tbody tr').filter({ hasText: 'Instance area' })
+    await trend.waitFor()
+    expect((await trend.innerText()).replaceAll(',', '')).toMatch(/4000.*4150/s)
+    await hub.getByRole('button', { name: 'Export CSV' }).click()
+    await exported('database-trends.csv', 'Instance area')
+    await exported('step-resources.csv', 'synthesis')
+
+    await nav.getByRole('button', { name: 'Signoff', exact: true }).click()
+    const audit = page.locator('.audit')
+    await audit
+      .getByRole('row')
+      .filter({ hasText: 'Design rule closure' })
+      .getByRole('button', { name: 'Evidence' })
+      .click()
+    await audit
       .locator('pre')
       .filter({ hasText: 'quality.drc.count' })
       .first()
@@ -283,49 +239,24 @@ it('explores the completed large-data workspace through Engineering Analysis', a
       ['Supply coverage', 'warning'],
       ['Design rule closure', 'failed'],
     ]) {
-      const article = hub.locator('article').filter({ hasText: title })
-      expect((await article.innerText()).toLowerCase()).toContain(state)
+      const row = audit.getByRole('row').filter({ hasText: title })
+      expect(await row.locator('.status').getAttribute('data-severity')).toBe(state)
     }
-    await hub.getByRole('button', { name: 'Export CSV' }).click()
+    await audit.getByRole('button', { name: 'Export CSV' }).click()
     await exported('checklist.csv', '15000 design rule violations remain')
-    await tab('Step & DB Trends').click()
-    const trend = hub
-      .locator('.dbtrend-matrix tbody tr')
-      .filter({ hasText: 'Instance area' })
-    await trend.waitFor()
+    expect(await page.locator('.delivery > section').count()).toBe(2)
+    await audit.getByRole('button', { name: 'Evidence', expanded: true }).click()
+    const delivery = page.locator('.delivery > section')
     expect(
-      await trend
-        .locator('.dbtrend-value')
-        .allTextContents()
-        .then((values) => values.map((v) => v.replaceAll(',', ''))),
-    ).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('4000'),
-        expect.stringContaining('4150'),
-      ]),
-    )
-    await hub.getByRole('button', { name: 'Export CSV' }).click()
-    await exported('database-trends.csv', 'Instance area')
-    await exported('step-resources.csv', 'synthesis')
-    await tab('QoR Overview').click()
-    await page
-      .getByText(
-        'Check that the required layout and analysis data are available in this workspace.',
-        { exact: true },
-      )
-      .waitFor({ state: 'hidden' })
-    await hotspot.getByRole('button', { name: 'Locate' }).click()
-    // This fixture has a spatial congestion grid and no native placement snapshot.
-    const actionError = page
-      .getByRole('alert')
-      .filter({ hasText: 'Flow action failed' })
-      .last()
-    await actionError.waitFor()
-    const feedback = await actionError.locator('.p-toast-detail').innerText()
-    console.info('Congestion cross-probe', feedback)
-    expect(feedback).toMatch(
-      /Workspace step placement layout resources are missing|No saved layout data is available for placement: geometry manifest is missing/i,
-    )
+      await delivery.evaluateAll(
+        (cards) =>
+          cards[0].getBoundingClientRect().top === cards[1].getBoundingClientRect().top,
+      ),
+    ).toBe(true)
+    await page.screenshot({ path: join(outDir, 'signoff.png') })
+    await page.locator('.gate-strip').getByRole('button', { name: /DRC/ }).click()
+    await cell.waitFor()
+    expect(await tab('Verification').getAttribute('aria-current')).toBe('page')
     expect(errors).toEqual([])
   } finally {
     await launched.close()
