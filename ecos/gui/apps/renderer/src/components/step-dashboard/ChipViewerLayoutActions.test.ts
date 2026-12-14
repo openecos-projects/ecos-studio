@@ -6,7 +6,6 @@ import ChipViewerLayoutActions from './ChipViewerLayoutActions.vue'
 
 const api = vi.hoisted(() => ({
   isOpen: vi.fn().mockResolvedValue({ open: false }),
-  compareLayout: vi.fn(),
   onStateChanged: vi.fn(),
   onSelectionChanged: vi.fn(),
 }))
@@ -18,44 +17,16 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-it('compares against another completed layout and displays the native selection', async () => {
+it('displays the selected shape or name until the viewer closes', async () => {
   const wrapper = mount(ChipViewerLayoutActions, {
-    props: {
-      workspacePath: '/work/demo',
-      step: 'Route',
-      options: [
-        { step: 'route', label: 'Routing' },
-        { step: 'Floorplan', label: 'Floorplan' },
-        { step: 'place', label: 'Placement' },
-      ],
-    },
-    global: {
-      stubs: {
-        Dialog: {
-          props: ['visible'],
-          template: '<div v-if="visible"><slot /><slot name="footer" /></div>',
-        },
-        Button: { props: ['label'], template: '<button>{{ label }}</button>' },
-      },
-    },
+    props: { workspacePath: '/work/demo', step: 'Route' },
   })
-  await wrapper.get('button[aria-label="Compare Layout"]').trigger('click')
-  expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
-    'Floorplan',
-    'Placement',
-  ])
-  await wrapper.get('select').setValue('place')
-  await wrapper
-    .findAll('button')
-    .find((button) => button.text() === 'Compare Layout')!
-    .trigger('click')
-  expect(api.compareLayout).toHaveBeenCalledExactlyOnceWith({
-    workspacePath: '/work/demo',
-    step: 'Route',
-    baselineStep: 'place',
-  })
+  await flushPromises()
   const state = { workspacePath: '/work/demo', step: 'Route', open: true, mode: 'view' }
   api.onStateChanged.mock.calls[0][0](state)
+  api.onSelectionChanged.mock.calls[0][0]({ ...state, shapeId: 3 })
+  await flushPromises()
+  expect(wrapper.get('[role="status"]').text()).toBe('Selected shape 3')
   api.onSelectionChanged.mock.calls[0][0]({ ...state, shapeId: 3, netName: 'clk' })
   await flushPromises()
   expect(wrapper.get('[role="status"]').text()).toBe('Selected clk')

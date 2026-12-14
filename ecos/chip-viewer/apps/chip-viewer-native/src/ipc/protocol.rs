@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::UiTheme;
 
-const CAPABILITIES: [&str; 13] = [
+const CAPABILITIES: [&str; 12] = [
     "edit_ipc",
     "switch_step",
     "set_overlay",
@@ -14,7 +14,6 @@ const CAPABILITIES: [&str; 13] = [
     "clear_snapshot_updating",
     "reload_snapshot",
     "raise_window",
-    "compare_manifest",
     "selection_events",
     "state_events",
     "resume_flow",
@@ -57,7 +56,6 @@ pub(crate) struct State {
     pub dirty: bool,
     pub busy: bool,
     pub snapshot_updating: bool,
-    pub compare_active: bool,
     pub snapshot_epoch: u64,
 }
 
@@ -191,9 +189,6 @@ pub(crate) enum StudioCommand {
     },
     ClearSnapshotUpdating,
     ReloadSnapshot(SnapshotPaths),
-    SetCompareManifest {
-        manifest: Option<PathBuf>,
-    },
     RaiseWindow,
 }
 
@@ -229,13 +224,12 @@ mod tests {
                 dirty: true,
                 busy: false,
                 snapshot_updating: true,
-                compare_active: false,
                 snapshot_epoch: 1,
             }))
             .unwrap(),
             json!({
                 "type":"state_changed", "mode":"edit", "theme":"light", "dirty":true,
-                "busy":false, "snapshot_updating":true, "compare_active":false, "snapshot_epoch":1
+                "busy":false, "snapshot_updating":true, "snapshot_epoch":1
             })
         );
         assert_eq!(
@@ -312,10 +306,6 @@ mod tests {
                     sta_feature_dir: Some("sta".into()),
                     ..Default::default()
                 }),
-            ),
-            (
-                json!({"type":"set_compare_manifest","manifest":null}),
-                StudioCommand::SetCompareManifest { manifest: None },
             ),
             (
                 json!({"type":"switch_step","step":"route","manifest_path":"manifest"}),

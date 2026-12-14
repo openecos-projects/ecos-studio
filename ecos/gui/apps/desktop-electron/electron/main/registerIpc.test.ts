@@ -412,9 +412,6 @@ function registerHandlers(
       setTheme: vi.fn(),
       notifySnapshotUpdating: vi.fn(),
       reloadSnapshot: vi.fn(),
-      compareLayout: vi.fn(),
-      projectLayoutManifest: vi.fn(),
-      compareProjectLayouts: vi.fn(),
       onStateChanged: undefined as ((event: ChipViewerStateEvent) => void) | undefined,
       onSelectionChanged: undefined as
         | ((event: ChipViewerSelectionEvent) => void)
@@ -685,63 +682,6 @@ describe('registerIpc', () => {
     await expect(update({ sender }, root, patch)).resolves.toMatchObject(patch)
     await expect(read({ sender }, root)).resolves.toMatchObject(patch)
     expect((await lstat(join(root, '.ecos', 'studio_meta.json'))).isFile()).toBe(true)
-  })
-
-  it('requires both layout workspaces to be registered in the selected project', async () => {
-    const { handlers, services } = registerHandlers()
-    const fs =
-      await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
-    const root = await fs.mkdtemp(join(tmpdir(), 'ecos-layout-pair-'))
-    onTestFinished(() => fs.rm(root, { recursive: true, force: true }))
-    for (const id of ['a', 'b']) {
-      await fs.mkdir(join(root, id))
-      await writeFile(join(root, id, 'geometry.manifest'), 'layout')
-    }
-    const api = services.chipViewerService
-    services.workspaceService.authorizeProjectManagementReadRoot.mockResolvedValue(root)
-    services.workspaceService.requestProjectPathAccess.mockImplementation(
-      async (path: string) => path,
-    )
-    services.projectManagementReadService.readManifest.mockResolvedValue({
-      workspaces: [
-        { workspace_id: 'a', workspace_path: 'a' },
-        { workspace_id: 'b', workspace_path: 'b' },
-      ],
-    })
-    api.projectLayoutManifest.mockImplementation(async (path: string) =>
-      join(path, 'geometry.manifest'),
-    )
-    const pair = {
-      workspacePath: join(root, 'b'),
-      step: 'Route',
-      projectComparison: {
-        projectRoot: root,
-        workspaceId: 'b',
-        baselineWorkspaceId: 'a',
-      },
-    }
-    const available = handlers.get(
-      desktopApiIpcChannels.chipViewerCanCompareProjectLayouts,
-    )!
-    const compare = handlers.get(desktopApiIpcChannels.chipViewerCompareLayout)!
-    const event = { sender: { id: 7 } }
-    await expect(available(event, pair)).resolves.toBe(true)
-    await compare(event, pair)
-    expect(api.compareProjectLayouts).toHaveBeenCalledExactlyOnceWith(
-      join(root, 'b'),
-      'Route',
-      join(root, 'a', 'geometry.manifest'),
-    )
-    await expect(
-      available(event, {
-        ...pair,
-        projectComparison: { ...pair.projectComparison, baselineWorkspaceId: 'unknown' },
-      }),
-    ).resolves.toBe(false)
-    await expect(
-      compare(event, { ...pair, workspacePath: join(root, 'a') }),
-    ).resolves.toMatchObject({ ok: false })
-    expect(api.compareProjectLayouts).toHaveBeenCalledTimes(1)
   })
 
   it('validates diagnostic IPC and gates repair during shutdown', async () => {
@@ -3876,30 +3816,12 @@ describe('registerIpc', () => {
     expect(api.notifySnapshotUpdating).toHaveBeenCalledExactlyOnceWith(updating)
     await invoke(desktopApiIpcChannels.chipViewerReloadSnapshot, { workspacePath })
     expect(api.reloadSnapshot).toHaveBeenCalledExactlyOnceWith({ workspacePath })
-    const compare = { workspacePath, step: 'Route', baselineStep: 'Place' }
-    await invoke(desktopApiIpcChannels.chipViewerCompareLayout, compare)
-    expect(api.compareLayout).toHaveBeenCalledWith(expect.objectContaining(compare))
-    for (const invalid of [
-      { workspacePath, step: 'Route', baselineManifest: '/work/other/geometry.manifest' },
-      { ...compare, baselineManifest: join(workspacePath, 'geometry.manifest') },
-      { ...compare, baselineStep: 'Route' },
-    ]) {
-      await expect(
-        invoke(desktopApiIpcChannels.chipViewerCompareLayout, invalid),
-      ).resolves.toMatchObject({ ok: false })
-    }
-    expect(api.compareLayout).toHaveBeenCalledTimes(1)
-
     const open = {
       projectPath: workspacePath,
       step: 'Route',
       theme: 'light',
-      compareStep: 'Place',
       mode: 'edit',
     }
-    await expect(
-      invoke(desktopApiIpcChannels.chipViewerOpen, { ...open, mode: 'replay' }),
-    ).resolves.toMatchObject({ ok: false })
     await expect(
       invoke(desktopApiIpcChannels.chipViewerOpen, { ...open, editDomain: 'unknown' }),
     ).resolves.toMatchObject({ ok: false })
@@ -3949,7 +3871,6 @@ describe('registerIpc', () => {
       saving: false,
       busy: false,
       editOpen: false,
-      compareActive: false,
       snapshotUpdating: false,
       snapshotEpoch: 1,
     }

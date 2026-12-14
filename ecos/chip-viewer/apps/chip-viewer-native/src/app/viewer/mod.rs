@@ -11,7 +11,6 @@ pub(super) use step_switcher::StepCatalog;
 mod command_bar;
 pub(super) mod edit_transport;
 mod gpu_highlights;
-pub(super) mod layout_diff;
 pub(super) mod macro_browser;
 mod macro_edits;
 mod macro_guides;
@@ -174,7 +173,6 @@ impl LoadedViewer {
             special_paths,
             clock_drivers: db_clock_drivers(&db),
             snapshot_epoch: 1,
-            layout_diff: Default::default(),
             explicit_timing_feature: None,
             color_theme,
             start_time: Instant::now(),
@@ -715,15 +713,6 @@ impl LoadedViewer {
     }
 
     fn query_panel(&mut self, ui: &mut egui::Ui) {
-        if self.layout_diff.active() || self.layout_diff.is_loading() {
-            self.diff_section(ui);
-            ui.separator();
-        } else {
-            egui::TopBottomPanel::bottom("query_layout_diff")
-                .frame(egui::Frame::NONE)
-                .default_height(24.0)
-                .show_inside(ui, |ui| self.diff_section(ui));
-        }
         ui.horizontal(|ui| {
             self.query_mode_picker(ui);
             if self.query_send_button(ui).clicked() {
@@ -1092,11 +1081,7 @@ impl LoadedViewer {
         let canvas = layout_canvas_rect(frame);
         let ruler_painter = frame_painter.clone();
         let painter = frame_painter.with_clip_rect(canvas);
-        let Some(world) = self
-            .stats
-            .bbox
-            .or_else(|| self.layout_diff.baseline_bounds())
-        else {
+        let Some(world) = self.stats.bbox else {
             painter.text(
                 canvas.center(),
                 egui::Align2::CENTER_CENTER,
@@ -1338,9 +1323,7 @@ impl LoadedViewer {
             self.should_use_view_tiles(viewport, world, canvas, pixels_per_point, camera_activity);
         // This also participates in SceneKey compatibility, so it must not
         // change when the camera switches between overview and exact paths.
-        let dim_layout = self.dims_layout_geometry();
-        let cache_cpu_overlays = !dim_layout
-            && !self.is_gpu_active()
+        let cache_cpu_overlays = !self.is_gpu_active()
             && self.net_selection.flyline_overrides().is_empty()
             && self.active_world_heatmap().is_none();
         let hover_world_point = ui
@@ -1799,7 +1782,6 @@ impl LoadedViewer {
         if !self.is_gpu_active() && self.highlight_dim_factor() < 1.0 {
             painter.rect_filled(canvas, 0.0, egui::Color32::from_black_alpha(199));
         }
-        self.paint_diff_dimming(&painter, canvas);
         // The heatmap is an overlay: paint it after the geometry (and after
         // the view-tile overview branch) so rows / obstructions / instances
         // stacked over the whole die do not hide the density map. Skipping it
@@ -1842,8 +1824,7 @@ impl LoadedViewer {
             drawn += overlay_count;
         } else {
             let pan_preview = self.active_heatmap.as_ref().and_then(|heatmap| {
-                if dim_layout
-                    || composition.is_some()
+                if composition.is_some()
                     || self.analysis_tab != AnalysisTab::Map
                     || !self.glow_rendering
                     || !(is_pan_interacting || (cpu_scene_pending && cpu_scene_visible))
@@ -1907,7 +1888,6 @@ impl LoadedViewer {
         };
         let label_resolve_duration =
             label_resolve_started.map_or(Duration::ZERO, |start| start.elapsed());
-        self.paint_layout_diff(ui, &painter, canvas, world, viewport);
 
         let mut label_paint_duration = Duration::ZERO;
         if !is_interacting {
@@ -4525,7 +4505,6 @@ impl LoadedViewer {
         self.navigation.switch_design(&db);
         self.db = db;
         self.snapshot_epoch += 1;
-        self.invalidate_diff_snapshot();
         self.net_selection.clear();
         let graph_open =
             !self.switching_analysis && self.clock_tree.as_ref().is_some_and(|tree| tree.is_open());

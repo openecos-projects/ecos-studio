@@ -1,10 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 import { getWorkspaceResourceIndexApi } from '@/api/workspaceResources'
-import {
-  useHomeSnapshots,
-  type HomeLayoutThumbnail,
-} from '@/composables/useHomeSnapshots'
-import { chipViewerActions } from '@/composables/useChipViewerBridge'
+import { useHomeSnapshots } from '@/composables/useHomeSnapshots'
 import { beginChipViewerOpening } from '@/composables/chipViewerOpeningStatus'
 import { readProjectTextFile } from '@/utils/projectFiles'
 import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layoutThumbnail'
@@ -56,18 +52,6 @@ export function useWorkbenchLayout(
     if (!thumbnail) return
     await openLayoutStep(thumbnail.step)
   }
-  async function compare(thumbnail: HomeLayoutThumbnail, baselineStep: string) {
-    if (!path.value || !baselineStep || baselineStep === thumbnail.step) return
-    try {
-      await chipViewerActions.compareLayout({
-        workspacePath: path.value,
-        step: thumbnail.step,
-        baselineStep,
-      })
-    } catch (error) {
-      report(error)
-    }
-  }
   async function detectPreFloorplanMacroCount(): Promise<number | null> {
     const workspacePath = path.value
     if (!workspacePath) return null
@@ -95,7 +79,6 @@ export function useWorkbenchLayout(
     opening,
     openLayout,
     openLayoutStep,
-    compare,
     detectPreFloorplanMacroCount,
   }
 }

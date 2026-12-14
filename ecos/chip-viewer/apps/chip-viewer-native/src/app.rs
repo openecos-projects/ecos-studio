@@ -215,7 +215,6 @@ impl ChipViewerApp {
                 render_mode,
             }),
             ipc: None,
-            compare_manifest: None,
             theme_initialized: false,
             ui_theme: UiTheme::default(),
             panels: viewer::SidePanels::default(),

@@ -32,17 +32,6 @@ export interface ChipViewerFocusTargetRequest extends ChipViewerWorkspaceRequest
 
 export type ChipViewerReloadSnapshotRequest = ChipViewerWorkspaceRequest
 
-export interface ChipViewerCompareLayoutRequest extends ChipViewerWorkspaceRequest {
-  step: string
-  baselineStep?: string
-  baselineManifest?: string
-  projectComparison?: {
-    projectRoot: string
-    baselineWorkspaceId: string
-    workspaceId: string
-  }
-}
-
 export interface ChipViewerNotifyUpdatingRequest extends ChipViewerWorkspaceRequest {
   message?: string
 }
@@ -61,7 +50,6 @@ export interface ChipViewerWireState {
   dirty: boolean
   busy: boolean
   snapshot_updating: boolean
-  compare_active: boolean
   snapshot_epoch: number
 }
 
@@ -90,7 +78,6 @@ export interface ChipViewerStateEvent {
   saving: boolean
   editOpen: boolean
   snapshotUpdating: boolean
-  compareActive: boolean
   snapshotEpoch: number
 }
 
@@ -172,7 +159,6 @@ export type ChipViewerCommand =
   | { type: 'notify_snapshot_updating'; step?: string | null; message?: string | null }
   | { type: 'clear_snapshot_updating' }
   | ({ type: 'reload_snapshot' } & ChipViewerSnapshotPaths)
-  | { type: 'set_compare_manifest'; manifest?: string | null }
   | { type: 'enable_edit_ipc' }
   | { type: 'edit_result' | 'edit_control_result'; result: Record<string, unknown> }
   | { type: 'raise_window' }

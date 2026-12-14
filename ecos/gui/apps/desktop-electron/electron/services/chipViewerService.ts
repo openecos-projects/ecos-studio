@@ -22,7 +22,6 @@ import {
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
-  type ChipViewerCompareLayoutRequest,
   type ChipViewerFocusTargetRequest,
   type ChipViewerNotifyUpdatingRequest,
   type ChipViewerOpenRequest,
@@ -666,7 +665,6 @@ export class ChipViewerService {
         if (typeof session?.workspaceRevision === 'number')
           context.workspaceRevision = session.workspaceRevision
       },
-      sameManifest: (first, second) => this.snapshotResolver.sameManifest(first, second),
       resolveSnapshot: async (path, step, fixedScope) => {
         const inputs = await this.snapshotResolver.resolveSaved(
           path,
@@ -683,17 +681,8 @@ export class ChipViewerService {
           },
         }
       },
-      resolveBaseline: (path, step, manifest) =>
-        this.snapshotResolver.resolveBaseline(path, step, manifest),
-      launch: (request, mode, baseline, fixedScope) =>
-        this.openOnce(
-          request.step,
-          request.projectPath,
-          mode,
-          request,
-          baseline,
-          fixedScope,
-        ),
+      launch: (request, mode) =>
+        this.openOnce(request.step, request.projectPath, mode, request),
     })
   }
 
@@ -718,11 +707,7 @@ export class ChipViewerService {
           new Error(`Chip Viewer is already opening this step in ${opening.mode} mode.`),
         )
       }
-      if (
-        opening.request.theme !== request.theme ||
-        opening.request.compareStep !== request.compareStep ||
-        opening.request.compareManifest !== request.compareManifest
-      ) {
+      if (opening.request.theme !== request.theme) {
         return opening.promise.then(() => this.open(request))
       }
       return opening.promise
@@ -747,8 +732,6 @@ export class ChipViewerService {
     projectPath: string,
     mode: ChipViewerMode,
     request: ChipViewerOpenRequest,
-    compareManifest?: string,
-    fixedScope = false,
   ): Promise<ChipViewerOpenResult> {
     if (mode === 'replay') {
       const manifestPath = await buildReplayCatalog(projectPath)
@@ -813,17 +796,7 @@ export class ChipViewerService {
       projectPath,
       step,
       'view',
-      fixedScope,
     )
-    if (
-      compareManifest &&
-      (await this.snapshotResolver.sameManifest(
-        compareManifest,
-        snapshotInputs.manifestPath,
-      ))
-    ) {
-      throw new Error('Choose a different layout as the comparison baseline.')
-    }
     const { viewerPath, env, repoRoot } = await this.prepareViewer()
 
     let handleEdit: ViewerEditHandler | undefined
@@ -952,7 +925,6 @@ export class ChipViewerService {
         mode,
         result,
         snapshotPaths(snapshotInputs),
-        compareManifest,
         layoutEdit?.dirty,
         handleEdit,
       )
@@ -1002,27 +974,6 @@ export class ChipViewerService {
   reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void> {
     return this.nativeViewers.run(request.workspacePath, () =>
       this.nativeViewers.reloadSnapshot(request),
-    )
-  }
-
-  async projectLayoutManifest(workspacePath: string, step: string): Promise<string> {
-    return (await this.snapshotResolver.resolveSaved(workspacePath, step, 'view', true))
-      .manifestPath
-  }
-
-  compareProjectLayouts(
-    workspacePath: string,
-    step: string,
-    baselineManifest: string,
-  ): Promise<void> {
-    return this.nativeViewers.run(workspacePath, () =>
-      this.nativeViewers.compareSavedLayout(workspacePath, step, baselineManifest, true),
-    )
-  }
-
-  compareLayout(request: ChipViewerCompareLayoutRequest): Promise<void> {
-    return this.nativeViewers.run(request.workspacePath, () =>
-      this.nativeViewers.compareLayout(request),
     )
   }
 

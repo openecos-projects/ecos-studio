@@ -170,11 +170,6 @@ const messages = {
   paramDiff: ['Parameter differences', '参数差异'],
   parameter: ['Parameter', '参数'],
   forkMerged: ['Fork Merged Workspace', '创建合并参数的分支'],
-  layoutCompare: ['Compare Layout in Chip Viewer', '在 Chip Viewer 中比较版图'],
-  layoutUnavailable: [
-    'Comparable layout manifests are unavailable.',
-    '缺少可比较的版图清单。',
-  ],
   sweep: ['Parameter Sweep', '参数扫描'],
   abSweep: ['A/B Sweep', 'A/B 参数扫描'],
   control: ['A · Current', 'A · 当前值'],

@@ -2972,17 +2972,8 @@ export function registerIpc(
     return replaySettings(await services.workspaceService.getProjectRoot())
   })
 
-  registerChipViewerCommands(
-    handle,
-    services.chipViewerService,
-    () => services.workspaceService.getProjectRoot(),
-    async (path) => {
-      const root =
-        await services.workspaceService.authorizeProjectManagementReadRoot(path)
-      const manifest = await services.projectManagementReadService?.readManifest(root)
-      return manifest ? { root, manifest } : null
-    },
-    (path) => services.workspaceService.requestProjectPathAccess(path),
+  registerChipViewerCommands(handle, services.chipViewerService, () =>
+    services.workspaceService.getProjectRoot(),
   )
   const sendViewerEvent = (
     channel: string,

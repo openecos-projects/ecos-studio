@@ -247,7 +247,6 @@ function createDesktopBridge(getVersions: DesktopApi['app']['getVersions']) {
       setTheme: async () => undefined,
       notifySnapshotUpdating: async () => undefined,
       reloadSnapshot: async () => undefined,
-      compareLayout: async () => undefined,
       onStateChanged: () => () => undefined,
       onSelectionChanged: () => () => undefined,
       replaySettings: async () => ({ enabled: false }),

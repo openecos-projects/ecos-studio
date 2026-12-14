@@ -114,7 +114,6 @@ const viewerState: ChipViewerStateEvent = {
   saving: false,
   busy: false,
   snapshotUpdating: false,
-  compareActive: false,
   snapshotEpoch: 1,
 }
 

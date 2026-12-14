@@ -216,12 +216,6 @@
   background: var(--accent-soft);
 }
 
-.hub-comparison-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
-  gap: 1rem;
-}
-
 .hub-qor-overview {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(280px, 1fr);
@@ -251,10 +245,6 @@
   .hub-qor-overview {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-.hub-radar {
-  height: 16rem;
 }
 
 .hub-lineage-list {
@@ -347,23 +337,6 @@
   display: inline-flex;
   vertical-align: middle;
   margin-inline-start: 0.5rem;
-}
-
-.hub-comparison-analysis {
-  border-top: 1px solid var(--border-subtle);
-  padding-block-start: 0.65rem;
-}
-
-.hub-comparison-analysis > summary {
-  color: var(--text-primary);
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.hub-comparison-analysis > .hub-stack {
-  display: grid;
-  gap: 0.875rem;
-  margin-block-start: 0.75rem;
 }
 
 .hub-pareto-chart {

@@ -189,25 +189,6 @@ export class ChipViewerSnapshotResolver {
     return firstPath === secondPath
   }
 
-  async resolveBaseline(
-    projectPath: string,
-    step?: string,
-    manifest?: string,
-  ): Promise<string> {
-    if (step && !manifest)
-      return (await this.resolveSaved(projectPath, step, 'view')).manifestPath
-    if (!manifest || step) throw new Error('Choose one layout comparison baseline.')
-    await assertContainedPath(
-      projectPath,
-      manifest,
-      this.options.realPath,
-      'Comparison manifest',
-    )
-    const problem = await this.findInvalidSnapshotManifest(manifest)
-    if (problem) throw new Error(`Comparison manifest is unavailable: ${problem}`)
-    return manifest
-  }
-
   private async resolveSnapshotInputs(
     projectPath: string,
     step: string,

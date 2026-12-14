@@ -1,7 +1,6 @@
 import { basename } from 'node:path'
 import { eccFlowStepKey } from '@ecos-studio/shared'
 import type {
-  ChipViewerCompareLayoutRequest,
   ChipViewerFocusTargetRequest,
   ChipViewerIpcMode,
   ChipViewerNotifyUpdatingRequest,
@@ -37,22 +36,14 @@ interface SessionOptions extends Omit<
     step: string,
     editCommandDirectory?: string,
   ): Promise<void>
-  sameManifest(first: string, second: string): Promise<boolean>
   resolveSnapshot(
     workspacePath: string,
     step: string,
     fixedScope?: boolean,
   ): Promise<Snapshot>
-  resolveBaseline(
-    workspacePath: string,
-    step?: string,
-    manifest?: string,
-  ): Promise<string>
   launch(
     request: ChipViewerOpenRequest,
     mode: ChipViewerIpcMode,
-    baseline?: string,
-    fixedScope?: boolean,
   ): Promise<ChipViewerOpenResult>
 }
 
@@ -95,23 +86,17 @@ export class ChipViewerSessions {
     request: ChipViewerOpenRequest,
     mode: ChipViewerIpcMode,
   ): Promise<ChipViewerOpenResult> {
-    const { projectPath, step, compareManifest, compareStep } = request
+    const { projectPath, step } = request
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
-    if (compareManifest !== undefined || compareStep !== undefined)
-      this.assertCanChangeLayout(projectPath)
-    const baseline =
-      compareManifest !== undefined || compareStep !== undefined
-        ? await this.options.resolveBaseline(projectPath, compareStep, compareManifest)
-        : undefined
     const session = this.processes.find(
       projectPath,
       mode,
       mode === 'edit' ? step : undefined,
     )
-    if (!session) return this.options.launch(request, mode, baseline)
+    if (!session) return this.options.launch(request, mode)
 
     await this.processes.waitForConnection(session)
-    if (mode === 'view' || baseline) await this.switchSnapshot(session, step, baseline)
+    if (mode === 'view') await this.switchSnapshot(session, step)
     await this.raise(session, request.theme)
     return { ...session.result, spawned: false }
   }
@@ -212,48 +197,6 @@ export class ChipViewerSessions {
 
   private modeForStep(step: string): ChipViewerIpcMode {
     return resolveChipViewerEditDomain(step, 'view') === 'none' ? 'view' : 'edit'
-  }
-
-  async compareLayout(request: ChipViewerCompareLayoutRequest): Promise<void> {
-    const { workspacePath, step, baselineStep, baselineManifest } = request
-    this.assertCanChangeLayout(workspacePath)
-    const baseline = await this.options.resolveBaseline(
-      workspacePath,
-      baselineStep,
-      baselineManifest,
-    )
-    await this.compareSavedLayout(workspacePath, step, baseline)
-  }
-
-  async compareSavedLayout(
-    workspacePath: string,
-    step: string,
-    baseline: string,
-    fixedScope = false,
-  ): Promise<void> {
-    this.assertCanChangeLayout(workspacePath)
-    const mode = fixedScope ? 'view' : this.modeForStep(step)
-    const session = this.processes.find(
-      workspacePath,
-      mode,
-      mode === 'edit' ? step : undefined,
-    )
-    if (!session) {
-      await this.options.launch(
-        {
-          projectPath: workspacePath,
-          step,
-          editDomain: fixedScope ? 'none' : resolveChipViewerEditDomain(step, mode),
-        },
-        mode,
-        baseline,
-        fixedScope,
-      )
-      return
-    }
-    await this.processes.waitForConnection(session)
-    await this.switchSnapshot(session, step, baseline, fixedScope)
-    await this.raise(session)
   }
 
   isRunning(workspacePath: string): boolean {
@@ -483,42 +426,12 @@ export class ChipViewerSessions {
     }
   }
 
-  private async switchSnapshot(
-    session: ViewerSession,
-    step: string,
-    baseline?: string,
-    fixedScope = false,
-  ): Promise<void> {
-    if (step !== session.state.step || baseline)
-      this.assertCanChangeLayout(session.workspacePath)
-    const snapshot =
-      step !== session.state.step || session.needsSnapshotResolution
-        ? await this.options.resolveSnapshot(session.workspacePath, step, fixedScope)
-        : undefined
-    const target =
-      snapshot?.result.geometryManifestPath ?? session.result.geometryManifestPath
-    if (baseline && (await this.options.sameManifest(baseline, target)))
-      throw new Error('Choose a different layout as the comparison baseline.')
-    if (
-      snapshot &&
-      session.compareManifest &&
-      (await this.options.sameManifest(session.compareManifest, target))
-    )
-      await this.setCompare(session, null)
-    if (snapshot) await this.reload(session, step, snapshot)
-    if (baseline && baseline !== session.compareManifest)
-      await this.setCompare(session, baseline)
-  }
-
-  private async setCompare(
-    session: ViewerSession,
-    manifest: string | null,
-  ): Promise<void> {
-    await session.server.sendCommand(
-      { type: 'set_compare_manifest', manifest },
-      SNAPSHOT_TIMEOUT_MS,
-    )
-    session.compareManifest = manifest ?? undefined
+  private async switchSnapshot(session: ViewerSession, step: string): Promise<void> {
+    const changedStep = step !== session.state.step
+    if (!changedStep && !session.needsSnapshotResolution) return
+    if (changedStep) this.assertCanChangeLayout(session.workspacePath)
+    const snapshot = await this.options.resolveSnapshot(session.workspacePath, step)
+    await this.reload(session, step, snapshot)
   }
 
   private async raise(session: ViewerSession, theme?: ChipViewerTheme): Promise<void> {

@@ -9,7 +9,6 @@ import {
   type MaybeRefOrGetter,
 } from 'vue'
 import type {
-  ChipViewerCompareLayoutRequest,
   ChipViewerFocusTargetRequest,
   ChipViewerNotifyUpdatingRequest,
   ChipViewerReloadSnapshotRequest,
@@ -33,8 +32,6 @@ export const chipViewerActions = {
     viewerApi()?.notifySnapshotUpdating(request),
   reloadSnapshot: (request: ChipViewerReloadSnapshotRequest) =>
     viewerApi()?.reloadSnapshot(request),
-  compareLayout: (request: ChipViewerCompareLayoutRequest) =>
-    viewerApi()?.compareLayout(request),
 }
 
 function sessionKey(event: ChipViewerStateEvent | ChipViewerSelectionEvent): string {

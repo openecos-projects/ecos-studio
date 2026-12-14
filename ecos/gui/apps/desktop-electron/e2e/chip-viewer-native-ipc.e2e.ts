@@ -90,7 +90,7 @@ for (const mode of ['view', 'edit'] as const) {
         mode: 'edit',
         pid: child!.pid,
         protocol_version: 1,
-        capabilities: expect.arrayContaining(['resume_flow', 'compare_manifest']),
+        capabilities: expect.arrayContaining(['resume_flow']),
       })
       expect(await server!.ready).toBe(true)
       if (mode === 'view') {
@@ -109,11 +109,6 @@ for (const mode of ['view', 'edit'] as const) {
           kind: 'density',
           enabled: false,
         })
-        await server!.sendCommand({
-          type: 'set_compare_manifest',
-          manifest: join(workspaceDir, 'defview/output/geometry/geometry.manifest'),
-        })
-        await expect.poll(() => state?.compare_active).toBe(true)
         await closeNativeWindow(child!.pid!)
       } else {
         expect(opened.macroStaging).toMatchObject({ enabled: true })

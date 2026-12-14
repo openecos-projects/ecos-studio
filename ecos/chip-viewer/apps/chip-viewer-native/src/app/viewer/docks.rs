@@ -312,7 +312,6 @@ impl LoadedViewer {
             }
             self.solo_badge(ui, false);
             self.object_solo_badge(ui, false);
-            self.diff_badge(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.minimap_button(ui);
                 if ui.small_button("Diagnostics").clicked() {

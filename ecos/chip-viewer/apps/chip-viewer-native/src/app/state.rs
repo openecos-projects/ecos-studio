@@ -84,7 +84,6 @@ impl GpuTileData {
 pub struct ChipViewerApp {
     state: ViewerState,
     ipc: Option<Box<viewer::ipc_bridge::IpcBridge>>,
-    compare_manifest: Option<PathBuf>,
     theme_initialized: bool,
     ui_theme: UiTheme,
     panels: viewer::SidePanels,
@@ -171,7 +170,6 @@ struct LoadedViewer {
     special_paths: Arc<SpecialInstancePaths>,
     clock_drivers: Arc<std::collections::HashSet<String>>,
     snapshot_epoch: u64,
-    layout_diff: viewer::layout_diff::LayoutDiff,
     explicit_timing_feature: Option<(PathBuf, timing::TimingSource)>,
     color_theme: chip_display::ColorTheme,
     start_time: Instant,

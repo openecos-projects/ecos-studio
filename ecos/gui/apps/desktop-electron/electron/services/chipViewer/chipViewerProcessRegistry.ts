@@ -28,7 +28,6 @@ export interface ViewerSession {
   result: ChipViewerOpenResult
   launchResult: ChipViewerOpenResult
   launchStep: string
-  compareManifest?: string
   needsSnapshotResolution?: boolean
   selection?: ChipViewerSelectionEvent
   switchingStep?: { step: string; previousEpoch: number }
@@ -55,7 +54,6 @@ function closedState(state: ChipViewerStateEvent): ChipViewerStateEvent {
     dirty: false,
     busy: false,
     snapshotUpdating: false,
-    compareActive: false,
   }
 }
 
@@ -75,7 +73,6 @@ export class ChipViewerProcessRegistry {
     mode: ChipViewerIpcMode,
     result: ChipViewerOpenResult,
     paths: ChipViewerSnapshotPaths,
-    compareManifest?: string,
     dirty = false,
     handleEdit?: ViewerEditHandler,
   ) {
@@ -93,7 +90,6 @@ export class ChipViewerProcessRegistry {
       editOpen: mode === 'edit',
       saving: false,
       snapshotUpdating: false,
-      compareActive: false,
       snapshotEpoch: 0,
     }
     const createServer =
@@ -182,7 +178,6 @@ export class ChipViewerProcessRegistry {
           dirty: event.dirty,
           busy: event.busy,
           snapshotUpdating: event.snapshot_updating,
-          compareActive: event.compare_active,
           snapshotEpoch: event.snapshot_epoch,
         })
         for (const listener of session.stateListeners) listener()
@@ -225,7 +220,6 @@ export class ChipViewerProcessRegistry {
       state,
       workspacePath,
       result,
-      compareManifest,
       launchResult: result,
       launchStep: request.step,
       desiredTheme: state.theme,
@@ -248,13 +242,7 @@ export class ChipViewerProcessRegistry {
       if (this.disposed) throw new Error('Chip Viewer is shutting down.')
       this.options.onRegistered?.(session)
       return {
-        args: [
-          '--ipc-port',
-          String(port),
-          '--theme',
-          session.desiredTheme,
-          ...(compareManifest ? ['--compare-manifest', compareManifest] : []),
-        ],
+        args: ['--ipc-port', String(port), '--theme', session.desiredTheme],
         ready: server.ready,
         token: server.token,
         release,
@@ -360,7 +348,6 @@ export class ChipViewerProcessRegistry {
       saving: false,
       editOpen: false,
       snapshotUpdating: false,
-      compareActive: false,
       snapshotEpoch: 0,
     })
   }

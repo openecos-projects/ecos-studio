@@ -143,7 +143,6 @@ fn terminal_ack_precedes_and_does_not_drop_latest_telemetry() {
             dirty: false,
             busy: false,
             snapshot_updating: false,
-            compare_active: false,
             snapshot_epoch: epoch,
         })
     };

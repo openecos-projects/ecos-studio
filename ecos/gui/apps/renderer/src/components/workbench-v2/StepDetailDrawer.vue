@@ -22,7 +22,6 @@ import {
   parseChecklistEvidence,
 } from '@/components/workspace-dashboard/checklistEvidenceFormat'
 import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDashboardData'
-import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { isUsableLayoutThumbnail } from '@/components/workspace-dashboard/layoutThumbnail'
 import {
   buildStepReportsTree,
@@ -60,7 +59,6 @@ const props = defineProps<{
   resetBusy?: boolean
   forkable: boolean
   log: FlowLogViewProps
-  compareSteps?: HomeLayoutThumbnail[]
   diagnosis?: FailureDiagnosis
   blockedBy?: BlockedStepCause
   readinessDiagnostics?: DiagnosticRecord[]
@@ -79,7 +77,6 @@ const emit = defineEmits<{
   params: []
   viewer: []
   openGds: []
-  compare: [baselineStep: string]
   logs: []
   analysis: []
   repairedAndRun: [payload: RepairAndRunPayload]
@@ -198,13 +195,6 @@ function closeActions() {
   actionsOpen.value = false
   actionsTrigger.value?.focus()
 }
-const compareOptions = computed(() => {
-  const current = props.step.thumbnail
-  if (!isUsableLayoutThumbnail(current)) return []
-  return (props.compareSteps ?? []).filter(
-    (item) => isUsableLayoutThumbnail(item) && item.step !== current.step,
-  )
-})
 watch(
   segment,
   (entry) => {
@@ -354,18 +344,6 @@ async function copy(value: string) {
             >
               {{ label('Open GDS (KLayout)', '打开 GDS 版图 (KLayout)') }}
             </button>
-            <details v-if="compareOptions.length">
-              <summary class="wb-button">{{ w('compare') }}</summary>
-              <button
-                v-for="option in compareOptions"
-                :key="option.id"
-                type="button"
-                class="wb-button"
-                @click="selectAction(() => emit('compare', option.step))"
-              >
-                {{ option.label }}
-              </button>
-            </details>
             <button
               type="button"
               class="wb-button"
@@ -749,17 +727,6 @@ async function copy(value: string) {
 .inspector-actions {
   max-height: min(60vh, 420px);
   overflow-y: auto;
-}
-.inspector-actions details > button {
-  display: block;
-  width: 100%;
-  padding-inline-start: 18px;
-  border-color: transparent;
-  background: transparent;
-  text-align: start;
-}
-.inspector-actions summary {
-  cursor: pointer;
 }
 .analysis-link {
   border: 0;

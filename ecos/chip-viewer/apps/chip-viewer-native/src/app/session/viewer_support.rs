@@ -100,12 +100,10 @@ impl eframe::App for ChipViewerApp {
             self.startup_focus_requested = true;
         }
         self.poll_loading();
-        self.start_cli_comparison(ctx);
         self.poll_studio_commands(ctx);
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         let mut close_after_session_action = false;
         let mut reload_result = None;
-        let mut compare_result = None;
         let snapshot_updating = self.snapshot_updating_message().is_some();
         if let ViewerState::Loaded(loaded) = &mut self.state {
             loaded.glow_rendering = _frame.gl().is_some();
@@ -126,7 +124,6 @@ impl eframe::App for ChipViewerApp {
             loaded.poll_analysis(ctx);
             loaded.poll_map(ctx);
             loaded.poll_timing(ctx);
-            compare_result = loaded.poll_diff(ctx);
             loaded.poll_search(ctx);
             if !snapshot_updating {
                 loaded.poll_external_snapshot_refresh();
@@ -147,7 +144,7 @@ impl eframe::App for ChipViewerApp {
         } else if matches!(self.state, ViewerState::Loading(_)) {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
-        self.complete_studio_operations(reload_result, compare_result);
+        self.complete_studio_operations(reload_result);
         if let Some(duration_ms) = std::env::var(PERF_BENCHMARK_MS_ENV)
             .ok()
             .and_then(|value| value.parse::<u64>().ok())

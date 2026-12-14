@@ -76,29 +76,19 @@ fn dispatches_theme_focus_banner_comparison_and_reload() {
     send(
         json!({"type":"focus_target","request_id":"focus","kind":"timing_path","id":"3","bbox":[40,30,20,10],"raise_window":false}),
     );
-    send(json!({"type":"set_compare_manifest","request_id":"baseline","manifest":manifest}));
-    wait_for(|| {
-        app.poll_studio_commands(&ctx);
-        poll_operations(&mut app, &ctx);
-        let ViewerState::Loaded(viewer) = &app.state else {
-            unreachable!()
-        };
-        viewer.layout_diff.active()
-    });
+    app.poll_studio_commands(&ctx);
     app.publish_studio_events();
     let events = receive_until(
         &outgoing,
-        |event| matches!(event, ViewerEvent::StateChanged(state) if state.compare_active),
+        |event| matches!(event, ViewerEvent::StateChanged(state) if state.theme == UiTheme::Light),
     );
     assert!(events.contains(&ViewerEvent::ack("theme".into(), Ok(()))));
     assert!(events.contains(&ViewerEvent::ack("banner".into(), Ok(()))));
     assert!(events.contains(&ViewerEvent::ack("focus".into(), Ok(()))));
-    assert!(events.contains(&ViewerEvent::ack("baseline".into(), Ok(()))));
     let ViewerState::Loaded(viewer) = &mut app.state else {
         unreachable!()
     };
-    assert_eq!(viewer.view_mode, ViewMode::TwoD);
-    // The comparison opens in 2D after the focus command framed its 3D camera.
+    assert_eq!(viewer.view_mode, ViewMode::ThreeD);
     assert!(viewer.view3d_fitted);
     assert!(viewer.pending_focus.is_none());
     assert_eq!(app.ui_theme, UiTheme::Light);
@@ -297,14 +287,13 @@ fn focuses_loaded_violations_and_normalizes_fallback_bounds() {
     fs::remove_dir_all(directory).unwrap();
 }
 
-fn poll_operations(app: &mut ChipViewerApp, ctx: &egui::Context) -> bool {
+fn poll_operations(app: &mut ChipViewerApp, _ctx: &egui::Context) -> bool {
     let ViewerState::Loaded(viewer) = &mut app.state else {
         unreachable!()
     };
     let reload = viewer.poll_reload().refresh;
-    let compare = viewer.poll_diff(ctx);
-    let completed = reload.is_some() || compare.is_some();
-    app.complete_studio_operations(reload, compare);
+    let completed = reload.is_some();
+    app.complete_studio_operations(reload);
     completed
 }
 
@@ -553,45 +542,6 @@ fn partial_reload_keeps_manifest_drc_data_and_failed_reload_keeps_overrides() {
     );
     drop((app, original_db));
     fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn clearing_a_pending_comparison_completes_both_requests() {
-    let ctx = egui::Context::default();
-    let (directory, viewer) = super::super::render_tests::stacked_rect_viewer();
-    let manifest = directory.join("geometry.manifest");
-    let mut app = open(manifest.clone());
-    let (client, commands, outgoing) = Client::test_channels();
-    app.ipc = Some(Box::new(IpcBridge::new(client, ViewerMode::View)));
-    app.state = ViewerState::Loaded(viewer);
-
-    for (id, manifest) in [("load", Some(manifest)), ("clear", None)] {
-        commands
-            .send(Command {
-                request_id: Some(id.into()),
-                action: StudioCommand::SetCompareManifest { manifest },
-            })
-            .unwrap();
-    }
-    app.poll_studio_commands(&ctx);
-    assert!(poll_operations(&mut app, &ctx));
-    assert_eq!(
-        outgoing.recv_timeout(Duration::ZERO),
-        Ok(ViewerEvent::ack("clear".into(), Ok(())))
-    );
-    assert_eq!(
-        outgoing.recv_timeout(Duration::ZERO),
-        Ok(ViewerEvent::ack(
-            "load".into(),
-            Err("Comparison load cleared".into())
-        ))
-    );
-    let ViewerState::Loaded(viewer) = &app.state else {
-        unreachable!()
-    };
-    assert!(!viewer.layout_diff.active());
-    drop(app);
-    fs::remove_dir_all(directory).unwrap();
 }
 
 fn write_timing_paths(directory: &Path) {

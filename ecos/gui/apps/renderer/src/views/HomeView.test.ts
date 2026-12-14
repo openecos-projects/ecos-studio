@@ -1115,7 +1115,6 @@ it.each(['macro_placement', 'post_floorplan', 'routing', 'filler'])(
         busy: false,
         dirty: true,
         snapshotUpdating: false,
-        compareActive: false,
         snapshotEpoch: 1,
       })
       await flushPromises()
@@ -1146,7 +1145,6 @@ it.each(['macro_placement', 'post_floorplan', 'routing', 'filler'])(
         busy: false,
         dirty: false,
         snapshotUpdating: false,
-        compareActive: false,
         snapshotEpoch: 1,
       })
       await flushPromises()

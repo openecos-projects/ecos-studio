@@ -157,18 +157,8 @@ pub(super) struct WorkspaceStepEntry {
     tags: Vec<&'static str>,
 }
 
-enum StepAction {
-    Switch,
-    Diff,
-}
-
 impl WorkspaceStepEntry {
-    fn menu_row(
-        &self,
-        ui: &mut egui::Ui,
-        current: bool,
-        diff: &layout_diff::LayoutDiff,
-    ) -> Option<StepAction> {
+    fn menu_row(&self, ui: &mut egui::Ui, current: bool) -> bool {
         ui.horizontal(|ui| {
             let (color, tooltip) = match self.status {
                 Some(Status::Pass) => (egui::Color32::from_rgb(54, 166, 94), "Pass"),
@@ -181,24 +171,7 @@ impl WorkspaceStepEntry {
             ui.painter().circle_filled(rect.center(), 3.5, color);
             response.on_hover_text(tooltip);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut action = None;
-                if !current {
-                    let selected = diff.matches_manifest(&self.manifest_path);
-                    if ui
-                        .add_enabled(
-                            !diff.is_loading(),
-                            egui::Button::new("Diff").small().selected(selected),
-                        )
-                        .on_hover_text(if selected {
-                            "Clear layout diff"
-                        } else {
-                            "Compare layouts in 2D"
-                        })
-                        .clicked()
-                    {
-                        action = Some(StepAction::Diff);
-                    }
-                }
+                let mut clicked = false;
                 for &tag in self.tags.iter().rev() {
                     egui::Frame::NONE
                         .fill(ui.visuals().faint_bg_color)
@@ -213,10 +186,10 @@ impl WorkspaceStepEntry {
                         .on_hover_text(&self.dir_name)
                         .clicked()
                     {
-                        action = Some(StepAction::Switch);
+                        clicked = true;
                     }
                 });
-                action
+                clicked
             })
             .inner
         })
@@ -430,7 +403,6 @@ impl LoadedViewer {
             "Loading geometry snapshot"
         };
         let mut next = None;
-        let mut enter_2d = false;
         if enabled && !navigation::text_input_focused(ui.ctx()) {
             for (key, delta) in [(egui::Key::PageUp, -1), (egui::Key::PageDown, 1)] {
                 if ui.input_mut(|i| {
@@ -493,23 +465,9 @@ impl LoadedViewer {
                                 {
                                     continue;
                                 }
-                                match entry.menu_row(ui, i == index, &self.layout_diff) {
-                                    Some(StepAction::Switch) => {
-                                        next = Some(i);
-                                        ui.close_menu();
-                                    }
-                                    Some(StepAction::Diff) => {
-                                        let path = (!self
-                                            .layout_diff
-                                            .matches_manifest(&entry.manifest_path))
-                                        .then(|| entry.manifest_path.clone());
-                                        let compare = path.is_some();
-                                        if self.layout_diff.set_manifest(path, ui.ctx()).is_ok() {
-                                            enter_2d = compare;
-                                            ui.close_menu();
-                                        }
-                                    }
-                                    None => {}
+                                if entry.menu_row(ui, i == index) {
+                                    next = Some(i);
+                                    ui.close_menu();
                                 }
                             }
                         });
@@ -545,9 +503,6 @@ impl LoadedViewer {
             .clicked()
         {
             next = Some(index + 1)
-        }
-        if enter_2d {
-            self.switch_to_2d_mode();
         }
         if let Some(entry) = next.and_then(|i| self.step_catalog.steps.get(i)).cloned() {
             self.switch_to_step(&entry);

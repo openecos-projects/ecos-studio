@@ -125,7 +125,6 @@ const messages = {
   recommended: ['Recommended', '推荐'],
   fill: ['Fill Draft', '填入草稿'],
   experiment: ['Fork Experiment', '派生实验工作区'],
-  compare: ['Compare vs Baseline', '与基线对比'],
   pending: ['Pending', '待处理'],
   active: ['Active', '活跃'],
   exportCsv: ['Export CSV', '导出 CSV'],

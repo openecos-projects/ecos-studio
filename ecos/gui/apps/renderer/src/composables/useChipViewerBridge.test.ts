@@ -19,7 +19,6 @@ const api = vi.hoisted(() => ({
   setTheme: vi.fn(),
   notifySnapshotUpdating: vi.fn(),
   reloadSnapshot: vi.fn(),
-  compareLayout: vi.fn(),
 }))
 vi.mock('@/platform/desktop', () => ({
   getOptionalDesktopApi: () => ({ chipViewer: api }),
@@ -36,7 +35,6 @@ const state: ChipViewerStateEvent = {
   busy: false,
   dirty: false,
   snapshotUpdating: false,
-  compareActive: false,
   snapshotEpoch: 1,
 }
 const selection: ChipViewerSelectionEvent = {
@@ -187,22 +185,12 @@ describe('useChipViewerBridge', () => {
       step: 'Route',
     })
     await bridge.reloadSnapshot({ workspacePath: state.workspacePath })
-    await bridge.compareLayout({
-      workspacePath: state.workspacePath,
-      step: 'Route',
-      baselineStep: 'Place',
-    })
     expect(api.notifySnapshotUpdating).toHaveBeenCalledExactlyOnceWith({
       workspacePath: state.workspacePath,
       step: 'Route',
     })
     expect(api.reloadSnapshot).toHaveBeenCalledExactlyOnceWith({
       workspacePath: state.workspacePath,
-    })
-    expect(api.compareLayout).toHaveBeenCalledExactlyOnceWith({
-      workspacePath: state.workspacePath,
-      step: 'Route',
-      baselineStep: 'Place',
     })
     wrapper.unmount()
   })

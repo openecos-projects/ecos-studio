@@ -109,7 +109,6 @@ impl LoadedViewer {
             && !self.readonly_while_running
             && self.pending_reload.is_none()
             && self.pending_session_action.is_none()
-            && !self.layout_diff.is_loading()
     }
 
     pub(super) fn wire_changed(&mut self) {

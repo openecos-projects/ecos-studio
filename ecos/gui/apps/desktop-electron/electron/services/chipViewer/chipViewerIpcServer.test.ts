@@ -47,7 +47,6 @@ const viewerState = {
   dirty: false,
   busy: false,
   snapshot_updating: false,
-  compare_active: false,
   snapshot_epoch: 1,
 }
 

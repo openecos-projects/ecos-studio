@@ -1,6 +1,5 @@
 mod focus;
 
-use super::layout_diff::ComparisonUpdate;
 use analysis_loader::SnapshotSidecars;
 
 use super::*;
@@ -17,7 +16,6 @@ pub(in crate::app) struct IpcBridge {
     last_state: Option<State>,
     updating: Option<String>,
     reload_request: Option<String>,
-    compare_request: Option<String>,
 }
 
 impl IpcBridge {
@@ -30,7 +28,6 @@ impl IpcBridge {
             last_state: None,
             updating: None,
             reload_request: None,
-            compare_request: None,
         }
     }
 
@@ -202,23 +199,6 @@ impl ChipViewerApp {
                     }
                 }
             }
-            StudioCommand::SetCompareManifest { manifest } => match &mut self.state {
-                ViewerState::Loaded(viewer) if viewer.has_unsaved_edits() => {
-                    Err("Save or Discard your layout edits before comparing snapshots".into())
-                }
-                ViewerState::Loaded(viewer) => match viewer.layout_diff.set_manifest(manifest, ctx)
-                {
-                    Ok(ComparisonUpdate::Loading) => {
-                        bridge.compare_request = request_id;
-                        return;
-                    }
-                    Ok(ComparisonUpdate::Cleared) => Ok(()),
-                    Err(error) => Err(error),
-                },
-                ViewerState::Loading(_) | ViewerState::Error(_) => {
-                    Err("No layout snapshot is ready".into())
-                }
-            },
             StudioCommand::FocusTarget(target) => match &mut self.state {
                 ViewerState::Loaded(viewer) => {
                     if target.raise_window.unwrap_or(true) {
@@ -237,15 +217,10 @@ impl ChipViewerApp {
     pub(in crate::app) fn complete_studio_operations(
         &mut self,
         reload: Option<Result<(), String>>,
-        compare: Option<Result<(), String>>,
     ) {
         if let Some(bridge) = &mut self.ipc {
             if let Some(result) = reload {
                 let request_id = bridge.reload_request.take();
-                bridge.reply(request_id, result);
-            }
-            if let Some(result) = compare {
-                let request_id = bridge.compare_request.take();
                 bridge.reply(request_id, result);
             }
         }
@@ -300,13 +275,11 @@ impl ChipViewerApp {
             busy: viewer.pending_reload.is_some()
                 || viewer.pending_edit.is_some()
                 || viewer.pending_session_action.is_some()
-                || viewer.layout_diff.is_loading()
                 || viewer.analysis_loader.is_some()
                 || viewer.timing_loading.is_some()
                 || viewer.map_loading.is_some()
                 || viewer.search_worker.is_pending(),
             snapshot_updating: viewer.readonly_while_running,
-            compare_active: viewer.layout_diff.active(),
             snapshot_epoch: viewer.snapshot_epoch,
         };
         if bridge.last_state.as_ref() != Some(&state)

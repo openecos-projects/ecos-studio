@@ -99,7 +99,6 @@
                   selectedNode.status === 'succeeded' && forkTargets.has(selectedNode.id)
                 "
                 :log="flowLogView"
-                :compare-steps="layouts"
                 :diagnosis="selectedStepDiagnosis"
                 :blocked-by="selectedStepBlockedBy"
                 :readiness-diagnostics="selectedStepReadinessDiagnostics"
@@ -116,7 +115,6 @@
                 @params="navigate('params', undefined, selectedNode.id)"
                 @viewer="openSelectedLayout"
                 @open-gds="openSelectedHardenGds"
-                @compare="compareSelectedLayout"
                 @logs="navigate('logs', undefined, selectedNode.id)"
                 @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
                 @repaired-and-run="applyRepairAndRun"
@@ -554,7 +552,6 @@ const {
   opening,
   openLayout,
   openLayoutStep,
-  compare,
   detectPreFloorplanMacroCount,
 } = useWorkbenchLayout(workspacePath, report)
 const nodes = computed(() =>
@@ -1254,10 +1251,6 @@ function openMacroLayout(options?: { silent?: boolean; macroEdit?: boolean }) {
     steps.value.find(({ id }) => stepToken(id) === 'prefloorplan')?.id ??
     StepEnum.PRE_FLOORPLAN
   return openLayoutStep(step, options)
-}
-function compareSelectedLayout(baselineStep: string) {
-  const thumbnail = selectedNode.value?.thumbnail
-  if (isUsableLayoutThumbnail(thumbnail)) void compare(thumbnail, baselineStep)
 }
 function openSelectedLayout() {
   const step = selectedNode.value

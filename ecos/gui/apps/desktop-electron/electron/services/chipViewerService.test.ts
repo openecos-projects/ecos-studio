@@ -393,7 +393,6 @@ function createIpcViewerFixture(
       dirty: false,
       busy: false,
       snapshot_updating: false,
-      compare_active: false,
       snapshot_epoch: 1,
     }
     const lines = createInterface({ input: socket })
@@ -664,26 +663,15 @@ describe('ChipViewerService', () => {
     }
   })
 
-  it('allows comparison and step switching only after editable snapshots are clean', async () => {
-    const baseline = GEOMETRY_MANIFEST.replace('geometry.manifest', 'baseline.manifest')
-    const fixture = createIpcViewerFixture({ files: { [baseline]: geometryManifest() } })
-    const target = {
-      workspacePath: PROJECT_ROOT,
-      step: 'routing',
-      baselineManifest: baseline,
-    }
+  it('allows step switching only after editable snapshots are clean', async () => {
+    const fixture = createIpcViewerFixture()
     try {
-      await fixture.service.open({ projectPath: PROJECT_ROOT, step: target.step })
+      await fixture.service.open({ projectPath: PROJECT_ROOT, step: 'routing' })
       const { send, state } = fixture.connect('edit', false, false, ['switch_step'])
-      await fixture.service.compareLayout(target)
-      expect(fixture.commands).toContainEqual(
-        expect.objectContaining({ type: 'set_compare_manifest', manifest: baseline }),
-      )
       send({ ...state, dirty: true })
       await vi.waitFor(() =>
         expect(fixture.service.isLayoutEditActive(PROJECT_ROOT)).toBe(true),
       )
-      await expect(fixture.service.compareLayout(target)).rejects.toThrow(/save|discard/i)
       const switchTarget = { workspacePath: PROJECT_ROOT, step: 'placement' }
       await expect(fixture.service.reloadSnapshot(switchTarget)).rejects.toThrow(
         /save|discard/i,
@@ -785,17 +773,14 @@ describe('ChipViewerService', () => {
       }
     },
   )
-  it.each(['open', 'focus', 'compare'] as const)(
+  it.each(['open', 'focus'] as const)(
     'waits for delayed hello when %s follows the startup fallback',
     async (action) => {
       const waitForHello = vi.spyOn(
         ChipViewerProcessRegistry.prototype,
         'waitForConnection',
       )
-      const baseline = GEOMETRY_MANIFEST.replace('geometry.manifest', 'baseline.manifest')
-      const fixture = createIpcViewerFixture({
-        files: { [baseline]: geometryManifest() },
-      })
+      const fixture = createIpcViewerFixture()
       const { service, spawnProcess, connect, commands } = fixture
       const request = { projectPath: PROJECT_ROOT, step: STEP_NAME }
       try {
@@ -804,20 +789,14 @@ describe('ChipViewerService', () => {
         const repeated =
           action === 'open'
             ? service.open(request)
-            : action === 'focus'
-              ? service.focusTarget({ ...target, kind: 'net', name: 'clk' })
-              : service.compareLayout({ ...target, baselineManifest: baseline })
+            : service.focusTarget({ ...target, kind: 'net', name: 'clk' })
         await vi.waitFor(() => expect(waitForHello).toHaveBeenCalledOnce())
         connect()
         await repeated
         expect(spawnProcess).toHaveBeenCalledTimes(1)
         expect(commands).toContainEqual(
           expect.objectContaining({
-            type: {
-              open: 'raise_window',
-              focus: 'focus_target',
-              compare: 'set_compare_manifest',
-            }[action],
+            type: action === 'open' ? 'raise_window' : 'focus_target',
           }),
         )
       } finally {
@@ -845,7 +824,6 @@ describe('ChipViewerService', () => {
         dirty: true,
         busy: true,
         snapshot_updating: true,
-        compare_active: true,
       })
       await vi.waitFor(() =>
         expect(states).toHaveBeenLastCalledWith(
@@ -877,7 +855,6 @@ describe('ChipViewerService', () => {
           dirty: false,
           busy: false,
           snapshotUpdating: false,
-          compareActive: false,
           saving: false,
         }),
       )
@@ -1257,56 +1234,6 @@ describe('ChipViewerService', () => {
     },
   )
 
-  it('rejects a baseline that aliases the target manifest through a symlink', async () => {
-    const workspace = await mkdtemp(join(tmpdir(), 'ecos-viewer-baseline-'))
-    const geometry = join(workspace, 'route_ecc/output/geometry')
-    const manifest = join(geometry, 'geometry.manifest')
-    const alias = join(geometry, 'alias.manifest')
-    const binaries = devChipViewerPaths()
-    const fixture = createIpcViewerFixture({
-      existingPaths: [
-        binaries.cargoManifest,
-        binaries.viewer,
-        ...DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
-          path.replace(GEOMETRY_DIR, geometry),
-        ),
-      ],
-      files: { [manifest]: geometryManifest(), [alias]: geometryManifest() },
-      realPath: realpath,
-      stepInfoResult: {
-        step: 'route',
-        id: 'layout',
-        response: 'available',
-        info: { geometryManifest: manifest },
-        missing: [],
-        message: [],
-      },
-    })
-    try {
-      await mkdir(geometry, { recursive: true })
-      await writeFile(manifest, geometryManifest())
-      await symlink(manifest, alias)
-      const request = { projectPath: workspace, step: 'route' }
-      await expect(
-        fixture.service.open({ ...request, compareManifest: alias }),
-      ).rejects.toThrow('different layout')
-      expect(fixture.spawnProcess).not.toHaveBeenCalled()
-      await fixture.service.open(request)
-      fixture.connect('edit')
-      await expect(
-        fixture.service.compareLayout({
-          workspacePath: workspace,
-          step: 'route',
-          baselineManifest: alias,
-        }),
-      ).rejects.toThrow('different layout')
-      expect(fixture.commands).toHaveLength(0)
-    } finally {
-      await fixture.close()
-      await rm(workspace, { recursive: true, force: true })
-    }
-  })
-
   it('tracks a launched viewer until its native process exits', async () => {
     const devBinaries = devChipViewerPaths()
     const { service, spawnedProcess } = createService({
@@ -1323,7 +1250,7 @@ describe('ChipViewerService', () => {
     await expect(service.isOpen(request)).resolves.toEqual({ open: false })
   })
 
-  it('uses hello for startup and reuses the viewer for refresh, compare, and cross-probing', async () => {
+  it('uses hello for startup and reuses the viewer for refresh and cross-probing', async () => {
     const binaries = devChipViewerPaths()
     const nextManifest = GEOMETRY_MANIFEST.replace('Floorplan', 'Placement')
     const nextFiles = DEFAULT_MANIFEST_FILE_PATHS.map((path) =>
@@ -1421,7 +1348,6 @@ describe('ChipViewerService', () => {
         busy: false,
         dirty: false,
         snapshot_updating: false,
-        compare_active: false,
         snapshot_epoch: 2,
       }
       const otherManifest = join(
@@ -1484,11 +1410,6 @@ describe('ChipViewerService', () => {
       ])
       await service.notifySnapshotUpdating({ workspacePath, step: 'Placement' })
       await service.reloadSnapshot({ workspacePath })
-      await service.compareLayout({
-        workspacePath,
-        step: 'Placement',
-        baselineStep: STEP_NAME,
-      })
       await service.setTheme('dark')
       expect(commands.map((command) => command.type).slice(3)).toEqual([
         'focus_target',
@@ -1496,16 +1417,8 @@ describe('ChipViewerService', () => {
         'focus_target',
         'notify_snapshot_updating',
         'reload_snapshot',
-        'set_compare_manifest',
-        'raise_window',
         'set_theme',
       ])
-      expect(commands).toContainEqual(
-        expect.objectContaining({
-          type: 'set_compare_manifest',
-          manifest: GEOMETRY_MANIFEST,
-        }),
-      )
       child.emit('exit', 0, null)
       expect(states).toHaveBeenLastCalledWith(
         expect.objectContaining({ open: false, step: 'Placement' }),

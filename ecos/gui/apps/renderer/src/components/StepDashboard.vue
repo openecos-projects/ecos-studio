@@ -273,9 +273,6 @@
                 v-if="currentProject?.path && chipViewerStep"
                 :workspace-path="currentProject.path"
                 :step="chipViewerStep"
-                :options="data.hasGeometry ? layoutComparisonSteps : []"
-                :disabled="!chipViewerAvailable"
-                @compare-error="showLayoutCompareError"
               />
             </div>
           </header>
@@ -1161,7 +1158,6 @@ const {
   data,
   error,
   loadTimingCorner,
-  layoutComparisonSteps,
   loading,
   refresh,
   timingDetailErrors,
@@ -1183,19 +1179,16 @@ async function focusTimingPath(
       id: timingTargetId(path),
     })
   } catch {
-    showLayoutCompareError()
+    showToast({
+      severity: 'warn',
+      summary: t('chipViewerHighlightFailed'),
+      detail: t('chipViewerLayoutUnavailable'),
+      life: 6000,
+    })
   }
 }
 const { currentProject, showToast } = useWorkspace()
 const { t } = useI18n()
-function showLayoutCompareError(): void {
-  showToast({
-    severity: 'warn',
-    summary: t('chipViewerCompareFailed'),
-    detail: t('chipViewerLayoutUnavailable'),
-    life: 6000,
-  })
-}
 const { flowStages } = useBackendFlowStages()
 const {
   loading: configLoading,

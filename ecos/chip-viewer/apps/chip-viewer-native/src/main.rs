@@ -74,10 +74,6 @@ struct Args {
     #[arg(long)]
     ipc_token: Option<String>,
 
-    /// Read-only baseline geometry manifest for the 2D layout diff.
-    #[arg(long)]
-    compare_manifest: Option<PathBuf>,
-
     #[arg(long, value_enum, default_value = "dark")]
     theme: app::UiTheme,
 
@@ -662,8 +658,7 @@ fn main() -> Result<()> {
                     actual_render_mode,
                 )
                 .with_theme(args.theme)
-                .with_studio_ipc(args.ipc_port, ipc_token, &_cc.egui_ctx)
-                .with_compare_manifest(args.compare_manifest),
+                .with_studio_ipc(args.ipc_port, ipc_token, &_cc.egui_ctx),
             ))
         }),
     );
@@ -822,33 +817,20 @@ mod tests {
     }
 
     #[test]
-    fn studio_and_comparison_flags_are_optional() {
+    fn studio_flags_are_optional() {
         let standalone = ["chip-viewer-native", "--manifest", "geometry.manifest"];
         let args = Args::try_parse_from(standalone).unwrap();
-        assert_eq!(
-            (args.ipc_port, args.ipc_token, args.compare_manifest),
-            (None, None, None)
-        );
+        assert_eq!((args.ipc_port, args.ipc_token), (None, None));
         let args = Args::try_parse_from(standalone.into_iter().chain([
             "--ipc-port",
             "45000",
             "--ipc-token",
             "session",
-            "--compare-manifest",
-            "baseline/geometry.manifest",
         ]))
         .unwrap();
         assert_eq!(
-            (
-                args.ipc_port,
-                args.ipc_token.as_deref(),
-                args.compare_manifest
-            ),
-            (
-                Some(45000),
-                Some("session"),
-                Some("baseline/geometry.manifest".into())
-            )
+            (args.ipc_port, args.ipc_token.as_deref()),
+            (Some(45000), Some("session"))
         );
         assert!(
             Args::try_parse_from(standalone.into_iter().chain(["--ipc-port", "65536"])).is_err()

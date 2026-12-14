@@ -1,6 +1,5 @@
 import type { WorkspaceDiagnosticsApi } from './diagnostics.ts'
 import type {
-  ChipViewerCompareLayoutRequest,
   ChipViewerEditDomain,
   ChipViewerFocusTargetRequest,
   ChipViewerNotifyUpdatingRequest,
@@ -301,8 +300,6 @@ export interface ChipViewerOpenRequest {
   step: string
   mode?: 'view' | 'edit' | 'replay'
   theme?: ChipViewerTheme
-  compareManifest?: string
-  compareStep?: string
   /** Include live session state for this step, or a workspace summary for Home. */
   includeWorkspaceState?: boolean
 }
@@ -507,8 +504,6 @@ export interface DesktopApi {
     setTheme(request: ChipViewerThemeRequest): Promise<void>
     notifySnapshotUpdating(request: ChipViewerNotifyUpdatingRequest): Promise<void>
     reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void>
-    canCompareProjectLayouts?(request: ChipViewerCompareLayoutRequest): Promise<boolean>
-    compareLayout(request: ChipViewerCompareLayoutRequest): Promise<void>
     onStateChanged(listener: (event: ChipViewerStateEvent) => void): () => void
     onSelectionChanged(listener: (event: ChipViewerSelectionEvent) => void): () => void
     onResumeFlow?(listener: (event: ChipViewerResumeFlowEvent) => void): () => void

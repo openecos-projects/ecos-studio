@@ -73,7 +73,6 @@ function validState(
     typeof value.dirty === 'boolean' &&
     typeof value.busy === 'boolean' &&
     typeof value.snapshot_updating === 'boolean' &&
-    typeof value.compare_active === 'boolean' &&
     safeUnsignedInteger(value.snapshot_epoch)
   )
 }

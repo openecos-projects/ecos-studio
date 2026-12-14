@@ -871,56 +871,30 @@ it('keeps the layout thumbnail visible with checklist findings and expandable ev
   }
 })
 
-it('offers step-to-step layout comparison in StepDetailDrawer when multiple layouts exist', async () => {
-  const { wrapper } = renderStepDrawer(
-    {
-      thumbnail: {
-        id: 'route-layout',
-        step: 'route',
-        label: 'Route',
-        kind: 'layout',
-        url: 'blob:route',
-        hasGeometry: true,
-        availability: 'available',
-        reason: null,
-      },
+it('opens the saved step layout in Chip Viewer and closes the actions menu', async () => {
+  const { wrapper } = renderStepDrawer({
+    thumbnail: {
+      id: 'route-layout',
+      step: 'route',
+      label: 'Route',
+      kind: 'layout',
+      url: 'blob:route',
+      hasGeometry: true,
+      availability: 'available',
+      reason: null,
     },
-    {
-      compareSteps: [
-        {
-          id: 'place-layout',
-          step: 'place',
-          label: 'Place',
-          kind: 'layout',
-          url: 'blob:place',
-          hasGeometry: true,
-          availability: 'available',
-          reason: null,
-        },
-        {
-          id: 'route-layout',
-          step: 'route',
-          label: 'Route',
-          kind: 'layout',
-          url: 'blob:route',
-          hasGeometry: true,
-          availability: 'available',
-          reason: null,
-        },
-      ],
-    },
-  )
+  })
   try {
     const trigger = wrapper.get('button[aria-label="Step actions"]')
     expect(wrapper.find('.inspector-actions').exists()).toBe(false)
     await trigger.trigger('click')
     const menu = wrapper.get('.inspector-actions')
-    expect(menu.text()).toContain('Open Chip Viewer')
-    expect(menu.get('summary').text()).toBe('Compare vs Baseline')
-    await menu.get('summary').trigger('click')
-    await menu.get('details button').trigger('click')
+    const viewer = menu
+      .findAll('button')
+      .find((button) => button.text() === 'Open Chip Viewer')
+    await viewer!.trigger('click')
     expect(trigger.attributes('aria-expanded')).toBe('false')
-    expect(wrapper.emitted('compare')).toEqual([['place']])
+    expect(wrapper.emitted('viewer')).toEqual([[]])
   } finally {
     wrapper.unmount()
   }

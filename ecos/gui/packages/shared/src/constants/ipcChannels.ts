@@ -159,8 +159,6 @@ export const desktopApiIpcChannels = {
   chipViewerSetTheme: 'chip-viewer:set-theme',
   chipViewerNotifySnapshotUpdating: 'chip-viewer:notify-snapshot-updating',
   chipViewerReloadSnapshot: 'chip-viewer:reload-snapshot',
-  chipViewerCanCompareProjectLayouts: 'chip-viewer:can-compare-project-layouts',
-  chipViewerCompareLayout: 'chip-viewer:compare-layout',
   eccRuntimeEngineeringSnapshot: 'ecc:runtime-engineering-snapshot',
   eccRuntimeWaitForOperation: 'ecc:runtime-wait-operation',
   eccRuntimeSnapshot: 'ecc:runtime-snapshot',

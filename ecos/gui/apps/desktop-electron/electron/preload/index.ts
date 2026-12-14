@@ -445,10 +445,6 @@ const desktopApi: DesktopApi = {
       invokeDesktop(desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, request),
     reloadSnapshot: (request) =>
       invokeDesktop(desktopApiIpcChannels.chipViewerReloadSnapshot, request),
-    canCompareProjectLayouts: (request) =>
-      invokeDesktop(desktopApiIpcChannels.chipViewerCanCompareProjectLayouts, request),
-    compareLayout: (request) =>
-      invokeDesktop(desktopApiIpcChannels.chipViewerCompareLayout, request),
     onStateChanged: (listener) =>
       subscribeToDesktopEvent(
         desktopApiEventChannels.chipViewerStateChanged,

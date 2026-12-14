@@ -167,7 +167,6 @@ impl LoadedViewer {
                 .on_hover_text(result);
             }
         }
-        self.diff_badge(ui);
     }
     pub(in crate::app) fn help_button(&mut self, ui: &mut egui::Ui) {
         if ui

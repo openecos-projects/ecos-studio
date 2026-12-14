@@ -84,9 +84,7 @@ describe('AgentProviderProcessRuntime', () => {
         isEditActive: (path): boolean => sessions.processes.hasDirtyProcess(path),
         onState: vi.fn(),
         onSelection: vi.fn(),
-        sameManifest: vi.fn(),
         resolveSnapshot: vi.fn().mockResolvedValue({ paths, result }),
-        resolveBaseline: vi.fn(),
         launch: vi.fn(),
       })
       const runtimeOperation = { operationId: 'op-run' }
@@ -138,7 +136,6 @@ describe('AgentProviderProcessRuntime', () => {
           mode,
           result,
           paths,
-          undefined,
           dirty,
         )
         const socket = transport.connect()

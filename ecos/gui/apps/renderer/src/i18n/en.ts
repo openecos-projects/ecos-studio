@@ -739,9 +739,6 @@ export default {
   chipViewerHighlightFailed: 'Unable to highlight in Chip Viewer',
   chipViewerLayoutUnavailable:
     'Check that the required layout and analysis data are available in this workspace.',
-  chipViewerCompareLayout: 'Compare Layout',
-  chipViewerBaselineStep: 'Baseline step',
-  chipViewerCompareFailed: 'Unable to compare layouts',
   chipViewerSelected: 'Selected {name}',
   chipViewerSelectedShape: 'Selected shape {id}',
   chipViewerSavingEdits: 'Chip Viewer is saving layout edits',

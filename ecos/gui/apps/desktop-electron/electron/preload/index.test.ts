@@ -228,26 +228,15 @@ describe('preload desktop bridge contract', () => {
     ])
   })
 
-  it('forwards Studio metadata and project layout availability via the typed bridge', async () => {
+  it('forwards Studio metadata via the typed bridge', async () => {
     const bridge = await loadDesktopBridge()
     const root = '/work/demo'
     const patch = { specTargets: { maxDrcCount: 0 } }
-    const pair = {
-      workspacePath: '/work/demo/b',
-      step: 'Route',
-      projectComparison: {
-        projectRoot: root,
-        workspaceId: 'b',
-        baselineWorkspaceId: 'a',
-      },
-    }
     await bridge.studioMeta.read(root)
     await bridge.studioMeta.update(root, patch)
-    await bridge.chipViewer.canCompareProjectLayouts!(pair)
     expect(ipcRenderer.invoke.mock.calls).toEqual([
       [desktopApiIpcChannels.studioMetaRead, root],
       [desktopApiIpcChannels.studioMetaUpdate, root, patch],
-      [desktopApiIpcChannels.chipViewerCanCompareProjectLayouts, pair],
     ])
   })
 
@@ -281,18 +270,15 @@ describe('preload desktop bridge contract', () => {
     } as const
     const updating = { workspacePath, step: 'Route' }
     const reload = { workspacePath }
-    const compare = { workspacePath, step: 'Route', baselineStep: 'Place' }
     await chipViewer.focusTarget(focus)
     await chipViewer.setTheme({ theme: 'light' })
     await chipViewer.notifySnapshotUpdating(updating)
     await chipViewer.reloadSnapshot(reload)
-    await chipViewer.compareLayout(compare)
     expect(ipcRenderer.invoke.mock.calls).toEqual([
       [desktopApiIpcChannels.chipViewerFocusTarget, focus],
       [desktopApiIpcChannels.chipViewerSetTheme, { theme: 'light' }],
       [desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, updating],
       [desktopApiIpcChannels.chipViewerReloadSnapshot, reload],
-      [desktopApiIpcChannels.chipViewerCompareLayout, compare],
     ])
 
     for (const [subscribe, channel] of [
