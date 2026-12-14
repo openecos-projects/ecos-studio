@@ -97,6 +97,7 @@ use label_layout::{
 };
 pub(crate) use render_support::*;
 use snapshot_reload::{PendingReload, ReloadCompletion};
+pub(crate) use viewer::split_panes;
 use viewer_support::*;
 
 const SNAPSHOT_REFRESH_CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -172,7 +173,7 @@ impl ChipViewerApp {
         let (sender, receiver) = mpsc::channel();
         let load_manifest = manifest.clone();
         thread::spawn(move || {
-            let result = ChipViewDb::open(&load_manifest)
+            let result = ChipViewDb::open_allow_empty_view(&load_manifest)
                 .map(|db| {
                     let mut prepared = PreparedViewer::from(db);
                     if !edit_enabled

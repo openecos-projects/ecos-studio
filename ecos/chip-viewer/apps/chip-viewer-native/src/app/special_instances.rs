@@ -37,6 +37,12 @@ impl SpecialInstancePaths {
                     }))
     }
 
+    pub(super) fn macro_bounds(&self) -> impl Iterator<Item = Rect32> + '_ {
+        self.by_path.iter().filter_map(|(path, &(kind, bbox))| {
+            (kind == CellKind::Macro && !self.suppressed_paths.contains(path)).then_some(bbox)
+        })
+    }
+
     pub(super) fn get(&self, path: u32) -> Option<(CellKind, Rect32)> {
         self.by_path.get(&path).copied()
     }

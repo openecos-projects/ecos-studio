@@ -104,7 +104,8 @@ fn marker_for_node(
 
 impl LoadedViewer {
     pub(super) fn clock_tree_controls(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+        ui.spacing_mut().button_padding.x = 4.0;
         let names = self
             .selected
             .and_then(|id| self.db.find_shape(id))
@@ -127,6 +128,9 @@ impl LoadedViewer {
             let Some(panel) = &mut self.clock_tree else {
                 return;
             };
+            if !panel.is_open() {
+                panel.open_graph();
+            }
             let action = panel.sidebar(ui);
             panel.sync_layout_selection(self.selected, &names);
             (action, panel.selection_key())
@@ -135,29 +139,6 @@ impl LoadedViewer {
             self.rebuild_highlights();
         }
         if let Some(target) = action {
-            self.focus_clock_target(target, selection);
-        }
-    }
-
-    pub(super) fn show_clock_tree_graph(&mut self, ctx: &egui::Context) {
-        let open = self
-            .clock_tree
-            .as_ref()
-            .is_some_and(|panel| panel.is_open());
-        if !open {
-            return;
-        }
-        let result = egui::TopBottomPanel::bottom("clock_tree_graph")
-            .resizable(true)
-            .default_height(420.0)
-            .min_height(220.0)
-            .show(ctx, |ui| {
-                let panel = self.clock_tree.as_mut()?;
-                let action = panel.graph_ui(ui);
-                Some((action, panel.selection_key()))
-            })
-            .inner;
-        if let Some((Some(target), selection)) = result {
             self.focus_clock_target(target, selection);
         }
     }

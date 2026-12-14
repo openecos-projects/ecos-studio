@@ -423,11 +423,7 @@ impl LoadedViewer {
     pub(super) fn update_step_dock(&mut self) {
         if self.switching_analysis {
             if self.macro_staging.is_none() {
-                self.left_dock_tab = Some(if self.has_analysis_panel() {
-                    LeftDockTab::Analysis
-                } else {
-                    LeftDockTab::Query
-                });
+                self.left_dock_tab = Some(self.default_analysis_dock());
             }
             self.switching_analysis =
                 self.analysis_loader.is_some() || self.timing_loading.is_some();
@@ -509,7 +505,10 @@ impl LoadedViewer {
     }
 
     pub(super) fn default_analysis_tab(&self) -> AnalysisTab {
-        if self.clock_tree.as_ref().is_some_and(|tree| tree.is_open()) {
+        if self.left_dock_tab == Some(LeftDockTab::Clock)
+            && self.clock_tree.is_some()
+            && self.analysis_tab_user_selected
+        {
             AnalysisTab::ClockTree
         } else if self.drc_overlay.is_some() {
             AnalysisTab::Drc
@@ -517,12 +516,12 @@ impl LoadedViewer {
             AnalysisTab::Lvs
         } else if self.antenna_overlay.is_some() {
             AnalysisTab::Antenna
+        } else if self.map_catalog.is_none() && self.step_report.is_some() {
+            AnalysisTab::Report
         } else if self.map_catalog.is_none() && self.clock_tree.is_some() {
             AnalysisTab::ClockTree
         } else if self.map_catalog.is_none() && self.timing.is_some() {
             AnalysisTab::Timing
-        } else if self.map_catalog.is_none() && self.step_report.is_some() {
-            AnalysisTab::Report
         } else {
             AnalysisTab::Map
         }

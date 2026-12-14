@@ -118,6 +118,7 @@ impl ViewerEvent {
 pub(crate) enum FocusTargetKind {
     Bbox,
     TimingPath,
+    ClockTree,
     Drc,
     Antenna,
     Lvs,

@@ -208,13 +208,7 @@ impl eframe::App for ChipViewerApp {
                         egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()),
                     ));
                 });
-            if !self.panels.left_collapsed {
-                egui::SidePanel::left("chip_viewer_left_dock")
-                    .width_range(248.0..=460.0)
-                    .default_width(276.0)
-                    .resizable(true)
-                    .show(ctx, |ui| loaded.left_dock(ui));
-            }
+            loaded.show_left_dock(ctx, &mut self.panels);
         }
         if !self.panels.right_collapsed {
             egui::SidePanel::right("chip_viewer_right_dock")
@@ -223,18 +217,6 @@ impl eframe::App for ChipViewerApp {
                 .max_width(460.0)
                 .default_width(296.0)
                 .show(ctx, |ui| self.sidebar(ui));
-        }
-        if let ViewerState::Loaded(loaded) = &mut self.state {
-            if loaded.analysis_tab == AnalysisTab::Timing && loaded.has_selected_timing_path() {
-                egui::TopBottomPanel::bottom("chip_viewer_timing_timeline")
-                    .resizable(true)
-                    .min_height(170.0)
-                    .max_height(420.0)
-                    .default_height(228.0)
-                    .frame(egui::Frame::side_top_panel(&ctx.style()).fill(ecos_panel()))
-                    .show(ctx, |ui| loaded.timing_timeline(ui));
-            }
-            loaded.show_clock_tree_graph(ctx);
         }
         let central_panel = match &self.state {
             ViewerState::Loaded(loaded) if loaded.glow_rendering => {

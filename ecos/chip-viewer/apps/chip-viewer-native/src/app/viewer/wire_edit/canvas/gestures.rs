@@ -172,6 +172,14 @@ impl LoadedViewer {
         if !self.wire_can_mutate() {
             return;
         }
+        // Plain M is the existing Move tool in a writable wire session.
+        if ui.input(|i| i.modifiers == egui::Modifiers::SHIFT)
+            && hit(egui::Modifiers::SHIFT, egui::Key::M)
+        {
+            self.minimap.toggle();
+            ui.ctx().request_repaint();
+            return;
+        }
         if hit(
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
             egui::Key::Z,

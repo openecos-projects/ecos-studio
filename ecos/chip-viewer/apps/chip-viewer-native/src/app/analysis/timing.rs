@@ -13,6 +13,8 @@ use super::{
     LoadedViewer, PendingFocus,
 };
 
+#[path = "timing_detail.rs"]
+mod timing_detail;
 #[path = "timing_labels.rs"]
 mod timing_labels;
 
@@ -148,6 +150,7 @@ pub(super) struct TimingPanelState {
     geometry: Option<TimingPathGeometry>,
     cached_groups_corner: Option<String>,
     cached_corner_groups: Vec<String>,
+    sampled_tns: f64,
     cached_visible_key: Option<(String, String, Option<String>, TimingViewFilter, bool)>,
     cached_visible_paths: Vec<usize>,
 }
@@ -190,15 +193,12 @@ impl TimingPanelState {
             geometry: None,
             cached_groups_corner: None,
             cached_corner_groups: Vec::new(),
+            sampled_tns: 0.0,
             cached_visible_key: None,
             cached_visible_paths: Vec::new(),
         };
         state.ensure_selection(db);
         state
-    }
-
-    pub(super) fn path_count(&self) -> usize {
-        self.analysis.paths.len()
     }
 
     pub(super) fn analysis(&self) -> &TimingAnalysis {
@@ -209,16 +209,13 @@ impl TimingPanelState {
         !self.analysis.paths.is_empty()
     }
 
-    pub(super) fn has_selected_path(&self) -> bool {
-        self.selected_path.is_some()
-    }
-
     pub(super) fn selected_bbox(&self) -> Option<Rect32> {
         self.geometry.as_ref().and_then(|geometry| geometry.bbox)
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui, db: &ChipViewDb) -> Option<Rect32> {
-        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+        ui.spacing_mut().button_padding.x = 3.0;
         section_heading(ui, "STA TIMING PATHS");
 
         if self.analysis.corners.is_empty() {
@@ -255,7 +252,8 @@ impl TimingPanelState {
                 } else {
                     next_corner.as_str()
                 })
-                .width((ui.available_width() - 8.0).max(120.0))
+                .width(ui.available_width())
+                .truncate()
                 .show_ui(ui, |ui| {
                     for corner in &self.analysis.corners {
                         let status = if corner.violation_count > 0 {
@@ -276,7 +274,8 @@ impl TimingPanelState {
         });
 
         let mut next_filter = self.filter;
-        ui.horizontal(|ui| {
+        let mut next_violations_only = self.violations_only;
+        ui.horizontal_wrapped(|ui| {
             for filter in [
                 TimingViewFilter::All,
                 TimingViewFilter::Setup,
@@ -289,56 +288,8 @@ impl TimingPanelState {
                     next_filter = filter;
                 }
             }
+            ui.checkbox(&mut next_violations_only, "Violations only");
         });
-
-        let mut next_violations_only = self.violations_only;
-        let corner_summary = self
-            .analysis
-            .corners
-            .iter()
-            .find(|corner| corner.name == next_corner);
-        if let Some(summary) = corner_summary {
-            ui.group(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(format!(
-                        "Setup {} · Hold {}",
-                        summary.setup_count, summary.hold_count
-                    ));
-                    let (badge, color) = if summary.violation_count == 0 {
-                        ("MET".to_owned(), super::success_color(ui))
-                    } else {
-                        (
-                            format!(
-                                "{} {}",
-                                summary.violation_count,
-                                if summary.violation_count == 1 {
-                                    "violation"
-                                } else {
-                                    "violations"
-                                }
-                            ),
-                            super::theme_fonts::palette([255, 133, 146], [163, 31, 55]),
-                        )
-                    };
-                    timing_badge(ui, &badge, color);
-                });
-                let color = if summary.worst_slack_ns < 0.0 {
-                    super::theme_fonts::palette([255, 133, 146], [163, 31, 55])
-                } else {
-                    super::success_color(ui)
-                };
-                ui.colored_label(
-                    color,
-                    egui::RichText::new(format!("WNS {:+.4} ns", summary.worst_slack_ns)).strong(),
-                );
-            });
-            if summary.violation_count > 0 {
-                ui.checkbox(&mut next_violations_only, "Violations only");
-            } else {
-                next_violations_only = false;
-            }
-        }
-
         let mut changed = super::filter_input(ui, &mut self.query, "Filter start, end, or group");
         if next_corner != self.corner {
             self.group = None;
@@ -353,10 +304,26 @@ impl TimingPanelState {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
+            // The export may be limited. Count each endpoint once per check type.
+            let mut worst = std::collections::BTreeMap::new();
+            for path in self
+                .analysis
+                .paths
+                .iter()
+                .filter(|p| p.corner == next_corner && p.is_violation())
+            {
+                let slack = worst
+                    .entry((path.analysis_type.label(), &path.end_point))
+                    .or_insert(0.0_f64);
+                *slack = slack.min(path.slack_ns);
+            }
+            self.sampled_tns = worst.values().sum();
             self.cached_groups_corner = Some(next_corner.clone());
         }
         if self.cached_corner_groups.len() > 1 {
             egui::ComboBox::from_id_salt("path-group")
+                .width(ui.available_width())
+                .truncate()
                 .selected_text(self.group.as_deref().unwrap_or("All path groups"))
                 .show_ui(ui, |ui| {
                     changed |= ui
@@ -368,6 +335,20 @@ impl TimingPanelState {
                             .changed();
                     }
                 });
+        }
+        if let Some(summary) = self.analysis.corners.iter().find(|c| c.name == next_corner) {
+            ui.horizontal_wrapped(|ui| {
+                for (label, ns) in [("WNS", summary.worst_slack_ns), ("TNS*", self.sampled_tns)] {
+                    let color = if ns < 0.0 {
+                        super::theme_fonts::palette([255, 133, 146], [163, 31, 55])
+                    } else {
+                        super::success_color(ui)
+                    };
+                    timing_badge(ui, &format!("{label} {ns:+.4} ns"), color);
+                }
+            }).response.on_hover_text(format!(
+                "{} setup · {} hold · {} violations\n*TNS uses the worst negative slack per endpoint and check type in the exported paths only.",
+                summary.setup_count, summary.hold_count, summary.violation_count));
         }
         let selection_changed = changed
             || next_corner != self.corner
@@ -393,7 +374,12 @@ impl TimingPanelState {
             self.cached_visible_paths = self.visible_path_indices();
             self.cached_visible_key = Some(cache_key);
         }
+        if let Some(error) = &self.analysis.load_error {
+            ui.add(egui::Label::new(egui::RichText::new(error).color(ecos_warning())).truncate())
+                .on_hover_text(error);
+        }
         ui.horizontal(|ui| {
+            ui.small(format!("{} paths", self.cached_visible_paths.len()));
             let visible_paths = &self.cached_visible_paths;
             if let Some(step) = super::viewer::Step::buttons(ui, !visible_paths.is_empty()) {
                 let cursor = visible_paths
@@ -404,7 +390,12 @@ impl TimingPanelState {
                     .map(|i| visible_paths[i]);
             }
         });
+        let mut split = self
+            .selected_path
+            .map(|_| super::split_panes(ui, "timing_split", 0.45, [90.0, 230.0]));
+        let list = split.as_mut().map_or(ui, |(list, _)| list);
         if self.cached_visible_paths.is_empty() {
+            let ui = list;
             ui.add_space(8.0);
             ui.label(
                 egui::RichText::new("No timing paths for this corner/filter")
@@ -412,7 +403,8 @@ impl TimingPanelState {
                     .color(ecos_text_secondary()),
             );
         } else {
-            let row_height = 82.0;
+            let ui = list;
+            let row_height = 76.0;
             let count = self.cached_visible_paths.len();
             egui::ScrollArea::vertical()
                 .id_salt("chip_viewer_timing_path_scroll")
@@ -431,372 +423,16 @@ impl TimingPanelState {
                 });
         }
 
-        if let Some(error) = &self.analysis.load_error {
-            ui.add_space(6.0);
-            ui.colored_label(ecos_warning(), error);
-        }
-
-        if let Some(path_index) = requested_path {
-            return self.select_path(path_index, db);
-        }
-        if selection_changed {
-            return self.selected_bbox();
-        }
-        None
-    }
-
-    pub(super) fn timeline(&mut self, ui: &mut egui::Ui) -> Option<Rect32> {
-        let path_index = self.selected_path?;
-        let path = self.analysis.paths.get(path_index)?.clone();
-        let geometry = self.geometry.as_ref()?;
-        let path_color = timing_path_color(path.analysis_type);
-        let mut overlay_mode = self.overlay_mode;
-        let mut selected_stage = self.selected_stage;
-        let mut close = false;
-        let mut fit_requested = false;
-        let mut stage_focus = None;
-
-        let max_delay_stage = path
-            .stages
-            .iter()
-            .enumerate()
-            .filter_map(|(index, stage)| stage.delay_ns.map(|delay| (index, delay.abs())))
-            .max_by(|left, right| left.1.total_cmp(&right.1));
-
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            section_heading(ui, "TIMING PATH");
-            ui.label(
-                egui::RichText::new(path.analysis_type.label().to_ascii_uppercase())
-                    .small()
-                    .strong()
-                    .color(path_color),
-            );
-            timing_slack_status(ui, &path, 6);
-            ui.label(
-                egui::RichText::new(format!("{} stages", path.stages.len()))
-                    .small()
-                    .color(ecos_text_secondary()),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = ui
-                    .small_button("×")
-                    .on_hover_text("Close timing path")
-                    .clicked();
-                if ui
-                    .add_enabled(self.selected_bbox().is_some(), egui::Button::new("Fit"))
-                    .clicked()
-                {
-                    fit_requested = true;
-                }
-            });
-        });
-        if close {
-            self.selected_path = None;
-            self.selected_stage = None;
-            self.geometry = None;
-            return None;
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} · {} → {}",
-                    path.path_group,
-                    abbreviate_timing_name(&path.start_point, 42),
-                    abbreviate_timing_name(&path.end_point, 42)
-                ))
-                .small()
-                .color(ecos_text_secondary()),
-            )
-            .on_hover_text(format!(
-                "Start: {}\nEnd: {}",
-                path.start_point, path.end_point
-            ));
-            if let Some((stage_index, delay_ns)) = max_delay_stage {
-                ui.separator();
-                ui.label(
-                    egui::RichText::new(format!(
-                        "max delay #{} {}",
-                        stage_index + 1,
-                        format_timing_delay(Some(delay_ns))
-                    ))
-                    .small()
-                    .strong()
-                    .color(MAX_DELAY_COLOR),
-                );
-            }
-            if let Some(geometry) = &self.geometry {
-                ui.separator();
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} routed shapes · {} nets",
-                        geometry.wire_shape_ids.len(),
-                        geometry.net_count
-                    ))
-                    .small()
-                    .color(ecos_text_secondary()),
-                );
-                if geometry.truncated_routed_shapes {
-                    ui.colored_label(
-                        ecos_warning(),
-                        format!("limited to {MAX_ROUTED_TIMING_SHAPES} shapes"),
-                    );
-                }
-                if geometry.missing_anchor_count > 0 {
-                    ui.colored_label(
-                        ecos_warning(),
-                        format!("{} stages without geometry", geometry.missing_anchor_count),
-                    );
-                }
-                if geometry.untrimmed_net_count > 0 {
-                    ui.colored_label(
-                        ecos_warning(),
-                        format!(
-                            "{} net routes could not be trimmed",
-                            geometry.untrimmed_net_count
-                        ),
-                    );
-                }
-                let clock_untrimmed = geometry
-                    .launch_clock_path
-                    .untrimmed_net_count
-                    .saturating_add(geometry.capture_clock_path.untrimmed_net_count);
-                if clock_untrimmed > 0 {
-                    ui.colored_label(
-                        ecos_warning(),
-                        format!("{clock_untrimmed} clock routes could not be trimmed"),
-                    );
-                }
-            }
-        });
-        let launch_clock_path_missing = !path.launch_clock_virtual
-            && path
-                .launch_clock_path
-                .as_ref()
-                .is_none_or(|path| path.is_empty());
-        let capture_clock_path_missing = !path.capture_clock_virtual
-            && path
-                .capture_clock_path
-                .as_ref()
-                .is_none_or(|path| path.is_empty());
-        if launch_clock_path_missing || capture_clock_path_missing {
-            ui.label(
-                egui::RichText::new(
-                    "Clock route metadata is absent; rerun STA with this ECC build to export clock paths.",
-                )
-                .small()
-                .color(ecos_warning()),
-            );
-        }
-        if let Some(geometry) = &self.geometry {
-            timing_clock_labels(
-                ui,
-                &geometry.launch_clock,
-                LAUNCH_CLOCK_COLOR,
-                "Launch clock",
-            );
-            timing_clock_labels(
-                ui,
-                &geometry.capture_clock,
-                CAPTURE_CLOCK_COLOR,
-                "Capture clock",
-            );
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new("Overlay")
-                    .small()
-                    .color(ecos_text_secondary()),
-            );
-            for mode in [
-                TimingOverlayMode::Routed,
-                TimingOverlayMode::Simplified,
-                TimingOverlayMode::Both,
-            ] {
-                if ui
-                    .selectable_label(
-                        overlay_mode == mode,
-                        egui::RichText::new(mode.label()).color(match mode {
-                            TimingOverlayMode::Routed => path_color,
-                            TimingOverlayMode::Simplified => SIMPLIFIED_TIMING_COLOR,
-                            TimingOverlayMode::Both => ecos_text_primary(),
-                        }),
-                    )
-                    .clicked()
-                {
-                    overlay_mode = mode;
-                }
-            }
-            ui.menu_button("Legend", |ui| {
-                timing_color_legend(ui, path_color, "Routed");
-                timing_color_legend(ui, SIMPLIFIED_TIMING_COLOR, "Simplified");
-                timing_color_legend(ui, START_PIN_COLOR, "Start");
-                timing_color_legend(ui, END_PIN_COLOR, "End");
-                timing_color_legend(ui, STAGE_PIN_COLOR, "Stage");
-                timing_color_legend(ui, MAX_DELAY_COLOR, "Max delay");
-                timing_color_legend(ui, NEGATIVE_DELAY_COLOR, "Negative delay");
-                timing_color_legend(ui, HIGHLIGHTED_ROUTE_COLOR, "Selected route");
-                timing_color_legend(ui, HIGHLIGHTED_CONNECTION_COLOR, "Selected link");
-                timing_color_legend(ui, LAUNCH_CLOCK_COLOR, "Launch clock route");
-                timing_color_legend(ui, CAPTURE_CLOCK_COLOR, "Capture clock route");
-            });
-        });
-
-        let stage_count = path.stages.len();
-        if stage_count > 0 {
-            let delays = path
-                .stages
-                .iter()
-                .map(|stage| stage.delay_ns)
-                .collect::<Vec<_>>();
-            let scale = TimelineDelayScale::new(&delays);
-            let graph_height = ui
-                .available_height()
-                .clamp(96.0, TIMELINE_GRAPH_HEIGHT)
-                .max(96.0);
-            ui.add_space(3.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let (axis_rect, _) = ui.allocate_exact_size(
-                    egui::vec2(TIMELINE_Y_AXIS_WIDTH, graph_height),
-                    egui::Sense::hover(),
-                );
-                let axis_plot_top = axis_rect.top() + timing_labels::PLOT_TOP;
-                let axis_plot_bottom =
-                    axis_rect.bottom() - TIMELINE_AXIS_LABEL_HEIGHT - TIMELINE_VERTICAL_PADDING;
-                paint_timeline_axis(
-                    ui.painter_at(axis_rect),
-                    axis_rect,
-                    &scale,
-                    axis_plot_top,
-                    axis_plot_bottom,
-                );
-
-                egui::ScrollArea::horizontal()
-                    .id_salt("chip_viewer_timing_delay_timeline")
-                    .auto_shrink([false, false])
-                    .max_height(graph_height)
-                    .show(ui, |ui| {
-                        let minimum_width = ui.available_width().max(640.0);
-                        let content_width = (stage_count.saturating_sub(1) as f32
-                            * TIMELINE_STAGE_SPACING
-                            + TIMELINE_HORIZONTAL_PADDING * 2.0)
-                            .max(minimum_width);
-                        let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(content_width, graph_height),
-                            egui::Sense::hover(),
-                        );
-                        let painter = ui.painter_at(rect);
-                        painter.rect_filled(rect, 6.0, egui::Color32::from_rgb(24, 26, 30));
-
-                        let plot_top = rect.top() + timing_labels::PLOT_TOP;
-                        let plot_bottom =
-                            rect.bottom() - TIMELINE_AXIS_LABEL_HEIGHT - TIMELINE_VERTICAL_PADDING;
-                        paint_timeline_grid(&painter, rect, &scale, plot_top, plot_bottom);
-                        let node_pos = |stage_index: usize| {
-                            egui::pos2(
-                                rect.left()
-                                    + TIMELINE_HORIZONTAL_PADDING
-                                    + stage_index as f32 * TIMELINE_STAGE_SPACING,
-                                scale.y(delays[stage_index], plot_top, plot_bottom),
-                            )
-                        };
-
-                        let zero_y = scale.y(Some(0.0), plot_top, plot_bottom);
-                        for (stage_index, stage) in path.stages.iter().enumerate() {
-                            let point = node_pos(stage_index);
-                            let selected = selected_stage == Some(stage_index);
-                            let is_max =
-                                max_delay_stage.is_some_and(|(index, _)| index == stage_index);
-                            let bar_color =
-                                timing_delay_segment_color(stage.delay_ns, is_max, path_color);
-                            let bar_top = point.y.min(zero_y);
-                            let bar_bottom = point.y.max(zero_y).max(bar_top + 1.5);
-                            painter.rect_filled(
-                                egui::Rect::from_min_max(
-                                    egui::pos2(point.x - 3.5, bar_top),
-                                    egui::pos2(point.x + 3.5, bar_bottom),
-                                ),
-                                1.5,
-                                bar_color,
-                            );
-                            let marker_color = if selected {
-                                SELECTED_PIN_COLOR
-                            } else if stage_index == 0 {
-                                START_PIN_COLOR
-                            } else if stage_index + 1 == stage_count {
-                                END_PIN_COLOR
-                            } else {
-                                STAGE_PIN_COLOR
-                            };
-                            let radius = if selected { 5.0 } else { 3.2 };
-                            painter.circle_filled(
-                                point,
-                                radius + 1.5,
-                                egui::Color32::from_black_alpha(230),
-                            );
-                            painter.circle_filled(point, radius, marker_color);
-                            if selected {
-                                painter.circle_stroke(
-                                    point,
-                                    radius + 2.5,
-                                    egui::Stroke::new(2.0_f32, SELECTED_PIN_RING_COLOR),
-                                );
-                            }
-                            let label_color = if selected {
-                                egui::Color32::WHITE
-                            } else {
-                                ecos_text_secondary()
-                            };
-                            painter.text(
-                                egui::pos2(point.x, rect.bottom() - 10.0),
-                                egui::Align2::CENTER_CENTER,
-                                format!("#{}", stage_index + 1),
-                                egui::FontId::monospace(8.0),
-                                label_color,
-                            );
-                            if selected || (is_max && selected_stage.is_none()) {
-                                timing_labels::delay(
-                                    &painter,
-                                    rect,
-                                    point.x,
-                                    format_timing_delay(stage.delay_ns),
-                                    if selected {
-                                        HIGHLIGHTED_ROUTE_COLOR
-                                    } else {
-                                        MAX_DELAY_COLOR
-                                    },
-                                );
-                            }
-                            let node_rect = egui::Rect::from_min_max(
-                                egui::pos2(point.x - 10.0, plot_top - 4.0),
-                                egui::pos2(point.x + 10.0, rect.bottom() - 2.0),
-                            );
-                            let response = ui
-                                .interact(
-                                    node_rect,
-                                    ui.id().with(("timing_delay_node", stage_index)),
-                                    egui::Sense::click(),
-                                )
-                                .on_hover_text(timing_stage_tooltip(stage_index, stage, is_max));
-                            if response.clicked() {
-                                selected_stage = Some(stage_index);
-                                stage_focus = timing_stage_focus_bbox(&path, geometry, stage_index);
-                            }
-                        }
-                    });
-            });
-        }
-
-        self.overlay_mode = overlay_mode;
-        self.selected_stage = selected_stage;
-        if let Some(bbox) = stage_focus {
-            return Some(contextual_map_focus_bbox(bbox));
-        }
-        if fit_requested {
-            return self.selected_bbox().map(contextual_map_focus_bbox);
-        }
-        None
+        let focus = if let Some(path_index) = requested_path {
+            self.select_path(path_index, db)
+        } else if selection_changed {
+            self.selected_bbox()
+        } else {
+            None
+        };
+        split
+            .and_then(|(_, mut detail)| self.timeline(&mut detail))
+            .or(focus)
     }
 
     pub(super) fn paint(
@@ -1087,7 +723,18 @@ impl TimingPanelState {
     ) -> Option<Option<Rect32>> {
         let paths = &self.analysis.paths;
         let index = id
-            .and_then(|id| paths.iter().position(|path| path.path_id == id))
+            .and_then(|id| {
+                paths
+                    .iter()
+                    .position(|path| path.path_id == id)
+                    .or_else(|| {
+                        paths.iter().position(|path| {
+                            id.strip_prefix(&path.corner)
+                                .and_then(|s| s.strip_prefix(':'))
+                                == Some(path.path_id.as_str())
+                        })
+                    })
+            })
             .or_else(|| {
                 id?.parse::<usize>()
                     .ok()
@@ -1231,30 +878,14 @@ impl LoadedViewer {
     }
 
     pub(super) fn timing_sidebar(&mut self, ui: &mut egui::Ui) {
-        let action = self
-            .timing
-            .as_mut()
-            .and_then(|timing| timing.sidebar(ui, &self.db));
-        if let Some(bbox) = action {
+        let Some(timing) = &mut self.timing else {
+            ui.spinner();
+            ui.label("Loading timing paths…");
+            return;
+        };
+        if let Some(bbox) = timing.sidebar(ui, &self.db) {
             self.pending_focus = Some(PendingFocus {
                 bbox: contextual_map_focus_bbox(bbox),
-                select_shape_id: None,
-                transition: FocusTransition::Animated,
-            });
-        }
-    }
-
-    pub(super) fn has_selected_timing_path(&self) -> bool {
-        self.timing
-            .as_ref()
-            .is_some_and(TimingPanelState::has_selected_path)
-    }
-
-    pub(super) fn timing_timeline(&mut self, ui: &mut egui::Ui) {
-        let action = self.timing.as_mut().and_then(|timing| timing.timeline(ui));
-        if let Some(bbox) = action {
-            self.pending_focus = Some(PendingFocus {
-                bbox,
                 select_shape_id: None,
                 transition: FocusTransition::Animated,
             });
@@ -1889,6 +1520,7 @@ fn timing_path_card(ui: &mut egui::Ui, path: &TimingPath, selected: bool) -> boo
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new(path.analysis_type.label().to_ascii_uppercase())

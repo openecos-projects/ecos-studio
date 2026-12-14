@@ -18,6 +18,8 @@ export function checklistProbe(step: string) {
   switch (eccFlowStepKey(step)) {
     case 'drc':
       return { kind: 'drc', id: '0' } as const
+    case 'cts':
+      return { kind: 'clock_tree' } as const
     case 'sta':
       return { kind: 'timing_path', id: '0' } as const
     case 'antennacheck':

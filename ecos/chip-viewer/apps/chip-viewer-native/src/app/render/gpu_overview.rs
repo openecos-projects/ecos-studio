@@ -53,7 +53,10 @@ fn lod3_tile_screen_px(zoom: f32, world: Rect32, canvas: egui::Rect) -> f32 {
     VIEW_TILE_LOD3_SIZE_DBU * world_to_screen_scale(world, canvas, zoom)
 }
 
-fn overview_tile_rect(tile: &chipgeom_format::GeometryViewTileRecord, lod: u8) -> Rect32 {
+pub(super) fn overview_tile_rect(
+    tile: &chipgeom_format::GeometryViewTileRecord,
+    lod: u8,
+) -> Rect32 {
     let tile_size = 4096_i64 << lod;
     let span_x = i64::from(tile.bbox.hx).div_euclid(tile_size)
         - i64::from(tile.bbox.lx).div_euclid(tile_size)

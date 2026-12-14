@@ -23,12 +23,9 @@ impl LoadedViewer {
 
         if matches!(
             target.kind,
-            FocusTargetKind::TimingPath
-                | FocusTargetKind::Drc
-                | FocusTargetKind::Antenna
-                | FocusTargetKind::Lvs
+            FocusTargetKind::Drc | FocusTargetKind::Antenna | FocusTargetKind::Lvs
         ) {
-            self.left_dock_tab = Some(LeftDockTab::Analysis);
+            self.activate_analysis_dock(LeftDockTab::Analysis);
         }
         let mut shape_id = None;
         let mut timing_selected = false;
@@ -38,15 +35,22 @@ impl LoadedViewer {
                 self.stats.bbox
             }
             FocusTargetKind::Bbox => None,
+            FocusTargetKind::ClockTree => {
+                if self.clock_tree.is_none() {
+                    return Err("Clock tree unavailable for this snapshot".into());
+                }
+                self.activate_analysis_dock(LeftDockTab::Clock);
+                if bbox.is_none() && highlight.is_none() {
+                    return Ok(());
+                }
+                None
+            }
             FocusTargetKind::TimingPath => {
+                self.activate_analysis_dock(LeftDockTab::Timing);
                 let resolved = self.timing.as_mut().and_then(|timing| {
                     timing.focus_from_studio(target.id.as_deref(), name, &self.db)
                 });
                 timing_selected = resolved.is_some();
-                if timing_selected {
-                    self.analysis_tab = AnalysisTab::Timing;
-                    self.analysis_tab_user_selected = true;
-                }
                 resolved.flatten()
             }
             FocusTargetKind::Drc => {

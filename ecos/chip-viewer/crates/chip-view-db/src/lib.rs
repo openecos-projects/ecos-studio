@@ -78,6 +78,7 @@ pub struct SnapshotStats {
     pub group_count: usize,
     pub bbox: Option<Rect32>,
     pub die_bbox: Option<Rect32>,
+    pub core_bbox: Option<Rect32>,
     pub owner_type_counts: BTreeMap<u8, usize>,
 }
 
@@ -1739,7 +1740,16 @@ fn filter_shape_ids_by_owner_types(
 
 impl ChipViewDb {
     pub fn open(manifest_path: impl AsRef<Path>) -> Result<Self> {
-        let (db, _timings) = Self::open_internal(manifest_path, false)?;
+        let (db, _timings) = Self::open_internal(|| GeometrySnapshot::open(manifest_path), false)?;
+        Ok(db)
+    }
+
+    /// Allow a valid empty view tile table when the consumer can render from shapes.
+    pub fn open_allow_empty_view(manifest_path: impl AsRef<Path>) -> Result<Self> {
+        let (db, _) = Self::open_internal(
+            || GeometrySnapshot::open_allow_empty_view(manifest_path),
+            false,
+        )?;
         Ok(db)
     }
 
@@ -1749,16 +1759,16 @@ impl ChipViewDb {
     /// are not needed to prepare the initial geometry. Unrouted net guides are
     /// always lazy, so `OpenTimings::net_guides` is zero.
     pub fn open_with_timings(manifest_path: impl AsRef<Path>) -> Result<(Self, OpenTimings)> {
-        Self::open_internal(manifest_path, true)
+        Self::open_internal(|| GeometrySnapshot::open(manifest_path), true)
     }
 
     fn open_internal(
-        manifest_path: impl AsRef<Path>,
+        open_snapshot: impl FnOnce() -> Result<GeometrySnapshot>,
         build_auxiliary_indexes: bool,
     ) -> Result<(Self, OpenTimings)> {
         let total_start = Instant::now();
         let snapshot_start = Instant::now();
-        let snapshot = GeometrySnapshot::open(manifest_path)?;
+        let snapshot = open_snapshot()?;
         let snapshot_open = snapshot_start.elapsed();
 
         let (optional, layer_index, shape_index) = std::thread::scope(|scope| {
@@ -1919,12 +1929,15 @@ impl ChipViewDb {
                 .unwrap_or_else(|| stats.bbox = Some(shape.bbox));
             if let Some(owner) = self.snapshot.owners().get(shape.owner_index as usize) {
                 *stats.owner_type_counts.entry(owner.owner_type).or_insert(0) += 1;
-                if owner.owner_type == OwnerType::Die as u8 {
-                    stats
-                        .die_bbox
-                        .as_mut()
-                        .map(|bbox| bbox.include(shape.bbox))
-                        .unwrap_or_else(|| stats.die_bbox = Some(shape.bbox));
+                let boundary = match OwnerType::from_raw(owner.owner_type) {
+                    Some(OwnerType::Die) => &mut stats.die_bbox,
+                    Some(OwnerType::Core) => &mut stats.core_bbox,
+                    _ => continue,
+                };
+                if let Some(bbox) = boundary {
+                    bbox.include(shape.bbox);
+                } else {
+                    *boundary = Some(shape.bbox);
                 }
             }
         }

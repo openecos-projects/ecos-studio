@@ -1461,3 +1461,6 @@ fn save_and_resume_flow_emits_resume_flow_event() {
     drop(app);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[path = "analysis_dock_tests.rs"]
+mod analysis_dock_tests;

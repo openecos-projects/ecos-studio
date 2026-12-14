@@ -349,6 +349,9 @@ impl LoadedViewer {
         } else {
             self.queue_fit_view();
         }
+        if step_view::is_cts(name) && self.clock_tree.is_some() {
+            self.activate_analysis_dock(LeftDockTab::Clock);
+        }
         self.update_step_dock();
     }
 

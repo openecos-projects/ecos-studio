@@ -4,6 +4,7 @@ export type ChipViewerIpcMode = 'view' | 'edit'
 export type ChipViewerFocusTargetKind =
   | 'bbox'
   | 'timing_path'
+  | 'clock_tree'
   | 'drc'
   | 'antenna'
   | 'lvs'

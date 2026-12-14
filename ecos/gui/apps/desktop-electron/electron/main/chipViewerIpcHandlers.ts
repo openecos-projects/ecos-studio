@@ -88,6 +88,7 @@ function focusKind(value: unknown): ChipViewerFocusTargetKind {
   switch (value) {
     case 'bbox':
     case 'timing_path':
+    case 'clock_tree':
     case 'drc':
     case 'lvs':
     case 'antenna':

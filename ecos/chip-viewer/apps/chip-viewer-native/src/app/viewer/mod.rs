@@ -5,6 +5,7 @@ mod objects;
 mod session_actions;
 mod step_switcher;
 use docks::dock_heading;
+pub(crate) use docks::split_panes;
 pub(super) use objects::ObjectSolo;
 pub(super) use step_switcher::StepCatalog;
 mod command_bar;
@@ -17,6 +18,8 @@ mod macro_guides;
 pub(super) mod macro_history;
 pub(super) mod macro_review;
 mod match_browser;
+mod minimap;
+pub(super) use minimap::Minimap;
 mod navigation;
 mod net_selection;
 mod preferences;
@@ -87,12 +90,16 @@ impl LoadedViewer {
             layer_ui_states_from_summaries(layer_catalog, &BTreeMap::new(), color_theme);
         let mut object_visibility = ObjectVisibility::default();
         let mut clock_tree = crate::clock_tree::ClockTreePanel::new(std::sync::Arc::clone(&db));
+        let cts = clock_tree.is_some()
+            && (step_view.as_ref().is_some_and(|s| s.show_clock_tree)
+                || analysis_paths
+                    .step
+                    .as_deref()
+                    .is_some_and(step_view::is_cts));
+        if let Some(tree) = clock_tree.as_mut().filter(|_| cts) {
+            tree.open_graph();
+        }
         if let Some(step_view) = step_view {
-            if step_view.show_clock_tree {
-                if let Some(tree) = &mut clock_tree {
-                    tree.open_graph();
-                }
-            }
             object_visibility = step_view.objects;
             for layer in &mut layers {
                 layer.visible = step_view.physical_layers.contains(&layer.layer_id);
@@ -267,7 +274,7 @@ impl LoadedViewer {
             map_loading: None,
             map_requests: None,
             analysis_load_error,
-            analysis_tab_user_selected: false,
+            analysis_tab_user_selected: cts,
             map_item_error: None,
             selected_map_bbox: None,
             focus_animation: None,
@@ -277,6 +284,7 @@ impl LoadedViewer {
             wheel_camera: wheel_camera::WheelCamera::default(),
             ruler_tool: RulerTool::default(),
             navigation,
+            minimap: Minimap::default(),
             screenshot: Screenshot::default(),
             layer_panel: LayerPanel::load(config.as_deref()),
             match_browser: MatchBrowser::default(),
@@ -296,7 +304,9 @@ impl LoadedViewer {
             layer_stack: LayerStack::default(),
             view3d_fitted: false,
             view3d_bootstrapped: false,
-            left_dock_tab: None,
+            left_dock_tab: cts.then_some(LeftDockTab::Clock),
+            reveal_left_dock: cts,
+            requested_dock_width: None,
             open_diagnostics: false,
             layers_collapsed: false,
             objects_collapsed: false,
@@ -333,9 +343,6 @@ impl LoadedViewer {
                 .as_ref()
                 .is_some_and(|l| !l.report_only)
             || self.analysis_load_error.is_some()
-            || self.clock_tree.is_some()
-            || self.timing_loading.is_some()
-            || self.timing.is_some()
     }
 
     pub(super) fn analysis_sidebar(&mut self, ui: &mut egui::Ui) {
@@ -356,17 +363,9 @@ impl LoadedViewer {
         let has_antenna = self.antenna_overlay.is_some();
         let has_lvs = self.lvs_analysis.is_some();
         let has_maps = self.map_catalog.is_some() || self.map_catalog_error.is_some();
-        let has_clock_tree = self.clock_tree.is_some();
-        let has_timing = self.timing.is_some();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
             for (tab, name, available, count) in [
-                (
-                    AnalysisTab::Timing,
-                    "TIMING",
-                    has_timing,
-                    self.timing.as_ref().map(|s| s.path_count()),
-                ),
                 (
                     AnalysisTab::Drc,
                     "DRC",
@@ -395,7 +394,6 @@ impl LoadedViewer {
                     has_maps,
                     self.map_catalog.as_ref().map(MapCatalog::item_count),
                 ),
-                (AnalysisTab::ClockTree, "CLOCK TREE", has_clock_tree, None),
                 (
                     AnalysisTab::Report,
                     "REPORT",
@@ -423,15 +421,10 @@ impl LoadedViewer {
         let show_antenna = self.analysis_tab == AnalysisTab::Antenna && has_antenna;
         let show_lvs = self.analysis_tab == AnalysisTab::Lvs && has_lvs;
         let show_map = self.analysis_tab == AnalysisTab::Map && has_maps;
-        let show_clock_tree = self.analysis_tab == AnalysisTab::ClockTree && has_clock_tree;
-        let show_timing = self.analysis_tab == AnalysisTab::Timing && has_timing;
-
         if self.analysis_tab == AnalysisTab::Report {
             if let Some(report) = &mut self.step_report {
                 report.show(ui);
             }
-        } else if show_timing {
-            self.timing_sidebar(ui);
         } else if show_drc {
             self.violation_browser_ui(ui, AnalysisTab::Drc);
         } else if show_antenna {
@@ -440,8 +433,6 @@ impl LoadedViewer {
             self.lvs_sidebar(ui);
         } else if show_map {
             self.map_sidebar(ui);
-        } else if show_clock_tree {
-            self.clock_tree_controls(ui);
         } else if has_drc {
             self.violation_browser_ui(ui, AnalysisTab::Drc);
         } else if has_antenna {
@@ -450,10 +441,6 @@ impl LoadedViewer {
             self.lvs_sidebar(ui);
         } else if has_maps {
             self.map_sidebar(ui);
-        } else if has_clock_tree {
-            self.clock_tree_controls(ui);
-        } else if has_timing {
-            self.timing_sidebar(ui);
         }
     }
 
@@ -1105,22 +1092,6 @@ impl LoadedViewer {
         let canvas = layout_canvas_rect(frame);
         let ruler_painter = frame_painter.clone();
         let painter = frame_painter.with_clip_rect(canvas);
-        let heatmap_popup_rect = self.map_heatmap_popup_rect(canvas);
-        let pointer_over_heatmap = heatmap_popup_rect.is_some_and(|rect| {
-            ui.ctx()
-                .input(|input| input.pointer.hover_pos())
-                .is_some_and(|pos| rect.contains(pos))
-        });
-        let pointer_in_canvas = ui
-            .ctx()
-            .input(|input| input.pointer.hover_pos())
-            .is_some_and(|pos| canvas.contains(pos));
-        let pointer_over_layout = pointer_in_canvas && !pointer_over_heatmap;
-        let drag_started_in_canvas = ui
-            .ctx()
-            .input(|input| input.pointer.press_origin())
-            .is_some_and(|pos| canvas.contains(pos));
-
         let Some(world) = self
             .stats
             .bbox
@@ -1143,6 +1114,18 @@ impl LoadedViewer {
             .map(|staging| staging.expanded_world(world))
             .unwrap_or(world);
 
+        let heatmap_popup_rect = self.map_heatmap_popup_rect(canvas);
+        let minimap_rect = self.minimap_rect(canvas, heatmap_popup_rect, world);
+        let minimap_blocked = self.minimap.capture(ui, minimap_rect);
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let pointer_over_heatmap =
+            heatmap_popup_rect.is_some_and(|rect| pointer.is_some_and(|p| rect.contains(p)));
+        let pointer_blocked = minimap_blocked || pointer_over_heatmap;
+        let pointer_over_layout = !pointer_blocked && pointer.is_some_and(|p| canvas.contains(p));
+        let drag_started_in_canvas = !minimap_blocked
+            && ui
+                .input(|i| i.pointer.press_origin())
+                .is_some_and(|p| canvas.contains(p));
         if canvas.is_positive() {
             self.navigation_frame(ui, world, canvas);
         }
@@ -1171,7 +1154,7 @@ impl LoadedViewer {
             return;
         }
 
-        if response.hovered() && !pointer_over_heatmap {
+        if response.hovered() && !pointer_blocked {
             let raw_scroll_delta_y = ui.ctx().input(|input| input.raw_scroll_delta.y);
             let zoom_delta = ui.ctx().input(|input| input.zoom_delta());
             let zoom_factor = if raw_scroll_delta_y.abs() > 0.0 {
@@ -1213,16 +1196,12 @@ impl LoadedViewer {
             .map(|layer| (layer.layer_id, layer.style))
             .collect();
         let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
-        let box_dragging = self.box_zoom(ui, &response, world, canvas, pointer_over_heatmap);
+        let box_dragging = self.box_zoom(ui, &response, world, canvas, pointer_blocked);
         let wire_primary_tool = self.edit_domain.is_wire()
             && self.wire_can_mutate()
             && self.wire_tools.tool != wire_edit::WireTool::Select
             && response.drag_started_by(egui::PointerButton::Primary);
-        if response.drag_started()
-            && drag_started_in_canvas
-            && !pointer_over_heatmap
-            && !box_dragging
-        {
+        if response.drag_started() && drag_started_in_canvas && !pointer_blocked && !box_dragging {
             self.focus_animation = None;
             self.pan_drag.reset();
             let mode = if response.drag_started_by(egui::PointerButton::Middle)
@@ -1273,7 +1252,8 @@ impl LoadedViewer {
             }
         }
         if response.dragged()
-            && (!pointer_over_heatmap
+            && !minimap_blocked
+            && (!pointer_blocked
                 || matches!(
                     self.pan_drag.mode(),
                     Some(CanvasDragMode::MacroMove | CanvasDragMode::Edit)
@@ -1332,10 +1312,10 @@ impl LoadedViewer {
                     .ctx()
                     .input(|i| i.raw_scroll_delta.y.abs() > f32::EPSILON))
             || self.focus_animation.is_some())
-            && !pointer_over_heatmap;
+            && !pointer_blocked;
         let is_pan_interacting = self.pan_drag.mode() == Some(CanvasDragMode::Pan)
             && (response.dragged() || response.drag_started())
-            && !pointer_over_heatmap;
+            && !pointer_blocked;
         let camera_activity = if is_interacting {
             gpu_overview::CameraActivity::Interacting
         } else {
@@ -1343,7 +1323,7 @@ impl LoadedViewer {
         };
         let viewport = screen_to_world_rect(canvas, world, canvas, self.zoom, self.pan);
         let pixels_per_point = ui.ctx().pixels_per_point();
-        if !box_dragging {
+        if !box_dragging && !minimap_blocked {
             self.wire_pointer(
                 ui,
                 &response,
@@ -1370,7 +1350,7 @@ impl LoadedViewer {
             .map(|pos| screen_to_world_point(pos, world, canvas, self.zoom, self.pan));
         let interaction_point = response
             .interact_pointer_pos()
-            .filter(|pos| canvas.contains(*pos) && !pointer_over_heatmap)
+            .filter(|pos| canvas.contains(*pos) && !pointer_blocked)
             .map(|pos| screen_to_world_point(pos, world, canvas, self.zoom, self.pan));
         let ruler_pointer = interaction_point.or(hover_world_point);
         let ruler_snap = ruler_pointer.and_then(|pointer| {
@@ -2303,6 +2283,9 @@ impl LoadedViewer {
         self.drc_detail_overlay(ui, canvas);
         self.antenna_detail_overlay(ui, canvas);
         self.map_heatmap_overlay(ui, canvas);
+        if let Some(map) = minimap_rect {
+            self.paint_minimap(ui, map, world, canvas, viewport, visibility_hash);
+        }
     }
 
     fn map_heatmap_popup_rect(&self, canvas: egui::Rect) -> Option<egui::Rect> {
@@ -2965,6 +2948,7 @@ impl LoadedViewer {
             self.shortcuts_overlay_visible = false;
             return;
         }
+        self.minimap_shortcut(ui);
         self.focus_coordinate_target(ui, world, canvas);
         self.poll_timing_violation_step(ui.ctx());
         if navigation::plain_shortcut(ui, egui::Key::G) {
@@ -4377,6 +4361,7 @@ impl LoadedViewer {
                                 ("H", "Hide active heatmap"),
                                 ("Shift+[ / Shift+]", "Decrease / increase heatmap opacity"),
                                 ("Ctrl+Shift+S", "Export viewport as PNG"),
+                                ("M", "Toggle layout navigator (Shift+M in wire editing)"),
                                 ("? / F1", "Toggle keyboard shortcuts"),
                                 (
                                     "Esc",
@@ -4542,7 +4527,8 @@ impl LoadedViewer {
         self.snapshot_epoch += 1;
         self.invalidate_diff_snapshot();
         self.net_selection.clear();
-        let graph_open = self.clock_tree.as_ref().is_some_and(|tree| tree.is_open());
+        let graph_open =
+            !self.switching_analysis && self.clock_tree.as_ref().is_some_and(|tree| tree.is_open());
         self.clock_tree = crate::clock_tree::ClockTreePanel::new(Arc::clone(&self.db));
         if let Some(tree) = self.clock_tree.as_mut().filter(|_| graph_open) {
             tree.open_graph();

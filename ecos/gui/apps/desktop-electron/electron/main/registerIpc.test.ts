@@ -3857,6 +3857,7 @@ describe('registerIpc', () => {
     }
     expect(api.focusTarget).toHaveBeenCalledTimes(1)
     for (const request of [
+      { workspacePath, step: 'CTS', kind: 'clock_tree' },
       { ...focus, kind: 'lvs', name: 'clk' },
       { ...focus, kind: 'drc', layer: 'M1' },
       { ...focus, kind: 'bbox', overlay: 'density', overlayName: 'place_density' },

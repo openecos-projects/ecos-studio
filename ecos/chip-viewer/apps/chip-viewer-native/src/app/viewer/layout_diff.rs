@@ -149,7 +149,7 @@ impl LayoutDiff {
         thread::Builder::new()
             .name("chip-viewer-baseline".into())
             .spawn(move || {
-                let result = ChipViewDb::open(&load_path)
+                let result = ChipViewDb::open_allow_empty_view(&load_path)
                     .map(|db| {
                         let layers = query_layers(
                             &db,

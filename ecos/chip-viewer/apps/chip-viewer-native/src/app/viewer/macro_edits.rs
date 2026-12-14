@@ -40,6 +40,7 @@ impl LoadedViewer {
             return;
         };
         staging.message = message;
+        self.minimap.macros_changed();
         let committed = staging.apply_staged_moves(moves);
         if committed.is_empty() {
             staging.queue.record_completed(total);
@@ -255,6 +256,9 @@ impl LoadedViewer {
         let Some(staging) = self.macro_staging.as_mut() else {
             return;
         };
+        if accepted {
+            self.minimap.macros_changed();
+        }
         if accepted && result.shape_id != 0 && result.staging_revision.is_some() {
             if let Some(commit) = &staged_macro {
                 staging.stage_placed(&commit.name, result.shape_id, result.committed_bbox);

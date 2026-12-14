@@ -8,6 +8,10 @@ pub(super) struct StepView {
     pub(super) physical_layers: BTreeSet<LayerId>,
 }
 
+pub(super) fn is_cts(step: &str) -> bool {
+    normalize_step(step) == "cts"
+}
+
 fn normalize_step(step: &str) -> String {
     let step = step.to_ascii_lowercase();
     let step = step
@@ -179,7 +183,7 @@ impl StepView {
             }
         }
         Some(Self {
-            show_clock_tree: step == "cts",
+            show_clock_tree: is_cts(&step),
             objects,
             physical_layers,
         })

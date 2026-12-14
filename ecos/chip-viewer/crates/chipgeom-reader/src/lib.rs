@@ -303,6 +303,18 @@ impl GeometryDeltaStorage {
 
 impl GeometrySnapshot {
     pub fn open(manifest_path: impl AsRef<Path>) -> Result<Self> {
+        let snapshot = Self::open_allow_empty_view(manifest_path)?;
+        if snapshot.view_tile_records().is_empty() && !snapshot.shapes().is_empty() {
+            anyhow::bail!(
+                "geometry.view.bin must contain view tile records for non-empty snapshots"
+            );
+        }
+        Ok(snapshot)
+    }
+
+    /// Open a checked snapshot for consumers with a shape-based overview fallback.
+    /// The view file and its valid header are still required.
+    pub fn open_allow_empty_view(manifest_path: impl AsRef<Path>) -> Result<Self> {
         let manifest = read_manifest(manifest_path.as_ref())?;
         let meta = mmap_checked(
             &manifest.meta,
@@ -572,11 +584,6 @@ impl GeometrySnapshot {
         }
         if self.sidmap_records().len() != self.shapes().len() {
             anyhow::bail!("geometry.sidmap.bin count does not match geometry.shapes.bin");
-        }
-        if self.view_tile_records().is_empty() && !self.shapes().is_empty() {
-            anyhow::bail!(
-                "geometry.view.bin must contain view tile records for non-empty snapshots"
-            );
         }
         Ok(())
     }

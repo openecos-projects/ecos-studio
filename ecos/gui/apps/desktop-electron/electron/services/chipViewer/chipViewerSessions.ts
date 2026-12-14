@@ -124,6 +124,7 @@ export class ChipViewerSessions {
     const session = edit ?? (await this.ensureView(workspacePath, step))
     if (
       kind === 'timing_path' ||
+      kind === 'clock_tree' ||
       kind === 'drc' ||
       kind === 'antenna' ||
       kind === 'lvs' ||
