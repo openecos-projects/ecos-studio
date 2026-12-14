@@ -7,14 +7,6 @@ import type {
   EccFlowRunResult,
   EccFlowRunStepRequest,
   EccFlowRunStepResult,
-  EccLayoutEditApplyRequest,
-  EccLayoutEditApplyResult,
-  EccLayoutEditBeginRequest,
-  EccLayoutEditBeginResult,
-  EccLayoutEditDiscardRequest,
-  EccLayoutEditDiscardResult,
-  EccLayoutEditSaveRequest,
-  EccLayoutEditSaveResult,
   EccRuntimeEvent,
   EccCandidateCapabilitiesRequest,
   EccCandidateCapabilitiesResult,
@@ -479,24 +471,6 @@ export class EccRpcRuntimeService {
     request: EccWorkspaceExportSignoffRequest,
   ): Promise<EccWorkspaceExportSignoffResult> {
     return this.runtimeForHandle(request.workspaceHandle).exportSignoff(request)
-  }
-
-  layoutEditBegin(request: EccLayoutEditBeginRequest): Promise<EccLayoutEditBeginResult> {
-    return this.runtimeForHandle(request.workspaceHandle).layoutEditBegin(request)
-  }
-
-  layoutEditApply(request: EccLayoutEditApplyRequest): Promise<EccLayoutEditApplyResult> {
-    return this.runtimeForHandle(request.workspaceHandle).layoutEditApply(request)
-  }
-
-  layoutEditSave(request: EccLayoutEditSaveRequest): Promise<EccLayoutEditSaveResult> {
-    return this.runtimeForHandle(request.workspaceHandle).layoutEditSave(request)
-  }
-
-  layoutEditDiscard(
-    request: EccLayoutEditDiscardRequest,
-  ): Promise<EccLayoutEditDiscardResult> {
-    return this.runtimeForHandle(request.workspaceHandle).layoutEditDiscard(request)
   }
 
   async runFlow(request: EccFlowRunRequest): Promise<EccFlowRunResult> {

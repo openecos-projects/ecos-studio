@@ -6,14 +6,6 @@ import type {
   EccFlowRunResult,
   EccFlowRunStepRequest,
   EccFlowRunStepResult,
-  EccLayoutEditApplyRequest,
-  EccLayoutEditApplyResult,
-  EccLayoutEditBeginRequest,
-  EccLayoutEditBeginResult,
-  EccLayoutEditDiscardRequest,
-  EccLayoutEditDiscardResult,
-  EccLayoutEditSaveRequest,
-  EccLayoutEditSaveResult,
   EccPersistedEngineeringSnapshot,
   EccRuntimeEvent,
   EccRuntimeOperation,
@@ -528,28 +520,6 @@ export class EccWorkspaceRuntime {
     request: EccWorkspaceExportSignoffRequest,
   ): Promise<EccWorkspaceExportSignoffResult> {
     return this.commands.exportSignoff(request)
-  }
-
-  layoutEditBegin(request: EccLayoutEditBeginRequest): Promise<EccLayoutEditBeginResult> {
-    return this.commands.layoutEditBegin(request)
-  }
-
-  layoutEditApply(request: EccLayoutEditApplyRequest): Promise<EccLayoutEditApplyResult> {
-    return this.commands.layoutEditApply(request)
-  }
-
-  async layoutEditSave(
-    request: EccLayoutEditSaveRequest,
-  ): Promise<EccLayoutEditSaveResult> {
-    const result = await this.commands.layoutEditSave(request)
-    this.stepConfigurationCache.clear()
-    return result
-  }
-
-  layoutEditDiscard(
-    request: EccLayoutEditDiscardRequest,
-  ): Promise<EccLayoutEditDiscardResult> {
-    return this.commands.layoutEditDiscard(request)
   }
 
   runFlow(request: EccFlowRunRequest): Promise<EccFlowRunResult> {
