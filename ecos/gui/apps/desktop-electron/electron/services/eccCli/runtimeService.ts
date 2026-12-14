@@ -104,6 +104,7 @@ import {
   type PersistedFlow,
 } from './persistedState'
 import { rehearseWorkspaceCreate } from './workspaceCreateRehearsal'
+import { forkWorkspace } from './workspaceFork'
 import {
   watchWorkspaceOperationFiles,
   type WorkspaceOperationFileWatcher,
@@ -116,6 +117,7 @@ const PROCESS_POLL_MS = 5_000
 interface WorkspaceSession {
   directory: string
   handle: string
+  projectId: string
   projectRoot: string
   workspaceId: string
   workspaceRevision: number
@@ -152,6 +154,7 @@ export class EccCliRuntimeService {
   private readonly legacyReadOnlyRoots = new Set<string>()
   private readonly operations = new Map<string, TrackedOperation>()
   private readonly defViewsInFlight = new Set<string>()
+  private readonly forksInFlight = new Set<string>()
   private readonly outcomes: EccRuntimeOperation[] = []
   private readonly eventListeners = new Set<(event: EccRuntimeEvent) => void>()
   private readonly projectionListeners = new Set<(generation: number) => void>()
@@ -622,6 +625,9 @@ export class EccCliRuntimeService {
     const existingHandle = this.handleByDirectory.get(directory)
     if (existingHandle)
       return { ...(await this.workspaceSession(existingHandle)), reused: true }
+    if (this.forksInFlight.has(directory)) {
+      throw codedError('Workspace fork is still being created.', 'WORKSPACE_BUSY')
+    }
     const discovered = await this.discoverProject(directory)
     if (!discovered) throw new Error('Workspace is not declared by a Project Manifest.')
     const manifest = await this.loadProjectManifest(
@@ -640,11 +646,20 @@ export class EccCliRuntimeService {
     directory =
       declared?.directory ?? normalizeWorkspacePath(await realpath(entry.workspace_path))
     const snapshot = await readPersistedEngineeringSnapshot(directory, entry.workspace_id)
+    return await this.activateWorkspace(directory, manifest, snapshot)
+  }
+
+  private async activateWorkspace(
+    directory: string,
+    manifest: ProjectManifest,
+    snapshot: Pick<EccEngineeringSnapshot, 'workspaceId' | 'workspaceRevision'>,
+  ) {
     const session: WorkspaceSession = {
       directory,
       handle: randomUUID(),
-      projectRoot: discovered.projectRoot,
-      workspaceId: entry.workspace_id,
+      projectId: manifest.project_id,
+      projectRoot: manifest.root_path,
+      workspaceId: snapshot.workspaceId,
       workspaceRevision: snapshot.workspaceRevision,
     }
     this.sessions.set(session.handle, session)
@@ -1435,9 +1450,32 @@ export class EccCliRuntimeService {
   }
 
   async deriveWorkspace(
-    _request: EccWorkspaceDeriveRequest & { workspaceHandle: string },
+    request: EccWorkspaceDeriveRequest & { workspaceHandle: string },
   ): Promise<EccWorkspaceDeriveResult> {
-    throw new Error('Workspace derive requires the ECC RPC runtime.')
+    const source = this.requireSession(request.workspaceHandle)
+    this.assertProjectWritable(source.projectRoot)
+    const target = resolve(request.targetDirectory)
+    if (
+      this.isWorkspaceRuntimeActive(source.directory) ||
+      this.isWorkspaceRuntimeActive(target)
+    ) {
+      throw codedError('Workspace is busy.', 'WORKSPACE_BUSY')
+    }
+    if (this.handleByDirectory.has(target))
+      throw new Error('Workspace fork target is already open.')
+    this.forksInFlight.add(source.directory)
+    this.forksInFlight.add(target)
+    try {
+      const { directory, manifest, snapshot } = await forkWorkspace(
+        this.cli,
+        source,
+        request,
+      )
+      return await this.activateWorkspace(directory, manifest, snapshot)
+    } finally {
+      this.forksInFlight.delete(source.directory)
+      this.forksInFlight.delete(target)
+    }
   }
 
   operationProjection(): EccBackgroundOperationProjection {
@@ -1511,6 +1549,7 @@ export class EccCliRuntimeService {
     const normalized = normalizeWorkspacePath(directory)
     return (
       this.defViewsInFlight.has(normalized) ||
+      this.forksInFlight.has(normalized) ||
       [...this.operations.values()].some(
         (tracked) =>
           normalizeWorkspacePath(tracked.session.directory) === normalized &&
@@ -2067,7 +2106,7 @@ export class EccCliRuntimeService {
   }
 }
 
-function sessionResult(session: WorkspaceSession): EccWorkspaceOpenResult {
+function sessionResult(session: WorkspaceSession) {
   return {
     directory: session.directory,
     workspaceHandle: session.handle,
