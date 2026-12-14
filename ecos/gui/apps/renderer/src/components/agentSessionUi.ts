@@ -4,6 +4,7 @@ import type {
   DesktopAgentInteractionRequest,
   DesktopAgentModelSettings,
   DesktopAgentRunStatus,
+  DesktopAgentWorkspaceRerunPrepareResult,
   EccWorkspaceInspectSignoffResult,
 } from '@ecos-studio/shared'
 
@@ -20,6 +21,7 @@ export type PendingGuiAction =
       type: 'rerun'
       contract: NonNullable<DesktopAgentEvent['workspaceRerun']>
       token: string
+      prepared?: DesktopAgentWorkspaceRerunPrepareResult
     }
   | {
       type: 'continue'
