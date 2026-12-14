@@ -13,8 +13,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_model::{OwnerRef, OwnerType, ShapeRecord};
 use chip_model::{Point32, Rect32};
 use chip_view_backend::macro_plan::{
     macro_saved_rect, macro_staging_slots, stdcell_staging_rect, MacroStageSize,
@@ -22,20 +20,19 @@ use chip_view_backend::macro_plan::{
 use chip_view_backend::{
     BackendSession, PlacementInstance, QueryRect, SavedMacroOrigin, StagedMacroSlot,
 };
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_view_db::ChipViewDb;
+
 use serde::Deserialize;
 
 use crate::macro_ops::native_macro_plan::coordinates;
-use crate::macro_ops::{MacroOpQueue, PlacementStatus, PlannedMacroMove};
+#[cfg(test)]
+use crate::macro_ops::PlannedMacroMove;
+use crate::macro_ops::{MacroOpQueue, PlacementStatus};
 use crate::macro_orient::{MacroOrientation, MasterSymmetry};
-
-/// Layout geometry lives on layer 0; see `LAYOUT_GEOMETRY_LAYER` in app.rs.
-const LAYOUT_GEOMETRY_LAYER: u16 = 0;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MacroStagingManifestFile {
+    #[cfg(test)]
     #[serde(default)]
     schema: u32,
     #[serde(default)]
@@ -185,6 +182,7 @@ impl<'a> IntoIterator for &'a MacroSelection {
 
 pub(crate) struct StagedMacro {
     pub name: String,
+    #[cfg(test)]
     pub master: String,
     /// Master width in DBU at R0 orientation.
     pub width: i64,
@@ -299,12 +297,6 @@ pub(crate) fn placement_rect(bounds: &QueryRect) -> Rect32 {
     }
 }
 
-fn read_staging_manifest(path: &Path) -> Option<MacroStagingManifestFile> {
-    let content = std::fs::read_to_string(path).ok()?;
-    let manifest: MacroStagingManifestFile = serde_json::from_str(&content).ok()?;
-    (manifest.schema == 1).then_some(manifest)
-}
-
 /// Visual placeholder covering the unplaced standard-cell population.
 pub(crate) struct StdcellBlob {
     pub count: u64,
@@ -313,17 +305,6 @@ pub(crate) struct StdcellBlob {
 }
 
 impl MacroStagingState {
-    /// Loads the staging manifest published by the Electron bridge and
-    /// reconciles it against the snapshot. Returns `None` when the file is
-    /// unreadable or malformed; the viewer then stays in move-only mode.
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(crate) fn load(path: &Path, db: &ChipViewDb) -> Option<Self> {
-        let manifest = read_staging_manifest(path)?;
-        let mut state = Self::from_manifest(manifest, die_rect(db), resolve_core_rect(db))?;
-        state.reconcile(db);
-        Some(state)
-    }
-
     fn from_manifest(
         manifest: MacroStagingManifestFile,
         die: Option<Rect32>,
@@ -369,6 +350,7 @@ impl MacroStagingState {
             }
             state.staged.push(StagedMacro {
                 name: entry.name,
+                #[cfg(test)]
                 master: entry.master,
                 width: entry.width_dbu,
                 height: entry.height_dbu,
@@ -406,6 +388,7 @@ impl MacroStagingState {
             .and_then(
                 |path| match chip_view_backend::read_macro_staging_manifest(path) {
                     Ok(manifest) => Some(MacroStagingManifestFile {
+                        #[cfg(test)]
                         schema: manifest.schema,
                         die_area: manifest
                             .has_die_area
@@ -458,6 +441,7 @@ impl MacroStagingState {
                 },
             )
             .unwrap_or(MacroStagingManifestFile {
+                #[cfg(test)]
                 schema: 1,
                 die_area: None,
                 dbu_per_micron: None,
@@ -641,25 +625,6 @@ impl MacroStagingState {
         world
     }
 
-    /// Index of the staged macro whose rectangle contains the point, allowing
-    /// `tolerance_dbu` of slop per side so far-out macros stay clickable at
-    /// fit zoom. `tolerance_dbu` is 0 for an exact hit test.
-    pub(crate) fn staged_index_at(&self, point: Point32, tolerance_dbu: i32) -> Option<usize> {
-        self.staged
-            .iter()
-            .position(|macro_entry| rect_contains_with_slop(macro_entry.rect, point, tolerance_dbu))
-    }
-
-    pub(crate) fn staged_target_at(
-        &self,
-        point: Point32,
-        tolerance_dbu: i32,
-    ) -> Option<MacroTarget> {
-        self.staged_index_at(point, tolerance_dbu)
-            .and_then(|index| self.staged.get(index))
-            .map(|macro_entry| MacroTarget::Staged(macro_entry.name.clone()))
-    }
-
     /// A staged macro is considered placed once its accepted rectangle fits
     /// inside the core. It remains in this list until a later snapshot emits
     /// a real placed shape, but it no longer blocks Save.
@@ -678,32 +643,6 @@ impl MacroStagingState {
 
     pub(crate) fn unplaced_staged_count(&self) -> usize {
         self.unplaced_staged_names().len()
-    }
-
-    /// True when the instance name belongs to a block macro: staged here,
-    /// placed with a tracked orientation, or backed by a block master.
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(crate) fn is_macro_instance(&self, db: &ChipViewDb, name: &str) -> bool {
-        if self
-            .staged
-            .iter()
-            .any(|macro_entry| macro_entry.name == name)
-            || self.orient_by_name.contains_key(name)
-        {
-            return true;
-        }
-        instance_master_name(db, name)
-            .and_then(|master| db.master_by_name(&master))
-            .is_some_and(is_block_master)
-    }
-
-    /// Orientation tracked for a placed macro, defaulting to R0 when the
-    /// manifest did not carry it.
-    pub(crate) fn orient_of(&self, name: &str) -> MacroOrientation {
-        self.orient_by_name
-            .get(name)
-            .copied()
-            .unwrap_or(MacroOrientation::R0)
     }
 
     pub(crate) fn status_of(&self, name: &str) -> PlacementStatus {
@@ -733,15 +672,6 @@ impl MacroStagingState {
             .map(|target| self.status_of(target.name()));
         let first = statuses.next()?;
         statuses.all(|status| status == first).then_some(first)
-    }
-
-    /// Drops staged macros that now have a placed shape and prunes selection
-    /// entries whose shapes disappeared. Called after every snapshot reload.
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(crate) fn reconcile(&mut self, db: &ChipViewDb) {
-        self.reconcile_selection(|name| instance_shape(db, name).is_some());
-        self.die_rect = die_rect(db).or(self.die_rect);
-        self.core_rect = resolve_core_rect(db).or(self.die_rect);
     }
 
     pub(crate) fn reconcile_native(&mut self, source: &NativeMacroPlacement) {
@@ -787,6 +717,7 @@ impl MacroStagingState {
                 let item = instances.get(slot.name.as_str())?;
                 Some(StagedMacro {
                     name: slot.name,
+                    #[cfg(test)]
                     master: item.master.clone(),
                     width: i64::from(item.width),
                     height: i64::from(item.height),
@@ -822,21 +753,6 @@ impl MacroStagingState {
             })
             .collect::<Vec<_>>();
         self.selection.replace(reconciled);
-    }
-
-    /// Gathers the current placement views for every selected macro.
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(crate) fn selected_placement_views(&self, db: &ChipViewDb) -> Vec<MacroPlacementView> {
-        self.placement_views(
-            |entry| master_symmetry(db, &entry.master),
-            |name| {
-                Some((
-                    instance_shape(db, name)?.bbox,
-                    self.orient_of(name),
-                    instance_symmetry(db, name),
-                ))
-            },
-        )
     }
 
     pub(crate) fn native_placement_views(
@@ -941,26 +857,6 @@ impl MacroStagingState {
             .collect()
     }
 
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(crate) fn targets_intersecting(
-        &self,
-        db: &ChipViewDb,
-        rect: Rect32,
-    ) -> BTreeSet<MacroTarget> {
-        let mut targets = self
-            .staged
-            .iter()
-            .filter(|macro_entry| macro_entry.rect.intersects(rect))
-            .map(|macro_entry| MacroTarget::Staged(macro_entry.name.clone()))
-            .collect::<BTreeSet<_>>();
-        for name in self.orient_by_name.keys() {
-            if instance_shape(db, name).is_some_and(|shape| shape.bbox.intersects(rect)) {
-                targets.insert(MacroTarget::Placed(name.clone()));
-            }
-        }
-        targets
-    }
-
     pub(crate) fn native_targets_intersecting(
         source: &NativeMacroPlacement,
         rect: Rect32,
@@ -989,6 +885,7 @@ impl MacroStagingState {
 
     /// Applies orientation-only operations to macros that still live in the
     /// local staging row and returns the moves that require backend commands.
+    #[cfg(test)]
     pub(crate) fn apply_staged_moves(
         &mut self,
         moves: Vec<PlannedMacroMove>,
@@ -1040,121 +937,6 @@ fn saved_macro_rect(position: Point32, width: i64, height: i64) -> Option<Rect32
 
 fn staged_rect([lx, ly, hx, hy]: [i32; 4]) -> Rect32 {
     Rect32 { lx, ly, hx, hy }
-}
-
-pub(crate) fn is_block_master(master: &chip_model::MasterMetadata) -> bool {
-    master
-        .master_type
-        .trim()
-        .to_ascii_uppercase()
-        .starts_with("BLOCK")
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn master_symmetry(db: &ChipViewDb, master: &str) -> MasterSymmetry {
-    db.master_by_name(master)
-        .map(|metadata| MasterSymmetry::parse(&metadata.symmetry))
-        .unwrap_or_default()
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn instance_symmetry(db: &ChipViewDb, instance: &str) -> MasterSymmetry {
-    instance_master_name(db, instance)
-        .and_then(|master| {
-            db.master_by_name(&master)
-                .map(|metadata| metadata.symmetry.clone())
-        })
-        .map(|symmetry| MasterSymmetry::parse(&symmetry))
-        .unwrap_or_default()
-}
-
-/// Master name for a placed instance.
-#[cfg(any(test, feature = "legacy-comparison"))]
-pub(crate) fn instance_master_name(db: &ChipViewDb, instance: &str) -> Option<String> {
-    let shape = instance_shape(db, instance)?;
-    let owner = db.owner_for_shape(shape)?;
-    db.instance_master_name(owner).map(str::to_owned)
-}
-
-/// The placed `InstanceBBox` shape for an instance name, if any.
-#[cfg(any(test, feature = "legacy-comparison"))]
-pub(crate) fn instance_shape<'a>(db: &'a ChipViewDb, instance: &str) -> Option<&'a ShapeRecord> {
-    db.query_owner_name(instance)
-        .into_iter()
-        .filter_map(|shape_id| db.find_shape(shape_id))
-        .find(|shape| {
-            db.owner_for_shape(shape).is_some_and(|owner| {
-                OwnerType::from_raw(owner.owner_type) == Some(OwnerType::InstanceBBox)
-            })
-        })
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-pub(crate) fn shape_instance_name<'a>(db: &'a ChipViewDb, shape: &ShapeRecord) -> Option<&'a str> {
-    db.owner_for_shape(shape)
-        .and_then(|owner| db.owner_name(owner))
-}
-
-/// Names of placed instances overlapping `bbox`, excluding every instance
-/// participating in the same planned batch.
-#[cfg(any(test, feature = "legacy-comparison"))]
-pub(crate) fn instance_names_intersecting_except(
-    db: &ChipViewDb,
-    bbox: Rect32,
-    skipped_names: &BTreeSet<String>,
-) -> Vec<String> {
-    db.query_layer_intersect_records(LAYOUT_GEOMETRY_LAYER, bbox)
-        .into_iter()
-        .filter(|shape| {
-            db.owner_for_shape(shape)
-                .is_some_and(|owner| owner_type_is(owner, OwnerType::InstanceBBox))
-        })
-        .filter(|shape| rects_overlap(shape.bbox, bbox))
-        .filter_map(|shape| shape_instance_name(db, shape))
-        .filter(|name| !skipped_names.contains(*name))
-        .map(str::to_owned)
-        .collect()
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn owner_type_is(owner: &OwnerRef, expected: OwnerType) -> bool {
-    OwnerType::from_raw(owner.owner_type) == Some(expected)
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn die_rect(db: &ChipViewDb) -> Option<Rect32> {
-    boundary_rect(db, OwnerType::Die)
-}
-
-/// Core boundary used for placement constraints, falling back to the die
-/// when the snapshot has no explicit core shape.
-#[cfg(any(test, feature = "legacy-comparison"))]
-pub(crate) fn resolve_core_rect(db: &ChipViewDb) -> Option<Rect32> {
-    boundary_rect(db, OwnerType::Core).or_else(|| boundary_rect(db, OwnerType::Die))
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn boundary_rect(db: &ChipViewDb, expected: OwnerType) -> Option<Rect32> {
-    let query_bounds = db.stats().bbox.unwrap_or(Rect32 {
-        lx: i32::MIN / 2,
-        ly: i32::MIN / 2,
-        hx: i32::MAX / 2,
-        hy: i32::MAX / 2,
-    });
-    db.query_layer_intersect_records(LAYOUT_GEOMETRY_LAYER, query_bounds)
-        .into_iter()
-        .find(|shape| {
-            db.owner_for_shape(shape)
-                .is_some_and(|owner| owner_type_is(owner, expected))
-        })
-        .map(|shape| shape.bbox)
-}
-
-pub(crate) fn rect_contains_with_slop(rect: Rect32, point: Point32, slop_dbu: i32) -> bool {
-    point.x >= rect.lx.saturating_sub(slop_dbu)
-        && point.x <= rect.hx.saturating_add(slop_dbu)
-        && point.y >= rect.ly.saturating_sub(slop_dbu)
-        && point.y <= rect.hy.saturating_add(slop_dbu)
 }
 
 /// Paints the unplaced-stdcell placeholder blob in screen space. The striped

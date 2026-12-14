@@ -88,11 +88,6 @@ struct Args {
     #[arg(long, requires = "eccdb", conflicts_with_all = ["native_canvas_def", "native_canvas_binary"])]
     native_canvas_snapshot: bool,
 
-    #[cfg(feature = "legacy-comparison")]
-    /// Compare old Binary v3 rendering projection against native LEF/DEF for the same design.
-    #[arg(long, num_args = 3.., value_names = ["OLD_V3", "DEF", "LEF"], conflicts_with_all = ["manifest", "eccdb", "replay", "native_backend_probe", "native_backend_view", "native_backend_lefdef_view", "native_backend_lefdef_probe", "native_canvas_def"])]
-    native_canvas_parity: Option<Vec<PathBuf>>,
-
     /// Open native ECCDB tech/library/design binaries and query one viewport without a window.
     #[arg(long, num_args = 3, value_names = ["TECH", "LIBRARY", "DESIGN"], conflicts_with_all = ["manifest", "eccdb", "replay", "native_backend_view"])]
     native_backend_probe: Option<Vec<PathBuf>>,
@@ -544,36 +539,6 @@ fn main() -> Result<()> {
         let session =
             chip_view_backend::BackendSession::open_replay_snapshot(&path.to_string_lossy())?;
         session.write_thumbnail(&output.to_string_lossy())?;
-        return Ok(());
-    }
-
-    #[cfg(feature = "legacy-comparison")]
-    if let Some(paths) = &args.native_canvas_parity {
-        let report = crate::app::native_canvas::compare_old_and_native(
-            &paths[0],
-            crate::app::native_canvas::NativeCanvasSource::LefDef {
-                def: paths[1].clone(),
-                lefs: paths[2..].to_vec(),
-            },
-        )?;
-        let matched = report.old_only_count == 0 && report.new_only_count == 0;
-        let category_counts_match =
-            report.old_projection_category_counts == report.new_projection_category_counts;
-        println!("{}", serde_json::to_string(&report)?);
-        anyhow::ensure!(
-            matched,
-            "old/new render projection mismatch: old-only={}, new-only={}",
-            report.old_only_count,
-            report.new_only_count
-        );
-        anyhow::ensure!(
-            category_counts_match,
-            "old/new projection category count mismatch"
-        );
-        anyhow::ensure!(
-            report.physical_layer_differences.is_empty(),
-            "old/new physical layer catalog mismatch"
-        );
         return Ok(());
     }
 

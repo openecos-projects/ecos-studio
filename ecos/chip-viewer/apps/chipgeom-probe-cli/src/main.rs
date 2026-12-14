@@ -1,7 +1,5 @@
 #![recursion_limit = "256"]
 
-#[cfg(feature = "legacy-comparison")]
-mod legacy;
 mod native;
 
 use anyhow::Result;
@@ -14,11 +12,8 @@ use std::path::PathBuf;
 #[derive(Debug, Parser)]
 struct Args {
     /// Compatibility alias for the default CXX backend.
-    #[arg(long, hide = true, conflicts_with = "legacy_comparison")]
+    #[arg(long, hide = true)]
     native: bool,
-    /// Explicit historical Rust database comparison (requires legacy-comparison feature).
-    #[arg(long)]
-    legacy_comparison: bool,
     #[arg(long, required_unless_present = "eccdb")]
     manifest: Option<PathBuf>,
     /// Open a self-contained Binary v3 snapshot.
@@ -27,7 +22,7 @@ struct Args {
     #[arg(long)]
     json: bool,
     /// Include the complete logical endpoint table in native JSON output.
-    #[arg(long, requires = "json", conflicts_with = "legacy_comparison")]
+    #[arg(long, requires = "json")]
     connectivity: bool,
     #[arg(long)]
     name: Option<String>,
@@ -69,12 +64,6 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    if args.legacy_comparison {
-        #[cfg(feature = "legacy-comparison")]
-        return legacy::run(args);
-        #[cfg(not(feature = "legacy-comparison"))]
-        anyhow::bail!("Rebuild with --features legacy-comparison for the historical probe");
-    }
     native::run(&args)
 }
 

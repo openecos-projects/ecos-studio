@@ -14,15 +14,13 @@ use chip_model::{ClockNodeKind, ClockTreeAnalysisSource, ClockTreeStage, ClockTr
 use chip_view_backend::clock_topology::{
     analyze_clock_topology, ClockTopologyEdge, ClockTopologyNode, ClockTopologyStats,
 };
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_view_db::ChipViewDb;
 
 use layout::TreeRow;
 
 pub(crate) fn build_native_clock_view(
     snapshot: &chipgeom_reader::ClockTreeSnapshot,
 ) -> anyhow::Result<ClockTreeView> {
-    ClockTreeView::build_with_topology(snapshot, native_clock_topology)
+    ClockTreeView::build(snapshot)
 }
 
 fn native_clock_topology(
@@ -50,6 +48,7 @@ fn native_clock_topology(
     let mut topology = ClockTopology {
         children: Vec::with_capacity(nodes.len()),
         parents: Vec::with_capacity(nodes.len()),
+        #[cfg(test)]
         depth: Vec::with_capacity(nodes.len()),
         stats: Vec::with_capacity(nodes.len()),
         summary: clock_stats(data.summary),
@@ -58,6 +57,7 @@ fn native_clock_topology(
     for row in data.rows {
         topology.children.push(row.children);
         topology.parents.push(row.parents);
+        #[cfg(test)]
         topology.depth.push(row.depth);
         topology.stats.push(clock_stats(row.stats));
     }
@@ -170,8 +170,6 @@ enum TreeViewMode {
 
 #[derive(Clone)]
 enum ClockSource {
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    Legacy(Arc<ChipViewDb>),
     Native(Arc<chip_view_backend::BackendSession>),
     Companion(Arc<chipgeom_reader::GeometryManifest>),
 }
@@ -209,12 +207,6 @@ pub(crate) struct ClockTreePanel {
 }
 
 impl ClockTreePanel {
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(crate) fn new(db: Arc<ChipViewDb>) -> Option<Self> {
-        db.has_clock_tree_manifest()
-            .then(|| Self::empty(Some(ClockSource::Legacy(db))))
-    }
-
     pub(crate) fn from_session(session: Arc<chip_view_backend::BackendSession>) -> Option<Self> {
         session
             .has_clock_tree()
@@ -296,8 +288,6 @@ impl ClockTreePanel {
             std::thread::spawn(move || {
                 let result = (|| -> anyhow::Result<ClockData> {
                     let view = match source {
-                        #[cfg(any(test, feature = "legacy-comparison"))]
-                        ClockSource::Legacy(db) => db.clock_tree()?.map(ClockTreeView::build),
                         ClockSource::Companion(manifest) => {
                             chip_view_backend::clock_topology::read_companion_clock_tree(&manifest)?
                                 .as_ref()

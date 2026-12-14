@@ -3,14 +3,10 @@ use std::collections::BTreeSet;
 use super::{focus_target_for_shape_ids, LoadedViewer, PendingFocus};
 use crate::clock_tree::view_model::ClockNode;
 use crate::clock_tree::{ClockTreeSelection, LayoutTarget};
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_model::OwnerType;
+
 use chip_model::{ClockNodeKind, Point32, Rect32, ShapeId};
 
 pub(super) fn clock_tree_for_scene(
-    #[cfg(any(test, feature = "legacy-comparison"))] _db: Option<
-        &std::sync::Arc<chip_view_db::ChipViewDb>,
-    >,
     canvas: Option<&super::NativeCanvasScene>,
 ) -> Option<crate::clock_tree::ClockTreePanel> {
     use crate::clock_tree::ClockTreePanel;
@@ -23,9 +19,7 @@ pub(super) fn clock_tree_for_scene(
             }
             _ => ClockTreePanel::from_session(canvas.session().clone()),
         },
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        None => ClockTreePanel::new(_db?.clone()),
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         None => None,
     }
 }
@@ -151,34 +145,6 @@ impl LoadedViewer {
             }
             (detail.map(|detail| detail.entity_id), names)
         } else {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            let selection = if let Some(db) = self.comparison_db().map(|db| db.as_ref()) {
-                let names = self
-                    .selected
-                    .and_then(|id| db.find_shape(id))
-                    .map(|shape| {
-                        let owner = db.owner_for_shape(shape);
-                        let name = owner.and_then(|owner| db.owner_name(owner));
-                        let mut names: Vec<String> = name.map(str::to_string).into_iter().collect();
-                        for endpoint in super::selection_connectivity_endpoints(db, owner, name) {
-                            names.push(endpoint.instance_name.clone());
-                            names.push(endpoint.pin_name.clone());
-                            names.push(endpoint.net_name.clone());
-                            if !endpoint.instance_name.is_empty() {
-                                names.push(format!(
-                                    "{}/{}",
-                                    endpoint.instance_name, endpoint.pin_name
-                                ));
-                            }
-                        }
-                        names
-                    })
-                    .unwrap_or_default();
-                (self.selected, names)
-            } else {
-                (None, Vec::new())
-            };
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
             let selection = (None, Vec::new());
             selection
         };
@@ -237,26 +203,7 @@ impl LoadedViewer {
         if let Some(canvas) = &self.native_canvas {
             return canvas.clock_tree_net_shapes(name);
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            let Some(db) = self.comparison_db().map(|db| db.as_ref()) else {
-                return BTreeSet::new();
-            };
-            let mut shapes = db
-                .query_owner_name_for_owner_types(
-                    name,
-                    &[OwnerType::NetWireSegment, OwnerType::SpecialWireSegment],
-                )
-                .into_iter()
-                .collect::<BTreeSet<_>>();
-            for endpoint in db.connectivity_for_net(name) {
-                shapes.extend(
-                    db.query_endpoint_pin_name(&endpoint.instance_name, &endpoint.pin_name),
-                );
-            }
-            shapes
-        }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         BTreeSet::new()
     }
 
@@ -264,16 +211,7 @@ impl LoadedViewer {
         if let Some(canvas) = &self.native_canvas {
             return canvas.clock_tree_endpoint_shapes(instance, pin);
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            let Some(db) = self.comparison_db().map(|db| db.as_ref()) else {
-                return BTreeSet::new();
-            };
-            db.query_endpoint_pin_name(instance, pin)
-                .into_iter()
-                .collect()
-        }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         BTreeSet::new()
     }
 

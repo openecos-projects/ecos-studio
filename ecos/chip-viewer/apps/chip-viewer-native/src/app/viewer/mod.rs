@@ -1,8 +1,6 @@
 use super::*;
 use crate::macro_staging::{placement_rect, MacroPlacementView, NativeMacroPlacement};
 
-#[cfg(any(test, feature = "legacy-comparison"))]
-mod instance_geometry;
 mod native_placement;
 mod native_scene_3d;
 pub(super) mod route_edit;
@@ -24,7 +22,7 @@ impl LoadedViewer {
 
     pub(super) fn new(
         color_theme: chip_display::ColorTheme,
-        db: impl Into<PreparedViewer>,
+        prepared: PreparedViewer,
         edit_enabled: bool,
         initial_session_dirty: bool,
         edit_command_dir: Option<PathBuf>,
@@ -38,21 +36,17 @@ impl LoadedViewer {
             native_macro_staging,
             native_canvas,
             step_view,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            db,
             source_path,
             stats,
             grid_bounds,
-            drawing_category_counts,
             snapshot_signature,
             layer_catalog,
-        } = db.into();
+        } = prepared;
         let timing_feature_manifest = native_canvas.as_ref().and_then(|canvas| {
             matches!(canvas.source(), super::NativeCanvasSource::Manifest { .. })
                 .then(|| canvas.source().primary_path().clone())
         });
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let gpu_tile_worker = db.as_ref().map(|db| GpuTileWorker::new(db.clone()));
+
         let all_visible = env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref());
         let initial_zoom = std::env::var(PERF_INITIAL_ZOOM_ENV)
             .ok()
@@ -63,11 +57,7 @@ impl LoadedViewer {
         let mut layers =
             layer_ui_states_from_summaries(layer_catalog, &BTreeMap::new(), color_theme);
         let mut object_visibility = ObjectVisibility::default();
-        let mut clock_tree = super::clock_tree::clock_tree_for_scene(
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            db.as_ref(),
-            native_canvas.as_ref(),
-        );
+        let mut clock_tree = super::clock_tree::clock_tree_for_scene(native_canvas.as_ref());
         if let Some(step_view) = step_view {
             if step_view.show_clock_tree {
                 if let Some(tree) = &mut clock_tree {
@@ -82,11 +72,8 @@ impl LoadedViewer {
             set_layer_visibility(&mut layers, true);
             object_visibility.set_all_visible(true);
         }
-        let (analysis_loader, analysis_load_error) = analysis_paths.start_for_scene(
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            db.as_ref(),
-            native_canvas.as_ref(),
-        );
+        let (analysis_loader, analysis_load_error) =
+            analysis_paths.start_for_scene(native_canvas.as_ref());
         let map_source_geometry_epoch = native_canvas
             .as_ref()
             .map(|canvas| canvas.session().geometry_epoch());
@@ -95,22 +82,10 @@ impl LoadedViewer {
         } else {
             AnalysisTab::Map
         };
-        let macro_staging = if edit_enabled && native_canvas.is_some() {
+        let macro_staging = if edit_enabled {
             native_macro_staging
         } else {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            let staging = macro_staging_path.as_deref().and_then(|path| {
-                MacroStagingState::load(path, db.as_deref()?).or_else(|| {
-                    log::warn!(
-                        "macro staging manifest could not be loaded: {}",
-                        path.display()
-                    );
-                    None
-                })
-            });
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
-            let staging = None;
-            staging
+            None
         };
         let gpu_canvas = match render_mode {
             crate::RenderMode::Gpu => Some(crate::canvas_gpu::GpuCanvasState::new_with_wgpu(
@@ -124,21 +99,10 @@ impl LoadedViewer {
                 None
             }
         };
-        let drawing_category_counts = {
-            let counts = Arc::new(OnceLock::new());
-            if native_canvas.is_none() && !drawing_category_counts.is_empty() {
-                let _ = counts.set(drawing_category_counts);
-            }
-            counts
-        };
+        let drawing_category_counts = Arc::new(OnceLock::new());
         let unrouted_net_guides = Arc::new(OnceLock::new());
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if let Some(index_db) = db.clone() {
-            thread::spawn(move || index_db.prewarm_render_indexes());
-        }
+
         start_drawing_category_data(
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            db.clone(),
             Arc::clone(&drawing_category_counts),
             Arc::clone(&unrouted_net_guides),
             native_canvas
@@ -148,16 +112,14 @@ impl LoadedViewer {
         Self {
             color_theme,
             start_time: Instant::now(),
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            db,
+
             source_path,
             native_canvas,
             stats,
             grid_bounds,
             drawing_category_counts,
             unrouted_net_guides,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            spatial_index_prewarm_started: false,
+
             layers,
             edit_enabled,
             edit_command_dir,
@@ -200,18 +162,12 @@ impl LoadedViewer {
             close_without_session_action: false,
             snapshot_signature,
             next_snapshot_refresh_check: Instant::now() + SNAPSHOT_REFRESH_CHECK_INTERVAL,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            render_cache: RenderPlanCache::default(),
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            cpu_scene_cache: cpu_scene::CpuSceneCache::default(),
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            pattern_textures: OnceLock::new(),
+
             glow_rendering: false,
             glow_renderer: None,
             previous_native_cpu_ms: 0.0,
             previous_ui_update_ms: 0.0,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            view_tile_cache: ViewTilePlaneCache::default(),
+
             view_tiles_latch: gpu_overview::ViewTileOverviewLatch::default(),
             next_command_counter: 1,
             drc_overlay: None,
@@ -234,8 +190,7 @@ impl LoadedViewer {
             selected_map_item: None,
             previous_map_item: None,
             active_heatmap: None,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            heatmap_composition: Default::default(),
+
             analysis_loader,
             analysis_paths,
             map_loading: None,
@@ -263,17 +218,12 @@ impl LoadedViewer {
             view3d_bootstrapped: false,
             sidebar_info_panel: None,
             geometry_epoch: 1,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            visibility_rules_cache: VisibilityRulesCache::default(),
+
             gpu_canvas,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            gpu_tile_instances: std::collections::HashMap::new(),
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            gpu_tile_worker,
+
             gpu_3d_instances_cache: None,
             perf_3d: Perf3dState::default(),
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            gpu_frame_counter: 0,
+
             label_collector: ShapeLabelCollector::default(),
             status_line_buffer: String::with_capacity(128),
             shortcuts_overlay_visible: false,
@@ -1127,8 +1077,7 @@ impl LoadedViewer {
                 self.color_theme,
             );
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        self.view_tile_cache.clear();
+
         self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
     }
 
@@ -1145,15 +1094,15 @@ impl LoadedViewer {
         ui.horizontal(|ui| {
             if ui.small_button("All").clicked() {
                 set_layer_visibility(&mut self.layers, true);
-                self.apply_object_visibility();
+                self.gpu_3d_instances_cache = None;
             }
             if ui.small_button("None").clicked() {
                 set_layer_visibility(&mut self.layers, false);
-                self.apply_object_visibility();
+                self.gpu_3d_instances_cache = None;
             }
             if ui.small_button("Invert").clicked() {
                 invert_layer_visibility(&mut self.layers);
-                self.apply_object_visibility();
+                self.gpu_3d_instances_cache = None;
             }
             ui.label(
                 egui::RichText::new(format!(
@@ -1200,7 +1149,7 @@ impl LoadedViewer {
                 }
             });
         if layer_visibility_changed {
-            self.apply_object_visibility();
+            self.gpu_3d_instances_cache = None;
         }
     }
 
@@ -1257,7 +1206,7 @@ impl LoadedViewer {
                 }
             });
         if object_visibility_changed {
-            self.apply_object_visibility();
+            self.gpu_3d_instances_cache = None;
         }
     }
 
@@ -1791,33 +1740,6 @@ impl LoadedViewer {
             }
             return;
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            let Some(shape_id) = self.selected else {
-                info_panel_label(ui, "No shape selected");
-                return;
-            };
-            let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-                return;
-            };
-            let Some(shape) = db.find_shape(shape_id) else {
-                info_panel_label(ui, "Selected shape is no longer available");
-                return;
-            };
-            let owner = db.owner_for_shape(shape);
-            let owner_name = owner.and_then(|owner| db.owner_name(owner));
-            let owner_local_name = owner.and_then(|owner| db.owner_local_name(owner));
-            for line in selection_detail_lines(shape, owner, owner_name, owner_local_name) {
-                info_panel_label(ui, line);
-            }
-            for line in edit_capability_lines(shape, owner, self.edit_enabled) {
-                info_panel_label(ui, line);
-            }
-            let endpoints = selection_connectivity_endpoints(db, owner, owner_name);
-            for line in selection_connectivity_lines(&endpoints) {
-                info_panel_label(ui, line);
-            }
-        }
     }
 
     fn diagnostics_panel(&mut self, ui: &mut egui::Ui) {
@@ -1868,43 +1790,10 @@ impl LoadedViewer {
             }
             lines
         } else {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            if let Some(db) = self.comparison_db().map(Arc::as_ref) {
-                let mut lines = design_metadata_lines(db.design_metadata());
-                lines.extend(semantic_metadata_lines(
-                    db.site_metadata().len(),
-                    db.master_metadata().len(),
-                    db.via_metadata().len(),
-                    self.canvas_grid_metadata().len(),
-                    db.connectivity_metadata().len(),
-                    db.net_metadata().len(),
-                    db.bus_metadata().len(),
-                    db.group_metadata().len(),
-                ));
-                lines
-            } else {
-                Vec::new()
-            }
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
             Vec::new()
         };
         for line in lines {
             info_panel_label(ui, line);
-        }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-                return;
-            };
-            for line in diagnostics_lines(
-                &db.memory_stats(),
-                &db.delta_stats(),
-                db.view_tile_count(),
-                self.render_cache.stats(),
-                self.view_tile_cache.stats(),
-            ) {
-                info_panel_label(ui, line);
-            }
         }
     }
 
@@ -1938,27 +1827,7 @@ impl LoadedViewer {
             );
         }
         let mut rects = Vec::new();
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if let Some(db) = self
-            .comparison_db()
-            .map(Arc::as_ref)
-            .filter(|_| !use_view_tiles)
-        {
-            for shape_id in db.query_layers_near_point(_layer_ids, pointer, radius) {
-                let Some(shape) = db.find_shape(shape_id) else {
-                    continue;
-                };
-                if !is_renderable_shape(shape)
-                    || !self.shape_is_visible(shape)
-                    || !self.shape_is_drawn_at_current_zoom(shape)
-                {
-                    continue;
-                }
-                if let ShapeGeometry::Rect(rect) = db.shape_geometry(shape) {
-                    rects.push(rect);
-                }
-            }
-        }
+
         if let Some(rect) = self.selected_map_bbox {
             rects.push(rect);
         }
@@ -2023,14 +1892,7 @@ impl LoadedViewer {
         if let Some(native_canvas) = self.native_canvas.as_ref() {
             return native_canvas.dbu_per_micron();
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            self.comparison_db()
-                .map(Arc::as_ref)?
-                .design_metadata()
-                .dbu_per_micron
-        }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         {
             None
         }
@@ -2038,34 +1900,17 @@ impl LoadedViewer {
 
     pub(super) fn canvas(&mut self, ui: &mut egui::Ui) {
         let canvas_start = Instant::now();
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let mut query_duration = Duration::ZERO;
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         let query_duration = Duration::ZERO;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let mut filter_duration = Duration::ZERO;
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         let filter_duration = Duration::ZERO;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let mut paint_duration = Duration::ZERO;
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         let paint_duration = Duration::ZERO;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let mut estimated_primitives = 0usize;
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         let estimated_primitives = 0usize;
         let mut visible_drc_count = 0usize;
         let mut visible_antenna_count = 0usize;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let mut cpu_scene = None;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let mut cpu_scene_pending = false;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let mut cpu_scene_visible = false;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let mut composition = None;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let mut gpu_scene_pending = false;
+
         let available = ui.available_size();
         let (response, frame_painter) =
             ui.allocate_painter(available, egui::Sense::click_and_drag());
@@ -2077,20 +1922,7 @@ impl LoadedViewer {
             (bg_rgba[2] * 255.0).round() as u8,
             255,
         );
-        let background_painted = {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            {
-                self.glow_rendering
-                    && self
-                        .cpu_scene_cache
-                        .paint_background(&frame_painter, frame, bg_color)
-            }
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
-            false
-        };
-        if !background_painted {
-            frame_painter.rect_filled(frame, 0.0, bg_color);
-        }
+        frame_painter.rect_filled(frame, 0.0, bg_color);
         let canvas = layout_canvas_rect(frame);
         let ruler_painter = frame_painter.clone();
         let painter = frame_painter.with_clip_rect(canvas);
@@ -2188,11 +2020,6 @@ impl LoadedViewer {
 
         self.focus_pending_shape(ui.ctx(), world, canvas);
 
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            self.gpu_frame_counter = self.gpu_frame_counter.wrapping_add(1);
-        }
-
         let collect_stats = env_flag_requested(std::env::var(RENDER_STATS_ENV).ok().as_deref())
             || std::env::var_os(RENDER_STATS_LOG_ENV).is_some();
 
@@ -2260,12 +2087,6 @@ impl LoadedViewer {
                             })
                         })
                         .or_else(|| {
-                            #[cfg(any(test, feature = "legacy-comparison"))]
-                            let edit_started = self.edit_enabled
-                                && edit_start_pos.is_some_and(|pos| {
-                                    self.begin_edit_drag_at_pointer(pos, world, canvas)
-                                });
-                            #[cfg(not(any(test, feature = "legacy-comparison")))]
                             let edit_started = false;
                             Some(if edit_started {
                                 CanvasDragMode::Edit
@@ -2379,10 +2200,7 @@ impl LoadedViewer {
                     .input(|i| i.raw_scroll_delta.y.abs() > f32::EPSILON))
             || self.focus_animation.is_some())
             && !pointer_over_heatmap;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let is_pan_interacting = self.pan_drag.mode() == Some(CanvasDragMode::Pan)
-            && (response.dragged() || response.drag_started())
-            && !pointer_over_heatmap;
+
         let camera_activity = if is_interacting {
             gpu_overview::CameraActivity::Interacting
         } else {
@@ -2408,10 +2226,7 @@ impl LoadedViewer {
         });
         // This also participates in SceneKey compatibility, so it must not
         // change when the camera switches between overview and exact paths.
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let cache_cpu_overlays = self.native_canvas.is_none()
-            && !self.is_gpu_active()
-            && (self.analysis_tab != AnalysisTab::Map || self.active_heatmap.is_none());
+
         let hover_world_point = ui
             .ctx()
             .input(|input| input.pointer.hover_pos())
@@ -2500,13 +2315,6 @@ impl LoadedViewer {
                             }
                             self.selected = None;
                         }
-                    } else {
-                        #[cfg(any(test, feature = "legacy-comparison"))]
-                        {
-                            self.selected = response.interact_pointer_pos().and_then(|pos| {
-                                self.pick_shape_at(pos, world, canvas, &query_layer_ids)
-                            });
-                        }
                     }
                 }
             } else {
@@ -2523,13 +2331,6 @@ impl LoadedViewer {
                             self.sidebar_info_panel = Some(SidebarInfoPanel::Selection);
                         }
                         self.selected = None;
-                    }
-                } else {
-                    #[cfg(any(test, feature = "legacy-comparison"))]
-                    {
-                        self.selected = response.interact_pointer_pos().and_then(|pos| {
-                            self.pick_shape_at(pos, world, canvas, &query_layer_ids)
-                        });
                     }
                 }
             }
@@ -2570,40 +2371,12 @@ impl LoadedViewer {
                     distance_squared: nearest.distance_squared,
                 })
         } else {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            let nearest = hover_world_point.and_then(|point| {
-                let radius = hover_nearest_radius_dbu(world, canvas, self.zoom);
-                let db = self.comparison_db().map(Arc::as_ref)?;
-                db.nearest_shape(&query_layer_ids, point, Some(radius))
-                    .filter(|nearest| {
-                        db.find_shape(nearest.shape_id).is_some_and(|shape| {
-                            self.shape_is_visible(shape)
-                                && self.shape_is_drawn_at_current_zoom(shape)
-                        })
-                    })
-            });
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
-            let nearest = None;
-            nearest
+            None
         };
         let overlay_shape_ids = overlay_shape_ids(self.selected, &self.highlighted);
         self.label_collector.clear();
 
         let mut overview_visible = use_view_tiles;
-
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let visibility_hash = layers_visibility_hash(&self.layers);
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if self.visibility_rules_cache.epoch != self.geometry_epoch
-            || self.visibility_rules_cache.layer_visibility_hash != visibility_hash
-        {
-            self.visibility_rules_cache = VisibilityRulesCache {
-                epoch: self.geometry_epoch,
-                layer_visibility_hash: visibility_hash,
-                layer_index: LayerRenderIndex::new(&self.layers),
-                zoom_rules: ZoomVisibilityRules::from_grids(self.canvas_grid_metadata()),
-            };
-        }
 
         if let Some(native_canvas) = &mut self.native_canvas {
             let mut clock_tree_roles = BTreeMap::new();
@@ -2641,374 +2414,9 @@ impl LoadedViewer {
                 view_lod = level;
             }
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if self.native_canvas.is_none() && use_view_tiles && self.comparison_db().is_some() {
-            if let Some(worker) = &mut self.gpu_tile_worker {
-                worker.clear_active_tiles();
-            }
-            if self.is_gpu_active() {
-                drawn += self.paint_gpu_2d_overview(ui, canvas, world, view_lod, &visible_layers);
-            } else {
-                let request = self.cpu_scene_request(
-                    ui.ctx(),
-                    world,
-                    viewport,
-                    canvas,
-                    query_layer_ids.clone(),
-                    bg_color,
-                    cache_cpu_overlays,
-                );
-                cpu_scene = self.cpu_scene_cache.get_or_request(request);
-                let geometry_pending = cpu_scene.as_ref().is_none_or(|scene| {
-                    self.glow_rendering && !self.cpu_scene_cache.raster_ready(scene)
-                });
-                let labels_pending = cpu_scene
-                    .as_ref()
-                    .is_none_or(|scene| !self.cpu_scene_cache.labels_ready(scene));
-                cpu_scene_pending = geometry_pending || labels_pending;
-                if geometry_pending {
-                    if self.glow_rendering {
-                        self.cpu_scene_cache.paint_glow(
-                            cpu_scene.as_ref(),
-                            &painter,
-                            bg_color,
-                            None,
-                        );
-                    }
-                    cpu_scene_visible =
-                        self.glow_rendering && self.cpu_scene_cache.raster_visible();
-                    if cpu_scene_visible {
-                        overview_visible = false;
-                    } else {
-                        drawn += self.paint_cpu_2d_overview(
-                            &painter,
-                            viewport,
-                            world,
-                            canvas,
-                            view_lod,
-                            &visible_layers,
-                        );
-                    }
-                } else if let Some(scene) = &cpu_scene {
-                    overview_visible = false;
-                    if self.glow_rendering {
-                        composition = self.paint_glow_scene(
-                            cpu_scene.as_ref(),
-                            &painter,
-                            bg_color,
-                            camera_activity,
-                        );
-                        cpu_scene_visible = self.cpu_scene_cache.raster_visible();
-                    } else {
-                        scene.paint(&painter);
-                        cpu_scene_visible = true;
-                    }
-                    drawn = scene.drawn;
-                    estimated_primitives = scene.primitives;
-                }
-                if cpu_scene_pending {
-                    ui.ctx().request_repaint_after(Duration::from_millis(16));
-                }
-                if let Some(scene) = &cpu_scene {
-                    query_duration = scene.query_duration;
-                    filter_duration = scene.filter_duration;
-                }
-            }
-        } else if self.native_canvas.is_none() {
-            if self.is_gpu_active() {
-                let layer_index = &self.visibility_rules_cache.layer_index;
-                let gpu_start = Instant::now();
-                let tile_worker = self
-                    .gpu_tile_worker
-                    .as_mut()
-                    .expect("legacy GPU tile worker");
 
-                tile_worker.set_view_state(
-                    self.geometry_epoch,
-                    self.visibility_rules_cache.layer_visibility_hash,
-                );
-                for (key, data) in tile_worker.poll() {
-                    if key.geometry_epoch == self.geometry_epoch
-                        && key.layer_visibility_hash
-                            == self.visibility_rules_cache.layer_visibility_hash
-                    {
-                        self.gpu_tile_instances.insert(key, data);
-                    }
-                }
-
-                self.gpu_tile_instances.retain(|key, _| {
-                    key.geometry_epoch == self.geometry_epoch
-                        && key.layer_visibility_hash
-                            == self.visibility_rules_cache.layer_visibility_hash
-                });
-
-                let _gpu_canvas_center = canvas.center() + self.pan;
-
-                let uniform = self.gpu_canvas_uniform(
-                    world,
-                    canvas,
-                    ui.ctx().pixels_per_point(),
-                    is_interacting,
-                );
-
-                let mut tiles = crate::canvas_gpu::tile_coords_for_bbox(
-                    viewport,
-                    crate::canvas_gpu::GPU_TILE_SIZE_DBU,
-                );
-                let vx = (viewport.lx as i64 + viewport.hx as i64) / 2;
-                let vy = (viewport.ly as i64 + viewport.hy as i64) / 2;
-                let ts = crate::canvas_gpu::GPU_TILE_SIZE_DBU as i64;
-                // The request channel is deliberately small. Build the most
-                // useful tile at the viewport center first, then expand
-                // outward instead of following raw coordinate order.
-                tiles.sort_by_key(|(tx, ty)| {
-                    let center_x = *tx as i64 * ts + ts / 2;
-                    let center_y = *ty as i64 * ts + ts / 2;
-                    let dx = center_x - vx;
-                    let dy = center_y - vy;
-                    dx * dx + dy * dy
-                });
-                let visible_tiles: std::collections::HashSet<_> = tiles.iter().copied().collect();
-                // Labels are only painted on non-interacting frames, so the
-                // worker skips owner-name/label allocations while interacting.
-                // The tier keeps label-less and label-carrying buffers from
-                // sharing a cache key; the 16ms repaint catch-up rebuilds
-                // labels when a pan or zoom ends.
-                let build_labels = !is_interacting;
-                let tiles: Vec<_> = tiles
-                    .into_iter()
-                    .map(|(tx, ty)| crate::canvas_gpu::GpuBufferKey {
-                        geometry_epoch: self.geometry_epoch,
-                        tile_x: tx,
-                        tile_y: ty,
-                        zoom_tier: u8::from(build_labels),
-                        layer_visibility_hash: self.visibility_rules_cache.layer_visibility_hash,
-                        object_visibility_bits: 0,
-                    })
-                    .collect();
-                let tile_worker = self
-                    .gpu_tile_worker
-                    .as_mut()
-                    .expect("legacy GPU tile worker");
-                let active_tile_keys = tiles.iter().copied().collect();
-                tile_worker.set_active_tiles(active_tile_keys);
-
-                let cached_bytes = self
-                    .gpu_tile_instances
-                    .values()
-                    .map(|tile| tile.estimated_bytes())
-                    .sum::<usize>();
-                if self.gpu_tile_instances.len() > crate::canvas_gpu::MAX_CACHED_TILE_BUFFERS
-                    || cached_bytes > crate::canvas_gpu::MAX_CACHED_TILE_BYTES
-                {
-                    let mut cached_keys: Vec<_> = self.gpu_tile_instances.keys().copied().collect();
-                    cached_keys.sort_by_key(|k| {
-                        let tx = k.tile_x as i64 * ts + ts / 2;
-                        let ty = k.tile_y as i64 * ts + ts / 2;
-                        let dx = tx - vx;
-                        let dy = ty - vy;
-                        (
-                            !visible_tiles.contains(&(k.tile_x, k.tile_y)),
-                            dx * dx + dy * dy,
-                        )
-                    });
-
-                    let mut retained_bytes = 0;
-                    for (index, key) in cached_keys.iter().enumerate() {
-                        let size = self.gpu_tile_instances[key].estimated_bytes();
-                        if visible_tiles.contains(&(key.tile_x, key.tile_y)) {
-                            retained_bytes += size;
-                        } else if index >= crate::canvas_gpu::MAX_CACHED_TILE_BUFFERS * 3 / 4
-                            || (index > 0
-                                && retained_bytes + size
-                                    > crate::canvas_gpu::MAX_CACHED_TILE_BYTES * 3 / 4)
-                        {
-                            self.gpu_tile_instances.remove(key);
-                        } else {
-                            retained_bytes += size;
-                        }
-                    }
-                }
-
-                for buffer_key in tiles {
-                    let (tx, ty) = (buffer_key.tile_x, buffer_key.tile_y);
-                    let tile_bbox = Rect32 {
-                        lx: tx * crate::canvas_gpu::GPU_TILE_SIZE_DBU,
-                        ly: ty * crate::canvas_gpu::GPU_TILE_SIZE_DBU,
-                        hx: (tx + 1) * crate::canvas_gpu::GPU_TILE_SIZE_DBU,
-                        hy: (ty + 1) * crate::canvas_gpu::GPU_TILE_SIZE_DBU,
-                    };
-                    let Some(tile_instances) = self.gpu_tile_instances.get(&buffer_key) else {
-                        gpu_scene_pending = true;
-                        if let Err(err) = tile_worker.request(
-                            buffer_key,
-                            tile_bbox,
-                            &query_layer_ids,
-                            layer_index,
-                        ) {
-                            log::error!("{err}");
-                            if let Some(gpu_canvas) = self.gpu_canvas.as_mut() {
-                                gpu_canvas.failed = true;
-                            }
-                        }
-                        ui.ctx().request_repaint_after(Duration::from_millis(16));
-                        continue;
-                    };
-
-                    if !is_interacting {
-                        for label in &tile_instances.labels {
-                            if (label.category < crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY
-                                && uniform.visibility_mask & (1 << label.category) == 0)
-                                || (label.context_only && uniform.show_context == 0)
-                            {
-                                continue;
-                            }
-                            let screen_rect =
-                                shape_screen_rect(label.rect, world, canvas, self.zoom, self.pan);
-                            let visible_rect = screen_rect.intersect(canvas);
-                            if screen_rect.is_positive() && visible_rect.is_positive() {
-                                self.label_collector.insert_cached_if_winning(
-                                    &label.key,
-                                    screen_rect,
-                                    &label.text,
-                                    label.kind,
-                                    visible_rect.area(),
-                                    self.selected == Some(label.shape_id),
-                                    self.highlighted.contains(&label.shape_id),
-                                );
-                            }
-                        }
-                    }
-
-                    drawn += tile_instances
-                        .visible_count(uniform.visibility_mask, uniform.show_context != 0);
-
-                    let target_format = self
-                        .gpu_canvas
-                        .as_ref()
-                        .map(|g| g.target_format)
-                        .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
-
-                    let callback = crate::canvas_gpu::CanvasGpuCallback {
-                        uniform,
-                        instances: std::sync::Arc::clone(&tile_instances.instances),
-                        buffer_key,
-                        frame_counter: self.gpu_frame_counter,
-                        target_format,
-                    };
-
-                    ui.painter()
-                        .add(egui_wgpu::Callback::new_paint_callback(canvas, callback));
-                }
-
-                paint_duration += gpu_start.elapsed();
-            } else if self.comparison_db().is_some() {
-                let paint_started = Instant::now();
-                let request = self.cpu_scene_request(
-                    ui.ctx(),
-                    world,
-                    viewport,
-                    canvas,
-                    query_layer_ids.clone(),
-                    bg_color,
-                    cache_cpu_overlays,
-                );
-                let defer_camera_request = is_pan_interacting
-                    && self.glow_rendering
-                    && !self.cpu_scene_cache.raster_failed();
-                if defer_camera_request {
-                    self.cpu_scene_cache
-                        .defer_camera_request(&request, Instant::now());
-                    if self
-                        .cpu_scene_cache
-                        .paint_glow_preview(&request, &painter, bg_color)
-                    {
-                        cpu_scene_pending = true;
-                        ui.ctx().request_repaint_after(Duration::from_millis(16));
-                    } else {
-                        cpu_scene = self.cpu_scene_cache.get_or_request(request);
-                        if let Some(scene) = &cpu_scene {
-                            self.cpu_scene_cache.paint_glow(
-                                cpu_scene.as_ref(),
-                                &painter,
-                                bg_color,
-                                None,
-                            );
-                            cpu_scene_visible = self.cpu_scene_cache.raster_visible();
-                            cpu_scene_pending = !self.cpu_scene_cache.raster_ready(scene)
-                                || !self.cpu_scene_cache.labels_ready(scene);
-                            drawn = scene.drawn + scene.overlay_drawn;
-                            estimated_primitives = scene.primitives;
-                        } else {
-                            cpu_scene_pending = true;
-                        }
-                    }
-                } else {
-                    cpu_scene = self.cpu_scene_cache.get_or_request(request);
-                    if self.glow_rendering {
-                        composition = self.paint_glow_scene(
-                            cpu_scene.as_ref(),
-                            &painter,
-                            bg_color,
-                            camera_activity,
-                        );
-                        cpu_scene_visible = self.cpu_scene_cache.raster_visible();
-                    }
-                    if let Some(scene) = &cpu_scene {
-                        if self.glow_rendering {
-                            cpu_scene_pending = !self.cpu_scene_cache.raster_ready(scene);
-                        } else {
-                            scene.paint(&painter);
-                            cpu_scene_visible = true;
-                        }
-                        if !cpu_scene_pending {
-                            drawn = scene.drawn + scene.overlay_drawn;
-                            estimated_primitives = scene.primitives;
-                        }
-                        cpu_scene_pending |= !self.cpu_scene_cache.labels_ready(scene);
-                        query_duration = scene.query_duration;
-                        filter_duration = scene.filter_duration;
-                    } else {
-                        cpu_scene_pending = true;
-                    }
-                    if cpu_scene_pending {
-                        ui.ctx().request_repaint_after(Duration::from_millis(16));
-                    }
-                }
-                paint_duration += paint_started.elapsed();
-            }
-        }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if self.native_canvas.is_none() && !overview_visible && !cpu_scene_pending {
-            drawn += self.paint_instance_geometry(
-                &painter,
-                viewport,
-                world,
-                canvas,
-                &visible_layers,
-                is_interacting,
-            );
-        }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let geometry_drawn_shapes =
-            drawn.saturating_sub(cpu_scene.as_ref().map_or(0, |scene| scene.overlay_drawn));
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
         let geometry_drawn_shapes = drawn;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if self.native_canvas.is_none()
-            && !self.spatial_index_prewarm_started
-            && !cpu_scene_pending
-            && drawn > 0
-        {
-            self.spatial_index_prewarm_started = true;
-            if let Some(db) = self.comparison_db().cloned() {
-                thread::spawn(move || db.prewarm_spatial_indexes());
-            }
-        }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if !is_interacting {
-            self.queue_selected_pin_label(world, canvas);
-        }
+
         // The heatmap is an overlay: paint it after the geometry (and after
         // the view-tile overview branch) so rows / obstructions / instances
         // stacked over the whole die do not hide the density map. Skipping it
@@ -3053,10 +2461,7 @@ impl LoadedViewer {
             .or_else(|| guide_data.map(|data| data.guides.as_slice()));
         let paint_overlays = |painter: &egui::Painter| {
             self.paint_heatmap_overlay(painter, canvas, world);
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            if cache_cpu_overlays && !overview_visible {
-                return 0;
-            }
+
             let grid_count = if let Some(scene) = &self.native_canvas {
                 paint_native_grid_overlay(
                     painter,
@@ -3097,48 +2502,12 @@ impl LoadedViewer {
                     )
                 })
         };
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if let Some(heatmap_composition::Composition::Reused(overlay_count)) = composition {
-            drawn += overlay_count;
-        } else {
-            let pan_preview = self.active_heatmap.as_ref().and_then(|heatmap| {
-                if composition.is_some()
-                    || self.analysis_tab != AnalysisTab::Map
-                    || !self.glow_rendering
-                    || !(is_pan_interacting || (cpu_scene_pending && cpu_scene_visible))
-                {
-                    return None;
-                }
-                self.heatmap_composition.paint_pan(
-                    &painter,
-                    self.cpu_scene_cache.raster_key()?,
-                    heatmap,
-                    guides.is_some(),
-                )
-            });
-            if let Some(preview) = pan_preview {
-                for strip in preview.exposed.into_iter().filter(egui::Rect::is_positive) {
-                    paint_overlays(&painter.with_clip_rect(strip));
-                }
-                drawn += preview.overlay_count;
-            } else {
-                let overlay_count = paint_overlays(&painter);
-                if let Some(heatmap_composition::Composition::Capture(key)) = composition {
-                    self.heatmap_composition
-                        .capture(&painter, key, overlay_count);
-                }
-                drawn += overlay_count;
-            }
-        }
 
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
         {
             drawn += paint_overlays(&painter);
         }
         let label_resolve_started = collect_stats.then(Instant::now);
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let waiting_for_labels = cpu_scene_pending && cpu_scene.is_none();
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         let waiting_for_labels = false;
         let resolved_labels = if is_interacting || waiting_for_labels {
             Arc::new(ResolvedLabels::default())
@@ -3155,9 +2524,7 @@ impl LoadedViewer {
                         .size()
                 })
             };
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            let from_cpu = cpu_scene.as_ref().map(|scene| scene.resolved_labels());
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
+
             let from_cpu = None;
             from_cpu.unwrap_or_else(|| Arc::new(self.label_collector.resolve(canvas, measure)))
         };
@@ -3258,62 +2625,6 @@ impl LoadedViewer {
             }
         }
 
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if let Some(db) = self.comparison_db().map(Arc::as_ref) {
-            for shape_id in &overlay_shape_ids {
-                let Some(shape) = db.find_shape(*shape_id) else {
-                    continue;
-                };
-                if !is_renderable_shape(shape) {
-                    continue;
-                }
-                if !self.highlighted.contains(shape_id) && !self.shape_is_visible(shape) {
-                    continue;
-                }
-                if !self.highlighted.contains(shape_id)
-                    && !self.shape_is_drawn_at_current_zoom(shape)
-                {
-                    continue;
-                }
-                let geometry = db.shape_geometry(shape);
-                if let Some(role) = self
-                    .clock_tree_overlay
-                    .highlight()
-                    .and_then(|highlight| highlight.role_for(*shape_id))
-                {
-                    paint_clock_tree_highlight_overlay(
-                        &painter,
-                        geometry.clone(),
-                        world,
-                        canvas,
-                        self.zoom,
-                        self.pan,
-                        role,
-                    );
-                } else if self.highlighted.contains(shape_id) {
-                    paint_search_highlight_overlay(
-                        &painter,
-                        geometry.clone(),
-                        world,
-                        canvas,
-                        self.zoom,
-                        self.pan,
-                    );
-                }
-                if self.selected == Some(*shape_id) {
-                    paint_shape_overlay(
-                        &painter,
-                        geometry,
-                        world,
-                        canvas,
-                        self.zoom,
-                        self.pan,
-                        egui::Stroke::new(2.0_f32, ecos_accent()),
-                    );
-                }
-            }
-        }
-
         if !is_interacting {
             if let Some(selected_label) = resolved_labels.labels.iter().find(|label| label.selected)
             {
@@ -3400,22 +2711,10 @@ impl LoadedViewer {
             egui::FontId::proportional(13.0),
             ecos_text_secondary(),
         );
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if cpu_scene_pending && self.glow_rendering && self.cpu_scene_cache.raster_partial() {
-            painter.text(
-                canvas.right_top() + egui::vec2(-10.0, 10.0),
-                egui::Align2::RIGHT_TOP,
-                "Partial preview - building exact layout",
-                egui::FontId::proportional(12.0),
-                ecos_text_secondary(),
-            );
-        }
+
         self.paint_reload_indicator(ui, &painter, canvas);
 
         if collect_stats {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            let (cpu_retained_valid_pixels, cpu_retained_validation_ms) =
-                self.cpu_scene_cache.retained_stats();
             let stats = CanvasRenderStats {
                 frame_time_ms: canvas_start.elapsed().as_secs_f32() * 1000.0,
                 frame_interval_ms: 0.0,
@@ -3436,58 +2735,16 @@ impl LoadedViewer {
                 visible_drc_count,
                 visible_antenna_count,
                 is_gpu: self.is_gpu_active(),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_scene_pending,
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_scene_visible,
+
                 cpu_stats_after_paint: false,
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_scene_preview: self.glow_rendering && self.cpu_scene_cache.raster_preview(),
+
                 cpu_scene_held: false,
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_scene_partial: self.cpu_scene_cache.raster_partial(),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_retained_valid_pixels,
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_retained_validation_ms,
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_history_bytes: self.cpu_scene_cache.history_bytes(),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_scene_cache_hit: self.cpu_scene_cache.restored(),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_labels_pending: cpu_scene
-                    .as_ref()
-                    .is_some_and(|scene| !self.cpu_scene_cache.labels_ready(scene)),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_scene_build_ms: cpu_scene
-                    .as_ref()
-                    .map_or(0.0, |scene| scene.build_duration.as_secs_f32() * 1000.0),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_scene_pipeline_ms: cpu_scene
-                    .as_ref()
-                    .map_or(0.0, |scene| scene.pipeline_duration.as_secs_f32() * 1000.0),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_rasterizations: self.cpu_scene_cache.rasterizations(),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                scene_pending: cpu_scene_pending || gpu_scene_pending,
+
                 geometry_drawn_shapes,
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_scene_raster_ms: cpu_scene
-                    .as_ref()
-                    .map_or(0.0, |scene| scene.raster_duration.as_secs_f32() * 1000.0),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                cpu_label_resolve_ms: cpu_scene
-                    .as_ref()
-                    .map_or(0.0, |scene| scene.label_duration().as_secs_f32() * 1000.0),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                previous_raster_present_ms: self.cpu_scene_cache.paint_ms(),
+
                 ..Default::default()
             };
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            let deferred = self.glow_rendering
-                && !stats.is_gpu
-                && self.cpu_scene_cache.record_glow_stats(&painter, &stats);
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
+
             let deferred = false;
             if !deferred {
                 record_render_stats(&stats);
@@ -4032,18 +3289,10 @@ impl LoadedViewer {
         // Overview slabs replace per-shape instances once the camera is far
         // enough out that shapes are meaningless; the lod rides in the
         // cache key so a lod switch rebuilds the buffer.
-        let overview_available = self.native_canvas.as_ref().map_or_else(
-            || {
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                {
-                    self.comparison_db()
-                        .is_some_and(|db| db.view_tile_count() > 0)
-                }
-                #[cfg(not(any(test, feature = "legacy-comparison")))]
-                false
-            },
-            NativeCanvasScene::overview_available,
-        );
+        let overview_available = self
+            .native_canvas
+            .as_ref()
+            .map_or_else(|| false, NativeCanvasScene::overview_available);
         let using_overview_tiles = self.is_gpu_active()
             && overview_available
             && crate::canvas_gpu3d::use_overview_slabs(current_camera, world);
@@ -5041,7 +4290,6 @@ impl LoadedViewer {
             self.focus_animation = None;
             self.view3d_fitted = false;
             self.object_visibility.set_all_visible(true);
-            self.apply_object_visibility();
             set_layer_visibility(&mut self.layers, true);
             self.gpu_3d_instances_cache = None;
             self.loading_3d_start = Some(std::time::Instant::now());
@@ -5065,7 +4313,7 @@ impl LoadedViewer {
                 set_layer_visibility(&mut self.layers, true);
             }
             self.object_visibility.set_all_visible(true);
-            self.apply_object_visibility();
+            self.gpu_3d_instances_cache = None;
         }
         if !self.view3d_fitted {
             let aspect = (canvas.width() / canvas.height().max(1.0)).max(0.2);
@@ -5117,282 +4365,10 @@ impl LoadedViewer {
                 using_overview_tiles,
             );
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-                return Vec::new();
-            };
-            if using_overview_tiles && db.view_tile_count() > 0 {
-                let overview = self.build_3d_overview_instances(world, viewport);
-                if !overview.is_empty() {
-                    return overview;
-                }
-            }
 
-            let visibility_hash = layers_visibility_hash(&self.layers);
-            let layer_index = if self.visibility_rules_cache.epoch == self.geometry_epoch
-                && self.visibility_rules_cache.layer_visibility_hash == visibility_hash
-            {
-                Some(&self.visibility_rules_cache.layer_index)
-            } else {
-                None
-            };
-            let fallback_index = layer_index
-                .is_none()
-                .then(|| LayerRenderIndex::new(&self.layers));
-            let layer_index = layer_index.unwrap_or_else(|| fallback_index.as_ref().unwrap());
-            let total_budget = crate::canvas_gpu3d::MAX_3D_INSTANCES.saturating_sub(100);
-            let mut prepared = Vec::new();
-
-            for shape_id in overlay_shape_ids(self.selected, &self.highlighted) {
-                let Some(shape) = db.find_shape(shape_id) else {
-                    continue;
-                };
-                if !is_renderable_shape(shape) {
-                    continue;
-                }
-                let owner = db.owner_for_shape(shape);
-                let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-                if matches!(
-                    owner_type,
-                    Some(
-                        OwnerType::TrackGrid
-                            | OwnerType::GCellGrid
-                            | OwnerType::Die
-                            | OwnerType::Core
-                            | OwnerType::Row
-                            | OwnerType::InstanceHalo
-                            | OwnerType::Region
-                            | OwnerType::Slot
-                    )
-                ) {
-                    continue;
-                }
-                let owner_category = owner.and_then(|owner| drawing_category_for_owner(db, owner));
-                if !shape_is_visible_fast(
-                    shape,
-                    owner_type,
-                    owner_category,
-                    layer_index,
-                    &self.object_visibility,
-                ) {
-                    continue;
-                }
-                let Some(mut style) =
-                    visible_style_for_shape_fast(shape, owner, owner_type, layer_index)
-                else {
-                    continue;
-                };
-                let mut extra_flags = 0u32;
-                if self.selected == Some(shape_id) {
-                    style.rgba = [76, 196, 255, 230];
-                    style.fill_alpha = 230;
-                    extra_flags |= crate::canvas_gpu3d::FLAG_SELECTED;
-                } else if let Some(role) = self
-                    .clock_tree_overlay
-                    .highlight()
-                    .and_then(|highlight| highlight.role_for(shape_id))
-                {
-                    style.rgba = match role {
-                        clock_tree::ClockTreeHighlightRole::Parent => [74, 222, 128, 220],
-                        clock_tree::ClockTreeHighlightRole::Child => [255, 166, 64, 220],
-                    };
-                    style.fill_alpha = 220;
-                    extra_flags |= match role {
-                        clock_tree::ClockTreeHighlightRole::Parent => {
-                            crate::canvas_gpu3d::FLAG_CLOCK_TREE_PARENT
-                        }
-                        clock_tree::ClockTreeHighlightRole::Child => {
-                            crate::canvas_gpu3d::FLAG_CLOCK_TREE_CHILD
-                        }
-                    };
-                } else if self.highlighted.contains(&shape_id) {
-                    style.rgba = [255, 214, 90, 210];
-                    style.fill_alpha = 210;
-                    extra_flags |= crate::canvas_gpu3d::FLAG_HIGHLIGHTED;
-                }
-                let band =
-                    self.layer_stack
-                        .band(shape.layer_id)
-                        .unwrap_or(chip_display::LayerStackBand {
-                            layer_id: shape.layer_id,
-                            z0: 0.0,
-                            z1: 400.0,
-                        });
-                let layer_info = self.layers.iter().find(|l| l.layer_id == shape.layer_id);
-                let role = layer_info
-                    .map(|l| chip_display::LayerRole::from_metadata(&l.name, &l.layer_type))
-                    .unwrap_or(chip_display::LayerRole::Metal { level: 1 });
-                let material = chip_display::MaterialKind::from_role(role);
-                prepared.push((
-                    db.shape_geometry(shape),
-                    style,
-                    role,
-                    material,
-                    band.z0,
-                    band.z1,
-                    extra_flags,
-                ));
-            }
-
-            let mut layers_with_bands: Vec<(LayerId, f32, f32)> = query_layer_ids
-                .iter()
-                .copied()
-                .map(|layer_id| {
-                    let band =
-                        self.layer_stack
-                            .band(layer_id)
-                            .unwrap_or(chip_display::LayerStackBand {
-                                layer_id,
-                                z0: 0.0,
-                                z1: 400.0,
-                            });
-                    (layer_id, band.z0, band.z1)
-                })
-                .collect();
-            layers_with_bands.sort_by(|a, b| a.1.total_cmp(&b.1));
-
-            let mut layer_queries: Vec<(LayerId, f32, f32, Vec<ShapeId>)> =
-                Vec::with_capacity(layers_with_bands.len());
-            let mut total_query_shapes = 0usize;
-            for &(layer_id, z0, z1) in &layers_with_bands {
-                let shape_ids = db.query_layer_intersect(layer_id, viewport);
-                total_query_shapes += shape_ids.len();
-                layer_queries.push((layer_id, z0, z1, shape_ids));
-            }
-
-            let remaining_budget = total_budget.saturating_sub(prepared.len());
-            let global_stride_needed = total_query_shapes > remaining_budget;
-
-            for (layer_id, z0, z1, shape_ids) in layer_queries {
-                if prepared.len() >= total_budget || shape_ids.is_empty() {
-                    continue;
-                }
-
-                let stride = if global_stride_needed {
-                    ((total_query_shapes + remaining_budget - 1) / remaining_budget).max(1)
-                } else {
-                    1
-                };
-
-                let layer_info = self.layers.iter().find(|l| l.layer_id == layer_id);
-                let role = layer_info
-                    .map(|l| chip_display::LayerRole::from_metadata(&l.name, &l.layer_type))
-                    .unwrap_or(chip_display::LayerRole::Metal { level: 1 });
-                let material = chip_display::MaterialKind::from_role(role);
-
-                for &shape_id in shape_ids.iter().step_by(stride) {
-                    if prepared.len() >= total_budget {
-                        break;
-                    }
-                    let Some(shape) = db.find_shape(shape_id) else {
-                        continue;
-                    };
-                    if !is_renderable_shape(shape) {
-                        continue;
-                    }
-                    let owner = db.owner_for_shape(shape);
-                    let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-                    if matches!(
-                        owner_type,
-                        Some(
-                            OwnerType::TrackGrid
-                                | OwnerType::GCellGrid
-                                | OwnerType::Die
-                                | OwnerType::Core
-                                | OwnerType::Row
-                                | OwnerType::InstanceHalo
-                                | OwnerType::Region
-                                | OwnerType::Slot
-                        )
-                    ) {
-                        continue;
-                    }
-                    let owner_category =
-                        owner.and_then(|owner| drawing_category_for_owner(db, owner));
-                    if !shape_is_visible_fast(
-                        shape,
-                        owner_type,
-                        owner_category,
-                        layer_index,
-                        &self.object_visibility,
-                    ) {
-                        continue;
-                    }
-                    let Some(style) =
-                        visible_style_for_shape_fast(shape, owner, owner_type, layer_index)
-                    else {
-                        continue;
-                    };
-
-                    prepared.push((db.shape_geometry(shape), style, role, material, z0, z1, 0));
-                }
-            }
-
-            self.visit_3d_instance_geometry(world, viewport, layer_index, |shape| {
-                if prepared.len() < total_budget {
-                    prepared.push(shape);
-                }
-            });
-            let mut instances =
-                crate::canvas_gpu3d::build_gpu_instances_3d_with_flags(prepared.into_iter());
-            instances.push(crate::canvas_gpu3d::ground_grid_instance(world));
-            instances
-        }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
         {
             Vec::new()
         }
-    }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn build_3d_overview_instances(
-        &self,
-        world: Rect32,
-        viewport: Rect32,
-    ) -> Vec<crate::canvas_gpu3d::GpuShapeInstance3d> {
-        let mut layers: Vec<(&LayerUiState, chip_display::LayerStackBand)> = self
-            .layers
-            .iter()
-            .filter(|layer| layer.visible)
-            .filter_map(|layer| {
-                self.layer_stack
-                    .band(layer.layer_id)
-                    .map(|band| (layer, band))
-            })
-            .collect();
-        layers.sort_by(|lhs, rhs| lhs.1.z0.total_cmp(&rhs.1.z0));
-        let layer_ids: Vec<LayerId> = layers.iter().map(|(layer, _)| layer.layer_id).collect();
-        let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-            return Vec::new();
-        };
-        let preferred_lod =
-            select_overview_lod(db, &layer_ids, viewport, world).unwrap_or_else(|| {
-                crate::canvas_gpu3d::overview_lod_level(self.camera_ctrl_3d.current, world)
-            });
-
-        let mut instances = Vec::new();
-        instances.push(crate::canvas_gpu3d::ground_grid_instance(world));
-        for layer in layers {
-            let role = chip_display::LayerRole::from_metadata(&layer.0.name, &layer.0.layer_type);
-            for tile in
-                overview_tiles_for_layer(db, preferred_lod, layer.0.layer_id, viewport, world)
-            {
-                crate::canvas_gpu3d::push_overview_tile_instance(
-                    &mut instances,
-                    tile.bbox,
-                    tile.shape_count,
-                    layer.1.z0,
-                    layer.1.z1,
-                    &layer.0.style,
-                    role,
-                );
-                if instances.len() >= crate::canvas_gpu3d::MAX_3D_INSTANCES {
-                    return instances;
-                }
-            }
-        }
-        instances
     }
 
     fn hover_world_point_3d(&self, pos: egui::Pos2, canvas: egui::Rect) -> Option<Point32> {
@@ -5435,55 +4411,7 @@ impl LoadedViewer {
                 detail_viewport,
             );
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            let aspect = (canvas.width() / canvas.height().max(1.0)).max(0.2);
-            let viewport = crate::canvas_gpu3d::query_rect_for_camera(
-                self.camera_ctrl_3d.current,
-                world,
-                aspect,
-            );
-            let mut best: Option<(f32, ShapeId)> = None;
-            let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-                return None;
-            };
-            for shape_id in db.query_layers_intersect(query_layer_ids, viewport) {
-                let Some(shape) = db.find_shape(shape_id) else {
-                    continue;
-                };
-                if !is_renderable_shape(shape) || !self.shape_is_visible(shape) {
-                    continue;
-                }
-                let Some(rect) = shape_xy_rect(db.shape_geometry(shape)) else {
-                    continue;
-                };
-                let band =
-                    self.layer_stack
-                        .band(shape.layer_id)
-                        .unwrap_or(chip_display::LayerStackBand {
-                            layer_id: shape.layer_id,
-                            z0: 0.0,
-                            z1: 400.0,
-                        });
-                let min = crate::camera3d::Vec3::new(
-                    rect.lx as f32,
-                    rect.ly as f32,
-                    band.z0 * self.camera_ctrl_3d.current.z_scale,
-                );
-                let max = crate::camera3d::Vec3::new(
-                    rect.hx as f32,
-                    rect.hy as f32,
-                    band.z1 * self.camera_ctrl_3d.current.z_scale,
-                );
-                if let Some(t) = ray.intersect_aabb(min, max) {
-                    if best.is_none_or(|(best_t, _)| t < best_t) {
-                        best = Some((t, shape_id));
-                    }
-                }
-            }
-            best.map(|(_, shape_id)| shape_id)
-        }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         {
             None
         }
@@ -5508,15 +4436,7 @@ impl LoadedViewer {
                 scene.overview_base_tile_size(),
                 gpu_overview::CameraActivity::Settled,
             ),
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            None => (
-                self.comparison_db()
-                    .is_some_and(|db| db.view_tile_count() != 0),
-                self.stats.shape_count,
-                gpu_overview::VIEW_TILE_BASE_SIZE_DBU,
-                _camera_activity,
-            ),
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
+
             None => return false,
         };
         self.view_tiles_latch.update(
@@ -5542,12 +4462,7 @@ impl LoadedViewer {
             pixels_per_point,
             match &self.native_canvas {
                 Some(scene) => scene.overview_base_tile_size(),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                None => self
-                    .comparison_db()
-                    .and_then(|db| db.overview_base_tile_size())
-                    .unwrap_or(4096),
-                #[cfg(not(any(test, feature = "legacy-comparison")))]
+
                 None => 4096,
             },
         )
@@ -5583,104 +4498,6 @@ impl LoadedViewer {
         }
     }
 
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn begin_edit_drag(&mut self, pos: egui::Pos2, world: Rect32, canvas: egui::Rect) -> bool {
-        if !can_start_edit_command(
-            self.draft.is_some(),
-            self.pending_edit.is_some(),
-            self.pending_session_action.is_some(),
-        ) || self.macro_queue_busy()
-        {
-            self.last_edit_result = Some("wait for the current edit to finish".to_string());
-            return false;
-        }
-        let Some(shape_id) = self.selected else {
-            return false;
-        };
-        let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-            return false;
-        };
-        let Some(shape) = db.find_shape(shape_id) else {
-            return false;
-        };
-        if shape.state != ShapeState::Alive as u8
-            || shape.kind != ShapeKind::Rect as u8
-            || !self.shape_is_visible(shape)
-        {
-            return false;
-        }
-        let Some(owner) = db.owner_for_shape(shape) else {
-            return false;
-        };
-        if !instance_move_is_allowed(owner.owner_type) {
-            self.last_edit_result = Some(format!(
-                "instance move is not supported for {}",
-                OwnerType::label_from_raw(owner.owner_type)
-            ));
-            return false;
-        }
-        let screen = world_to_screen_rect(shape.bbox, world, canvas, self.zoom, self.pan);
-        if !screen.contains(pos) {
-            return false;
-        }
-
-        let expected_version = shape.version;
-        let original_bbox = shape.bbox;
-        let instance_name = matches!(
-            OwnerType::from_raw(owner.owner_type),
-            Some(OwnerType::InstanceBBox)
-        )
-        .then(|| db.owner_name(owner).map(str::to_owned))
-        .flatten();
-        // Macro placements always carry an explicit orientation and fixed
-        // status so that already-fixed macros stay editable.
-        let (orient, placement_status) = instance_name
-            .as_deref()
-            .filter(|name| {
-                self.macro_staging
-                    .as_ref()
-                    .is_some_and(|staging| staging.is_macro_instance(db, name))
-            })
-            .map(|name| {
-                let staging = self.macro_staging.as_ref().unwrap();
-                (
-                    Some(staging.orient_of(name)),
-                    Some(staging.status_of(name).as_str().to_string()),
-                )
-            })
-            .unwrap_or((None, None));
-        self.draft = Some(EditDraft {
-            command_id: self.allocate_command_id(),
-            shape_id,
-            expected_version,
-            instance_name,
-            original_bbox,
-            requested_bbox: original_bbox,
-            orient,
-            placement_status,
-        });
-        true
-    }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn begin_edit_drag_at_pointer(
-        &mut self,
-        pos: egui::Pos2,
-        world: Rect32,
-        canvas: egui::Rect,
-    ) -> bool {
-        let point = screen_to_world_point(pos, world, canvas, self.zoom, self.pan);
-        let tolerance = edit_pick_tolerance_dbu(world, canvas, self.zoom);
-        if let Some(draft) = self.begin_macro_staged_drag(point, tolerance) {
-            self.draft = Some(draft);
-            return true;
-        }
-        if let Some(shape_id) = self.pick_editable_instance_bbox_at(point, tolerance) {
-            self.selected = Some(shape_id);
-        }
-        self.begin_edit_drag(pos, world, canvas)
-    }
-
     fn update_edit_drag(&mut self, screen_delta: egui::Vec2, world: Rect32, canvas: egui::Rect) {
         let snap = self.macro_grid_snap();
         let core = self
@@ -5713,7 +4530,7 @@ impl LoadedViewer {
         };
         if self.native_canvas.is_some() {
             if let (Some(name), Some(orient)) = (draft.instance_name, draft.orient) {
-                self.apply_macro_moves(
+                self.apply_native_macro_moves(
                     vec![PlannedMacroMove {
                         name,
                         orient,
@@ -5788,50 +4605,6 @@ impl LoadedViewer {
             .is_some_and(|staging| staging.queue.is_busy())
     }
 
-    /// Starts dragging an unplaced macro from its staging slot. The draft
-    /// uses `shape_id 0` because the instance has no snapshot shape until
-    /// the placement command is accepted.
-    fn begin_macro_staged_drag(&mut self, point: Point32, tolerance_dbu: i32) -> Option<EditDraft> {
-        if !can_start_edit_command(
-            self.draft.is_some(),
-            self.pending_edit.is_some(),
-            self.pending_session_action.is_some(),
-        ) || self.macro_queue_busy()
-        {
-            self.last_edit_result = Some("wait for the current edit to finish".to_string());
-            return None;
-        }
-        if !self.edit_enabled {
-            return None;
-        }
-        let (name, rect, orient, placement_status) = {
-            let staging = self.macro_staging.as_ref()?;
-            let index = staging.staged_index_at(point, tolerance_dbu)?;
-            let staged = &staging.staged[index];
-            let status = staging.status_of(&staged.name);
-            (
-                staged.name.clone(),
-                staged.rect,
-                staged.orient,
-                if status == PlacementStatus::Unplaced {
-                    PlacementStatus::Placed
-                } else {
-                    status
-                },
-            )
-        };
-        Some(EditDraft {
-            command_id: self.allocate_command_id(),
-            shape_id: 0,
-            expected_version: 0,
-            instance_name: Some(name),
-            original_bbox: rect,
-            requested_bbox: rect,
-            orient: Some(orient),
-            placement_status: Some(placement_status.as_str().to_string()),
-        })
-    }
-
     /// Enforces the macro placement constraints for a committed draft:
     /// releases inside the staging row cancel the move, and positions
     /// that overlap another placed instance are refused. Returns false when
@@ -5843,15 +4616,7 @@ impl LoadedViewer {
         let Some(name) = draft.instance_name.as_deref() else {
             return true;
         };
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if draft.shape_id != 0
-            && self
-                .comparison_db()
-                .map(Arc::as_ref)
-                .is_some_and(|db| !staging.is_macro_instance(db, name))
-        {
-            return true;
-        }
+
         let Some(core) = staging.core_rect else {
             self.last_edit_result = Some("macro move rejected: core area is unknown".to_string());
             return false;
@@ -5881,15 +4646,7 @@ impl LoadedViewer {
         let staging = self.macro_staging.as_ref()?;
         let draft = self.draft.as_ref()?;
         let name = draft.instance_name.as_deref()?;
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if draft.shape_id != 0
-            && self
-                .comparison_db()
-                .map(Arc::as_ref)
-                .is_some_and(|db| !staging.is_macro_instance(db, name))
-        {
-            return None;
-        }
+
         let core = staging.core_rect?;
         if !draft.requested_bbox.intersects(core) {
             return None;
@@ -5918,36 +4675,10 @@ impl LoadedViewer {
                 })
                 .map(|entry| entry.name));
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-                return Err("placement source is unavailable".to_string());
-            };
-            Ok(instance_names_intersecting_except(db, bbox, excluded)
-                .into_iter()
-                .next())
-        }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         {
             Err("placement source is unavailable".into())
         }
-    }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn placed_shape_is_macro(&self, shape_id: ShapeId) -> bool {
-        let Some(staging) = self.macro_staging.as_ref() else {
-            return false;
-        };
-        let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-            return false;
-        };
-        let Some(shape) = db.find_shape(shape_id) else {
-            return false;
-        };
-        let Some(name) = crate::macro_staging::shape_instance_name(db, shape) else {
-            return false;
-        };
-        staging.is_macro_instance(db, name)
     }
 
     fn macro_hit_at(
@@ -5962,26 +4693,7 @@ impl LoadedViewer {
                 .ok()
                 .flatten();
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            if let Some(target) = self
-                .macro_staging
-                .as_ref()
-                .and_then(|staging| staging.staged_target_at(point, tolerance_dbu))
-            {
-                return Some((target, None));
-            }
-            let shape_id = self
-                .pick_editable_instance_bbox_at(point, tolerance_dbu)
-                .filter(|shape_id| self.placed_shape_is_macro(*shape_id))?;
-            let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-                return None;
-            };
-            let shape = db.find_shape(shape_id)?;
-            let name = crate::macro_staging::shape_instance_name(db, shape)?;
-            Some((MacroTarget::Placed(name.to_owned()), Some(shape_id)))
-        }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         {
             None
         }
@@ -6034,31 +4746,6 @@ impl LoadedViewer {
             canvas.select_entity(selected, None);
             self.selected = None;
             return;
-        }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-                return;
-            };
-            let preferred_is_selected = preferred.is_some_and(|shape_id| {
-                db.find_shape(shape_id)
-                    .and_then(|shape| crate::macro_staging::shape_instance_name(db, shape))
-                    .is_some_and(|name| {
-                        staging
-                            .selection
-                            .contains(&MacroTarget::Placed(name.to_owned()))
-                    })
-            });
-            self.selected = if preferred_is_selected {
-                preferred
-            } else {
-                staging.selection.iter().find_map(|target| match target {
-                    MacroTarget::Placed(name) => {
-                        crate::macro_staging::instance_shape(db, name).map(|shape| shape.id)
-                    }
-                    MacroTarget::Staged(_) => None,
-                })
-            };
         }
     }
 
@@ -6158,8 +4845,7 @@ impl LoadedViewer {
         let Some(MacroCanvasInteraction::Marquee(marquee)) = self.macro_interaction.take() else {
             return;
         };
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let comparison_db = self.comparison_db().cloned();
+
         let Some(staging) = self.macro_staging.as_mut() else {
             return;
         };
@@ -6173,16 +4859,6 @@ impl LoadedViewer {
                 }
             }
         } else {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            if let Some(db) = comparison_db.as_deref() {
-                staging
-                    .targets_intersecting(db, marquee.rect())
-                    .into_iter()
-                    .collect()
-            } else {
-                return;
-            }
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
             return;
         };
         apply_selection(&mut staging.selection, hits, marquee.mode);
@@ -6209,7 +4885,7 @@ impl LoadedViewer {
                 }
             }
         } else {
-            self.apply_macro_moves(drag.planned_moves(), None);
+            self.apply_native_macro_moves(drag.planned_moves(), None);
         }
     }
 
@@ -6237,12 +4913,7 @@ impl LoadedViewer {
             Some(canvas) => {
                 staging.native_placement_views(&NativeMacroPlacement::new(canvas.session().clone()))
             }
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            None => self
-                .comparison_db()
-                .map(Arc::as_ref)
-                .map_or_else(Vec::new, |db| staging.selected_placement_views(db)),
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
+
             None => Vec::new(),
         }
     }
@@ -6342,46 +5013,12 @@ impl LoadedViewer {
             });
             return;
         }
-        let message = if skipped_summary.is_empty() {
-            Some(format!("queued {}", op.label()))
-        } else {
-            Some(format!("queued {}; {skipped_summary}", op.label()))
-        };
-        self.apply_macro_moves(plan.moves, message);
-    }
-
-    pub(super) fn apply_macro_moves(
-        &mut self,
-        moves: Vec<PlannedMacroMove>,
-        message: Option<String>,
-    ) {
-        if self.native_canvas.is_some() {
-            self.apply_native_macro_moves(moves, None);
-            return;
-        }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            if let Some(reason) = self.macro_moves_validation_error(&moves) {
-                if let Some(staging) = self.macro_staging.as_mut() {
-                    staging.message = Some(reason);
-                }
-                return;
+        self.apply_native_macro_moves(plan.moves, None);
+        if !skipped_summary.is_empty() {
+            if let Some(staging) = &mut self.macro_staging {
+                staging.message.get_or_insert(skipped_summary);
             }
-            let total = moves.len();
-            let Some(staging) = self.macro_staging.as_mut() else {
-                return;
-            };
-            staging.message = message;
-            let committed = staging.apply_staged_moves(moves);
-            if committed.is_empty() {
-                staging.queue.record_completed(total);
-                return;
-            }
-            staging.queue.enqueue(committed);
-            self.pump_macro_queue();
         }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
-        let _ = (moves, message);
     }
 
     fn macro_moves_validation_error(&self, moves: &[PlannedMacroMove]) -> Option<String> {
@@ -6439,147 +5076,6 @@ impl LoadedViewer {
         None
     }
 
-    /// Emits the next queued macro placement command when the edit bridge is
-    /// idle. Versions are resolved fresh from the reloaded snapshot for
-    /// every command.
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn pump_macro_queue(&mut self) {
-        if self.draft.is_some()
-            || self.pending_edit.is_some()
-            || self.pending_session_action.is_some()
-            || self.edit_command_dir.is_none()
-            || self.edit_result_dir.is_none()
-        {
-            return;
-        }
-        let Some(db) = self.comparison_db().cloned() else {
-            return;
-        };
-        let db = db.as_ref();
-        let (head, moving_names): (PlannedMacroMove, BTreeSet<String>) = {
-            let Some(staging) = self.macro_staging.as_ref() else {
-                return;
-            };
-            if staging.queue.active.is_some() {
-                return;
-            }
-            match staging.queue.pending.front() {
-                Some(head) => (head.clone(), staging.queue.moving_names.clone()),
-                None => return,
-            }
-        };
-        let (shape_id, expected_version) =
-            match crate::macro_staging::instance_shape(db, &head.name) {
-                Some(shape) => (shape.id, shape.version),
-                None => (0, 0),
-            };
-        let (current_status, inside_core) = self
-            .macro_staging
-            .as_ref()
-            .map(|staging| {
-                (
-                    staging.status_of(&head.name),
-                    staging
-                        .core_rect
-                        .is_some_and(|core| rect_fits_inside(head.rect, core)),
-                )
-            })
-            .unwrap_or((PlacementStatus::Fixed, false));
-        let placement_status = head.placement_status.unwrap_or_else(|| {
-            if current_status == PlacementStatus::Unplaced && inside_core {
-                PlacementStatus::Placed
-            } else {
-                current_status
-            }
-        });
-        let staged_macro = (shape_id == 0).then(|| StagedMacroCommit {
-            name: head.name.clone(),
-            orient: head.orient,
-            placement_status: Some(placement_status.as_str().to_string()),
-        });
-        let Some(staging) = self.macro_staging.as_mut() else {
-            return;
-        };
-        let status_only = head.placement_status.is_some();
-        if !status_only {
-            if let Some(core) = staging.core_rect {
-                if !rect_fits_inside(head.rect, core) {
-                    let reason = format!("{} would leave the core area", head.name);
-                    staging.queue.abort(reason.clone());
-                    staging.message = Some(reason);
-                    return;
-                }
-            }
-            let colliders = instance_names_intersecting_except(db, head.rect, &moving_names);
-            if let Some(first) = colliders.first() {
-                let reason = format!("{} overlaps {first}", head.name);
-                staging.queue.abort(reason.clone());
-                staging.message = Some(reason);
-                return;
-            }
-            if let Some(first) = staging
-                .staged_names_intersecting_except(head.rect, &moving_names)
-                .first()
-            {
-                let reason = format!("{} overlaps staged macro {first}", head.name);
-                staging.queue.abort(reason.clone());
-                staging.message = Some(reason);
-                return;
-            }
-        }
-        staging.queue.pending.pop_front();
-        let command_id = self.allocate_command_id();
-        let command = GeometryEditCommand {
-            command_id,
-            shape_id,
-            expected_version,
-            op: GeometryEditOp::MoveShape,
-            requested_bbox: head.rect,
-        };
-        let command_path = self
-            .edit_command_dir
-            .as_ref()
-            .expect("checked above")
-            .join(format!("command-{command_id}.json"));
-        let result_path = self
-            .edit_result_dir
-            .as_ref()
-            .expect("checked above")
-            .join(format!("result-{command_id}.json"));
-        match write_edit_command(
-            &command_path,
-            &command,
-            Some(head.name.as_str()),
-            Some(head.orient.as_str()),
-            Some(placement_status.as_str()),
-        ) {
-            Ok(()) => {
-                if let Some(staging) = self.macro_staging.as_mut() {
-                    staging.message = None;
-                    staging.queue.active = Some(crate::macro_ops::ActiveMacroCommand {
-                        command_id,
-                        name: head.name.clone(),
-                        orient: head.orient,
-                        placement_status: Some(placement_status),
-                    });
-                }
-                self.pending_edit = Some(PendingEdit {
-                    result_path,
-                    staged_macro,
-                });
-                self.last_edit_result = Some(format!("command {command_id} pending"));
-            }
-            Err(err) => {
-                let message = format!("failed to write edit command: {err}");
-                if let Some(staging) = self.macro_staging.as_mut() {
-                    staging.queue.abort(message.clone());
-                    staging.message = Some(message.clone());
-                }
-                self.last_edit_result = Some(message);
-            }
-        }
-    }
-
     /// Reconciles macro staging after a snapshot reload and advances the
     /// macro operation queue. Called from the edit result poller.
     pub(super) fn finish_macro_edit_result(&mut self, result: &GeometryEditResult) {
@@ -6591,8 +5087,7 @@ impl LoadedViewer {
             .pending_edit
             .as_ref()
             .and_then(|pending| pending.staged_macro.clone());
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let comparison_db = self.comparison_db().cloned();
+
         let Some(staging) = self.macro_staging.as_mut() else {
             return;
         };
@@ -6631,11 +5126,6 @@ impl LoadedViewer {
         }
         if let Some(canvas) = &self.native_canvas {
             staging.reconcile_native(&NativeMacroPlacement::new(canvas.session().clone()));
-        } else {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            if let Some(db) = comparison_db.as_deref() {
-                staging.reconcile(db);
-            }
         }
         staging.queue.finish_if_idle();
     }
@@ -6720,13 +5210,7 @@ impl LoadedViewer {
                     .instance(name)
                     .filter(|entry| entry.status != 0)
                     .map(|entry| placement_rect(&entry.bounds)),
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                None => self
-                    .comparison_db()
-                    .map(Arc::as_ref)
-                    .and_then(|db| crate::macro_staging::instance_shape(db, name))
-                    .map(|shape| shape.bbox),
-                #[cfg(not(any(test, feature = "legacy-comparison")))]
+
                 None => None,
             };
             let Some(bounds) = bounds else { continue };
@@ -6780,10 +5264,6 @@ impl LoadedViewer {
     }
 
     pub(super) fn poll_edit_result(&mut self) {
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if self.pending_edit.is_none() && self.macro_queue_busy() {
-            self.pump_macro_queue();
-        }
         if self.pending_reload.is_some() {
             // An earlier edit result is still reloading its snapshot; wait for
             // it instead of re-reading the same result file every frame.
@@ -7458,12 +5938,9 @@ impl LoadedViewer {
         let PreparedViewer {
             native_macro_staging,
             native_canvas,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            db,
             source_path,
             stats,
             grid_bounds,
-            drawing_category_counts: prepared_category_counts,
             step_view: _,
             snapshot_signature,
             layer_catalog,
@@ -7476,23 +5953,11 @@ impl LoadedViewer {
         self.grid_bounds = grid_bounds;
         self.stats = stats;
         let counts = Arc::new(OnceLock::new());
-        if native_canvas.is_none() && !prepared_category_counts.is_empty() {
-            let _ = counts.set(prepared_category_counts);
-        }
         let guides = Arc::new(OnceLock::new());
         self.drawing_category_counts = Arc::clone(&counts);
         self.unrouted_net_guides = Arc::clone(&guides);
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            self.spatial_index_prewarm_started = false;
-        }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if let Some(index_db) = db.clone() {
-            thread::spawn(move || index_db.prewarm_render_indexes());
-        }
+
         start_drawing_category_data(
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            db.clone(),
             Arc::clone(&counts),
             Arc::clone(&guides),
             native_canvas
@@ -7500,22 +5965,12 @@ impl LoadedViewer {
                 .map(|canvas| Arc::clone(canvas.session())),
         );
         self.layers = layer_ui_states_from_summaries(layer_catalog, &visibility, self.color_theme);
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            self.db = db;
-        }
+
         self.source_path = source_path;
         self.native_canvas = native_canvas;
         self.view_tiles_latch.reset();
         self.reload_snapshot_analysis();
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            self.gpu_tile_worker = self
-                .comparison_db()
-                .map(|db| GpuTileWorker::new(db.clone()));
-        }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        let comparison_db = self.comparison_db().cloned();
+
         if self.native_canvas.is_some() {
             if let Some(mut staging) = native_macro_staging {
                 if let Some(previous) = self.macro_staging.take() {
@@ -7531,36 +5986,16 @@ impl LoadedViewer {
             {
                 staging.reconcile_native(&NativeMacroPlacement::new(canvas.session().clone()));
             }
-        } else {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            if let (Some(staging), Some(db)) =
-                (self.macro_staging.as_mut(), comparison_db.as_deref())
-            {
-                staging.reconcile(db);
-            }
         }
         self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            self.render_cache.clear();
-        }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        self.view_tile_cache.clear();
+
         self.clock_tree_overlay.clear();
         if self.query_input_mode == QueryInputMode::Search {
             self.run_search_now(false);
         } else {
             self.cancel_search();
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            self.selected = self.comparison_db().and_then(|db| {
-                retain_existing_shape_id(self.selected, |shape_id| {
-                    db.find_shape(shape_id).is_some()
-                })
-            });
-        }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         {
             self.selected = None;
         }
@@ -7576,14 +6011,9 @@ impl LoadedViewer {
     fn run_search_now(&mut self, focus_results: bool) {
         self.schedule_search();
         self.focus_search_results = focus_results && self.search_worker.is_pending();
-        #[cfg(feature = "legacy-comparison")]
-        let comparison_db = self.comparison_db().cloned();
-        self.search_worker.start_now(
-            #[cfg(feature = "legacy-comparison")]
-            comparison_db.as_ref(),
-            self.native_canvas.as_ref().map(NativeCanvasScene::session),
-            self.native_canvas.is_some(),
-        );
+
+        self.search_worker
+            .start_now(self.native_canvas.as_ref().map(NativeCanvasScene::session));
     }
 
     fn schedule_search(&mut self) {
@@ -7609,14 +6039,9 @@ impl LoadedViewer {
         if self.query_input_mode != QueryInputMode::Search {
             return;
         }
-        #[cfg(feature = "legacy-comparison")]
-        let comparison_db = self.comparison_db().cloned();
-        self.search_worker.poll_start(
-            #[cfg(feature = "legacy-comparison")]
-            comparison_db.as_ref(),
-            self.native_canvas.as_ref().map(NativeCanvasScene::session),
-            self.native_canvas.is_some(),
-        );
+
+        self.search_worker
+            .poll_start(self.native_canvas.as_ref().map(NativeCanvasScene::session));
         match self.search_worker.try_take() {
             Ok(Some(result)) => {
                 self.search_highlighted = result.shape_ids;
@@ -7674,14 +6099,7 @@ impl LoadedViewer {
                 hy: detail.ur_y,
             });
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            self.comparison_db()
-                .map(Arc::as_ref)?
-                .find_shape(id)
-                .map(|shape| shape.bbox)
-        }
-        #[cfg(not(any(test, feature = "legacy-comparison")))]
+
         {
             None
         }
@@ -7723,18 +6141,6 @@ impl LoadedViewer {
             self.last_query_status = Some(action.message);
             return;
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            let action = shape_id_lookup_action(&self.shape_id_text, |shape_id| {
-                self.comparison_db()
-                    .map(Arc::as_ref)?
-                    .find_shape(shape_id)
-                    .filter(|shape| is_renderable_shape(shape) && self.shape_is_visible(shape))
-                    .map(|shape| shape.bbox)
-            });
-            self.pending_focus = action.pending_focus;
-            self.last_query_status = Some(action.message);
-        }
     }
 
     fn drawing_category_shape_count(&self, category: DrawingCategory) -> usize {
@@ -7773,71 +6179,6 @@ impl LoadedViewer {
             .any(|layer| layer.name.trim().to_ascii_uppercase().starts_with("VIA"))
     }
 
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn queue_selected_pin_label(&mut self, world: Rect32, canvas: egui::Rect) {
-        if let Some(candidate) = self.selected_pin_label(world, canvas) {
-            self.label_collector.insert(candidate);
-        }
-    }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(super) fn selected_pin_label(
-        &self,
-        world: Rect32,
-        canvas: egui::Rect,
-    ) -> Option<ShapeLabelCandidate> {
-        let shape_id = self.selected?;
-        let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-            return None;
-        };
-        let shape = db.find_shape(shape_id)?;
-        if !self.shape_is_visible(shape) || !self.shape_is_drawn_at_current_zoom(shape) {
-            return None;
-        }
-        let owner = db.owner_for_shape(shape)?;
-        let owner_type = OwnerType::from_raw(owner.owner_type)?;
-        if !matches!(
-            owner_type,
-            OwnerType::PinPortShape | OwnerType::InstancePinPortShape | OwnerType::IoPinPortShape
-        ) {
-            return None;
-        }
-        shape_label_candidate(
-            db.shape_geometry(shape),
-            Some(owner),
-            db.owner_name(owner),
-            true,
-            self.highlighted.contains(&shape_id),
-            world,
-            canvas,
-            self.zoom,
-            self.pan,
-        )
-    }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn shape_is_visible(&self, shape: &ShapeRecord) -> bool {
-        let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-            return false;
-        };
-        let owner_type = db
-            .owner_for_shape(shape)
-            .and_then(|owner| OwnerType::from_raw(owner.owner_type));
-        let layer_visible = if shape_uses_layer_visibility(shape, owner_type) {
-            self.layers
-                .iter()
-                .find(|layer| layer.layer_id == shape.layer_id)
-                .is_some_and(|layer| layer.visible)
-        } else {
-            true
-        };
-        let owner_visible = db
-            .owner_for_shape(shape)
-            .and_then(|owner| drawing_category_for_owner(db, owner))
-            .is_none_or(|category| self.object_visibility.is_category_visible(category));
-        layer_visible && owner_visible
-    }
-
     fn hidden_finding_layers(&self) -> Vec<String> {
         self.layers
             .iter()
@@ -7846,118 +6187,12 @@ impl LoadedViewer {
             .collect()
     }
 
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn shape_is_drawn_at_current_zoom(&self, shape: &ShapeRecord) -> bool {
-        let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-            return false;
-        };
-        let owner_type = db.owner_for_shape(shape).and_then(|owner| {
-            let owner_type = OwnerType::from_raw(owner.owner_type)?;
-            Some(owner_type)
-        });
-        if owner_type.is_some_and(|owner_type| {
-            matches!(owner_type, OwnerType::TrackGrid | OwnerType::GCellGrid)
-                && self.has_parameterized_grid_metadata(owner_type)
-        }) {
-            return false;
-        }
-        self.zoom > 1.25
-            || owner_type
-                .map(|owner_type| !is_context_owner_type(owner_type as u8))
-                .unwrap_or(true)
-    }
-
-    fn has_parameterized_grid_metadata(&self, owner_type: OwnerType) -> bool {
-        self.canvas_grid_metadata()
-            .iter()
-            .any(|grid| grid_owner_type(grid) == Some(owner_type))
-    }
-
     fn canvas_grid_metadata(&self) -> &[GridMetadata] {
         if let Some(canvas) = &self.native_canvas {
             return canvas.grid_metadata();
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if let Some(db) = self.comparison_db() {
-            return db.grid_metadata();
-        }
+
         &[]
-    }
-
-    fn apply_object_visibility(&mut self) {
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        {
-            self.selected = retain_existing_shape_id(self.selected, |shape_id| {
-                self.comparison_db()
-                    .map(Arc::as_ref)
-                    .and_then(|db| db.find_shape(shape_id))
-                    .is_some_and(|shape| self.shape_is_visible(shape))
-            });
-        }
-    }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn pick_shape_at(
-        &self,
-        pos: egui::Pos2,
-        world: Rect32,
-        canvas: egui::Rect,
-        query_layer_ids: &[LayerId],
-    ) -> Option<ShapeId> {
-        let hit = screen_to_world_rect(
-            egui::Rect::from_min_max(pos, pos),
-            world,
-            canvas,
-            self.zoom,
-            self.pan,
-        );
-        let point = chip_model::Point32 {
-            x: hit.lx,
-            y: hit.ly,
-        };
-        if self.edit_enabled {
-            let tolerance = edit_pick_tolerance_dbu(world, canvas, self.zoom);
-            if let Some(shape_id) = self.pick_editable_instance_bbox_at(point, tolerance) {
-                return Some(shape_id);
-            }
-        }
-        let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-            return None;
-        };
-        db.pick_top_shape(query_layer_ids, point)
-            .filter(|shape_id| {
-                db.find_shape(*shape_id).is_some_and(|shape| {
-                    self.shape_is_visible(shape) && self.shape_is_drawn_at_current_zoom(shape)
-                })
-            })
-    }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn pick_editable_instance_bbox_at(
-        &self,
-        point: Point32,
-        tolerance_dbu: i32,
-    ) -> Option<ShapeId> {
-        let point_bbox = Rect32 {
-            lx: point.x.saturating_sub(tolerance_dbu),
-            ly: point.y.saturating_sub(tolerance_dbu),
-            hx: point.x.saturating_add(tolerance_dbu),
-            hy: point.y.saturating_add(tolerance_dbu),
-        };
-        let Some(db) = self.comparison_db().map(Arc::as_ref) else {
-            return None;
-        };
-        pick_top_editable_instance_bbox(
-            db.query_layer_intersect_records(LAYOUT_GEOMETRY_LAYER, point_bbox)
-                .into_iter()
-                .filter_map(|shape| {
-                    let owner = db.owner_for_shape(shape)?;
-                    (self.shape_is_visible(shape) && self.shape_is_drawn_at_current_zoom(shape))
-                        .then_some((shape, owner))
-                }),
-            point,
-            tolerance_dbu,
-        )
     }
 
     fn visible_drc_violations(&self, viewport: Rect32) -> impl Iterator<Item = &DrcViolation> {

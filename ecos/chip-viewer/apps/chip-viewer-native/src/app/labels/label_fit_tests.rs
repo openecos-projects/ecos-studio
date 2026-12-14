@@ -1,3 +1,4 @@
+use super::measurement::FontMeasurement;
 use super::*;
 
 fn full_layout_fit(

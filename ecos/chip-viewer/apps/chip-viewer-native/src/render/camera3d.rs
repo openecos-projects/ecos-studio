@@ -285,11 +285,6 @@ impl OrbitCamera {
     pub const MIN_PITCH: f32 = 6_f32.to_radians();
     pub const MAX_PITCH: f32 = 88_f32.to_radians();
 
-    #[cfg(test)]
-    pub fn fit_world(&mut self, world_min: Vec3, world_max: Vec3, stack_height: f32) {
-        self.fit_world_with_aspect(world_min, world_max, stack_height, 1.0);
-    }
-
     pub fn fit_world_with_aspect(
         &mut self,
         world_min: Vec3,

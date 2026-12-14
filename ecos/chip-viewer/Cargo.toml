@@ -6,7 +6,6 @@ members = [
   "crates/eccdb-reader",
   "crates/chipgeom-format",
   "crates/chipgeom-reader",
-  "crates/chip-view-db",
   "crates/chip-view-backend",
   "crates/chip-display",
   "crates/chip-render",

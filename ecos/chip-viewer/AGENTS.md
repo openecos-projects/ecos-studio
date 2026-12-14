@@ -59,7 +59,7 @@ the ECC submodule to change the viewer's native dependency.
 ## When Changing Geometry Contracts
 
 - Treat `chipgeom-format` as the source of shared record and schema definitions.
-- Check `chipgeom-reader`, `chip-view-db`, the probe CLI, and native viewer
+- Check `chipgeom-reader`, `chip-view-backend`, the probe CLI, and native viewer
   consumers together.
 - Update focused fixtures and compatibility tests with any intentional format
   change.

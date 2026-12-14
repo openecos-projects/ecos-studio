@@ -156,7 +156,7 @@ impl LoadedViewer {
             .map_err(|error| error.to_string())
     }
 
-    pub(super) fn apply_native_macro_moves(
+    pub(in crate::app) fn apply_native_macro_moves(
         &mut self,
         moves: Vec<PlannedMacroMove>,
         expected: Option<u64>,
@@ -261,8 +261,6 @@ impl LoadedViewer {
         self.drawing_category_counts = Arc::new(OnceLock::new());
         self.unrouted_net_guides = Arc::new(OnceLock::new());
         start_drawing_category_data(
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            self.comparison_db().cloned(),
             self.drawing_category_counts.clone(),
             self.unrouted_net_guides.clone(),
             Some(session),

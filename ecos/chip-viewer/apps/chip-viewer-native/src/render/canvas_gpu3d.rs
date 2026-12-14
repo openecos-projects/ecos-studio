@@ -1482,67 +1482,6 @@ impl<const REPLAY: bool> egui_wgpu::CallbackTrait for CanvasGpu3dCallback<REPLAY
     }
 }
 
-pub fn query_rect_for_camera(
-    camera: OrbitCamera,
-    world: chip_model::Rect32,
-    aspect: f32,
-) -> chip_model::Rect32 {
-    let eye = camera.eye();
-    let target = camera.target;
-    let mut lx = eye.x.min(target.x);
-    let mut hx = eye.x.max(target.x);
-    let mut ly = eye.y.min(target.y);
-    let mut hy = eye.y.max(target.y);
-
-    // Intersect frustum corner rays with ground plane z=0
-    if let Some(inv) = camera.view_proj(aspect).invert() {
-        for &(ndc_x, ndc_y) in &[
-            (-1.0, -1.0),
-            (1.0, -1.0),
-            (-1.0, 1.0),
-            (1.0, 1.0),
-            (0.0, 0.0),
-            (-1.0, 0.0),
-            (1.0, 0.0),
-        ] {
-            if let (Some(near), Some(far)) = (
-                crate::camera3d::unproject(inv, [ndc_x, ndc_y, 0.0]),
-                crate::camera3d::unproject(inv, [ndc_x, ndc_y, 1.0]),
-            ) {
-                let dir = far.sub(near);
-                if dir.z.abs() > 1e-5 {
-                    let t = -near.z / dir.z;
-                    if t > 0.0 && t < camera.distance * 10.0 {
-                        let p = near.add(dir.scale(t));
-                        lx = lx.min(p.x);
-                        hx = hx.max(p.x);
-                        ly = ly.min(p.y);
-                        hy = hy.max(p.y);
-                    }
-                }
-            }
-        }
-    }
-
-    // Expand by camera reach so side pans are smooth
-    let reach =
-        (camera.distance * (camera.fov_y * 0.5).tan() * aspect.max(1.0)).max(camera.distance * 0.5);
-    lx = lx.min(target.x - reach);
-    hx = hx.max(target.x + reach);
-    ly = ly.min(target.y - reach);
-    hy = hy.max(target.y + reach);
-
-    let pad_x = (hx - lx) * 0.20;
-    let pad_y = (hy - ly) * 0.20;
-
-    chip_model::Rect32 {
-        lx: ((lx - pad_x).floor() as i32).max(world.lx),
-        ly: ((ly - pad_y).floor() as i32).max(world.ly),
-        hx: ((hx + pad_x).ceil() as i32).min(world.hx).max(world.lx + 1),
-        hy: ((hy + pad_y).ceil() as i32).min(world.hy).max(world.ly + 1),
-    }
-}
-
 pub fn die_diagonal(world: chip_model::Rect32) -> f32 {
     let width = (world.hx - world.lx).max(1) as f32;
     let height = (world.hy - world.ly).max(1) as f32;
@@ -1563,8 +1502,6 @@ fn overview_blend_factor(camera: OrbitCamera, world: chip_model::Rect32) -> f32 
     t * t * (3.0 - 2.0 * t)
 }
 
-pub const OVERVIEW_INSTANCE_BUDGET: usize = 48_000;
-
 pub fn overview_lod_level(camera: OrbitCamera, world: chip_model::Rect32) -> u8 {
     let ratio = camera.distance / die_diagonal(world).max(1.0);
     if ratio > 6.0 {
@@ -1576,6 +1513,7 @@ pub fn overview_lod_level(camera: OrbitCamera, world: chip_model::Rect32) -> u8 
     }
 }
 
+#[cfg(test)]
 pub fn tile_is_full_die(bbox: chip_model::Rect32, world: chip_model::Rect32) -> bool {
     let tile_w = i64::from((bbox.hx - bbox.lx).max(1));
     let tile_h = i64::from((bbox.hy - bbox.ly).max(1));
@@ -1584,6 +1522,7 @@ pub fn tile_is_full_die(bbox: chip_model::Rect32, world: chip_model::Rect32) -> 
     tile_w.saturating_mul(tile_h) * 10 >= world_w.saturating_mul(world_h) * 7
 }
 
+#[cfg(test)]
 pub fn choose_overview_lod(
     lods: impl IntoIterator<Item = (u8, usize, usize)>,
     budget: usize,

@@ -8,8 +8,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use chip_display::LayerStyle;
-#[cfg(feature = "legacy-comparison")]
-use chip_model::{ShapeGeometry, ShapeKind, ShapeState};
+
 use chip_view_backend::{
     BackendSession, CanvasSelectionOperation, CanvasSelectionState, DesignAuthority, OverviewBatch,
     QueryRect, RenderBatch, RenderPrimitive, RenderVertex, ViewportCancellation,
@@ -28,8 +27,6 @@ use super::{
 use crate::app::{world_to_screen_point, world_to_screen_rect};
 use crate::macro_interaction::{MacroMarquee, SelectionMode};
 use chip_model::{GridMetadata, LayerId, LayerSummary, Point32, Rect32};
-#[cfg(feature = "legacy-comparison")]
-use chip_view_db::ChipViewDb;
 
 const SELECTED_COLOR: Color32 = Color32::from_rgb(255, 190, 64);
 const CONNECTED_NET_COLOR: Color32 = Color32::from_rgb(255, 124, 212);
@@ -233,238 +230,6 @@ impl NativeCanvasSource {
         }
         paths
     }
-}
-
-#[cfg(feature = "legacy-comparison")]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct PrimitiveSignature {
-    layer: u64,
-    category: u8,
-    kind: u8,
-    vertices: Vec<[i32; 2]>,
-}
-
-#[cfg(feature = "legacy-comparison")]
-#[derive(Serialize)]
-pub(crate) struct NativeCanvasParityReport {
-    pub(crate) old_count: usize,
-    pub(crate) new_count: usize,
-    pub(crate) old_only_count: usize,
-    pub(crate) new_only_count: usize,
-    pub(crate) old_categories: Vec<CategoryCount>,
-    pub(crate) new_categories: Vec<CategoryCount>,
-    pub(crate) old_projection_category_counts: [u64; 32],
-    pub(crate) new_projection_category_counts: [u64; 32],
-    pub(crate) physical_layer_count: usize,
-    pub(crate) physical_layer_differences: Vec<String>,
-    pub(crate) old_only: Vec<PrimitiveSignature>,
-    pub(crate) new_only: Vec<PrimitiveSignature>,
-}
-
-#[cfg(feature = "legacy-comparison")]
-#[derive(Serialize)]
-pub(crate) struct CategoryCount {
-    layer: u64,
-    category: u8,
-    kind: u8,
-    count: usize,
-}
-
-#[cfg(feature = "legacy-comparison")]
-pub(crate) fn compare_old_and_native(
-    old_snapshot: &std::path::Path,
-    source: NativeCanvasSource,
-) -> Result<NativeCanvasParityReport> {
-    let old = ChipViewDb::open_eccdb(old_snapshot).context("open legacy Binary v3 snapshot")?;
-    let native = NativeCanvasScene::open(source)?;
-    let bounds = native.session.summary();
-    let viewport = Rect32 {
-        lx: bounds.ll_x,
-        ly: bounds.ll_y,
-        hx: bounds.ur_x,
-        hy: bounds.ur_y,
-    };
-    let mut layers = old
-        .layer_summaries()
-        .into_iter()
-        .map(|layer| layer.layer_id)
-        .collect::<Vec<_>>();
-    layers.push(0);
-    layers.sort_unstable();
-    layers.dedup();
-    let old_ids = old.query_layers_intersect(&layers, viewport);
-    let mut old_signatures = Vec::with_capacity(old_ids.len());
-    for id in old_ids {
-        let Some(shape) = old.find_shape(id) else {
-            continue;
-        };
-        if shape.state != ShapeState::Alive as u8 {
-            continue;
-        }
-        let kind = match shape.kind {
-            value if value == ShapeKind::Line as u8 => 1,
-            value if value == ShapeKind::Polygon as u8 => 3,
-            value if value == ShapeKind::Point as u8 => 4,
-            _ => 2,
-        };
-        let geometry = old.shape_geometry(shape);
-        let mut vertices = match geometry {
-            ShapeGeometry::Rect(rect) => vec![
-                [rect.lx, rect.ly],
-                [rect.hx, rect.ly],
-                [rect.hx, rect.hy],
-                [rect.lx, rect.hy],
-            ],
-            ShapeGeometry::Line(line) => {
-                vec![[line.begin.x, line.begin.y], [line.end.x, line.end.y]]
-            }
-            ShapeGeometry::Point(point) => vec![[point.point.x, point.point.y]],
-            ShapeGeometry::Polygon { vertices, .. } => {
-                vertices.iter().map(|point| [point.x, point.y]).collect()
-            }
-        };
-        vertices.sort_unstable();
-        old_signatures.push(PrimitiveSignature {
-            layer: u64::from(shape.layer_id),
-            category: (shape.style_class & 0x1f) as u8,
-            kind,
-            vertices,
-        });
-    }
-
-    let new_batch = native.session.query_render(
-        &QueryRect {
-            ll_x: viewport.lx,
-            ll_y: viewport.ly,
-            ur_x: viewport.hx,
-            ur_y: viewport.hy,
-        },
-        &[],
-    );
-    let mut new_signatures = new_batch
-        .primitives
-        .iter()
-        .filter_map(|primitive| {
-            let first = primitive.first_vertex as usize;
-            let end = first.checked_add(primitive.vertex_count as usize)?;
-            let vertices = new_batch.vertices.get(first..end)?;
-            let mut points = vertices
-                .iter()
-                .map(|point| [point.x, point.y])
-                .collect::<Vec<_>>();
-            points.sort_unstable();
-            Some(PrimitiveSignature {
-                layer: if primitive.layer == u64::MAX {
-                    0
-                } else {
-                    primitive.layer
-                },
-                category: primitive.drawing_category,
-                kind: primitive.kind,
-                vertices: points,
-            })
-        })
-        .collect::<Vec<_>>();
-    old_signatures.sort_unstable();
-    new_signatures.sort_unstable();
-    let old_categories = category_counts(&old_signatures);
-    let new_categories = category_counts(&new_signatures);
-    let old_projection_category_counts = old
-        .precomputed_drawing_category_counts()
-        .context("legacy Binary v3 snapshot has no projection category counts")?;
-    let new_projection_category_counts = native.session.category_counts();
-    let old_layers = old.layer_catalog();
-    let new_layers = native.layer_catalog()?;
-    let mut physical_layer_differences = Vec::new();
-    if old_layers.len() != new_layers.len() {
-        physical_layer_differences.push(format!(
-            "layer counts differ: old={}, new={}",
-            old_layers.len(),
-            new_layers.len()
-        ));
-    }
-    for (old, new) in old_layers.iter().zip(&new_layers) {
-        if old != new {
-            physical_layer_differences.push(format!("old={old:?}, new={new:?}"));
-        }
-    }
-    let mut old_only = Vec::new();
-    let mut new_only = Vec::new();
-    let mut old_only_count = 0;
-    let mut new_only_count = 0;
-    let mut old_index = 0;
-    let mut new_index = 0;
-    while old_index < old_signatures.len() && new_index < new_signatures.len() {
-        match old_signatures[old_index].cmp(&new_signatures[new_index]) {
-            std::cmp::Ordering::Less => {
-                old_only_count += 1;
-                if old_only.len() < 20 {
-                    old_only.push(old_signatures[old_index].clone());
-                }
-                old_index += 1;
-            }
-            std::cmp::Ordering::Greater => {
-                new_only_count += 1;
-                if new_only.len() < 20 {
-                    new_only.push(new_signatures[new_index].clone());
-                }
-                new_index += 1;
-            }
-            std::cmp::Ordering::Equal => {
-                old_index += 1;
-                new_index += 1;
-            }
-        }
-    }
-    old_only_count += old_signatures.len() - old_index;
-    new_only_count += new_signatures.len() - new_index;
-    old_only.extend(
-        old_signatures[old_index..]
-            .iter()
-            .take(20)
-            .cloned()
-            .take(20 - old_only.len()),
-    );
-    new_only.extend(
-        new_signatures[new_index..]
-            .iter()
-            .take(20)
-            .cloned()
-            .take(20 - new_only.len()),
-    );
-    Ok(NativeCanvasParityReport {
-        old_count: old_signatures.len(),
-        new_count: new_signatures.len(),
-        old_only_count,
-        new_only_count,
-        old_categories,
-        new_categories,
-        old_projection_category_counts,
-        new_projection_category_counts,
-        physical_layer_count: new_layers.len(),
-        physical_layer_differences,
-        old_only,
-        new_only,
-    })
-}
-
-#[cfg(feature = "legacy-comparison")]
-fn category_counts(signatures: &[PrimitiveSignature]) -> Vec<CategoryCount> {
-    let mut counts = BTreeMap::new();
-    for signature in signatures {
-        *counts
-            .entry((signature.layer, signature.category, signature.kind))
-            .or_insert(0) += 1;
-    }
-    counts
-        .into_iter()
-        .map(|((layer, category, kind), count)| CategoryCount {
-            layer,
-            category,
-            kind,
-            count,
-        })
-        .collect()
 }
 
 pub(crate) struct NativeCanvasScene {
@@ -914,11 +679,6 @@ impl NativeCanvasScene {
 
     pub(crate) fn dbu_per_micron(&self) -> Option<u32> {
         self.dbu_per_micron
-    }
-
-    #[cfg(feature = "legacy-comparison")]
-    pub(crate) fn layer_catalog(&self) -> Result<Vec<LayerSummary>> {
-        Ok(self.layer_catalog_with_categories()?.0)
     }
 
     pub(super) fn layer_catalog_with_categories(

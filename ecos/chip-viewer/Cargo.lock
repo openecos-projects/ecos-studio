@@ -714,23 +714,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chip-view-db"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytemuck",
- "chip-model",
- "chipgeom-format",
- "chipgeom-reader",
- "eccdb-format",
- "eccdb-reader",
- "flate2",
- "regex",
- "rstar",
- "xxhash-rust",
-]
-
-[[package]]
 name = "chip-viewer-native"
 version = "0.1.0"
 dependencies = [
@@ -740,7 +723,6 @@ dependencies = [
  "chip-model",
  "chip-render",
  "chip-view-backend",
- "chip-view-db",
  "chipgeom-format",
  "chipgeom-reader",
  "clap",
@@ -783,15 +765,10 @@ dependencies = [
  "chip-display",
  "chip-model",
  "chip-view-backend",
- "chip-view-db",
  "chipgeom-format",
  "chipgeom-reader",
  "clap",
- "eccdb-format",
- "eccdb-reader",
- "flate2",
  "serde_json",
- "xxhash-rust",
 ]
 
 [[package]]

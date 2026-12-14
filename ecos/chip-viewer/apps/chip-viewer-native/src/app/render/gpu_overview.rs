@@ -1,24 +1,14 @@
-//! GPU 2D overview rendering from view.bin LOD tile records.
-//!
-//! When the viewport is zoomed out far enough that individual shapes are
-//! sub-pixel, both the CPU and GPU canvas paths summarise the layout as one
-//! rectangle per view.bin tile record instead of streaming every shape
-//! through the per-shape tile worker. This module holds the shared
-//! enter/exit predicate, the hysteresis latch, and the GPU instance
-//! building so `app.rs` only wires the calls.
+//! Screen-space thresholds for switching between CXX overview and exact batches.
 
 use super::*;
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_render::ViewTilePlaneKey;
 
-/// Edge length of a lod-3 view tile in dbu. view.bin tiles use a
-/// `4096 << lod` dbu grid, so lod 3 tiles are 32768 dbu across.
+#[cfg(test)]
 pub(super) const VIEW_TILE_BASE_SIZE_DBU: i64 = 4096;
 
-/// Legacy far-zoom entry point. Dense views can also use pixel-scale tiles
+/// Far-zoom entry point. Dense views can also use pixel-scale tiles
 /// when their estimated visible shape count exceeds the physical pixel count.
 pub(super) const VIEW_TILE_OVERVIEW_ENTER_ZOOM: f32 = 0.35;
-/// Legacy far-zoom exit point; density-driven overview remains active while
+/// Far-zoom exit point; density-driven overview remains active while
 /// its estimated shape density is above the lower hysteresis bound.
 pub(super) const VIEW_TILE_OVERVIEW_EXIT_ZOOM: f32 = 0.40;
 
@@ -33,6 +23,7 @@ pub(super) const VIEW_TILE_MIN_SCREEN_PX: f32 = 8.0;
 const PIXEL_OVERVIEW_ENTER_SHAPES_PER_PIXEL: f64 = 1.0;
 const PIXEL_OVERVIEW_EXIT_SHAPES_PER_PIXEL: f64 = 0.5;
 const TARGET_OVERVIEW_TILE_SCREEN_PX: f64 = 16.0;
+#[cfg(test)]
 const MAX_TILE_REFERENCES_PER_SHAPE: u64 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,15 +32,11 @@ pub(super) enum CameraActivity {
     Interacting,
 }
 
-/// `GpuBufferKey::zoom_tier` for overview instance buffers. Exact-path
-/// tiles use tiers 0 (label-less) and 1 (label-carrying), so tier 2 keeps
-/// overview buffers from ever sharing a cache key with a shape tile.
-pub(super) const OVERVIEW_ZOOM_TIER: u8 = 2;
-
 fn lod3_tile_screen_px(base_tile_size: i64, zoom: f32, world: Rect32, canvas: egui::Rect) -> f64 {
     base_tile_size as f64 * 8.0 * f64::from(world_to_screen_scale(world, canvas, zoom))
 }
 
+#[cfg(test)]
 fn overview_tile_rect(tile: &chip_model::GeometryViewTileRecord, lod: u8) -> Rect32 {
     let tile_size = 4096_i64 << lod;
     let span_x = i64::from(tile.bbox.hx).div_euclid(tile_size)
@@ -264,236 +251,6 @@ pub(super) fn overview_tile_rgba(style: LayerStyle, shape_count: u32) -> [u8; 4]
         (f32::from(style.rgba[2]) * 0.72).round() as u8,
         alpha,
     ]
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn visit_overview_rects(
-    db: &ChipViewDb,
-    tile: &chip_model::GeometryViewTileRecord,
-    lod: u8,
-    mut visit: impl FnMut(Rect32),
-) {
-    let Some((extent, occupancy)) = db.overview_occupancy(tile) else {
-        visit(overview_tile_rect(tile, lod));
-        return;
-    };
-    if occupancy == [0; 4] {
-        visit(tile.bbox);
-        return;
-    }
-    if occupancy == [u64::MAX; 4] {
-        visit(extent);
-        return;
-    }
-    let coordinate = |low: i32, high: i32, cell: u32| {
-        (i64::from(low) + (i64::from(high) - i64::from(low)) * i64::from(cell) / 16) as i32
-    };
-    for y in 0..16 {
-        let mut row = (occupancy[y / 4] >> (16 * (y % 4))) as u16;
-        while row != 0 {
-            let start = row.trailing_zeros();
-            let end = start + (row >> start).trailing_ones();
-            row &= (u32::MAX << end) as u16;
-            visit(Rect32 {
-                lx: coordinate(extent.lx, extent.hx, start),
-                ly: coordinate(extent.ly, extent.hy, y as u32),
-                hx: coordinate(extent.lx, extent.hx, end),
-                hy: coordinate(extent.ly, extent.hy, y as u32 + 1),
-            });
-        }
-    }
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn overview_tile_instance(
-    style: LayerStyle,
-    tile: &chip_model::GeometryViewTileRecord,
-    rect: Rect32,
-) -> crate::canvas_gpu::GpuShapeInstance {
-    // Pure fill: pattern 1 (solid), shape type 0 (rect), category 31
-    // (uncategorized, so the visibility mask never culls it), no context
-    // flag, and a zero-alpha frame so the shader's edge stroke stays
-    // invisible exactly like the CPU `rect_filled` overview path.
-    let pattern_bits = 1 | ((crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY as u32) << 18);
-    crate::canvas_gpu::GpuShapeInstance {
-        rect_dbu: [rect.lx, rect.ly, rect.hx, rect.hy],
-        fill_rgba: crate::canvas_gpu::pack_rgba_u32(overview_tile_rgba(style, tile.shape_count)),
-        frame_rgba: 0,
-        pattern_bits,
-        line_width_px: 0.0,
-    }
-}
-
-impl LoadedViewer {
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(super) fn paint_cpu_2d_overview(
-        &mut self,
-        painter: &egui::Painter,
-        viewport: Rect32,
-        world: Rect32,
-        canvas: egui::Rect,
-        view_lod: u8,
-        visible_layers: &BTreeMap<LayerId, LayerStyle>,
-    ) -> usize {
-        let Some(db) = self.comparison_db().cloned() else {
-            return 0;
-        };
-        let db = db.as_ref();
-        let mut mesh = egui::Mesh::default();
-        let mut drawn = 0;
-        for (layer_id, style) in visible_layers {
-            let key = ViewTilePlaneKey::new(view_lod, *layer_id, viewport);
-            let tiles = self.view_tile_cache.get_or_insert_with(key, || {
-                db.query_view_tiles(view_lod, *layer_id, viewport)
-                    .into_iter()
-                    .copied()
-                    .collect()
-            });
-            mesh.vertices.reserve(tiles.len() * 4);
-            mesh.indices.reserve(tiles.len() * 6);
-            for tile in tiles.iter() {
-                visit_overview_rects(db, tile, view_lod, |rect| {
-                    let screen = world_to_screen_rect(rect, world, canvas, self.zoom, self.pan);
-                    if screen.is_positive() && screen.intersects(canvas) {
-                        mesh.add_colored_rect(
-                            screen,
-                            overview_tile_color(*style, tile.shape_count),
-                        );
-                        drawn += 1;
-                    }
-                });
-            }
-        }
-        if !mesh.indices.is_empty() {
-            painter.add(egui::Shape::mesh(Arc::new(mesh)));
-        }
-        drawn
-    }
-
-    /// Uniform shared by the GPU overview and exact-shape canvas paths.
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(super) fn gpu_canvas_uniform(
-        &self,
-        world: Rect32,
-        canvas: egui::Rect,
-        pixels_per_point: f32,
-        is_interacting: bool,
-    ) -> crate::canvas_gpu::CanvasUniform {
-        let gpu_scale = world_to_screen_scale(world, canvas, self.zoom);
-        let world_cx = (world.lx + world.hx) as f32 * 0.5;
-        let world_cy = (world.ly + world.hy) as f32 * 0.5;
-        crate::canvas_gpu::CanvasUniform {
-            world_center_dbu: [world_cx, world_cy],
-            canvas_center_px: [
-                canvas.width() * 0.5 + self.pan.x,
-                canvas.height() * 0.5 + self.pan.y,
-            ],
-            scale_px_per_dbu: gpu_scale,
-            pixels_per_point,
-            pattern_min_size_px: crate::canvas_gpu::PATTERN_MIN_SIZE_PX,
-            min_shape_screen_size: crate::canvas_gpu::MIN_SHAPE_SCREEN_SIZE,
-            screen_size_px: [canvas.width(), canvas.height()],
-            is_interacting: if is_interacting { 1.0 } else { 0.0 },
-            global_alpha: 1.0,
-            visibility_mask: self.object_visibility.gpu_visibility_mask(),
-            show_context: u32::from(self.zoom > 1.25),
-            pattern_frame_fade_size_px: crate::canvas_gpu::PATTERN_FRAME_FADE_SIZE_PX,
-            reserved: 0,
-        }
-    }
-
-    /// Renders the 2D overview summary on the GPU canvas: one solid
-    /// rectangle instance per view.bin tile record, coloured exactly like
-    /// the CPU overview path. Returns the drawn instance count.
-    ///
-    /// The instance set is queried over the whole die rather than the
-    /// per-frame viewport: at overview zoom the viewport spans the die
-    /// anyway, and the fixed query bounds keep the buffer key stable
-    /// while panning, so the instance upload happens only when the lod,
-    /// layer visibility, or geometry epoch changes. Off-screen instances
-    /// are culled by the paint scissor.
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(super) fn paint_gpu_2d_overview(
-        &mut self,
-        ui: &egui::Ui,
-        canvas: egui::Rect,
-        world: Rect32,
-        view_lod: u8,
-        visible_layers: &BTreeMap<LayerId, LayerStyle>,
-    ) -> usize {
-        let Some(db) = self.comparison_db().cloned() else {
-            return 0;
-        };
-        let db = db.as_ref();
-        let visibility_hash = layers_visibility_hash(&self.layers);
-        self.gpu_tile_instances.retain(|key, _| {
-            key.geometry_epoch == self.geometry_epoch
-                && key.layer_visibility_hash == visibility_hash
-        });
-
-        let buffer_key = crate::canvas_gpu::GpuBufferKey {
-            geometry_epoch: self.geometry_epoch,
-            tile_x: i32::MIN,
-            // The sentinel tile coordinate marks this as an overview
-            // buffer; the lod rides in `tile_y` so a lod switch uploads a
-            // fresh buffer instead of reusing the previous lod's tiles.
-            tile_y: i32::MIN + i32::from(view_lod),
-            zoom_tier: OVERVIEW_ZOOM_TIER,
-            layer_visibility_hash: visibility_hash,
-            object_visibility_bits: 0,
-        };
-
-        if !self.gpu_tile_instances.contains_key(&buffer_key) {
-            let mut instances = Vec::new();
-            for (layer_id, style) in visible_layers {
-                let key = ViewTilePlaneKey::new(view_lod, *layer_id, world);
-                let tiles = self.view_tile_cache.get_or_insert_with(key, || {
-                    db.query_view_tiles(view_lod, *layer_id, world)
-                        .into_iter()
-                        .copied()
-                        .collect()
-                });
-                instances.reserve(tiles.len());
-                for tile in tiles.iter() {
-                    visit_overview_rects(db, tile, view_lod, |rect| {
-                        instances.push(overview_tile_instance(*style, tile, rect));
-                    });
-                }
-            }
-            let mut category_counts = [[0usize; 32]; 2];
-            category_counts[0][crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY as usize] =
-                instances.len();
-            let byte_size =
-                instances.len() * std::mem::size_of::<crate::canvas_gpu::GpuShapeInstance>();
-            self.gpu_tile_instances.insert(
-                buffer_key,
-                std::sync::Arc::new(GpuTileData {
-                    instances: std::sync::Arc::new(instances),
-                    labels: Vec::new(),
-                    category_counts,
-                    byte_size,
-                }),
-            );
-        }
-        let tile_instances = &self.gpu_tile_instances[&buffer_key];
-        let uniform = self.gpu_canvas_uniform(world, canvas, ui.ctx().pixels_per_point(), false);
-        let drawn = tile_instances.visible_count(uniform.visibility_mask, true);
-        let target_format = self
-            .gpu_canvas
-            .as_ref()
-            .map(|g| g.target_format)
-            .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
-        let callback = crate::canvas_gpu::CanvasGpuCallback {
-            uniform,
-            instances: std::sync::Arc::clone(&tile_instances.instances),
-            buffer_key,
-            frame_counter: self.gpu_frame_counter,
-            target_format,
-        };
-        ui.painter()
-            .add(egui_wgpu::Callback::new_paint_callback(canvas, callback));
-        drawn
-    }
 }
 
 #[cfg(test)]

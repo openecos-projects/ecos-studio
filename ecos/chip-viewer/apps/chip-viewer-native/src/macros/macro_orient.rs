@@ -185,6 +185,7 @@ impl Default for MasterSymmetry {
 }
 
 impl MasterSymmetry {
+    #[cfg(test)]
     pub(crate) fn parse(value: &str) -> Self {
         let tokens: Vec<&str> = value
             .split(',')

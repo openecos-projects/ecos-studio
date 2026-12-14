@@ -2,16 +2,17 @@ use std::collections::HashMap;
 
 use eframe::egui;
 
+#[cfg(test)]
 #[path = "label_preparation.rs"]
 mod preparation;
 
+#[cfg(test)]
 #[path = "label_compaction.rs"]
 mod compaction;
 
 #[path = "label_measurement.rs"]
 mod measurement;
-#[cfg(any(test, feature = "legacy-comparison"))]
-pub(in crate::app) use measurement::FontMeasurement;
+
 pub(in crate::app) use measurement::LabelMeasurement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -88,6 +89,23 @@ pub(super) struct ShapeLabelCollector {
 }
 
 impl ShapeLabelCollector {
+    pub(super) fn candidate_count(&self) -> usize {
+        if self.dormant.is_empty() {
+            return self.candidates.len();
+        }
+        self.dormant.len()
+            + self
+                .candidates
+                .keys()
+                .filter(|key| {
+                    self.dormant
+                        .binary_search_by(|(other, _)| other.cmp(key))
+                        .is_err()
+                })
+                .count()
+    }
+
+    #[cfg(test)]
     pub(in crate::app) fn byte_len(&self) -> usize {
         self.candidates.capacity() * std::mem::size_of::<(ShapeLabelKey, ShapeLabelCandidate)>()
             + self
@@ -106,10 +124,7 @@ impl ShapeLabelCollector {
                 })
                 .sum::<usize>()
     }
-    pub(super) fn is_empty(&self) -> bool {
-        self.candidates.is_empty()
-    }
-
+    #[cfg(test)]
     pub(super) fn insert_cached_if_winning(
         &mut self,
         key: &ShapeLabelKey,
@@ -189,12 +204,6 @@ impl ShapeLabelCollector {
     pub(super) fn clear(&mut self) {
         self.candidates.clear();
         self.dormant = Default::default();
-    }
-
-    pub(super) fn append(&mut self, other: Self) {
-        for candidate in other.candidates.into_values() {
-            self.insert(candidate);
-        }
     }
 
     #[cfg(test)]

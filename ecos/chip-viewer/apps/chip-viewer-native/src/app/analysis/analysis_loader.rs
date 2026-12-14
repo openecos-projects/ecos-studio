@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_model::DrcSource;
 
 #[derive(Clone, Default)]
 pub(super) struct AnalysisPaths {
@@ -20,13 +18,10 @@ pub(super) struct AnalysisPaths {
 impl AnalysisPaths {
     pub(super) fn start_for_scene(
         &self,
-        #[cfg(any(test, feature = "legacy-comparison"))] _db: Option<&Arc<ChipViewDb>>,
+
         canvas: Option<&NativeCanvasScene>,
     ) -> (Option<AnalysisLoader>, Option<String>) {
         let Some(canvas) = canvas else {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            return _db.map_or((None, None), |db| self.start_for(db));
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
             return (None, None);
         };
         let geometry_epoch = canvas.session().geometry_epoch();
@@ -56,26 +51,6 @@ impl AnalysisPaths {
             loader.geometry_epoch = Some(geometry_epoch);
         }
         (loader, error)
-    }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(super) fn start_for(
-        &self,
-        db: &Arc<ChipViewDb>,
-    ) -> (Option<AnalysisLoader>, Option<String>) {
-        let mut paths = self.clone();
-        let source = db.source_path();
-        paths.manifest = (!db.display_paths().is_empty()).then(|| source.to_path_buf());
-        if let (true, Some(DrcSource::Sidecar(path))) =
-            (paths.owns_manifest_sidecar("drc"), db.drc_source())
-        {
-            paths.drc_data = Some(path.to_path_buf());
-        }
-        paths.set_fallback_map_roots(source);
-        Self::loader_result(AnalysisLoader::start(
-            paths,
-            AnalysisDesign::Legacy(Arc::clone(db)),
-        ))
     }
 
     fn set_fallback_map_roots(&mut self, source: &Path) {
@@ -159,8 +134,7 @@ struct AnalysisData {
 pub(super) enum AnalysisDesign {
     #[cfg(test)]
     None,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    Legacy(Arc<ChipViewDb>),
+
     NativeArchive(PathBuf),
     NativeDesign(PathBuf),
 }
@@ -170,11 +144,11 @@ impl AnalysisData {
         let mut timing_directory = None;
         let mut timing_manifest = paths.timing_manifest.clone();
         let native_authority = match design {
+            #[cfg(test)]
+            AnalysisDesign::None => None,
             AnalysisDesign::NativeArchive(path) | AnalysisDesign::NativeDesign(path) => {
                 Some(path.as_path())
             }
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            _ => None,
         };
         let maps = paths
             .manifest
@@ -251,11 +225,6 @@ impl AnalysisData {
             _ => (None, None),
         };
         let embedded_drc = match (!has_drc_file, design) {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            (true, AnalysisDesign::Legacy(db)) => match db.drc_source() {
-                Some(DrcSource::Violations(violations)) => Some(violations),
-                _ => None,
-            },
             _ => native_drc.as_deref(),
         };
         let mut drc_overlay = DrcOverlay::load(
@@ -328,8 +297,7 @@ impl AnalysisLoader {
     ) -> std::io::Result<Option<Self>> {
         let may_have_embedded_drc = match &design {
             AnalysisDesign::NativeArchive(_) => true,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            AnalysisDesign::Legacy(db) => matches!(db.drc_source(), Some(DrcSource::Violations(_))),
+
             _ => false,
         };
         if !may_have_embedded_drc
@@ -390,11 +358,7 @@ impl LoadedViewer {
     }
 
     pub(super) fn reload_snapshot_analysis(&mut self) {
-        self.clock_tree = super::clock_tree::clock_tree_for_scene(
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            self.comparison_db(),
-            self.native_canvas.as_ref(),
-        );
+        self.clock_tree = super::clock_tree::clock_tree_for_scene(self.native_canvas.as_ref());
         self.reload_analysis_reports();
     }
 
@@ -402,11 +366,9 @@ impl LoadedViewer {
         self.selected_drc = None;
         self.selected_antenna = None;
         self.selected_lvs_group = None;
-        (self.analysis_loader, self.analysis_load_error) = self.analysis_paths.start_for_scene(
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            self.comparison_db(),
-            self.native_canvas.as_ref(),
-        );
+        (self.analysis_loader, self.analysis_load_error) = self
+            .analysis_paths
+            .start_for_scene(self.native_canvas.as_ref());
         self.map_loading = None;
         self.map_requests = None;
         self.active_heatmap = None;
@@ -709,11 +671,7 @@ mod tests {
                 step: step.map(str::to_owned),
                 ..Default::default()
             };
-            let (loader, error) = paths.start_for_scene(
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                None,
-                Some(&native),
-            );
+            let (loader, error) = paths.start_for_scene(Some(&native));
             assert!(error.is_none());
             let data = loader
                 .unwrap()
@@ -759,11 +717,7 @@ mod tests {
         };
         let load = || {
             paths
-                .start_for_scene(
-                    #[cfg(any(test, feature = "legacy-comparison"))]
-                    None,
-                    Some(&native),
-                )
+                .start_for_scene(Some(&native))
                 .0
                 .unwrap()
                 .receiver

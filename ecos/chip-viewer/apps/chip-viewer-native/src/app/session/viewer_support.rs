@@ -82,13 +82,6 @@ impl eframe::App for ChipViewerApp {
             if let Some(canvas) = &loaded.native_canvas {
                 canvas.cancel_exact_viewport();
             }
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            {
-                if let Some(gl) = _gl {
-                    loaded.heatmap_composition.destroy(gl);
-                }
-                loaded.cpu_scene_cache.destroy_glow();
-            }
         }
     }
 
@@ -191,10 +184,6 @@ impl eframe::App for ChipViewerApp {
             loaded.show_clock_tree_graph(ctx);
         }
         let central_panel = match &self.state {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            ViewerState::Loaded(loaded) if loaded.glow_rendering => {
-                egui::CentralPanel::default().frame(loaded.cpu_scene_cache.central_frame(ctx))
-            }
             _ => egui::CentralPanel::default(),
         };
         central_panel.show(ctx, |ui| {

@@ -1,89 +1,6 @@
 use super::*;
 use crate::app::session_close::{session_action_recovery_actions, SessionActionRecoveryActions};
 use crate::instance_visibility::is_filler_instance;
-use std::io::Write;
-
-#[test]
-fn gpu_tile_counts_follow_visibility_without_rebuilding() {
-    let mut visibility = ObjectVisibility::default();
-    visibility.set_all_visible(true);
-    let mut counts = [[0; 32]; 2];
-    counts[0][DrawingCategory::NetSignal as usize] = 2;
-    counts[0][DrawingCategory::InstanceStdCell as usize] = 3;
-    counts[1][DrawingCategory::NetSignal as usize] = 4;
-    counts[0][crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY as usize] = 1;
-    let tile = GpuTileData {
-        instances: std::sync::Arc::new(Vec::new()),
-        labels: Vec::new(),
-        category_counts: counts,
-        byte_size: 0,
-    };
-
-    assert_eq!(
-        tile.visible_count(visibility.gpu_visibility_mask(), true),
-        10
-    );
-    visibility.set_category_visible(DrawingCategory::NetSignal, false);
-    assert_eq!(
-        tile.visible_count(visibility.gpu_visibility_mask(), true),
-        4
-    );
-    assert_eq!(
-        tile.visible_count(visibility.gpu_visibility_mask(), false),
-        4
-    );
-    visibility.set_category_visible(DrawingCategory::NetSignal, true);
-    assert_eq!(
-        tile.visible_count(visibility.gpu_visibility_mask(), false),
-        6
-    );
-}
-
-#[test]
-fn gpu_tile_worker_returns_current_geometry_without_blocking_ui() {
-    let dir = temp_snapshot_dir("gpu-tile-worker");
-    write_empty_snapshot(&dir, false);
-    let db = std::sync::Arc::new(ChipViewDb::open(dir.join("geometry.manifest")).unwrap());
-    let mut worker = GpuTileWorker::new(db);
-    let key = crate::canvas_gpu::GpuBufferKey {
-        geometry_epoch: 1,
-        tile_x: 0,
-        tile_y: 0,
-        zoom_tier: 0,
-        layer_visibility_hash: 3,
-        object_visibility_bits: 0,
-    };
-    worker.set_view_state(1, 3);
-    worker.set_active_tiles(std::collections::HashSet::from([key]));
-    worker
-        .request(
-            key,
-            Rect32 {
-                lx: 0,
-                ly: 0,
-                hx: 600_000,
-                hy: 600_000,
-            },
-            &[],
-            &LayerRenderIndex::default(),
-        )
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let result = loop {
-        if let Some(result) = worker.poll().pop() {
-            break result;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "tile worker did not return a result"
-        );
-        thread::sleep(Duration::from_millis(5));
-    };
-    assert_eq!(result.0, key);
-    assert!(result.1.instances.is_empty());
-    drop(worker);
-    let _ = fs::remove_dir_all(dir);
-}
 
 #[test]
 fn world_to_screen_rect_flips_y_and_fits_canvas() {
@@ -782,173 +699,6 @@ fn overview_uses_view_tiles_when_far_even_with_exact_overlay() {
 }
 
 #[test]
-fn overview_tile_query_falls_back_when_preferred_lod_is_missing() {
-    let dir = temp_snapshot_dir("3d-overview-lod-fallback");
-    write_empty_snapshot(&dir, false);
-    let tile = chip_model::GeometryViewTileRecord {
-        lod_level: 2,
-        layer_id: 4,
-        shape_count: 12,
-        bbox: Rect32 {
-            lx: 10,
-            ly: 20,
-            hx: 110,
-            hy: 220,
-        },
-        ..chip_model::GeometryViewTileRecord::default()
-    };
-    write_empty_geometry_file(
-        &dir.join("geometry.view.bin"),
-        chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chip_model::GeometryViewTileRecord>() as u32,
-        any_as_bytes(&tile),
-    );
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let viewport = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 1_000,
-        hy: 1_000,
-    };
-    let tiles = overview_tiles_for_layer(&db, 3, 4, viewport, viewport);
-    assert_eq!(tiles.len(), 1);
-    assert_eq!(tiles[0].lod_level, 2);
-    assert_eq!(tiles[0].bbox.lx, 10);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn three_d_overview_extrudes_snapshot_tiles_instead_of_full_die_slabs() {
-    let dir = temp_snapshot_dir("3d-overview-tiles");
-    write_empty_snapshot(&dir, false);
-    let tile = chip_model::GeometryViewTileRecord {
-        lod_level: 3,
-        layer_id: 1,
-        shape_count: 32,
-        bbox: Rect32 {
-            lx: 100,
-            ly: 200,
-            hx: 1_400,
-            hy: 1_800,
-        },
-        ..chip_model::GeometryViewTileRecord::default()
-    };
-    write_empty_geometry_file(
-        &dir.join("geometry.view.bin"),
-        chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chip_model::GeometryViewTileRecord>() as u32,
-        any_as_bytes(&tile),
-    );
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let mut loaded = LoadedViewer::new(
-        chip_display::ColorTheme::Vivid,
-        db,
-        false,
-        false,
-        None,
-        None,
-        None,
-        analysis_loader::AnalysisPaths::default(),
-        wgpu::TextureFormat::Bgra8Unorm,
-        crate::RenderMode::Gpu,
-    );
-    loaded.layers = vec![layer_state(1, true)];
-    loaded.rebuild_layer_stack();
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 10_000,
-        hy: 8_000,
-    };
-    loaded.camera_ctrl_3d.fit_world(
-        crate::camera3d::Vec3::new(world.lx as f32, world.ly as f32, 0.0),
-        crate::camera3d::Vec3::new(world.hx as f32, world.hy as f32, 0.0),
-        loaded.layer_stack.height(),
-    );
-    loaded.camera_ctrl_3d.snap_to_target();
-    let instances = loaded.build_3d_instances(world, world, &[1], true);
-    let tile_inst = instances
-        .iter()
-        .find(|i| (i.flags & crate::canvas_gpu3d::FLAG_GROUND_GRID) == 0)
-        .unwrap();
-    assert_eq!(
-        tile_inst.rect_dbu,
-        [tile.bbox.lx, tile.bbox.ly, tile.bbox.hx, tile.bbox.hy]
-    );
-    assert_ne!(tile_inst.rect_dbu, [world.lx, world.ly, world.hx, world.hy]);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn three_d_fit_prefers_detailed_tiles_over_full_die_panels() {
-    let dir = temp_snapshot_dir("3d-fit-detailed-tiles");
-    write_empty_snapshot(&dir, false);
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 10_000,
-        hy: 8_000,
-    };
-    let coarse = chip_model::GeometryViewTileRecord {
-        lod_level: 3,
-        layer_id: 1,
-        shape_count: 80,
-        bbox: world,
-        ..chip_model::GeometryViewTileRecord::default()
-    };
-    let fine = chip_model::GeometryViewTileRecord {
-        lod_level: 0,
-        layer_id: 1,
-        shape_count: 6,
-        bbox: Rect32 {
-            lx: 200,
-            ly: 300,
-            hx: 900,
-            hy: 1_100,
-        },
-        ..chip_model::GeometryViewTileRecord::default()
-    };
-    let mut payload = Vec::new();
-    payload.extend_from_slice(any_as_bytes(&coarse));
-    payload.extend_from_slice(any_as_bytes(&fine));
-    write_empty_geometry_file(
-        &dir.join("geometry.view.bin"),
-        chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chip_model::GeometryViewTileRecord>() as u32,
-        &payload,
-    );
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let mut loaded = LoadedViewer::new(
-        chip_display::ColorTheme::Vivid,
-        db,
-        false,
-        false,
-        None,
-        None,
-        None,
-        analysis_loader::AnalysisPaths::default(),
-        wgpu::TextureFormat::Bgra8Unorm,
-        crate::RenderMode::Gpu,
-    );
-    loaded.layers = vec![layer_state(1, true)];
-    loaded.rebuild_layer_stack();
-    loaded.camera_ctrl_3d.fit_world_with_aspect(
-        crate::camera3d::Vec3::new(world.lx as f32, world.ly as f32, 0.0),
-        crate::camera3d::Vec3::new(world.hx as f32, world.hy as f32, 0.0),
-        loaded.layer_stack.height(),
-        1.2,
-    );
-    loaded.camera_ctrl_3d.snap_to_target();
-    let instances = loaded.build_3d_instances(world, world, &[1], true);
-    let tile_inst = instances
-        .iter()
-        .find(|i| (i.flags & crate::canvas_gpu3d::FLAG_GROUND_GRID) == 0)
-        .unwrap();
-    assert_eq!(tile_inst.rect_dbu, [200, 300, 900, 1_100]);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn overlay_shape_ids_include_highlight_and_selection() {
     let highlighted = BTreeSet::from([10, 20]);
 
@@ -997,14 +747,28 @@ fn clock_tree_markers_point_toward_parent_and_child_semantics() {
     assert!(downward[2].y > center.y);
 }
 
+fn write_native_companion(dir: &Path) -> PathBuf {
+    let archive = dir.join("archive");
+    let session = native_test_viewer_source(false).native_canvas.unwrap();
+    session
+        .session()
+        .save_placement_snapshot(session.session().revision(), archive.to_str().unwrap())
+        .unwrap();
+    let geometry = archive.join("geometry");
+    fs::create_dir(&geometry).unwrap();
+    let manifest = geometry.join("geometry.manifest");
+    fs::write(&manifest, "dbu_per_micron=1000\n").unwrap();
+    manifest
+}
+
 #[test]
 fn viewer_installs_analysis_after_geometry_loads() {
     let dir = temp_snapshot_dir("background-analysis");
-    write_empty_snapshot(&dir, false);
+    let manifest = write_native_companion(&dir);
     let report = dir.join("drc.json");
     fs::write(&report, r#"{"drc":{"number":0,"distribution":{}}}"#).unwrap();
     let mut app = ChipViewerApp::open(
-        dir.join("geometry.manifest"),
+        manifest,
         false,
         "view".into(),
         None,
@@ -1871,29 +1635,7 @@ fn retain_existing_shape_id_clears_stale_selection() {
 }
 
 #[test]
-fn search_mode_filters_net_and_instance_owner_types() {
-    assert_eq!(SearchMode::All.owner_types(), None);
-    assert_eq!(
-        SearchMode::Net.owner_types(),
-        Some(
-            &[
-                chip_model::OwnerType::NetWireSegment,
-                chip_model::OwnerType::SpecialWireSegment,
-            ][..]
-        )
-    );
-    assert_eq!(
-        SearchMode::Instance.owner_types(),
-        Some(
-            &[
-                chip_model::OwnerType::InstanceBBox,
-                chip_model::OwnerType::InstanceHalo,
-            ][..]
-        )
-    );
-    assert_eq!(SearchMode::Bus.owner_types(), None);
-    assert_eq!(SearchMode::Group.owner_types(), None);
-    assert_eq!(SearchMode::Pin.owner_types(), None);
+fn search_modes_have_display_labels() {
     assert_eq!(SearchMode::Pin.label(), "Pin");
     assert_eq!(SearchMode::Bus.label(), "Bus");
     assert_eq!(SearchMode::Group.label(), "Group");
@@ -2261,7 +2003,7 @@ fn shape_label_kind_maps_supported_owners() {
 }
 
 #[test]
-fn cpu_and_gpu_pin_candidates_share_kind_name_and_key() {
+fn pin_label_uses_local_pin_name() {
     let world = Rect32 {
         lx: 0,
         ly: 0,
@@ -2282,8 +2024,6 @@ fn cpu_and_gpu_pin_candidates_share_kind_name_and_key() {
         ..OwnerRef::default()
     };
 
-    let gpu = shape_label_info(&geometry, Some(&owner), Some("BNDRY_CAP_143/VSS"), 42)
-        .expect("gpu pin candidate");
     let cpu = shape_label_candidate(
         geometry,
         Some(&owner),
@@ -2297,12 +2037,8 @@ fn cpu_and_gpu_pin_candidates_share_kind_name_and_key() {
     )
     .expect("cpu pin candidate");
 
-    assert_eq!(gpu.shape_id, 42);
-    assert_eq!(gpu.kind, ShapeLabelKind::Pin);
-    assert_eq!(cpu.kind, gpu.kind);
+    assert_eq!(cpu.kind, ShapeLabelKind::Pin);
     assert_eq!(cpu.text, "VSS");
-    assert_eq!(cpu.text, gpu.text);
-    assert_eq!(cpu.key, gpu.key);
 }
 
 #[test]
@@ -2819,20 +2555,14 @@ fn flyline_selection_caps_total_segments() {
 }
 
 #[test]
-fn drawing_category_counts_includes_unrouted_net_guides() {
-    let dir = temp_snapshot_dir("drawing-counts-unrouted");
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let guides = db.unrouted_net_guides();
-    let counts = drawing_category_counts(&db, guides);
+fn unconnected_instances_do_not_create_signal_guides() {
+    let prepared = native_test_viewer_source(false);
+    let session = prepared.native_canvas.as_ref().unwrap().session();
+    assert!(session.unrouted_net_guides().unwrap().is_empty());
     assert_eq!(
-        counts
-            .get(&DrawingCategory::NetSignal)
-            .copied()
-            .unwrap_or(0),
+        session.unrouted_guide_counts().unwrap()[DrawingCategory::NetSignal as usize],
         0
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -3375,9 +3105,11 @@ fn snapshot_file_signature_detects_atomic_replacement_at_same_length_and_mtime()
 
 #[test]
 fn external_snapshot_refresh_records_reopened_manifest_file_set() {
-    let dir = temp_snapshot_dir("external-refresh-new-delta");
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
+    let dir = temp_snapshot_dir("external-refresh-new-buses");
+    let manifest = write_native_companion(&dir);
+    let geometry = manifest.parent().unwrap();
+    let source = manifest_source::resolve(&manifest, None).unwrap().unwrap();
+    let db = PreparedViewer::from_native(source, None).unwrap();
     let mut loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
         db,
@@ -3390,17 +3122,10 @@ fn external_snapshot_refresh_records_reopened_manifest_file_set() {
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::Gpu,
     );
-    let delta_path = dir.join("geometry.delta.bin");
-
-    assert!(!loaded.snapshot_signature.files.contains_key(&delta_path));
-
-    write_empty_geometry_file(
-        &delta_path,
-        chipgeom_format::GeometryFileKind::Delta,
-        core::mem::size_of::<chipgeom_format::GeometryDeltaRecord>() as u32,
-        &[],
-    );
-    write_manifest(&dir, true);
+    let buses = geometry.join("new.buses.txt");
+    assert!(!loaded.snapshot_signature.files.contains_key(&buses));
+    fs::write(&buses, "name\ttype\tleft\tright\tnet_count\tpin_count\n").unwrap();
+    fs::write(&manifest, "dbu_per_micron=1000\nbuses=new.buses.txt\n").unwrap();
     loaded.next_snapshot_refresh_check = Instant::now() - Duration::from_secs(1);
 
     loaded.poll_external_snapshot_refresh();
@@ -3410,14 +3135,16 @@ fn external_snapshot_refresh_records_reopened_manifest_file_set() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    assert!(loaded
-        .db
-        .as_ref()
-        .unwrap()
-        .watch_paths()
-        .contains(&delta_path));
-    assert!(loaded.snapshot_signature.files.contains_key(&delta_path));
-
+    assert_eq!(
+        loaded
+            .native_canvas
+            .as_ref()
+            .unwrap()
+            .source()
+            .bus_metadata(),
+        Some(&buses)
+    );
+    assert!(loaded.snapshot_signature.files.contains_key(&buses));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -3454,8 +3181,9 @@ fn reload_while_reload_in_flight_is_rejected() {
 #[test]
 fn failed_reload_keeps_existing_database() {
     let dir = temp_snapshot_dir("failed-reload-keeps-db");
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
+    let source = native_macro_staging_fixture(&dir);
+    let original_manifest = source.primary_path().clone();
+    let db = PreparedViewer::from_native(source, None).unwrap();
     let mut loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
         db,
@@ -3468,7 +3196,7 @@ fn failed_reload_keeps_existing_database() {
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::Gpu,
     );
-    let original_manifest = loaded.db.as_ref().unwrap().source_path().to_path_buf();
+    let original = loaded.native_canvas.as_ref().unwrap().session().clone();
     fs::remove_file(&original_manifest).unwrap();
 
     loaded
@@ -3487,7 +3215,10 @@ fn failed_reload_keeps_existing_database() {
         .last_edit_result
         .as_deref()
         .is_some_and(|message| message.starts_with("failed to reload geometry")));
-    assert_eq!(loaded.db.as_ref().unwrap().source_path(), original_manifest);
+    assert!(Arc::ptr_eq(
+        &original,
+        loaded.native_canvas.as_ref().unwrap().session()
+    ));
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -3605,7 +3336,6 @@ fn native_manifest_opens_authority_and_reloads_its_companions_atomically() {
     // A companion-only manifest can open without any legacy geometry tables.
     let input = manifest_source::resolve(&manifest, None).unwrap().unwrap();
     let prepared = PreparedViewer::from_native(input, None).unwrap();
-    assert!(prepared.db.is_none());
     assert_eq!(prepared.source_path, manifest);
     assert!(prepared
         .snapshot_signature
@@ -3691,7 +3421,6 @@ fn native_manifest_opens_authority_and_reloads_its_companions_atomically() {
                 selected_id
             }
         );
-        assert!(loaded.db.is_none());
         assert_eq!(loaded.selected_map_item.is_none(), expect_success);
         assert_eq!(loaded.previous_map_item.is_none(), expect_success);
         assert_eq!(loaded.map_item_error.is_none(), expect_success);
@@ -3940,7 +3669,6 @@ fn native_snapshot_refresh_replaces_session_only_after_successful_open() {
     let original_bounds = original.bounds();
     let original_session = Arc::clone(original.session());
     let original_canvas_epoch = loaded.geometry_epoch;
-    assert!(loaded.db.is_none());
     loaded.zoom = 0.25;
     let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
     assert!(loaded.should_use_view_tiles(
@@ -4475,105 +4203,6 @@ pub(super) fn temp_snapshot_dir(test_name: &str) -> PathBuf {
     path
 }
 
-pub(super) fn write_empty_snapshot(path: &Path, include_delta: bool) {
-    let meta = chipgeom_format::GeometryMetaRecord {
-        next_shape_id: 1,
-        ..chipgeom_format::GeometryMetaRecord::default()
-    };
-    write_empty_geometry_file(
-        &path.join("geometry.meta.bin"),
-        chipgeom_format::GeometryFileKind::Meta,
-        core::mem::size_of::<chipgeom_format::GeometryMetaRecord>() as u32,
-        any_as_bytes(&meta),
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.shapes.bin"),
-        chipgeom_format::GeometryFileKind::Shapes,
-        core::mem::size_of::<ShapeRecord>() as u32,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.owners.bin"),
-        chipgeom_format::GeometryFileKind::Owners,
-        core::mem::size_of::<OwnerRef>() as u32,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.payload.bin"),
-        chipgeom_format::GeometryFileKind::Payload,
-        1,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.names.bin"),
-        chipgeom_format::GeometryFileKind::Names,
-        1,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.name_index.bin"),
-        chipgeom_format::GeometryFileKind::NameIndex,
-        core::mem::size_of::<chip_model::GeometryNameRecord>() as u32,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.sidmap.bin"),
-        chipgeom_format::GeometryFileKind::SidMap,
-        core::mem::size_of::<chipgeom_format::GeometrySidMapRecord>() as u32,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.view.bin"),
-        chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chip_model::GeometryViewTileRecord>() as u32,
-        &[],
-    );
-    fs::write(
-        path.join("geometry.sites.txt"),
-        "name\tclass\tsymmetry\torient\twidth\theight\tis_overlap\n",
-    )
-    .unwrap();
-    fs::write(
-        path.join("geometry.masters.txt"),
-        "name\ttype\tsite\tsymmetry\torigin_x\torigin_y\twidth\theight\tterm_count\tobs_count\n",
-    )
-    .unwrap();
-    fs::write(
-            path.join("geometry.vias.txt"),
-            "name\tmaster\ttype\trule\tbottom\tcut\ttop\tcut_width\tcut_height\tcut_spacing_x\tcut_spacing_y\tenclosure_bottom_x\tenclosure_bottom_y\tenclosure_top_x\tenclosure_top_y\trows\tcols\tdefault\n",
-        )
-        .unwrap();
-    fs::write(
-        path.join("geometry.grids.txt"),
-        "type\tindex\tdirection\tstart\tstep\tcount\twidth\tlayers\n",
-    )
-    .unwrap();
-    fs::write(
-        path.join("geometry.connectivity.txt"),
-        "net\tkind\tendpoint_type\tinstance\tpin\tmaster\n",
-    )
-    .unwrap();
-    fs::write(
-        path.join("geometry.buses.txt"),
-        "name\ttype\tleft\tright\tnet_count\tpin_count\n",
-    )
-    .unwrap();
-    fs::write(
-        path.join("geometry.groups.txt"),
-        "name\tregion\tinstance_count\n",
-    )
-    .unwrap();
-    if include_delta {
-        write_empty_geometry_file(
-            &path.join("geometry.delta.bin"),
-            chipgeom_format::GeometryFileKind::Delta,
-            core::mem::size_of::<chipgeom_format::GeometryDeltaRecord>() as u32,
-            &[],
-        );
-    }
-    write_manifest(path, include_delta);
-}
-
 fn native_test_viewer_source(edit: bool) -> PreparedViewer {
     let fixtures =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
@@ -4604,75 +4233,6 @@ fn close_test_loaded_viewer(test_name: &str) -> (PathBuf, LoadedViewer) {
         crate::RenderMode::EguiOnly,
     );
     (dir, loaded)
-}
-
-fn write_manifest(path: &Path, include_delta: bool) {
-    let delta = if include_delta {
-        "delta=geometry.delta.bin\n"
-    } else {
-        ""
-    };
-    fs::write(
-        path.join("geometry.manifest"),
-        format!(
-            "schema_version=1\n\
-                 shape_count=0\n\
-                 owner_count=0\n\
-                 payload_size=0\n\
-                 meta=geometry.meta.bin\n\
-                 shapes=geometry.shapes.bin\n\
-                 owners=geometry.owners.bin\n\
-                 payload=geometry.payload.bin\n\
-                 names=geometry.names.bin\n\
-                 name_index=geometry.name_index.bin\n\
-                 sidmap=geometry.sidmap.bin\n\
-                 {delta}\
-                 view=geometry.view.bin\n\
-                 sites=geometry.sites.txt\n\
-                 masters=geometry.masters.txt\n\
-                 vias=geometry.vias.txt\n\
-                 grids=geometry.grids.txt\n\
-                 connectivity=geometry.connectivity.txt\n\
-                 buses=geometry.buses.txt\n\
-                 groups=geometry.groups.txt\n"
-        ),
-    )
-    .unwrap();
-}
-
-pub(super) fn write_empty_geometry_file(
-    path: &Path,
-    file_kind: chipgeom_format::GeometryFileKind,
-    record_size: u32,
-    payload: &[u8],
-) {
-    let record_count = if record_size == 0 {
-        0
-    } else {
-        payload.len() as u64 / record_size as u64
-    };
-    let header = chipgeom_format::GeometryFileHeader {
-        magic: chipgeom_format::GEOMETRY_FILE_MAGIC,
-        schema_version: chipgeom_format::GEOMETRY_SCHEMA_VERSION,
-        header_size: chipgeom_format::GEOMETRY_FILE_HEADER_SIZE as u32,
-        file_kind: file_kind as u16,
-        record_size,
-        record_count,
-        payload_size: payload.len() as u64,
-        ..chipgeom_format::GeometryFileHeader::default()
-    };
-    let mut file = fs::File::create(path).unwrap();
-    file.write_all(any_as_bytes(&header)).unwrap();
-    file.write_all(payload).unwrap();
-}
-
-fn any_as_bytes<T: Sized>(value: &T) -> &[u8] {
-    unsafe {
-        std::slice::from_raw_parts(
-            std::ptr::from_ref(value).cast::<u8>(),
-            core::mem::size_of::<T>(),
-        )
-    }
 }
 
 #[test]
@@ -4995,7 +4555,7 @@ fn native_macro_preview_and_tool_reject_the_same_staged_collisions() {
         .validate_native_macro_preview(&session, revision, std::slice::from_ref(&collision))
         .unwrap_err();
     assert!(preview.contains("U_UNPLACED overlaps staged macro U_SPARE"));
-    viewer.apply_macro_moves(vec![collision], None);
+    viewer.apply_native_macro_moves(vec![collision], None);
     assert!(viewer
         .last_edit_result
         .as_deref()
@@ -5010,7 +4570,7 @@ fn native_macro_preview_and_tool_reject_the_same_staged_collisions() {
         .validate_native_macro_preview(&session, revision, &group)
         .unwrap_err();
     assert!(preview.contains("U_UNPLACED overlaps staged macro U_SPARE"));
-    viewer.apply_macro_moves(group.to_vec(), None);
+    viewer.apply_native_macro_moves(group.to_vec(), None);
     assert!(viewer
         .last_edit_result
         .as_deref()
@@ -5038,7 +4598,7 @@ fn native_macro_preview_and_tool_reject_the_same_staged_collisions() {
     viewer
         .validate_native_macro_preview(&session, revision, std::slice::from_ref(&accepted))
         .unwrap();
-    viewer.apply_macro_moves(vec![accepted], None);
+    viewer.apply_native_macro_moves(vec![accepted], None);
     let staging = viewer.macro_staging.as_ref().unwrap();
     assert_eq!(
         staging
@@ -5078,7 +4638,7 @@ fn native_macro_preview_and_tool_reject_the_same_staged_collisions() {
         hx: 3000,
         hy: 4000,
     };
-    viewer.apply_macro_moves(vec![staged_move("U_UNPLACED", placement)], None);
+    viewer.apply_native_macro_moves(vec![staged_move("U_UNPLACED", placement)], None);
     assert_eq!(
         session
             .placement_instance("U_UNPLACED")
@@ -5357,107 +4917,50 @@ fn native_macro_staging_unknown_schema_reports_error_and_keeps_design_macros() {
 #[test]
 fn accepted_staged_macro_edit_updates_local_staging_rect() {
     let dir = temp_snapshot_dir("accepted-staged-macro-move");
-    write_empty_snapshot(&dir, true);
-    fs::write(
-        dir.join("geometry.masters.txt"),
-        "name\ttype\tsite\tsymmetry\torigin_x\torigin_y\twidth\theight\tterm_count\tobs_count\n\
-             SRAM_64x32\tBLOCK\tsite9\tX,Y\t0\t0\t40000\t30000\t120\t0\n",
-    )
-    .unwrap();
-    let staging_path = dir.join("macro-staging.json");
-    fs::write(
-        &staging_path,
-        r#"{
-                "schema": 1,
-                "dbuPerMicron": 1000,
-                "dieArea": {"lx": 0, "ly": 0, "hx": 52000, "hy": 53000},
-                "macros": [
-                    {"name": "u_sram01", "master": "SRAM_64x32", "widthDbu": 40000,
-                     "heightDbu": 30000, "orient": "R0", "placed": false}
-                ]
-            }"#,
-    )
-    .unwrap();
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let command_dir = dir.join("commands");
-    let result_dir = dir.join("results");
-    fs::create_dir_all(&command_dir).unwrap();
-    fs::create_dir_all(&result_dir).unwrap();
+    let prepared =
+        PreparedViewer::prepare_native(native_macro_staging_fixture(&dir), None, true, None)
+            .unwrap();
     let mut loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
-        db,
+        prepared,
         true,
         false,
-        Some(command_dir.clone()),
-        Some(result_dir),
-        Some(staging_path),
+        None,
+        None,
+        None,
         analysis_loader::AnalysisPaths::default(),
         wgpu::TextureFormat::Bgra8Unorm,
-        crate::RenderMode::Gpu,
+        crate::RenderMode::EguiOnly,
     );
+    let session = loaded.native_canvas.as_ref().unwrap().session().clone();
     let moved = Rect32 {
-        lx: 15_000,
-        ly: 20_000,
-        hx: 50_000,
-        hy: 50_000,
+        lx: 1000,
+        ly: 1000,
+        hx: 2000,
+        hy: 3000,
     };
-    assert_eq!(
-        loaded
-            .macro_staging
-            .as_ref()
-            .map(|staging| staging.staged.len()),
-        Some(1)
-    );
-    loaded.apply_macro_moves(
+    loaded.apply_native_macro_moves(
         vec![PlannedMacroMove {
-            name: "u_sram01".to_string(),
+            name: "U_FIRST".into(),
             orient: MacroOrientation::R90,
             rect: moved,
             staged: false,
             placement_status: None,
         }],
-        Some("queued rotate clockwise".to_string()),
+        None,
     );
-    assert!(loaded
-        .macro_staging
-        .as_ref()
-        .is_some_and(|staging| staging.message.is_none()));
+    assert!(loaded.session_dirty, "{:?}", loaded.last_edit_result);
+    assert!(loaded.pending_edit.is_none());
+    let staging = loaded.macro_staging.as_ref().unwrap();
+    assert_eq!(staging.status_of("U_FIRST"), PlacementStatus::Placed);
+    assert_eq!(staging.orient_by_name["U_FIRST"], MacroOrientation::R90);
+    let instance = session.placement_instance("U_FIRST").unwrap().unwrap();
+    assert_eq!(instance.status, 1);
     assert_eq!(
-        loaded
-            .pending_edit
-            .as_ref()
-            .and_then(|pending| pending.staged_macro.as_ref())
-            .map(|pending| pending.name.as_str()),
-        Some("u_sram01")
+        crate::macro_staging::placement_rect(&instance.bounds),
+        moved
     );
-    let command_json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(command_dir.join("command-1.json")).unwrap())
-            .unwrap();
-    let command: GeometryEditCommand = serde_json::from_value(command_json.clone()).unwrap();
-    assert_eq!(command.shape_id, 0);
-    assert_eq!(command.requested_bbox, moved);
-    assert_eq!(command_json["placement_status"], "placed");
-
-    loaded.finish_macro_edit_result(&GeometryEditResult {
-        command_id: 1,
-        shape_id: 0,
-        new_version: 0,
-        source_version: Some(0),
-        staging_revision: Some(1),
-        status: GeometryEditStatus::Accepted,
-        committed_bbox: moved,
-        message: None,
-        geometry_manifest_path: None,
-    });
-
-    let staging = loaded.macro_staging.as_ref().expect("macro staging");
-    let staged = &staging.staged[0];
-    assert_eq!(staged.rect, moved);
-    assert_eq!(staged.orient, MacroOrientation::R90);
-    assert_eq!(staging.status_of(&staged.name), PlacementStatus::Placed);
-    assert!(!staging.queue.is_busy());
-    assert!(staging.message.is_none());
-    let _ = fs::remove_dir_all(&dir);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

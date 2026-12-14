@@ -8,17 +8,19 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use chip_display::{FillPattern, LayerRole, LayerStack, LayerStyle};
+#[cfg(test)]
 use chip_model::{
-    ChipViewMemoryStats, ConnectivityMetadata, DeltaStats, GeometryEditCommand, GeometryEditOp,
-    GeometryEditResult, GeometryEditStatus, GridMetadata, LayerId, LayerSummary, NearestShape,
-    OwnerLocalInfo, OwnerRef, OwnerType, Point32, Rect32, ShapeGeometry, ShapeId, ShapeKind,
-    ShapeRecord, ShapeState, SnapshotStats, UnroutedNetGuide,
+    ChipViewMemoryStats, ConnectivityMetadata, DeltaStats, OwnerLocalInfo, OwnerRef, ShapeKind,
+    ShapeRecord, ShapeState,
 };
+use chip_model::{
+    GeometryEditCommand, GeometryEditOp, GeometryEditResult, GeometryEditStatus, GridMetadata,
+    LayerId, LayerSummary, NearestShape, OwnerType, Point32, Rect32, ShapeGeometry, ShapeId,
+    SnapshotStats, UnroutedNetGuide,
+};
+#[cfg(test)]
 use chip_render::RenderCacheStats;
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_render::{RenderPlanCache, ViewTilePlaneCache};
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_view_db::ChipViewDb;
+
 use eframe::egui;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -31,8 +33,7 @@ use crate::macro_ops::{
     MacroOpBounds, MacroTransform, PlacementStatus, PlannedMacroMove, ShiftDirection,
 };
 use crate::macro_orient::MacroOrientation;
-#[cfg(any(test, feature = "legacy-comparison"))]
-use crate::macro_staging::instance_names_intersecting_except;
+
 use crate::macro_staging::{clamp_rect_into, rect_fits_inside, MacroStagingState, MacroTarget};
 use crate::map_data::{ColormapMode, HeatmapData, MapCatalog, MapItem};
 
@@ -47,21 +48,11 @@ mod clock_tree;
 #[cfg(test)]
 #[path = "app/tests/coordinate_rulers.rs"]
 mod coordinate_rulers_tests;
-#[cfg(any(test, feature = "legacy-comparison"))]
-#[path = "app/cpu/cpu_raster.rs"]
-mod cpu_raster;
-#[cfg(any(test, feature = "legacy-comparison"))]
-#[path = "app/cpu/cpu_scene.rs"]
-mod cpu_scene;
+
 mod display_data;
 #[path = "app/render/gpu_overview.rs"]
 mod gpu_overview;
-#[cfg(any(test, feature = "legacy-comparison"))]
-#[path = "app/render/gpu_tile_worker.rs"]
-mod gpu_tile_worker;
-#[cfg(any(test, feature = "legacy-comparison"))]
-#[path = "app/render/heatmap_composition.rs"]
-mod heatmap_composition;
+
 #[path = "app/labels/label_layout.rs"]
 mod label_layout;
 #[path = "app/analysis/lvs.rs"]
@@ -93,8 +84,7 @@ use analysis_overlays::{parse_antenna_json_text, parse_drc_json_text, parse_drc_
 use analysis_overlays::{
     AntennaOverlay, AntennaTypeState, AntennaViolation, DrcOverlay, DrcTypeState, DrcViolation,
 };
-#[cfg(any(test, feature = "legacy-comparison"))]
-use gpu_tile_worker::GpuTileWorker;
+
 use label_layout::{
     ResolvedLabels, ShapeLabelCandidate, ShapeLabelCollector, ShapeLabelKey, ShapeLabelKind,
     ShapeLabelOverlay,
@@ -112,12 +102,6 @@ const LAYOUT_GEOMETRY_LAYER: LayerId = 0;
 const LAYOUT_GEOMETRY_RGB: [u8; 3] = [148, 148, 148];
 const LAYOUT_GEOMETRY_MAX_FILL_ALPHA: u8 = 48;
 const LAYOUT_GEOMETRY_MAX_FRAME_ALPHA: u8 = 128;
-#[cfg(test)]
-const PATTERN_MIN_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_MIN_SIZE_PX;
-#[cfg(test)]
-const PATTERN_FRAME_FADE_SIZE_PX: f32 = chip_render::geometry2d::PATTERN_FRAME_FADE_SIZE_PX;
-#[cfg(test)]
-const MAX_PATTERN_OPS_PER_SHAPE: usize = 96;
 const MAX_SELECTION_ENDPOINT_LINES: usize = 6;
 const HOVER_NEAREST_RADIUS_PX: f32 = 8.0;
 /// Screen-space slop allowed when clicking an editable instance bbox. At fit
@@ -391,6 +375,12 @@ fn json_string_vec_or_single(value: Option<&serde_json::Value>) -> Vec<String> {
     }
     json_string_vec(value)
 }
+
+#[cfg(test)]
+#[path = "app/tests/render_reference.rs"]
+mod render_reference;
+#[cfg(test)]
+use render_reference::*;
 
 #[cfg(test)]
 #[path = "app/tests/general.rs"]

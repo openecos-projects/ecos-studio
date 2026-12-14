@@ -2,14 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_model::OwnerType;
 use chip_model::{EndpointPinGeometry, LinePayload, Point32, Rect32, ShapeGeometry, ShapeId};
 use chip_view_backend::{
     timing_route::TimingRouteNode, BackendSession, QueryRect, TimingEndpoint, TimingEndpointRequest,
 };
-#[cfg(any(test, feature = "legacy-comparison"))]
-use chip_view_db::ChipViewDb;
+
 use eframe::egui;
 
 use crate::timing::{TimingAnalysis, TimingAnalysisType, TimingPath, TimingStage};
@@ -41,12 +38,6 @@ const HIGHLIGHTED_ROUTE_COLOR: egui::Color32 = egui::Color32::from_rgb(183, 148,
 const HIGHLIGHTED_CONNECTION_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 176, 72);
 const LAUNCH_CLOCK_COLOR: egui::Color32 = egui::Color32::from_rgb(56, 189, 248);
 const CAPTURE_CLOCK_COLOR: egui::Color32 = egui::Color32::from_rgb(244, 114, 182);
-#[cfg(any(test, feature = "legacy-comparison"))]
-const TIMING_NET_OWNER_TYPES: [OwnerType; 3] = [
-    OwnerType::NetWireSegment,
-    OwnerType::SpecialWireSegment,
-    OwnerType::Via,
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TimingViewFilter {
@@ -141,32 +132,11 @@ struct TimingRouteShape {
     via_id: Option<u64>,
 }
 
-enum TimingSource {
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    Legacy(Arc<ChipViewDb>),
-    Native {
-        session: Arc<BackendSession>,
-        report_source: PathBuf,
-        feature_source: Option<PathBuf>,
-        authority: Option<PathBuf>,
-    },
-}
-
-impl TimingSource {
-    fn report_source(&self) -> &Path {
-        match self {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            Self::Legacy(db) => db.source_path(),
-            Self::Native { report_source, .. } => report_source,
-        }
-    }
-    fn native_session(&self) -> Option<&BackendSession> {
-        match self {
-            Self::Native { session, .. } => Some(session),
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            Self::Legacy(_) => None,
-        }
-    }
+struct TimingSource {
+    session: Arc<BackendSession>,
+    report_source: PathBuf,
+    feature_source: Option<PathBuf>,
+    authority: Option<PathBuf>,
 }
 
 const TIMING_PATHS_PER_PAGE: usize = 50;
@@ -186,18 +156,11 @@ pub(super) struct TimingPanelState {
 
 impl TimingPanelState {
     fn load(feature_dir: &Path, source: TimingSource) -> Self {
-        let display_source = match &source {
-            TimingSource::Native {
-                feature_source: Some(path),
-                ..
-            } => path,
-            _ => source.report_source(),
-        };
-        let authority = match &source {
-            TimingSource::Native { authority, .. } => authority.as_deref(),
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            TimingSource::Legacy(_) => None,
-        };
+        let display_source = source
+            .feature_source
+            .as_deref()
+            .unwrap_or(&source.report_source);
+        let authority = source.authority.as_deref();
         let native =
             crate::geometry_maps::assets_with_authority(display_source, authority).map(|assets| {
                 assets
@@ -1058,23 +1021,14 @@ impl TimingPanelState {
         id: ShapeId,
         viewport: Rect32,
     ) -> Vec<ShapeGeometry> {
-        match &self.source {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            TimingSource::Legacy(db) => db
-                .find_shape(id)
-                .filter(|shape| shape.bbox.intersects(viewport))
-                .map(|shape| db.shape_geometry(shape))
-                .into_iter()
-                .collect(),
-            TimingSource::Native { .. } => geometry
-                .native_shapes
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .filter(|(bounds, _)| bounds.intersects(viewport))
-                .map(|(_, shape)| shape.clone())
-                .collect(),
-        }
+        geometry
+            .native_shapes
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter(|(bounds, _)| bounds.intersects(viewport))
+            .map(|(_, shape)| shape.clone())
+            .collect()
     }
 
     fn ensure_selection(&mut self) {
@@ -1138,20 +1092,13 @@ impl LoadedViewer {
         self.timing_feature_manifest = manifest.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         let source = match &self.native_canvas {
-            Some(canvas) => TimingSource::Native {
+            Some(canvas) => TimingSource {
                 session: canvas.session().clone(),
                 report_source: canvas.source().authority_path().clone(),
                 feature_source: self.timing_feature_manifest.clone(),
                 authority: canvas.source().binary_authority_path().cloned(),
             },
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            None => {
-                let Some(db) = self.comparison_db().cloned() else {
-                    return;
-                };
-                TimingSource::Legacy(db)
-            }
-            #[cfg(not(any(test, feature = "legacy-comparison")))]
+
             None => return,
         };
         std::thread::spawn(move || {
@@ -1279,9 +1226,7 @@ impl<'a> TimingGeometryQuery<'a> {
     }
 
     fn populate_native_endpoints(&mut self, requests: &[(&str, &str)]) {
-        let Some(session) = self.source.native_session() else {
-            unreachable!()
-        };
+        let session = &self.source.session;
         let mut missing = BTreeSet::new();
         for (instance, pin) in requests {
             let key = (instance.trim().to_owned(), pin.trim().to_owned());
@@ -1315,155 +1260,98 @@ impl<'a> TimingGeometryQuery<'a> {
     }
 
     fn resolve_endpoint_pins(&mut self, requests: &[(&str, &str)]) -> Vec<EndpointPinGeometry> {
-        match self.source {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            TimingSource::Legacy(db) => db.resolve_endpoint_pins(requests),
-            TimingSource::Native { .. } => {
-                self.populate_native_endpoints(requests);
-                requests
-                    .iter()
-                    .map(|(instance, pin)| {
-                        self.endpoints
-                            .get(&(instance.trim().to_owned(), pin.trim().to_owned()))
-                            .map_or_else(EndpointPinGeometry::default, |value| value.geometry)
-                    })
-                    .collect()
-            }
+        {
+            self.populate_native_endpoints(requests);
+            requests
+                .iter()
+                .map(|(instance, pin)| {
+                    self.endpoints
+                        .get(&(instance.trim().to_owned(), pin.trim().to_owned()))
+                        .map_or_else(EndpointPinGeometry::default, |value| value.geometry)
+                })
+                .collect()
         }
     }
 
     fn instance_connectivity(&self, instance: &str) -> Vec<(String, String)> {
-        match self.source {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            TimingSource::Legacy(db) => db
-                .connectivity_for_instance(instance)
-                .into_iter()
-                .map(|e| (e.pin_name.clone(), e.net_name.clone()))
-                .collect(),
-            TimingSource::Native { session, .. } => session
-                .timing_instance_connectivity(instance)
-                .map(|result| {
-                    result
-                        .endpoints
-                        .into_iter()
-                        .map(|e| (e.pin_name, e.net_name))
-                        .collect()
-                })
-                .unwrap_or_default(),
-        }
+        self.source
+            .session
+            .timing_instance_connectivity(instance)
+            .map(|result| {
+                result
+                    .endpoints
+                    .into_iter()
+                    .map(|e| (e.pin_name, e.net_name))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn net_name(&mut self, stage: &TimingStage) -> Option<String> {
         let pin = stage.local_pin_name();
-        match self.source {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            TimingSource::Legacy(db) => {
-                let endpoints = if stage.instance.trim().is_empty() {
-                    db.connectivity_for_pin(pin)
-                } else {
-                    db.connectivity_for_instance(&stage.instance)
-                };
-                endpoints
-                    .into_iter()
-                    .find(|e| timing_pin_matches(pin, &e.pin_name))
-                    .map(|e| e.net_name.clone())
-                    .filter(|name| !name.trim().is_empty())
-            }
-            TimingSource::Native { .. } => self.native_endpoint(&stage.instance, pin).net.clone(),
-        }
+        self.native_endpoint(&stage.instance, pin).net.clone()
     }
 
     fn net_shapes(&mut self, net: &str) -> Vec<ShapeId> {
         if let Some(ids) = self.nets.get(net) {
             return ids.clone();
         }
-        let ids = match self.source {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            TimingSource::Legacy(db) => db
-                .query_owner_name_for_owner_types(net, &TIMING_NET_OWNER_TYPES)
-                .into_iter()
-                .take(MAX_ROUTED_TIMING_SHAPES_PER_NET)
-                .collect(),
-            TimingSource::Native { session, .. } => {
-                let mut seen = BTreeSet::new();
-                let mut ids = Vec::new();
-                if let Ok(geometry) =
-                    session.timing_net_geometry(net, MAX_ROUTED_TIMING_SHAPES_PER_NET)
-                {
-                    if geometry.truncated {
-                        self.truncated = true;
-                        self.truncated_nets.insert(net.to_owned());
-                    }
-                    for shape in geometry.shapes {
-                        let id = shape.entity_id;
-                        if seen.insert(id) {
-                            ids.push(id);
-                        }
-                        self.nodes.entry(id).or_default().push(TimingRouteShape {
-                            shape_id: id,
-                            layer_id: shape.layer,
-                            bbox: rect32(&shape.bounds),
-                            is_via: shape.via_id != u64::MAX,
-                            via_id: (shape.via_id != u64::MAX).then_some(shape.via_id),
-                        });
-                    }
+        let ids = {
+            let mut seen = BTreeSet::new();
+            let mut ids = Vec::new();
+            if let Ok(geometry) = self
+                .source
+                .session
+                .timing_net_geometry(net, MAX_ROUTED_TIMING_SHAPES_PER_NET)
+            {
+                if geometry.truncated {
+                    self.truncated = true;
+                    self.truncated_nets.insert(net.to_owned());
                 }
-                ids
+                for shape in geometry.shapes {
+                    let id = shape.entity_id;
+                    if seen.insert(id) {
+                        ids.push(id);
+                    }
+                    self.nodes.entry(id).or_default().push(TimingRouteShape {
+                        shape_id: id,
+                        layer_id: shape.layer,
+                        bbox: rect32(&shape.bounds),
+                        is_via: shape.via_id != u64::MAX,
+                        via_id: (shape.via_id != u64::MAX).then_some(shape.via_id),
+                    });
+                }
             }
+            ids
         };
         self.nets.insert(net.to_owned(), ids.clone());
         ids
     }
 
     fn shape_bounds(&self, id: ShapeId) -> Option<Rect32> {
-        match self.source {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            TimingSource::Legacy(db) => db.find_shape(id).map(|shape| shape.bbox),
-            TimingSource::Native { .. } => self
-                .nodes
-                .get(&id)?
-                .iter()
-                .map(|node| node.bbox)
-                .reduce(|mut a, b| {
-                    a.include(b);
-                    a
-                }),
-        }
+        self.nodes
+            .get(&id)?
+            .iter()
+            .map(|node| node.bbox)
+            .reduce(|mut a, b| {
+                a.include(b);
+                a
+            })
     }
 
     fn route_nodes(&self, ids: &[ShapeId]) -> Vec<TimingRouteShape> {
-        match self.source {
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            TimingSource::Legacy(db) => ids
-                .iter()
-                .filter_map(|&id| {
-                    let shape = db.find_shape(id)?;
-                    let owner = db.owner_for_shape(shape)?;
-                    Some(TimingRouteShape {
-                        shape_id: id,
-                        layer_id: u64::from(shape.layer_id),
-                        bbox: shape.bbox,
-                        is_via: OwnerType::from_raw(owner.owner_type) == Some(OwnerType::Via),
-                        via_id: None,
-                    })
-                })
-                .collect(),
-            TimingSource::Native { .. } => ids
-                .iter()
-                .filter_map(|id| self.nodes.get(id))
-                .flatten()
-                .copied()
-                .collect(),
-        }
+        ids.iter()
+            .filter_map(|id| self.nodes.get(id))
+            .flatten()
+            .copied()
+            .collect()
     }
 
     fn render_shapes(
         &self,
         geometry: &TimingPathGeometry,
     ) -> BTreeMap<ShapeId, Vec<(Rect32, ShapeGeometry)>> {
-        let Some(session) = self.source.native_session() else {
-            return BTreeMap::new();
-        };
+        let session = &self.source.session;
         let ids = geometry
             .wire_shape_ids
             .iter()
@@ -1948,7 +1836,7 @@ fn trim_net_route_shapes(
     }
     let mut source_fallback = vec![timing_port(source.1, u64::MAX)];
     let mut sink_fallback = vec![timing_port(sink.1, u64::MAX)];
-    if db.source.native_session().is_some() {
+    {
         for ((stage, _), ports) in [(source, &mut source_fallback), (sink, &mut sink_fallback)] {
             let endpoint = db.native_endpoint(&stage.instance, stage.local_pin_name());
             if endpoint.net.as_deref().is_some_and(|actual| actual != net) {
@@ -2044,16 +1932,6 @@ fn timing_stage_focus_bbox(
         bbox.hy = bbox.hy.max(shape_bbox.hy);
     }
     Some(bbox)
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn timing_pin_matches(requested: &str, endpoint: &str) -> bool {
-    let requested = requested.trim();
-    let endpoint = endpoint.trim();
-    requested.eq_ignore_ascii_case(endpoint)
-        || requested
-            .rsplit_once('/')
-            .is_some_and(|(_, local)| local.eq_ignore_ascii_case(endpoint))
 }
 
 fn expand_bbox(bbox: &mut Option<Rect32>, value: Rect32) {
@@ -2475,7 +2353,7 @@ mod tests {
         assert!(crate::geometry_maps::assets_with_authority(&archive, Some(&archive)).is_err());
         let state = TimingPanelState::load(
             &directory,
-            TimingSource::Native {
+            TimingSource {
                 session,
                 report_source: archive.clone(),
                 feature_source: None,
@@ -2626,7 +2504,7 @@ END DESIGN
             .find(|l| l.name == "M1")
             .unwrap()
             .id;
-        let source = TimingSource::Native {
+        let source = TimingSource {
             session,
             report_source: def,
             feature_source: None,

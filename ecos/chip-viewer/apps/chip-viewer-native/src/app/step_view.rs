@@ -108,48 +108,6 @@ impl StepView {
                 .collect(),
         })
     }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pub(super) fn prepare(db: &ChipViewDb, step: &str) -> Option<Self> {
-        let step = normalize_step(step);
-        let selected = categories(&step)?;
-        let objects = step_object_visibility(selected);
-        // Layout objects (rows, cell outlines, etc.) live on the implicit
-        // layout layer. Enable physical layers only for matching geometry.
-        let mut physical_layers = BTreeSet::new();
-        let mut candidates = [false; 256];
-        for (raw, candidate) in candidates.iter_mut().enumerate() {
-            if let Some(owner) = OwnerType::from_raw(raw as u8) {
-                *candidate = owner_uses_layer_visibility(Some(owner))
-                    && selected
-                        .iter()
-                        .any(|category| category.includes_owner_type(owner));
-            }
-        }
-        if candidates.iter().any(|&candidate| candidate) {
-            for shape in db.shape_records() {
-                if shape.layer_id == LAYOUT_GEOMETRY_LAYER
-                    || physical_layers.contains(&shape.layer_id)
-                {
-                    continue;
-                }
-                let Some(owner) = db.owner_for_shape(shape) else {
-                    continue;
-                };
-                if candidates[usize::from(owner.owner_type)]
-                    && drawing_category_for_owner(db, owner)
-                        .is_some_and(|c| objects.is_category_visible(c))
-                {
-                    physical_layers.insert(shape.layer_id);
-                }
-            }
-        }
-        Some(Self {
-            show_clock_tree: step == "cts",
-            objects,
-            physical_layers,
-        })
-    }
 }
 
 #[cfg(test)]

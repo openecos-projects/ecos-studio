@@ -1,8 +1,7 @@
 use anyhow::{ensure, Context, Result};
 use chip_display::LayerRole;
 use chip_view_backend::clock_topology::{
-    decode_clock_tables as decode_native_clock_tables,
-    read_companion_clock_tree as read_legacy_clock_tree,
+    decode_clock_tables as decode_native_clock_tables, read_companion_clock_tree,
 };
 use chip_view_backend::{resolve_design_authority, DesignAuthority};
 use chipgeom_format::replay::{Delta, Manifest, Scene, SharedGeometry, SCHEMA, SCHEMA_V2};
@@ -573,7 +572,7 @@ impl Recording {
             let (path, expected) = shared_fingerprint(root, path, shared)?;
             crate::replay::integrity::verify(&path, expected)?;
         }
-        read_legacy_clock_tree(&manifest)
+        read_companion_clock_tree(&manifest)
     }
 
     pub fn map_root(&self) -> Result<Option<PathBuf>> {
@@ -629,7 +628,7 @@ impl Recording {
             return read_snapshot_clock_tree(&manifest_path);
         }
         let manifest = chipgeom_reader::read_manifest(&manifest_path)?;
-        read_legacy_clock_tree(&manifest)
+        read_companion_clock_tree(&manifest)
     }
 
     fn clock_tree_path(&self) -> Result<Option<PathBuf>> {

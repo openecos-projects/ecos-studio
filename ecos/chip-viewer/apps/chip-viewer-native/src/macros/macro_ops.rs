@@ -195,14 +195,6 @@ pub(crate) enum PlacementStatus {
 }
 
 impl PlacementStatus {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Placed => "placed",
-            Self::Fixed => "fixed",
-            Self::Unplaced => "unplaced",
-        }
-    }
-
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Placed => "Placed",
@@ -605,19 +597,12 @@ pub(crate) struct MacroOpQueue {
 }
 
 impl MacroOpQueue {
+    #[cfg(test)]
     pub(crate) fn enqueue(&mut self, moves: Vec<PlannedMacroMove>) {
         self.total = moves.len();
         self.failure = None;
         self.moving_names = moves.iter().map(|item| item.name.clone()).collect();
         self.pending = moves.into();
-    }
-
-    pub(crate) fn record_completed(&mut self, total: usize) {
-        self.total = total;
-        self.pending.clear();
-        self.active = None;
-        self.failure = None;
-        self.moving_names.clear();
     }
 
     #[cfg(test)]

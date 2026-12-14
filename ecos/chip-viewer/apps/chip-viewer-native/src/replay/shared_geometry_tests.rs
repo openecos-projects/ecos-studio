@@ -174,7 +174,7 @@ fn shared_clock_tree_verifies_clock_files_without_reading_shape_buffers() {
 }
 
 #[test]
-fn legacy_clock_tree_tables_keep_archived_topology_and_reject_bad_owners() {
+fn companion_clock_tree_tables_keep_archived_topology_and_reject_bad_owners() {
     let archived = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/chipgeom-reader/testdata/clock_tree_gcd20_cts");
     let mut manifest = chipgeom_reader::GeometryManifest {
@@ -190,7 +190,7 @@ fn legacy_clock_tree_tables_keep_archived_topology_and_reject_bad_owners() {
     let expected = chipgeom_reader::read_clock_tree(&manifest)
         .unwrap()
         .unwrap();
-    let actual = read_legacy_clock_tree(&manifest).unwrap().unwrap();
+    let actual = read_companion_clock_tree(&manifest).unwrap().unwrap();
     assert_eq!(actual.roots, expected.roots);
     assert_eq!(actual.strings, expected.strings);
     assert_eq!(
@@ -218,20 +218,20 @@ fn legacy_clock_tree_tables_keep_archived_topology_and_reject_bad_owners() {
     for (actual, expected) in rows {
         assert_eq!(actual, expected);
     }
-    let legacy = crate::clock_tree::view_model::ClockTreeView::build(&expected).unwrap();
+    let reference = crate::clock_tree::build_native_clock_view(&expected).unwrap();
     let native = crate::clock_tree::build_native_clock_view(&actual).unwrap();
-    assert_eq!(native.clocks.len(), legacy.clocks.len());
-    for (native, legacy) in native.clocks.iter().zip(&legacy.clocks) {
-        assert_eq!(native.roots, legacy.roots);
-        assert_eq!(native.children, legacy.children);
-        assert_eq!(native.parents, legacy.parents);
-        assert_eq!(native.depth, legacy.depth);
-        assert_eq!(native.stats, legacy.stats);
-        assert_eq!(native.summary, legacy.summary);
-        assert_eq!(native.issues, legacy.issues);
-        assert_eq!(native.diagnostics, legacy.diagnostics);
+    assert_eq!(native.clocks.len(), reference.clocks.len());
+    for (native, reference) in native.clocks.iter().zip(&reference.clocks) {
+        assert_eq!(native.roots, reference.roots);
+        assert_eq!(native.children, reference.children);
+        assert_eq!(native.parents, reference.parents);
+        assert_eq!(native.depth, reference.depth);
+        assert_eq!(native.stats, reference.stats);
+        assert_eq!(native.summary, reference.summary);
+        assert_eq!(native.issues, reference.issues);
+        assert_eq!(native.diagnostics, reference.diagnostics);
         for node in 0..native.nodes.len() {
-            assert_eq!(native.path_to(node), legacy.path_to(node));
+            assert_eq!(native.path_to(node), reference.path_to(node));
         }
     }
     let fixture = Fixture::new();
@@ -253,7 +253,7 @@ fn legacy_clock_tree_tables_keep_archived_topology_and_reject_bad_owners() {
         + std::mem::offset_of!(chipgeom_format::ClockNodeRecord, owner_index);
     bytes[offset..offset + 4].copy_from_slice(&(manifest.owner_count as u32).to_le_bytes());
     std::fs::write(nodes_path, &bytes).unwrap();
-    let Err(error) = read_legacy_clock_tree(&manifest) else {
+    let Err(error) = read_companion_clock_tree(&manifest) else {
         panic!("accepted an out-of-range clock-tree node owner");
     };
     let error = error.to_string();

@@ -40,50 +40,6 @@ pub struct CanvasRenderStats {
     pub previous_raster_present_ms: f32,
 }
 
-#[cfg(any(test, feature = "legacy-comparison"))]
-struct GpuCachedLabel {
-    shape_id: ShapeId,
-    key: ShapeLabelKey,
-    rect: Rect32,
-    text: String,
-    kind: ShapeLabelKind,
-    category: u8,
-    context_only: bool,
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-struct GpuTileData {
-    instances: std::sync::Arc<Vec<crate::canvas_gpu::GpuShapeInstance>>,
-    labels: Vec<GpuCachedLabel>,
-    category_counts: [[usize; 32]; 2],
-    byte_size: usize,
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-impl GpuTileData {
-    fn estimated_bytes(&self) -> usize {
-        self.byte_size
-    }
-
-    fn visible_count(&self, visibility_mask: u32, show_context: bool) -> usize {
-        (0..32)
-            .filter(|&category| {
-                category == crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY
-                    || visibility_mask & (1 << category) != 0
-            })
-            .map(|category| {
-                let category = usize::from(category);
-                self.category_counts[0][category]
-                    + if show_context {
-                        self.category_counts[1][category]
-                    } else {
-                        0
-                    }
-            })
-            .sum()
-    }
-}
-
 pub struct ChipViewerApp {
     state: ViewerState,
     theme_initialized: bool,
@@ -117,12 +73,10 @@ struct PreparedViewer {
     native_macro_staging: Option<MacroStagingState>,
     native_canvas: Option<NativeCanvasScene>,
     step_view: Option<step_view::StepView>,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    db: Option<Arc<ChipViewDb>>,
+
     source_path: PathBuf,
     stats: SnapshotStats,
     grid_bounds: Option<Rect32>,
-    drawing_category_counts: BTreeMap<DrawingCategory, usize>,
     snapshot_signature: SnapshotFileSignature,
     layer_catalog: Vec<LayerSummary>,
 }
@@ -206,8 +160,7 @@ impl PreparedViewer {
         });
         Ok(Self {
             native_macro_staging,
-            #[cfg(any(test, feature = "legacy-comparison"))]
-            db: None,
+
             source_path,
             stats: SnapshotStats {
                 bbox: Some(bounds),
@@ -216,7 +169,6 @@ impl PreparedViewer {
                 ..SnapshotStats::default()
             },
             grid_bounds: die_bbox.or(Some(bounds)),
-            drawing_category_counts: BTreeMap::new(),
             snapshot_signature,
             layer_catalog,
             step_view,
@@ -226,7 +178,6 @@ impl PreparedViewer {
 }
 
 fn start_drawing_category_data(
-    #[cfg(any(test, feature = "legacy-comparison"))] _db: Option<Arc<ChipViewDb>>,
     counts: DrawingCategoryCounts,
     guides: UnroutedGuides,
     native_session: Option<Arc<chip_view_backend::BackendSession>>,
@@ -261,59 +212,20 @@ fn start_drawing_category_data(
             });
             return;
         }
-        #[cfg(any(test, feature = "legacy-comparison"))]
-        if let Some(db) = _db {
-            let prepared_guides = db.unrouted_net_guides().to_vec();
-            let prepared_counts = drawing_category_counts(&db, &prepared_guides);
-            let _ = guides.set(UnroutedGuideData {
-                total_lines: prepared_guides
-                    .iter()
-                    .map(|guide| guide.pin_centers.len())
-                    .sum(),
-                guides: prepared_guides,
-            });
-            let _ = counts.set(prepared_counts);
-        }
     });
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-impl From<ChipViewDb> for PreparedViewer {
-    fn from(db: ChipViewDb) -> Self {
-        // Stats are cached; category counts and guides prepare off the UI thread.
-        let stats = db.viewport_stats();
-        let grid_bounds = stats.die_bbox.or(stats.bbox);
-        let drawing_category_counts = BTreeMap::new();
-        let snapshot_signature = snapshot_signature_for_db(&db);
-        let layer_catalog = db.layer_catalog();
-        Self {
-            native_macro_staging: None,
-            native_canvas: None,
-            source_path: db.source_path().to_path_buf(),
-            db: Some(Arc::new(db)),
-            step_view: None,
-            stats,
-            grid_bounds,
-            drawing_category_counts,
-            snapshot_signature,
-            layer_catalog,
-        }
-    }
 }
 
 struct LoadedViewer {
     color_theme: chip_display::ColorTheme,
     start_time: Instant,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    db: Option<Arc<ChipViewDb>>,
+
     source_path: PathBuf,
     native_canvas: Option<NativeCanvasScene>,
     stats: SnapshotStats,
     grid_bounds: Option<Rect32>,
     drawing_category_counts: DrawingCategoryCounts,
     unrouted_net_guides: UnroutedGuides,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    spatial_index_prewarm_started: bool,
+
     layers: Vec<LayerUiState>,
     edit_enabled: bool,
     edit_command_dir: Option<PathBuf>,
@@ -358,18 +270,12 @@ struct LoadedViewer {
     close_without_session_action: bool,
     snapshot_signature: SnapshotFileSignature,
     next_snapshot_refresh_check: Instant,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    render_cache: RenderPlanCache,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    cpu_scene_cache: cpu_scene::CpuSceneCache,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    pattern_textures: OnceLock<Arc<cpu_scene::PatternTextureSet>>,
+
     glow_rendering: bool,
     glow_renderer: Option<String>,
     previous_native_cpu_ms: f32,
     previous_ui_update_ms: f32,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    view_tile_cache: ViewTilePlaneCache,
+
     view_tiles_latch: gpu_overview::ViewTileOverviewLatch,
     next_command_counter: u32,
     drc_overlay: Option<DrcOverlay>,
@@ -392,8 +298,7 @@ struct LoadedViewer {
     selected_map_item: Option<crate::map_source::MapKey>,
     previous_map_item: Option<(crate::map_data::MapItem, Option<PathBuf>)>,
     active_heatmap: Option<ActiveHeatmap>,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    heatmap_composition: heatmap_composition::HeatmapComposition,
+
     map_item_error: Option<String>,
     analysis_loader: Option<analysis_loader::AnalysisLoader>,
     analysis_paths: analysis_loader::AnalysisPaths,
@@ -421,16 +326,9 @@ struct LoadedViewer {
     view3d_bootstrapped: bool,
     sidebar_info_panel: Option<SidebarInfoPanel>,
     geometry_epoch: u64,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    visibility_rules_cache: VisibilityRulesCache,
+
     pub gpu_canvas: Option<crate::canvas_gpu::GpuCanvasState>,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    gpu_frame_counter: u64,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    gpu_tile_instances:
-        std::collections::HashMap<crate::canvas_gpu::GpuBufferKey, std::sync::Arc<GpuTileData>>,
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    gpu_tile_worker: Option<GpuTileWorker>,
+
     gpu_3d_instances_cache: Option<(
         u64,
         Rect32,
@@ -449,12 +347,6 @@ struct Perf3dState {
 }
 
 impl LoadedViewer {
-    #[inline]
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn comparison_db(&self) -> Option<&Arc<ChipViewDb>> {
-        self.db.as_ref()
-    }
-
     #[inline]
     pub fn is_gpu_active(&self) -> bool {
         self.gpu_canvas
@@ -1202,12 +1094,6 @@ impl DrawingCategory {
 }
 
 impl ObjectVisibility {
-    fn gpu_visibility_mask(&self) -> u32 {
-        DrawingCategory::ALL.into_iter().fold(0, |mask, category| {
-            mask | (u32::from(self.is_category_visible(category)) << (category as u8))
-        })
-    }
-
     fn includes_owner_type(self, owner_type: u8) -> bool {
         if OwnerType::from_raw(owner_type) == Some(OwnerType::NetWireSegment) {
             return self.net_signal || self.net_clock || self.net_other;
@@ -1286,86 +1172,6 @@ impl ObjectVisibility {
     }
 }
 
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn drawing_shape_category_counts(db: &ChipViewDb) -> BTreeMap<DrawingCategory, usize> {
-    if let Some(counts) = db.precomputed_drawing_category_counts() {
-        return DrawingCategory::ALL
-            .into_iter()
-            .zip(counts)
-            .filter(|(_, count)| *count != 0)
-            .map(|(category, count)| (category, usize::try_from(count).unwrap_or(usize::MAX)))
-            .collect();
-    }
-    let mut counts = [0usize; DrawingCategory::ALL.len()];
-    let owners = db.shape_owners();
-    for shape in db.shape_records() {
-        if let Some(category) = owners
-            .for_shape(shape)
-            .and_then(|owner| drawing_category_for_owner(db, owner))
-        {
-            counts[category as usize] += 1;
-        }
-    }
-    counts
-        .into_iter()
-        .zip(DrawingCategory::ALL)
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, category)| (category, count))
-        .collect()
-}
-
-fn add_unrouted_net_guide_counts(
-    counts: &mut BTreeMap<DrawingCategory, usize>,
-    guides: &[UnroutedNetGuide],
-) {
-    for guide in guides {
-        let category = net_kind_drawing_category(Some(&guide.net_kind));
-        *counts.entry(category).or_insert(0) += guide.pin_centers.len();
-    }
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn drawing_category_counts(
-    db: &ChipViewDb,
-    guides: &[UnroutedNetGuide],
-) -> BTreeMap<DrawingCategory, usize> {
-    let mut counts = drawing_shape_category_counts(db);
-    add_unrouted_net_guide_counts(&mut counts, guides);
-    counts
-}
-
-/// Maps an owner to its drawing category; instance owners are classified into
-/// the macro / standard-cell / filler classes (see `instance_visibility`).
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn drawing_category_for_owner(db: &ChipViewDb, owner: &OwnerRef) -> Option<DrawingCategory> {
-    let owner_type = OwnerType::from_raw(owner.owner_type)?;
-    Some(match owner_type {
-        OwnerType::InstanceHalo => DrawingCategory::Halo,
-        OwnerType::InstanceBBox => match crate::instance_visibility::classify_instance(db, owner) {
-            crate::instance_visibility::InstanceClass::Macro => DrawingCategory::InstanceMacro,
-            crate::instance_visibility::InstanceClass::StdCell => DrawingCategory::InstanceStdCell,
-            crate::instance_visibility::InstanceClass::Filler => DrawingCategory::InstanceFiller,
-        },
-        OwnerType::NetWireSegment => net_kind_drawing_category(
-            db.owner_name(owner)
-                .and_then(|net_name| db.net_kind_for_name(net_name)),
-        ),
-        OwnerType::SpecialWireSegment => pdn_category_for_name(db.owner_name(owner)),
-        OwnerType::Via => DrawingCategory::Vias,
-        OwnerType::PinPortShape | OwnerType::InstancePinPortShape | OwnerType::IoPinPortShape => {
-            DrawingCategory::IoPins
-        }
-        OwnerType::Row => DrawingCategory::Placement,
-        OwnerType::TrackGrid => DrawingCategory::Tracks,
-        OwnerType::GCellGrid => DrawingCategory::GCells,
-        OwnerType::Blockage | OwnerType::Obs => DrawingCategory::Obstructions,
-        OwnerType::Die | OwnerType::Core => DrawingCategory::Boundaries,
-        OwnerType::Fill => DrawingCategory::Fill,
-        OwnerType::Region | OwnerType::Slot => DrawingCategory::Regions,
-        _ => return None,
-    })
-}
-
 fn net_kind_drawing_category(kind: Option<&str>) -> DrawingCategory {
     match kind.map(str::trim) {
         Some(kind) if kind.eq_ignore_ascii_case("signal") => DrawingCategory::NetSignal,
@@ -1377,6 +1183,7 @@ fn net_kind_drawing_category(kind: Option<&str>) -> DrawingCategory {
 /// True when a special-net name denotes ground (VSS / GND / GROUND...); the
 /// check is case-insensitive and matches substrings so stacked names like
 /// `VSS_DIG` are recognized. Everything else (VDD, VCC, ...) is power.
+#[cfg(test)]
 fn is_ground_net(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     lower.contains("vss") || lower.contains("gnd") || lower.contains("ground")
@@ -1384,165 +1191,12 @@ fn is_ground_net(name: &str) -> bool {
 
 /// Maps a special-net name to its power / ground drawing category. Names
 /// without metadata default to power.
+#[cfg(test)]
 fn pdn_category_for_name(name: Option<&str>) -> DrawingCategory {
     match name {
         Some(name) if is_ground_net(name) => DrawingCategory::PdnGround,
         _ => DrawingCategory::PdnPower,
     }
-}
-
-#[derive(Clone, Debug, Default)]
-#[cfg(any(test, feature = "legacy-comparison"))]
-struct OwnerCategoryCache {
-    epoch: u64,
-    categories: std::collections::HashMap<(u8, u64, u32), Option<DrawingCategory>>,
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-impl OwnerCategoryCache {
-    fn get(&mut self, epoch: u64, db: &ChipViewDb, owner: &OwnerRef) -> Option<DrawingCategory> {
-        if self.epoch != epoch {
-            self.epoch = epoch;
-            self.categories.clear();
-        }
-        let key = (owner.owner_type, owner.owner_id, owner.name_id);
-        if let Some(cat) = self.categories.get(&key) {
-            return *cat;
-        }
-        let cat = drawing_category_for_owner(db, owner);
-        self.categories.insert(key, cat);
-        cat
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-#[cfg(any(test, feature = "legacy-comparison"))]
-struct ZoomVisibilityRules {
-    track_grid_suppressed: bool,
-    gcell_grid_suppressed: bool,
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-impl ZoomVisibilityRules {
-    fn new(db: &ChipViewDb) -> Self {
-        Self::from_grids(db.grid_metadata())
-    }
-
-    fn from_grids(grid_metadata: &[GridMetadata]) -> Self {
-        Self {
-            track_grid_suppressed: grid_metadata
-                .iter()
-                .any(|grid| grid_owner_type(grid) == Some(OwnerType::TrackGrid)),
-            gcell_grid_suppressed: grid_metadata
-                .iter()
-                .any(|grid| grid_owner_type(grid) == Some(OwnerType::GCellGrid)),
-        }
-    }
-
-    #[inline]
-    fn is_drawn_at_zoom(&self, owner_type: Option<OwnerType>, zoom: f32) -> bool {
-        let Some(owner_type) = owner_type else {
-            return true;
-        };
-        match owner_type {
-            OwnerType::TrackGrid if self.track_grid_suppressed => false,
-            OwnerType::GCellGrid if self.gcell_grid_suppressed => false,
-            _ => zoom > 1.25 || !is_context_owner_type(owner_type as u8),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-#[cfg(any(test, feature = "legacy-comparison"))]
-struct VisibilityRulesCache {
-    epoch: u64,
-    layer_visibility_hash: u64,
-    layer_index: LayerRenderIndex,
-    zoom_rules: ZoomVisibilityRules,
-}
-
-#[derive(Clone, Debug, Default)]
-struct LayerRenderIndex {
-    visible_layer_map: BTreeMap<LayerId, bool>,
-    style_map: BTreeMap<LayerId, LayerStyle>,
-}
-
-impl LayerRenderIndex {
-    fn new(layers: &[LayerUiState]) -> Self {
-        let mut visible_layer_map = BTreeMap::new();
-        let mut style_map = BTreeMap::new();
-        for layer in layers {
-            visible_layer_map.insert(layer.layer_id, layer.visible);
-            style_map.insert(layer.layer_id, layer.style);
-        }
-        visible_layer_map.insert(LAYOUT_GEOMETRY_LAYER, true);
-        style_map.insert(LAYOUT_GEOMETRY_LAYER, layout_geometry_layer_style());
-        Self {
-            visible_layer_map,
-            style_map,
-        }
-    }
-
-    fn visibility_hash(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        for (layer_id, visible) in &self.visible_layer_map {
-            layer_id.hash(&mut hasher);
-            visible.hash(&mut hasher);
-        }
-        hasher.finish()
-    }
-
-    #[inline]
-    fn is_layer_visible(&self, layer_id: LayerId) -> bool {
-        self.visible_layer_map
-            .get(&layer_id)
-            .copied()
-            .unwrap_or(false)
-    }
-
-    #[inline]
-    fn get_style(&self, layer_id: LayerId) -> Option<&LayerStyle> {
-        self.style_map.get(&layer_id)
-    }
-}
-
-#[inline]
-fn shape_is_visible_fast(
-    shape: &ShapeRecord,
-    owner_type: Option<OwnerType>,
-    owner_category: Option<DrawingCategory>,
-    layer_index: &LayerRenderIndex,
-    object_visibility: &ObjectVisibility,
-) -> bool {
-    let layer_visible = if shape_uses_layer_visibility(shape, owner_type) {
-        layer_index.is_layer_visible(shape.layer_id)
-    } else {
-        true
-    };
-    let owner_visible =
-        owner_category.is_none_or(|category| object_visibility.is_category_visible(category));
-    layer_visible && owner_visible
-}
-
-#[inline]
-fn visible_style_for_shape_fast<'a>(
-    shape: &ShapeRecord,
-    owner: Option<&'a OwnerRef>,
-    owner_type: Option<OwnerType>,
-    layer_index: &'a LayerRenderIndex,
-) -> Option<LayerStyle> {
-    let layer_id = shape.layer_id;
-    let base_style = if shape_uses_layer_visibility(shape, owner_type) {
-        if layer_index.is_layer_visible(layer_id) {
-            layer_index.get_style(layer_id)?
-        } else {
-            return None;
-        }
-    } else {
-        layer_index.get_style(layer_id)?
-    };
-    Some(style_for_shape(*base_style, owner))
 }
 
 impl SearchMode {
@@ -1564,131 +1218,6 @@ impl SearchMode {
             SearchMode::Bus => "Bus",
             SearchMode::Group => "Group",
         }
-    }
-
-    #[cfg(any(test, feature = "legacy-comparison"))]
-    fn owner_types(self) -> Option<&'static [OwnerType]> {
-        match self {
-            SearchMode::All => None,
-            SearchMode::Net => Some(&[OwnerType::NetWireSegment, OwnerType::SpecialWireSegment]),
-            SearchMode::Instance => Some(&[OwnerType::InstanceBBox, OwnerType::InstanceHalo]),
-            SearchMode::Pin | SearchMode::Bus | SearchMode::Group => None,
-        }
-    }
-
-    #[cfg(feature = "legacy-comparison")]
-    fn query_shape_ids_bounded(
-        self,
-        db: &ChipViewDb,
-        pattern: &Regex,
-        is_current: &(impl Fn() -> bool + Sync),
-    ) -> Option<chip_model::BoundedShapeSearch> {
-        match self {
-            SearchMode::All | SearchMode::Net | SearchMode::Instance => db
-                .query_owner_name_pattern_bounded(
-                    pattern,
-                    self.owner_types(),
-                    search_worker::SEARCH_RESULT_LIMIT,
-                    is_current,
-                ),
-            SearchMode::Pin => bounded_metadata_search(
-                db.connectivity_metadata()
-                    .iter()
-                    .map(|endpoint| endpoint.pin_name.as_str()),
-                pattern,
-                is_current,
-                |name| {
-                    db.query_pin_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current)
-                },
-            ),
-            SearchMode::Bus => bounded_metadata_search(
-                db.bus_metadata().iter().map(|bus| bus.name.as_str()),
-                pattern,
-                is_current,
-                |name| {
-                    db.query_bus_name_bounded(name, search_worker::SEARCH_RESULT_LIMIT, is_current)
-                },
-            ),
-            SearchMode::Group => bounded_metadata_search(
-                db.group_metadata().iter().map(|group| group.name.as_str()),
-                pattern,
-                is_current,
-                |name| {
-                    db.query_group_name_bounded(
-                        name,
-                        search_worker::SEARCH_RESULT_LIMIT,
-                        is_current,
-                    )
-                },
-            ),
-        }
-    }
-}
-
-#[cfg(any(test, feature = "legacy-comparison"))]
-fn bounded_metadata_search<'a>(
-    names: impl Iterator<Item = &'a str>,
-    pattern: &Regex,
-    is_current: &(impl Fn() -> bool + Sync),
-    mut query: impl FnMut(&str) -> Option<chip_model::BoundedShapeSearch>,
-) -> Option<chip_model::BoundedShapeSearch> {
-    let mut shape_ids = BTreeSet::new();
-    let mut searched_names = std::collections::HashSet::new();
-    let mut truncated = false;
-    for (index, name) in names.enumerate() {
-        if index % 64 == 0 && !is_current() {
-            return None;
-        }
-        if pattern.is_match(name) && searched_names.insert(name) {
-            let result = query(name)?;
-            truncated |= result.truncated;
-            for shape_id in result.shape_ids {
-                shape_ids.insert(shape_id);
-                if shape_ids.len() > search_worker::SEARCH_RESULT_LIMIT {
-                    truncated = true;
-                    break;
-                }
-            }
-            if shape_ids.len() > search_worker::SEARCH_RESULT_LIMIT {
-                shape_ids.pop_last();
-                break;
-            }
-            if result.truncated {
-                break;
-            }
-        }
-    }
-    is_current().then_some(chip_model::BoundedShapeSearch {
-        shape_ids: shape_ids.into_iter().collect(),
-        truncated,
-    })
-}
-
-#[cfg(test)]
-mod bounded_metadata_search_tests {
-    use super::*;
-
-    #[test]
-    fn metadata_search_merges_and_deduplicates_matching_names() {
-        let names = ["pin_a", "pin_a", "pin_b", "other"];
-        let pattern = Regex::new("^pin").expect("valid metadata regex");
-        let mut queried = Vec::new();
-        let result = bounded_metadata_search(names.into_iter(), &pattern, &|| true, |name| {
-            queried.push(name.to_owned());
-            Some(chip_model::BoundedShapeSearch {
-                shape_ids: match name {
-                    "pin_a" => vec![1, 2],
-                    "pin_b" => vec![2, 3],
-                    _ => Vec::new(),
-                },
-                truncated: false,
-            })
-        })
-        .expect("current metadata search");
-
-        assert_eq!(result.shape_ids, vec![1, 2, 3]);
-        assert!(!result.truncated);
-        assert_eq!(queried, ["pin_a", "pin_b"]);
     }
 }
 

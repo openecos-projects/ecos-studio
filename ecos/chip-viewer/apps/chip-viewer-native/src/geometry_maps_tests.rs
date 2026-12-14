@@ -208,8 +208,19 @@ fn real_geometry_ir_matches_retained_solver_json() {
     let source = PathBuf::from(std::env::var("ECOS_DISPLAY_SOLVER_JSON").unwrap());
     let legacy: serde_json::Value =
         serde_json::from_slice(&std::fs::read(source).unwrap()).unwrap();
-    let db = chip_view_db::ChipViewDb::open(&manifest).unwrap();
-    assert!(!db.connectivity_metadata().is_empty());
+    let db = chip_view_backend::resolve_design_authority(&manifest)
+        .unwrap()
+        .unwrap()
+        .authority
+        .open()
+        .unwrap();
+    let mut connected = false;
+    db.stream_connectivity(&mut |batch| {
+        connected |= !batch.is_empty();
+        !connected
+    })
+    .unwrap();
+    assert!(connected);
     let categories = discover(&manifest).unwrap();
     assert_eq!(categories.len(), 2);
     let mut networks = 0;
