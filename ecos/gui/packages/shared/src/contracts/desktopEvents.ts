@@ -19,6 +19,7 @@ export const desktopMenuEventIds = {
   exportDesignSummary: 'export_design_summary',
   exportDesignMetrics: 'export_design_summary',
   viewDef: 'view_def',
+  viewGds: 'view_gds',
 } as const
 
 export type DesktopMenuEventId =
@@ -39,6 +40,7 @@ export const appMenuActionIds = {
   exportDesignSummary: desktopMenuEventIds.exportDesignSummary,
   exportDesignMetrics: desktopMenuEventIds.exportDesignSummary,
   viewDef: desktopMenuEventIds.viewDef,
+  viewGds: desktopMenuEventIds.viewGds,
 } as const
 
 export type AppMenuAction = (typeof appMenuActionIds)[keyof typeof appMenuActionIds]

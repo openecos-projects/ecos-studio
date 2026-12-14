@@ -444,6 +444,7 @@ export default {
   topBarBackToProjectManagement: '返回项目管理',
   topBarCloseWindow: '关闭窗口',
   topBarDEFLayout: 'DEF 版图',
+  topBarGDSLayout: 'GDS 版图',
   topBarECOSAgent: 'ECOS 智能助手',
   topBarEdit: '编辑',
   topBarExportDesignSummary: '导出设计摘要',

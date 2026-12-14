@@ -203,6 +203,13 @@
       </div>
     </Dialog>
 
+    <GdsLayoutDialog
+      :visible="showGdsLayoutDialog"
+      :workspace-path="currentProject?.path"
+      :show-toast="showToast"
+      @close="showGdsLayoutDialog = false"
+    />
+
     <Dialog
       :visible="showStepConfigDialog"
       modal
@@ -300,9 +307,11 @@ import {
 import { usePdkManager } from '@/composables/usePdkManager'
 import { useVersion } from '@/composables/useVersion'
 import { defViewWorkspaceIssue, launchDefView } from '@/composables/useDefViewLaunch'
+import { gdsViewWorkspaceIssue } from '@/composables/useGdsViewLaunch'
 import { getOptionalDesktopApi, waitForDesktopApi } from '@/platform/desktop'
 
 import TopBar from '@/components/TopBar.vue'
+import GdsLayoutDialog from '@/components/GdsLayoutDialog.vue'
 import EnvironmentDoctorDialog from '@/components/EnvironmentDoctorDialog.vue'
 import ActivityRail from '@/shell/ActivityRail.vue'
 import StorageDrawer from '@/components/storage/StorageDrawer.vue'
@@ -485,6 +494,7 @@ watch(
             workspaceOpen && !mutationsBlocked && !flowRunning,
           ),
           api.menu.setActionEnabled(appMenuActionIds.viewDef, backendOpen),
+          api.menu.setActionEnabled(appMenuActionIds.viewGds, backendOpen),
           api.menu.setActionEnabled(appMenuActionIds.manageDesignFiles, workspaceOpen),
           api.menu.setActionEnabled(
             appMenuActionIds.exportSignoffPackage,
@@ -1055,6 +1065,25 @@ function useDefViewMenuAction() {
   return { handleViewDef }
 }
 
+const showGdsLayoutDialog = ref(false)
+
+function handleViewGds(): void {
+  const issue = gdsViewWorkspaceIssue({
+    path: currentProject.value?.path,
+    state: workspaceSession.value.state,
+    designTool: currentProject.value?.designTool,
+  })
+  if (issue) {
+    showToast({
+      severity: 'warn',
+      summary: 'GDS Layout',
+      detail: issue,
+    })
+    return
+  }
+  showGdsLayoutDialog.value = true
+}
+
 const { handleMenuAction } = useAppMenuActions({
   createWindow: async () => {
     const api = await waitForDesktopApi()
@@ -1083,6 +1112,9 @@ const { handleMenuAction } = useAppMenuActions({
   adjustZoom,
   viewDef: () => {
     if (backendWorkspace.value) return handleViewDef()
+  },
+  viewGds: () => {
+    if (backendWorkspace.value) handleViewGds()
   },
 })
 useAppWindowClose(closeProject)

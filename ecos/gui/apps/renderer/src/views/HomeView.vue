@@ -151,12 +151,16 @@
                 :repair-context="diagnosticContext"
                 :workspace-params="workspaceParams"
                 :existing-workspace-ids="existingWorkspaceIds"
+                :harden-gds-path="hardenGdsPath"
+                :harden-gds-unavailable-reason="hardenGdsUnavailableReason"
+                :gds-opening="gdsOpening"
                 @close="navigate('flow')"
                 @select="selectStep"
                 @run="runStep"
                 @fork="forkSelected"
                 @params="navigate('params', undefined, selectedNode.id)"
                 @viewer="openSelectedLayout"
+                @open-gds="openSelectedHardenGds"
                 @compare="compareSelectedLayout"
                 @logs="navigate('logs', undefined, selectedNode.id)"
                 @analysis="navigate('analysis', analysisForStep(selectedNode.id))"
@@ -443,6 +447,11 @@ import StepDetailDrawer, {
 import PreRunPreflightDialog from '@/components/workbench-v2/PreRunPreflightDialog.vue'
 import RunRangeDialog from '@/components/workbench-v2/RunRangeDialog.vue'
 import { useEngineeringAnalysis } from '@/composables/useEngineeringAnalysis'
+import {
+  findStepGdsStatus,
+  launchGdsView,
+  type StepGdsUnavailableReason,
+} from '@/composables/useGdsViewLaunch'
 import EngineeringAnalysisHub from '@/components/workbench-v2/EngineeringAnalysisHub.vue'
 import WorkspaceDesignConfiguration from '@/components/workbench-v2/WorkspaceDesignConfiguration.vue'
 import WorkbenchParameters from '@/components/workbench-v2/WorkbenchParameters.vue'
@@ -491,7 +500,8 @@ import '@/components/project-hub/projectHub.css'
 const { w, label, sweepCreatedLabel } = useWorkbenchI18n()
 const route = useRoute()
 const router = useRouter()
-const { currentProject, workspaceSession, invalidateWorkspaceResources } = useWorkspace()
+const { currentProject, workspaceSession, invalidateWorkspaceResources, showToast } =
+  useWorkspace()
 const session = useBackendWorkspaceSession()
 const workspacePath = computed(() => currentProject.value?.path)
 const overview = computed(() => session.projection.data)
@@ -1202,6 +1212,60 @@ function openSelectedLayout() {
   if (isUsableLayoutThumbnail(step?.thumbnail)) void openLayout(step.thumbnail)
   else if (isUsableLayoutThumbnail(step?.macroPlacementSource))
     void openLayout(step.macroPlacementSource)
+}
+const hardenGdsPath = ref<string | null>(null)
+const hardenGdsUnavailableReason = ref<StepGdsUnavailableReason | null>(null)
+const gdsOpening = ref(false)
+let hardenGdsLookupToken = 0
+watch(
+  [
+    workspacePath,
+    revision,
+    () => workspaceSession.value.state,
+    () => selectedNode.value?.id,
+    () => selectedNode.value?.path,
+    () => selectedNode.value?.status,
+  ],
+  ([path, , sessionState, selectedStepId, selectedStepPath]) => {
+    const token = ++hardenGdsLookupToken
+    const isHarden =
+      selectedStepId?.trim().toLowerCase() === 'harden' ||
+      selectedStepPath?.trim().toLowerCase() === 'harden'
+    if (!path || !isHarden || sessionState !== 'active') {
+      hardenGdsPath.value = null
+      hardenGdsUnavailableReason.value = null
+      return
+    }
+    void findStepGdsStatus(path, 'harden').then((resolved) => {
+      if (token === hardenGdsLookupToken) {
+        hardenGdsPath.value = resolved.gdsPath
+        hardenGdsUnavailableReason.value = resolved.unavailableReason
+      }
+    })
+  },
+  { immediate: true },
+)
+async function openSelectedHardenGds() {
+  const path = workspacePath.value
+  if (!path || gdsOpening.value) return
+  gdsOpening.value = true
+  try {
+    await launchGdsView(
+      {
+        gdsPath: hardenGdsPath.value ?? undefined,
+        workspacePath: path,
+        step: 'harden',
+      },
+      {
+        showToast: (toast) => {
+          if (typeof showToast === 'function') showToast(toast)
+          else report(toast.detail ?? toast.summary)
+        },
+      },
+    )
+  } finally {
+    gdsOpening.value = false
+  }
 }
 function waitForChipViewerEditRelease(timeoutMs = 5000): Promise<boolean> {
   if (!hasChipViewerEdits(viewer)) return Promise.resolve(true)

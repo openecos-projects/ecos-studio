@@ -469,6 +469,7 @@ export default {
   topBarBackToProjectManagement: 'Back to Project Management',
   topBarCloseWindow: 'Close window',
   topBarDEFLayout: 'DEF Layout',
+  topBarGDSLayout: 'GDS Layout',
   topBarECOSAgent: 'ECOS Agent',
   topBarEdit: 'Edit',
   topBarExportDesignSummary: 'Export Design Summary',

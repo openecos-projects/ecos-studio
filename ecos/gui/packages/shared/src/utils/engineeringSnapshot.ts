@@ -396,8 +396,50 @@ function validSignoff(value: unknown): value is EccWorkspaceInspectSignoffResult
     Array.isArray(value.groups) &&
     value.groups.every(validSignoffGroup) &&
     Array.isArray(value.risks) &&
-    value.risks.every(validSignoffRisk)
+    value.risks.every(validSignoffRisk) &&
+    (value.provenance === undefined || validSignoffProvenance(value.provenance))
   )
+}
+
+function validSignoffProvenance(value: unknown): boolean {
+  if (!record(value)) return false
+  if (!nonEmptyString(value.packageScope) || typeof value.workspaceId !== 'string') {
+    return false
+  }
+  if (
+    value.sourceWorkspaceId !== undefined &&
+    typeof value.sourceWorkspaceId !== 'string'
+  ) {
+    return false
+  }
+  if (value.branchStep !== undefined && typeof value.branchStep !== 'string') {
+    return false
+  }
+  if (
+    !Array.isArray(value.lineage) ||
+    !value.lineage.every((hop) => record(hop) && nonEmptyString(hop.workspaceId))
+  ) {
+    return false
+  }
+  if (
+    !Array.isArray(value.inheritedSteps) ||
+    !value.inheritedSteps.every((step) => typeof step === 'string')
+  ) {
+    return false
+  }
+  if (
+    !record(value.resolvedSteps) ||
+    !Object.values(value.resolvedSteps).every(
+      (step) =>
+        record(step) &&
+        nonEmptyString(step.workspace_id) &&
+        typeof step.directory === 'string' &&
+        typeof step.state === 'string',
+    )
+  ) {
+    return false
+  }
+  return typeof value.resolvedFromLineage === 'boolean'
 }
 
 function validSignoffGroup(value: unknown): boolean {

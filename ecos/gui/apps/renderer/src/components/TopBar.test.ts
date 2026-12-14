@@ -223,10 +223,22 @@ describe('TopBar signoff export menu', () => {
       const defLayout = wrapper
         .findAll('button.dropdown-item')
         .find((item) => item.text().includes('DEF Layout'))
+      const gdsLayout = wrapper
+        .findAll('button.dropdown-item')
+        .find((item) => item.text().includes('GDS Layout'))
       expect(Boolean(defLayout)).toBe(backendWorkspace)
-      if (defLayout) {
+      expect(Boolean(gdsLayout)).toBe(backendWorkspace)
+      if (defLayout && gdsLayout) {
         await defLayout.trigger('click')
-        expect(wrapper.emitted('menu-action')).toEqual([[appMenuActionIds.viewDef]])
+        await viewMenu!.trigger('click')
+        const gdsItem = wrapper
+          .findAll('button.dropdown-item')
+          .find((item) => item.text().includes('GDS Layout'))!
+        await gdsItem.trigger('click')
+        expect(wrapper.emitted('menu-action')).toEqual([
+          [appMenuActionIds.viewDef],
+          [appMenuActionIds.viewGds],
+        ])
       }
 
       wrapper.unmount()

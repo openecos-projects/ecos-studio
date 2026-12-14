@@ -93,6 +93,62 @@ function gateTone(state: string) {
       return 'wb-muted'
   }
 }
+
+const provenanceSummary = computed(() => {
+  const prov = review.value.result?.provenance
+  if (!prov) return null
+  const origin = prov.sourceWorkspaceId
+    ? prov.branchStep
+      ? `${prov.sourceWorkspaceId}@${prov.branchStep}`
+      : prov.sourceWorkspaceId
+    : ''
+  const resolvedCount = Object.keys(prov.resolvedSteps ?? {}).length
+  switch (prov.packageScope) {
+    case 'full_rtl2gds':
+      return {
+        badge: label('Full RTL→GDS', '完整 RTL→GDS'),
+        detail: '',
+      }
+    case 'continued_from_step':
+      return {
+        badge: label('Continued Fork', '续跑继承分支'),
+        detail: origin
+          ? label(
+              `Inherited upstream steps from ${origin} (${prov.inheritedSteps.length} steps)`,
+              `继承自 ${origin}（含 ${prov.inheritedSteps.length} 个上游步骤）`,
+            )
+          : '',
+      }
+    case 'bounded_with_lineage':
+      return {
+        badge: label('Lineage Verified (SHA-256)', '跨工作区谱系补齐（SHA-256 已校验）'),
+        detail: origin
+          ? label(
+              `Resolved ${resolvedCount} upstream signoff step(s) from ${origin}`,
+              `已从 ${origin} 校验补齐 ${resolvedCount} 个上游签核步骤`,
+            )
+          : '',
+      }
+    case 'post_synthesis_handoff':
+      return {
+        badge: label('Post-Synthesis Handoff', '综合后网表入口交付'),
+        detail: label(
+          'External gate-level netlist entry (no synthesis stage in flow).',
+          '外部综合后网表入口（流程不含综合阶段，物理与时序签核门禁均完整生效）。',
+        ),
+      }
+    case 'def_handoff':
+      return {
+        badge: label('DEF Handoff', 'DEF 入口交付'),
+        detail: label(
+          'External DEF/netlist entry (no synthesis stage in flow).',
+          '外部 DEF/网表入口（流程不含综合阶段，物理与时序签核门禁均完整生效）。',
+        ),
+      }
+    default:
+      return { badge: prov.packageScope, detail: origin }
+  }
+})
 </script>
 <template>
   <section class="wb-stack">
@@ -163,6 +219,12 @@ function gateTone(state: string) {
           <strong :class="gateTone(review.result.status)">{{
             localizedStatus(review.result.status)
           }}</strong>
+          <p v-if="provenanceSummary" class="provenance-banner">
+            <span class="provenance-badge">{{ provenanceSummary.badge }}</span>
+            <small v-if="provenanceSummary.detail" class="wb-muted">
+              {{ provenanceSummary.detail }}
+            </small>
+          </p>
           <ul class="wb-stack">
             <li v-for="group in review.result.groups" :key="group.id" class="artifact">
               <strong>{{ group.label }}</strong>
@@ -329,6 +391,23 @@ function gateTone(state: string) {
 .delivery h3 i {
   color: var(--accent-ink);
   margin-inline-end: 4px;
+}
+.provenance-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.provenance-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 .artifact {
   display: grid;

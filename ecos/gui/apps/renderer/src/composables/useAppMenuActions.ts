@@ -15,6 +15,7 @@ interface AppMenuActionDependencies {
   manageDesignFiles?(): void | Promise<void>
   adjustZoom?(action: AppMenuAction): void | Promise<void>
   viewDef?(): void | Promise<void>
+  viewGds?(): void | Promise<void>
 }
 
 export function useAppMenuActions({
@@ -31,6 +32,7 @@ export function useAppMenuActions({
   manageDesignFiles,
   adjustZoom,
   viewDef,
+  viewGds,
 }: AppMenuActionDependencies) {
   const handleMenuAction = async (action: AppMenuAction) => {
     switch (action) {
@@ -50,6 +52,9 @@ export function useAppMenuActions({
         break
       case appMenuActionIds.viewDef:
         await viewDef?.()
+        break
+      case appMenuActionIds.viewGds:
+        await viewGds?.()
         break
       case appMenuActionIds.reconfigureWorkspace:
         await reconfigureWorkspace?.()
@@ -106,6 +111,7 @@ export function useAppMenuActions({
       void handleMenuAction(appMenuActionIds.exportDesignSummary)
     },
     [appMenuActionIds.viewDef]: () => void handleMenuAction(appMenuActionIds.viewDef),
+    [appMenuActionIds.viewGds]: () => void handleMenuAction(appMenuActionIds.viewGds),
     [appMenuActionIds.zoomIn]: () => void handleMenuAction(appMenuActionIds.zoomIn),
     [appMenuActionIds.zoomOut]: () => void handleMenuAction(appMenuActionIds.zoomOut),
     [appMenuActionIds.zoomReset]: () => void handleMenuAction(appMenuActionIds.zoomReset),

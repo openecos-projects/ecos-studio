@@ -936,6 +936,38 @@ it('opens the unified viewer for a macro placement source', async () => {
   }
 })
 
+it('shows an Open GDS button without a GDS thumbnail on the Harden drawer', async () => {
+  const { wrapper } = renderStepDrawer(
+    {
+      id: 'harden',
+      path: 'harden',
+      label: 'Harden',
+      status: 'succeeded',
+      thumbnail: {
+        id: 'harden-layout',
+        step: 'harden',
+        label: 'Harden',
+        kind: 'layout',
+        url: 'data:image/png;base64,abc',
+        hasGeometry: true,
+        availability: 'available',
+        reason: null,
+      },
+    },
+    { hardenGdsPath: '/proj/ws/21_harden_ecc/output/gcd_harden.gds' },
+  )
+  try {
+    const gdsBtn = wrapper.get('button.gds-open-button')
+    expect(gdsBtn.text()).toContain('Open GDS')
+    expect(gdsBtn.find('img').exists()).toBe(false)
+    expect(gdsBtn.attributes('disabled')).toBeUndefined()
+    await gdsBtn.trigger('click')
+    expect(wrapper.emitted('openGds')).toEqual([[]])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('shows actionable structured context and routes the primary ECC action', async () => {
   const diagnosis = diagnoseFailure({
     persistedFailure: {

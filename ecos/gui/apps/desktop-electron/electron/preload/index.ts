@@ -465,6 +465,11 @@ const desktopApi: DesktopApi = {
         (_event, payload) => listener(payload as ChipViewerResumeFlowEvent),
       ),
   },
+  gdsViewer: {
+    findStepGds: (request) =>
+      invokeDesktop(desktopApiIpcChannels.gdsViewerFindStepGds, request),
+    open: (request) => invokeDesktop(desktopApiIpcChannels.gdsViewerOpen, request),
+  },
   workspaceResources: {
     getIndex: () => invokeDesktop(desktopApiIpcChannels.workspaceResourcesGetIndex),
     readFlow: () => invokeDesktop(desktopApiIpcChannels.workspaceResourcesReadFlow),

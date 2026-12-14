@@ -46,6 +46,7 @@ import StepDiagnosticPanel, {
 } from './StepDiagnosticPanel.vue'
 import { useWorkbenchStepMetrics } from './useWorkbenchStepMetrics'
 import { copyText } from './workbenchExport'
+import type { StepGdsUnavailableReason } from '@/composables/useGdsViewLaunch'
 
 export type StepRunAction = 'runOnly' | 'runFrom' | 'runTo' | 'force'
 const props = defineProps<{
@@ -66,6 +67,9 @@ const props = defineProps<{
   repairContext?: WorkspaceDiagnosticInput
   workspaceParams?: Record<string, unknown>
   existingWorkspaceIds?: string[]
+  hardenGdsPath?: string | null
+  hardenGdsUnavailableReason?: StepGdsUnavailableReason | null
+  gdsOpening?: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -74,6 +78,7 @@ const emit = defineEmits<{
   fork: []
   params: []
   viewer: []
+  openGds: []
   compare: [baselineStep: string]
   logs: []
   analysis: []
@@ -162,6 +167,23 @@ const layout = computed(
     isUsableLayoutThumbnail(props.step.thumbnail) ||
     isUsableLayoutThumbnail(props.step.macroPlacementSource),
 )
+const isHardenStep = computed(
+  () =>
+    props.step.id.trim().toLowerCase() === 'harden' ||
+    props.step.path?.trim().toLowerCase() === 'harden',
+)
+const hardenGdsTooltip = computed(() => {
+  if (props.hardenGdsPath) {
+    return label('Open Harden GDS in KLayout', '在 KLayout 中打开 Harden GDS 版图')
+  }
+  if (props.hardenGdsUnavailableReason === 'bridge_unavailable') {
+    return label(
+      'Desktop KLayout bridge is not loaded yet. Restart ECOS Studio (or pnpm run dev).',
+      '桌面 KLayout 接口尚未加载，请重启 ECOS Studio（或重新启动 pnpm run dev）。',
+    )
+  }
+  return label('Harden GDS output is not available yet', '尚未生成 Harden GDS 文件')
+})
 const actionsOpen = ref(false)
 const actionsRoot = ref<HTMLElement>()
 const actionsTrigger = ref<HTMLButtonElement>()
@@ -323,6 +345,15 @@ async function copy(value: string) {
             >
               {{ w('viewer') }}
             </button>
+            <button
+              v-if="isHardenStep"
+              type="button"
+              class="wb-button"
+              :disabled="gdsOpening || !hardenGdsPath"
+              @click="selectAction(() => emit('openGds'))"
+            >
+              {{ label('Open GDS (KLayout)', '打开 GDS 版图 (KLayout)') }}
+            </button>
             <details v-if="compareOptions.length">
               <summary class="wb-button">{{ w('compare') }}</summary>
               <button
@@ -409,7 +440,12 @@ async function copy(value: string) {
       </button>
     </div>
     <section
-      v-if="step.thumbnail?.url || metrics.length || (!diagnosis && !blockedBy)"
+      v-if="
+        step.thumbnail?.url ||
+        isHardenStep ||
+        metrics.length ||
+        (!diagnosis && !blockedBy)
+      "
       class="step-snapshot wb-divider"
       :aria-label="label('Current step snapshot', '当前步骤快照')"
     >
@@ -427,6 +463,17 @@ async function copy(value: string) {
           height="64"
         />
       </button>
+      <button
+        v-if="isHardenStep"
+        type="button"
+        class="wb-button gds-open-button"
+        :disabled="gdsOpening || !hardenGdsPath"
+        :title="hardenGdsTooltip"
+        @click="emit('openGds')"
+      >
+        <i class="ri-stack-line" aria-hidden="true" />
+        {{ label('Open GDS (KLayout)', '打开 GDS 版图') }}
+      </button>
       <dl
         v-if="metrics.length"
         class="snapshot-metrics tabular-nums"
@@ -437,7 +484,7 @@ async function copy(value: string) {
           <dd>{{ Number(metric.value.toPrecision(5)) }} {{ metric.unit }}</dd>
         </div>
       </dl>
-      <p v-else-if="!step.thumbnail?.url" class="wb-muted">
+      <p v-else-if="!step.thumbnail?.url && !isHardenStep" class="wb-muted">
         {{ label('No saved layout preview or metrics.', '暂无已保存的版图预览或指标。') }}
       </p>
     </section>
@@ -726,9 +773,16 @@ async function copy(value: string) {
 }
 .step-snapshot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding-block: 4px 8px;
+}
+.gds-open-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 .snapshot-preview {
   box-sizing: border-box;

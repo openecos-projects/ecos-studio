@@ -19,6 +19,18 @@ vi.mock('@/composables/useSignoffPackageExport', () => ({
     const visible = ref(false)
     const result = {
       status: 'ready',
+      provenance: {
+        packageScope: 'continued_from_step',
+        workspaceId: 'ws_cont',
+        sourceWorkspaceId: 'ws_base',
+        branchStep: 'placement',
+        lineage: [
+          { workspaceId: 'ws_base', branchStep: 'placement', mode: 'continuation' },
+        ],
+        inheritedSteps: ['synthesis', 'pre_floorplan'],
+        resolvedSteps: {},
+        resolvedFromLineage: false,
+      },
       groups: [
         {
           id: 'layout',
@@ -146,6 +158,8 @@ it('shows both delivery cards, reviews groups and risks, and guards export durin
   const review = button('Review Signoff Package')
   await review.trigger('click')
   expect(reviewPackage).toHaveBeenCalledOnce()
+  expect(wrapper.text()).toContain('Continued Fork')
+  expect(wrapper.text()).toContain('ws_base@placement')
   expect(wrapper.get('progress').attributes()).toMatchObject({ value: '2', max: '3' })
   expect(wrapper.text()).toContain('Missing DEF')
   expect(wrapper.get('details').text()).toContain('Layout review')

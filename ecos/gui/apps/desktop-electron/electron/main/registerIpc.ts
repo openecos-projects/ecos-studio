@@ -4,6 +4,7 @@ import {
   registerChipViewerCommands,
   type ChipViewerCommands,
 } from './chipViewerIpcHandlers'
+import { findWorkspaceStepGds, openGdsInKlayout } from '../services/klayoutService'
 import { isResourceMirrorMode } from '../services/mirrorFallbackPreference'
 import {
   BrowserWindow,
@@ -15,7 +16,7 @@ import {
 } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { QuickStartProjectStorage } from '../services/quickStartProjectStorage'
 import { StudioSourcesService } from '../services/studioSourcesService'
 import { StudioStorageService } from '../services/studioStorageService'
@@ -3001,6 +3002,63 @@ export function registerIpc(
     sendViewerEvent(desktopApiEventChannels.chipViewerSelectionChanged, event)
   services.chipViewerService.onResumeFlow = (event) =>
     sendViewerEvent(desktopApiEventChannels.chipViewerResumeFlow, event)
+
+  async function authorizeGdsWorkspaceRoot(workspacePath: string): Promise<string> {
+    if (!workspacePath.trim() || workspacePath.includes('\0')) {
+      throw new Error('Invalid GDS Viewer workspace path')
+    }
+    const activeRoot = await services.workspaceService.getProjectRoot()
+    const [canonicalActive, requestedRoot] = await Promise.all([
+      realpath(activeRoot).catch(() => resolve(activeRoot)),
+      realpath(workspacePath).catch(() => null),
+    ])
+    if (!requestedRoot || requestedRoot !== canonicalActive) {
+      throw new Error('GDS Viewer requires the active workspace')
+    }
+    return canonicalActive
+  }
+
+  function validateGdsStepName(value: unknown): string {
+    if (
+      typeof value !== 'string' ||
+      !value.trim() ||
+      /[/\\]/.test(value) ||
+      [...value].some((ch) => ch < ' ' || ch === '\x7f') ||
+      value.trim() === '.' ||
+      value.trim() === '..'
+    ) {
+      throw new Error('Invalid GDS Viewer step name')
+    }
+    return value.trim()
+  }
+
+  handle(desktopApiIpcChannels.gdsViewerFindStepGds, async (_event, payload) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('Invalid GDS Viewer request')
+    }
+    const input = payload as Record<string, unknown>
+    if (typeof input.workspacePath !== 'string') {
+      throw new Error('Invalid GDS Viewer workspace path')
+    }
+    const root = await authorizeGdsWorkspaceRoot(input.workspacePath)
+    const step = validateGdsStepName(input.step)
+    return await findWorkspaceStepGds(root, step)
+  })
+
+  handle(desktopApiIpcChannels.gdsViewerOpen, async (_event, payload) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('Invalid GDS Viewer request')
+    }
+    const input = payload as Record<string, unknown>
+    const gdsPath = typeof input.gdsPath === 'string' ? input.gdsPath : undefined
+    const workspacePath =
+      typeof input.workspacePath === 'string' ? input.workspacePath : undefined
+    const step = input.step !== undefined ? validateGdsStepName(input.step) : undefined
+    return await openGdsInKlayout(
+      { gdsPath, workspacePath, step },
+      authorizeGdsWorkspaceRoot,
+    )
+  })
 
   handle(desktopApiIpcChannels.workspaceResourcesGetIndex, async () => {
     return await services.workspaceResourceService.getIndex()

@@ -81,6 +81,10 @@ watch(
   },
   { immediate: true },
 )
+const isContinuationMode = computed(() => {
+  const lastStep = props.steps[props.steps.length - 1]?.id ?? ''
+  return !to.value || (to.value === 'harden' && lastStep === 'harden')
+})
 const canSubmit = computed(
   () =>
     valid.value &&
@@ -119,6 +123,9 @@ const canSubmit = computed(
         </select>
       </label>
       <code class="hub-span">{{ buildProjectHubCliPreview(workspaceId, options) }}</code>
+      <small class="hub-span hub-muted">
+        {{ t(isContinuationMode ? 'forkModeContinuation' : 'forkModeBounded') }}
+      </small>
       <p v-for="(issue, i) in preview?.issues" :key="i" role="status" class="hub-span">
         {{ issue.details.reason || issue.code }}
       </p>

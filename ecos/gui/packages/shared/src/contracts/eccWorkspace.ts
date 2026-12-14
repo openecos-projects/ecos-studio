@@ -312,8 +312,40 @@ export interface EccWorkspaceExportSignoffResult {
   outputPath: string
 }
 
+export type EccSignoffPackageScope =
+  | 'full_rtl2gds'
+  | 'continued_from_step'
+  | 'bounded_with_lineage'
+  | 'post_synthesis_handoff'
+  | 'def_handoff'
+
+export interface EccSignoffLineageHop {
+  workspaceId: string
+  branchStep?: string
+  mode?: string
+  verified?: string
+}
+
+export interface EccSignoffResolvedStep {
+  workspace_id: string
+  directory: string
+  state: string
+}
+
+export interface EccSignoffProvenance {
+  packageScope: EccSignoffPackageScope | string
+  workspaceId: string
+  sourceWorkspaceId?: string
+  branchStep?: string
+  lineage: EccSignoffLineageHop[]
+  inheritedSteps: string[]
+  resolvedSteps: Record<string, EccSignoffResolvedStep>
+  resolvedFromLineage: boolean
+}
+
 export interface EccWorkspaceInspectSignoffResult {
   status: EccSignoffReviewStatus
   groups: EccSignoffReviewGroup[]
   risks: EccSignoffReviewRisk[]
+  provenance?: EccSignoffProvenance
 }

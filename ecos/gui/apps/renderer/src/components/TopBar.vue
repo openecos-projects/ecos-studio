@@ -321,6 +321,11 @@ const menus = computed<Menu[]>(() => [
               icon: 'ri-layout-line',
               event: appMenuActionIds.viewDef,
             },
+            {
+              label: t('topBarGDSLayout'),
+              icon: 'ri-stack-line',
+              event: appMenuActionIds.viewGds,
+            },
             { separator: true },
           ]
         : []),

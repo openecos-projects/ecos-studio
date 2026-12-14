@@ -22,6 +22,7 @@ export const workspaceDependentMenuActions: DesktopMenuEventId[] = [
   appMenuActionIds.reconfigureWorkspace,
   appMenuActionIds.manageDesignFiles,
   appMenuActionIds.viewDef,
+  appMenuActionIds.viewGds,
   appMenuActionIds.exportSignoffPackage,
   appMenuActionIds.exportDesignSummary,
 ]
@@ -130,6 +131,7 @@ export function registerApplicationMenu(options: ApplicationMenuOptions = {}): v
     label: 'View',
     submenu: [
       createMenuAction('DEF Layout', appMenuActionIds.viewDef, undefined, false),
+      createMenuAction('GDS Layout', appMenuActionIds.viewGds, undefined, false),
       { type: 'separator' },
       createMenuAction('Zoom In', appMenuActionIds.zoomIn, 'CmdOrCtrl+='),
       createMenuAction('Zoom Out', appMenuActionIds.zoomOut, 'CmdOrCtrl+-'),

@@ -274,6 +274,27 @@ export type DesktopProjectManagementWorkspaceImportResult =
       message: string
     }
 
+export interface GdsViewerFindStepRequest {
+  workspacePath: string
+  step: string
+}
+
+export interface GdsViewerFindStepResult {
+  gdsPath: string | null
+  stepDirectory: string | null
+}
+
+export interface GdsViewerOpenRequest {
+  gdsPath?: string
+  workspacePath?: string
+  step?: string
+}
+
+export interface GdsViewerOpenResult {
+  gdsPath: string
+  executable: string
+}
+
 export interface ChipViewerOpenRequest {
   editDomain?: ChipViewerEditDomain
   projectPath: string
@@ -491,6 +512,10 @@ export interface DesktopApi {
     onStateChanged(listener: (event: ChipViewerStateEvent) => void): () => void
     onSelectionChanged(listener: (event: ChipViewerSelectionEvent) => void): () => void
     onResumeFlow?(listener: (event: ChipViewerResumeFlowEvent) => void): () => void
+  }
+  gdsViewer?: {
+    findStepGds(request: GdsViewerFindStepRequest): Promise<GdsViewerFindStepResult>
+    open(request: GdsViewerOpenRequest): Promise<GdsViewerOpenResult>
   }
   workspaceResources: {
     getIndex(): Promise<WorkspaceResourceIndex>

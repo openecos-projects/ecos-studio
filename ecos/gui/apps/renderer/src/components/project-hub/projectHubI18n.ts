@@ -9,6 +9,14 @@ const messages = {
   stopFlow: ['Stop Flow', '停止流程'],
   branchCompare: ['Branch & Compare', '分支与对比'],
   forkWorkspace: ['Fork Workspace…', '创建工作区分支…'],
+  forkModeContinuation: [
+    'Full continuation mode: preserves upstream steps and original RTL provenance (zero-copy hardlinks) for direct signoff export.',
+    '完整继承模式：保留上游步骤与原始 RTL 溯源（硬链接零拷贝），完成后可直接导出完整签核包。',
+  ],
+  forkModeBounded: [
+    'Bounded range mode: runs only the selected step range with frozen entry netlist/DEF.',
+    '局部区间模式：仅运行所选步骤区间并冻结入口网表/DEF。',
+  ],
   maintenance: ['Maintenance & Signoff', '维护与签核'],
   refreshConfig: ['Refresh Config', '刷新配置'],
   resetFlow: ['Reset Flow', '重置流程'],

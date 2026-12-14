@@ -36,6 +36,7 @@ async function loadDesktopBridge() {
     .at(-1)?.[1] as {
     getPathForFile: NonNullable<DesktopApi['getPathForFile']>
     chipViewer: DesktopApi['chipViewer']
+    gdsViewer: NonNullable<DesktopApi['gdsViewer']>
     studioMeta: NonNullable<DesktopApi['studioMeta']>
     studioSources: NonNullable<DesktopApi['studioSources']>
     studioStorage: NonNullable<DesktopApi['studioStorage']>
@@ -747,6 +748,30 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledWith(
       desktopApiIpcChannels.workspaceOpenWaveformExternal,
       waveformPath,
+    )
+  })
+
+  it('forwards GDS viewer discovery and KLayout launch requests through IPC', async () => {
+    const bridge = await loadDesktopBridge()
+    const findReq = { workspacePath: '/work/ws', step: 'harden' }
+    const openReq = { gdsPath: '/work/ws/21_harden_ecc/output/gcd_harden.gds' }
+    ipcRenderer.invoke
+      .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, stepDirectory: '21_harden_ecc' })
+      .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, executable: '/usr/bin/klayout' })
+
+    await expect(bridge.gdsViewer.findStepGds(findReq)).resolves.toMatchObject({
+      gdsPath: openReq.gdsPath,
+    })
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.gdsViewerFindStepGds,
+      findReq,
+    )
+    await expect(bridge.gdsViewer.open(openReq)).resolves.toMatchObject({
+      executable: '/usr/bin/klayout',
+    })
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.gdsViewerOpen,
+      openReq,
     )
   })
 
