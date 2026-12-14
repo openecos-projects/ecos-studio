@@ -107,11 +107,6 @@ impl PendingReload {
                     if let Some(source) = manifest_source::resolve(&manifest_path, None)? {
                         return prepare(source);
                     }
-                    #[cfg(any(test, feature = "legacy-comparison"))]
-                    {
-                        ChipViewDb::open_auto(&manifest_path).map(PreparedViewer::from)
-                    }
-                    #[cfg(not(any(test, feature = "legacy-comparison")))]
                     Err(manifest_source::missing_design(&manifest_path))
                 }
             })()

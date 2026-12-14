@@ -209,17 +209,6 @@ impl ChipViewerApp {
                         staging_for_loader.as_deref(),
                     );
                 }
-                #[cfg(any(test, feature = "legacy-comparison"))]
-                {
-                    let db = ChipViewDb::open_auto(load_manifest)?;
-                    let step_view = step
-                        .as_deref()
-                        .and_then(|step| step_view::StepView::prepare(&db, step));
-                    let mut prepared = PreparedViewer::from(db);
-                    prepared.step_view = step_view;
-                    Ok(prepared)
-                }
-                #[cfg(not(any(test, feature = "legacy-comparison")))]
                 Err(manifest_source::missing_design(&load_manifest))
             })()
             .map_err(|err: anyhow::Error| format!("{err:#}"));
